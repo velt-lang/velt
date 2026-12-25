@@ -65,6 +65,7 @@ impl FnLower<'_, '_> {
         if self.awaits_union_call(scrutinee, arms) {
             self.lazy_call = true;
         }
+        let outer_lent = std::mem::take(&mut self.checked_lent);
         let v = match !frozen
             && !arms.iter().all(only_tests)
             && (self.through_counted(scrutinee, sty) || self.in_shared_cell(scrutinee))
@@ -77,6 +78,7 @@ impl FnLower<'_, '_> {
             false if frozen => self.frozen_read(scrutinee),
             false => self.expr(scrutinee),
         };
+        let lent = std::mem::replace(&mut self.checked_lent, outer_lent);
         let svt = self.cx.ty(sty);
         let sp = self.place_of(v, sty);
         // What the scrutinee reads: a variable seen as another type (`T[] | undefined` as
@@ -115,7 +117,10 @@ impl FnLower<'_, '_> {
         // Nor does it own what lies in a frozen value, which stays where it is: what an arm binds
         // by move (a `string | undefined` converted to `string | null | undefined` at its last
         // use) is frozen as well, so a consumer copies it (frozen.rs).
-        if !owned && (frozen || self.is_ref_load(scrutinee)) {
+        // Nor what a checked read lends (`v?.m()`, checked_place.rs): the variable owns it. So what
+        // is bound from such a binding in turn (the member of a union), which owns nothing.
+        let lent = lent || self.borrowed_root(read);
+        if !owned && (frozen || lent || self.is_ref_load(scrutinee)) {
             arms.iter()
                 .for_each(|a| self.borrow_bindings(&a.pat, frozen));
         }
