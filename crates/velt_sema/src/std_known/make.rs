@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::file::{Record, CLOSED, CLOSED_BEYOND, SKIPS, SKIPS_BEYOND, SLOT};
+use super::file::{Record, CLOSED, CLOSED_BEYOND, KEEPS_THIS, NEW, SKIPS, SKIPS_BEYOND, SLOT};
 use super::{modes_text, tag, Made};
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnKind, ThrowSrc};
@@ -37,7 +37,9 @@ struct Seen {
     open: bool,
     /// Its body matters to a program whatever it throws: something it is given holds code.
     looks: bool,
-    /// The same, in what it calls too: it starts a task, or calls through an `any`.
+    /// The same, in what it calls too: it starts a task, calls through an `any`, or calls a
+    /// function whose code is generated for the types it is called with, which only its body says
+    /// (`Response.json<T>` calls `JSON.parse<T>`, that the generated `parseJsonTop<T>`).
     starts: bool,
     /// The modules of what it runs, and of what that runs.
     ran: Modules,
@@ -90,13 +92,22 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
     spread(cx, fns, &mut seen);
     let beyond = run_beyond_imports(cx, &seen, &mut within);
     spread(cx, fns, &mut within);
+    // A class stands for what its constructor makes.
+    let result = |&d: &DefId| match cx.fn_info(d) {
+        f if f.kind == FnKind::Ctor => f.owner.unwrap_or(d),
+        _ => d,
+    };
+    let new = crate::fresh_returns::fresh_functions(cx, fns.iter().map(result));
+    let new: FxHashSet<DefId> = (fns.iter().copied())
+        .filter(|d| new.contains(&result(d)))
+        .collect();
     let mut made = Made::default();
     let mut of_module: FxHashMap<usize, Vec<Record>> = FxHashMap::default();
     for &d in fns {
         if cx.fn_info(d).kind == FnKind::Closure {
             continue;
         }
-        if let Some((module, r)) = function(cx, d, (&seen, &within), &mut made) {
+        if let Some((module, r)) = function(cx, d, (&seen, &within, &new), &mut made) {
             of_module.entry(module).or_default().push(r);
         }
     }
@@ -144,6 +155,7 @@ fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
         let owner = cx.try_fn(g).filter(|f| f.kind == FnKind::Method);
         s.classes.extend(owner.and_then(|f| f.owner));
     }
+    s.starts |= s.runs.iter().any(|&g| cx.generator_of(g).is_some());
     // One that isn't there has no body to compare.
     s.open |= s.runs.iter().any(|&g| cx.try_fn(g).is_none());
     let modules = s.runs.iter().filter_map(|&g| cx.try_fn(g));
@@ -313,7 +325,11 @@ fn spread(cx: &Ctx, fns: &[DefId], seen: &mut FxHashMap<DefId, Seen>) {
 fn function(
     cx: &mut Ctx,
     d: DefId,
-    (seen, within): (&FxHashMap<DefId, Seen>, &FxHashMap<DefId, Seen>),
+    (seen, within, new): (
+        &FxHashMap<DefId, Seen>,
+        &FxHashMap<DefId, Seen>,
+        &FxHashSet<DefId>,
+    ),
     made: &mut Made,
 ) -> Option<(usize, Record)> {
     let throws = cx.fn_throws(d);
@@ -333,7 +349,13 @@ fn function(
         (false, true) => closed,
         (false, false) => closed | skips,
     };
-    let flags = flags(w, CLOSED, SKIPS) | flags(s, CLOSED_BEYOND, SKIPS_BEYOND);
+    let mut flags = flags(w, CLOSED, SKIPS) | flags(s, CLOSED_BEYOND, SKIPS_BEYOND);
+    // What the passes that look at the program's bodies ask of the bodies those call.
+    if flags & (SKIPS | SKIPS_BEYOND) != 0 {
+        let keeps = f.kind == FnKind::Method && crate::fresh_returns::method_keeps_this(cx, d);
+        flags |= if new.contains(&d) { NEW } else { 0 };
+        flags |= if keeps { KEEPS_THIS } else { 0 };
+    }
     let record = Record {
         position: f.name_span.lo,
         tag: tag(&f.name),
@@ -393,11 +415,16 @@ fn qualified(cx: &Ctx, d: DefId) -> Option<String> {
 /// an interface, a type parameter's or an `any`, a promise.
 #[derive(Default)]
 struct HoldsCode {
-    known: FxHashMap<TyId, bool>,
+    /// Per type, and whether it is within a field ([`parts`]).
+    known: FxHashMap<Within, bool>,
 }
+
+/// A type, and whether it is one that a field of a class, a struct or an enum is written with.
+type Within = (TyId, bool);
 
 impl HoldsCode {
     fn code(&mut self, cx: &Ctx, t: TyId) -> bool {
+        let t = (t, false);
         if let Some(&known) = self.known.get(&t) {
             return known;
         }
@@ -426,25 +453,33 @@ impl HoldsCode {
     }
 }
 
-/// Adds the types a value of type `t` is made of to `out`; false when it can be code itself.
-fn parts(cx: &Ctx, t: TyId, out: &mut Vec<TyId>) -> bool {
+/// Adds the types a value of type `t` is made of to `out`; false when it can be code itself. A
+/// type parameter in a field stands for an argument of the type that has the field
+/// (`Atomic<f64>`'s `T`), which is one of the parts already; any other is the function's own.
+fn parts(cx: &Ctx, (t, field): Within, out: &mut Vec<Within>) -> bool {
     match cx.ty.kind(t) {
-        TyKind::Param(_)
-        | TyKind::Dyn(..)
+        TyKind::Param(_) => return field,
+        TyKind::Dyn(..)
         | TyKind::FnPtr { .. }
         | TyKind::Closure(_)
         | TyKind::Promise(..)
         | TyKind::Op(..) => return false,
         TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) | TyKind::Ptr(x) => {
-            out.push(*x)
+            out.push((*x, field))
         }
-        TyKind::Map(a, b) | TyKind::Result(a, b) => out.extend([*a, *b]),
-        TyKind::Tuple(xs) => out.extend(xs),
+        TyKind::Map(a, b) | TyKind::Result(a, b) => out.extend([(*a, field), (*b, field)]),
+        TyKind::Tuple(xs) => out.extend(xs.iter().map(|&x| (x, field))),
         TyKind::Adt(d, args) => {
-            out.extend(args);
+            out.extend(args.iter().map(|&x| (x, field)));
             match &cx.info[d.0 as usize] {
-                DefInfo::Adt(a) => out.extend(a.fields.iter().map(|f| f.ty)),
-                DefInfo::Enum(e) => out.extend(e.variants.iter().flat_map(|v| &v.payload)),
+                DefInfo::Adt(a) => {
+                    out.extend(a.fields.iter().map(|f| (f.ty, true)));
+                    out.extend(a.base.map(|b| (b, true)));
+                }
+                DefInfo::Enum(e) => {
+                    let payloads = e.variants.iter().flat_map(|v| &v.payload);
+                    out.extend(payloads.map(|&t| (t, true)));
+                }
                 _ => return false,
             }
         }

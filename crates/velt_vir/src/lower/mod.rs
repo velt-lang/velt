@@ -48,6 +48,7 @@ mod any_has_builtin;
 mod any_iface;
 mod any_index_key;
 mod any_index_match;
+mod any_json_value;
 mod any_kept;
 mod any_keys;
 mod any_known_source;
@@ -62,10 +63,12 @@ mod any_own;
 mod any_promise_cast;
 mod any_proxy;
 mod any_ready;
+mod any_receiver;
 mod any_record;
 mod any_record_misfit;
 mod any_reflect;
 mod any_rest;
+mod any_same_fn;
 mod any_set;
 mod any_set_site;
 mod any_subclass;
@@ -75,7 +78,9 @@ mod any_to_record;
 mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
+mod any_union_object;
 mod any_view;
+mod app_fn_values;
 mod append;
 mod array;
 mod array_view;
@@ -91,6 +96,7 @@ mod atomic_held;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
+mod awaited_reason;
 mod bigint_eq;
 mod bits;
 mod boxes;
@@ -127,6 +133,7 @@ mod callers_own;
 mod cell_fields;
 mod cells;
 mod cfg;
+mod checked_place;
 mod class_ids;
 mod class_order;
 mod class_test;
@@ -150,6 +157,8 @@ mod drops;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
+mod error_exits;
+mod error_keys;
 mod error_message;
 mod errors;
 mod expr;
@@ -163,9 +172,11 @@ mod keep_pretest;
 mod known_branch;
 mod known_calls;
 mod lent_read;
+mod lent_text;
 mod lent_variant;
 mod loop_cells;
 mod loop_element;
+mod loose;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
@@ -174,6 +185,7 @@ mod never_operand;
 mod never_receiver;
 mod ptr_memory;
 mod raw_memory;
+mod scan_intrinsics;
 mod sched;
 mod scope_stores;
 mod slot;
@@ -191,6 +203,7 @@ mod fn_rest_tuple;
 mod fn_shapes;
 mod fresh_fns;
 mod frozen;
+mod generated_bodies;
 mod generic_lock_store;
 mod glue;
 mod half;
@@ -207,6 +220,7 @@ mod intrinsics;
 mod job;
 mod js_string;
 mod json;
+mod keep;
 mod key_any;
 mod key_order;
 mod key_order_names;
@@ -221,6 +235,7 @@ mod literal_moves;
 mod match_switch;
 mod matching;
 mod math;
+mod module_copy;
 mod module_lock;
 mod module_state;
 mod narrowed_paths;
@@ -230,13 +245,17 @@ mod ops;
 mod option_text;
 mod param_any;
 mod param_attrs;
+mod part_copies;
 mod pattern;
 mod place;
+mod primitive_guard;
 mod program;
+mod promise_payloads;
 mod proxy_apply;
 mod proxy_array;
 mod proxy_call;
 mod proxy_close;
+mod proxy_getter;
 mod proxy_member_call;
 mod proxy_method;
 mod proxy_routed;
@@ -246,6 +265,7 @@ mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
+mod rc_tracked;
 mod receiver;
 mod record;
 mod record_routed;
@@ -316,6 +336,7 @@ mod upcast;
 mod view_options;
 mod view_table;
 mod view_unswitch;
+mod void_fields;
 mod weak;
 mod weak_captures;
 mod weak_fields;
@@ -325,6 +346,7 @@ mod weak_view;
 mod whole;
 mod widen;
 mod work;
+mod work_defs;
 mod write_effects;
 mod zero;
 
@@ -424,6 +446,8 @@ struct FnLower<'c, 'h> {
     changed: Option<FxHashSet<LocalId>>,
     /// What the scopes of the variables that read a field write (scope_stores.rs), once asked.
     scope_stores: Option<scope_stores::ScopeStores>,
+    /// What names bound by reference refer to (lent_text.rs).
+    refers: FxHashMap<hir::LocalId, lent_text::Refers>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
     /// (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
@@ -438,9 +462,9 @@ struct FnLower<'c, 'h> {
     /// drops have run a dispose (`array/clear.rs`).
     outlives_drops: bool,
     /// While an assignment is lowered: the box pointers of the array views its target goes
-    /// through, written back after the store (array_view.rs), each with the element index
-    /// written when the target is an element of it (only that element is written back).
-    view_writes: Option<Vec<(Operand, TyId, Option<Operand>)>>,
+    /// through, written back after the store (array_view.rs), each with what of it is: only the
+    /// element written when the target is an element of it.
+    view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
     /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
     mirror_drop: bool,
     /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
@@ -452,6 +476,12 @@ struct FnLower<'c, 'h> {
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).
     any_exact_args: bool,
+    /// Converting a value a write or an argument passes: an object built from another's members
+    /// keeps their numbers, or stops (any_kept.rs).
+    keeps_members: bool,
+    /// Tests of whether a type takes a value look at the first element of an array only, this many
+    /// arrays deep (0: at every element; any_union_object.rs).
+    first_items: u32,
     /// The code of the function value called, whose arrow's defaults its missing arguments take
     /// (fn_shapes.rs `arrow_default_into`).
     any_fn_code: Option<Operand>,
@@ -504,6 +534,11 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The next call of the executor's own promises leaves its plain result (`awaited_leaf`).
+    raw_leaf: bool,
+    /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
+    /// `mistyped_reason`).
+    awaited_error: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
@@ -537,6 +572,10 @@ struct FnLower<'c, 'h> {
     ref_binds: pattern::RefBinds,
     /// While binding a pattern: does some code write a step on the way to the part?
     part_written: bool,
+    /// While binding a pattern to a copy nothing else reaches (matching.rs `let_pat`): 2 for the
+    /// copy itself, 1 for its parts, which no code can replace while their names live, and 0
+    /// further in, where another name of the pattern may lead (`{ a, a: { b } }`).
+    part_private: u8,
     /// While binding a pattern: what the code that runs while its names live writes (`None`:
     /// anything, replaceable.rs).
     part_stores: Option<std::rc::Rc<callee_stores::Stores>>,
@@ -576,6 +615,8 @@ struct FnLower<'c, 'h> {
     /// from this index on (`consume_detached`). Those locals (the temporaries of a `Record`
     /// literal, ...) belong to no function body: declared at their `let` (`declare_init_local`).
     init_locals: Option<u32>,
+    /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
+    init_flagged: Vec<bool>,
     /// While lowering a class's constructor: the (concrete) class type, whose field
     /// initializers the constructor runs (ctor_init.rs).
     ctor_self: Option<TyId>,
@@ -602,6 +643,7 @@ struct FnLower<'c, 'h> {
     caller_bound: FxHashSet<LocalId>,
     /// The variables its closures assign by address, once asked (closure_assigns.rs).
     closure_assigned: Option<FxHashSet<LocalId>>,
+    closure_changed: Option<FxHashSet<LocalId>>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section
@@ -623,6 +665,11 @@ struct FnLower<'c, 'h> {
     proxy_routes: bool,
     /// The spread sources whose key order was read early (held_order.rs).
     held_orders: Vec<held_order::HeldOrder>,
+    /// The copy of a spread's source that has the keys it kept where it stands, or null, by its
+    /// variable (held_order.rs).
+    kept_now: FxHashMap<hir::LocalId, Place>,
+    /// The sources that variables of the compiler's name again (held_order.rs).
+    named_again: FxHashMap<hir::LocalId, hir::Expr>,
     /// How the spread source the next statement declares is read (spread_source.rs).
     spread_reads: Option<velt_sema::spread_sources::Reads>,
     /// The spread literals whose kept keys an `Intrinsic::SpreadClaims` of the same span takes
@@ -670,6 +717,11 @@ struct FnLower<'c, 'h> {
     /// Converting the members of an object copied into another layout (`any_object_fill`): no
     /// value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
+    /// The conversion being made takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    string_site: bool,
+    /// The object `any_object_fill` makes is of a string.
+    string_fill: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,
@@ -677,6 +729,8 @@ struct FnLower<'c, 'h> {
     any_memo: Option<vir::Local>,
     /// In `Glue::AnyItemsFit`, the address of its note of the value it looks into (any_fits.rs).
     items_up: Option<vir::Local>,
+    /// In `Glue::AnyMembersFit`, how many more objects in objects it looks into.
+    fits_depth: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
     /// The operands of the expressions being lowered that are known not to diverge, by the

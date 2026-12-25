@@ -3,6 +3,7 @@
 use velt_syntax::ast;
 
 use super::cast_narrowed::tested;
+use super::expr::index_locals::Held;
 use super::narrow::literal_facts::{scope_known, Known};
 use super::narrow::Fact;
 
@@ -17,6 +18,7 @@ pub(crate) type NarrowState = Vec<(
 
 /// What a local is narrowed to: non-null, union members, a subclass (or string literals).
 pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<Known>);
+use super::scopes::{add_known_keys, keep_known_keys, known_keys};
 use super::{CaptureCx, Excluded, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
 use crate::hir::{LocalDef, LocalId, TyId};
@@ -98,6 +100,7 @@ fn add_capture(f: &mut Frame, name: &str, outer: LocalId, ty: TyId, span: Span) 
         replaced: false,
         narrowed: false,
         start: (false, None, None),
+        keys: vec![],
     });
     f.scopes[0].names.insert(name.to_string(), inner);
     inner
@@ -258,16 +261,24 @@ impl FnCx<'_, '_> {
         let named = self.outer[j].fn_consts.get(&prev).cloned();
         let value = self.outer[j].fn_values.get(&prev).copied();
         let method = self.outer[j].method_values.contains(&prev);
-        let index_read = self.outer[j].index_reads.contains(&prev);
+        // (A closure may run after what a variable is assigned later.)
+        let index_read = self.outer[j].always_index_read(prev);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
         let marks = self.outer[j].local_marks.get(&prev).copied();
         // A trusted local (`record_present`) is one in the closures that capture it too.
         let trusted = self.outer[j].trusted_locals.get(&prev).copied();
+        let key_read = self.outer[j].key_locals.get(&prev).cloned();
+        let key_const = self.outer[j].key_consts.get(&prev).cloned();
         let late = super::expr::catch_any::late_in(&self.outer[j], prev);
+        let keys = match assigned {
+            true => vec![],
+            false => known_keys(&self.outer[j].scopes, prev),
+        };
         for idx in j + 1..self.outer.len() {
             let f = &mut self.outer[idx];
             prev = add_narrowed_capture(f, name, prev, ty, span, narrowing);
+            add_known_keys(f, prev, &keys);
             f.locals[prev.0 as usize].weak = weak;
             if let Some(c) = closure {
                 f.closure_consts.insert(prev, c);
@@ -282,13 +293,19 @@ impl FnCx<'_, '_> {
                 f.method_values.insert(prev);
             }
             if index_read {
-                f.index_reads.insert(prev);
+                f.index_reads.insert(prev, vec![Held::ALWAYS]);
             }
             if let Some(m) = marks {
                 f.local_marks.insert(prev, m);
             }
             if let Some(v) = trusted {
                 f.trusted_locals.insert(prev, v);
+            }
+            if let Some(r) = &key_read {
+                f.key_locals.insert(prev, r.clone());
+            }
+            if let Some(t) = &key_const {
+                f.key_consts.insert(prev, t.clone());
             }
             if late {
                 f.unset_lets.insert(prev);
@@ -300,6 +317,7 @@ impl FnCx<'_, '_> {
             };
         }
         let inner = add_narrowed_capture(&mut self.f, name, prev, ty, span, narrowing);
+        add_known_keys(&mut self.f, inner, &keys);
         self.f.locals[inner.0 as usize].weak = weak;
         if late {
             self.f.unset_lets.insert(inner);
@@ -320,13 +338,19 @@ impl FnCx<'_, '_> {
             self.f.method_values.insert(inner);
         }
         if index_read {
-            self.f.index_reads.insert(inner);
+            self.f.index_reads.insert(inner, vec![Held::ALWAYS]);
         }
         if let Some(m) = marks {
             self.f.local_marks.insert(inner, m);
         }
         if let Some(v) = trusted {
             self.f.trusted_locals.insert(inner, v);
+        }
+        if let Some(r) = key_read {
+            self.f.key_locals.insert(inner, r);
+        }
+        if let Some(t) = key_const {
+            self.f.key_consts.insert(inner, t);
         }
         self.late_lookup(Some(declared.0), declared.1, inner, name, span);
         Some(inner)
@@ -466,6 +490,10 @@ impl FnCx<'_, '_> {
             return;
         }
         self.f.moved_elements.remove(&fact.local());
+        if let Some(&at) = self.f.token_tests.get(&fact.local()) {
+            self.innermost_scope().tested_at.push((fact.local(), at));
+        }
+        self.note_tested(fact.local());
         match fact {
             Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
             Fact::Excludes(l, crate::hir::Nothing::Both) => {
@@ -484,6 +512,10 @@ impl FnCx<'_, '_> {
                 }
             }
             Fact::NotBool(l, b) => self.exclude_bool(*l, *b),
+            Fact::HasKey(l, k) => {
+                let known = (*l, Excluded::Lacks(*k));
+                self.innermost_scope().excluded.push(known);
+            }
             Fact::Members(l, vs) => {
                 let vs = match self.allowed_members(*l) {
                     Some(cur) => vs.iter().copied().filter(|v| cur.contains(v)).collect(),
@@ -545,7 +577,8 @@ impl FnCx<'_, '_> {
             .flat_map(|s| s.members.iter().map(|(l, _)| *l))
             .collect();
         locals.into_iter().any(|l| {
-            let nullable = self.cx.ty.opt_payload(self.local_ty(l)).is_some();
+            let nullable = self.cx.ty.opt_payload(self.local_ty(l)).is_some()
+                || self.f.nullable_paths.contains(&l);
             self.allowed_members(l).is_some_and(|vs| vs.is_empty())
                 && (!nullable || self.is_narrowed(l))
         })
@@ -579,7 +612,7 @@ impl FnCx<'_, '_> {
     /// The facts the innermost scope holds now about locals declared outside it: what a branch
     /// that ends here passes on to the code after it (assumed at its start and not undone by an
     /// assignment since, or established by its own statements).
-    pub fn scope_end_facts(&self) -> Vec<Fact> {
+    pub fn scope_end_facts(&mut self) -> Vec<Fact> {
         let Some(s) = self.f.scopes.last() else {
             return vec![];
         };
@@ -607,11 +640,15 @@ impl FnCx<'_, '_> {
             .iter()
             .filter(|(l, _)| outer(l))
             .map(|(l, k)| k.fact(*l));
-        narrowed
+        let facts: Vec<Fact> = narrowed
             .chain(excluded)
             .chain(members)
             .chain(classes)
-            .collect()
+            .collect();
+        for f in &facts {
+            self.note_passed_on(f.local());
+        }
+        facts
     }
 
     pub fn restore_narrowing(&mut self, st: &NarrowState) {
@@ -632,6 +669,7 @@ impl FnCx<'_, '_> {
         let Some(root) = f.scopes.first_mut() else {
             return;
         };
+        keep_known_keys(root, &f.captures);
         for c in f.captures.iter().filter(|c| c.narrowed) {
             let (non_null, members, class) = &c.start;
             if *non_null && !root.narrowed.contains(&c.inner) {

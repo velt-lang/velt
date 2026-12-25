@@ -186,6 +186,7 @@ impl<'a> Parser<'a> {
             if mods.is_abstract {
                 return self.abstract_property(lo, name, &mods);
             }
+            self.override_field = mods.is_override.then_some(name.span);
             return Ok(Member::Field(self.parse_field_rest(lo, name, &mods)?));
         }
         if mods.readonly {
@@ -373,9 +374,10 @@ impl<'a> Parser<'a> {
             self.error_expected(if optional { "`:`" } else { "`:` or `(`" });
             return Err(Fail);
         }
-        if mods.is_async || mods.is_override || mods.is_getter || mods.is_setter || mods.is_unsafe {
+        // `override x: T`: the base class's `x` is found by its name with or without the word.
+        if mods.is_async || mods.is_getter || mods.is_setter || mods.is_unsafe {
             self.error(
-                "`async`, `override`, `get`, `set` and `unsafe` are not allowed on fields",
+                "`async`, `get`, `set` and `unsafe` are not allowed on fields",
                 name.span,
             );
         }
@@ -557,9 +559,9 @@ impl<'a> Parser<'a> {
             if let Some(default) = &field.default {
                 self.error("interface fields cannot have a default value", default.span);
             }
-            if mods.is_private || mods.is_static {
+            if mods.is_private || mods.is_static || mods.is_override {
                 self.error(
-                    "interface fields cannot be `private` or `static`",
+                    "interface fields cannot be `private`, `static` or `override`",
                     field.name.span,
                 );
             }

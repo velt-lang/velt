@@ -1,0 +1,140 @@
+// A request or a response that a function of the program still has after its handler returned (a
+// promise nobody awaited) stays that request's: the connection's next one is not read or answered
+// through it.
+// timing: the pauses only vary what the server finds in a read; each result is awaited
+import { connect, TcpStream } from "velt/net";
+import { channel, Channel } from "velt/sync";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
+
+const LIMIT: i64 = 10000;
+
+// Each waits for `go`, when the next request is being answered, and says what it found.
+async function reads(req: HttpRequest, go: Channel<bool>, said: Channel<string>): Promise<void> {
+  await go.receive();
+  let body = "";
+  try {
+    body = await req.bodyText();
+  } catch (e) {
+    body = `${e}`;
+  }
+  said.trySend(`${req.method()} ${req.path()} ${req.header("x-id")} [${body}]`);
+}
+
+async function writes(res: HttpResponse, go: Channel<bool>, said: Channel<string>): Promise<void> {
+  await go.receive();
+  try {
+    res.header("x-late", "1");
+    res.status(500);
+    res.send("late");
+    said.trySend("sent");
+  } catch (e) {
+    said.trySend(e.message);
+  }
+}
+
+// Reads on while the connection goes on: whatever it gets is its own request's.
+async function readsOn(req: HttpRequest, said: Channel<string>): Promise<void> {
+  let text = "";
+  try {
+    let piece = await req.read();
+    while (piece != null) {
+      text += Buffer.from(piece).toString();
+      piece = await req.read();
+    }
+  } catch (e) {
+    // The request is over.
+  }
+  said.trySend(text);
+}
+
+async function readTo(conn: TcpStream, end: string): Promise<string> {
+  let text = "";
+  while (!text.endsWith(end)) {
+    const more = await conn.read();
+    if (more.length == 0) {
+      return `${text} EOF`;
+    }
+    text += Buffer.from(more).toString();
+  }
+  return text;
+}
+
+function post(path: string, id: number, body: string): string {
+  return `POST ${path} HTTP/1.1\r\nhost: x\r\nx-id: ${id}\r\ncontent-length: ${body.length}\r\n\r\n${body}`;
+}
+
+describe("a request or a response kept past its handler", () => {
+  it("stays its own request's", async () => {
+    const go = channel<bool>(8);
+    const said = channel<string>(8);
+    const s = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const path = req.path();
+      if (path == "/reads") {
+        void reads(req, go, said);
+      } else if (path == "/writes") {
+        void writes(res, go, said);
+      } else {
+        // The one before goes on in the middle of this one.
+        if (path == "/lets") {
+          go.trySend(true);
+          await sleep(2);
+        }
+        res.send(`${path} ${req.header("x-id")} ${await req.bodyText()}`);
+        return;
+      }
+      res.send("first");
+    });
+    for (const together of [false, true]) {
+      const conn = await connect(`127.0.0.1:${s.port}`);
+      for (let id = 0; id < 10; id++) {
+        const path = id % 2 == 0 ? "/reads" : "/writes";
+        const next = post("/lets", id + 100, "its own");
+        if (together) {
+          await conn.write(post(path, id, "body") + next);
+        } else {
+          await conn.write(post(path, id, "body"));
+          expect(await timeout(readTo(conn, "first"), LIMIT)).toContain("200 OK");
+          await conn.write(next);
+        }
+        const got = await timeout(readTo(conn, "own"), LIMIT);
+        expect(got.endsWith(`\r\n\r\n/lets ${id + 100} its own`)).toBe(true);
+        expect(got).not.toContain("late");
+        const heard = (await timeout(said.receive(), LIMIT)) ?? "";
+        if (path == "/reads") {
+          expect(heard).toBe(`POST /reads ${id} []`);
+        } else {
+          expect(heard).not.toBe("sent");
+        }
+      }
+      conn.close();
+    }
+    await s.shutdown();
+  });
+
+  it("reads nothing of the next request's body", async () => {
+    const said = channel<string>(64);
+    const s = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      if (req.path() == "/on") {
+        void readsOn(req, said);
+        res.send("first");
+        return;
+      }
+      res.send(await req.bodyText());
+    });
+    for (let round = 0; round < 30; round++) {
+      const conn = await connect(`127.0.0.1:${s.port}`);
+      const next = post("/next", 1, "bbbbbb");
+      await conn.write(post("/on", 0, "aaaaaa").slice(0, -4 - (round % 2)));
+      await sleep((round % 3) as i64);
+      await conn.write("aaaa" + (round % 2 == 1 ? "a" : "") + next.slice(0, -4));
+      await sleep(1);
+      await conn.write("bbbb");
+      expect(await timeout(readTo(conn, "bbbbbb"), LIMIT)).toContain("first");
+      expect(((await timeout(said.receive(), LIMIT)) ?? "none").replaceAll("a", "")).toBe("");
+      conn.close();
+    }
+    await s.shutdown();
+  });
+});

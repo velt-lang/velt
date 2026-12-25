@@ -146,6 +146,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::KeyEq
             | Intrinsic::IncludesEq
             | Intrinsic::Hash
+            | Intrinsic::HashBySecret
             | Intrinsic::Clone
             | Intrinsic::AnyStrictEq
             | Intrinsic::AnyLooseEq
@@ -176,6 +177,7 @@ fn reads_receiver(i: Intrinsic) -> bool {
     matches!(
         i,
         Intrinsic::AnyGet
+            | Intrinsic::AnyAccessor
             | Intrinsic::AnyIndex
             | Intrinsic::AnyHas
             | Intrinsic::AnyKeys

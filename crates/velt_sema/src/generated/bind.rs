@@ -37,8 +37,6 @@ pub(crate) fn fix_modes(cx: &mut Ctx) {
     }
     for d in defs {
         // Std's generated functions have it from std's own unit: nothing to write.
-        if !cx.fn_info(d).fixed_modes {
-            cx.fn_info_mut(d).fixed_modes = true;
-        }
+        cx.fix_modes(d);
     }
 }

@@ -138,6 +138,12 @@ impl<'a> Parser<'a> {
                     p.error(msg, m.decl.sig.name.span);
                 }
             }
+            if let (Some(at), None) = (p.override_field.take(), &decl.extends) {
+                p.error(
+                    "`override` is not allowed on fields of a class that does not extend another (TypeScript's TS4112)",
+                    at,
+                );
+            }
             p.add_type_member(&mut decl, member);
             if let Some(setter) = p.abstract_setter.take() {
                 p.add_type_member(&mut decl, Member::Method(setter));
@@ -397,8 +403,15 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// At `enum` or `const enum`?
+    pub(super) fn at_enum(&mut self) -> bool {
+        self.at_kw(Kw::Enum) || self.at_kw(Kw::Const) && self.nth(1) == Tok::Kw(Kw::Enum)
+    }
+
     /// `enum Name { A, B = 5, C }` / `enum Dir { Up = "UP", Down = "DOWN" }`
     pub(super) fn parse_enum(&mut self) -> PResult<EnumDecl> {
+        // `const enum`: TypeScript inlines its members; as a plain enum it means the same.
+        self.eat(Tok::Kw(Kw::Const));
         self.bump(); // enum
         let name = self.parse_binding_ident()?;
         if self.at(Tok::Lt) {

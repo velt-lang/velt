@@ -22,7 +22,7 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo};
 use crate::hir::{
-    Block, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
+    Block, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, Stmt, StmtKind as S, TyId,
 };
 
 mod bind;
@@ -30,6 +30,7 @@ mod call;
 mod dynamic;
 mod fields;
 mod fn_fields;
+mod intrinsic;
 mod spawned;
 mod untyped;
 mod wire;
@@ -37,7 +38,7 @@ mod wire;
 use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Why};
 pub(super) use dynamic::untraced_input;
-pub(super) use dynamic::DynConv;
+pub(super) use dynamic::{inspects_only, DynConv};
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
 pub(super) use fn_fields::{finish as finish_fn_fields, fn_field_key, FnFields};
 pub(super) use untyped::UntypedCall;
@@ -65,6 +66,8 @@ pub(super) enum Node {
     AnyStore(u32),
     /// The module constant or variable `def`, of a dynamic type.
     Global(DefId),
+    /// Local `1` of a block in the initializer of module constant `0`.
+    ConstLocal(DefId, LocalId),
     /// Argument `1` of the dispatched call numbered `0` (`Graph::dispatched_calls`).
     DArg(u32, u32),
     /// The function value called by the call through a function value numbered `0`.
@@ -90,6 +93,8 @@ pub(super) struct Settle {
     pub node: usize,
     pub owner: DefId,
     pub why: Why,
+    /// The promise is rejected with it.
+    pub rejects: bool,
 }
 
 /// A dispatched call: the methods it may reach, the argument node at each position after the
@@ -105,6 +110,11 @@ pub(super) type Site = Option<(Span, bool)>;
 
 #[derive(Default)]
 pub(super) struct Graph {
+    /// The program's named functions used as values in its function bodies, each with
+    /// where it goes ([`super::module_installs`]).
+    pub named: Vec<(DefId, To)>,
+    /// The constants whose values are being followed (`Walk::global`).
+    consts: Vec<DefId>,
     pub ids: FxHashMap<Node, usize>,
     pub nodes: Vec<Node>,
     pub tys: Vec<TyId>,
@@ -140,6 +150,17 @@ pub(super) struct Graph {
     pub dyn_fields: FxHashMap<FieldKey, usize>,
     /// The fields of a function type ([`Node::FnField`]).
     pub fn_fields: FnFields,
+    /// Nodes that a value of a dynamic type flows into from std's generic code, which has it from
+    /// where the graph shows no path (`super::from_std`).
+    pub std_given: FxHashSet<usize>,
+    /// The results of callbacks, each with the node std gives it to (`xs.map((x) => x.a)`).
+    pub returned_to: FxHashMap<usize, usize>,
+    /// Parameters of callbacks that get a part of a container's elements (`[k, x]` of
+    /// `Object.entries(o).map(…)`), with an edge from the container.
+    pub parts: FxHashSet<usize>,
+    /// The fields of a dynamic type that std's generic code fills in the objects it gives
+    /// (`super::from_std`), each with whether it is an error a promise rejected with.
+    pub std_fields: FxHashMap<(DefId, u32), bool>,
     /// The stores in a member of an `any` (`x.key = v`).
     pub any_stores: Vec<AnyStore>,
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
@@ -238,7 +259,7 @@ impl Graph {
 
 /// Where a value goes.
 #[derive(Clone, Copy)]
-enum To {
+pub(super) enum To {
     /// Used here (read, compared, called, borrowed, matched): nowhere the graph follows.
     Drop,
     /// Into a node, passed by the call at the span (an argument), if any.
@@ -300,6 +321,9 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         if f.is_async {
             w.g.seeds.push((ret, STORED, None));
         }
+        if std && crate::names_cause::is_setter(cx, d) {
+            w.cause_set();
+        }
         w.block(&f.body.block, To::Node(ret, None));
     }
     super::unknown_callees::mark(cx, &mut g);
@@ -322,9 +346,17 @@ struct Walk<'a, 'm> {
 }
 
 impl Walk<'_, '_> {
-    fn local(&mut self, l: LocalId) -> usize {
-        let ty = self.f.body.locals[l.0 as usize].ty;
-        self.g.node(Node::Local(self.d, l), ty)
+    /// Local `l`, of type `ty`: of this function's body, or of the initializer of the constant that
+    /// is being followed ([`Self::global`]). Its blocks (a `Record` made inside a literal) number
+    /// their locals on their own: they are neither this function's nor in its table.
+    fn local(&mut self, l: LocalId, ty: TyId) -> usize {
+        match self.g.consts.last() {
+            Some(&c) => self.g.node(Node::ConstLocal(c, l), ty),
+            None => {
+                let ty = self.f.body.locals[l.0 as usize].ty;
+                self.g.node(Node::Local(self.d, l), ty)
+            }
+        }
     }
 
     fn ret_node(&mut self, d: DefId) -> usize {
@@ -346,6 +378,7 @@ impl Walk<'_, '_> {
             in_value: false,
             made_dyn: None,
             field: None,
+            given: None,
         })
     }
 
@@ -406,7 +439,7 @@ impl Walk<'_, '_> {
         match &s.kind {
             S::Let { local, init } => {
                 if let Some(init) = init {
-                    let n = self.local(*local);
+                    let n = self.local(*local, init.ty);
                     self.value(init, To::Node(n, None));
                 }
             }
@@ -455,7 +488,8 @@ impl Walk<'_, '_> {
                 self.block(body, To::Drop);
                 if let Some((l, b)) = catch {
                     if let Some(l) = l {
-                        let n = self.local(*l);
+                        let unit = self.cx.ty.unit;
+                        let n = self.local(*l, unit);
                         self.g.unknown[n] = true;
                         self.g.fn_fields.loosen(n);
                         self.g.opaque[n] = true;
@@ -476,7 +510,7 @@ impl Walk<'_, '_> {
     fn value(&mut self, e: &Expr, to: To) {
         match &e.kind {
             E::Local(l, _) => {
-                let n = self.local(*l);
+                let n = self.local(*l, e.ty);
                 self.connect(n, to);
             }
             E::Closure(c) => self.closure(*c, e.ty, to),
@@ -576,7 +610,7 @@ impl Walk<'_, '_> {
             E::Assign { place, value } => {
                 match &place.kind {
                     E::Local(l, _) => {
-                        let n = self.local(*l);
+                        let n = self.local(*l, place.ty);
                         self.value(value, To::Node(n, None));
                     }
                     _ => {
@@ -616,6 +650,9 @@ impl Walk<'_, '_> {
             E::FnRef(d, targs) => {
                 self.g.fn_values.push((*d, e.ty));
                 self.g.held.referenced.insert(*d);
+                if !self.std {
+                    self.g.named.push((*d, to));
+                }
                 // A generic function used as a value is one more instantiation of it.
                 if !targs.is_empty() {
                     let site = (self.d, targs.clone());
@@ -638,7 +675,7 @@ impl Walk<'_, '_> {
                 for cap in &cf.captures {
                     let cty = cf.body.locals[cap.inner.0 as usize].ty;
                     let i = self.g.node(Node::Local(c, cap.inner), cty);
-                    let o = self.local(cap.outer);
+                    let o = self.local(cap.outer, cty);
                     self.g.srcs[i].push((o, None));
                     // And back: what the closure assigns to the captured variable is the
                     // outer variable's value too (`set = () => { u = job; }`, #2893).
@@ -649,116 +686,5 @@ impl Walk<'_, '_> {
             self.g.captures.insert(n, inner);
         }
         self.connect(n, to);
-    }
-
-    fn intrinsic(&mut self, e: &Expr, i: Intrinsic, args: &[Expr], to: To) {
-        // A generic function value going into `any` (or copied by a spread) may be called where
-        // the walk doesn't see it (`super::generic_closures`).
-        if matches!(
-            i,
-            Intrinsic::ToAny | Intrinsic::SpreadObject | Intrinsic::SpreadParam
-        ) {
-            for a in args {
-                let dynamic = matches!(i, Intrinsic::ToAny | Intrinsic::SpreadParam);
-                self.g.dyn_calls.escape(self.cx, a.ty, dynamic);
-            }
-        }
-        // What only inspects a borrowed `any` (`typeof x`, `x === y`, `Array.isArray(x)`) keeps
-        // nothing: a value converted to `any` for it is read here, not made a dynamic value.
-        if dynamic::inspects_only(i) {
-            for a in args {
-                match &a.kind {
-                    E::ToDyn { expr: x, .. } => self.value(x, To::Drop),
-                    _ => self.value(a, To::Drop),
-                }
-            }
-            return self.unknown(e, to);
-        }
-        if matches!(i, Intrinsic::KeyWrite) {
-            self.key_write(args);
-        }
-        if matches!(i, Intrinsic::AnySet) {
-            return self.any_store(e, args, to);
-        }
-        if let Some(fixed) = untyped::fixed_args(i) {
-            return self.untyped_call(e, i, args, fixed, to);
-        }
-        if let (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x, ..]) = (i, args) {
-            return self.converted(e, x, to);
-        }
-        // A share of the value as an `any` (kept, as other intrinsics' arguments are).
-        // A spread of a generic value into `unknown` arguments shares its elements as `any`s
-        // (`body::expr::spread_param`).
-        if let (Intrinsic::ToAny | Intrinsic::SpreadParam, [x]) = (i, args) {
-            self.made_dynamic(x, e.span, Some(e.ty), STORE);
-            return self.unknown(e, to);
-        }
-        let boundary = match i {
-            Intrinsic::Share | Intrinsic::Clone => {
-                if let Some((x, rest)) = args.split_first() {
-                    self.value(x, to);
-                    rest.iter().for_each(|a| self.value(a, To::Drop));
-                }
-                return;
-            }
-            Intrinsic::Spawn | Intrinsic::SpawnHandled => {
-                let why = self.why(e.span, Boundary::Spawn);
-                // The promise; `spawn(p, { worker })`'s worker index is a plain value.
-                if let Some((p, rest)) = args.split_first() {
-                    self.spawned(p, why);
-                    rest.iter().for_each(|a| self.value(a, To::Drop));
-                }
-                return self.unknown(e, to);
-            }
-            // std's raw slot on this task: a value stored as it is stays on the task that stores
-            // it (one for another task goes through `slotTransfer` first, the boundary), so it
-            // is held here, not kept in the heap where crossing values could reach it.
-            Intrinsic::SlotStore | Intrinsic::SlotForget => {
-                args.iter().for_each(|a| self.value(a, To::Drop));
-                return self.unknown(e, to);
-            }
-            Intrinsic::SharedNew => Some(Boundary::Shared),
-            Intrinsic::MutexNew | Intrinsic::RwLockNew => Some(Boundary::Mutex),
-            Intrinsic::SlotPut | Intrinsic::SlotTransfer => Some(Boundary::Channel),
-            Intrinsic::Transfer => Some(Boundary::Settle),
-            _ => None,
-        };
-        // std transfers a settling value only off the promise's home task (`resolve` called on
-        // another): the value goes to a node of its own, which crosses once the function holding
-        // the `transfer` may run off its task (`super::settles`, #379).
-        if let (Some(Boundary::Settle), Some(why)) = (boundary, self.why(e.span, Boundary::Settle))
-        {
-            for a in args {
-                let k = self.g.settles.len() as u32;
-                let node = self.g.node(Node::Settle(k), a.ty);
-                self.value(a, To::Node(node, None));
-                self.g.settles.push(Settle {
-                    node,
-                    owner: self.d,
-                    why,
-                });
-            }
-            return self.unknown(e, to);
-        }
-        let sink = match boundary {
-            Some(b) => To::Flag(CROSSES, self.why(e.span, b)),
-            None => STORE,
-        };
-        for a in args {
-            // A value that can't carry a function (a `string` std moves into raw memory) takes
-            // no closure across, whatever the graph joined to it (#379).
-            if boundary.is_some() && !super::types::carries_fn(self.cx, a.ty) {
-                self.value(a, To::Drop);
-                continue;
-            }
-            let in_value = boundary == Some(Boundary::Shared)
-                && !matches!(self.cx.ty.kind(a.ty), crate::hir::TyKind::FnPtr { .. });
-            let sink = match sink {
-                To::Flag(f, Some(w)) => To::Flag(f, Some(Why { in_value, ..w })),
-                other => other,
-            };
-            self.value(a, sink);
-        }
-        self.unknown(e, to);
     }
 }

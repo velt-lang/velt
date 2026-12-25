@@ -138,6 +138,7 @@ describe("flag words", () => {
       "SWEEP",
       "HELD",
       "DRIVES",
+      "WRAPS",
     ];
     const flags: u32[] = [
       nd.STARTED,
@@ -171,6 +172,7 @@ describe("flag words", () => {
       sw2.SWEEP,
       dead.HELD,
       dr.DRIVES,
+      al.WRAPS,
     ];
     expect(clashes(names, flags).join(", ")).toBe("");
   });

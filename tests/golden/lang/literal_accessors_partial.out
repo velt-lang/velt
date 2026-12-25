@@ -1,0 +1,11 @@
+/base /base R {"a":1,"b":2}
+/new /new /new
+7,8
+url,status,locals,req {"url":"/new","locals":{"a":1,"b":2},"req":"R"}
+http://x/true http://x/true
+1 true true false
+{"z":1}
+undefined
+/a url,status,locals
+/b /b
+404 true false

@@ -28,7 +28,10 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(h.ty).is_some() {
             return self.retag(h, exp, &targets);
         }
-        let mut h = h;
+        let mut h = match self.maybe_promise_to_union(h, exp, &targets) {
+            Ok(c) => return Ok(c),
+            Err(h) => h,
+        };
         if let Some(v) = self
             .closest_member(h.ty, &targets)
             .or_else(|| self.promise_fn_member(h.ty, &targets))
@@ -456,9 +459,13 @@ impl FnCx<'_, '_> {
     /// it is may hold any: what it was copied from may have changed since the test.
     pub(super) fn narrowed_variants(&self, h: &hir::Expr) -> Option<Vec<u32>> {
         match &h.kind {
-            H::Local(l, _) if self.is_checked_copy(*l) => None,
+            H::Local(l, _) if self.is_unsure_copy(*l) => None,
             H::Local(l, _) => self.allowed_members(*l),
             H::UnwrapSome(base, _) => self.narrowed_variants(base),
+            // An awaited copy, whose payload is checked (`await_cleared::checked_base`).
+            H::Downcast(base) if matches!(base.kind, H::Local(..)) && base.ty == h.ty => {
+                self.narrowed_variants(base)
+            }
             _ => None,
         }
     }

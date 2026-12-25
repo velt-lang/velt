@@ -81,17 +81,9 @@ impl Loader {
             file.display(),
             msgs.join("\n")
         );
-        self.modules.push(SourceModule {
-            path: canonical.to_string(),
-            is_std: canonical.starts_with("std/"),
-            package: None,
-            extra: false,
-            file: FileId(id.0),
-            ast,
-            imports: vec![],
-            jsx_runtime: None,
-            lazy_bodies: Default::default(),
-        });
+        let mut module = std_module(canonical, FileId(id.0), ast);
+        module.is_std = canonical.starts_with("std/");
+        self.modules.push(module);
         self.files.push(file.to_path_buf());
         self.modules.len() - 1
     }
@@ -220,8 +212,11 @@ impl Loader {
                     .lines()
                     .find_map(|l| l.split_once(" uses: ").map(|(_, w)| w))
                     .is_some_and(|words| words.split_whitespace().any(|w| src.contains(w)));
+            // `Promise.any` needs `AggregateError`'s global, as the driver's loader sees it.
+            let any = name == "promise_any" && src.contains("Promise.any");
             if float_text
                 || tuple_method
+                || any
                 || reexports(&text)
                     .iter()
                     .any(|n| !own.contains(n) && mentions(&src, n))
@@ -440,4 +435,20 @@ pub fn err_src(src: &str) -> String {
     let r = l.render(&d);
     assert!(p.is_none(), "expected errors, program was accepted:\n{r}");
     r
+}
+
+/// A module at `path` (std's, until the caller says otherwise) with no imports resolved yet.
+pub fn std_module(path: &str, file: FileId, ast: ast::Module) -> SourceModule {
+    SourceModule {
+        path: path.to_string(),
+        is_std: true,
+        package: None,
+        worker_class: Default::default(),
+        extra: false,
+        file,
+        ast,
+        imports: vec![],
+        jsx_runtime: None,
+        lazy_bodies: Default::default(),
+    }
 }

@@ -508,7 +508,10 @@ impl TsPrinter<'_> {
         let params: Vec<String> = generics
             .iter()
             .map(|g| {
-                let mut out = g.name.name.clone();
+                let mut out = match g.constant {
+                    true => format!("const {}", g.name.name),
+                    false => g.name.name.clone(),
+                };
                 let bounds: Vec<String> = g.bounds.iter().filter_map(|b| self.bound(b)).collect();
                 if !bounds.is_empty() {
                     out.push_str(&format!(" extends {}", bounds.join(" & ")));

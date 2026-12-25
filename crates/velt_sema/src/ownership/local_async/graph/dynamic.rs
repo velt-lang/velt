@@ -136,7 +136,7 @@ impl Walk<'_, '_> {
         .then_some(self.g.indirect.len() as u32);
         // Or a local such a call gave its value (`const v = await f(); v as unknown`).
         let local = match &inner.kind {
-            E::Local(l, _) => Some(self.local(*l)),
+            E::Local(l, _) => Some(self.local(*l, inner.ty)),
             _ => None,
         };
         self.g.dynamic.push(DynConv {
@@ -205,7 +205,7 @@ pub(super) fn finish(cx: &Ctx, g: &mut Graph) {
 
 /// Does intrinsic `i` only inspect a borrowed `any` (`typeof x`, `x === y`, `Array.isArray(x)`),
 /// keeping nothing of it?
-pub(super) fn inspects_only(i: crate::hir::Intrinsic) -> bool {
+pub(in crate::ownership::local_async) fn inspects_only(i: crate::hir::Intrinsic) -> bool {
     use crate::hir::Intrinsic;
     matches!(
         i,

@@ -10,13 +10,13 @@ import { ThisFn } from "./index";
 
 /**
  * Method `m` (a function taking the object first) named `name`, with `length` parameters, as a
- * function value. The method's `this` is of the literal's own type: a proxy as `this` (the method
- * read through the proxy's `get` trap and called on the proxy) runs it on the proxy's target, whose
- * reads skip the proxy's traps (#823); a target, or any other `this`, of another type is a
- * `TypeError`. Two reads of one method are the same value (`ThisFn` `[THIS_FN_SAME]`).
+ * function value. With `anyThis`, `m` takes any object, and so a proxy the method is called on, whose
+ * traps its reads run. Without, its `this` is of the literal's own type: a proxy as `this` runs it on
+ * the proxy's target (#823), and any other `this` of another type is a `TypeError`. Two reads of one
+ * method are the same value (`ThisFn` `[THIS_FN_SAME]`).
  */
-export function literalMethod(m: any, name: any, length: any): any {
-  const f = (self: any, args: any[]): any => m(anyProxyTarget(self), ...args);
+export function literalMethod(m: any, name: any, length: any, anyThis: boolean): any {
+  const f = (self: any, args: any[]): any => m(anyThis ? self : anyProxyTarget(self), ...args);
   const out: any = new ThisFn(f, false, m, name, length);
   return out;
 }

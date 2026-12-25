@@ -196,6 +196,21 @@ fn printing_an_any_stays_within_its_budget() {
     );
 }
 
+/// `o[i]` of a string held as `any` (std/lang/hooks/any_methods.velt `anyCharIndex`) brings the positions of
+/// non-ASCII text, about 6,400 lines. Only a program that indexes an `any` has it, not one that
+/// reads a member.
+#[test]
+fn a_member_read_brings_no_string_index() {
+    let has = |src: &str| release_ir(src).contains("cutWide");
+    assert!(!has(PRINTS_ANY));
+    assert!(!has(
+        "const a: any = \"abc\";\nif (a.length === 3) {\n  console.log(\"x\");\n}\n"
+    ));
+    assert!(has(
+        "const a: any = \"abc\";\nif (a[1] === \"b\") {\n  console.log(\"x\");\n}\n"
+    ));
+}
+
 /// std's `strEquals` (std/lang/hooks/str_key.velt) is a string's `==` in every program that
 /// compares strings, `any` tables included. The LLVM backend replaces each call with its own
 /// helper (`velt.str_eq`), so a release module leaves the Velt body (about 1,200 lines) out.
@@ -338,10 +353,13 @@ fn hole_records_whenever_an_algorithm_can_run() {
 }
 
 #[test]
-fn getter_reads_only_with_a_brand_getter() {
-    assert!(!release_ir(READ).contains("classGetterValue"));
-    let brand = include_str!("../../../tests/golden/lang/proxy_getter_receiver.velt");
-    assert!(release_ir(brand).contains("classGetterValue"));
+fn accessors_only_where_a_type_has_one() {
+    // `Reflect.get` with a receiver asks for an accessor: no code in a program without any.
+    for name in ["accessorOf", "anyaccessor"] {
+        assert!(!release_ir(READ).contains(name), "`{name}` for `p.a`");
+    }
+    let getter = include_str!("../../../tests/golden/lang/proxy_getter_receiver.velt");
+    assert!(release_ir(getter).contains("anyaccessor"));
 }
 
 #[test]
@@ -475,4 +493,62 @@ fn a_table_given_to_a_reading_param_is_its_stored_data() {
         0,
         "the table evaluated into an array at the call"
     );
+}
+
+/// The functions whose name has `part` in the release IR of `src`.
+fn functions_of(src: &str, part: &str) -> usize {
+    let ir = release_ir(src);
+    let named = |l: &&str| l.starts_with("define ") && l.contains(part);
+    ir.lines().filter(named).count()
+}
+
+/// The executor is for programs that run something on it. The report of an accessor's or a trap's
+/// error with nowhere to go (std/lang/record/uncaught.velt) was an `async` function, and one of
+/// those that a program may call loads the executor: a `Proxy` in a generic function took 778
+/// functions and 110,000 lines of VIR where it takes 480 and 53,000 now.
+#[test]
+fn a_proxy_brings_no_executor() {
+    let generic = "function reactive<T extends object>(t: T): T {
+  return new Proxy(t, {
+    get(o, k, r) {
+      return Reflect.get(o, k, r);
+    },
+  });
+}
+const s = reactive({ count: 0, name: \"a\" });
+console.log(s.count);
+";
+    let array =
+        "const s = new Proxy({ xs: [1, 2] }, {});\ns.xs.push(3);\nconsole.log(s.xs.length);\n";
+    let define = "const r: Record<string, any> = {};
+Object.defineProperty(r, \"a\", { get() { return 1; }, configurable: true });
+console.log(r.a);
+";
+    for src in [READ, generic, array, define] {
+        assert_eq!(functions_of(src, "sched"), 0, "{src}");
+    }
+    // What the test looks for is there in a program with a task.
+    assert!(functions_of("setTimeout(() => console.log(1), 1);\n", "sched") > 0);
+}
+
+/// A generator that calls through `any`, given to an iterable type that names no error: what it
+/// throws ends the program (std/lang/iterator/uncaught.velt).
+const ENDS: &str = "const api: any = { check: (k: number) => { if (k < 0) throw new Error(\"a\"); return k; } };
+function* each(n: number): Generator<number> { for (let i = 0; i < n; i++) yield api.check(i) as number; }
+function sum(xs: Iterable<number>): number { let s = 0; for (const x of xs) s += x; return s; }
+try { api.check(-2); } catch (e) { console.log(\"caught\"); }
+console.log(sum(each(3)));
+";
+
+/// Reporting that error needs no task, so a program without async code gets no executor for it
+/// (about 210 KB of a release executable, #6680).
+#[test]
+fn a_generator_that_ends_the_program_brings_no_executor() {
+    let run = "P4langP5hooksP10sched__run";
+    let ir = release_ir(ENDS);
+    assert!(ir.contains("endUncaught"), "nothing ends the program");
+    assert!(!ir.contains(run), "the executor in a program without tasks");
+    // The same name in a program with one: the test looks for the right one.
+    let task = format!("{ENDS}async function later() {{ await sleep(1); }}\nlater();\n");
+    assert!(release_ir(&task).contains(run), "no executor for a task");
 }
