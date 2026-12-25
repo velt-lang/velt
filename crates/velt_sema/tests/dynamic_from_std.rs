@@ -1,12 +1,14 @@
 //! What std's generic code gives the program as an `any` (`ownership/local_async/from_std.rs`): a
-//! function that changes what it captured is refused where it reaches a spawned job that way.
+//! function that changes what it captured is refused where it reaches a spawned job that way. One
+//! that was thrown or rejected with is left to the run time, which reports it where it crosses
+//! (`Program::closure_changes`, tests/golden/lang/thrown_plain_closure_panics.velt).
 
 mod common;
 
 use common::programs::load_src;
 
-fn errors(body: &str) -> String {
-    let l = load_src(&format!(
+fn load(body: &str) -> common::programs::Loaded {
+    load_src(&format!(
         "import {{ installOnWorkers }} from \"velt/task\";
         const workers = installOnWorkers({{ n: 1 }});
         function run(job: () => Promise<number>): Promise<number> {{ return workers.spawnOn(0, (x) => job()); }}
@@ -24,7 +26,11 @@ fn errors(body: &str) -> String {
         }}
         async function main(): Promise<void> {{ const t = new Tool(); {body} console.log(t.n); }}
         await main();"
-    ));
+    ))
+}
+
+fn errors(body: &str) -> String {
+    let l = load(body);
     let (_, d) = l.check();
     l.render(&d)
 }
@@ -41,6 +47,25 @@ fn those(bodies: &[&str], wrong: impl Fn(&str) -> bool) -> Vec<String> {
 fn a_function_std_hands_on_stays_on_its_task() {
     let missed = those(
         &[
+        "const f: any = (e: number): number => { t.n += e; return t.n; }; let got: any = null; await Promise.resolve(f).then((v) => { got = v; }); const c = got; await run(async () => (c as any)(5));",
+        "const f: any = (e: number): number => { t.n += e; return t.n; }; let got: any = null; await new Promise<any>((ok) => ok(f)).then((v) => { got = v; }); const c = got; await run(async () => (c as any)(5));",
+        "const f: any = (e: number): number => { t.n += e; return t.n; }; const got: any = await new Promise<any>((ok) => ok(f)); const c = got; await run(async () => (c as any)(5));",
+        "const f: any = (e: number): number => { t.n += e; return t.n; }; const p = new Promise<any>((ok) => ok(f)); await run(async () => ((await p) as any)(5));",
+        "const f: any = (e: number): number => { t.n += e; return t.n; }; const got: any = [f].reduce((a, v) => v); const c = got; await run(async () => (c as any)(5));",
+        "const f: any = (e: number): number => { t.n += e; return t.n; }; const got: any = await Promise.resolve(1).then((x): any => f); const c = got; await run(async () => (c as any)(5));",
+        "const f: any = (e: number): number => { t.n += e; return t.n; }; const rs = await Promise.allSettled([new Promise<any>((ok) => ok(f))]); await run(async () => { const r = rs[0]; return r.status === \"fulfilled\" ? r.value(5) : 0; });",
+            "const f: any = (e: number): number => { t.n += e; return t.n; }; const m: Record<string, any> = { a: f }; const v = Object.entries(m); await run(async () => { v.forEach(([k, x]) => x(5)); return 1; });",
+            "const f: any = (e: number): number => { t.n += e; return t.n; }; const m: Record<string, any> = { a: f }; await run(async () => { Object.entries(m).forEach((p) => p[1](5)); return 1; });",
+            "const f: any = (e: number): number => { t.n += e; return t.n; }; const xs: any[] = [{ a: f }]; const v = xs.filter((x: any) => x !== null).map((x: any) => x.a); await run(async () => v[0](5));",
+        ],
+        |e| !e.contains("this closure modifies captured `t`"),
+    );
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
+#[test]
+fn a_function_thrown_is_left_to_the_run_time() {
+    for body in [
         "let got: any = null; await fails(t).catch((e) => { got = e; return 0; }); const c = got; await run(async () => (c as any)(5));",
         "let got: any = null; const k = (e: any): number => { got = e; return 0; }; await fails(t).catch(k); const c = got; await run(async () => (c as any)(5));",
         "let got: any = null; await fails(t).then((x) => x, (e) => { got = e; return 0; }); const c = got; await run(async () => (c as any)(5));",
@@ -56,20 +81,17 @@ fn a_function_std_hands_on_stays_on_its_task() {
         "const f: any = (e: number): number => { t.n += e; return t.n; }; let got: any = null; const p: Promise<number> = Promise.reject(f); await p.catch((e) => { got = e; return 0; }); const c = got; await run(async () => (c as any)(5));",
         "const f: any = (e: number): number => { t.n += e; return t.n; }; let got: any = null; await new Promise<number>((_, no) => no(f)).catch((e) => { got = e; return 0; }); const c = got; await run(async () => (c as any)(5));",
         "const f: any = (e: number): number => { t.n += e; return t.n; }; let got: any = null; try { await new Promise<number>((_, no) => no(f)); } catch (e) { got = e; } const c = got; await run(async () => (c as any)(5));",
-        "const f: any = (e: number): number => { t.n += e; return t.n; }; let got: any = null; await Promise.resolve(f).then((v) => { got = v; }); const c = got; await run(async () => (c as any)(5));",
-        "const f: any = (e: number): number => { t.n += e; return t.n; }; let got: any = null; await new Promise<any>((ok) => ok(f)).then((v) => { got = v; }); const c = got; await run(async () => (c as any)(5));",
-        "const f: any = (e: number): number => { t.n += e; return t.n; }; const got: any = await new Promise<any>((ok) => ok(f)); const c = got; await run(async () => (c as any)(5));",
-        "const f: any = (e: number): number => { t.n += e; return t.n; }; const p = new Promise<any>((ok) => ok(f)); await run(async () => ((await p) as any)(5));",
-        "const f: any = (e: number): number => { t.n += e; return t.n; }; const got: any = [f].reduce((a, v) => v); const c = got; await run(async () => (c as any)(5));",
-        "const f: any = (e: number): number => { t.n += e; return t.n; }; const got: any = await Promise.resolve(1).then((x): any => f); const c = got; await run(async () => (c as any)(5));",
-        "const f: any = (e: number): number => { t.n += e; return t.n; }; const rs = await Promise.allSettled([new Promise<any>((ok) => ok(f))]); await run(async () => { const r = rs[0]; return r.status === \"fulfilled\" ? r.value(5) : 0; });",
-            "const f: any = (e: number): number => { t.n += e; return t.n; }; const m: Record<string, any> = { a: f }; const v = Object.entries(m); await run(async () => { v.forEach(([k, x]) => x(5)); return 1; });",
-            "const f: any = (e: number): number => { t.n += e; return t.n; }; const m: Record<string, any> = { a: f }; await run(async () => { Object.entries(m).forEach((p) => p[1](5)); return 1; });",
-            "const f: any = (e: number): number => { t.n += e; return t.n; }; const xs: any[] = [{ a: f }]; const v = xs.filter((x: any) => x !== null).map((x: any) => x.a); await run(async () => v[0](5));",
-        ],
-        |e| !e.contains("this closure modifies captured `t`"),
-    );
-    assert!(missed.is_empty(), "{}", missed.join("\n"));
+    ] {
+        let l = load(body);
+        let (p, d) = l.check();
+        let p = p.unwrap_or_else(|| panic!("{body}\n{}", l.render(&d)));
+        // Reported wherever it crosses, by the variable it changes.
+        let mut all = p.closure_changes.values();
+        assert!(
+            all.any(|(alone, changes)| *alone && changes.iter().any(|(name, _)| name == "t")),
+            "{body}"
+        );
+    }
 }
 
 #[test]
