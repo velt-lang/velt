@@ -102,6 +102,11 @@ impl FnLower<'_, '_> {
                 return self.take_part(fp, fty);
             }
         }
+        if mode == UseMode::Copy {
+            if let Some(v) = self.any_field_read(base, bty, index) {
+                return v;
+            }
+        }
         let hold = match self.proj_hold.take() {
             Some(h) => h,
             // A part that is not a number goes on being read where it is (passed on, looped
@@ -321,9 +326,16 @@ impl FnLower<'_, '_> {
         if at == VariantAt::Whole {
             return;
         }
-        if unwrap_root(inner).is_some() || self.dead() {
+        if self.dead() {
             return;
         }
+        let member = self.variant_place(p, ety, at).1;
+        self.test_member(p, ety, member);
+        if unwrap_root(inner).is_some() {
+            return;
+        }
+        // `undefined` passes as a primitive member (`member_or_falsy`): it stopped as any other.
+        let after = self.when_undefined(p, ety, |_| {});
         let fail = self.new_block();
         self.test_variant_at(at, &[], p, ety, fail);
         let ok = self.new_block();
@@ -333,6 +345,7 @@ impl FnLower<'_, '_> {
         let a = self.panic_text(&msg);
         self.panic_call(a);
         self.switch_to(ok);
+        self.unset_join(after);
     }
 
     /// [`Self::unwrap_variant`] of member `i` of the union `inner`, the payload of the option
@@ -399,8 +412,10 @@ impl FnLower<'_, '_> {
             // A zero-sized payload (a literal member like `"mid"`) has no field to read.
             return unit();
         }
-        self.move_payload(inner, &p, &payload, pty, mode)
-            .unwrap_or(Operand::Copy(payload))
+        let v = self
+            .move_payload(inner, &p, &payload, pty, mode)
+            .unwrap_or(Operand::Copy(payload));
+        self.member_or_falsy(v, pty, &p, ety)
     }
 
     /// The payload of the variant at `at` of the union `ty` at `p`, and its type.
@@ -577,7 +592,11 @@ impl FnLower<'_, '_> {
                 let p = self.place_expr_with(expr, pre);
                 let at = self.variant_at(expr.ty, *variant, ety);
                 self.check_narrowed_variant(expr, &p, ety, at);
-                self.variant_place(&p, ety, at).0
+                let (payload, pty) = self.variant_place(&p, ety, at);
+                match self.member_or_falsy(Operand::Copy(payload), pty, &p, ety) {
+                    Operand::Copy(at) => at,
+                    _ => ice("a member read is a place"),
+                }
             }
             K::Downcast(inner) => {
                 let p = self.place_expr_with(inner, pre);

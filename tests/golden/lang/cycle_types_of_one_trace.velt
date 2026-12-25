@@ -1,0 +1,63 @@
+// check: no leaks
+// Classes and objects that hold one reference in the same place, so that the code that lists what
+// they hold is the same, and differ in the rest: a collection must not take one for another
+// (its descriptor, or that it is no object of a class) (#3119).
+// Expected output: Node's.
+class Small {
+  other: Large | null = null;
+}
+
+class Large {
+  other: Small | null = null;
+  readonly name: string;
+  readonly list: number[];
+
+  constructor(i: number) {
+    this.name = `large ${i}, a string on the heap`;
+    this.list = [i, i + 1, i + 2];
+  }
+}
+
+type Link = { other: Small | null; weight: number };
+
+class Self {
+  other: Self | null = null;
+  readonly name: string;
+
+  constructor(i: number) {
+    this.name = `self ${i}, a string on the heap`;
+  }
+}
+
+class Holder {
+  other: Link | null = null;
+}
+
+class Bare {
+  other: Bare | null = null;
+}
+
+function make(i: number): number {
+  const s = new Small();
+  const l = new Large(i);
+  s.other = l;
+  l.other = s;
+  const a = new Self(i);
+  const b = new Self(i + 1);
+  a.other = b;
+  b.other = a;
+  const c = new Bare();
+  c.other = c;
+  const link: Link = { other: s, weight: 2 };
+  const h = new Holder();
+  const g = h;
+  h.other = link;
+  link.weight = 3;
+  return l.list.length + a.name.length + (g.other === link ? link.weight : 0);
+}
+
+let total = 0;
+for (let i = 0; i < 6000; i++) {
+  total += make(i);
+}
+console.log(total);

@@ -1,0 +1,34 @@
+// The error of an arrow that a callback gives back as a type that throws nothing is reported, also
+// where the function it calls has a wrapper's errors in the same program (it was a crash, #6916).
+function inc(n: number): number {
+  return n + 1;
+}
+
+function made<T>(f: T, make: (f: T) => T): T {
+  return make(f);
+}
+
+const v = made(
+  inc,
+  (f) => (n: number) => {
+    if (n === 0) {
+      throw new RangeError("made");
+    }
+    return f(n);
+  },
+);
+console.log(v(1));
+
+function wrapped<T>(f: T, call: (f: T) => number): T {
+  console.log(call(f));
+  return ((n: number) => {
+    throw new RangeError("wrapped");
+  }) as T;
+}
+
+const w = wrapped(inc, (f) => f(4));
+try {
+  w(1);
+} catch (e) {
+  console.log(String(e));
+}

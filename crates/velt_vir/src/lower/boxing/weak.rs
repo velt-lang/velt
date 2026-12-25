@@ -47,6 +47,12 @@ impl Cx<'_> {
         self.facts.dyn_types.insert(t);
     }
 
+    /// Record that a dynamic value may hold one of the concrete type `t`: its `any` table is used, not
+    /// only compared with.
+    pub(in crate::lower) fn note_dyn_held(&mut self, t: TyId) {
+        self.facts.dyn_held.insert(t);
+    }
+
     /// Record that values of the concrete type `t` convert to `object` (`None`: an `any`,
     /// `unknown` or interface value does, which may hold any type).
     pub(in crate::lower) fn note_to_object(&mut self, t: Option<TyId>) {

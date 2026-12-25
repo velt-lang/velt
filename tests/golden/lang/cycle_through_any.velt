@@ -1,0 +1,126 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A cycle one of whose links is an `any`, an `unknown` or an `object` is freed by a collection, as any
+// other (#3119): the value's own table says what it holds. Objects that the program still holds
+// through one stay whole.
+import { cycles } from "velt/mem";
+
+class A {
+  b: any = null;
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+class Listed {
+  next: unknown = null;
+  list: unknown[] = [];
+  extra: object | null = null;
+}
+
+class Holder {
+  one: A | null = null;
+  named: Map<string, any> = new Map();
+}
+
+class Leaf {
+  tag = "leaf";
+}
+
+type Box = { owner: A; label: string };
+
+function pair(i: number): void {
+  const a = new A(i);
+  const b = new A(i + 1);
+  a.b = b;
+  b.b = a;
+}
+
+function itself(i: number): void {
+  const a = new A(i);
+  a.b = a;
+}
+
+function throughArray(i: number): void {
+  const a = new A(i);
+  const xs: any[] = [a, i, "s", null, new Leaf(), true];
+  a.b = xs;
+}
+
+function throughUnknown(): void {
+  const a = new Listed();
+  const b = new Listed();
+  a.next = b;
+  b.list.push(a, 1, "x");
+  b.extra = a;
+}
+
+function throughMap(i: number): void {
+  const h = new Holder();
+  const a = new A(i);
+  h.one = a;
+  h.named.set("a", a);
+  h.named.set("n", i);
+  a.b = h;
+}
+
+function throughObject(i: number): void {
+  const a = new A(i);
+  const box: Box = { owner: a, label: `box ${i}` };
+  a.b = box;
+}
+
+/** The sum of `n` along `k` links from `a`. */
+function walk(a: A, k: number): number {
+  let sum = 0;
+  let at: any = a;
+  for (let i = 0; i < k; i++) {
+    sum += at.n as number;
+    at = at.b;
+  }
+  return sum;
+}
+
+function main(): void {
+  const kept: A[] = [];
+  const boxes: any[] = [];
+  for (let i = 0; i < 50; i++) {
+    const a = new A(i);
+    const b = new A(2 * i);
+    a.b = b;
+    b.b = a;
+    kept.push(a);
+    // Held through its box alone.
+    const c = new A(i);
+    const box: Box = { owner: c, label: `kept ${i}` };
+    c.b = box;
+    boxes.push(box);
+  }
+  const makes: [string, (i: number) => void][] = [
+    ["pair", pair],
+    ["itself", itself],
+    ["array", throughArray],
+    ["unknown", throughUnknown],
+    ["map", throughMap],
+    ["object", throughObject],
+  ];
+  let before = 0;
+  for (const [name, make] of makes) {
+    for (let i = 0; i < 5000; i++) {
+      make(i);
+    }
+    cycles.collect();
+    const freed = cycles.stats().freed;
+    console.log(name, freed - before);
+    before = freed;
+  }
+  let whole = true;
+  for (let i = 0; i < 50; i++) {
+    whole = whole && walk(kept[i], 5) === 7 * i;
+    whole = whole && boxes[i].owner.n === i && boxes[i].owner.b.label === `kept ${i}`;
+  }
+  console.log("kept", whole);
+}
+
+main();

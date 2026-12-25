@@ -629,3 +629,35 @@ fn the_first_pass_finds_the_types_the_fields_of_a_proxy_hold() {
     // One more where only the second pass wrote down what is read; the rest find std's own.
     assert!(passes <= 4, "{passes} passes");
 }
+
+/// A list whose nodes hold a dynamic value: a number.
+const HELD_NUMBER: &str =
+    "class Node { v: number = 0; next: Node | null = null; held: any = null; }
+function main() {
+  const a = new Node();
+  const b = a;
+  const other: any = new Node();
+  a.next = b;
+  a.held = 1;
+  console.log(a.v, b.v, other.v);
+}
+";
+
+/// Where a cycle comes to go through a dynamic value, collections look into them, and read a word of
+/// the `any` tables that the values made before don't have: no swap. The version after it starts
+/// from what this one found.
+#[test]
+fn a_cycle_through_an_any_changes_the_tables_and_is_seeded() {
+    let plain = HELD_NUMBER.replace("const other: any = new Node();", "const other: any = 2;");
+    let plain = plain.replace("other.v", "other");
+    let (_, seed, _) = lower(HELD_NUMBER, None);
+    let (_, plain_seed, _) = lower(&plain, None);
+    assert_eq!(
+        plain_seed.representation_change(&seed).as_deref(),
+        Some("the `any` tables' trace slot changed")
+    );
+    let (cold, _, _) = lower(HELD_NUMBER, None);
+    let (warm, again, passes) = lower(HELD_NUMBER, Some(&seed));
+    assert_eq!((passes, &again), (1, &seed));
+    assert!(warm == cold, "the same program with and without the seed");
+}

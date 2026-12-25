@@ -2,10 +2,9 @@
 //! (docs/internals/design/cycles.md "The collector").
 //!
 //! The cycle-capable set (cycles.rs) follows every strong reference. The collector follows what the
-//! trace glue reports, which is less: nothing behind an `any`, an interface value or a function
-//! value, and nothing of a class with a table. A class whose every cycle has such a link is never
-//! freed by a collection, so tracking its objects would only cost (the map behind a
-//! `Record<string, any>`, which may hold itself).
+//! trace glue reports, which is less: nothing behind an interface value or a function value, and
+//! nothing of a class with a table. A class whose every cycle has such a link is never
+//! freed by a collection, so tracking its objects would only cost.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -18,8 +17,13 @@ use crate::lower::Cx;
 
 impl Cx<'_> {
     /// The class hierarchies of `roots` (the cycle-capable ones, their types in `g`) with a class
-    /// on a cycle of the references its objects' trace glue reports.
-    pub(super) fn walked_roots(&mut self, g: &Graph, roots: &FxHashSet<DefId>) -> FxHashSet<DefId> {
+    /// on a cycle of the references its objects' trace glue reports, and whether one of those cycles
+    /// goes through a dynamic value.
+    pub(super) fn walked_roots(
+        &mut self,
+        g: &Graph,
+        roots: &FxHashSet<DefId>,
+    ) -> (FxHashSet<DefId>, bool) {
         let mut starts: Vec<TyId> = vec![];
         for n in &g.nodes {
             if let Node::Ty(t) = *n {
@@ -28,7 +32,7 @@ impl Cx<'_> {
                 }
             }
         }
-        let links = self.ref_links(starts, Self::walks);
+        let links = self.ref_links(starts, Self::walks, false);
         let mut nodes: Vec<RefNode> = vec![];
         let mut index: FxHashMap<RefNode, usize> = FxHashMap::default();
         let mut edges: Vec<Vec<usize>> = vec![];
@@ -45,12 +49,23 @@ impl Cx<'_> {
         }
         let starts: Vec<usize> = (0..nodes.len()).collect();
         let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
-        (comps.into_iter().flatten())
-            .filter_map(|i| match nodes[i] {
-                RefNode::Ty(t) if self.counted(t) => self.root_in(t, roots),
-                _ => None,
-            })
-            .collect()
+        let mut walked = FxHashSet::default();
+        let mut any = false;
+        for comp in comps {
+            // A cycle has an object given a reference after it was made.
+            let closes = (comp.iter()).any(|&i| match nodes[i] {
+                RefNode::Ty(t) => self.counted(t) && !self.holds_older(t),
+                RefNode::Held => false,
+            });
+            for i in comp.into_iter().filter(|_| closes) {
+                match nodes[i] {
+                    RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
+                    RefNode::Ty(_) => {}
+                    RefNode::Held => any = true,
+                }
+            }
+        }
+        (walked, any)
     }
 
     /// Does a collection trace the objects of the counted type `t`: no class with a table, whose

@@ -26,7 +26,9 @@ export const R_FREED: usize = 80;
 export const R_JOINS: usize = 88;
 /** The members of a group being checked (cycles_group.velt). */
 export const R_MEMBERS: usize = 96;
-export const RUN: usize = 104;
+/** The blocks looked through (cycles_blocks.velt): the search's, then the checked group's. */
+export const R_BLOCKS: usize = 104;
+export const RUN: usize = 112;
 
 /** The notes in a slot: an object that joined since the search began, */
 export const NEW: usize = 0;

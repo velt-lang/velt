@@ -44,6 +44,7 @@ impl Facts {
             array_owners
             any_keys
             any_reflect
+            any_named_reads
             any_number
             contexts
             any_applies
@@ -57,6 +58,7 @@ impl Facts {
             weak_ref_seeds
             weak_object
             dyn_types
+            dyn_held
             fns_asked
             object_types
             object_from_dyn

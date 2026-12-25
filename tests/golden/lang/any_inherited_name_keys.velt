@@ -1,0 +1,86 @@
+// check: no leaks
+// A key of a record held as `any` may have the name of a member every object inherits
+// (`constructor`, `toString`, `__proto__`): it is read, called,
+// listed and spread like any other key, as in Node (#6516). It ended the program.
+const names = [
+  "constructor",
+  "toString",
+  "toLocaleString",
+  "valueOf",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+];
+
+// Defined, not assigned: an assignment to `__proto__` sets the prototype.
+function made(values: any[]): any {
+  return Object.fromEntries(names.map((n, i): [string, any] => [n, values[i % values.length]]));
+}
+
+const all = made([1, "two", { x: 3 }, undefined, null]);
+for (const n of names) {
+  console.log(n, all[n], n in all, Object.hasOwn(all, n));
+}
+console.log(all.constructor, all.valueOf, all.toLocaleString.x);
+console.log(Object.values(all).length, Object.entries(all).length);
+const copy: any = { ...all, more: true };
+console.log(Object.keys(copy).join() === [...names, "more"].join(), copy["__proto__"], copy.toString);
+const { constructor: c, ...rest } = all;
+console.log(c, Object.keys(rest).length, rest["valueOf"]);
+console.log(all);
+
+// Called: the value under the key.
+const calls: any = Object.fromEntries([["toString", (n: number) => "called " + n]]);
+console.log(calls.toString(4));
+
+// Deleted: the name is the inherited member again.
+console.log(delete copy["constructor"], Object.hasOwn(copy, "constructor"), "constructor" in copy);
+
+// A record that inherits nothing has none of the names.
+const bare: any = Object.create(null);
+console.log(names.map((n) => bare[n] === undefined).join());
+bare.constructor = "own";
+bare["__proto__"] = 5;
+console.log(bare.constructor, bare["__proto__"], Object.keys(bare));
+
+// A number or a string written to `__proto__` of an object that has no such key does nothing.
+class P {
+  n = 1;
+}
+const targets: any[] = [new P(), { a: 1 }, [1, 2]];
+for (const t of targets) {
+  for (const v of [5, "text", true, undefined]) {
+    t["__proto__"] = v;
+  }
+  console.log(Object.keys(t).join(), Object.hasOwn(t, "__proto__"));
+}
+
+// Keys known at run time only, some of which an object has no value for.
+function read(o: any, keys: string[]): string {
+  const out: string[] = [];
+  for (const k of keys) {
+    try {
+      const v = o[k];
+      out.push(typeof v);
+    } catch (e) {
+      out.push("caught");
+    }
+  }
+  return out.join();
+}
+console.log(read(all, ["constructor", "toString", "none"]), read(bare, ["__proto__", "none"]));
+
+// Beside other keys, in a line long enough to be broken.
+const entries: [string, any][] = [
+  ["first key of the object", "a text of some length"],
+  ["__proto__", { inner: "another text of some length" }],
+  ["last", [1, 2, 3]],
+];
+const long: any = Object.fromEntries(entries);
+console.log(long);
+console.log([Object.fromEntries([["__proto__", 1]])]);

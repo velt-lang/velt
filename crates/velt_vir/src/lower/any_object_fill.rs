@@ -159,7 +159,7 @@ impl FnLower<'_, '_> {
                         }
                     }
                 }
-                None => self.any_get_str(&data, &desc, ka, ta),
+                None => self.any_get_name(&data, &desc, name, (ka, ta)),
             }
             if !optional {
                 let mut v = self.any_unbox_member(&tmp, fty);

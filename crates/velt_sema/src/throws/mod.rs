@@ -53,6 +53,7 @@ mod tdz_stops;
 mod traps;
 mod type_sizes;
 mod union_names;
+mod value_args;
 mod value_origins;
 mod var_known;
 mod vars;

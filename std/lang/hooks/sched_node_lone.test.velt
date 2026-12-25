@@ -1,0 +1,82 @@
+// velt/lang/hooks (tests): the end of a lazy promise under its owner's poll, and the last reference
+// to a node given back, without locked instructions when the node is its owner's alone
+// (sched_share_alias.velt `lazyDone`, sched_node.velt `release`): on nodes built by hand.
+import { describe, expect, it } from "velt/test";
+import { fnAddress } from "velt/lang/intrinsics";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as nd from "velt/lang/hooks/sched_node";
+import * as x from "velt/lang/hooks/sched_node_ext";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** The bytes of each hand-built block: past every field these functions read. */
+const BLOCK: usize = 512;
+
+/** A poll that settles at once. */
+function ready(state: usize, cx: usize): u32 {
+  return 1;
+}
+
+/** A poll that settles at once, and flags its node meanwhile, as a conversion of it does. */
+function flagged(state: usize, cx: usize): u32 {
+  nd.setFlags(nd.nodeOf(state - 16), x.EXT);
+  return 1;
+}
+
+/** A poll that waits. */
+function waits(state: usize, cx: usize): u32 {
+  return 0;
+}
+
+/** A lazy node with `refs` references whose state's poll is `poll`. */
+function lazy(poll: usize, refs: usize): usize {
+  const n = m.zeroed(BLOCK);
+  m.st(n + nd.N_REFS, refs);
+  m.st(n + nd.N_POLL, poll);
+  m.st32(n + nd.N_BYTES, BLOCK as u32);
+  return n;
+}
+
+/** The flags of a lazy node after its owner's poll; `r`: what the poll should answer. */
+function polled(poll: usize, refs: usize, r: u32): u32 {
+  const n = lazy(poll, refs);
+  expect(nd.nodePoll(n + nd.N_HEAD, 0)).toBe(r);
+  expect(m.ld(n + nd.N_REFS)).toBe(refs);
+  const fl = m.ld32(n + nd.N_FLAGS);
+  m.release(n, BLOCK);
+  return fl;
+}
+
+describe("a lazy promise its owner polls", () => {
+  it("is finished once its state is", () => {
+    expect(polled(fnAddress(ready), 1, 1)).toBe(nd.FINISHED);
+    expect(polled(fnAddress(waits), 1, 0)).toBe(0);
+  });
+
+  it("keeps the flags set while it was polled", () => {
+    expect(polled(fnAddress(flagged), 1, 1)).toBe(nd.FINISHED | x.EXT);
+    expect(polled(fnAddress(flagged), 2, 1)).toBe(nd.FINISHED | x.EXT);
+  });
+});
+
+describe("a node's reference given back", () => {
+  it("frees nothing while another is held", () => {
+    const n = lazy(fnAddress(ready), 3);
+    nd.release(n);
+    expect(m.ld(n + nd.N_REFS)).toBe(2);
+    nd.release(n);
+    expect(m.ld(n + nd.N_REFS)).toBe(1);
+    nd.release(n);
+  });
+
+  it("gives back the node's reference to its task with the last", () => {
+    const k = m.zeroed(BLOCK);
+    m.st(k + t.T_REFS, 5);
+    const n = lazy(fnAddress(ready), 2);
+    m.st(n + nd.N_TASK, k);
+    nd.release(n);
+    expect(m.ld(k + t.T_REFS)).toBe(5);
+    nd.release(n);
+    expect(m.ld(k + t.T_REFS)).toBe(4);
+    m.release(k, BLOCK);
+  });
+});

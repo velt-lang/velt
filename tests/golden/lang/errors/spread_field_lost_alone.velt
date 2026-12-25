@@ -1,0 +1,9 @@
+// Only the literal that loses its field is refused: the other variables of the type keep the fields
+// their literals spread (#6344).
+type A = { a: number };
+const n = { b: 3 };
+const x: A = { a: 2, ...n };
+const xs: A[] = [{ a: 1 }, { a: 2, ...n }];
+let cur = { a: 1 };
+cur = { a: 4, ...n };
+console.log(x, xs, cur);
