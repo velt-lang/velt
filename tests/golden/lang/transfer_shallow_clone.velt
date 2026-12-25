@@ -60,24 +60,29 @@ async function countConn(c: Conn): Promise<i64> {
 
 async function main() {
   const b = new Bag(new Inner());
+  // Kept as `any` too: a task's change to a value read afterwards is an error (#2014).
+  const bags: any[] = [b];
   const ts: Promise<i64>[] = [];
-  for (let i = 0; i < 4; i++) {
-    ts.push(spawn(countBag(b)));
+  for (const x of [b, b, b, b]) {
+    ts.push(spawn(countBag(x)));
   }
+  const mine = bags[0] as Bag;
   for (let k = 0; k < 100000; k++) {
-    b.inner.n += 1;
+    mine.inner.n += 1;
   }
-  console.log("bag tasks", await Promise.all(ts), "main", b.inner.n);
+  console.log("bag tasks", await Promise.all(ts), "main", bags[0].inner.n);
 
   const c = new Conn(1, new Inner());
+  const conns: any[] = [c];
   const t = spawn(countConn(c));
+  const own = conns[0] as Conn;
   for (let k = 0; k < 100000; k++) {
-    c.inner.n += 1;
+    own.inner.n += 1;
   }
-  console.log("conn task", await t, "main", c.inner.n);
+  console.log("conn task", await t, "main", conns[0].inner.n);
 
   // On one thread, a deep copy calls a resource's own `clone()`, shallow or not.
-  const copies = [c].clone();
+  const copies = [own].clone();
   copies[0].inner.n += 1;
-  console.log("same thread shares", c.inner.n);
+  console.log("same thread shares", conns[0].inner.n);
 }

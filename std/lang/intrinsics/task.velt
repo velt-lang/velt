@@ -33,3 +33,11 @@ export declare function firstFulfilled<T, E>(ps: Owned<Promise<T, E>[]>): Promis
  */
 @intrinsic
 export declare function lazyPromise<T, E>(p: Owned<Promise<T, E>>): Promise<T, E>;
+
+/**
+ * The promises of `ps` are a combinator's inputs, which stay in the array: a rejection of one that
+ * nobody takes is dropped quietly, not reported as uncaught, as `firstFulfilled` has it for its own
+ * (`Promise.any` races a promise around each, velt/lang/promise/any).
+ */
+@intrinsic
+export declare function promisesHandled<T, E>(ps: Promise<T, E>[]): void;

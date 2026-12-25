@@ -61,6 +61,11 @@ impl FnLower<'_, '_> {
             {
                 Operand::Const(Const::Bool(false), Ty::Bool)
             }
+            // A generator type no `any` of the program holds: a table made for this test alone
+            // would keep the glue of every member.
+            None if self.cx.generator_never_held(ty) => {
+                Operand::Const(Const::Bool(false), Ty::Bool)
+            }
             None => {
                 let want = Operand::Const(Const::Static(self.cx.table_mark(ty)), Ty::Ptr);
                 let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));

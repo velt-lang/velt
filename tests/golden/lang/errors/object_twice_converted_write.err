@@ -1,0 +1,2 @@
+object_twice_converted_write.velt:10:20: error: a value of type `M` converts to `Style` by copying its fields, and this program assigns field `height`, which the other object would not see
+object_twice_converted_write.velt:21:22: error: a value of type `M` converts to `Style` by copying its fields, and this program assigns field `height`, which the other object would not see

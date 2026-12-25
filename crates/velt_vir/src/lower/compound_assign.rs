@@ -94,7 +94,12 @@ impl FnLower<'_, '_> {
         self.assign_target_indices(place, value, &mut pre);
         let later = self.later_of(value);
         let pin = self.pin_target(place, &pre, (&[value], later));
+        // This place is only read: a view is written back for the one stored to, once.
+        let mark = self.view_writes_mark();
         let first = self.place_expr_with(place, &mut pre.clone());
+        if let Some(w) = &mut self.view_writes {
+            w.truncate(mark);
+        }
         let l = self.share_value(Operand::Copy(first), ty);
         let l = self.own_value(l, ty);
         let r = self.expr(value);

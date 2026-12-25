@@ -368,7 +368,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if self.cx.weak_capable(ty) || self.cx.freezable(ty) || self.cx.cycle_class(ty) {
             // A weakly held object's count word is not its count (weak-refs.md), nor a frozen
             // one's (a uniqueness test never sees it unique, frozen_mark.rs), and a
-            // tracked one leaves its set or joins one (rc.rs `release_tracked`): release it with
+            // tracked one leaves its set or joins one (rc_tracked.rs `release_tracked`): release it with
             // the full sequence, which frees it if this was its last reference.
             let p = self.operand_place(v, Ty::Ptr);
             self.drop_glue(p, ty);
@@ -676,7 +676,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// by a copy, to std's transfer map: it is released when the transfer ends, so the
     /// object stays alive (and keeps its count) while copies are looked up by address. True if
     /// so; outside a transfer the caller releases it.
-    fn defer_release(&mut self, v: Operand, ty: TyId) -> Operand {
+    pub(in crate::lower) fn defer_release(&mut self, v: Operand, ty: TyId) -> Operand {
         // Run when this transfer ends, on this thread: in this function's mode.
         let drop = cfunc(self.cx.func_direct(Work::Glue(Glue::Drop, ty), self.mode));
         self.xfer_defer(v, drop)
