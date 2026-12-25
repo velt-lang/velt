@@ -276,8 +276,9 @@ fn lower_passes<'h>(
             continue;
         }
         let mut next = cx.close_boxing();
-        // Not where the pass's context or its types are kept for a later version.
-        if next != counted && !keep && !want_seed && !seeded {
+        // Not where the pass's context or its types are kept for a running program's next version.
+        // What the next build starts from is told by what the pass is kept with.
+        if next != counted && !keep && !want_seed && (!seeded || want == Want::Start) {
             if let Some(complete) = cx.kept_but_interior(&next) {
                 if profile {
                     let n = cx.late.again;
