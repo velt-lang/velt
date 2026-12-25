@@ -381,7 +381,8 @@ fn a_std_class_s_override_throws() {
 }
 
 /// The errors of each of `goldens` (paths below tests/golden) by units are a whole-program
-/// check's, with their notes and in their order.
+/// check's, with their notes and in their order: of the check that makes std's unit and of one
+/// that loads it from disk, which has only what the unit saves.
 fn errors_by_units(goldens: &[&str]) {
     let dir = test_dir::TestDir::new();
     for g in goldens {
@@ -405,7 +406,8 @@ fn errors_by_units(goldens: &[&str]) {
         };
         let whole = check(false);
         assert_ne!(whole.0, Some(0), "{g} has errors");
-        assert_eq!(check(true), whole, "{g}");
+        assert_eq!(check(true), whole, "{g}, std's unit made");
+        assert_eq!(check(true), whole, "{g}, std's unit from disk");
     }
 }
 
