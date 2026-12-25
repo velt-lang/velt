@@ -123,10 +123,13 @@ impl FunctionLines {
             }
         }
         vars.sort_by_key(|(k, _)| *k);
+        let name = velt_vir::mangle::demangle(&function.symbol);
         Some(FunctionLines {
             symbol: function.symbol.clone(),
-            name: velt_vir::mangle::demangle(&function.symbol),
-            external: function.linkage == vir::Linkage::Export,
+            // One with a mangled name is visible only where the build cache's objects refer to it,
+            // which says nothing of the function.
+            external: function.linkage == vir::Linkage::Export && name == function.symbol,
+            name,
             size,
             decl,
             rows,
