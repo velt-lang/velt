@@ -16,6 +16,7 @@
 //! | ObjDropDisposed | `(obj: ptr)`                 | the same without its `[Symbol.dispose]()` hook, which ran already (`using`) |
 //! | CycleDispose | `(obj: ptr)`                    | a cycle-capable class object's `[Symbol.dispose]()` hook, alone (a collection's second pass, cycle_desc.rs) |
 //! | CycleFields | `(obj: ptr)`                     | its fields dropped, the block kept (the third pass) |
+//! | CycleGone | `(obj: ptr)`                       | the weak references to it cleared, for a class they may refer to |
 //! | CycleFree | `(obj: ptr)`                       | its block freed, the fields gone |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
@@ -140,6 +141,8 @@ pub(crate) enum Glue {
     CycleFields,
     /// `(obj)`: its block freed, for its descriptor.
     CycleFree,
+    /// `(obj)`: the weak references to it cleared, for its descriptor.
+    CycleGone,
     QueuedDrop,
     /// `(b)`: the `any[]` box `b`, its last reference, dropped in a loop (any_array_drop.rs).
     AnyArrayLoop,
@@ -308,6 +311,7 @@ impl Glue {
             Glue::CycleDispose => "cycledispose",
             Glue::CycleFields => "cyclefields",
             Glue::CycleFree => "cyclefree",
+            Glue::CycleGone => "cyclegone",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
             Glue::ExtrasDrop => "extrasdrop",
@@ -435,7 +439,9 @@ impl Glue {
             }
             // Called at their address by std with the object as one 64-bit word on every target
             // (cycles_collect.velt), as wasm32 checks an indirect call's signature.
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => (vec![U64], Unit),
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree | Glue::CycleGone => {
+                (vec![U64], Unit)
+            }
             Glue::WeakRetain | Glue::WeakRelease => (vec![U64], Unit),
             Glue::AnyTruthy => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
@@ -502,7 +508,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::DataBitsHash => lw.data_bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => {
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree | Glue::CycleGone => {
                 lw.cycle_part_body(g, args[0], ty);
             }
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
