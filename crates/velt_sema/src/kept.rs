@@ -763,6 +763,9 @@ impl KeptCheck {
                 })
                 .collect();
             if let Some(((done, program), decls)) = finished.zip(decls) {
+                crate::timings::pass("unit: before", || {
+                    crate::kept_reload::same_before_passes(&mut cx)
+                })?;
                 let swap = |unit: &mut Ctx<'static>| {
                     for (m, new) in &probed.modules {
                         // SAFETY: as above.

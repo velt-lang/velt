@@ -69,6 +69,15 @@ pub(crate) fn check<'m>(
     // What the bodies reported as they were goes with them.
     let ids: Vec<DefId> = edited.iter().map(|e| e.0).collect();
     let bodies = Bodies::of(before, &ids);
+    // Its functions carry the place of its first use, which moves with the edit.
+    let methods = (cx.iface_adapters.values())
+        .flat_map(|a| cx.impls[a.impl_index as usize].methods.iter())
+        .filter_map(|&m| before.try_fn(m));
+    if methods.into_iter().any(|f| bodies.holds(&f.span)) {
+        return Err(
+            "the function is the first to need an interface at other type arguments".into(),
+        );
+    }
     cx.diags.retain(|d| {
         let at = d.labels.first().map(|l| l.span);
         !at.is_some_and(|s| bodies.holds(&s))
@@ -105,7 +114,7 @@ pub(crate) fn check<'m>(
         return Err("the edit names a generator no longer whose value others read".into());
     }
     let glue = &cx.unit_glue;
-    cx.closure_changes.retain(|d, _| !glue.contains(d));
+    (cx.closure_changes).retain(|d, _| !glue.contains(d) && !closures.contains(d));
     let mut unit: Vec<DefId> = edited.iter().map(|e| e.0).collect();
     unit.extend(cx.unit_glue.iter().copied());
     unit.extend((kept..cx.info.len()).map(|i| DefId(i as u32)));
@@ -224,7 +233,7 @@ pub(crate) fn replace(
             false => out.defs.push(Def::Fn(f)),
         }
     }
-    facts::adopt(cx, &mut out, &was.bodies);
+    facts::adopt(cx, &mut out, &was.bodies, &was.closures);
     out.types = cx.ty.table.clone();
     Ok(out)
 }

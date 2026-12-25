@@ -9,7 +9,7 @@ use velt_common::Span;
 
 use crate::body::recheck::Bodies;
 use crate::ctx::Ctx;
-use crate::hir::Program;
+use crate::hir::{DefId, Program};
 
 /// The facts of the program that the edit changed and other definitions read, if any. `done` is
 /// the kept program's context as it was finished; both were cloned from one, and the sets and
@@ -115,7 +115,7 @@ fn answers(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
 /// what they were ([`grown`]). What it says of an expression in one of the `bodies` as
 /// they were goes first: another may be there now. Destructured field by field: a new field fails to build until it is
 /// decided here.
-pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, bodies: &Bodies) {
+pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, bodies: &Bodies, gone: &[DefId]) {
     let Program {
         fn_shapes,
         super_calls,
@@ -204,7 +204,7 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, bodies: &Bodies) {
     into(fn_shapes, &cx.fn_shapes);
     super_calls.extend(cx.super_calls.iter().copied());
     into(fresh_closures, &cx.generic_fns.fresh);
-    closure_changes.retain(|d, _| !cx.unit_glue.contains(d));
+    closure_changes.retain(|d, _| !cx.unit_glue.contains(d) && !gone.contains(d));
     into(closure_changes, &cx.closure_changes);
     into(fn_wrappers, &cx.generic_fns.wrappers);
     into(decorators, &cx.decorator_uses);
