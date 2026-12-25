@@ -659,8 +659,6 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// An assignment's target: every field on the way changes (a part stored inline), except
-    /// `this.f` in a constructor. Index operands are evaluated.
     /// A pattern reads the elements of every array and tuple it takes apart, also those inside
     /// others, which no expression names.
     fn scan_pat(&mut self, p: &hir::Pat, s: &mut Scan) {
@@ -682,6 +680,8 @@ impl<'h> Cx<'h> {
         }
     }
 
+    /// An assignment's target: every field on the way changes (a part stored inline), except
+    /// `this.f` in a constructor. Index operands are evaluated.
     fn scan_place(&mut self, p: &hir::Expr, s: &mut Scan) {
         self.scan_view(p.ty, s);
         if let (K::Field { base, .. }, Some(this)) = (&p.kind, s.ctor_this) {
