@@ -253,10 +253,6 @@ pub(crate) struct Lazy {
     /// or a non-std module put a value whose members, elements or values hold one into an `any`
     /// (where a member written through the `any` converts to it)?
     record_conversion: bool,
-    /// [`Self::generic_any`] and [`Self::record_conversion`], by the conversions the code names
-    /// alone: those of a member written through an `any` need code that does (`AnyDefs::used`).
-    generic_to: bool,
-    record_to: bool,
     /// Types found to hold no record with string keys (`record_conversions::holds_string_record`):
     /// asked again for every definition whose code has them.
     no_string_record: FxHashSet<TyId>,
@@ -331,8 +327,6 @@ impl Lazy {
             user_record: false,
             generic_any: false,
             record_conversion: false,
-            generic_to: false,
-            record_to: false,
             no_string_record: FxHashSet::default(),
             record_hooks: false,
             sched_hooks: false,
@@ -519,7 +513,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
                 found.extend(hooks);
                 // They read the members of the object through `any` (std's own dynamic reads
                 // don't add the member slots, `FnCx::note_dyn_members`).
-                cx.note_hook_members();
+                cx.note_dyn_members(None);
             }
         }
         if lowers {
@@ -713,21 +707,6 @@ fn record_hooks_needed(cx: &Ctx) -> bool {
     cx.lazy.record_conversion || (cx.lazy.generic_any && cx.lazy.user_record)
 }
 
-/// May a record of the program be a view of an object: as [`record_hooks_needed`], but a value
-/// only held as `any` (one that is printed) makes none without code that uses members of an
-/// `any`. By units the walk of the program's code, whose state is its own, tells.
-pub(crate) fn makes_record_views(cx: &Ctx) -> bool {
-    let walked = cx.units_walked.as_ref().map(|w| &*w.lazy);
-    let used = cx.any.is_some_and(|a| a.used);
-    (walked.into_iter().chain([&cx.lazy])).any(|l| {
-        let (record, generic) = match used {
-            true => (l.record_conversion, l.generic_any),
-            false => (l.record_to, l.generic_to),
-        };
-        record || (generic && l.user_record)
-    })
-}
-
 #[cfg(test)]
 #[path = "lazy_std_tests.rs"]
 mod tests;
@@ -736,7 +715,7 @@ mod tests;
 crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
-        record_conversion, generic_to, record_to, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
+        record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,
