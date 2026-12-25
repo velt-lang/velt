@@ -86,8 +86,8 @@ use crate::hir::{
 use crate::ownership::validate::place_text;
 use crate::visit::{self, VisitMut};
 
-pub(crate) use runs_code::{borrowed_written, value_writes, ValueWrites};
 pub(crate) use passes::kept as passes;
+pub(crate) use runs_code::{borrowed_written, value_writes, ValueWrites};
 pub(crate) use stores::{body_stores, BodyStores};
 
 use captures::{alias_root, modifies_capture};

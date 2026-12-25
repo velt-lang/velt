@@ -18,6 +18,8 @@ pub(crate) struct StdCode {
     pub(crate) walk: Option<Walk>,
     /// The functions it names as values (`generic_fns::mark_shared_values`).
     pub(crate) refs: Option<Vec<DefId>>,
+    /// The types of what it puts in `shared(...)` (`local_async::record`).
+    pub(crate) shares: Option<Vec<TyId>>,
     /// What it replaces and runs (`exclusive::stores`).
     pub(crate) stores: Option<crate::ownership::BodyStores>,
     /// The types it writes of what it only borrows (`exclusive::runs_code`).
@@ -37,6 +39,7 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
             StdCode {
                 walk,
                 refs: crate::generic_fns::refs(cx, d),
+                shares: crate::ownership::shares(cx, d),
                 stores: crate::ownership::body_stores(cx, d),
                 borrowed: crate::ownership::borrowed_written(cx, d),
                 value_writes: crate::ownership::value_writes(cx, d),
@@ -80,5 +83,5 @@ impl Ctx<'_> {
 }
 
 super::codec::sparse::sparse! {
-    StdCode { walk, refs, stores, borrowed, value_writes, passes }
+    StdCode { walk, refs, shares, stores, borrowed, value_writes, passes }
 }

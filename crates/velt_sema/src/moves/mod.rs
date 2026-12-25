@@ -31,7 +31,7 @@ use crate::hir::{
     Capture, Def, DefId, LocalDef, LocalId, Pat, PatKind, Stmt, StmtKind, TyId, TyKind, UseMode,
 };
 use loops::LoopFlow;
-use per_fn::{check_fn, FnInput, Tables};
+use per_fn::{check_fn, FnInput, LocalFacts, Tables};
 use state::{join, Flow, MoveKind, State};
 
 struct Moves<'a> {
@@ -129,29 +129,37 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         }
     }
     let never = cx.ty.never;
-    // A finished unit's are not read (reading one of its definitions decodes it).
-    let local_tys: Vec<Vec<TyId>> = (0..cx.defs.len())
-        .map(|i| match cx.of_unit(DefId(i as u32)).then(|| &cx.defs[i]) {
-            Some(Some(Def::Fn(f))) => f.body.locals.iter().map(|l| l.ty).collect(),
-            _ => vec![],
+    // Of the unit's functions alone: a table with a place for each of std's definitions was made
+    // again in every round.
+    let of_locals: Vec<(DefId, Vec<TyId>)> = (unit.iter())
+        .filter_map(|&i| match &cx.defs[i] {
+            Some(Def::Fn(f)) => {
+                let tys = f.body.locals.iter().map(|l| l.ty).collect();
+                Some((DefId(i as u32), tys))
+            }
+            _ => None,
         })
         .collect();
-    let copy: Vec<Vec<bool>> = local_tys
-        .iter()
-        .map(|tys| tys.iter().map(|&t| cx.is_copy(t)).collect())
-        .collect();
-    let promise: Vec<Vec<bool>> = local_tys
-        .iter()
-        .map(|tys| {
-            tys.iter()
+    let mut locals: FxHashMap<DefId, LocalFacts> = (of_locals.iter())
+        .map(|(d, tys)| {
+            let copy = tys.iter().map(|&t| cx.is_copy(t)).collect();
+            let promise = (tys.iter())
                 .map(|&t| matches!(cx.ty.kind(t), TyKind::Promise(..)))
-                .collect()
+                .collect();
+            let shared = vec![];
+            let facts = LocalFacts {
+                copy,
+                promise,
+                shared,
+            };
+            (*d, facts)
         })
         .collect();
-    let shared: Vec<Vec<bool>> = local_tys
-        .into_iter()
-        .map(|tys| tys.into_iter().map(|t| cx.is_shared_value(t)).collect())
-        .collect();
+    for (d, tys) in of_locals {
+        if let Some(facts) = locals.get_mut(&d) {
+            facts.shared = tys.into_iter().map(|t| cx.is_shared_value(t)).collect();
+        }
+    }
     let mut assigned = Assigned::default();
     let writers = writers(cx, &escaping, &mut assigned);
     let (kept, keeps) = kept::kept_captures(cx, &escaping, &captures);
@@ -210,9 +218,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         cells: &cells,
         generators: &generators,
         async_captured: &async_captured,
-        shared: &shared,
-        copy: &copy,
-        promise: &promise,
+        locals: &locals,
         never,
     };
     let checked = crate::par::map(&inputs, weight, |input| check_fn(&shared_tables, input));
@@ -233,7 +239,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     drop(inputs);
     // A closure, stored or called on the spot, that assigns a variable bound by reference
     // into an element: the variable lives in a cell (`elements`, #799).
-    elements::box_element_writes(cx, (&shared, &copy), &async_captured, &mut out, &mut all);
+    elements::box_element_writes(cx, &locals, &async_captured, &mut out, &mut all);
     for (name, at, closure) in nested {
         // Nor is moving the promise out of the closure that captured it (`ownership::validate`).
         let moved_out = format!("cannot move captured variable `{name}` out of the closure");
