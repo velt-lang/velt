@@ -158,7 +158,7 @@ unit_fields! {
         throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, value_of_classes, to_primitive_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,
+        decorator_scopes, export_memo, crossing_seen, units_walk, erase_twins, without_readonly,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.
@@ -183,7 +183,7 @@ unit_fields! {
         literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,
         recursive,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
+        jsx, once_diags, poisoned, added_defs, union_written, decl_spelling,
         shared_shapes, never_seen,
     ],
 }
@@ -236,6 +236,12 @@ mod fresh {
             format!("{} {}", self.same.len(), self.wrapping.len())
         }
     }
+    impl Fresh for crate::body::expr::jsx::Runtimes {
+        fn shape(&self) -> String {
+            format!("{} {}", self.providers.shape(), self.refusals.shape())
+        }
+    }
+
     impl Fresh for crate::infer::MatchWalk {
         fn shape(&self) -> String {
             self.known.shape()
