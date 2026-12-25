@@ -69,6 +69,7 @@ impl FnCx<'_, '_> {
                     .is_some_and(hir::Nothing::has_undefined)
             {
                 true => self.cx.ty.option_of(ty, hir::Nothing::Undefined),
+                false if ty == self.cx.ty.str_ => self.group_default(rhs).unwrap_or(ty),
                 false => ty,
             };
             let ast = mk(

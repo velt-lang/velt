@@ -33,7 +33,7 @@ use velt_syntax::ast;
 
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind};
-use crate::hir::{self, ExprKind as H, LocalId, UseMode};
+use crate::hir::{self, ExprKind as H, LocalId, TyId, UseMode};
 
 /// The hidden variable that says whether another's group is missing.
 #[derive(Clone)]
@@ -148,37 +148,71 @@ impl FnCx<'_, '_> {
         rhs: &ast::Expr,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let str_ = self.cx.ty.str_;
-        if s.ty != str_ || !self.holds_group(&s) || !self.gives_text(rhs) {
+        if s.ty != self.cx.ty.str_ || !self.holds_group(&s) {
             return Err(s);
         }
-        let mut stmts = vec![];
-        let (test, value) = self.group_and_text(s, &mut stmts);
-        let value = self.share_if_place(value);
-        let other = self.expr(rhs, None, crate::body::Want::Move);
-        let e = self.if_shown(test, other, value);
-        Ok(hir::Expr {
-            span,
-            ..self.with_temps_value(stmts, e)
+        self.keeping_defaults(|this| {
+            if this.default_type(rhs) != Some(this.cx.ty.str_) {
+                return Err(s);
+            }
+            let mut stmts = vec![];
+            let (test, value) = this.group_and_text(s, &mut stmts);
+            let value = this.share_if_place(value);
+            let other = this.expr(rhs, None, crate::body::Want::Move);
+            let e = this.if_shown(test, other, value);
+            Ok(hir::Expr {
+                span,
+                ..this.with_temps_value(stmts, e)
+            })
         })
     }
 
-    /// Is `e` a text? The sides of a `??` are asked one by one: a trial of the whole would try its
-    /// right side again, twice as often at each level of `a ?? (b ?? (c ?? d))`.
-    fn gives_text(&mut self, e: &ast::Expr) -> bool {
-        let e = super::object_builtins::strip_parens(e);
-        let str_ = self.cx.ty.str_;
-        if let ast::ExprKind::Binary {
+    /// `f`, which checks a `??`: a right side in it is tried once (`default_type`).
+    pub(super) fn keeping_defaults<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let outermost = self.index_reads.defaults.is_none();
+        self.index_reads.defaults.get_or_insert_default();
+        let r = f(self);
+        if outermost {
+            self.index_reads.defaults = None;
+        }
+        r
+    }
+
+    /// The type of `rhs`, the right side of a `??`. Tried once while the outermost `??` is checked:
+    /// each level of `a ?? (b ?? (c ?? d))` would try all below it twice.
+    fn default_type(&mut self, rhs: &ast::Expr) -> Option<TyId> {
+        let known = self.index_reads.defaults.as_ref();
+        if let Some(&ty) = known.and_then(|t| t.get(&rhs.span)) {
+            return ty;
+        }
+        let ty = self.trial_type(rhs);
+        if let Some(defaults) = &mut self.index_reads.defaults {
+            defaults.insert(rhs.span, ty);
+        }
+        ty
+    }
+
+    /// The type of `m[1] ?? rhs` where `rhs` is `mo ?? d` of a variable that holds a group, and `d`
+    /// may be missing: the variable is a `string`, the default is not.
+    pub(super) fn group_default(&mut self, rhs: &ast::Expr) -> Option<TyId> {
+        let ast::ExprKind::Binary {
             op: ast::BinaryOp::Nullish,
             lhs,
-            rhs,
-        } = &e.kind
-        {
-            let left = self.trial_type(lhs);
-            let text = left.is_some_and(|t| t == str_ || self.present_payload(t) == Some(str_));
-            return text && self.gives_text(rhs);
+            ..
+        } = &super::object_builtins::strip_parens(rhs).kind
+        else {
+            return None;
+        };
+        let ast::ExprKind::Ident(name) = &super::object_builtins::strip_parens(lhs).kind else {
+            return None;
+        };
+        let mut scopes = self.f.scopes.iter().rev();
+        let local = scopes.find_map(|s| s.names.get(name.name.as_str()).copied())?;
+        if !self.f.group_flags.contains_key(&local) {
+            return None;
         }
-        self.trial_type(e) == Some(str_)
+        let ty = self.default_type(rhs)?;
+        (self.present_payload(ty) == Some(self.cx.ty.str_)).then_some(ty)
     }
 
     /// Whether `h`, which holds a group ([`holds_group`](Self::holds_group)), is missing, and its text,
