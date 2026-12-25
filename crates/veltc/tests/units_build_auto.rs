@@ -342,3 +342,67 @@ fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
     assert_eq!(units(), made);
     assert!(started_from_unit());
 }
+
+/// A program with `get message()` on a class extending `Error` is one std's unit can't serve,
+/// which is told from its source: the unit isn't read for it, by a build nor by a check, also
+/// where the class is in another module or its base is. Any other error class, and other classes
+/// with such a getter, still start from the unit.
+#[test]
+fn a_program_with_a_message_getter_of_an_error_does_not_read_the_unit() {
+    let tmp = test_dir::TestDir::new();
+    let (dir, disk) = (tmp.path(), tmp.path().join("units"));
+    let made = velt(&["cache", "warm"], dir, &disk).output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let run = |command: &str, env: &[(&str, &str)]| {
+        let mut cmd = velt(&[command, "main.velt"], dir, &disk);
+        let out = cmd.envs(env.iter().copied()).output().unwrap();
+        let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
+        assert!(out.status.success(), "{env:?}: {}", text(out.stderr));
+        (text(out.stdout), text(out.stderr))
+    };
+    let getter = "  get message(): string {\n    return \"got\";\n  }\n";
+    let throws = "await sleep(1);\ntry {\n  throw new E();\n} catch (e) {\n  \
+                  console.log((e as Error).message, String(e));\n}\n";
+    let own = format!("class E extends Error {{\n{getter}}}\n{throws}");
+    let base = "export class Base extends Error {}\n";
+    let of_import = format!(
+        "import {{ Base as B }} from \"./other\";\nclass E extends B {{\n{getter}}}\n{throws}"
+    );
+    let imported = format!("import {{ E }} from \"./other\";\n{throws}");
+    let exported = format!("export class E extends Error {{\n{getter}}}\n");
+    let say = [("VELT_UNITS_SAY", "1")];
+    let auto = [("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "auto")];
+    let whole = [("VELT_UNITS", "off")];
+    for (main, other) in [
+        (&own, base),
+        (&of_import, base),
+        (&imported, exported.as_str()),
+    ] {
+        std::fs::write(dir.join("main.velt"), main).unwrap();
+        std::fs::write(dir.join("other.velt"), other).unwrap();
+        let (out, said) = run("run", &say);
+        assert_eq!(out, "got Error: got\n", "{main}");
+        let why = "`get message()` on a class extending `Error`";
+        assert!(
+            !said.contains(LOADED) && said.contains(why),
+            "{main}\n{said}"
+        );
+        assert_eq!(run("run", &[]), (out.clone(), String::new()), "{main}");
+        assert_eq!(run("run", &whole).0, out, "{main}");
+        let (_, said) = run("check", &auto);
+        assert!(!said.contains(LOADED) && said.contains(why), "{said}");
+    }
+
+    let plain = format!("class E extends Error {{\n  code: number = 1;\n}}\n{throws}");
+    let message = format!(
+        "class Base {{}}\nclass Chat extends Base {{\n{getter}}}\n\
+         await sleep(1);\nconsole.log(new Chat().message);\n"
+    );
+    for (main, prints) in [(plain, " Error\n"), (message, "got\n")] {
+        std::fs::write(dir.join("main.velt"), &main).unwrap();
+        let (out, said) = run("run", &say);
+        assert_eq!(out, prints, "{main}");
+        assert!(said.contains(LOADED), "{main}\n{said}");
+        assert_eq!(run("run", &whole).0, out, "{main}");
+    }
+}
