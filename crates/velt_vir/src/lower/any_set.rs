@@ -220,6 +220,7 @@ impl FnLower<'_, '_> {
         if self.is_proxy(ty) {
             return self.proxy_set_body(data, ProxyKey::Str(key), v, ty);
         }
+        self.class_static_set(data, key, v, ty);
         if self.fn_props(ty) {
             return self.fn_prop_set(data, key, v, ty);
         }
