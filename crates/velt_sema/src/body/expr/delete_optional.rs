@@ -90,11 +90,11 @@ impl FnCx<'_, '_> {
             }
         }
         self.note_deleted(Some(t), &name);
-        if self.keys_of_object(t) {
-            return Some(self.delete_of_object(operand, object, (&name, t), span));
-        }
         if !is_path(object) && self.may_be_typed_proxy(t) {
             return self.delete_from_value(operand, object, key, span);
+        }
+        if self.keys_of_object(t) {
+            return Some(self.delete_of_object(operand, object, (&name, t), span));
         }
         Some(self.delete_assigned(operand, object, (&name, t), span))
     }
