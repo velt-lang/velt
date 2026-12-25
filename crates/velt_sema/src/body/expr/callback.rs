@@ -335,27 +335,6 @@ impl FnCx<'_, '_> {
         Callee::Value(self.callback_value(arg), None)
     }
 
-    /// The arrow the module constant `d` holds, if it is one, also by another's name (`const g = f`).
-    pub(super) fn global_closure_const(&self, mut d: DefId) -> Option<DefId> {
-        // Constants that name each other in a cycle hold nothing.
-        for _ in 0..16 {
-            let mut init = self.cx.global(d).filter(|g| !g.mutable)?.init.as_ref()?;
-            while let H::Call {
-                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
-                args,
-            } = &init.kind
-            {
-                init = args.first()?;
-            }
-            match init.kind {
-                H::Closure(c) => return Some(c),
-                H::Global(next) => d = next,
-                _ => return None,
-            }
-        }
-        None
-    }
-
     /// The function value `arg` names, read once for a wrapper: a variable still used
     /// afterwards passes a copy (JS shares the function).
     pub(super) fn callback_value(&mut self, arg: &ast::Expr) -> hir::Expr {
