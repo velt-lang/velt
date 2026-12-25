@@ -57,6 +57,8 @@ export const MAP_LIVE_AT = Symbol("mapLiveAt");
 export const MAP_STEP = Symbol("mapStep");
 /** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
+/** `Map`: `set(key, value)`, and whether it added the key. */
+export const MAP_ADDED = Symbol("mapAdded");
 /** `Map`: the value of a key known to be present. */
 export const MAP_AT = Symbol("mapAt");
 /** `Map`: marks a record's map (`NULL_PROTO`, `DEFINES` of `velt/lang/map/layout`). */

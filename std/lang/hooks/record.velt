@@ -97,13 +97,16 @@ export function arrayIndex(s: string): i64 {
   return v <= 4294967294 ? v : -1;
 }
 
-/** Whether `s` starts with a digit, as every array index does. */
-export function startsWithDigit(s: string): bool {
+/**
+ * Whether `s` names an array index (`arrayIndex`). Its first byte is tested by itself: most keys
+ * end there, and of a constant key that test is no code.
+ */
+export function isArrayIndex(s: string): bool {
   if (strByteLen(s) == 0) {
     return false;
   }
   const c = strByteAt(s, 0);
-  return c >= 48 && c <= 57;
+  return c >= 48 && c <= 57 && arrayIndex(s) >= 0;
 }
 
 /**

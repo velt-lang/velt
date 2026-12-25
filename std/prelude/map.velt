@@ -15,6 +15,7 @@ import {
 } from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
+  MAP_ADDED,
   MAP_AT,
   MAP_CURSOR,
   MAP_ENTRY_AT,
@@ -125,14 +126,20 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * Inserts or replaces (a replaced entry keeps its key and position, as in JS); returns the map.
    */
   set(key: K, value: V): this {
+    this[MAP_ADDED](key, value);
+    return this;
+  }
+
+  /** `set(key, value)`: whether it added the key (a record asks: it may be an array index). */
+  [MAP_ADDED](key: K, value: V): bool {
     const p = hash(key) * (holdsString(key) ? FIB : this.secret);
     const e = this.lookup(key, p);
     if (e >= 0) {
       this.entryValues[e as usize] = value;
-      return this;
+      return false;
     }
     mapAppend(this, key, value, p, e);
-    return this;
+    return true;
   }
 
   /**
