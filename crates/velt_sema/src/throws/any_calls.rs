@@ -145,8 +145,7 @@ impl FnCx<'_, '_> {
             // compiles as it does there.
             // So is it in a function or a `try` whose calls through `any` are off
             // (`throws::any_call_fns`).
-            let kept =
-                (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here();
+            let kept = self.any_errors_kept();
             let off = self.cx.fn_sites.seeds.any_calls_off;
             if !off && !kept && self.cx.any_type().is_some() {
                 // One source per list: a body's calls through `any` throw the same `any`, or
@@ -161,6 +160,12 @@ impl FnCx<'_, '_> {
             }
         }
         self.any_op(i, args, ty, span)
+    }
+
+    /// Do the errors of calls through `any` stay in what is being checked: a closure whose function
+    /// type can take none, or a function or `try` where such calls are off?
+    pub(crate) fn any_errors_kept(&self) -> bool {
+        (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here()
     }
 
     /// Does the error type `t` a closure is checked against leave out `any` (a function type
@@ -258,9 +263,13 @@ impl Ctx<'_> {
     /// declaration: a `catch` around the sort takes it, as in JavaScript (#4505), where
     /// stopping the reads (`throws::tdz_stops`) would end the program.
     pub(crate) fn any_sort_found(&mut self, span: Span, m: TyId) -> bool {
-        if !self.sort_error(m) {
-            return false;
-        }
+        self.sort_error(m) && self.throwing_sort_found(span)
+    }
+
+    /// The comparator at `span` of a sort that sorts as before throws an error a `catch` around
+    /// the sort takes in JavaScript: checked again as [`Self::any_sort_found`] says, whatever the
+    /// error. True when so.
+    pub(crate) fn throwing_sort_found(&mut self, span: Span) -> bool {
         let sites = &mut self.fn_sites;
         if sites.is_last() || !sites.sort_cmps.contains(&span) {
             return false;
