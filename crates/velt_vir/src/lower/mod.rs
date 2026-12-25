@@ -331,6 +331,7 @@ mod tables;
 mod takes_out;
 mod tell;
 mod template;
+mod text_errors;
 mod this_fn;
 mod thread_local;
 mod thrown_value;

@@ -40,7 +40,7 @@ impl Ctx<'_> {
         };
         let never = self.ty.never;
         // An error-set variable is what it holds in the next check (`seed_site_with`).
-        let known = throws != never && !self.mentions_err_var(throws);
+        let known = !self.no_errors(throws) && !self.mentions_err_var(throws);
         if known && Some(throws) != self.any_type() {
             return false;
         }
@@ -56,7 +56,7 @@ impl Ctx<'_> {
             taken &= site.is_some_and(|s| self.seed_site_with(s, e));
         }
         // Not taken: a promise that rejects converts through `any` below, one more error can't.
-        taken || throws == never
+        taken || self.no_errors(throws)
     }
 
     /// Does a promise of type `from`, a method's result, convert through `any` to the promise

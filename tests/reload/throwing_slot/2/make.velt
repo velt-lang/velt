@@ -1,0 +1,18 @@
+import type { Load } from "./main";
+
+function check(n: number): number {
+  if (n > 1) {
+    throw new RangeError("two " + n);
+  }
+  return n * 10;
+}
+
+class Second implements Load {
+  load(n: number): Promise<number> {
+    return Promise.resolve(check(n));
+  }
+}
+
+export function make(): Load {
+  return new Second();
+}

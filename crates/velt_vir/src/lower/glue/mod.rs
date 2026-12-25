@@ -22,7 +22,7 @@
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
 //! | ObjFormat | `(buf: ptr, obj: ptr, depth: u32)` | append `Name { field: value, … }`        |
-//! | ObjToString | `(buf: ptr, obj: ptr, default: bool) -> bool` | append `String(obj)` through the class's `valueOf()` (hint `"default"`) or `toString()`; false: nothing written (hooks.rs) |
+//! | ObjToString | `(buf: ptr, obj: ptr, default: bool, err: ptr) -> u8` | append `String(obj)` through the class's `valueOf()` (hint `"default"`) or `toString()`; 0: nothing written, 2: threw, the error in `*err` (hooks.rs) |
 //! | DynDrop/DynClone/DynFormat | as Obj*, on the data pointer of an interface value |
 //! | DynShare  | `(data: ptr) -> ptr`               | data of another reference (share.rs)     |
 //! | Transfer  | `(p: ptr)`                         | make `*p` safe for another thread, in place (transfer.rs) |
@@ -38,7 +38,7 @@
 //! | ProxyGetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet, or `false` with what the trap threw at `err` (proxy_routed.rs) |
 //! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
-//! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
+//! | JsText    | `(p: ptr, buf: ptr, err: ptr) -> bool` | append `String(*p)` of an array that may hold itself; true: threw, the error in `*err` (template/js_list.rs) |
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
 //! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
@@ -525,8 +525,8 @@ impl Glue {
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
             Glue::AnyNumberError | Glue::Uncaught | Glue::CallPlain => (vec![Ptr], Unit),
-            Glue::JsText => (vec![Ptr, Ptr], Unit),
-            Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
+            Glue::JsText => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::ObjToString => (vec![Ptr, Ptr, Bool, Ptr], U8),
         }
     }
 }
@@ -564,7 +564,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::KeptCopy => lw.kept_copy_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
             Glue::ObjFormat => lw.obj_format_body(a(0), args[1], a(2), ty),
-            Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], a(2), ty),
+            Glue::ObjToString => lw.obj_to_string_body(a(0), args[1], (a(2), a(3)), ty),
             Glue::DynDrop => lw.dyn_drop_body(args[0], ty),
             Glue::DynClone => lw.dyn_clone_body(args[0], ty),
             Glue::DynFormat => lw.dyn_format_body(a(0), args[1], a(2), ty),
@@ -652,7 +652,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
             Glue::AnyElements => lw.any_elements_body([args[0], args[1], args[2], args[3]], ty),
             Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], ty),
-            Glue::JsText => lw.js_text_body(args[0], a(1), ty),
+            Glue::JsText => lw.js_text_body(args[0], (a(1), a(2)), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
             Glue::CellRelease => {
                 // As drop glue: `p` is a slot holding the cell (std's deferred releases).

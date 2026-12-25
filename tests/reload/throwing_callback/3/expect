@@ -1,0 +1,3 @@
+action: swap
+get /1: sum 104 4,4
+get /9: caught three 9

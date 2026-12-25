@@ -20,15 +20,12 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 pub(super) const RETURN_THREW: i128 = 3;
 
 impl FnLower<'_, '_> {
-    /// May closing an instance of the generator `def`, of the type `gty`, throw?
-    fn close_throws(&mut self, def: DefId, gty: TyId) -> bool {
+    /// May something throw while the generator `def` is closed, whether the generator takes it
+    /// itself or hands it on?
+    fn close_throws(&mut self, def: DefId) -> bool {
         let f = self.cx.fn_def(def);
-        if f.is_async || !f.is_generator {
-            return false;
-        }
-        let e = self.cx.gen_value_args(gty).1;
-        self.cx.error_ty(Some(e)).is_some()
-            && self.cx.value_throws(gty)
+        !f.is_async
+            && f.is_generator
             && can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block)
     }
 
@@ -39,12 +36,31 @@ impl FnLower<'_, '_> {
         cond: &hir::Expr,
         lower: impl FnOnce(&mut Self),
     ) {
-        let Some(fin) = self.close_of_loop(cond) else {
+        let fin = match self.delegates() {
+            true => None,
+            false => self.close_of_loop(cond),
+        };
+        let Some(fin) = fin else {
             return lower(self);
         };
         self.push_scope(ScopeKind::Finally(Some(Rc::new(fin))));
         lower(self);
         self.pop_scope();
+    }
+
+    /// Is this in the `finally` sema writes around the loop of a `yield*` (velt_sema
+    /// `delegate_closing`), which closes the generator itself and tells how that ended?
+    fn delegates(&self) -> bool {
+        let fin = (self.scopes.iter().rev()).find_map(|s| match &s.kind {
+            ScopeKind::Finally(fin) => Some(fin),
+            _ => None,
+        });
+        let Some(Some(b)) = fin else { return false };
+        matches!(b.stmts.as_slice(), [hir::Stmt { kind: hir::StmtKind::If { cond, .. }, .. }]
+            if matches!(&cond.kind, hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(Intrinsic::GeneratorClosing),
+                args,
+            } if args.is_empty()))
     }
 
     fn close_of_loop(&mut self, cond: &hir::Expr) -> Option<hir::Block> {
@@ -62,8 +78,7 @@ impl FnLower<'_, '_> {
         let info = &self.info[l.0 as usize];
         // (`gen_object`: a generator that loops over a call of itself.)
         let def = info.gen.as_ref().map(|gen| gen.def).or(info.gen_object)?;
-        let gty = self.sub(g.ty);
-        if !self.close_throws(def, gty) {
+        if !self.close_throws(def) {
             return None;
         }
         let ty = self.cx.intern(TyKind::Int(hir::IntTy::U32));
@@ -112,6 +127,74 @@ impl FnLower<'_, '_> {
             false => self.route_error(err, e),
         }
         self.switch_to(ok_bb);
+    }
+
+    /// After the poll of the drop of `def`, a generator's whose state is at `state`, gave `r`: what
+    /// its `finally` threw goes, as nobody waits for it.
+    pub(super) fn drop_close_error(&mut self, def: DefId, state: vir::Local, r: vir::Local) {
+        let f = self.cx.fn_def(def);
+        if !f.is_generator || !can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block) {
+            return;
+        }
+        let code = GEN_THREW + i128::from(f.is_async);
+        let r = Operand::Copy(Place::local(r));
+        let threw = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, r, cint(code, Ty::U32)));
+        let (err, ok) = (self.new_block(), self.new_block());
+        self.branch(threw, err, ok);
+        self.switch_to(err);
+        self.drop_thrown(def, state);
+        self.goto(ok);
+        self.switch_to(ok);
+    }
+
+    /// Drops the error in the result slot of `def`'s state at `state`, this function's instance.
+    fn drop_thrown(&mut self, def: DefId, state: vir::Local) {
+        let targs = self.targs.clone();
+        let (t, e) = self.cx.gen_args(self.cx.fn_def(def), &targs);
+        if let Some(e) = self.cx.error_ty(Some(e)) {
+            let at = self.gen_error_slot(Operand::Copy(Place::local(state)), (t, e));
+            self.drop_glue(at, e);
+        }
+    }
+
+    /// Is `fin` the `finally` block of a loop over an iterator, which calls its `return()` (sema
+    /// for_iter.rs: `if (<open>) { <iterator>.return(); }`)?
+    pub(in crate::lower) fn closes_iterator(&self, fin: &hir::Block) -> bool {
+        let [hir::Stmt {
+            kind: hir::StmtKind::If { cond, .. },
+            ..
+        }] = fin.stmts.as_slice()
+        else {
+            return false;
+        };
+        let (hir::ExprKind::Local(l, _), Some(def)) = (&cond.kind, self.cx.cur_def) else {
+            return false;
+        };
+        match self.cx.hir.def(def) {
+            hir::Def::Fn(f) => {
+                (f.body.locals.get(l.0 as usize)).is_some_and(|l| l.name.starts_with("<open@"))
+            }
+            _ => false,
+        }
+    }
+
+    /// Lowers `lower`; with `quiet` an error thrown in it is dropped and what follows it goes on:
+    /// where an error leaves a loop, what closing its iterator throws doesn't replace it.
+    pub(in crate::lower) fn losing_errors(&mut self, quiet: bool, lower: impl FnOnce(&mut Self)) {
+        let Some(ty) = (self.cx.hir.types().one_error).filter(|_| quiet && !self.dead()) else {
+            return lower(self);
+        };
+        let vt = self.cx.ty(ty);
+        let slot = self.new_local(vt, Some("lost".into()));
+        let (handler, after) = (self.new_block(), self.new_block());
+        self.push_scope(ScopeKind::Try { handler, slot, ty });
+        lower(self);
+        self.pop_scope();
+        self.goto(after);
+        self.switch_to(handler);
+        self.drop_glue(Place::local(slot), ty);
+        self.goto(after);
+        self.switch_to(after);
     }
 
     /// [`Work::GenReturn`]: `f$return(state, cx) -> u32`, `cx` what it polls with
@@ -194,6 +277,21 @@ impl FnLower<'_, '_> {
         let (err, closed) = (lw.new_block(), lw.new_block());
         lw.branch(threw, err, closed);
         lw.switch_to(err);
+        // Its drop has nobody to give the error to.
+        let dropped = lw.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(how)),
+                cint(0, Ty::Ptr),
+            ),
+        );
+        let (lost, given) = (lw.new_block(), lw.new_block());
+        lw.branch(dropped, lost, given);
+        lw.switch_to(lost);
+        lw.drop_thrown(def, st);
+        lw.goto(closed);
+        lw.switch_to(given);
         lw.terminate(Terminator::Return(cint(RETURN_THREW, Ty::U32)));
         lw.switch_to(closed);
         lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));

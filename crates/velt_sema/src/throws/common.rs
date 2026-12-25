@@ -356,7 +356,7 @@ impl Ctx<'_> {
     }
 
     /// `hir::Program::named_errors`.
-    pub(crate) fn hook_errors(&mut self) -> std::collections::HashMap<DefId, TyId> {
+    pub(crate) fn hook_errors(&mut self) -> rustc_hash::FxHashMap<DefId, TyId> {
         if !common().types || self.lazy.on {
             return Default::default();
         }
