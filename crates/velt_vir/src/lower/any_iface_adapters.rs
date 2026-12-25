@@ -24,7 +24,11 @@ impl Cx<'_> {
     /// interface type it wraps: `from`'s arguments where `to`'s are dynamic, the others equal.
     /// `None` when the arguments differ elsewhere or one is a type the adapter's slots cannot
     /// box (a promise, `void`). No value is a `never`.
-    pub(super) fn adapter_instance(&mut self, (k, d): (u32, DefId), from: &[TyId]) -> Option<(TyId, TyId)> {
+    pub(super) fn adapter_instance(
+        &mut self,
+        (k, d): (u32, DefId),
+        from: &[TyId],
+    ) -> Option<(TyId, TyId)> {
         let imp = &self.hir.imp(k);
         let (iface, to) = (imp.iface, imp.iface_args.clone());
         let inner = self.adt_def(d).fields[0].ty;
