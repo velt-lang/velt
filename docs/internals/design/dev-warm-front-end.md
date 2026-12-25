@@ -120,15 +120,17 @@ after an edit may be larger than a first build of the same source. Two things ca
   and tables, with debug information), and the cycle collector, 60 to 70 KB, when no class forms a
   cycle any more. A program of 375 KB became 446, and one whose 30 classes and interfaces all
   lose their only sharing 584 instead of 440.
-- **A part of std for `any`.** Where a program held functions as `any` and wrote an object through one, and
-  neither is left, 1,690 KB was built instead of 688, and later builds took 15 to 20% longer.
+- **A part of std, or copies of functions.** Where a program held functions as `any` and wrote an object through one, and
+  neither is left, 1,690 KB was built instead of 688, and later builds took 15 to 20% longer. An
+  `RwLock` is alike: the functions built for its readers (`_K`) stay after the last one, 81 to 348 KB in four
+  programs (22 to 35%).
 
 These are measured cases, not a limit. (`crates/veltc/tests/last_counted.rs` holds a program of its
 own, which keeps the collector, to 5% over sixty edits.) So both have an end:
 
 - When the program's own code no longer does something with `any` that it did in the last build
   (`Cx::asks`: writes, calls, `in`, keys, functions held as `any` and so on), or nothing asks any more for a
-  flag that something asked for then, no start is kept: the next build lowers from nothing. The part of std stays for
+  flag that something asked for then, or the last `RwLock` is gone, no start is kept: the next build lowers from nothing. The part of std stays for
   that one build. Another name read or called through `any` doesn't count.
 - After 50 builds that started from another one, the next lowers from nothing, and at once when 10% more is
   counted than the last build from nothing counted. That second rule only stops growth: what the
