@@ -31,7 +31,7 @@ crate::units::codec::structs! {
         asked, passes, by, widened, refused,
     }
     RecordViews {
-        expected, made, held, written,
+        expected, made, generic, held, written,
     }
     AnyNow {
         live, dead, held, tried, flagged, deciding, unclear,
