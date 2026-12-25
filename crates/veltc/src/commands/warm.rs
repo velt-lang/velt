@@ -19,8 +19,8 @@
 //! whose cache goes with the runner, and when `$VELT_CACHE_WARM` is `off`.
 //!
 //! It first makes std's unit on disk for the std it finds (velt_sema `units`, #2943), in the build
-//! cache or `VELT_UNITS_DISK`, which with `VELT_UNITS=auto` checks, and builds of
-//! programs with async code, start from (`units_lowering::load`). A build that finds none doesn't make it: it is a whole-program build
+//! cache or `VELT_UNITS_DISK`, which debug builds of programs with async code start from
+//! (`units_lowering::load`). A build that finds none doesn't make it: it is a whole-program build
 //! instead. `VELT_UNITS=off` makes none. Made whether or not the build cache is warm:
 //! an edit of std needs a unit of its own.
 
@@ -45,9 +45,12 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         eprintln!("velt: the build cache is off ($VELT_BUILD_CACHE): nothing to warm");
         return Ok(());
     };
-    if !background {
-        make_std_known();
+    // Also with a warm cache: std's unit may be gone, or be another std's, which only the
+    // warm-up itself looks at. It ends at once when nothing is missing.
+    if background {
+        return start_in_background();
     }
+    make_std_known();
     let Some(dir) = warm_dir() else {
         return Err("no warm-up programs: this velt has no share/velt/warm/".into());
     };
@@ -56,9 +59,6 @@ pub fn warm_command(background: bool) -> Result<(), String> {
     if marker.is_file() {
         eprintln!("velt: the build cache is warm for this velt already");
         return Ok(());
-    }
-    if background {
-        return start_in_background();
     }
     std::fs::create_dir_all(marker.parent().unwrap_or(&root))
         .map_err(|e| format!("cannot create `{}`: {e}", root.display()))?;
