@@ -18,6 +18,7 @@ use velt_syntax::visit::{self, Visit};
 
 use super::object_builtins::strip_parens;
 use crate::body::FnCx;
+use crate::ctx::Ctx;
 use crate::hir::TyId;
 
 /// The array methods that put a value in.
@@ -31,13 +32,33 @@ impl FnCx<'_, '_> {
             return false;
         }
         if !self.cx.written_literals.contains_key(&m) {
-            let mut found = Found::default();
-            visit::walk_module(&self.cx.modules[m].ast, &mut found);
-            let spans = found.literals();
+            let spans = literals_of(&self.cx.modules[m].ast);
             self.cx.written_literals.insert(m, spans);
         }
         self.cx.written_literals[&m].contains(&span)
     }
+}
+
+/// The array literals of `module` whose elements it may write through `any`.
+fn literals_of(module: &ast::Module) -> FxHashSet<Span> {
+    let mut found = Found::default();
+    visit::walk_module(module, &mut found);
+    found.literals()
+}
+
+/// Finds the literals of module `m` again, where a reload put an edited module in its place:
+/// bodies that were at `old` are at `new` now. False when a literal elsewhere is now one of
+/// these, or no longer: the body that has it, which the edit left alone, was checked as before.
+pub(crate) fn found_again(cx: &mut Ctx, m: usize, old: &[Span], new: &[Span]) -> bool {
+    let Some(before) = cx.written_literals.remove(&m) else {
+        return true;
+    };
+    let now = literals_of(&cx.modules[m].ast);
+    let within = |s: &Span, bodies: &[Span]| bodies.iter().any(|b| b.lo <= s.lo && s.hi <= b.hi);
+    let same = before.iter().all(|s| within(s, old) || now.contains(s))
+        && now.iter().all(|s| within(s, new) || before.contains(s));
+    cx.written_literals.insert(m, now);
+    same
 }
 
 /// What holds an array: the variable or the member of that name.

@@ -165,6 +165,8 @@ impl Differential {
         self.last = warm.debug_kept.take().map(|k| (program.clone(), k));
         self.last_own = Some(Snapshot::of_build(&warm, &self.opts.input));
         let mut cold = Session::new();
+        // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
+        cold.keep_lowering = true;
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
         let built = driver::compile_for_jit(&mut cold, &self.opts);
         let diags = cold.render_diagnostics();
@@ -174,10 +176,16 @@ impl Differential {
             warm_diags, diags,
             "{files:?}: the warm diagnostics, then the cold ones"
         );
+        let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
+            .then(|| (program.to_string(), built.to_string()));
         let (warm, cold) = (comparable(program), comparable(built));
         if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
                 let dir = std::path::PathBuf::from(dir);
+                if let Some((w, c)) = &whole {
+                    std::fs::write(dir.join("warm.whole.vir"), w).expect("written");
+                    std::fs::write(dir.join("cold.whole.vir"), c).expect("written");
+                }
                 std::fs::write(dir.join("warm.vir"), &warm).expect("written");
                 std::fs::write(dir.join("cold.vir"), &cold).expect("written");
             }
@@ -274,6 +282,60 @@ function later(): Promise<number> {
 fn a_body_edit_reaching_std_code_first_refuses() {
     for (src, from, to) in FIRST_STD_USES {
         refused(&edit(src, from, to), "std");
+    }
+}
+
+/// Which array literals an `any` writes later is told from the module's text, by where they are
+/// in it: found again when an edit moves them, and an edit that changes it for a literal
+/// elsewhere refuses, as the body with that literal was checked before.
+#[test]
+fn arrays_written_through_any_are_found_again() {
+    let moved = "function main() { console.log(\"a\"); const d: any = [1]; d.push(\"x\"); console.log(d); }\n";
+    let out = edit(moved, "\"a\"", "\"abc\"");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+    let elsewhere = "function make(): any { const d: any = [1]; return d; }
+const first: any = [make()];
+function main() { const d: any = make(); first.push(1); console.log(d.length); }
+";
+    refused(
+        &edit(
+            elsewhere,
+            "console.log(d.length)",
+            "d.push(\"x\"); console.log(d)",
+        ),
+        "written through `any`",
+    );
+}
+
+/// A type declared in a function is a definition its body's first check made: an edit that changes
+/// one, or moves it, refuses, and one after it reloads.
+#[test]
+fn an_edit_of_a_type_declared_in_a_function_refuses() {
+    for (types, from, to) in [
+        ("class W { i = 1; } const n = new W().i;", "i = 1", "i = 2"),
+        (
+            "const W = class { i = 1; }; const n = new W().i;",
+            "i = 1",
+            "i = 2",
+        ),
+        (
+            "enum E { A = 1, B } const n = E.B as number;",
+            "A = 1",
+            "A = 4",
+        ),
+        (
+            "console.log(\"a\"); class W { i = 1; } const n = new W().i;",
+            "\"a\"",
+            "\"ab\"",
+        ),
+    ] {
+        let src = format!("function main() {{ {types} console.log(n, \"end\"); }}\n");
+        refused(
+            &edit(&src, from, to),
+            "a type declared in the body of `main`",
+        );
+        let out = edit(&src, "\"end\"", "\"END\"");
+        assert!(matches!(out[0], Reload::Warm), "{src}: {out:?}");
     }
 }
 

@@ -85,26 +85,24 @@ pub(super) fn mutate(src: &str, rng: &mut Rng) -> Option<String> {
             let n: u64 = text[s..e].parse().ok()?;
             let new = match rng.below(3) {
                 0 => (n % 9 + 1 + n / 10 * 10).to_string(),
-                1 => (n + 1).to_string(),
-                _ => (n * 10 + 7).to_string(),
+                1 => n.checked_add(1)?.to_string(),
+                _ => n.checked_mul(10)?.checked_add(7)?.to_string(),
             };
             (s, e, new)
         }
         _ if !strings.is_empty() => {
             let (s, e) = strings[rng.below(strings.len())];
+            let last = text[s..e].char_indices().last().map_or(s, |(i, _)| s + i);
             let new = match rng.below(2) {
-                0 => format!("{}Z", &text[s..e - 1]),
+                0 => format!("{}Z", &text[s..last]),
                 _ => format!("{}!", &text[s..e]),
             };
             (s, e, new)
         }
         _ => return None,
     };
-    Some(format!(
-        "{}{}{}{}",
-        &src[..lo],
-        &text[..s],
-        new,
-        &src[lo + e..]
-    ))
+    let out = format!("{}{}{}{}", &src[..lo], &text[..s], new, &src[lo + e..]);
+    // A quote inside a template or a regex is no string's: such an edit may not parse.
+    let (_, diags) = velt_syntax::parse_file(velt_common::FileId(0), &out);
+    (!diags.iter().any(velt_common::Diagnostic::is_error)).then_some(out)
 }

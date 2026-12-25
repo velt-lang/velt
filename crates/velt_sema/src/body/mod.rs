@@ -187,6 +187,7 @@ pub(crate) use driver::{
     check_bodies, ensure_body, ensure_global, finish_bodies, holds_promise_by_value, printable,
     promise_in_state,
 };
+pub(crate) use expr::arrays_written_again;
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;

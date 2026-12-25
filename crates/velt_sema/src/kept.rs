@@ -32,7 +32,9 @@ use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 pub(crate) use crate::kept_reload::Facts;
-use crate::kept_reload::{decl_at, decl_path, find_decl, hash_of, others_stay, signature};
+use crate::kept_reload::{
+    decl_at, decl_path, find_decl, hash_of, others_stay, same_local_types, signature,
+};
 use crate::std_load::StdLoads;
 use crate::SourceModule;
 
@@ -487,6 +489,9 @@ impl KeptCheck {
                     .filter(|n| n.path == cx.modules[m].path)
                     .ok_or("the modules moved")?;
                 let decl = decl_at(&new.ast, at).ok_or("not found in the edited module")?;
+                if !same_local_types(old, decl) {
+                    return Err(format!("a type declared in the body of `{name}`"));
+                }
                 defs.push((def, m, at, decl));
             }
             let mut edited_modules: Vec<usize> = defs.iter().map(|&(_, m, _, _)| m).collect();
@@ -526,6 +531,23 @@ impl KeptCheck {
                 // SAFETY: the clone, and every definition it makes from this module, lives only
                 // until this closure returns; `modules` outlives the call.
                 cx.modules[m] = unsafe { &*(&modules[m] as *const SourceModule) };
+            }
+            // What was read of a module's text by where it is there.
+            for &m in &edited_modules {
+                cx.decorator_scopes.borrow_mut().remove(&m);
+                let of = || defs.iter().filter(move |d| d.1 == m);
+                let old: Vec<_> = of()
+                    .filter_map(|&(d, ..)| match cx.fn_info(d).source.get() {
+                        Some(crate::defs::FnSource::Decl(f)) => Some(f.body.span),
+                        _ => None,
+                    })
+                    .collect();
+                let new: Vec<_> = of().map(|d| d.3.body.span).collect();
+                if !crate::body::arrays_written_again(&mut cx, m, &old, &new) {
+                    return Err(
+                        "the edit changes which arrays elsewhere are written through `any`".into(),
+                    );
+                }
             }
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
             let decls: Vec<(DefId, &'static velt_syntax::ast::FnDecl)> = (defs.iter())

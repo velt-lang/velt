@@ -204,6 +204,26 @@ pub(crate) fn others_stay(
         })
 }
 
+/// Are the types declared in the body of `old` (classes, enums, interfaces; a class expression is
+/// one too) the same in `new`'s, where they were? Each is a definition the first check of the body
+/// made, which a second check finds again and uses as it is, its initializers with it.
+pub(crate) fn same_local_types(old: &ast::FnDecl, new: &ast::FnDecl) -> bool {
+    struct Types(Vec<u64>);
+    impl<'a> velt_syntax::visit::Visit<'a> for Types {
+        fn item(&mut self, item: &'a ast::Item) {
+            if !matches!(item.kind, ItemKind::Function(_)) {
+                self.0.push(hash_of(item));
+            }
+        }
+    }
+    let of = |f: &ast::FnDecl| {
+        let mut found = Types(vec![]);
+        velt_syntax::visit::walk_fn(f, &mut found);
+        found.0
+    };
+    of(old) == of(new)
+}
+
 /// What other bodies' checks read of a function that its own body can change: its result type
 /// when inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which
 /// decides whether a caller's `catch` can be reached. (Its parameters' modes and the rest come

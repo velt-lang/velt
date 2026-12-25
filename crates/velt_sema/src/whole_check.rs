@@ -476,6 +476,10 @@ fn check_renaming(
             vec(branded),
             vec(inits),
             (
+                copied.as_ref().map(|c| c.modules.as_ptr()),
+                Box::new(copied),
+            ),
+            (
                 closures.as_ref().map(|c| c.modules.as_ptr()),
                 Box::new(closures),
             ),
