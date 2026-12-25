@@ -91,10 +91,10 @@ function main() { console.log(count(1)); }
     }
 }
 
-/// A type that depends on a type parameter is reduced for each call's type arguments: those the edit
-/// is the first to use are added to the program's.
+/// A type that depends on a type parameter is reduced for each call's type arguments: the edited code
+/// may use those the program has. (A new one changes the type tables, which is checked cold.)
 #[test]
-fn an_edit_that_reduces_another_type_is_checked_alone() {
+fn an_edit_that_uses_a_reduced_type_is_checked_alone() {
     alone(
         "type Elem<T> = T extends readonly (infer U)[] ? U : T;
 function pick<T>(xs: T, e: Elem<T>): Elem<T> { return e; }
@@ -103,7 +103,7 @@ function main() { console.log(shown(), pick(\"a\", \"b\"), pick([1] as readonly 
 ",
         &[
             ("pick([1], 2)", "pick([1], 2 + 3)"),
-            ("pick([1], 2 + 3)", "pick([\"x\"], \"y\" + 1)"),
+            ("pick([1], 2 + 3)", "pick(\"x\", \"y\" + pick([1], 2))"),
         ],
     );
 }
