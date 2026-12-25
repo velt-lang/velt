@@ -236,15 +236,15 @@ pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
     false
 }
 
-/// Does the program have std's promises, whose `resolve` and `reject` keep borrowed functions, though
-/// nothing in it makes one so and they are not checked (`body::lazy_std`)? The rules are on for it:
-/// what a program may do must not depend on whether something in it reaches them.
+/// Do the functions that settle a promise, which keep the borrowed functions they are given, wait
+/// until something reaches them (`body::literal_hosts`)? The rules are on in such a program, as when
+/// they are checked: what it may do must not depend on whether it settles a promise.
 pub(super) fn settlers_wait(cx: &Ctx) -> bool {
     let name = velt_common::std_item!(prelude_promise, "promiseWithResolvers");
     let Some(Item::Def(d)) = cx.std_def(name) else {
         return false;
     };
-    (cx.try_fn(d)).is_some_and(|f| f.state == BodyState::Unchecked)
+    cx.literal_hosts.waits(d) && (cx.try_fn(d)).is_some_and(|f| f.state == BodyState::Unchecked)
 }
 
 /// The functions of `fns` whose bodies the rules of [`KeptFns::on`] may visit differently:

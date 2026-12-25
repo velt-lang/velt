@@ -39,6 +39,13 @@ pub(crate) struct LiteralHosts {
     pub(crate) in_constants: u32,
 }
 
+impl LiteralHosts {
+    /// Is `d` one that waits ([`ensure_all`])?
+    pub(crate) fn waits(&self, d: DefId) -> bool {
+        self.pending.iter().any(|(p, _)| *p == d)
+    }
+}
+
 /// Records the function bodies that may hold such literals (before bodies are checked).
 pub(crate) fn find(cx: &mut Ctx, from: u32) {
     let mut pending = vec![];
