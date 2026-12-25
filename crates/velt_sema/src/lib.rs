@@ -111,6 +111,7 @@ mod key_order_seen;
 mod key_order_shapes;
 mod key_order_writes;
 mod lock_copies;
+mod module_names;
 mod never_made;
 mod shown_accessors;
 pub mod transfer_starts;
@@ -251,11 +252,12 @@ pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
 pub use check_work::{check_work, CheckWork};
-pub use def_digest::{sets_of_defs, Digest, Digests};
+pub use def_digest::{hashed, sets_of_defs, Digest, Digests};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::{body_name, member_name};
+pub use module_names::ModuleNames;
 pub use module_state::locked_access_work;
 pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;

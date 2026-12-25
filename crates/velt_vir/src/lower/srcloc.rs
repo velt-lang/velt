@@ -157,11 +157,6 @@ impl LocMap {
         self.shown.get(file.0 as usize).map(String::as_str)
     }
 
-    /// [`Self::shown_path`] of every file, by number.
-    pub(super) fn shown_paths(&self) -> Vec<String> {
-        self.shown.clone()
-    }
-
     /// Whether `loc` lies in a standard-library file.
     pub(super) fn is_std_loc(&self, loc: SrcLoc) -> bool {
         self.std_files
@@ -209,9 +204,7 @@ impl FnLower<'_, '_> {
     pub(super) fn source_location(&mut self, span: Span) -> Operand {
         let text = self
             .cx
-            .locs
-            .as_ref()
-            .and_then(|m| m.loc(span).map(|l| m.describe(l)))
+            .described_at(span)
             .unwrap_or_else(|| "an unknown location".into());
         // Read from its object, so that the code holds neither the text nor its length.
         let id = self.cx.position_object(&text);
@@ -237,6 +230,8 @@ impl FnLower<'_, '_> {
             return prev;
         }
         if let Some(l) = self.cx.locs.as_ref().and_then(|m| m.loc(span)) {
+            // A debugger finds the file by it.
+            self.cx.path_shown(span.file);
             self.loc = Some(l);
         }
         prev
@@ -278,7 +273,9 @@ impl FnLower<'_, '_> {
             (Some(_), Some(ARG_LOC)) => {
                 super::ice("panic_suffix in an instance that takes its caller's location")
             }
-            (Some(m), Some(l)) if l != UNKNOWN_LOC => format!(" at {}", m.describe(l)),
+            (Some(_), Some(l)) if l != UNKNOWN_LOC => {
+                format!(" at {}", self.cx.described(l).unwrap_or_default())
+            }
             _ => String::new(),
         }
     }

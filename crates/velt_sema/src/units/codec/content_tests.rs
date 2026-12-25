@@ -45,6 +45,7 @@ fn meant(p: &Program, aside: &[Aside]) -> Vec<String> {
         Aside::Def(d) => name(&p.defs[d.0 as usize]).to_string(),
         Aside::Ty(t) => spell(p, *t, 0),
         Aside::File(_) => "file".to_string(),
+        Aside::Place(at) => format!("{}..{}", at.lo, at.hi),
         Aside::Impl(i) => {
             let i = &p.impls[*i as usize];
             let of = name(&p.defs[i.iface.0 as usize]);
@@ -114,8 +115,8 @@ fn a_definition_says_the_same_in_another_program() {
             moved += usize::from(aside != theirs);
             assert_eq!(meant(&a, aside), meant(&b, theirs), "`{n}`");
             for pair in aside.iter().zip(theirs) {
-                if let (Aside::File(f), Aside::File(g)) = pair {
-                    assert_eq!(files.entry(*f).or_insert(*g), g, "`{n}`");
+                if let (Aside::Place(f), Aside::Place(g)) = pair {
+                    assert_eq!(files.entry(f.file).or_insert(g.file), &g.file, "`{n}`");
                 }
             }
             assert!(ca.of_signature(x).0 == cb.of_signature(y).0, "`{n}`");

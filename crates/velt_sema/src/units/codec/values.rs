@@ -193,6 +193,9 @@ impl Codec for Span {
             return;
         }
         w.byte(1);
+        if w.puts_aside(Aside::Place(*self)) {
+            return;
+        }
         w.file(self.file);
         w.uint(u64::from(self.lo));
         w.uint(u64::from(self.hi.wrapping_sub(self.lo)));

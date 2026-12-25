@@ -15,7 +15,7 @@
 //! Nothing here is saved. A definition (`hir::Def`) holds no hash map, whose order would follow
 //! the numbers, and no AST.
 
-use velt_common::FileId;
+use velt_common::{FileId, Span};
 
 use super::{Codec, Reader, Writer};
 use crate::hir::{
@@ -28,6 +28,8 @@ pub enum Aside {
     Def(DefId),
     Ty(TyId),
     File(FileId),
+    /// Where something is: its offsets follow every edit before it.
+    Place(Span),
     /// An interface's implementation (`hir::Program::impls`).
     Impl(u32),
     /// A C export (`hir::Program::c_exports`).

@@ -2,9 +2,9 @@
 //! says something else, in the definition or beside it.
 
 use rustc_hash::FxHashMap;
-use velt_common::FileId;
+use velt_common::Span;
 
-use super::{sets_of_defs, Digest, Digests};
+use super::{hashed, sets_of_defs, Digest, Digests, ModuleNames};
 use crate::hir::{self, Def, DefId, FnWrapped, FreshClosure, Program};
 use crate::script_locals::sema_tests::programs;
 
@@ -37,8 +37,14 @@ fn name(d: &Def) -> &str {
 }
 
 fn digests(p: &Program) -> Digests<'_> {
-    // (A file has another number in each; that a path counts is `another_file_counts`.)
-    Digests::new(p, |_: FileId| "file".into())
+    at(p, "file")
+}
+
+/// With every place in a file of this name.
+fn at<'p>(p: &'p Program, file: &'static str) -> Digests<'p> {
+    // (All the C functions here are std's.)
+    let names = ModuleNames::of(p, |_| true);
+    Digests::new(p, names.into(), move |at: Span| Some(hashed((file, at.lo))))
 }
 
 fn on_sema_stack(f: impl FnOnce() + Send) {
@@ -215,9 +221,25 @@ fn a_type_that_reaches_itself_has_a_digest() {
 #[test]
 fn another_file_counts() {
     let p = programs::ok_src(SRC);
-    let at = p.defs.iter().position(|d| name(d).ends_with("count"));
-    let d = DefId(at.expect("`count`") as u32);
-    let in_file = |n: &'static str| Digests::new(&p, move |_: FileId| n.into()).of(d);
+    let count = p.defs.iter().position(|d| name(d).ends_with("count"));
+    let d = DefId(count.expect("`count`") as u32);
+    let in_file = |n: &'static str| at(&p, n).of(d);
     assert!(in_file("a").is_some() && in_file("a") == in_file("a"));
     assert_ne!(in_file("a"), in_file("b"));
+}
+
+/// Where a class is says nothing of it; where a function's parts are does, as its code has lines.
+#[test]
+fn a_place_counts_in_a_function_alone() {
+    let p = programs::ok_src(SRC);
+    let find = |n: &str| p.defs.iter().position(|d| name(d) == n);
+    let moved = |n: &str| {
+        let d = DefId(find(n).expect("the definition") as u32);
+        let (a, b) = (at(&p, "a").of(d), at(&p, "b").of(d));
+        assert!(a.is_some() && b.is_some());
+        a != b
+    };
+    assert!(!moved("Point"));
+    assert!(!moved("Named"));
+    assert!(moved("count"));
 }
