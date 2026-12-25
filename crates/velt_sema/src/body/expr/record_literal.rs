@@ -353,6 +353,11 @@ impl FnCx<'_, '_> {
                         None => continue,
                     }
                 }
+                ast::ObjectProp::Spread(e) if self.spreads_fitting_object(e, ty) => {
+                    complete = true;
+                    self.spread_fitting_object((t, ty), e, stmts);
+                    continue;
+                }
                 ast::ObjectProp::Spread(e) => {
                     // `...r` of a `Record | null` (or `| undefined`) copies nothing when `r` is
                     // nothing, as in JavaScript.
@@ -409,7 +414,7 @@ impl FnCx<'_, '_> {
     /// The set or spread that filled a new literal of type `ty`, noted at `at` (a call that notes
     /// its own write does so before its arguments'), is no write to a record anyone else holds:
     /// `crate::object_copies` doesn't count it (writes inside its value still count).
-    fn unnote_literal_write(&mut self, at: usize, ty: TyId) {
+    pub(super) fn unnote_literal_write(&mut self, at: usize, ty: TyId) {
         let writes = &mut self.cx.object_copies.record_writes;
         if writes.get(at).is_some_and(|w| w.0 == ty) {
             writes.remove(at);

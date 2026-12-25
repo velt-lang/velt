@@ -27,7 +27,7 @@ pub(super) struct LInfo {
     pub(super) moved_fields: Vec<u32>,
     /// Parts moved out of this local are replaced by their all-zero ("nothing to drop") value
     /// instead of being recorded in `moved_fields`: set when the static record would be wrong
-    /// on some path (drop flags, a field move in a conditional region).
+    /// on some path (drop flags, a field move or a later assignment in a conditional region).
     pub(super) zero_parts: bool,
     /// The body gives it another value after its declaration (`l = …`).
     pub(super) assigned: bool,
@@ -62,6 +62,8 @@ pub(super) struct LInfo {
     /// A binding by reference whose object lives to the end of its scope: held by a count of its
     /// own, or by what it was read from (lent_read.rs `held_place`).
     pub(super) held: bool,
+    /// Whether the local's option holds a value, tested where it is declared (checked_place.rs).
+    pub(super) some: Option<vir::Local>,
 }
 
 /// A pending drop obligation.

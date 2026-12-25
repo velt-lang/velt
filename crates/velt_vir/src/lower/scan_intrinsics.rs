@@ -47,6 +47,7 @@ pub(super) fn runs_nothing(i: hir::Intrinsic) -> bool {
                 | I::ArrayPop
                 | I::ArraySwap
                 | I::ArrayRemove
+                | I::ArrayTake
                 | I::ArrayTruncate
                 | I::ArrayClearPair
                 | I::ArraySetLen

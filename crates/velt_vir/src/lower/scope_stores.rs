@@ -6,10 +6,11 @@
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
-use velt_sema::hir::{self, ExprKind as K, LocalId, StmtKind as S, TyId};
+use velt_sema::hir::{self, DefId, ExprKind as K, LocalId, StmtKind as S, TyId};
 
 use super::callee_stores::Stores;
 use super::frame_envs::children;
+use super::record::{self, Said, Say};
 use super::{Cx, FnLower};
 
 /// A scope of more expressions than this counts as writing anything, so that a long function of
@@ -47,18 +48,39 @@ impl FnLower<'_, '_> {
     }
 
     fn all_scopes(&mut self) -> ScopeStores {
-        let hir = self.cx.hir;
-        let targs = self.targs.clone();
+        match self.cx.cur_def {
+            Some(d) => self.cx.scopes_of(d, &self.targs),
+            None => ScopeStores::default(),
+        }
+    }
+}
+
+impl Cx<'_> {
+    /// [`ScopeStores`] of the body of `def` at `targs`: one question, not one per variable.
+    pub(super) fn scopes_of(&mut self, def: DefId, targs: &[TyId]) -> ScopeStores {
+        let find = || self.find_scopes_of(def, targs);
+        record::answer_as("scope_stores", (def, targs), find, say_scopes)
+    }
+
+    fn find_scopes_of(&mut self, def: DefId, targs: &[TyId]) -> ScopeStores {
+        let hir::Def::Fn(f) = self.hir.def(def) else {
+            return ScopeStores::default();
+        };
         let mut w = Walk {
-            cx: &mut *self.cx,
-            targs,
+            cx: self,
+            targs: targs.to_vec(),
             out: ScopeStores::default(),
         };
-        if let Some(hir::Def::Fn(f)) = w.cx.cur_def.map(|d| hir.def(d)) {
-            w.block(&f.body.block);
-        }
+        w.block(&f.body.block);
         w.out
     }
+}
+
+/// By variable, in their order.
+pub(super) fn say_scopes(scopes: &ScopeStores) -> Said {
+    let mut all: Vec<_> = scopes.iter().collect();
+    all.sort_by_key(|(l, _)| l.0);
+    Said::List(all.into_iter().map(|(l, s)| (l.0, s).say()).collect())
 }
 
 struct Walk<'a, 'h> {
