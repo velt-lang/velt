@@ -150,6 +150,8 @@ export const RECORD_EXTEND = Symbol("recordExtend");
 export const RECORD_EXTEND_FROM = Symbol("recordExtendFrom");
 /** `Record`: what `extendMaybe` does for the compiler. */
 export const RECORD_EXTEND_MAYBE = Symbol("recordExtendMaybe");
+/** `Record`: the symbol-keyed entries `RECORD_EXTEND` copies last. */
+export const RECORD_EXTEND_SYMBOLS = Symbol("recordExtendSymbols");
 /** `Record`: what `get` does for the compiler. */
 export const RECORD_GET = Symbol("recordGet");
 /** `Record`: what `has` does for the compiler. */
