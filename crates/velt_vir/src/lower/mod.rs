@@ -19,6 +19,7 @@ mod abi;
 mod adapters;
 mod address_thunk;
 mod adt;
+mod anon_impl;
 mod anon_recursive;
 mod any;
 mod any_added_props;

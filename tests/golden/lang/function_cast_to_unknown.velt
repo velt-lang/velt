@@ -1,0 +1,63 @@
+// check: no leaks
+// A function cast to one that takes `unknown` where it takes another type, as TypeScript allows:
+// alone, in a union, in a read-only array and in an object's fields. Each argument converts at the
+// call, and what the function throws or rejects with comes through.
+type User = { id: number };
+type Policy<P> = (p: P | null, op: { fn: string }) => boolean | Promise<boolean>;
+type Codec<P> = { encode: (p: P) => string; decode: (s: string) => P | null };
+
+interface Config {
+  authorize?: Policy<unknown> | readonly Policy<unknown>[];
+  codec?: Codec<unknown>;
+}
+
+// In generic code.
+function define<P>(o: { authorize?: Policy<P> | Policy<P>[]; codec?: Codec<P> }): Config {
+  return {
+    ...(o.authorize ? { authorize: o.authorize as Config["authorize"] } : {}),
+    ...(o.codec ? { codec: o.codec as Config["codec"] } : {}),
+  };
+}
+
+const older: Policy<User> = (p, op) => p !== null && p.id > 5 && op.fn === "f";
+const c = define<User>({
+  authorize: older,
+  codec: {
+    encode: (p) => String(p.id),
+    decode: (s) => (s === "" ? null : { id: Number(s) }),
+  },
+});
+if (typeof c.authorize === "function") {
+  console.log(c.authorize({ id: 7 }, { fn: "f" }), c.authorize(null, { fn: "f" }));
+}
+console.log(c.codec?.encode({ id: 3 }), c.codec?.decode("4"), c.codec?.decode(""));
+console.log(Object.keys(define<User>({})).length);
+
+// An array of them, one asynchronous.
+const nobody: Policy<User> = async (p) => p === null;
+const both: Policy<User>[] = [older, nobody];
+const all = both as readonly Policy<unknown>[];
+console.log(all.length, all[0]({ id: 9 }, { fn: "f" }), await all[1](null, { fn: "" }));
+const listed = define<User>({ authorize: both });
+console.log(Array.isArray(listed.authorize), both.length, both[0]({ id: 6 }, { fn: "f" }));
+
+// A parameter, one that may be missing, and one kept after the call.
+function kept(p: Policy<User> | undefined): Policy<unknown> | undefined {
+  return p as Policy<unknown> | undefined;
+}
+const k = kept(older);
+console.log(k?.({ id: 6 }, { fn: "f" }), kept(undefined) === undefined);
+
+const add = (a: string, b: number): string => a + b;
+const sum = add as (a: unknown, b: unknown) => unknown;
+console.log(sum("a", 1));
+
+const fails = (p: User): void => {
+  throw new RangeError("no " + p.id);
+};
+const failing = fails as (p: unknown) => void;
+try {
+  failing({ id: 3 });
+} catch (e) {
+  console.log(String(e));
+}

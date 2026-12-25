@@ -422,6 +422,7 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.union_view_cast(h, target, span))
             .or_else(|h| self.array_view_cast(h, target, span))
             .or_else(|h| self.generic_assertion(h, target))
+            .or_else(|h| self.fn_cast(h, target))
             .or_else(|h| self.comparable_cast(h, target, span))
             .or_else(|h| self.generic_fixed_assertion(h, target))
             .or_else(|h| self.base_class_value_cast(h, target, span))

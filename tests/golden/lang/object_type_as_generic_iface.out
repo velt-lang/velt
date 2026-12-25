@@ -1,0 +1,9 @@
+date undefined true false 1970-01-01T00:00:00.000Z
+86400000
+none x null y t
+5 true
+1970-01-01T00:00:00.005Z -4 date,neg
+5 box undefined
+s { xs: [ 1, 2 ] }
+{ a: 'q', b: 1 } 9 v
+{ a: 2, b: 1 } 2

@@ -598,6 +598,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// converts to a typed value checked at run time, and a function value to another function
     /// type through an adapting arrow.
     pub adapting: bool,
+    /// Converting as `adapting` for a cast (`expr/fn_cast.rs`): what is made may be kept.
+    pub casting: bool,
     /// The spans of the arrays `pack_rest` builds of a call's rest arguments (`expr/spread_param.rs`).
     pub rest_packs: rustc_hash::FxHashSet<Span>,
     /// The late `const`s (by name span) whose reads in this body throw their `ReferenceError`
@@ -767,6 +769,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             void_pushes: Default::default(),
             pending_member: None,
             adapting: false,
+            casting: false,
             rest_packs: Default::default(),
             tdz_thrown: Default::default(),
             printed_arg: None,

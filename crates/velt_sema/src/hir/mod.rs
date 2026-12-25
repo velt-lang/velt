@@ -58,7 +58,7 @@ pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
 pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
 pub use fresh::{FnShape, FnWrapped, FreshClosure};
-pub use impl_bound::{ImplBound, ImplDef};
+pub use impl_bound::{ImplBound, ImplDef, ANON_IMPL_DEPTH};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
 pub use modes::{failed_conversion, Conversion, PassMode, ThisUse, UseMode};

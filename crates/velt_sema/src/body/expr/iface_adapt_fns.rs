@@ -48,7 +48,7 @@ impl FnCx<'_, '_> {
             span,
         };
         self.push_scope();
-        if let (H::Local(l, _), true) = (&h.kind, self.adapting) {
+        if let (H::Local(l, _), true) = (&h.kind, self.adapting && !self.casting) {
             let l = *l;
             if self.local_kind(l) == LocalKind::Param {
                 // A function passed to the method is borrowed: the arrow calling it is passed on

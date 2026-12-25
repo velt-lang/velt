@@ -78,6 +78,12 @@ impl FnCx<'_, '_> {
         if self.frameless() || !self.fn_widens(h.ty, exp, true) {
             return Err(h);
         }
+        self.wrapped_as(h, exp)
+    }
+
+    /// `h`, a function, in an arrow of the function type `exp` that calls it, converting each
+    /// argument and the result; `Err` gives `h` back when one doesn't convert.
+    pub(super) fn wrapped_as(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
         // Checked as a trial: what doesn't convert is reported by the wrapper's check, rolled
         // back to the mismatch the caller reports.
         let mark = Mark::here(self.cx);

@@ -23,6 +23,7 @@
 //! (`crate::synth_ifaces` upcasts), so its methods get the object as `this`.
 
 mod fits;
+mod generic;
 pub(crate) mod literal_values;
 mod promise_slots;
 mod slots;
@@ -367,12 +368,18 @@ impl Ctx<'_> {
         let TyKind::Adt(d, targs) = self.ty.kind(self_ty).clone() else {
             return None;
         };
-        if !targs.is_empty()
-            || !(self.is_object_type(self_ty) || self.widened_literal_struct(self_ty))
-        {
+        if !(self.is_object_type(self_ty) || self.widened_literal_struct(self_ty)) {
             return None;
         }
-        if args.iter().any(|a| self.has_type_params(*a)) {
+        // In a generic function (`handler: { ser(v: T): string }` as a `Handler<T>`): one
+        // implementation for all instantiations, written with the object type's own parameters.
+        let (self_ty, args) = match targs.is_empty() {
+            true => (self_ty, args.to_vec()),
+            false if dynamic => return None,
+            false => self.in_own_params(d, &targs, args)?,
+        };
+        let args = &args[..];
+        if targs.is_empty() && args.iter().any(|a| self.has_type_params(*a)) {
             return None;
         }
         if !self.may_fill(d, iface) {
@@ -631,7 +638,7 @@ impl Ctx<'_> {
         let index = self.impls.len() as u32;
         self.impls.push(ImplDef {
             ty: self_ty,
-            generics: 0,
+            generics: self.adt(d).map_or(0, |a| a.generics.len() as u32),
             iface,
             iface_args: args.to_vec(),
             methods: defs,

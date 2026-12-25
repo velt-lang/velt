@@ -144,6 +144,9 @@ impl Cx<'_> {
     pub(in crate::lower) fn impl_iface_args(&mut self, index: u32, ty: TyId) -> Vec<TyId> {
         let imp = self.hir.imp(index);
         let (pattern, generics, iargs) = (imp.ty, imp.generics, imp.iface_args.clone());
+        if let Some(targs) = self.anon_impl_args(pattern, generics, ty) {
+            return iargs.iter().map(|&a| self.subst(a, &targs)).collect();
+        }
         let mut binds = vec![None; generics as usize];
         let found = self.self_and_bases(ty).into_iter().any(|c| {
             binds = vec![None; generics as usize];

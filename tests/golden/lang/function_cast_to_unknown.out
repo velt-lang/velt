@@ -1,0 +1,8 @@
+true false
+3 { id: 4 } null
+0
+2 true true
+true 2 true
+true true
+a1
+RangeError: no 3

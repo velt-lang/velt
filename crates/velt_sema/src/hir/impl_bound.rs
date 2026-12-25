@@ -11,6 +11,10 @@ pub struct ImplBound {
     pub args: Vec<TyId>,
 }
 
+/// How deep in the fields of a generic object type that implements an interface each of its type
+/// parameters is found (lowering reads them there, sema's `object_ifaces/generic.rs`).
+pub const ANON_IMPL_DEPTH: u32 = 8;
+
 /// `ty` implements `iface<iface_args>` using `methods` (one per interface method, in order).
 /// Generic impls use `TyKind::Param` in `ty`/`iface_args`; lowering instantiates them.
 #[derive(Clone, Debug)]

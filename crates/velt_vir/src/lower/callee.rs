@@ -156,6 +156,9 @@ impl super::Cx<'_> {
             ice("impl of a non-interface")
         };
         let is_default = idef.methods[slot as usize].default == Some(method);
+        if let Some(targs) = self.anon_impl_args(pattern, generics, ty) {
+            return (method, targs);
+        }
         let mut binds = vec![None; generics as usize];
         let implementor = self
             .self_and_bases(ty)

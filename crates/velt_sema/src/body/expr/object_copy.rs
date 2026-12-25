@@ -224,9 +224,17 @@ impl FnCx<'_, '_> {
                     from == to
                         || matches!(self.cx.ty.kind(*to), TyKind::Option(t, _) if t == from)
                         || (self.cx.dynamic(*to).is_some() && boxes_shared(self.cx, *from, 0))
+                        // A function in a wrapper shows as that function.
+                        || (self.is_fn_or_missing(*from) && self.is_fn_or_missing(*to))
                 }
                 _ => true,
             })
+    }
+
+    /// Is `t` a function type, or one that may be `null`?
+    fn is_fn_or_missing(&self, t: TyId) -> bool {
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        matches!(self.cx.ty.kind(core), TyKind::FnPtr { .. })
     }
 
     /// The names of the fields of `exp` that `slots` copy from the source, and of the optional
@@ -403,6 +411,8 @@ impl FnCx<'_, '_> {
             // parameters: the cast `((...args) => …) as { (): T }` that would make one is
             // refused (#2787). `object_copies` refuses what could tell the copy from the object.
             || self.fn_field_widens(from, to)
+            // A cast converts one taking an `unknown` too (`fn_cast.rs`).
+            || (self.casting && self.casts_fn(from, to, false))
     }
 }
 

@@ -1,0 +1,89 @@
+// check: no leaks
+// In a generic function, an object type whose functions take or give its type parameters is an
+// interface with methods of those types: the same object, for every instantiation.
+interface Handler<T, E = unknown> {
+  name: string;
+  tag?: string;
+  test(value: unknown): boolean;
+  write(value: T): E;
+  read?(encoded: E): T;
+}
+
+function handler<T, E = unknown>(h: {
+  name: string;
+  tag?: string;
+  test(value: unknown): value is T;
+  write(value: T): E;
+  read?(encoded: E): T;
+}): Handler<T, E> {
+  return h;
+}
+
+const date = handler<Date, string>({
+  name: "date",
+  test: (v): v is Date => v instanceof Date,
+  write: (d) => d.toISOString(),
+  read: (s) => new Date(s),
+});
+console.log(date.name, date.tag, date.test(new Date(0)), date.test(1), date.write(new Date(0)));
+console.log(date.read?.("1970-01-02T00:00:00.000Z").getTime());
+
+// Type arguments that merge with what is around them, or hold a value of any type.
+const text = handler<string | null, string>({
+  name: "text",
+  tag: "t",
+  test: (v): v is string | null => v === null || typeof v === "string",
+  write: (v) => v ?? "none",
+  read: (e) => (e === "none" ? null : e),
+});
+console.log(text.write(null), text.write("x"), text.read?.("none"), text.read?.("y"), text.tag);
+const loose = handler<any, any>({ name: "loose", test: (v): v is any => true, write: (v) => v.q });
+console.log(loose.write({ q: 5 }), loose.read === undefined);
+
+// All of them, as handlers of values not known.
+const all: Handler<unknown, unknown>[] = [date, handler<number, number>({
+  name: "neg",
+  test: (v): v is number => typeof v === "number",
+  write: (v) => -v,
+})];
+console.log(all[0].write(new Date(5)), all[1].write(4), all.map((h) => h.name).join());
+
+// An object made in the function, whose functions share a variable.
+interface Box<T> {
+  get(): T;
+  set(v: T): void;
+  readonly tag: string;
+}
+function box<T>(v: T): Box<T> {
+  let cur = v;
+  const o = {
+    get: (): T => cur,
+    set: (n: T): void => {
+      cur = n;
+    },
+    tag: "box",
+  };
+  return o;
+}
+const n = box(1);
+n.set(5);
+const u = box<string | undefined>(undefined);
+console.log(n.get(), n.tag, u.get());
+u.set("s");
+const list = box({ xs: [1] });
+list.get().xs.push(2);
+console.log(u.get(), list.get());
+
+// Two parameters in objects, arrays and maps.
+interface Pair<A, B> {
+  swap(p: { a: A; b: B }): { a: B; b: A };
+  first(xs: A[], m: Map<string, B>): A | B | undefined;
+}
+function pair<A, B>(first: (xs: A[], m: Map<string, B>) => A | B | undefined): Pair<A, B> {
+  const o = { swap: (p: { a: A; b: B }): { a: B; b: A } => ({ a: p.b, b: p.a }), first };
+  return o;
+}
+const p = pair<number, string>((xs, m) => m.get("k") ?? xs[0]);
+console.log(p.swap({ a: 1, b: "q" }), p.first([9], new Map()), p.first([9], new Map([["k", "v"]])));
+const same = pair<number, number>((xs) => xs[1]);
+console.log(same.swap({ a: 1, b: 2 }), same.first([1, 2], new Map()));

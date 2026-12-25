@@ -690,6 +690,16 @@ impl FnCx<'_, '_> {
         if i != j {
             return Err(h);
         }
+        self.mapped_array(h, exp)
+    }
+
+    /// `h`, an array, as the array type `exp`, each element converted ([`Self::adapt_array`]).
+    pub(super) fn mapped_array(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        let (TyKind::Array(a), TyKind::Array(b)) =
+            (self.cx.ty.kind(h.ty).clone(), self.cx.ty.kind(exp).clone())
+        else {
+            return Err(h);
+        };
         let span = h.span;
         let never = self.cx.ty.never;
         let fn_ty = self.cx.ty.intern(TyKind::FnPtr {
