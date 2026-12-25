@@ -164,6 +164,9 @@ impl Ctx<'_> {
     /// the member slots only [`Views::fills`] gave it? Not where anything else gives them
     /// ([`Ctx::members_asked`]): the next round would be this one again. What std's code asks for
     /// doesn't count, as the slots themselves make more of it live.
+    /// Skipping it assumes nothing (`no_fills` stays off), so every later round asks again: one that
+    /// something else starts, in which nothing else gives the slots any more, is followed by the
+    /// round without them.
     ///
     /// [`Views::fills`]: crate::object_view_demand::Views::fills
     pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
