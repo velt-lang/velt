@@ -1,4 +1,4 @@
-// `ForeignLoop.steps()` grows for each timer, reaction and microtask of a task on the first thread,
+// velt/task (tests): `ForeignLoop.steps()` grows for each timer, reaction and microtask of a task on the first thread,
 // also for those that run in one poll of the task, which `polls()` counts once.
 import { Channel, channel } from "velt/sync";
 import { describe, expect, test } from "velt/test";
