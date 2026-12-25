@@ -413,17 +413,24 @@ pub(super) fn mentions_param(cx: &Ctx, t: TyId) -> bool {
 /// value, a closure included? Not as what a function throws or a promise rejects with: only
 /// what the program throws comes out there ([`throws_dynamic`]).
 pub(super) fn mentions_dynamic(cx: &Ctx, t: TyId) -> bool {
-    dynamic_parts(cx, t).0
+    dynamic_parts(cx, t, true).0
+}
+
+/// [`mentions_dynamic`], but for what functions in `t` take: may a value of type `t` hold a dynamic
+/// one?
+pub(super) fn holds_dynamic(cx: &Ctx, t: TyId) -> bool {
+    dynamic_parts(cx, t, false).0
 }
 
 /// Does `t` mention a function that throws, or a promise that rejects with, a dynamic type: the
 /// `any` of a call through `any` (`throws::any_calls`), most often?
 pub(super) fn throws_dynamic(cx: &Ctx, t: TyId) -> bool {
-    dynamic_parts(cx, t).1
+    dynamic_parts(cx, t, false).1
 }
 
-/// Is a dynamic type mentioned in `t` as a value, and as an error?
-fn dynamic_parts(cx: &Ctx, t: TyId) -> (bool, bool) {
+/// Is a dynamic type mentioned in `t` as a value, and as an error? `params`: also in what a function
+/// in it takes, which is no part of the function's value: its callers give it.
+fn dynamic_parts(cx: &Ctx, t: TyId, params: bool) -> (bool, bool) {
     let (mut value, mut error) = (false, false);
     if cx.any.is_none() {
         return (value, error);
@@ -441,12 +448,13 @@ fn dynamic_parts(cx: &Ctx, t: TyId) -> (bool, bool) {
         }
         match cx.ty.kind(t) {
             TyKind::FnPtr {
-                params,
+                params: takes,
                 ret,
                 throws,
                 ..
             } => {
-                work.extend(params.iter().chain([ret]).map(|&p| (p, thrown)));
+                let takes = takes.iter().filter(|_| params);
+                work.extend(takes.chain([ret]).map(|&p| (p, thrown)));
                 work.push((*throws, true));
             }
             &TyKind::Promise(v, e) => work.extend([(v, thrown), (e, true)]),
@@ -493,9 +501,10 @@ pub(super) fn returns_newly_dynamic(cx: &Ctx, from: TyId, to: TyId) -> bool {
 }
 
 /// Is a value of type `t` of unknown origin a dynamic value that may hold what was made dynamic
-/// (and not a generic one, resolved through its instantiations)?
+/// (and not a generic one, resolved through its instantiations)? A function is none for what it
+/// takes (`(reason: any) => void`).
 pub(super) fn dynamic_root(cx: &Ctx, t: TyId) -> bool {
-    mentions_dynamic(cx, t) && !mentions_param(cx, t)
+    holds_dynamic(cx, t) && !mentions_param(cx, t)
 }
 
 /// Does `t` mention a type parameter numbered `from` or above (a method's own, after its class's)?
