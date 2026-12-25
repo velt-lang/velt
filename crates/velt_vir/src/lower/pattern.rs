@@ -460,7 +460,7 @@ impl FnLower<'_, '_> {
         // outlives the block that says so.
         let stays = self.info[id.0 as usize].cursor.is_some()
             && !self.init_local(id)
-            && !self.cx.has_proxies();
+            && !self.cx.traps_reads();
         match self.ref_binds {
             RefBinds::Stay => false,
             RefBinds::Share => true,

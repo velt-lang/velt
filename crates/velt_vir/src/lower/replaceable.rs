@@ -419,9 +419,11 @@ impl<'h> Cx<'h> {
                     }
                 }
             }
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => {
-                self.scan_expr(init, s)
+            S::LetPat { pat, init } => {
+                self.scan_pat(pat, s);
+                self.scan_expr(init, s);
             }
+            S::Expr(init) | S::Return(Some(init)) => self.scan_expr(init, s),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.scan_expr(cond, s);
@@ -435,7 +437,13 @@ impl<'h> Cx<'h> {
                 self.scan_block(body, s);
                 step.iter().for_each(|e| self.scan_expr(e, s));
             }
-            S::ForOf { iter, body, .. } => {
+            S::ForOf {
+                binding,
+                iter,
+                body,
+                ..
+            } => {
+                self.scan_pat(binding, s);
                 // Only an array's loop calls nothing.
                 s.opaque |= !matches!(self.raw_kind(iter.ty), TyKind::Array(_));
                 self.scan_expr(iter, s);
@@ -520,6 +528,7 @@ impl<'h> Cx<'h> {
                 ..
             } => self.mark_array(base.ty, s),
             K::Await(_) => s.opaque = true,
+            K::Match { arms, .. } => arms.iter().for_each(|a| self.scan_pat(&a.pat, s)),
             K::New { .. } if s.drops => {
                 self.scan_new(e.ty, s);
                 if let K::New { args, .. } = &e.kind {
@@ -652,6 +661,27 @@ impl<'h> Cx<'h> {
 
     /// An assignment's target: every field on the way changes (a part stored inline), except
     /// `this.f` in a constructor. Index operands are evaluated.
+    /// A pattern reads the elements of every array and tuple it takes apart, also those inside
+    /// others, which no expression names.
+    fn scan_pat(&mut self, p: &hir::Pat, s: &mut Scan) {
+        use hir::PatKind as P;
+        match &p.kind {
+            P::Adt { fields } => {
+                self.scan_view(p.ty, s);
+                fields.iter().for_each(|(_, p)| self.scan_pat(p, s));
+            }
+            P::Tuple(parts) | P::Array { elems: parts, .. } => {
+                self.scan_view(p.ty, s);
+                parts.iter().for_each(|p| self.scan_pat(p, s));
+            }
+            P::Variant { args: parts, .. } | P::Or(parts) => {
+                parts.iter().for_each(|p| self.scan_pat(p, s));
+            }
+            P::Some(p) => self.scan_pat(p, s),
+            P::Wildcard | P::Binding(..) | P::Lit(_) | P::None | P::InstanceOf(_) => {}
+        }
+    }
+
     fn scan_place(&mut self, p: &hir::Expr, s: &mut Scan) {
         self.scan_view(p.ty, s);
         if let (K::Field { base, .. }, Some(this)) = (&p.kind, s.ctor_this) {
