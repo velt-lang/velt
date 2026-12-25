@@ -1,0 +1,11 @@
+{"id":1,"tags":["a","x"],"more":"m","deep":{"list":[1,2]}}
+one value
+the second value
+the last value
+in a literal within
+round 0
+round 1
+{"id":1,"tags":["round"],"more":"m","deep":{"list":[1,2]}}
+{"id":1,"tags":["a","ok"],"more":"m","deep":{"list":[1,2]}}
+refused
+{"id":1,"tags":["a"],"more":"m","deep":{"list":[1,2]}}

@@ -42,10 +42,12 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
   directory glob, so imports into std or path dependencies are covered. A new source file
   (`.velt`, `.ts`, `.tsx`) in one of their directories counts too: it may be the module a failed
   build was missing. Changes come from OS notifications (the `notify` crate, each checked against
-  the file's modification time and length), or from polling every 10 ms where notifications are
-  unavailable or `VELT_DEV_POLL=1`. A change is reported once the files have been quiet for 30 ms
-  (`watch::SETTLE`), so an editor's write-rename-touch sequence triggers one rebuild
-  (`crates/veltc/src/dev/watch/`).
+  the file's modification time and length, and its text against the hash of what the last build
+  read: one saved with the same text is no change), or from polling every 10 ms where
+  notifications are unavailable or `VELT_DEV_POLL=1`. A change that replaces the program is
+  reported once the files have been quiet for 30 ms (`watch::SETTLE`), so an editor's
+  write-rename-touch sequence triggers one rebuild; one for a hot swap after 2 ms
+  (`watch::FIRST`), as the host makes sure of what it read (`crates/veltc/src/dev/watch/`).
 - It **rebuilds while the old version keeps serving.** On a compile error it prints the
   diagnostics and keeps the old program; on success it replaces it.
 - **Socket handover**: the supervisor owns the listening sockets, so a restart never refuses a
@@ -233,11 +235,17 @@ not: a changed layout restarts, see decision 2).
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host
 builds on a background thread while the program runs, and answers `swapped <n>`,
-`restart <reason>` or `failed`. A restart runs the front end twice (once in the running host to
-decide, once in the new host). After a reload that restarted, the same kind of edit likely
+`restart <reason>` or `failed`. The request comes at the first notice of a change, so an editor
+may still be writing. A version one of whose files holds another text by the time it is built is
+not swapped in but built again. A failure or a restart is answered only once every file the build
+read has been quiet for 30 ms and holds what was read, and a file that was missing is still not
+there, so a half-written or half-renamed file shows no error
+(`crates/veltc/src/dev/swap/settled.rs`). A restart runs the front end twice (once in the
+running host to decide, once in the new host). After a reload that restarted, the same kind of edit likely
 follows, so on Linux and Apple platforms the next host starts together with the next `reload`
 request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`
-the spare host is killed before it ran any user code. After a swap no spare starts: a second
+the spare host is killed before it ran any user code. So is one whose report
+names a file that holds another text by then. After a swap no spare starts: a second
 front end beside the running host's only slows the swap down. The spare prints nothing about its
 build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its
 build report from a stale one by the peer's process id (`SO_PEERCRED`, `LOCAL_PEERPID`). Windows

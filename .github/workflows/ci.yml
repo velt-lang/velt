@@ -102,7 +102,7 @@ jobs:
         with:
           tools: ${{ matrix.part != 'lint' }}
       # The pinned zig, from the Actions cache, only when this part's tests build a package's C
-      # `sources` (packages/sqlite and what uses it: crates/xtask/src/zig.rs). Lint builds none.
+      # `sources` (packages/gui and what uses it: crates/xtask/src/zig.rs). Lint builds none.
       - name: does this part build C sources?
         id: plan
         if: matrix.part != 'lint'
@@ -503,7 +503,7 @@ jobs:
     with:
       os: ${{ matrix.os }}
       shards: ${{ toJSON(fromJSON(needs.queue-plan.outputs.golden_shards)[matrix.os]) }}
-      # Every golden, the example apps' that build packages/sqlite's C sources among them.
+      # Every golden: the release builds take the pinned zig's clang.
       zig: true
       # The VIR identity runs in the golden shards, beside the goldens: they finish long before
       # this OS's `check` job, after whose unit tests it ran for 20 to 41 minutes until 2026-11.

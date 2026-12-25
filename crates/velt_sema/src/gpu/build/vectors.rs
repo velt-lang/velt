@@ -9,27 +9,29 @@
 use velt_common::{std_module, Span};
 
 use super::constant::Value;
+use super::math::float;
 use super::ops::number_of;
+use super::sign::Sign;
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{Array, BinOp, Builtin, Expr, Lit, Place, Ty, UnOp};
+use crate::gpu::ir::{Array, BinOp, Builtin, Expr, Form, Lit, Place, Ty, UnOp};
 use crate::hir::{self, DefId, TyId, TyKind};
 
-/// `e`, read from memory where it lies as its `numbers` or as it is, as a value of type `ty`.
-pub(super) fn loaded(ty: Ty, numbers: bool, e: Expr) -> Expr {
-    match numbers {
-        true => Expr::Load(ty, Box::new(e)),
-        false => e,
+/// `e`, read from memory where it lies in `form` or as it is, as a value of type `ty`.
+pub(super) fn loaded(ty: Ty, form: Option<Form>, e: Expr) -> Expr {
+    match form {
+        Some(form) => Expr::Load(ty, form, Box::new(e)),
+        None => e,
     }
 }
 
-/// `v` as it lies in memory, as its `numbers` or as it is.
-fn lying(v: Val, numbers: bool) -> Expr {
-    match (numbers, v.e) {
+/// `v` as it lies in memory, in `form` or as it is.
+fn lying(v: Val, form: Option<Form>) -> Expr {
+    match (form, v.e) {
         // As it was read: `out[i] = at[i]`.
-        (true, Expr::Load(_, e)) => *e,
-        (true, e) => Expr::Store(v.ty, Box::new(e)),
-        (false, e) => e,
+        (Some(form), Expr::Load(_, from, e)) if from == form => *e,
+        (Some(form), e) => Expr::Store(v.ty, form, Box::new(e)),
+        (None, e) => e,
     }
 }
 
@@ -47,16 +49,19 @@ pub(super) fn column(base: Expr, n: u8, k: u32) -> Val {
 impl Builder<'_, '_> {
     /// `e`, an element of an array, as a value of type `ty`.
     pub(super) fn element(&self, ty: Ty, e: Expr) -> Expr {
-        let numbers = !is_own(&e) && self.program.in_buffer(ty);
-        loaded(ty, numbers, e)
+        let form = match is_own(&e) {
+            true => None,
+            false => self.program.in_buffer(ty),
+        };
+        loaded(ty, form, e)
     }
 
     /// `v` as `place` holds it.
     pub(super) fn stored(&self, place: &Place, v: Val) -> Expr {
         match place {
             Place::Elem(..) => {
-                let numbers = self.program.in_buffer(v.ty);
-                lying(v, numbers)
+                let form = self.program.in_buffer(v.ty);
+                lying(v, form)
             }
             Place::Var(_) | Place::Item(..) => v.e,
         }
@@ -65,11 +70,7 @@ impl Builder<'_, '_> {
     /// The struct, vector or matrix `ty` with `fields`.
     pub(super) fn made_of(&self, ty: Ty, fields: Vec<Val>) -> Val {
         let e = match ty {
-            Ty::Struct(s) => {
-                let numbers = &self.program.structs[s.0].numbers;
-                let held = fields.into_iter().zip(numbers);
-                Expr::Make(s, held.map(|(v, numbers)| lying(v, *numbers)).collect())
-            }
+            Ty::Struct(s) => Expr::Make(s, fields.into_iter().map(|v| v.e).collect()),
             Ty::Vec(n) => Expr::Vec(n, fields.into_iter().map(|v| v.e).collect()),
             Ty::Ints(n) => Expr::Ints(n, fields.into_iter().map(|v| v.e).collect()),
             Ty::Bools(n) => Expr::Bools(n, fields.into_iter().map(|v| v.e).collect()),
@@ -298,7 +299,14 @@ impl Builder<'_, '_> {
                 (None, Some(x)) if is_vector(&a) && !op.compares() => (a.e, x),
                 _ => (a.e, b.e),
             };
-            let e = Expr::Binary(op, Box::new(a), Box::new(b));
+            let e = match (op, a) {
+                // `transpose(m) * v`, which is `v * m`.
+                (BinOp::Mul, Expr::Builtin(Builtin::Transpose, mut m)) if self.is_vector(&b) => {
+                    let m = m.pop().unwrap_or_else(|| unreachable!("ICE: it has one"));
+                    Expr::Binary(op, Box::new(b), Box::new(m))
+                }
+                (op, a) => Expr::Binary(op, Box::new(a), Box::new(b)),
+            };
             let ty = self.expr_ty(&e);
             return Some(Ok(value(e, ty)));
         }
@@ -332,6 +340,24 @@ impl Builder<'_, '_> {
                 Expr::Builtin(Builtin::Step, vec![self.splatted(edge, vector), first.e]),
                 vector,
             ),
+            ("smoothstep", [low, high]) => {
+                let [low, high] = [low, high].map(|v| self.splatted(v, vector));
+                let known = |e: &Expr, k: u8| self.part(e.clone(), k.into()).known;
+                if (0..n).any(|k| known(&low, k).is_some() && known(&low, k) == known(&high, k)) {
+                    return Some(Err(self.no_step(span)));
+                }
+                value(
+                    Expr::Builtin(Builtin::Smoothstep, vec![low, high, first.e]),
+                    vector,
+                )
+            }
+            ("refract", [normal, eta]) => value(
+                Expr::Builtin(
+                    Builtin::Refract,
+                    vec![first.e, normal.e.clone(), eta.e.clone()],
+                ),
+                vector,
+            ),
             // `t` may be a number there, too.
             ("mix", [to, t]) => value(
                 Expr::Builtin(Builtin::Mix, vec![first.e, to.e.clone(), t.e.clone()]),
@@ -352,6 +378,13 @@ impl Builder<'_, '_> {
                     "fract" => (Builtin::Fract, vector),
                     "sqrt" => (Builtin::Sqrt, vector),
                     "exp" => (Builtin::Exp, vector),
+                    "exp2" => (Builtin::Exp2, vector),
+                    "sin" => (Builtin::Sin, vector),
+                    "cos" => (Builtin::Cos, vector),
+                    "ceil" => (Builtin::Ceil, vector),
+                    "trunc" => (Builtin::Trunc, vector),
+                    "roundEven" => (Builtin::RoundEven, vector),
+                    "inverseSqrt" => (Builtin::InverseSqrt, vector),
                     "any" => (Builtin::Any, Ty::Bool),
                     "all" => (Builtin::All, Ty::Bool),
                     "transpose" => (Builtin::Transpose, vector),
@@ -380,8 +413,43 @@ impl Builder<'_, '_> {
         vals
     }
 
+    fn is_vector(&self, e: &Expr) -> bool {
+        matches!(self.expr_ty(e), Ty::Vec(_))
+    }
+
     /// `v` to the power of `by`, a vector or one number: each part by the rule of `**`.
     fn vector_power(&mut self, v: Val, by: Val, n: u8, span: Span) -> R<Val> {
+        let one = match by.ty {
+            Ty::F32 => by.known,
+            _ => self.one_number(&by.e).and_then(|x| self.known_of(&x)),
+        };
+        // `power`'s rules, where one function does for all parts.
+        let (base, up) = (self.sign(&v.e), self.sign(&by.e));
+        let whole = match one {
+            Some(Lit::F32(0.0)) => return Ok(value(Expr::Vec(n, vec![float(1.0)]), v.ty)),
+            Some(Lit::F32(1.0)) => return Ok(v),
+            Some(Lit::F32(2.0)) => {
+                let mut v = v;
+                if !v.e.is_short() {
+                    let at = self.f.out.len();
+                    self.keep(&mut v, at);
+                }
+                let square = Expr::Binary(BinOp::Mul, Box::new(v.e.clone()), Box::new(v.e));
+                return Ok(value(square, v.ty));
+            }
+            Some(Lit::F32(k)) if k.fract() != 0.0 || base != Sign::Any => Some(v.e.clone()),
+            Some(Lit::F32(k)) if k % 2.0 == 0.0 => {
+                Some(Expr::Builtin(Builtin::Abs, vec![v.e.clone()]))
+            }
+            None if base == Sign::Above || base == Sign::NotBelow && up == Sign::Above => {
+                Some(v.e.clone())
+            }
+            _ => None,
+        };
+        if let Some(x) = whole {
+            let by = self.splatted(&by, v.ty);
+            return Ok(value(Expr::Builtin(Builtin::Pow, vec![x, by]), v.ty));
+        }
         let mut both = [v, by];
         for v in &mut both {
             if !v.e.is_short() {
@@ -390,6 +458,30 @@ impl Builder<'_, '_> {
             }
         }
         let [v, by] = both;
+        let pow = |x: Expr| Expr::Builtin(Builtin::Pow, vec![x, self.splatted(&by, v.ty)]);
+        let all = |k: f32| Expr::Vec(n, vec![float(k)]);
+        let two = |op, a: &Expr, b| Expr::Binary(op, Box::new(a.clone()), Box::new(b));
+        let select = |cond, then, els| Ok(value(Expr::Select(Box::new([cond, then, els])), v.ty));
+        match one {
+            // An odd one: the power has the sign of its base.
+            Some(_) => {
+                let abs = Expr::Builtin(Builtin::Abs, vec![v.e.clone()]);
+                let mut p = value(pow(abs), v.ty);
+                let below = two(BinOp::Lt, &v.e, all(0.0));
+                let at = self.f.out.len();
+                self.keep(&mut p, at);
+                let minus = Expr::Unary(UnOp::Neg, Box::new(p.e.clone()));
+                return Ok(value(Expr::Select(Box::new([below, minus, p.e])), v.ty));
+            }
+            None if base == Sign::NotBelow => {
+                let none = match by.ty {
+                    Ty::F32 => two(BinOp::Eq, &by.e, float(0.0)),
+                    _ => two(BinOp::Eq, &by.e, all(0.0)),
+                };
+                return select(none, all(1.0), pow(v.e.clone()));
+            }
+            None => {}
+        }
         let mut made = vec![];
         for k in 0..n {
             let x = self.part(v.e.clone(), k.into());
@@ -405,14 +497,18 @@ impl Builder<'_, '_> {
     /// Part `k` of the vector `base`.
     pub(super) fn part(&self, base: Expr, k: u32) -> Val {
         let e = self.parts(&base, k as u8, 1);
-        let known = match &e {
+        let (ty, known) = (self.expr_ty(&e), self.known_of(&e));
+        Val { e, ty, known }
+    }
+
+    /// What `e`, a number, is by what is known while compiling.
+    fn known_of(&self, e: &Expr) -> Option<Lit> {
+        match e {
             Expr::Lit(l) => Some(*l),
             Expr::Const(c) => self.program.consts[c.0].values.first().copied(),
             Expr::Var(v) => self.f.known[v.0],
             _ => None,
-        };
-        let ty = self.expr_ty(&e);
-        Val { e, ty, known }
+        }
     }
 
     /// `count` parts of the vector `base` from part `first` on.
@@ -420,7 +516,7 @@ impl Builder<'_, '_> {
         let part = |base: &Expr| Expr::Part(Box::new(base.clone()), first, count);
         match base {
             // One number needs no vector.
-            Expr::Load(_, numbers) if count == 1 => part(numbers),
+            Expr::Load(.., numbers) if count == 1 => part(numbers),
             Expr::Vec(n, xs) | Expr::Ints(n, xs) if !base.has_call() && count == 1 => {
                 if let Some(x) = self.one_number(base) {
                     return x;
@@ -432,38 +528,6 @@ impl Builder<'_, '_> {
                 }
             }
             _ => part(base),
-        }
-    }
-
-    /// `e`, of literals, with the numbers of what it holds written out ([`Expr::Held`]): a constant of
-    /// the module calls nothing.
-    pub(super) fn held(&self, e: Expr) -> Expr {
-        let each = |xs: Vec<Expr>| xs.into_iter().map(|x| self.held(x)).collect();
-        match e {
-            Expr::Make(s, xs) => Expr::Make(s, each(xs)),
-            Expr::Store(ty, e) => match (ty, *e) {
-                (Ty::Vec(n) | Ty::Ints(n), e) => {
-                    Expr::Held(ty, (0..n).map(|k| self.parts(&e, k, 1)).collect())
-                }
-                (Ty::Mat(n), Expr::Mat(_, columns)) => {
-                    let numbers = |c| self.held(Expr::Store(Ty::Vec(n), Box::new(c)));
-                    Expr::Held(ty, columns.into_iter().map(numbers).collect())
-                }
-                (Ty::Struct(s), Expr::Make(_, xs)) => {
-                    let s = &self.program.structs[s.0];
-                    let fields = xs.into_iter().zip(&s.fields).zip(&s.numbers);
-                    let numbers = fields.map(|((x, (_, t)), numbers)| {
-                        // One that is its numbers in both is so already.
-                        match self.program.has_numbers(*t) && !numbers {
-                            true => self.held(Expr::Store(*t, Box::new(x))),
-                            false => self.held(x),
-                        }
-                    });
-                    Expr::Held(ty, numbers.collect())
-                }
-                (ty, e) => Expr::Store(ty, Box::new(e)),
-            },
-            e => e,
         }
     }
 
@@ -489,15 +553,7 @@ impl Builder<'_, '_> {
 
     /// Is a part of `e`, a vector of whole numbers, 0 by what is known while compiling?
     fn has_zero(&self, e: &Expr) -> bool {
-        let zero = |x: &Expr| {
-            let known = match x {
-                Expr::Lit(l) => Some(*l),
-                Expr::Const(c) => self.program.consts[c.0].values.first().copied(),
-                Expr::Var(v) => self.f.known[v.0],
-                _ => None,
-            };
-            known == Some(Lit::I32(0))
-        };
+        let zero = |x: &Expr| self.known_of(x) == Some(Lit::I32(0));
         matches!(e, Expr::Ints(_, xs) if xs.iter().any(zero))
     }
 }

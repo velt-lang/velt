@@ -1,0 +1,7 @@
+// What a generator cast from `any` throws and nothing catches ends the program (#5864).
+function* gen(): Generator<string> {
+  yield "a";
+  throw new Error("x");
+}
+const held: any = gen();
+for (const v of held as Generator<string>) console.log(v);

@@ -33,6 +33,7 @@ mod client_gone;
 mod context;
 mod ctor;
 mod foreign_promise;
+mod gen_error;
 mod gen_object;
 mod gen_send;
 mod gen_trace;
@@ -144,6 +145,13 @@ pub(super) struct AsyncCx {
     /// tag starts it anew, which lets the states of a loop's awaits share bytes (spill
     /// flow.rs `ends_value`).
     awaited: Vec<Local>,
+}
+
+impl AsyncCx {
+    /// Is a generator's close path being lowered?
+    pub(super) fn closing(&self) -> bool {
+        self.closing
+    }
 }
 
 impl Cx<'_> {
@@ -399,7 +407,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// VIR type of the result region at offset 0 of the state.
     fn result_region(&mut self) -> Ty {
         let ret = self.ret_ty.unwrap_or_else(|| super::ice("ret"));
-        match self.throws {
+        let throws = match self.in_generator() {
+            true => Some(self.cx.gen_slot_error(self.throws)),
+            false => self.throws,
+        };
+        match throws {
             Some(e) => {
                 let r = self.cx.intern(TyKind::Result(ret, e));
                 self.cx.ty(r)

@@ -192,7 +192,10 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
                         kinds.iter().map(|k| *k == LocalKind::Using).collect()
                     })
                     .unwrap_or_default(),
-                held: crate::ownership::held_closures_by(&f.body.block, held),
+                held: match crate::ownership::creates_no_closure(cx, def) {
+                    true => Default::default(),
+                    false => crate::ownership::held_closures_by(&f.body.block, held),
+                },
                 late: (f.body.locals.iter())
                     .map(|l| cx.late_consts.contains(&l.span))
                     .collect(),
@@ -355,6 +358,9 @@ pub(crate) fn async_captured(cx: &mut Ctx) -> FxHashSet<(DefId, LocalId)> {
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };
+        if crate::ownership::creates_no_closure(cx, DefId(i as u32)) {
+            continue;
+        }
         let mut closures = vec![];
         crate::visit::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
             if let crate::hir::ExprKind::Closure(c) = e.kind {
