@@ -26,6 +26,16 @@ function* delegates(name: string): Generator<number> {
   yield* held(name);
 }
 
+// Takes what the resource throws itself.
+function* catches(): Generator<number> {
+  try {
+    using a = new Resource("caught inside");
+    yield 1;
+  } catch (e) {
+    console.log("in", (e as Error).message);
+  }
+}
+
 async function tell(name: string, run: () => Promise<unknown>): Promise<void> {
   try {
     console.log(name, await run());
@@ -79,10 +89,11 @@ await tell("async break", async () => {
   }
   return "on";
 });
-await tell("async call", async () => {
-  const it = heldAsync("async call");
-  await it.next();
-  return (await it.return(undefined)).done;
+await tell("caught inside", async () => {
+  for (const x of catches()) {
+    break;
+  }
+  return "on";
 });
 await tell("end", async () => {
   let s = 0;

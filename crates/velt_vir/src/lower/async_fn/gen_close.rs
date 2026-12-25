@@ -20,15 +20,12 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 pub(super) const RETURN_THREW: i128 = 3;
 
 impl FnLower<'_, '_> {
-    /// May closing an instance of the generator `def`, of the type `gty`, throw?
-    fn close_throws(&mut self, def: DefId, gty: TyId) -> bool {
+    /// May something throw while the generator `def` is closed, whether the generator takes it
+    /// itself or hands it on?
+    fn close_throws(&mut self, def: DefId) -> bool {
         let f = self.cx.fn_def(def);
-        if f.is_async || !f.is_generator {
-            return false;
-        }
-        let e = self.cx.gen_value_args(gty).1;
-        self.cx.error_ty(Some(e)).is_some()
-            && self.cx.value_throws(gty)
+        !f.is_async
+            && f.is_generator
             && can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block)
     }
 
@@ -62,8 +59,7 @@ impl FnLower<'_, '_> {
         let info = &self.info[l.0 as usize];
         // (`gen_object`: a generator that loops over a call of itself.)
         let def = info.gen.as_ref().map(|gen| gen.def).or(info.gen_object)?;
-        let gty = self.sub(g.ty);
-        if !self.close_throws(def, gty) {
+        if !self.close_throws(def) {
             return None;
         }
         let ty = self.cx.intern(TyKind::Int(hir::IntTy::U32));

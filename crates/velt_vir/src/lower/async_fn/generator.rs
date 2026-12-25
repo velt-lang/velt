@@ -27,7 +27,7 @@ use velt_sema::hir::{self, DefId, FnDef, Intrinsic, PassMode, TyId, TyKind};
 use super::gen_close::RETURN_THREW;
 use super::{AsyncInfo, Unstarted, CLOSE_BIT, DONE, DROP_BIT};
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, Cx, FnLower, Work};
+use crate::lower::{cint, unit, Cx, FnLower, ScopeKind, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Resume results.
@@ -405,7 +405,16 @@ impl FnLower<'_, '_> {
         self.after_poll(k, r.clone(), |_| {});
         let gty = self.sub(g.ty);
         let te = self.cx.gen_value_args(gty);
+        // With an error type of its own for each function, std's `return()` has none.
+        let nowhere =
+            self.cx.hir.types().one_error.is_none() && self.throws.is_none() && !self.in_try();
+        if nowhere {
+            self.push_scope(ScopeKind::Uncaught);
+        }
         self.raise_close_error(&gr, &r, cint(GEN_THREW + 1, Ty::U32), te);
+        if nowhere {
+            self.scopes.pop();
+        }
         if self.dead() || !flag {
             return unit();
         }

@@ -55,6 +55,13 @@ impl FnLower<'_, '_> {
         if self.is_every_error(to, from) {
             return self.any_error_into(v, to);
         }
+        // A `catch` in std that knows the classes its `try` throws, where all throw the one error
+        // type: the class of the object says which it is.
+        if self.cx.hir.types().one_error == Some(from) && self.cx.is_union(to) {
+            let any = self.cx.any_ty();
+            let boxed = self.widen_error(v, from, any);
+            return self.any_error_into(boxed, to);
+        }
         // Into `any` (or `unknown`): boxed through the implementation every type has, as a
         // conversion to `any` is (`throw(e: any)` of a generator, a `try` that throws an
         // `AppErr` and an `any`).
