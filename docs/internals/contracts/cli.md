@@ -11,7 +11,7 @@ velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|revi
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
 velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--locked] [-v] [--timings] [-- <program args>...]
-velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--watch]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
 velt init  [--template <t>] [--name <name>] [--force]
@@ -115,6 +115,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   harness), is not run: the runner prints its kept report after `running <path> (cached)`; a file
   whose tests do reach outside prints `running <path> (ran: not cacheable, it uses <what>)`. Kept
   in `<harness>.test-results.json`.
+  The test files that only declare are built as one program. When it doesn't compile, a warning on
+  stderr gives its first error on one line and the files are built apart: those the errors are in
+  each alone, the others together (each alone when the errors are in none of them).
+  `test --no-fallback`: that program's errors are printed instead, nothing runs, and the exit code
+  is 1; it does not go with `--no-run`, which builds each file alone.
   `test --jobs <n>` / `-j <n>`: how many test files run at once (default: one per core); the
   output is the same for any `n`, in file order.
   Time limits: a test file's process that is still running `$VELT_TEST_TIMEOUT` ms (default
