@@ -204,7 +204,7 @@ fn attempt(
     let began = std::time::SystemTime::now();
     let missing = settled::missing(edited);
     let verbose = flags.verbose;
-    let mut sess = Session::new();
+    let mut sess = Session::of_reload();
     sess.show_details = flags.details;
     sess.verbose = verbose;
     // The running version's counted types are what live values were made with: they stay the
@@ -270,7 +270,7 @@ fn attempt(
                 }
                 // The cold build starts from a fresh session (its timings, files, diagnostics).
                 let details = sess.show_details;
-                sess = Session::new();
+                sess = Session::of_reload();
                 sess.show_details = details;
                 sess.verbose = verbose;
                 sess.counted_seed = Some(running.clone());
