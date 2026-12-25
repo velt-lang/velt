@@ -19,7 +19,6 @@ use crate::body::recheck::Mark;
 use crate::body::{FnCx, Want};
 use crate::ctx::Ctx;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, TyKind};
-use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// `Object.assign(...)`, where a value of type `exp` is expected and used as `want` says.

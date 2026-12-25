@@ -104,10 +104,9 @@ impl Ctx<'_> {
                 None => return false,
             }
         }
-        let matching: Vec<Span> = (self.fn_sites.sites.iter())
-            .filter(|(s, g)| !is_call_site(*s) && self.site_matches(*g, used_as, 0))
-            .map(|(s, _)| call_site(*s))
-            .collect();
+        let mut matching = self.sites_matching(used_as);
+        matching.retain(|s| !is_call_site(*s));
+        matching.iter_mut().for_each(|s| *s = call_site(*s));
         for &s in &matching {
             self.add_to_site(s, &members);
         }

@@ -39,10 +39,7 @@ impl Ctx<'_> {
             self.add_to_site(s, &members);
             return true;
         }
-        let matching: Vec<Span> = (self.fn_sites.sites.iter())
-            .filter(|(_, g)| self.site_matches(*g, used_as, 0))
-            .map(|(s, _)| *s)
-            .collect();
+        let matching = self.sites_matching(used_as);
         // A value of type `value` (a conversion's source) may also be converted into a site
         // its variable names in this check: then that is where it goes, and a same-shaped site
         // no such value reaches doesn't take its errors (#3054). Decided at the end of the
@@ -79,10 +76,7 @@ impl Ctx<'_> {
         if let Some(e) = self.fn_sites.indirect.get(&t) {
             return *e;
         }
-        let matching: Vec<Span> = (self.fn_sites.sites.iter())
-            .filter(|(_, g)| self.site_matches(*g, t, 0))
-            .map(|(s, _)| *s)
-            .collect();
+        let matching = self.sites_matching(t);
         let mut members = vec![];
         for s in matching {
             for p in self
