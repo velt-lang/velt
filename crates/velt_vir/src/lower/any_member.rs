@@ -17,8 +17,8 @@
 //! dropped). The status is `ST_OK` (`*out` written), `ST_UNSUPPORTED` (a member this phase
 //! cannot reach yet), `ST_NOT_FN` (the member is not a function) or `ST_CLASS_CALL` (a class
 //! object called without `new`, its message in `*out`: any_not_fn.rs); the caller turns the
-//! last three into a `TypeError`. A call slot, and `AnyGet` of a getter, also returns `ST_THREW`
-//! (the function threw, its error boxed in `*out`) in a program whose calls through `any` throw (any_threw.rs). The slots
+//! last three into a `TypeError`. A call slot also returns `ST_THREW` (the function threw, its
+//! error boxed in `*out`) in a program whose calls through `any` throw (any_threw.rs). The slots
 //! exist only when `Program::dyn_members` is set.
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
@@ -77,6 +77,28 @@ impl Cx<'_> {
     pub(super) fn any_called(&self, name: &str) -> bool {
         let keys = &self.boxing.any_call_keys;
         keys.contains(name) || keys.contains("")
+    }
+
+    /// Can the program or std call the member `m` through `any` ([`Self::any_called`])? One only std
+    /// can name by that name alone.
+    pub(super) fn any_calls(&self, m: &hir::DynMember) -> bool {
+        let keys = &self.boxing.any_call_keys;
+        keys.contains(&m.name) || !self.std_only(m) && self.any_called(&m.name)
+    }
+
+    /// Is the member `m` one only std can name: a method of its own keyed by a symbol no program
+    /// has (`[MAP_ADVANCE](c)`)? No key a program computes reaches it, and it is called, never read
+    /// as a value; its glue would convert its parameters and result, and `Map`'s take the cursor
+    /// whose type every loop over a map in the program shares.
+    pub(super) fn std_only(&self, m: &hir::DynMember) -> bool {
+        m.kind == hir::DynMemberKind::Method && self.std_only_method(&m.name, m.def)
+    }
+
+    /// [`Self::std_only`] of the method `def`, which a program or std calls `name`.
+    pub(super) fn std_only_method(&self, name: &str, def: hir::DefId) -> bool {
+        name.starts_with("\u{FFFF}Symbol(")
+            && (self.fn_def(def).name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+            && !velt_common::std_hooks::is_registered(name)
     }
 
     /// `Intrinsic::AnyMethodCalled`: can the array method `name` run on a proxy? Called by name,
@@ -588,12 +610,7 @@ impl FnLower<'_, '_> {
             "' through `any` is not supported for this value yet (#924)"
         };
         self.uses_this_check(&st, None, true);
-        // What a getter threw (any_threw.rs), in the `any` at `out`.
-        let any = self.cx.any_ty();
-        let avt = self.cx.ty(any);
-        let threw = proj(&self.operand_place(out, Ty::Ptr), Proj::Deref(avt));
-        let unsupported = ("TypeError: reading '", Some(&key), tail);
-        self.any_status_check(st, unsupported, None, Some((&threw, true)));
+        self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
     }
 
@@ -614,17 +631,13 @@ impl FnLower<'_, '_> {
                 lw.proxy_get_direct((obj, pty, r), ProxyKey::Num(n), out.clone());
             },
         );
-        let args = vec![data.clone(), i, out.clone()];
+        let args = vec![data.clone(), i, out];
         let st = self.any_slot(
             desc.clone(),
             SLOT_INDEX,
             args,
             vec![Ty::Ptr, Ty::F64, Ty::Ptr],
         );
-        // What a getter named by a number threw (`any_get_str`).
-        let any = self.cx.any_ty();
-        let avt = self.cx.ty(any);
-        let threw = proj(&self.operand_place(out, Ty::Ptr), Proj::Deref(avt));
         self.any_status_check(
             st,
             (
@@ -633,7 +646,7 @@ impl FnLower<'_, '_> {
                 "",
             ),
             None,
-            Some((&threw, true)),
+            None,
         );
         self.proxy_join(done);
     }
