@@ -335,6 +335,17 @@ impl DefTable<Option<crate::hir::Def>> {
         }
     }
 
+    /// Take the code out of every function, for a check whose program nothing lowers. It is not
+    /// freed: the command ends with the check.
+    pub(crate) fn leave_out_code(&mut self) {
+        for i in 0..self.items.len() {
+            if let Some(Some(crate::hir::Def::Fn(f))) = self.items.get_mut(i) {
+                std::mem::forget(std::mem::take(&mut f.body.block.stmts));
+                std::mem::forget(f.body.block.value.take());
+            }
+        }
+    }
+
     /// Mark entry `i` absent (`hir::Def::Absent`), without decoding it: a build by units' std
     /// definition of a module the program doesn't load (`finalize::mark_absent`). One decoded
     /// already is marked too: which are depends on whether std's unit was just checked or loaded
