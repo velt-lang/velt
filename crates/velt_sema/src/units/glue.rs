@@ -55,6 +55,10 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     // over the classes of those.
     let mut loaded = vec![];
     let mut any = false;
+    // The walk doesn't read what std's stage made of these bodies, which the program doesn't
+    // have: it reads each once it is checked for the program, and goes on from there.
+    let held = (glue.iter().filter(|d| !cx.unit_glue.contains(d))).copied();
+    crate::body::lazy_std::hold_bodies(cx, held.collect());
     loop {
         let live = crate::body::lazy_std::units_live_set(cx);
         if again && cx.lazy.units_loaded_memo != loaded {
@@ -65,14 +69,19 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
             .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
             .collect();
         if reached.is_empty() {
+            crate::body::lazy_std::hold_bodies(cx, FxHashSet::default());
             return any;
         }
         any = true;
+        let mut checked = vec![];
         for d in reached {
             check_again(cx, d);
+            checked.push(d);
+            checked.extend(closures_of(cx, d));
         }
-        // The walk that found them read the bodies std's unit had.
-        crate::body::lazy_std::forget_walk(cx);
+        // A body checked a second time has at least what it had: a dispatch is over the classes
+        // of more modules.
+        crate::body::lazy_std::walk_bodies_again(cx, checked);
     }
 }
 

@@ -355,6 +355,30 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     set
 }
 
+/// The units walk leaves the bodies `held` unread, though live, until they are checked for the
+/// program ([`walk_bodies_again`]) or no longer held.
+pub(crate) fn hold_bodies(cx: &mut Ctx, held: FxHashSet<DefId>) {
+    cx.units_walk.held = held;
+}
+
+/// The bodies `checked` were checked, or checked again with more in them: the next
+/// [`units_live_set`] goes on from where the last one ended, and reads those it reached.
+pub(crate) fn walk_bodies_again(cx: &mut Ctx, checked: Vec<DefId>) {
+    let walk = &mut cx.units_walk;
+    for d in &checked {
+        walk.held.remove(d);
+    }
+    if let Some(w) = &mut walk.state {
+        let live = &mut w.lazy.live;
+        for d in checked {
+            if live.live.contains(&d) && !live.todo.contains(&d) {
+                live.todo.push(d);
+            }
+        }
+    }
+    cx.lazy.units_live_memo = None;
+}
+
 /// The next [`units_live_set`] walks from the roots: a body the last one read changed.
 pub(crate) fn forget_walk(cx: &mut Ctx) {
     cx.units_walk.state = None;
@@ -472,6 +496,8 @@ pub(crate) struct UnitsWalk {
     /// Its state: the next walk goes on from it over the definitions added since, instead of
     /// walking again from the roots.
     pub(in crate::body::lazy_std) state: Option<UnitsWalked>,
+    /// Bodies the walk doesn't read yet ([`hold_bodies`]).
+    pub(super) held: FxHashSet<DefId>,
     /// The std definitions of its set (`Lazy::units_live_memo`), in order, with that memo's sizes
     /// and set length: the passes over every definition that ask `lazy_std::walked` read this list
     /// instead of asking the set of each definition.

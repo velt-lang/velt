@@ -434,6 +434,10 @@ fn walk_set(cx: &mut Ctx) {
             if crate::entries::take_from_unit(cx, d) {
                 continue;
             }
+            if cx.units_walk.held.contains(&d) {
+                pending.push(d);
+                continue;
+            }
             if !cx.lazy.live.waiting.contains(&d) {
                 super::check_found(cx, d);
             }
@@ -791,8 +795,8 @@ mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
 pub(crate) use units_walk::{
-    first_loaded, forget_walk, prepare_walk, program_walk, std_then_program, units_live_set,
-    walk_base, walk_throws, walks, UnitsWalk,
+    first_loaded, forget_walk, hold_bodies, prepare_walk, program_walk, std_then_program,
+    units_live_set, walk_base, walk_bodies_again, walk_throws, walks, UnitsWalk,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]
