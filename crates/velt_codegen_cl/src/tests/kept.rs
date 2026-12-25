@@ -1,0 +1,295 @@
+//! Functions kept between builds (`crate::kept`): the object they make again is the one they came
+//! from, and their code runs in another program, where nothing has the numbers it had. A damaged
+//! one is refused.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use object::{Object, ObjectSection};
+use velt_vir::vir::*;
+
+use super::jit::run_keeping;
+use super::objects::TARGETS;
+use super::{programs, static_atomic};
+use crate::{emit_object_keeping, Code, CodeTarget, CodegenOptions, KeptCode};
+
+/// Kept code by function symbol. A static's name is its number.
+#[derive(Default)]
+struct Store {
+    /// What to hand out; the others are compiled and end up in `made`.
+    has: BTreeMap<String, Code>,
+    /// The program's function symbols.
+    symbols: Vec<String>,
+    /// Whether statics whose address counts have a name.
+    names: bool,
+    made: Mutex<BTreeMap<String, Result<Code, String>>>,
+}
+
+impl Store {
+    fn of(program: &Program, has: BTreeMap<String, Code>) -> Store {
+        Store {
+            has,
+            symbols: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
+            names: true,
+            made: Mutex::default(),
+        }
+    }
+
+    fn made(self) -> BTreeMap<String, Code> {
+        let made = self.made.into_inner().unwrap();
+        (made.into_iter())
+            .map(|(name, code)| match code {
+                Ok(code) => (name, code),
+                Err(why) => panic!("`{name}` can't be kept: {why}"),
+            })
+            .collect()
+    }
+}
+
+impl KeptCode for Store {
+    fn code(&self, func: FuncId) -> Option<&Code> {
+        self.has.get(&self.symbols[func.0 as usize])
+    }
+    fn table(&self, name: &[u8]) -> Option<StaticId> {
+        Some(StaticId(u32::from_le_bytes(name.try_into().ok()?)))
+    }
+    fn wants(&self, _: FuncId) -> bool {
+        true
+    }
+    fn table_name(&self, table: StaticId) -> Option<Vec<u8>> {
+        self.names.then(|| table.0.to_le_bytes().to_vec())
+    }
+    fn made(&self, func: FuncId, code: Result<Code, String>) {
+        let name = self.symbols[func.0 as usize].clone();
+        assert!(self.made.lock().unwrap().insert(name, code).is_none());
+    }
+}
+
+fn emit(program: &Program, target: &str, optimize: bool, store: &Store) -> Vec<u8> {
+    let opts = CodegenOptions {
+        target: target.into(),
+        optimize,
+        cpu: None,
+    };
+    let mut program = program.clone();
+    let made = emit_object_keeping(&mut program, &opts, None, store, &mut vec![]);
+    made.unwrap_or_else(|e| panic!("{target}: {e}")).0
+}
+
+/// Every kind of code the backend makes: the test programs, thread-locals, static atomics, a
+/// cleanup pad, source lines.
+fn all() -> Vec<(&'static str, Program)> {
+    let mut all: Vec<_> = (programs::all().into_iter())
+        .map(|p| (p.name, p.program))
+        .collect();
+    // Every other static is one each object may copy.
+    for (_, p) in &mut all {
+        for s in p.statics.iter_mut().step_by(2) {
+            s.address_free = true;
+        }
+    }
+    all.push(("tls", super::tls::program()));
+    all.push(("pads", super::eh_pads::padded_call(true)));
+    all.push(("word", static_atomic::dev_program(1, false)));
+    let named = static_atomic::named_program(1, false, Some("velt_word_x"));
+    all.push(("named word", named));
+    all.push(("lines", super::debug_info::located_fib()));
+    all
+}
+
+/// The code of each section that has some, without its relocations.
+fn code_sections(object: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let file = object::File::parse(object).unwrap();
+    (file.sections())
+        .filter(|s| s.kind() == object::SectionKind::Text)
+        .map(|s| (s.name().unwrap().into(), s.data().unwrap().to_vec()))
+        .collect()
+}
+
+/// An object made of kept functions is byte for byte the one they were compiled for, on every
+/// target. Without the functions' blocks and the externs only they use, its code is still that.
+#[test]
+fn kept_functions_make_the_same_object() {
+    for (target, ..) in TARGETS {
+        for (name, program) in all() {
+            for optimize in [false, true] {
+                let ctx = format!("{target} {name} optimize={optimize}");
+                let first = Store::of(&program, BTreeMap::new());
+                let object = emit(&program, target, optimize, &first);
+                let store = Store::of(&program, first.made());
+                assert_eq!(store.has.len(), program.funcs.len(), "{ctx}");
+                for (name, code) in &store.has {
+                    code.check()
+                        .unwrap_or_else(|e| panic!("{ctx}: `{name}`: {e}"));
+                }
+                assert!(object == emit(&program, target, optimize, &store), "{ctx}");
+                assert!(store.made.lock().unwrap().is_empty(), "{ctx}: compiled");
+
+                let mut bare = program.clone();
+                for f in &mut bare.funcs {
+                    f.blocks.clear();
+                    f.locs.clear();
+                }
+                if !(program.statics.iter())
+                    .any(|s| s.relocs.iter().any(|r| matches!(r.1, Const::Extern(_))))
+                {
+                    bare.externs.clear();
+                }
+                let again = emit(&bare, target, optimize, &store);
+                assert!(code_sections(&object) == code_sections(&again), "{ctx}");
+            }
+        }
+    }
+}
+
+/// Code kept from one program runs in another, where every number is another one: a function comes
+/// before the kept ones, and the word they share is only theirs, defined once.
+#[test]
+fn kept_functions_run_in_another_program() {
+    for symbol in [None, Some("velt_word_x")] {
+        let before = static_atomic::named_program(100, false, symbol);
+        let first = Store::of(&before, BTreeMap::new());
+        let ran = run_keeping(&before, false, Some(&first)).unwrap();
+        assert_eq!(ran, (0, "102\n".into()));
+        let mut kept = first.made();
+        kept.remove("velt_main");
+
+        let mut other = static_atomic::named_program(5, true, symbol);
+        other.statics.clear();
+        other.externs.clear();
+        for f in &mut other.funcs {
+            if kept.contains_key(&f.symbol) {
+                f.blocks.clear();
+            }
+        }
+        let store = Store::of(&other, kept);
+        let ran = run_keeping(&other, false, Some(&store)).unwrap();
+        // `bump` and `answer` use one word, and `answer` is the first program's.
+        assert_eq!(ran, (0, "102\n".into()), "{symbol:?}");
+    }
+}
+
+/// Constants with the same contents are one again, the program's own among them.
+#[test]
+fn equal_constants_are_one() {
+    let (_, mut program) = all().swap_remove(8);
+    program
+        .statics
+        .iter_mut()
+        .for_each(|s| s.address_free = true);
+    let target = "x86_64-unknown-linux-gnu";
+    let first = Store::of(&program, BTreeMap::new());
+    let size = emit(&program, target, false, &first).len();
+    let kept = first.made();
+    let uses = kept.values().map(|c| c.data.len()).sum::<usize>();
+    assert!(uses > 1, "the program uses constants");
+    let store = Store::of(&program, kept);
+    assert_eq!(emit(&program, target, false, &store).len(), size);
+}
+
+/// A function using a static whose address counts and that has no name is compiled every time.
+#[test]
+fn a_static_without_a_name_is_not_kept() {
+    let (_, mut program) = all().swap_remove(8);
+    program
+        .statics
+        .iter_mut()
+        .for_each(|s| s.address_free = false);
+    let mut store = Store::of(&program, BTreeMap::new());
+    store.names = false;
+    emit(&program, "x86_64-unknown-linux-gnu", false, &store);
+    let made = store.made.into_inner().unwrap();
+    let refused: Vec<_> = made.values().filter_map(|c| c.as_ref().err()).collect();
+    assert!(!refused.is_empty());
+    for why in refused {
+        assert_eq!(why, "it uses a static whose address counts");
+    }
+}
+
+/// Code that calls a function the program doesn't have is an error that names both.
+#[test]
+fn a_missing_function_is_named() {
+    let program = static_atomic::dev_program(1, false);
+    let first = Store::of(&program, BTreeMap::new());
+    let opts = CodegenOptions {
+        target: "x86_64-unknown-linux-gnu".into(),
+        optimize: false,
+        cpu: None,
+    };
+    emit(&program, &opts.target, false, &first);
+    let mut kept = first.made();
+    kept.retain(|name, _| name == "main");
+    let main = kept.get_mut("main").unwrap();
+    assert!(main
+        .relocs
+        .iter()
+        .any(|r| r.target == CodeTarget::Symbol(0)));
+    main.symbols[0] = "gone".into();
+    let store = Store::of(&program, kept);
+    let mut program = program;
+    let made = emit_object_keeping(&mut program, &opts, None, &store, &mut vec![]);
+    let e = made.unwrap_err();
+    assert!(e.contains("`main`") && e.contains("no `gone`"), "{e}");
+}
+
+/// Every part of a kept function that leads elsewhere is refused when it leads nowhere, before a
+/// build relies on it.
+#[test]
+fn a_damaged_function_is_refused() {
+    let target = "x86_64-unknown-linux-gnu";
+    let mut damaged = 0;
+    for (name, program) in all() {
+        let first = Store::of(&program, BTreeMap::new());
+        emit(&program, target, false, &first);
+        for (symbol, code) in first.made() {
+            let mut refused = |what: &str, change: &dyn Fn(&mut Code)| {
+                let mut code = code.clone();
+                change(&mut code);
+                assert!(code.check().is_err(), "{name} `{symbol}`: {what}");
+                damaged += 1;
+            };
+            refused("no code", &|c| c.bytes.clear());
+            refused("alignment", &|c| c.align = 3);
+            refused("unwind", &|c| {
+                c.unwind = Some(crate::CodeUnwind::Cranelift(vec![0xff; 3]))
+            });
+            if let Some(last) = code.relocs.last() {
+                let at = last.at as usize;
+                refused("cut short", &|c| c.bytes.truncate(at + 1));
+                refused("kind", &|c| c.relocs[0].kind = 200);
+                refused("target", &|c| {
+                    c.relocs[0].target = CodeTarget::Data(1 << 20)
+                });
+                refused("function", &|c| {
+                    c.relocs[0].target = CodeTarget::Lib("x".into())
+                });
+            }
+            if !code.symbols.is_empty() {
+                refused("symbols", &|c| c.symbols.clear());
+            }
+            if !code.data.is_empty() {
+                refused("constants", &|c| {
+                    c.data.clear();
+                    c.relocs.retain(|r| matches!(r.target, CodeTarget::Data(_)));
+                    if c.relocs.is_empty() {
+                        c.align = 0;
+                    }
+                });
+                refused("a constant of itself", &|c| {
+                    c.data[0].bytes = vec![0; 8];
+                    c.data[0].relocs = vec![(0, CodeTarget::Data(0))];
+                });
+            }
+            if code.shared.iter().any(|s| !s.import) {
+                refused("a word", &|c| c.shared[0].bytes = vec![0; 3]);
+            }
+            if !code.sites.is_empty() {
+                refused("a pad", &|c| c.sites[0].1 = u32::MAX);
+            }
+            if code.lines.is_some() {
+                refused("a file", &|c| c.lines.as_mut().unwrap().files.clear());
+            }
+        }
+    }
+    assert!(damaged > 200, "{damaged}");
+}

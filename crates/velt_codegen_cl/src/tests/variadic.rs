@@ -102,7 +102,8 @@ fn a_refused_call_leaves_the_builder_context_reusable() {
     let builder = ObjectBuilder::new(isa.clone(), "velt", default_libcall_names()).unwrap();
     let mut module = ObjectModule::new(builder);
     let (decls, _) =
-        crate::module::declare_all(&mut module, &program, &crate::module::Naming::Program).unwrap();
+        crate::module::declare_all(&mut module, &program, &crate::module::Naming::Program, &[])
+            .unwrap();
     let target = crate::function::Target::of(&*isa, &module);
     let mut builder_ctx = FunctionBuilderContext::new();
     // `f` (refused) first, then `main` on the same context.
@@ -168,7 +169,8 @@ fn apple_arm64_pads_x0_to_x7_besides_a_struct_results_slot() {
     let builder = ObjectBuilder::new(isa.clone(), "velt", default_libcall_names()).unwrap();
     let mut module = ObjectModule::new(builder);
     let (decls, _) =
-        crate::module::declare_all(&mut module, &program, &crate::module::Naming::Program).unwrap();
+        crate::module::declare_all(&mut module, &program, &crate::module::Naming::Program, &[])
+            .unwrap();
     let target = crate::function::Target::of(&*isa, &module);
     let f = &program.funcs[0];
     let mut func = ir::Function::new();

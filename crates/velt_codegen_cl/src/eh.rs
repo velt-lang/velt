@@ -179,7 +179,7 @@ pub(crate) fn define<M: Module>(
     module
         .define_function(try_fn, &mut ctx)
         .map_err(|e| format!("codegen: defining `{}`: {e:?}", eh::TRY))?;
-    unwind.extend(crate::module::unwind_info(
+    unwind.extend(crate::compile::unwind_info(
         module.isa(),
         try_fn,
         &ctx,
@@ -230,7 +230,7 @@ pub(crate) fn define_catches<M: Module>(
     module
         .define_function(id, &mut ctx)
         .map_err(|e| format!("codegen: defining `{}`: {e:?}", eh::CATCHES))?;
-    unwind.extend(crate::module::unwind_info(
+    unwind.extend(crate::compile::unwind_info(
         module.isa(),
         id,
         &ctx,
@@ -414,7 +414,7 @@ fn define_personality<M: Module>(
     module
         .define_function(id, &mut ctx)
         .map_err(|e| format!("codegen: defining `{}`: {e:?}", eh::PERSONALITY))?;
-    unwind.extend(crate::module::unwind_info(
+    unwind.extend(crate::compile::unwind_info(
         module.isa(),
         id,
         &ctx,

@@ -21,7 +21,7 @@ fn line_of(func: usize, block: usize, stmt: usize) -> u32 {
 }
 
 /// `fib` with a source location on every statement and terminator, all in `fib.velt`.
-fn located_fib() -> Program {
+pub(super) fn located_fib() -> Program {
     let mut program = programs::fib().program;
     program.files = vec!["/src/fib.velt".into()];
     for (fi, f) in program.funcs.iter_mut().enumerate() {
@@ -413,6 +413,7 @@ fn ranges_size(function: crate::debug_info::FunctionLines) -> usize {
     let program = fib_with_variables();
     let mut unit = crate::debug_info::build_unit(
         &program,
+        &[],
         &[function],
         |_| Address::Constant(0x1000),
         Some(gimli::X86_64::RBP),
