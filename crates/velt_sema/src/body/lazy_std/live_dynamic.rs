@@ -101,6 +101,34 @@ impl Followed {
     }
 }
 
+/// The types of the parameters and results of the members that code calls, reads or writes through
+/// an `any`, of the program's classes among `adts`: glue converts an argument from an `any`, and a
+/// result to one, whichever member of a union it is. `met`: the classes asked for before.
+fn member_types(cx: &Ctx, adts: &FxHashSet<DefId>, met: &mut FxHashSet<DefId>) -> Vec<TyId> {
+    let mut out = vec![];
+    if !class_methods::every_method(cx) {
+        return out;
+    }
+    let mut todo: Vec<DefId> = adts.iter().copied().collect();
+    while let Some(d) = todo.pop() {
+        if !met.insert(d) || crate::any_iface_sites::std_def(cx, d) {
+            continue;
+        }
+        let Some(a) = cx.adt(d) else { continue };
+        todo.extend(a.base.and_then(|b| cx.class_of(b)).map(|b| b.0));
+        let facts = &cx.method_facts;
+        for (key, m) in a.methods.iter().filter(|(_, m)| !m.is_static) {
+            let f = cx.fn_info(m.def);
+            // An accessor's glue is in the table of every class (`any::dyn_members`).
+            let accessor = f.is_getter || crate::defs::is_setter_key(key);
+            if accessor || facts.computed_glue || facts.glue_keys.contains(key) {
+                out.extend(f.params.iter().map(|p| p.ty).chain([f.ret]));
+            }
+        }
+    }
+    out
+}
+
 /// The program's own code prints, throws or puts into an `any` values of the types `formats`: one
 /// that mentions a type parameter may be of any live type ([`Held::generic`]).
 pub(super) fn note_generic(cx: &mut Ctx, formats: &[TyId]) {
@@ -114,13 +142,18 @@ pub(super) fn note_generic(cx: &mut Ctx, formats: &[TyId]) {
 /// makes one. So does the text of a type argument's values where generic code writes them
 /// (`xs.join()`), and the drop of any value for a member with a `[Symbol.dispose]()`. Elsewhere
 /// such a type alone makes no member live (`string | RegExp`, a parameter of std's): only code
-/// that has the member as such calls its methods.
+/// that has the member as such calls its methods. The values such a value's members take and give
+/// through an `any` count as it does ([`member_types`]).
 pub(super) fn held_members(cx: &mut Ctx) {
     let live = &cx.lazy.live;
     let (all, texts) = (live.held.generic, live.texts_generic);
     let from = (
         live.types.len(),
-        live.held.roots.len() + live.held.targs.len(),
+        live.held.roots.len()
+            + live.held.targs.len()
+            + cx.method_facts.glue_keys.len()
+            + usize::from(cx.method_facts.computed_glue)
+            + usize::from(class_methods::every_method(cx)),
         all,
         texts,
     );
@@ -137,7 +170,11 @@ pub(super) fn held_members(cx: &mut Ctx) {
     }
     let mut held = std::mem::take(&mut cx.lazy.live.held);
     held.from = from;
-    let mut members = held.held.follow(cx, roots);
+    let (mut members, mut met) = (vec![], FxHashSet::default());
+    while !roots.is_empty() {
+        members.extend(held.held.follow(cx, roots));
+        roots = member_types(cx, &held.held.adts, &mut met);
+    }
     for t in held.dropped.follow(cx, types) {
         if (cx.class_of(t)).is_some_and(|(d, _)| class_methods::disposes(cx, d)) {
             members.push(t);
