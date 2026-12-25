@@ -178,6 +178,46 @@ pub(crate) struct Assumed {
 }
 
 impl Assumed {
+    /// Those facts of the kinds `wants` names.
+    pub(crate) fn only(self, wants: &dyn Fn(&str) -> bool) -> Self {
+        let mut a = Assumed::default();
+        if wants("views") {
+            (a.views, a.view_extends, a.no_views) = (self.views, self.view_extends, self.no_views);
+            (a.literal_views, a.record_refusals) = (self.literal_views, self.record_refusals);
+        }
+        if wants("frozen") {
+            a.frozen = self.frozen;
+        }
+        if wants("fills") {
+            a.no_fills = self.no_fills;
+        }
+        if wants("deleted") {
+            a.deleted = self.deleted;
+        }
+        if wants("spans") {
+            (a.record_views, a.left_out) = (self.record_views, self.left_out);
+        }
+        if wants("made") {
+            (a.made_ifaces, a.made_rounds, a.made_off) =
+                (self.made_ifaces, self.made_rounds, self.made_off);
+        }
+        if wants("literals") {
+            (a.kept_literals, a.literal_unions) = (self.kept_literals, self.literal_unions);
+            a.field_types = self.field_types;
+        }
+        if wants("off") {
+            (a.strict_catches, a.no_fn_keeps) = (self.strict_catches, self.no_fn_keeps);
+        }
+        if wants("std") {
+            (a.constructs, a.defs, a.hooks, a.own) =
+                (self.constructs, self.defs, self.hooks, self.own);
+            (a.record_conversion, a.tasks, a.module_state) =
+                (self.record_conversion, self.tasks, self.module_state);
+            (a.promises, a.host_text) = (self.promises, self.host_text);
+        }
+        a
+    }
+
     /// What a check that starts over with no views of objects starts with.
     pub(crate) fn without_views() -> Self {
         Assumed {
