@@ -48,7 +48,7 @@ pub(crate) struct Kept {
     guards: Vec<Span>,
     /// The mixed array literals `as const` that are tuples, and what is in them.
     tuples: Vec<Span>,
-    left_out: Vec<Span>,
+    pub(crate) left_out: Vec<Span>,
 }
 
 /// Array literals and literals, each with the literals its type has besides its own.
