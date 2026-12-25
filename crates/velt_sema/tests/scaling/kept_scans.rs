@@ -39,8 +39,9 @@ fn a_body_is_read_once_until_it_is_written() {
     );
 }
 
-/// How often a body is read in [`conversions`]: passes write it between the questions.
-const READS: f64 = 100.0;
+/// How often a body of [`conversions`] is read, 14 when this was written: once more where a pass wrote
+/// it between two questions, in each round. 18 where nothing is kept.
+const READS: f64 = 16.0;
 
 /// `n` object types with fields of their own, all seen as `any` in a program that makes a proxy and
 /// freezes `n` values: each may be any of them.
