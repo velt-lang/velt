@@ -144,6 +144,7 @@ mod copyprop;
 mod dce;
 mod dead_fills;
 mod dead_funcs;
+mod debug;
 mod debug_kept;
 mod decided_tests;
 mod divisions;
@@ -185,6 +186,7 @@ mod vtable_loads;
 mod whole_copies;
 
 pub use callgraph::used_externs;
+pub use debug::{debug_inlined, optimize_debug_noting};
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
 };
@@ -193,48 +195,6 @@ pub use debug_kept::{
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
 pub use numrep::{Unnarrowed, Why as UnnarrowedWhy};
 pub use timings::PassTimings;
-
-/// Per function of `funcs`: is it one a debug build inlines into its callers ([`OptLevel::None`]):
-/// the compiler's small helpers and std's trivial functions, whose calls never reach the backend.
-pub fn debug_inlined(funcs: &[vir::Function]) -> Vec<bool> {
-    let mut helpers = numrep::int32_helpers(funcs);
-    // The push at an array's length (`append_versions`): inline, as lowering once wrote it.
-    for (h, f) in helpers.iter_mut().zip(funcs) {
-        *h |= inline::is_append(f);
-    }
-    inline::std_forwarders(funcs, &mut helpers);
-    helpers
-}
-
-/// The debug pipeline's per-function passes over the functions `which`, with the parameter
-/// facts `params`.
-pub(crate) fn debug_passes(
-    program: &mut vir::Program,
-    params: numrep::params::ParamFacts,
-    which: Vec<usize>,
-    t: &mut PassTimings,
-) {
-    let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
-    let mut wanted = vec![false; program.funcs.len()];
-    which.iter().for_each(|&i| wanted[i] = true);
-    // Each function on its own, on every core: the passes read only `env` and the aggregates.
-    // A pass's time is then the sum over the threads.
-    let mut bodies: Vec<&mut vir::Function> = (program.funcs.iter_mut().enumerate())
-        .filter(|(i, f)| wanted[*i] && !f.blocks.is_empty())
-        .map(|(_, f)| f)
-        .collect();
-    let aggs = &program.aggs;
-    let per_thread = parallel::for_each(&mut bodies, PassTimings::new, |t, func| {
-        let narrow = |func: &mut &mut vir::Function| {
-            t.time("simplify_cfg", || simplify_cfg::run(func));
-            if t.time("numrep", || numrep::run(&env, func)) {
-                numrep_cleanup(aggs, func, t);
-            }
-        };
-        velt_common::ice::noting(func, narrow, |f| velt_vir::working_on("optimizing", f));
-    });
-    per_thread.iter().for_each(|thread| t.add(thread));
-}
 
 /// The `number` variables inside loops of the (optimized) `program` that stay doubles, with
 /// why, per function symbol (`velt build --report numbers`).
@@ -321,6 +281,18 @@ pub fn optimize_timed(program: &mut vir::Program, level: OptLevel, t: &mut PassT
     optimize_with(program, level, t, Served::default());
 }
 
+/// What every pipeline ends with but the removal of unused functions: which functions it inlined
+/// into which.
+fn finish(program: &mut vir::Program, speed: bool, t: &mut PassTimings) -> inline::Inlined {
+    let mut inlined = inline::Inlined::default();
+    t.time("heap_calls", || {
+        heap_calls::run_noting(program, speed, &mut inlined)
+    });
+    // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
+    t.time("inline_hints", || inline::hints::check(program, speed));
+    inlined
+}
+
 /// [`optimize_timed`] of a program whose functions `served` names become declarations once it is
 /// optimized, their code linked from elsewhere (veltc's std cache: a release build's `@noInline`
 /// std functions). Their bodies stay in the program for what the rest of it sees of them: the
@@ -343,12 +315,7 @@ pub fn optimize_served(
 fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings, served: Served) {
     match level {
         OptLevel::None => {
-            let helpers = debug_inlined(&program.funcs);
-            if helpers.contains(&true) {
-                t.time("inline", || inline::run_helpers(program, &helpers));
-            }
-            let params = numrep::params::of(&program.funcs, &program.statics);
-            debug_passes(program, params, (0..program.funcs.len()).collect(), t);
+            debug::optimize_debug(program, t);
         }
         OptLevel::Speed => {
             t.time("dead_funcs", || dead_funcs::run(program));
@@ -635,9 +602,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
         }
     }
     let speed = matches!(level, OptLevel::Speed);
-    t.time("heap_calls", || heap_calls::run(program, speed));
-    // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
-    t.time("inline_hints", || inline::hints::check(program, speed));
+    finish(program, speed, t);
     t.time("dead_funcs", || dead_funcs::run(program));
 }
 

@@ -114,10 +114,19 @@ pub(crate) fn pairs(program: &Program) -> Vec<(ExternId, FuncId)> {
     out
 }
 
+/// [`run_noting`], for callers that don't ask what was inlined.
+pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
+    run_noting(program, speed, &mut inline::Inlined::default())
+}
+
 /// Turns every call of an allocator extern that has its hook into a call of the hook; without
 /// the hooks, in an optimized program (`speed`), sends the run-time sizes through the runtime's
-/// own wrapper (module docs). Whether any changed.
-pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
+/// own wrapper (module docs). Whether any changed; `inlined` gets what [`flatten`] inlined.
+pub(crate) fn run_noting(
+    program: &mut Program,
+    speed: bool,
+    inlined: &mut inline::Inlined,
+) -> bool {
     let exits = exit_calls(program);
     let pairs = pairs(program);
     if pairs.is_empty() {
@@ -186,7 +195,7 @@ pub(crate) fn run(program: &mut Program, speed: bool) -> bool {
     if !speed {
         let own = hooks.iter().copied().chain(alloc).chain(realloc);
         for f in own.collect::<Vec<_>>() {
-            flatten(program, f);
+            flatten(program, f, inlined);
         }
     }
     changed || exits
@@ -199,7 +208,7 @@ const FLATTEN_LEVELS: usize = 8;
 /// that the hook (or wrapper) `f` calls, and what those call, into it. Every allocation of the
 /// program is then one call that calls mimalloc, as the runtime's function was, not a call per
 /// function std splits the hook into.
-fn flatten(program: &mut Program, f: FuncId) {
+fn flatten(program: &mut Program, f: FuncId, inlined: &mut inline::Inlined) {
     let at = f.0 as usize;
     let mut changed = false;
     for _ in 0..FLATTEN_LEVELS {
@@ -218,7 +227,12 @@ fn flatten(program: &mut Program, f: FuncId) {
             break;
         }
         let mut which = vec![false; program.funcs.len()];
-        bodies.keys().for_each(|&c| which[c] = true);
+        let mut callees: Vec<usize> = bodies.keys().copied().collect();
+        callees.sort_unstable();
+        for c in callees {
+            which[c] = true;
+            inlined.note(at, c);
+        }
         inline::run_helpers_into(program, at, &which, &bodies);
         changed = true;
     }

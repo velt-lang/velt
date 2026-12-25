@@ -608,6 +608,17 @@ fn a_whole_number_takes_the_whole_number_writer_without_the_integer_one() {
     assert_eq!(callees(&q), [number_write]);
 }
 
+/// In a debug build a whole number's writer doesn't depend on what else the program prints.
+#[test]
+fn a_debug_build_writes_whole_numbers_the_same_with_and_without_the_integer_writer() {
+    let whole = velt_vir::mangle::mangle(velt_common::std_hook!(whole_number_write));
+    for with_int in [true, false] {
+        let mut p = formatted(Printed::Whole, with_int);
+        crate::optimize(&mut p, crate::OptLevel::None);
+        assert_eq!(callees(&p), std::slice::from_ref(&whole), "{with_int}");
+    }
+}
+
 /// `f(p: f64, n: u32 or u64)`: `k = 0; while (p < 1e18) { i = k as u64; t = i; if (!(t < n))
 /// return -1; k = k + 1; p = p + 1 }; return k`. The loop runs any number of times; only the
 /// index test bounds `k`.

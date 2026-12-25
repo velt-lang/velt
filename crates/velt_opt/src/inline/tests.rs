@@ -515,6 +515,30 @@ fn debug_builds_inline_std_forwarders_only() {
     assert!(helpers[pair.0 as usize]);
 }
 
+/// A debug build says which functions' code went into which: each callee once, and nothing of a
+/// function that is only called.
+#[test]
+fn a_debug_build_says_what_it_inlined() {
+    let mut pb = ProgramBuilder::new();
+    let leaf = pb.add(adder("_V3stdP1aN4leaf", 2, Linkage::Internal));
+    let other = pb.add(adder("_V3stdP1aN5other", 2, Linkage::Internal));
+    let big = pb.add(adder("_V3stdP1aN3big", 50, Linkage::Internal));
+    pb.add(caller_named(
+        "both",
+        &[other, leaf, big, leaf],
+        1,
+        Linkage::Export,
+    ));
+    pb.add(caller_named("none", &[big], 1, Linkage::Export));
+    let mut p = pb.finish();
+    let noted = crate::optimize_debug_noting(&mut p, &mut crate::PassTimings::new());
+    let into = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let both = into(&["_V3stdP1aN5other", "_V3stdP1aN4leaf"]);
+    assert_eq!(noted, [("both".to_string(), both)]);
+    let left: Vec<_> = p.funcs.iter().map(|f| f.symbol.as_str()).collect();
+    assert_eq!(left, ["_V3stdP1aN3big", "both", "none"]);
+}
+
 /// What [`math_callee`]'s `f` computes besides its additions.
 #[derive(PartialEq)]
 enum Op {
