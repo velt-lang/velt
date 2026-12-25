@@ -123,19 +123,20 @@ fn returned_tuple_is_no_object(other: &str) {
          }}"
     ));
     let calls: Vec<&str> = vir.lines().filter(|l| l.contains("V4both")).collect();
+    // The optimizer's copy, or the instance lowering makes for such calls (velt_vir
+    // `apart_returns.rs`).
+    let parts = |l: &str| l.contains("$parts") || l.contains("V4both_P");
     assert!(
-        calls
-            .iter()
-            .any(|l| l.contains("call") && l.contains("$parts")),
+        calls.iter().any(|l| l.contains("call") && parts(l)),
         "{vir}"
     );
-    // The copy makes no object either, and nothing calls the function itself any more.
+    // It makes no object either, and nothing calls the function itself any more.
     for (header, body) in functions(&vir) {
-        if header.contains("$parts") {
+        if parts(header) {
             assert!(!body.iter().any(|l| l.contains("heapAlloc")), "{vir}");
         }
     }
-    assert!(calls.iter().all(|l| l.contains("$parts")), "{vir}");
+    assert!(calls.iter().all(|l| parts(l)), "{vir}");
 }
 
 #[test]
