@@ -632,22 +632,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     pub(super) fn lower_body(&mut self, f: &FnDef) {
         self.user_body = !(f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
-        let in_module = |ms: &[&str]| {
-            ms.iter().any(|m| {
-                f.name
-                    .strip_prefix(m)
-                    .is_some_and(|rest| rest.starts_with("::"))
-            })
-        };
-        // With one error type for all, std's functions hand on what an `any` they ask throws too
-        // (can_throw/ finds which do).
-        let all = self.cx.hir.types().one_error.is_some();
-        self.proxy_routes = self.user_body
-            || in_module(&velt_common::std_modules::PROXY_MODULES)
-            || all && self.cx.trap_errors();
-        self.any_call_routes =
-            self.user_body || all || velt_common::std_modules::calls_any_for_caller(&f.name);
-        self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+        self.set_routes(f);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {
             self.cancel_before_start(f);

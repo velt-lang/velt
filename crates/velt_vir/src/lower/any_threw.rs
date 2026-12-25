@@ -16,8 +16,9 @@ use velt_sema::hir::{self, Nothing, TyId};
 use super::any_member::{ST_NOT_FN, ST_OK, ST_THREW};
 use super::any_ready::Ready;
 use super::any_reflect::THREW;
+use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
-use crate::vir::{BinOp, Operand, Place, Rvalue, Terminator, Ty};
+use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The start of the names of the functions that read a value's entries to write JSON text, which
 /// keep what threw for `JSON.stringify` to throw (std/encoding/json/any.velt).
@@ -111,6 +112,20 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(threw));
         self.switch_to(next);
         v
+    }
+
+    /// After a read slot's status `st`: with one error type for all, what an accessor threw (in the
+    /// `any` `out` points at) goes on from here. The status, for the other answers.
+    pub(super) fn any_read_threw(&mut self, st: Operand, out: &Operand) -> Operand {
+        if self.cx.hir.types().one_error.is_none() || !self.cx.any_calls_throw() {
+            return st;
+        }
+        let st = Operand::Copy(Place::local(self.copy_to_temp(st, Ty::U8)));
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let read = proj(&self.operand_place(out.clone(), Ty::Ptr), Proj::Deref(avt));
+        self.any_threw_check(&st, &read, true);
+        st
     }
 
     /// After the call slot's status `st` was found not `ST_OK`: for [`ST_THREW`] (only in a

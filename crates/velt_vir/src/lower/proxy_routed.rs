@@ -19,6 +19,27 @@ fn cbool(b: bool) -> Operand {
 }
 
 impl FnLower<'_, '_> {
+    /// Which errors of what `f` does with an `any` or a proxy its body routes: hands to a `catch`
+    /// or on to its caller, where others end the program.
+    pub(super) fn set_routes(&mut self, f: &hir::FnDef) {
+        let in_module = |ms: &[&str]| {
+            ms.iter().any(|m| {
+                f.name
+                    .strip_prefix(m)
+                    .is_some_and(|rest| rest.starts_with("::"))
+            })
+        };
+        // With one error type for all, std's functions hand on what an `any` they ask throws too
+        // (can_throw/ finds which do).
+        let all = self.cx.hir.types().one_error.is_some();
+        self.proxy_routes = self.user_body
+            || in_module(&velt_common::std_modules::PROXY_MODULES)
+            || all && self.cx.trap_errors();
+        self.any_call_routes =
+            self.user_body || all || velt_common::std_modules::calls_any_for_caller(&f.name);
+        self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+    }
+
     /// Field `name` of the proxy `u` through its `get` trap, whose error this body routes: the
     /// field's value (owned), an `fty`, into `dest`. `false`: this body doesn't route the trap's
     /// errors (nothing done).

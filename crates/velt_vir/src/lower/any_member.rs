@@ -612,13 +612,7 @@ impl FnLower<'_, '_> {
         let args = vec![data.clone(), key.clone(), out.clone()];
         let st = self.any_slot(desc.clone(), SLOT_GET, args, vec![Ty::Ptr; 3]);
         let st = self.any_get_again(st, (data, desc), (&key, &out));
-        if self.cx.hir.types().one_error.is_some() && self.cx.any_calls_throw() {
-            let st = Operand::Copy(Place::local(self.copy_to_temp(st.clone(), Ty::U8)));
-            let any = self.cx.any_ty();
-            let avt = self.cx.ty(any);
-            let read = proj(&self.operand_place(out.clone(), Ty::Ptr), Proj::Deref(avt));
-            self.any_threw_check(&st, &read, true);
-        }
+        let st = self.any_read_threw(st, &out);
         let st = match self.in_reflect {
             true => self.reflect_fn_method_read(st, &key, &out),
             false => st,
