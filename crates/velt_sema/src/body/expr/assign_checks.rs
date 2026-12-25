@@ -204,6 +204,8 @@ impl FnCx<'_, '_> {
     /// may be one) for the copies of `crate::object_copies`, and of a type parameter, which may
     /// be a struct, for `struct_tuples::check_field_writes`.
     pub(super) fn note_field_write(&mut self, ty: TyId, prop: &ast::Ident) {
+        // `r["k"].n = v`: what a record gives may be `undefined`.
+        let ty = self.cx.ty.opt_payload(ty).unwrap_or(ty);
         let ty = match self.cx.ty.kind(ty) {
             TyKind::Param(_) => {
                 if let Some(f) = self.body_def {

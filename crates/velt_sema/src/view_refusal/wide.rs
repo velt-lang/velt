@@ -9,6 +9,7 @@ use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::{Fit, Known};
+use crate::body::lazy_std::record_args;
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::object_copies::{holders::Holders, holds_by, Seen};
@@ -48,6 +49,9 @@ impl Ctx<'_> {
             return None;
         }
         if let Some(parts) = self.element_parts(h, w) {
+            return Some(parts);
+        }
+        if let Some(parts) = self.entry_parts(h, w) {
             return Some(parts);
         }
         let of = self.union_members(h).unwrap_or_else(|| vec![h]);
@@ -115,10 +119,39 @@ impl Ctx<'_> {
         if self.objects_only(w) && self.union_members(self.view_core(w)).is_some() {
             return self.wide_fit(h, w);
         }
+        // Strings as elements that may be `null` too: each is read as it is.
+        if self.only_primitives(h) && self.only_primitives(w) {
+            return self.wide_fit(h, w);
+        }
         match self.view_fit((h, false), (w, false))? {
             Fit::Checked(part) => part.map(|p| vec![p]),
             _ => None,
         }
+    }
+
+    /// Where an object of type `have`, or a record, is a view at `want`, a record with string keys
+    /// (velt_vir `record_view.rs`): the types of its members, each a view as it is read.
+    fn entry_parts(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+        let (k, v) = record_args(self, want)?;
+        if k != self.ty.str_ {
+            return None;
+        }
+        let members: Vec<TyId> = match record_args(self, have) {
+            Some((k, h)) if k == self.ty.str_ => vec![h],
+            Some(_) => return None,
+            None => (self.view_fields(have)?.into_iter()).map(|f| f.1).collect(),
+        };
+        let mut parts = vec![];
+        for h in members {
+            if self.dynamic(v).is_none() && !self.one_type(h, v) {
+                parts.extend(match self.view_fit((h, false), (v, false)) {
+                    Some(Fit::Same | Fit::Read) => vec![],
+                    Some(Fit::Checked(part)) => part.into_iter().collect(),
+                    _ => self.wide_fit(h, v)?,
+                });
+            }
+        }
+        Some(parts)
     }
 
     /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?
