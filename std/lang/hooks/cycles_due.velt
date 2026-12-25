@@ -40,12 +40,13 @@ export function cycleUnhold(): void {
 }
 
 /**
- * This thread took a lock whose value may hold a tracked object (a `Mutex`'s `with`, an `RwLock`'s
- * `write` or exclusive `read`), whose callback never awaits. Until `cycleUnlocked` no object joins a
- * set (`isLocked`) and no collection starts. What the lock holds is changed by whichever task has it, so no task's
- * collection may look at it: an object made here, and one stored here, is in no set (what a callback takes
- * along left its set as it does when it goes to another task), and stays in none while the lock
- * holds it, as it is only released under the lock. What leaves the lock is a copy.
+ * This thread took a lock whose value may lead to a tracked object (a `Mutex`'s `with`, an
+ * `RwLock`'s `write` or exclusive `read`), whose callback never awaits. Until `cycleUnlocked`
+ * no object joins a set (`isLocked`) and no collection starts. What the lock holds is changed
+ * by whichever task has it, so no task's collection may look at it: an object made here, and
+ * one stored here, is in no set (what a callback takes along left its set as it does when it
+ * goes to another task), and stays in none while the lock holds it, as it is only released
+ * under the lock. What leaves the lock is a copy.
  */
 export function cycleLocked(): void {
   STATE.set(STATE.get() + LOCKED);

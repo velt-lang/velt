@@ -385,16 +385,19 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   initialization): freezing marks a block in its header before another task can see it (an
   immortal count), and the trial reads the header with an atomic load and stops at a marked
   block.
-- **Written shared state behind a lock** (`Mutex.with`, `RwLock.write`, an exclusive `read`): while a task
-  holds such a lock no object joins a set and no collection starts (`cycleLocked`, cycles_due.velt; lowering calls it
-  in a program with tracked classes, where the lock's value has a counted part). What the
-  lock holds is then in no set. An object made in the callback joins none. One the callback takes along
-  is transferred before the lock is taken, which takes it out of its owner's set, and so is the value a
-  lock is made with when it goes into its `shared(...)`. An object behind the lock is only
-  released under it, so it joins none later either. What the callback returns is a copy, which joins
-  outside as any other object. No object in a set refers to one behind the lock, as sema and the
-  transfer let no reference out. So a cycle behind a lock stays allocated when it is dropped there. Not
-  built yet: a set of the lock's own, collected just before the lock is released.
+- **Written shared state behind a lock** (`Mutex.with`, `RwLock.write`, an exclusive `read`):
+  while a task holds a lock whose value may lead to an object of a tracked class, no object joins
+  a set and no collection starts (`cycleLocked`, cycles_due.velt; `Cx::reaches_tracked` asks the
+  types, and a function, an interface or dynamic value may lead to any). What the lock holds is
+  then in no set. An object made in the callback joins none. One the callback takes along is
+  transferred before the lock is taken, which takes it out of its owner's set, and so is the value
+  a lock is made with when it goes into its `shared(...)`. An object behind the lock is only
+  released under it, so it joins none later either. What the callback returns is a copy, which
+  joins outside as any other object. No object in a set refers to one behind the lock, as sema and
+  the transfer let no reference out. So a cycle behind such a lock stays allocated when it is
+  dropped there, and so does one the callback makes for itself. Not built yet: a set of the lock's
+  own, collected just before the lock is released. Under any other lock (a counter, texts) objects
+  join as elsewhere.
 - **Blocks moved to another task** (spawn arguments, channel messages, promise results): a
   transfer moves a block in place only when its count is 1, and then takes it out of the
   sender's set (its slot emptied, its number cleared); otherwise it deep-copies it, the
