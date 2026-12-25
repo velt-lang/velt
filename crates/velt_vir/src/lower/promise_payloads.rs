@@ -38,13 +38,13 @@ impl Cx<'_> {
     /// Finds the value types (module docs), before any type is asked for: their canonical forms
     /// depend on which they are.
     pub(super) fn find_rejecting(&mut self) {
-        let hir = self.hir;
-        if hir.any_rejecting().all().is_empty() {
+        let (hir, o) = (self.hir, super::record::between());
+        if hir.any_rejecting().is_empty() {
             return;
         }
-        self.rejecting.all = (hir.any_rejecting().all().iter()).any(|&t| self.mentions_params(t));
+        self.rejecting.all = (hir.any_rejecting().all(o).iter()).any(|&t| self.mentions_params(t));
         for _ in 0..ROUNDS {
-            let found = (hir.any_rejecting().all().iter())
+            let found = (hir.any_rejecting().all(o).iter())
                 .map(|&t| {
                     let t = self.canon(t);
                     self.held_in_the_end(t)
@@ -107,7 +107,7 @@ impl Cx<'_> {
     /// Does the promise type `p` of an async extern, whose slot has no error, have the layout of
     /// one that rejects?
     pub(super) fn extern_rejects(&mut self, p: TyId) -> bool {
-        record::answer("extern_rejects", p, || {
+        record::answer("extern_rejects", p, |_| {
             !self.rejecting.is_empty() && self.promise_error(p).is_some()
         })
     }

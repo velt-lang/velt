@@ -65,6 +65,7 @@ impl<'h> Cx<'h> {
             sketched: 0,
             late: Default::default(),
             cycle_facts: false,
+            report_sites: false,
             proxy_loaded: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],
@@ -164,6 +165,7 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
+            digests: Default::default(),
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
@@ -369,8 +371,8 @@ impl<'h> Cx<'h> {
         let outer_noes = self.late.enter();
         super::record::enter();
         if let Some(d) = work_def(work) {
-            // Its body: one of the program makes the function the program's own.
-            record::asked("body", || d.say(), || Said::Content(d, true));
+            // One of the program makes the function the program's own.
+            record::asked("def", || d.say(), || Said::Content(d));
         }
         record::asked("debug_info", || ().say(), || self.debug.is_some().say());
         record::asked("debug_std", || ().say(), || self.debug_std.say());

@@ -157,6 +157,11 @@ impl LocMap {
         self.shown.get(file.0 as usize).map(String::as_str)
     }
 
+    /// [`Self::shown_path`] of every file, by number.
+    pub(super) fn shown_paths(&self) -> Vec<String> {
+        self.shown.clone()
+    }
+
     /// Whether `loc` lies in a standard-library file.
     pub(super) fn is_std_loc(&self, loc: SrcLoc) -> bool {
         self.std_files
