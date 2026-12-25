@@ -197,7 +197,8 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
-        self.note_typeof_of(s.ty, span);
+        let tested = s.ty;
+        self.note_typeof_of(tested, span);
         let pred = |cx: &Ctx, t: TyId| cx.typeof_tag(t) == tag;
         let null_is_object = |n: Nothing| tag == "object" && n == Nothing::Null;
         let test = self.type_test(s, &pred, &null_is_object, span);
@@ -207,7 +208,13 @@ impl FnCx<'_, '_> {
                 span,
             );
             // TypeScript accepts it. A value has fewer types where a `catch` always takes the error.
-            if crate::throws::common::common().types {
+            // A value of an object type may be a function in Node, which one of Velt's isn't: a
+            // test for it stays an error (#2655).
+            let inner = self.cx.ty.core(tested).unwrap_or(tested);
+            let members = self.cx.union_members(inner).unwrap_or_default();
+            let unsure =
+                tag == "function" && members.iter().any(|&t| self.cx.typeof_tag(t) == "object");
+            if crate::throws::common::common().types && !unsure {
                 d.severity = velt_common::Severity::Warning;
             }
             self.cx.error(d);
