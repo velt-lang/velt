@@ -73,7 +73,7 @@ impl FnCx<'_, '_> {
         // `toString`) can write `b.toString(16)`. A machine-integer radix (velt/math's own
         // `toString(radix: i64)`) is `toStringRadixInt`'s. Not in std, where they call it.
         let std = self.cx.scopes[self.module].is_std;
-        let checked = args.len() == 1 && !std && !super::bigint_call::radix_literal(&args[0]);
+        let checked = args.len() == 1 && !std && !radix_literal(&args[0]);
         if prop.name == "toString" && checked && type_args.is_empty() {
             let t = self.cx.widened(recv.ty);
             if self.is_bigint(t) {
