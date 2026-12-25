@@ -41,7 +41,8 @@ impl FnLower<'_, '_> {
             return arm;
         };
         let rty = self.sub(recv.ty);
-        if !self.cx.record_view(rty) || !self.cast_error_caught() {
+        let caught = self.cast_error_caught() || (set && self.routes_view_refusal());
+        if !self.cx.record_view(rty) || !caught {
             return arm;
         }
         let any = self.cx.any_ty();
@@ -106,14 +107,22 @@ impl FnLower<'_, '_> {
                 }
                 _ => Place::local(self.copy_to_temp(argv[2].clone(), vt)),
             };
-            // The source's own write takes a share; std's method, where it isn't taken, the value.
-            let share = self.share_value(Operand::Copy(given.clone()), vty);
-            let boxed = Place::local(self.temp(at));
-            match vty == any {
-                true => self.assign(boxed.clone(), Rvalue::Use(share)),
-                false => self.any_box_into(share, vty, &boxed),
-            }
             let owned_value = matches!(modes.get(2), Some(PassMode::Owned));
+            // The source's own write takes a share; std's method, where it isn't taken, the value.
+            // An `any` handed over needs no share: it stays the caller's where it isn't taken.
+            let whole = owned_value && vty == any;
+            let boxed = Place::local(self.temp(at));
+            if whole {
+                // (A copy: the caller's own slot isn't let out, which would cost every write.)
+                self.assign(boxed.clone(), Rvalue::Use(Operand::Copy(given.clone())));
+            } else {
+                let share = self.share_value(Operand::Copy(given.clone()), vty);
+                match vty == any {
+                    true => self.assign(boxed.clone(), Rvalue::Use(share)),
+                    false => self.any_box_into(share, vty, &boxed),
+                }
+            }
+            let owned_value = owned_value && !whole;
             let taken = |lw: &mut Self| {
                 if owned_key {
                     lw.drop_glue(kp.clone(), str_ty);
@@ -126,11 +135,64 @@ impl FnLower<'_, '_> {
             let addr = self.addr(boxed.clone());
             let (rest, st) = self.view_try_own(&src, &kp, addr.clone(), ok);
             self.switch_to(rest);
+            if let (Some(st), true) = (&st, self.routes_view_refusal()) {
+                // A proxy's write is its trap's, which std's method calls.
+                if let (true, Some(sty)) = (
+                    self.cx.boxing.proxy_class.get().is_some(),
+                    self.cx.view_source_ty(),
+                ) {
+                    let target = self.view_target(&rec, rty, sty);
+                    let table = self.proxy_table();
+                    let desc = Operand::Copy(proj(&target, Proj::Field(1)));
+                    let is = Rvalue::Binary(BinOp::Eq, desc, table);
+                    let is = self.rvalue_temp(Ty::Bool, is);
+                    let (proxy, other) = (self.new_block(), self.new_block());
+                    self.branch(is, proxy, other);
+                    self.switch_to(proxy);
+                    if !whole {
+                        self.drop_glue(boxed.clone(), any);
+                    }
+                    self.goto(no);
+                    self.switch_to(other);
+                }
+                // What the source refuses, std throws; the rest it writes.
+                if owned_value {
+                    self.drop_glue(given.clone(), vty);
+                }
+                let st = self.rvalue_temp(Ty::I32, Rvalue::Cast(st.clone(), Ty::I32));
+                let s = ty::RecordViewSource::arg(src.clone());
+                let k = ty::Str::arg(self.addr(kp.clone()));
+                hooks::record_view_set_rest_or_throw(
+                    self,
+                    s,
+                    k,
+                    ty::Any::moved(addr),
+                    ty::I32::arg(st),
+                )
+                .emit_thrown(self);
+                if owned_key {
+                    self.drop_glue(kp.clone(), str_ty);
+                }
+                self.pop_scope();
+                self.goto(join);
+                self.switch_to(ok);
+                taken(self);
+                self.goto(join);
+                self.switch_to(no);
+                return Some((join, out));
+            }
             if let Some(st) = &st {
-                self.view_frozen_field(st, &kp, &addr);
+                // (The message reads the key, which std's method only borrows.)
+                self.view_frozen_field(st, &kp, &addr, |lw| {
+                    if owned_value {
+                        lw.drop_glue(given.clone(), vty);
+                    }
+                });
                 self.view_misfit(st, &addr, |lw| taken(lw));
             }
-            self.drop_glue(boxed, any);
+            if !whole {
+                self.drop_glue(boxed, any);
+            }
             self.goto(no);
             self.switch_to(ok);
             taken(self);
