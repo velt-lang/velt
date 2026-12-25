@@ -78,6 +78,27 @@ function main() { console.log(a(), b()); }
     assert_eq!(taken(two, &edits), vec![true; 4]);
 }
 
+/// In the functions a module constant or a static field is made of, whose own value is made again:
+/// it may be put where it is read.
+#[test]
+fn a_literal_in_the_function_of_a_constant_is_a_literal_edit() {
+    let src = "function twice(f: () => number): () => number { return () => f() * 2; }
+class C { static readonly at = (x: number): string => `at ${x + 1}`; }
+const LIMIT = 10;
+const near = (n: number): string => `near ${n * 3}`;
+const doubled = twice(() => { let n = 4; return n; });
+function main() { console.log(C.at(1), near(LIMIT), doubled()); }
+";
+    let edits = [
+        ("n * 3", "n * 5"),
+        ("near $", "very near $"),
+        ("let n = 4", "let n = 44"),
+        ("x + 1", "x + 2"),
+        ("`at $", "`is at $"),
+    ];
+    assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+}
+
 /// A warning elsewhere in the program is given again with the new values (`Differential` compares
 /// what each version says too), and one that an edit ended is not.
 #[test]
