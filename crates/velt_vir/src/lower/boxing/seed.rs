@@ -70,6 +70,9 @@ pub struct CountedSeed {
     defs: Vec<BTreeSet<String>>,
     /// [`Boxing`]'s flags, likewise.
     flags: Vec<bool>,
+    /// A cycle collection looks into dynamic values, and the `any` tables say how
+    /// (`CycleCapable::any_walked`).
+    any_walked: bool,
     any_call_keys: BTreeSet<String>,
     any_write_keys: BTreeSet<String>,
     /// The proxy sets, of a program that makes proxies and has no lock value (module docs).
@@ -224,6 +227,9 @@ impl CountedSeed {
         }
         if self.unseeded_flags != next.unseeded_flags {
             return Some("whether `object` values can be held weakly changed".to_string());
+        }
+        if self.any_walked != next.any_walked {
+            return Some("the `any` tables' trace slot changed".to_string());
         }
         (self.flags.iter().zip(&next.flags).zip(FLAGS))
             .find(|((a, b), _)| a != b)
@@ -413,6 +419,7 @@ impl Cx<'_> {
                 defs(&mut cycles.0.iter().flat_map(|c| c.walked.iter())),
             ],
             flags: flags.to_vec(),
+            any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
             any_call_keys: any_call_keys.all().cloned().collect(),
             any_write_keys: any_write_keys.all().cloned().collect(),
             proxies: proxies.then(|| ProxySeed {
@@ -486,7 +493,9 @@ impl Cx<'_> {
         b.lock_roots.extend(d(3));
         let cycle_roots: Vec<_> = d(4).collect();
         if !cycle_roots.is_empty() {
-            (b.cycles.0.get_or_insert_with(Default::default).walked).extend(cycle_roots);
+            let cycles = b.cycles.0.get_or_insert_with(Default::default);
+            cycles.walked.extend(cycle_roots);
+            cycles.any_walked |= seed.any_walked;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,

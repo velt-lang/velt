@@ -1,0 +1,75 @@
+// check: no leaks
+// Cyclic garbage whose members refer to each other through shared arrays and objects, with
+// disposes that read, empty and refill those blocks: each runs once, over whole objects. Node runs
+// no dispose for garbage: there is no Node twin.
+let runs = 0;
+let bad = 0;
+
+type Box = { of: Part[]; owner: Owner | null };
+
+class Part {
+  owner: Owner | null = null;
+  readonly name: string;
+
+  constructor(i: number) {
+    this.name = `part ${i}, a string on the heap`;
+  }
+
+  [Symbol.dispose](): void {
+    runs++;
+    const o = this.owner;
+    if (o === null || o.parts.length > 3 || !o.name.startsWith("owner ")) {
+      bad++;
+      return;
+    }
+    for (const p of o.parts) {
+      if (!p.name.startsWith("part ")) {
+        bad++;
+      }
+    }
+  }
+}
+
+class Owner {
+  parts: Part[] = [];
+  box: Box = { of: [], owner: null };
+  readonly name: string;
+
+  constructor(i: number) {
+    this.name = `owner ${i}, a string on the heap`;
+  }
+
+  [Symbol.dispose](): void {
+    runs++;
+    // Unlinks some and moves others between the shared blocks.
+    const last = this.parts.pop();
+    if (last !== undefined) {
+      this.box.of.push(last);
+    }
+    this.box.owner = null;
+  }
+}
+
+function make(i: number): number {
+  const o = new Owner(i);
+  const ps = o.parts;
+  for (let k = 0; k < 3; k++) {
+    const p = new Part(k);
+    p.owner = o;
+    ps.push(p);
+  }
+  const b = o.box;
+  b.of = ps;
+  b.owner = o;
+  return o.parts.length + o.box.of.length + b.of.length;
+}
+
+function main(): void {
+  let n = 0;
+  for (let i = 0; i < 5000; i++) {
+    n += make(i);
+  }
+  console.log(n, runs > 0, bad);
+}
+
+main();
