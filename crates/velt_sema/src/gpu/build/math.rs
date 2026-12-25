@@ -6,8 +6,9 @@
 //! the compiler, a hook (`min`, `sin`, `exp`, …), or the `number` function converted back:
 //! `Math.atan(x as number) as f32`, where no `f64` need be.
 
-use velt_common::{std_hook, std_item, Span};
+use velt_common::{std_hook, Span};
 
+use super::sign::Sign;
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
 use crate::gpu::fold;
@@ -34,7 +35,7 @@ const SAME: &[(&str, Builtin)] = &[
     ("tanh", Builtin::Tanh),
 ];
 
-fn float(x: f32) -> Expr {
+pub(super) fn float(x: f32) -> Expr {
     Expr::Lit(Lit::F32(x))
 }
 
@@ -185,7 +186,8 @@ impl Builder<'_, '_> {
         two(BinOp::Mul, v.e.clone(), v.e)
     }
 
-    /// `x ** y`. There `pow` is only for `x` above 0, being `exp2(y * log2(x))`.
+    /// `x ** y`. There `pow` is only for `x` above 0, being `exp2(y * log2(x))`, and for 0 with `y`
+    /// above it. What makes the rest right is left out where their signs are known ([`super::sign`]).
     pub(super) fn power(&mut self, x: Val, y: Val, span: Span) -> R<Val> {
         if let (Some(Lit::F32(a)), Some(Lit::F32(b))) = (x.known, y.known) {
             return self.lit(Lit::F32(f64::from(a).powf(b.into()) as f32), span);
@@ -194,11 +196,19 @@ impl Builder<'_, '_> {
         let pow = |x: Expr, y: Expr| Expr::Builtin(Builtin::Pow, vec![x, y]);
         let minus = |e: Expr| Expr::Unary(UnOp::Neg, Box::new(e));
         let below = |x: &Val| two(BinOp::Lt, x.e.clone(), float(0.0));
+        let (base, up) = (self.sign(&x.e), self.sign(&y.e));
         let Some(Lit::F32(n)) = y.known else {
+            if base == Sign::Above || base == Sign::NotBelow && up == Sign::Above {
+                return Ok(runtime(pow(x.e, y.e)));
+            }
             let (mut x, at) = (x, self.f.out.len());
             let y = self.once(y);
             if self.f.out.len() > at {
                 self.keep_before(std::slice::from_mut(&mut x), at);
+            }
+            if base == Sign::NotBelow {
+                let none = two(BinOp::Eq, y.e.clone(), float(0.0));
+                return Ok(runtime(select(none, float(1.0), pow(x.e, y.e))));
             }
             let x = self.once(x);
             let p = self.once(runtime(pow(abs(&x.e), y.e.clone())));
@@ -220,7 +230,7 @@ impl Builder<'_, '_> {
             return Ok(runtime(self.square(x)));
         }
         let exponent = float(n);
-        if n.fract() != 0.0 {
+        if n.fract() != 0.0 || base != Sign::Any {
             return Ok(runtime(pow(x.e, exponent)));
         }
         let x = self.once(x);
@@ -237,7 +247,6 @@ impl Builder<'_, '_> {
     /// The hooks of `Math`'s functions of `f32`s: `None` when `d` is none of them.
     pub(super) fn math_hook(&mut self, d: DefId, args: &[hir::Expr], span: Span) -> Option<R<Val>> {
         let f = match self.cx.try_fn(d).map(|f| f.name.as_str()) {
-            Some(std_item!(gpu_fract, "fract")) => Builtin::Fract,
             Some(std_hook!(math_min_f32)) => Builtin::Min,
             Some(std_hook!(math_max_f32)) => Builtin::Max,
             Some(std_hook!(math_sign_f32)) => Builtin::Sign,
@@ -257,6 +266,71 @@ impl Builder<'_, '_> {
         Some(match self.values(args.iter()) {
             Ok(vals) => self.builtin(f, vals, span),
             Err(r) => Err(r),
+        })
+    }
+
+    /// `pow(x, y)` of velt/gpu: the card's own, for an `x` that isn't below 0.
+    pub(super) fn own_pow(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
+        let vals = self.values(args.iter())?;
+        if matches!(vals.first().and_then(|x| x.known), Some(Lit::F32(x)) if x < 0.0) {
+            return Err(
+                self.refuse_with("calls `pow` with a base below 0", span, |d| {
+                    d.with_note("it is for a base from 0 on: `Math.pow` takes any")
+                }),
+            );
+        }
+        match &vals[..] {
+            // Two constants there would have to be in its range as well.
+            [x, y] if x.known.is_some() && y.known.is_some() => {
+                self.power(x.clone(), y.clone(), span)
+            }
+            _ => self.builtin(Builtin::Pow, vals, span),
+        }
+    }
+
+    /// `clamp(x, low, high)` of numbers.
+    pub(super) fn clamp(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
+        let vals = self.values(args.iter())?;
+        let [x, low, high] = <[Val; 3]>::try_from(vals).map_err(|_| Reported)?;
+        if self.crossed(&low, &high, 1) {
+            let from = self.builtin(Builtin::Max, vec![x, low], span)?;
+            return self.builtin(Builtin::Min, vec![from, high], span);
+        }
+        self.builtin(Builtin::Clamp, vec![x, low, high], span)
+    }
+
+    /// Has `low` a part above that of `high`, both `n` numbers, by what is known while compiling?
+    /// There `clamp` may then give the one in the middle, and refuses two constants. `true`, too, for
+    /// constants whose numbers aren't known here.
+    pub(super) fn crossed(&self, low: &Val, high: &Val, n: u8) -> bool {
+        let known = |v: &Val, k: u8| match n {
+            1 => v.known,
+            _ => self.part(v.e.clone(), k.into()).known,
+        };
+        let constants = low.e.is_constant() && high.e.is_constant();
+        (0..n).any(|k| match (known(low, k), known(high, k)) {
+            (Some(Lit::F32(a)), Some(Lit::F32(b))) => a > b,
+            (Some(Lit::I32(a)), Some(Lit::I32(b))) => a > b,
+            _ => constants,
+        })
+    }
+
+    /// `smoothstep(low, high, x)`, which there is nothing for the same `low` and `high`.
+    pub(super) fn smoothstep(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
+        let vals = self.values(args.iter())?;
+        if let [low, high, _] = &vals[..] {
+            if low.known.is_some() && low.known == high.known {
+                return Err(self.no_step(span));
+            }
+        }
+        self.builtin(Builtin::Smoothstep, vals, span)
+    }
+
+    /// WGSL has no `smoothstep` for the same two constants.
+    pub(super) fn no_step(&mut self, span: Span) -> Reported {
+        let does = "calls `smoothstep` with a `low` that is its `high`";
+        self.refuse_with(does, span, |d| {
+            d.with_note("it rises between the two: for a jump write `x < edge ? 0 : 1`")
         })
     }
 

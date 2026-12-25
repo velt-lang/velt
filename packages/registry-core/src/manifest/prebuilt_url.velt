@@ -1,0 +1,38 @@
+// registry-core (internal): `native.prebuilt.url`, the address of a package's prebuilt libraries in its
+// author's release (#2473), with `{version}` and `{triple}` for the package's version and the target.
+
+import { archiveUrlProblem } from "./url_fields";
+
+const VERSION = "{version}";
+const TRIPLE = "{triple}";
+
+/** The address of the library of version `version` for `target`. */
+export function prebuiltUrl(template: string, version: string, target: string): string {
+  return template.replaceAll(VERSION, version).replaceAll(TRIPLE, target);
+}
+
+/** The file name the address ends in. */
+export function prebuiltFile(template: string, version: string, target: string): string {
+  const url = prebuiltUrl(template, version, target);
+  return url.slice(url.lastIndexOf("/") + 1);
+}
+
+/** Why `template` can't be `native.prebuilt.url`, or null. */
+export function prebuiltUrlProblem(template: string): string | null {
+  for (const placeholder of [VERSION, TRIPLE]) {
+    if (template.split(placeholder).length != 2) {
+      return `\`native.prebuilt.url\` must have \`${placeholder}\` once: each version and target has a file of its own`;
+    }
+  }
+  const url = prebuiltUrl(template, "1.0.0", "x86_64-unknown-linux-gnu");
+  if (url.includes("{") || url.includes("}")) {
+    return `\`native.prebuilt.url\` has a placeholder that isn't \`${VERSION}\` or \`${TRIPLE}\``;
+  }
+  if (url.includes("?") || url.includes("#")) {
+    return "`native.prebuilt.url` can't have a query or a fragment";
+  }
+  if (!template.slice(template.lastIndexOf("/") + 1).includes(TRIPLE)) {
+    return `\`native.prebuilt.url\` must have \`${TRIPLE}\` in its file name`;
+  }
+  return archiveUrlProblem(url);
+}

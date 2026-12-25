@@ -51,12 +51,18 @@ enum Place {
     Held(u32),
 }
 
+/// Writes of fields: the type written, where it is known, and the field's name (empty: any).
+type Written = Vec<(Option<TyId>, String)>;
+
 /// The flow of a program, and its writes of fields.
 #[derive(Default)]
 struct Flow {
     to: FxHashMap<Place, Vec<Place>>,
     /// What is stored into a container: where it may come from, and where the container may.
     stores: Vec<(Vec<Place>, Vec<Place>)>,
+    /// What is written into the elements of an array, of this type: where it may come from, and
+    /// where the array may.
+    moved: Vec<(TyId, Vec<Place>, Vec<Place>)>,
     /// Each write, with where the object written may come from: the field's name or key is within
     /// the span.
     written: Vec<(Span, Vec<Place>)>,
@@ -79,6 +85,32 @@ impl Flow {
         let inner = sites().map(|(s, _)| s.hi - s.lo).min()?;
         let at = sites().filter(|(s, _)| s.hi - s.lo == inner);
         Some(at.flat_map(|(_, from)| from.iter().copied()).collect())
+    }
+
+    /// The writes that put an element of a converted array into one (`xs[0] = xs[1]`,
+    /// `xs.reverse()`), as writes of any field of its type: a copy of the element has the
+    /// converted type, which the array itself can't hold. `walks`: from [`Place::Converted`].
+    fn moves(&self, walks: &Walks) -> Written {
+        let mut out: Written = vec![];
+        if self.moved.is_empty() {
+            return out;
+        }
+        // The converted arrays: not one that elements were put into (`own.push(xs[0])`).
+        let (mut arrays, mut work) = (FxHashSet::default(), vec![Place::Converted]);
+        while let Some(p) = work.pop() {
+            if arrays.insert(p) {
+                count(1);
+                work.extend(self.to.get(&p).into_iter().flatten());
+            }
+        }
+        for (t, values, into) in &self.moved {
+            let moves =
+                values.iter().any(|v| walks.reaches(v)) && into.iter().any(|a| arrays.contains(a));
+            if moves && !out.iter().any(|o| o.0 == Some(*t)) {
+                out.push((Some(*t), String::new()));
+            }
+        }
+        out
     }
 }
 
@@ -214,14 +246,29 @@ fn std_files(cx: &Ctx) -> FxHashSet<FileId> {
         .collect()
 }
 
-/// The writes among `writes` that may reach an element of a converted array (module docs).
-pub(crate) fn element_writes(cx: &mut Ctx, writes: &[Write]) -> Vec<(Option<TyId>, String)> {
+/// The object types dynamic values are cast to that hold arrays of object types
+/// (`{ rows: Row[] }`).
+pub(crate) fn rows_targets(cx: &mut Ctx) -> Vec<TyId> {
+    let views = &cx.object_impls.views;
+    let mut out = views.targets.clone();
+    out.extend(views.given.iter().map(|g| g.0));
+    out.sort_unstable();
+    out.dedup();
+    let mut rows = crate::object_copies::holders::Holders::default();
+    out.retain(|&t| cx.holds_rows(t, &mut rows));
+    out
+}
+
+/// The writes among `writes` that may reach an element of a converted array (module docs), and
+/// those that move its elements ([`Flow::moves`]).
+pub(crate) fn element_writes(cx: &mut Ctx, writes: &[Write]) -> Written {
     let std = std_files(cx);
-    let shapes = element_shapes(cx);
-    let flow = edges::flow(cx, &std, shapes, &[]);
+    let rows = rows_targets(cx);
+    let shapes = element_shapes(cx, &rows);
+    let flow = edges::flow(cx, &std, (shapes, rows), &[]);
     let mut walks = Walks::new(&flow);
     walks.start(Place::Converted);
-    let mut out: Vec<(Option<TyId>, String)> = vec![];
+    let mut out = flow.moves(&walks);
     for w in writes.iter().filter(|w| !std.contains(&w.span.file)) {
         let may = (flow.receivers(w.span)).is_none_or(|from| from.iter().any(|p| walks.reaches(p)));
         if may && !out.iter().any(|o| o.0 == w.ty && o.1 == w.name) {
@@ -242,7 +289,7 @@ pub(crate) fn held_written<'w>(
     let mut shapes: FxHashSet<Vec<String>> = types.iter().filter_map(of).collect();
     let targets = &cx.object_impls.views.targets;
     shapes.extend(targets.iter().filter_map(|&t| shape(cx, t)));
-    let flow = edges::flow(cx, &std_files(cx), shapes, types);
+    let flow = edges::flow(cx, &std_files(cx), (shapes, vec![]), types);
     let receivers: Vec<Option<Vec<Place>>> =
         writes.iter().map(|w| flow.receivers(w.span)).collect();
     let mut walks = Walks::new(&flow);
@@ -260,11 +307,12 @@ pub(crate) fn held_written<'w>(
 }
 
 /// The names of the fields of each object type an element is converted to, and of those within
-/// one: an object type of other names is no element.
-fn element_shapes(cx: &mut Ctx) -> FxHashSet<Vec<String>> {
+/// one, with those of `rows` ([`rows_targets`]): an object type of other names is no element.
+fn element_shapes(cx: &mut Ctx, rows: &[TyId]) -> FxHashSet<Vec<String>> {
     let mut out = FxHashSet::default();
     let mut seen = FxHashSet::default();
-    for t in cx.object_impls.views.elements.clone() {
+    let elements = cx.object_impls.views.elements.clone();
+    for t in elements.into_iter().chain(rows.iter().copied()) {
         let mut note = |cx: &mut Ctx, x: TyId| {
             out.extend(shape(cx, x));
             false
