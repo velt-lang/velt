@@ -1,0 +1,25 @@
+// A closure that changes `count` is thrown to another task while `main` goes on calling it: in
+// JavaScript both change one variable, here the task would change a copy.
+async function use(p: Promise<number, any>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    await (e as any)();
+  }
+}
+
+async function main(): Promise<void> {
+  let count = 0;
+  const add = async (): Promise<void> => {
+    count += 1;
+  };
+  const fail = async (): Promise<number, any> => {
+    throw add as any;
+  };
+  await add();
+  console.log(count);
+  await spawn(use(fail()));
+  await add();
+  console.log(count);
+}
+await main();

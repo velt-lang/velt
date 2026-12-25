@@ -206,7 +206,8 @@ pub struct Program {
     /// fields), kept out of the definitions (#2943).
     pub changes_held: HashSet<DefId>,
     /// The async closures that change what they captured, each with the variables it changes and
-    /// the first place it does. The check keeps such a closure on the task that made it wherever
+    /// the first place it does (none, for one that only calls a closure that does), and the plain
+    /// closures through which one of them changes a variable. The check keeps such a closure on the task that made it wherever
     /// it sees it cross; on a way it doesn't follow (a value thrown out of a task), the transfer
     /// to the other task reports one whose variable is still in use there (velt_vir
     /// glue/closure_left.rs).

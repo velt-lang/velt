@@ -18,7 +18,9 @@ use velt_sema::hir::{DefId, PassMode, TyId};
 
 use super::transfer::NO_TRANSFER;
 use crate::lower::closure::closure_name;
+use crate::lower::frozen_mark::FROZEN;
 use crate::lower::operand::proj;
+use crate::lower::rc_tracked::TRACKED_COUNT;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{AggId, BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -36,6 +38,10 @@ pub(in crate::lower) enum Watched {
 /// The bit marking a watched object among what a transfer releases when it ends (std's
 /// transfer.velt `WATCHED`): objects are aligned to 8.
 const WATCHED: i128 = 1;
+
+/// The key in the transfer map that says an async closure changing something through a closure it
+/// captured is among what crosses: no object's address, nor one with [`WATCHED`].
+const WATCHING: i128 = 3;
 
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The captured variables async closure `def` changes itself (`Program::closure_changes`);
@@ -56,10 +62,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
         }
         for &(field, mode, ty) in caps {
-            // The count word of a weakly held or a frozen object says more than its count.
-            let counts = self.cx.counted(ty) && !self.cx.weak_capable(ty) && !self.cx.freezable(ty);
             if mode == PassMode::Owned
-                && counts
+                && self.cx.counted(ty)
                 && changes.iter().any(|(n, _)| *n == self.captured(def, field))
             {
                 out.push(Watched::Object(field));
@@ -79,7 +83,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// too, is copied. Whether what holds it stays here is known when the transfer ends.
     pub(super) fn watch_env(&mut self, def: DefId, targs: &[TyId], env: Local, any: bool) {
         if any {
-            self.watch(def, targs, Operand::Copy(Place::local(env)), Watched::Env);
+            self.when_watching(def, |lw| {
+                lw.watch(def, targs, Operand::Copy(Place::local(env)), Watched::Env);
+            });
         }
     }
 
@@ -98,25 +104,66 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // A transfer that keeps what a `read` callback's caller holds stays on this thread.
         self.unless_kept(|lw| {
-            let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(agg)));
-            for &w in left {
-                let (Watched::Cell(field) | Watched::Object(field)) = w else {
-                    continue;
-                };
-                let slot = proj(&base, Proj::Field(field));
-                let at = lw.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(slot)));
-                let next = lw.new_block();
-                let some = lw.non_null(at.clone());
-                lw.when(some, next);
-                let one = lw.watched_alone(def, at.clone(), w);
-                let shared = lw.new_block();
-                lw.branch(one, next, shared);
-                lw.switch_to(shared);
-                lw.watch(def, targs, at, w);
-                lw.goto(next);
-                lw.switch_to(next);
-            }
+            lw.when_watching(def, |lw| lw.watch_fields(def, targs, env, agg, left))
         });
+    }
+
+    fn watch_fields(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        env: Local,
+        agg: AggId,
+        left: &[Watched],
+    ) {
+        let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(agg)));
+        for &w in left {
+            let (Watched::Cell(field) | Watched::Object(field)) = w else {
+                continue;
+            };
+            let slot = proj(&base, Proj::Field(field));
+            let at = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(slot)));
+            let next = self.new_block();
+            let some = self.non_null(at.clone());
+            self.when(some, next);
+            let one = self.watched_alone(def, at.clone(), w);
+            let shared = self.new_block();
+            self.branch(one, next, shared);
+            self.switch_to(shared);
+            self.watch(def, targs, at, w);
+            self.goto(next);
+            self.switch_to(next);
+        }
+    }
+
+    /// In the transfer entry of async closure `def`, which changes something: the closures it
+    /// captured, which its transfer hands over next, may be what changes it.
+    pub(super) fn watch_captured(&mut self, def: DefId, caps: &[(u32, PassMode, TyId)]) {
+        let changes = self.cx.hir.closure_changes().get(&def).is_some();
+        if changes && self.cx.fn_def(def).is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2)) {
+            let mark = cint(WATCHING, Ty::Ptr);
+            self.xfer_record(mark.clone(), mark);
+        }
+    }
+
+    /// `f`, for async closure `def`; for a plain one only where an async closure that changes
+    /// something through it crosses ([`Self::watch_captured`]): one that crosses by itself runs on
+    /// a copy.
+    fn when_watching(&mut self, def: DefId, f: impl FnOnce(&mut Self)) {
+        if self.cx.fn_def(def).is_async {
+            return f(self);
+        }
+        let found = self.temp(Ty::Ptr);
+        self.xfer_find(cint(WATCHING, Ty::Ptr), Place::local(found));
+        let n = self.cast_to(Operand::Copy(Place::local(found)), Ty::Ptr, Ty::U64);
+        let marked = Rvalue::Binary(BinOp::Gt, n, cint(NO_TRANSFER, Ty::U64));
+        let marked = self.rvalue_temp(Ty::Bool, marked);
+        let (yes, done) = (self.new_block(), self.new_block());
+        self.branch(marked, yes, done);
+        self.switch_to(yes);
+        f(self);
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// Is `p` held once?
@@ -124,16 +171,29 @@ impl<'c, 'h> FnLower<'c, 'h> {
         match w {
             Watched::Object(field) => {
                 let ty = self.captured_ty(def, field);
-                self.unique_of(p, ty)
+                match self.cx.lock_counted(ty) {
+                    true => self.unique_of(p, ty),
+                    false => {
+                        let tracked = self.cx.tracked_class(ty);
+                        self.counted_once(p, tracked)
+                    }
+                }
             }
-            // A weakly held one has the sign bit in its count word (rc.rs `release_as`).
-            Watched::Env | Watched::Cell(_) => {
-                let c = Operand::Copy(self.count_place(p));
-                let c = self.rvalue_temp(Ty::I64, Rvalue::Cast(c, Ty::I64));
-                let one = cint(1, Ty::I64);
-                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Le, c, one))
-            }
+            Watched::Env | Watched::Cell(_) => self.counted_once(p, false),
         }
+    }
+
+    /// Is the count of `p` 1, whatever else its count word says: weak references to it, a frozen
+    /// mark, its place in a tracked set?
+    fn counted_once(&mut self, p: Operand, tracked: bool) -> Operand {
+        let c = Operand::Copy(self.count_place(p));
+        let mask = match tracked {
+            true => TRACKED_COUNT,
+            false => FROZEN - 1,
+        };
+        let k = Rvalue::Binary(BinOp::BitAnd, c, cint(mask, Ty::U64));
+        let k = self.rvalue_temp(Ty::U64, k);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, k, cint(1, Ty::U64)))
     }
 
     fn captured_ty(&mut self, def: DefId, field: u32) -> TyId {
@@ -244,7 +304,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Watched::Cell(_) | Watched::Object(_) => "the variable is",
         };
         self.panic_msg(&format!(
-            "an async closure that changes captured `{name}`{at} went to another task, thrown, rejected with or in a value of type `any`, and {still} still used on the task that made it: the two would change copies; pass `{name}` as a parameter instead, or share it with `shared(...)`"
+            "an async closure that changes captured `{name}`{at} went to another task, and {still} still held by the task that made it: each would change a copy of its own; let go of it before, or share `{name}` with `shared(...)`"
         ));
     }
 }

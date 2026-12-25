@@ -267,6 +267,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // What it changes would be changed on a copy here (closure_left.rs).
         let left = lw.changed_captures(def, &caps, &cells);
+        lw.watch_captured(def, &caps);
         let (unique, shared) = (lw.new_block(), lw.new_block());
         let one = lw.count_is_one(Operand::Copy(Place::local(env)));
         lw.branch(one, unique, shared);

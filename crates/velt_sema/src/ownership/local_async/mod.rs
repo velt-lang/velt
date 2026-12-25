@@ -45,6 +45,12 @@
 //! captured variable's cell, that are still shared when they cross are copied (velt_vir
 //! glue/transfer_env.rs), and a local closure that becomes callable from several threads at
 //! once panics in the many-threads check (glue/many.rs).
+//!
+//! What a value of a dynamic type the program threw or rejected with holds (`catch (e)`, the
+//! error of a `Promise<T, any>`) is one of them: followed here it would be every value the program
+//! throws anywhere. A local closure in it that changes what it captured
+//! (`Program::closure_changes`) is reported where it crosses, when the task that made it still
+//! uses it (glue/closure_left.rs).
 
 mod as_error;
 mod call_sites;
@@ -172,7 +178,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
     let mut rooted = 0;
     let mut resolved = 0;
-    let mut dyn_done = (0, 0);
+    let mut dyn_done = 0;
     // The types a stored closure literal's type has in its function's instantiations, by the
     // function and the type.
     let mut lit_insts: FxHashMap<(DefId, TyId), Vec<TyId>> = FxHashMap::default();
@@ -255,7 +261,6 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         // Once nothing else changes: a crossing value of a dynamic type takes what was made
         // dynamic with it (#2865). Last, so that a value that crosses by a more direct path keeps
         // that reason (a node keeps the first one it gets).
-        // Of a type that only throws or rejects with one, what was thrown.
         loop {
             let more = p.cross_made(cx, &g, &mut dyn_done);
             if !more {
@@ -269,6 +274,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             break;
         }
     }
+    record::record_closure_changes(cx, &g);
     let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
     for &c in &g.skipped {
         finish(cx, c, true, None);
@@ -413,9 +419,6 @@ fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
     let Some(w) = as_error::at_type(cx, t, w) else {
         return;
     };
-    if types::throws_dynamic(cx, t) {
-        p.thrown.push(w);
-    }
     // A type parameter may hold any closure; a dynamic type (`unknown`, `any`, `object`,
     // `Function`) what the program made dynamic (#2865: `keepAndSpawn<unknown>(job)`).
     if types::mentions_param(cx, t) {
@@ -423,8 +426,7 @@ fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
         p.push_wild(w);
     } else if types::is_dynamic(cx, t) && matches!(w.made_dyn, Some((_, None))) {
         // Thrown again, what a `catch` took (std's report of an uncaught error): a value the
-        // program threw.
-        p.thrown.push(w);
+        // program threw, which the run time reports (module docs).
     } else if types::mentions_dynamic(cx, t) {
         // A dynamic type holds what the program made dynamic (`Graph::dynamic`), not every type
         // and closure there is; the rest of the type (`Box<unknown>`) is as any other. A bare
@@ -499,11 +501,6 @@ fn finish(cx: &mut Ctx, c: DefId, local: bool, why: Option<Why>) {
                 f.shares_captures = true;
             }
         }
-        // For the report where it leaves its task on a way not followed here.
-        let changes = cx.fn_info(c).mutated_captures.clone();
-        if !changes.is_empty() {
-            cx.closure_changes.insert(c, changes);
-        }
         return;
     }
     count_through(cx, c, why);
@@ -537,9 +534,6 @@ struct Propagation {
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
     /// it (`Graph::dynamic`).
     dynamic: Vec<Why>,
-    /// Why a value crosses whose type throws or rejects with a dynamic type: what the program
-    /// throws crosses with it, of what it made dynamic.
-    thrown: Vec<Why>,
     /// The untraced inputs of conversions that cross (`DynConv::untraced`), as `hits`, queued
     /// until the program's flow is done.
     untraced: Vec<(DefId, TyId, Why)>,
@@ -574,10 +568,6 @@ impl Propagation {
             .filter(|(t, _)| types::dynamic_root(cx, *t))
             .map(|&(_, w)| w)
             .collect();
-        let thrown = (g.roots.iter())
-            .filter(|(t, _)| types::throws_dynamic(cx, *t))
-            .map(|&(_, w)| w)
-            .collect();
         Propagation {
             flags: vec![0; g.nodes.len()],
             why: vec![None; g.nodes.len()],
@@ -588,7 +578,6 @@ impl Propagation {
             hits: g.generic_roots.clone(),
             error_ty: None,
             dynamic,
-            thrown,
             untraced: vec![],
             crossing: 0,
             params_seen: None,
@@ -770,9 +759,6 @@ impl Propagation {
                 }
                 if types::dynamic_root(cx, t) {
                     self.dynamic.push(w);
-                }
-                if types::throws_dynamic(cx, t) {
-                    self.thrown.push(w);
                 }
             }
         }
