@@ -12,6 +12,24 @@ use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
 use crate::hir::{self, Def, DefId, Entry, PassMode, TyId, TyKind};
 
+/// What the check of a program tells of the functions it takes from std's prebuilt objects, beside
+/// `Ctx::entries` itself.
+#[derive(Clone, Default)]
+pub(crate) struct EntryFacts {
+    /// The functions that are no entries in this program ([`keep`]).
+    kept: rustc_hash::FxHashSet<DefId>,
+    /// `hir::Program::entry_facts`.
+    pub(crate) facts: Vec<String>,
+    /// In a check by units: the objects whose functions the program doesn't call though the build
+    /// could link them ([`conflict`]).
+    off: Vec<&'static str>,
+    /// In a check by units: the hooks of the executor's object lowering may call, once the program
+    /// calls one of it ([`take_from_unit`]).
+    executor_hooks: Vec<DefId>,
+    /// `CheckOptions::entry_world`.
+    pub(crate) world: bool,
+}
+
 /// The functions a program always defines itself: those std's objects call in it
 /// (`prebuilt::calls_out`), those the optimizer finds by their symbol (velt_opt `heap_calls`), and
 /// the one whose code tells lowering that the workers have isolates (velt_vir `module_state.rs`).
@@ -73,7 +91,7 @@ pub(crate) fn take(cx: &mut Ctx, d: DefId) {
     };
     let unchecked =
         matches!(&cx.info[d.0 as usize], DefInfo::Fn(f) if f.state == BodyState::Unchecked);
-    if !unchecked || cx.kept_entries.contains(&d) || !may_be(cx, d) {
+    if !unchecked || cx.entry.kept.contains(&d) || !may_be(cx, d) {
         return;
     }
     if !crate::body::lazy_std::executor_there(cx) {
@@ -104,7 +122,7 @@ pub(crate) fn take(cx: &mut Ctx, d: DefId) {
             .and_then(|l| l.entry_facts)
             .map_or_else(Vec::new, |f| f());
         crate::body::lazy_std::note_facts(cx, &facts);
-        cx.entry_facts = facts;
+        cx.entry.facts = facts;
     }
     cx.entries.insert(d, entry_kind(sites));
 }
@@ -145,7 +163,7 @@ fn unit_links(cx: &Ctx, object: &str) -> bool {
         return false;
     };
     let there = |o: &str| {
-        !cx.entries_off.contains(&o)
+        !cx.entry.off.contains(&o)
             && (prebuilt::of_module(o).next()).is_some_and(|(i, _)| linked(i))
     };
     there(object) && (prebuilt::calls_objects(object, false).iter()).all(|o| there(o))
@@ -160,37 +178,37 @@ pub(crate) fn take_from_unit(cx: &mut Ctx, d: DefId) -> bool {
     }
     let kind = match cx.entries.get(&d) {
         Some(&kind) => kind,
-        None if cx.kept_entries.contains(&d) => return false,
+        None if cx.entry.kept.contains(&d) => return false,
         None => match unit_entry(cx, d) {
             Some(kind) => {
                 cx.entries.insert(d, kind);
                 kind
             }
             None => {
-                cx.kept_entries.insert(d);
+                cx.entry.kept.insert(d);
                 return false;
             }
         },
     };
     if kind != Entry::Hook {
-        if cx.entry_facts.is_empty() {
+        if cx.entry.facts.is_empty() {
             let facts = cx.unit_objects.and_then(|l| l.entry_facts);
-            cx.entry_facts = facts.map_or_else(Vec::new, |f| f());
+            cx.entry.facts = facts.map_or_else(Vec::new, |f| f());
         }
-        let facts = std::mem::take(&mut cx.entry_facts);
+        let facts = std::mem::take(&mut cx.entry.facts);
         crate::body::lazy_std::note_new_facts(cx, &facts);
-        cx.entry_facts = facts;
+        cx.entry.facts = facts;
     } else if object_of(cx, d, kind) == prebuilt::EXECUTOR {
         // Lowering may call the others then, as where a program declares one (`hook_stubs`).
-        if cx.executor_hooks.is_empty() {
-            cx.executor_hooks = (prebuilt::of_object(prebuilt::EXECUTOR, false, false))
+        if cx.entry.executor_hooks.is_empty() {
+            cx.entry.executor_hooks = (prebuilt::of_object(prebuilt::EXECUTOR, false, false))
                 .filter(|(_, h)| h.lowered)
                 .filter_map(|(_, h)| cx.prelude_fn(&h.qualified()))
                 .collect();
         }
-        let hooks = std::mem::take(&mut cx.executor_hooks);
+        let hooks = std::mem::take(&mut cx.entry.executor_hooks);
         crate::body::lazy_std::mark_hooks(cx, &hooks);
-        cx.executor_hooks = hooks;
+        cx.entry.executor_hooks = hooks;
     }
     true
 }
@@ -249,7 +267,7 @@ pub(crate) fn conflict(cx: &mut Ctx, live: &FxHashSet<DefId>) -> bool {
         "compiled into the program: {}",
         off.join(", ")
     ));
-    cx.entries_off.extend(off);
+    cx.entry.off.extend(off);
     let gone: Vec<DefId> = (cx.entries.iter())
         .filter(|(&d, &kind)| !unit_links(cx, object_of(cx, d, kind)))
         .map(|(&d, _)| d)
@@ -301,13 +319,13 @@ pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<D
 pub(crate) fn keep(cx: &mut Ctx, d: DefId) {
     if cx.unit_objects.is_some() {
         // Std's unit has the function's body beside its stub: only the walk goes by it.
-        cx.kept_entries.insert(d);
+        cx.entry.kept.insert(d);
         if cx.entries.remove(&d).is_some() {
             crate::body::lazy_std::forget_walk(cx);
         }
         return;
     }
-    if cx.loads.and_then(|l| l.entries).is_none() || !cx.kept_entries.insert(d) {
+    if cx.loads.and_then(|l| l.entries).is_none() || !cx.entry.kept.insert(d) {
         return;
     }
     if cx.entries.remove(&d).is_some() {

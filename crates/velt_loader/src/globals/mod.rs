@@ -33,6 +33,10 @@ mod in_code;
 mod later;
 mod perf_now;
 mod run_time_accessors;
+mod words;
+
+use words::Marks;
+pub(super) use words::Words;
 
 pub(super) use in_code::in_code;
 pub use later::LaterGlobals;
@@ -496,80 +500,6 @@ fn ident(c: char) -> bool {
 /// [`ident`] of a byte of UTF-8 text.
 fn ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
-}
-
-/// A module's source, asked whether it [`mentions`] each of the globals' many names. One walk
-/// over it marks the hash of each of its identifiers ([`Marks`]): a name whose mark is missing is
-/// not there, which is the answer for nearly all; the few others are searched for.
-pub(super) struct Words<'s> {
-    pub(super) src: &'s str,
-    marks: std::rc::Rc<Marks>,
-}
-
-/// One bit per hash of the identifiers of a source.
-pub(super) struct Marks([u64; Marks::WORDS]);
-
-impl Marks {
-    /// 16,384 bits: a file has some hundred different identifiers, so one name in fifty that it
-    /// lacks is searched for in vain.
-    const WORDS: usize = 256;
-
-    /// The hash of an identifier's bytes, one step (FNV-1a); [`Self::at`] takes its high bits.
-    fn step(hash: u32, byte: u8) -> u32 {
-        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
-    }
-    const START: u32 = 0x811c_9dc5;
-
-    /// The word and the bit of `hash`.
-    fn at(hash: u32) -> (usize, u64) {
-        let bit = (hash >> 18) as usize;
-        (bit / 64, 1 << (bit % 64))
-    }
-
-    fn of(src: &str) -> Marks {
-        // By bytes: identifier characters are ASCII, and every byte of a longer UTF-8 character
-        // is 0x80 or above, so a run of identifier bytes starts and ends on character boundaries.
-        let mut marks = Marks([0; Marks::WORDS]);
-        let mut hash = Marks::START;
-        let mut within = false;
-        for &b in src.as_bytes() {
-            if ident_byte(b) {
-                hash = Marks::step(hash, b);
-                within = true;
-            } else if within {
-                marks.set(hash);
-                hash = Marks::START;
-                within = false;
-            }
-        }
-        if within {
-            marks.set(hash);
-        }
-        marks
-    }
-
-    fn set(&mut self, hash: u32) {
-        let (word, bit) = Marks::at(hash);
-        self.0[word] |= bit;
-    }
-
-    fn may_have(&self, name: &str) -> bool {
-        let (word, bit) = Marks::at(name.bytes().fold(Marks::START, Marks::step));
-        self.0[word] & bit != 0
-    }
-}
-
-impl<'s> Words<'s> {
-    pub(super) fn of(src: &'s str) -> Words<'s> {
-        let marks = std::rc::Rc::new(Marks::of(src));
-        Words { src, marks }
-    }
-
-    /// [`mentions`], for a name of identifier characters searched for only when its mark is there.
-    pub(super) fn has(&self, name: &str) -> bool {
-        let word = !name.is_empty() && name.bytes().all(ident_byte);
-        (!word || self.marks.may_have(name)) && mentions(self.src, name)
-    }
 }
 
 /// Whether `src` contains `name` as a whole identifier (not as part of a longer one; identifier

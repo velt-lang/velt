@@ -46,8 +46,7 @@ pub(crate) struct Ctx<'m> {
     /// check by units holds it for a std function its walk doesn't reach, as a whole-program
     /// check holds one for a function lazy std leaves unchecked, without decoding the function.
     pub(crate) std_stubs: DefTable<Option<Def>>,
-    /// What the live walk finds in each of std's definitions, kept in std's unit where it is the
-    /// same in every program (`body::lazy_std::live::kept`).
+    /// What the live walk finds in std's definitions, kept (`body::lazy_std::live::kept`).
     pub(crate) std_walks: DefTable<Option<crate::body::lazy_std::Walk>>,
     pub def_spans: DefTable<Span>,
     /// The check is by units (`CheckOptions::units`, `crate::units`).
@@ -60,8 +59,7 @@ pub(crate) struct Ctx<'m> {
     /// Where the unit being checked starts (`crate::units`): the passes after the bodies take
     /// their functions from here ([`Ctx::unit_fns`]). 0 in a whole-program check.
     pub unit_base: u32,
-    /// Where the program's modules start in the app's stage of a check by units
-    /// ([`Ctx::in_first_unit`]).
+    /// Where the program's modules start, by units ([`Ctx::in_first_unit`]).
     pub app_modules: usize,
     /// In a check of both units in one context (`VELT_UNITS=1`), where std's definitions end
     /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
@@ -104,21 +102,9 @@ pub(crate) struct Ctx<'m> {
     /// of all of std that finds it (`crate::std_known`).
     pub(crate) std_known: crate::std_known::Applied,
     pub(crate) make_std_known: bool,
-    /// The functions taken from std's prebuilt object (`crate::entries`,
-    /// `hir::Program::entries`).
+    /// The functions taken from std's prebuilt object (`hir::Program::entries`).
     pub(crate) entries: rustc_hash::FxHashMap<crate::hir::DefId, crate::hir::Entry>,
-    /// The functions that are no entries in this program (`crate::entries::keep`).
-    pub(crate) kept_entries: rustc_hash::FxHashSet<crate::hir::DefId>,
-    /// `hir::Program::entry_facts`.
-    pub(crate) entry_facts: Vec<String>,
-    /// In a check by units: the objects whose functions the program doesn't call though the build
-    /// could link them (`crate::entries::conflict`).
-    pub(crate) entries_off: Vec<&'static str>,
-    /// In a check by units: the hooks of the executor's object lowering may call, once the program
-    /// calls one of it (`crate::entries::take_from_unit`).
-    pub(crate) executor_hooks: Vec<crate::hir::DefId>,
-    /// `CheckOptions::entry_world`.
-    pub(crate) entry_world: bool,
+    pub(crate) entry: crate::entries::EntryFacts,
     /// Method lookup through `extend` blocks (`extension_lookup.rs`).
     pub(crate) ext_lookup: extension_lookup::ExtensionLookup,
     pub impls: Vec<ImplDef>,
@@ -793,7 +779,6 @@ pub(crate) struct Ctx<'m> {
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
     /// The last units walk in the app's stage of a check by units.
     pub units_walk: crate::body::lazy_std::UnitsWalk,
-    /// What the body being checked asked of the whole program (`units::asked`).
     pub(crate) asking: crate::units::asked::Asking,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
@@ -802,9 +787,9 @@ pub(crate) struct Ctx<'m> {
     /// path, whether it evaluates the module): what [`Ctx::module_imports`] gives for a stub of a
     /// std module, which has none of its own (`units::disk`). Empty otherwise.
     pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
-    /// The driver's load callback and what it served in this check (`std_load`).
+    /// The driver's load callback (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
-    /// In a check by units, which loads nothing: the objects the build links (`Loads::serves`).
+    /// By units, which loads nothing: the objects the build links (`Loads::serves`).
     pub(crate) unit_objects: Option<crate::std_load::Loads<'m>>,
     /// The batches of those this `Ctx` holds, in the order it added them.
     pub loads_added: Vec<usize>,

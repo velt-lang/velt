@@ -377,7 +377,7 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
     crate::body::lazy_std::prepare_walk(cx);
     let cx = &*cx;
     let kept = kept_calls::Kept::of(cx, generated);
-    for i in 0..cx.info.len() {
+    for (i, done) in done.iter_mut().enumerate().take(cx.info.len()) {
         let d = DefId(i as u32);
         if !crate::body::lazy_std::walks(cx, d) {
             continue;
@@ -386,10 +386,10 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
             Some(callees) => fields.extend(callees.iter().map(|(_, callee)| *callee)),
             None => kept_calls::field_calls_in(cx, d, &mut |callee| fields.push(callee)),
         }
-        if done[i] {
+        if *done {
             continue;
         }
-        done[i] = match kept.calls(cx, d) {
+        *done = match kept.calls(cx, d) {
             Some(calls) => {
                 calls
                     .iter()

@@ -49,7 +49,7 @@ pub(super) fn seed(cx: &mut Ctx) {
     if lowers {
         seed_std(cx, from);
     }
-    if cx.entry_world {
+    if cx.entry.world {
         for i in from..cx.info.len() {
             let d = DefId(i as u32);
             if crate::entries::may_be(cx, d) {

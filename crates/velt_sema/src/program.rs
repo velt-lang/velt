@@ -424,7 +424,7 @@ fn build(
         gpu_code: vec![],
         unchecked: unchecked.into_iter().collect(),
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
-        entry_facts: std::mem::take(&mut cx.entry_facts),
+        entry_facts: std::mem::take(&mut cx.entry.facts),
         hooks_demanded,
         live: live.map(|l| l.into_iter().collect()),
         any_fn_views,
