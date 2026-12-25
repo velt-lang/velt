@@ -117,7 +117,7 @@ impl FnLower<'_, '_> {
         self.branch(threw, err_bb, ok_bb);
         self.switch_to(err_bb);
         let err = self.gen_thrown(gr, (t, e));
-        match self.leaving_by_error {
+        match self.leaving.by_error {
             true => {
                 let et = self.cx.ty(e);
                 let held = Place::local(self.copy_to_temp(err, et));
