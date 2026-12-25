@@ -7,8 +7,8 @@ use velt_sema::hir::{DefId, FnDef};
 
 use super::{Cx, Work};
 use crate::vir::{
-    Callee, Const, ExternFn, ExternId, FuncId, Function, Linkage, Operand, Rvalue, StaticData, Stmt,
-    Terminator, Ty,
+    Callee, Const, ExternFn, ExternId, FuncId, Function, Linkage, Operand, Rvalue, StaticData,
+    Stmt, Terminator, Ty,
 };
 
 /// What the symbol of an entry starts with, before the function's own.
@@ -54,12 +54,7 @@ impl Cx<'_> {
             },
             false => format!("{PREFIX}{own}{site}"),
         };
-        Function::new(
-            symbol,
-            params,
-            abi.ret,
-            Linkage::Import,
-        )
+        Function::new(symbol, params, abi.ret, Linkage::Import)
     }
 }
 
@@ -206,7 +201,9 @@ mod tests {
     /// hint of the functions after it follows; a declared plain function stays.
     #[test]
     fn a_declared_hook_is_an_extern_and_no_function() {
-        let hook = HOOKS.iter().find(|h| h.prebuilt && matches!(h.sig, Sig::Fn(_)));
+        let hook = HOOKS
+            .iter()
+            .find(|h| h.prebuilt && matches!(h.sig, Sig::Fn(_)));
         let symbol = prebuilt::symbol(hook.unwrap());
         let import = |s: &str| Function::new(s.to_string(), vec![], Ty::Unit, Linkage::Import);
         let mut funcs = vec![
@@ -229,10 +226,26 @@ mod tests {
             Terminator::Call { callee, args, .. } => format!("{callee:?} {:?}", args[0]),
             t => panic!("{t:?}"),
         };
-        assert!(call(&funcs[0]).starts_with("Extern(ExternId(0))"), "{}", call(&funcs[0]));
-        assert!(call(&funcs[0]).contains("Func(FuncId(2))"), "{}", call(&funcs[0]));
-        assert!(call(&funcs[2]).starts_with("Func(FuncId(1))"), "{}", call(&funcs[2]));
-        assert!(call(&funcs[2]).contains("Extern(ExternId(0))"), "{}", call(&funcs[2]));
+        assert!(
+            call(&funcs[0]).starts_with("Extern(ExternId(0))"),
+            "{}",
+            call(&funcs[0])
+        );
+        assert!(
+            call(&funcs[0]).contains("Func(FuncId(2))"),
+            "{}",
+            call(&funcs[0])
+        );
+        assert!(
+            call(&funcs[2]).starts_with("Func(FuncId(1))"),
+            "{}",
+            call(&funcs[2])
+        );
+        assert!(
+            call(&funcs[2]).contains("Extern(ExternId(0))"),
+            "{}",
+            call(&funcs[2])
+        );
         assert!(funcs[0].inline_calls.is_empty());
         assert_eq!(funcs[2].inline_calls, [FuncId(1)]);
         let to = &statics[0].relocs;

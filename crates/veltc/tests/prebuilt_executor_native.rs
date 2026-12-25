@@ -475,9 +475,8 @@ fn a_build_from_std_s_unit_calls_the_objects() {
     std::fs::write(dir.join("package.velt"), C_PACKAGE).unwrap();
     // The executor reached by a hook alone, and by another once the program has async code.
     #[cfg(unix)]
-    let calls_c = format!(
-        "{CALLBACK}\nasync function main() {{\n  onThread();\n  console.log(calls);\n}}\n"
-    );
+    let calls_c =
+        format!("{CALLBACK}\nasync function main() {{\n  onThread();\n  console.log(calls);\n}}\n");
     #[cfg(not(unix))]
     let calls_c = String::from(TASKS);
     for src in [TASKS, SIGNAL, SERVER, CAUGHT, FAILS, &calls_c] {
