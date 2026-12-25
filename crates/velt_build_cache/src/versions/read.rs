@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
@@ -124,7 +124,7 @@ impl Kept {
         self.questions.len()
     }
 
-    /// The versions of `function`, those of the newest file first.
+    /// The versions of `function`, file by file: the order says nothing.
     pub fn versions<'a>(&'a self, function: &'a [u8]) -> impl Iterator<Item = VersionId> + 'a {
         self.files.iter().enumerate().flat_map(move |(f, file)| {
             let (first, count) = file.function(function).unwrap_or_default();
@@ -194,6 +194,15 @@ impl Kept {
         out
     }
 
+    /// The code of `id` alone, checked, with its checksum.
+    pub(super) fn code_of(&self, id: VersionId) -> Option<([u8; 16], Vec<u8>)> {
+        let file = self.files.get(id.file as usize)?;
+        let (start, len) = file.code_at(id.version)?;
+        let code = file.read_code(start, start + u64::from(len))?;
+        let sum = file.sum(id.version)?;
+        (sum == format::short_checksum(&code)).then_some((sum, code))
+    }
+
     pub(super) fn files(&self) -> &[Opened] {
         &self.files
     }
@@ -261,7 +270,7 @@ impl Codes {
     }
 }
 
-/// The version files in `dir`, newest first.
+/// The version files in `dir`, those last used first (opening an old one marks it used).
 pub(super) fn version_files(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<_> = (files::files_in(dir).into_iter())
         .filter(|p| p.extension().is_some_and(|e| e == EXTENSION))
@@ -375,12 +384,9 @@ impl Opened {
     }
 
     fn read_code(&self, start: u64, end: u64) -> Option<Vec<u8>> {
-        let mut file = &self.file;
-        file.seek(SeekFrom::Start(self.code_start + start)).ok()?;
-        let len = usize::try_from(end - start).ok()?;
-        let mut out = Vec::with_capacity(len);
-        file.take(end - start).read_to_end(&mut out).ok()?;
-        (out.len() == len).then_some(out)
+        let mut out = vec![0; usize::try_from(end - start).ok()?];
+        read_exact_at(&self.file, &mut out, self.code_start + start).ok()?;
+        Some(out)
     }
 
     /// Version `n`'s words up to its passes, how many passes it has, and the words after.
@@ -468,6 +474,28 @@ impl Opened {
     }
 }
 
+/// `out.len()` bytes at `at`, wherever the file's own position is: several threads read one file.
+#[cfg(unix)]
+fn read_exact_at(file: &File, out: &mut [u8], at: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, out, at)
+}
+
+#[cfg(windows)]
+fn read_exact_at(file: &File, mut out: &mut [u8], mut at: u64) -> std::io::Result<()> {
+    while !out.is_empty() {
+        match std::os::windows::fs::FileExt::seek_read(file, out, at) {
+            Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => {
+                out = &mut out[n..];
+                at += n as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// Numbers in the head.
 #[derive(Clone, Copy)]
 struct Words<'a>(&'a [u8]);
@@ -500,8 +528,9 @@ impl Iterator for Words<'_> {
 /// This program's answers in one pass, each question asked when a version first needs it, and once.
 pub struct Answers<'k> {
     kept: &'k Kept,
-    /// By question: the answer once it was asked; `Some(None)` when there is none.
-    answers: Vec<Option<Option<Box<[u8]>>>>,
+    /// By question: the answer, once there was one. A question without one is asked again: it can
+    /// make sense where another version asks it, after other answers.
+    answers: Vec<Option<Box<[u8]>>>,
     /// By pair: whether its answer is this program's, once compared.
     same: Vec<Option<bool>>,
 }
@@ -539,9 +568,9 @@ impl<'k> Answers<'k> {
             if let Some(same) = self.same[at] {
                 return same;
             }
-            let same = self.compare(file, pair, &mut ask).unwrap_or(false);
-            self.same[at] = Some(same);
-            same
+            let same = self.compare(file, pair, &mut ask);
+            self.same[at] = same;
+            same == Some(true)
         })
     }
 
@@ -555,8 +584,8 @@ impl<'k> Answers<'k> {
         let number = *file.question.get(pair as usize)? as usize;
         let known = self.answers.get_mut(number)?;
         if known.is_none() {
-            *known = Some(ask(file.text(question)?).map(Vec::into_boxed_slice));
+            *known = ask(file.text(question)?).map(Vec::into_boxed_slice);
         }
-        Some(known.as_ref()?.as_deref()? == file.text(answer)?)
+        Some(known.as_deref()? == file.text(answer)?)
     }
 }
