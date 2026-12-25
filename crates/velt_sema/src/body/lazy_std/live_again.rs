@@ -67,5 +67,9 @@ fn reach_these(cx: &mut Ctx, defs: &[DefId], mut todo: Vec<DefId>) -> bool {
         cx.lazy.live.todo.push(d);
     }
     super::super::reach(cx);
-    state(cx) != before || cx.std_missed
+    let after = state(cx);
+    if std::env::var_os("VELT_WARM_UNIT").is_some() && after != before {
+        eprintln!("unit: live code: {before:?} then {after:?}");
+    }
+    after != before || cx.std_missed
 }
