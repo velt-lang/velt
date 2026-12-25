@@ -77,12 +77,14 @@ fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
             while let Some(p) = programs.get(next.fetch_add(1, order)) {
                 let args = ["check", p.to_str().unwrap()];
                 let whole = velt(&args, &[]);
-                let units = [("VELT_UNITS", "auto"), ("VELT_UNITS_KEPT_CHECK", "1")];
-                let by_units = velt(&args, &units);
-                if whole != by_units {
-                    wrong.push(format!("{}:\n{}\n{}", p.display(), whole.1, by_units.1));
+                // `2`: also the programs whose check costs less without the unit.
+                let units = [("VELT_UNITS", "2"), ("VELT_UNITS_KEPT_CHECK", "1")];
+                let (code, said) = velt(&args, &units);
+                let own = |l: &&str| !l.starts_with("velt-units:");
+                let errors: String = said.split_inclusive('\n').filter(own).collect();
+                if whole != (code, errors) {
+                    wrong.push(format!("{}:\n{}\n{said}", p.display(), whole.1));
                 }
-                let (_, said) = velt(&args, &[units[0], units[1], ("VELT_UNITS_SAY", "1")]);
                 let loaded = said.contains("std's unit loaded from disk");
                 served.fetch_add(usize::from(loaded), order);
             }

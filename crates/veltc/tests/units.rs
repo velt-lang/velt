@@ -147,6 +147,21 @@ fn a_type_an_interface_doesn_t_name_is_held_where_its_class_is_made() {
     }
 }
 
+/// What is said of an interface's classes is said of those the program has: the note of a refused
+/// `Object.freeze` names one of them, not a class of a std module the program never loads.
+#[test]
+fn a_refused_freeze_names_a_class_the_program_has() {
+    let src =
+        "const it: Iterable<number> = { *[Symbol.iterator](): Generator<number> { yield 1; } };\n\
+               console.log([...Object.freeze(it)]);\n";
+    for units in [None, Some("2")] {
+        let err = String::from_utf8_lossy(&check_in(units, src).stderr).into_owned();
+        let named = err.split("the writes of `").nth(1).unwrap_or_default();
+        // The prelude's iterators, which every program loads.
+        assert!(named.starts_with("Array"), "{units:?}: {err}");
+    }
+}
+
 /// `console.log` of an interface value is refused where one of its classes may hold a lock. Of std's
 /// classes only those the program loads count: by units std's streams, which implement
 /// `AsyncIterable` and hold one, are there in every program.

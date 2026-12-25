@@ -47,8 +47,8 @@ pub(crate) fn by_units() -> bool {
     Asked::now() == Asked::All
 }
 
-/// Is `velt check` asked to go by units where a unit of std on disk serves it
-/// (`VELT_UNITS=auto`, [`auto_units`])?
+/// Are checks and builds to go by units where a unit of std on disk serves them and that pays
+/// (`VELT_UNITS=auto`, `units_lowering::load`)?
 pub(crate) fn auto() -> bool {
     Asked::now() == Asked::Auto
 }

@@ -12,6 +12,8 @@ pub(crate) type Inspect = Box<dyn FnMut(&Ctx<'_>) + Send>;
 
 pub(crate) struct Hook {
     pub(crate) inspect: Option<Inspect>,
+    /// Check std's unit as for a program with each fact a body asks for (`units::asked`).
+    pub(crate) program_facts: bool,
 }
 
 static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
@@ -46,4 +48,10 @@ pub(crate) fn std_unit(cx: &Ctx<'_>) {
     if let Some(h) = lock().as_mut() {
         h.inspect.get_or_insert(inspect);
     }
+}
+
+/// Does the hook installed ask for [`Hook::program_facts`]?
+pub(crate) fn program_facts() -> bool {
+    let hook = HOOK.lock().unwrap_or_else(|p| p.into_inner());
+    hook.as_ref().is_some_and(|h| h.program_facts)
 }

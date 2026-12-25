@@ -208,3 +208,155 @@ fn a_program_that_names_a_package_s_file_by_its_path_is_checked_with_std_s_unit_
     let first = same(dir);
     assert_eq!(first.out, "a2 8\n", "{}", first.said);
 }
+
+/// A package's functions write, add and serialize objects of its class, of which the program has
+/// subclasses that change how: what their bodies found of the package alone is asked again.
+const BASE: &str = r#"export class D {
+  constructor(public n: number) {}
+}
+export function concat(d: D): string {
+  return "" + d;
+}
+export function shown(d: D): string {
+  return `${d}`;
+}
+export function all<T>(ds: T[]): string {
+  return `${ds}`;
+}
+export function read(d: D): string {
+  try {
+    return "read " + d.n;
+  } catch (e) {
+    return "caught " + String(e);
+  }
+}
+export function json(ds: D[]): string {
+  try {
+    return JSON.stringify(ds);
+  } catch (e) {
+    return "caught " + String(e);
+  }
+}
+"#;
+
+/// Programs over [`BASE`], and what they print, as Node does.
+const SUBCLASSES: [(&str, &str); 4] = [
+    (
+        "class E extends D {\n  valueOf(): number {\n    return this.n;\n  }\n}\n\
+         console.log(concat(new E(4)), concat(new D(1)));\n",
+        "4 [object Object]\n",
+    ),
+    (
+        "class E extends D {\n  [Symbol.toPrimitive](hint: string): string {\n    return hint + this.n;\n  }\n}\n\
+         console.log(concat(new E(4)), shown(new E(5)), all<D>([new E(6)]));\n",
+        "default4 string5 string6\n",
+    ),
+    (
+        "class E extends D {\n  toJSON(): number {\n    if (this.n > 1) {\n      throw new RangeError(\"n\");\n    }\n    return 7;\n  }\n}\n\
+         console.log(json([new E(1)]), json([new E(2)]));\n",
+        "[7] caught RangeError: n\n",
+    ),
+    (
+        "const p = new Proxy(new D(1), {\n  get(t: any, k: any): any {\n    throw new RangeError(\"g\");\n  },\n}) as D;\n\
+         console.log(read(p), read(new D(2)));\n",
+        "caught RangeError: g read 2\n",
+    ),
+];
+
+#[test]
+fn a_package_s_bodies_know_the_methods_the_program_s_subclasses_declare() {
+    let mut wrong = String::new();
+    for (app, prints) in SUBCLASSES {
+        let dir = test_dir::TestDir::new();
+        let app = format!("import {{ all, concat, D, json, read, shown }} from \"lib\";\n{app}");
+        write(dir.path(), "a", "n", &app);
+        std::fs::write(dir.path().join("lib/src/lib.velt"), BASE).unwrap();
+        for by_units in [false, true] {
+            let ran = run(dir.path(), by_units);
+            if ran.out != prints || ran.said.contains("whole-program") {
+                wrong += &format!("by units {by_units}: {app}\n{}\n{}\n", ran.out, ran.said);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// A package's functions change the arrays they are given, or keep them: whether an array may be
+/// frozen is for the program that gives it to say.
+const ARRAYS: &str = r#"export function pushed(xs: number[]): string {
+  try {
+    xs.push(3);
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+export function set(xs: number[]): string {
+  try {
+    xs[0] = 9;
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+export function sorted(xs: number[]): string {
+  try {
+    xs.sort((a, b) => b - a);
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+export function added<T>(xs: T[], x: T): string {
+  try {
+    xs.push(x);
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+export class Kept {
+  constructor(public xs: number[]) {}
+  add(): string {
+    try {
+      this.xs.push(4);
+    } catch (e) {
+      return "caught " + (e instanceof TypeError);
+    }
+    return "done";
+  }
+}
+export function held(o: { xs: number[] }): string {
+  try {
+    o.xs.push(5);
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+"#;
+
+#[test]
+fn a_package_s_bodies_test_the_arrays_the_program_freezes() {
+    let dir = test_dir::TestDir::new();
+    let uses = "console.log(pushed(xs), xs.length);\nconsole.log(set(xs), xs[0]);\n\
+                console.log(sorted(xs), xs[0]);\nconsole.log(added(xs, 4), xs.length);\n\
+                console.log(new Kept(xs).add(), xs.length);\nconsole.log(held({ xs }), xs.length);\n";
+    let app = |freeze: &str| {
+        format!("import {{ added, held, Kept, pushed, set, sorted }} from \"lib\";\nconst xs: number[] = [1, 2];\n{freeze}{uses}")
+    };
+    write(dir.path(), "a", "n", &app(""));
+    std::fs::write(dir.path().join("lib/src/lib.velt"), ARRAYS).unwrap();
+    // The unit is made for a program that freezes nothing, and serves the one that does.
+    let free = same(dir.path());
+    assert_eq!(free.out, "done 3\ndone 9\ndone 9\ndone 4\ndone 5\ndone 6\n");
+    std::fs::write(
+        dir.path().join("app/main.velt"),
+        app("Object.freeze(xs);\n"),
+    )
+    .unwrap();
+    let frozen = same(dir.path());
+    let caught = "caught true 2\ncaught true 1\ncaught true 1\ncaught true 2\ncaught true 2\ncaught true 2\n";
+    assert_eq!(frozen.out, caught, "{}", frozen.said);
+    assert!(frozen.loaded, "{}", frozen.said);
+}

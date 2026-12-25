@@ -21,7 +21,6 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::extra_keys::alike::same_fields;
 use crate::hir::DefId;
-use crate::units::{kind, Stage, NO_MODULE};
 
 impl Ctx<'_> {
     fn is_std_module(&self, m: usize) -> bool {
@@ -92,33 +91,6 @@ impl Ctx<'_> {
         for d in own {
             self.note_instances(d);
         }
-    }
-
-    /// The types that aren't std's: the program's, those of packages in a unit before it, and the
-    /// object types of that unit that the program has too. Told without reading one of the unit's
-    /// definitions. In a check that is not by units, every definition from the unit's base on.
-    pub(crate) fn own_types(&self) -> Vec<DefId> {
-        let base = self.unit_base;
-        let mut of_unit: Vec<DefId> = (self.shared_shapes.iter().copied())
-            .filter(|d| d.0 < base)
-            .collect();
-        // Std's unit alone has none of a package, which its summary tells without a look at each.
-        if self.units_stage == Stage::App && self.unit_sums.known.packages() {
-            let places = self.unit_sums.places.iter().enumerate();
-            of_unit.extend(
-                (places.take(base as usize))
-                    .filter(|(_, (k, m))| {
-                        matches!(*k, kind::ADT | kind::IFACE)
-                            && *m != NO_MODULE
-                            && !self.modules[*m as usize].is_std
-                    })
-                    .map(|(i, _)| DefId(i as u32)),
-            );
-        }
-        of_unit.sort_unstable();
-        of_unit.dedup();
-        of_unit.extend((base..self.info.len() as u32).map(DefId));
-        of_unit
     }
 }
 

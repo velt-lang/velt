@@ -637,7 +637,7 @@ fn holds(cx: &mut Ctx, held: &[TyId], now: bool, what: Holds) -> bool {
             }
             TyKind::Dyn(i, _) if cx.dynamic(t).is_none() => {
                 let impls: Vec<TyId> = (cx.impls.iter())
-                    .filter(|m| m.iface == *i)
+                    .filter(|m| m.iface == *i && cx.has_impl(m))
                     .map(|m| m.ty)
                     .collect();
                 todo.extend(impls);

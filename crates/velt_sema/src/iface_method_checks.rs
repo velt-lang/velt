@@ -76,7 +76,7 @@ impl Ctx<'_> {
     /// The types implementing `iface`.
     fn implementing_types(&self, iface: DefId) -> FxHashSet<TyId> {
         (self.impls.iter())
-            .filter(|m| m.iface == iface)
+            .filter(|m| m.iface == iface && self.loads_impl(m))
             .map(|m| m.ty)
             .collect()
     }

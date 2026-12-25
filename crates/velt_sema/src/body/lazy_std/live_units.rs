@@ -531,7 +531,7 @@ pub(crate) fn program_walk<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T 
 /// Runs `f`, which asks what live code does (`Lazy::live`), such as which types it converts an `any`
 /// to: in a check by units, with the state the program's walk ended in, as the check's own has
 /// nothing of it ([`units_live_set`]).
-pub(super) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
+pub(in crate::body::lazy_std) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
     if !cx.units || cx.units_stage == crate::units::Stage::Std {
         return f(cx);
     }
@@ -563,6 +563,8 @@ pub(in crate::body::lazy_std) type ByKind = [Vec<(u32, u32)>; 8];
 /// The last units walk ([`units_live_set`], `Ctx::units_walk`).
 #[derive(Clone, Default)]
 pub(crate) struct UnitsWalk {
+    /// The program's own types, for what the unit's bodies asked of them (`units::asked`).
+    pub(crate) own: crate::units::asked::OwnTypes,
     /// Its state: the next walk goes on from it over the definitions added since, instead of
     /// walking again from the roots.
     pub(in crate::body::lazy_std) state: Option<UnitsWalked>,

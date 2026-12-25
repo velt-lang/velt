@@ -592,7 +592,7 @@ fn dispatch_targets(cx: &Ctx) -> FxHashSet<DefId> {
             out.extend(v.iter().copied());
         }
     }
-    for imp in &cx.impls {
+    for imp in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         out.extend(imp.methods.iter().copied());
     }
     out
