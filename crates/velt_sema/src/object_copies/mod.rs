@@ -649,10 +649,10 @@ struct Dynamic<'a> {
     /// `Copies::dyn_looks`.
     at: &'a [(Span, u32)],
     flow: &'a CopyFlow,
-    /// What the type walks below found, as each copy asks them of each look at a type:
-    /// [`holds`] of a type and a copy's type, whether a type can hold a dynamic value, and
-    /// [`dynamic_holds`] of a generic copy, which depends only on its type.
-    held: RefCell<FxHashMap<(TyId, TyId), bool>>,
+    /// What the type walks below found, as each copy asks them of each look at a type: which
+    /// types can hold one of a copy's types, by that type, whether a type can hold a dynamic
+    /// value, and [`dynamic_holds`] of a generic copy, which depends only on its type.
+    held: RefCell<FxHashMap<TyId, holders::Holders>>,
     dynamic: RefCell<holders::Holders>,
     generic: RefCell<FxHashMap<TyId, bool>>,
 }
@@ -665,14 +665,12 @@ impl Dynamic<'_> {
         at.peek().is_none() || at.any(|&(_, i)| self.flow.carries(ci, &self.sources[i as usize]))
     }
 
-    /// [`holds`], remembered.
+    /// Can a value of type `t` hold a `target` (itself, an element, a field, …)? What each type
+    /// holds is walked once per target, however many looks and copies ask.
     fn holds(&self, cx: &mut Ctx, t: TyId, target: TyId) -> bool {
-        if let Some(&h) = self.held.borrow().get(&(t, target)) {
-            return h;
-        }
-        let h = holds(cx, t, target, &mut FxHashSet::default());
-        self.held.borrow_mut().insert((t, target), h);
-        h
+        let is = &mut |cx: &mut Ctx, x| related(cx, x, target);
+        let mut held = self.held.borrow_mut();
+        held.entry(target).or_default().holds(cx, t, is)
     }
 
     /// Can a value of type `t` hold a dynamic value (`any`, `unknown`, `object`)? Remembered.
@@ -709,8 +707,7 @@ fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) -> bool {
 fn dynamic_reaches(cx: &mut Ctx, (c, ci): (&Copy, usize), looks: &Dynamic) -> bool {
     dynamic_holds(cx, c, ci, looks)
         || looks.seen.iter().any(|&(t, _, how)| {
-            matches!(how, Seen::Dynamic(_) | Seen::FromDynamic)
-                && holds(cx, t, c.from, &mut FxHashSet::default())
+            matches!(how, Seen::Dynamic(_) | Seen::FromDynamic) && looks.holds(cx, t, c.from)
         })
 }
 
@@ -741,11 +738,6 @@ fn compared(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> Vec<TyId> {
         .into_iter()
         .flat_map(|p| compared(cx, p, seen))
         .collect()
-}
-
-/// Can a value of type `t` hold a `target` (itself, an element, a field, …)?
-fn holds(cx: &mut Ctx, t: TyId, target: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-    holds_by(cx, t, &mut |cx, x| related(cx, x, target), seen)
 }
 
 /// Can a value of type `t` hold a value of a type `is` accepts (itself, an element, a field, …)?
