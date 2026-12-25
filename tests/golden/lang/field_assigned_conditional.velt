@@ -1,0 +1,48 @@
+// A field assigned a conditional whose branches each give a value is not `undefined` after it,
+// as a variable is (sigx's `slot.value = authenticate ? … : …; return slot.value`).
+interface Slot {
+  value?: Promise<unknown>;
+}
+
+function resolve(slot: Slot, auth: ((n: number) => unknown) | undefined): Promise<unknown> {
+  if (slot.value) {
+    return slot.value;
+  }
+  slot.value =
+    auth
+      ? Promise.resolve()
+        .then(() => auth(1))
+        .then((p) => p ?? null)
+      : Promise.resolve(null);
+  return slot.value;
+}
+
+async function main() {
+  const s: Slot = {};
+  console.log(await resolve(s, (n) => n + 1), await resolve(s, undefined));
+  console.log(await resolve({}, undefined));
+  try {
+    await resolve({}, () => {
+      throw new Error("no");
+    });
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+void main();
+
+interface Node1 {
+  next?: Node1;
+  name?: string;
+}
+
+function label(n: Node1, c: boolean): number {
+  if (n.name) {
+    return -1;
+  }
+  n.name = c ? "yes" : "no!!";
+  return n.name.length;
+}
+
+console.log(label({}, true), label({}, false), label({ name: "x" }, true));

@@ -1,0 +1,25 @@
+// velt/gpu (internal): adding to a number that others add to at once.
+
+/**
+ * Adds `by` to `xs[i]` and gives the number before. In a `@gpu` function many runs may do so with one
+ * element at once: with `by` 1 each gets a number that no other gets, a place in a list of its own.
+ *
+ * Which run gets which is open there. On the processor the runs come one after another, so it is a
+ * plain addition, and the places are taken in the order of the runs.
+ *
+ * ```ts
+ * const slot = atomicAdd(born, 0, 1);
+ * if (slot < out.length) {
+ *   out[slot] = start(seeds[i]);
+ * }
+ * ```
+ *
+ * In a loop whose turns are the runs, `out[slot]` can be written where `slot` is a `const`, `by` is 1
+ * and `i` a constant, both written out, and nothing else changes that element or uses `out` at another
+ * place. Not in a function for pixels, which may run twice for one.
+ */
+export function atomicAdd(xs: u32[], i: u32, by: u32): u32 {
+  const before = xs[i];
+  xs[i] = before + by;
+  return before;
+}

@@ -1,0 +1,109 @@
+// check: no leaks
+// What a generator or a function throws reaches the `catch` where a type guard narrowed an
+// `unknown` to it: `x is Generator<T>` can't say what it throws. The loop ended as if the generator
+// were done (#6754), and the function was refused when the program ran.
+function* count(n: number): Generator<number> {
+  yield 1;
+  if (n > 1) {
+    throw new RangeError("count " + n);
+  }
+  yield n;
+}
+
+async function* lines(n: number): AsyncGenerator<string> {
+  yield "a";
+  if (n > 1) {
+    throw new TypeError("lines " + n);
+  }
+  yield "b";
+}
+
+type Step = (n: number) => string;
+
+const step: Step = (n) => {
+  if (n > 1) {
+    throw new Error("step " + n);
+  }
+  return "step ok";
+};
+
+function isGenerator(x: unknown): x is Generator<number> {
+  return typeof x === "object" && x !== null && Symbol.iterator in x;
+}
+
+function isAsyncGenerator(x: unknown): x is AsyncGenerator<string> {
+  return typeof x === "object" && x !== null && Symbol.asyncIterator in x;
+}
+
+function isStep(x: unknown): x is Step {
+  return typeof x === "function";
+}
+
+// (Read directly inside a `try`, a function that throws is still refused.)
+function call(x: unknown, n: number): string {
+  return isStep(x) ? x(n) : "none";
+}
+
+async function run(x: unknown, n: number): Promise<string> {
+  let out = "";
+  try {
+    if (isGenerator(x)) {
+      for (const v of x) {
+        out += v;
+      }
+    } else if (isAsyncGenerator(x)) {
+      for await (const v of x) {
+        out += v;
+      }
+    } else {
+      out += call(x, n);
+    }
+  } catch (e) {
+    out += ` ${(e as Error).name}: ${(e as Error).message}`;
+  }
+  return out;
+}
+
+console.log(await run(count(1), 0), await run(count(2), 0));
+console.log(await run(lines(1), 0), await run(lines(2), 0));
+console.log(await run(step, 1), await run(step, 2), await run(5, 0));
+
+// The same generator goes on at each use of the variable.
+const first: unknown = count(0);
+if (isGenerator(first)) {
+  console.log(first.next().value, first.next().value, first.next().done);
+}
+
+// A field, and an object that holds a generator.
+interface Holder {
+  source: unknown;
+}
+
+type Tagged = { tag: string; values: Generator<number> };
+
+function isTagged(x: unknown): x is Tagged {
+  return typeof x === "object" && x !== null && "tag" in x;
+}
+
+function drain(h: Holder): string {
+  let out = "";
+  try {
+    if (isTagged(h.source)) {
+      const t = h.source;
+      out = t.tag;
+      for (const v of t.values) {
+        out += v;
+      }
+    } else if (isGenerator(h.source)) {
+      for (const v of h.source) {
+        out += v;
+      }
+    }
+  } catch (e) {
+    out += " " + (e as Error).message;
+  }
+  return out;
+}
+
+console.log(drain({ source: count(3) }));
+console.log(drain({ source: { tag: "t", values: count(4) } }), drain({ source: null }));

@@ -1,0 +1,20 @@
+// A class that only cleans up its timers: `stop()` clears, `unref()`s and `ref()`s what no code
+// sets.
+class Poller {
+  timer: Timer | null = null;
+  later: Timer | undefined = undefined;
+
+  stop(): string {
+    this.timer?.unref();
+    this.later?.ref();
+    if (this.timer !== null) {
+      this.timer.clear();
+      this.timer = null;
+    }
+    clearImmediate(this.later);
+    return "stopped";
+  }
+}
+
+const p = new Poller();
+console.log(p.stop(), p.timer === null, p.later === undefined);

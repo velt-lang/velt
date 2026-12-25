@@ -97,11 +97,16 @@ const DEF_SETS: [&str; 5] = [
     "cycle-capable (released through the cycle collector)",
 ];
 
-/// Likewise for [`CountedSeed::unseeded_types`] and [`CountedSeed::unseeded_defs`].
-const UNSEEDED_SETS: [&str; 2] = ["weak-capable", "a possible proxy"];
+/// Likewise for [`CountedSeed::unseeded_types`] and [`CountedSeed::unseeded_defs`] (the last has
+/// class hierarchies only).
+const UNSEEDED_SETS: [&str; 3] = [
+    "weak-capable",
+    "a possible proxy",
+    "reached from a weak map",
+];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 21;
+const FLAG_COUNT: usize = 22;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -126,6 +131,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "whether an array's drop tests for an owner of its buffer",
     "the environments of rest wrappers",
     "the scoped many-threads walk of values that can hold cycles",
+    "functions whose call can't be made held as `any`",
     "what a function made from an `any` with properties is as an `any`",
 ];
 
@@ -254,6 +260,7 @@ impl Cx<'_> {
             any_applies,
             set_fns,
             any_promise_types,
+            any_never_calls,
             any_call_keys,
             // Not seeded: found again by each lowering from its own facts.
             any_write_keys: _,
@@ -264,8 +271,10 @@ impl Cx<'_> {
             // behavior (module docs). Each lowering finds them again; the seed records them only
             // to compare versions (`unseeded_types`).
             weak_roots,
+            weak_graph_roots,
             weak,
             weak_object,
+            weak_graph: _,
             // Seeded by its class hierarchies, which the allocation, release and free of a tracked
             // class read (`Cx::tracked_class`): the rest no code reads (`ClosedCycles`). None
             // where the build didn't compute the set.
@@ -278,6 +287,7 @@ impl Cx<'_> {
             class_instances: _,
             gen_types: _,
             dyn_types: _,
+            direct_fns: _,
             dyn_to_any,
             proxy_roots,
             proxy_types,
@@ -321,6 +331,7 @@ impl Cx<'_> {
             array_owners.get(),
             rest_wrappers.get(),
             cycle_walks.get(),
+            any_never_calls.get(),
             callable_anys.get(),
         ];
         CountedSeed {
@@ -348,7 +359,11 @@ impl Cx<'_> {
             flags: flags.to_vec(),
             any_call_keys: any_call_keys.all().cloned().collect(),
             unseeded_types: vec![types(&mut weak.all()), types(&mut proxy_types.all())],
-            unseeded_defs: vec![defs(&mut weak_roots.all()), defs(&mut proxy_roots.all())],
+            unseeded_defs: vec![
+                defs(&mut weak_roots.all()),
+                defs(&mut proxy_roots.all()),
+                defs(&mut weak_graph_roots.all()),
+            ],
             unseeded_flags: vec![weak_object.get()],
             known: self.known_names(),
             shapes: self.shapes(),
@@ -375,11 +390,12 @@ impl Cx<'_> {
         if seed.is_empty() {
             return b;
         }
+        // Not a twin (`TyTable::twin`), spelled as the type it stands for: lowering never sees
+        // one, so counting it instead left the type itself uncounted.
         let tys: FxHashMap<String, TyId> = (0..self.types.len())
-            .map(|i| {
-                let t = TyId(i as u32);
-                (self.type_key(t), t)
-            })
+            .map(|i| TyId(i as u32))
+            .filter(|&t| self.types.get(self.raw_kind(t)) == Some(t))
+            .map(|t| (self.type_key(t), t))
             .collect();
         let defs: FxHashMap<String, DefId> = (0..self.hir.all_defs().len())
             .filter_map(|i| {
@@ -434,6 +450,7 @@ impl Cx<'_> {
             &mut b.array_owners,
             &mut b.rest_wrappers,
             &mut b.cycle_walks,
+            &mut b.any_never_calls,
             &mut b.callable_anys,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {

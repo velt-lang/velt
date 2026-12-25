@@ -181,7 +181,7 @@ export async function test_async_components_render_in_document_order() {
 
 class Missing extends Error {}
 
-async function Broken(props: { id: string }): Promise<JSX.Element, Missing> {
+async function Broken(props: { id: string }): Promise<JSX.Element> throws Missing {
   throw new Missing(`no ${props.id}`);
 }
 

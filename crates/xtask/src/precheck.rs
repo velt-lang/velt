@@ -476,7 +476,7 @@ mod tests {
     #[test]
     fn changed_tests_get_the_timing_lint() {
         let s = sel(&[
-            "packages/redis/tests/basic.test.velt",
+            "packages/web/tests/basic.test.velt",
             "tests/golden/std/timers.velt",
             "tests/golden/lang/timer_order.velt",
             "std/net/listen.velt",
@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(
             s.timed,
             [
-                "packages/redis/tests/basic.test.velt",
+                "packages/web/tests/basic.test.velt",
                 "tests/golden/std/timers.velt"
             ]
         );

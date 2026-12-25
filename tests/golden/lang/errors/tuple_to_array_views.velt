@@ -1,6 +1,7 @@
-// A tuple that has no view as a read-only array yet (#4885, TypeScript accepts each): a number
-// or boolean literal can't be read, and a class, an interface or a string literal next to a type
-// that takes its values too could be read as another member of the union than the tuple's. An
+// A tuple that has no view as a read-only array yet (#4885, TypeScript accepts each): a class, an
+// interface or a string literal next to a type that takes its values too, or an object next to
+// another object type and a record, could be read as another member of the union than the tuple's,
+// and an optional member of an object may be `undefined` where the record holds none. An
 // interface value is read as the object it holds, which a record, another interface and, for an
 // iterable, any array type takes.
 // lang/tuple_to_array_copies.velt copies them.
@@ -63,28 +64,14 @@ function first<T>(xs: readonly T[]): T {
   return xs[0];
 }
 
-// A number literal of the tuple's where a union is read.
-const size: [number, 2 | string] = [1, 2];
-const a1: readonly (number | string)[] = size;
-const only: [2, string] = [2, "px"];
-const a2: readonly (number | string)[] = only;
-const gap: [1 | null, string] = [1, "em"];
-const a3: readonly (number | string | null)[] = gap;
-first(size);
-const inside: [[number, 2 | string], [string, number]] = [
-  [1, 2],
-  ["s", 3],
-];
-const a4: readonly (readonly (number | string)[])[] = inside;
-
-// Boolean literals.
-const flag: [true, string] = [true, "on"];
-const b1: readonly (true | string)[] = flag;
-const both: [true, false] = [true, false];
-const b2: readonly (true | false)[] = both;
-const perhaps: [true | null, number] = [true, 4];
-const b3: readonly (true | number | null)[] = perhaps;
-first(flag);
+// An object with an optional member, also inside an array, and one two members could take.
+const page: [string, { page: number; q?: string }] = ["p", { page: 1 }];
+const o1: readonly Json[] = page;
+const pages: [{ page: number; q?: string }[], string] = [[{ page: 1 }], "p"];
+const o2: readonly Json[] = pages;
+const kinds: [{ kind: "a"; n: string }, string] = [{ kind: "a", n: "q" }, "x"];
+const o3: readonly ({ kind: "a"; n: number } | { readonly [k: string]: string } | string)[] = kinds;
+first(page);
 
 // A string literal and `string`.
 const word: ["a" | "b", string | null] = ["a", "c"];
@@ -136,7 +123,3 @@ const crates: [Crate, string] = [new Crate(1), "s"];
 const g1: readonly (Box<number> | string)[] = crates;
 const boxes: [Crate, Crate] = [new Crate(1), new Crate(2)];
 const g2: readonly Box<number>[] = boxes;
-
-// A tuple inside, which a record member never takes: the union is the reason.
-const nested: [[number, string], Record<string, number>] = [[1, "t"], { n: 1 }];
-const n1: readonly (readonly (number | string)[] | Record<string, number>)[] = nested;

@@ -1,0 +1,29 @@
+// check: no leaks
+// `delete` of a field of a cast proxy, or of one a call gives, runs its trap once.
+type Item = { id: number; tag?: string };
+type Tagged = { tag?: string };
+
+function show(label: string, o: Item): void {
+  console.log(label, "tag" in o, Object.keys(o).join(), o);
+}
+
+const proxy = new Proxy({ id: 7, tag: "i" } as Item, {
+  deleteProperty(target: Item, key: string | symbol): boolean {
+    console.log("trap", String(key));
+    delete target.tag;
+    return true;
+  },
+});
+delete (proxy as unknown as Tagged).tag;
+show("proxy", proxy);
+
+let calls = 0;
+function next(): Item {
+  calls += 1;
+  return proxy;
+}
+
+delete next().tag;
+const held = [proxy];
+delete held[0].tag;
+console.log(calls);

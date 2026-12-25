@@ -1,0 +1,11 @@
+Promise Promise true
+false true
+true false Promise
+false false Map
+false true Object
+false false Array
+false false Number
+false false String
+1 function false
+own false
+true false

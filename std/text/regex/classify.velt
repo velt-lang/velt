@@ -87,18 +87,30 @@ export function classify(prog: Program): void {
   prog.automaton = true;
 }
 
-/** Sorts `cuts` and keeps each value once: false when more are left than the classes hold. */
+/** Sorts `cuts` and keeps each value once: false when more are left than the classes hold. Its
+ * own sort, which stops there, and which calls no function it is given: a check of a program knows
+ * what compiling a regex throws without looking at how it is done. */
 function distinct(cuts: u32[]): bool {
-  if (cuts.length > 1) {
-    cuts.sort((x, y) => (x as f64) - (y as f64));
-  }
   let n: usize = 0;
   for (let i: usize = 0; i < cuts.length; i++) {
-    if (n == 0 || cuts[i] != cuts[n - 1]) {
-      cuts[n] = cuts[i];
-      n++;
+    const cut = cuts[i];
+    // The first `n` are sorted; the classes of a pattern come in order, so most go last.
+    let at = n;
+    while (at > 0 && cuts[at - 1] > cut) {
+      at--;
     }
+    if (at > 0 && cuts[at - 1] == cut) {
+      continue;
+    }
+    if (n + 1 >= MAX_CLASSES) {
+      return false;
+    }
+    for (let j = n; j > at; j--) {
+      cuts[j] = cuts[j - 1];
+    }
+    cuts[at] = cut;
+    n++;
   }
   arrayTruncate(cuts, n);
-  return n < MAX_CLASSES;
+  return true;
 }

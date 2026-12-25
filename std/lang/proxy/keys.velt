@@ -1,5 +1,5 @@
 // velt/lang/proxy (internal): property keys through a proxy and `Reflect`: array indices, symbol
-// keys by name, keys as Node's messages show them, and the receivers not supported yet.
+// keys by name, and keys as Node's messages show them.
 
 import { stdUsed } from "velt/lang/intrinsics";
 import { isHole } from "velt/lang/proxy/holes";
@@ -34,53 +34,6 @@ export function arrayElement(key: any): number {
     return proxyIndex(`${key as number}`);
   }
   return -1;
-}
-
-/**
- * `Reflect.<op>(target, key, receiver)` on a plain target: the receiver must be the target or
- * a proxy (whose operation forwards to the target here). Another object as the receiver, whose
- * own property JavaScript would read or write, is not supported yet.
- */
-export function proxyReceiverUnsupported(op: string): never {
-  panic(
-    `TypeError: Reflect.${op} with a receiver other than the target or a proxy is not supported yet (#823)`,
-  );
-}
-
-/**
- * `Reflect.get(target, key, receiver)` of a class getter with a proxy receiver: Node runs the
- * getter with `this` = the receiver, so the getter's own reads go through the proxy's traps.
- * Velt runs it on the target, which could give another value, so it stops instead (#823).
- */
-export function proxyGetterReceiverUnsupported(key: any): never {
-  panic(
-    `TypeError: Reflect.get of the getter '${String(key)}' with a proxy as the receiver is not supported yet (#823): forward with Reflect.get(target, key)`,
-  );
-}
-
-/**
- * Is `value`, read as `target[key]`, what a class getter gave: a string key that is not an own
- * property of a class instance (a method's value is a function, which a call runs with `this`
- * the proxy already).
- */
-export function classGetterValue(target: any, key: any, value: any): bool {
-  if (
-    typeof key !== "string" ||
-    value === undefined ||
-    typeof value === "function" ||
-    Array.isArray(target) ||
-    target instanceof Record ||
-    target instanceof Proxy
-  ) {
-    return false;
-  }
-  // `target` is no proxy, so no trap runs here: the `catch` only keeps the traps' errors out of
-  // what `Reflect.get` throws.
-  try {
-    return !Object.hasOwn(target, key);
-  } catch (e) {
-    return false;
-  }
 }
 
 /** JavaScript's `ToPropertyKey` of a key a trap or a `Reflect` function receives. */

@@ -18,10 +18,21 @@ pub(crate) struct WiderParams {
     pub unless: velt_common::Diagnostic,
 }
 
+/// Takes out of `waiting` what is of the entries from definition `from` on; the others stay.
+pub(super) fn take_from<T>(
+    waiting: &mut Vec<T>,
+    from: u32,
+    entry: impl Fn(&T) -> hir::DefId,
+) -> Vec<T> {
+    let (now, wait) = (std::mem::take(waiting).into_iter()).partition(|w| entry(w).0 >= from);
+    *waiting = wait;
+    now
+}
+
 /// Converts the arguments of the entries that wait for it (`Ctx::converted_params`), or reports
-/// the signature that doesn't fit.
-pub(crate) fn build(cx: &mut Ctx) {
-    for w in std::mem::take(&mut cx.converted_params) {
+/// the signature that doesn't fit; of the entries from definition `from` on, the others still wait.
+pub(crate) fn build(cx: &mut Ctx, from: u32) {
+    for w in take_from(&mut cx.converted_params, from, |w| w.entry) {
         let before = cx.diags.len();
         let converts = in_entry(cx, w.entry, |g, stmts| convert(g, stmts, &w.to));
         if !converts || cx.diags[before..].iter().any(|d| d.is_error()) {
@@ -73,4 +84,21 @@ fn convert(g: &mut FnCx, stmts: &mut [hir::Stmt], to: &[TyId]) -> bool {
             Err(_) => false,
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_from;
+    use crate::hir::DefId;
+
+    /// A std module added while the program's entries wait finishes its own alone.
+    #[test]
+    fn entries_before_an_added_module_stay_waiting() {
+        let mut waiting = vec![DefId(7), DefId(20), DefId(3), DefId(21)];
+        let now = take_from(&mut waiting, 20, |&d| d);
+        assert_eq!(now, [DefId(20), DefId(21)]);
+        assert_eq!(waiting, [DefId(7), DefId(3)]);
+        assert_eq!(take_from(&mut waiting, 0, |&d| d), [DefId(7), DefId(3)]);
+        assert!(waiting.is_empty());
+    }
 }

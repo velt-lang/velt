@@ -164,8 +164,8 @@ impl FnCx<'_, '_> {
             .map(|src| self.expr(src, exp, Want::Borrow))
             .collect();
         for s in &checked {
-            // A source's keys copied, as a spread's (`Ctx::spread_at`).
-            self.cx.note_copied_keys(s.ty);
+            // A source's keys copied (`Ctx::assigned_at`).
+            self.cx.note_assigned(s.ty);
         }
         let never = self.cx.ty.never;
         if let Some(at) = checked.iter().position(|s| s.ty == never) {

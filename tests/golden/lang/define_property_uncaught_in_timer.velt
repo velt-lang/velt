@@ -1,0 +1,37 @@
+// An error of an accessor `Object.defineProperty` defines, in a program with tasks and timers: it
+// ends the program where the read is, with Node's report and 1, and nothing that waits runs after
+// it.
+function check(n: number): number {
+  if (n > 1) {
+    throw new RangeError("over " + n);
+  }
+  return n;
+}
+
+let n = 1;
+const inst: Record<string, any> = {};
+Object.defineProperty(inst, "size", {
+  get() {
+    return check(n);
+  },
+  configurable: true,
+});
+
+async function later(): Promise<void> {
+  await null;
+  console.log("task", inst.size);
+}
+
+later().then(() => console.log("then", inst.size));
+console.log("main", inst.size);
+setTimeout(
+  () => {
+    n = 2;
+    queueMicrotask(() => console.log("not reached: microtask"));
+    console.log("timer");
+    console.log(inst.size);
+    console.log("not reached: timer");
+  },
+  0,
+);
+setTimeout(() => console.log("not reached: second timer"), 5);

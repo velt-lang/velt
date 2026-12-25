@@ -1,0 +1,68 @@
+// check: no leaks
+// A `null` or `undefined` in a value typed as an object, asked for in a generic function: the
+// branch runs, also where the function calls itself with the value or a part of it. Tests of what
+// a value is, turned round and joined, each at types they hold and don't hold for. What Node prints.
+class Foo {
+  a = 1;
+}
+
+function show<T>(x: T): string {
+  if (x === null || x === undefined) {
+    return "none";
+  }
+  return typeof x;
+}
+
+class Lazy {
+  foo: Foo = null as any;
+}
+
+console.log(show(new Lazy().foo), show(null as unknown as Foo), show(new Foo()));
+
+function again<T>(x: T, other: T, n: number): string {
+  if (x === null && n > 0) {
+    return "again " + again(other, x, n - 1);
+  }
+  return typeof x;
+}
+
+console.log(again(null as unknown as Foo, new Foo(), 2));
+
+function noObj<T>(x: T): string {
+  if (typeof x !== "object") {
+    return "no " + typeof x;
+  }
+  return "object";
+}
+
+function orOne<T>(x: T, on: boolean): string {
+  if (typeof x === "string" || on) {
+    return "or";
+  }
+  return "else";
+}
+
+function vars<T, U>(x: T, y: U): string {
+  if (typeof x === "string" || typeof y === "string") {
+    return "or";
+  }
+  return "else";
+}
+
+function notNull<T>(x: T): string {
+  if (x !== null) {
+    return "some";
+  }
+  return "null";
+}
+
+function orObj<T>(x: T): string {
+  if (typeof x === "string" || typeof x !== "function") {
+    return "a";
+  }
+  return "fn";
+}
+
+console.log(noObj(() => 1), noObj([1]), noObj(1), orOne({ a: 1 }, true), orOne("s", false));
+console.log(vars({ a: 1 }, "s"), vars("s", [1]), notNull({ a: 1 }), notNull(null));
+console.log(orObj({ a: 1 }), orObj(() => 1));

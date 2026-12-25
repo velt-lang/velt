@@ -73,7 +73,7 @@ impl World {
             "target": TARGET,
             "registry": text(&self.loc.registry),
             "cache": text(&self.loc.cache),
-            "fromSource": false,
+            "fromSource": "",
             "locked": true,
             "workspace": null,
             "members": [],
@@ -143,6 +143,19 @@ fn a_changed_input_or_fetched_package_ends_a_record() {
 }
 
 #[test]
+fn a_copied_package_has_no_record() {
+    let mut w = world();
+    let copy = w.root.with_file_name("copy");
+    let record = |root: &Path| record_file(root, Some(TARGET));
+    std::fs::create_dir_all(record(&copy).parent().unwrap()).unwrap();
+    std::fs::copy(record(&w.root), record(&copy)).unwrap();
+    // The original is as it was, so nothing the record lists has changed.
+    assert!(w.read().is_some());
+    w.root = copy;
+    assert!(w.read().is_none());
+}
+
+#[test]
 fn another_environment_ends_a_record() {
     use serde_json::json;
     for (field, value) in [
@@ -151,7 +164,7 @@ fn another_environment_ends_a_record() {
         ("target", json!("aarch64-apple-darwin")),
         ("registry", json!("https://registry.example")),
         ("cache", json!("/elsewhere/cache")),
-        ("fromSource", json!(true)),
+        ("fromSource", json!("1")),
         ("workspace", json!("/elsewhere")),
         ("packages", json!(7)),
     ] {

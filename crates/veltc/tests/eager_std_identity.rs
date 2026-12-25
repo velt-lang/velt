@@ -29,6 +29,7 @@ use std::sync::Mutex;
 /// sema's numbering (#2843).
 const KNOWN: &[(&str, u32)] = &[
     ("lang/union_erased_layout.velt", 2226),
+    ("lang/any_array_length_view.velt", 2926),
     ("lang/as_narrowing_panics.velt", 2926),
     ("lang/cast_class_union_checked.velt", 2926),
     ("lang/constructor_parameter_properties.velt", 2926),
@@ -460,10 +461,15 @@ fn a_module_with_every_kind_of_item_collects_in_the_check_as_up_front() {
     let rest = real
         .find("/**\n * The value of the own key")
         .expect("any_record.velt's `anyEntry` and record views");
-    let imports: String = (real.lines())
-        .filter(|l| l.starts_with("import "))
-        .map(|l| format!("{l}\n"))
-        .collect();
+    // Its imports, those over several lines too.
+    let (mut imports, mut inside) = (String::new(), false);
+    for l in real.lines() {
+        inside |= l.starts_with("import ");
+        if inside {
+            imports += &format!("{l}\n");
+        }
+        inside &= !l.ends_with(';');
+    }
     // The program's conversion is a view (velt_vir `record_view.rs`, #4809), so the rich items are
     // reached from the view's source: the source holds what `touched` returns.
     let made = "export function recordViewNew(o: any): RecordViewSource {\n  return new RecordViewSource(o);\n}";

@@ -89,7 +89,7 @@ export class BodyReader {
   }
 
   /** Reads more from the connection: `cut()` at its end unless the body ends with it. */
-  private async more(): Promise<bool, IoError | AbortError> {
+  private async more(): Promise<bool> throws IoError | AbortError {
     if (await this.conn.fill()) {
       return true;
     }
@@ -103,7 +103,7 @@ export class BodyReader {
   }
 
   /** The next piece of the body, at most `max` bytes; `[]` once it is complete. */
-  async next(max: i64): Promise<u8[], IoError | AbortError> {
+  async next(max: i64): Promise<u8[]> throws IoError | AbortError {
     while (!this.done) {
       if (this.framing == BODY_CHUNKED && this.phase != DATA) {
         await this.chunkHead();
@@ -138,7 +138,7 @@ export class BodyReader {
   }
 
   /** Up to `want` bytes read from the socket into a new array (none at the body's end). */
-  private async direct(want: i64): Promise<u8[], IoError | AbortError> {
+  private async direct(want: i64): Promise<u8[]> throws IoError | AbortError {
     const size = want < MAX_DIRECT ? want : MAX_DIRECT;
     const piece: u8[] = Buffer.allocUnsafe(size as usize);
     const n = await this.readInto(piece, 0, size);
@@ -154,7 +154,7 @@ export class BodyReader {
    * Reads what arrives next on the connection into `out[from..to]`: the bytes read, 0 at the end
    * of a body that ends with its connection.
    */
-  private async readInto(out: u8[], from: i64, to: i64): Promise<i64, IoError | AbortError> {
+  private async readInto(out: u8[], from: i64, to: i64): Promise<i64> throws IoError | AbortError {
     const c = this.conn;
     while (true) {
       let n: number | null = 0;
@@ -197,7 +197,7 @@ export class BodyReader {
   }
 
   /** The rest of the body, in one array. */
-  async all(): Promise<u8[], IoError | AbortError> {
+  async all(): Promise<u8[]> throws IoError | AbortError {
     if (this.done) {
       return [];
     }
@@ -229,7 +229,7 @@ export class BodyReader {
   }
 
   /** `all` for a body of known length: read into its array, which is copied only past 4 MiB. */
-  private async allSized(): Promise<u8[], IoError | AbortError> {
+  private async allSized(): Promise<u8[]> throws IoError | AbortError {
     const c = this.conn;
     const total = this.left;
     let out: u8[] = Buffer.allocUnsafe((total < MAX_RESERVE ? total : MAX_RESERVE) as usize);
@@ -254,7 +254,7 @@ export class BodyReader {
   }
 
   /** A chunk's size line, the CRLF after its data, or the trailer after the last one. */
-  private async chunkHead(): Promise<void, IoError | AbortError> {
+  private async chunkHead(): Promise<void> throws IoError | AbortError {
     const c = this.conn;
     while (true) {
       const lf = c.buf.indexOf(10, c.pos);

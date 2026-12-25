@@ -1,0 +1,65 @@
+[ 4, 2 ] [
+  Particle { at: 0.5, speed: 1 },
+  Particle { at: 1, speed: -2 },
+  Particle { at: 6, speed: 4 }
+]
+[ 6 ] [ 0, 20, 21, 22, 30, 31 ]
+[ 3 ] [ 0, 2, 101 ]
+[ 5, 3 ] 0 0 2 2 2 9 9 9 1 3 3 9 9 9 9 9
+struct Particle_veqym7 {
+  at: f32,
+  speed: f32,
+}
+
+const COUNT_w4j9jy: u32 = 0u;
+
+fn keep_kp801d(dt: f32, i: u32) {
+  let p: Particle_veqym7 = keep_kp801d_from[i];
+  if (abs(p.speed) < 0.5f) {
+    atomicAdd(&keep_kp801d_count[1u], 1u);
+    return;
+  }
+  let t: u32 = atomicAdd(&keep_kp801d_count[COUNT_w4j9jy], 1u);
+  let slot: u32 = t;
+  if (slot < arrayLength(&keep_kp801d_out)) {
+    keep_kp801d_out[slot] = Particle_veqym7(p.at + p.speed * dt, p.speed);
+  }
+}
+
+{"target":"wgsl","name":"keep","symbol":"keep_kp801d","params":[{"name":"count","symbol":"keep_kp801d_count","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"out","symbol":"keep_kp801d_out","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"Particle_veqym7","stored":"Particle_veqym7","size":8,"align":4,"stride":8,"sameInMemory":true,"fields":[{"name":"at","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"speed","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}},{"name":"from","symbol":"keep_kp801d_from","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"Particle_veqym7","stored":"Particle_veqym7","size":8,"align":4,"stride":8,"sameInMemory":true,"fields":[{"name":"at","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"speed","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4}]}},{"name":"dt","symbol":"dt","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":2},"result":null,"items":[{"name":"Particle","symbol":"Particle_veqym7","text":"struct Particle_veqym7 {\n  at: f32,\n  speed: f32,\n}\n","file":"gpu_atomic_add.velt","lines":[6,6,6,6]},{"name":"COUNT","symbol":"COUNT_w4j9jy","text":"const COUNT_w4j9jy: u32 = 0u;\n","file":"gpu_atomic_add.velt","lines":[11]},{"name":"keep","symbol":"keep_kp801d","text":"fn keep_kp801d(dt: f32, i: u32) {\n  let p: Particle_veqym7 = keep_kp801d_from[i];\n  if (abs(p.speed) < 0.5f) {\n    atomicAdd(&keep_kp801d_count[1u], 1u);\n    return;\n  }\n  let t: u32 = atomicAdd(&keep_kp801d_count[COUNT_w4j9jy], 1u);\n  let slot: u32 = t;\n  if (slot < arrayLength(&keep_kp801d_out)) {\n    keep_kp801d_out[slot] = Particle_veqym7(p.at + p.speed * dt, p.speed);\n  }\n}\n","file":"gpu_atomic_add.velt","lines":[15,18,19,20,21,19,23,23,24,25,24,15]}]}
+fn put_yq824e(at: u32, x: u32) {
+  split_jtsh8v_out[at] = x * 10u;
+}
+
+fn split_jtsh8v(i: u32) {
+  for (var k: u32 = 0u; k < split_jtsh8v_from[i]; k += 1u) {
+    let t: u32 = atomicAdd(&split_jtsh8v_count[0u], 1u);
+    let slot: u32 = t;
+    put_yq824e(slot, i);
+    split_jtsh8v_out[slot] += k;
+  }
+}
+
+{"target":"wgsl","name":"split","symbol":"split_jtsh8v","params":[{"name":"count","symbol":"split_jtsh8v_count","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"out","symbol":"split_jtsh8v_out","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"from","symbol":"split_jtsh8v_from","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":2},"result":null,"items":[{"name":"put","symbol":"put_yq824e","text":"fn put_yq824e(at: u32, x: u32) {\n  split_jtsh8v_out[at] = x * 10u;\n}\n","file":"gpu_atomic_add.velt","lines":[30,31,30]},{"name":"split","symbol":"split_jtsh8v","text":"fn split_jtsh8v(i: u32) {\n  for (var k: u32 = 0u; k < split_jtsh8v_from[i]; k += 1u) {\n    let t: u32 = atomicAdd(&split_jtsh8v_count[0u], 1u);\n    let slot: u32 = t;\n    put_yq824e(slot, i);\n    split_jtsh8v_out[slot] += k;\n  }\n}\n","file":"gpu_atomic_add.velt","lines":[35,38,39,39,40,41,38,35]}]}
+fn bright_f8vb30(x: u32, y: u32) {
+  let y_1: i32 = i32(y);
+  let x_1: i32 = i32(x);
+  let color: vec4<f32> = textureLoad(bright_f8vb30_image, vec2<i32>(x_1, y_1), 0i);
+  textureStore(bright_f8vb30_to, vec2<i32>(x_1, y_1), color * 0.5f);
+  if (color.x > 0.5f) {
+    let t: u32 = atomicAdd(&bright_f8vb30_count[0u], 1u);
+    let slot: u32 = t;
+    bright_f8vb30_out[slot] = y_1 * 100i + x_1;
+  }
+}
+
+{"target":"wgsl","name":"bright","symbol":"bright_f8vb30","params":[{"name":"count","symbol":"bright_f8vb30_count","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"out","symbol":"bright_f8vb30_out","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"to","symbol":"bright_f8vb30_to","kind":"texture","written":true,"perRun":0,"index":false,"type":{"name":"texture_storage_2d<{format}, write>","stored":"texture_storage_2d<{format}, write>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}},{"name":"image","symbol":"bright_f8vb30_image","kind":"texture","written":false,"perRun":0,"index":false,"type":{"name":"texture_2d<f32>","stored":"texture_2d<f32>","size":0,"align":0,"stride":0,"sameInMemory":false,"fields":[]}}],"loop":{"name":"x","symbol":"x","count":2,"row":"y"},"result":null,"items":[{"name":"bright","symbol":"bright_f8vb30","text":"fn bright_f8vb30(x: u32, y: u32) {\n  let y_1: i32 = i32(y);\n  let x_1: i32 = i32(x);\n  let color: vec4<f32> = textureLoad(bright_f8vb30_image, vec2<i32>(x_1, y_1), 0i);\n  textureStore(bright_f8vb30_to, vec2<i32>(x_1, y_1), color * 0.5f);\n  if (color.x > 0.5f) {\n    let t: u32 = atomicAdd(&bright_f8vb30_count[0u], 1u);\n    let slot: u32 = t;\n    bright_f8vb30_out[slot] = y_1 * 100i + x_1;\n  }\n}\n","file":"gpu_atomic_add.velt","lines":[47,1,1,51,52,53,54,54,55,53,47]}]}
+fn blocks_qns26y(i: u32) {
+  let t: u32 = atomicAdd(&blocks_qns26y_ends[i % 2u], blocks_qns26y_sizes[i]);
+  let first: u32 = t;
+  for (var k: u32 = 0u; k < blocks_qns26y_sizes[i]; k += 1u) {
+    blocks_qns26y_out[i % 2u * 8u + first + k] = i;
+  }
+}
+
+{"target":"wgsl","name":"blocks","symbol":"blocks_qns26y","params":[{"name":"ends","symbol":"blocks_qns26y_ends","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"atomic<u32>","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"out","symbol":"blocks_qns26y_out","kind":"buffer","written":true,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"sizes","symbol":"blocks_qns26y_sizes","kind":"buffer","written":false,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"blocks","symbol":"blocks_qns26y","text":"fn blocks_qns26y(i: u32) {\n  let t: u32 = atomicAdd(&blocks_qns26y_ends[i % 2u], blocks_qns26y_sizes[i]);\n  let first: u32 = t;\n  for (var k: u32 = 0u; k < blocks_qns26y_sizes[i]; k += 1u) {\n    blocks_qns26y_out[i % 2u * 8u + first + k] = i;\n  }\n}\n","file":"gpu_atomic_add.velt","lines":[62,64,64,65,66,65,62]}]}
