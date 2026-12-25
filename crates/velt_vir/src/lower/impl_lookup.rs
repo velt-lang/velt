@@ -27,7 +27,10 @@ impl super::Cx<'_> {
     /// The impl of `iface<iargs>` for concrete `ty` (or a base class of it): its index.
     pub(super) fn find_impl(&mut self, iface: DefId, iargs: &[TyId], ty: TyId) -> u32 {
         let found = self.impl_for(iface, Some(iargs), ty);
-        match found.map(|f| f.index).or_else(|| self.impl_by_fields(iface, iargs, ty)) {
+        match found
+            .map(|f| f.index)
+            .or_else(|| self.impl_by_fields(iface, iargs, ty))
+        {
             Some(index) => index,
             None => ice(format_args!(
                 "no impl of interface for type `{}`",
