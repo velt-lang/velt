@@ -197,16 +197,8 @@ pub(crate) struct FnSites {
     pub(crate) proxy_fields: bool,
     /// A user body counted a write its object may refuse as throwing (`FnCx::view_refusal_src`).
     pub(crate) view_refusals: bool,
-<<<<<<< 39c9040a3a
     /// Whether a record may be a view of an object, which refuses writes (`throws::record_views`).
     pub(crate) record_views: super::record_views::RecordViews,
-=======
-    /// One wasn't counted, as the program was not known to make a view of an object
-    /// (`FnTypeSeeds::record_views`).
-    pub(crate) uncounted_views: bool,
-    /// The places of `FnTypeSeeds::held_in` this check doesn't know of: they reject with nothing.
-    pub(crate) held_params: FxHashSet<Span>,
->>>>>>> 3605e65dbd
     /// The functions (by declaration span) refused as values where a function type allows no
     /// throw (`FnCx::proxy_fn_refused`).
     pub(crate) proxy_refused: FxHashSet<Span>,

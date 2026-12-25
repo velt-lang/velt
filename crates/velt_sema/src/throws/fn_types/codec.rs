@@ -13,11 +13,7 @@ crate::units::codec::structs! {
         closure_sites, rest_closures, flows, added, last, use_vars, user_vars, var_of, trap_vars,
         vars, solved_anons, solved, var_sets, stored, thrown, reject_values, sets_empty,
         site_closures, closure_defs, target_defs, shared_closures, structural, var_values, any_calls,
-<<<<<<< 39c9040a3a
         any_promises, any_loose, any_bound, proxy_fields, view_refusals, record_views, proxy_refused,
-=======
-        any_promises, any_loose, any_bound, proxy_fields, view_refusals, uncounted_views, held_params, proxy_refused,
->>>>>>> 3605e65dbd
         proxy_refused_unknown, sort_cmps,
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
         value_stores, context_params, cast_sites, let_sets, closure_rets, closure_returns,
