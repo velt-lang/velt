@@ -479,13 +479,29 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.awaited_copy(e, want) {
             return h;
         }
-        // A field path of a local stays its payload, as before (`as_is_source`).
+        // A field path of a local stays its payload (`as_is_source`).
         let moves = (path.then(|| self.existing_field_token(inner)).flatten())
             .is_some_and(|t| self.element_may_move(t, inner.span));
         let narrowed =
             self.narrowed_source(inner).is_some() || moves && self.member_source(inner).is_some();
-        if !path || !narrowed || !(moves || self.is_awaited_copy(inner) || self.as_is_source(inner))
-        {
+        // One that a test narrowed further (`instanceof`, a literal, a kind) stays that.
+        let token = (self.existing_field_token(inner)).or_else(|| self.named_local(inner));
+        let further = token.is_some_and(|t| {
+            super::narrow::literal_facts::scope_known(&self.f.scopes, t).is_some()
+                || self.allowed_members(t).is_some()
+        });
+        let copy = self.is_awaited_copy(inner);
+        let whole = moves || copy && !further || self.as_is_source(inner);
+        // But where something ran since the test that may have cleared it (`this.user = "ann";
+        // this.logout(); const u = this.user`, #6847).
+        let cleared = !whole
+            && !copy
+            && !further
+            && path
+            && narrowed
+            && self.cleared_operand(inner, false).is_some()
+            && !self.loses_facts(&name.name);
+        if !path || !narrowed || !(whole || cleared) {
             if !path && self.only_shown(inner, name) {
                 let mark = self.as_is_spans.len();
                 self.mark_shown(inner);
@@ -511,6 +527,9 @@ impl FnCx<'_, '_> {
         let outer = self.raw_read.replace(inner.span);
         let h = self.expr(e, None, want);
         self.raw_read = outer;
+        if cleared && self.cx.ty.opt_payload(h.ty).is_some() {
+            self.note_cleared_copy(inner.span);
+        }
         h
     }
 
@@ -529,7 +548,7 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
         }
-        // `const r = await this.q` where `q` was cleared after its test.
+        // `const r = await this.q`, or `const r = this.q`, where `q` was cleared after its test.
         if self.note_awaited_copy(local, inner) {
             self.f.checked_copies.insert(local);
             return self.narrow(&Fact::NonNull(local));

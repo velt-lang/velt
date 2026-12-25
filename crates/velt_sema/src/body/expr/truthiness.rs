@@ -401,8 +401,12 @@ impl FnCx<'_, '_> {
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
         self.left_asks(is_and, lhs, exp, span);
-        let l = self.only_tested(lhs, |s| {
-            s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
+        // `u && u.length` with `u` a copy of a place that may have been cleared since its test
+        // is what the test left (`await_cleared`), as `u?.length` is.
+        let left = is_and && exp.is_none() && self.is_awaited_copy(lhs) && self.narrowed_copy(lhs);
+        let l = self.only_tested(lhs, |s| match left {
+            true => s.payload_expr(lhs, None, Want::Borrow),
+            false => s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow)),
         });
         self.null_kept_by_and = false;
         if self.rejected(l.ty) {
@@ -416,7 +420,10 @@ impl FnCx<'_, '_> {
             let r = self.scoped(&facts, |s| s.cond(rhs));
             return self.logic_op(is_and, l, r, span);
         }
-        let l = renullable_object(self, l);
+        let l = match left {
+            true => l,
+            false => renullable_object(self, l),
+        };
         if self.cx.ty.core(l.ty) == Some(self.cx.ty.never) {
             // `r` is always `null` or `undefined` (a variable holding a `void` result): `r || x`
             // is `x`, after `r`, and `r && x` is `r`.
