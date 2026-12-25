@@ -687,6 +687,7 @@ impl Propagation {
             if f != STORED {
                 if let Some(caps) = g.captures.get(&n) {
                     for &i in caps {
+                        labels::link(g, i, n, false, "captured by");
                         self.set(i, f, why);
                     }
                 }
@@ -754,6 +755,7 @@ impl Propagation {
             // A dynamic value made from what a function value returned: the function crosses
             // with it.
             for &c in g.dyn_callee.get(&n).into_iter().flatten() {
+                labels::link(g, c, n, false, "returned it");
                 self.set(c, CROSSES, Some(w));
             }
         }

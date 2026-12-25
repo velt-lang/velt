@@ -154,6 +154,9 @@ impl Propagation {
             None if whole => return false,
             None => Why { error: false, ..w },
         };
+        if let Some(to) = to {
+            super::labels::link(g, n, to, w.error, if whole { "itself" } else { "edge" });
+        }
         self.put(n, CROSSES, Some(w));
         true
     }

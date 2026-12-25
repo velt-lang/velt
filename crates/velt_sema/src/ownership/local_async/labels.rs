@@ -152,8 +152,55 @@ pub(super) fn trace_start() {
         .ok()
         .and_then(|v| v.parse().ok());
     LEFT.with(|l| l.set(n.unwrap_or(0)));
+    LINKS.with(|l| l.borrow_mut().clear());
     if n.is_some() {
         eprintln!("CROSSING ---- run");
+    }
+}
+
+type Links =
+    std::collections::HashMap<super::graph::Node, (super::graph::Node, TyId, bool, &'static str)>;
+thread_local! { static LINKS: std::cell::RefCell<Links> = std::cell::RefCell::new(Links::default()); }
+
+pub(super) fn link(g: &super::graph::Graph, m: usize, n: usize, error: bool, how: &'static str) {
+    if LEFT.with(|l| l.get()) == 0 {
+        return;
+    }
+    LINKS.with(|l| {
+        let mut l = l.borrow_mut();
+        let old = l.get(&g.nodes[m]).copied();
+        if old.is_none_or(|o| o.2 && !error) {
+            l.insert(g.nodes[m], (g.nodes[n], g.tys[n], error, how));
+        }
+    });
+}
+
+fn chain(cx: &Ctx, from: super::graph::Node) {
+    use super::graph::Node as N;
+    let mut at = from;
+    for _ in 0..40 {
+        let Some((n, t, error, how)) = LINKS.with(|l| l.borrow().get(&at).copied()) else {
+            break;
+        };
+        let place = match n {
+            N::Lit(d) | N::Local(d, _) | N::Ret(d) => cx.try_fn(d).map(|f| {
+                let m = cx.modules.iter().find(|m| m.file == f.span.file);
+                format!(
+                    "{}@{}:{}",
+                    f.name,
+                    m.map_or("?", |m| m.path.as_str()),
+                    f.span.lo
+                )
+            }),
+            _ => None,
+        };
+        eprintln!(
+            "CHAIN    flows{} into {n:?} `{}` in {} [{how}]",
+            if error { " (errors)" } else { "" },
+            cx.display(t),
+            place.unwrap_or_default()
+        );
+        at = n;
     }
 }
 
@@ -170,6 +217,7 @@ pub(super) fn trace(cx: &Ctx, what: &str, node: Option<(super::graph::Node, TyId
         cx.try_fn(d)
             .map_or("?".into(), |f| format!("{}@{}", f.name, place(f.span)))
     };
+    let start = node.map(|n| n.0);
     let node = node.map(|(n, t)| {
         use super::graph::Node as N;
         let o = match n {
@@ -196,4 +244,7 @@ pub(super) fn trace(cx: &Ctx, what: &str, node: Option<(super::graph::Node, TyId
             .and_then(|f| field_of(cx, f))
             .map_or("-".into(), |f| format!("{}.{}", f.0, f.1)),
     );
+    if let (true, Some(n)) = (what.starts_with("DYNAMIC"), start) {
+        chain(cx, n);
+    }
 }
