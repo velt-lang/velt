@@ -51,9 +51,9 @@ pub(super) fn whole_again(
 
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
 /// build goes by units (`all_std::by_units`), and a debug build (`all_std::by_default`; every
-/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays ([`runs_tasks`]). Only the program's own load tells whether it pays, so
-/// such a program is loaded a second time, and one that would lose by the unit pays nothing for
-/// the question.
+/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays ([`runs_tasks`]).
+/// Only the program's own load tells whether it pays; its root file's text tells it of most
+/// programs before ([`names_tasks`]), and only one guessed wrong is loaded twice.
 ///
 /// A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects are
 /// built from the whole-program check's std, so such a build compiles std with the program. A
@@ -69,22 +69,57 @@ pub(super) fn load(
     }
     if all_std::by_units() {
         *scope = all_std::for_units(scope.clone(), opts)?;
-    } else {
-        let before = (sess.sm.files().count(), sess.diagnostics.len());
-        let loaded = super::load_stage(sess, opts, scope)?;
-        if !runs_tasks(&loaded) {
-            return Ok(loaded);
-        }
-        let by_units = all_std::auto_units(scope.clone());
-        if !by_units.units {
-            return Ok(loaded);
-        }
+        scope.prebuilt = false;
+        return super::load_stage(sess, opts, scope);
+    }
+    let mut by_units = all_std::auto_units(scope.clone());
+    if !by_units.units {
+        return super::load_stage(sess, opts, scope);
+    }
+    by_units.prebuilt = false;
+    let before = (sess.sm.files().count(), sess.diagnostics.len());
+    let again = |sess: &mut Session| {
         sess.sm.truncate(before.0);
         sess.diagnostics.truncate(before.1);
-        *scope = by_units;
+        sess.stubbed = false;
+        sess.units_unserved = None;
+    };
+    if names_tasks(opts) {
+        // Loaded for the unit at once. What it reports it reports again below, as the load of a
+        // whole-program build does.
+        let loaded = super::load_stage(sess, opts, &by_units);
+        if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
+            if runs_tasks(&loaded) {
+                *scope = by_units;
+                return Ok(loaded);
+            }
+        }
+        again(sess);
+        return super::load_stage(sess, opts, scope);
     }
-    scope.prebuilt = false;
+    let loaded = super::load_stage(sess, opts, scope)?;
+    if !runs_tasks(&loaded) || !served(sess, &by_units, &loaded) {
+        return Ok(loaded);
+    }
+    again(sess);
+    *scope = by_units;
     super::load_stage(sess, opts, scope)
+}
+
+/// Is a unit on disk for the std that `loaded` has, a load of a whole-program build?
+fn served(sess: &mut Session, by_units: &CheckScope, loaded: &velt_loader::Loaded) -> bool {
+    let key = super::units_key::units_std_key(sess, by_units, loaded);
+    key.is_some_and(|k| velt_sema::units_std_modules(k).is_some())
+}
+
+/// Does the text of the program's root file have the word `async` or `await`? A guess at
+/// [`runs_tasks`] before the program is loaded, which tells whether to load it for std's unit or
+/// for a whole-program build: the two load std differently, and a wrong guess costs a second
+/// load. A server's root file starts it, so it has one.
+fn names_tasks(opts: &BuildOptions) -> bool {
+    let read = || std::fs::read_to_string(&opts.input).ok();
+    let text = opts.root_source.clone().or_else(read).unwrap_or_default();
+    text.contains("async") || text.contains("await")
 }
 
 /// Does code outside std have an `async` function? (An `await` is in one: a module with a

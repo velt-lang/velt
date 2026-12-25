@@ -106,7 +106,9 @@ With `VELT_UNITS=auto` `velt check` asks for the unit whatever the program is; `
 `run` and `test` only for a program whose own code, outside std, has an `async` function (`units_lowering::load`). It runs on
 the executor, whose part of std costs more to check than reading the unit does; one without is
 built sooner with only the std it reaches checked, however large it is (measured on #5249). The
-program's own load tells which it is, so such a program is loaded a second time. A build by units
+program's own load tells which it is, and the two builds load std differently: a build guesses by
+the words `async` and `await` in the root file's text, and loads a program it guessed wrong a
+second time. A build by units
 links none of std's prebuilt hook objects, and one whose lowering meets what the unit left out is
 built again whole-program.
 
