@@ -167,6 +167,8 @@ pub(crate) struct Assumed {
     pub(crate) literal_views: bool,
     /// Conversions of objects with more fields that would lose a write (`Ctx::fills_stopped`).
     pub(crate) no_fills: bool,
+    /// The names of the properties that may be deleted (`crate::deleted_props`), sorted.
+    pub(crate) deleted: Vec<String>,
 }
 
 impl Assumed {
@@ -791,6 +793,6 @@ crate::units::codec::structs! {
         frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
         strict_catches,
         constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, view_extends, no_views,
-        no_fills, literal_views,
+        no_fills, literal_views, deleted,
     }
 }

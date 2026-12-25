@@ -29,7 +29,6 @@ pub(super) const ENV_HEADER: u32 = 3;
 
 pub(super) mod fn_wrappers;
 mod kept_copy;
-mod lent_adapter;
 mod rest_unwrap;
 
 impl super::Cx<'_> {
@@ -50,10 +49,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn borrowed_arg(&mut self, a: &hir::Expr) -> Operand {
         match a.kind {
             hir::ExprKind::Closure(def) => self.closure_value(def, a.ty, true),
-            _ => match self.lent_adapter(a) {
-                Some(v) => v,
-                None => self.expr(a),
-            },
+            _ => self.expr(a),
         }
     }
 
@@ -298,9 +294,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // A closure holding shared cells owns references too: a frame env of one would have a
         // drop entry, and sharing an env with a drop entry retains it as a heap env, so a kept
         // copy would point into this frame.
-        // An adapter's function stays this frame's (closure/lent_adapter.rs).
-        let lent = self.lent_capture.is_some();
-        let owns = !lent && f.captures.iter().any(|c| c.mode == PassMode::Owned)
+        let owns = f.captures.iter().any(|c| c.mode == PassMode::Owned)
             || !self.cell_captures(def).is_empty()
             || !self.weak_env_captures(def).is_empty();
         let heap = !in_frame && (owns || !borrowed) && self.cx.closure_env_is_heap(def);
@@ -319,8 +313,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 false => cint(0, Ty::Ptr),
             };
             // One that owns captures drops them with the closure value, and stays in place.
-            let captures = self.frame_captures(def);
-            let owned = !lent && captures.iter().any(|c| c.1 == PassMode::Owned)
+            let owned = self
+                .frame_captures(def)
+                .iter()
+                .any(|c| c.1 == PassMode::Owned)
                 || !self.cell_captures(def).is_empty()
                 || !self.weak_env_captures(def).is_empty();
             let d = match owned {
@@ -420,11 +416,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let header = self.cx.env_header(def);
         for (k, c) in f.captures.iter().enumerate() {
             let mut c = *c;
-            if let Some(v) = self.lent_capture.take() {
-                let slot = proj(&base, Proj::Field(header + k as u32));
-                self.assign(slot, Rvalue::Use(v));
-                continue;
-            }
             if from_own {
                 c.outer = hir::LocalId(k as u32);
                 c.share = true;
@@ -725,17 +716,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(&(_, _, ty)) = uncopyable {
             lw.panic_cannot_copy("a function value that captured a", ty);
         }
-        // The function a wrapper stands for stays the one it is: a copy of the wrapper that a callee
-        // keeps (closure/lent_adapter.rs) refers to it, as the wrapper does. Not where a copy is made
-        // for another task (`shared(...)`).
-        let wraps = matches!(lw.cx.fn_wrapper(def), Some(fn_wrappers::Wrapper::Captured))
-            && !lw.cx.boxing.shared_fns.get();
         for (field, mode, ty) in caps {
-            if mode == PassMode::Owned && wraps {
-                let held = Operand::Copy(proj(&src, Proj::Field(field)));
-                let held = lw.share_value(held, ty);
-                lw.assign(proj(&dst, Proj::Field(field)), Rvalue::Use(held));
-            } else if mode == PassMode::Owned {
+            if mode == PassMode::Owned {
                 lw.clone_into(
                     proj(&src, Proj::Field(field)),
                     proj(&dst, Proj::Field(field)),

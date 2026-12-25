@@ -143,6 +143,8 @@ fn run_from<'m>(
             // assumed.
             let object_views =
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
+            // The names of properties that may be deleted: assumed from the next round on too.
+            let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
             if object_views && assumed.borrow().no_views {
                 let literal_views = assumed.borrow().literal_views;
                 *assumed.borrow_mut() = Assumed::without_views();
@@ -223,6 +225,9 @@ fn run_from<'m>(
                 // Writes to a copy of a record, which stop from the next round on.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: writes a record loses", held, &seeds, last, &views);
+            } else if deleted {
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: deleted properties", held, &seeds, last, &views);
             } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
                 // A conversion of an object with more fields, which can't be a view and would lose
                 // a write as a copy: it stops, without the member slots only it needed.

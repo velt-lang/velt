@@ -175,7 +175,7 @@ impl Ctx<'_> {
         // promise of its `next()`, which no throwing call through `any` tells of.
         let sync =
             matches!(self.ty.kind(ret), TyKind::Adt(d, _) if Some(*d) == self.generator_class());
-        if sync && !self.any_calls_flagged() {
+        if sync && !self.any_calls_now() {
             return;
         }
         if self.error_outside(Some(e), Some(any)).is_none() {

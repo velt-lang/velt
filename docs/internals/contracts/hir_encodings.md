@@ -1989,9 +1989,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
   outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
-  uncaught as in another program. So does an `AnyGet` there, in a program with a getter that may throw by
-  what is written in it (`FnCx::count_any_read`, #3926); a typed value that is a view of an object
-  with accessors throws what they do as a typed proxy throws what its traps do. A program that converts an `any` to a promise type is one too when a
+  uncaught as in another program. A program that converts an `any` to a promise type is one too when a
   value converted to `any` holds a promise that rejects; the `Promise<T>` written without an
   error type an `any` is stored into then takes `any`'s errors (`Ctx::seed_any_promise`,
   #5489). Where the type that takes the promise is not known (a field of a returned object, the
@@ -2000,7 +1998,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
   (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
-  slots, and `AnyGet` and `AnySet` of an accessor, then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
+  slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
   call in a user function throws as `throw` does and any other caller reports as uncaught. In
   another program the slots run a throwing function so that its error ends the process with
   Node's `Uncaught …` report. These errors are never a compile error: an `any` leaving for an error type
@@ -2467,7 +2465,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
-  slot, every conversion to a proxiable type makes a view instead (typed proxies).
+  slot, every conversion to a proxiable type makes a view instead (typed proxies). At a type of
+  `uncopied` an object that becomes no view is not copied either: the conversion fails, as a write
+  to the copy would be lost.
   An object literal with accessors where an object type or a fields-only interface is expected is
   such a pair too, of the literal's struct and that type, accepted without `view_refusal.rs`
   (velt_sema `object_view_cast.rs`): the check counts its program as one that makes proxies

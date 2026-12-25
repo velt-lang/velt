@@ -405,10 +405,11 @@ impl FnCx<'_, '_> {
         for (name, value) in &ps {
             let h = self.prop_value_site(name, *value, dynamic, (fields.len(), &mut ms));
             let h = if dynamic { h } else { self.held_to_first(h) };
-            fields.push((name.name.clone(), h.ty));
+            let (h, field) = self.deletable_field(name, h, dynamic);
+            fields.push(field);
             hs.push(h);
         }
-        let (def, type_args) = self.anon_def(&fields);
+        let (def, type_args) = self.cx.anon_def_with(&fields, self.module);
         self.cx.note_method_field_sites(def, ms);
         self.note_anon_written(def, ps.iter().map(|(_, v)| *v));
         // Its own order, the declaration's: a field-only interface of these fields shares this
