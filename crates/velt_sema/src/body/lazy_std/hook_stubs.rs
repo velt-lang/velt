@@ -35,7 +35,8 @@
 //! among them) calls none: the object keeps their state, which would then be in two copies. One
 //! object may serve several modules (`prebuilt::object_of`: the executor's, whose private modules
 //! other std modules import); a program that loads one of its private modules
-//! after its hooks were declared would be an ICE ([`late_conflicts`]): its importers load first.
+//! after its hooks were declared (one that calls C with a callback, then reads a file on the
+//! blocking pool) is checked again with none of that object's ([`late_conflicts`]).
 
 use rustc_hash::FxHashMap;
 use velt_common::hook_sig::{FnSig, Mode, Sig, T};
@@ -68,6 +69,9 @@ pub(crate) struct Stubs {
     /// Lowered prebuilt hooks declared for their constructs ([`declared_lowered`]) whose module
     /// was not loaded then: checked once it is ([`check_loaded_declared`]).
     lowered_declared: Vec<usize>,
+    /// Objects a round before declared hooks of though the program loaded one of their private
+    /// modules later (`Assumed::own`): none of theirs is declared.
+    pub(super) not_linked: Vec<String>,
 }
 
 impl Stubs {
@@ -183,8 +187,10 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
         return d;
     }
     let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
-    let linked = !own_loaded(cx, object)
-        && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index));
+    let linked = !cx.lazy.stubs.not_linked.iter().any(|o| o == object)
+        && !own_loaded(cx, object)
+        && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index))
+        && called_objects_linked(cx, object);
     let d = match (linked, &HOOKS[index].sig) {
         (true, Sig::Fn(sig)) => stub_info(cx, index, sig, module).map(|mut f| {
             f.name = prebuilt::symbol(&HOOKS[index]);
@@ -194,7 +200,25 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
         _ => None,
     };
     cx.lazy.stubs.declared.insert(index, d);
+    // A native program that calls C reaches the executor by one hook (`hookCall`), without async
+    // code: lowering may call others, as where the hook's module is loaded with the rest.
+    if d.is_some() && object == prebuilt::EXECUTOR && !cx.wasm32 {
+        for (_, h) in prebuilt::of_object(object, false, false).filter(|(_, h)| h.lowered) {
+            declared_lowered(cx, h);
+        }
+    }
     d
+}
+
+/// Does the build link the objects that object `object` calls (`prebuilt::calls_objects`), with
+/// none of their private modules loaded by the program?
+fn called_objects_linked(cx: &Ctx, object: &str) -> bool {
+    let linked = cx.loads.and_then(|l| l.prebuilt);
+    (prebuilt::calls_objects(object, cx.wasm32).iter()).all(|other| {
+        !own_loaded(cx, other)
+            && (prebuilt::of_module(other).next())
+                .is_some_and(|(i, _)| linked.is_some_and(|linked| linked(i)))
+    })
 }
 
 /// Has the program loaded a private module of object `object` (`prebuilt::private`)?
@@ -204,8 +228,8 @@ fn own_loaded(cx: &Ctx, object: &str) -> bool {
 
 /// The objects whose hooks this check declared ([`declared`]) though the program has loaded one
 /// of their private modules since: their state would be in two copies. The modules that import
-/// the executor's internals (abort signals, the sockets) load before any hook is declared, so
-/// none is ever found (an ICE in `too_late`).
+/// the executor's internals (abort signals, the sockets) load before any hook is declared; one
+/// loaded for a hook live code calls may load after (`too_late` starts another round).
 pub(super) fn late_conflicts(cx: &Ctx) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = vec![];
     for (&index, d) in &cx.lazy.stubs.declared {
@@ -237,20 +261,10 @@ pub(super) fn declared_lowered(cx: &mut Ctx, h: &velt_common::std_hooks::Hook) -
 }
 
 /// Where the build links the executor's prebuilt object (velt_common `std_hooks/prebuilt.rs`
-/// `EXECUTOR`; natively a debug build) and those it calls (`prebuilt::calls_objects`): every hook
-/// lowering may call of it declared as its entry point ([`declared_lowered`]), and no executor
-/// module loaded; else false.
+/// `EXECUTOR`; natively a debug build): every hook lowering may call of it declared as its entry
+/// point ([`declared_lowered`]), and no executor module loaded; else false.
 pub(super) fn executor_declared(cx: &mut Ctx) -> bool {
     use velt_common::std_hooks::prebuilt::{of_object, EXECUTOR, HOST_MODULES};
-    // The objects it calls are linked with it, and the program loads none of their modules.
-    let linked = cx.loads.and_then(|l| l.prebuilt);
-    for other in prebuilt::calls_objects(EXECUTOR, cx.wasm32) {
-        let there = (prebuilt::of_module(other).next())
-            .is_some_and(|(i, _)| linked.is_some_and(|linked| linked(i)));
-        if !there || own_loaded(cx, other) {
-            return false;
-        }
-    }
     let hooks: Vec<_> = (of_object(EXECUTOR, cx.wasm32, true).map(|(_, h)| h))
         .filter(|h| h.lowered)
         .collect();
@@ -559,5 +573,6 @@ fn rebind(cx: &mut Ctx, caller: DefId) {
 crate::units::codec::structs! {
     Stubs {
         by_hook, hooks, first_call, at_check, declared, hook_calls, lowered_declared,
+        not_linked,
     }
 }

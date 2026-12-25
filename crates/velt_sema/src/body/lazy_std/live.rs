@@ -311,6 +311,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.promises = assumed.promises;
     cx.lazy.live.host_text = assumed.host_text;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
+    cx.lazy.stubs.not_linked = assumed.own.clone();
 }
 
 /// The live definitions for lowering to check against (`hir::Program::live`), when it does, with

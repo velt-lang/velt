@@ -47,6 +47,49 @@ async function main() {
 const TASKS_OUT: &str =
     "done b\ndone c\ndone a\n[ 60, 20, 40 ] 3 true\nmicrotask\nfulfilled,rejected 3\n";
 
+/// A callback C calls on a thread it starts, run by `main` below: its package's manifest.
+const C_PACKAGE: &str = r#"import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "callback",
+  version: "0.1.0",
+  native: { c: { c: { unchecked: true } } },
+};
+"#;
+
+/// Starts that thread and waits for it: std reaches the executor by hook, without async code.
+const CALLBACK: &str = r#"import { CFunction, CallbackContext, NativeCallback, Out, Ptr } from "velt/ffi";
+
+type Start = (ctx: CallbackContext) => Ptr<void> | null;
+
+declare c("c") function pthread_create(
+  t: Out<u64>,
+  attr: null,
+  start: CFunction<Start>,
+  ctx: CallbackContext,
+): i32;
+declare c("c") function pthread_join(t: u64, result: null): i32;
+
+let calls = 0;
+
+function onThread(): void {
+  using cb = new NativeCallback<Start>(
+    () => {
+      console.log("called");
+      return null;
+    },
+    { thread: "any" },
+  );
+  const t = new Out<u64>(0);
+  // SAFETY: the thread runs the callback once and is joined before `cb` is disposed.
+  unsafe {
+    pthread_create(t, null, cb.fn, cb.context);
+    pthread_join(t.value, null);
+  }
+  calls += 1;
+}
+"#;
+
 /// The same with an `AbortSignal`, whose module imports the executor's internals.
 const SIGNAL: &str = r#"async function main() {
   const c = new AbortController();
@@ -184,4 +227,35 @@ fn an_uncaught_error_is_reported_as_without_the_object() {
     assert_eq!(text(&on.stderr), text(&off.stderr));
     assert!(text(&on.stderr).contains("boom"), "{}", text(&on.stderr));
     assert_eq!((on.status.code(), off.status.code()), (Some(1), Some(1)));
+}
+
+/// A program that gives C a callback and has no async code reaches the executor by hook alone: it
+/// links the object and the ones that calls. One that then reads a file on the blocking pool,
+/// whose module is the executor's own, is checked again and compiles the executor.
+#[cfg(unix)]
+#[test]
+fn a_program_with_a_c_callback_links_the_object_unless_it_loads_the_executor() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("package.velt"), C_PACKAGE).unwrap();
+    let alone =
+        format!("{CALLBACK}\nfunction main() {{\n  onThread();\n  console.log(calls);\n}}\n");
+    fill(dir);
+    for hooks in [&[][..], &[OFF]] {
+        let (err, ran) = velt(dir, &alone, &[], hooks);
+        assert_eq!(text(&ran.stdout), "called\n1\n", "{}", text(&ran.stderr));
+        assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+    }
+    let reads = format!(
+        "import {{ readFile }} from \"velt/fs\";\n{CALLBACK}\nasync function main() {{\n  \
+         onThread();\n  const text = await readFile(\"a.velt\");\n  \
+         console.log(calls, text.length > 0);\n}}\n"
+    );
+    let (_, ran) = velt(dir, &reads, &[], &[]);
+    assert_eq!(
+        text(&ran.stdout),
+        "called\n1 true\n",
+        "{}",
+        text(&ran.stderr)
+    );
 }

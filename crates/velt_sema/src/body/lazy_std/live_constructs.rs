@@ -148,6 +148,9 @@ pub(crate) struct Assumed {
     /// Hooks (`HOOKS` indexes) that a `hookCall` reached by those passes calls: their modules are
     /// demanded when the call is checked ([`super::hook_stubs`]).
     pub(in super::super) hooks: Vec<usize>,
+    /// Prebuilt objects whose private modules the program loads itself, found after it had
+    /// declared their hooks ([`super::hook_stubs`] `late_conflicts`): it calls none of theirs.
+    pub(in super::super) own: Vec<String>,
     /// The program reads objects through views, found only once the bodies were checked
     /// (`Ctx::views_too_late`): `Proxy` is loaded before them, as in a program that makes proxies.
     pub(crate) views: bool,
@@ -205,9 +208,14 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
         }
     }
     // A private module of an object whose hooks were declared, loaded after them: the object's
-    // state would be in two copies. No program reaches it (its importers load up front).
-    if let Some(object) = super::super::hook_stubs::late_conflicts(cx).first() {
-        panic!("ICE: a private module of the prebuilt object `{object}` loaded after its hooks");
+    // state would be in two copies, so the next round declares none of that object's.
+    for object in super::super::hook_stubs::late_conflicts(cx) {
+        assert!(
+            !assumed.own.iter().any(|o| o == object),
+            "ICE: a private module of the prebuilt object `{object}` loaded after its hooks"
+        );
+        assumed.own.push(object.to_string());
+        added = true;
     }
     let live: Vec<_> = cx.lazy.live.live.iter().copied().collect();
     let mut thrown: Vec<TyId> = (live.iter())
@@ -765,6 +773,6 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
+        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, no_views,
     }
 }

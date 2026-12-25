@@ -246,8 +246,10 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   the executor link too, so the executor's object calls their entry points
   (`prebuilt::calls_objects`) and a program that links it links them. Its private modules are
   imported by some std modules outside them (`AbortSignal`'s, the sockets', child processes'): a
-  program that loads one loads the executor too and calls none of the object (such a module loads
-  before any hook is declared; one loaded after would be an ICE, `hook_stubs::late_conflicts`).
+  program that loads one loads the executor too and calls none of the object. Such a module loads
+  before any hook is declared, but for one loaded for a hook live code calls (the blocking pool's,
+  in a program that also gives C a callback): the program is then checked again without the
+  object (`hook_stubs::late_conflicts`).
   The object is compiled as a release build: the executor of a debug program runs without the
   checks a debug build of std has (its cell checks are lowered in the program and still run,
   through the object's hooks). A build that may link it lowers the same whether it finds it or
