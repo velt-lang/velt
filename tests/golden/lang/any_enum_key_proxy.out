@@ -1,0 +1,8 @@
+has string last
+string first string 1 true
+set string last 3
+delete string last
+has string first
+string first true
+has string last
+string last true
