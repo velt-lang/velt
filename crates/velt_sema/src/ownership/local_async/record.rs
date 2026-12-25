@@ -12,6 +12,7 @@ use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::visit;
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
+use super::settled::body;
 
 /// Does function `d` write its argument `i` where neither the argument's mode nor its parameter
 /// says so? The hooks that delete or define a member of an `any`, a typed array's method writing its elements through the array's buffer, and
@@ -67,15 +68,18 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     let keyed = super::keyed::keyed_fields(cx, &lits, &closures);
     let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
     let fed_sites = std::rc::Rc::new(keyed);
-    let memo = || Memo {
-        fed: fed.clone(),
-        fed_sites: fed_sites.clone(),
-        lits: lits.clone(),
+    // One for all of them: only whether there is a change is asked, and they call into the same
+    // functions.
+    let mut memo = Memo {
+        fed,
+        fed_sites,
+        lits,
+        settled: Some(Default::default()),
         ..Memo::default()
     };
     for c in closures {
         let assigned = cx.try_fn(c).is_some_and(|i| i.assigns_capture);
-        let Some(Def::Fn(f)) = cx.defs[c.0 as usize].take() else {
+        let Some(f) = body(cx, c, &memo) else {
             continue;
         };
         let roots: Roots = (f.captures.iter())
@@ -87,13 +91,12 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
             .collect();
         let mut found = vec![];
         if !assigned {
-            let mut m = memo();
-            changes(cx, &f, &roots, &FxHashMap::default(), 0, &mut m, &mut found);
+            let params = FxHashMap::default();
+            changes(cx, &f, &roots, &params, 0, &mut memo, &mut found);
         }
         if assigned || !found.is_empty() {
             cx.changes_held.insert(c);
         }
-        cx.defs[c.0 as usize] = Some(Def::Fn(f));
     }
     let clones: Vec<(DefId, TyId)> = (base..cx.defs.len() as u32)
         .map(DefId)
@@ -106,8 +109,7 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         .collect();
     for (m, this) in clones {
         let changes = !in_library(cx, m) || {
-            let mut mm = memo();
-            callee_changes(cx, m, 0, (true, this), 1, &mut mm).is_some()
+            callee_changes(cx, m, 0, (true, this), 1, &mut memo).is_some()
         };
         if changes {
             cx.changes_held.insert(m);
