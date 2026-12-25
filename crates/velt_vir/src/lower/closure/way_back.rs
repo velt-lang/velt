@@ -1,9 +1,9 @@
 //! Whether a closure's environment may lead back to itself: an arrow in a class field captured the
 //! object whose field it is. A copy of such an environment ends at the transfer map's answer.
 
-use velt_sema::hir::{DefId, PassMode, TyKind};
+use velt_sema::hir::{DefId, PassMode, TyId, TyKind};
 
-use crate::lower::FnLower;
+use crate::lower::{Cx, FnLower};
 
 /// Whether an environment may lead back to itself (`FnLower::env_way_back`).
 pub(in crate::lower) enum WayBack {
@@ -14,9 +14,62 @@ pub(in crate::lower) enum WayBack {
     /// Only through its properties (any_fn_props.rs), when it has some: std's entries stand in its
     /// header then, before its own (std/lang/hooks/fn_props_env.velt).
     Props,
+    /// No, but it may be reached twice, and keeps a variable the function changes. Once where it
+    /// is all that is transferred (`FnLower::xfer_is_fn`): nothing it captured leads to a function.
+    Twice,
+}
+
+impl Cx<'_> {
+    /// Where a value of `t` holds a function, when its type has one place for one and no more: the
+    /// fields on the way there, each with its type (none: it is the function itself). Not where a
+    /// subclass, a proxy, an optional value, an element or a dynamic value may hold another.
+    pub(in crate::lower) fn one_fn_place(&mut self, mut t: TyId) -> Option<Vec<(u32, TyId)>> {
+        if self.has_proxies() {
+            return None;
+        }
+        let mut path: Vec<(u32, TyId)> = vec![];
+        loop {
+            match self.kind(t) {
+                TyKind::Closure(_) | TyKind::FnPtr { .. } => return Some(path),
+                TyKind::Adt(d, _) if self.is_object(t) && !self.has_subclasses(d) => {}
+                _ => return None,
+            }
+            // A type that holds itself has more places than its fields say.
+            if path.len() > 4 {
+                return None;
+            }
+            let parts = self.part_types(t);
+            let mut fns = (0u32..).zip(parts).filter(|p| self.reaches_fn(p.1));
+            let one = fns.next()?;
+            if fns.next().is_some() {
+                return None;
+            }
+            path.push(one);
+            t = one.1;
+        }
+    }
 }
 
 impl FnLower<'_, '_> {
+    /// How a copy of an environment of closure `def` is looked up in the transfer map: where it may
+    /// lead back to itself ([`Self::env_ring`]), or keeps a variable the function changes: given
+    /// twice, it is one function there too, with one variable.
+    pub(in crate::lower) fn env_way_back(&mut self, def: DefId) -> WayBack {
+        let ring = self.env_ring(def);
+        if matches!(ring, WayBack::Maybe) || !self.keeps_changed(def) {
+            return ring;
+        }
+        // A function with properties leads to them, a proxy of any type to its handler.
+        let leads = !matches!(ring, WayBack::Never)
+            || self.cx.boxing.fn_props.get()
+            || self.cx.has_proxies()
+            || (self.value_captures(def).iter()).any(|c| self.cx.reaches_fn(c.2));
+        match leads {
+            true => WayBack::Maybe,
+            false => WayBack::Twice,
+        }
+    }
+
     /// Whether an environment of closure `def` may lead back to itself, so that a copy of it is
     /// looked up in the transfer map (else the copy goes round without end).
     ///
@@ -26,7 +79,7 @@ impl FnLower<'_, '_> {
     /// yes: a function captured as it is says nothing (its own environment does), a dynamic
     /// value only where it holds an object. In a program with calls of a function in
     /// `shared(...)`, which copy its environment, every one is looked up.
-    pub(in crate::lower) fn env_way_back(&mut self, def: DefId) -> WayBack {
+    pub(in crate::lower) fn env_ring(&mut self, def: DefId) -> WayBack {
         // A function with properties is such a place too (any_fn_props.rs).
         let props = self.cx.boxing.fn_props.get();
         if self.cx.boxing.shared_fns.get() {
@@ -57,5 +110,16 @@ impl FnLower<'_, '_> {
             true => WayBack::Never,
             false => WayBack::Objects(dynamic),
         }
+    }
+
+    /// Does closure `def` change a variable its environment holds itself? One in a cell is
+    /// copied once by its cell's own lookup (`own_cell`).
+    pub(in crate::lower) fn keeps_changed(&mut self, def: DefId) -> bool {
+        let f = self.cx.fn_def(def);
+        f.captures.iter().any(|c| {
+            let l = &f.body.locals[c.inner.0 as usize];
+            let held = matches!(c.mode, PassMode::Copy | PassMode::Owned);
+            held && l.mutable && !l.boxed && !l.weak
+        })
     }
 }

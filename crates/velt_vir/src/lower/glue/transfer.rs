@@ -26,8 +26,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// cycle is copied as a cycle.
     pub(super) fn transfer_root_body(&mut self, p: vir::Local, ty: TyId) {
         self.cx.note_transfer(ty);
-        self.xfer_begin();
         let place = self.deref_param(p, ty);
+        match self.cx.one_fn_place(ty) {
+            Some(path) => {
+                let mut at = (place.clone(), ty);
+                for (field, inner) in path {
+                    at = (self.field_place(&at.0, at.1, field), inner);
+                }
+                let (env, _) = self.closure_env(&at.0);
+                self.xfer_begin_fn(env);
+            }
+            None => self.xfer_begin(),
+        }
         self.transfer_in_place(place, ty);
         self.xfer_end();
         self.terminate(Terminator::Return(unit()));

@@ -45,6 +45,29 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The start of a transfer of one function value, whose environment is `env`.
+    pub(in crate::lower) fn xfer_begin_fn(&mut self, env: Operand) {
+        if self.has_xfer() {
+            let env = ty::USize::arg(self.as_usize(env));
+            _ = hooks::xfer_begin_fn(self, Construct::Transfer, env).emit(self);
+        }
+    }
+
+    /// Is `env` the environment of the one function value the transfer under way is of?
+    pub(in crate::lower) fn xfer_is_fn(&mut self, env: Operand) -> Operand {
+        if !self.has_xfer() {
+            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        }
+        let get = TlsCall::Get {
+            id: crate::tls::stable_id(crate::tls::XFER_FN_SLOT),
+            bits: 64,
+            init: 0,
+        };
+        let of = self.tls_call(get, vec![]);
+        let env = self.as_usize(env);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, of, env))
+    }
+
     /// The start of a copy that uses the map and stays on this thread (an explicit `clone()`,
     /// the captures an async closure copies for a call): a function in it shares its variables
     /// with the one it is copied from, as outside a transfer. `fns`: may it hold one? Inside a

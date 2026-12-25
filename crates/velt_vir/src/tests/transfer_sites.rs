@@ -17,6 +17,7 @@ use super::{lower_src, std_src};
 /// points that reach them.
 const ENTRIES: &[&str] = &[
     ".xfer_begin()",
+    ".xfer_begin_fn(",
     ".xfer_begin_here(",
     ".xfer_keep_begin()",
     ".xfer_share_begin()",
@@ -146,6 +147,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "glue/transfer.rs",
         "transfer_root_body",
         ".xfer_begin()",
+        ROOT,
+    ),
+    (
+        "glue/transfer.rs",
+        "transfer_root_body",
+        ".xfer_begin_fn(",
         ROOT,
     ),
     (
