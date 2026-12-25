@@ -82,7 +82,7 @@ fn differs(path: &Path, read: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{attempt, Carried, Report};
+    use super::super::{attempt, cold_session, Carried, Report};
     use super::*;
     use crate::dev::handover::reload::Reloaded;
     use crate::driver::BuildOptions;
@@ -176,8 +176,12 @@ mod tests {
             input: main.clone(),
             ..BuildOptions::default()
         };
-        let mut sess = Session::new();
-        sess.counted_seed = Some(velt_vir::CountedSeed::default());
+        let flags = Report {
+            verbose: false,
+            details: false,
+        };
+        // As `velt dev` builds the first version: like those after it.
+        let mut sess = cold_session(flags, &velt_vir::CountedSeed::default());
         let first = crate::driver::compile_for_jit(&mut sess, &opts).expect("v1");
         let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
         session.load(&first).expect("load");
@@ -192,10 +196,6 @@ mod tests {
             warm_reloads: 0,
             kept_lowering: None,
             dev_program: None,
-        };
-        let flags = Report {
-            verbose: false,
-            details: false,
         };
         std::fs::write(&main, read).unwrap();
         let mut reload = |load: &dyn Fn() -> Result<(), String>| {
