@@ -216,6 +216,11 @@ impl Cx<'_> {
     /// The yes/no answers lowering may depend on for `t` (`Key::bits`). A new one goes last: the
     /// test hook (`dropped`) names the others by their position.
     fn bits(&mut self, t: TyId) -> u32 {
+        let unique = self.unique_refs(t);
+        if unique {
+            let rep = self.ph_rep(t);
+            self.late.note_key(rep);
+        }
         let answers = [
             self.needs_drop(t),
             self.has_null_niche(t),
@@ -223,7 +228,7 @@ impl Cx<'_> {
             self.boxed(t),
             self.counted(t),
             self.proxiable(t),
-            self.unique_refs(t),
+            unique,
             self.lock_counted(t),
             self.weak_capable(t),
             self.is_union(t),

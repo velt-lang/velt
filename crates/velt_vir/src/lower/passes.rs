@@ -231,6 +231,16 @@ pub(super) fn lower_program_kept<'h>(
             continue;
         }
         let mut next = cx.close_boxing();
+        // Not where the pass's context or its types are kept for a later version.
+        if next != counted && !keep && !want_seed && !seeded {
+            if let Some(complete) = cx.kept_but_interior(&next) {
+                if profile {
+                    let n = cx.late.again;
+                    eprintln!("velt-lower: pass {pass} kept: {n} functions lowered again for what is borrowed inside counted objects");
+                }
+                (next, counted) = (complete.clone(), complete);
+            }
+        }
         if cx.late.on && next != counted {
             next = cx.again_late(next);
             if profile {
