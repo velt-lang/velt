@@ -24,7 +24,7 @@ pub(super) fn torn(sess: &Session, start: SystemTime) -> bool {
     let since = start.checked_sub(RECENT).unwrap_or(start);
     (sess.sm.files())
         .filter(|(_, f)| !f.is_unread() && modified(&f.path).is_some_and(|t| t > since))
-        .any(|(_, f)| differs(&f.path, f.text()))
+        .any(|(_, f)| differs(&f.path, &f.written()))
 }
 
 /// Those of the files seen to change that aren't there: deleted, or renamed away for a moment.
@@ -104,6 +104,25 @@ mod tests {
         let now = SystemTime::now();
         assert!(!torn(&sess, now));
         std::fs::write(&path, "half and half").unwrap();
+        assert!(torn(&sess, now));
+    }
+
+    /// The room a kept build gives a file for edits is not in the file on disk.
+    #[test]
+    fn a_file_read_with_room_for_edits_is_what_is_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "function f(): number { return 1; }\nfunction main() { console.log(f()); }\n";
+        let path = dir.path().join("main.velt");
+        std::fs::write(&path, text).unwrap();
+        let mut sess = Session::new();
+        let id = velt_loader::EditRoom::default().add(&mut sess.sm, &path, text.to_string());
+        assert_ne!(sess.sm.get(id).text(), text, "it has room");
+        let now = SystemTime::now();
+        assert!(!torn(&sess, now));
+        let read = crate::dev::read_files(&sess);
+        let on_disk = crate::dev::watch::contents_hash(text.as_bytes());
+        assert_eq!(read[0].contents, Some(on_disk));
+        std::fs::write(&path, text.replace('1', "2")).unwrap();
         assert!(torn(&sess, now));
     }
 

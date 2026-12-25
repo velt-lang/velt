@@ -53,6 +53,7 @@
 mod ambient;
 mod case;
 mod conditional;
+mod edit_room;
 mod globals;
 mod import_meta;
 mod jsx;
@@ -83,6 +84,7 @@ use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span}
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
+pub use edit_room::EditRoom;
 pub use globals::LaterGlobals;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
@@ -347,7 +349,11 @@ impl Loader<'_, '_> {
         canonical: String,
         origin: Origin,
     ) -> usize {
-        let file = self.sm.add(path, src);
+        let own = matches!(origin, Origin::Root(_)) && !self.overlay.contains_key(&key);
+        let file = match self.opts.edit_room.as_ref().filter(|_| own) {
+            Some(room) => room.add(self.sm, path, src),
+            None => self.sm.add(path, src),
+        };
         let is_std = matches!(origin, Origin::Std(_));
         self.warn_old_extension(file, path, &origin);
         let plain_ts = vpm::sources::is_plain_ts(path);

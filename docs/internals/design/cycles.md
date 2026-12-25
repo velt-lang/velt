@@ -288,12 +288,25 @@ reads no fact of the collector and never links it. It zeroes the word at a spawn
 task's root is done and when it finishes (not at every poll), and calls the collector through the
 word after it (`T_CYCLES_END`), which the collector sets with the set. Lowering tracks the
 cycle-capable classes (`boxing/cycles.rs` `tracked_class`) that no weak map's key or value leads to,
-lock-set or freezable, whose count words carry other marks, and have no class table; the others
-keep their release, and a cycle of them stays allocated ("What stays allocated" below).
+lock-set or freezable, whose count words carry other marks, a class with a table with its whole
+hierarchy (below); the others keep their release, and a cycle of them stays allocated ("What stays allocated" below).
+
+**Classes with a table.** A release, a trace and a free of an object reached through a base class or
+an interface have to be those of its own class, which its table says. For a tracked class the table's
+`SLOT_TRACE` holds the class's descriptor, whose first word is the trace glue the slot has otherwise
+(`Glue::ObjTrace`): `trace_dyn.rs` loads one word more, and the first shared release takes the
+descriptor from the table (`Cx::cycle_desc_of`), so an object needs no word of its own for it. Every
+visit of such an object passes its own class's glue, by which the collector finds the descriptor.
+Tracking is decided for a hierarchy as a whole (`Cx::collected`).
+
+A hierarchy with links to itself pays what a single class with such links pays, also when it makes no
+garbage: the first release that leaves an object shared adds it to the set, and collections walk what
+is alive. A tree of 1,000,000 objects with a link to the parent takes 3.5 times the instructions to
+build, twice the time and 23% more memory (#6963).
 
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
 between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
-back to itself is a closure or an interface value would cost at every release and free nothing.
+back to itself is a closure would cost at every release and free nothing.
 A cycle also needs an object that got a reference after it was made: a proxy's target, and the values
 an array's method was bound to, are older than the object that holds them, so those alone close none
 (`Cx::holds_older`). And a dynamic value leads to the types one is held at (`Facts::dyn_held`), not to
@@ -544,8 +557,9 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | shared arrays, records or objects of object types only (`const o: Obj = { next: null }; o.next = o`), also when an object of a tracked class hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
 | objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
 | a closure's environment (`a.f = () => a.v`) or a captured variable's cell | it is a counted block whose trace glue is built only in a program with weak references |
-| a class with a table: one with a subclass, one implementing an interface that is used as a type, one whose dispose is also called explicitly or may keep `this` | not tracked |
-| an interface value, or a function in an `any` | its trace glue reports nothing here |
+| a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
+| a function in an `any` | its trace glue reports nothing here |
+| a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |

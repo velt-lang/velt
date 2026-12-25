@@ -203,6 +203,16 @@ impl FnCx<'_, '_> {
             ptys.push(ty);
         }
         let mut stmts = vec![];
+        self.flat_names(
+            sig.params.iter().map(|p| p.name.name.as_str()),
+            &|u| {
+                u.of_fn(
+                    sig.params.iter().filter_map(|p| p.default.as_ref()),
+                    &d.body,
+                )
+            },
+            &mut stmts,
+        );
         self.destructure_params(
             (sig.params.iter()).map(|p| (&p.name, p.pattern.as_ref(), p.optional)),
             &mut stmts,

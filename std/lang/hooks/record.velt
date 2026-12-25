@@ -5,6 +5,7 @@
 // comparisons compare.
 
 import {
+  PROTOTYPE_BASE,
   PROTOTYPE_HAS_KEY,
   PROTOTYPE_SAME_AS,
   RECORD_ENTRIES_OF,
@@ -30,6 +31,11 @@ export function prototypeSame(a: ObjectPrototype | null, b: ObjectPrototype | nu
 /** `key in p` of a prototype `p` for a key known only at run time. */
 export function prototypeIn(key: string, p: ObjectPrototype): bool {
   return p[PROTOTYPE_HAS_KEY](key);
+}
+
+/** `Object.getPrototypeOf(p)` of a prototype `p` held as `any`. */
+export function anyPrototypeBase(p: any): ObjectPrototype | null {
+  return p instanceof ObjectPrototype ? p[PROTOTYPE_BASE]() : null;
 }
 
 /**
@@ -78,6 +84,13 @@ export function recordInMaybeNullProto<V>(key: string, r: Record<string, V>): bo
   }
   return r[RECORD_HAS](key) || (!r[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(key));
 }
+
+/**
+ * Before a name every object inherits (`toString`) in a key asked of a record held as `any` with
+ * `in`: is it one of the record's own that `defineProperty` made not enumerable (`Object.hasOwn`)? No
+ * key a program writes starts so.
+ */
+export const OWN_ASKED = "\uFFFFown:";
 
 /**
  * Is `key`, one of `objectPrototypeKey`'s names, a member `r` inherits: no own key of `r`, which

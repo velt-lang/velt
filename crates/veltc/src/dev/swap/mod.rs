@@ -285,6 +285,8 @@ fn attempt(
                 program = Some(Ok(p));
                 if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
                     let mut cold = cold_session(flags, &running);
+                    // Names the compiler makes hold offsets, which the room for edits moves.
+                    cold.edit_room = Some(velt_loader::EditRoom::of(cold_files));
                     if let Err(unlike) = compare::verify(opts, &sess, p, &mut cold) {
                         let (built, why) = *unlike;
                         // The cold version is the right one: it goes on as if built first.

@@ -11,6 +11,8 @@ use crate::driver::{self, BuildOptions, Session};
 
 use super::warm_harness::{mutate, Rng};
 
+mod bodies;
+mod c_constants;
 mod differential;
 mod found;
 mod lazy_return;
@@ -100,11 +102,7 @@ class T {
     let out = edit(setter, "this._v = x;", "this._v = x * 100;");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
     let getter = edit(setter, "return this._v;", "return this._v + 1;");
-    // The getter is followed by the setter, which the longer edit moves.
-    assert!(
-        matches!(&getter[0], Reload::Refused(why) if why.contains("moves")),
-        "{getter:?}"
-    );
+    assert!(matches!(getter[0], Reload::Warm), "{getter:?}");
     let methods = "function main() { console.log(K.make(), new K().make()); }
 class K {
   static make(): number { return 1; }
@@ -135,48 +133,6 @@ fn two_bodies_edited_at_once_leave_the_others_alone() {
     .replacen("\"finished\"", "\"finisheZ\"", 1);
     assert_ne!(both, src);
     let out = reloads(&src, &[both, src.clone()]);
-    assert!(matches!(out[0], Reload::Warm), "{out:?}");
-}
-
-/// An edit that changes a body's length moves what follows it in the file, whose kept code
-/// holds the old positions: refused. The last definition of a file moves nothing.
-#[test]
-fn a_length_changing_edit_refuses_unless_nothing_follows() {
-    let src = "function a(): string {
-  return \"x\";
-}
-function b(xs: number[]): number {
-  if (xs.length > 10) throw new Error(\"big\");
-  return xs[3] * 2;
-}
-function main() {
-  console.log(a());
-  try { console.log(b([1, 2, 3, 4])); } catch (e) { console.log(String(e)); }
-}
-";
-    refused(
-        &edit(
-            src,
-            "return \"x\";",
-            "const pad = 1;\n  return \"x\" + pad;",
-        ),
-        "moves",
-    );
-    // Even on its line: the next function's column moves.
-    let callback = "const handlers: Array<(n: number) => number> = [];
-function register(): void { handlers.push((n) => n + 1); } function f(): number { return 1; }
-function main() { register(); console.log(handlers[0](1), f()); }
-";
-    let out = edit(
-        callback,
-        "handlers.push((n) => n + 1);",
-        "let k = 5; handlers.push((n) => n + k); k = 6;",
-    );
-    refused(&out, "moves");
-    let last = "function main() { console.log(twice(2)); }
-function twice(n: number): number { return n * 2; }
-";
-    let out = edit(last, "return n * 2;", "const k = 2;\n  return n * k + 0;");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 

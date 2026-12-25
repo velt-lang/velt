@@ -35,7 +35,8 @@ mod units_lowering;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
-use sema_stage::sema_stage;
+pub(crate) use sema_stage::KeptHandover;
+use sema_stage::{check_loaded, sema_stage};
 use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
@@ -267,6 +268,9 @@ pub struct Session {
     /// `velt dev`: keep the check of the program (`velt_sema::KeptCheck`, in [`Session::kept`]),
     /// when it can be kept (dev-warm-front-end.md step 3, "C2").
     pub keep_check: bool,
+    /// The room for edits a warm reload's load fits the program's files into (`compile_for_jit_warm`);
+    /// without it a build that keeps its check makes new room (velt_loader `EditRoom`).
+    pub edit_room: Option<loader::EditRoom>,
     /// The kept check of the last build, owning the program's parsed modules.
     pub kept: Option<velt_sema::KeptCheck>,
     /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
@@ -335,6 +339,8 @@ pub struct Session {
     pub c_checked: crate::native::CChecked,
     /// The `declare c const` values read from headers here, for `c-headers.json`; set by the check.
     pub c_constants: crate::native::CConstants,
+    /// The `generator_inputs` of the two above.
+    pub c_inputs: Vec<String>,
     /// The pools' sizes the manifests set, by C library (`vpm::PackageGraph::native_threads`),
     /// which lowering folds into the program's async C calls; set by the check.
     pub native_threads: Vec<(String, usize)>,
@@ -387,50 +393,6 @@ impl Session {
             Ok(())
         }
     }
-}
-
-/// The checked program of `loaded`, loaded in `scope`; `before`: how many diagnostics there were
-/// before that load.
-fn check_loaded(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    scope: &CheckScope,
-    mut loaded: loader::Loaded,
-    before: usize,
-) -> Result<hir::Program, BuildError> {
-    let said = sess.diagnostics.get(before..).unwrap_or_default().to_vec();
-    let hir = sema_stage(sess, opts, scope, &mut loaded);
-    // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
-    if let Some(h) = sess.pending_kept.take() {
-        let input = h
-            .input
-            .unwrap_or_else(|| std::mem::take(&mut loaded.modules));
-        // SAFETY: `input` is the vector the check was given: `loaded.modules`, alive and unchanged
-        // since `sema_stage`, or `check_offered`'s copy, moved here unchanged; `h.sources` and
-        // `h.loads` are the generated modules and the `StdLoads` that check was given, moved here
-        // unchanged (`generate::check`, `check_offered`).
-        let adopted = unsafe { h.pending.adopt(input, h.sources, h.loads) };
-        sess.kept = match (&hir, adopted) {
-            (Ok(_), Ok(mut kept)) => {
-                kept.load_said = said;
-                Some(kept)
-            }
-            _ => None,
-        };
-    }
-    hir
-}
-
-/// A kept check (`velt_sema::PendingKept`) and the modules it borrows besides the parsed ones,
-/// until [`check_loaded`] hands them over.
-pub(crate) struct KeptHandover {
-    pub pending: velt_sema::PendingKept,
-    /// The modules the check was given when they are a copy of the parsed ones (generated code
-    /// checked as program modules); `None`: the parsed modules themselves.
-    pub input: Option<Vec<velt_sema::SourceModule>>,
-    /// The generated modules given with them.
-    pub sources: Vec<velt_sema::SourceModule>,
-    pub loads: Option<velt_sema::StdLoads>,
 }
 
 /// Load and parse the program; stops if that reported errors.

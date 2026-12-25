@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use super::super::compare::comparable;
+use super::super::warm_harness::lines;
 use crate::dev::edits::{located_since, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
@@ -27,6 +28,10 @@ pub(super) struct Differential {
     /// The running version's sources (`Carried::own`): a body edited back to the kept check's
     /// text is still lowered again (`edits::located_since`).
     pub(super) last_own: Option<Snapshot>,
+    /// The cold builds compared with have no room for edits (`velt_common::Room`): the program is
+    /// then the one of the text as written. Otherwise they have the kept build's, as names the
+    /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
+    pub(super) roomless: bool,
 }
 
 /// What one reload did.
@@ -67,7 +72,11 @@ impl Differential {
     pub(super) fn start(files: &[(&str, &str)]) -> Option<Differential> {
         let dir = tempfile::tempdir().expect("a temporary directory");
         write(dir.path(), files);
+        // With a manifest, the program is a package, its dependencies directories beside it.
+        let packages = (files.iter().any(|(name, _)| *name == "package.velt"))
+            .then(|| vpm::local::graph(dir.path(), None).expect("the packages"));
         let opts = BuildOptions {
+            packages,
             input: dir.path().join("main.velt"),
             ..BuildOptions::default()
         };
@@ -80,6 +89,9 @@ impl Differential {
             sess.interfaces = Some(Default::default());
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
             let built = driver::compile_for_jit(&mut sess, &opts).ok();
+            if built.is_none() {
+                eprintln!("{}", sess.render_diagnostics());
+            }
             (sess, built)
         };
         let (mut sess, built) = cold_build();
@@ -105,6 +117,7 @@ impl Differential {
             whole: None,
             interfaces: sess.interfaces.take(),
             last_own: None,
+            roomless: false,
         })
     }
 
@@ -148,7 +161,8 @@ impl Differential {
                 .map(|(p, t)| (p.as_str(), t.as_str()))
                 .collect();
             if let Some(next) = Differential::start(&now) {
-                *self = next;
+                let roomless = self.roomless;
+                *self = Differential { roomless, ..next };
             }
             return Reload::Refused(why);
         };
@@ -164,6 +178,9 @@ impl Differential {
         // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
         cold.keep_lowering = true;
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
+        if !self.roomless {
+            cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
+        }
         let built = driver::compile_for_jit(&mut cold, &self.opts);
         let diags = cold.render_diagnostics();
         let built = built.unwrap_or_else(|e| panic!("warm, but cold fails: {e:?}\n{diags}"));
@@ -174,6 +191,7 @@ impl Differential {
         );
         let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
             .then(|| (program.to_string(), built.to_string()));
+        let (warm_lines, cold_lines) = (lines(&program), lines(&built));
         let (warm, cold) = (comparable(program), comparable(built));
         if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
@@ -187,6 +205,13 @@ impl Differential {
             }
             let first = (warm.lines().zip(cold.lines())).find(|(w, c)| w != c);
             panic!("{files:?}: the warm program is not the cold one: {first:?}");
+        }
+        for (name, places) in &cold_lines {
+            let now = warm_lines.get(name).unwrap_or(places);
+            assert_eq!(
+                now, places,
+                "{files:?}: the line table of {name}, warm and cold"
+            );
         }
         Reload::Warm
     }

@@ -1,3 +1,5 @@
+const currentWorker = () => 0;
+const workerCount = () => 1;
 /** Velt's `spawn`, on the one thread here. */
 const spawn = async (w) => (typeof w === "function" ? w() : w);
 /** What the program uses of Velt's `channel`. */
@@ -16,8 +18,11 @@ function channel() {
     },
   };
 }
-const ROUNDS = 300;
+const ROUNDS = 1000;
 const TASKS = 4;
+function away() {
+    return (currentWorker() + 1) % workerCount();
+}
 class Box {
     text;
     constructor(text){
@@ -89,7 +94,9 @@ async function joined(n) {
         deep(n, 3)
     ]);
     let sum = 0;
-    for (const b of all)sum += b.text.length;
+    for (const b of all){
+        sum += b.text.length;
+    }
     const won = await Promise.race([
         later(n),
         deep(n, 4)
@@ -106,15 +113,22 @@ async function joined(n) {
 }
 async function handed(n) {
     const p = later(n);
-    const q = spawn(async ()=>(await p).text.length);
-    const r = spawn(later(n));
+    const q = spawn((async ()=>(await p).text.length)(), {
+        worker: away()
+    });
+    const r = spawn(later(n), {
+        worker: away()
+    });
     return (await r).text.length + await q;
 }
 async function woken(n) {
     const ch = channel(1);
     const got = (async ()=>(await ch.receive() ?? new Box("")).text.length)();
-    const sent = spawn(async ()=>{
+    const send = async ()=>{
         await ch.send(new Box("v" + n));
+    };
+    const sent = spawn(send(), {
+        worker: away()
     });
     const len = await got;
     await sent;
@@ -126,8 +140,8 @@ async function dropped(n) {
         await Promise.resolve();
         ran.push((await now(n)).text.length);
     };
-    mark();
-    mark();
+    void mark();
+    void mark();
     const never = new Promise((resolve)=>{});
     const won = await Promise.race([
         never,
@@ -167,7 +181,9 @@ async function work(t) {
 async function main() {
     const tasks = [];
     for(let t = 0; t < TASKS; t++){
-        tasks.push(spawn(work(t)));
+        tasks.push(spawn(work(t), {
+            worker: t % workerCount()
+        }));
     }
     for (const s of (await Promise.all(tasks))){
         console.log(s.join(" "));

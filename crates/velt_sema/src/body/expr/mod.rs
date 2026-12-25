@@ -208,6 +208,8 @@ mod hook_call;
 pub(crate) mod iface_adapt;
 pub(crate) mod iface_adapt_dynamic;
 mod iface_adapt_fns;
+mod iface_adapt_never;
+pub(crate) use iface_adapt_never::is_never_adapter;
 mod iface_adapt_promise;
 pub(crate) mod iface_adapt_slots;
 mod iface_call;
@@ -485,10 +487,13 @@ impl FnCx<'_, '_> {
     pub fn expr(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         crate::check_work::add_expr_check();
         let outer = std::mem::take(&mut self.call_temps);
+        // What is written for a `OneOrMore<string | null>` is typed by that type written out.
+        let exp = exp.map(|t| self.flat_expected(t, e.span).unwrap_or(t));
         // The standard library's own code has no such `any` (`any_fallback`).
         let node =
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
         let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
+        self.note_typeof(e);
         let h = self.missing_in_call(e, h);
         let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));

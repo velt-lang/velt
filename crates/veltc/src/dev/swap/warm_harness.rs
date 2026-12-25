@@ -1,6 +1,22 @@
 //! The random body edits of the warm-against-cold test (`warm_tests.rs`).
 
-pub(super) use super::compare::by_content;
+/// The line tables of `p`'s functions, by function name: the file, line and column each
+/// statement is from.
+pub(super) fn lines(p: &velt_vir::vir::Program) -> std::collections::BTreeMap<String, String> {
+    let place = |l: &velt_vir::vir::SrcLoc| {
+        let file = p.files.get(l.file as usize).map_or("?", String::as_str);
+        format!("{file}:{}:{}", l.line, l.col)
+    };
+    (p.funcs.iter())
+        .map(|f| {
+            let places = f.locs.iter().flatten().map(|l| l.as_ref().map(place));
+            (
+                f.symbol.clone(),
+                format!("{:?}", places.collect::<Vec<_>>()),
+            )
+        })
+        .collect()
+}
 
 /// A small deterministic generator (xorshift), for the random edits.
 pub(super) struct Rng(pub(super) u64);
@@ -14,42 +30,26 @@ impl Rng {
     }
 }
 
-/// The byte ranges of the bodies of `src`'s functions and methods (the script's statements and
-/// nested functions aside).
+/// The byte ranges of the bodies of `src`'s declarations, those of function literals in
+/// initializers included (the script's statements aside).
 fn bodies(src: &str) -> Vec<(usize, usize)> {
     use velt_syntax::ast::ItemKind;
     let (module, _) = velt_syntax::parse_file(velt_common::FileId(0), src);
-    let mut out = vec![];
-    for item in &module.items {
-        match &item.kind {
-            ItemKind::Function(f) if !velt_syntax::is_script_main(&f.sig.name) => {
-                out.push(f.body.span)
-            }
-            ItemKind::Class(t) | ItemKind::Struct(t) => {
-                out.extend(t.constructor.as_ref().map(|c| c.body.span));
-                out.extend(t.methods.iter().map(|m| m.decl.body.span));
-            }
-            _ => {}
-        }
-    }
-    (out.into_iter())
-        .map(|s| (s.lo as usize, s.hi as usize))
-        .filter(|&(lo, hi)| lo < hi && hi <= src.len())
+    (module.items.iter())
+        .filter(|i| {
+            !matches!(&i.kind, ItemKind::Function(f) if velt_syntax::is_script_main(&f.sig.name))
+        })
+        .flat_map(|item| velt_syntax::bodies::bodies(src, item))
+        .map(|b| (b.span.lo as usize, b.span.hi as usize))
         .collect()
 }
 
-/// One random edit inside a body of `src` (the last one, or any): a number literal changed (to one of the same length,
+/// One random edit inside a body of `src`: lines added at its start, or a number literal changed (to one of the same length,
 /// or another), or a string literal changed, or nothing when the body it picked has neither.
 pub(super) fn mutate(src: &str, rng: &mut Rng) -> Option<String> {
     let mut bodies = bodies(src);
     bodies.sort_unstable();
-    // Half the edits are in the file's last function, which may change length and still reload
-    // warm (an edit elsewhere that does refuses: it moves what follows).
-    let pick = match rng.below(2) {
-        0 => bodies.len().checked_sub(1)?,
-        _ => rng.below(bodies.len()),
-    };
-    let &(lo, hi) = bodies.get(pick)?;
+    let &(lo, hi) = bodies.get(rng.below(bodies.len()))?;
     let text = &src[lo..hi];
     let b = text.as_bytes();
     let word = |i: usize| b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'.';
@@ -80,6 +80,11 @@ pub(super) fn mutate(src: &str, rng: &mut Rng) -> Option<String> {
             }
         }
         i += 1;
+    }
+    // A comment of a few lines first: every line after it moves.
+    if text.starts_with('{') && rng.below(4) == 0 {
+        let lines = "\n  // a line".repeat(1 + rng.below(3));
+        return Some(format!("{}{{{lines}\n{}", &src[..lo], &src[lo + 1..]));
     }
     let (s, e, new) = match rng.below(3) {
         0 | 1 if !numbers.is_empty() => {

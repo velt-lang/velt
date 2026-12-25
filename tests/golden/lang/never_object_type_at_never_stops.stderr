@@ -1,0 +1,1 @@
+TypeError: a function of an object given to one made at `never` was called: not supported yet (#6287)

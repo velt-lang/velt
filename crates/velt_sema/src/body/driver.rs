@@ -273,12 +273,12 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     let depth = std::mem::take(&mut cx.fn_value_depth);
     let saved = std::mem::take(&mut cx.display_params);
     let mark = recheck::Mark::here(cx);
+    let closures = (qual.clone(), cx.closure_counts.get(&qual).copied());
     let mut fcx = detached(cx, module, &[]);
     fcx.fn_name = qual;
     fcx.owner = owner;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&d).cloned().unwrap_or_default();
-    fcx.late_returns_of(d);
-    fcx.key_body_of(d);
+    fcx.decided_before(d);
     // Where its type is written, for the sites in it (`throws::promise_sites`).
     let written = ann.or(init_expr.and_then(crate::throws::written_init_type));
     if let (Some(w), DefInfo::Global(g)) = (written, &fcx.cx.info[d.0 as usize]) {
@@ -287,6 +287,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     }
     // A module `let` declared `weak` holds its target's slot (body/weak_globals.rs).
     let (ann, weak) = fcx.global_annotation(ann, module, (mutable, owner.is_some()));
+    let ann = ann.map(|t| fcx.flat_type(t, decl_span).unwrap_or(t));
     if let (Some(t), DefInfo::Global(g)) = (ann, &mut fcx.cx.info[d.0 as usize]) {
         g.ty = t;
         g.weak = weak;
@@ -341,6 +342,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     };
     let any_found = std::mem::take(&mut fcx.any_uses.found);
     fcx.late_returns_done(d);
+    fcx.flat_done(d);
     cx.fn_value_depth = depth;
     // Checked again with the uses of an `any` it found that take another type (`any_fallback`),
     // and the `catch`es of its closures that take an error (`late_returns`).
@@ -350,7 +352,8 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     let failed = mark.own_errors(cx);
     let any_uses = super::any_fallback::decide(cx, d, failed);
     let keys = super::expr::key_reads_decide(cx, d, failed);
-    if super::late_returns::decide(cx, d, failed) || any_uses || keys {
+    let again = super::late_returns::decide(cx, d, failed) || any_uses || keys;
+    if again || super::flat_uses::decide(cx, d, failed) {
         mark.rollback(cx);
         cx.display_params = saved;
         cx.literal_hosts.in_constants -= 1;
@@ -432,6 +435,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         g.state = BodyState::Done;
     }
     super::once_errors::global_done(cx, d, mark.lens().diags());
+    recheck::record_global(cx, d, mark.lens(), closures);
 }
 
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
@@ -472,7 +476,9 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         // And the `catch`es a later `return` lets take an error (`late_returns`).
         let late = super::late_returns::decide(cx, def, failed);
         let late = super::expr::key_reads_decide(cx, def, failed) || late;
-        if !super::any_fallback::decide(cx, def, failed) && !literals && !late {
+        let again = super::any_fallback::decide(cx, def, failed) || literals || late;
+        let late = late || !again && super::flat_uses::decide(cx, def, failed);
+        if !again && !late {
             break;
         }
         mark.rollback_own(cx);
@@ -639,8 +645,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let mut fcx = FnCx::new(cx, f.module, env, frame);
     fcx.literal.decided = decided;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&def).cloned().unwrap_or_default();
-    fcx.late_returns_of(def);
-    fcx.key_body_of(def);
+    fcx.decided_before(def);
     fcx.bounds = f.generics.bounds.clone();
     fcx.constraints = f.generics.constraints.clone();
     fcx.fn_name = f.name.clone();
@@ -670,6 +675,11 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             &mut stmts,
         );
     }
+    fcx.flat_names(
+        sig_params.iter().map(|p| p.name.name.as_str()),
+        &|u| u.of_fn(sig_params.iter().filter_map(|p| p.default.as_ref()), body),
+        &mut stmts,
+    );
     fcx.destructure_params(
         sig_params
             .iter()
@@ -714,6 +724,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
     let any_found = std::mem::take(&mut fcx.any_uses.found);
     fcx.late_returns_done(def);
+    fcx.flat_done(def);
     let found = fcx.literal_take();
     let asked_proxy = fcx.asked_proxy.get();
     cx.literal_found.insert(def, found);

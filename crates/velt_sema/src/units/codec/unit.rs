@@ -113,7 +113,7 @@ unit_fields! {
     special: [sigq, type_level, gen],
     skip: [
         // The program's own functions.
-        literal_unions, tag_tests, catches_as_written,
+        literal_unions, flat_bodies, tag_tests, catches_as_written,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
         make_std_known,
@@ -184,7 +184,7 @@ unit_fields! {
         recursive,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
-        shared_shapes,
+        shared_shapes, never_seen,
     ],
 }
 

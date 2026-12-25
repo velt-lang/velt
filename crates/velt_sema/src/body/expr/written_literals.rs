@@ -87,7 +87,7 @@ impl FnCx<'_, '_> {
 }
 
 /// What the names of a module say of its arrays (module docs).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Written {
     /// The array literals whose elements are written.
     literals: FxHashSet<Span>,
