@@ -96,6 +96,12 @@ fn sema_once(
     sess.later_globals = loaded.later.clone();
     let finder = prebuilt_finder(sess, opts, scope);
     let known = super::std_known::open(sess, scope, (&loaded.state, &loaded.modules));
+    // A check by units has all of std: it asks only for what the objects define.
+    let (finder, of_unit) = match scope.units && !demands {
+        true => (None, finder.map(std::sync::Arc::new)),
+        false => (finder, None),
+    };
+    sess.unit_objects = of_unit;
     let mut more = demands.then(|| {
         StdLoad::new(
             (&mut loaded.state, &loaded.modules),
@@ -116,7 +122,8 @@ fn sema_once(
         .as_mut()
         .map_or(vec![], |m| std::mem::take(&mut m.refused));
     sess.std_files = StdLoad::std_files(more, &loaded.modules);
-    if let Some(finder) = finder {
+    let of_unit = sess.unit_objects.take().and_then(std::sync::Arc::into_inner);
+    if let Some(finder) = finder.or(of_unit) {
         sess.prebuilt = std_cache::prebuilt_found(finder, &mut sess.generator_inputs);
     }
     sess.native = crate::native::check_trust(

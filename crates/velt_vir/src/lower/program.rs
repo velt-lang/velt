@@ -210,6 +210,7 @@ impl<'h> Cx<'h> {
             .map(|f| f.unwrap_or_else(|| ice("function never lowered")))
             .collect();
         super::keys::disambiguate(&mut funcs);
+        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, &mut self.statics);
         vir::Program {
             aggs: self.aggs,
             funcs,

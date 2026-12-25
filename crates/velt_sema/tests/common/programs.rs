@@ -416,6 +416,7 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
         kept: &kept,
         prebuilt: Some(&linked),
         entries: None,
+        serves: true,
         entry_facts: None,
         known: None,
         same: None,
