@@ -14,8 +14,8 @@ const methods = {
   at(i) {
     return this[i] ?? null;
   },
-  isNull() {
-    return false;
+  isBool() {
+    return typeof this.valueOf() === "boolean";
   },
   asNumber() {
     return typeof this.valueOf() === "number" ? this.valueOf() : null;
@@ -41,7 +41,7 @@ function key(k) {
 }
 
 function itself(v) {
-  return v?.isNull() ?? "skipped";
+  return v?.isBool() ?? "skipped";
 }
 
 const orNull = itself;
@@ -56,7 +56,7 @@ for (const n of names) {
   const none = v === null;
   console.log(n, none, v == null, orNull(v), orUndefined(v ?? undefined), asAny(v));
   if (v !== null) {
-    console.log(" ", itself(v), v.isNull(), v?.isNull());
+    console.log(" ", itself(v), v.isBool(), v?.isBool());
   }
 }
 
@@ -74,7 +74,7 @@ console.log(doc.get("nil")?.get(key("nor this"))?.get("n") === undefined, asked.
 console.log(doc.get("l")?.at(0)?.asNumber() ?? "none", doc.get("l")?.at(1)?.asNumber() ?? "none");
 
 for (const r of JSON.parse('[{"v":null,"w":null,"x":null},{"v":1,"x":{"a":2}},{"v":{},"w":0,"x":3}]')) {
-  console.log(r.v?.isNull(), r.w?.isNull(), r.x?.isNull(), r.x?.get("a")?.asNumber());
+  console.log(r.v?.isBool(), r.w?.isBool(), r.x?.isBool(), r.x?.get("a")?.asNumber());
 }
 const held = JSON.parse("{}");
 held?.set("a", JSON.parse("5"));

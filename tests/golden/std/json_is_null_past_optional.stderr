@@ -1,0 +1,3 @@
+warning: `held?.isNull()` is never true: `?.` already skips `null`
+warning: `maybe?.isNull()` is never true: `?.` already skips `null`
+warning: `v?.isNull()` is never true: `?.` already skips `null`

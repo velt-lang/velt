@@ -14,15 +14,15 @@ function key(k: string): string {
 }
 
 function itself(v: JsonValue): boolean | string {
-  return v?.isNull() ?? "skipped";
+  return v?.isBool() ?? "skipped";
 }
 
 function orNull(v: JsonValue | null): boolean | string {
-  return v?.isNull() ?? "skipped";
+  return v?.isBool() ?? "skipped";
 }
 
 function orUndefined(v?: JsonValue): boolean | string {
-  return v?.isNull() ?? "skipped";
+  return v?.isBool() ?? "skipped";
 }
 
 function asAny(v: any): boolean | string {
@@ -35,7 +35,7 @@ for (const n of names) {
   console.log(n, none, v == null, orNull(v), orUndefined(v ?? undefined), asAny(v));
   if (v !== null) {
     // Tested: read without `?.`.
-    console.log(" ", itself(v), v.isNull(), v?.isNull());
+    console.log(" ", itself(v), v.isBool(), v?.isBool());
   }
 }
 
@@ -60,7 +60,7 @@ console.log(doc.get("l")?.at(0)?.asNumber() ?? "none", doc.get("l")?.at(1)?.asNu
 // A field of a parsed type, and a value kept in a variable: the same object is changed.
 type Row = { v: JsonValue; w?: JsonValue; x: JsonValue | null };
 for (const r of JSON.parse<Row[]>('[{"v":null,"w":null,"x":null},{"v":1,"x":{"a":2}},{"v":{},"w":0,"x":3}]')) {
-  console.log(r.v?.isNull(), r.w?.isNull(), r.x?.isNull(), r.x?.get("a")?.asNumber());
+  console.log(r.v?.isBool(), r.w?.isBool(), r.x?.isBool(), r.x?.get("a")?.asNumber());
 }
 const held = JSON.parseValue("{}");
 held?.set("a", JSON.parseValue("5"));

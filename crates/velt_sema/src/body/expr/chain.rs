@@ -139,6 +139,7 @@ impl FnCx<'_, '_> {
             H::UnwrapSome(base, _) if nothing => *base,
             _ => s,
         };
+        self.warn_json_is_null(e, link, object, s.ty);
         let s = self.json_chain_object(s, span);
         if self.cx.ty.is_bottom(s.ty) {
             // The rest is still checked (its own errors), on the link's object bound as an

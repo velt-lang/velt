@@ -146,6 +146,44 @@ impl FnCx<'_, '_> {
         self.json_value_or_null(s)
     }
 
+    /// The call `e` is `v?.isNull()` (`link`: its `v?.isNull`) of a `JsonValue`, `object` of type `t`:
+    /// a warning, as `?.` skips the `null` it asks about.
+    pub(super) fn warn_json_is_null(
+        &mut self,
+        e: &ast::Expr,
+        link: &ast::Expr,
+        object: &ast::Expr,
+        t: TyId,
+    ) {
+        let (ast::ExprKind::Call { callee, args, .. }, ast::ExprKind::Member { prop, .. }) =
+            (&e.kind, &link.kind)
+        else {
+            return;
+        };
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        let asks = callee.span == link.span && prop.name == "isNull" && args.is_empty();
+        if !asks || !self.is_json_valued(core) {
+            return;
+        }
+        let v = match &object.kind {
+            ast::ExprKind::Ident(id) => id.name.as_str(),
+            _ => "v",
+        };
+        let msg = format!("`{v}?.isNull()` is never true: `?.` already skips `null`");
+        let known = |d: &velt_common::Diagnostic| {
+            d.message == msg && d.labels.first().map(|l| l.span) == Some(e.span)
+        };
+        if self.cx.diags.iter().any(known) {
+            return;
+        }
+        let write = match self.cx.ty.nothing_of(t) {
+            None => format!("write `{v} === null` or `{v}.isNull()`"),
+            Some(_) => format!("write `{v} === null`, or `{v}!.isNull()` where there is a value"),
+        };
+        self.cx
+            .error(velt_common::Diagnostic::warning(msg, e.span).with_note(write));
+    }
+
     /// `v?.m()` with `v` a `JsonValue` where a type without `undefined` is expected: says that JSON's
     /// `null` is why. False when `found` is no such chain.
     pub(super) fn json_chain_error(&mut self, expected: TyId, found: &hir::Expr) -> bool {
