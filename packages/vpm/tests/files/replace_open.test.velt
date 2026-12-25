@@ -22,7 +22,7 @@ function code(f: () => void): string {
 }
 
 describe("retryBusy", () => {
-  it("tries again after longer and longer waits, then gives the error", () => {
+  it("tries again after short waits for a second and a half, then gives the error", () => {
     for (const busy of ["EPERM", "EACCES", "EBUSY"]) {
       const waits: i64[] = [];
       let tries = 0;
@@ -32,9 +32,9 @@ describe("retryBusy", () => {
       };
       expect(code(() => retryBusy(failing, (ms) => waits.push(ms)))).toBe(busy);
       expect(tries).toBe(waits.length + 1);
-      expect(waits.every((ms, i) => i == 0 || ms > waits[i - 1])).toBe(true);
+      expect(waits.every((ms, i) => ms <= 16 && (i == 0 || ms >= waits[i - 1]))).toBe(true);
       const total = waits.reduce((sum, ms) => sum + ms, 0);
-      expect(total > 1000 && total < 2000).toBe(true);
+      expect(total >= 1500 && total < 1600).toBe(true);
     }
   });
 
@@ -106,7 +106,7 @@ describe("writeAtomic on Windows", () => {
       "-Command",
       `$f = [IO.File]::Open(${quoted(path)}, 'Open', 'Read', 'ReadWrite, Delete'); Set-Content ${quoted(open)} x; Start-Sleep -Milliseconds 300; $f.Close()`,
     ]);
-    // timing: the reader holds the file for 300 ms from here on, a quarter of what is waited at most.
+    // timing: the reader holds the file for 300 ms from here on, a fifth of what is waited at most.
     while (!existsSync(open)) {
       await sleep(10);
     }
