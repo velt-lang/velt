@@ -17,6 +17,7 @@ import * as th from "#sched-thread";
 import { enterForeignCall, leaveForeignCall, taskId } from "velt/lang/hooks/sched_id";
 import * as m from "velt/lang/hooks/sched_mem";
 import { catchPanic } from "velt/task";
+import { thrownInside } from "velt/lang/hooks/thrown";
 import { canCatchPanics } from "velt/task/unwind";
 
 class Val {
@@ -88,7 +89,7 @@ async function reasonOf(p: Promise<Val>): Promise<Val> {
   try {
     return await p;
   } catch (e) {
-    return e;
+    return thrownInside(e) as Val;
   }
 }
 
