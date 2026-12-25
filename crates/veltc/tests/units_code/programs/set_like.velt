@@ -1,0 +1,31 @@
+// a set of the program's own whose methods count their calls, given to std's set methods
+class L implements ReadonlySetLike<number> {
+  calls = 0;
+  readonly size: usize = 2;
+  has(v: number): boolean {
+    this.calls++;
+    return v === 1;
+  }
+  keys(): Iterator<number> {
+    this.calls += 10;
+    return [1, 5][Symbol.iterator]();
+  }
+}
+
+const l = new L();
+
+function f(x: { l: L }): string {
+  const b = x.l.calls;
+  const s = new Set([1, 2]).intersection(x.l).size;
+  return `${b} ${s} ${x.l.calls}`;
+}
+
+console.log(
+  f({ l }),
+  new Set([1, 2]).union(l).size,
+  new Set([1]).isSubsetOf(l),
+  new Set([1, 5]).isSupersetOf(l),
+  new Set([3]).isDisjointFrom(l),
+  new Set([1, 3]).difference(l).size,
+  l.calls,
+);

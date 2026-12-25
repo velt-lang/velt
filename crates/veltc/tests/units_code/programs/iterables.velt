@@ -1,0 +1,36 @@
+// iterators and iterables that count, read by for-of, spread, destructuring and std
+class It implements Iterator<number> {
+  i = 0;
+  next(): IteratorResult<number> {
+    this.i++;
+    return this.i < 4 ? { done: false, value: this.i } : { done: true, value: undefined };
+  }
+}
+
+class R implements Iterable<number> {
+  made = 0;
+  readonly it = new It();
+  [Symbol.iterator](): Iterator<number> {
+    this.made++;
+    return this.it;
+  }
+}
+
+function f(x: { r: R }): string {
+  const b = x.r.made + x.r.it.i;
+  let n = 0;
+  for (const v of x.r) {
+    n += v;
+  }
+  return `${b} ${n} ${x.r.made} ${x.r.it.i}`;
+}
+
+console.log(f({ r: new R() }));
+const r = new R();
+console.log(Array.from(r).join(), r.made, r.it.i, [...r].length, r.made);
+const q = new R();
+console.log(new Set(q).size, q.made, q.it.i);
+const m = new R();
+console.log(Math.max(...m), m.it.i);
+const [a, b] = new R();
+console.log(a, b);

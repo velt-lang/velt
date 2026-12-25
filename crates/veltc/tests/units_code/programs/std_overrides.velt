@@ -1,0 +1,30 @@
+// overrides of a set's and a map's methods, called by std
+class S2 extends Set<number> {
+  override has(v: number): boolean {
+    return v === 9;
+  }
+  override add(v: number): this {
+    return super.add(v * 2);
+  }
+}
+
+const s = new S2();
+s.add(1);
+console.log(
+  new Set([9, 1]).intersection(s).size,
+  new Set([1, 9]).isSubsetOf(s),
+  new Set([1, 9]).isDisjointFrom(s),
+  [...s].join(),
+  new Set([1]).union(s).size,
+  new Set([9, 5]).difference(s).size,
+);
+
+class M2 extends Map<string, number> {
+  override set(k: string, v: number): this {
+    return super.set(k, v + 1);
+  }
+}
+
+const m = new M2([["a", 1]]);
+console.log(m.get("a"), m.size, new Map(m).get("a"), JSON.stringify([...m]));
+console.log(m);
