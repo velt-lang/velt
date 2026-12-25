@@ -1,0 +1,29 @@
+// Functions are swapped while a round of `main`'s loop waits in one of them: the round ends in the
+// version it began with, the next one is the new version's.
+import { serve } from "http-server";
+
+let opened = 0;
+let latest = "nothing";
+
+async function report(round: number): Promise<string> {
+  while (opened < round) {
+    await sleep(1);
+  }
+  return `three ${round}`;
+}
+
+async function main(): Promise<void> {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    if (new URL(req.url).pathname == "/open") {
+      opened++;
+      return new Response(`open ${opened}`);
+    }
+    return new Response(latest);
+  });
+  console.log(`listening on ${server.port}`);
+  for (let round = 1; ; round++) {
+    latest = await report(round);
+  }
+}
+
+main();

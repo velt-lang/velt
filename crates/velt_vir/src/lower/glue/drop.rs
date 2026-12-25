@@ -22,8 +22,8 @@ impl FnLower<'_, '_> {
     }
 
     /// [`Self::for_each_variant`] where each case produces a value the code after the join
-    /// uses: a tag outside the variants (none occurs) is unreachable rather than a jump to the
-    /// join, so that no path reaches it without the value.
+    /// uses: a tag outside the variants (only `undefined`'s occurs, which stops: `no_member`)
+    /// doesn't jump to the join, so that no path reaches it without the value.
     pub(in crate::lower) fn for_each_variant_total(
         &mut self,
         place: &Place,
@@ -62,7 +62,7 @@ impl FnLower<'_, '_> {
         });
         if total {
             self.switch_to(default);
-            self.terminate(Terminator::Unreachable);
+            self.no_member(ty);
         }
         for (v, b) in blocks.into_iter().enumerate() {
             self.switch_to(b);
@@ -472,7 +472,7 @@ impl FnLower<'_, '_> {
                 .popped
                 .push(DropEntry::Disposing(p.clone(), ty, 0));
             self.call_dispose(Operand::Copy(p.clone()), ty);
-            let tys = self.cx.adt_field_tys(ty);
+            let tys = self.cx.part_types(ty);
             for (i, t) in tys.into_iter().enumerate() {
                 let rest = DropEntry::Disposing(p.clone(), ty, i as u32 + 1);
                 *self
@@ -500,7 +500,7 @@ impl FnLower<'_, '_> {
         self.pads
             .popped
             .push(DropEntry::Disposing(p.clone(), ty, 0));
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             let rest = DropEntry::Disposing(p.clone(), ty, i as u32 + 1);
             *self

@@ -100,6 +100,10 @@ pub const DROP_STATE_SLOT: &str = "std/lang/hooks/drop_queue::STATE:U32";
 /// std/lang/hooks/many_walk.velt, named the same way (lower/glue/many.rs, #2438).
 pub const MANY_VISITS_SLOT: &str = "std/lang/hooks/many_walk::VISITS:U64";
 
+/// The word `velt dev`'s host counts the swaps of functions in, for the loops that await a function
+/// of the version they were compiled with (lower/async_fn/suspend.rs `note_swaps`).
+pub const SWAPS_WORD: &str = "velt.lower.swaps";
+
 /// A constant's id: the 64-bit FNV-1a hash of its qualified name (`module::name`), stable across
 /// versions of a program, unlike its `DefId`.
 pub fn stable_id(qualified_name: &str) -> u64 {

@@ -1,0 +1,124 @@
+// A variable with a written type whose first value is an object literal with a spread keeps the
+// spread's fields, which the type has no place for (#6344): the object has them in JavaScript.
+
+function t1(): void {
+  // The elements of an array.
+  type A = { a: number };
+  const n = { b: 3 };
+  const xs: A[] = [{ a: 1 }, { a: 2, ...n }];
+  console.log(xs);
+  xs.push({ a: 5 });
+  xs[1].a++;
+  xs[0] = { a: 9 };
+  console.log(JSON.stringify(xs), xs.map((x) => Object.keys(x).length));
+  for (const x of xs) {
+    x.a += 1;
+  }
+  console.log(xs);
+}
+
+t1();
+
+function t2(): void {
+  // Fields, and arrays in them.
+  type O = { v: { a: number }; list: { a: number }[]; s: string };
+  const n = { b: 3 };
+  const o: O = { v: { a: 2, ...n }, list: [{ a: 1, ...n }, { a: 2 }], s: "s" };
+  console.log(o);
+  o.v = { a: 7 };
+  o.v.a++;
+  o.list[0].a = 4;
+  console.log(o, JSON.stringify(o.list));
+}
+
+t2();
+
+function t3(): void {
+  // A `let`, given another object later, and a conditional.
+  type A = { a: number };
+  const n = { b: 3 };
+  const known: A = { a: 1 };
+  let x: A = { a: 2, ...n };
+  console.log(x);
+  x.a = 5;
+  console.log(x);
+  x = known;
+  x.a++;
+  console.log(x, known, x === known);
+  const k = [1].length;
+  let y: A = k > 0 ? { a: 2, ...n } : { a: 3 };
+  console.log(y);
+  y = { a: 4 };
+  console.log(y);
+}
+
+t3();
+
+function t4(): void {
+  // What the type says of the literal still holds: `kind`, a function's parameter.
+  type T = { kind: "x" | "y"; f: (n: number) => number; o?: string };
+  const n = { extra: true, o: "o" };
+  const t: T = { kind: "x", f: (n) => n + 1, ...n };
+  console.log(t.f(1), Object.keys(t), t.o);
+  const g = (): void => {
+    t.kind = "y";
+  };
+  g();
+  console.log(t.kind, JSON.stringify(t));
+}
+
+t4();
+
+interface I {
+  a: number;
+  m: string;
+}
+
+function t5(): void {
+  // An interface; the rest of a destructuring, a spread and an `any` have it too.
+  const n = { b: [1], m: "over" };
+  const i: I = { a: 1, m: "first", ...n };
+  console.log(i);
+  const { a, ...rest } = i;
+  console.log(a, rest);
+  const c = { ...i, z: 1 };
+  console.log(c);
+  const u: any = i;
+  console.log(u.b, "b" in i);
+}
+
+t5();
+
+function t6(): void {
+  // `null`, `undefined`, `Readonly`, `Partial`, a readonly array.
+  type A = { a: number };
+  const n = { b: 3 };
+  let z: A | null = { a: 2, ...n };
+  console.log(z);
+  z = null;
+  console.log(z);
+  const w: A | undefined = { a: 2, ...n };
+  console.log(w);
+  const r: Readonly<A> = { a: 1, ...n };
+  console.log(r);
+  const p: Partial<A> = { ...n };
+  console.log(p);
+  const as: readonly A[] = [{ a: 1, ...n }];
+  console.log(as);
+}
+
+t6();
+
+// In a function, captured.
+function f(k: number): void {
+  type A = { a: number };
+  const n = { b: k };
+  const x: A = { a: 2, ...n };
+  const show = (): void => console.log(x);
+  show();
+  x.a = 3;
+  show();
+}
+
+f(1);
+f(2);

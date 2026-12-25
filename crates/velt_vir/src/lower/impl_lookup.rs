@@ -7,7 +7,7 @@
 //! sema's), so a lookup's answer does not depend on which lookups are running and is
 //! remembered (`Cx::ext_memo`).
 
-use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::ice;
 
@@ -26,13 +26,51 @@ pub(super) struct Fit {
 impl super::Cx<'_> {
     /// The impl of `iface<iargs>` for concrete `ty` (or a base class of it): its index.
     pub(super) fn find_impl(&mut self, iface: DefId, iargs: &[TyId], ty: TyId) -> u32 {
-        match self.impl_for(iface, Some(iargs), ty) {
-            Some(f) => f.index,
+        let found = self.impl_for(iface, Some(iargs), ty);
+        match found
+            .map(|f| f.index)
+            .or_else(|| self.impl_by_fields(iface, iargs, ty))
+        {
+            Some(index) => index,
             None => ice(format_args!(
                 "no impl of interface for type `{}`",
                 self.type_name(ty)
             )),
         }
+    }
+
+    /// The impl of `iface` for `ty` at arguments that differ from `iargs` only where no field
+    /// mentions them (`X` of `interface Tag<X> { n: number }`): it reads and writes the same
+    /// fields, and sema makes only one (synth_ifaces/implied.rs).
+    fn impl_by_fields(&mut self, iface: DefId, iargs: &[TyId], ty: TyId) -> Option<u32> {
+        let hir::Def::Interface(def) = self.hir.def(iface) else {
+            return None;
+        };
+        // Methods come before the fields' getters and setters (`<n>`, `<set n>`).
+        if (def.methods.first()).is_some_and(|m| !m.name.starts_with('<')) {
+            return None;
+        }
+        let used: Vec<usize> = (0..iargs.len())
+            .filter(|&k| (def.fields.iter()).any(|f| self.mentions_param(f.ty, k as u32)))
+            .collect();
+        let impls = self.impls_of(iface);
+        for cand in self.self_and_bases(ty) {
+            for &i in impls.iter() {
+                let Some(mut binds) = self.impl_shape(i, None, cand) else {
+                    continue;
+                };
+                let have = &self.hir.imp(i).iface_args;
+                let fits = |k: usize, binds: &mut _| {
+                    (have.get(k)).is_some_and(|&h| self.match_ty(h, iargs[k], binds))
+                };
+                if !self.hir.extension_impls().contains_key(&i)
+                    && used.iter().all(|&k| fits(k, &mut binds))
+                {
+                    return Some(i);
+                }
+            }
+        }
+        None
     }
 
     /// Does interface value type `ty` have an impl of `iface<iargs>` of its own: one that

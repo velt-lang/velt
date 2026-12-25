@@ -1,0 +1,4 @@
+action: swap
+jit get /: two,a longer state kept
+exe get /: two,a longer state new
+exe get /mark: two,a longer state kept

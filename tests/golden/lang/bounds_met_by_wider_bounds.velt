@@ -1,0 +1,130 @@
+// A type parameter meets a narrower bound by its own wider one (#6910): of an object type, an
+// interface or a class, through helpers, generic classes and field initializers.
+interface HasId {
+  id: number;
+}
+interface User {
+  id: number;
+  name: string;
+}
+function idOf<T extends { id: number }>(t: T): number {
+  return t.id;
+}
+function first<T extends HasId>(ts: T[]): number {
+  return ts.map((t) => idOf(t))[0];
+}
+function label<T extends { id: number; name: string }>(t: T): string {
+  return `${idOf(t)}${t.name}${first([t, t])}`;
+}
+function user<T extends User>(u: T): string {
+  return label(u) + idOf<T>(u);
+}
+console.log(label({ id: 1, name: "a", more: true }), user({ id: 2, name: "b" }));
+
+// Classes, accessors, unions and interface values.
+class Row {
+  constructor(public id: number, public name = "row") {}
+}
+class Wide extends Row {
+  extra = [1];
+}
+class Lazy implements User {
+  get id(): number {
+    return 40;
+  }
+  get name(): string {
+    return "lazy";
+  }
+}
+function ids<T extends Row>(rows: T[]): number[] {
+  return rows.map((r) => idOf(r));
+}
+type Shape = { kind: "a"; id: number; name: string } | { kind: "b"; id: number; name: string; r: number };
+const shapes: Shape[] = [{ kind: "a", id: 5, name: "x" }, { kind: "b", id: 6, name: "y", r: 1 }];
+const held: User = { id: 8, name: "held" };
+console.log(ids([new Wide(3), new Wide(4)]), user(new Lazy()), user(new Row(7)), user(held), shapes.map((s) => label(s)));
+
+// Writes through the narrower bound reach the object.
+class Counter {
+  hits = 5;
+  name = "c";
+}
+function bump<T extends { hits: number }>(t: T): T {
+  t.hits++;
+  return t;
+}
+function twice<T extends { hits: number; name: string }>(t: T): T {
+  bump(t).hits += 10;
+  return bump(t);
+}
+const o = { name: "o", hits: 1 };
+console.log(twice(o) === o, o, twice(new Counter()));
+
+// A field that is a function, written in both bounds, and what it throws.
+function log<T extends { log: (s: string) => void }>(t: T, s: string): void {
+  t.log(s);
+}
+function hello<T extends { log: (s: string) => void; name: string }>(t: T): void {
+  log(t, t.name);
+}
+hello({ name: "n", log: (s: string) => console.log("log " + s) });
+try {
+  hello({
+    name: "bad",
+    log: (s: string) => {
+      throw new RangeError(s);
+    },
+  });
+} catch (e) {
+  console.log(String(e));
+}
+
+// An array for a read-only one; bounds with type parameters of their own.
+function count<T extends { items: readonly number[] }>(t: T): number {
+  return t.items.length;
+}
+function push<T extends { items: number[]; by: number }>(t: T): number {
+  t.items.push(t.by);
+  return count(t);
+}
+function value<V, T extends { v: V }>(t: T): V {
+  return t.v;
+}
+function both<U, T extends { v: U; w: U }>(t: T): U[] {
+  return [value<U, T>(t), t.w];
+}
+console.log(push({ items: [1, 2], by: 3 }), both<string, { v: string; w: string }>({ v: "v", w: "w" }));
+
+// A generic class made with the wider parameter, also where a field is declared (#1544).
+class Store<T extends HasId> {
+  #all = new Map<number, T>();
+  put(...ts: T[]): this {
+    for (const t of ts) this.#all.set(t.id, t);
+    return this;
+  }
+  *[Symbol.iterator](): Generator<T> {
+    yield* this.#all.values();
+  }
+}
+class Cache<T extends { id: number; ttl: number }> {
+  private store = new Store<T>();
+  add(t: T): this {
+    this.store.put(t);
+    return this;
+  }
+  live(min: number): T[] {
+    return [...this.store].filter((t) => t.ttl > min);
+  }
+}
+const cache = new Cache<{ id: number; ttl: number; v: string }>().add({ id: 1, ttl: 5, v: "a" }).add({ id: 2, ttl: 50, v: "b" });
+console.log(cache.live(10), cache.live(0).length);
+
+// In async functions, generators and closures.
+async function load<T extends User>(us: T[]): Promise<number[]> {
+  return Promise.all(us.map(async (u) => idOf(u)));
+}
+function* names<T extends User>(us: T[]): Generator<string> {
+  const f = (u: T): string => label(u);
+  for (const u of us) yield f(u);
+}
+console.log(await load([new Row(1), new Row(2)]), [...names([{ id: 9, name: "z" }])]);

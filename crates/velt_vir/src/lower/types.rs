@@ -258,7 +258,7 @@ impl<'h> Cx<'h> {
     }
 
     /// Sema's anonymous def with exactly these (concrete) fields, if lowering sees one.
-    fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
+    pub(super) fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
         self.hir.anon_shapes().get(key).copied()
     }
 
@@ -602,7 +602,10 @@ impl<'h> Cx<'h> {
             // edits either (`velt dev` compares layouts across versions by name).
             _ => return self.type_key(t),
         };
-        match full.rfind([':', '.', '/']) {
+        // An object type without a name is spelled by its fields: cut at the last `:` it would share
+        // its name with every other that ends alike, and `velt dev` take one for the other.
+        let spelled = full.contains('{');
+        match full.rfind([':', '.', '/']).filter(|_| !spelled) {
             Some(i) => full[i + 1..].to_string(),
             None => full,
         }

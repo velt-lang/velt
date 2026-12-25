@@ -33,6 +33,7 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::array_view::{ViewFlush, ViewSync};
+use super::array_view_index::Reach;
 use super::boxing::Boxing;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
@@ -182,7 +183,7 @@ impl FnLower<'_, '_> {
         let mark = self.view_writes_mark();
         self.target_barrier(bp, bty);
         if self.cx.tuple_view(bty) {
-            self.view_write_at(mark, bty, cint(i128::from(index), Ty::U64));
+            self.view_write_at(Reach::Through(mark), bty, cint(i128::from(index), Ty::U64));
         }
     }
 
@@ -412,7 +413,7 @@ impl FnLower<'_, '_> {
     pub(super) fn tuple_view_flush(&mut self, bx: Operand, t: TyId, what: &ViewFlush) {
         let n = self.tuple_elems(t).len();
         let slots: Vec<usize> = match what {
-            ViewFlush::Slots(at) => at
+            ViewFlush::Slots(at) | ViewFlush::Stored(at) => at
                 .iter()
                 .filter_map(|o| match o {
                     Operand::Const(Const::Int(i), _) => Some(*i as usize),

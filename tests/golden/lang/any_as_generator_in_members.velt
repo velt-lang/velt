@@ -1,0 +1,134 @@
+// A generator that throws, held in an object as `any`, where the object is cast to an object type
+// or an interface: in a field, in a list, and as the result of a method, of literals that throw
+// different errors.
+class Gone extends Error {
+  code: number = 410;
+}
+
+interface Stream<T> {
+  readonly body: AsyncGenerator<T>;
+  cancel(): void;
+}
+
+interface Client {
+  open(path: string): Stream<string>;
+  events(n: number): AsyncGenerator<{ id: number }>;
+}
+
+interface Pages {
+  first: Generator<string>;
+  rest: Generator<string>[];
+  n: number;
+}
+
+interface Runner {
+  run(n: number): Generator<string>;
+}
+
+async function* lines(path: string): AsyncGenerator<string> {
+  try {
+    yield path + " 1";
+    if (path === "/bad") {
+      throw new Gone(path);
+    }
+    yield path + " 2";
+  } finally {
+    console.log("closed", path);
+  }
+}
+
+const made: any = {
+  open(path: string) {
+    return {
+      body: lines(path),
+      cancel() {
+        console.log("cancel", path);
+      },
+    };
+  },
+  async *events(n: number) {
+    for (let i = 0; i < n; i++) {
+      if (i === 2) {
+        throw new RangeError("event " + i);
+      }
+      yield { id: i };
+    }
+  },
+};
+const client = made as Client;
+const good = client.open("/good");
+for await (const l of good.body) {
+  console.log(l);
+}
+good.cancel();
+try {
+  for await (const l of client.open("/bad").body) {
+    console.log(l);
+  }
+} catch (e) {
+  console.log(e instanceof Gone, (e as Gone).code, (e as Error).message);
+}
+for await (const l of client.open("/left").body) {
+  console.log(l);
+  break;
+}
+try {
+  for await (const e of client.events(3)) {
+    console.log(e.id);
+  }
+} catch (e) {
+  console.log(e instanceof RangeError, (e as Error).message);
+}
+
+function* page(n: number): Generator<string> {
+  yield "page " + n;
+  if (n > 2) {
+    throw new Gone("page " + n);
+  }
+}
+
+const book: any = { first: page(1), rest: [page(2), page(3)], n: 3 };
+const pages = book as Pages;
+for (const s of pages.first) {
+  console.log(s, pages.n);
+}
+for (const p of pages.rest) {
+  try {
+    for (const s of p) {
+      console.log(s);
+    }
+  } catch (e) {
+    console.log((e as Error).message, "gone");
+  }
+}
+
+// One interface, two literals: each throws its own error through it.
+const a: any = {
+  *run(n: number): Generator<string> {
+    yield "a" + n;
+    if (n > 1) {
+      throw new Gone("a");
+    }
+  },
+};
+const b: any = {
+  *run(n: number): Generator<string> {
+    yield "b" + n;
+    if (n > 1) {
+      throw new RangeError("b");
+    }
+  },
+};
+for (const x of [a, b]) {
+  const r = x as Runner;
+  for (const s of r.run(1)) {
+    console.log(s);
+  }
+  try {
+    for (const s of r.run(2)) {
+      console.log(s);
+    }
+  } catch (e) {
+    console.log(e instanceof Gone, e instanceof RangeError, (e as Error).message);
+  }
+}

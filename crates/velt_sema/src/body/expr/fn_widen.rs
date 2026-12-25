@@ -61,10 +61,13 @@ impl FnCx<'_, '_> {
                 &shorthand
             }
         };
-        if !matches!(e.kind, ast::ExprKind::Ident(_)) {
-            return None;
+        match &e.kind {
+            ast::ExprKind::Ident(_) => self.adapted_fn_value(e, exp),
+            ast::ExprKind::Member { .. } if self.frameless() => {
+                self.frameless_result_widened(e, exp)
+            }
+            _ => None,
         }
-        self.adapted_fn_value(e, exp)
     }
 
     /// `h`, a function, as the function type `exp` whose parameters convert to its own and
@@ -78,14 +81,21 @@ impl FnCx<'_, '_> {
         if self.frameless() || !self.fn_widens(h.ty, exp, true) {
             return Err(h);
         }
+        // Its result or a parameter holding the same two types converts only as it is.
+        if !self.cx.wraps_fn(h.ty, exp) {
+            return Err(h);
+        }
         // Checked as a trial: what doesn't convert is reported by the wrapper's check, rolled
         // back to the mismatch the caller reports.
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
         let keep = h.clone();
         let (from, span, exact) = (h.ty, h.span, self.exact_fn(&h));
-        match self.adapt_fn(h, exp) {
-            Ok(w) if !mark.own_failed(self.cx) && w.ty == exp => {
+        let made = self.adapt_fn(h, exp);
+        let fits = matches!(&made, Ok(w) if !mark.own_failed(self.cx) && w.ty == exp);
+        self.cx.wrapped_fn(fits);
+        match made {
+            Ok(w) if fits => {
                 // A rest parameter taking only `exp`'s arguments hides the others; a function
                 // taking fewer parameters is widened (`crate::fn_hiding`).
                 if matches!(self.cx.ty.kind(from), TyKind::FnPtr { rest: true, .. })
@@ -357,7 +367,13 @@ impl FnCx<'_, '_> {
         arg: &ast::Expr,
         exp: TyId,
     ) -> Option<hir::Expr> {
-        if !self.frameless() || !matches!(arg.kind, ast::ExprKind::Ident(_)) {
+        if !self.frameless() {
+            return None;
+        }
+        if let Some(h) = self.frameless_result_widened(arg, exp) {
+            return Some(h);
+        }
+        if !matches!(arg.kind, ast::ExprKind::Ident(_)) {
             return None;
         }
         let fn_ty = self.cx.ty.core(exp).unwrap_or(exp);
@@ -427,6 +443,69 @@ impl FnCx<'_, '_> {
         Some(self.wrapped_constant(arg, fn_ty, w))
     }
 
+    /// Where no frame holds a hidden local: a function that a constant or a member holds (`{ handler:
+    /// api.load }`), whose result is one of the union `exp` returns, converted in a body
+    /// ([`Self::converted_in_body`]).
+    fn frameless_result_widened(&mut self, arg: &ast::Expr, exp: TyId) -> Option<hir::Expr> {
+        let held = match &arg.kind {
+            ast::ExprKind::Ident(_) => self.names_module_constant(arg),
+            _ => super::callback::is_name(arg) && self.named_fn_sig(arg, false).is_none(),
+        };
+        let fn_ty = self.cx.ty.core(exp).unwrap_or(exp);
+        let (
+            true,
+            TyKind::FnPtr {
+                params, ret, rest, ..
+            },
+        ) = (held, self.cx.ty.kind(fn_ty).clone())
+        else {
+            return None;
+        };
+        // What a method throws is not known here: what the function given does.
+        let unknown = |t: &TyId| self.cx.ty.has_error(*t);
+        if params.iter().chain([&ret]).any(unknown) {
+            return None;
+        }
+        let mark = Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let have = self.expr(arg, None, crate::body::Want::Move).ty;
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        let TyKind::FnPtr {
+            ret: own, throws, ..
+        } = *self.cx.ty.kind(have)
+        else {
+            return None;
+        };
+        if self.cx.ty.has_error(own) || !self.result_widens(own, ret) {
+            return None;
+        }
+        let to = self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        });
+        let made = self.converted_in_body(arg, to)?;
+        // Only the constant itself is read again: a getter on the way to the member runs once.
+        // Not a class (`{ f: A.s }`) or a namespace, which are no values and are there before any.
+        let mut root = arg;
+        while let ast::ExprKind::Member { object, .. } = &root.kind {
+            root = object;
+        }
+        let value = match &root.kind {
+            ast::ExprKind::Ident(id) => {
+                let item = self.cx.lookup_item_at(self.module, &id.name, id.span);
+                matches!(item, Some(crate::ctx::Item::Def(d)) if self.cx.global(d).is_some())
+            }
+            _ => true,
+        };
+        Some(match value {
+            true => self.after_reading(root, made),
+            false => made,
+        })
+    }
+
     /// Does `arg` name a module-level value that is no function declaration (a `const`)?
     fn names_module_constant(&mut self, arg: &ast::Expr) -> bool {
         let ast::ExprKind::Ident(id) = &arg.kind else {
@@ -444,13 +523,18 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// A module constant `arg` converted to `exp`: `(() => arg)()`, the arrow typed `() => exp`,
-    /// so the conversion is made in its body, where a frame holds the hidden local, and the
-    /// value stands for the constant's function (`viaConst === typed`, as in Node, `hir::
-    /// Program::fn_wrappers`); `w`, the wrapper calling it by name, when the arrow doesn't
-    /// check. The constant is read where the value is made too, so a read before its
-    /// initializer runs is reported as for any other (`crate::module_state`, #4021).
+    /// A module constant `arg` converted to `exp` ([`Self::converted_in_body`]); `w`, the wrapper
+    /// calling it by name, when that doesn't check.
     fn wrapped_constant(&mut self, arg: &ast::Expr, exp: TyId, w: hir::Expr) -> hir::Expr {
+        let value = self.converted_in_body(arg, exp).unwrap_or(w);
+        self.after_reading(arg, value)
+    }
+
+    /// The function `arg` names converted to `exp`: `(() => arg)()`, the arrow typed `() => exp`,
+    /// so the conversion is made in its body, where a frame holds the hidden local, and the
+    /// value stands for the function named (`viaConst === typed`, as in Node, `hir::
+    /// Program::fn_wrappers`). `None` when the arrow doesn't check.
+    fn converted_in_body(&mut self, arg: &ast::Expr, exp: TyId) -> Option<hir::Expr> {
         let span = arg.span;
         let thunk = ast::Expr {
             id: ast::NodeId(u32::MAX),
@@ -470,15 +554,19 @@ impl FnCx<'_, '_> {
             throws: self.cx.ty.never,
             rest: false,
         });
-        let made = self.widen_trial(exp, |s| {
+        self.widen_trial(exp, |s| {
             let c = s.closure(&thunk, Some(thunk_ty), false);
             let call = H::Call {
                 callee: hir::Callee::Indirect(Box::new(c)),
                 args: vec![],
             };
             s.mk(call, exp, span)
-        });
-        let value = made.unwrap_or(w);
+        })
+    }
+
+    /// `value`, made of the constant `arg`, which is read where the value is made too, so a read
+    /// before its initializer runs is reported as for any other (`crate::module_state`, #4021).
+    fn after_reading(&mut self, arg: &ast::Expr, value: hir::Expr) -> hir::Expr {
         let read = self.expr(arg, None, crate::body::Want::Move);
         let (ty, span) = (value.ty, value.span);
         let block = hir::Block {

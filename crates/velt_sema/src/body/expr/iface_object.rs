@@ -29,6 +29,7 @@ use crate::defs::ParamSig;
 use crate::hir::{self, DefId, ExprKind as H, ImplDef, PassMode, TyId, TyKind};
 
 /// How a literal property is written.
+#[derive(Clone, Copy)]
 pub(super) enum Written<'e> {
     /// `k: v`, or `{ k }` (`None`).
     Value(Option<&'e ast::Expr>),
@@ -294,6 +295,7 @@ impl FnCx<'_, '_> {
                             continue;
                         }
                         let g = self.method_generic_type(&raw, n_iface, &iargs, key.span);
+                        self.note_literal_params(&raw.params, v);
                         let h = self.prop_value(&key, v, Some(g), false);
                         let h = self.coerce(h, g);
                         // Its own written parameter types take what the interface's do.
@@ -313,6 +315,7 @@ impl FnCx<'_, '_> {
                         let params = m.params.iter().map(|p| p.ty).collect();
                         exp = self.fn_type_rest(params, m.ret, Some(t), m.rest);
                     }
+                    self.note_literal_params(&m.params.clone(), v);
                     let (h, this) = match v {
                         Some(v) => self.slot_fn(v, exp, (iface, slot), dyn_ty),
                         None => (self.slot_shorthand(&key, exp, (iface, slot)), false),
@@ -362,6 +365,9 @@ impl FnCx<'_, '_> {
                 }
             }
             this_values.resize(values.len(), takes);
+            let stored = values.last().filter(|_| takes && ok).map(|v| v.1.ty);
+            values.extend(stored.and_then(|t| self.receiver_member(&key.name, w, t)));
+            this_values.resize(values.len(), false);
         }
         // An optional field given only a setter reads as `undefined` (#4000).
         let at = (iface, dyn_ty, n_methods);
@@ -404,8 +410,10 @@ impl FnCx<'_, '_> {
             }
             if *optional {
                 let index = values.len() as u32;
+                let absent = crate::field_inference::any_partial_converted(self.cx);
                 // `b?: unknown` left out: the dynamic `undefined`, as in any object literal.
                 let nothing = match self.cx.dynamic(*ty) {
+                    _ if absent => self.intrinsic(hir::Intrinsic::FieldAbsent, vec![], *ty, span),
                     Some(_) => self.dynamic_nothing(hir::Nothing::Undefined, *ty, span),
                     None => self.mk(H::Lit(hir::Lit::Null), *ty, span),
                 };
@@ -480,18 +488,29 @@ impl FnCx<'_, '_> {
             .iter()
             .map(|(n, h, _)| (n.clone(), norm(self.cx, h.ty)))
             .collect();
-        let d =
-            self.cx
-                .hidden_struct_def(&format!("{iname} literal"), &field_tys, ps.len(), module);
+        let niargs: Vec<TyId> = iargs.iter().map(|a| norm(self.cx, *a)).collect();
+        // Methods using `this` get the object itself, so it is an object (a class instance).
+        let kind = match values.iter().any(|v| v.2) {
+            true => hir::AdtKind::Class,
+            false => hir::AdtKind::Struct,
+        };
+        let name = format!("{iname} literal");
+        let around = self.cx.make_again(&crate::body::made_again::Shape {
+            name: &name,
+            module,
+            generics: ps.len(),
+            fields: &field_tys,
+            kind,
+            iface,
+            iface_args: &niargs,
+        });
+        let d = (self.cx).hidden_struct_def(&name, &field_tys, ps.len(), module);
         self.cx.literal_structs.insert(d);
         (method_sites.into_iter()).for_each(|(i, at)| self.cx.note_method_field_site(d, i, at));
-        // Methods using `this` get the object itself, so it is an object (a class instance).
-        if values.iter().any(|v| v.2) {
-            self.cx.adt_mut(d).kind = hir::AdtKind::Class;
-        }
+        self.cx.adt_mut(d).kind = kind;
+        self.absent_apart((iface, d), &slots, methods.len());
         let own: Vec<TyId> = (0..ps.len() as u32).map(|i| self.cx.ty.param(i)).collect();
         let self_ty = self.cx.ty.intern(TyKind::Adt(d, own));
-        let niargs: Vec<TyId> = iargs.iter().map(|a| norm(self.cx, *a)).collect();
         // The struct implements the interface, and so the interfaces it extends: what an
         // inherited method throws (`next(): … throws E` of `Iterator<T, E>` in an
         // `IterableIterator<T>`) is read in the struct's terms (`throws/groups.rs`).
@@ -504,7 +523,7 @@ impl FnCx<'_, '_> {
         let host = Host::adt(self.cx, d);
         // The implementation pushed below, through which a method using `this` gets the object
         // as an interface value.
-        let impl_index = self.cx.impls.len() as u32;
+        let impl_index = self.cx.literal_impl();
         let dyn_self = self.cx.ty.intern(TyKind::Dyn(iface, niargs.clone()));
         let takes: Vec<bool> = values.iter().map(|v| v.2).collect();
         let this_of = |j: u32| takes[j as usize].then_some((dyn_self, impl_index));
@@ -645,19 +664,20 @@ impl FnCx<'_, '_> {
             };
             impl_methods.push(def);
         }
-        self.cx.impls.push(ImplDef {
+        assert_eq!(
+            impl_index,
+            self.cx.literal_impl(),
+            "ICE: the implementation of an object literal moved"
+        );
+        self.cx.push_literal_impl(ImplDef {
             ty: self_ty,
             generics: ps.len() as u32,
             iface,
             iface_args: niargs,
             methods: impl_methods,
         });
-        assert_eq!(
-            impl_index,
-            self.cx.impls.len() as u32 - 1,
-            "ICE: the implementation of an object literal moved"
-        );
         self.cx.note_setters(impl_index, setters);
+        self.cx.made_again(around);
         // The dispatch groups gain the new methods (`throws/groups.rs`): built again on next use.
         self.cx.groups = None;
         let type_args: Vec<TyId> = ps.iter().map(|p| self.cx.ty.param(*p)).collect();
@@ -690,7 +710,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `fn_type`, ending in a rest parameter when `rest`.
-    fn fn_type_rest(
+    pub(super) fn fn_type_rest(
         &mut self,
         params: Vec<TyId>,
         ret: TyId,
@@ -726,28 +746,9 @@ impl FnCx<'_, '_> {
     }
 
     /// The result type of a function value of type `t` (`None` if it is no function).
-    fn fn_ret(&self, t: TyId) -> Option<TyId> {
+    pub(super) fn fn_ret(&self, t: TyId) -> Option<TyId> {
         match self.cx.ty.kind(t) {
             TyKind::FnPtr { ret, .. } => Some(*ret),
-            _ => None,
-        }
-    }
-
-    /// The result type of the function value of type `fn_ty` filling slot `slot` of `iface`,
-    /// and what its promise rejects with, when the slot's method returns a promise (it is
-    /// implemented by async methods, `throws/groups.rs` `Group::promise`, whose promises reject
-    /// with what the group's members throw) and the value returns one.
-    fn async_slot_rejection(
-        &mut self,
-        iface: DefId,
-        slot: usize,
-        fn_ty: TyId,
-    ) -> Option<(TyId, TyId)> {
-        let declared = self.cx.iface(iface)?.methods.get(slot)?.ret;
-        self.cx.ty.promise_payload(declared)?;
-        let ret = self.fn_ret(fn_ty)?;
-        match self.cx.ty.kind(ret) {
-            TyKind::Promise(_, e) => Some((ret, *e)),
             _ => None,
         }
     }

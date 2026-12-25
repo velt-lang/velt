@@ -1,0 +1,164 @@
+// check: no leaks
+// A `const` or `let` that reads a field after something cleared it holds what is there, as in
+// Node, though the type still says a string (#6847, #6848).
+type Box = { v: number };
+type Holder = { l: Box | null; t: { s?: string } };
+
+class Session {
+  user: string | null = null;
+  visits?: number;
+  box: Box | null = null;
+
+  logout(): void {
+    this.user = null;
+    this.visits = undefined;
+    this.box = null;
+  }
+
+  touch(): void {}
+
+  assigned(): void {
+    this.user = "ann";
+    this.visits = 1;
+    this.logout();
+    const u = this.user;
+    const n = this.visits;
+    console.log("assigned", u, n, u === null, n ?? 7, `${u}`, typeof u);
+  }
+
+  tested(): void {
+    this.user = "bob";
+    if (this.user !== null) {
+      this.logout();
+      let u = this.user;
+      console.log("tested", u);
+      u = "carl";
+      console.log(u, u.length);
+    }
+  }
+
+  kept(): void {
+    this.user = "dora";
+    this.box = { v: 4 };
+    this.touch();
+    const u = this.user;
+    const b = this.box;
+    const again = u;
+    const o = { u, b };
+    const list = [u, "x"];
+    const f = () => u.length + b.v;
+    b.v++;
+    console.log(
+      "kept",
+      u.length,
+      u.toUpperCase(),
+      b.v,
+      again.length,
+      o.u.length,
+      o.b.v,
+      list.join(),
+      f(),
+    );
+  }
+
+  // `typeof u` in a type is what the test left, as in TypeScript.
+  typed(): void {
+    this.user = "lea";
+    this.box = { v: 6 };
+    this.touch();
+    const u = this.user;
+    const b = this.box;
+    const w: typeof u = "bobby";
+    const list: typeof u[] = [u, w];
+    const len = (x: typeof u): number => x.length;
+    const key: keyof typeof b = "v";
+    const inner = (): number => {
+      const z: typeof b = { v: 1 };
+      return z.v + b[key];
+    };
+    console.log("typed", w.length, list[0].length, len(u), inner());
+  }
+
+  otherName(): void {
+    const me = this;
+    this.user = "eve";
+    me.user = null;
+    const u = this.user;
+    console.log("other name", u);
+  }
+
+  counted(): void {
+    this.user = "kim";
+    this.touch();
+    let u = this.user;
+    const add = () => {
+      u = u + "!";
+    };
+    add();
+    console.log("counted", u.length);
+  }
+
+  async waited(): Promise<void> {
+    this.user = "gus";
+    const later = (async () => {
+      await null;
+      this.logout();
+    })();
+    await later;
+    const u = this.user;
+    console.log("waited", u);
+  }
+
+  looped(): void {
+    this.user = "hal";
+    for (let i = 0; i < 2; i++) {
+      const u = this.user;
+      console.log("looped", u);
+      this.user = "ida";
+      this.logout();
+    }
+  }
+}
+
+function clear(o: Holder): void {
+  o.l = null;
+  o.t.s = undefined;
+}
+
+function given(o: Holder): void {
+  o.l = { v: 2 };
+  o.t.s ??= "deep";
+  clear(o);
+  const n = o.l;
+  const s = o.t.s;
+  const m = n;
+  console.log("given", n, s, m === null, s === undefined);
+}
+
+function shown(x: string | null): string {
+  return x === null ? "none" : x;
+}
+
+const s = new Session();
+s.assigned();
+s.tested();
+s.kept();
+s.typed();
+s.otherName();
+s.counted();
+await s.waited();
+s.looped();
+given({ l: null, t: {} });
+
+const top: Holder = { l: null, t: {} };
+const drop = (): void => {
+  top.l = null;
+};
+top.l = { v: 9 };
+drop();
+const l = top.l;
+console.log("arrow", l);
+s.user = "jo";
+s.logout();
+const j = s.user;
+console.log("passed on", shown(j));

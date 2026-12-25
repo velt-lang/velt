@@ -41,7 +41,8 @@ pub(in crate::lower) const SLOT_VALUE_HASH: i128 = -7;
 
 /// A class's own trace glue (`Glue::ObjTrace`), in its class table only, which never holds
 /// `SLOT_VALUE_EQ` (glue/trace_dyn.rs): in a program with weak references, for a class that
-/// refers to something the trace glue visits; 0 otherwise.
+/// refers to something the trace glue visits; 0 otherwise. For a class the cycle collector tracks,
+/// its descriptor (glue/cycle_desc.rs), whose first word is that glue.
 pub(in crate::lower) const SLOT_TRACE: i128 = -8;
 
 /// A class's `Glue::ObjDropDisposed`, in its class table only, which never holds
@@ -99,8 +100,50 @@ impl Cx<'_> {
         }
     }
 
+    /// The address of the `any` table of `ty`, for code that only compares a value's descriptor with
+    /// it (`v as View`). Where no value of the type itself is held as `any` the program has no such
+    /// table, only an empty static no descriptor is, and none of the functions its slots hold.
+    pub(in crate::lower) fn table_mark(&mut self, ty: TyId) -> StaticId {
+        let key = VtableKey::Impl(self.hir.any_impl().unwrap_or(0), ty);
+        let own = match self.kind(ty) {
+            TyKind::Adt(d, _) => !velt_common::std_modules::is_std(&self.adt_def(d).name),
+            _ => false,
+        };
+        // A later `velt dev` version may hold one.
+        if !own || self.glue_slots.keep_all {
+            return self.vtable_compared(key);
+        }
+        record::named("table mark", || ty.say());
+        // Its objects are counted where the ones held as `any` are, as the table's glue has them.
+        let any = self.any_ty();
+        self.note_dyn_identity(any, ty);
+        let made = (self.lay.vtables.get(&key)).or_else(|| self.lay.marks.get(&ty));
+        if let Some(&s) = made {
+            return s;
+        }
+        self.statics.push(StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            ..Default::default()
+        });
+        let id = StaticId(self.statics.len() as u32 - 1);
+        self.lay.marks.insert(ty, id);
+        id
+    }
+
     /// The table for `key` (built once).
     pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
+        if let VtableKey::Impl(index, ty) = key {
+            if self.is_any_impl(index) {
+                self.note_dyn_held(ty);
+            }
+        }
+        self.vtable_compared(key)
+    }
+
+    /// [`Self::vtable`] for code that only compares a value's descriptor with it (`x as any[]`),
+    /// which makes no dynamic value hold one.
+    pub(in crate::lower) fn vtable_compared(&mut self, key: VtableKey) -> StaticId {
         record::named("table", || key.say());
         if let Some(&s) = self.lay.vtables.get(&key) {
             return s;
@@ -219,9 +262,18 @@ impl Cx<'_> {
             Some(_) => n.max(super::super::any::SLOT_TAG + HIDDEN + 1),
             None => n,
         };
-        // The weak slot of every `any` table when `object` is a weak key (weak_object.rs).
+        // The slot of the accessors, null in a table without them (any_receiver.rs).
+        let any = tag.is_some() || matches!(key, VtableKey::Nothing(_));
+        let n = match any && self.asks_accessors() {
+            true => n.max(super::super::any_receiver::SLOT_LENGTHS + HIDDEN + 1),
+            false => n,
+        };
+        // The weak slot of every `any` table when `object` is a weak key, or when a cycle collection
+        // looks into dynamic values (weak_object.rs).
         let weak = match key {
-            VtableKey::Impl(index, ty) if self.is_any_impl(index) && self.weak_object() => {
+            VtableKey::Impl(index, ty)
+                if self.is_any_impl(index) && (self.weak_object() || self.traces_any()) =>
+            {
                 Some(self.weak_slot(ty))
             }
             _ => None,
@@ -246,18 +298,40 @@ impl Cx<'_> {
             let word = tag | self.any_tag_extra(ty);
             bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
         }
-        if let Some(WeakSlot::Opaque) = weak {
-            let at = (8 * (slot_weak + HIDDEN)) as usize;
-            bytes[at..at + 8].copy_from_slice(&1u64.to_le_bytes());
+        if let (Some(_), VtableKey::Impl(_, ty), true) = (tag, key, self.asks_accessors()) {
+            let at = (8 * (super::super::any_receiver::SLOT_LENGTHS + HIDDEN)) as usize;
+            bytes[at..at + 8].copy_from_slice(&self.accessor_lengths(ty).to_le_bytes());
         }
-        self.statics.push(StaticData {
+        let word = match weak {
+            Some(WeakSlot::Opaque) => 1u64,
+            Some(WeakSlot::Table) => 2,
+            _ => 0,
+        };
+        if word != 0 {
+            let at = (8 * (slot_weak + HIDDEN)) as usize;
+            bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        let table = StaticData {
             bytes,
             align: 8,
             relocs,
             mutable: None,
             ..Default::default()
-        });
-        let id = StaticId(self.statics.len() as u32 - 1);
+        };
+        let marked = match key {
+            VtableKey::Impl(index, ty) if self.is_any_impl(index) => self.lay.marks.remove(&ty),
+            _ => None,
+        };
+        let id = match marked {
+            Some(id) => {
+                self.statics[id.0 as usize] = table;
+                id
+            }
+            None => {
+                self.statics.push(table);
+                StaticId(self.statics.len() as u32 - 1)
+            }
+        };
         self.lay.vtables.insert(key, id);
         match key {
             VtableKey::Class(cls) | VtableKey::Disposed(cls) => self.note_class_table(id, cls),
@@ -335,7 +409,8 @@ impl Cx<'_> {
             let f = self.func(Work::Glue(Glue::ObjToString, cls));
             entries.push((SLOT_TO_STRING, f));
         }
-        if self.has_weak() && self.exact_refers(cls) {
+        let tracked = self.tracked_class(cls);
+        if !tracked && (self.weak_graph() || self.collects_cycles()) && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
         let name = self.type_name(cls);
@@ -344,6 +419,9 @@ impl Cx<'_> {
             .map(|(slot, f)| (slot, Const::Func(f)))
             .collect();
         entries.push((SLOT_NAME, Const::Static(self.static_str_object(&name))));
+        if tracked {
+            entries.push((SLOT_TRACE, Const::Static(self.cycle_desc(cls))));
+        }
         entries
     }
 
@@ -521,5 +599,17 @@ impl FnLower<'_, '_> {
             proj: vec![Proj::Deref(Ty::Ptr)],
         };
         self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(entry)))
+    }
+
+    /// The integer in slot `slot` of `vtable`.
+    pub(in crate::lower) fn dispatch_word(&mut self, vtable: Operand, slot: i128) -> Operand {
+        let off = cint(8 * (slot + HIDDEN), Ty::U64);
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, vtable, off));
+        let pp = self.operand_place(p, Ty::Ptr);
+        let entry = Place {
+            local: pp.local,
+            proj: vec![Proj::Deref(Ty::U64)],
+        };
+        self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(entry)))
     }
 }

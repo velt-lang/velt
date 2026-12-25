@@ -96,7 +96,7 @@ impl Ctx<'_> {
             return Some(FnTypeSeeds::without_any_loose(seeds));
         }
         let at: Vec<Span> = (self.diags.iter())
-            .filter(|d| d.is_error())
+            .filter(|d| d.is_error() && !self.is_settled(d))
             .filter_map(|d| d.labels.first())
             .map(|l| l.span)
             .collect();
@@ -111,6 +111,12 @@ impl Ctx<'_> {
         crate::timings::mark("mark: any_calls started over without the flag");
         let from = (seeds.any_calls_tried == 0).then(|| (at, refused.clone()));
         Some(FnTypeSeeds::without_any_calls(seeds, from))
+    }
+
+    /// Do calls through `any` throw in this check, which none is turned off in?
+    pub(crate) fn any_calls_tell(&self) -> bool {
+        let seeds = &self.fn_sites.seeds;
+        self.any_calls_flagged() && !seeds.any_calls_off && seeds.any_calls_tried == 0
     }
 
     /// The functions that throw nothing in this check, in which no call through `any` does, and

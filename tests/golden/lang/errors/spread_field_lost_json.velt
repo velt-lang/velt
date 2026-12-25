@@ -1,0 +1,14 @@
+// `JSON.stringify` of the value itself, with no other look at its type in the program (#6344).
+interface A {
+  a: number;
+}
+const n = { a: 2, b: 3 };
+function made(): A {
+  return { ...n };
+}
+console.log(JSON.stringify(made()));
+function text(o: A): string {
+  return JSON.stringify(o);
+}
+console.log(text({ ...n }));
+console.log(JSON.stringify({ ...n } as A));

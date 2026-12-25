@@ -1,0 +1,3 @@
+action: start
+get /: one new 1
+get /mark: one kept 2

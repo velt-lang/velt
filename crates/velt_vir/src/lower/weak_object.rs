@@ -25,6 +25,9 @@
 //! (`Cx::any_table_entry`, as for a conversion to `any`), whose weak word says what the data
 //! pointer is. A `WeakRef` of an interface keeps the interface table, from which `deref()`
 //! rebuilds the interface value.
+//!
+//! A program whose cycles go through `any` values has the word too (`Cx::traces_any`), for the
+//! cycle collector: there it says only how to trace the object the data pointer leads to.
 
 use velt_sema::hir::{self, DefId, Nothing, TyId, TyKind};
 
@@ -41,6 +44,9 @@ pub(super) const SLOT_WEAK: i128 = 12;
 pub(in crate::lower) enum WeakSlot {
     No,
     Opaque,
+    /// The object's class is known at run time: its own table has its trace glue. Only where the
+    /// slot is read by cycle collections alone.
+    Table,
     Trace(Const),
 }
 
@@ -65,12 +71,21 @@ impl WeakUse {
 
 impl Cx<'_> {
     /// The weak slot of the `any` table of `t` (module docs).
+    ///
+    /// Where only a cycle collection reads it (`Cx::traces_any`), it is the trace glue of a counted
+    /// object, 1 for one that refers to nothing, or 2 for one of a tracked class with a table.
     pub(in crate::lower) fn weak_slot(&mut self, t: TyId) -> WeakSlot {
-        if !self.weak_keyable(t) {
+        let object = match self.weak_object() {
+            true => self.weak_keyable(t),
+            false => (self.is_class(t) || self.boxed(t)) && self.counted(t),
+        };
+        if !object {
             return WeakSlot::No;
         }
         if self.traceable(t) && self.object_refers(t) {
             WeakSlot::Trace(Const::Func(self.func(Work::Glue(Glue::Trace, t))))
+        } else if !self.weak_object() && !self.traceable(t) && self.tracked_class(t) {
+            WeakSlot::Table
         } else {
             WeakSlot::Opaque
         }
@@ -312,6 +327,9 @@ impl FnLower<'_, '_> {
         let (visit, boxed) = (self.new_block(), self.new_block());
         self.branch(held, visit, boxed);
         self.switch_to(visit);
+        if !self.cx.weak_object() {
+            self.visit_by_table(word.clone(), data.clone(), tv, done);
+        }
         let tf = self.weak_word_trace(word);
         self.call_visit(tv, data.clone(), tf);
         self.goto(done);
@@ -357,7 +375,7 @@ impl FnLower<'_, '_> {
 impl Cx<'_> {
     /// The function types a dynamic value may hold in a box of its own (`trace_dyn_fn`) whose
     /// environment the trace glue visits, sorted; found once per pass.
-    fn held_fns(&mut self) -> std::rc::Rc<[TyId]> {
+    pub(in crate::lower) fn held_fns(&mut self) -> std::rc::Rc<[TyId]> {
         crate::lower::record::answer("held_fns", (), || self.find_held_fns())
     }
 

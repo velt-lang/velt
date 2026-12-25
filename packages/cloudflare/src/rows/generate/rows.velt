@@ -1,0 +1,380 @@
+// cloudflare (internal): the generator of `rowsInto<T>` and `rowInto<T>` (rows/generated.velt), run
+// at compile time. For an object, a struct or a class it writes code that matches each column to
+// its field once per result, then reads each cell as its field's type:
+//
+// - numbers, `bool`, `string`, `u8[]` and types of fixed strings straight from the cell;
+// - `T | null` and `a?: T` the same, with NULL as `null`, or as the field left out;
+// - any other type through the JSON text of that cell alone (`jsonCell`).
+
+import { Field, InstanceRequest, Model, Output, Type } from "velt/generate";
+import { isBytes, isFloat, isHidden, isScalar, key, member, wordsOf } from "./fields";
+import { unreadable } from "./unreadable";
+
+/** How a field takes its column. */
+class Target {
+  field: Field;
+  /** The type of a cell that isn't NULL. */
+  type: Type;
+  /** What NULL gives: `null`, `undefined`, or "" when the field takes none. */
+  nothing: string;
+  /** Is the field left out of the object until a cell fills it? */
+  absent: bool;
+  /** Is it read before the object is built, since there is no empty value of its type to start with? */
+  first: bool;
+
+  constructor(out: Output, model: Model, owner: Type, f: Field) {
+    const t = model.type(f.type);
+    this.field = f;
+    this.type = t.kind == "option" ? model.type(t.args[0]) : t;
+    if (t.kind == "option") {
+      this.nothing = t.literal == "undefined" ? "undefined" : "null";
+    } else {
+      this.nothing = f.optional ? "undefined" : "";
+    }
+    // A class has all its fields from the start; an object's `a?: T` is a key it may lack.
+    this.absent = f.optional && owner.kind != "class";
+    this.first =
+      this.nothing.length == 0 &&
+      !isScalar(this.type) &&
+      !isBytes(model, this.type) &&
+      wordsOf(out, model, this.type).length == 0;
+  }
+}
+
+/** Is `t` read by column: an object, a struct or a class whose fields code outside it may set? */
+function byColumn(t: Type): bool {
+  if (!(t.kind == "object" || t.kind == "struct" || t.kind == "class")) {
+    return false;
+  }
+  if (t.dynamic || t.hasProperties || t.ctorAccess.length > 0) {
+    return false;
+  }
+  for (const f of t.fields) {
+    if (isHidden(f) || f.isPrivate || f.isGetter || f.stdPrivate || f.via >= 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The generator of `rowsInto<T>(src: D1Rows): T[]`. */
+export function rowsInto(req: InstanceRequest, out: Output): void {
+  const reader = new Reader(req, out);
+  if (reader.refuses()) {
+    return;
+  }
+  if (!byColumn(reader.row)) {
+    out.line(`return rowsAsJson<${reader.rowName}>(${reader.src});`);
+    return;
+  }
+  reader.columns();
+  out.line(`const rows: ${reader.rowName}[] = [];`);
+  out.line(`let row: i64 = 0;`);
+  out.line(`while (${reader.src}.next()) {`);
+  reader.read("row");
+  out.line(`rows.push(x);`);
+  out.line(`row++;`);
+  out.line(`}`);
+  out.line(`return rows;`);
+}
+
+/** The generator of `rowInto<T>(src: D1Rows): T`. */
+export function rowInto(req: InstanceRequest, out: Output): void {
+  const reader = new Reader(req, out);
+  if (reader.refuses()) {
+    return;
+  }
+  if (!byColumn(reader.row)) {
+    out.line(`return rowAsJson<${reader.rowName}>(${reader.src});`);
+    return;
+  }
+  reader.columns();
+  reader.read("-1");
+  out.line(`return x;`);
+}
+
+/** Writes the code that reads rows of one type by column. */
+class Reader {
+  out: Output;
+  model: Model;
+  row: Type;
+  rowName: string;
+  src: string;
+  targets: Target[] = [];
+
+  constructor(req: InstanceRequest, out: Output) {
+    this.out = out;
+    this.model = req.model;
+    this.row = req.model.type(req.args[0]);
+    this.rowName = out.typeName(req.args[0]);
+    this.src = req.params[0];
+    for (const f of this.row.fields) {
+      this.targets.push(new Target(out, req.model, this.row, f));
+    }
+  }
+
+  /** Reports what no row can be read into, at each call that asks for it: true when there is any. */
+  refuses(): bool {
+    const row = this.row;
+    if (!byColumn(row)) {
+      const what = unreadable(this.model, row.id);
+      if (what.length > 0) {
+        this.out.error(`a row cannot be read into ${what}`, -1);
+      }
+      return what.length > 0;
+    }
+    for (const t of this.targets) {
+      const direct =
+        isScalar(t.type) ||
+        isBytes(this.model, t.type) ||
+        wordsOf(this.out, this.model, t.type).length > 0;
+      const what = direct ? "" : unreadable(this.model, t.type.id);
+      if (what.length > 0) {
+        const at: [i64, string][] = t.field.at >= 0 ? [[t.field.at, "this field"]] : [];
+        this.out.error(
+          `a row cannot be read into \`${row.display}\`: no column can fill its field "${t.field.name}" with ${what}`,
+          -1,
+          at,
+        );
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Are the first 16 columns' fields kept in one word (`map`: 4 bits each, the field's index plus
+  // one, 0 for none), so that matching the columns allocates nothing?
+  private packed(): bool {
+    return this.targets.length <= 15;
+  }
+
+  /** The code before the first row: each column's field. */
+  columns(): void {
+    const out = this.out;
+    const src = this.src;
+    out.line(`const count = ${src}.columnCount();`);
+    if (this.packed()) {
+      out.line(`let map: i64 = 0;`);
+    }
+    out.line(`const fields: i64[] = [];`);
+    out.line(`for (let c: i64 = 0; c < count; c++) {`);
+    out.line(`let f: i64 = -1;`);
+    out.line(`switch (${src}.columnName(c)) {`);
+    for (let i: i64 = 0; i < (this.targets.length as i64); i++) {
+      out.line(`case ${out.literal(this.targets[i].field.name)}: f = ${i}; break;`);
+    }
+    out.line(`}`);
+    out.line(
+      this.packed()
+        ? `if (c < 16) { map = map | ((f + 1) << (c * 4)); } else { fields.push(f); }`
+        : `fields.push(f);`,
+    );
+    out.line(`}`);
+  }
+
+  /**
+   * The code that reads the current row into a new local `x`; `row` is the expression of its number
+   * in messages (-1: the only row). The object is built with its fields empty and each cell
+   * read into its field, except for the types without an empty value, read before it is built, and
+   * the fields that may be absent, set at the end when their cell gave a value.
+   */
+  read(row: string): void {
+    const out = this.out;
+    const n = this.targets.length as i64;
+    const firsts: i64[] = [];
+    const rest: i64[] = [];
+    for (let i: i64 = 0; i < n; i++) {
+      const t = this.targets[i];
+      if (t.first) {
+        firsts.push(i);
+        out.line(`let v${i}: ${out.typeName(t.field.type)} | null = null;`);
+      } else {
+        rest.push(i);
+        if (t.absent) {
+          out.line(`let v${i}: ${out.typeName(t.field.type)} | undefined = undefined;`);
+        } else if (t.nothing.length == 0) {
+          out.line(`let seen${i} = false;`);
+        }
+      }
+    }
+    this.cells(firsts, row);
+    const props: string[] = [];
+    for (let i: i64 = 0; i < n; i++) {
+      const t = this.targets[i];
+      const name = t.field.name;
+      if (t.first) {
+        out.line(`if (v${i} == null) { throw missingColumn(${out.literal(name)}, ${row}); }`);
+        props.push(`${key(out, name)}: v${i}`);
+      } else if (!t.absent) {
+        props.push(`${key(out, name)}: ${this.empty(t)}`);
+      }
+    }
+    const literal = `{ ${props.join(", ")} }`;
+    const made = this.row.kind == "object" ? literal : `__construct<${this.rowName}>(${literal})`;
+    out.line(`const x: ${this.rowName} = ${made};`);
+    this.cells(rest, row);
+    for (const i of rest) {
+      const t = this.targets[i];
+      if (t.absent) {
+        out.line(`if (v${i} !== undefined) { ${member(out, "x", t.field.name)} = v${i}; }`);
+      } else if (t.nothing.length == 0) {
+        const name = out.literal(t.field.name);
+        out.line(`if (!seen${i}) { throw missingColumn(${name}, ${row}); }`);
+      }
+    }
+  }
+
+  // What a field holds until its cell is read.
+  private empty(t: Target): string {
+    if (t.nothing.length > 0) {
+      return t.nothing;
+    }
+    if (t.type.kind == "number") {
+      return "0";
+    }
+    if (t.type.kind == "boolean") {
+      return "false";
+    }
+    if (t.type.kind == "string") {
+      return "\"\"";
+    }
+    const words = wordsOf(this.out, this.model, t.type);
+    return words.length > 0 ? words[0].value : "[]";
+  }
+
+  // The code that reads the cells of the fields `which`.
+  private cells(which: i64[], row: string): void {
+    if (which.length == 0) {
+      return;
+    }
+    const out = this.out;
+    out.line(`for (let c: i64 = 0; c < count; c++) {`);
+    out.line(
+      this.packed()
+        ? `const f: i64 = c < 16 ? ((map >> (c * 4)) & 15) - 1 : fields[c - 16];`
+        : `const f = fields[c];`,
+    );
+    let first = true;
+    for (const i of which) {
+      out.line(`${first ? "" : "} else "}if (f == ${i}) {`);
+      first = false;
+      this.cell(i, row);
+    }
+    out.line(`}`);
+    out.line(`}`);
+  }
+
+  // The code that reads column `c` into field `i`.
+  private cell(i: i64, row: string): void {
+    const out = this.out;
+    const t = this.targets[i];
+    const name = out.literal(t.field.name);
+    const into = t.first || t.absent ? `v${i}` : member(out, "x", t.field.name);
+    out.line(`const k = ${this.src}.kind(c);`);
+    if (t.nothing.length > 0) {
+      out.line(`if (k == NULL) {`);
+      out.line(`${into} = ${t.nothing};`);
+      out.line(`} else {`);
+    }
+    this.value(t, into, name, row);
+    if (t.nothing.length > 0) {
+      out.line(`}`);
+    } else if (!t.first) {
+      out.line(`seen${i} = true;`);
+    }
+  }
+
+  // The code that reads the cell in column `c`, of kind `k`, as `t`'s type and sets `into` to it.
+  private value(t: Target, into: string, name: string, row: string): void {
+    const out = this.out;
+    const src = this.src;
+    const type = t.type;
+    const wrong = (
+      expected: string,
+    ): string => `throw wrongCell(${name}, ${out.literal(expected)}, ${row});`;
+    if (type.kind == "number" && (isFloat(type))) {
+      const as = type.repr == "f64" ? "" : ` as ${type.repr}`;
+      out.line(`if (k == FLOAT) { ${into} = ${src}.float(c)${as}; }`);
+      out.line(`else if (k == INT) { ${into} = ${src}.int(c) as ${type.repr}; }`);
+      out.line(`else { ${wrong("number")} }`);
+    } else if (type.kind == "number") {
+      // An integer, also out of a float that is one exactly (D1 sends every number so); one out of range doesn't fit.
+      out.line(`let n: i64 = 0;`);
+      out.line(`let ok = k == INT;`);
+      out.line(`if (ok) { n = ${src}.int(c); }`);
+      out.line(`else if (k == FLOAT) {`);
+      out.line(`const r = ${src}.float(c);`);
+      out.line(`if (exactInteger(r)) { n = r as i64; ok = true; }`);
+      out.line(`}`);
+      const range = inRange(type.repr);
+      out.line(`if (!${range.length > 0 ? `(ok && ${range})` : "ok"}) { ${wrong(type.repr)} }`);
+      out.line(`${into} = ${type.repr == "i64" ? "n" : `n as ${type.repr}`};`);
+    } else if (type.kind == "boolean") {
+      out.line(`if (k != BOOL) { ${wrong("boolean")} }`);
+      out.line(`${into} = ${src}.bool(c);`);
+    } else if (type.kind == "string") {
+      out.line(`if (k != TEXT) { ${wrong("string")} }`);
+      out.line(`${into} = ${src}.text(c);`);
+    } else if (isBytes(this.model, type)) {
+      out.line(`if (k != BLOB) { ${wrong("bytes")} }`);
+      out.line(`${into} = ${src}.blob(c);`);
+    } else {
+      this.other(t, into, name, row, wrong);
+    }
+  }
+
+  // `value` for a type of fixed strings, and for one that goes through the cell's JSON text.
+  private other(
+    t: Target,
+    into: string,
+    name: string,
+    row: string,
+    wrong: (expected: string) => string,
+  ): void {
+    const out = this.out;
+    const words = wordsOf(out, this.model, t.type);
+    if (words.length > 0) {
+      const all = words.map((w) => w.source);
+      const expected = words.length == 1 ? all[0] : `one of ${all.join(", ")}`;
+      out.line(`const s = k == TEXT ? ${this.src}.text(c) : null;`);
+      out.line(`switch (s) {`);
+      for (const w of words) {
+        out.line(`case ${w.source}: ${into} = ${w.value}; break;`);
+      }
+      out.line(`default: ${wrong(expected)}`);
+      out.line(`}`);
+      return;
+    }
+    const type = out.typeName(t.type.id);
+    if (t.nothing.length == 0) {
+      out.line(`${into} = jsonCell<${type}>(${this.src}, c, k, ${name}, ${row});`);
+      return;
+    }
+    // The JSON text may say `null` too.
+    out.line(`const j = jsonCell<(${type}) | null>(${this.src}, c, k, ${name}, ${row});`);
+    out.line(`if (j != null) { ${into} = j; } else { ${into} = ${t.nothing}; }`);
+  }
+}
+
+// The condition under which the `i64` `n` is in the range of integer type `repr`, "" for always.
+function inRange(repr: string): string {
+  switch (repr) {
+    case "i8":
+      return "n >= -128 && n <= 127";
+    case "i16":
+      return "n >= -32768 && n <= 32767";
+    case "i32":
+      return "n >= -2147483648 && n <= 2147483647";
+    case "u8":
+      return "n >= 0 && n <= 255";
+    case "u16":
+      return "n >= 0 && n <= 65535";
+    case "u32":
+      return "n >= 0 && n <= 4294967295";
+    case "u64":
+    case "usize":
+      return "n >= 0";
+    default:
+      return "";
+  }
+}

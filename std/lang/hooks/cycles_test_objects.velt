@@ -1,18 +1,22 @@
 // velt/lang/hooks (internal): for tests only, hand-built objects of two tracked cycle-capable
-// types for the cycle collector's tests (cycles*.test.velt). An object is a count word (with
-// its slot's number, cycles_slots.velt), a kind word (1: its type has a dispose) and three strong
-// reference fields (0: none); `release` is the release lowering emits for a tracked class
-// (velt_vir rc.rs `release_tracked`, rt_abi.md "Cycle collector"), and `traceObj`, `disposeObj`,
-// `dropFields` and `freeObj` the glue its descriptor holds. Glue written in Velt takes 64-bit
+// types, and counted blocks of no class (cycles_blocks.velt), for the cycle collector's tests
+// (cycles*.test.velt). An object is a count word (with its slot's number, cycles_slots.velt), a
+// kind word (1: its type has a dispose; 2: a block) and three strong reference fields (0: none);
+// `release` is the release lowering emits for a tracked class (velt_vir rc_tracked.rs
+// `release_tracked`, rt_abi.md "Cycle collector"), and `traceObj`, `disposeObj`, `dropFields` and
+// `freeObj` the glue its descriptor holds. Glue written in Velt takes 64-bit
 // words where the compiler's takes pointers, which is the same call on a 64-bit target only:
 // these tests run natively.
 
 import { addressCall3, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
 import { cycleAdopt, cycleTableSet, cycleUntrack } from "./cycles";
 import { COUNT, numberOf, slotOfObject } from "./cycles_slots";
+import { BLOCK } from "./cycles_table";
 import { alloc, ld, ld64, st, st64 } from "./weak_mem";
 
 const SIZE: usize = 40;
+/** The kind word a freed object is left with. */
+const FREED_KIND: usize = 0xdead;
 
 /** Test objects made and not yet freed, and disposes run, on every thread. */
 const LIVE = new Atomic<i64>(0);
@@ -42,14 +46,14 @@ export function setUp(): void {
   }
   const d = descriptor(fnAddress(traceObj), 0);
   const dd = descriptor(fnAddress(traceDisposing), fnAddress(disposeObj));
-  const a = fnAddress(traceObj);
-  const b = fnAddress(traceDisposing);
-  const table = alloc(32);
-  st(table, a < b ? a : b);
-  st(table + 8, a < b ? d : dd);
-  st(table + 16, a < b ? b : a);
-  st(table + 24, a < b ? dd : d);
-  cycleTableSet(table, 2, 0);
+  const table = alloc(48);
+  st(table, fnAddress(traceObj));
+  st(table + 8, d);
+  st(table + 16, fnAddress(traceDisposing));
+  st(table + 24, dd);
+  st(table + 32, fnAddress(traceBlock));
+  st(table + 40, BLOCK);
+  cycleTableSet(table, 3, 0);
   DESC.store(d as u64);
   DESC_DISPOSING.store(dd as u64);
 }
@@ -74,6 +78,11 @@ export function disposing(a: usize, b: usize, c: usize): usize {
   return make(1, a, b, c);
 }
 
+/** A new block of no class (count 1), which no release makes join a set. */
+export function newBlock(a: usize, b: usize, c: usize): usize {
+  return make(2, a, b, c);
+}
+
 function make(kind: usize, a: usize, b: usize, c: usize): usize {
   const block = rawAlloc(SIZE);
   st64(block, 1);
@@ -85,6 +94,11 @@ function make(kind: usize, a: usize, b: usize, c: usize): usize {
   return block + 8;
 }
 
+/** Whether `o` was freed, as far as its memory still says so. */
+export function isFreed(o: usize): bool {
+  return ld(o) === FREED_KIND;
+}
+
 function isDisposing(o: usize): bool {
   return ld(o) === 1;
 }
@@ -94,6 +108,9 @@ function descOf(o: usize): usize {
 }
 
 function traceOf(o: usize): usize {
+  if (ld(o) === 2) {
+    return fnAddress(traceBlock);
+  }
   return isDisposing(o) ? fnAddress(traceDisposing) : fnAddress(traceObj);
 }
 
@@ -143,7 +160,7 @@ export function release(o: usize): void {
     return;
   }
   st64(o - 8, c - 1);
-  if (numberOf(o) === 0) {
+  if (ld(o) !== 2 && numberOf(o) === 0) {
     cycleAdopt(o, descOf(o));
   }
 }
@@ -163,6 +180,11 @@ export function traceObj(obj: usize, visit: usize, ctx: usize): void {
 
 /** The disposing type's trace glue (another address, so another descriptor). */
 export function traceDisposing(obj: usize, visit: usize, ctx: usize): void {
+  traceObj(obj, visit, ctx);
+}
+
+/** A block's. */
+export function traceBlock(obj: usize, visit: usize, ctx: usize): void {
   traceObj(obj, visit, ctx);
 }
 
@@ -192,6 +214,7 @@ export function dropFields(o: u64): void {
 /** The free glue: out of its set (as lowering's object free), and the block given back. */
 export function freeObj(o: u64): void {
   cycleUntrack(o as usize);
+  st(o as usize, FREED_KIND);
   // SAFETY: a block `make` made, freed once.
   unsafe {
     rawFree(o as usize - 8, SIZE);

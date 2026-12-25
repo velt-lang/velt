@@ -120,6 +120,21 @@ fn layout_and_signature_changes_restart() {
     assert_eq!(reason, "the signature of label changed");
 }
 
+/// An object type without a name is another type once a field changes, whatever its last one is: a
+/// body that makes other objects swaps.
+#[test]
+fn an_object_type_without_a_name_is_known_by_all_its_fields() {
+    let items = |made: &str| {
+        format!(
+            "function label(n: number): string {{ const o = {made}; return JSON.stringify(o); }}\n\
+             async function tick() {{ await sleep(1); }}"
+        )
+    };
+    let before = program(&items("{ a: n, last: true }"), MAIN);
+    let after = program(&items("{ b: n, c: \"c\", last: true }"), MAIN);
+    assert!(swaps(&before, &after) >= 1);
+}
+
 #[test]
 fn main_and_closure_capture_changes_restart() {
     let items = "function label(n: number): string { return `${n}`; }\n\
@@ -319,6 +334,38 @@ console.log(s.area() + a.speak());
     }
 }
 
+/// A type the checker made a twin of (`TyTable::twin`: `string[]`, by the array literal that
+/// `firsts` returns) is counted in the next version when the seed names it. The twin was counted
+/// in its place, and lowering the view's helper, shared by shape, with the type uncounted was an
+/// ICE ("a placeholder's kind").
+#[test]
+fn a_seed_counts_a_type_that_has_a_twin() {
+    let source = program(
+        "function firsts(x: any): string[] {
+  const rows = x as string[][];
+  return [rows[0][0]];
+}
+const names: any = [[\"a\", \"b\"], [\"c\"]];",
+        "console.log(firsts(names).join());",
+    );
+    let lower = |seed: velt_vir::CountedSeed| {
+        let mut sess = Session::new();
+        sess.counted_seed = Some(seed);
+        let opts = BuildOptions {
+            input: PathBuf::from("main.velt"),
+            root_source: Some(source.clone()),
+            ..BuildOptions::default()
+        };
+        let p = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+        (p.to_string(), sess.counted_seed.take().expect("a seed"))
+    };
+    let (first, seed) = lower(velt_vir::CountedSeed::default());
+    let (second, again) = lower(seed.clone());
+    assert_eq!(again, seed);
+    let by_content = super::compare::by_content;
+    assert!(by_content(&first) == by_content(&second), "another program");
+}
+
 #[test]
 fn a_dev_build_keeps_its_check_when_asked() {
     let source = program(
@@ -362,7 +409,7 @@ fn a_build_that_keeps_its_check_is_the_same_program() {
             };
             let p = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
             assert_eq!(sess.kept.is_some(), keep, "{name}");
-            super::warm_harness::by_content(&p.to_string())
+            super::compare::by_content(&p.to_string())
         };
         assert!(build(true) == build(false), "{name}: another program");
     }
@@ -471,8 +518,8 @@ fn warm_reload(
         },
         None => Err(warm.warm_refused.take().unwrap_or_default()),
     };
-    let cold = super::warm_harness::by_content(&cold.to_string());
-    let warm = warm.map(|w| super::warm_harness::by_content(&w));
+    let cold = super::compare::by_content(&cold.to_string());
+    let warm = warm.map(|w| super::compare::by_content(&w));
     if let (Ok(w), Some(dir)) = (&warm, std::env::var_os("VELT_SPLICE_DUMP")) {
         if *w != cold {
             let dir = PathBuf::from(dir);

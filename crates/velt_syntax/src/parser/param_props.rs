@@ -8,12 +8,13 @@ use super::{PResult, Parser};
 use crate::ast::*;
 use crate::lexer::{Kw, Tok};
 
-/// The field a parameter property declares (`private` / `readonly` as written; `public` and
-/// `protected` give a public field, since Velt has no `protected`).
+/// The field a parameter property declares, with the modifiers as written.
 struct PropMods {
     any: bool,
+    is_override: bool,
     readonly: bool,
     is_private: bool,
+    is_protected: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -37,6 +38,9 @@ impl<'a> Parser<'a> {
                     p.name.span,
                 );
             } else if mods.any {
+                if mods.is_override {
+                    self.override_field = Some(p.name.span);
+                }
                 fields.push(Field {
                     name: p.name.clone(),
                     ty: p.ty.clone(),
@@ -44,6 +48,7 @@ impl<'a> Parser<'a> {
                     readonly: mods.readonly,
                     optional: false,
                     is_private: mods.is_private,
+                    is_protected: mods.is_protected,
                     is_static: false,
                     decorators: vec![],
                     declared_only: false,
@@ -63,12 +68,14 @@ impl<'a> Parser<'a> {
         Ok((params, fields))
     }
 
-    /// `public` / `private` / `protected` / `readonly` before a parameter name.
+    /// `public` / `private` / `protected` / `override` / `readonly` before a parameter name.
     fn parse_prop_mods(&mut self) -> PropMods {
         let mut m = PropMods {
             any: false,
+            is_override: false,
             readonly: false,
             is_private: false,
+            is_protected: false,
         };
         // A modifier is followed by the parameter's name (or a pattern, rejected later).
         while Self::is_name(self.nth(1)) || matches!(self.nth(1), Tok::LBracket | Tok::LBrace) {
@@ -80,9 +87,12 @@ impl<'a> Parser<'a> {
                 m.is_private = true;
             } else if self.at_kw(Kw::Readonly) {
                 m.readonly = true;
-            } else if !self.at_word("public") && !self.at_word("protected") {
+            } else if self.at_word("protected") {
+                m.is_protected = true;
+            } else if !["public", "override"].iter().any(|w| self.at_word(w)) {
                 break;
             }
+            m.is_override |= self.at_word("override");
             m.any = true;
             self.bump();
         }

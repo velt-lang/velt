@@ -189,7 +189,7 @@ fn check_renaming(
         ];
         std::sync::Arc::new(kept::Facts::of(modules, &rest))
     });
-    if kept::probed(&facts.as_deref().cloned()) {
+    if kept::probed(facts.as_deref(), modules) {
         return ((None, vec![]), Default::default());
     }
     // What a round found it needed once it was too late to demand or check it.
@@ -230,7 +230,7 @@ fn check_renaming(
         cx.stack_budget = stack_budget;
         // A check that keeps itself records its bodies, for the kept check to check them again.
         cx.body_records = kept::wanted(input).then(Default::default);
-        cx.source_facts = facts.clone();
+        cx.for_reload.source_facts = facts.clone();
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;

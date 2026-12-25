@@ -1,0 +1,18 @@
+3.14[v,d]
+TypeErrorCannot read properties of null (reading 'toFixed')[v]
+Cannot read properties of undefined (reading 'repeat')[v]
+toFixed() digits argument must be between 0 and 100[v,d]
+2 3.14|abab|ab|11.00100100001111110011111000000011011100001100110111
+3 3.142|ababab|xab|10.0102110122202012020010001000221
+2.9 3.14|abab|ab|11.00100100001111110011111000000011011100001100110111
+36 3.141589999999999882618340052431449294|abababababababababababababababababababababababababababababababababababab|xyxyxyxyxyxyxyxyxyxyxyxyxyxyxyxyxyab|3.53i0tuycp
+null RangeError: toString() radix argument must be between 2 and 36
+undefined 3||ab|3.14159
+NaN RangeError: toString() radix argument must be between 2 and 36
+true RangeError: toString() radix argument must be between 2 and 36
+x RangeError: toString() radix argument must be between 2 and 36
+101 RangeError: toFixed() digits argument must be between 0 and 100
+-1 RangeError: toFixed() digits argument must be between 0 and 100
+37 RangeError: toString() radix argument must be between 2 and 36
+-1 RangeError: toFixed() digits argument must be between 0 and 100
+200 RangeError: toFixed() digits argument must be between 0 and 100

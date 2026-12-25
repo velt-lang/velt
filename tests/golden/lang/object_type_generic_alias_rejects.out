@@ -1,0 +1,8 @@
+false true
+generic function 1
+generic function true failed -1
+alias 2
+alias true failed -2
+field of a generic class true failed -3
+abc 3
+true empty

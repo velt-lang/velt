@@ -1,0 +1,15 @@
+// A rest pattern on an element of an array, and `structuredClone` of an object whose spread field is
+// `null`, show a field that the variable's type can't be given room for (#6344).
+type T = { a: number; b: number };
+const s = { x: 7 };
+const v: T[] = [{ a: 1, ...s, b: 1 }];
+const { a, ...rest } = v[0];
+console.log(a, rest);
+for (const { b, ...others } of v) {
+  console.log(b, others);
+}
+
+type U = { a: number };
+const none = { x: null };
+const u: U = { a: 1, ...none };
+console.log(structuredClone(u));

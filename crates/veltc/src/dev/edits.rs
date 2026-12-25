@@ -1,7 +1,7 @@
 //! What a save changed in the program's own code (docs/internals/design/dev-warm-front-end.md
 //! step 3, "A. Change detection"): the gate of the body-edit fast path. Each top-level definition
-//! of the program's files is kept as its *shape* (its source text with every function, method and
-//! constructor body cut out) and the text of each of those bodies, by name. A save then either
+//! of the program's files is kept as its *shape* (its source text with every body cut out:
+//! `velt_syntax::bodies`) and the text of each of those bodies, by name. A save then either
 //! changed nothing, changed the bodies of some functions and nothing else, or changed something
 //! else (a signature, a type, an import, a definition added or removed), which only the cold
 //! front end handles. Comparing source text is conservative: a comment or a blank line inside a
@@ -40,7 +40,8 @@ struct Def {
     name: String,
     /// Its text with every body cut out.
     shape: String,
-    /// Its bodies by name (`greet`, `User.greet`, `User.constructor`), with their text.
+    /// Its bodies by name (`greet`, `User.greet`, `User.constructor`, `const App` for each
+    /// function literal in a variable's initializer), with their text.
     bodies: Vec<(String, String)>,
 }
 
@@ -89,13 +90,15 @@ impl Snapshot {
                 let path = std::fs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
                 path.starts_with(&dir)
             });
-        let mut snapshot =
-            Snapshot::of_after(own.iter().map(|(_, f)| (f.path.as_path(), f.text())), prev);
+        let own: Vec<_> = (own.iter())
+            .map(|(_, f)| (f.path.as_path(), f.written()))
+            .collect();
+        let mut snapshot = Snapshot::of_after(own.iter().map(|(p, t)| (*p, t.as_ref())), prev);
         snapshot.others = (others.iter())
             .map(|(_, f)| {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
-                f.text().hash(&mut h);
+                f.written().hash(&mut h);
                 (f.path.clone(), h.finish())
             })
             .collect();
@@ -178,24 +181,18 @@ impl File {
 
 impl Def {
     fn of(src: &str, item: &ast::Item, index: usize) -> Def {
-        let mut bodies: Vec<(String, Span)> = vec![];
         let name = match &item.kind {
-            ast::ItemKind::Function(f) => {
-                bodies.push((f.sig.name.name.clone(), f.body.span));
-                f.sig.name.name.clone()
-            }
-            ast::ItemKind::Class(t) | ast::ItemKind::Struct(t) => {
-                let ty = t.name.name.clone();
-                if let Some(c) = &t.constructor {
-                    bodies.push((format!("{ty}.constructor"), c.body.span));
-                }
-                for m in &t.methods {
-                    bodies.push((velt_sema::member_name(&ty, m), m.decl.body.span));
-                }
-                ty
-            }
+            ast::ItemKind::Function(f) => f.sig.name.name.clone(),
+            ast::ItemKind::Class(t) | ast::ItemKind::Struct(t) => t.name.name.clone(),
+            ast::ItemKind::Var(ast::VarDecl { pattern, .. }) => match &pattern.kind {
+                ast::PatternKind::Ident(id) => format!("const {}", id.name),
+                _ => format!("#{index}"),
+            },
             _ => format!("#{index}"),
         };
+        let mut bodies: Vec<(String, Span)> = (velt_syntax::bodies::bodies(src, item).iter())
+            .map(|b| (velt_sema::body_name(&name, b.of), b.span))
+            .collect();
         // Bodies the parser recovered without a span, or out of the item: none of them.
         let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
         bodies.retain(|(_, s)| lo <= s.lo as usize && s.lo <= s.hi && s.hi as usize <= hi);
@@ -259,8 +256,10 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
                 if xn != yn {
                     return Err(format!("{}: `{}` changed", path.display(), y.name));
                 }
-                if xt != yt {
-                    changed.push((path.clone(), yn.clone()));
+                let edit = (path.clone(), yn.clone());
+                // (An initializer's function literals share its name.)
+                if xt != yt && !changed.contains(&edit) {
+                    changed.push(edit);
                 }
             }
         }
@@ -355,6 +354,34 @@ function main() {
             .replace("twice(2)", "twice(3)");
         let both = vec!["User.constructor".into(), "main".into()];
         assert_eq!(edit(V1, &after), Edit::Bodies(both));
+    }
+
+    #[test]
+    fn a_function_literal_in_an_initializer_is_a_body() {
+        let v = "const App = component((n: number) => {\n  return n;\n}, 1);
+const on = { a: () => 1, b: () => 2 };
+class T { static f = () => { return 3; }; }
+const SPEED = 5;
+";
+        let bodies = |names: &[&str]| Edit::Bodies(names.iter().map(|s| s.to_string()).collect());
+        let to = |a: &str, b: &str| edit(v, &v.replace(a, b));
+        assert_eq!(to("return n;", "return n + 1;"), bodies(&["const App"]));
+        assert_eq!(
+            edit(
+                v,
+                &v.replace("() => 1", "() => 10")
+                    .replace("() => 2", "() => 20")
+            ),
+            bodies(&["const on"])
+        );
+        assert_eq!(to("return 3;", "return 4;"), bodies(&["const T.f"]));
+        for (a, b) in [
+            ("}, 1);", "}, 2);"),
+            ("SPEED = 5", "SPEED = 6"),
+            ("() => 1", "(x) => 1"),
+        ] {
+            assert!(matches!(to(a, b), Edit::Other(_)), "{b}");
+        }
     }
 
     #[test]

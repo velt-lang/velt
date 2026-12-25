@@ -77,8 +77,10 @@ impl Change {
     }
 }
 
-/// Is `f` the name of `name` (`main`, `std/fs::readFile`) without its module?
+/// Is `f` the name of `name` (`main`, `std/fs::readFile`) without its module? A variable's
+/// initializer is edited as `const x`.
 fn is_named(name: &str, f: &str) -> bool {
+    let f = f.strip_prefix("const ").unwrap_or(f);
     name == f || name.strip_suffix(f).is_some_and(|m| m.ends_with("::"))
 }
 

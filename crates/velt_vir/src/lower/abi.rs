@@ -54,6 +54,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             unset_exempt: None,
             changed: None,
             scope_stores: None,
+            refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
             frozen_binds: false,
             read_target: false,
@@ -66,6 +67,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             any_write: false,
             any_exact_args: false,
             keeps_members: false,
+            first_items: 0,
             any_fn_code: None,
             view_loops: Default::default(),
             str_datas: vec![],
@@ -83,9 +85,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             kept_drops: vec![],
             read_info: Default::default(),
             lock_callback: None,
+            lent_capture: None,
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            apart_callee: None,
+            apart_ret: None,
             raw_leaf: false,
             awaited_error: false,
             lazy_returns: vec![],
@@ -101,9 +106,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             binds_copy: false,
             ref_binds: Default::default(),
             part_written: false,
+            part_private: 0,
             part_stores: None,
+            plain_tuples: FxHashSet::default(),
             instance: None,
-            transfer_args: false,
             transfer_call: false,
             proxy_recv: None,
             super_call: false,
@@ -124,6 +130,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
             closure_assigned: None,
+            closure_changed: None,
             self_env: None,
             in_reflect: false,
             ref_loads: false,
@@ -139,6 +146,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             spreads_late: vec![],
             spread_vars: vec![],
             any_call_routes: false,
+            other_key: false,
             cast_routes: false,
             refusing: false,
             slot_catch: false,
@@ -146,14 +154,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
             carrying_exits: 0,
             held_targets: vec![],
             for_heads: vec![],
+            loop_conds: 0,
             pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
             copied_members: false,
+            string_site: false,
+            string_fill: false,
             element: None,
             any_memo: None,
             items_up: None,
+            fits_depth: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
@@ -168,11 +180,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
-        velt_common::ice::noting(
+        let mut f = velt_common::ice::noting(
             cx,
             |cx| FnLower::build_work(cx, work),
             |cx| cx.place_of(work),
-        )
+        );
+        f.trim();
+        f
     }
 
     fn build_work(cx: &'c mut Cx<'h>, work: &Work) -> Function {
@@ -183,10 +197,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             | Work::ReadOwn(w)
             | Work::ByMode(w)
             | Work::Deferred(w) => Self::build_work(cx, w),
-            Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
-            Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
+            Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[], false),
+            Work::Apart(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[], true),
+            Work::Tracked(def, targs, at) => {
+                Self::lower_fn(cx, *def, targs, Some(*at), 0, &[], false)
+            }
             Work::Frozen(def, targs, mask, at, fns) => {
-                Self::lower_fn(cx, *def, targs, *at, *mask, fns)
+                Self::lower_fn(cx, *def, targs, *at, *mask, fns, false)
             }
             Work::Glue(g, t) => Self::build_glue(cx, *g, *t),
             Work::Thunk(kind, def, targs) => Self::build_thunk(cx, *kind, *def, targs),
@@ -214,6 +231,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::AsyncCloseStart(def, targs) => Self::build_close_start(cx, *def, targs),
             Work::GenThrow(def, targs) => Self::build_gen_throw(cx, *def, targs),
             Work::GenReturn(def, targs) => Self::build_gen_return(cx, *def, targs),
+            Work::GenError(def, targs) => Self::build_gen_error(cx, *def, targs),
             Work::ValuePoll(def, targs) => Self::build_value_poll(cx, *def, targs),
             Work::ValueDrop(def, targs) => Self::build_value_drop(cx, *def, targs),
             Work::AllPoll(t) => Self::build_all_poll(cx, *t),
@@ -267,7 +285,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.cx.kind(t)
     }
 
-    /// A user function instance; `caller` is the call site of a caller-tracking instance.
+    /// A user function instance; `caller` is the call site of a caller-tracking instance, `apart`:
+    /// its caller takes the result apart (apart_returns.rs).
     fn lower_fn(
         cx: &'c mut Cx<'h>,
         def: DefId,
@@ -275,6 +294,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         caller: Option<SrcLoc>,
         frozen: u64,
         fns: &[super::frozen::KnownFn],
+        apart: bool,
     ) -> Function {
         let hir_prog = cx.hir;
         let hir::Def::Fn(f) = hir_prog.def(def) else {
@@ -282,6 +302,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         if frozen != 0 && (f.is_generator || f.is_async) {
             ice("a frozen instance of an async function or generator");
+        }
+        if cx.hir.entry_of(def).is_some() {
+            return cx.declare_entry(f, caller.is_some());
         }
         if f.is_generator {
             return Self::build_gen_fn(cx, def, targs);
@@ -303,6 +326,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 .then_some(super::srcloc::UNKNOWN_LOC)
         });
         let ret = lw.sub(f.ret);
+        lw.apart_ret = apart.then(|| lw.cx.apart_ty(ret)).flatten();
+        let ret = lw.apart_ret.unwrap_or(ret);
         lw.ret_ty = Some(ret);
         lw.throws = lw.cx.fn_throws(f, targs);
         lw.ctor_self = lw.ctor_class(def, f);
@@ -359,17 +384,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
         match caller {
             // `_L` never follows a mangled name or `_T` list, so instances stay distinct.
             Some(super::srcloc::ARG_LOC) => symbol.push_str("_LA"),
-            // The file by the order lowering meets it, not its `FileId`: what else is loaded, and
-            // when (lazy-std.md "Loading on demand"), does not change the symbol.
             Some(at) => {
-                let file = lw.cx.number_of(super::program::Numbered::File, at.file);
-                symbol.push_str(&format!("_L{}_{}_{}", file, at.line, at.col))
+                let file = lw.cx.file_tag(at.file);
+                symbol.push_str(&format!("_L{file:x}_{}_{}", at.line, at.col))
             }
             None => {}
         }
         if frozen != 0 {
             // `_Z` follows no mangled name, list or `_L` suffix either.
             symbol.push_str(&format!("_Z{frozen:x}"));
+        }
+        if apart {
+            symbol.push_str("_P");
         }
         for k in fns {
             // `_K` neither: the param, the closure and its instance.
@@ -648,8 +674,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lazy_return {
                 self.lazy_call = true;
             }
-            self.note_spread_reads(s, (&block.stmts[i + 1..], block.value.as_deref()));
+            let rest = (&block.stmts[i + 1..], block.value.as_deref());
+            self.note_spread_reads(s, rest);
+            self.note_awaited_join(s, rest);
             self.stmt(s);
+            self.lazy_call = false;
             if unit_super == Some(i) {
                 self.unit_super_inits();
             }
@@ -668,7 +697,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
                 // A call's promise returned unstarted (async_fn/lazy_return.rs).
                 self.lazy_call |= self.lazy_return(v);
-                let op = self.consume(v);
+                let op = self.returned_value(v);
                 self.lazy_call = false;
                 self.emit_return(Some(op));
             } else {
@@ -742,7 +771,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn out_place(&mut self) -> Place {
         let out = self.out_ptr.unwrap_or_else(|| ice("no out pointer"));
         let ret = self.ret_ty.unwrap_or_else(|| ice("ret"));
-        match self.throws {
+        match self.out_error() {
             Some(e) => {
                 let r = self.cx.intern(TyKind::Result(ret, e));
                 let rv = self.cx.ty(r);
@@ -759,38 +788,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     proj: vec![Proj::Deref(rv)],
                 }
             }
-        }
-    }
-}
-
-impl LInfo {
-    pub(super) fn new(
-        vir: Option<crate::vir::Local>,
-        ty: TyId,
-        indirect: bool,
-        droppable: bool,
-        state: LState,
-    ) -> Self {
-        LInfo {
-            vir,
-            ty,
-            indirect,
-            droppable,
-            flag: None,
-            state,
-            moved_fields: vec![],
-            zero_parts: false,
-            assigned: false,
-            cell: false,
-            in_cell: false,
-            gen: None,
-            gen_object: None,
-            fixed: false,
-            weak: None,
-            cursor: None,
-            fate: super::flags::GOES,
-            held: false,
-            some: None,
         }
     }
 }

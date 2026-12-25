@@ -1,7 +1,7 @@
 // What a save costs in `velt dev`, by phase: from writing the file until the running program shows
 // the new code, for programs that keep running and the edits people make most.
 //
-//   node bench/reload/measure.mjs --velt target/release/velt [--runs 5] [--programs loop,server,large,views]
+//   node bench/reload/measure.mjs --velt target/release/velt [--runs 5] [--programs loop,server,large,views,app]
 //     [--edits same,longer,constant,table] [--warm 1|off] [--json out.json]
 //
 // - `loop`: a program with a frame loop (a timer of 1 ms), one file.
@@ -10,21 +10,23 @@
 //
 // - `views`: components in 50 modules, each an arrow function in a call at module level that gives a
 //   tree of nodes, drawn in every frame; one of them edited.
-//   `--features` sets the number of modules of the last two.
+// - `app`: 20 packages of components on a JSX runtime of their own, a component a `const` with the
+//   arrow that draws it, and `@gpu` functions in each; an arrow in the app's own package is edited.
+//   `--features` sets the number of modules of the last three.
 //
 // Edits of a function that runs in every frame (or request): `same` keeps the text's length,
 // `longer` changes it, `constant` changes a top-level number, `table` a top-level constant that
 // holds an array.
 //
 // The phases are those of `velt dev -v`; `visible` is the whole time as a user sees it, `other` what no
-// phase accounts for: noticing the change, reading it, handing over, the program's next frame.
-// `warm try` is what the warm front end took before it left the save to the cold one.
+// phase accounts for: noticing the change, reading it, handing over, the program's next frame, and
+// before a cold build what the warm front end took until it gave up.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const opts = { velt: "target/release/velt", runs: "5", programs: "loop,server,large,views", edits: "same,longer,constant,table", warm: "1", json: "", features: "50" };
+const opts = { velt: "target/release/velt", runs: "5", programs: "loop,server,large,views,app", edits: "same,longer,constant,table", warm: "1", json: "", features: "50" };
 for (let i = 2; i < process.argv.length; i += 2) {
   const name = process.argv[i].replace(/^--/, "");
   if (!(name in opts)) throw new Error(`unknown option ${process.argv[i]}`);
@@ -156,6 +158,119 @@ export const Part${i}_${k} = component<Props${i}>("Part${i}_${k}", (props) => {
   return out.join("\n") + "\n";
 }
 
+/** What the packages of `app` draw with: elements of a JSX runtime of their own. */
+const UI = `export type Style = { gap?: number; pad?: number; color?: string };
+export type AttrValue = string | number | boolean | Style | ((n: number) => void) | null;
+export type Child = Element | Element[] | string | number | boolean | null;
+export interface Box { key?: string; style?: Style; label?: string; onPress?: (n: number) => void; children?: Child[] }
+export interface IntrinsicElements { view: Box; text: Box }
+
+export class Element {
+  constructor(public tag: string, public text: string, public kids: Element[]) {}
+
+  /** The text of the element and of those in it. */
+  shown(): string {
+    return this.text + this.kids.map((k) => k.shown()).join("");
+  }
+}
+
+function add(to: Element[], child: Child): void {
+  if (child instanceof Element) {
+    to.push(child);
+  } else if (Array.isArray(child)) {
+    for (const c of child) {
+      to.push(c);
+    }
+  } else if (child !== null && typeof child !== "boolean") {
+    to.push(new Element("#text", String(child), []));
+  }
+}
+
+export function jsx(tag: string, names: string[], values: AttrValue[], children: Child[], key: string | null): Element {
+  return new Element(tag, "", Fragment(children, key).kids);
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  const kids: Element[] = [];
+  for (const c of children) {
+    add(kids, c);
+  }
+  return new Element("", "", kids);
+}
+
+export function jsxComponent<P>(component: (props: P) => Element, props: P, key: string | null, name: string): Element {
+  return component(props);
+}
+
+export type Component<P> = (props: P) => Element;
+
+/** A component from its setup: what it gives draws it. */
+export function component<P>(setup: (props: P) => () => Element): Component<P> {
+  return (props) => setup(props)();
+}
+`;
+
+const manifest = (name, needs) => `import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "${name}",
+  version: "0.1.0",
+  jsx: { importSource: "ui" },
+  dependencies: { ${needs.map((n) => `${n}: { path: "../${n}" }`).join(", ")} },
+};
+`;
+
+/** One module of components of package `p`: a style constant, handlers, a list and an arrow that draws. */
+function parts(p, i) {
+  const out = [`// Components of package ${p}.`, `import { component, Element, Style } from "ui";`];
+  for (let k = 0; k < 6; k++) {
+    const at = `${p}_${i}_${k}`;
+    out.push(`const ROW${k}: Style = { gap: ${k}.5, pad: ${k + 1} };
+const NAMES${k}: string[] = ["n${i}", "k${k}"];
+export type Props${at} = { title: string; tick: number; items: string[] };
+
+/** Part ${k}: a title over a row for each item. */
+export const Part${at} = component<Props${at}>((props) => {
+  let pressed = 0;
+  const press = (n: number) => {
+    pressed += n % ${k + 2};
+  };
+  press(props.tick);
+  return () => (
+    <view style={ROW${k}}>
+      <text label="title${k}">{props.title}</text>
+      {props.items.map((item, at) => (
+        <view key={item} style={{ gap: at, pad: ${k} }} onPress={press}>
+          <text>{item + NAMES${k}[at % 2]}</text>
+          {pressed > ${k} ? <text>{pressed}</text> : null}
+        </view>
+      ))}
+    </view>
+  );
+});
+`);
+  }
+  out.push(`export const Page${p}_${i} = component<Props${p}_${i}_0>((props) => () => (
+  <>
+${[...Array(6).keys()].map((k) => `    <Part${p}_${i}_${k} title={props.title} tick={props.tick} items={props.items} />`).join("\n")}
+  </>
+));`);
+  return out.join("\n") + "\n";
+}
+
+/** Functions for the graphics card in package `p`: code the compiler writes in the check. */
+const gpuPart = (p) => `import { gpu } from "velt/gpu";
+
+@gpu
+export function rise${p}(y: f32[], speed: readonly f32[], dt: f32): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = y[i] + speed[i] * dt * ${p + 1};
+  }
+}
+`;
+
+/** The packages of `app` beside the one with the elements. */
+const PACKAGES = 20;
 const FEATURES = Number(opts.features);
 const PROGRAMS = {
   loop: () => ({ files: { "main.velt": FRAME + LOOP }, edited: "main.velt" }),
@@ -186,6 +301,33 @@ function frame(tick: number): string {
 ${LOOP.replace("const text", "sum += pages[ticks % pages.length](ticks);\n  const text")}`;
     return { files, edited: "frame.velt" };
   },
+  app: () => {
+    const files = { "ui/package.velt": manifest("ui", []).replace(/ {2}jsx.*\n/, ""), "ui/src/lib.velt": `export * from "./jsx-runtime";\n`, "ui/src/jsx-runtime.velt": UI };
+    const packages = [...Array(PACKAGES).keys()];
+    const pages = [...Array(Math.max(1, Math.round(FEATURES / PACKAGES))).keys()];
+    for (const p of packages) {
+      files[`kit${p}/package.velt`] = manifest(`kit${p}`, ["ui"]);
+      files[`kit${p}/src/lib.velt`] = pages.map((i) => `export * from "./parts${i}";\n`).join("") + `export * from "./cards";\n`;
+      files[`kit${p}/src/cards.velt`] = gpuPart(p);
+      for (const i of pages) files[`kit${p}/src/parts${i}.velt`] = parts(p, i);
+    }
+    files["app/package.velt"] = manifest("app", ["ui", ...packages.map((p) => `kit${p}`)]);
+    files["app/frame.velt"] = `import { component } from "ui";
+${FRAME.replace("function frame(tick: number): string {", "export const Frame = component<{ tick: number }>((props) => {\n  const tick = props.tick;\n  return () => (\n    <view style={{ gap: 2 }}>")
+      .replace(/ {2}return "text (\w+) " \+ (.*);\n}/, "      <text>{\"text $1 \" + $2}</text>\n    </view>\n  );\n});").replaceAll("\nfunction ", "\nexport function ")}`;
+    files["app/main.velt"] = `import { after, Frame } from "./frame";
+${packages.map((p) => `import { rise${p}, ${pages.map((i) => `Page${p}_${i}`).join(", ")} } from "kit${p}";`).join("\n")}
+const items = ["one", "two"];
+const pages: ((tick: number) => string)[] = [${packages.flatMap((p) => pages.map((i) => `(tick) => (<Page${p}_${i} title="t" tick={tick} items={items} />).shown()`)).join(", ")}];
+const y: f32[] = [1, 2];
+${packages.map((p) => `rise${p}(y, [1, 1], 0.5);`).join("\n")}
+let sum = y.length;
+function frame(tick: number): string {
+  return (<Frame tick={tick} />).shown();
+}
+${LOOP.replace("const text", "sum += pages[ticks % pages.length](ticks).length;\n  const text")}`;
+    return { files, edited: "app/frame.velt", main: "app/main.velt" };
+  },
 };
 
 /** The text of the edited file after edit `n` of a kind, and what the program shows then. */
@@ -207,9 +349,9 @@ const LIMIT = 600000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** `velt dev -v` on the program in `dir`, its output by lines with their times. */
-function start(dir) {
+function start(dir, main) {
   const env = { ...process.env, VELT_DEV_WARM: opts.warm };
-  const child = spawn(path.resolve(opts.velt), ["dev", "-v", "main.velt"], { cwd: dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(path.resolve(opts.velt), ["dev", "-v", path.basename(main)], { cwd: path.join(dir, path.dirname(main)), env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   const lines = [];
   const waiting = new Set();
   for (const stream of [child.stdout, child.stderr]) {
@@ -231,7 +373,7 @@ function start(dir) {
     new Promise((resolve, reject) => {
       const check = () => {
         const i = lines.findIndex((l, i) => i >= from && test(l.line));
-        const dead = lines.findIndex((l, i) => i >= from && /velt dev ended|^ICE/.test(l.line));
+        const dead = lines.findIndex((l, i) => i >= from && /velt dev ended|^ICE|^velt dev: build failed/.test(l.line));
         if (i < 0 && dead < 0) return;
         waiting.delete(check);
         clearTimeout(timer);
@@ -254,9 +396,12 @@ function start(dir) {
 
 async function measure(program, edit) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "velt-reload-"));
-  const { files, edited } = PROGRAMS[program]();
-  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
-  const dev = start(dir);
+  const { files, edited, main = "main.velt" } = PROGRAMS[program]();
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), text);
+  }
+  const dev = start(dir, main);
   const results = [];
   try {
     let text = files[edited];

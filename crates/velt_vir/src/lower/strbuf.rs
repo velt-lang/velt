@@ -17,6 +17,9 @@ const INLINE_PUSH_MAX: usize = 32;
 /// `StringBuilder.append`, whose literal arguments are appended inline.
 const STRING_BUILDER_APPEND: &str = "std/text/string_builder::StringBuilder.append";
 
+/// The class whose text `append` adds to.
+const STRING_BUILDER: &str = "std/text/string_builder::StringBuilder";
+
 impl FnLower<'_, '_> {
     /// A fresh empty builder local with room for `cap` bytes (0 = allocate on first push),
     /// and its address.
@@ -369,10 +372,25 @@ impl FnLower<'_, '_> {
         self.switch_to(inline);
         let cur = self.u64_op(BinOp::BitAnd, tag.clone(), cint(0x1f, Ty::U64));
         let at = Operand::Copy(Place::local(base));
-        let dst = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, at.clone(), cur));
+        let dst = self.rvalue_temp(
+            Ty::Ptr,
+            Rvalue::Binary(BinOp::PtrAdd, at.clone(), cur.clone()),
+        );
         let src = wsrc(self);
         self.push_stmt(Stmt::MemCopy { dst, src, size: 8 });
         // `0x80 | (cur + len)`: `cur + len` is at most 23, so the sum doesn't reach the kind bits.
+        // Where the word ends before word 2, that one is stored whole: the next append, and the
+        // copy of the finished string, read it whole, and a CPU makes such a read wait until a
+        // narrower store before it has reached the cache.
+        let (apart, across) = (self.new_block(), self.new_block());
+        let low = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Le, cur, cint(8, Ty::U64)));
+        self.branch(low, apart, across);
+        self.switch_to(apart);
+        let more = self.u64_op(BinOp::Shl, n.clone(), cint(56, Ty::U64));
+        let grown = self.u64_op(BinOp::Add, w2.clone(), more);
+        self.assign(proj(&p, Proj::Field(2)), Rvalue::Use(grown));
+        self.goto(done);
+        self.switch_to(across);
         let t = self.u64_op(BinOp::Add, tag, n.clone());
         let t = self.rvalue_temp(Ty::U8, Rvalue::Cast(t, Ty::U8));
         let top = self.rvalue_temp(
@@ -473,6 +491,18 @@ impl FnLower<'_, '_> {
         self.assign(proj(p, Proj::Field(2)), Rvalue::Use(w2));
     }
 
+    /// Is the place `e` the text of a `StringBuilder`? std's code passes it as a `string` to
+    /// functions that append to it, and it is private: whoever is given it gets the builder.
+    pub(super) fn builder_text(&mut self, e: &velt_sema::hir::Expr) -> bool {
+        let velt_sema::hir::ExprKind::Field { base, index: 0, .. } = &e.kind else {
+            return false;
+        };
+        let TyKind::Adt(d, _) = self.kind(base.ty) else {
+            return false;
+        };
+        matches!(self.cx.hir.def(d), velt_sema::hir::Def::Adt(a) if a.name == STRING_BUILDER)
+    }
+
     /// `b.append("text")` on a `StringBuilder` (string-building.md "Inline appends", #1677):
     /// literal ASCII text appended with the builder's fast path inline, as `JSON.stringify`'s glue
     /// appends its literal text ([`Self::push_ascii_inline`] says why a shared buffer needs no
@@ -495,7 +525,7 @@ impl FnLower<'_, '_> {
             return None;
         }
         let recv_ty = self.sub(recv.ty);
-        let (argv, _) = self.borrow_args(std::slice::from_ref(recv), None, false, false);
+        let (argv, _) = self.borrow_args(std::slice::from_ref(recv), None, false, None);
         let obj = self.copy_to_temp(argv.into_iter().next()?, Ty::Ptr);
         let field = self.field_place(&Place::local(obj), recv_ty, 0);
         let buf = self.addr(field);

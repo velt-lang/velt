@@ -1,0 +1,2 @@
+wrapper_cast_unrelated.velt:3:10: error: cannot cast `(Date) => f64` as `T`
+wrapper_cast_unrelated.velt:7:10: error: cannot cast `(f64) => f64` as `T`

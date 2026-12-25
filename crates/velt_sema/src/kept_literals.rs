@@ -178,6 +178,14 @@ pub(crate) fn between(cx: &Ctx, old: &Bodies, new: &Bodies, types: usize) -> Opt
     Some(edit)
 }
 
+/// What a reload gives (`KeptCheck::reload_reparsed`).
+pub enum Reloaded {
+    /// The program, checked and finished, with its diagnostics.
+    Program(Box<Program>, velt_common::Diagnostics),
+    /// The edit changes literals alone: what it changes of the last version's finished program.
+    Literals(LiteralEdit),
+}
+
 impl LiteralEdit {
     /// Gives the finished program `p` the new values and positions. `Err`, and `p` as it was: it
     /// does not have the literals where the bodies had them (a pass copied or folded one).

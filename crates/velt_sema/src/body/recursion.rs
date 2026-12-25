@@ -36,6 +36,10 @@ pub(crate) struct RecState {
     pub keeping_tries: u32,
     /// Module constants and `let`s checked so far, in order.
     pub(super) globals_done: Vec<DefId>,
+    /// The definitions literals of bodies checked again are made in (`made_again.rs`).
+    pub(super) again: super::made_again::MadeAgain,
+    /// Where their additions stood (`recheck_places.rs`).
+    pub(super) places: super::recheck::ListPlaces,
 }
 
 /// The first use of a function before its return type is known (preferring one in a `return`
@@ -108,14 +112,16 @@ fn report_cycle(cx: &mut Ctx, d: DefId, p: &Pending) {
     } else {
         "method"
     };
+    let from = match f.is_generator {
+        true => "`yield`s",
+        false => "`return` expressions",
+    };
     let why = if chain.len() <= 1 {
-        format!(
-            "its return type is inferred from its `return` expressions, which use `{name}` itself"
-        )
+        format!("its return type is inferred from its {from}, which use `{name}` itself")
     } else {
         chain.push(format!("`{name}`"));
         format!(
-            "its return type is inferred from its `return` expressions, which use it again: {}",
+            "its return type is inferred from its {from}, which use it again: {}",
             chain.join(" → ")
         )
     };

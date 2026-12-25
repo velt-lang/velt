@@ -8,7 +8,8 @@
 //! `typeof` is `"function"`. It is a closure of the hook `classObject` (one closure, so one
 //! type and one `any` descriptor for every class), which keeps how Node prints it (`[class A]`,
 //! `[Function: Map]`) for velt_vir's `format.rs`; a class with static fields or accessors gets
-//! `classObjectStatics`'s, which Node prints with them: printing it is not supported yet.
+//! `classObjectStatics`'s, which Node prints with them: printing it is not supported yet, and one
+//! with static methods or a base class's static members `classObjectMethods`'s (`class_statics.rs`).
 //! Calling it stops with Node's `TypeError` for a class called
 //!
 //! `x.constructor` reads an own `constructor` property first, then picks the object of the class
@@ -16,7 +17,8 @@
 //! instance gets its kind's object, one each: `Object` (an object literal or a record; the
 //! prelude class `Object`'s object, so `=== Object` holds), `Array`, `Number` (also what the name
 //! `Number` gives where a dynamic value is expected; it converts as `Number(s)` when called),
-//! `String` (the prelude class `String`'s), `Boolean` and `Function`. A record made by
+//! `String` (the prelude class `String`'s), `Boolean`, `Function`, and `Promise` (what that name
+//! gives there too). A record made by
 //! `Object.create(null)` has no `constructor`: `undefined`. A class declared in a function or a
 //! block is one class per run in JavaScript, which one object can't be: naming it as a plain
 //! value is an error, and its instances' `constructor` a `TypeError`, both saying it is not
@@ -35,7 +37,9 @@ use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// The kinds of values that hold no class instance, in the order `anyCtor` takes their objects.
-const KINDS: [&str; 6] = ["Object", "Array", "Number", "String", "Boolean", "Function"];
+const KINDS: [&str; 7] = [
+    "Object", "Array", "Number", "String", "Boolean", "Function", "Promise",
+];
 
 impl FnCx<'_, '_> {
     /// Class `d` named where a value of the dynamic type `exp` is expected: its object
@@ -115,12 +119,12 @@ impl FnCx<'_, '_> {
         }
         let record = self.cx.prelude_adt("Record");
         let object = kinds[0].clone();
-        let Ok([k0, k1, k2, k3, k4, k5]) = <[ast::Expr; KINDS.len()]>::try_from(kinds) else {
+        let Ok([k0, k1, k2, k3, k4, k5, k6]) = <[ast::Expr; KINDS.len()]>::try_from(kinds) else {
             panic!("ICE: one object per kind");
         };
         let fallback = |v| {
-            let [k0, k1, k2, k3, k4, k5] = [k0, k1, k2, k3, k4, k5].map(ty::Any::of);
-            hooks::any_ctor(ty::Any::of(v), k0, k1, k2, k3, k4, k5)
+            let [k0, k1, k2, k3, k4, k5, k6] = [k0, k1, k2, k3, k4, k5, k6].map(ty::Any::of);
+            hooks::any_ctor(ty::Any::of(v), k0, k1, k2, k3, k4, k5, k6)
         };
         let h = self.dynamic_class_match_where(
             obj,
@@ -172,26 +176,31 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `Number` named where an `any`, `unknown`, `object` or `Function` is expected: the
-    /// `Number` kind's object, which `n.constructor` of a number is (module docs). `None` for
-    /// another name, or a `Number` of the program's own.
+    /// `Number` or `Promise` named where an `any`, `unknown`, `object` or `Function` is expected:
+    /// that kind's object, which `n.constructor` of a number, and `p.constructor` of a promise, is
+    /// (module docs). `None` for another name, or one of the program's own.
     pub(super) fn kind_name_value(
         &mut self,
         id: &ast::Ident,
         exp: Option<TyId>,
         want: Want,
     ) -> Option<hir::Expr> {
-        if crate::global_this::global_spelling(&id.name) != "Number" || self.is_local_name(&id.name)
-        {
+        let kind = match crate::global_this::global_spelling(&id.name) {
+            "Number" => "Number",
+            "Promise" => "Promise",
+            _ => return None,
+        };
+        if self.is_local_name(&id.name) {
             return None;
         }
         let exp = exp?;
         self.cx.dynamic(exp)?;
-        let prelude = self.cx.prelude.get("Number").cloned();
-        if prelude.is_none() || self.lookup_item(&id.name, id.span) != prelude {
+        let prelude = self.cx.prelude.get(kind).cloned();
+        if (kind == "Number" && prelude.is_none()) || self.lookup_item(&id.name, id.span) != prelude
+        {
             return None;
         }
-        let h = self.kind_object("Number", id.span)?;
+        let h = self.kind_object(kind, id.span)?;
         let h = match want {
             Want::Move => h,
             _ => self.share_if_place(h),
@@ -217,6 +226,7 @@ impl FnCx<'_, '_> {
             "Array" => self.cx.ty.array(any),
             "Number" => self.cx.ty.f64,
             "Boolean" => self.cx.ty.bool_,
+            "Promise" => self.cx.ty.str_,
             _ => self.cx.ty.unit,
         };
         let key = (object, self.cx.ty.fn_ptr(vec![], tag));
@@ -313,10 +323,18 @@ impl FnCx<'_, '_> {
         } else {
             js_name
         };
+        // Made once: a read of one that is there needs none of it.
+        if let Some((_, g)) = self.cx.objects.class_values.iter().find(|(k, _)| *k == key) {
+            let g = *g;
+            return Some(self.global_read(g, want, span));
+        }
+        let statics = statics && !std;
+        let ask = self.class_statics(d, statics, span).map(ty::Any::of);
         let (printed, msg, name) = class_object_args(&printed, msg, &js_name, span);
-        let init = match statics && !std {
-            true => hooks::class_object_statics(printed, msg, name).ast(span),
-            false => hooks::class_object(printed, msg, name).ast(span),
+        let init = match ask {
+            Some(ask) if statics => hooks::class_object_statics(printed, msg, name, ask).ast(span),
+            Some(ask) => hooks::class_object_methods(printed, msg, name, ask).ast(span),
+            None => hooks::class_object(printed, msg, name).ast(span),
         };
         self.ctor_global(key, d, init, None, want, span)
     }
@@ -349,6 +367,13 @@ impl FnCx<'_, '_> {
                 None => h,
             }
         };
+        // A static method that names its class, checked for the first time by the initializer
+        // (`class_statics`), has made the class's object meanwhile.
+        if let Some((_, g)) = self.cx.objects.class_values.iter().find(|(k, _)| *k == key) {
+            let g = *g;
+            once.done(self.cx);
+            return Some(self.global_read(g, want, span));
+        }
         let info = GlobalInfo {
             weak: false,
             name: format!("{qual}#ctor{n}"),

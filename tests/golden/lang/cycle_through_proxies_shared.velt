@@ -1,0 +1,62 @@
+// check: no leaks
+// Rings through a proxy that its target holds in an array or a map, both of which a program with
+// proxies shares (#3119), beside those of cycle_through_proxies.
+// Expected output: Node's.
+class N {
+  me: N | null = null;
+  kids: N[] = [];
+  by: Map<string, N> = new Map();
+  readonly v: number;
+
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function wrap(n: N): N {
+  return new Proxy(n, {}) as N;
+}
+
+function field(i: number): number {
+  const a = new N(i);
+  const p = wrap(a);
+  a.me = p;
+  return p.v;
+}
+
+function twice(i: number): number {
+  const a = new N(i);
+  const p = wrap(wrap(a));
+  a.me = p;
+  return p.v + (a.me === p ? 1 : 0);
+}
+
+function inArray(i: number): number {
+  const a = new N(i);
+  const p = wrap(a);
+  a.kids.push(p);
+  return p.v + a.kids.length;
+}
+
+function inMap(i: number): number {
+  const a = new N(i);
+  const p = wrap(wrap(a));
+  a.by.set("p", p);
+  return p.v + a.by.size;
+}
+
+function two(i: number): number {
+  const a = new N(i);
+  const b = new N(i + 1);
+  const p = wrap(a);
+  const q = wrap(b);
+  a.me = q;
+  b.me = p;
+  return p.v + q.v;
+}
+
+let total = 0;
+for (let i = 0; i < 2000; i++) {
+  total += field(i) + twice(i) + inArray(i) + inMap(i) + two(i);
+}
+console.log(total);

@@ -4,9 +4,13 @@
 // thing in a program that reads either clock (`clockStart`), as Node's counts from the start of
 // the process; an entry that doesn't (a test runner) stamps it on the first read. No executor
 // module is imported here.
+//
+// Both are calls (`@noInline`): a program reads a clock right after the loop it times, and with the
+// clock's code in the loop's own function, and no call after the loop, LLVM stores a sum the loop
+// carries over its calls twice a round, which made such loops take twice as long.
 
 import { monotonicNs, monotonicNsAt, realtimeNs } from "#clock";
-import { inline } from "velt/lang/intrinsics";
+import { inline, noInline } from "velt/lang/intrinsics";
 import { CLOCK_ORIGIN } from "./process_statics";
 
 /** Stamps the time origin, once: `velt_main`'s first step in a program that reads a clock. */
@@ -15,6 +19,7 @@ export function clockStart(): void {
 }
 
 /** `performance.now()`: milliseconds since the time origin, with their fraction. */
+@noInline
 export function perfNow(): f64 {
   let origin = CLOCK_ORIGIN.load("relaxed");
   if (origin === 0) {
@@ -54,6 +59,7 @@ export function beforeSinceOriginAt(p: usize, at: u64): bool {
 }
 
 /** `Date.now()`: whole milliseconds since the Unix epoch, rounded down (before it too). */
+@noInline
 export function dateNow(): i64 {
   const ns = realtimeNs();
   return ns / 1000000 - (ns % 1000000 < 0 ? 1 : 0);

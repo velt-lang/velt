@@ -1,4 +1,4 @@
-// velt/lang/hooks (internal): `xs.with(i, v)` and `new Array(n).fill(v)` where a `catch` of the
+// velt/lang/hooks (internal): `xs.with(i, v)`, `xs.length = n` and `new Array(n).fill(v)` where a `catch` of the
 // calling function takes a `RangeError` (velt_common `std_hooks/range_faults.rs`, #4186): each
 // throws Node's error where the operation stops the program. The compiler calls them.
 
@@ -11,6 +11,14 @@ export function arrayWithOrThrow<T>(xs: T[], index: i64, value: T): T[] {
     throw new RangeError(`Invalid index : ${index}`);
   }
   return xs.with(index, value);
+}
+
+/** `xs.length = n`, throwing for an `n` that is no length. */
+export function arrayLengthOrThrow<T>(xs: T[], n: number) {
+  if (!(n >= 0 && Math.trunc(n) === n && n <= 4294967295)) {
+    throw new RangeError("Invalid array length");
+  }
+  xs.length = n;
 }
 
 /** `new Array<T>(n).fill(v)`, throwing for an `n` that is no length. */

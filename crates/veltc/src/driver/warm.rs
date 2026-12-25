@@ -84,11 +84,17 @@ fn warm_inner(
             std_stubs: false,
             check_only: false,
             make_std_known: false,
+            entry_world: false,
         };
+        if !crate::native::c_inputs_hold(kept.c_inputs()) {
+            sess.warm_refused = Some("a C header changed".into());
+            return Ok(None);
+        }
         let t = Instant::now();
         // The finished program is the last version's where its lowering is kept to splice into.
         let literals =
             sess.kept_lowering.is_some() && sess.dev_program.is_some() && sess.debug_kept.is_some();
+        let said = sess.diagnostics.len();
         let mut found = reparsed(sess, kept, cold_files, &edited, sema_opts, literals);
         if let Fast::Literals(edit, files) = &found {
             let program = (sess.kept_lowering.as_mut())
@@ -101,18 +107,16 @@ fn warm_inner(
                 if sess.interfaces.is_some() && sess.running.is_some() {
                     sess.interfaces = sess.running.clone();
                 }
-                return splice(sess, opts, kept, *program, files.clone());
+                return lower_warm(sess, opts, kept, *program, (files.clone(), None));
             }
             // The finished program holds a literal otherwise: made again.
+            sess.diagnostics.truncate(said);
             found = reparsed(sess, kept, cold_files, &edited, sema_opts, false);
         }
         match found {
             Fast::Checked(checked, edited_files, edited) => {
                 sess.record("sema (warm)", t);
-                if other_interfaces(sess, &checked, &edited) {
-                    return Ok(None);
-                }
-                return splice(sess, opts, kept, *checked, edited_files);
+                return lower_warm(sess, opts, kept, *checked, (edited_files, Some(edited)));
             }
             Fast::Literals(..) => {
                 return Err(BuildError::Ice("literals not asked for".into()));
@@ -122,7 +126,10 @@ fn warm_inner(
                 return Ok(None);
             }
             // Loaded again below, from a session without the files read here.
-            Fast::Load => sess.sm = velt_common::SourceMap::new(),
+            Fast::Load => {
+                sess.sm = velt_common::SourceMap::new();
+                sess.edit_room = Some(velt_loader::EditRoom::of(cold_files));
+            }
         }
         let loaded = load_stage(sess, opts, &scope)?;
         // The modules the cold check loaded after the program's load (the std modules it
@@ -188,30 +195,8 @@ fn warm_inner(
             }
         };
         sess.record("sema (warm)", t);
-        if other_interfaces(sess, &checked, &edited) {
-            return Ok(None);
-        }
-        splice(sess, opts, kept, checked, edited_files)
+        lower_warm(sess, opts, kept, checked, (edited_files, Some(edited)))
     }
-}
-
-/// Lowers `checked`, a warm reload's program whose edits are in `files`, into the kept lowering,
-/// which then holds the version `kept` compares the next save with.
-fn splice(
-    sess: &mut Session,
-    opts: &BuildOptions,
-    kept: &velt_sema::KeptCheck,
-    checked: hir::Program,
-    files: Vec<velt_common::FileId>,
-) -> Result<Option<vir::Program>, BuildError> {
-    sess.splice_files = Some(files);
-    sess.keep_lowering = true;
-    let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
-    let lowered = warm_lowered(sess, lowered)?;
-    if lowered.is_some() {
-        kept.taken();
-    }
-    Ok(lowered)
 }
 
 /// The interface summary of `checked`, where the session asks for one and has none yet.
@@ -245,6 +230,33 @@ fn other_interfaces(
     };
     sess.warm_refused = Some(format!("the edit changes {first}"));
     true
+}
+
+/// Lowers the program `checked` of a warm reload that edited the bodies `edited` of `files` (`None`:
+/// their literals alone) into the kept lowering, which then holds the version `kept` compares the
+/// next save with.
+fn lower_warm(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    kept: &velt_sema::KeptCheck,
+    checked: hir::Program,
+    (files, edited): (Vec<velt_common::FileId>, Option<Vec<(String, String)>>),
+) -> Result<Option<vir::Program>, BuildError> {
+    if edited.is_some_and(|edited| other_interfaces(sess, &checked, &edited)) {
+        return Ok(None);
+    }
+    if let Err(why) = super::sema_stage::c_libraries(sess, opts, &checked) {
+        sess.warm_refused = Some(why);
+        return Ok(None);
+    }
+    sess.splice_files = Some(files);
+    sess.keep_lowering = true;
+    let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
+    let lowered = warm_lowered(sess, lowered)?;
+    if lowered.is_some() {
+        kept.taken();
+    }
+    Ok(lowered)
 }
 
 /// The warm path's lowering, or the cold front end when it failed: an internal error there (a
@@ -320,6 +332,9 @@ pub(super) fn lower_kept(
                     *hir = Some(program);
                 }
             }
+        } else if !ready {
+            let why = "the save before failed, and the program's code was not kept";
+            sess.splice_refused = Some(why.into());
         }
     }
     sess.dev_program = None;
@@ -417,6 +432,7 @@ fn reparsed(
         }
     }
     let mut sm = velt_common::SourceMap::new();
+    let room = velt_loader::EditRoom::of(cold_files);
     let mut changed = vec![];
     for (id, f) in cold_files.files() {
         // Only the program's own modules are read again; the others are kept as they were.
@@ -427,10 +443,13 @@ fn reparsed(
         let Ok(now) = std::fs::read_to_string(&f.path) else {
             return Fast::Load;
         };
-        if now != f.text() {
-            changed.push(id);
+        if f.is_written(&now) {
+            sm.add_file(f);
+            continue;
         }
-        sm.add(f.path.clone(), now);
+        changed.push(id);
+        // A body that outgrew its room moves what follows it, which the kept check refuses.
+        room.add(&mut sm, &f.path, now);
     }
     sess.sm = sm;
     sess.std_files = (files.iter())
@@ -456,6 +475,8 @@ fn reparsed(
         }
     }
     let mut replaced = vec![];
+    // The load's warnings, those of the files parsed again as they are now.
+    let mut said = kept.load_said.clone();
     for id in changed {
         let Some(&m) = module_of.get(&id) else {
             return Fast::Load;
@@ -464,19 +485,29 @@ fn reparsed(
         let main = paths[m] == "main";
         // The file's previous text parses this way to the module the load made of it.
         let before = velt_loader::reparse(&path, id, cold_files.get(id).text(), main);
+        let before = before.map(|(ast, _)| ast);
         let loaded = kept.parsed_module(m).map(|m| &m.ast);
         if before.is_none() || format!("{before:?}") != format!("{:?}", loaded) {
             return Fast::Load;
         }
-        let Some(ast) = velt_loader::reparse(&path, id, sess.sm.get(id).text(), main) else {
+        let Some((ast, now)) = velt_loader::reparse(&path, id, sess.sm.get(id).text(), main) else {
             return Fast::Load;
         };
+        let file = |d: &velt_common::Diagnostic| d.labels.first().map(|l| l.span.file);
+        said.retain(|d| file(d) != Some(id));
+        let at = (said.iter().position(|d| file(d) > Some(id))).unwrap_or(said.len());
+        said.splice(at..at, now);
         replaced.push((m, ast));
     }
     match kept.reload_reparsed(replaced, root, &named, sema_opts, literals) {
-        Ok(velt_sema::Reloaded::Literals(edit)) => Fast::Literals(edit, edited_files),
+        Ok(velt_sema::Reloaded::Literals(edit)) => {
+            sess.diagnostics.extend(said);
+            Fast::Literals(edit, edited_files)
+        }
         Ok(velt_sema::Reloaded::Program(checked, diags)) => {
-            // The warnings of the code the edit left alone, as the cold front end reports them.
+            // The warnings of the load and of the code the edit left alone, as the cold front end
+            // reports them.
+            sess.diagnostics.extend(said);
             sess.diagnostics.extend(diags);
             Fast::Checked(checked, edited_files, named)
         }

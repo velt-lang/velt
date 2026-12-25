@@ -1,0 +1,1 @@
+spread_field_lost_alone.velt:8:7: error: this object literal is an `A`, which has no field `b` that it spreads, and this program prints a `({ a: f64; b: f64 } | A)[]`: Node would find it there

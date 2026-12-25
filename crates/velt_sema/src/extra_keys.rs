@@ -6,8 +6,9 @@
 //! are those the program's conversions target, a generic one's as each site instantiating it
 //! makes it, or a call or write through `any` does (`any_iface_sites::taken`), and the object types of their fields, which the same conversion fills (to the depth
 //! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
-//! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). A program with
-//! none has the slot nowhere.
+//! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). So are the types
+//! of the objects a view adds a field to (`crate::view_refusal`, #5791). A program with none has
+//! the slot nowhere.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -62,6 +63,25 @@ pub(crate) fn twin_of(cx: &Ctx, d: DefId) -> Option<DefId> {
     let t = cx.readonly_twins.get(&d).map(|t| t.0);
     let t = t.map(|t| cx.array_twins.get(&t).copied().unwrap_or(t));
     t.or_else(|| cx.array_twins.get(&d).copied())
+}
+
+/// The types `keepers`, and those with the fields of one that may be seen at `never` as the same
+/// object (`Arms<string, any>` as an `Arms<never, any>`, `Ctx::never_seen`): the two are laid out
+/// alike, though one may be an object type of its own with the same fields.
+fn with_never(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
+    let names = |d: DefId| -> Option<Vec<&str>> {
+        let a = cx.adt(d).filter(|a| a.kind != AdtKind::Class)?;
+        Some(a.fields.iter().map(|f| f.name.as_str()).collect())
+    };
+    let kept: FxHashSet<Vec<&str>> = keepers.iter().filter_map(|&d| names(d)).collect();
+    let seen = (cx.never_seen.iter()).filter_map(|&d| names(d));
+    let alike: FxHashSet<Vec<&str>> = seen.filter(|n| kept.contains(n)).collect();
+    if !alike.is_empty() {
+        let defs = (0..cx.info.len() as u32).map(DefId);
+        keepers
+            .extend(defs.filter(|&d| keeps(cx, d) && names(d).is_some_and(|n| alike.contains(&n))));
+    }
+    keepers
 }
 
 /// The types `keepers`, and those of the objects the program spreads one of them into (`{ ...t }`,
@@ -166,15 +186,17 @@ fn may_be_bits(cx: &Ctx, d: DefId, depth: u32) -> bool {
 
 /// Is `d` an object type of the program's (an anonymous one, a field-only interface's, a
 /// `struct` that is never copied as plain bits), not a class, whose objects can keep extra keys?
+/// An object literal whose methods use `this` is one too, though its hidden type is a class.
 pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
     let Some(a) = cx.adt(d) else {
         return false;
     };
     let object = a.kind == AdtKind::Anon
         || (a.kind == AdtKind::Struct && !may_be_bits(cx, d, 0))
+        || (a.kind == AdtKind::Class && cx.literal_structs.contains(&d))
         || cx.field_only_of.contains_key(&d);
     object
-        && !a.fields.is_empty()
+        && (!a.fields.is_empty() || a.kind == AdtKind::Anon)
         && !crate::any_iface_sites::std_def(cx, d)
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }
@@ -183,8 +205,16 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
 /// ([`keeps`]) among them and their fields, every one of the program's where any may be.
 fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
     if targets.any {
-        let defs = (0..cx.info.len() as u32).map(DefId);
-        return defs.filter(|&d| keeps(cx, d)).collect();
+        // Of a finished unit, std's (`crate::units`), only the shapes the program has too: reading
+        // each of its definitions to be told it is std's would decode it.
+        let base = cx.unit_base;
+        let mut defs: Vec<DefId> = (cx.shared_shapes.iter().copied())
+            .filter(|d| d.0 < base)
+            .collect();
+        defs.sort_unstable();
+        defs.extend((base..cx.info.len() as u32).map(DefId));
+        defs.retain(|&d| keeps(cx, d));
+        return defs;
     }
     let mut out: Vec<DefId> = vec![];
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
@@ -225,6 +255,7 @@ fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
 pub(crate) fn program_types(
     cx: &mut Ctx,
     demanded: &velt_common::hook_demand::HookSet,
+    extended: &[DefId],
 ) -> (Vec<DefId>, Vec<TyId>) {
     let from = velt_common::std_hooks::hook_index::extra_from;
     if !demanded.contains(from) || cx.any.is_none() {
@@ -234,14 +265,60 @@ pub(crate) fn program_types(
     let (targets, sources) = crate::any_iface_sites::conversions_and_keys(cx, &mut keep);
     let mut out = targets_of(cx, targets);
     out.retain(|&d| sources.may_exceed(cx, d));
+    out.extend(extended);
     if out.is_empty() {
         return Default::default();
     }
-    out = with_spreads(cx, out.into_iter().collect())
+    out = with_spreads(cx, with_never(cx, out.into_iter().collect()))
         .into_iter()
         .collect();
     out.sort_unstable();
+    out.dedup();
     (out, sources.objects)
+}
+
+fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
+    (cx.adt(d).into_iter())
+        .flat_map(|a| a.fields.iter().map(|f| f.name.clone()))
+        .collect()
+}
+
+/// The definitions of the object types that a view adds a field to (`Views::extended`), with
+/// every one that is the same type once lowered, sorted.
+pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
+    let types = std::mem::take(&mut cx.object_impls.views.extended);
+    let mut out: Vec<DefId> = vec![];
+    if types.is_empty() {
+        return out;
+    }
+    // The types that can keep keys, by the names of their fields.
+    let mut alike: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
+    for d in (0..cx.info.len() as u32).map(DefId) {
+        if keeps(cx, d) {
+            alike.entry(field_names(cx, d)).or_default().push(d);
+        }
+    }
+    for t in types {
+        let TyKind::Adt(own, args) = cx.ty.kind(t).clone() else {
+            continue;
+        };
+        out.push(own);
+        if !args.is_empty() {
+            continue;
+        }
+        for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
+            if d == own {
+                continue;
+            }
+            let other = cx.ty.intern(TyKind::Adt(d, vec![]));
+            if cx.one_type(other, t) {
+                out.push(d);
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// `hir::Program::source_members`, of `members` (`Program::dyn_members`) in a program whose types

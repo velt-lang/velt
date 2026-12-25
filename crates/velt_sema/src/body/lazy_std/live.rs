@@ -111,8 +111,8 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
-    /// The classes that lead to no cycle of classes ([`counted::note_class`]).
-    pub(super) acyclic: FxHashSet<DefId>,
+    /// What was live and held as `any` when [`counted::note_demand`] last asked for a cycle.
+    pub(super) cycles_asked: ((usize, usize, usize), (usize, ConstructSet)),
     /// The object types (or type parameters) the program's own code converts an `any` to, and
     /// the keys live code writes through one ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
@@ -214,13 +214,11 @@ struct Walk {
     prints_float: bool,
     /// A print whose literal format string has a `%o` (`Construct::FormatHidden`).
     hidden: bool,
-    /// The types of the values printed at the top level, each with whether it is written as
-    /// text (`String(x)`, a template's part) and not inspected (`console.log`, `util.inspect`):
-    /// one that may hold containers needs the line breaking's hooks
-    /// ([`super::live_constructs::may_hold_containers`]).
+    /// The types printed at the top level, each with whether it is written as text (`String(x)`)
+    /// and not inspected (`console.log`): one that may hold containers needs the line breaking's
+    /// hooks ([`super::live_constructs::may_hold_containers`]).
     prints: Vec<(TyId, bool)>,
-    /// The types thrown, which are printed when not caught. Only the program's count: std
-    /// throws its error classes in nearly every program.
+    /// The types the program (std throws in nearly every one) throws, printed when not caught.
     thrown: Vec<TyId>,
     /// The interfaces whose methods it calls on a type parameter's value.
     ifaces: Vec<DefId>,
@@ -251,6 +249,8 @@ struct Walk {
     std_guarded: Vec<(String, DefId)>,
     /// The type arguments it gives ([`sets`]).
     targs: Vec<TyId>,
+    /// Types a type parameter was given that hold no record ([`super::record_conversions`]).
+    asked_records: FxHashSet<TyId>,
     /// Its definitions making an overload set, whose function it left out ([`sets`]).
     sets_left: Vec<DefId>,
     /// It reads the function of a set.
@@ -311,6 +311,7 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
     cx.lazy.live.promises = assumed.promises;
     cx.lazy.live.host_text = assumed.host_text;
     cx.lazy.stubs.demand_at_check(&assumed.hooks);
+    cx.lazy.stubs.not_linked = assumed.own.clone();
 }
 
 /// The live definitions for lowering to check against (`hir::Program::live`), when it does, with
@@ -352,7 +353,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
 pub(super) fn step(cx: &mut Ctx) -> Vec<TyId> {
     loop {
         walk_set(cx);
-        extra_keys::note_demand(cx);
+        counted::note_demand(cx);
         if !(demand_hooks(cx) | constructs::demand_gated(cx) | super::literal_method::demand(cx)) {
             return std::mem::take(&mut cx.lazy.live.texts);
         }
@@ -387,7 +388,7 @@ fn demand_hooks(cx: &mut Ctx) -> bool {
     }
     let mut marked = false;
     for h in newly_demanded(before, now).filter(|h| !constructs::gated(h.name)) {
-        if super::hook_stubs::declared_lowered(cx, h) {
+        if super::hook_stubs::declared_lowered(cx, h) || crate::std_known::unneeded(cx, h) {
             continue;
         }
         cx.demand_std(&h.module());
@@ -451,7 +452,7 @@ fn walk_set(cx: &mut Ctx) {
                 w.promises = w.promises
                     || cx.lazy.live.promises
                     || super::share_off::holds_promise(cx, &w.types[start.0..], &mut no_promise);
-                constructs::note_program_code(cx, &w, start);
+                constructs::note_program_code(cx, &mut w, start, targs);
                 super::demand_record_module(cx);
                 let thrown = w.thrown[thrown..].to_vec();
                 constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));
@@ -692,7 +693,7 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
             continue;
         }
         if let Some(a) = cx.adt(d) {
-            todo.extend(a.fields.iter().map(|f| f.ty));
+            todo.extend(crate::names_cause::field_types(cx, d));
             todo.extend(a.base);
             counted::note_class(cx, d);
             // The `Proxy` class: a typed proxy's view of an object (velt_vir `any_view.rs`).
@@ -745,6 +746,7 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
+pub(crate) use std_uses::{note_facts, walk_again};
 
 #[path = "live_collections.rs"]
 mod collections;

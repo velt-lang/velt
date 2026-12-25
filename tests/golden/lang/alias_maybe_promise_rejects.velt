@@ -1,0 +1,76 @@
+// check: no leaks
+// A promise that may reject, stored where an alias of `T | Promise<T>` is written: what it rejects
+// with goes into the `Promise<T>` in the alias, as it does where the union is written out. It was
+// refused: `mismatched types`.
+type MaybePromise<T> = T | Promise<T>;
+type Count = number | Promise<number>;
+type Loaded = MaybePromise<string>;
+
+class Missing extends Error {}
+
+async function count(n: number): Promise<number> {
+  if (n < 0) {
+    throw new RangeError("negative");
+  }
+  return n;
+}
+
+async function load(name: string): Promise<string> {
+  if (name === "") {
+    throw new Missing("no name");
+  }
+  return "loaded " + name;
+}
+
+function pick(n: number): MaybePromise<number> {
+  return n > 10 ? n : count(n);
+}
+
+class Cache {
+  last: Loaded = "none";
+  set(value: Loaded): void {
+    this.last = value;
+  }
+}
+
+async function show(value: MaybePromise<unknown>): Promise<void> {
+  try {
+    console.log(await value);
+  } catch (e) {
+    console.log(e instanceof Missing, e instanceof RangeError, (e as Error).message);
+  }
+}
+
+const now: MaybePromise<number> = count(1);
+await show(now);
+const never: Count = count(-1);
+await show(never);
+await show(pick(11));
+await show(pick(-2));
+
+const cache = new Cache();
+await show(cache.last);
+cache.set(load("a"));
+await show(cache.last);
+cache.last = load("");
+await show(cache.last);
+
+let value: Loaded = "text";
+await show(value);
+value = load("");
+try {
+  console.log(await value);
+} catch (e) {
+  console.log(e instanceof Missing);
+}
+
+// A field with the union written out, assigned after the object was made.
+class Slot {
+  value: number | Promise<number> = 0;
+}
+
+const slot = new Slot();
+slot.value = count(5);
+await show(slot.value);
+slot.value = count(-3);
+await show(slot.value);
