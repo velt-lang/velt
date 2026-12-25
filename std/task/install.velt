@@ -6,10 +6,12 @@ import { schedIsolateAsk } from "velt/lang/hooks/sched";
 // loads the isolates' modules, so on WebAssembly it compiles the executor with them in place of
 // the executor's object (velt_common `prebuilt.rs`).
 import {
+  claim as isolateClaim,
   copied as isolateCopied,
   given as isolateGiven,
-  live as isolateLive,
   nested as isolateNested,
+  next as isolateNext,
+  nextClaimed as isolateNextClaimed,
   reach as isolateReach,
   reached as isolateReached,
   released as isolateReleased,
@@ -17,7 +19,6 @@ import {
   taken as isolateTaken,
   takenId as isolateTakenId,
 } from "velt/lang/hooks/sched_isolate";
-import { next as isolateNext } from "velt/lang/hooks/sched_isolate_pin";
 import { noInline, noteStdUse, workerInstall } from "velt/lang/intrinsics";
 import { workerCount } from "./workers";
 
@@ -40,11 +41,17 @@ class Kept<T> {
     this.kept = kept;
   }
 
-  /** The value `held`, one of `installed`, keeps. */
+  /** The value `held`, one of `installed`, keeps: none once its install is released. */
   static value<T>(held: unknown): T {
+    if (held === undefined) {
+      panic(RELEASED);
+    }
     return (held as Kept<T>).kept;
   }
 }
+
+/** The panic of a task that starts too late. */
+const RELEASED = "Installed: a task can't be started after `release()`";
 
 /** The number of the snapshot `installed` is for. */
 let current: u64 = 0;
@@ -76,22 +83,52 @@ export function installOnWorkers<T>(value: T): Installed<T> {
   const kept = new Kept<T>(workerInstall(value));
   // Those of an earlier snapshot aren't needed for this one; they go when this call ends.
   const before = installed;
-  if (!isolateStarts()) {
-    installed = [];
-  }
+  using change = new Change(before);
+  installed = isolateStarts() ? [...before] : [];
   installed.push(kept);
   const id = (installed.length - 1) as i64;
   schedIsolateAsk();
   takeSnapshot();
   const number = isolateTakenId();
-  if (isolateNested()) {
-    // On a worker's copy: its own values stay, those its tasks started with.
-    installed = before;
-  } else {
+  if (!isolateNested()) {
     current = number;
+    change.stays = true;
   }
   ended(before);
   return new Installed<T>(id, isolateTaken(), number);
+}
+
+/**
+ * `installOnWorkers`' change of `installed`: undone as the call ends unless it stays. On a
+ * worker's copy its own values are kept, those its tasks started with; and a class's own `clone()`
+ * that panics while the snapshot is taken leaves them as they were.
+ */
+class Change {
+  private readonly before: unknown[];
+  stays: bool = false;
+
+  constructor(before: unknown[]) {
+    this.before = before;
+  }
+
+  [Symbol.dispose](): void {
+    if (!this.stays) {
+      installed = this.before;
+    }
+  }
+}
+
+/** The snapshot `gen` stays until this goes, whoever releases its installs meanwhile. */
+class Claim {
+  private readonly gen: u64;
+
+  constructor(gen: u64) {
+    this.gen = gen;
+  }
+
+  [Symbol.dispose](): void {
+    isolateGiven(this.gen);
+  }
 }
 
 /** The values are not used from here on. */
@@ -118,12 +155,15 @@ export class Installed<T> {
     this.number = number;
   }
 
-  /** The next spawn is a task of this install. */
-  private next(): void {
-    if (!isolateLive(this.gen, this.number)) {
-      panic("Installed: a task can't be started after `release()`");
+  /**
+   * `worker`, for the next spawn, which is a task of this install: asked last, once the task's
+   * arguments are there, so no other spawn comes between.
+   */
+  private next(worker: i64): i64 {
+    if (!isolateNext(this.gen, this.number, worker)) {
+      panic(RELEASED);
     }
-    isolateNext(this.gen);
+    return worker;
   }
 
   /**
@@ -132,8 +172,7 @@ export class Installed<T> {
    * on that worker, with the same copies.
    */
   spawnOn<R, E>(worker: i64, run: (value: T) => Promise<R, E>): Promise<R, E> {
-    this.next();
-    return spawn(start(this.id, run), { worker: worker });
+    return spawn(start(this.id, run), { worker: this.next(worker) });
   }
 
   /**
@@ -142,8 +181,7 @@ export class Installed<T> {
    * starts each task with what it needs, without a closure made for each.
    */
   spawnWith<A, R, E>(worker: i64, arg: A, run: (value: T, arg: A) => Promise<R, E>): Promise<R, E> {
-    this.next();
-    return spawn(startWith(this.id, arg, run), { worker: worker });
+    return spawn(startWith(this.id, arg, run), { worker: this.next(worker) });
   }
 
   /**
@@ -153,31 +191,31 @@ export class Installed<T> {
    * the last task still running in them, unless another install shares them.
    */
   async release(): Promise<void> {
-    if (!isolateLive(this.gen, this.number)) {
+    if (!isolateClaim(this.gen, this.number)) {
       // Released already.
       return;
     }
+    using _claim = new Claim(this.gen);
     const own = current === this.number ? take(this.id) : undefined;
     isolateReach(this.gen);
     const kept = take(this.id);
     isolateReached();
     if (kept === undefined) {
-      // Released already, with others' values left in the snapshot.
+      // Released already, by a task that isn't done or with others' values left in the snapshot.
       return;
     }
-    const last = isolateReleased(this.gen);
+    if (isolateReleased(this.gen)) {
+      isolateGiven(this.gen);
+    }
     const cleared: Promise<void>[] = [];
     for (let worker: i64 = 0; worker < workerCount(); worker++) {
       // Only a worker that made its copy: another one makes it without the value from now on.
       if (isolateCopied(this.gen, worker)) {
-        isolateNext(this.gen);
+        isolateNextClaimed(this.gen);
         cleared.push(spawn(clear(this.id), { worker: worker }));
       }
     }
     await Promise.all(cleared);
-    if (last) {
-      isolateGiven(this.gen);
-    }
   }
 }
 
@@ -195,7 +233,7 @@ async function clear(id: i64): Promise<void> {
 }
 
 /** The task of `Installed.spawnOn`: `run` with this worker's copy of value `id`. */
-async function start<T, R, E>(id: i64, run: (value: T) => Promise<R, E>): Promise<R, E> {
+async function start<T, R, E>(id: i64, run: (value: T) => Promise<R, E>): Promise<R> throws E {
   return await run(Kept.value<T>(installed[id]));
 }
 
@@ -204,6 +242,6 @@ async function startWith<T, A, R, E>(
   id: i64,
   arg: A,
   run: (value: T, arg: A) => Promise<R, E>,
-): Promise<R, E> {
+): Promise<R> throws E {
   return await run(Kept.value<T>(installed[id]), arg);
 }
