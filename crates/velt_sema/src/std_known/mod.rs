@@ -45,7 +45,8 @@ mod make;
 mod tests;
 
 pub(crate) use apply::{
-    gives_new, install, keeps_this, leave_out, modes, plan, refuse_proxy, skips, unseen, Applied,
+    gives_new, in_use, install, keeps_this, leave_out, modes, plan, refuse_proxy, skips, unseen,
+    Applied,
 };
 pub use file::{Made, StdKnown};
 pub(crate) use make::make;
