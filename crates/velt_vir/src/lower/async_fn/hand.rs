@@ -1,8 +1,9 @@
 //! Which task runs a promise that a call gave `spawn` and that may not have started: a synchronous
 //! function returns some calls' promises so (lazy_return.rs), and in JS each runs from the call on.
 //!
-//! - **An async function's call given nothing but plain values** holds nothing of the first task:
-//!   the new one runs it from its start, as it does a call written in the `spawn`.
+//! - **An async function's call given nothing but plain values**, or literals of them, holds
+//!   nothing of the first task: the new one runs it from its start, as it does a call written in
+//!   the `spawn`.
 //! - **A call given anything else** (`function go() { return work(c); }`) runs on the task that made
 //!   it: its state holds the objects it was given, which that task may hold too, and the changes
 //!   it makes to them are the program's, as in Node (#1646).
@@ -34,7 +35,7 @@ pub(super) const STAYS: i128 = 1 << 32;
 /// [`Cx::lazy_hands`]: a promise that awaits others, which stays if its result holds anything
 /// counted.
 const JOIN: u32 = 1;
-/// [`Cx::lazy_hands`]: an async function's call given nothing but plain values.
+/// [`Cx::lazy_hands`]: an async function's call given nothing but plain values and new ones.
 const PLAIN: u32 = 2;
 /// [`Cx::lazy_hands`]: a call given anything else, or one nothing is known of.
 const CALL: u32 = 4;
@@ -71,10 +72,13 @@ impl Cx<'_> {
             return 0;
         };
         match callee {
-            hir::Callee::Def(d, _) if self.is_async_fn(*d) => match self.takes_plain(*d) {
-                true => PLAIN,
-                false => CALL,
-            },
+            hir::Callee::Def(d, _) if self.is_async_fn(*d) => {
+                let given = self.fn_def(*d).captures.is_empty();
+                match given && args.iter().all(|a| self.fresh(a)) {
+                    true => PLAIN,
+                    false => CALL,
+                }
+            }
             hir::Callee::Def(d, _) => self.lazy_hands(*d),
             hir::Callee::Intrinsic(Intrinsic::PromiseWiden | Intrinsic::PromiseSame) => {
                 args.last().map_or(0, |p| self.call_hands(p))
@@ -88,6 +92,18 @@ impl Cx<'_> {
     /// Are the parameters and captures of async function `d` plain values?
     fn takes_plain(&mut self, d: DefId) -> bool {
         self.fn_def(d).params.iter().all(|p| self.plain(p.ty))
+    }
+
+    /// Is `e` a plain value, or a literal of such, which nothing else holds?
+    fn fresh(&self, e: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &e.kind {
+            K::ArrayLit(xs) => xs.iter().all(|x| self.fresh(x)),
+            K::AdtLit { fields, spread, .. } if spread.is_none() => {
+                fields.iter().all(|x| self.fresh(x))
+            }
+            _ => self.plain(e.ty),
+        }
     }
 
     /// Is `t`, as declared, a number, a string or the like?
