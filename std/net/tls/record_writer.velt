@@ -87,7 +87,7 @@ export class RecordWriter {
   }
 
   /** Writes `bytes[from..to]` as application data, after the writes called before. */
-  async write(bytes: u8[], from: usize, to: usize): Promise<void, IoError> {
+  async write(bytes: u8[], from: usize, to: usize): Promise<void> throws IoError {
     this.checkWritable();
     await this.turns.turn();
     try {
@@ -235,7 +235,7 @@ export class RecordWriter {
   }
 
   /** Sends close_notify (once) and half-closes the transport: reading stays open (§6.1). */
-  async shutdown(): Promise<void, IoError> {
+  async shutdown(): Promise<void> throws IoError {
     if (this.shutDown || this.cipher == null || this.failure != null) {
       return;
     }
@@ -261,7 +261,7 @@ export class RecordWriter {
    * Sends KeyUpdate(update_not_requested) under the current write key and moves to the next,
    * which it returns. Only during a write's turn.
    */
-  async updateWriteKey(): Promise<RecordCipher, CryptoError | IoError | TlsFailure> {
+  async updateWriteKey(): Promise<RecordCipher> throws CryptoError | IoError | TlsFailure {
     await this.send(this.limitRecord());
     return this.nextWriter();
   }
@@ -304,7 +304,7 @@ export class RecordWriter {
 
   // Writes `records` on the transport. What the transport throws is the `IoError` that `failed`
   // makes of it, so this says what it throws whatever the transport is (see the top of the file).
-  private async send(records: u8[]): Promise<void, IoError> {
+  private async send(records: u8[]): Promise<void> throws IoError {
     try {
       await this.t.writeBytes(records, 0);
     } catch (e: unknown) {
@@ -316,7 +316,7 @@ export class RecordWriter {
    * Sends `content` in plaintext records of `type` (record version 0x0301 for the first
    * ClientHello, `minor` 1, else 0x0303).
    */
-  async sendPlain(type: u8, content: u8[], minor: u8): Promise<void, IoError> {
+  async sendPlain(type: u8, content: u8[], minor: u8): Promise<void> throws IoError {
     await this.send(plain(type, content, minor));
   }
 
@@ -339,7 +339,7 @@ export class RecordWriter {
   }
 
   /** Sends a ChangeCipherSpec record. */
-  async sendCcs(): Promise<void, IoError> {
+  async sendCcs(): Promise<void> throws IoError {
     await this.send([CHANGE_CIPHER_SPEC, 3, 3, 0, 1, 1]);
   }
 
@@ -348,7 +348,7 @@ export class RecordWriter {
     type: u8,
     content: u8[],
     ccs: bool = false,
-  ): Promise<void, CryptoError | IoError | TlsFailure> {
+  ): Promise<void> throws CryptoError | IoError | TlsFailure {
     await this.send(this.protect(type, content, ccs));
   }
 

@@ -92,19 +92,15 @@ impl Ctx<'_> {
     /// [`Self::wide_fit`] of an object's optional field of type `have` where the view's isn't: the
     /// objects of a literal's array have one type (`[{ t: "a", x: 1 }, { t: "b", y: 2 }]`), at which
     /// each lacks what the others have. A read of one that is absent stops, as its conversion does.
-    pub(super) fn present_fit(
-        &mut self,
-        have: TyId,
-        want: TyId,
-        known: &mut Known,
-    ) -> Option<Vec<(TyId, TyId)>> {
+    pub(super) fn present_fit(&mut self, have: TyId, want: TyId, known: &mut Known) -> Option<Fit> {
         if !self.undefined_option(have) || !self.view_writes(have) {
             return None;
         }
         let core = self.view_core(have);
-        match self.one_type(core, want) {
-            true => Some(vec![]),
-            false => self.wide_fit(core, want, known),
+        match self.view_fit((core, false), (want, false)) {
+            Some(Fit::Same) => Some(Fit::Present),
+            Some(Fit::Checked(part)) => Some(Fit::Checked(part)),
+            _ => self.wide_fit(core, want, known).map(Fit::Wide),
         }
     }
 
@@ -145,6 +141,19 @@ impl Ctx<'_> {
                 (!a.has_null() || b.has_null()) && (!a.has_undefined() || b.has_undefined())
             }
             (Some(_), None) => false,
+        }
+    }
+
+    /// Is `t` (or its payload) an enum, or a union with one, whose values an `any` holds as a
+    /// number or a string?
+    pub(crate) fn enum_in(&mut self, t: TyId) -> bool {
+        let core = self.view_core(t);
+        match self.union_members(core) {
+            Some(members) => members.into_iter().any(|m| self.enum_in(m)),
+            None => match *self.ty.kind(core) {
+                TyKind::Adt(d, _) => self.enum_info(d).is_some(),
+                _ => false,
+            },
         }
     }
 

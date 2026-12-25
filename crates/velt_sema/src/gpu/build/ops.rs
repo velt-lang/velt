@@ -101,6 +101,7 @@ impl Builder<'_, '_> {
                 _ => Ok(self.signed_rest(a, b)),
             };
         }
+        let inside = self.is_inside(op, &a, &b).then_some(Lit::Bool(true));
         let (a, b) = (Box::new(a.e), Box::new(b.e));
         let made = match (op, ty) {
             // No `&` and `|` of a `bool` where one isn't evaluated: neither has an effect.
@@ -113,8 +114,22 @@ impl Builder<'_, '_> {
             None => Ok(Val {
                 e: made,
                 ty,
-                known: None,
+                known: inside,
             }),
+        }
+    }
+
+    /// Is `a op b` a bound that `a`, a whole number, always keeps: `a >= 0`, or `a < 4` for `i % 4`?
+    fn is_inside(&self, op: BinOp, a: &Val, b: &Val) -> bool {
+        let limit = match b.known {
+            Some(Lit::I32(n)) => u32::try_from(n).ok(),
+            Some(Lit::U32(n)) => Some(n),
+            _ => None,
+        };
+        match (op, limit) {
+            (BinOp::GtEq, Some(0)) => a.ty == Ty::U32 || self.is_from_0(&a.e),
+            (BinOp::Lt, Some(n)) => self.most(&a.e).is_some_and(|k| k < n),
+            _ => false,
         }
     }
 

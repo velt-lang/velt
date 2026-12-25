@@ -124,6 +124,9 @@ enum Fit {
     /// A getter without a setter, a `readonly` field (its part, as in `Checked`), or an optional
     /// field the object lacks and can't get, which no write may name.
     Unwritten(Option<(TyId, TyId)>),
+    /// One type, but the object's field may be absent and the type's isn't: every write works, and a
+    /// read of an absent one stops.
+    Present,
     /// An optional field the object lacks, which a write adds to it.
     Missing,
     /// One type, which a view can't write yet ([`Ctx::view_writes`]): no write may name it.
@@ -171,11 +174,16 @@ impl Ctx<'_> {
     }
 
     /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
-    /// the member slots only [`Views::fills`] gave it?
+    /// the member slots only [`Views::fills`] gave it? Not where anything else gives them
+    /// ([`Ctx::members_asked`]): the next round would be this one again. What std's code asks for
+    /// doesn't count, as the slots themselves make more of it live.
+    /// Skipping it assumes nothing (`no_fills` stays off), so every later round asks again: one that
+    /// something else starts, in which nothing else gives the slots any more, is followed by the
+    /// round without them.
     ///
     /// [`Views::fills`]: crate::object_view_demand::Views::fills
     pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
-        let stopped = self.object_impls.views.stopped && !assumed.no_fills;
+        let stopped = self.object_impls.views.stopped && !assumed.no_fills && !self.members_asked;
         assumed.no_fills |= stopped;
         stopped
     }
@@ -313,8 +321,7 @@ impl Ctx<'_> {
         // `Object.assign` lists the type's fields, where Node lists the object's own keys; and
         // neither it nor a spread lists an array's indices.
         let array = self.is_list(from);
-        let more = (self.view_fields(from))
-            .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
+        let more = held.iter().any(|f| !names.contains(&f.0.as_str()));
         if (array || more) && self.assigned_at(to) || array && self.spread_at(to) {
             return false;
         }
@@ -339,11 +346,14 @@ impl Ctx<'_> {
                     continue;
                 }
                 Fit::Same | Fit::Missing => continue,
-                Fit::Read => &[][..],
+                Fit::Read | Fit::Present => &[][..],
                 Fit::Checked(part) | Fit::Unwritten(part) => part.as_slice(),
                 Fit::Wide(parts) => parts,
             };
             let hit = |n: &str| n.is_empty() || n == name;
+            // An optional field can be deleted, unlike one that is always there and may hold
+            // `undefined`; of one the object lacks (`None`) a `delete` does nothing.
+            let optional = held.iter().find(|f| f.0 == *name).map(|f| f.2);
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
                 let here = match w.at {
                     None => true,
@@ -353,14 +363,17 @@ impl Ctx<'_> {
                 };
                 // The object may have the field always, which can't be deleted then.
                 let never = matches!(fit, Fit::Unwritten(_) | Fit::Read)
-                    || w.delete && matches!(fit, Fit::Wide(_));
+                    || w.delete && optional != Some(true) && matches!(fit, Fit::Wide(_));
+                if w.delete && (optional.is_none() || optional == Some(true) && !never) {
+                    continue;
+                }
                 if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
                     return false;
                 }
             }
             // A field that holds anything takes what is written through `any`.
-            let takes_all =
-                matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
+            let takes_all = matches!(fit, Fit::Present)
+                || matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
             if !takes_all
                 && uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
@@ -412,11 +425,11 @@ impl Ctx<'_> {
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
                         None if wide && (optional || !o) => Fit::Wide(self.wide_fit(h, w, known)?),
-                        None if wide => Fit::Wide(self.present_fit(h, w, known)?),
+                        None if wide => self.present_fit(h, w, known)?,
                         None => Fit::Wide(self.open_lists(h, w, known)?),
                     };
                     let fit = match fit {
-                        Fit::Same if unwritten => Fit::Unwritten(None),
+                        Fit::Same | Fit::Present if unwritten => Fit::Unwritten(None),
                         Fit::Checked(p) if unwritten => Fit::Unwritten(p),
                         Fit::Wide(p) if unwritten && p.is_empty() => Fit::Unwritten(None),
                         Fit::Wide(_) if unwritten => return None,
@@ -482,19 +495,6 @@ impl Ctx<'_> {
             false => self.literal_object(h)?,
         };
         (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
-    }
-
-    /// Is `t` (or its payload) an enum, or a union with one, whose values an `any` holds as a
-    /// number or a string?
-    pub(crate) fn enum_in(&mut self, t: TyId) -> bool {
-        let core = self.view_core(t);
-        match self.union_members(core) {
-            Some(members) => members.into_iter().any(|m| self.enum_in(m)),
-            None => match *self.ty.kind(core) {
-                TyKind::Adt(d, _) => self.enum_info(d).is_some(),
-                _ => false,
-            },
-        }
     }
 
     /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of an

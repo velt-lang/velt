@@ -314,22 +314,33 @@ impl Ctx<'_> {
 }
 
 impl FnCx<'_, '_> {
-    /// The type arguments `args` of a call of `c`, those that a wrapper is given back as with what it
-    /// may throw (module docs).
-    pub(crate) fn wrapper_errors(&mut self, c: &Callable, mut args: Vec<TyId>) -> Vec<TyId> {
+    /// Gives the type arguments of a call of `c` known so far (`args`) that a wrapper is given back as
+    /// what it may throw (module docs). True when one changed.
+    pub(crate) fn wrapper_errors(&mut self, c: &Callable, args: &mut [Option<TyId>]) -> bool {
+        let mut changed = false;
         let mut given = vec![];
         types::collect_params(&self.cx.ty, c.ret, &mut given);
         for p in &c.params {
             let mut named = vec![];
             types::collect_params(&self.cx.ty, p.ty, &mut named);
             for k in named.into_iter().filter(|k| given.contains(k)) {
-                let t = args.get(k as usize).copied();
-                if let Some(t) = t.and_then(|t| self.wrapper_type(c, p.span, k as usize, t)) {
-                    args[k as usize] = t;
+                let k = k as usize;
+                let Some(old) = args.get(k).copied().flatten() else {
+                    continue;
+                };
+                if let Some(t) = self.wrapper_type(c, p.span, k, old) {
+                    changed |= t != old;
+                    args[k] = Some(t);
                 }
             }
         }
-        args
+        changed
+    }
+
+    /// May a call of `c` give back a wrapper as the type of an argument (module docs)?
+    pub(crate) fn may_wrap(&mut self, c: &Callable) -> bool {
+        let wrapped = self.cx.wrapped_params();
+        c.params.iter().any(|p| wrapped.may(p.span))
     }
 
     /// The type `t` of type parameter `k` of `c`, in the type of its parameter whose name is at
