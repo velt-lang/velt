@@ -256,10 +256,6 @@ impl FnCx<'_, '_> {
         {
             return Ok(h);
         }
-        let h = match self.adapt_never(h, exp) {
-            Ok(h) => return Ok(h),
-            Err(h) => h,
-        };
         // Types equal but for their error-set variables (`throws::vars`).
         if self.cx.fn_sites.use_vars
             && (self.cx.unify_err_vars(h.ty, exp) || self.cx.unify_ctor_vars(h.ty, exp))
