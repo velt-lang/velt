@@ -160,6 +160,7 @@ impl<'h> Cx<'h> {
             cycle_facts: |()| () => cx.cycle_facts;
             cycle_roots: |()| () => cx.lw().cycle_roots();
             has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
+            traces_any: |()| () => cx.traces_any();
             never_taken: |()| () => cx.lw().never_taken();
             cpu_check: |d| DefId => cx.cpu_check(d);
             debug_info: |()| () => cx.debug.is_some();

@@ -173,8 +173,8 @@ impl Ctx<'_> {
             crate::types::collect_params(&self.ty, a, &mut named);
         }
         let mut slots = vec![None; named.len()];
-        let fits = (rule.from.args.iter().zip(&have))
-            .all(|(&p, &a)| self.match_ty(p, a, &mut slots));
+        let fits =
+            (rule.from.args.iter().zip(&have)).all(|(&p, &a)| self.match_ty(p, a, &mut slots));
         let never = self.ty.never;
         if fits {
             let slots: Vec<TyId> = slots.into_iter().map(|s| s.unwrap_or(never)).collect();
