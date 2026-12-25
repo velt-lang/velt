@@ -82,6 +82,20 @@ export function addHelp(): CommandHelp {
   };
 }
 
+/** `velt remove --help`. */
+export function removeHelp(): CommandHelp {
+  return {
+    name: "remove",
+    summary: "Take a dependency out of package.velt and install",
+    usage: ["remove <pkg>"],
+    about:
+      "Everything else in package.velt stays as it is, comments too. The package leaves " +
+      "velt.lock.json, with what only it needed; imports of it are yours to change.",
+    options: [],
+    examples: [["velt remove json", "the package no longer depends on json"]],
+  };
+}
+
 /** `velt install --help`. */
 export function installHelp(): CommandHelp {
   return {

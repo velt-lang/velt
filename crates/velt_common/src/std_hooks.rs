@@ -126,6 +126,8 @@ with_outside_hooks! {
     float_index => lang_hooks_number, "floatIndex", sig((f64) -> usize), lowered;
     /// A float position argument (`xs.at(i)`, `s.slice(i)`).
     float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize), lowered;
+    /// `s[i]` of a string with `i: number` (`velt_sema` `str_index_uses.rs`).
+    string_index => lang_hooks_number, "stringIndex", sig((&string, f64) -> string);
     // number_digits.velt: numbers rounded to a number of digits, which std calls by role.
     /// `x.toExponential(digits)` (`digits` below 0: omitted; the prelude's method).
     number_to_exponential => lang_hooks_number_digits, "toExponentialText", sig((f64, i64) -> string),
@@ -442,6 +444,8 @@ with_outside_hooks! {
     /// `Promise.all` over an array: `(futs, n, result_size, results, result_drop, reject)`, the
     /// join's heap future (#2944).
     sched_all => lang_hooks_sched_all, "schedAll", sig((usize, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
+    /// The join `schedAll` just made goes to another task with its inputs: whether they could.
+    sched_all_hand => lang_hooks_sched_all, "schedAllHand", sig((usize) -> bool), lowered, prebuilt;
     /// `Promise.race` and `Promise.any` over an array: `(futs, n, result_size, reject_drop,
     /// first_ok)`, the race's heap future (#2196).
     sched_race => lang_hooks_sched_race, "schedRace", sig((usize, u64, u64, usize, bool) -> usize), lowered, prebuilt;
@@ -653,6 +657,11 @@ with_outside_hooks! {
     /// `JSON.stringify(value, replacer)` with a replacer function, called by role from the
     /// prelude's `jsonStringifyReplaced` (std/prelude/json/layout.velt).
     json_stringify_replaced => lang_hooks_json_replace, "jsonStringifyReplaced", sig(<A>(&A, &Fn((string, JsonValue) -> or_undefined(JsonValue))) -> string throws union(RangeError, TypeError));
+    // json_revive.velt: demanded, as json_replace.velt is.
+    /// `JSON.parse(text, reviver)` (`velt_sema` `json_callbacks.rs`).
+    json_parse_revived => lang_hooks_json_revive, "jsonParseRevived", sig(<A>(&string, &Fn((string, any) -> any throws A)) -> any throws union(JsonError, RangeError, A));
+    /// The same with a reviver of type `Function`, called with the member's holder as `this`.
+    json_parse_revived_this => lang_hooks_json_revive, "jsonParseRevivedThis", sig((&string, &Function) -> any throws union(JsonError, RangeError));
 
     // proxy.velt: the operations on `any` that ask a proxy, used once a program has loaded `Proxy`
     // (std/prelude/global/proxy.velt).
@@ -716,6 +725,10 @@ with_outside_hooks! {
     spread_any_sym => lang_hooks_proxy, "spreadAnySym", sig((&mut Record(string, any), &any, &string, symbol) -> void);
     /// The symbol keys the source of `o` has, of `{ ...o }` of an object converted from it.
     spread_any_source => lang_hooks_proxy, "spreadAnySource", sig((&mut Record(string, any), &any) -> void);
+    /// The object whose type names the symbols a proxy lists as its target's, `undefined` for none.
+    proxy_symbol_holder => lang_proxy_traps, "proxySymbolHolder", sig((&any) -> any);
+    /// `spread_any_sym` of `{ a, ...rest }`: into the rest's object.
+    rest_any_sym => lang_hooks_proxy, "restAnySym", sig((&any, &any, &string, symbol) -> void);
     /// `rest_any` in a program that loads `Proxy`.
     rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
 }
@@ -730,9 +743,11 @@ pub use lookup::{find, is_lowered};
 mod fault_variants;
 mod on_demand;
 pub mod prebuilt;
+mod range_faults;
 mod text_faults;
 pub use fault_variants::{fault_variant, refused_trap, FAULT_VARIANTS};
 pub use on_demand::*;
+pub use range_faults::{literal_passes, range_fault, RangeFault, RANGE_FAULTS};
 pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]

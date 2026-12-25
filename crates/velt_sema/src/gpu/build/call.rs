@@ -156,6 +156,9 @@ impl Builder<'_, '_> {
         if let Some(v) = self.texture_call(d, args) {
             return v.map(Made::Value);
         }
+        if let Some(v) = self.atomic_add(d, args, e.span) {
+            return v.map(Made::Value);
+        }
         if let Some(v) = self.vector_call(d, args, e.span) {
             return v.map(Made::Value);
         }

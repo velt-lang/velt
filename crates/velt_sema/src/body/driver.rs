@@ -5,7 +5,7 @@
 use velt_common::Diagnostic;
 use velt_syntax::ast;
 
-use super::{literal_locals, recheck, recursion, FnCx, Frame, LocalKind, Want};
+use super::{literal_locals, promise_in_state, recheck, recursion, FnCx, Frame, LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, FnSource, RetSource};
 use crate::hir::{self, Def, DefId, ExprKind as H, TyId};
@@ -388,61 +388,6 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     super::once_errors::global_done(cx, d, mark.lens().diags());
 }
 
-/// Module state cannot hold a promise itself: it is initialized before `main` runs, outside
-/// async code, where a promise does not start until something awaits it (in Node it starts at
-/// once). A class, an array or a `Map` in module state may hold promises that tasks put there:
-/// each read is another holder of the shared promise (#212), and the tasks that use module
-/// state run one at a time.
-pub(crate) fn promise_in_state(
-    cx: &mut Ctx,
-    d: DefId,
-    ty: crate::hir::TyId,
-    span: velt_common::Span,
-) {
-    if !holds_promise_by_value(cx, ty, 0) {
-        return;
-    }
-    cx.state_refused.push(d);
-    let name = cx.global(d).map(|g| g.name.clone()).unwrap_or_default();
-    let shown = cx.display(ty);
-    cx.error(
-        velt_common::Diagnostic::error(
-            format!("module-level `{name}` holds a promise (`{shown}`): module state cannot hold one"),
-            span,
-        )
-        .with_note("module state is initialized before `main` runs, outside async code, where a promise would not start until something awaits it")
-        .with_note("start the work in `main` (`const p = work();`) and pass the promise, or its result, where it is needed"),
-    );
-}
-
-/// Does a value of `t` hold a promise itself (not behind a class, an array or a `Map`, which
-/// tasks fill as they run)?
-pub(crate) fn holds_promise_by_value(cx: &Ctx, t: crate::hir::TyId, depth: u32) -> bool {
-    use crate::hir::{AdtKind, TyKind};
-    if depth > 8 {
-        return false;
-    }
-    match cx.ty.kind(t) {
-        TyKind::Promise(..) => true,
-        TyKind::Option(x, _) => holds_promise_by_value(cx, *x, depth + 1),
-        TyKind::Tuple(xs) => xs.iter().any(|x| holds_promise_by_value(cx, *x, depth + 1)),
-        // An object literal type or a struct holds its fields inline.
-        TyKind::Adt(d, args) => match cx.adt(*d) {
-            Some(a) if matches!(a.kind, AdtKind::Anon | AdtKind::Struct) => {
-                a.fields.iter().any(|f| {
-                    let t = match cx.ty.kind(f.ty) {
-                        TyKind::Param(i) => args.get(*i as usize).copied().unwrap_or(f.ty),
-                        _ => f.ty,
-                    };
-                    holds_promise_by_value(cx, t, depth + 1)
-                })
-            }
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
 fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
     if let DefInfo::Global(g) = &mut cx.info[d.0 as usize] {
         g.state = s;
@@ -694,6 +639,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.drop_unread_wholes(&fcx.f.typed_cases, &mut block);
     fcx.cx.drop_same_widenings(&mut block);
     super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
+    super::tuple_cast_reads::copy_where_read(fcx.cx, &mut block);
     // The body lives through lowering: no room beyond its statements (#5249).
     block.stmts.shrink_to_fit();
     fcx.rec_frame_scopes();
