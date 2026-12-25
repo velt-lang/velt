@@ -592,3 +592,14 @@ async function main() {
     assert!(warm == cold, "the same program with and without the seed");
     assert_eq!(warm_seed, cold_seed);
 }
+
+/// A version lowered as without the seed may proxy fewer types than the running one: a value the
+/// running one made a proxy would not fit it.
+#[test]
+fn a_version_that_stops_proxying_is_a_representation_change() {
+    let v2 = PROXY_V1.replace("wrap<State>(", "(");
+    assert!(change(PROXY_V1, &v2).is_some());
+    // One that proxies something else keeps the types carried over.
+    let v2 = v2.replace("console.log(", "wrap({ a: 1 });\n  console.log(");
+    assert_eq!(change(PROXY_V1, &v2), None);
+}
