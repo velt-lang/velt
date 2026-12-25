@@ -291,11 +291,14 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Unreachable);
         self.switch_to(other);
         match k {
-            Some(k) => self.panic_with_key(
-                "TypeError: writing '",
-                k,
-                "' through `any` is not supported for this value yet (#924)",
-            ),
+            Some(k) => {
+                let (before, after) = (
+                    "TypeError: writing '",
+                    "' through `any` is not supported for this value yet (#924)",
+                );
+                self.throw_proto_key(before, k, after);
+                self.panic_with_key(before, k, after);
+            }
             None => self.panic_msg(
                 "TypeError: writing an element through `any` is not supported for this value yet (#924)",
             ),
