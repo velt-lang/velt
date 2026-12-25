@@ -121,6 +121,47 @@ const ADDS: &[&str] = &[
     "Continue",
 ];
 
+/// The operations likewise: they print, read, copy, or look into an `any`.
+const READS: &[&str] = &[
+    "Print",
+    "PrintErr",
+    "ToString",
+    "ErrorText",
+    "Inspect",
+    "InspectNested",
+    "StrConcat",
+    "TemplateToString",
+    "ConcatToString",
+    "StrLen",
+    "StrAt",
+    "StrCharCodeAt",
+    "ArrayLen",
+    "ArrayWithCapacity",
+    "Truthy",
+    "IsNull",
+    "IsNullish",
+    "Share",
+    "Clone",
+    "Exit",
+    "Panic",
+    "DateNow",
+    "PerfNow",
+    "Sqrt",
+    "Floor",
+    "Ceil",
+    "Round",
+    "Trunc",
+    "FAbs",
+    "ToAny",
+    "AnyTo",
+    "AnyGet",
+    "AnyIndex",
+    "AnyCall",
+    "AnyApply",
+    "AnyTypeof",
+    "AnyTruthy",
+];
+
 /// Expressions that say nothing where they and all in them are plain.
 const PLAIN: &[&str] = &[
     "Lit",
@@ -453,7 +494,7 @@ impl Names<'_> {
                     }
                     if let [.., (_, "callee", _), ("Intrinsic", ..)] = tree.within[..] {
                         top.joins |= x == "StrConcat";
-                        top.operates |= x != "StrConcat";
+                        top.operates |= !READS.contains(&x);
                     }
                     // A test for a class, or for a member of a union.
                     top.quiet &= !matches!(x, "InstanceOf" | "Variant");
