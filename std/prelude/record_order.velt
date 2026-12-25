@@ -8,7 +8,8 @@
 
 import { arrayIndex } from "velt/lang/hooks/record";
 import { recordShapedDelete, recordShapedLoopKeys } from "velt/lang/hooks/record_shaped";
-import { recordShapedIs, recordViewIs } from "velt/lang/intrinsics";
+import { recordShapedTake } from "velt/lang/hooks/record_shaped_taken";
+import { recordShapedIs, recordShapeKey, recordShapeLen, recordViewIs } from "velt/lang/intrinsics";
 import { mapKeys } from "velt/lang/map/live";
 import { mapDeleteFresh } from "velt/lang/map/table";
 import {
@@ -16,6 +17,7 @@ import {
   RECORD_KEY_NAMES,
   RECORD_LOOP_KEYS,
   RECORD_PERM,
+  RECORD_TAKE_FRESH,
 } from "velt/lang/hooks/keys";
 
 // The rank of a key that is not an array index: after every index.
@@ -85,6 +87,21 @@ extend<K, V> Record<K, V> {
     }
     if (this.entries != null) {
       mapDeleteFresh(this.entries, key);
+    }
+  }
+
+  /**
+   * `[RECORD_DELETE_FRESH]` of each key a rest pattern takes: `key`, the first, and all of them in
+   * `taken`, a shape the compiler makes of them (`recordShapeOf`).
+   */
+  [RECORD_TAKE_FRESH](key: K, taken: u64) {
+    if (recordShapedIs(this) && recordShapedTake(this, taken)) {
+      return;
+    }
+    this[RECORD_DELETE_FRESH](key);
+    const n = recordShapeLen(taken);
+    for (let i: usize = 1; i < n; i++) {
+      this[RECORD_DELETE_FRESH](recordShapeKey<K>(taken, i));
     }
   }
 }
