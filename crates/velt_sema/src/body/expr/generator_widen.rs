@@ -17,8 +17,9 @@
 //!
 //! Any other iterable or iterator where one of the same values that may throw more is expected
 //! (`number[]` or `Iterable<number>` as `Iterable<number, Error>`, #6614) is put in an object that
-//! passes its results on (`WidenedIterable` and the like in the prelude): `===` tells the two
-//! apart, as it does a widened promise.
+//! passes its results on (`WidenedIterable` and the like in the prelude), an adapter around the one
+//! object Node has: `===`, a `Set`'s keys, `console.log` and an `any` made from it see the value it
+//! holds (velt_vir `lower/adapters.rs`).
 
 use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::Span;
@@ -36,22 +37,6 @@ impl FnCx<'_, '_> {
     ) -> Result<hir::Expr, hir::Expr> {
         let span = h.span;
         let Some((f, args)) = self.generator_widener(h.ty, exp, span) else {
-            // As an iterable of wider errors: as a generator of those first.
-            let to = match (self.cx.ty.kind(h.ty).clone(), self.cx.ty.kind(exp)) {
-                (TyKind::Adt(d, _), TyKind::Dyn(i, to))
-                    if self.cx.is_generator_class(d) && self.cx.is_iteration(*i) =>
-                {
-                    to.get(1).copied()
-                }
-                _ => None,
-            };
-            if let Some(e) = to {
-                let wide = self.cx.with_generator_error(h.ty, e);
-                if self.generator_widener(h.ty, wide, span).is_some() {
-                    let h = self.widen_generator(h, wide)?;
-                    return self.try_coerce(h, exp);
-                }
-            }
             let h = self
                 .ending_generator(h, exp)
                 .or_else(|h| self.widen_iterable(h, exp));
