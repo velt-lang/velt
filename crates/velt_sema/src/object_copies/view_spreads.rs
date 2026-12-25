@@ -532,6 +532,7 @@ fn as_copy(cx: &mut Ctx, span: Span, from: TyId, to: TyId, lost: &[String]) -> C
         generic: false,
         record: false,
         assign: false,
+        literal: false,
         callees: vec![],
     };
     c.fields = derived::lost_fields(cx, &c);

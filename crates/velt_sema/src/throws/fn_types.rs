@@ -164,6 +164,9 @@ pub(crate) struct FnSites {
     generic_sites: Vec<TyId>,
     /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
     pub(super) resolving: Option<Vec<Span>>,
+    /// The sites each place resolved through where an object type is written
+    /// (`Ctx::join_object_sites`).
+    pub(super) object_places: FxHashMap<TyId, Vec<Vec<Span>>>,
     /// `sites` by file, as indices into it.
     pub(crate) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
     /// `seeds` with what this check found added.
@@ -188,6 +191,8 @@ pub(crate) struct FnSites {
     pub(crate) proxy_fields: bool,
     /// A user body counted a write its object may refuse as throwing (`FnCx::view_refusal_src`).
     pub(crate) view_refusals: bool,
+    /// Whether a record may be a view of an object, which refuses writes (`throws::record_views`).
+    pub(crate) record_views: super::record_views::RecordViews,
     /// The functions (by declaration span) refused as values where a function type allows no
     /// throw (`FnCx::proxy_fn_refused`).
     pub(crate) proxy_refused: FxHashSet<Span>,

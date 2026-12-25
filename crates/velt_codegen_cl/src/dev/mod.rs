@@ -25,7 +25,9 @@ mod classify;
 mod facts;
 mod kept;
 mod part;
+pub(crate) mod positions;
 mod roles;
+mod told;
 mod trampoline;
 mod version;
 
@@ -95,6 +97,9 @@ pub struct DevSession {
     /// waiting while its program is edited), so a version uses the copy there is of every table
     /// that is the same, and defines only the others.
     tables: FxHashMap<Fingerprint, usize>,
+    /// Per function, by key: the addresses of the positions its newest code names, in their order
+    /// (`positions`).
+    positions: FxHashMap<String, Vec<usize>>,
 }
 
 /// The order in which a version's slots are switched to its code (function indices; a store
@@ -235,6 +240,7 @@ impl DevSession {
             static_atomics: FxHashMap::default(),
             module_desc: None,
             tables: FxHashMap::default(),
+            positions: FxHashMap::default(),
         }
     }
 
@@ -372,6 +378,9 @@ impl DevSession {
             }
             self.swaps += 1;
         }
+        let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
+        self.move_positions(program, Some(changed), &compiled);
+        self.tell(keys.len());
         self.kept = Some(kept);
         Some(Ok(Reload::Swapped {
             functions: keys.len(),
@@ -428,7 +437,10 @@ impl DevSession {
                     self.install(&part.program, &define, false, &statics, share, timings)?;
                     self.swaps += 1;
                 }
+                let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
+                self.move_positions(program, changed, &compiled);
                 self.running = Some(facts);
+                self.tell(keys.len());
                 Ok(Reload::Swapped {
                     functions: keys.len(),
                 })
@@ -470,9 +482,14 @@ impl DevSession {
                 _ => own_tables.push((print, i)),
             }
         }
+        let named: Vec<(&str, Vec<usize>)> = (program.funcs.iter())
+            .filter(|f| define.contains(f.symbol.as_str()))
+            .map(|f| (f.symbol.as_str(), positions::named(program, f)))
+            .collect();
         let wanted: Vec<usize> = own_desc
             .into_iter()
             .chain(own_tables.iter().map(|t| t.1))
+            .chain(named.iter().flat_map(|(_, ids)| ids.iter().copied()))
             .collect();
         let inputs = version::Inputs {
             names: &names,
@@ -487,6 +504,10 @@ impl DevSession {
         // A version with module state of its own: its descriptor keys the block from now on.
         if !statics.state || own_desc.is_some() {
             self.module_desc = own_desc.and_then(|d| version.statics.get(&d).copied());
+        }
+        for (key, ids) in named {
+            let at = ids.iter().filter_map(|i| version.statics.get(i).copied());
+            self.positions.insert(key.to_string(), at.collect());
         }
         for (print, i) in own_tables {
             if let Some(&address) = version.statics.get(&i) {

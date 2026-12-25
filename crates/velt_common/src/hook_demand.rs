@@ -271,6 +271,11 @@ const WORDS: usize = crate::std_hooks::HOOKS.len().div_ceil(64);
 pub struct HookSet([u64; WORDS]);
 
 impl HookSet {
+    /// Is every hook of this set in `other`?
+    pub fn within(&self, other: &HookSet) -> bool {
+        self.0.iter().zip(&other.0).all(|(a, b)| a & !b == 0)
+    }
+
     /// Every hook: what a program checked with every std body may call.
     pub fn all() -> HookSet {
         let mut s = HookSet::default();

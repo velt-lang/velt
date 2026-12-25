@@ -265,6 +265,24 @@ impl super::super::Cx<'_> {
         id
     }
 
+    /// In `velt dev`, the word its host counts the swaps of functions in (async_fn/suspend.rs
+    /// `note_swaps`), memoized as [`Self::cycle_slots_word`].
+    pub(in crate::lower) fn swaps_word(&mut self) -> StaticId {
+        let key = (b"swaps".to_vec(), 0);
+        if let Some(&id) = self.static_map.get(&key) {
+            return id;
+        }
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            mutable: Some(crate::tls::stable_id(crate::tls::SWAPS_WORD)),
+            ..Default::default()
+        });
+        self.static_map.insert(key, id);
+        id
+    }
+
     /// The program's table for `cycleTableSet` (made once, by `main`, `entry.rs`): a count word,
     /// then a `(trace glue, descriptor)` pair per descriptor, filled in by [`Self::cycle_table_fill`]
     /// once every function is built, so every release site has made its type's descriptor.

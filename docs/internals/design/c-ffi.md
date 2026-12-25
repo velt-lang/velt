@@ -752,6 +752,13 @@ thread of the library's own pool so the executor's threads never wait. Calls sta
   queues the closure on the pool and returns the promise its result settles; the parser imports
   it into a module that declares an async C function. Nothing else changes for a program without
   one.
+- **The pool or a completion**: a C function that blocks until its result is ready (it computes,
+  or waits in a synchronous API) is declared `async` and returns its result, and the pool gives
+  it a thread; a function that only starts work, which native code already finishes on threads
+  or an event loop of its own (a database driver's, a GPU's queue), takes a completion instead.
+  Wrapping a blocking function in a thread per call to complete it costs a thread start per
+  call and buys nothing the pool does not do (examples/apps/markdown's rows: 53,837 instructions
+  a one-line render on a thread per call, 16,907 on the pool).
 
 ### Completions: `Completion<R>` and velt.h
 
@@ -1166,16 +1173,22 @@ Every library is a logical name in `native.c`, with one source per target:
   what its build's key covers.
 - **A worked example: `examples/apps/markdown`** wraps pulldown-cmark, a crate from crates.io,
   as the C library `cmark`. Its crate (`native/cmark`) exports
-  `cmark_to_html(text: *const u8, len: usize, options: u32, out_len: *mut usize) -> *mut u8`,
-  `cmark_free` and `cmark_to_html_async(text: *const c_char, options: u32, done:
-  Completion<Text>)`, and the option bits as `pub const`s, which the generated header writes as
-  `#define`s and the package declares with `declare c const`. The synchronous call takes the
-  Velt string's own bytes (`StrBytes`) and returns a block the crate allocated; the binding
-  copies it out with `readUtf8` and gives it back with `cmark_free` in one `unsafe` block, so no
-  pointer leaves the module. The asynchronous one renders on a thread of the crate's and
-  completes with the HTML as a `string`. `bench/rows.sh` measures both against the crate called
-  from Rust. The pull request gate checks only that its copy of `velt_native` is the SDK's; the
-  nightly builds and runs it (`c_crates.rs`), since cargo downloads the crate.
+  `cmark_to_html(text: *const u8, len: usize, options: u32, out_len: *mut usize) -> *mut u8`
+  with `cmark_free`, `cmark_render(text: *const c_char, options: u32, out: *mut CmarkHtml)` with
+  `cmark_html_new` and `cmark_html_free`, and the option bits as `pub const`s, which the
+  generated header writes as `#define`s and the package declares with `declare c const`. The
+  synchronous call takes the Velt string's own bytes (`StrBytes`) and returns a block the crate
+  allocated; the binding copies it out with `readUtf8` and gives it back with `cmark_free` in one
+  `unsafe` block, so no pointer leaves the module. `cmark_render` blocks while it renders, so the
+  package declares it `async` and each call runs on the `cmark` pool (no `velt_native`, no thread
+  of the crate's), reading the `CString` in place. It writes the HTML into a cell, a
+  `#[repr(C)]` struct of the block's pointer and length, rather than returning it: the binding
+  holds the cell in a `NativeHandle` whose release is `cmark_html_free`, so when the task that
+  awaits the call is cancelled while it renders (a `catchPanic` sibling's panic), the call still
+  writes the cell, and the handle frees the cell and its HTML once C returned. A result returned
+  by value would be dropped with the task, its block leaked. `bench/rows.sh` measures both calls
+  against the crate called from Rust. The nightly builds and runs it (`c_crates.rs`, with a
+  cancelled call on Unix), since cargo downloads the crate.
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.

@@ -192,6 +192,11 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                         },
                         None => None,
                     };
+                    let before = p.crossing;
+                    if arg_why.is_some_and(|w| p.cross_as_error(cx, g, (a, param), w)) {
+                        changed |= p.crossing != before;
+                        continue;
+                    }
                     p.set(a, CROSSES, arg_why);
                     changed = true;
                 }

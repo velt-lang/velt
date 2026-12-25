@@ -1,0 +1,17 @@
+// velt/encoding (internal): the `RangeError` of an encoding label `TextDecoder` does not take.
+
+/** A `RangeError` with Node's error `code` (`ERR_ENCODING_NOT_SUPPORTED`). */
+export class CodedRangeError extends RangeError {
+  /** Node's code of the error. */
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+
+  /** As Node prints it: `<name> [<code>]: <message>`. */
+  toString(): string {
+    return `${this.name} [${this.code}]: ${this.message}`;
+  }
+}

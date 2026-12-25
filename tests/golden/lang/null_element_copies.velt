@@ -1,0 +1,14 @@
+// check: no leaks
+// What the notes of errors/null_element_views.velt say to write: `| null` in the element type, or
+// a copy whose `null` elements are `undefined`. The output is Node's.
+const a: (string | null)[] = ["a", null];
+const same: readonly (string | null | undefined)[] = a;
+const v: readonly (string | undefined)[] = a.map((x) => x ?? undefined);
+a[0] = "b";
+console.log(same[0], same[1], v[0], v[1], v.length);
+const t: [string | null, number] = [null, 1];
+const w: readonly (string | number | undefined)[] = [...t].map((x) => x ?? undefined);
+console.log(w[0], w[1]);
+const u: [number | undefined] = [undefined];
+const n: readonly (number | null)[] = [...u].map((x) => x ?? null);
+console.log(n[0], n.length);

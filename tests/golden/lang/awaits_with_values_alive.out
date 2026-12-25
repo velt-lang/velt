@@ -1,0 +1,237 @@
+many 0 0 a,pbq29
+many 0 1 threw @s1
+many 0 2 threw @b
+many 0 3 threw @bl
+many 0 4 threw @s1
+many 0 5 threw @c
+many 0 6 threw @s2
+many 0 7 threw @s1
+many 0 8 threw @z
+many 0 9 threw @s1
+many 0 10 threw @f
+many 0 11 threw @s1
+many 0 12 threw @s1
+many 0 13 threw @z
+many 0 14 threw @s0
+many 0 15 threw @f
+many 0 16 threw @s1
+many 0 17 threw @s2
+many 0 18 threw @p
+many 0 19 threw @s1
+many 0 20 threw @s2
+many 0 21 threw @s1
+many 0 22 threw @q
+many 0 23 threw @s2
+many 0 24 a,pbq29
+many 1 0 b4
+many 1 1 threw @s1
+many 1 2 threw @b
+many 1 3 threw @bl
+many 1 4 threw @s1
+many 1 5 b4
+many 2 0 a,pbq26
+many 2 1 threw @s1
+many 2 2 threw @b
+many 2 3 threw @bl
+many 2 4 threw @s1
+many 2 5 threw @c
+many 2 6 threw @s2
+many 2 7 threw @s1
+many 2 8 threw @z
+many 2 9 threw @s1
+many 2 10 threw @f
+many 2 11 threw @s1
+many 2 12 threw @s1
+many 2 13 threw @s2
+many 2 14 threw @p
+many 2 15 threw @s1
+many 2 16 threw @s2
+many 2 17 threw @s1
+many 2 18 threw @q
+many 2 19 threw @s2
+many 2 20 a,pbq26
+many 3 0 a,pbq29
+many 3 1 threw @s1
+many 3 2 threw @b
+many 3 3 threw @bl
+many 3 4 threw @s1
+many 3 5 threw @c
+many 3 6 threw @s2
+many 3 7 threw @s1
+many 3 8 threw @z
+many 3 9 threw @s1
+many 3 10 threw @f
+many 3 11 threw @s1
+many 3 12 threw @s1
+many 3 13 threw @z
+many 3 14 threw @s0
+many 3 15 threw @f
+many 3 16 threw @s1
+many 3 17 threw @s2
+many 3 18 threw @p
+many 3 19 threw @s1
+many 3 20 threw @s2
+many 3 21 threw @s1
+many 3 22 threw @q
+many 3 23 threw @s2
+many 3 24 a,pbq29
+many 4 0 a,pb-29
+many 4 1 threw @s1
+many 4 2 threw @b
+many 4 3 threw @bl
+many 4 4 threw @s1
+many 4 5 threw @c
+many 4 6 threw @s2
+many 4 7 threw @s1
+many 4 8 threw @z
+many 4 9 threw @s1
+many 4 10 threw @f
+many 4 11 threw @s1
+many 4 12 threw @s1
+many 4 13 threw @z
+many 4 14 threw @s0
+many 4 15 threw @f
+many 4 16 threw @s1
+many 4 17 threw @s2
+many 4 18 threw @p
+many 4 19 threw @s1
+many 4 20 threw @s2
+many 4 21 threw @s1
+many 4 22 threw @s2
+many 4 23 a,pb-29
+gen 0 0 0 gagb1gb2gbgdgelastaaab1ac fin1,af
+gen 0 0 1 threw @ga 
+gen 0 0 2 gathrew @gb 
+gen 0 0 3 gagb1gb2gbthrew @gd 
+gen 0 0 4 gagb1gb2gbgdthrew @ge fin1
+gen 0 0 5 gagb1gb2gbgdgethrew @last fin1
+gen 0 0 6 gagb1gb2gbgdgelastthrew @aa fin1
+gen 0 0 7 gagb1gb2gbgdgelastaathrew @s1 fin1
+gen 0 0 8 gagb1gb2gbgdgelastaathrew @ab fin1
+gen 0 0 9 gagb1gb2gbgdgelastaaabthrew @s2 fin1
+gen 0 0 10 gagb1gb2gbgdgelastaaab1threw @ac fin1,af
+gen 0 0 11 gagb1gb2gbgdgelastaaab1acthrew @s5 fin1,af
+gen 0 0 12 gagb1gb2gbgdgelastaaab1ac fin1,af
+gen 0 1 0 gagb1gbaaab 
+gen 0 1 1 threw @ga 
+gen 0 1 2 gathrew @gb 
+gen 0 1 3 gagb1gbthrew @aa 
+gen 0 1 4 gagb1gbaathrew @s1 
+gen 0 1 5 gagb1gbaathrew @ab 
+gen 0 1 6 gagb1gbaaabthrew @s2 
+gen 0 1 7 gagb1gbaaab 
+gen 1 0 0 gaaa 
+gen 1 0 1 threw @ga 
+gen 1 0 2 gathrew @aa 
+gen 1 0 3 gaaa 
+gen 1 1 0 gaaa 
+gen 1 1 1 threw @ga 
+gen 1 1 2 gathrew @aa 
+gen 1 1 3 gaaa 
+gen 2 0 0 gagbaaab 
+gen 2 0 1 threw @ga 
+gen 2 0 2 gathrew @gb 
+gen 2 0 3 gagbthrew @aa 
+gen 2 0 4 gagbaathrew @s1 
+gen 2 0 5 gagbaathrew @ab 
+gen 2 0 6 gagbaaab 
+gen 2 1 0 gagbaaab 
+gen 2 1 1 threw @ga 
+gen 2 1 2 gathrew @gb 
+gen 2 1 3 gagbthrew @aa 
+gen 2 1 4 gagbaathrew @s1 
+gen 2 1 5 gagbaathrew @ab 
+gen 2 1 6 gagbaaab 
+gen 3 0 0 gagb1gbaaab1 
+gen 3 0 1 threw @ga 
+gen 3 0 2 gathrew @gb 
+gen 3 0 3 gagb1gbthrew @aa 
+gen 3 0 4 gagb1gbaathrew @s1 
+gen 3 0 5 gagb1gbaathrew @ab 
+gen 3 0 6 gagb1gbaaabthrew @s2 
+gen 3 0 7 gagb1gbaaab1 
+gen 3 1 0 gagb1gbaaab 
+gen 3 1 1 threw @ga 
+gen 3 1 2 gathrew @gb 
+gen 3 1 3 gagb1gbthrew @aa 
+gen 3 1 4 gagb1gbaathrew @s1 
+gen 3 1 5 gagb1gbaathrew @ab 
+gen 3 1 6 gagb1gbaaabthrew @s2 
+gen 3 1 7 gagb1gbaaab 
+gen 4 0 0 gagb1gb2gbaaab1ac af
+gen 4 0 1 threw @ga 
+gen 4 0 2 gathrew @gb 
+gen 4 0 3 gagb1gb2gbthrew @aa 
+gen 4 0 4 gagb1gb2gbaathrew @s1 
+gen 4 0 5 gagb1gb2gbaathrew @ab 
+gen 4 0 6 gagb1gb2gbaaabthrew @s2 
+gen 4 0 7 gagb1gb2gbaaab1threw @ac af
+gen 4 0 8 gagb1gb2gbaaab1ac af
+gen 4 1 0 gagb1gbaaab 
+gen 4 1 1 threw @ga 
+gen 4 1 2 gathrew @gb 
+gen 4 1 3 gagb1gbthrew @aa 
+gen 4 1 4 gagb1gbaathrew @s1 
+gen 4 1 5 gagb1gbaathrew @ab 
+gen 4 1 6 gagb1gbaaabthrew @s2 
+gen 4 1 7 gagb1gbaaab 
+gen 5 0 0 gagb1gb2gbgdaaab1ac af
+gen 5 0 1 threw @ga 
+gen 5 0 2 gathrew @gb 
+gen 5 0 3 gagb1gb2gbthrew @gd 
+gen 5 0 4 gagb1gb2gbgdthrew @aa 
+gen 5 0 5 gagb1gb2gbgdaathrew @s1 
+gen 5 0 6 gagb1gb2gbgdaathrew @ab 
+gen 5 0 7 gagb1gb2gbgdaaabthrew @s2 
+gen 5 0 8 gagb1gb2gbgdaaab1threw @ac af
+gen 5 0 9 gagb1gb2gbgdaaab1acthrew @s5 af
+gen 5 0 10 gagb1gb2gbgdaaab1ac af
+gen 5 1 0 gagb1gbaaab 
+gen 5 1 1 threw @ga 
+gen 5 1 2 gathrew @gb 
+gen 5 1 3 gagb1gbthrew @aa 
+gen 5 1 4 gagb1gbaathrew @s1 
+gen 5 1 5 gagb1gbaathrew @ab 
+gen 5 1 6 gagb1gbaaabthrew @s2 
+gen 5 1 7 gagb1gbaaab 
+gen 6 0 0 gagb1gb2gbgdgeaaab1ac fin1,af
+gen 6 0 1 threw @ga 
+gen 6 0 2 gathrew @gb 
+gen 6 0 3 gagb1gb2gbthrew @gd 
+gen 6 0 4 gagb1gb2gbgdthrew @ge fin1
+gen 6 0 5 gagb1gb2gbgdgethrew @aa fin1
+gen 6 0 6 gagb1gb2gbgdgeaathrew @s1 fin1
+gen 6 0 7 gagb1gb2gbgdgeaathrew @ab fin1
+gen 6 0 8 gagb1gb2gbgdgeaaabthrew @s2 fin1
+gen 6 0 9 gagb1gb2gbgdgeaaab1threw @ac fin1,af
+gen 6 0 10 gagb1gb2gbgdgeaaab1acthrew @s5 fin1,af
+gen 6 0 11 gagb1gb2gbgdgeaaab1ac fin1,af
+gen 6 1 0 gagb1gbaaab 
+gen 6 1 1 threw @ga 
+gen 6 1 2 gathrew @gb 
+gen 6 1 3 gagb1gbthrew @aa 
+gen 6 1 4 gagb1gbaathrew @s1 
+gen 6 1 5 gagb1gbaathrew @ab 
+gen 6 1 6 gagb1gbaaabthrew @s2 
+gen 6 1 7 gagb1gbaaab 
+gen 7 0 0 gagb1gb2gbgdgelastaaab1ac fin1,af
+gen 7 0 1 threw @ga 
+gen 7 0 2 gathrew @gb 
+gen 7 0 3 gagb1gb2gbthrew @gd 
+gen 7 0 4 gagb1gb2gbgdthrew @ge fin1
+gen 7 0 5 gagb1gb2gbgdgethrew @last fin1
+gen 7 0 6 gagb1gb2gbgdgelastthrew @aa fin1
+gen 7 0 7 gagb1gb2gbgdgelastaathrew @s1 fin1
+gen 7 0 8 gagb1gb2gbgdgelastaathrew @ab fin1
+gen 7 0 9 gagb1gb2gbgdgelastaaabthrew @s2 fin1
+gen 7 0 10 gagb1gb2gbgdgelastaaab1threw @ac fin1,af
+gen 7 0 11 gagb1gb2gbgdgelastaaab1acthrew @s5 fin1,af
+gen 7 0 12 gagb1gb2gbgdgelastaaab1ac fin1,af
+gen 7 1 0 gagb1gbaaab 
+gen 7 1 1 threw @ga 
+gen 7 1 2 gathrew @gb 
+gen 7 1 3 gagb1gbthrew @aa 
+gen 7 1 4 gagb1gbaathrew @s1 
+gen 7 1 5 gagb1gbaathrew @ab 
+gen 7 1 6 gagb1gbaaabthrew @s2 
+gen 7 1 7 gagb1gbaaab 

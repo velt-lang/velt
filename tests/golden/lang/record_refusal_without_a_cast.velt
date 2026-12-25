@@ -1,0 +1,44 @@
+// check: no leaks
+// A record that is a view of an object, in a program with no cast to a record and none of `any`
+// values: the conversion is made by a call, an assignment or a type parameter. What the object
+// can't hold is a `TypeError` in the caller of the function that writes, as with a cast
+// (record_view_refused_caller.velt).
+function put(r: Record<string, string>, k: string, v: string): number {
+  r[k] = v;
+  return v.length;
+}
+
+class Box {
+  constructor(public name: string) {}
+  get id(): string {
+    return "#" + this.name;
+  }
+}
+
+function as<T>(v: any): T {
+  return v as T;
+}
+
+function tried(what: string, f: () => number): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, e instanceof TypeError);
+  }
+}
+
+const headers = { accept: "a", host: "h" };
+tried("held", () => put(headers, "accept", "text/plain"));
+console.log(headers.accept);
+
+const box: any = new Box("b");
+const names: Record<string, string> = box;
+tried("any", () => put(names, "name", "c"));
+tried("any, a getter alone", () => put(names, "id", "x"));
+tried("generic", () => put(as<Record<string, string>>(box), "name", "d"));
+tried("generic, a getter alone", () => put(as<Record<string, string>>(box), "id", "x"));
+console.log(box.name, box.id);
+
+const own: Record<string, string> = {};
+tried("own", () => put(own, "x", "y"));
+console.log(own);

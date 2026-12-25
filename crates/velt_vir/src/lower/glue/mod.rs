@@ -256,6 +256,12 @@ pub(crate) enum Glue {
     /// its members keeps their numbers, or stops (any_kept.rs).
     AnyUnboxKept,
     AnyUnboxTryKept,
+    /// `AnyUnboxTryKept` in a slot of a write or a call through `any` (any_errors.rs
+    /// `CastFail::written`): an array's or a record's view converts its values when they are read.
+    AnyUnboxTryWritten,
+    /// `(argv, argc, from, out) -> status`: the new elements among the arguments of an array's
+    /// method called through `any`, converted, or refused (any_builtin.rs `refuse_elements`).
+    AnyElements,
     /// `(any, up) -> ok`: does the element type take each element of the array, or entry of the
     /// object, the `any` at `any` holds (any_fits.rs)? `up`: the calls it is asked from.
     AnyItemsFit,
@@ -388,6 +394,8 @@ impl Glue {
             Glue::AnyUnboxTry => "anyunboxtry",
             Glue::AnyUnboxKept => "anyunboxkept",
             Glue::AnyUnboxTryKept => "anyunboxtrykept",
+            Glue::AnyUnboxTryWritten => "anyunboxtrywritten",
+            Glue::AnyElements => "anyelements",
             Glue::AnyItemsFit => "anyitemsfit",
             Glue::AnyMembersFit => "anymembersfit",
             Glue::AnyNumbersKept => "anynumberskept",
@@ -490,9 +498,12 @@ impl Glue {
             // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
             Glue::AnyUnbox | Glue::AnyUnboxKept => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
-            Glue::AnyUnboxTry | Glue::AnyUnboxTryKept => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::AnyUnboxTry | Glue::AnyUnboxTryKept | Glue::AnyUnboxTryWritten => {
+                (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool)
+            }
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
+            Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -608,12 +619,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.keeps_members = g == Glue::AnyUnboxKept;
                 lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty)
             }
-            Glue::AnyUnboxTry | Glue::AnyUnboxTryKept => {
-                lw.keeps_members = g == Glue::AnyUnboxTryKept;
+            Glue::AnyUnboxTry | Glue::AnyUnboxTryKept | Glue::AnyUnboxTryWritten => {
+                lw.keeps_members = g != Glue::AnyUnboxTry;
+                lw.cast_fail.written = g == Glue::AnyUnboxTryWritten;
                 lw.any_unbox_try_body(&args, ty)
             }
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
+            Glue::AnyElements => lw.any_elements_body([args[0], args[1], args[2], args[3]], ty),
             Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
@@ -650,7 +663,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // Its failures return to the caller rather than stop: inlined, its slow path would sit
         // in the caller's hot code, as `AnyUnbox`'s doesn't (#4712).
-        if matches!(g, Glue::AnyUnboxTry | Glue::AnyUnboxTryKept) {
+        let tries = [
+            Glue::AnyUnboxTry,
+            Glue::AnyUnboxTryKept,
+            Glue::AnyUnboxTryWritten,
+            Glue::AnyElements,
+        ];
+        if tries.contains(&g) {
             f.inline = vir::Inline::Never;
         }
         // Run for a proxy alone, out of the code that spreads a plain object (#5711), and for an

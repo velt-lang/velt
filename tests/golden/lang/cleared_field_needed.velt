@@ -1,0 +1,18 @@
+// The value a `const` read from a cleared field is needed: a `TypeError` there, as in Node (#6847).
+class Session {
+  user: string | null = null;
+
+  logout(): void {
+    this.user = null;
+  }
+
+  login(): void {
+    this.user = "ann";
+    this.logout();
+    const u = this.user;
+    console.log(u);
+    console.log(u.length);
+  }
+}
+
+new Session().login();

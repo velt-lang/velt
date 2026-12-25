@@ -11,7 +11,7 @@ velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|revi
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
 velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--locked] [-v] [--timings] [-- <program args>...]
-velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--watch]
+velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
 velt init  [--template <t>] [--name <name>] [--force]
@@ -115,6 +115,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   harness), is not run: the runner prints its kept report after `running <path> (cached)`; a file
   whose tests do reach outside prints `running <path> (ran: not cacheable, it uses <what>)`. Kept
   in `<harness>.test-results.json`.
+  The test files that only declare are built as one program. When it doesn't compile, a warning on
+  stderr gives its first error on one line and the files are built apart: those the errors are in
+  each alone, the others together (each alone when the errors are in none of them).
+  `test --no-fallback`: that program's errors are printed instead, nothing runs, and the exit code
+  is 1; it does not go with `--no-run`, which builds each file alone.
   `test --jobs <n>` / `-j <n>`: how many test files run at once (default: one per core); the
   output is the same for any `n`, in file order.
   Time limits: a test file's process that is still running `$VELT_TEST_TIMEOUT` ms (default
@@ -640,7 +645,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Executables the std cache serves (above; not `VELT_STD_OBJECT=0`), WebAssembly executables
   (debug or release, not `--report numbers` or `--host`; the objects `prebuilt::for_target` picks:
   every module's but `NATIVE_ONLY`'s, one object of the executor for its modules and
-  module_blocks.velt, and on a JS host none of `C_CALLERS`') and `velt check` (as a debug build)
+  module_blocks.velt, and on a JS host none of `C_CALLERS`'; natively the executor's object is
+  for debug builds only) and `velt check` (as a debug build)
   look up, for each on-demand std module with a `prebuilt` hook that the
   check calls by `hookCall`, its object in the build cache (kind `stdhook`), under a manifest
   `<cache>/warm/hooks/<hex>`: `<hex>` is BLAKE3 over the header `velt prebuilt hook module 1`,
@@ -927,7 +933,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   links that file in place (with the cache on too: it is not copied into the cache). The
   statistics then say `velt: prebuilt hooks: <module>: object found (shipped)`.
 - `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
-  builds one generator host with all of std's generators (JSON's, `velt/db`'s, deep equality's)
+  builds one generator host with all of std's generators (JSON's, deep equality's)
   from the std this `velt` finds, in a build cache of its own (the user's is neither read nor
   written), and writes `<dir>/<host triple>/<source key>/host` (`host.exe` on Windows) and its
   `manifest`, `<dir>` being a toolchain's `lib/generate-host`; then `velt: wrote the generator
@@ -980,6 +986,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   install the C libraries packages build from `sources` or a `crate` for the target (prebuilt and
   verified, or built for path packages, and for missing targets as `$VELT_NATIVE_FROM_SOURCE` says:
   C sources with zig, a crate with cargo, which runs the crate's build scripts);
+  the first build for a target with zig's cache prints
+  `Building the C runtime for <triple>, kept for later builds (this can take a few minutes)`;
   `add`/`install`/`update` print one
   `Native: `<pkg>` <ver> runs native code (prebuilt, checksum verified, <triple>)` line per package
   with a prebuilt bundle. `native build` writes the current package's bundle

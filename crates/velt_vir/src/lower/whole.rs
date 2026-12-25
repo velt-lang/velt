@@ -115,6 +115,7 @@ questions! {
         generator_throw: bool,
         nothing_slots: bool,
         any_calls_throw: bool,
+        refusals_caught: bool,
         proxy_field_errors: bool,
         any_generators: bool,
         any_generator_casts: bool,
@@ -394,7 +395,12 @@ impl<T: Ord + Say> ListOf<'_, T> {
     }
 }
 
-impl Hooks<'_> {
+impl<'h> Hooks<'h> {
+    /// The set itself, for what no function asks (boxing/seed.rs).
+    pub(in crate::lower) fn set(self) -> &'h HookSet {
+        self.0
+    }
+
     #[inline]
     pub(super) fn contains(self, index: usize) -> bool {
         let yes = self.0.contains(index);

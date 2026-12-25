@@ -1,0 +1,104 @@
+// Rows whose shape matters more than their values: more columns or fields than one word maps,
+// columns in another order, repeated ones, and values that are wrong deep inside JSON.
+import { expect, it } from "velt/test";
+import { decodeRow, decodeRows } from "../src/d1_decode";
+import { Cell, float, json, nothing, rowsOf, text } from "./support/cells";
+
+type Wide = {
+  c0: i64;
+  c1: i64;
+  c2: i64;
+  c3: i64;
+  c4: i64;
+  c5: i64;
+  c6: i64;
+  c7: i64;
+  c8: i64;
+  c9: i64;
+  c10: i64;
+  c11: i64;
+  c12: i64;
+  c13: i64;
+  c14: i64;
+  c15: i64;
+  c16: string;
+  c17?: i64;
+};
+
+type Pair = { first: i64; last: string };
+
+type Choice = { id?: i64; name: string };
+
+type Order = { id: i64; lines: { sku: string; count: u8 }[] };
+
+type Keyed = { "first name": string; "class": i64 };
+
+function failure(body: () => void throws Error): string {
+  try {
+    body();
+  } catch (e) {
+    return e.message;
+  }
+  return "no error";
+}
+
+// Columns `c0` to `c<n - 1>` and their numbers.
+function numbered(n: i64): [string[], Cell[]] {
+  const names: string[] = [];
+  const cells: Cell[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    names.push(`c${i}`);
+    cells.push(float(i as f64));
+  }
+  return [names, cells];
+}
+
+it("more than fifteen fields", () => {
+  const [names, cells] = numbered(16);
+  const rows = decodeRows<Wide>(rowsOf([...names, "c16", "c17"], [...cells, text("x"), nothing()]));
+  expect(JSON.stringify(rows)).toBe(
+    '[{"c0":0,"c1":1,"c2":2,"c3":3,"c4":4,"c5":5,"c6":6,"c7":7,"c8":8,"c9":9,"c10":10,"c11":11,"c12":12,"c13":13,"c14":14,"c15":15,"c16":"x"}]',
+  );
+});
+
+it("fields on both sides of the sixteenth column", () => {
+  const [names, cells] = numbered(15);
+  const columns = [...names, "first", "c16", "c17", "last"];
+  const row = [...cells, float(7), float(1), float(1), text("end")];
+  const rows = decodeRows<Pair>(rowsOf(columns, [...row, ...row]));
+  expect(rows.map((r) => `${r.first} ${r.last}`)).toEqual(["7 end", "7 end"]);
+});
+
+it("the last of repeated columns wins, NULL too", () => {
+  const columns = ["id", "name", "id"];
+  const row = decodeRow<Choice>(rowsOf(columns, [float(1), text("a"), float(2)]));
+  expect(row?.id).toBe(2);
+  const none = decodeRow<Choice>(rowsOf(columns, [float(1), text("a"), nothing()]));
+  expect(JSON.stringify(none)).toBe('{"name":"a"}');
+});
+
+it("names that are not identifiers", () => {
+  const row = decodeRow<Keyed>(rowsOf(["first name", "class"], [text("Ann"), float(3)]));
+  expect(JSON.stringify(row)).toBe('{"first name":"Ann","class":3}');
+});
+
+it("an error says which column and row, and where inside JSON", () => {
+  const good = [float(1), json('[{"sku":"a","count":2}]')];
+  const bad = [float(2), json('[{"sku":"b","count":300}]')];
+  const columns = ["id", "lines"];
+  expect(
+    failure(() => {
+      decodeRows<Order>(rowsOf(columns, [...good, ...bad]));
+    }),
+  ).toBe('column "lines": expected u8 at $[0].count (row 1)');
+  expect(
+    failure(() => {
+      decodeRow<Order>(rowsOf(columns, bad));
+    }),
+  ).toBe('column "lines": expected u8 at $[0].count');
+  expect(
+    failure(() => {
+      decodeRow<Pair>(rowsOf(["first"], [float(1)]));
+    }),
+  ).toBe('no column for field "last"');
+});

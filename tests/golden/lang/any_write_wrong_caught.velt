@@ -1,0 +1,76 @@
+// check: no leaks
+// A write of the wrong type through `any` raises a `TypeError` a `catch` around it takes, and
+// changes nothing (#6622).
+interface Point {
+  x: number;
+  y: number;
+}
+
+class Box {
+  n = 1;
+  s = "s";
+  flag = true;
+  p: Point = { x: 1, y: 2 };
+  xs: number[] = [1, 2];
+  u: string | number = "u";
+  opt?: number;
+  private kept = 0;
+  set twice(v: number) {
+    this.kept = v * 2;
+  }
+  get twice(): number {
+    return this.kept;
+  }
+}
+
+function attempt(b: any, key: number, v: any): string {
+  try {
+    switch (key) {
+      case 0:
+        b.n = v;
+        break;
+      case 1:
+        b.s = v;
+        break;
+      case 2:
+        b.flag = v;
+        break;
+      case 3:
+        b.p = v;
+        break;
+      case 4:
+        b.xs = v;
+        break;
+      case 5:
+        b.u = v;
+        break;
+      case 6:
+        b.opt = v;
+        break;
+      case 7:
+        b.twice = v;
+        break;
+      case 8:
+        b.p.x = v;
+        break;
+      default:
+        b.xs[0] = v;
+        break;
+    }
+    return "written";
+  } catch (e) {
+    return e instanceof TypeError ? e.message : "other";
+  }
+}
+
+const b = new Box();
+const wrong: any[] = ["x", 1, "yes", 5, "no", [1], "x", "x", "x", "x"];
+for (let i = 0; i < 10; i++) {
+  console.log(i, attempt(b, i, wrong[i]));
+}
+console.log(b);
+const right: any[] = [2, "t", false, { x: 3, y: 4 }, [5], 6, 7, 8, 9, 10];
+for (let i = 0; i < 10; i++) {
+  console.log(i, attempt(b, i, right[i]));
+}
+console.log(b, b.twice);

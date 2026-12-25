@@ -3,14 +3,18 @@
 //! never becomes one, so neither is what a function gives that only returns tuples it made:
 //! `const [a, c] = pair(i)` reads the elements as they are. Without the tests the object goes
 //! altogether where only its parts are read (velt_opt `box_parts.rs`), and no loop around them is
-//! compiled twice (view_unswitch/).
+//! compiled twice (view_unswitch/). A literal taken apart where it is written (`let [a, b] = [x, y]`)
+//! is not made at all.
+
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, Callee, DefId, ExprKind as E, LocalId, StmtKind as S, TyId};
 
 use super::module_state::walk_block_all;
-use super::{Cx, FnLower};
+use super::pattern::RefBinds;
+use super::{Cx, FnLower, ScopeKind};
 use crate::vir;
 
 /// What a value depends on that is a tuple just made where these are: the functions that give it
@@ -165,6 +169,59 @@ impl FnLower<'_, '_> {
         {
             self.plain_tuples.insert(l);
         }
+    }
+
+    /// `let [a, b] = [x, y]` of a view type: each name takes its element, once all are evaluated, and
+    /// no tuple is made. (A release build takes it apart by itself, a debug build kept the object.)
+    /// Whether it was one: any other pattern or value, or an element without a value, is not.
+    pub(super) fn literal_apart(&mut self, pat: &hir::Pat, init: &hir::Expr, ty: TyId) -> bool {
+        use hir::PatKind as P;
+        let (P::Tuple(names), E::Tuple(elems)) = (&pat.kind, &init.kind) else {
+            return false;
+        };
+        let name = |p: &hir::Pat| matches!(p.kind, P::Binding(..));
+        if !self.cx.tuple_view(ty) || names.len() != elems.len() || !names.iter().all(name) {
+            return false;
+        }
+        let tys: Vec<TyId> = elems.iter().map(|e| self.sub(e.ty)).collect();
+        if tys.iter().any(|t| self.cx.ty(*t) == vir::Ty::Unit) {
+            return false;
+        }
+        // Owned while the later ones are evaluated, which may leave by an error.
+        self.push_scope(ScopeKind::Temps);
+        let mut held = vec![];
+        for (e, ty) in elems.iter().zip(&tys) {
+            let v = self.consume(e);
+            if self.dead() {
+                break;
+            }
+            let vt = self.cx.ty(*ty);
+            let l = self.copy_to_temp(v, vt);
+            self.note_plain_tuple(l, e, *ty);
+            self.own_place(vir::Place::local(l), *ty);
+            held.push(vir::Place::local(l));
+        }
+        for p in &held {
+            self.take_temp(p);
+        }
+        self.pop_scope();
+        if self.dead() {
+            return true;
+        }
+        for ((name, p), ty) in names.iter().zip(held).zip(tys) {
+            self.bind_made(name, p, ty);
+        }
+        true
+    }
+
+    /// Binds the name `pat` to the value just made at `at`, which nothing else refers to.
+    fn bind_made(&mut self, pat: &hir::Pat, at: vir::Place, ty: TyId) {
+        let outer_copy = std::mem::replace(&mut self.binds_copy, true);
+        self.part_private = 2;
+        self.bind_declared((pat, RefBinds::Proven, false), None, &at, ty, true);
+        self.part_private = 0;
+        self.binds_copy = outer_copy;
+        self.own_rest(at, ty, Rc::new(pat.clone()));
     }
 
     /// Is the tuple at `p` known not to be a view (module docs)?

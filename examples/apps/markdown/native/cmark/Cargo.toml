@@ -10,9 +10,6 @@ path = "src/lib.rs"
 [dependencies]
 # Markdown to HTML, without the command-line tool's dependencies.
 pulldown-cmark = { version = "=0.13.6", default-features = false, features = ["html"] }
-# velt.h in Rust: the toolchain's sdk/rust/velt_native, copied here (a package ships what its
-# crate builds from).
-velt_native = { path = "../velt_native" }
 
 # Its own workspace, wherever the package is.
 [workspace]

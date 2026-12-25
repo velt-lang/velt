@@ -99,8 +99,7 @@ namespace; submodules exist only for large or optional parts with their own docu
 | `velt/collections` | `Deque`, `PriorityQueue`, `SortedMap`, `BTreeMap`, `ConcurrentMap`, `Set`, … |
 | `velt/compress` | gzip, zlib, DEFLATE, Brotli |
 | `velt/crypto` | SHA-2, SHA-1, HMAC, HKDF, key exchange, AEAD ciphers, secure random |
-| `velt/db` | what database drivers share: rows into typed values, parameter binding |
-| `velt/dev` | what a program run by `velt dev` can take part in (graceful stops on reload) |
+| `velt/dev` | what a program run by `velt dev` can take part in (graceful stops on reload, word of hot swaps) |
 | `velt/encoding`, `velt/encoding/csv`, `velt/encoding/json` | Base64, hex, UTF-8; CSV; the JSON engine and `json.Value` |
 | `velt/ffi` | what crosses to C functions declared with `declare c` |
 | `velt/fs` | file system access, `FileReader`, `FileWriter` |
@@ -230,9 +229,9 @@ drivers (`velt/db/sqlite`, `velt/db/postgres`, `velt/db/redis`) are packages in 
 public std APIs, so that anyone could write them. Each has `src/lib.velt`
 (its API, named re-exports), `tests/`, a `README.md`, and `native/` and `docs/` where it needs
 them; `crates/veltc/tests/packages.rs` runs `velt test` in every package here. What the drivers and the
-server need from std is public API: `velt/db` decodes rows and binds parameters, `velt/net/http`
+server need from std is public API: `velt/generate` for code per row type, `velt/net/http`
 has the server-side parts of `Request` and `Response`, `velt/net/http/h2` the HTTP/2 framing, and
-`velt/dev` the graceful stop on reload.
+`velt/dev` the graceful stop on reload and word of hot swaps.
 
 ### 9. White-box tests
 

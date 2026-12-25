@@ -245,6 +245,9 @@ pub struct Session {
     pub diagnostics: Diagnostics,
     /// Per-stage wall-clock times.
     pub timings: Vec<(&'static str, Duration)>,
+    /// What the process had used when this session started, for the timings of a `velt dev` reload
+    /// ([`Session::of_reload`]); nothing for a process's first session.
+    pub(crate) before: memory::Before,
     /// The compiler's memory at the end of each stage, printed with `--timings`.
     pub memory: Vec<(&'static str, memory::Reading)>,
     /// When each stage ended and when its data was freed.
@@ -565,6 +568,11 @@ fn lower_checked(
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
+        executor_object: dest != VirFor::Jit
+            && velt_common::std_hooks::prebuilt::executor_object(
+                velt_codegen_llvm::is_wasm(&target),
+                opts.release,
+            ),
         asked: std_cache::asked::wanted().then_some(&asked),
     };
     let mut dev_opt = None;

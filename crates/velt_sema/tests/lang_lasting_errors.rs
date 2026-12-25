@@ -35,13 +35,22 @@ console.log(view(o).run());
 #[test]
 fn an_error_that_lasts_starts_the_check_over_once() {
     let before = velt_sema::check_rounds();
-    let (_, diags) = load_src(&format!("{PROGRAM}const wrong: number = \"text\";\n")).check();
+    // Arrays of different elements: not an error known to be the same in every round.
+    let lasting = "const texts = [\"a\"];\nconst wrong: number[] = texts;\n";
+    let (_, diags) = load_src(&format!("{PROGRAM}{lasting}")).check();
     let rounds = velt_sema::check_rounds() - before;
     let errors: Vec<&str> = (diags.iter().filter(|d| d.is_error()))
         .map(|d| d.message.as_str())
         .collect();
     assert_eq!(errors, ["mismatched types"]);
     assert_eq!(rounds, 5, "more when each is turned off by itself");
+
+    // One that is the same in every round (`settled_errors`) needs no check with everything off.
+    let before = velt_sema::check_rounds();
+    let settled = "const wrong: number = \"text\";\n";
+    let (_, diags) = load_src(&format!("{PROGRAM}{settled}")).check();
+    assert_eq!(diags.iter().filter(|d| d.is_error()).count(), 1);
+    assert_eq!(velt_sema::check_rounds() - before, 2);
 
     // Without the error, and with one that only the first round reports (a class no error set
     // holds before the rounds find what the trap throws): no check with everything off.

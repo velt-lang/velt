@@ -205,12 +205,12 @@ impl FnCx<'_, '_> {
             Some(t) if self.cx.dynamic(t).is_some() => {
                 self.dynamic_nothing(Nothing::Undefined, t, span)
             }
-            // A type argument still to infer (`tag(undefined)`): `undefined` alone, as below.
-            Some(t) if t == self.cx.ty.error => {
+            // A type argument still to infer (`tag(undefined)`, also in a `T | undefined`, a `T[]`
+            // with a default): `undefined` alone, as below.
+            Some(t) if self.cx.ty.has_error(t) => {
                 let t = self.cx.ty.undefined();
                 self.mk(H::Lit(hir::Lit::Null), t, span)
             }
-            Some(t) if self.cx.ty.has_error(t) => self.error_expr(span),
             Some(t) if self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined()) => {
                 self.mk(H::Lit(hir::Lit::Null), t, span)
             }
@@ -436,6 +436,10 @@ impl FnCx<'_, '_> {
             Err(h) => h,
         };
         let h = match self.concat_value_of(h) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
+        let h = match self.concat_loose_value_of(h) {
             Ok(text) => return text,
             Err(h) => h,
         };

@@ -363,6 +363,48 @@ fn a_warm_cache_has_the_table_of_an_edited_std() {
     assert!(!warm().contains(made), "it is there");
 }
 
+/// A hook's module, which a check that takes the table does without, is still looked at once it, or
+/// a module it imports, is another than the table's: a mistake there is the program's check's to
+/// report, as with the bodies.
+#[test]
+fn a_mistake_in_a_hook_s_module_is_reported() {
+    let t = Toolchain::new();
+    let main = t.write(
+        "main.velt",
+        "function main() { const o: any = { n: 1, m() { return this.n; } };\n  \
+         const f = o.m; console.log(f === o.m); }\n",
+    );
+    let (trace, right) = t.same(&main);
+    assert!(trace.ends_with("used") && right.0 == Some(0), "{trace}");
+    let hook = t.std.join("lang/this_fn/literal_method.velt");
+    let text = std::fs::read_to_string(&hook).unwrap();
+    let wrong = "export function wrong(x: NoSuchType): void {}\n";
+    std::fs::write(&hook, format!("{text}{wrong}")).unwrap();
+    let (_, (code, _, said)) = t.same(&main);
+    assert!(code == Some(1) && said.contains("NoSuchType"), "{said}");
+
+    // In a module it alone brings in.
+    let more = t.std.join("lang/this_fn/more_probe.velt");
+    std::fs::write(&more, "export function fine(): void {}\n").unwrap();
+    std::fs::write(
+        &hook,
+        format!("import {{ fine }} from \"./more_probe\";\n{text}"),
+    )
+    .unwrap();
+    let made = t
+        .velt(&["cache", "std-snapshot", "--out"])
+        .arg(t.table().parent().unwrap())
+        .output()
+        .unwrap();
+    let said = self::text(&made.stderr);
+    assert!(made.status.success(), "{said}");
+    let (trace, right) = t.same(&main);
+    assert!(trace.ends_with("used") && right.0 == Some(0), "{trace}");
+    std::fs::write(&more, format!("export function fine(): void {{}}\n{wrong}")).unwrap();
+    let (_, (code, _, said)) = t.same(&main);
+    assert!(code == Some(1) && said.contains("NoSuchType"), "{said}");
+}
+
 /// The language server looks at every body: beside a table of the std on disk, a program is
 /// checked against the std file open in the editor, and that file's own errors are shown.
 #[test]

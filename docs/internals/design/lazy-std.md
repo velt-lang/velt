@@ -313,6 +313,12 @@ the same in every program for most of std, so a check of all of std writes it do
   namespace, a brand, `Object.defineProperty`, an accessor in an object, an object without a
   prototype, a read of `constructor`, a call of a generator's `throw`, and `Proxy`: for all of
   std.
+- **Hooks it doesn't load.** A hook of std is there for the code a build lowers; its types are
+  what the compiler emits calls of, not what the program wrote. So a check that has the table
+  doesn't demand the hook's module. The table has each module's imports: the hook is skipped only
+  when its module and every module that one leads to have the contents the table was made of, so a
+  mistake in any of them is still reported. A skipped hook is loaded and checked like before in a
+  build, in `velt check --std` and in a check without the table.
 - **Whose std it is.** The file (`std.known`) names each std module with the hash of its contents,
   and a check takes it only when every std module it loads has those contents; std's snapshot has
   the hashes, so no file is read for it. A module the check demands later is compared too: when it

@@ -458,6 +458,44 @@ fn only_files_below_the_std_root_are_std() {
     );
 }
 
+/// `velt/db` was a std module in 0.6.0: its import names the packages that took its place.
+#[test]
+fn an_import_of_the_removed_db_module_says_where_it_went() {
+    let t = Tree::new();
+    t.write(
+        "std/math/index.velt",
+        "export function one(): i64 { return 1; }\n",
+    );
+    for spec in ["velt/db", "velt/db/read"] {
+        let main = format!("import {{ RowError }} from \"{spec}\";\nfunction main() {{}}\n");
+        let (_, d) = load_with_std(&t, &main);
+        assert_eq!(
+            messages(&d),
+            [format!(
+                "`{spec}` is no longer part of the standard library: each database package reads its own rows"
+            )]
+        );
+        let notes = d[0].notes.join("\n");
+        for part in [
+            "`velt add velt/db/sqlite`",
+            "velt/db/postgres",
+            "velt/db/redis",
+            "`RowError`",
+            "`readRows`",
+        ] {
+            assert!(notes.contains(part), "{part}: {notes}");
+        }
+    }
+    // A package that exists keeps its own message, and so does a module that never did.
+    let (_, d) = load_with_std(
+        &t,
+        "import { a } from \"velt/db/sqlite\";\nfunction main() {}\n",
+    );
+    assert!(!messages(&d)[0].contains("no longer"), "{:?}", messages(&d));
+    let (_, d) = load_with_std(&t, "import { a } from \"velt/dbx\";\nfunction main() {}\n");
+    assert_eq!(messages(&d), ["cannot find module `velt/dbx`"]);
+}
+
 /// On Windows, `\` and drive letters would let a `velt/` path leave the std root; the specifier is
 /// rejected before any file is looked up.
 #[cfg(windows)]

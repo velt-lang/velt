@@ -2,11 +2,7 @@
 // for the host, and result frames read into typed rows (src/d1_rows.velt). Frames from the host
 // are built here byte by byte, as src/cloudflare.mjs writes them. The bindings themselves call
 // host functions, which only `--host` builds have: crates/veltc/tests/cloudflare.rs runs them
-// against fakes.
-//
-// The rows are read as velt/db's `readRows` reads a `RowSource` through JSON text (src/
-// d1_decode.velt); natively `readRows` itself links, so the two are compared.
-import { RowError, readRow, readRows } from "velt/db";
+// against fakes. What each kind of field takes: tests/field_kinds.test.velt.
 import { IoError } from "velt/io";
 import { describe, expect, it } from "velt/test";
 import { BLOB, BOOL, FLOAT, FrameWriter, INT, JSON_TEXT, NULL, TEXT } from "../src/frame_writer";
@@ -14,6 +10,7 @@ import { FrameReader } from "../src/frame_reader";
 import { D1Rows } from "../src/d1_rows";
 import { decodeRow, decodeRows } from "../src/d1_decode";
 import { headerPairs } from "../src/http";
+import { RowError } from "../src/row_error";
 
 struct Row {
   id: i64;
@@ -118,24 +115,7 @@ describe("result frames", () => {
     expect(got[1].note).toBe("n");
   });
 
-  it("fill the rows velt/db's readRows fills", () => {
-    const frame = () => result("", ["id", "name", "score", "data", "note"], 1, (w) => {
-      float(w, 4);
-      text(w, "Cy");
-      float(w, -0.5);
-      w.u8(BLOB);
-      w.blob([255]);
-      text(w, "x");
-    });
-    const ours = decodeRows<Row>(D1Rows.parse(frame()));
-    const theirs = readRows<Row, D1Rows>(D1Rows.parse(frame()));
-    expect(JSON.stringify(ours)).toBe(JSON.stringify(theirs));
-    const one = decodeRow<Row>(D1Rows.parse(frame()));
-    const other = readRow<Row, D1Rows>(D1Rows.parse(frame()));
-    expect(JSON.stringify(one)).toBe(JSON.stringify(other));
-  });
-
-  it("fill other row types through JSON text, JSON cells too", () => {
+  it("fill arrays from JSON cells", () => {
     const frame = result("", ["id", "tags"], 1, (w) => {
       float(w, 7);
       w.u8(JSON_TEXT);
@@ -166,7 +146,7 @@ describe("result frames", () => {
     } catch (e) {
       message = e instanceof RowError ? e.message : "not a RowError";
     }
-    expect(message.includes("i64")).toBe(true);
+    expect(message).toBe('column "id": expected i64 (row 0)');
   });
 
   it("throw IoError, never panic, for a frame cut short or of an unknown tag", () => {

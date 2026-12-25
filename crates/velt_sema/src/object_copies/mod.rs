@@ -46,8 +46,6 @@ mod codec;
 mod copy;
 pub(crate) use copy::Copy;
 
-use std::cell::RefCell;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
@@ -62,6 +60,7 @@ mod built;
 mod call_local;
 mod call_results;
 mod kin;
+mod literal_flow;
 mod sees;
 mod verdict;
 mod view_spreads;
@@ -72,6 +71,8 @@ pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
 mod alike;
 mod derived;
+mod dynamic;
+use dynamic::{dynamic_holds, dynamic_reaches, Dynamic};
 pub(crate) mod holders;
 pub(crate) mod left_out;
 pub(crate) mod record_views;
@@ -396,7 +397,12 @@ pub(crate) fn check(cx: &mut Ctx) {
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
     let views = |cx: &Ctx, c: &Copy| {
-        proxies && !c.generic && !c.record && c.span != Span::DUMMY && cx.class_of(c.to).is_none()
+        proxies
+            && !c.generic
+            && !c.record
+            && !c.literal
+            && c.span != Span::DUMMY
+            && cx.class_of(c.to).is_none()
     };
     let built = match proxies {
         true => Built::of(cx),
@@ -409,6 +415,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut strict = vec![];
     // The record copies that only live during a call (`call_local`), found once one is needed.
     let mut call_local: Option<call_local::CallLocal> = None;
+    let read = literal_flow::read_only(cx, &copies, &seen);
     let facts = verdict::Facts {
         record_writes: &record_writes,
         writes: &writes,
@@ -417,6 +424,10 @@ pub(crate) fn check(cx: &mut Ctx) {
         looks: &looks,
     };
     for (ci, c) in copies.iter().enumerate() {
+        // Of a literal nothing but fields may be read.
+        if c.literal && read.contains(&c.span) {
+            continue;
+        }
         let mut found = verdict::verdict(cx, (c, ci), &facts, None);
         // A record copy passed straight to a call that only reads it: only what runs during
         // the call can tell it (`call_local`).
@@ -436,7 +447,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
             continue;
         }
-        let proxy_only = proxies && !c.record && !built.all.iter().any(|&t| related(cx, t, c.from));
+        let proxy_only = proxies
+            && !c.record
+            && !c.literal
+            && !built.all.iter().any(|&t| related(cx, t, c.from));
         match found {
             None => {}
             Some(Verdict::RecordWrite(at)) => record_widen::report_write(cx, c, at),
@@ -641,81 +655,6 @@ fn assigned<'w>(
     found
 }
 
-/// The dynamic conversions of a program and where their values come from.
-struct Dynamic<'a> {
-    seen: &'a [(TyId, Span, Seen)],
-    /// The types of the object literals copies were spread into ([`derived_targets`]): a value of
-    /// one may lack fields Node's object has.
-    derived: Vec<TyId>,
-    sources: &'a [Vec<Store>],
-    /// `Copies::dyn_looks`.
-    at: &'a [(Span, u32)],
-    flow: &'a CopyFlow,
-    /// What the type walks below found, as each copy asks them of each look at a type:
-    /// [`holds`] of a type and a copy's type, whether a type can hold a dynamic value, and
-    /// [`dynamic_holds`] of a generic copy, which depends only on its type.
-    held: RefCell<FxHashMap<(TyId, TyId), bool>>,
-    dynamic: RefCell<holders::Holders>,
-    generic: RefCell<FxHashMap<TyId, bool>>,
-}
-
-impl Dynamic<'_> {
-    /// May the look at `span` see copy `ci`? Only when the dynamic value it looks at may be the
-    /// copy, if it is such a look (`Copies::dyn_looks`).
-    fn may_see(&self, ci: usize, span: Span) -> bool {
-        let mut at = (self.at.iter()).filter(|(s, _)| *s == span).peekable();
-        at.peek().is_none() || at.any(|&(_, i)| self.flow.carries(ci, &self.sources[i as usize]))
-    }
-
-    /// [`holds`], remembered.
-    fn holds(&self, cx: &mut Ctx, t: TyId, target: TyId) -> bool {
-        if let Some(&h) = self.held.borrow().get(&(t, target)) {
-            return h;
-        }
-        let h = holds(cx, t, target, &mut FxHashSet::default());
-        self.held.borrow_mut().insert((t, target), h);
-        h
-    }
-
-    /// Can a value of type `t` hold a dynamic value (`any`, `unknown`, `object`)? Remembered.
-    fn holds_dynamic(&self, cx: &mut Ctx, t: TyId) -> bool {
-        let is = &mut |cx: &mut Ctx, x| cx.dynamic(x).is_some();
-        self.dynamic.borrow_mut().holds(cx, t, is)
-    }
-}
-
-/// Does the program convert a value that may be (or hold) the copy `c` (number `ci`) made to a
-/// dynamic type?
-fn dynamic_holds(cx: &mut Ctx, c: &Copy, ci: usize, looks: &Dynamic) -> bool {
-    if c.generic {
-        if let Some(&h) = looks.generic.borrow().get(&c.to) {
-            return h;
-        }
-    }
-    let h = looks.seen.iter().any(|&(t, _, how)| match how {
-        Seen::Dynamic(i) => {
-            (c.generic || looks.flow.carries(ci, &looks.sources[i as usize]))
-                && looks.holds(cx, t, c.to)
-        }
-        _ => false,
-    });
-    if c.generic {
-        looks.generic.borrow_mut().insert(c.to, h);
-    }
-    h
-}
-
-/// Does the program convert the copy `c` (number `ci`), or a value that may hold its source, to
-/// a dynamic type, or a dynamic value to a type that may hold its source? Only then can a write
-/// through `any` reach either object.
-fn dynamic_reaches(cx: &mut Ctx, (c, ci): (&Copy, usize), looks: &Dynamic) -> bool {
-    dynamic_holds(cx, c, ci, looks)
-        || looks.seen.iter().any(|&(t, _, how)| {
-            matches!(how, Seen::Dynamic(_) | Seen::FromDynamic)
-                && holds(cx, t, c.from, &mut FxHashSet::default())
-        })
-}
-
 /// Are `a` and `b` one object type, as conversions see it?
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
     crate::check_work::add_related();
@@ -745,11 +684,6 @@ fn compared(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> Vec<TyId> {
         .collect()
 }
 
-/// Can a value of type `t` hold a `target` (itself, an element, a field, …)?
-fn holds(cx: &mut Ctx, t: TyId, target: TyId, seen: &mut FxHashSet<TyId>) -> bool {
-    holds_by(cx, t, &mut |cx, x| related(cx, x, target), seen)
-}
-
 /// Can a value of type `t` hold a value of a type `is` accepts (itself, an element, a field, …)?
 pub(crate) fn holds_by(
     cx: &mut Ctx,
@@ -776,6 +710,10 @@ fn held_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
         return vec![base];
     }
     let kind = cx.ty.kind(t).clone();
+    // Its fields never end: the program is refused for it (`crate::expansive_types`).
+    if matches!(&kind, TyKind::Adt(d, args) if cx.cut_growing(*d, args)) {
+        return vec![];
+    }
     let mut parts = crate::types::contents(&kind);
     if let Some(members) = cx.union_members(t) {
         parts.extend(members);

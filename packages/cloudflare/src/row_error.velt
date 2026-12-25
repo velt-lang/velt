@@ -1,0 +1,8 @@
+// cloudflare (internal): the error of a row that does not fit.
+
+/** A D1 row that does not fit the type it is read into: `column "id": expected i64 (row 0)`. */
+export class RowError extends Error {
+  constructor(message: string) {
+    super(message);
+  }
+}

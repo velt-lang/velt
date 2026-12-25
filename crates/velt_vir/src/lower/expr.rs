@@ -174,18 +174,7 @@ impl FnLower<'_, '_> {
             K::Lit(l) => self.lit(l, e.ty),
             K::Local(id, mode) => self.local_expr(*id, *mode),
             K::Unary { op, expr } => self.unary(*op, expr, e.ty),
-            K::Binary { op, lhs, rhs } => {
-                if let Some(v) = self.float_param_ordering(*op, lhs, rhs, e.ty) {
-                    return v;
-                }
-                if let Some(v) = self.any_string_test(*op, lhs, rhs) {
-                    return v;
-                }
-                let later = self.later_of(rhs);
-                let l = self.expr_held(lhs, later);
-                let r = self.expr(rhs);
-                self.binop(*op, l, r, lhs.ty, e.ty)
-            }
+            K::Binary { op, lhs, rhs } => self.binary_of(*op, lhs, rhs, e.ty),
             K::Logical { op, lhs, rhs } => self.logical(*op, lhs, rhs),
             K::Assign { place, value } => {
                 self.refuse_tuple_rest_write(place);

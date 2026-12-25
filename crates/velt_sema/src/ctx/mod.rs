@@ -635,6 +635,8 @@ pub(crate) struct Ctx<'m> {
     /// sharing (`crate::ownership::demote_local_closures`, `body::const_borrow`). Off for the
     /// second check of a program the borrowing version rejects (`crate::check_with`).
     pub held_borrows: bool,
+    /// The errors that no round takes away.
+    pub settled_errors: crate::settled_errors::Settled,
     /// Per module: namespace members visible only inside their namespace (`crate::namespaces`).
     pub ns_private: Vec<crate::namespaces::Private>,
     /// The namespaces of `declare global` blocks and their modules (`crate::namespaces`).
@@ -696,6 +698,8 @@ pub(crate) struct Ctx<'m> {
     pub missing_hooks: Vec<&'static str>,
     /// A write through `any` may be refused: live code has `Construct::Refusals`.
     pub write_refusals: bool,
+    /// One in a `try` with a `catch`, or a call through `any` (`hir::Program::refusals_caught`).
+    pub refusals_caught: bool,
     /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
     /// `Construct::AddedProps`.
     pub added_props: bool,

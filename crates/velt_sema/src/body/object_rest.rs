@@ -56,6 +56,16 @@ impl FnCx<'_, '_> {
         if self.cx.ty.is_bottom(ty) {
             return self.declare_rest(kind, rest, err, None, out);
         }
+        if self.partial_object_ty(ty).is_some() {
+            let value = self.expr(tmp, None, Want::Borrow);
+            let value = self.partial_own(value);
+            let name = ast::Ident {
+                name: format!("#d{}", self.f.locals.len()),
+                span,
+            };
+            self.hidden_local(name.clone(), value, false, out);
+            return self.object_rest_decl(kind, rest, taken, &mk(E::Ident(name), span), out);
+        }
         if let Some((k, _)) = self.record_args(ty) {
             if !matches!(self.cx.ty.kind(k), TyKind::Str) {
                 let tn = self.cx.display(ty);
@@ -134,8 +144,10 @@ impl FnCx<'_, '_> {
         let rest_ty = self.cx.anon_type_with(&fields, self.module);
         let copy = mk(E::Object(vec![ast::ObjectProp::Spread(tmp.clone())]), span);
         self.rest_taken = taken.to_vec();
+        self.making_rest = true;
         let init = self.expr_coerce(&copy, rest_ty, Want::Move);
         self.rest_taken.clear();
+        self.making_rest = false;
         self.declare_rest(kind, rest, rest_ty, Some(init), out);
     }
 

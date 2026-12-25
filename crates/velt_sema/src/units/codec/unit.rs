@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x75";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x80";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -120,14 +120,14 @@ unit_fields! {
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, hoped_view, takes_never, unit_glue, units_stage,
-        stack_base, stack_budget, held_borrows, ide, any_called_methods, dynamic_orders, body_records, source_facts, std_missed,
+        stack_base, stack_budget, held_borrows, settled_errors, ide, any_called_methods, dynamic_orders, body_records, source_facts, std_missed,
         // std has none.
         protected_names,
         never_call_memo, open_unions,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
-        kept_demand, write_refusals,
+        kept_demand, write_refusals, refusals_caught,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
         arrow_defaults,
         // What the source rewrites found, installed again by every check.

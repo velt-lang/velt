@@ -31,6 +31,9 @@ pub(crate) struct Copy {
     /// Made by a generic `Object.assign` (`Ctx::reduce_assign`): the copy has the sources'
     /// fields too, which Node's target has as well (`assign::source_seen`).
     pub assign: bool,
+    /// An object literal whose spread gives fields that `to`, the type it is checked as, has no
+    /// place for (`FnCx::note_lost_fields`, #6344).
+    pub literal: bool,
     /// A record copy of a call's result (`await` of one too): the functions called. Where each
     /// returns a new record no other code holds, nothing can tell the copy from it (#5945).
     pub callees: Vec<DefId>,

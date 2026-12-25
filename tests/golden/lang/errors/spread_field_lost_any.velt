@@ -1,0 +1,29 @@
+// What a spread's object literal lost for its type is seen through an `any` or an `unknown` as well
+// (#6344).
+interface A {
+  a: number;
+}
+const n = { a: 2, b: 3 };
+
+function held(o: A): void {
+  const x: any = o;
+  console.log(x.b);
+}
+held({ ...n });
+
+function has(x: unknown): boolean {
+  return typeof x === "object" && x !== null && "b" in x;
+}
+function passed(o: A): void {
+  console.log(has(o));
+}
+passed({ ...n });
+
+const cast: any = { ...n } as A;
+console.log(Object.keys(cast).length);
+
+const made = (): A => ({ ...n });
+function call(f: () => A): void {
+  console.log(f());
+}
+call(made);

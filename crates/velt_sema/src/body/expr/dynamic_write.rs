@@ -384,6 +384,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let unit = self.cx.ty.unit;
+        self.note_write_fault();
         match key {
             // A setter reached through the write may throw: counted as a call through `any`
             // (`throws/any_calls.rs`), its error goes to a `catch` here (velt_vir any_set.rs).
@@ -398,7 +399,13 @@ impl FnCx<'_, '_> {
                 if self.may_refuse_writes() || added {
                     self.note_frozen_fault();
                 }
-                self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span)
+                if name_of(&k) != "length" {
+                    return self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span);
+                }
+                let (obj, v, stmts) = self.range_checked(obj, ("length", &[]), vec![v], span);
+                let all = (vec![obj, k].into_iter()).chain(v).collect();
+                let set = self.any_call_op(Intrinsic::AnySet, all, unit, span);
+                self.with_temps(stmts, set)
             }
             WriteKey::Num(k) => self.any_op(Intrinsic::AnySetIndex, vec![obj, k, v], unit, span),
             WriteKey::Sym(n, k) => {

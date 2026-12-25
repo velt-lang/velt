@@ -119,6 +119,8 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
         let beyond = beyond.get(&i).into_iter().flat_map(Modules::iter);
         let beyond = beyond.map(|b| cx.modules[b].path.clone()).collect();
         made.modules.push((m.path.clone(), m.file, records, beyond));
+        let to = (cx.import_targets[i].values()).map(|&t| cx.modules[t].path.clone());
+        made.imports.insert(m.path.clone(), to.collect());
     }
     *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
 }
