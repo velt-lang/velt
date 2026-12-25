@@ -366,7 +366,7 @@ impl FnCx<'_, '_> {
 
     /// `v` converted to `ty`, except that for a nullable `ty` a value that is never null keeps
     /// its non-null type (TypeScript's type of the expression; the setter call wraps it).
-    fn value_for(&mut self, v: &ast::Expr, ty: hir::TyId) -> hir::Expr {
+    pub(super) fn value_for(&mut self, v: &ast::Expr, ty: hir::TyId) -> hir::Expr {
         let h = self.expr_coerce(v, ty, Want::Move);
         match h.kind {
             H::WrapSome(inner) => *inner,
@@ -473,6 +473,11 @@ impl FnCx<'_, '_> {
         let l = self.new_local(name, ty, false, span, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");
         scope.names.insert(name.to_string(), l);
+        // `(xs ??= v)[i] = x` with a `v` that is `any` (`nullish_assigned_read`): still tested
+        // where it is used.
+        if matches!(init.kind, H::Block(_)) {
+            self.note_trusted_local(l, None, Some(&init));
+        }
         let init = Some(init);
         stmts.push(stmt(hir::StmtKind::Let { local: l, init }, span));
         l

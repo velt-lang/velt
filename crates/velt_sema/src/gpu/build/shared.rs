@@ -1,11 +1,12 @@
 //! Whole numbers that several runs add to at once: `counts[k] += 1` for any `k`. Where everything a
 //! marked function, and those it calls, does with an array is one kind of update, nobody can tell in
 //! which order the runs did it, so the array is one of atomic numbers there ([`super::own`] asks).
+//! With `atomicAdd` a run may have the number before, too ([`super::taken`]).
 
 use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 
-use super::own::Access;
+use super::own::{Access, Own};
 use super::Builder;
 use crate::gpu::ir::{visit_stmts, BinOp, Buffer, Expr, Lit, Place, Stmt, StmtKind, Ty, Visit};
 use crate::hir::{self, ExprKind as H};
@@ -48,6 +49,20 @@ pub(super) enum Does {
     Write,
     /// `xs[k] += v`, a statement of its own.
     Update(Group),
+    /// `atomicAdd(xs, k, by)`; is `by` written out as 1?
+    Take {
+        one: bool,
+    },
+}
+
+impl Does {
+    /// What it leaves in the array.
+    fn change(self) -> Self {
+        match self {
+            Does::Take { .. } => Does::Update(Group::Add),
+            does => does,
+        }
+    }
 }
 
 /// Everything that is done with one buffer.
@@ -56,21 +71,27 @@ pub(super) struct Uses {
     first: (Does, Span),
     /// One that does something else than the first.
     other: Option<(Does, Span)>,
-    /// The elements for each run, while every use is of the run's own.
-    by: Option<u32>,
+    /// The run's own elements, while every use is of these.
+    by: Option<Own>,
+    /// The first `atomicAdd`: the array has to be an atomic one.
+    pub takes: Option<Span>,
 }
 
 pub(super) type AllUses = FxHashMap<u32, Uses>;
 
 /// Notes the use `a`, of one of the run's own `by` elements.
-pub(super) fn note(uses: &mut AllUses, a: &Access, by: Option<u32>) {
+pub(super) fn note(uses: &mut AllUses, a: &Access, by: Option<Own>) {
     let u = uses.entry(a.buffer.param).or_insert(Uses {
         first: (a.does, a.span),
         other: None,
         by,
+        takes: None,
     });
+    if matches!(a.does, Does::Take { .. }) {
+        u.takes = u.takes.or(Some(a.span));
+    }
     u.by = u.by.filter(|b| by == Some(*b));
-    if u.first.0 != a.does {
+    if u.first.0.change() != a.does.change() {
         u.other = u.other.or(Some((a.does, a.span)));
     }
 }
@@ -78,18 +99,19 @@ pub(super) fn note(uses: &mut AllUses, a: &Access, by: Option<u32>) {
 impl Uses {
     /// Several runs may do it with one element, and in any order.
     fn is_shared(&self) -> bool {
-        self.by.is_none() && self.other.is_none() && matches!(self.first.0, Does::Update(_))
+        let updated = matches!(self.first.0.change(), Does::Update(_));
+        (self.by.is_none() || self.takes.is_some()) && self.other.is_none() && updated
     }
 
     /// A use that isn't of `group`.
-    fn beside(&self, group: Group) -> Option<(Does, Span)> {
+    pub(super) fn beside(&self, group: Group) -> Option<(Does, Span)> {
         let mut all = [Some(self.first), self.other].into_iter().flatten();
-        all.find(|(d, _)| *d != Does::Update(group))
+        all.find(|(d, _)| d.change() != Does::Update(group))
     }
 
     fn updated(&self) -> bool {
         let all = [Some(self.first), self.other];
-        (all.iter().flatten()).any(|(d, _)| matches!(d, Does::Update(_)))
+        (all.iter().flatten()).any(|(d, _)| matches!(d.change(), Does::Update(_)))
     }
 }
 
@@ -98,7 +120,11 @@ struct Writes<'p>(&'p [crate::gpu::ir::Func], bool);
 
 impl Visit for Writes<'_> {
     fn expr(&mut self, e: &Expr) {
-        self.1 |= matches!(e, Expr::Call(f, _) if self.0[f.0].writes);
+        self.1 |= match e {
+            Expr::Call(f, _) => self.0[f.0].writes,
+            Expr::AtomicAdd(..) => true,
+            _ => false,
+        };
     }
 
     fn stmt(&mut self, s: &Stmt) {
@@ -210,7 +236,7 @@ impl Builder<'_, '_> {
     ) -> Result<Diagnostic, Diagnostic> {
         let Some(uses) = uses else { return Err(d) };
         let whole = self.whole_buffer(a.buffer);
-        match a.does {
+        match a.does.change() {
             Does::Update(g) if whole => {
                 let op = g.text();
                 let Some((does, span)) = uses.beside(g) else {
@@ -220,11 +246,12 @@ impl Builder<'_, '_> {
                     Does::Read => "read here".into(),
                     Does::Write => "written here".into(),
                     Does::Update(g) => format!("`{}` here", g.text()),
+                    Does::Take { .. } => "`atomicAdd` here".into(),
                 };
                 Ok(d.with_label(span, what).with_note(format!("turns may do `{array}[k] {op} …` at once for any `k` when the loop does nothing else with `{array}`: a read, another operator or a plain `=` would show which came first")))
             }
             Does::Update(Group::Add) => Ok(d.with_note(format!("turns can add to one element at once only in whole numbers, since the sum of `f32`s depends on their order: make `{array}` an `i32[]` and add `(x * 1024.0) as i32`"))),
-            Does::Read if whole && uses.updated() => Ok(d.with_note(format!("turns may add to `{array}` at once, but what is in it before the last one is done depends on their order: read it after the loop, where the function is called"))),
+            Does::Read if whole && uses.updated() => Ok(d.with_note(format!("turns may add to `{array}` at once, but what is in it before the last one is done depends on their order: read it after the loop, where the function is called{}", self.or_take(a.buffer)))),
             _ => Err(d),
         }
     }

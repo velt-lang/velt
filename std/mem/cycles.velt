@@ -1,0 +1,3 @@
+// velt/mem (internal): the names of cycle_control.velt as one, `cycles` (`cycles.hold()`).
+
+export * as cycles from "velt/mem/cycle_control";

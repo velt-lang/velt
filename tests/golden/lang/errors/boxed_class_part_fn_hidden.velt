@@ -1,0 +1,11 @@
+// A function that a class inside an array or an object holds, or a promise, as part of an `any`:
+// read out as a type that lists fewer parameters, then widened, it would lose an argument (#6363).
+const a: any = { v: [new Map([["k", (x?: number) => x ?? 9]])] };
+const f = a.v[0].get("k") as () => number;
+const g: (x: number) => number = f;
+console.log(g(5));
+
+const p: any = { p: Promise.resolve((s?: string) => s ?? "none") };
+const h = (await p.p) as () => string;
+const k: (s: string) => string = h;
+console.log(k("given"));

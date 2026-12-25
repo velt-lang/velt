@@ -1,0 +1,6 @@
+// A later write to the object shows in the record it was cast to (#6427).
+const made = new Proxy({}, {});
+const base: { href?: string; target?: string } = { href: "h" };
+const r = base as Record<string, string | undefined>;
+base.href = "z";
+console.log(r["href"]);

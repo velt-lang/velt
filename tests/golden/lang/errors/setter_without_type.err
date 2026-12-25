@@ -1,0 +1,2 @@
+setter_without_type.velt:9:16: error: the setter's parameter needs a type: write one on the getter `computed`, whose type it has
+setter_without_type.velt:11:13: error: the setter's parameter needs a type: there is no getter `alone` that would tell it

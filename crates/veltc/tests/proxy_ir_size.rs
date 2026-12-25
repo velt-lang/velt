@@ -491,3 +491,39 @@ fn a_table_given_to_a_reading_param_is_its_stored_data() {
         "the table evaluated into an array at the call"
     );
 }
+
+/// The functions whose name has `part` in the release IR of `src`.
+fn functions_of(src: &str, part: &str) -> usize {
+    let ir = release_ir(src);
+    let named = |l: &&str| l.starts_with("define ") && l.contains(part);
+    ir.lines().filter(named).count()
+}
+
+/// The executor is for programs that run something on it. The report of an accessor's or a trap's
+/// error with nowhere to go (std/lang/record/uncaught.velt) was an `async` function, and one of
+/// those that a program may call loads the executor: a `Proxy` in a generic function took 778
+/// functions and 110,000 lines of VIR where it takes 480 and 53,000 now.
+#[test]
+fn a_proxy_brings_no_executor() {
+    let generic = "function reactive<T extends object>(t: T): T {
+  return new Proxy(t, {
+    get(o, k, r) {
+      return Reflect.get(o, k, r);
+    },
+  });
+}
+const s = reactive({ count: 0, name: \"a\" });
+console.log(s.count);
+";
+    let array =
+        "const s = new Proxy({ xs: [1, 2] }, {});\ns.xs.push(3);\nconsole.log(s.xs.length);\n";
+    let define = "const r: Record<string, any> = {};
+Object.defineProperty(r, \"a\", { get() { return 1; }, configurable: true });
+console.log(r.a);
+";
+    for src in [READ, generic, array, define] {
+        assert_eq!(functions_of(src, "sched"), 0, "{src}");
+    }
+    // What the test looks for is there in a program with a task.
+    assert!(functions_of("setTimeout(() => console.log(1), 1);\n", "sched") > 0);
+}

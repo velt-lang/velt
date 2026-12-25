@@ -1,0 +1,7 @@
+ref votes
+str plain
+getter of byId 2 to 7
+getter falsy
+getter of byId 2 to 8
+getter of byName 3 to 9
+getter of votes 1 function
