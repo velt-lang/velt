@@ -462,6 +462,9 @@ impl FnCx<'_, '_> {
         to: &[TyId],
     ) -> Result<hir::Expr, hir::Expr> {
         let span = h.span;
+        if self.gives_to_never(from, to) {
+            return Err(h);
+        }
         if self.cx.generic_fn_free_of_args(iface) && self.generic_fn_opens(iface, from, to) {
             return Ok(self.same_generic_fn(h, exp));
         }
@@ -507,7 +510,7 @@ impl FnCx<'_, '_> {
 
     /// Can a value implementing `iface<from>` be adapted to `iface<to>`?
     pub(super) fn iface_adapts(&mut self, iface: DefId, from: &[TyId], to: &[TyId]) -> bool {
-        adaptable(self.cx, iface, from, to, &mut Mode::default())
+        !self.gives_to_never(from, to) && adaptable(self.cx, iface, from, to, &mut Mode::default())
     }
 
     /// Why a value of type `found` does not convert to the interface type `expected` through

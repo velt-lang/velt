@@ -163,6 +163,14 @@ impl Ctx<'_> {
 }
 
 impl FnCx<'_, '_> {
+    /// Would the program give an interface value at arguments `from` to `never` (`Cell<number>` as a
+    /// `Cell<never>`)? TypeScript refuses it. Only an adapter does, for what a function it passes
+    /// on takes.
+    pub(super) fn gives_to_never(&self, from: &[TyId], to: &[TyId]) -> bool {
+        let never = self.cx.ty.never;
+        !self.adapting && (from.iter().zip(to)).any(|(x, y)| *y == never && *x != never)
+    }
+
     /// `h` as `exp` inside an adapter, where one of them is at `never` (module docs).
     pub(super) fn adapt_never(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
         if !self.adapting {
