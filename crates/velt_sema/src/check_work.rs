@@ -53,6 +53,7 @@ static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
 static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
+static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -98,6 +99,11 @@ pub(crate) fn add_change_walk() {
 /// One more type looked into for what its values may hold.
 pub(crate) fn add_held_part() {
     add(&HELD_PARTS, 1);
+}
+
+/// The flow of object values in one more body was worked out (`copy_flow`).
+pub(crate) fn add_flow_body() {
+    add(&FLOW_BODIES, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -348,6 +354,8 @@ pub struct CheckWork {
     pub change_walks: u64,
     /// Types looked into for what a value of a type may hold (`ownership::local_async::held_types`).
     pub held_parts: u64,
+    /// Bodies whose flow of object values was worked out, as a copy got there (`copy_flow`).
+    pub flow_bodies: u64,
 }
 
 /// See [`CheckWork`].
@@ -388,6 +396,7 @@ pub fn check_work() -> CheckWork {
         group_builds: GROUP_BUILDS.load(Ordering::Relaxed),
         change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
         held_parts: HELD_PARTS.load(Ordering::Relaxed),
+        flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
     }
 }
 
