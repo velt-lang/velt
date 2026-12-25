@@ -32,6 +32,11 @@ async function main(): Promise<void> {
   await arrows.send(new Counter().add);
   console.log(await got);
 
+  // The argument of an async arrow the spawn calls.
+  console.log(await spawn((async (add: Add) => await twice(add))(new Counter().add)));
+  const held = async (o: { add: Add }): Promise<number> => await twice(o.add);
+  console.log(await spawn(held({ add: new Counter().add })));
+
   const counters = channel<Counter>(1);
   const kept = spawn(async (): Promise<string> => {
     const c = await counters.receive();
