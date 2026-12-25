@@ -112,7 +112,24 @@ impl FnCx<'_, '_> {
             );
             return self.declare_rest(kind, rest, err, None, out);
         }
-        if let Some(name) = self.ts_private_field(ty, taken) {
+        let class = self.cx.class_of(ty).is_some();
+        if class && self.cx.object_copies.left_out.has_own(span) {
+            // The program shows the rest: the fields its type doesn't have come with a copy
+            // (`expr/spread_class.rs`).
+            let copy = mk(E::Object(vec![ast::ObjectProp::Spread(tmp.clone())]), span);
+            let copy = self.expr(&copy, None, Want::Move);
+            let name = format!("<copy@{}:{}>", span.lo, self.f.locals.len());
+            self.hidden_local(ident(&name, span), copy, false, out);
+            let copy = mk(E::Ident(ident(&name, span)), span);
+            return self.object_rest_decl(kind, rest, taken, &copy, out);
+        }
+        // In a program that doesn't compile with such copies.
+        let left_out = &self.cx.object_copies.left_out;
+        let hidden = match left_out.is_off() {
+            true => self.ts_private_field(ty, taken),
+            false => None,
+        };
+        if let Some(name) = hidden {
             let tn = self.cx.display(ty);
             self.cx.error(
                 Diagnostic::error(
@@ -132,6 +149,9 @@ impl FnCx<'_, '_> {
         self.cx.add_protected_fields(ty, &mut fields);
         fields.retain(|f| !taken.contains(&f.name));
         let rest_ty = self.cx.anon_type_with(&fields, self.module);
+        if class {
+            self.note_copied_less((&[Some(ty)], taken), rest_ty, span);
+        }
         let copy = mk(E::Object(vec![ast::ObjectProp::Spread(tmp.clone())]), span);
         self.rest_taken = taken.to_vec();
         let init = self.expr_coerce(&copy, rest_ty, Want::Move);

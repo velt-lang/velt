@@ -397,7 +397,7 @@ impl FnCx<'_, '_> {
                 let k = self.cx.ty.str_;
                 return self.record_literal(d, k, v, props, span);
             }
-            return self.spread_object(props, None, self.hint(exp), span);
+            return self.whole_spread(props, self.hint(exp), span);
         }
         let ps = self.props(props);
         let (mut fields, mut hs, mut ms) = (vec![], vec![], vec![]);

@@ -75,7 +75,7 @@ impl FnCx<'_, '_> {
                 }
                 _ if in_order => {
                     if let Some(t) = self.peek_ty(a).filter(|_| i > 0) {
-                        self.known_source(t, a, &mut open);
+                        self.known_source(t, a, exp, &mut open);
                     }
                     props.push(ast::ObjectProp::Spread(a.clone()))
                 }
@@ -86,7 +86,7 @@ impl FnCx<'_, '_> {
                     };
                     let h = self.expr(a, None, want);
                     if i > 0 {
-                        self.known_source(h.ty, a, &mut open);
+                        self.known_source(h.ty, a, exp, &mut open);
                     }
                     let name = format!("<assign@{}:{i}>", span.lo);
                     self.named_temp(&name, h, &mut lets);
@@ -115,10 +115,19 @@ impl FnCx<'_, '_> {
 
     /// Reports the source `a` of type `t` when it has own fields that a spread would leave out
     /// (`Ctx::whole_source`). A type known only per instantiation goes to `open`.
-    fn known_source(&mut self, t: TyId, a: &ast::Expr, open: &mut Vec<TyId>) {
+    fn known_source(&mut self, t: TyId, a: &ast::Expr, exp: Option<TyId>, open: &mut Vec<TyId>) {
         let t = self.cx.ty.core(t).unwrap_or(t);
         if self.deferred_object(t) {
             open.push(t);
+            return;
+        }
+        // The spread copies the whole value where no other type is expected (`whole_spread`), but
+        // for what a generic subclass adds, unless the program doesn't compile with it.
+        let whole = !self.cx.object_copies.left_out.is_off();
+        if whole && exp.is_none_or(|t| self.cx.dynamic(t).is_some()) {
+            if self.cx.added_by_subclasses(t).1 {
+                self.cx.other_class_source(t, a.span);
+            }
             return;
         }
         let exact = matches!(strip_parens(a).kind, ast::ExprKind::New { .. });

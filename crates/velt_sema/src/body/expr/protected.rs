@@ -56,7 +56,9 @@ impl FnCx<'_, '_> {
         name: &str,
         span: Span,
     ) {
-        let Some(owner) = owner else { return };
+        let Some(owner) = owner.filter(|_| self.whole_copy != Some(span)) else {
+            return;
+        };
         let class = |s: &Self, d: DefId| s.cx.adt(d).map(|a| a.name.clone()).unwrap_or_default();
         let Some(from) = self.protected_from(owner) else {
             let tn = class(self, owner);

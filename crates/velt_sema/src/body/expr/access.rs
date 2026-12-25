@@ -36,7 +36,7 @@ impl FnCx<'_, '_> {
             let name = crate::defs::key_member_name(name).to_string();
             return self.check_private_name(owner, &name, span);
         }
-        if self.private_allowed(owner) {
+        if self.private_allowed(owner) || self.whole_copy == Some(span) {
             return;
         }
         let tn = self

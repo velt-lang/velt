@@ -379,6 +379,7 @@ pub(crate) mod spawn_promises;
 mod spread;
 mod spread_args;
 mod spread_array;
+mod spread_class;
 mod spread_cond;
 mod spread_lost;
 mod spread_optional;
