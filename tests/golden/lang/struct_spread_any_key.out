@@ -1,0 +1,64 @@
+override undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+plain spread undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+function undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+no function undefined false
+  2 1 undefined 2 5 true true true
+  false false false true false false -1
+  object false false false
+mile k Tag { unit: 'mile' }
+{"unit":"mile"} unit
+enum undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+number literal undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+Counted { n: 1, level: 7 } {"n":1,"level":7}
+strings undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+boolean undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+Mixed {
+  on: true,
+  color: 'blue',
+  list: [ 'x' ],
+  at: 1970-01-01T00:00:00.000Z,
+  name: 'a name longer than sixteen bytes'
+} {"on":true,"color":"blue","list":["x"],"at":"1970-01-01T00:00:00.000Z","name":"a name longer than sixteen bytes"}
+nested undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+mixed literal undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+inner undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+{
+  tag: Tag { unit: 'km' },
+  kind: 'a',
+  inner: Counted { n: 1, level: 7 }
+}
+class undefined false
+  2 1 1 2 4 true true false
+  true false true true true true -1
+  object false false false
+Holder { tag: Tag { unit: 'mile' }, side: 'l' } {"tag":{"unit":"mile"},"side":"l"}
