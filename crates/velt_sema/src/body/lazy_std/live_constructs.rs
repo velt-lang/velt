@@ -404,6 +404,16 @@ pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
     }
 }
 
+/// The body being checked needs hook `index`, which no call in it names (a call lowering makes a
+/// variant of, `range_faults`): marked live ([`mark_hook`]), and kept for the walk of a check by
+/// units, which starts without what was marked before it (`live_units`, #7093).
+pub(crate) fn ask_hook(cx: &mut Ctx, index: usize) {
+    if !cx.lazy.asked_hooks.contains(&index) {
+        cx.lazy.asked_hooks.push(index);
+    }
+    mark_hook(cx, index);
+}
+
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
 pub(crate) fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
     // A check nothing lowers demands no hook (`crate::body::lazy_std::lowers`).
