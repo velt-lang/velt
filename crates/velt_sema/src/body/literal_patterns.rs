@@ -343,15 +343,8 @@ impl FnCx<'_, '_> {
     /// key naming a variable (an error expression where the key was reported).
     pub(super) fn pattern_key_read(&mut self, tmp: &Expr, key: &ast::Ident) -> Expr {
         let read = match self.key_read(key) {
-            // `[KEY]` of a symbol: a record or a proxy has it by the symbol, not by its name.
             KeyRead::Member(k) if k.name.starts_with('\u{FFFF}') && Self::computed(key) => {
-                let name = key.name[1..key.name.len() - 1].to_string();
-                E::Index {
-                    object: Box::new(tmp.clone()),
-                    index: Box::new(mk(E::Ident(ident(&name, key.span)), key.span)),
-                    optional: false,
-                    more: Vec::new(),
-                }
+                self.symbol_key_read(tmp, k, key)
             }
             KeyRead::Index(k) => E::Index {
                 object: Box::new(tmp.clone()),
@@ -367,6 +360,43 @@ impl FnCx<'_, '_> {
             KeyRead::Reported => E::Ident(ident(crate::body::REPORTED, key.span)),
         };
         mk(read, key.span)
+    }
+
+    /// The read of the property the symbol constant in `key` (`[KEY]`) names, whose member is `k`:
+    /// `tmp[KEY]`, as a record or a proxy has it by the symbol, not by its name. Of `null` and
+    /// `undefined` the member, whose `TypeError` a `catch` takes; and of a constant with another type
+    /// than `symbol` (`const KEY: any = …`), which is no such key.
+    fn symbol_key_read(&mut self, tmp: &Expr, k: ast::Ident, key: &ast::Ident) -> E {
+        let span = key.span;
+        let member = E::Member {
+            object: Box::new(tmp.clone()),
+            prop: k,
+            optional: false,
+        };
+        let constant = mk(
+            E::Ident(ident(&key.name[1..key.name.len() - 1], span)),
+            span,
+        );
+        let t = self.trial_expr(&constant).ty;
+        if !matches!(self.cx.ty.kind(t), crate::hir::TyKind::Symbol) {
+            return member;
+        }
+        let missing = E::Binary {
+            op: ast::BinaryOp::Eq,
+            lhs: Box::new(tmp.clone()),
+            rhs: Box::new(mk(E::Lit(ast::Lit::Null), span)),
+        };
+        let read = E::Index {
+            object: Box::new(tmp.clone()),
+            index: Box::new(constant),
+            optional: false,
+            more: Vec::new(),
+        };
+        E::Cond {
+            cond: Box::new(mk(missing, span)),
+            then: Box::new(mk(member, span)),
+            els: Box::new(mk(read, span)),
+        }
     }
 
     /// The value of `...r` of an object pattern on the `any` in `tmp` (`any_object_rest`).

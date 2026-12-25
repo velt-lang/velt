@@ -666,6 +666,7 @@ enums! {
         274 => HashBySecret,
         275 => HoldsString,
         276 => WorkerInstall,
+        277 => Uncaught,
         // The next new one is 277 (a tag is a `u16`, #4702).
     }
 }
