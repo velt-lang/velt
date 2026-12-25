@@ -310,20 +310,19 @@ pub(crate) struct Signature {
     closures: Vec<(DefId, Vec<TyId>, TyId, Option<TyId>)>,
 }
 
-/// Are the types declared in the code of `old` (classes, enums, interfaces) the same in `new`'s,
-/// where they were? Each is a definition the first check of the code made, which a second check
-/// finds again and uses as it is, its initializers with it.
-pub(crate) fn same_local_types(old: Code, new: Code) -> bool {
-    struct Types(Vec<u64>);
-    impl<'a> velt_syntax::visit::Visit<'a> for Types {
+/// Are the declarations in the code of `old` (functions, classes, enums, interfaces) the same in
+/// `new`'s, where they were? Each is a definition of its own (`collect::nested`) the first check
+/// made, which a second check of the code around it finds again and uses as it is, its body and
+/// initializers with it.
+pub(crate) fn same_nested_items(old: Code, new: Code) -> bool {
+    struct Items(Vec<u64>);
+    impl<'a> velt_syntax::visit::Visit<'a> for Items {
         fn item(&mut self, item: &'a ast::Item) {
-            if !matches!(item.kind, ItemKind::Function(_)) {
-                self.0.push(hash_of(item));
-            }
+            self.0.push(hash_of(item));
         }
     }
     let of = |code: Code| {
-        let mut found = Types(vec![]);
+        let mut found = Items(vec![]);
         match code {
             Code::Fn(f) => velt_syntax::visit::walk_fn(f, &mut found),
             Code::Init(e) => velt_syntax::visit::walk_expr(e, &mut found),
