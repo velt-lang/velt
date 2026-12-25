@@ -332,9 +332,15 @@ fn bind_members(
     scope.type_keys |=
         (all.iter()).any(|(name, _)| crate::type_meanings::of_type_key(name).is_some());
     if type_only {
-        (scope.type_only).extend(all.iter().map(|(name, _)| format!("{path}.{name}")));
+        // Written out, each with its mark, which the scope of generated code takes over by name.
+        for (name, it) in all.iter() {
+            let key = format!("{path}.{name}");
+            scope.type_only.insert(key.clone());
+            scope.items.insert(key, *it);
+        }
+    } else {
+        scope.items.insert_members(path, &all);
     }
-    scope.items.insert_members(path, &all);
     for (sub, s) in exported_namespaces(cx, t) {
         let nested = format!("{path}.{sub}");
         if let Some(earlier) = bound.get(&s) {
