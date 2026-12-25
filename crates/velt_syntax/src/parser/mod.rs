@@ -43,7 +43,7 @@ mod result_types;
 mod script;
 pub(crate) mod script_names;
 mod setter_types;
-mod static_blocks;
+pub(crate) mod static_blocks;
 mod stmt;
 mod switch;
 mod symbol_keys;
