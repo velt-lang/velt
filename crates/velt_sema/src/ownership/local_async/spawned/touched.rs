@@ -51,6 +51,28 @@ pub(super) struct Changed {
 }
 
 impl Changed {
+    /// The type of a value of type `ty` and of each of `fields` on, as far as they are told without
+    /// type arguments.
+    pub fn types_of(cx: &Ctx, ty: TyId, fields: &[String]) -> Vec<TyId> {
+        let mut types = vec![ty];
+        for f in fields {
+            let mut at = types[types.len() - 1];
+            while let TyKind::Option(t, _) = cx.ty.kind(at) {
+                at = *t;
+            }
+            let next = match (f.as_str(), cx.ty.kind(at)) {
+                (ELEMENT, _) => element(cx, at),
+                (_, TyKind::Adt(d, _)) => (cx.adt(*d))
+                    .and_then(|a| a.fields.iter().find(|x| x.name == *f))
+                    .map(|x| x.ty),
+                _ => None,
+            };
+            let Some(t) = next else { break };
+            types.push(t);
+        }
+        types
+    }
+
     /// `fields` of a value of type `ty`.
     pub fn new(cx: &mut Ctx, ty: TyId, fields: Vec<String>) -> Changed {
         let mut types = vec![ty];
@@ -140,7 +162,7 @@ pub(super) struct Touched {
 }
 
 impl Touched {
-    fn flow(&mut self, cx: &Ctx, d: DefId) -> Option<Rc<Flow>> {
+    pub fn flow(&mut self, cx: &Ctx, d: DefId) -> Option<Rc<Flow>> {
         if let Some(f) = self.flows.get(&d) {
             return f.clone();
         }

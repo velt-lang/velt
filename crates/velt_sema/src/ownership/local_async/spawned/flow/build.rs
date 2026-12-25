@@ -1,6 +1,7 @@
 //! Makes the graph of a body ([`super`]) in the order its parts run.
 
 use rustc_hash::FxHashMap;
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -31,6 +32,8 @@ pub(super) fn build(
         closures: FxHashMap::default(),
         within: vec![],
         given: vec![],
+        span: Span::DUMMY,
+        taken: vec![],
     };
     b.node();
     let start = b.node();
@@ -72,6 +75,10 @@ struct Build<'a, 'c> {
     /// The `await`s and the locals of [`Call`], where the walk is.
     within: Vec<usize>,
     given: Vec<LocalId>,
+    /// The expression the walk is in.
+    span: Span,
+    /// The fields taken of the value of the expression that comes next ([`Build::value_of`]).
+    taken: Vec<String>,
 }
 
 impl Build<'_, '_> {
@@ -179,6 +186,7 @@ impl Build<'_, '_> {
                 fields,
                 into,
                 method,
+                span: self.span,
             },
             declared,
         );
@@ -186,14 +194,15 @@ impl Build<'_, '_> {
     }
 
     /// A change of `fields` of `v`.
-    fn store(&mut self, v: Whose, fields: Vec<String>, adds: bool) {
+    fn store(&mut self, v: Whose, fields: Vec<String>, adds: bool, method: bool) {
         let at = self.step();
-        let (into, method) = (None, false);
+        let into = None;
         let a = Access {
             at,
             fields,
             into,
             method,
+            span: self.span,
         };
         self.flow.stores.push((v, a, adds));
     }
@@ -210,6 +219,7 @@ impl Build<'_, '_> {
             fields,
             into,
             method,
+            span: self.span,
         });
     }
 
@@ -227,6 +237,7 @@ impl Build<'_, '_> {
                 fields: vec![],
                 into: Some((k, inner)),
                 method: false,
+                span: self.span,
             });
         }
     }
@@ -438,7 +449,7 @@ impl Build<'_, '_> {
         self.cur = Some(end);
     }
 
-    /// The indexes place `e` computes on the way.
+    /// The indexes place `e` computes on the way, and the statements of a block it is the value of.
     fn indexes(&mut self, e: &Expr) {
         match &unshared(e).kind {
             E::Field { base, .. } => self.indexes(base),
@@ -447,6 +458,14 @@ impl Build<'_, '_> {
                 self.expr(index);
             }
             E::UnwrapSome(x, _) | E::Downcast(x) => self.indexes(x),
+            E::Block(b) => {
+                for s in &b.stmts {
+                    self.stmt(s);
+                }
+                if let Some(v) = &b.value {
+                    self.indexes(v);
+                }
+            }
             _ => {}
         }
     }
@@ -481,16 +500,39 @@ impl Build<'_, '_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        let outer = std::mem::replace(&mut self.span, e.span);
+        let taken = std::mem::take(&mut self.taken);
+        self.parts_of(e, &taken);
+        self.span = outer;
+    }
+
+    /// `e`, whose value is the one an expression around it takes `taken` of.
+    fn value_of(&mut self, e: &Expr, taken: &[String]) {
+        self.taken = taken.to_vec();
+        self.expr(e);
+        self.taken.clear();
+    }
+
+    fn parts_of(&mut self, e: &Expr, taken: &[String]) {
         match &e.kind {
             E::Local(..) | E::Global(_) | E::Field { .. } | E::Index { .. } => {
                 match place(self.cx, e) {
-                    Some((v, fields)) => {
+                    Some((v, mut fields)) => {
                         self.indexes(e);
+                        fields.extend(taken.iter().cloned());
                         self.read(v, fields, None);
                     }
-                    None => self.operands(e),
+                    // Of the value something else gives: `(await ch.receive())!.n`.
+                    None => match &e.kind {
+                        E::Field { base, index, .. } => {
+                            let mut of = vec![member(self.cx, base.ty, *index)];
+                            of.extend(taken.iter().cloned());
+                            self.value_of(base, &of);
+                        }
+                        _ => self.operands(e),
+                    },
                 }
-                self.noted(e, None, None);
+                self.noted(e, taken.first().map(String::as_str), None);
             }
             // Which object a value is, not what is in it.
             E::Binary {
@@ -576,7 +618,7 @@ impl Build<'_, '_> {
             }
             E::If { cond, then, els } => {
                 self.expr(cond);
-                self.either(|b| b.expr(then), |b| b.expr(els));
+                self.either(|b| b.value_of(then, taken), |b| b.value_of(els, taken));
             }
             E::Match { scrutinee, arms } => {
                 let of = place(self.cx, scrutinee).filter(|_| object(self.cx, scrutinee.ty));
@@ -614,7 +656,7 @@ impl Build<'_, '_> {
                             self.edge(c, other);
                         }
                     }
-                    self.expr(&a.body);
+                    self.value_of(&a.body, taken);
                     self.to(end);
                     test = other;
                 }
@@ -629,7 +671,15 @@ impl Build<'_, '_> {
                 self.within.pop();
                 self.flow.awaits[i].0 = self.step();
             }
-            E::Block(b) => self.block(b),
+            E::Block(b) => {
+                for s in &b.stmts {
+                    self.stmt(s);
+                }
+                if let Some(v) = &b.value {
+                    self.value_of(v, taken);
+                }
+            }
+            E::UnwrapSome(x, _) | E::Downcast(x) | E::Upcast(x) => self.value_of(x, taken),
             E::Throw(x) => {
                 self.expr(x);
                 self.throw();
@@ -641,7 +691,7 @@ impl Build<'_, '_> {
     fn assigned(&mut self, at: Option<(Whose, Vec<String>)>, adds: bool) {
         let Some((v, fields)) = at else { return };
         if !fields.is_empty() {
-            self.store(v, fields.clone(), adds);
+            self.store(v, fields.clone(), adds, false);
         }
         // One element isn't all of them.
         if !fields.iter().any(|f| f == ELEMENT) {
@@ -655,7 +705,7 @@ impl Build<'_, '_> {
             return;
         };
         if let Some(adds) = changes_it(self.cx, callee).filter(|_| i == 0) {
-            self.store(v, fields.clone(), adds);
+            self.store(v, fields.clone(), adds, true);
         }
         let (more, into) = match given(self.cx, callee, args, i) {
             Given::Read(more) => (more, None),
@@ -682,6 +732,7 @@ impl Build<'_, '_> {
                     fields,
                     into,
                     method,
+                    span: self.span,
                 });
             }
         };

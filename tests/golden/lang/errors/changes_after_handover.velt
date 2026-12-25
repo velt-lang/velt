@@ -1,0 +1,94 @@
+// Changes the program makes to a value after a task got a copy of it, or to a copy it got, are lost
+// where Node has the one object: errors where that is plain (#6552, #6553, #6554).
+import { channel, type Channel } from "velt/sync";
+
+class C {
+  n = 0;
+  xs: number[] = [];
+  add(k: number): void {
+    this.n += k;
+  }
+  async later(): Promise<number> {
+    await sleep(1);
+    return this.n;
+  }
+}
+
+class State {
+  stop = false;
+}
+
+async function read(c: C): Promise<number> {
+  await sleep(1);
+  return c.n;
+}
+
+async function count(xs: number[]): Promise<number> {
+  await sleep(1);
+  return xs.length;
+}
+
+async function poll(s: State): Promise<void> {
+  while (!s.stop) {
+    await sleep(1);
+  }
+}
+
+async function put(ch: Channel<C>, c: C): Promise<void> {
+  await ch.send(c);
+}
+
+async function main(): Promise<void> {
+  // After a `spawn`, before the task read it.
+  const field = new C();
+  const a = spawn(read(field));
+  field.n = 9;
+  console.log(await a);
+
+  const method = new C();
+  const b = spawn(read(method));
+  method.add(4);
+  console.log(await b);
+
+  const receiver = new C();
+  const d = spawn(receiver.later());
+  receiver.n = 2;
+  console.log(await d);
+
+  const list = [1];
+  const e = spawn(count(list));
+  list.push(2);
+  console.log(await e);
+
+  // The task asks for it in each turn.
+  const state = new State();
+  const f = spawn(poll(state));
+  await sleep(5);
+  state.stop = true;
+  await f;
+
+  // After a send, used again.
+  const ch = channel<C>(8);
+  const sent = new C();
+  await ch.send(sent);
+  sent.n = 6;
+  console.log(sent.n);
+  const again = new C();
+  await put(ch, again);
+  again.n = 7;
+  console.log(again.n);
+  const got = await ch.receive();
+  if (got !== null) {
+    console.log(got.n);
+  }
+
+  // Of what the lock gave back.
+  const m = shared(new Mutex(new C()));
+  const copy = m.with((v) => v);
+  copy.n = 4;
+  const part = m.with((v) => v.xs);
+  part.push(1);
+  console.log(m.with((v) => v.n + v.xs.length));
+}
+
+main();

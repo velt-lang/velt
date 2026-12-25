@@ -186,6 +186,29 @@ here what isn't certain is no error.
   called, and a capture where the body that made the closure calls it, by its name or through an
   array's method.
 
+### After the value was handed over
+
+The other direction (`local_async/spawned/handed_over.rs`,
+[#6552](https://github.com/velt-lang/velt/issues/6552),
+[#6553](https://github.com/velt-lang/velt/issues/6553),
+[#6554](https://github.com/velt-lang/velt/issues/6554)): the program changes a value whose copy a
+task has, or the copy it got itself. On the same graph of a body, and an error only where both halves
+are certain:
+
+- **After a `spawn`**: the change is on every way on from it. The task misses it when the body made
+  the change before it waited for anything and the task always reads that part after it waited
+  itself; or when the task asks for the part in the condition of a loop that waits
+  (`while (!st.stop)`) and is awaited only after the change.
+- **After a send on a channel**: the value sent is changed and used again, and code of the program
+  that receives such a value reads the part. A change that another send of the value may follow, the
+  next turn of a loop included, is none: each message is a copy, so the program fills an object or a
+  buffer again for the next one.
+- **Of what `Mutex.with` gave back**, where the callback returns the locked value or a part of it: a
+  change of the copy when nothing reads the copy afterwards. Sorting it, or changing it to put it
+  back, is what a copy is for.
+
+A part changed more than once, and not only added to, may be back where it was, and is none.
+
 ## Compilation
 
 The check is in `crates/velt_sema/src/ownership/local_async/`, and runs once mutation inference has
