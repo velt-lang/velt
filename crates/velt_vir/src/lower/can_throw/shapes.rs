@@ -23,6 +23,7 @@ impl Cx<'_> {
     /// Finds [`AnsweredShapes`], before any type is asked for: canonical types depend on them.
     pub(in crate::lower) fn find_answered_shapes(&mut self) {
         let hir = self.hir;
+        let mark = self.unreduced.len();
         for _ in 0..ROUNDS {
             let mut found = AnsweredShapes::default();
             // Of two definitions of one shape the first stands for both, whatever the order here.
@@ -50,6 +51,11 @@ impl Cx<'_> {
                 break;
             }
             // What was made canonical without them may have taken another definition.
+            self.anon = Default::default();
+        }
+        // A type no code has is no error: one that some has is asked for again.
+        if self.unreduced.len() > mark {
+            self.unreduced.truncate(mark);
             self.anon = Default::default();
         }
     }

@@ -317,9 +317,9 @@ impl FnLower<'_, '_> {
         let Some(m) = m else {
             super::ice("the `Proxy` class without `[PROXY_HAS_GET]`")
         };
-        let fid = self.cx.func_for(m.def, vec![]);
-        let b = self.cx.intern(TyKind::Bool);
-        let has = self.finish_call(Callee::Func(fid), vec![u.clone()], b, None);
+        let has = Place::local(self.temp(Ty::Bool));
+        self.call_plain(m.def, vec![], vec![u.clone()], Some(has.clone()));
+        let has = Operand::Copy(has);
         let (trap, done) = (self.new_block(), self.new_block());
         self.branch(has, trap, done);
         self.switch_to(trap);

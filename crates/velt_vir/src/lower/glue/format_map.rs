@@ -83,10 +83,9 @@ impl FnLower<'_, '_> {
             crate::lower::ice("Map of a non-ADT type")
         };
         let def = self.class_method(d, velt_common::std_key!(map_live_at));
-        let f = self.cx.calm_fn(def, targs, self.mode);
         let live = self.temp(Ty::Bool);
         let args = vec![Operand::Copy(map.clone()), i];
-        self.call(vir::Callee::Func(f), args, Some(Place::local(live)), false);
+        self.call_plain(def, targs, args, Some(Place::local(live)));
         (Operand::Copy(Place::local(live)), slot.clone(), slot_t)
     }
 

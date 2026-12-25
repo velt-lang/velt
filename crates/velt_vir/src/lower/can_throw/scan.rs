@@ -7,7 +7,7 @@ use velt_sema::hir::{
 };
 
 use super::super::frame_envs::children;
-use super::types::alike;
+use super::types::viewable;
 use super::Source;
 
 /// The types views have (`Program::object_views`), each with the accessors of the objects they are
@@ -25,8 +25,17 @@ pub(super) fn views(p: &Program) -> Views {
         return vec![];
     };
     let of = |s: TyId| -> Vec<Source> {
-        let TyKind::Adt(d, _) = p.types.kind(s) else {
-            return vec![];
+        let d = match p.types.kind(s) {
+            TyKind::Adt(d, _) => d,
+            // A literal with accessors, by the interface of its own.
+            TyKind::Dyn(i, _) => {
+                let Def::Interface(def) = p.def(*i) else {
+                    return vec![];
+                };
+                let slots = 0..def.methods.len() as u32;
+                return slots.map(|k| Source::Slot(*i, k)).collect();
+            }
+            _ => return vec![],
         };
         let accessors = (members.get(d).into_iter().flatten())
             .filter(|m| matches!(m.kind, DynMemberKind::Getter | DynMemberKind::Setter));
@@ -45,6 +54,8 @@ pub(super) struct Scan<'p, 'v> {
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
     pub closures: Vec<(DefId, TyId)>,
+    /// The functions whose address is taken.
+    pub addresses: Vec<DefId>,
     /// Does a `finally` block have a source, or is another generator embedded?
     finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
@@ -67,6 +78,7 @@ impl<'p> Scan<'p, '_> {
             found: vec![],
             made: vec![],
             closures: vec![],
+            addresses: vec![],
             caught: 0,
             finally_throws: false,
         }
@@ -255,7 +267,7 @@ impl<'p> Scan<'p, '_> {
     fn viewed(&mut self, t: Option<TyId>) {
         for (view, found) in self.views.into_iter().flatten() {
             let may = match (t, view) {
-                (Some(t), Some(v)) => alike(self.p, &self.p.types, t, *v, &mut vec![]),
+                (Some(t), Some(v)) => viewable(self.p, &self.p.types, t, *v),
                 _ => true,
             };
             if may {
@@ -294,9 +306,21 @@ impl<'p> Scan<'p, '_> {
             Callee::ParamMethod { iface, slot, .. } => self.source(Source::Slot(*iface, *slot)),
             Callee::Intrinsic(I::Attempt) => {}
             // A view's source may refuse it.
+            Callee::Intrinsic(I::ToString | I::ConcatToString | I::TemplateToString)
+                if args.iter().any(|a| self.object(a.ty)) =>
+            {
+                self.source(Source::Text);
+            }
             Callee::Intrinsic(I::RecordViewGet) => self.source(Source::Getter),
             Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
                 self.source(Source::Always);
+            }
+            Callee::Intrinsic(I::FnAddress | I::ExportedAddress | I::CFunctionOf) => {
+                for a in args {
+                    if let E::FnRef(d, _) = &a.kind {
+                        self.addresses.push(*d);
+                    }
+                }
             }
             Callee::Intrinsic(i) => {
                 self.finally_throws |= matches!(i, I::GeneratorEmbed | I::YieldDelegate);
@@ -305,6 +329,9 @@ impl<'p> Scan<'p, '_> {
                     self.generator(a.ty);
                 }
                 // What is done with an `any` may run any code, or refuse with a `TypeError`.
+                if quiet(*i) {
+                    return;
+                }
                 if self.any(ret) || args.iter().any(|a| self.any(a.ty)) {
                     self.source(Source::Always);
                 }
@@ -326,9 +353,49 @@ impl<'p> Scan<'p, '_> {
         }
     }
 
+    /// May the text of a value of type `t` be an object's?
+    fn object(&self, t: TyId) -> bool {
+        !matches!(
+            self.p.types.kind(t),
+            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Literal(_)
+        )
+    }
+
     fn any(&self, t: TyId) -> bool {
         matches!(self.p.types.kind(t), TyKind::Dyn(d, _)
             if [self.p.unknown, self.p.object, self.p.function].contains(&Some(*d))
                 || self.p.any_impl.is_some_and(|i| self.p.impls[i as usize].iface == *d))
     }
+}
+
+/// Is `i` one that throws nothing whatever its operands hold: that moves, shares, stores or prints a
+/// value, or tells what it is?
+fn quiet(i: I) -> bool {
+    use I::*;
+    matches!(
+        i,
+        Share | ArrayPush | ArrayPop | ArraySwap | ArrayRemove | ArrayTake | ArrayMove
+    ) || matches!(i, Print | PrintErr | Inspect | InspectNested | Uncaught)
+        || matches!(i, NeedsDrop | NeedsTransfer | HoldsNull | NullAs)
+        || matches!(i, IsNull | IsNullish | MayBeUndefined | HoldsDynamic)
+        || matches!(
+            i,
+            FieldAbsent | FieldPresent | SharedNew | MutexNew | RwLockNew
+        )
+        || matches!(
+            i,
+            ThreadLocalGet | ThreadLocalSet | Identity | ToAny | NoteStdUse
+        )
+        || matches!(
+            i,
+            AnyTypeof | AnyTruthy | AnyStrictEq | AnyTag | AnyZeroSign
+        )
+        || matches!(
+            i,
+            AnyUnboundMethod | AnyMethodCalled | AnyIsList | AnyIsArray
+        )
+        || matches!(i, AnyRecordSymbols | AnySymbolField | AnyProxyTarget)
+        || matches!(i, AnyPromise | AnyIsPromise | AnyAccessor | AnyHasAccessor)
+        || matches!(i, AnyToExact | AnyReflectInfo | AnyReflectCount)
+        || matches!(i, AnyReflectName | AnyReflectOptional)
 }

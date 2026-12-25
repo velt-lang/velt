@@ -164,11 +164,15 @@ impl FnLower<'_, '_> {
                 .func(super::Work::Glue(super::glue::Glue::Uncaught, from));
             return self.call(vir::Callee::Func(f), vec![at], None, true);
         }
+        // What the report itself calls may throw by its type: that is reported by a call, not by
+        // another report written out here.
+        let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
         self.report_uncaught(&p, from);
         if vt != Ty::Unit {
             self.drop_glue(p, from);
         }
         self.exit_uncaught();
+        self.uncaught_glue = via;
     }
 
     /// `uncaught(e)` (`Intrinsic::Uncaught`): [`Self::uncaught_error`] of `e`, by the glue of its

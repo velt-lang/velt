@@ -1,0 +1,7 @@
+// Object types whose function fields are like std's callbacks but for one parameter (#7066): no
+// value of them, and one that is called.
+type Unused = { f: (a: number, b: number, c: string) => number };
+type Words = { g: (a: string, b: number, c: string) => string };
+
+const w: Words = { g: (a, b, c) => a + b + c };
+console.log(w.g("x", 1, "y"));

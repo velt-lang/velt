@@ -16,7 +16,7 @@ use velt_sema::hir::{self, Nothing, TyId};
 use super::any_member::{ST_NOT_FN, ST_OK, ST_THREW};
 use super::any_reflect::THREW;
 use super::{cint, FnLower, ScopeKind};
-use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
+use crate::vir::{BinOp, Operand, Place, Rvalue, Terminator, Ty};
 
 /// The start of the names of the functions that read a value's entries to write JSON text, which
 /// keep what threw for `JSON.stringify` to throw (std/encoding/json/any.velt).
@@ -243,9 +243,8 @@ impl FnLower<'_, '_> {
             .std_hook_if_loaded(velt_common::std_hook!(json_threw));
         match hook.filter(|_| json) {
             Some(h) => {
-                let f = self.cx.func_for(h, vec![]);
                 let at = self.addr(value.clone());
-                self.call(Callee::Func(f), vec![at], None, false);
+                self.call_plain(h, vec![], vec![at], None);
                 self.any_nothing_into(Nothing::Undefined, value);
                 self.goto(no);
             }

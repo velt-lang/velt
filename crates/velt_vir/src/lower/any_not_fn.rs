@@ -133,7 +133,8 @@ impl FnLower<'_, '_> {
             let str_ty = self.cx.intern(TyKind::Str);
             self.own_place(Place::local(made), str_ty);
         }
-        self.finish_call(Callee::Func(fid), args, any, Some(te));
+        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
+        self.finish_call(Callee::Func(fid), args, any, throws);
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }
@@ -165,7 +166,8 @@ impl FnLower<'_, '_> {
         let fid = self.cx.func_for(h, vec![]);
         let unit = self.cx.intern(TyKind::Unit);
         let ba = self.addr(msg);
-        self.finish_call(Callee::Func(fid), vec![ba], unit, Some(te));
+        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
+        self.finish_call(Callee::Func(fid), vec![ba], unit, throws);
         self.pop_scope();
         if !self.dead() {
             self.terminate(Terminator::Unreachable);

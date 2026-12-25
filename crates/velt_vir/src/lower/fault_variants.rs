@@ -60,6 +60,11 @@ impl FnLower<'_, '_> {
         to.is_some_and(|to| self.takes_error(to, te))
     }
 
+    /// Is there a `catch` of this function around this point, or one that takes nothing?
+    pub(super) fn in_try(&self) -> bool {
+        self.innermost_catch().is_some()
+    }
+
     /// The error type of the innermost `catch` of this function around this point (`finally`
     /// blocks see the scopes their edge leaves out, `type_error_routed`'s search); `Some(None)`: one
     /// that takes nothing, `None`: none.

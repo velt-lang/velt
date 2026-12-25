@@ -115,15 +115,18 @@ impl Cx<'_> {
 
     /// What the type of `f<targs>` says it throws at most, whether it does or not (can_throw/).
     pub(super) fn type_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        // With one error type for all the type says nothing: any function may throw it, and
+        // can_throw/ finds which do.
+        if let Some(e) = self.hir.types().one_error {
+            return (!self.plain_fn(d)).then_some(e);
+        }
         // A generated body is what runs, and says for itself what it throws.
         let (d, targs) = match self.generated_body(d, targs) {
             Some(body) => (body, &[][..]),
             None => (d, targs),
         };
         let t = self.fn_def(d).throws.map(|e| self.subst(e, targs));
-        let t = self.error_ty(t)?;
-        // With one error type for all it is thrown as that, whatever is written or found.
-        Some(self.hir.types().one_error.unwrap_or(t))
+        self.error_ty(t)
     }
 
     /// Does the promise type `p` of an async extern, whose slot has no error, have the layout of

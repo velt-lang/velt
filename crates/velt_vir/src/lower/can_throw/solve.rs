@@ -18,8 +18,10 @@ enum Node {
     Slot(DefId, u32),
     /// The body of an async function, for all its instances.
     Body(DefId),
-    /// The getters of the program an `any` can run.
+    /// The accessors and traps of the program an operation on an `any` can run.
     Getter,
+    /// The methods that write an object's text.
+    Text,
     Inits(DefId),
     /// The body of a generator function: what its steps throw.
     Steps(DefId),
@@ -113,6 +115,16 @@ impl<'p, 't> Solver<'p, 't> {
                         if f.name == STABLE_SORT {
                             found.extend(self.view_sort());
                         }
+                        // velt_sema says of some of std's functions that what they do with an
+                        // `any` throws nothing: it throws what code of the program throws that
+                        // it runs.
+                        if !self.says_throws(f) {
+                            for s in &mut found {
+                                if *s == Source::Always {
+                                    *s = Source::Getter;
+                                }
+                            }
+                        }
                         self.sources.push((Node::Fn(d), found));
                     }
                 }
@@ -187,6 +199,11 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn type_throws(&self, f: &hir::FnDef) -> bool {
+        // (Lowering's `type_throws` says the same.)
+        self.p.types.one_error.is_some() || self.says_throws(f)
+    }
+
+    fn says_throws(&self, f: &hir::FnDef) -> bool {
         (f.throws).is_some_and(|t| !matches!(self.p.types.kind(t), TyKind::Never))
     }
 
@@ -196,6 +213,7 @@ impl<'p, 't> Solver<'p, 't> {
         w.views = Some(&self.views);
         read(&mut w);
         let (made, closures, found) = (w.made, w.closures, w.found);
+        self.out.plain.extend(w.addresses);
         for (d, targs, t) in made {
             self.made.push((t, d, Some(targs)));
         }
@@ -216,7 +234,7 @@ impl<'p, 't> Solver<'p, 't> {
                     let t = match own == params {
                         true => t,
                         false => {
-                            let throws = match f.throws {
+                            let throws = match self.p.types.one_error.or(f.throws) {
                                 Some(t) => t,
                                 None => self.types.intern(TyKind::Never),
                             };
@@ -307,7 +325,7 @@ impl<'p, 't> Solver<'p, 't> {
                 return self.by.get(&Node::Inits(*d)).cloned().unwrap_or_default()
             }
             Source::Inits(d, Some(targs)) => (Node::Inits(*d), targs),
-            Source::Always | Source::Body(_) | Source::Getter | Source::Slot(..) => {
+            Source::Always | Source::Body(_) | Source::Getter | Source::Text | Source::Slot(..) => {
                 return vec![]
             }
         };
@@ -405,15 +423,48 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
-    fn edges(&mut self) {
-        // Elsewhere such a getter's error ends the program (any_threw.rs `getter_catches`).
-        if self.p.types.one_error.is_some() {
-            for m in self.p.dyn_members.iter().flat_map(|m| m.values().flatten()) {
-                if m.kind == hir::DynMemberKind::Getter {
-                    self.edge(Node::Fn(m.def), Node::Getter);
+    /// The members std or lowering's own code runs for whoever asks: the getters an `any` can hold
+    /// (any_threw.rs `getter_catches`) and what writes an object's text (hooks.rs). With an error
+    /// type of its own for each function, what one throws ends the program.
+    fn run_by_std(&mut self) {
+        if self.p.types.one_error.is_none() {
+            return;
+        }
+        for (d, ms) in self.p.dyn_members.iter().flatten() {
+            // A proxy's methods run its traps.
+            let proxy = matches!(self.p.def(*d), Def::Adt(a) if a.name == PRELUDE_PROXY);
+            for m in ms {
+                use hir::DynMemberKind::{Getter, Setter};
+                if proxy || matches!(m.kind, Getter | Setter) {
+                    self.runs(m.def, Node::Getter);
                 }
             }
         }
+        for (i, def) in self.p.defs.iter().enumerate() {
+            let texts = |f: &hir::FnDef| {
+                let name = f.name.rsplit('.').next().unwrap_or_default();
+                name == "toString" || name == "valueOf" || name.contains("toPrimitive")
+            };
+            if matches!(def, Def::Fn(f) if f.self_ty.is_some() && texts(f)) {
+                self.runs(DefId(i as u32), Node::Text);
+            }
+        }
+    }
+
+    /// `n` runs `d`, at whatever type arguments.
+    fn runs(&mut self, d: DefId, n: Node) {
+        self.edge(Node::Fn(d), n);
+        for t in self.by.get(&Node::Fn(d)).cloned().unwrap_or_default() {
+            let t = fill(self.types, t, &vec![]);
+            if may_throw(self.types, t) {
+                self.value(t, 0);
+                self.edge(Node::Value(t), n);
+            }
+        }
+    }
+
+    fn edges(&mut self) {
+        self.run_by_std();
         for (n, found) in std::mem::take(&mut self.sources) {
             if super::ask::explains() {
                 if let Node::Fn(d) = n {
@@ -441,6 +492,7 @@ impl<'p, 't> Solver<'p, 't> {
                     Source::Body(d) if self.proxied(*d) => self.yes(n),
                     Source::Body(d) => self.edge(Node::Body(*d), n),
                     Source::Getter => self.edge(Node::Getter, n),
+                    Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
                     Source::Value(_) => {}
@@ -525,9 +577,15 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn finish(mut self) -> CanThrow {
-        self.out.views = (self.views.iter().flat_map(|(_, s)| s))
-            .any(|s| matches!(s, Source::Fn(d, _) if self.yes.contains(&Node::Fn(*d))));
+        self.out.views = (self.views.iter().flat_map(|(_, s)| s)).any(|s| match s {
+            Source::Fn(d, _) => self.yes.contains(&Node::Fn(*d)),
+            Source::Slot(d, k) => self.yes.contains(&Node::Slot(*d, *k)),
+            _ => false,
+        });
         self.out.held = self.held();
+        for d in self.out.plain.clone() {
+            self.yes.remove(&Node::Fn(d));
+        }
         self.out.fns = (0..self.p.defs.len() as u32)
             .map(|i| self.yes.contains(&Node::Fn(DefId(i))))
             .collect();

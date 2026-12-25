@@ -663,7 +663,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.register_local_drop(p.local);
             }
         }
-        self.push_scope(ScopeKind::Block);
+        // One called as a function that throws nothing has no one to hand an error to.
+        let plain = self.cx.cur_def.is_some_and(|d| self.cx.plain_fn(d));
+        self.push_scope(match plain {
+            true => ScopeKind::Uncaught,
+            false => ScopeKind::Block,
+        });
         self.enter_span(f.span);
         self.note_scope_ends(&f.body.block, true);
         let block = &f.body.block;

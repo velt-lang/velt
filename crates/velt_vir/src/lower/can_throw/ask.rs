@@ -7,8 +7,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 use super::CanThrow;
 use crate::lower::glue::SlotKey;
 use crate::lower::record;
-use crate::lower::{ice, Cx, FnLower, LkMode};
-use crate::vir::FuncId;
+use crate::lower::{ice, Cx, FnLower};
 
 /// `VELT_CAN_THROW=0`: what a type says may be thrown is (to compare both).
 fn off() -> bool {
@@ -104,6 +103,16 @@ impl Cx<'_> {
         record::answer("held_throws", (), || self.can_throw().held)
     }
 
+    /// Is `d` one of the functions called as ones that throw nothing, by their address or their
+    /// symbol, in a program with one error type for all? What such a one throws is uncaught.
+    pub(in crate::lower) fn plain_fn(&mut self, d: DefId) -> bool {
+        if self.hir.types().one_error.is_none() {
+            return false;
+        }
+        self.hir.entry_of(d).is_some()
+            || record::answer("plain_fn", d, || self.can_throw().plain.contains(&d))
+    }
+
     /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
     /// read through a view of its object throw?
     pub(in crate::lower) fn trap_errors(&mut self) -> bool {
@@ -164,13 +173,6 @@ impl Cx<'_> {
                 self.fn_def(d).name
             ));
         }
-    }
-
-    /// The code of std's function `d<targs>` for a call that takes no error from it. One that
-    /// throws all the same would write over the caller's frame: the compiler stops instead.
-    pub(in crate::lower) fn calm_fn(&mut self, d: DefId, targs: Vec<TyId>, mode: LkMode) -> FuncId {
-        self.meets(d, &targs, None, "a call lowering makes");
-        self.func_for_direct(d, targs, mode)
     }
 
     /// [`meets`](Self::meets) of the methods of class `cls`'s table and those they override, whose

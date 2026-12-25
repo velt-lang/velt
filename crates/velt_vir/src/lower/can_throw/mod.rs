@@ -50,8 +50,10 @@ enum Source {
     Fn(DefId, Vec<TyId>),
     /// An `await` of a call of this async function, whose body throws where it does.
     Body(DefId),
-    /// A read through `any` that may run a getter of the program.
+    /// An operation on an `any` that may run an accessor or a trap of the program.
     Getter,
+    /// The text of an object, which its `toString` may write.
+    Text,
     /// A call through a slot of an interface.
     Slot(DefId, u32),
     /// What gives the class's fields their first values, for these type arguments (`None`: the
@@ -81,6 +83,9 @@ pub(super) struct CanThrow {
     /// The types of the functions a generic function is given and calls.
     by: FxHashMap<DefId, Vec<TyId>>,
     slots: FxHashSet<(DefId, u32)>,
+    /// The functions whose address goes to code that calls them as ones that throw nothing (a
+    /// future's poll, a callback of C): what one throws is uncaught.
+    plain: FxHashSet<DefId>,
     /// May an accessor of an object the program has a view of throw?
     views: bool,
     /// May a function of the program throw that an `any` can hold, or a member of what one holds?
@@ -173,6 +178,7 @@ impl CanThrow {
         new.fns.get(..self.fns.len()) == Some(&self.fns[..])
             && self.by == new.by
             && self.slots == new.slots
+            && self.plain == new.plain
             && self.views == new.views
             && self.held == new.held
             && self.bodies == new.bodies

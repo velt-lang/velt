@@ -81,8 +81,11 @@ impl super::Cx<'_> {
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("interface call on a non-interface")
         };
-        let t = idef.methods[slot as usize].throws?;
-        let t = self.subst(t, args);
+        let m = &idef.methods[slot as usize];
+        let t = match self.hir.types().one_error.filter(|_| !m.promise) {
+            Some(e) => e,
+            None => self.subst(m.throws?, args),
+        };
         let t = self.error_ty(Some(t))?;
         self.slot_can_throw(iface, slot).then_some(t)
     }
