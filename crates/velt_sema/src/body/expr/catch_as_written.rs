@@ -25,7 +25,7 @@ use velt_syntax::ast;
 use super::catch_any::{shorthand_uses, wrap, AnyTry};
 use crate::body::FnCx;
 use crate::ctx::{Ctx, Item};
-use crate::defs::ThrowSrc;
+use crate::defs::{DefInfo, ThrowSrc};
 use crate::hir::{AdtKind, TyId, TyKind};
 
 /// The `catch`es of a check read as written (module docs).
@@ -103,6 +103,27 @@ impl FnCx<'_, '_> {
 /// Starts a check with the strict rule alone, if `strict`.
 pub(crate) fn assume(cx: &mut Ctx, strict: bool) {
     cx.catches_as_written.strict = strict;
+}
+
+/// May the strict rule mend an error of `cx`: is one in a function that has a `catch` read as
+/// written (the functions around that one included), or does such a `catch` reach its function's
+/// callers, by what it throws or as a part of a result that isn't written?
+pub(crate) fn may_mend(cx: &Ctx) -> bool {
+    let errors: Vec<Span> = (cx.diags.iter())
+        .filter(|d| d.is_error())
+        .filter_map(|d| d.labels.first().map(|l| l.span))
+        .collect();
+    let taken = &cx.catches_as_written.taken;
+    let inside = |f: Span, at: Span| f.file == at.file && f.lo <= at.lo && at.hi <= f.hi;
+    cx.info.iter().any(|d| {
+        let DefInfo::Fn(f) = d else {
+            return false;
+        };
+        let throws = (f.throw_srcs.iter())
+            .any(|s| matches!(s, ThrowSrc::Direct(_, at) if taken.iter().any(|t| inside(*t, *at))));
+        let has = || taken.iter().any(|t| inside(f.span, *t));
+        throws || (f.ret_span.is_none() || errors.iter().any(|e| inside(f.span, *e))) && has()
+    })
 }
 
 /// Is the check that ended in `cx` to start over with the strict rule alone (module docs)?
