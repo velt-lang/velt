@@ -121,6 +121,7 @@ mod canon_key;
 mod detached_methods;
 mod glue_reach;
 pub mod ide;
+mod iface_inherited;
 mod iface_method_checks;
 mod iface_method_values;
 mod iface_method_writes;
