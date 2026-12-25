@@ -51,6 +51,9 @@ impl FnCx<'_, '_> {
         let Some(any) = self.cx.any_type() else {
             return h;
         };
+        // Its message is the value's text, which reads members through `any` as `String(value)`
+        // does (`any_text.rs`).
+        self.note_dyn_members();
         let h = self.coerce(h, any);
         self.std_call(&HOOKS[ix::thrown_error], h, span)
     }

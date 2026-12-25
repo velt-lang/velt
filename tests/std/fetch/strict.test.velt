@@ -204,7 +204,7 @@ describe("a request", () => {
       try {
         const r = new Request(url, { method });
       } catch (e) {
-        made = `${e.code} ${e.message}`;
+        made = `${e instanceof IoError ? e.code : e.name} ${e.message}`;
       }
       expect(made).toBe(why);
     }
