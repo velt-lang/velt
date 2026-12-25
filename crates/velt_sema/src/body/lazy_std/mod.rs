@@ -513,7 +513,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         found.extend(
             (cx.c_exports.iter())
                 .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None)),
+                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
         );
         if lowers {
             sched_hooks(cx, &mut found);
