@@ -606,8 +606,9 @@ fn a_check_nothing_lowers_has_no_cycle_collector() {
 
 /// The cycle collector (`Cycles`) is demanded where live code has a class whose objects may form a
 /// cycle a collection can walk: a parent pointer, an array of its own objects, two classes that
-/// hold each other, through a struct, a union or a type argument. A program whose classes hold one
-/// another in one direction, or hold only callbacks and dynamic values, never loads it.
+/// hold each other, through a struct, a union or a type argument, or a class with an `any` that one of
+/// its own objects is put into. A program whose classes hold one another in one direction, or hold
+/// only callbacks and dynamic values that lead nowhere, never loads it.
 #[test]
 fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
     for with in [
@@ -617,6 +618,9 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class Box<T> { v: T | null = null; }\nclass Own { me: Box<Own> = new Box(); }\nfunction main() { console.log(new Own().me.v === null); }",
         "struct Link { to: Node; }\nclass Node { links: Link[] = []; }\nfunction main() { console.log(new Node().links.length); }",
         "class Tree { kids: Map<string, Tree | string> = new Map(); }\nfunction main() { console.log(new Tree().kids.size); }",
+        "type P = { a: number };\nclass Src { a = 1; b = 2; back: P | null = null; }\nfunction pass(v: any): any { return v; }\nfunction main() { const s = new Src(); const t = pass(s) as P; s.back = t; console.log(t.a); }",
+        "class A { v: any = null; }\nfunction main() { const a = new A(); a.v = a; console.log(1); }",
+        "class A { b: B | null = null; }\nclass B { list: unknown[] = []; }\nfunction main() { const a = new A(); const b = new B(); a.b = b; b.list.push(a); console.log(1); }",
     ] {
         let (present, _) = live(with);
         assert!(present & Construct::Cycles.bit() != 0, "{with}: {present:#x}");
@@ -627,6 +631,9 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class View { onClick: () => void = () => {}; }\nfunction main() { new View().onClick(); }",
         "class Leaf { n = 1; }\nclass Bag { items: Leaf[] = []; first: Leaf | null = null; }\nclass Room { bags: Map<string, Bag> = new Map(); }\nfunction main() { console.log(new Room().bags.size); }",
         "struct Pt { x: f64; y: f64; }\nclass Path { pts: Pt[] = []; }\nfunction main() { console.log(new Path().pts.length); }",
+        "class Cfg { v: any = 1; }\nfunction main() { console.log(new Cfg().v); }",
+        "class Leaf { n = 1; }\nclass Cfg { v: any = null; }\nfunction main() { const c = new Cfg(); c.v = new Leaf(); console.log(c.v.n); }",
+        "class Fail extends Error { why: unknown = null; }\nfunction main() { try { throw new Fail(\"x\"); } catch (e) { console.log((e as any).message); } }",
     ] {
         let (present, _) = live(without);
         assert_eq!(present & Construct::Cycles.bit(), 0, "{without}: {present:#x}");
