@@ -414,7 +414,8 @@ fn uses(program: &Program, i: Item) -> Uses<'_> {
         }
         Item::Func(f) => {
             let f = &program.funcs[f.0];
-            (f.vars.iter().map(|v| v.ty).chain(f.ret)).for_each(|t| u.ty(t));
+            f.vars.iter().for_each(|v| u.lying(v.ty, v.form));
+            f.ret.into_iter().for_each(|t| u.ty(t));
             ir::visit_stmts(&f.body, &mut u);
         }
     }
