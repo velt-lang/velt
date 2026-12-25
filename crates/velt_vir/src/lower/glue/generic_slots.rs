@@ -83,7 +83,7 @@ impl Cx<'_> {
             .keys
             .clone();
         for k in &keys {
-            self.push_slot_entry(id, &entry, k);
+            self.push_slot_entry(&key, id, &entry, k);
         }
         let g = self.lay.generic_slots.entry(key).or_default();
         g.tables.push((id, entry));
@@ -117,20 +117,22 @@ impl Cx<'_> {
         g.index.insert(margs.clone(), i);
         let tables = g.tables.clone();
         for (id, entry) in tables {
-            self.push_slot_entry(id, &entry, &margs);
+            self.push_slot_entry(&key, id, &entry, &margs);
         }
         i
     }
 
     /// Appends the entry of `entry` at the slot's own type arguments `margs` to table `id`.
-    fn push_slot_entry(&mut self, id: StaticId, entry: &Entry, margs: &[TyId]) {
+    fn push_slot_entry(&mut self, key: &SlotKey, id: StaticId, entry: &Entry, margs: &[TyId]) {
         let f = match entry {
             Entry::Method(m, targs) => {
                 let all = [targs.as_slice(), margs].concat();
+                self.entry_meets(key, (*m, &all));
                 self.self_entry(*m, all)
             }
             Entry::Closure(def, targs) => {
                 let all = [targs.as_slice(), margs].concat();
+                self.entry_meets(key, (*def, &all));
                 self.func(Work::Thunk(ThunkKind::BoxedClosure, *def, all))
             }
         };
