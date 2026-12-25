@@ -48,6 +48,17 @@ impl FnTypeSeeds {
         }
     }
 
+    /// The seeds of a check in which everything a check with errors is started over without is
+    /// off (`crate::rounds`).
+    pub(crate) fn all_off() -> Self {
+        FnTypeSeeds {
+            any_calls_off: true,
+            any_loose_off: true,
+            proxy_fields_off: true,
+            ..Default::default()
+        }
+    }
+
     /// The seeds of a check that starts over without what sites took by their type alone.
     pub(in crate::throws) fn without_any_loose(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
@@ -192,6 +203,12 @@ impl FnSites {
     pub(super) fn shows_vars(&self) -> bool {
         let none = self.vars.is_empty() || self.sets_empty == Some(true);
         self.use_vars && !none && !self.again()
+    }
+
+    /// Did this check count a typed proxy's field reads as throwing
+    /// (`Ctx::without_proxy_fields`)?
+    pub(crate) fn proxy_fields_on(&self) -> bool {
+        self.proxy_fields && !self.seeds.proxy_fields_off
     }
 
     /// Is this the last check, whatever it finds?
