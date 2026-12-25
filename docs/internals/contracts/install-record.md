@@ -37,7 +37,8 @@ of the error when it ends with another code than 0; its stderr goes to the user.
 
 ## What `velt` asks `veltc`
 
-Hidden commands (`crates/veltc/src/cli/internal.rs`), their answer on stdout: `toolchain-info`,
+Hidden commands (`crates/veltc/src/cli/internal.rs`), their answer on stdout: `toolchain-info` (JSON:
+`version`, `releaseTag`, `host` and `std`, its standard library's directory),
 `doctor`, `target-packs [--check <dir> <triple>]`, `unchanged-tests <n> <dir>… <args>…` and `playground
 glue | build <dir> [--release]`. It also runs `manifest` (the line and column of a mistake in a
 manifest), `native headers`, `native build` and `clean --cache`.

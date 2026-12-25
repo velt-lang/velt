@@ -1,0 +1,23 @@
+// A module variable set to another member of its union between the test and `x?.name`: the read is
+// checked and stops, as `x.name` does. (Node reads a property the new value doesn't have.)
+class First {
+  text = "first";
+}
+class Second {
+  count = 5;
+  more = 6;
+}
+let g: string | First | Second | null = new First();
+function swap(): void {
+  g = new Second();
+}
+
+function read(): string | undefined {
+  if (typeof g === "string" || g instanceof Second) {
+    return "other";
+  }
+  console.log(g?.text);
+  swap();
+  return g?.text;
+}
+console.log(read());

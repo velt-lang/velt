@@ -45,6 +45,8 @@ export class ArrayMethod {
   #bound: any[] | null;
 
   constructor(name: string) {
+    // Lowering tests a function read through `any` for one only where one is made.
+    noteStdUse("arrayMethod");
     this.name = name;
     this.#self = undefined;
     this.#bound = null;

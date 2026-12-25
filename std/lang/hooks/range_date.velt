@@ -1,0 +1,11 @@
+// velt/lang/hooks (internal): `d.toISOString()` where a `catch` of the calling function takes a
+// `RangeError` (velt_common `std_hooks/range_faults.rs`, #4186): it throws Node's error where the
+// method stops the program. The compiler calls it.
+
+/** `d.toISOString()`, throwing for an invalid date. */
+export function toIsoStringOrThrow(d: Date): string {
+  if (isNaN(d.getTime())) {
+    throw new RangeError("Invalid time value");
+  }
+  return d.toISOString();
+}

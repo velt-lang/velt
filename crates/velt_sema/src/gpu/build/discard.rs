@@ -20,6 +20,17 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Is `t` a value the graphics card has, or `undefined`?
+    pub(super) fn gives_undefined(&mut self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            TyKind::Option(color, n) if n.has_undefined() => {
+                let color = *color;
+                self.plain_ty(color).is_some()
+            }
+            _ => false,
+        }
+    }
+
     /// `return e` in a function whose result may be `null`.
     pub(super) fn return_color(&mut self, e: &hir::Expr) -> R<()> {
         match &e.kind {
@@ -63,6 +74,7 @@ pub(super) fn keep_pixels(program: &mut Program, root: FuncId) {
             name: "gone".into(),
             ty: Ty::Bool,
             mutable: true,
+            len: None,
         });
         let gone = VarId(f.vars.len() - 1);
         let mut at = f.span;
