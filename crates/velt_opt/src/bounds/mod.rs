@@ -14,7 +14,8 @@
 //! - **Facts:** `x + K <= y`, mathematical (not modulo), for locals `x` (or 0) and `y`, from the
 //!   edges of branches on comparisons, and copied along with a copy of either local.
 //! - **Terms besides locals** (`transfer::Cx`): a frozen param's field, one value for the call; a
-//!   field read through a pointer local (`(*p as T[]).1`), the value in memory until a write
+//!   array header's field read through a pointer local (`(*p as T[]).1`, or in an object that
+//!   holds the array, `(*p as C).2.1`), the value in memory until a write
 //!   that may reach it (a store through a pointer but an element's, one into a local that may
 //!   hold a header, a `memset` or copy, a call, `p` assigned); the same field of a header held in
 //!   a local (`xs.1`, an array the function made), until the local is written (or memory, when
@@ -596,6 +597,9 @@ mod merged_tests;
 
 #[cfg(test)]
 mod append_tests;
+
+#[cfg(test)]
+mod held_tests;
 
 #[cfg(test)]
 mod loop_tests;
