@@ -476,11 +476,12 @@ other than the begins as outside a transfer (`xferFind` 1, `xferKeeps` 0, `xferD
 | `xferDefer` | `(usize obj, usize drop) -> u8` | the transfer gave up its reference to `obj` (replaced by a copy): `1`, and `drop` (the type's drop glue, `void (*)(void* slot)`) runs on it at the outermost `xferEnd`, so every object in the map stays alive with its count until then; `0` outside a transfer (the caller releases it). With the low bit of `obj` set (*watched*) the call comes after all others: what the transfer held to ask whether something else still holds it (velt_vir `glue/closure_left.rs`) |
 | `xferKeepBegin` | `()` | `xferBegin` of a value a `read` callback keeps in its caller's containers (§9.1): when it is the outermost one, the transfer glue keeps the lock-set objects the reader did not make (the caller's) with one more reference instead of copying them |
 | `xferShareBegin` | `()` | `xferBegin` of a value sema transferred out of a `read` callback into a container of the code outside every read (§9.1): when it is the outermost one, the transfer glue keeps an object the reader made and still references (`LOCAL`, count above 1) instead of copying it, through `lkShareMade`, and transfers its parts in turn; a copy it makes of what the reader shares with the value is transferred in turn, so it is no longer `LOCAL` either |
+| `xferHereBegin` | `()` | `xferBegin` of a copy that stays on its thread (an explicit `clone()`, the captures an async closure copies for a call): when it is the outermost one, `DEPTH` has its top bit set until the end. Compiled code reads `DEPTH` in line: the clone entry of a closure's environment gives the copy variables of its own only in a transfer to another task |
 | `xferKeeps` | `() -> u8` | 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0 |
 
 The runtime never calls the map: generated code asks `xferKeeps` and passes the answer to read
 mode's `lkLeave` (§9.1). std's catch (std/task/unwind.velt `caught`) closes what a panic
-left open with `xferSuspend`, `xferResume` and `xferEnd`; the deleted runtime's own catch was
+left open with `xferEndAll`; the deleted runtime's own catch was
 armed only by `#task-catch`'s runtime variant, which no native build takes and
 which is a stub on WebAssembly. The map's blocks are the C library's, outside the leak
 counters; a thread keeps its transfer's block, with room for 1,024 entries, for the next one.
