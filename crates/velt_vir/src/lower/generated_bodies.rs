@@ -37,6 +37,21 @@ impl Cx<'_> {
         Some(body)
     }
 
+    /// The code a call of `d` with `targs` runs, for a scan of what it does: of a generated function
+    /// the definition generated for the instance, as its own body is empty. `None` where no
+    /// definition is found for a generated function's instance: it may do anything.
+    pub(super) fn code_of(&mut self, d: DefId, targs: Vec<TyId>) -> Option<(DefId, Vec<TyId>)> {
+        if self.hir.generated().is_empty() {
+            return Some((d, targs));
+        }
+        let canon: Vec<TyId> = targs.iter().map(|t| self.canon(*t)).collect();
+        if let Some(body) = self.generated_body(d, &canon) {
+            return Some((body, vec![]));
+        }
+        let generated = self.generated_bodies().keys().any(|(g, _)| *g == d);
+        (!generated).then_some((d, targs))
+    }
+
     fn generated_bodies(&mut self) -> &FxHashMap<(DefId, Vec<TyId>), DefId> {
         if self.generated_canon.is_none() {
             // Work items carry canonical type arguments (one type per anonymous shape), which
