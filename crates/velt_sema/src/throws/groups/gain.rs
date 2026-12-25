@@ -13,6 +13,18 @@ impl Ctx<'_> {
     pub(crate) fn groups_gain(&mut self, i: u32) {
         if let Some(mut g) = self.groups.take() {
             if since(self, &mut g) && gain(self, &mut g, i) {
+                // TEMPORARY
+                static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if *ON.get_or_init(|| std::env::var_os("VELT_CHECK_GROUPS").is_some()) {
+                    let (new, old) = (super::build(self).shape(), g.shape());
+                    let a: Vec<_> = new.iter().filter(|x| !old.contains(x)).take(3).collect();
+                    let b: Vec<_> = old.iter().filter(|x| !new.contains(x)).take(3).collect();
+                    if a.is_empty() && b.is_empty() {
+                        eprintln!("GROUPS SAME");
+                    } else {
+                        eprintln!("GROUPS DIFFER new {a:?} old {b:?}");
+                    }
+                }
                 self.groups = Some(g);
             }
         }
@@ -20,12 +32,20 @@ impl Ctx<'_> {
 }
 
 /// Adds what else was made since `g` was built, as a module of std loaded meanwhile brings: its
-/// implementations. `false` where a class was made whose methods may be overrides.
+/// interfaces and implementations. `false` where a class was made whose methods may be overrides.
 fn since(cx: &mut Ctx, g: &mut Groups) -> bool {
     let defs = g.known.defs..cx.info.len();
     g.known.defs = defs.end;
     for i in defs {
-        if matches!(&cx.info[i], DefInfo::Adt(a) if !a.vtable.is_empty()) {
+        let known = match &cx.info[i] {
+            DefInfo::Adt(a) => a.vtable.is_empty(),
+            DefInfo::Iface(f) => {
+                let d = DefId(i as u32);
+                f.methods.is_empty() || g.slots.contains_key(&(d, 0)) || add_iface(cx, g, d)
+            }
+            _ => true,
+        };
+        if !known {
             return false;
         }
     }

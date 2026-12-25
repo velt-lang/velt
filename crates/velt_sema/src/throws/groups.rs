@@ -166,6 +166,7 @@ impl UnionFind {
 
 /// Build the groups; reports conflicting or generic bounds.
 pub(crate) fn build(cx: &mut Ctx) -> Groups {
+    crate::check_work::add_group_build();
     let mut uf = UnionFind {
         ids: FxHashMap::default(),
         nodes: vec![],

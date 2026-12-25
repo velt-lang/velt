@@ -132,3 +132,35 @@ fn types_held_in_a_generic_body_are_not_made_at_each_call() {
     assert!(few > 0, "no type is looked into");
     assert!(many < 2 * few, "{few} types for 10 held, {many} for 60");
 }
+
+/// `n` functions that each make an object an interface with methods and call them, in a `try`.
+fn implementations(n: usize) -> String {
+    let one = |i: usize| {
+        format!(
+            "function run{i}(k: number): number {{\n  const s: Shape = {{ area: () => k, scale: (f) => f * k }};\n  \
+             try {{ return s.area() + s.scale({i}); }} catch (e) {{ return 0; }}\n}}\n"
+        )
+    };
+    let all: String = (0..n).map(one).collect();
+    let calls: String = (0..n).map(|i| format!("sum += run{i}({i});\n")).collect();
+    format!(
+        "interface Shape {{ area(): number; scale(f: number): number }}\n{all}\
+         let sum = 0;\n{calls}console.log(sum);\n"
+    )
+}
+
+/// What a call through an interface throws is asked for in each body, and each makes another
+/// implementation: the groups of the whole program were built again for every one.
+#[test]
+fn an_implementation_joins_the_dispatch_groups_there_are() {
+    let builds = || [check_work().group_builds];
+    let _serial = serial();
+    let work = |n| counted_work(&load_src(&implementations(n)), &builds)[0];
+    let (few, many) = (work(10), work(60));
+    eprintln!("groups built: {few} for 10 implementations, {many} for 60");
+    assert!(few > 0, "no groups are built");
+    assert!(
+        many <= few + 5,
+        "{few} for 10 implementations, {many} for 60"
+    );
+}

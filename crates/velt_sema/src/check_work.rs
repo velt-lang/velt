@@ -47,6 +47,7 @@ static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
 static BODY_SCANS: AtomicU64 = AtomicU64::new(0);
 static FROZEN_PAIRS: AtomicU64 = AtomicU64::new(0);
 static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
+static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -77,6 +78,11 @@ pub(crate) fn add_frozen_pair() {
 /// (`object_copies::alike`), parts of larger ones included.
 pub(crate) fn add_alike_pair() {
     add(&ALIKE_PAIRS, 1);
+}
+
+/// The dispatch groups of the whole program were built (`throws::groups`).
+pub(crate) fn add_group_build() {
+    add(&GROUP_BUILDS, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -295,6 +301,8 @@ pub struct CheckWork {
     /// Types, and parts of them, compared beside what the functions in them throw
     /// (`object_copies::alike`).
     pub alike_pairs: u64,
+    /// How often the dispatch groups of the whole program were built (`throws::groups`).
+    pub group_builds: u64,
 }
 
 /// See [`CheckWork`].
@@ -329,6 +337,7 @@ pub fn check_work() -> CheckWork {
         body_scans: BODY_SCANS.load(Ordering::Relaxed),
         frozen_pairs: FROZEN_PAIRS.load(Ordering::Relaxed),
         alike_pairs: ALIKE_PAIRS.load(Ordering::Relaxed),
+        group_builds: GROUP_BUILDS.load(Ordering::Relaxed),
     }
 }
 

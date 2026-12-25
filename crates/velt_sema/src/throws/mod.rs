@@ -361,19 +361,6 @@ impl Ctx<'_> {
             let g = groups::build(self);
             self.groups = Some(g);
         }
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *ON.get_or_init(|| std::env::var_os("VELT_CHECK_GROUPS").is_some()) {
-            // TEMPORARY
-            let (new, old) = (
-                groups::build(self).shape(),
-                self.groups.as_ref().map(|g| g.shape()).unwrap_or_default(),
-            );
-            let a: Vec<_> = new.iter().filter(|x| !old.contains(x)).take(3).collect();
-            let b: Vec<_> = old.iter().filter(|x| !new.contains(x)).take(3).collect();
-            if !a.is_empty() || !b.is_empty() {
-                eprintln!("GROUPS DIFFER new {a:?} old {b:?}");
-            }
-        }
         self.groups.as_ref().expect("ICE: groups built")
     }
 }
