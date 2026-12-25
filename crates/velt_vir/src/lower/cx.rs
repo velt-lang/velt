@@ -139,6 +139,8 @@ pub(super) struct Cx<'h> {
     /// The prelude's top-level `await` mark (async_fn/suspend.rs).
     pub(super) tla_mark: Option<Option<hir::DefId>>,
     pub(super) static_map: FxHashMap<(Vec<u8>, u32), StaticId>,
+    /// The unions a value may be `undefined` in, once asked for (undefined_union.rs).
+    pub(super) undefined_unions: Option<std::rc::Rc<super::undefined_union::UndefinedUnions>>,
     /// Each module constant table's stored elements (`table_read`): data and length, else `None`.
     pub(super) tables: FxHashMap<hir::DefId, Option<(StaticId, usize)>>,
     /// Each static atomic's data so far, `None` for a global that is not one (static_atomic.rs).

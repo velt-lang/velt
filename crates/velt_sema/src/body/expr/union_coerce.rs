@@ -323,7 +323,8 @@ impl FnCx<'_, '_> {
             scrutinee: Box::new(h),
             arms,
         };
-        Ok(self.mk(kind, exp, span))
+        let e = self.mk(kind, exp, span);
+        Ok(self.undefined_converted(e))
     }
 
     /// The payload pattern and value of a union member of type `m` in a re-tagging arm.
