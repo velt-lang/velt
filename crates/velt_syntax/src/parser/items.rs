@@ -472,9 +472,9 @@ impl<'a> Parser<'a> {
             return Ok(out);
         }
         while !self.at(Tok::Gt) {
-            // `const T` (TypeScript 5.0): infers literal types for `T`'s arguments. Velt infers
-            // literal types where a type parameter is matched against a literal anyway.
-            if self.at_kw(Kw::Const) && Self::is_ident_like(self.nth(1)) {
+            // `const T` (TypeScript 5.0).
+            let constant = self.at_kw(Kw::Const) && Self::is_ident_like(self.nth(1));
+            if constant {
                 self.bump();
             }
             let name = self.parse_ident()?;
@@ -508,6 +508,7 @@ impl<'a> Parser<'a> {
             let default = self.type_param_default(&out, &name)?;
             out.push(GenericParam {
                 name,
+                constant,
                 bounds,
                 default,
             });
