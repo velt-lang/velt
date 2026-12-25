@@ -8,11 +8,7 @@
 // callback gets the value and its position (a `number`, from 0), as in JavaScript; one that
 // throws closes the source first, as Node's helpers do. `take`, `drop` and the arms of a join
 // (`b ? m.keys() : []`, a live helper too) are std/lang/map/iterator_slices.velt.
-//
-// These are for a source that throws nothing (a map's or a set's iterator, a helper of one): the
-// helper throws what the callback throws (`F`). std/lang/map/iterator_helpers_throwing.velt has
-// them for a helper that throws `E`, where the callback throws nothing or the same: `E | F` of two
-// parameters does not reduce to `E` where `F` is `never`.
+// What the source or the callback throws, the helper throws.
 
 import { IteratorHelper } from "velt/lang/map/iterator_helper";
 import { MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT } from "velt/lang/hooks/keys";
@@ -27,14 +23,14 @@ export function keep<T>(slot: T[], v: T) {
 }
 
 /** `src.map(f)`: `f` of each value, as they are read. */
-export function iterMap<T, U, F>(
+export function iterMap<T, U>(
   src: IteratorHelper<T>,
-  f: (x: T, i: number) => U throws F,
-): IteratorHelper<U, F> {
+  f: (x: T, i: number) => U,
+): IteratorHelper<U> {
   const c = src[MAP_CURSOR]();
   const slot: U[] = [];
   let at = 0;
-  return new IteratorHelper<U, F>(
+  return new IteratorHelper<U>(
     () => {
       if (!src[MAP_ADVANCE](c)) {
         return false;
@@ -58,13 +54,13 @@ export function iterMap<T, U, F>(
 }
 
 /** `src.filter(pick)`: the values `pick` accepts, as they are read. */
-export function iterFilter<T, F>(
+export function iterFilter<T>(
   src: IteratorHelper<T>,
-  pick: (x: T, i: number) => bool throws F,
-): IteratorHelper<T, F> {
+  pick: (x: T, i: number) => bool,
+): IteratorHelper<T> {
   const c = src[MAP_CURSOR]();
   let at = 0;
-  return new IteratorHelper<T, F>(
+  return new IteratorHelper<T>(
     () => {
       while (src[MAP_ADVANCE](c)) {
         const i = at;
@@ -90,15 +86,15 @@ export function iterFilter<T, F>(
 }
 
 /** `src.flatMap(f)`: the values of each iterable `f` gives, in turn. */
-export function iterFlatMap<T, U, F>(
+export function iterFlatMap<T, U>(
   src: IteratorHelper<T>,
-  f: (x: T, i: number) => Iterable<U> throws F,
-): IteratorHelper<U, F> {
+  f: (x: T, i: number) => Iterable<U>,
+): IteratorHelper<U> {
   const c = src[MAP_CURSOR]();
   const slot: U[] = [];
   let at = 0;
   let inner: Iterator<U> | null = null;
-  return new IteratorHelper<U, F>(
+  return new IteratorHelper<U>(
     () => {
       while (true) {
         if (inner != null) {
@@ -133,11 +129,11 @@ export function iterFlatMap<T, U, F>(
 }
 
 /** `src.reduce(f, init)`: `f` over the values, from `init`. */
-export function iterReduce<T, A, F>(
+export function iterReduce<T, A>(
   src: IteratorHelper<T>,
-  f: (acc: A, x: T, i: number) => A throws F,
+  f: (acc: A, x: T, i: number) => A,
   init: A,
-): A throws F {
+): A {
   const c = src[MAP_CURSOR]();
   let acc = init;
   let at = 0;
@@ -157,10 +153,10 @@ export function iterReduce<T, A, F>(
  * `src.reduce(f)`: `f` over the values, from the first; Node's (and `Array.reduce`'s) `TypeError`
  * when there is none.
  */
-export function iterReduceFirst<T, F>(
+export function iterReduceFirst<T>(
   src: IteratorHelper<T>,
-  f: (acc: T, x: T, i: number) => T throws F,
-): T throws F | TypeError {
+  f: (acc: T, x: T, i: number) => T,
+): T throws TypeError {
   const c = src[MAP_CURSOR]();
   if (!src[MAP_ADVANCE](c)) {
     throw new TypeError("Reduce of a done iterator with no initial value");
@@ -180,10 +176,7 @@ export function iterReduceFirst<T, F>(
 }
 
 /** `src.some(pred)`: whether a value passes, reading up to the first that does. */
-export function iterSome<T, F>(
-  src: IteratorHelper<T>,
-  pred: (x: T, i: number) => bool throws F,
-): bool throws F {
+export function iterSome<T>(src: IteratorHelper<T>, pred: (x: T, i: number) => bool): bool {
   const c = src[MAP_CURSOR]();
   let at = 0;
   while (src[MAP_ADVANCE](c)) {
@@ -204,10 +197,7 @@ export function iterSome<T, F>(
 }
 
 /** `src.every(pred)`: whether every value passes, reading up to the first that does not. */
-export function iterEvery<T, F>(
-  src: IteratorHelper<T>,
-  pred: (x: T, i: number) => bool throws F,
-): bool throws F {
+export function iterEvery<T>(src: IteratorHelper<T>, pred: (x: T, i: number) => bool): bool {
   const c = src[MAP_CURSOR]();
   let at = 0;
   while (src[MAP_ADVANCE](c)) {
@@ -228,10 +218,10 @@ export function iterEvery<T, F>(
 }
 
 /** `src.find(pred)`: the first value that passes, or `undefined`. */
-export function iterFind<T, F>(
+export function iterFind<T>(
   src: IteratorHelper<T>,
-  pred: (x: T, i: number) => bool throws F,
-): T | undefined throws F {
+  pred: (x: T, i: number) => bool,
+): T | undefined {
   const c = src[MAP_CURSOR]();
   let at = 0;
   while (src[MAP_ADVANCE](c)) {
@@ -253,10 +243,7 @@ export function iterFind<T, F>(
 }
 
 /** `src.forEach(f)`: `f` of each value. */
-export function iterForEach<T, F>(
-  src: IteratorHelper<T>,
-  f: (x: T, i: number) => void throws F,
-) throws F {
+export function iterForEach<T>(src: IteratorHelper<T>, f: (x: T, i: number) => void) {
   const c = src[MAP_CURSOR]();
   let at = 0;
   while (src[MAP_ADVANCE](c)) {

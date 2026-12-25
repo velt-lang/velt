@@ -56,7 +56,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
 /// serves on demand and this test's loader does not: imported
 /// for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
-    import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
+    import \"velt/lang/map/iterator_slices\";\n\
     import \"velt/lang/hooks/range_iter\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
     import \"velt/lang/hooks/any_generators\";\nimport \"velt/lang/hooks/any_elements\";\n\
@@ -802,8 +802,8 @@ const ROWS: &str = "function* g(): Generator<number> {\n  yield 1;\n}\n\
     console.log((255).toString(16));\n  console.log(BigInt(10) < 11);\n  const v: any = 3;\n  \
     console.log(\"%d!\", v);\n}\n";
 
-/// Each row sema found by a literal name (`bigIntOfString`, `jsonKeys`, `jsonSpaceOfNumber`,
-/// `generatorWiden`) or through a lookup with a fallback (`floatIndex`, `f64ToString`), renamed
+/// Each row sema found by a literal name (`bigIntOfString`, `jsonKeys`, `jsonSpaceOfNumber`)
+/// or through a lookup with a fallback (`floatIndex`, `f64ToString`), renamed
 /// in std, is an internal error, not a user error or a program built another way.
 #[test]
 fn a_row_sema_found_by_name_missing_is_an_ice() {
@@ -814,7 +814,6 @@ fn a_row_sema_found_by_name_missing_is_an_ice() {
             ("std/prelude/bigint/convert", "function bigIntOfString("),
             ("std/prelude/json/layout", "function jsonKeys("),
             ("std/prelude/json/layout", "function jsonSpaceOfNumber("),
-            ("std/prelude/iter", "function* generatorWiden<"),
             ("std/lang/hooks/number", "function floatIndex("),
             ("std/lang/hooks/number", "function f64ToString("),
         ],
@@ -823,7 +822,6 @@ fn a_row_sema_found_by_name_missing_is_an_ice() {
         "bigIntOfString",
         "jsonKeys",
         "jsonSpaceOfNumber",
-        "generatorWiden",
         "floatIndex",
         "f64ToString",
     ] {

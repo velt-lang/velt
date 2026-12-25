@@ -39,7 +39,7 @@ const fn first(min: u128, max: u128) -> Option<ArgRange> {
 }
 
 /// The functions, with their variants.
-pub const RANGE_FAULTS: [RangeFault; 23] = [
+pub const RANGE_FAULTS: [RangeFault; 21] = [
     fault(
         "std/prelude/string::string.repeat",
         "std/lang/hooks/range_text::repeatOrThrow",
@@ -125,16 +125,6 @@ pub const RANGE_FAULTS: [RangeFault; 23] = [
     fault(
         "std/lang/map/iterator_slices::iterDrop",
         "std/lang/hooks/range_iter::iterDropOrThrow",
-        first(0, u32::MAX as u128),
-    ),
-    fault(
-        "std/lang/map/iterator_slices::iterTakeE",
-        "std/lang/hooks/range_iter::iterTakeEOrThrow",
-        first(0, u32::MAX as u128),
-    ),
-    fault(
-        "std/lang/map/iterator_slices::iterDropE",
-        "std/lang/hooks/range_iter::iterDropEOrThrow",
         first(0, u32::MAX as u128),
     ),
     // The checks before a call through `any` (velt_sema `any_range.rs`).
