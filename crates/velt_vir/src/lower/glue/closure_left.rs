@@ -180,8 +180,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let (ask, yes, done) = (self.new_block(), self.new_block(), self.new_block());
             self.branch(given, ask, yes);
             self.switch_to(ask);
-            let marked = self.recorded(cint(WATCHING, Ty::Ptr));
-            self.branch(marked, yes, done);
+            if self.cx.fn_def(def).is_async {
+                self.goto(done);
+            } else {
+                let marked = self.recorded(cint(WATCHING, Ty::Ptr));
+                self.branch(marked, yes, done);
+            }
             self.switch_to(yes);
             f(self);
             self.goto(done);
