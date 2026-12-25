@@ -1,0 +1,92 @@
+// check: no leaks
+// A length is a `number` that an integer type takes as it is. As an arm of a conditional, or of
+// `??`, `||` and `&&`, it converts as it does alone, whatever the condition is: a parameter, a
+// field, a comparison, a call or a test that narrows.
+// Node twin: length_in_conditional.mjs.
+type Options = { round: bool; list?: number[]; name?: string };
+
+class Path {
+  readonly round: bool;
+  readonly #spans: i64;
+  constructor(stops: readonly f64[], round: bool) {
+    this.round = round;
+    this.#spans = this.round ? stops.length : stops.length - 1;
+  }
+  spans(): i64 {
+    return this.#spans;
+  }
+}
+
+function conditions(flag: bool, o: Options, xs: number[]): string {
+  const yes = (): bool => flag;
+  const a: i64 = flag ? xs.length : 0;
+  const b: i64 = o.round ? 0 : xs.length;
+  const c: i64 = xs.length > 2 ? xs.length - 1 : -1;
+  const d: i64 = yes() ? xs.indexOf(2) : xs.length * 2;
+  const e: i64 = o.name !== undefined ? o.name.length : xs.length;
+  const f: i64 = flag && o.round ? 1 : xs.length;
+  return [a, b, c, d, e, f].join();
+}
+
+function nested(flag: bool, o: Options, xs: number[], k: i64): string {
+  const a: i64 = flag ? (o.round ? xs.length : 0) : k;
+  const b: i64 = flag ? k : o.list ? o.list.length : ((xs.length));
+  const c: i64 = k + (flag ? xs.length : 0) + (o.list?.length ?? 0);
+  return [a, b, c].join();
+}
+
+function operators(o: Options, xs: number[], k: i64): string {
+  const a: i64 = o.list?.length ?? 0;
+  const b: i64 = o.list?.length ?? k;
+  const c: i64 = xs.length || -1;
+  const d: i64 = xs.length && xs.length - 1;
+  const e: i64 = ((o.list?.length ?? 0) || xs.length) + 1;
+  const f: i64 = (xs.length - 1) || 1;
+  const g: usize = xs.length || 2;
+  return [a, b, c, d, e, f, g].join();
+}
+
+function take(n: i64): i64 {
+  return n;
+}
+
+function given(flag: bool, xs: number[]): i64 {
+  return flag ? xs.length : -1;
+}
+
+async function later(flag: bool, xs: number[]): Promise<i64> {
+  return flag ? xs.length : 0;
+}
+
+async function places(flag: bool, xs: number[]): Promise<string> {
+  const o: { n: i64; u: usize } = { n: flag ? xs.length : 0, u: flag ? 0 : xs.length };
+  const list: i64[] = [flag ? xs.length : 7];
+  list.push(flag ? 8 : xs.length);
+  o.n += flag ? 1 : xs.length;
+  const none: i64 | null = flag ? null : xs.length;
+  const byDefault = (n: i64 = flag ? xs.length : 5): i64 => n;
+  const all = [o.n, o.u, ...list, take(flag ? xs.length : 1), given(flag, xs)];
+  return `${all.join()} ${none} ${byDefault()} ${await later(flag, xs)}`;
+}
+
+// Where nothing asks for an integer it is a `number`.
+function numbers(flag: bool, xs: number[]): string {
+  const a = flag ? xs.length : 0;
+  const b = xs.length || 1;
+  return `${a / 2} ${b / 2} ${xs[flag ? xs.length - 1 : 0]}`;
+}
+
+const three = [1, 2, 3];
+console.log(new Path([1, 2], true).spans(), new Path([1, 2], false).spans());
+for (const flag of [true, false]) {
+  console.log(conditions(flag, { round: !flag }, three));
+  console.log(conditions(flag, { round: true, name: "ab" }, [2]));
+  console.log(
+    nested(flag, { round: true, list: [4] }, three, 9),
+    nested(flag, { round: false }, [], 9),
+  );
+  console.log(operators({ round: true }, flag ? three : [], 6));
+  console.log(await places(flag, three));
+  console.log(numbers(flag, three));
+}
+console.log(operators({ round: true, list: [1, 2] }, [], 6));

@@ -213,7 +213,10 @@ export function anyJoinSeen(v: any, sep: string, seen: any[], at: string): strin
   let out = "";
   let first = true;
   let nested = false;
-  for (const x of v) {
+  // By index, not `for...of`: `v` is an array (or a proxy of one), and a program that only makes texts
+  // of `any` values needs no walk over the rest a loop takes (any_walk.velt).
+  for (let i = 0; i < (v.length as number); i++) {
+    const x = v[i];
     if (!first) {
       out += sep;
     }

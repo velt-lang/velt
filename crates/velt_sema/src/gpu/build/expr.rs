@@ -317,6 +317,10 @@ impl Builder<'_, '_> {
         let a = self.expr(lhs)?;
         let (made, b) = self.apart(|s| s.expr(rhs))?;
         if made.is_empty() && !b.e.has_call() {
+            // A test that always says the same leaves the other one: that of an element's bounds.
+            if a.known == Some(Lit::Bool(op == LogicOp::And)) {
+                return Ok(b);
+            }
             let op = match op {
                 LogicOp::And => BinOp::And,
                 LogicOp::Or => BinOp::Or,
