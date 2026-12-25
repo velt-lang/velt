@@ -1,4 +1,4 @@
-//! A save that changes literals alone (dev-warm-front-end.md step 3 "Literals"): the text or a
+//! A save that changes literals alone (dev-warm-front-end.md step 3 "Literals alone"): the text or a
 //! number in a function's body, the commonest edit of a program one looks at while writing it.
 //!
 //! The edited bodies are checked again as in any warm reload (`kept`). Where the result is the
