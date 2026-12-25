@@ -55,7 +55,7 @@
 //! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
 //! - `iface_impls`, `lay.adapters`: from `hir::Program::impls`, which the interface check
 //!   compares.
-//! - `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
+//! - `new_tags`, `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
 //!   `anon`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
