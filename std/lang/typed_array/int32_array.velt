@@ -282,7 +282,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** Whether `pred` holds for every element. */
-  every<E>(pred: (x: number, i: number) => bool throws E): bool throws E {
+  every(pred: (x: number, i: number) => bool): bool {
     for (let i: usize = 0; i < this.len; i++) {
       if (!pred(this.get(i), i as number)) {
         return false;
@@ -292,7 +292,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** Whether `pred` holds for some element. */
-  some<E>(pred: (x: number, i: number) => bool throws E): bool throws E {
+  some(pred: (x: number, i: number) => bool): bool {
     for (let i: usize = 0; i < this.len; i++) {
       if (pred(this.get(i), i as number)) {
         return true;
@@ -319,7 +319,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** A new array of the elements `keep` holds for. */
-  filter<E>(keep: (x: number, i: number) => bool throws E): Int32Array {
+  filter(keep: (x: number, i: number) => bool): Int32Array {
     const kept: number[] = [];
     for (let i: usize = 0; i < this.len; i++) {
       const x = this.get(i);
@@ -334,7 +334,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** The first element `pred` holds for, or `undefined`. */
-  find<E>(pred: (x: number, i: number) => bool throws E): number | undefined throws E {
+  find(pred: (x: number, i: number) => bool): number | undefined {
     for (let i: usize = 0; i < this.len; i++) {
       const x = this.get(i);
       if (pred(x, i as number)) {
@@ -345,7 +345,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** The index of the first element `pred` holds for, or -1. */
-  findIndex<E>(pred: (x: number, i: number) => bool throws E): number throws E {
+  findIndex(pred: (x: number, i: number) => bool): number {
     for (let i: usize = 0; i < this.len; i++) {
       if (pred(this.get(i), i as number)) {
         return i as number;
@@ -355,7 +355,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** The last element `pred` holds for, or `undefined`. */
-  findLast<E>(pred: (x: number, i: number) => bool throws E): number | undefined throws E {
+  findLast(pred: (x: number, i: number) => bool): number | undefined {
     let i = this.len;
     while (i > 0) {
       i--;
@@ -368,7 +368,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** The index of the last element `pred` holds for, or -1. */
-  findLastIndex<E>(pred: (x: number, i: number) => bool throws E): number throws E {
+  findLastIndex(pred: (x: number, i: number) => bool): number {
     let i = this.len;
     while (i > 0) {
       i--;
@@ -380,7 +380,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** Calls `f` with each element and its index. */
-  forEach<E>(f: (x: number, i: number) => void throws E) throws E {
+  forEach(f: (x: number, i: number) => void) {
     for (let i: usize = 0; i < this.len; i++) {
       f(this.get(i), i as number);
     }
@@ -439,7 +439,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** A new array of `f`'s results, converted. */
-  map<E>(f: (x: number, i: number) => number throws E): Int32Array {
+  map(f: (x: number, i: number) => number): Int32Array {
     if (!isExactClass(this)) {
       return this.speciesMap(f);
     }
@@ -451,7 +451,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** Folds the elements from the first, starting with `init`. */
-  reduce<A, E>(f: (acc: A, x: number, i: number) => A throws E, init: A): A throws E {
+  reduce<A>(f: (acc: A, x: number, i: number) => A, init: A): A {
     let acc = init;
     for (let i: usize = 0; i < this.len; i++) {
       acc = f(acc, this.get(i), i as number);
@@ -460,7 +460,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** Folds the elements from the last, starting with `init`. */
-  reduceRight<A, E>(f: (acc: A, x: number, i: number) => A throws E, init: A): A throws E {
+  reduceRight<A>(f: (acc: A, x: number, i: number) => A, init: A): A {
     let acc = init;
     let i = this.len;
     while (i > 0) {
@@ -543,7 +543,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   // `map` of an object of a subclass: the new object of its class is made before `f` runs.
-  private speciesMap<E>(f: (x: number, i: number) => number throws E): Int32Array {
+  private speciesMap(f: (x: number, i: number) => number): Int32Array {
     const out = this.speciesSized(this.len);
     for (let i: usize = 0; i < this.len; i++) {
       out.put(i, f(this.get(i), i as number));
@@ -602,7 +602,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
    * `sort(cmp)` with a comparator that may throw, as the compiler calls it (`Array`'s
    * `sortDynamic`): when `cmp` throws, the error leaves and this array stays as it was.
    */
-  sortDynamic<E>(cmp: (a: number, b: number) => number throws E): Int32Array throws E {
+  sortDynamic(cmp: (a: number, b: number) => number): Int32Array {
     const xs = this.numbers();
     xs.sortDynamic(cmp);
     for (let i: usize = 0; i < this.len; i++) {
@@ -612,7 +612,7 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** `toSorted(cmp)` with a comparator that may throw, as [`sortDynamic`]. */
-  toSortedDynamic<E>(cmp: (a: number, b: number) => number throws E): Int32Array throws E {
+  toSortedDynamic(cmp: (a: number, b: number) => number): Int32Array {
     return this.copy().sortDynamic(cmp);
   }
 
@@ -687,10 +687,10 @@ export class Int32Array extends TypedArray implements Iterable<number> {
   }
 
   /** A new array of the elements of `src` (or `map`'s results for them), converted. */
-  static from<E>(
-    src: Iterable<number, E>,
+  static from(
+    src: Iterable<number>,
     map: ((x: number, i: number) => number) | null = null,
-  ): Int32Array throws E {
+  ): Int32Array {
     const xs: number[] = [];
     let i = 0;
     for (const x of src) {

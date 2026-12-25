@@ -6,10 +6,10 @@
  * An object literal whose member is a `[Symbol.iterator]()` method (`{ *[Symbol.iterator]() {
  * ... } }`, https://veltlang.com/docs/reference/types/): the method as a function, called by each loop.
  */
-export class IterableObject<T, E = never> implements Iterable<T, E> {
-  constructor(private iterator: () => Iterator<T, E>) {}
+export class IterableObject<T> implements Iterable<T> {
+  constructor(private iterator: () => Iterator<T>) {}
 
-  [Symbol.iterator](): Iterator<T, E> {
+  [Symbol.iterator](): Iterator<T> {
     return this.iterator();
   }
 }

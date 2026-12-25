@@ -2,10 +2,10 @@
 // *[Symbol.asyncIterator]() { ... } }`) is; iter.velt has the synchronous one.
 
 /** The async twin: `{ async *[Symbol.asyncIterator]() { ... } }`. */
-export class AsyncIterableObject<T, E = never> implements AsyncIterable<T, E> {
-  constructor(private iterator: () => AsyncIterator<T, E>) {}
+export class AsyncIterableObject<T> implements AsyncIterable<T> {
+  constructor(private iterator: () => AsyncIterator<T>) {}
 
-  [Symbol.asyncIterator](): AsyncIterator<T, E> {
+  [Symbol.asyncIterator](): AsyncIterator<T> {
     return this.iterator();
   }
 }

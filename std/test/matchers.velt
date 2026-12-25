@@ -121,7 +121,7 @@ extend<N extends Numeric> Expect<N> {
   }
 }
 
-extend<R, E> Expect<() => R throws E> {
+extend<R> Expect<() => R> {
   /**
    * Calling `actual` throws; with `expected`, an error whose message contains it (a string) or
    * matches it (a `RegExp`).
@@ -188,7 +188,7 @@ export function thrownWhy(
  * The message of a thrown value: an `Error`'s `message` (the error's text after its name), a
  * string or a number as it is, anything else as `console.log` writes it.
  */
-export function errorMessage<E>(e: E): string {
+export function errorMessage(e: Error): string {
   const text = errorText(e);
   if (typeof e != "object") {
     return text;
@@ -210,14 +210,14 @@ function isName(s: string): bool {
   return s.length > 0;
 }
 
-extend<V, E> Expect<Promise<V, E>> {
+extend<V> Expect<Promise<V>> {
   /** The matchers for what the promise resolves to: `await expect(p).resolves.toBe(1)`. */
-  get resolves(): Resolves<V, E> {
-    return new Resolves<V, E>(this.actual, this.negated);
+  get resolves(): Resolves<V> {
+    return new Resolves<V>(this.actual, this.negated);
   }
 
   /** The matchers for the promise's error: `await expect(p).rejects.toThrow("boom")`. */
-  get rejects(): Rejects<V, E> {
-    return new Rejects<V, E>(this.actual, this.negated);
+  get rejects(): Rejects<V> {
+    return new Rejects<V>(this.actual, this.negated);
   }
 }

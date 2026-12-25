@@ -186,7 +186,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * otherwise inserts `init` (dropped unused when `key` is present). One lookup either way:
    * `m.upsert(word, 1, (n) => n + 1)` counts words.
    */
-  upsert<E>(key: K, init: V, f: (value: V) => V throws E) throws E {
+  upsert(key: K, init: V, f: (value: V) => V) {
     const p = hash(key) * (holdsString(key) ? FIB : this.secret);
     const found = this.lookup(key, p);
     if (found >= 0) {
@@ -209,7 +209,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * strings) arrive as copies, like any such argument: replace them with `upsert` or `set`.
    * Returns whether `key` was present.
    */
-  update<E>(key: K, f: (value: V) => void throws E): bool throws E {
+  update(key: K, f: (value: V) => void): bool {
     const e = this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret));
     if (e < 0) {
       return false;
@@ -219,7 +219,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   }
 
   /** The value stored for `key`, inserting `make()` first if `key` is absent. */
-  getOrInsert<E>(key: K, make: () => V throws E): V throws E {
+  getOrInsert(key: K, make: () => V): V {
     let p = hash(key) * (holdsString(key) ? FIB : this.secret);
     let e = this.lookup(key, p);
     if (e < 0) {
@@ -350,7 +350,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * Visits the entries in insertion order, borrowing them (JS argument order: value, key). As in
    * JS, entries `f` adds are visited too and entries it deletes are not.
    */
-  forEach<E>(f: (value: V, key: K) => void throws E) throws E {
+  forEach(f: (value: V, key: K) => void) {
     let renumbers = this.renumbers;
     let off: usize = 0;
     let segEnd: usize = 0;

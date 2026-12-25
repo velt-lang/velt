@@ -23,14 +23,14 @@ export function iterDropOrThrow<T>(src: IteratorHelper<T>, n: number): IteratorH
   return iterDrop(src, n);
 }
 
-/** `src.take(n)` of a helper that throws `E`. */
-export function iterTakeEOrThrow<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
+/** `src.take(n)` of a helper. */
+export function iterTakeEOrThrow<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T> {
   checkCount(n);
   return iterTakeE(src, n);
 }
 
-/** `src.drop(n)` of a helper that throws `E`. */
-export function iterDropEOrThrow<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
+/** `src.drop(n)` of a helper. */
+export function iterDropEOrThrow<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T> {
   checkCount(n);
   return iterDropE(src, n);
 }

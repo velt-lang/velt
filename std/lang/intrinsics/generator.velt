@@ -7,17 +7,17 @@ import type { Mut } from "./modes";
 
 /**
  * Runs the generator to its next `yield` (true: a value is in its slot) or to its end (false;
- * also every later call). An error the body throws (an `E`) is thrown here.
+ * also every later call). An error the body throws is thrown here.
  */
 @intrinsic
-export declare function generatorResume<T, E, N>(g: Mut<Generator<T, E, N>>): bool;
+export declare function generatorResume<T, N>(g: Mut<Generator<T, N>>): bool;
 
 /**
  * `next(value)`: like `generatorResume`, and the paused `yield` evaluates to
  * `value`; a generator that has not started ignores it.
  */
 @intrinsic
-export declare function generatorResumeWith<T, E, N>(g: Mut<Generator<T, E, N>>, value: N): bool;
+export declare function generatorResumeWith<T, N>(g: Mut<Generator<T, N>>, value: N): bool;
 
 /**
  * `throw(error)`: resumes the body with `error` thrown at the paused `yield`. 1: the body caught
@@ -26,14 +26,14 @@ export declare function generatorResumeWith<T, E, N>(g: Mut<Generator<T, E, N>>,
  * caller throws it. An error the body throws (after catching) is thrown here.
  */
 @intrinsic
-export declare function generatorThrow<T, E, N>(g: Mut<Generator<T, E, N>>, error: any): u32;
+export declare function generatorThrow<T, N>(g: Mut<Generator<T, N>>, error: any): u32;
 
 /**
  * Moves the value of the last `yield` out of the slot (once, after `generatorResume` returned
  * true).
  */
 @intrinsic
-export declare function generatorValue<T, E, N>(g: Mut<Generator<T, E, N>>): T;
+export declare function generatorValue<T, N>(g: Mut<Generator<T, N>>): T;
 
 /**
  * Closes the generator: a suspended body runs its `finally` blocks and disposes its `using`
@@ -41,11 +41,11 @@ export declare function generatorValue<T, E, N>(g: Mut<Generator<T, E, N>>): T;
  * `return` in a `finally`; 2: not closed, its body is running (it closes itself).
  */
 @intrinsic
-export declare function generatorReturn<T, E, N>(g: Mut<Generator<T, E, N>>): u32;
+export declare function generatorReturn<T, N>(g: Mut<Generator<T, N>>): u32;
 
 /** `generatorReturn` for the generator's drop: `generatorClosing` is false in what it runs. */
 @intrinsic
-export declare function generatorDispose<T, E, N>(g: Mut<Generator<T, E, N>>): u32;
+export declare function generatorDispose<T, N>(g: Mut<Generator<T, N>>): u32;
 
 /**
  * Whether `return()` is closing the generator (sync or async) this is called in, as a loop left early
@@ -62,11 +62,11 @@ export declare function generatorClosing(): bool;
  * An error the body throws rejects it.
  */
 @intrinsic
-export declare function asyncGeneratorResume<T, E>(g: Mut<AsyncGenerator<T, E>>): Promise<bool, E>;
+export declare function asyncGeneratorResume<T>(g: Mut<AsyncGenerator<T>>): Promise<bool>;
 
 /** Like `generatorValue`. */
 @intrinsic
-export declare function asyncGeneratorValue<T, E>(g: Mut<AsyncGenerator<T, E>>): T;
+export declare function asyncGeneratorValue<T>(g: Mut<AsyncGenerator<T>>): T;
 
 /**
  * Closes the async generator, only as the operand of `await`: a body suspended at a `yield`
@@ -75,13 +75,11 @@ export declare function asyncGeneratorValue<T, E>(g: Mut<AsyncGenerator<T, E>>):
  * ended the close.
  */
 @intrinsic
-export declare function asyncGeneratorReturn<T, E>(
-  g: Mut<AsyncGenerator<T, E>>,
-): Promise<bool, never>;
+export declare function asyncGeneratorReturn<T>(g: Mut<AsyncGenerator<T>>): Promise<bool, never>;
 
 /**
  * Closes the async generator without awaiting (its drop): like `asyncGeneratorReturn`, except
  * that a body whose cleanup at that `yield` would `await` is cancelled instead.
  */
 @intrinsic
-export declare function asyncGeneratorDispose<T, E>(g: Mut<AsyncGenerator<T, E>>): void;
+export declare function asyncGeneratorDispose<T>(g: Mut<AsyncGenerator<T>>): void;
