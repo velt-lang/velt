@@ -1,0 +1,9 @@
+undefined false target { target: 't' }
+undefined false target { target: 't' }
+1
+again target,href {"target":"t","href":"again"}
+true target,href
+false href
+{ c: 's' } undefined { c: 's' }
+TypeError Cannot delete property 'a' of #<Object>
+{ a: 'x' }

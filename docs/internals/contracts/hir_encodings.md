@@ -167,6 +167,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Await` takes it: a call of an async function or of a function value yields its boxed promise
   not started, and the intrinsic's result is not started when it is kept as a value either. Any
   other operand is passed through. Additive (#4535).
+- `Intrinsic::PromisesHandled` (`promisesHandled(ps)`, standard library only, `ps` borrowed) marks
+  the promises of an array as a combinator's inputs, as `PromiseRace` does with its own: a
+  rejection nobody takes is dropped quietly. Additive (#6410).
 - Error and value text (standard library only; `velt/test` and `assertEq` use them):
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
@@ -2012,7 +2015,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
   makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
   is set when a body counted one, and velt_vir then routes those reads' and writes' errors
-  (`lower/proxy_routed.rs`). Without it they run through the glue, as before. An operation on a
+  (`lower/proxy_routed.rs`; a read calls `Glue::ProxyGetTry`, which gives back what the trap
+  threw). Without it they run through the glue, as before. An operation on a
   record that may be a view of a proxy counts the same way ("Record views", below). A function
   whose written `throws` clause doesn't allow such an error loses those of its own reads only
   (`throws/proxy_field_fns.rs`).
@@ -2215,6 +2219,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   conversions keep a proxy's identity: `AdtLit` has `converted` ("Object conversions" below),
   and a converted literal whose source has a proxiable type gives the source's proxy when it
   holds one (and makes the target type proxiable, as `Upcast` does).
+  Accessors (velt_vir `lower/proxy_getter.rs`): a class's getter read, or setter written, on a
+  receiver that holds a proxy is `[PROXY_GET]` or `[PROXY_SET]` of its name, as a field's is.
+  `Reflect.get` and `Reflect.set` with a receiver run the target's accessor with `this` the
+  receiver (velt_vir `lower/any_receiver.rs`, std/lang/proxy/receiver.velt): `Intrinsic::AnyAccessor`,
+  `(x: borrow any, key: borrow any, setter: bool) -> any`, gives it from slot 21 of the `any`
+  table as a function that takes its `this` first (of type `bool`: whether there may be one). For
+  another `this` than the literal, a literal stores each member that uses `this` a second time, in a
+  hidden field (`#get k`, `#set k`, `#call k`) with `this` an `any` (velt_sema `literal_receiver.rs`).
 - Views (#1485, velt_vir `lower/any_view.rs`): in a program with typed proxies, `AnyTo` to a
   proxiable object type (not a class) of an `any` holding an object or function of another type
   (and not a proxy) is the tagged result of the prelude's `Proxy[PROXY_VIEW](x)`, a `Proxy`
@@ -2273,9 +2285,16 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   in place leaves the table first). Sema writes a cast `xs as U[]` of an `S[]` with comparable
   element types (or to a union with one array member `U[]`) as `AnyTo(U[], xs as any)`, upcast to
   the union. An existing tuple where a read-only array is expected (`body/expr/tuple_to_array.rs`:
-  a place or a call's result, each element converting, and read out of an `any` as its own type: `taken_twice` there has the
-  tests of a union's members) is
-  the same `AnyTo(U[], t as any)`. The
+  a place or a call's result, each element converting, or read as the new type by a view of its
+  own, and read out of an `any` as its own type: `taken_twice` there has the tests of a union's
+  members) is the same `AnyTo(U[], t as any)`. The elements with a view of their own
+  (`body/expr/viewed_elements.rs`, #5408) are arrays and tuples as a wider read-only array, and
+  objects of an object literal type and records as a record with string keys, at any depth
+  (`[string, { id: number }]` as `readonly Json[]`); so are those of an existing array. A function
+  with properties read as the same shape whose call takes only `never` (`never_call.rs`, #5373) is
+  the one box: `AnyTo` such a type, alone or in a union, takes an `any` of every callable object
+  type with the same fields (`Glue::AnyNeverCall`, built once those are known), and `===` of two
+  `any`s holding one box at two such types is true (`Boxing::any_never_calls`). The
   tuple types such an `AnyTo` reads from, with the tuple types of their elements, are boxed, so the
   `any` holds the tuple itself and a later write to the tuple shows through the view. Where a
   mutable array is expected, a fresh tuple is rebuilt as an array literal and an existing one is
@@ -2466,7 +2485,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
   closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
   (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
-  type. Empty in a program without such conversions.
+  type. `F` may be a `Generator<T, E>` or an `AsyncGenerator<T, E>` itself (#5864): a cast of an
+  `any` to it, or to a type holding it, passes a generator of another type through the same
+  function, or through `anyGeneratorPlain` or `anyAsyncGeneratorPlain`
+  (any_generator_plain.velt) where `E` is `never`; a value that is no generator is the cast's
+  `TypeError`. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 

@@ -1,0 +1,63 @@
+// check: no leaks
+// sigx's `useData` overloads (#4885): a key getter whose result is a tuple with a spread of a type
+// parameter, `readonly [Ref<A, R>, ...A]`, passed to an implementation that takes it as a tuple
+// with an array rest whose first element is any such function, `readonly [Ref<never, unknown>,
+// ...KeyTuple]`. Each instantiation's tuple is a view, whose first element is the one function. The
+// output is Node's.
+type Falsy = null | undefined | false | "";
+type KeyJson = string | number | boolean | null | (readonly KeyJson[]);
+type KeyTuple = readonly KeyJson[];
+type KeyValue = string | KeyTuple;
+
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+
+function isRef(v: unknown): v is Ref {
+  return typeof v === "function" && typeof (v as { __key?: unknown }).__key === "string";
+}
+
+function last(k: KeyTuple | readonly [Ref<never, unknown>, ...KeyTuple]): string {
+  const e = k[k.length - 1];
+  return typeof e === "number" ? "to " + e : typeof e;
+}
+function useData<R>(fn: Ref<[], R>): string;
+function useData<A extends KeyTuple, R>(key: () => (readonly [Ref<A, R>, ...A]) | Falsy): string;
+function useData(key: string): string;
+function useData(
+  keyArg: string | (() => KeyValue | (readonly [Ref<never, unknown>, ...KeyTuple]) | Falsy) | Ref<[], unknown>,
+): string {
+  if (isRef(keyArg)) {
+    return "ref " + keyArg.__key;
+  }
+  if (typeof keyArg === "string") {
+    return "str " + keyArg;
+  }
+  const k = keyArg();
+  if (!k) {
+    return "getter falsy";
+  }
+  if (typeof k === "string") {
+    return "getter of " + k;
+  }
+  const first = k[0];
+  const named = typeof first === "function" ? "of " + first.__key + " " : "";
+  return "getter " + named + k.length + " " + last(k);
+}
+
+const votes = (() => 3) as Ref<[], number>;
+votes.__key = "votes";
+const byId = ((id: number) => id * 2) as Ref<[number], number>;
+byId.__key = "byId";
+console.log(useData(votes));
+console.log(useData("plain"));
+console.log(useData(() => [byId, 7] as const));
+console.log(useData(() => false as const));
+let id = 8;
+const byName = ((name: string, page: number) => name + page) as Ref<[string, number], string>;
+byName.__key = "byName";
+console.log(useData(() => [byId, id] as const));
+id = 9;
+console.log(useData(() => (id > 8 ? ([byName, "a", id] as const) : null)));
+console.log(useData(() => [votes] as const));

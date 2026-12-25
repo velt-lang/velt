@@ -410,7 +410,20 @@ impl FnCx<'_, '_> {
                 "preventExtensions",
             ];
             if changes.contains(&name) {
-                self.note_dynamic_write("", span);
+                // `Reflect.set(o, "k", v)` writes that field, any other one the call may name. (A
+                // delete needs no room for its key in the object: as one of any key.)
+                let key = match args {
+                    [o, k, _] if name == "set" && !matches!(o.kind, ast::ExprKind::Spread(_)) => {
+                        match &k.kind {
+                            ast::ExprKind::Lit(ast::Lit::Str(k)) => k.as_str(),
+                            _ => "",
+                        }
+                    }
+                    _ => "",
+                };
+                let unknown = key.is_empty() && !self.cx.scopes[self.module].is_std;
+                self.note_dynamic_write(key, span);
+                self.cx.object_impls.views.unknown_keys |= unknown;
             }
         }
     }

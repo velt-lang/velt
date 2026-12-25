@@ -57,7 +57,10 @@ impl FnCx<'_, '_> {
     /// one of theirs is an `any`: another type than theirs, or the `any` of a call through `any`.
     /// What a trap throws in a comparator still ends the process: a sort whose comparator may
     /// throw takes more than twice the instructions, and any that reads a field may.
-    pub(super) fn sort_cmp_throws(&mut self, span: Span, err: TyId) {
+    ///
+    /// True when this check is dropped for the next one, which gets no adapter: std's code of
+    /// one loads the executor, which would stay in a program that runs nothing on it.
+    pub(super) fn sort_cmp_throws(&mut self, span: Span, err: TyId) -> bool {
         let any = self.cx.any_type();
         let traps = self.trap_errors();
         let theirs = traps.map(|t| self.cx.error_members(t)).unwrap_or_default();
@@ -66,9 +69,7 @@ impl FnCx<'_, '_> {
             true => self.cx.any_calls_now(),
             false => !theirs.contains(&m),
         });
-        if own {
-            self.cx.throwing_sort_found(span);
-        }
+        own && self.cx.throwing_sort_found(span)
     }
 
     /// Does a closure checked against function type `exp`, of errors `throws`, keep what the `get`
@@ -134,6 +135,9 @@ impl FnCx<'_, '_> {
         exp: TyId,
         err: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
+        if self.sort_cmp_throws(h.span, err) {
+            return Ok(hir::Expr { ty: exp, ..h });
+        }
         let TyKind::FnPtr {
             params, rest, ret, ..
         } = self.cx.ty.kind(exp).clone()

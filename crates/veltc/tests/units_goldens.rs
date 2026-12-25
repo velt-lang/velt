@@ -158,6 +158,13 @@ fn std_dispatches_over_the_program_s_classes() {
     ]);
 }
 
+/// A std body with a `catch` that only the program's generated code reaches (`ownToJSON` of
+/// `JSON.stringify`) asks what the functions it calls throw for the program (`glue::before_throws`).
+#[test]
+fn a_catch_generated_code_reaches_has_the_program_s_errors() {
+    run_by_units(&["lang/proxy_throws_reason_one"]);
+}
+
 /// std's calls through an interface the program implements reject with what the program's
 /// implementations throw: a `Promise<T, E>` std's unit typed without those is typed again.
 #[test]
@@ -348,6 +355,24 @@ fn std_s_types_are_not_the_program_s() {
     ]);
 }
 
+/// A generator's `toArray()` is the `IteratorHelper`'s of std, which a check by units has from the
+/// start and loads for nothing (#6458).
+#[test]
+fn a_generator_s_to_array_alone_is_found() {
+    run_by_units(&["lang/generator_to_array_alone"]);
+}
+
+/// std's members that a program's class inherits and implements an interface with keep their modes
+/// beside std's frozen unit (`units::raised`, `Ctx::fix_modes`): the unit is not written.
+#[test]
+fn a_class_implements_an_interface_with_std_s_members() {
+    run_by_units(&[
+        "lang/iface_inherited_std_members",
+        "std/error_own_keys",
+        "std/set_map_return_this",
+    ]);
+}
+
 /// The passes over a unit's bodies run on std's bodies checked again for the program: without
 /// the moves of one, an object's rest was freed twice. (The second golden's std unit is loaded
 /// from disk, as the first one's check left it.)
@@ -363,7 +388,8 @@ fn a_std_class_s_override_throws() {
 }
 
 /// The errors of each of `goldens` (paths below tests/golden) by units are a whole-program
-/// check's, with their notes and in their order.
+/// check's, with their notes and in their order: of the check that makes std's unit and of one
+/// that loads it from disk, which has only what the unit saves.
 fn errors_by_units(goldens: &[&str]) {
     let dir = test_dir::TestDir::new();
     for g in goldens {
@@ -387,7 +413,8 @@ fn errors_by_units(goldens: &[&str]) {
         };
         let whole = check(false);
         assert_ne!(whole.0, Some(0), "{g} has errors");
-        assert_eq!(check(true), whole, "{g}");
+        assert_eq!(check(true), whole, "{g}, std's unit made");
+        assert_eq!(check(true), whole, "{g}, std's unit from disk");
     }
 }
 

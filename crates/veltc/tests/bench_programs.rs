@@ -1,9 +1,10 @@
 //! The benchmark programs keep compiling: every `bench/**/*.velt` goes through parse, sema,
 //! lowering and VIR verification (no codegen or linking, so the set checks in seconds).
 //!
-//! A program inside a package (a directory with `package.velt`: the server and database benchmarks
-//! depend on the repository's packages by path) is compiled with that package's
-//! dependencies, which builds a native package's library the first time.
+//! A program inside a package (a directory with `package.velt`: the server benchmarks depend on the
+//! repository's packages by path) is compiled with that package's dependencies. Those that depend
+//! on the database packages (github.com/velt-lang/db, by git) are checked by an ignored test, which
+//! the nightly runs: it fetches them, and no pull request's test needs the network.
 //!
 //! Nothing else builds `bench/`, so a change to the standard library or the checker that breaks
 //! a benchmark (a driver function gaining an error type, say) would otherwise go unnoticed until
@@ -16,6 +17,7 @@
 //! weak-capable type has one).
 
 mod no_window;
+mod velt_cli;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -63,6 +65,15 @@ fn other_os_only(path: &Path) -> bool {
             .any(|names| names.split_whitespace().any(|n| n == what))
     };
     (wants("unix") && cfg!(windows)) || (wants("windows") && !cfg!(windows))
+}
+
+/// Whether the package `path` is in has a dependency from git, which has to be fetched.
+fn fetches_packages(path: &Path) -> bool {
+    (path.parent().and_then(vpm::manifest::find_package_root)).is_some_and(|root| {
+        let manifest = vpm::manifest::Manifest::from_dir(&root).expect("package.velt");
+        (manifest.dependencies.values())
+            .any(|d| matches!(d, vpm::manifest::Dependency::Detailed(d) if d.git.is_some()))
+    })
 }
 
 /// The dependencies of the package `path` is in (none outside a package), for this machine: all
@@ -242,7 +253,8 @@ fn the_showcase_s_report_passes_its_tests() {
 #[test]
 fn bench_programs_compile() {
     let root = &root();
-    let all = programs(&root.join("bench"));
+    let mut all = programs(&root.join("bench"));
+    all.retain(|p| !fetches_packages(p));
     assert!(!all.is_empty(), "no programs under bench/");
     let failures: Vec<String> = std::thread::scope(|scope| {
         let workers: Vec<_> = all
@@ -266,6 +278,62 @@ fn bench_programs_compile() {
     });
     println!("bench: {} programs checked", all.len());
     assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+/// The benchmarks on the database packages (bench/web, bench/chat, bench/feed) check with the
+/// packages their lock files pin, fetched by `velt`, and all of them pin one commit, which
+/// bench/velt_db.sh takes too.
+#[test]
+#[ignore = "fetches github.com/velt-lang/db: the nightly run has it"]
+fn bench_programs_with_fetched_packages_compile() {
+    let mut all = programs(&root().join("bench"));
+    all.retain(|p| fetches_packages(p));
+    assert!(!all.is_empty(), "no benchmark depends on a package by git");
+    let home = tempfile::tempdir().unwrap();
+    let mut failures = vec![];
+    for program in &all {
+        let out = velt_cli::command()
+            .args(["check", "--locked"])
+            .arg(program.file_name().unwrap())
+            .current_dir(program.parent().unwrap())
+            .env("VELT_HOME", home.path())
+            .env("VELT_NATIVE_FROM_SOURCE", "1")
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("run velt check");
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            failures.push(format!("{}:\n{said}", program.display()));
+        }
+    }
+    println!(
+        "bench: {} programs with fetched packages checked",
+        all.len()
+    );
+    assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+/// The benchmarks on the database packages use one commit of velt-lang/db, so that their numbers
+/// and those of its own benchmarks (bench/velt_db.sh) are of the same packages.
+#[test]
+fn the_database_packages_are_pinned_to_one_commit() {
+    let bench = root().join("bench");
+    let mut pins = vec![];
+    for manifest in ["web", "chat/velt", "feed/velt"].map(|d| bench.join(d).join("package.velt")) {
+        let text = std::fs::read_to_string(&manifest).expect("package.velt");
+        let rev = (text.split("rev: \"").nth(1)).and_then(|r| r.split('"').next());
+        let rev = rev.unwrap_or_else(|| panic!("{}: no pinned commit", manifest.display()));
+        assert_eq!(rev.len(), 40, "{}: {rev}", manifest.display());
+        let lock = std::fs::read_to_string(manifest.with_file_name("velt.lock.json")).unwrap();
+        assert!(
+            lock.contains(&format!("#{rev}\"")),
+            "{}: velt.lock.json has another commit",
+            manifest.display()
+        );
+        pins.push(rev.to_string());
+    }
+    pins.dedup();
+    assert_eq!(pins.len(), 1, "{pins:?}");
 }
 
 /// The public std modules under `dir` (`std/` paths without `/index.velt`, as `velt/` names

@@ -1,7 +1,5 @@
-// todo-api: a JSON REST API over a todo list persisted to a JSON file or a SQLite database,
-// picked by the file name (see README.md).
+// todo-api: a JSON REST API over a todo list persisted to a JSON file (see README.md).
 //   PORT=8090 TODO_DB=todos.json velt run
-//   PORT=8090 TODO_DB=todos.sqlite velt run
 import { startServer } from "./server";
 
 async function main() {

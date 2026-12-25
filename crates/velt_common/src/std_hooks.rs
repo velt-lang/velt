@@ -437,6 +437,7 @@ with_outside_hooks! {
     /// gives it back unpolled, `(fut, report_drop)`; whether a combinator handled the boxed promise
     /// whose state is at `(state)` (velt_vir `async_fn/widen.rs`, #4158).
     sched_wrapped => lang_hooks_sched_share_alias, "schedWrapped", sig((usize, usize) -> void), lowered, prebuilt;
+    sched_converts => lang_hooks_sched_share_alias, "schedConverts", sig((usize, usize, usize, usize) -> void), lowered, prebuilt;
     sched_given_back => lang_hooks_sched_share_alias, "schedGivenBack", sig((usize, usize) -> void), lowered, prebuilt;
     sched_box_handled => lang_hooks_sched_share_alias, "schedBoxHandled", sig((usize) -> bool), lowered, prebuilt;
     /// The `n` promises at `futs` go to a combinator, which handles them: `(futs, n, quiet_drop)`.
@@ -444,6 +445,8 @@ with_outside_hooks! {
     /// `Promise.all` over an array: `(futs, n, result_size, results, result_drop, reject)`, the
     /// join's heap future (#2944).
     sched_all => lang_hooks_sched_all, "schedAll", sig((usize, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
+    /// The join `schedAll` just made goes to another task with its inputs: whether they could.
+    sched_all_hand => lang_hooks_sched_all, "schedAllHand", sig((usize) -> bool), lowered, prebuilt;
     /// `Promise.race` and `Promise.any` over an array: `(futs, n, result_size, reject_drop,
     /// first_ok)`, the race's heap future (#2196).
     sched_race => lang_hooks_sched_race, "schedRace", sig((usize, u64, u64, usize, bool) -> usize), lowered, prebuilt;
@@ -456,6 +459,9 @@ with_outside_hooks! {
     /// The first step of an `await Promise.all([…])` compiled in place, or the place in the queue it keeps
     /// when an input settles before the others: `(cx, place, settled)`.
     sched_all_tick => lang_hooks_sched, "schedAllTick", sig((usize, u64, bool) -> u64), lowered, prebuilt;
+    /// Input `j` of such an `all` rejected before input `i`, which rejects in this poll, though its
+    /// reaction hasn't run yet: `(i, j, wraps)`.
+    sched_all_behind => lang_hooks_sched, "schedAllBehind", sig((usize, usize, bool) -> u32), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
@@ -603,8 +609,9 @@ with_outside_hooks! {
     array_view_kept => lang_hooks_array_view, "arrayViewKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// Before a change of a view's length (`push`, `pop`): the mirror of the original's length.
     array_view_sync_len => lang_hooks_array_view, "arrayViewSyncLen", sig(<A>(&mut ArrayView(A), bool) -> void), lowered;
-    /// After a write of element `i` of a view: that element written back to the original.
-    array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize) -> void), lowered;
+    /// After a write of element `i` of a view: that element written back to the original (`stored`: it
+    /// was replaced, not written into).
+    array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize, bool) -> void), lowered;
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
     array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &Fn((A, A) -> B), &Fn((B) -> bool)) -> void), lowered;
 

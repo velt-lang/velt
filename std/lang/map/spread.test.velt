@@ -62,6 +62,23 @@ describe("a map whose keys pile up", () => {
     }
   });
 
+  it("draws one by which numbers among strings spread, whichever came last", () => {
+    // Of any secrets, less than a half would do: not twenty in a row.
+    for (let r = 0; r < 20; r++) {
+      const m = piling<unknown, i64>();
+      if (r % 2 == 0) {
+        // The map looks every 128 entries: at a string then, else at a number.
+        m.set(null, -1);
+      }
+      for (let i: i64 = 0; i < 600; i++) {
+        m.set(`k${i}`, i);
+        m.set(i as number, i);
+      }
+      expect(m.secret == 1).toBe(false);
+      expect(stepsSpread(m.secret)).toBe(true);
+    }
+  });
+
   it("does so with string keys, looked up by their bytes too", () => {
     const m = piling<string, i64>();
     for (let i: i64 = 0; i < 5000; i++) {
@@ -271,6 +288,83 @@ async function promiseOf(n: number): Promise<number> {
   return n;
 }
 
+interface Named {
+  hi(): string;
+}
+
+class Person implements Named {
+  constructor(readonly id: i64) {}
+  hi(): string {
+    return `hi ${this.id}`;
+  }
+}
+
+struct Point implements Named {
+  x: i64;
+  tag: string;
+  hi(): string {
+    return this.tag;
+  }
+}
+
+/** How many of 600 keys walks find in a map that has a secret, after a third of them were deleted. */
+function walked<K>(key: (i: i64) => K): string {
+  const keys: K[] = [];
+  const m = piling<K, i64 | null>();
+  for (let i: i64 = 0; i < 600; i++) {
+    keys.push(key(i));
+    m.set(keys[i as usize], null);
+  }
+  for (let i: usize = 1; i < 600; i += 3) {
+    m.delete(keys[i]);
+  }
+  let each = 0;
+  m.forEach((_, k) => {
+    each += m.has(k) ? 1 : 0;
+  });
+  let loop = 0;
+  for (const [k, v] of m) {
+    loop += m.has(k) && v == null ? 1 : 0;
+  }
+  // The newest 128 entries are deleted ones, all but the last, when the map looks at them.
+  for (let i: usize = 0; i < 600; i++) {
+    m.set(keys[i], 1);
+    if (i % 3 == 1 && i > 1) {
+      m.delete(keys[i - 3]);
+    }
+  }
+  let last = 0;
+  m.forEach((_, k) => {
+    last += m.has(k) ? 1 : 0;
+  });
+  return `${each} ${loop} ${last == m.size as number}`;
+}
+
+describe("a map with a secret and deleted keys", () => {
+  it("reads none of them, whatever the keys are", () => {
+    const right = "400 400 true";
+    expect(walked<string>((i) => `a key of some length ${i}`)).toBe(right);
+    expect(walked<string | null>((i) => i == 4 ? null : `k${i}`)).toBe(right);
+    expect(walked<string | i64>((i) => i % 2 == 0 ? `k${i}` : i)).toBe(right);
+    expect(
+      walked<Person | string | i64[]>((i) => [new Person(i), `k${i}`, [i]][(i % 3) as usize]),
+    ).toBe(right);
+    expect(walked<unknown>((i) => i % 2 == 0 ? `k${i}` : new Person(i))).toBe(right);
+    expect(walked<any>((i) => i % 2 == 0 ? (i as number) : [i])).toBe(right);
+    expect(walked<Person>((i) => new Person(i))).toBe(right);
+    expect(
+      walked<Named>((i) => i % 2 == 0 ? new Person(i) : ({ x: i, tag: `t${i}` } as Point)),
+    ).toBe(right);
+    expect(walked<Point>((i) => ({ x: i, tag: `t${i}` } as Point))).toBe(right);
+    expect(walked<[string, any]>((i) => [`k${i}`, i as number])).toBe(right);
+    expect(walked<() => i64>((i) => () => i)).toBe(right);
+    expect(walked<Promise<number>>((i) => promiseOf(i as number))).toBe(right);
+    expect(walked<Promise<number> | string>((i) => i % 2 == 0 ? promiseOf(1) : `k${i}`)).toBe(
+      right,
+    );
+  });
+});
+
 describe("a map with a secret given to a task", () => {
   it("finds its promises there", async () => {
     const m = piling<string | Promise<number>, i64 | null>();
@@ -279,6 +373,66 @@ describe("a map with a secret given to a task", () => {
     }
     expect(m.shift >= SPREAD).toBe(true);
     expect(await spawn(foundOf(m))).toBe("600 300 300");
+  });
+});
+
+/** `m`, empty, with keys placed by `secret`: once `add` put 5,000 in, it has another and no heaps. */
+function drawsAnother<K>(m: Map<K, i64>, secret: u64, add: (m: Map<K, i64>, i: i64) => void) {
+  m.secret = secret;
+  m.shift |= SPREAD;
+  for (let i: i64 = 0; i < 5000; i++) {
+    add(m, i);
+  }
+  expect(m.secret == secret).toBe(false);
+  expect(m.size).toBe(5000);
+  expect(displacement(m)).toBeLessThan(20);
+}
+
+describe("a map whose secret puts its keys in heaps", () => {
+  // By these secrets the keys lie 21 to 25 slots from home on average, in runs of 50 to 180: too
+  // short for the look at one run.
+  it("draws another for strings", () => {
+    for (const secret of [35873216010437761, 290977352879872879] as u64[]) {
+      const m = new Map<string, i64>();
+      drawsAnother(m, secret, (m, i) => m.set(`k${i}`, i));
+      expect([m.get("k7"), m.get("k4999"), m.get("k5000") ?? -1]).toEqual([7, 4999, -1]);
+    }
+  });
+
+  it("draws another for numbers, in a map that may have strings too", () => {
+    for (const secret of [12948195652358847061, 17533538644995381099] as u64[]) {
+      const m = new Map<unknown, i64>();
+      drawsAnother(m, secret, (m, i) => m.set(i as number, i));
+      expect([m.get(7), m.get(4999), m.get(5000) ?? -1]).toEqual([7, 4999, -1]);
+    }
+  });
+
+  it("draws another in a map of numbers", () => {
+    for (const secret of [12948195652358847061, 17533538644995381099] as u64[]) {
+      const m = new Map<i64, i64>();
+      drawsAnother(m, secret, (m, i) => m.set(i, i));
+      expect([m.get(7), m.get(4999), m.get(5000) ?? -1]).toEqual([7, 4999, -1]);
+    }
+  });
+});
+
+describe("the count of secrets a map drew", () => {
+  it("stops at 31, below a record's marks", () => {
+    const secret: u64 = 12948195652358847061;
+    for (const [before, after] of [
+      [0, 1],
+      [30, 31],
+      [31, 31],
+    ] as [u64, u64][]) {
+      const m = new Map<unknown, i64>();
+      m.edits = before << 56;
+      drawsAnother(m, secret, (m, i) => m.set(i as number, i));
+      expect(m.edits >> 56).toBe(after);
+      const n = new Map<i64, i64>();
+      n.edits = before << 56;
+      drawsAnother(n, secret, (n, i) => n.set(i, i));
+      expect(n.edits >> 56).toBe(after);
+    }
   });
 });
 

@@ -315,7 +315,14 @@ impl FnCx<'_, '_> {
             Err(h) => h,
         };
         if self.cx.dynamic(h.ty).is_some() || self.cx.dynamic(exp).is_some() {
-            return self.coerce_dynamic(h, exp, self.adapting);
+            // The object a dynamic value holds, given where an object type is expected.
+            let from_dynamic = self.cx.dynamic(h.ty).is_some();
+            let out = self.coerce_dynamic(h, exp, self.adapting)?;
+            if from_dynamic {
+                self.note_given_fill(exp);
+                self.note_given_view(&out);
+            }
+            return Ok(out);
         }
         // `Record<string, any>` as a `Record<string, unknown>` (or back), also in arrays,
         // nullables, maps and function types: the same value (`Ctx::same_but_any_unknown`).
@@ -324,15 +331,15 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        // Types that name themselves, one but for their names: the same value.
+        if self.cx.one_recursive(h.ty, exp) {
+            let span = h.span;
+            return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
+        }
         // Two forms of one anonymous object type (a generic shape at concrete arguments and the
         // written shape, crate::anon): the same values, so only the type changes.
-        if self.cx.canon(h.ty) == self.cx.canon(exp) {
-            let mut h = h;
-            h.ty = exp;
-            return Ok(h);
-        }
-        // `T & object` and `T` at a `T extends object` (crate::intersections).
-        if self.same_under_bounds(h.ty, exp) {
+        // So are `T & object` and `T` at a `T extends object` (crate::intersections).
+        if self.cx.canon(h.ty) == self.cx.canon(exp) || self.same_under_bounds(h.ty, exp) {
             let mut h = h;
             h.ty = exp;
             return Ok(h);
@@ -376,7 +383,6 @@ impl FnCx<'_, '_> {
                 // Refused only for what typed proxies' traps throw: inside an adapter whose
                 // trap errors end the process as uncaught (`proxy_trap_adapt`).
                 if let Some(err) = self.trap_errors_only(h.ty, exp) {
-                    self.sort_cmp_throws(h.span, err);
                     return self.adapt_trap_uncaught(h, exp, err);
                 }
                 self.proxy_fn_refused(&h);

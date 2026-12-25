@@ -1,0 +1,76 @@
+// check: no leaks
+// What a class's getter or setter throws, read or written on a proxy typed as the class, goes to the
+// `catch` around it, as on the object itself: one that always throws, and one that may, in a function too.
+class F {
+  x: number = 1;
+  set v(n: number) {
+    throw new RangeError("t");
+  }
+  get w(): number {
+    throw new RangeError("g");
+  }
+  get some(): number {
+    if (this.x > 0) {
+      throw new TypeError("some " + this.x);
+    }
+    return 0;
+  }
+  set some(n: number) {
+    if (n > 1) {
+      throw new TypeError("set " + n);
+    }
+    this.x = n;
+  }
+}
+
+const p: any = new Proxy(new F() as any, {
+  get(t: any, k: any, r: any): any {
+    return Reflect.get(t, k, r);
+  },
+  set(t: any, k: any, v: any, r: any): boolean {
+    return Reflect.set(t, k, v, r);
+  },
+});
+const q = p as F;
+try {
+  q.v = 2;
+} catch (e) {
+  console.log("caught", (e as Error).name);
+}
+try {
+  console.log(q.w);
+} catch (e) {
+  console.log("caught", (e as Error).name);
+}
+
+function put(f: F): void {
+  try {
+    f.v = 2;
+  } catch (e) {
+    console.log("in put", (e as Error).message);
+  }
+}
+
+function get(f: F): void {
+  try {
+    console.log(f.w);
+  } catch (e) {
+    console.log("in get", (e as Error).message);
+  }
+}
+
+put(q);
+put(new F());
+get(q);
+get(new F());
+q.some = 1;
+try {
+  q.some = 2;
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  console.log(q.some);
+} catch (e) {
+  console.log((e as Error).message);
+}

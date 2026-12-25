@@ -105,6 +105,17 @@ export class ForeignLoop {
   }
 
   /**
+   * `polls()` in smaller steps: it also grows for what runs inside one poll of a task, by one or
+   * more for each timer that fires, each reaction of a promise and each microtask (these count once
+   * they are queued). A loop that knows how much its own event adds sees by it that one of these ran
+   * too, also in the same poll. The task's own function going on is part of the poll, and not
+   * counted by itself: a message for it beside the event's adds nothing.
+   */
+  static steps(): i64 {
+    return fl.steps();
+  }
+
+  /**
    * A descriptor a foreign loop may watch instead of a wake: readable when the first thread has
    * something to run (a socket of its tasks, another thread's wake). -1 where there is none
    * (Linux and macOS have one).

@@ -112,6 +112,9 @@ pub(super) enum Work {
     /// `(state: ptr) -> u32`: close a generator instance for `return()` and report how
     /// (async_fn/generator.rs `build_gen_return`).
     GenReturn(DefId, Vec<TyId>),
+    /// `(state: ptr, out: ptr)`: the error a generator instance threw, from its result slot, as
+    /// an `any` (async_fn/gen_error.rs).
+    GenError(DefId, Vec<TyId>),
     /// Poll / drop of the promise-value wrapper of a throwing async function (async_fn/value.rs).
     ValuePoll(DefId, Vec<TyId>),
     ValueDrop(DefId, Vec<TyId>),
@@ -202,6 +205,7 @@ impl Cx<'_> {
             | Work::AsyncCloseStart(def, _)
             | Work::GenThrow(def, _)
             | Work::GenReturn(def, _)
+            | Work::GenError(def, _)
             | Work::ValuePoll(def, _)
             | Work::ValueDrop(def, _)
             | Work::GenNew(def, _)

@@ -1,0 +1,156 @@
+{ a: 1, b: 'two', c: [ 'x', 'y' ], d: { x: 4 }, e: 5 } 5
+a RangeError read a 1
+b RangeError read b 2
+c RangeError read c 3
+d RangeError read d 4
+e RangeError read e 5
+at 0
+  dispose d
+  dispose c
+  dispose loop7
+  dispose loop8
+  dispose loop9
+  dispose f
+  finally
+  dispose g
+  dispose b
+  dispose a
+s1,s2,s3,s4,s5s6,s7s17,s9s19,s11,s12ab
+at 1
+  dispose a
+threw step 1
+at 2
+  dispose b
+  dispose a
+threw step 2
+at 3
+  dispose b
+  dispose a
+threw step 3
+at 4
+  dispose c
+  dispose loop7
+  dispose loop8
+  dispose loop9
+  dispose f
+  finally
+  dispose g
+  dispose b
+  dispose a
+s1,s2,s3,caught step 4,s7s17,s9s19,s11,s12ab
+at 5
+  dispose d
+  dispose c
+  dispose loop7
+  dispose loop8
+  dispose loop9
+  dispose f
+  finally
+  dispose g
+  dispose b
+  dispose a
+s1,s2,s3,s4,caught step 5,s7s17,s9s19,s11,s12ab
+at 6
+  dispose d
+  dispose c
+  dispose loop7
+  dispose loop8
+  dispose loop9
+  dispose f
+  finally
+  dispose g
+  dispose b
+  dispose a
+s1,s2,s3,s4,caught step 6,s7s17,s9s19,s11,s12ab
+at 7
+  dispose d
+  dispose c
+  dispose loop7
+  dispose b
+  dispose a
+threw step 7
+at 8
+  dispose d
+  dispose c
+  dispose loop7
+  dispose loop8
+  dispose b
+  dispose a
+threw step 8
+at 9
+  dispose d
+  dispose c
+  dispose loop7
+  dispose loop8
+  dispose loop9
+  dispose b
+  dispose a
+threw step 9
+at 11
+  dispose d
+  dispose c
+  dispose loop7
+  dispose loop8
+  dispose loop9
+  dispose f
+  finally
+  dispose g
+  dispose b
+  dispose a
+threw step 11
+at 12
+  dispose d
+  dispose c
+  dispose loop7
+  dispose loop8
+  dispose loop9
+  dispose f
+  finally
+  dispose g
+  dispose b
+  dispose a
+threw step 12
+at 17
+  dispose d
+  dispose c
+  dispose loop7
+  dispose b
+  dispose a
+threw step 17
+at 19
+  dispose d
+  dispose c
+  dispose loop7
+  dispose loop8
+  dispose loop9
+  dispose b
+  dispose a
+threw step 19
+s1
+s2s3
+  dispose gen b
+  dispose gen a
+  dispose gen a
+generator threw step 1
+s1
+  dispose gen b
+  dispose gen a
+generator threw step 2
+s1
+  dispose gen b
+  dispose gen a
+generator threw step 3
+  dispose async b
+  dispose async a
+s1 s2 s3 s4async aasync b
+  dispose async a
+rejected step 1
+  dispose async b
+  dispose async a
+rejected step 2
+  dispose async b
+  dispose async a
+rejected step 3
+  dispose async b
+  dispose async a
+rejected step 4
