@@ -342,7 +342,8 @@ pub(crate) struct Signature {
     /// The same as the types tell it ([`Ctx::wrappers_by`]).
     wrappers: Vec<(Span, Option<Span>)>,
     /// Of a variable: kept in the module state, or evaluated where it is used, and then its
-    /// value, which the code that uses it holds a copy of.
+    /// value, which the code that uses it holds a copy of. (But for one that is made: that code
+    /// calls the function that makes it, `hir::is_made`.)
     stored: bool,
     value: Option<u64>,
     /// Whether a variable's value is of a widening literal type (`Ctx::widening_values`).
@@ -430,6 +431,12 @@ pub(crate) fn same_source<'c>(
     })
 }
 
+/// Is this variable's value made by a function of its own (`hir::is_made`; a static atomic is a
+/// word of the program's data)?
+fn made(cx: &Ctx, init: Option<&crate::hir::Expr>) -> bool {
+    init.is_some_and(|e| crate::hir::is_made(e) && !crate::body::expr::static_atomic_init(cx, e))
+}
+
 /// The hash of a variable's value, without where its expressions end: a function literal in it is a
 /// function of its own (its closure's), whose length moves the end of what it is in.
 fn value_of(init: Option<&crate::hir::Expr>) -> u64 {
@@ -464,7 +471,7 @@ pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
             wraps: Default::default(),
             wrappers: vec![],
             stored: g.stored,
-            value: (!g.stored).then(|| value_of(g.init.as_ref())),
+            value: (!g.stored && !made(cx, g.init.as_ref())).then(|| value_of(g.init.as_ref())),
             widening: (g.src.init).and_then(|e| cx.widening_values.get(&e.span).copied()),
             closures: vec![],
         },

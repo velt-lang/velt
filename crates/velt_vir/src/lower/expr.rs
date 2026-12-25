@@ -332,6 +332,9 @@ impl FnLower<'_, '_> {
         if let Some(p) = self.static_atomic(d) {
             return Operand::Copy(p);
         }
+        if self.cx.is_constant_fn(g) {
+            return self.call_constant(d, g);
+        }
         let saved = std::mem::take(&mut self.targs);
         let v = self.consume(&g.init);
         self.targs = saved;
