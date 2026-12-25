@@ -306,7 +306,7 @@ fn a_function_that_hands_the_lock_to_the_tasks_is_left_alone() {
 fn forgets_after(p: &Program, callee: &Callee) -> bool {
     let f = &p.funcs[0];
     let forgets = |b: BlockId| match f.blocks[b.0 as usize].stmts.first() {
-        Some(Stmt::Assign(to, Rvalue::Use(Operand::Const(Const::Int(0), U64)))) => {
+        Some(Stmt::Assign(to, Rvalue::Use(Operand::Const(Const::ZERO, U64)))) => {
             f.locals[to.local.0 as usize].name.as_deref() == Some("ms.checked")
         }
         _ => false,
@@ -380,18 +380,14 @@ fn a_lookup_after_an_indirect_call_in_a_program_with_a_foreign_loop_asks_again()
     ));
     let mut hb = FuncBuilder::internal(&name, &[], I64);
     let b = hb.block();
-    hb.ret(b, Operand::Const(Const::Int(0), I64));
+    hb.ret(b, Operand::Const(Const::int(0), I64));
     let run_ready = env.pb.add(hb.finish());
     let mut fb = FuncBuilder::export("main", &[I64], I64);
     let (p, q, r) = (fb.local(Ptr), fb.local(Ptr), fb.local(I64));
     let b = fb.block();
     let b = env.lookup(&mut fb, b, 0, p);
-    let target = Operand::Const(Const::Int(0), Ptr);
-    let callee = Callee::Ptr {
-        target,
-        params: vec![],
-        ret: Unit,
-    };
+    let target = Operand::Const(Const::int(0), Ptr);
+    let callee = Callee::ptr(target, vec![], Unit);
     let b = fb.call(b, callee.clone(), vec![], None);
     let b = env.lookup(&mut fb, b, 0, q);
     fb.push(

@@ -322,11 +322,7 @@ impl Gen<'_> {
             .assign(self.cur, slot, bin(BinOp::PtrAdd, base, offset));
         self.fb
             .assign(self.cur, fp, Rvalue::Use(copy_place(deref(slot, Ptr))));
-        let callee = Callee::Ptr {
-            target: copy_local(fp),
-            params: vec![I64, I64],
-            ret: I64,
-        };
+        let callee = Callee::ptr(copy_local(fp), vec![I64, I64], I64);
         let (a, b) = (self.operand(I64), self.operand(I64));
         self.cur = self.fb.call(self.cur, callee, vec![a, b], Some(r));
         self.vars.push((r, I64));

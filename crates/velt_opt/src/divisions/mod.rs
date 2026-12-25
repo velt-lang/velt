@@ -59,8 +59,8 @@ pub(crate) fn run(func: &mut Function) -> bool {
 fn candidate(s: &Stmt) -> Option<(BinOp, &Operand, i128, Ty)> {
     match s {
         Stmt::Assign(_, Rvalue::Binary(op @ (BinOp::Div | BinOp::Rem), x, c)) => match c {
-            Operand::Const(Const::Int(c), ty) if ty.is_signed() && *c > 1 => {
-                Some((*op, x, *c, *ty))
+            Operand::Const(Const::Int(c), ty) if ty.is_signed() && c.get() > 1 => {
+                Some((*op, x, c.get(), *ty))
             }
             _ => None,
         },
@@ -136,16 +136,18 @@ fn cheaper(s: Stmt, proof: Proof, temp: Option<Local>) -> Vec<Stmt> {
     let Stmt::Assign(dst, Rvalue::Binary(op, x, Operand::Const(Const::Int(c), ty))) = s else {
         return vec![s];
     };
-    let int = |v: i128| Operand::Const(Const::Int(v), ty);
-    let k = i128::from(c.trailing_zeros());
+    let int = |v: i128| Operand::Const(Const::int(v), ty);
+    let k = i128::from(c.get().trailing_zeros());
     let rv = match (op, proof, temp) {
         (BinOp::Div, _, None) => Rvalue::Binary(BinOp::Shr, x, int(k)),
         (BinOp::Rem, Proof::Exact, None) => Rvalue::Use(int(0)),
-        (BinOp::Rem, Proof::NonNegative, None) => Rvalue::Binary(BinOp::BitAnd, x, int(c - 1)),
+        (BinOp::Rem, Proof::NonNegative, None) => {
+            Rvalue::Binary(BinOp::BitAnd, x, int(c.get() - 1))
+        }
         (_, _, Some(t)) => {
             let u = unsigned(ty);
             let t = Place::local(t);
-            let divisor = Operand::Const(Const::Int(c), u);
+            let divisor = Operand::Const(Const::int(c.get()), u);
             let quotient = Rvalue::Binary(op, Operand::Copy(t.clone()), divisor);
             return vec![
                 Stmt::Assign(t.clone(), Rvalue::Cast(x, u)),
@@ -153,7 +155,7 @@ fn cheaper(s: Stmt, proof: Proof, temp: Option<Local>) -> Vec<Stmt> {
                 Stmt::Assign(dst, Rvalue::Cast(Operand::Copy(t), ty)),
             ];
         }
-        _ => return vec![Stmt::Assign(dst, Rvalue::Binary(op, x, int(c)))],
+        _ => return vec![Stmt::Assign(dst, Rvalue::Binary(op, x, int(c.get())))],
     };
     vec![Stmt::Assign(dst, rv)]
 }

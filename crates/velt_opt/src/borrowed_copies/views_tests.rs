@@ -416,7 +416,7 @@ fn the_demotion_tests_the_form_and_keeps_the_clone_for_other_strings() {
     assert_eq!(view.stmts.len(), 3);
     assert!(matches!(
         &view.stmts[2],
-        Stmt::Assign(_, Rvalue::Use(Operand::Const(Const::Int(0), Ty::U64)))
+        Stmt::Assign(_, Rvalue::Use(Operand::Const(Const::ZERO, Ty::U64)))
     ));
     // The other way: the clone as it was, to the same block.
     let clone = &f.blocks[els.0 as usize];

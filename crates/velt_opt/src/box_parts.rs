@@ -281,10 +281,10 @@ impl Web {
             else {
                 return None;
             };
-            if !makers.is_empty() && (web.size, web.align) != (*size, *align) {
+            if !makers.is_empty() && (web.size, web.align) != (size.get(), align.get()) {
                 return None;
             }
-            (web.size, web.align) = (*size, *align);
+            (web.size, web.align) = (size.get(), align.get());
             makers.push(b);
         }
         let param = |l: &Local| (l.0 as usize) < f.params.len();
@@ -341,7 +341,7 @@ impl Web {
                     step(s).filter(|_| known).is_some()
                 }
                 // The count of a new object.
-                Stmt::Assign(p, Rvalue::Use(Operand::Const(Const::Int(1), _)))
+                Stmt::Assign(p, Rvalue::Use(Operand::Const(Const::ONE, _)))
                     if p.proj == [Proj::Deref(Ty::U64)] =>
                 {
                     self.offsets.get(&p.local) == Some(&0)
@@ -415,7 +415,9 @@ fn step(s: &Stmt) -> Option<(Local, Local, i128)> {
     let Stmt::Assign(to, rv) = s else { return None };
     let (from, by) = match rv {
         Rvalue::Use(v) => (whole(v)?, 0),
-        Rvalue::Binary(BinOp::PtrAdd, v, Operand::Const(Const::Int(by), _)) => (whole(v)?, *by),
+        Rvalue::Binary(BinOp::PtrAdd, v, Operand::Const(Const::Int(by), _)) => {
+            (whole(v)?, by.get())
+        }
         _ => return None,
     };
     to.proj.is_empty().then_some((to.local, from, by))
@@ -459,7 +461,7 @@ fn copy(l: Local) -> Operand {
 }
 
 fn int(v: i128, ty: Ty) -> Operand {
-    Operand::Const(Const::Int(v), ty)
+    Operand::Const(Const::int(v), ty)
 }
 
 /// Adds a block, its code at `at`.

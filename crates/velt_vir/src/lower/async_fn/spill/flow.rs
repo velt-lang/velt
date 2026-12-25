@@ -121,8 +121,8 @@ pub(super) fn term_acc<'a>(t: &'a Terminator, out: &mut Vec<Acc<'a>>) {
         Terminator::Call {
             callee, args, dest, ..
         } => {
-            if let crate::vir::Callee::Ptr { target, .. } = callee {
-                operand_acc(target, out);
+            if let crate::vir::Callee::Ptr(through) = callee {
+                operand_acc(&through.target, out);
             }
             args.iter().for_each(|a| operand_acc(a, out));
             if let Some(d) = dest {

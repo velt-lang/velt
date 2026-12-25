@@ -403,37 +403,75 @@ impl Cx<'_> {
 
     /// Display names of the counted types (`VELT_DEBUG_COUNTED=1`, bench/rc_stats.ps1).
     pub(in crate::lower) fn counted_names(&self) -> Vec<String> {
-        self.names_of(&self.boxing)
+        let mut out: Vec<String> = (self.names_of(&self.boxing).into_iter())
+            .flat_map(|(kind, names)| {
+                names.into_iter().filter_map(move |n| match kind {
+                    "classes" => Some(format!("class {n}")),
+                    "types" => Some(n),
+                    "recursive" => Some(format!("{n} (recursive)")),
+                    "inside" | "moved" => Some(format!("{kind} {n}")),
+                    _ => None,
+                })
+            })
+            .collect();
+        out.sort();
+        out
     }
 
-    /// The names of the types counted in `next` and not in `before` (`VELT_LOWER_PROFILE`).
+    /// What `next` has that `before` lacks, by kind: how many, and the first [`SHOWN`] by name
+    /// (`VELT_LOWER_PROFILE`).
     pub(in crate::lower) fn found_names(
         &self,
         before: &super::Boxing,
         next: &super::Boxing,
     ) -> Vec<String> {
+        const SHOWN: usize = 20;
         let before = self.names_of(before);
-        let mut found = self.names_of(next);
-        found.retain(|n| !before.contains(n));
-        found
+        let mut out = vec![];
+        for ((kind, names), (_, had)) in self.names_of(next).into_iter().zip(before) {
+            let mut found: Vec<_> = names.into_iter().filter(|n| !had.contains(n)).collect();
+            if found.is_empty() {
+                continue;
+            }
+            found.sort();
+            let n = found.len();
+            found.truncate(SHOWN);
+            let more = if n > SHOWN { ", ..." } else { "" };
+            out.push(format!("{n} {kind}: {}{more}", found.join(", ")));
+        }
+        out
     }
 
-    /// The counted types of `boxing`, those borrowed inside one and those a transfer copies, by name.
-    fn names_of(&self, boxing: &super::Boxing) -> Vec<String> {
-        let roots = boxing.roots.all().map(|d| match self.hir.def(*d) {
-            velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
+    /// The counted types of `boxing`, those borrowed inside one, those a transfer copies and the
+    /// members' names called and written through `any`, by name.
+    fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 7] {
+        let class = |d: &DefId| match self.hir.def(*d) {
+            velt_sema::hir::Def::Adt(a) => a.name.to_string(),
             _ => "?".into(),
-        });
-        let boxes = boxing.boxes.all().map(|&t| self.type_name(t));
-        let recursive = boxing.recursive.all().map(|d| match self.hir.def(*d) {
-            velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
-            _ => "?".into(),
-        });
-        let interior = (boxing.interior.all()).map(|&t| format!("inside {}", self.type_name(t)));
-        let moved = (boxing.transferred.all()).map(|&t| format!("moved {}", self.type_name(t)));
-        let counted = roots.chain(boxes).chain(recursive);
-        let mut out: Vec<String> = counted.chain(interior).chain(moved).collect();
-        out.sort();
-        out
+        };
+        // With U+0001 in front: used in std (`Cx::std_used`).
+        let name = |n: &String| n.replace('\u{1}', "std ");
+        [
+            ("classes", boxing.roots.all().map(class).collect()),
+            (
+                "types",
+                (boxing.boxes.all()).map(|&t| self.type_name(t)).collect(),
+            ),
+            ("recursive", boxing.recursive.all().map(class).collect()),
+            (
+                "inside",
+                (boxing.interior.all())
+                    .map(|&t| self.type_name(t))
+                    .collect(),
+            ),
+            (
+                "moved",
+                (boxing.transferred.all())
+                    .map(|&t| self.type_name(t))
+                    .collect(),
+            ),
+            ("called", boxing.any_call_keys.all().map(name).collect()),
+            ("written", boxing.any_write_keys.all().map(name).collect()),
+        ]
     }
 }

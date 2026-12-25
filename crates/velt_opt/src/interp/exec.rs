@@ -157,7 +157,7 @@ impl<H: Host> Interp<'_, H> {
                 let (addr, ty) = self.place(frame, p)?;
                 Ok((self.read(addr, ty)?, ty))
             }
-            Operand::Const(Const::Int(0), Ty::V128) => Ok((Val::Bytes(vec![0; 16]), Ty::V128)),
+            Operand::Const(Const::ZERO, Ty::V128) => Ok((Val::Bytes(vec![0; 16]), Ty::V128)),
             Operand::Const(c, ty) => Ok((Val::Scalar(self.constant(c, *ty)?), *ty)),
         }
     }
@@ -171,7 +171,7 @@ impl<H: Host> Interp<'_, H> {
 
     fn constant(&self, c: &Const, ty: Ty) -> Result<u64, Trap> {
         Ok(match c {
-            Const::Int(v) => scalar::int_const(*v, ty),
+            Const::Int(v) => scalar::int_const(v.get(), ty),
             Const::Float(x) => scalar::float_const(*x, ty),
             Const::Bool(b) => u64::from(*b),
             Const::Unit => 0,
@@ -395,11 +395,8 @@ impl<H: Host> Interp<'_, H> {
                 Ok((self.call_func(*id, args)?, ret))
             }
             Callee::Extern(id) => self.call_extern(*id, args),
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 let (addr, _) = self.scalar(frame, target)?;
                 let program = self.program;
                 let matches = |p: &[Ty], r: Ty| p == params.as_slice() && r == *ret;

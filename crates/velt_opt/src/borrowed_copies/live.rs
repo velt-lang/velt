@@ -288,7 +288,7 @@ impl Cx<'_> {
                             }
                             _ => false,
                         };
-                        let target = matches!(callee, Callee::Ptr { .. });
+                        let target = matches!(callee, Callee::Ptr(_));
                         return target || args.iter().any(leads);
                     }
                     true

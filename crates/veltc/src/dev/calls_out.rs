@@ -190,7 +190,7 @@ mod tests {
         let mut main = vir::Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Export);
         main.blocks = vec![BasicBlock {
             stmts: vec![],
-            term: vir::Terminator::Return(Operand::Const(Const::Int(0), Ty::I32)),
+            term: vir::Terminator::Return(Operand::Const(Const::int(0), Ty::I32)),
         }];
         let funcs = vec![
             forward(HOOKS[0], vec![Ty::U32, Ty::Ptr], 0, 0),

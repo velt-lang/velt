@@ -12,6 +12,7 @@ use super::jit::run_keeping;
 use super::objects::TARGETS;
 use super::{programs, static_atomic};
 use crate::{emit_object_keeping, Code, CodeTarget, CodegenOptions, KeptCode};
+use crate::{CodeLines, CodePosition, Extent, Hole, Placed, TypeName};
 
 /// Kept code by function symbol. A static's name is its number.
 #[derive(Default)]
@@ -20,6 +21,8 @@ pub(super) struct Store {
     has: BTreeMap<String, Code>,
     /// The program's function symbols.
     symbols: Vec<String>,
+    /// Where they are: as far as their own lines go.
+    pub(super) extents: Vec<Option<Extent>>,
     /// Whether statics whose address counts have a name.
     names: bool,
     made: Mutex<BTreeMap<String, Result<Code, String>>>,
@@ -30,6 +33,7 @@ impl Store {
         Store {
             has,
             symbols: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
+            extents: program.funcs.iter().map(extent).collect(),
             names: true,
             made: Mutex::default(),
         }
@@ -37,18 +41,34 @@ impl Store {
 
     pub(super) fn made(self) -> BTreeMap<String, Code> {
         let made = self.made.into_inner().unwrap();
-        (made.into_iter())
-            .map(|(name, code)| match code {
-                Ok(code) => (name, code),
-                Err(why) => panic!("`{name}` can't be kept: {why}"),
-            })
-            .collect()
+        let made = made.into_iter().map(|(name, code)| match code {
+            Ok(code) => (name, code),
+            Err(why) => panic!("`{name}` can't be kept: {why}"),
+        });
+        made.collect()
     }
+}
+
+/// The definition of `f`: from its first place to the last line it has in that file.
+fn extent(f: &Function) -> Option<Extent> {
+    let start = f.first_loc()?;
+    let vars = f.locals.iter().filter_map(|l| Some(l.debug.as_ref()?.decl));
+    let locs = f.locs.iter().flatten().flatten().copied().chain(vars);
+    let own = locs.filter(|l| l.file == start.file).map(|l| l.line);
+    let start = SrcLoc {
+        line: own.clone().min()?,
+        ..start
+    };
+    let last = own.max()?;
+    Some(Extent { start, last })
 }
 
 impl KeptCode for Store {
     fn code(&self, func: FuncId) -> Option<&Code> {
         self.has.get(&self.symbols[func.0 as usize])
+    }
+    fn extent(&self, func: FuncId) -> Option<Extent> {
+        self.extents.get(func.0 as usize).copied().flatten()
     }
     fn table(&self, name: &[u8]) -> Option<StaticId> {
         Some(StaticId(u32::from_le_bytes(name.try_into().ok()?)))
@@ -77,7 +97,7 @@ pub(super) fn emit(program: &Program, target: &str, optimize: bool, store: &Stor
 }
 
 /// [`emit`] in a debug build, where it may fail.
-fn try_emit(program: &Program, target: &str, store: &Store) -> Result<Vec<u8>, String> {
+pub(super) fn try_emit(program: &Program, target: &str, store: &Store) -> Result<Vec<u8>, String> {
     let opts = CodegenOptions {
         target: target.into(),
         optimize: false,
@@ -106,6 +126,7 @@ fn all() -> Vec<(&'static str, Program)> {
     let named = static_atomic::named_program(1, false, Some("velt_word_x"));
     all.push(("named word", named));
     all.push(("lines", super::debug_info::located_fib()));
+    all.push(("variables", super::kept_lines::typed(0, 24)));
     all
 }
 
@@ -155,6 +176,38 @@ fn kept_functions_make_the_same_object() {
                 }
                 let again = emit(&bare, target, optimize, &store);
                 assert!(code_sections(&object) == code_sections(&again), "{ctx}");
+            }
+        }
+    }
+}
+
+/// The kept functions of a program and those compiled beside them use one copy of what the program
+/// has one of: any half of the functions kept, the object is the one of all compiled, and a static
+/// atomic that a kept function (`bump`) changes and a fresh one (`answer`) reads has one word.
+#[test]
+fn kept_and_fresh_functions_share_what_there_is_one_of() {
+    for (target, ..) in TARGETS {
+        for (name, program) in all() {
+            let first = Store::of(&program, BTreeMap::new());
+            let object = emit(&program, target, false, &first);
+            let made = first.made();
+            for odd in [0, 1] {
+                let half = (program.funcs.iter().skip(odd).step_by(2))
+                    .map(|f| (f.symbol.clone(), made[&f.symbol].clone()));
+                let store = Store::of(&program, half.collect());
+                let mixed = emit(&program, target, false, &store);
+                let ctx = format!("{target} {name}, kept from {odd}");
+                match program.files.is_empty() {
+                    true => assert!(object == mixed, "{ctx}"),
+                    false => assert!(code_sections(&object) == code_sections(&mixed), "{ctx}"),
+                }
+                if name == "word" {
+                    let file = object::File::parse(&*mixed).unwrap();
+                    let data = file
+                        .sections()
+                        .filter(|s| s.kind() == object::SectionKind::Data);
+                    assert_eq!(data.map(|s| s.size()).sum::<u64>(), 8, "{ctx}: one word");
+                }
             }
         }
     }
@@ -348,6 +401,24 @@ fn a_numbered_duplicate_is_not_kept() {
     assert_eq!(refused, ["answer$dup2", "main"]);
 }
 
+/// A variable of a type lowering made up, which has no name elsewhere, keeps its function from
+/// being kept.
+#[test]
+fn a_type_without_a_key_is_not_kept() {
+    let mut program = super::kept_lines::typed(0, 24);
+    program.debug_types[0].key = 0;
+    let store = Store::of(&program, BTreeMap::new());
+    emit(&program, "x86_64-unknown-linux-gnu", false, &store);
+    let made = store.made.into_inner().unwrap();
+    for (name, code) in made {
+        assert_eq!(
+            code.unwrap_err(),
+            "a variable's type is this program's alone",
+            "{name}"
+        );
+    }
+}
+
 /// Code that calls a function the program doesn't have is an error that names both.
 #[test]
 fn a_missing_function_is_named() {
@@ -512,6 +583,13 @@ fn every_kind() -> Code {
     Code {
         shape: u32::MAX,
         baseline: true,
+        moves: true,
+        line: 12,
+        positions: vec![CodePosition {
+            before: "no way at a.velt".into(),
+            below: -3,
+            column: 7,
+        }],
         shapes: vec![7, 0],
         bytes: vec![0x90; 300],
         align: 16,
@@ -534,6 +612,27 @@ fn every_kind() -> Code {
             bytes: vec![0; 8],
             align: 8,
         }],
+        lines: Some(CodeLines {
+            files: vec!["a.velt".into()],
+            entry: Placed {
+                bytes: vec![0; 64],
+                holes: vec![
+                    (0, Hole::Address(u32::MAX)),
+                    (8, Hole::File(0)),
+                    (11, Hole::Own(1)),
+                    (15, Hole::Type(0)),
+                    (19, Hole::Ranges(300)),
+                    (23, Hole::Line(-1)),
+                    (27, Hole::Down(i32::MIN)),
+                    (32, Hole::Up(i32::MAX)),
+                ],
+            },
+            types: vec![TypeName {
+                key: u128::MAX - 1,
+                held: Some(Ty::F64),
+            }],
+            ..CodeLines::default()
+        }),
         ..Code::default()
     }
 }

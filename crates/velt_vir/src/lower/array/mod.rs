@@ -108,7 +108,7 @@ impl FnLower<'_, '_> {
     pub(super) fn elem_place(&mut self, arr: &Place, i: Operand, elem: TyId) -> Place {
         let (stride, _) = self.stride(elem);
         let off = match i {
-            Operand::Const(vir::Const::Int(v), _) => cint(v * stride as i128, Ty::U64),
+            Operand::Const(vir::Const::Int(v), _) => cint(v.get() * stride as i128, Ty::U64),
             i => self.rvalue_temp(
                 Ty::U64,
                 Rvalue::Binary(BinOp::Mul, i, cint(stride as i128, Ty::U64)),

@@ -92,9 +92,9 @@ impl Fact {
     pub fn of_const(c: &Const, ty: Ty) -> Option<Fact> {
         match (c, ty) {
             (Const::Float(x), Ty::F64) => Some(Fact::float(*x)),
-            (Const::Int(v), t) if t.is_float() => Some(Fact::float(*v as f64)),
+            (Const::Int(v), t) if t.is_float() => Some(Fact::float(v.get() as f64)),
             (Const::Int(v), t) if t.is_int() => {
-                let v = crate::constfold::normalize(*v, t);
+                let v = crate::constfold::normalize(v.get(), t);
                 Some(Fact::int(v, v))
             }
             (Const::Bool(b), Ty::Bool) => Some(Fact::int(i128::from(*b), i128::from(*b))),

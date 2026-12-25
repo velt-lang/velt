@@ -236,10 +236,10 @@ impl FnLower<'_, '_> {
                     match self.table_const(inner, from, depth)? {
                         Const::Float(f) => narrow(f),
                         Const::Int(n) if h == FloatTy::BF16 && from == Ty::U64 => {
-                            half::u64_to_bf16(n as u64)
+                            half::u64_to_bf16(n.get() as u64)
                         }
-                        Const::Int(n) if h == FloatTy::BF16 => half::i64_to_bf16(n as i64),
-                        Const::Int(n) => narrow(n as f64),
+                        Const::Int(n) if h == FloatTy::BF16 => half::i64_to_bf16(n.get() as i64),
+                        Const::Int(n) => narrow(n.get() as f64),
                         Const::Bool(b) => narrow(f64::from(u8::from(b))),
                         _ => return None,
                     }

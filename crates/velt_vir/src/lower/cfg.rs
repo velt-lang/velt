@@ -144,9 +144,7 @@ impl FnLower<'_, '_> {
         noreturn: bool,
     ) {
         // A function value called in read mode may write what sema cannot see (boxing/locks.rs).
-        if !self.dead()
-            && self.mode == super::LkMode::Read
-            && matches!(callee, vir::Callee::Ptr { .. })
+        if !self.dead() && self.mode == super::LkMode::Read && matches!(callee, vir::Callee::Ptr(_))
         {
             self.cx.facts.read_indirect.set();
         }
@@ -179,7 +177,7 @@ impl FnLower<'_, '_> {
                         && !matches!(self.locals[p.local.0 as usize].ty, Ty::Ptr | Ty::Agg(_))
                 }
             };
-            let skip = usize::from(matches!(callee, vir::Callee::Ptr { .. }));
+            let skip = usize::from(matches!(callee, vir::Callee::Ptr(_)));
             if !args.iter().skip(skip).all(scalar) {
                 self.lk_needed = true;
             }

@@ -284,6 +284,12 @@ impl<'p> Canon<'p> {
         if data.position && self.mode == Mode::HotReload {
             return fingerprint("a position");
         }
+        // The cycle collector's list of types, given to it by `main`, which has run: what the list
+        // of a later version adds, the collector takes for something it can't look through.
+        let glue = |(_, t): &(u32, Const)| matches!(t, Const::Func(_));
+        if self.mode == Mode::HotReload && data.address_free && data.relocs.iter().any(glue) {
+            return fingerprint("a list of glue");
+        }
         let depth = path.len();
         path.push(id);
         let mut out = format!("{} {:?}", data.align, data.bytes);
@@ -564,11 +570,8 @@ impl<'p> Canon<'p> {
             Callee::Extern(e) => {
                 self.extern_ref(out, e.0);
             }
-            Callee::Ptr {
-                target,
-                params,
-                ret,
-            } => {
+            Callee::Ptr(through) => {
+                let (target, params, ret) = (&through.target, &through.params, &through.ret);
                 self.operand(out, target);
                 params.iter().for_each(|t| self.ty(out, *t));
                 self.ty(out, *ret);
@@ -633,8 +636,8 @@ pub fn operands(func: &Function) -> Vec<&Operand> {
             | Terminator::Switch { value: a, .. }
             | Terminator::Return(a) => out.push(a),
             Terminator::Call { callee, args, .. } => {
-                if let Callee::Ptr { target, .. } = callee {
-                    out.push(target);
+                if let Callee::Ptr(through) = callee {
+                    out.push(&through.target);
                 }
                 out.extend(args);
             }
