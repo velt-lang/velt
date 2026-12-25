@@ -11,12 +11,14 @@ use super::file::{Record, PLAIN, SKIPS_BEYOND};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::DefId;
+use crate::units::codec::words::Words;
 
 /// What std's stage finds of its functions ([`super::make()`]'s rules).
 #[derive(Clone, Default)]
 pub(crate) struct UnitKnown {
-    /// The functions whose bodies a program can do without.
-    skips: Vec<Skipped>,
+    /// Per definition of the unit: 0, or [`LEFT_OUT`] for a function whose body a program can do
+    /// without, with [`PLAIN_ONE`] where it is a plain one and its set of `classes` above.
+    skips: Words,
     /// The sets of classes of `skips`, by qualified name: a program that extends one of them
     /// has the functions of that set.
     classes: Vec<Vec<String>>,
@@ -26,16 +28,12 @@ pub(crate) struct UnitKnown {
     extended: FxHashSet<String>,
 }
 
-#[derive(Clone)]
-struct Skipped {
-    def: DefId,
-    flags: u16,
-    classes: u32,
-}
+const LEFT_OUT: u32 = 1;
+const PLAIN_ONE: u32 = 2;
+const SET_BITS: u32 = 2;
 
 crate::units::codec::structs! {
     UnitKnown { skips, classes, brings, extended, }
-    Skipped { def, flags, classes, }
 }
 
 impl UnitKnown {
@@ -51,24 +49,29 @@ impl UnitKnown {
             ..UnitKnown::default()
         };
         let mut ids = rustc_hash::FxHashMap::default();
+        let mut skips = vec![0; cx.info.len()];
         // A generated function stays: the demand for its instances is of those the program's walk
         // reaches (`Ctx::generated_fns`), and its generator reports the types it can't handle.
-        let skips = |(d, r): &&(DefId, Record)| {
+        let skipped = |(d, r): &&(DefId, Record)| {
             r.flags & SKIPS_BEYOND != 0 && cx.generator_of(*d).is_none()
         };
-        for (def, r) in found.iter().filter(skips) {
+        for (def, r) in found.iter().filter(skipped) {
             let classes = *ids.entry(r.classes).or_insert_with(|| {
                 out.classes.push(set(r.classes));
                 out.classes.len() as u32 - 1
             });
-            let (def, flags) = (*def, r.flags);
-            out.skips.push(Skipped {
-                def,
-                flags,
-                classes,
-            });
+            let plain = if r.flags & PLAIN != 0 { PLAIN_ONE } else { 0 };
+            skips[def.0 as usize] = LEFT_OUT | plain | classes << SET_BITS;
         }
+        out.skips = skips.into();
         out
+    }
+
+    /// The set of classes of function `d` when a program can do without its body: all of them
+    /// can, or with `plain_only` those with plain parameters.
+    fn left_out(&self, d: DefId, plain_only: bool) -> Option<usize> {
+        let word = self.skips.get(d.0 as usize).filter(|w| w & LEFT_OUT != 0)?;
+        (!plain_only || word & PLAIN_ONE != 0).then_some((word >> SET_BITS) as usize)
     }
 }
 
@@ -81,33 +84,32 @@ pub(crate) fn plan_unit(cx: &mut Ctx) {
         && !crate::body::lazy_std::lowers(cx)
         && !cx.unit_sums.known.brings
         && !brings_code(cx);
-    let plain_only = cx.std_known.plain_only || cx.loads_adt("Proxy");
     let mut known = Applied::default();
-    (known.on, known.plain_only) = (on, plain_only);
-    known.usable = cx.std_known.usable;
-    cx.std_known = known;
-    if !on {
-        return;
+    (known.on, known.usable) = (on, cx.std_known.usable);
+    known.plain_only = cx.std_known.plain_only || cx.loads_adt("Proxy");
+    if on {
+        let extended = extended(cx);
+        let unit = &cx.unit_sums.known;
+        known.unit_changed = (unit.classes.iter())
+            .map(|names| (names.iter()).any(|n| extended.contains(n) || unit.extended.contains(n)))
+            .collect();
     }
-    let extended = extended(cx);
-    let known = &cx.unit_sums.known;
-    let changed: Vec<bool> = (known.classes.iter())
-        .map(|names| (names.iter()).any(|n| extended.contains(n) || known.extended.contains(n)))
-        .collect();
-    let left_out = |s: &&Skipped| {
-        !(plain_only && s.flags & PLAIN == 0)
-            && !changed.get(s.classes as usize).copied().unwrap_or(true)
-    };
-    cx.std_known.unit_skips = (known.skips.iter())
-        .filter(left_out)
-        .map(|s| s.def)
-        .collect::<FxHashSet<DefId>>();
+    cx.std_known = known;
+}
+
+/// Can a check over the unit do without the body of its function `d`?
+pub(super) fn left_out(cx: &Ctx, d: DefId) -> bool {
+    let known = &cx.std_known;
+    known.on
+        && d.0 < cx.unit_base
+        && (cx.unit_sums.known.left_out(d, known.plain_only))
+            .is_some_and(|set| known.unit_changed.get(set) == Some(&false))
 }
 
 /// Is the code of definition `d` std's: told without reading a definition of the unit?
 pub(super) fn of_std(cx: &Ctx, d: DefId) -> bool {
     let module = match cx.unit_sums.places.get(d.0 as usize) {
-        Some(&(_, m)) if d.0 < cx.unit_base && m != crate::units::NO_MODULE => m as usize,
+        Some((_, m)) if d.0 < cx.unit_base && m != crate::units::NO_MODULE => m as usize,
         _ => match &cx.info[d.0 as usize] {
             DefInfo::Fn(f) => f.module,
             DefInfo::Global(g) => g.module,

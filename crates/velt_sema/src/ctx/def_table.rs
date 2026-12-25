@@ -46,9 +46,10 @@ struct Kept {
 /// first use (`units::codec`, `DefTable`'s codec).
 pub(crate) struct Lazy<T> {
     src: Rc<crate::units::codec::Src>,
-    /// Where the first entry starts in `src`'s bytes, and where each ends.
+    /// Where the first entry starts in `src`'s bytes, and where the list is of where each ends,
+    /// from there.
     start: usize,
-    ends: Vec<usize>,
+    ends: usize,
     decode: fn(&crate::units::codec::Src, std::ops::Range<usize>) -> T,
 }
 
@@ -56,7 +57,7 @@ impl<T> Lazy<T> {
     pub(crate) fn new(
         src: Rc<crate::units::codec::Src>,
         start: usize,
-        ends: Vec<usize>,
+        ends: usize,
         decode: fn(&crate::units::codec::Src, std::ops::Range<usize>) -> T,
     ) -> Self {
         Lazy {
@@ -67,13 +68,21 @@ impl<T> Lazy<T> {
         }
     }
 
-    /// Entry `i`, decoded.
-    fn get(&self, i: usize) -> T {
+    /// Where entry `i` is in the unit's bytes.
+    fn range(&self, i: usize) -> std::ops::Range<usize> {
+        let end = |i| {
+            self.start + crate::units::codec::words::word(&self.src.bytes, self.ends, i) as usize
+        };
         let lo = match i {
             0 => self.start,
-            _ => self.ends[i - 1],
+            _ => end(i - 1),
         };
-        (self.decode)(&self.src, lo..self.ends[i])
+        lo..end(i)
+    }
+
+    /// Entry `i`, decoded.
+    fn get(&self, i: usize) -> T {
+        (self.decode)(&self.src, self.range(i))
     }
 }
 
@@ -97,13 +106,7 @@ impl<T> DefTable<Option<T>> {
             return x.is_some();
         }
         match &self.lazy {
-            Some(lazy) => {
-                let lo = match i {
-                    0 => lazy.start,
-                    _ => lazy.ends[i - 1],
-                };
-                lazy.ends[i] - lo > 1
-            }
+            Some(lazy) => lazy.range(i).len() > 1,
             None => false,
         }
     }

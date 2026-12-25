@@ -494,6 +494,9 @@ fn program_base(cx: &Ctx) -> u32 {
     walk_base(cx).unwrap_or(cx.unit_base)
 }
 
+/// Definitions by their kind, with their modules ([`UnitsWalk::by_kind`]).
+pub(in crate::body::lazy_std) type ByKind = [Vec<(u32, u32)>; 8];
+
 /// The last units walk ([`units_live_set`], `Ctx::units_walk`).
 #[derive(Clone, Default)]
 pub(crate) struct UnitsWalk {
@@ -502,6 +505,9 @@ pub(crate) struct UnitsWalk {
     pub(in crate::body::lazy_std) state: Option<UnitsWalked>,
     /// Bodies the walk doesn't read yet ([`hold_bodies`]).
     pub(super) held: FxHashSet<DefId>,
+    /// The unit's definitions of each kind (`units::kind`), each with its module, told once
+    /// (`super::super::defs_of`).
+    pub(in crate::body::lazy_std) by_kind: std::cell::OnceCell<ByKind>,
     /// How many modules were looked through for a `cause` and whether one names it
     /// (`class_methods::note_cause_again`).
     pub(super) cause_seen: (usize, bool),

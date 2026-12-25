@@ -94,7 +94,8 @@ pub struct Summaries {
     /// The span of each std function's body, and how many of each list of `copies` std's check
     /// left: the app's check drops what std recorded in the bodies it doesn't reach
     /// (`object_copies::units_reached`).
-    pub(crate) body_spans: Vec<(crate::hir::DefId, velt_common::Span)>,
+    pub(crate) body_spans:
+        codec::lazy_value::LazyValue<Vec<(crate::hir::DefId, velt_common::Span)>>,
     pub(crate) copies_lens: Vec<u32>,
     /// std's method calls whose trailing arguments take the callee's default (left out, or
     /// `undefined` written for them), by the call's span: the number of arguments written
@@ -137,7 +138,7 @@ pub struct Summaries {
     /// which keeps none): the app's passes over every definition of a kind find the unit's in the
     /// modules the program loads without reading the others (`lazy_std::defs_of`; reading one
     /// decodes it).
-    pub(crate) places: Vec<(u8, u32)>,
+    pub(crate) places: Places,
     /// The unit's module state slots, in definition order, but for those code's use of a class
     /// or generic function as a value makes (`Objects::class_values`): live with the module a
     /// program loads, whatever code it reaches (`lazy_std`'s walk of a check by units). Which of
@@ -208,6 +209,42 @@ pub(crate) mod kind {
 
 /// [`Summaries::places`]' module of a definition that keeps none.
 pub(crate) const NO_MODULE: u32 = u32::MAX;
+
+/// The kind and the module of each definition of a unit ([`Summaries::places`]), in a word each:
+/// the kind in its low bits, and the module, plus one so that [`NO_MODULE`] is 0, above.
+#[derive(Clone, Default)]
+pub(crate) struct Places(codec::words::Words);
+
+const KIND_BITS: u32 = 3;
+
+impl Places {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn get(&self, i: usize) -> Option<(u8, u32)> {
+        let word = self.0.get(i)?;
+        let module = (word >> KIND_BITS).wrapping_sub(1);
+        Some(((word & ((1 << KIND_BITS) - 1)) as u8, module))
+    }
+
+    /// Each definition's, in order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u8, u32)> + '_ {
+        (0..self.len()).filter_map(|i| self.get(i))
+    }
+}
+
+impl FromIterator<(u8, u32)> for Places {
+    fn from_iter<I: IntoIterator<Item = (u8, u32)>>(all: I) -> Places {
+        let word =
+            |(kind, module): (u8, u32)| u32::from(kind) | module.wrapping_add(1) << KIND_BITS;
+        Places(all.into_iter().map(word).collect())
+    }
+}
+
+codec::tuples! {
+    Places(words)
+}
 
 /// A definition's kind and module ([`Summaries::places`]).
 pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
@@ -377,7 +414,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // What std's stage found of the program's own code (none of it) is asked again by the app's.
     cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
     cx.unit_sums.copies_lens = crate::object_copies::units_reached::lens(&cx.object_copies);
-    cx.unit_sums.body_spans = crate::object_copies::units_reached::body_spans(cx);
+    let spans = crate::object_copies::units_reached::body_spans(cx);
+    cx.unit_sums.body_spans = codec::lazy_value::LazyValue::ready(spans);
     cx.object_copies.makes_proxies = None;
     cx.object_copies.trap_proxies = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);

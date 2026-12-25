@@ -191,7 +191,7 @@ fn proxy_differs(cx: &Ctx, d: DefId) -> bool {
     // The module from the unit's summary: a program asks this of each such body, and reading
     // their records would decode them all.
     let module = match cx.unit_sums.places.get(d.0 as usize) {
-        Some(&(super::kind::FN, m)) => Some(m as usize),
+        Some((super::kind::FN, m)) => Some(m as usize),
         _ => cx.try_fn(d).map(|f| f.module),
     };
     let path = module

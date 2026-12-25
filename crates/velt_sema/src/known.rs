@@ -148,7 +148,7 @@ impl Ctx<'_> {
             return true;
         }
         match self.unit_sums.places.get(d.0 as usize) {
-            Some(&(_, m)) if m != crate::units::NO_MODULE => {
+            Some((_, m)) if m != crate::units::NO_MODULE => {
                 let module = &self.modules[m as usize];
                 !module.extra
                     || (crate::object_view_demand::proxy_module(&module.path)

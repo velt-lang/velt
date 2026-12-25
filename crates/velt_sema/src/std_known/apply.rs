@@ -21,9 +21,9 @@ pub(crate) struct Applied {
     pub(super) plain_only: bool,
     /// The program changes nothing of what std's own check makes of std ([`install`]).
     pub(super) usable: bool,
-    /// In a check by units, the functions of std's unit whose bodies it does without
-    /// (`super::unit`).
-    pub(super) unit_skips: FxHashSet<DefId>,
+    /// In a check by units, per set of classes the unit's functions depend on: whether the
+    /// program extends one of it (`super::unit`).
+    pub(super) unit_changed: Vec<bool>,
     /// Per function whose body needn't be checked: its modes, a name of the table.
     skips: FxHashMap<DefId, Record>,
     /// The std classes a class of the program extends, through any number of classes, by name.
@@ -387,7 +387,7 @@ pub(crate) fn unneeded(cx: &Ctx, h: &velt_common::std_hooks::Hook) -> bool {
 
 /// Can the check do without std function `d`'s body?
 pub(crate) fn skips(cx: &Ctx, d: DefId) -> bool {
-    cx.std_known.skips.contains_key(&d) || cx.std_known.unit_skips.contains(&d)
+    cx.std_known.skips.contains_key(&d) || super::unit::left_out(cx, d)
 }
 
 /// Is the result of std function `d`, whose body the check doesn't have, a new value, or what
@@ -420,8 +420,9 @@ pub(crate) fn leave_out(cx: &Ctx, d: DefId, refs: &mut Vec<DefId>, from: usize) 
 pub(crate) fn unseen(cx: &Ctx, d: DefId) -> bool {
     let written = |f: &crate::defs::FnInfo<'_>| matches!(f.ret_source, RetSource::Known);
     // The unit has the result of each of its functions, written or not.
-    let result = || cx.std_known.unit_skips.contains(&d) || cx.try_fn(d).is_some_and(written);
-    cx.std_known.on && skips(cx, d) && result()
+    cx.std_known.on
+        && (super::unit::left_out(cx, d)
+            || cx.std_known.skips.contains_key(&d) && cx.try_fn(d).is_some_and(written))
 }
 
 /// Gives the functions whose bodies were not checked the modes theirs would have

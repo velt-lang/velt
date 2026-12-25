@@ -49,6 +49,7 @@ pub(crate) mod unit;
 #[cfg(test)]
 mod unit_tests;
 mod values;
+pub(crate) mod words;
 
 use std::rc::Rc;
 
