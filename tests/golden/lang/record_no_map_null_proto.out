@@ -1,0 +1,4 @@
+bare {} 0 false false
+[Object: null prototype] {}
+[Object: null prototype] { x: 1 } true
+{ a: 1 } true true false {"a":1}

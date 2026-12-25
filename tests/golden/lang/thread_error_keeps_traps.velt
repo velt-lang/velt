@@ -1,4 +1,3 @@
-// check: no leaks
 // An error about what crosses to another thread that goes away without the errors of calls through
 // `any` has nothing to do with proxies: what their traps throw still reaches a `catch`, as in Node.
 import { installOnWorkers } from "velt/task";

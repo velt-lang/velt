@@ -16,6 +16,7 @@
 
 mod call_sites;
 mod codec;
+mod field_sites;
 mod portable;
 mod rename;
 mod rounds;
@@ -75,6 +76,11 @@ pub(crate) struct FnTypeSeeds {
     /// before its declaration (#4505), by span: they sort as an `any[]`'s comparators that may
     /// throw do (`body/expr/in_place_chain.rs`).
     pub(crate) any_sorts: FxHashSet<Span>,
+    /// The parameters (by name span) whose function may give back a wrapper as the type of what it
+    /// is given for them, as the types of the previous checks have it (`throws::wrappers::found`).
+    pub(crate) wrappers: FxHashSet<Span>,
+    /// The calls (by span) that give a wrapper back without its errors (`Ctx::without_wrappers`).
+    pub(crate) wrappers_off: FxHashSet<Span>,
     /// By units, std's functions with a `catch` whose `try` throws more than std's unit found, as
     /// the previous check inferred it for the program: checked again (`crate::units::glue`).
     pub(crate) std_catches: FxHashSet<DefId>,
@@ -182,6 +188,11 @@ pub(crate) struct FnSites {
     pub(super) var_values: FxHashSet<TyId>,
     /// A user module calls through `any` (`throws::any_calls`).
     pub(crate) any_calls: bool,
+    /// One calls `bind`, `call` or `apply` so in a program with proxies: the method of a `Map` or a
+    /// `Set` it may hold throws for a wrong `this` (std/lang/proxy/collection.velt).
+    pub(crate) fn_methods: bool,
+    /// The program's own code has a `catch` clause or a handler of a promise's rejection.
+    pub(crate) takes_errors: bool,
     /// A user module converts an `any` to a promise type (`Ctx::seed_any_promise`).
     pub(crate) any_promises: bool,
     /// The promise types an `any` was converted to where no site is known, with the closure
@@ -208,6 +219,8 @@ pub(crate) struct FnSites {
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).
     pub(crate) sort_cmps: FxHashSet<Span>,
+    /// What this check finds of `FnTypeSeeds::wrappers`.
+    pub(crate) wraps: super::Wraps,
     /// The late `const`s (by name span) a read of which throws its `ReferenceError` in this
     /// check (`throws::tdz_stops`).
     pub(crate) tdz_thrown: FxHashSet<Span>,

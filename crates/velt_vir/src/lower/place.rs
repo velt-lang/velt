@@ -278,7 +278,7 @@ impl FnLower<'_, '_> {
         }
         let v = self.expr(inner);
         let p = self.place_of(v, oty);
-        self.check_narrowed_field(inner, &p, oty);
+        let checked = self.check_narrowed_field(inner, &p, oty);
         if pty != oty && self.cx.is_unit(pty) {
             // A zero-sized payload (`"x"` of `"x" | null`) has nothing to read: the option's
             // flag is not the payload, and a store of it would write a `bool` into the
@@ -290,33 +290,18 @@ impl FnLower<'_, '_> {
         } else {
             self.some_payload(&p, oty)
         };
-        let there = self.payload_there(&p, (pty, oty));
+        let there = match checked {
+            true => None,
+            false => self.payload_there(&p, (pty, oty)),
+        };
         let v =
             (self.move_payload(inner, &p, &payload, pty, mode)).unwrap_or(Operand::Copy(payload));
+        // After the check the payload is a value: no view of `null` (and its slot) to make.
+        if checked {
+            return v;
+        }
         let taken = self.takes_part(inner, mode);
         self.or_null_view(v, there, pty, taken)
-    }
-
-    /// Sema unwraps a narrowed local directly (nothing can change it unseen) and a narrowed
-    /// field path (`node.left` after `node.left !== null`) through this check: a call since
-    /// the test may have set the field to null, which panics here instead of reading `null`.
-    fn check_narrowed_field(&mut self, inner: &hir::Expr, p: &Place, oty: TyId) {
-        if matches!(inner.kind, hir::ExprKind::Local(..)) || self.dead() {
-            return;
-        }
-        let some = self.option_is_some(p, oty);
-        let (ok, null) = (self.new_block(), self.new_block());
-        self.branch(some, ok, null);
-        self.switch_to(null);
-        // The nothing the field's type has (`undefined` for an optional field).
-        let word = match self.cx.kind(oty) {
-            TyKind::Option(_, n) => n.word(),
-            _ => "null",
-        };
-        let msg = self.narrowed_read_error(inner, word);
-        let a = self.panic_text(&msg);
-        self.panic_call(a);
-        self.switch_to(ok);
     }
 
     /// A union member read of a field that a `typeof` test narrowed (an `UnwrapVariant` not

@@ -170,6 +170,7 @@ impl FnCx<'_, '_> {
     ) -> (Option<LocalId>, hir::Block) {
         if !self.cx.scopes[self.module].is_std {
             self.cx.catch_spans.insert(span);
+            self.cx.fn_sites.takes_errors = true;
         }
         let thrown = self.catch_type(srcs.clone(), span);
         let ety = self.not_fn_catch_type(thrown, calls, pat, blk, &srcs, span);

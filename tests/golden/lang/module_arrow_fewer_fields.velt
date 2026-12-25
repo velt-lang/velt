@@ -1,0 +1,54 @@
+// A module's constant and a class's field take an arrow or function expression that destructures a
+// parameter written with fewer fields than the type expected passes, as a local
+// variable does: the function names only what it reads.
+type Args<S> = { input: S; ctx: string };
+
+const pick: (a: Args<number>) => number = ({ input }: { input: number }) => input + 1;
+const second: (n: number, a: Args<string>) => string = (n, { ctx }: { ctx: string }) => ctx + n;
+const nested: (a: { at: Args<number>; id: number }) => number = ({ at: { input } }: { at: { input: number } }) => input;
+
+interface Options<S, T> {
+  handler(args: Args<S>): Promise<T>;
+}
+function action<S = void, T = unknown>(o: Options<S, T>): (input: S) => Promise<T> {
+  return (input: S) => o.handler({ input, ctx: "c" });
+}
+const doubled = action({ handler: async ({ input }: { input: number }) => input * 2 });
+const named = action({
+  handler: async function ({ ctx, input }: { ctx: string; input: string }) {
+    return ctx + input;
+  },
+});
+
+interface StreamOptions<S, T> {
+  handler(args: Args<S>): AsyncIterable<T>;
+}
+function stream<S = void, T = unknown>(o: StreamOptions<S, T>): (input: S) => AsyncIterable<T> {
+  return (input: S) => o.handler({ input, ctx: "s" });
+}
+const counted = stream({
+  handler: async function* ({ input }: { input: number }) {
+    yield input;
+    yield input + 1;
+  },
+});
+
+// Named, not destructured.
+const each: (a: Args<number>) => Generator<number> = function* (a: { input: number }) {
+  yield a.input;
+};
+
+class Box {
+  read: (a: Args<number>) => number = ({ input }: { input: number }) => input * 10;
+  static of: (a: Args<number>) => string = ({ ctx }: { ctx: string }) => ctx;
+}
+
+async function main(): Promise<void> {
+  console.log(pick({ input: 1, ctx: "" }), second(2, { input: "", ctx: "n" }));
+  console.log(nested({ at: { input: 7, ctx: "" }, id: 1 }));
+  console.log(await doubled(4), await named("x"));
+  for await (const v of counted(3)) console.log(v);
+  console.log([...each({ input: 5, ctx: "" })]);
+  console.log(new Box().read({ input: 2, ctx: "" }), Box.of({ input: 2, ctx: "of" }));
+}
+main();

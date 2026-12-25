@@ -340,6 +340,7 @@ impl FnLower<'_, '_> {
                 }
                 self.switch_to(next);
             }
+            self.collection_method(key, &outp, d);
             for m in self.dyn_members_of(d) {
                 if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
                     continue;

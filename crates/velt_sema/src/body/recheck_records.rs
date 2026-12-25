@@ -183,9 +183,24 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         },
     };
     let places: Vec<velt_common::Span> = defs.iter().map(|&d| place(d)).collect();
-    let inside = |s: &velt_common::Span| {
+    // But for a function or class declared in one: a definition of its own, whose bodies aren't
+    // checked again and record nothing anew.
+    let mut declared = Declared(vec![]);
+    for &d in defs {
+        match (cx.global(d), cx.try_fn(d).map(|f| f.source.get())) {
+            (Some(g), _) => {
+                (g.src.init.iter()).for_each(|e| velt_syntax::visit::walk_expr(e, &mut declared))
+            }
+            (_, Some(Some(crate::defs::FnSource::Decl(decl)))) => {
+                velt_syntax::visit::walk_fn(decl, &mut declared)
+            }
+            _ => {}
+        }
+    }
+    let within = |s: &velt_common::Span, places: &[velt_common::Span]| {
         (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
     };
+    let inside = |s: &velt_common::Span| within(s, &places) && !within(s, &declared.0);
     cx.fn_shapes.retain(|s, _| !inside(s));
     cx.frozen_elems.retain(|s| !inside(s));
     cx.loop_roots.retain(|s, _| !inside(s));
@@ -200,6 +215,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     for (def, r) in &records {
         cx.literal_types.remove(def);
         cx.any_uses.remove(def);
+        cx.fn_sites.wraps.by.remove(def);
         cx.late_returns.forget(*def);
         cx.flat_bodies.forget(*def);
         cx.key_bodies.forget(*def);
@@ -228,6 +244,15 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         }
     }
     Ok(())
+}
+
+/// Where the declarations in a piece of code are.
+struct Declared(Vec<velt_common::Span>);
+
+impl<'a> velt_syntax::visit::Visit<'a> for Declared {
+    fn item(&mut self, item: &'a velt_syntax::ast::Item) {
+        self.0.push(item.span);
+    }
 }
 
 /// When `def`'s recorded check started, in the order bodies were checked (how many were done

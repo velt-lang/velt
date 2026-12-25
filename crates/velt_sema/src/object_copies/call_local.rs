@@ -11,7 +11,10 @@
 //! - **The parameter only reads** ([`reads_only`]): every use of it is a field or element read,
 //!   an argument of an intrinsic that reads it, or an argument passed on to a parameter that only
 //!   reads in turn; or a use of a value of a plain type (a number, a string, a union of those)
-//!   read out of it. It is not captured, assigned, returned, stored, compared or made dynamic.
+//!   read out of it. A test of a field for `null` reads it (std's `Record` tests whether it has
+//!   made its map, at its first write, then reads the field narrowed). A `const` that
+//!   borrows a place in it (`const off = m.seqOff`) is judged as the parameter is. It is not
+//!   captured, assigned, returned, stored, compared or made dynamic.
 //! - **What the call may run** ([`reach`]): the callee, the functions it calls directly, and the
 //!   closures and functions given as arguments, where a call through a function value is a call
 //!   through a function-typed parameter of the function making it that nothing assigns (so its
@@ -27,8 +30,8 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, PassMode, Stmt,
-    StmtKind as S, TyId, TyKind, UseMode,
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalDef, LocalId,
+    PassMode, Pat, PatKind, Stmt, StmtKind as S, TyId, TyKind, UseMode,
 };
 use crate::visit_ref::{self, Visit};
 
@@ -288,17 +291,21 @@ fn reads_only_now(
         return false;
     }
     let mut uses = Uses {
-        local,
+        locals: vec![local],
+        defs: &f.body.locals,
         total: 0,
         good: vec![],
         bad: false,
         closures: vec![],
     };
     visit_ref::block(&f.body.block, &mut uses);
-    let captured = uses
-        .closures
-        .iter()
-        .any(|&c| fn_def(cx, c).is_none_or(|cf| cf.captures.iter().any(|cap| cap.outer == local)));
+    let captured = uses.closures.iter().any(|&c| {
+        fn_def(cx, c).is_none_or(|cf| {
+            cf.captures
+                .iter()
+                .any(|cap| uses.locals.contains(&cap.outer))
+        })
+    });
     if uses.bad || captured {
         return false;
     }
@@ -334,9 +341,12 @@ enum How {
 }
 
 /// The uses of one parameter in a body.
-struct Uses {
-    local: LocalId,
-    /// Uses of the parameter (`Local` nodes).
+struct Uses<'a> {
+    /// The parameter, and the `const`s that borrow a place in it.
+    locals: Vec<LocalId>,
+    /// The body's locals.
+    defs: &'a [LocalDef],
+    /// Uses of those (`Local` nodes).
     total: u32,
     /// The uses whose context may be fine, each with the type of the place used.
     good: Vec<(TyId, How)>,
@@ -345,15 +355,31 @@ struct Uses {
     closures: Vec<DefId>,
 }
 
-impl Uses {
+impl Uses<'_> {
     /// Is `e` a place rooted at the parameter (`p`, `p.a`, `p[k]`)?
     fn rooted(&self, e: &Expr) -> bool {
         match &e.kind {
-            E::Local(l, _) => *l == self.local,
+            E::Local(l, _) => self.locals.contains(l),
             E::Field { base, .. } | E::Index { base, .. } => self.rooted(base),
             E::UnwrapSome(x, _) | E::UnwrapVariant { expr: x, .. } | E::Upcast(x) => self.rooted(x),
             _ => false,
         }
+    }
+
+    /// `const l = x` of a rooted place `x`, borrowed: another name of the place, whose uses are
+    /// judged as the parameter's. False when `l` holds a value of its own or may be assigned.
+    fn names(&mut self, p: &Pat, x: &Expr) -> bool {
+        let PatKind::Binding(l, UseMode::Borrow) = p.kind else {
+            return false;
+        };
+        let fixed =
+            (self.defs.get(l.0 as usize)).is_some_and(|d| !(d.mutable || d.boxed || d.weak));
+        let named = fixed && place_mode(x) == Some(UseMode::Borrow);
+        if named {
+            self.good.push((x.ty, How::Read));
+            self.locals.push(l);
+        }
+        named
     }
 
     /// A rooted place `c` used where only a plain value may be.
@@ -363,9 +389,10 @@ impl Uses {
 
     /// A rooted place `c` used by a parent of kind `parent`.
     fn classify(&mut self, parent: &Expr, i: usize, c: &Expr) {
-        let mode = place_mode(c);
-        if matches!(mode, Some(UseMode::Move | UseMode::BorrowMut)) {
-            return self.plain_use(c);
+        match place_mode(c) {
+            Some(UseMode::BorrowMut) => self.bad = true,
+            Some(UseMode::Move) => return self.plain_use(c),
+            _ => {}
         }
         match &parent.kind {
             E::Call {
@@ -378,9 +405,27 @@ impl Uses {
             } if !crate::effects::runs_user_code(*x) && !keeps(*x) => {
                 self.good.push((c.ty, How::Read))
             }
+            // `p.f == null` / `!= null` (a match of its scrutinee on `null` or not, binding
+            // nothing; std's `Record` tests whether it has made its map yet): whether a value is
+            // there, which keeps nothing and tells no two values apart.
+            E::Match { arms, .. }
+                if arms.iter().all(|a| a.guard.is_none() && tests_only(&a.pat)) =>
+            {
+                self.good.push((c.ty, How::Read))
+            }
             // Compared, stored, converted, returned out of an expression: only a plain value.
             _ => self.plain_use(c),
         }
+    }
+}
+
+/// Is `p` a pattern that only tests whether an option holds a value (`null`, not `null`, or
+/// anything), binding nothing?
+fn tests_only(p: &Pat) -> bool {
+    match &p.kind {
+        PatKind::Wildcard | PatKind::None => true,
+        PatKind::Some(inner) => matches!(inner.kind, PatKind::Wildcard),
+        _ => false,
     }
 }
 
@@ -451,11 +496,15 @@ fn kids<'e>(e: &'e Expr) -> Vec<(usize, &'e Expr)> {
     }
 }
 
-impl Visit for Uses {
+impl Visit for Uses<'_> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            E::Local(l, _) if *l == self.local => self.total += 1,
+            E::Local(l, _) if self.locals.contains(l) => self.total += 1,
             E::Closure(c) => self.closures.push(*c),
+            // A write into the place, also of a plain value (`q.n = 1` with `const q = p.f`).
+            E::Assign { place, .. } | E::CompoundAssign { place, .. } if self.rooted(place) => {
+                self.bad = true;
+            }
             _ => {}
         }
         // The index of `p[p.k]` is a use inside a projection: not counted as fine.
@@ -480,7 +529,9 @@ impl Visit for Uses {
                 Some(UseMode::Borrow | UseMode::Copy) => self.good.push((iter.ty, How::Read)),
                 _ => self.bad = true,
             },
-            S::LetPat { init, .. } if self.rooted(init) => self.plain_use(init),
+            S::LetPat { pat, init } if self.rooted(init) && !self.names(pat, init) => {
+                self.plain_use(init)
+            }
             _ => {}
         }
     }
