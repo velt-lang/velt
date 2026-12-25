@@ -418,8 +418,9 @@ write `E`. The prelude defines:
 
 `Map`'s `keys()`, `values()` and `entries()` return `MapIterator<K>`, `MapIterator<V>` and
 `MapIterator<[K, V]>`, and `Set`'s `SetIterator<T>` (and `SetIterator<[T, T]>`): prelude classes
-holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor, so they have only their own type
-argument and work through `any` too. Like JavaScript's they have no `return()`.
+holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor of a type the loops over maps don't
+share (`IteratorCursor`, std/lang/map/cursor.velt: an iterator held as an `any` would put every
+loop's on the heap), so they have only their own type argument and work through `any` too. Like JavaScript's they have no `return()`.
 
 ES2025's iterator helpers on them (`map`, `filter`, `flatMap`, `take`, `drop`, `reduce`, `some`,
 `every`, `find`, `forEach`; `toArray` is a method) are functions of

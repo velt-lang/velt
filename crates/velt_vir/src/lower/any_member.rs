@@ -79,6 +79,28 @@ impl Cx<'_> {
         keys.contains(name) || keys.contains("")
     }
 
+    /// Can the program or std call the member `m` through `any` ([`Self::any_called`])? One only std
+    /// can name by that name alone.
+    pub(super) fn any_calls(&self, m: &hir::DynMember) -> bool {
+        let keys = &self.boxing.any_call_keys;
+        keys.contains(&m.name) || !self.std_only(m) && self.any_called(&m.name)
+    }
+
+    /// Is the member `m` one only std can name: a method of its own keyed by a symbol no program
+    /// has (`[MAP_ADVANCE](c)`)? No key a program computes reaches it, and it is called, never read
+    /// as a value; its glue would convert its parameters and result, and `Map`'s take the cursor
+    /// whose type every loop over a map in the program shares.
+    pub(super) fn std_only(&self, m: &hir::DynMember) -> bool {
+        m.kind == hir::DynMemberKind::Method && self.std_only_method(&m.name, m.def)
+    }
+
+    /// [`Self::std_only`] of the method `def`, which a program or std calls `name`.
+    pub(super) fn std_only_method(&self, name: &str, def: hir::DefId) -> bool {
+        name.starts_with("\u{FFFF}Symbol(")
+            && (self.fn_def(def).name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+            && !velt_common::std_hooks::is_registered(name)
+    }
+
     /// `Intrinsic::AnyMethodCalled`: can the array method `name` run on a proxy? Called by name,
     /// or held as a value (velt/lang/proxy/array's `ArrayMethod`), which only a read can make, so
     /// a `call`, `apply` or `bind` of one comes with `array_methods_open`.
