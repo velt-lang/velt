@@ -1,0 +1,110 @@
+// `xs.length = n` and `padStart` with a length too large or none, also through `any`, and `reduce` of nothing (#4186).
+// check: no leaks
+const xs: any = [1, 2, 3];
+const e0: any = [];
+
+function len(v: any, n: any): string {
+  try {
+    v.length = n;
+    return "ok" + v.length;
+  } catch (e) {
+    return (e as Error).name + (e as Error).message;
+  }
+}
+
+console.log(
+  len(xs, 2),
+  len(xs, -1),
+  len(xs, 1.5),
+  len(xs, 2 ** 32),
+  len(xs, 0),
+  len({ length: 5 }, -1),
+);
+
+function red(v: any): string {
+  try {
+    return String(v.reduce((a: any, b: any) => a + b));
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(red([1, 2]), red([]), red(["a"]));
+
+function red2(v: any): string {
+  try {
+    return String(v.reduce((a: any, b: any) => a + b, 10));
+  } catch (e) {
+    return "c";
+  }
+}
+
+console.log(red2([]), red2([1]));
+
+function tl(ys: number[], n: number): string {
+  try {
+    ys.length = n;
+    return String(ys.length);
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(tl([1, 2], 1), tl([1, 2], -1), tl([1], 0.5), tl([1], NaN));
+
+function tv(ys: number[], n: number): string {
+  try {
+    const r = (ys.length = n);
+    return r + ":" + ys.length;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(tv([1, 2], 0), tv([1, 2], -2));
+
+function tc(ys: number[]): string {
+  try {
+    ys.length -= 3;
+    return "no";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(tc([1]));
+
+function pd(s: string, n: number, f: string): string {
+  try {
+    const r = s.padStart(n, f);
+    return r.length < 20 ? r : "long";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(
+  pd("a", 5, "xy"),
+  pd("é", 3, "😀"),
+  pd("a", -1, "x"),
+  pd("a", 2 ** 31, "x"),
+  pd("a", 2 ** 31, ""),
+  pd("a", Infinity, "xy"),
+);
+
+function pe(s: string, n: number): string {
+  try {
+    return s.padEnd(n) + "|";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(pe("a", 4), pe("a", 2 ** 40), pe("abc", NaN));
+const r: Record<string, any> = { length: 1 };
+try {
+  r.length = -5;
+  console.log(r.length);
+} catch (e) {
+  console.log("rec");
+}
