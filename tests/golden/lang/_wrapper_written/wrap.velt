@@ -1,0 +1,17 @@
+let calls = 0;
+
+/** `f`, which throws at each second call. */
+export function limited<T>(f: T): T {
+  return ((...a: any[]) => {
+    if (++calls % 2 === 0) {
+      throw new RangeError("call " + calls);
+    }
+    return (f as any)(...a);
+  }) as T;
+}
+
+export function lift<T>(x: T): () => T {
+  return () => limited(x);
+}
+
+export const constant: () => () => number = lift(() => 1);

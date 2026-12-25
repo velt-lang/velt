@@ -1,0 +1,2 @@
+generated_growing_object.velt:4:18: error: instantiating `field<{ a: { b: T } }>` from `field<T>` grows without end
+generated_growing_object.velt:12:20: error: instantiating `Box.wrap<{ v: T }>` from `Box.wrap<T>` grows without end

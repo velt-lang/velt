@@ -514,14 +514,21 @@ impl FnLower<'_, '_> {
 
     /// `Object.keys(r)` of a `Record<string, V>`: its `[RECORD_KEY_NAMES]()`.
     fn any_keys_record(&mut self, data: vir::Local, out: &Place, ty: TyId) {
+        let Some((v, _)) = self.record_names(data, ty) else {
+            return self.ret_status(ST_UNSUPPORTED);
+        };
+        self.store(out.clone(), v);
+        self.ret_status(ST_OK);
+    }
+
+    /// `[RECORD_KEY_NAMES]()` of the record of type `ty`: an owned `string[]`, and its type.
+    pub(super) fn record_names(&mut self, data: vir::Local, ty: TyId) -> Option<(Operand, TyId)> {
         let names = self.plain_adt(ty).and_then(|(d, _)| {
             self.dyn_members_of(d).into_iter().find(|m| {
                 m.name == velt_common::std_key!(record_key_names) && m.kind == DynMemberKind::Method
             })
         });
-        let Some(r) = names.and_then(|m| self.ready(ty, &m)) else {
-            return self.ret_status(ST_UNSUPPORTED);
-        };
+        let r = names.and_then(|m| self.ready(ty, &m))?;
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let boxed = Place::local(self.temp(avt));
@@ -529,9 +536,12 @@ impl FnLower<'_, '_> {
         self.any_invoke(&r, this, vec![], &boxed);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
+        // A list std made for this call, taken out as it is: no view of an array the program holds,
+        // which would make every `string[]` of the program one that may be (`note_array_view`).
+        let std = std::mem::replace(&mut self.cx.shapes.std_glue, true);
         let v = self.any_unbox(&boxed, any, sa);
-        self.store(out.clone(), v);
-        self.ret_status(ST_OK);
+        self.cx.shapes.std_glue = std;
+        Some((v, sa))
     }
 }
 

@@ -38,7 +38,10 @@ impl Ctx<'_> {
     /// call the program made throw more: a `catch` its variable's, an async call or one through
     /// an interface the `E` of its `Promise<T, E>` (a program's own `ByteStream` under std's
     /// TLS). std's unit gave them the types, and what an error is stored as there: the next check
-    /// checks their bodies for the program (`units::glue`).
+    /// checks their bodies for the program (`units::glue`). Not where the type given has the
+    /// errors already (`read(): Promise<T, IoError>` of an interface, which every server
+    /// implements with a method that throws an `IoError`): the body stays as it is, and the
+    /// program is spared a check of all of it.
     pub(super) fn std_types_grown(&mut self, groups: &Groups) {
         let app = self.units_stage == crate::units::Stage::App;
         if !app || self.fn_sites.is_last() {
@@ -49,13 +52,19 @@ impl Ctx<'_> {
             return;
         }
         let typed = std::mem::take(&mut self.unit_sums.typed_throws);
-        let again: Vec<DefId> = (typed.iter())
+        let more: Vec<(DefId, ThrowSrc, Option<TyId>)> = (typed.iter())
             .filter(|(d, _)| !self.unit_glue.contains(d) && crate::body::lazy_std::walks(self, **d))
-            .filter(|(_, srcs)| srcs.iter().any(|s| grown.src(self, groups, s)))
-            .map(|(d, _)| *d)
+            .flat_map(|(d, srcs)| srcs.iter().map(|s| (*d, s)))
+            .filter(|(_, (s, _))| grown.src(self, groups, s))
+            .map(|(d, (s, given))| (d, s.clone(), *given))
             .collect();
         self.unit_sums.typed_throws = typed;
-        for d in again {
+        for (d, src, given) in more {
+            let now = super::infer::src_final(self, &src);
+            let given = self.canon_error(given);
+            if self.join_errors(given, now) == given {
+                continue;
+            }
             self.fn_sites.grew |= self.fn_sites.found.std_catches.insert(d);
         }
     }

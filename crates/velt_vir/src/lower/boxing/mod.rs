@@ -12,6 +12,7 @@ mod changes;
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
+mod cycles_names;
 mod cycles_parts;
 mod cycles_scc;
 mod cycles_sites;
@@ -244,6 +245,9 @@ pub(super) struct Boxing {
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
     pub(super) frozen_arrays: Set<TyId>,
+    /// The function types with a parameter at `never` that a function may be held as which takes
+    /// another type there (never_seen.rs): a call through one asks the function's code.
+    pub(super) never_fns: Set<TyId>,
     /// The value types of the program's `RwLock`s, the lock set they reach (class hierarchies
     /// by root, other counted types), and those whose `read` is exclusive (locks.rs).
     pub(super) lock_values: Set<TyId>,
@@ -507,6 +511,9 @@ pub(super) struct Facts {
     pub(super) proxy_reads: Notes<(TyId, TyId)>,
     /// Array types an `any` is converted to in the program's own code (array_view.rs).
     pub(super) array_view_targets: Notes<TyId>,
+    /// Array and tuple types of the items passed to `push` and the like of an array held as `any`
+    /// (item_views.rs).
+    pub(super) item_views: Notes<TyId>,
     /// Record types an `any` is converted to with `any` values in the program's own code
     /// (record_view.rs).
     pub(super) record_view_targets: Notes<TyId>,
@@ -538,6 +545,8 @@ pub(super) struct Facts {
     pub(super) gen_frames: Notes<(TyId, DefId, Vec<TyId>)>,
     /// The array types `Intrinsic::Freeze` was given (`Boxing::frozen_arrays`).
     pub(super) frozen_arrays: Notes<TyId>,
+    /// The function types of `Boxing::never_fns`.
+    pub(super) never_fns: Notes<TyId>,
 }
 
 impl Cx<'_> {
@@ -613,6 +622,7 @@ impl Cx<'_> {
         next.boxes
             .extend(self.facts.identity_borrows.iter().copied());
         self.close_tuples(&mut next);
+        self.close_item_views();
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
         self.close_record_views(&mut next);
         self.close_record_shaped(&mut next);
@@ -624,6 +634,7 @@ impl Cx<'_> {
         next.frozen_arrays
             .extend(self.facts.frozen_arrays.iter().copied());
         work.extend(self.facts.frozen_arrays.iter().copied());
+        next.never_fns.extend(self.facts.never_fns.iter().copied());
         // The array type of a field a constructor may leave unset is counted: only a boxed
         // array's slot holds the `undefined` box, which the program's tests of it find
         // (undefined_array.rs), whether or not the program shares such an array.

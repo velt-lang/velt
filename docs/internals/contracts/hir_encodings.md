@@ -1451,6 +1451,17 @@ doesn't depend on it. The one thing a release compiler's walk doesn't see is the
 `Ctx::upcast_tables` makes after ownership: each reads a field or getter of a live implementation
 and calls what it holds, so it has no construct, and the check asserts that they demand nothing.
 
+### Entries of std's prebuilt object (#5249; additive)
+
+`Program::entries` lists the plain functions of std the build calls in std's prebuilt object
+(docs/internals/design/std-object.md "Entries"), with whether each takes its caller's call site as
+its last parameter. Each has the definition of an unchecked function above, but live code refers to
+it as to any other: lowering declares it (`Linkage::Import`) under `velt_obj_<its symbol>` in place
+of building it, and never reads its empty body. Its strings are borrowed (`PassMode::Borrow`), and
+it throws nothing. `Program::entry_facts` lists the facts (`Intrinsic::NoteStdUse`) that object's
+code notes: `Intrinsic::StdUsed` of one is true in the program. Both are empty in a build that
+links no such object.
+
 ## Symbols
 
 `TyKind::Symbol` is a pointer-sized Copy value (rt_abi.md "Symbols"). A member a symbol names is
@@ -2338,9 +2349,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `RecordViewSync(r)` (the mirror rebuilt from the source, before a read of the
   whole record) tests field 4 itself. In any other record type `RecordViewIs`, `RecordViewProxy`
   and `RecordViewHas` are `false`, `RecordViewGet` and `RecordViewKeys` a zero value (behind that
-  `false`) and the others no code at all. The glue that
-  reads field 0 directly (formatting, `AnyReflect`, deep copy) syncs a view first, and a deep copy
-  or a view sent to another task is a plain record (field 4 zero).
+  `false`) and the others no code at all. Field 0 is `Map<K, V> | null`: a record makes its
+  map at its first write (a shaped record, an empty one and a spread copy of a shaped one have
+  none). The glue that reads field 0 directly (formatting, `AnyReflect`, string conversion's
+  null-prototype test) syncs a view first and reads a null field 0 as no entries. It never makes
+  the map: the record may be a `readonly` or `frozen` parameter.
+  Only a write makes it, with `[RECORD_MAP]()` (a view's write through `recordViewTrySetOne`
+  included); a deep copy or a view sent to another task is a plain record (field 4 zero), its
+  field 0 copied as the `Map | null` it is.
   std's `Record` methods throw nothing, so in a program whose proxies may have the trap an
   operation runs, the program's own code runs it at the operation (#5424, velt_sema
   `body/expr/proxy_record_errors.rs`), and the body throws what the trap throws. A keyed read,
@@ -2521,8 +2537,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Program::null_proto_records` (additive): the program calls `Object.create(null)` (sema's scan
   of the user modules, `null` in any parentheses; sema accepts the call only when the scan found
   it). Such a call is an empty `Record<string, V>` whose map is marked with the top bit of its
-  `edits` counter (`[RECORD_MARK_NULL_PROTO]`, std/prelude/record.velt, which calls the map's
-  `[MAP_MARK_NULL_PROTO]`, std/prelude/map.velt). Only when the flag is set does sema test the
+  `edits` counter (`[RECORD_MARK_NULL_PROTO]`, std/prelude/record.velt, which makes the map and
+  calls its `[MAP_MARK_NULL_PROTO]`, std/prelude/map.velt; a record with no map is not marked). Only when the flag is set does sema test the
   mark (`in` on a record with a key known only at run time or one `Object.prototype` has;
   `structuredClone` of a record is an error then) and lowering print a marked record as
   `[Object: null prototype] { … }`; other programs have neither.

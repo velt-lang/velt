@@ -15,6 +15,7 @@ mod any_promise_cast;
 mod any_promise_members;
 mod any_range;
 mod any_record_cast;
+mod any_record_rmw;
 pub(crate) mod any_text;
 mod arg_order;
 pub(crate) mod args;
@@ -27,6 +28,7 @@ mod array_rest;
 mod arrow_defaults;
 mod arrow_result_core;
 mod asserted_rmw;
+mod assertion_fits;
 mod assertion_overlaps;
 mod assertion_shares;
 mod assign;
@@ -193,6 +195,7 @@ mod gen_closure;
 mod gen_value;
 mod generator_widen;
 pub(crate) use dynamic_fn_throws::DynFnState;
+mod generic_closure_type;
 mod generic_conversions;
 pub(crate) mod generic_instance;
 mod generic_member;
@@ -208,6 +211,8 @@ mod hook_call;
 pub(crate) mod iface_adapt;
 pub(crate) mod iface_adapt_dynamic;
 mod iface_adapt_fns;
+mod iface_adapt_never;
+pub(crate) use iface_adapt_never::is_never_adapter;
 mod iface_adapt_promise;
 pub(crate) mod iface_adapt_slots;
 mod iface_call;
@@ -228,6 +233,8 @@ mod in_member_keys;
 mod in_place_chain;
 mod in_std_types;
 pub(crate) use in_std_types::ProgramValued;
+pub(crate) mod group_locals;
+pub(crate) mod group_misses;
 mod index_keys;
 pub(crate) mod index_locals;
 mod indexers;
@@ -450,7 +457,9 @@ pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
+pub(crate) mod wrapped_args;
 pub(crate) mod written_literals;
+pub(crate) use written_literals::found_again as arrays_written_again;
 mod written_order;
 
 use velt_common::Span;
@@ -484,10 +493,13 @@ impl FnCx<'_, '_> {
     pub fn expr(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         crate::check_work::add_expr_check();
         let outer = std::mem::take(&mut self.call_temps);
+        // What is written for a `OneOrMore<string | null>` is typed by that type written out.
+        let exp = exp.map(|t| self.flat_expected(t, e.span).unwrap_or(t));
         // The standard library's own code has no such `any` (`any_fallback`).
         let node =
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
         let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
+        self.note_typeof(e);
         let h = self.missing_in_call(e, h);
         let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));

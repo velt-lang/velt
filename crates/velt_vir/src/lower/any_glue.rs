@@ -167,6 +167,7 @@ impl FnLower<'_, '_> {
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
         self.any_fn_code = Some(Operand::Copy(proj(fp, Proj::Field(0))));
+        self.never_code_stop(fp, fty, &params);
         let slots = self.refusing_args((argv, argc), out, |lw| {
             lw.any_method_params(None, rest, (argv, argc), &params)
         });
@@ -339,6 +340,7 @@ impl FnLower<'_, '_> {
                 }
                 self.switch_to(next);
             }
+            self.collection_method(key, &outp, d);
             for m in self.dyn_members_of(d) {
                 if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
                     continue;
@@ -499,8 +501,6 @@ impl FnLower<'_, '_> {
                 self.any_nothing_into(Nothing::Undefined, &outp);
                 self.ret_status(ST_OK);
             }
-            // A record's key "0" comes later.
-            TyKind::Adt(..) if self.prelude_record(ty).is_some() => self.ret_status(ST_UNSUPPORTED),
             TyKind::Adt(..) if self.plain_adt(ty).is_some() => {
                 self.any_index_as_key(Glue::AnyGet, (data, i, out), ty);
                 self.any_nothing_into(Nothing::Undefined, &outp);

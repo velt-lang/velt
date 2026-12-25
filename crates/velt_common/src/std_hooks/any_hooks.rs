@@ -133,6 +133,7 @@ macro_rules! with_any_hooks {
             /// define properties on records (`velt_vir` `any_record.rs`, `any_set.rs`, `any_delete.rs`).
             record_defines => lang_record_defined_any, "recordDefines", sig(<A>(&Record(string, A)) -> bool), lowered;
             record_defined_get => lang_record_defined_any, "recordDefinedGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
+            record_defined_own => lang_record_defined_any, "recordDefinedOwn", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
             record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
             /// Whether a key a record held as an `any` lacks is a member it inherits (`velt_vir` `any_record.rs`).

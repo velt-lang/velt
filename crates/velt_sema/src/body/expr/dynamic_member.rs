@@ -274,7 +274,7 @@ impl FnCx<'_, '_> {
         };
         let (obj, any) = self.dynamic_receiver(obj, Some(key))?;
         // A symbol constant (`o[KEY]`, `o[Symbol.iterator]`) names the member it keys.
-        if let Some(name) = self.symbol_key_of(index) {
+        if let Some(name) = self.symbol_const_of(index) {
             let Some(any) = any else {
                 return Ok(self.error_expr(span));
             };
@@ -292,7 +292,7 @@ impl FnCx<'_, '_> {
             let sym = self.expr(index, None, Want::Borrow);
             return Ok(self.any_symbol_get((obj, key, sym), any, span));
         }
-        let k = self.expr(index, None, Want::Borrow);
+        let k = self.dynamic_key(index);
         let Some(any) = any else {
             return Ok(self.error_expr(span));
         };

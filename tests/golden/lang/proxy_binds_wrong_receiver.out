@@ -1,0 +1,6 @@
+true Method Map.prototype.get called on incompatible receiver #<Map>
+true Method Map.prototype.get called on incompatible receiver #<Object>
+1
+true Method Set.prototype.has called on incompatible receiver #<Set>
+true Method Set.prototype.values called on incompatible receiver #<Set>
+true Method Set.prototype.has called on incompatible receiver #<Set>

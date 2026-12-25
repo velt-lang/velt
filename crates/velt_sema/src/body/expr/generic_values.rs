@@ -186,6 +186,28 @@ impl FnCx<'_, '_> {
             (Some(g), Some((v, e))) => self.slot_promise_want(g, want, (v, e), &plain),
             _ => want,
         };
+        // An async closure whose result type is written is checked against its own type, as where
+        // one is expected: one error set for what its promise rejects with and what callers read.
+        let own_fn = match (&g, ret) {
+            (None, Some(r)) if *is_async && !rest => self.written_async_type(params, r, want),
+            _ => None,
+        };
+        if let Some(fty) = own_fn {
+            self.cx.display_params = shown;
+            self.cx.closure_constraints = outer;
+            let own_bounds = self.bounds[m..].to_vec();
+            let own_constraints = self.constraints.get(m..).unwrap_or_default().to_vec();
+            (self.env.params, self.bounds, self.constraints) = saved;
+            let parts = self.closure_parts(fty, m, own, own_bounds, own_constraints, e.span);
+            let t = match parts.map(|p| self.with_site_rejection(p)) {
+                Some(p) => self.cx.generic_fn_type(p, m, names, self.module, e.span),
+                None => self.cx.ty.error,
+            };
+            return match self.cx.generic_sig(t) {
+                Some(_) => self.generic_closure(e, Some(t)),
+                None => self.error_expr(e.span),
+            };
+        }
         let h = self.closure(&plain, Some(want), true);
         // Its parameters take what the type passes (named as written while checked).
         let refused = match (&g, &h.kind) {
@@ -276,7 +298,7 @@ impl FnCx<'_, '_> {
             throws,
             rest,
         });
-        let found = self.trial_with(|s| s.closure(plain, Some(probe), true).ty);
+        let found = self.remembered_trial(plain, probe, |s| s.closure(plain, Some(probe), true).ty);
         let Some(TyKind::FnPtr { ret, .. }) = found.map(|t| self.cx.ty.kind(t).clone()) else {
             return want;
         };
@@ -312,59 +334,6 @@ impl FnCx<'_, '_> {
         };
         let args = g.args.clone();
         self.cx.add_generic_errors(g.iface, throws, &args, span);
-    }
-
-    /// The parts of the generic function type of a closure of function type `fty` (its own
-    /// `own` type parameters numbered after the `m` in scope), renumbered as
-    /// `Ctx::generic_fn_type` takes them (the implementor before the own ones).
-    fn closure_parts(
-        &mut self,
-        fty: TyId,
-        m: usize,
-        own: usize,
-        bounds: Vec<Vec<Bound>>,
-        constraints: Vec<Option<TyId>>,
-        span: Span,
-    ) -> Option<FnParts> {
-        let TyKind::FnPtr {
-            params,
-            ret,
-            throws,
-            rest,
-        } = self.cx.ty.kind(fty).clone()
-        else {
-            return None;
-        };
-        let shift: Vec<TyId> = (0..m)
-            .chain(m + 1..m + 1 + own)
-            .map(|p| self.cx.ty.param(p as u32))
-            .collect();
-        let sub = |cx: &mut crate::ctx::Ctx, t: TyId| cx.subst(t, &shift);
-        let throws = (throws != self.cx.ty.never).then(|| sub(self.cx, throws));
-        let user = self.cx.scopes.get(self.module).is_some_and(|s| !s.is_std);
-        Some(FnParts {
-            site: user.then_some(span),
-            params: params.iter().map(|t| sub(self.cx, *t)).collect(),
-            ret: sub(self.cx, ret),
-            throws,
-            rest,
-            rest_form: None,
-            bounds: bounds
-                .into_iter()
-                .map(|bs| {
-                    bs.into_iter()
-                        .map(|b| Bound {
-                            iface: b.iface,
-                            args: b.args.iter().map(|a| sub(self.cx, *a)).collect(),
-                        })
-                        .collect()
-                })
-                .collect(),
-            constraints: constraints
-                .into_iter()
-                .map(|c| c.map(|t| sub(self.cx, t)))
-                .collect(),
-        })
     }
 
     /// Named generic function `id` where generic function type `exp` is expected: the generic

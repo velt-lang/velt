@@ -186,6 +186,12 @@ impl CountedSeed {
         (self.types.iter().chain(&self.defs)).any(|s| s.contains(name))
     }
 
+    /// Is the class hierarchy `name` cycle-capable?
+    #[cfg(test)]
+    pub(crate) fn cycle_capable(&self, name: &str) -> bool {
+        self.defs.last().is_some_and(|s| s.contains(name))
+    }
+
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
     /// next version (`velt dev` restarts then instead of swapping, #2653): a type or class both
     /// versions have that one counts and the other does not (the old code frees or reads an
@@ -349,6 +355,8 @@ impl Cx<'_> {
             record_shaped,
             tuple_views,
             frozen_arrays,
+            // Not seeded: what a call asks, no representation.
+            never_fns: _,
             lock_values,
             lock_roots,
             lock_boxes,
@@ -497,8 +505,10 @@ impl Cx<'_> {
         let cycle_roots: Vec<_> = d(4).collect();
         if !cycle_roots.is_empty() {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
-            cycles.walked.extend(cycle_roots);
+            cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;
+            // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
+            cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,

@@ -49,8 +49,8 @@ use crate::hir::{DefId, TyId, TyKind};
 /// (std/lang/hooks/any_ops.velt, #4233).
 pub const ANY_BIGINT: &str = "anyBigint";
 pub use collections::ANY_COLLECTIONS;
-pub use own_json::OWN_TO_JSON;
-pub(crate) use own_json::{own_json_used, OWN_JSON_MODULE};
+pub(crate) use own_json::{program_notes, OWN_JSON_MODULE};
+pub use own_json::{FN_METHODS, OWN_TO_JSON};
 use std_uses::note_std_uses;
 
 /// The live set of one check.
@@ -111,9 +111,8 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
-    /// The classes on no cycle, and what was held as `any` when [`counted::note_demand`] last asked.
-    pub(super) acyclic: FxHashSet<DefId>,
-    pub(super) held_seen: ((usize, usize), (usize, ConstructSet)),
+    /// What was live and held as `any` when [`counted::note_demand`] last asked for a cycle.
+    pub(super) cycles_asked: ((usize, usize, usize), (usize, ConstructSet)),
     /// The object types (or type parameters) the program's own code converts an `any` to, and
     /// the keys live code writes through one ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
@@ -747,6 +746,7 @@ mod own_json;
 
 #[path = "live_std_uses.rs"]
 mod std_uses;
+pub(crate) use std_uses::{note_facts, walk_again};
 
 #[path = "live_collections.rs"]
 mod collections;
@@ -765,8 +765,8 @@ mod class_methods;
 #[path = "live_roots.rs"]
 mod roots;
 pub(super) use constructs::def_name;
+pub(crate) use constructs::{ask_hook, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
-pub(crate) use constructs::{mark_hook, too_late, Assumed};
 pub(crate) use extra_keys::{has_keyed_types, live_keepers};
 use impls::live_impls;
 use roots::{kind_bit, seed, DYNAMIC};

@@ -26,6 +26,7 @@ use velt_syntax::visit::{self, Visit};
 
 use super::object_builtins::strip_parens;
 use crate::body::FnCx;
+use crate::ctx::Ctx;
 use crate::hir::TyId;
 
 /// The array methods that put a value in.
@@ -72,12 +73,7 @@ impl FnCx<'_, '_> {
     fn written_in_module(&mut self) -> &Written {
         let m = self.module;
         if !self.cx.written_literals.contains_key(&m) {
-            let mut found = Found::default();
-            visit::walk_module(&self.cx.modules[m].ast, &mut found);
-            let written = Written {
-                indexes: found.array_indexes(),
-                literals: found.literals(),
-            };
+            let written = Written::of(&self.cx.modules[m].ast);
             self.cx.written_literals.insert(m, written);
         }
         &self.cx.written_literals[&m]
@@ -91,12 +87,42 @@ impl FnCx<'_, '_> {
 }
 
 /// What the names of a module say of its arrays (module docs).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Written {
     /// The array literals whose elements are written.
     literals: FxHashSet<Span>,
     /// The indexes written of what is given an array literal ([`FnCx::is_element_index`]).
     indexes: FxHashSet<Span>,
+}
+
+impl Written {
+    fn of(module: &ast::Module) -> Written {
+        let mut found = Found::default();
+        visit::walk_module(module, &mut found);
+        Written {
+            indexes: found.array_indexes(),
+            literals: found.literals(),
+        }
+    }
+}
+
+/// Finds what the names of module `m` say again, where a reload put an edited module in its
+/// place: bodies that were at `old` are at `new` now. False when that is another thing of a
+/// literal or an index elsewhere: the body that has it, which the edit left alone, was checked as
+/// before.
+pub(crate) fn found_again(cx: &mut Ctx, m: usize, old: &[Span], new: &[Span]) -> bool {
+    let Some(before) = cx.written_literals.remove(&m) else {
+        return true;
+    };
+    let now = Written::of(&cx.modules[m].ast);
+    let within = |s: &Span, bodies: &[Span]| bodies.iter().any(|b| b.lo <= s.lo && s.hi <= b.hi);
+    let same = |before: &FxHashSet<Span>, now: &FxHashSet<Span>| {
+        before.iter().all(|s| within(s, old) || now.contains(s))
+            && now.iter().all(|s| within(s, new) || before.contains(s))
+    };
+    let same = same(&before.literals, &now.literals) && same(&before.indexes, &now.indexes);
+    cx.written_literals.insert(m, now);
+    same
 }
 
 /// What holds an array: the variable or the member of that name.

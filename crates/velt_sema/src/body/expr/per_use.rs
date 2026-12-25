@@ -4,13 +4,16 @@
 //! (`K!.a`, `N.a`). Each use makes a new value, so a write through one of these forms, or a
 //! variable taking one over, would change a copy where TypeScript changes the one object: the
 //! constant is kept in the module state (`crate::kept_consts::keep`), as for `K.v = 1` and
-//! `const v = K`, or, when it can't be (it holds a promise), reported as those are.
+//! `const v = K`, or, when it can't be (it holds a promise), reported as those are. A function that is
+//! a part of one (`bus.on(api.load)`) has nothing to write, but is told from another by `===`,
+//! wherever it is passed on to (`bus.off(api.load)`, #6832): one used as a value, not called, keeps
+//! the constant too, but where it is only called (`xs.sort(cmp.by)`).
 
 use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::FnCx;
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, PassMode, TyId, TyKind};
 
 use super::assign_paths::strip_parens;
 
@@ -55,12 +58,53 @@ impl FnCx<'_, '_> {
     /// the module state, or it is the error of `const v = K` (`moved_out_of_const`). A bare `K`
     /// is `global_read`'s.
     pub(crate) fn per_use_taken(&mut self, e: &ast::Expr, ty: TyId) {
+        self.per_use_fn(e, ty);
         if self.copied_value(ty) {
             return;
         }
         if let Some((d, _, span)) = self.per_use_root(e, false, Parts::Take) {
             let part = crate::body::moved_const::ast_part(e);
             self.moved_out_of_const(d, ty, span, part);
+        }
+    }
+
+    /// [`Self::per_use_fn`] of an argument for parameter `p` (`std`: of a function of the standard
+    /// library), but one that only calls it: std's `sort` or `map`, which borrow it as a function,
+    /// and `pick` with `f(a, 1)` in its body and no other `f` (`crate::called_params`).
+    pub(super) fn per_use_callback(
+        &mut self,
+        e: &ast::Expr,
+        ty: TyId,
+        p: &crate::defs::ParamSig,
+        std: bool,
+    ) {
+        let core = self.cx.ty.core(ty).unwrap_or(ty);
+        if !self.cx.is_function_ty(core) {
+            return;
+        }
+        let declared = self.cx.ty.core(p.ty).unwrap_or(p.ty);
+        let callback = matches!(self.cx.ty.kind(declared), TyKind::FnPtr { .. });
+        let called = match std {
+            true => callback && p.mode == PassMode::Borrow,
+            false => self.cx.only_called(p.span),
+        };
+        if !called {
+            self.per_use_fn(e, ty);
+        }
+    }
+
+    /// `e`, of type `ty`, used as a value: when it is a function that is a part of a module
+    /// constant evaluated at each use, the constant is kept in the module state, where that can
+    /// be, so that each use gives the one function. Not for an `any`, which may hold one: a part of a
+    /// constant that is an object is kept as any part taken over is, and `d.k` of a function
+    /// `const d: any = f` is a property of that one function at every use.
+    pub(crate) fn per_use_fn(&mut self, e: &ast::Expr, ty: TyId) {
+        let core = self.cx.ty.core(ty).unwrap_or(ty);
+        if !self.cx.is_function_ty(core) || self.is_any(core) {
+            return;
+        }
+        if let Some((d, ..)) = self.per_use_root(e, false, Parts::Take) {
+            crate::kept_consts::keep_for_fn(self.cx, d);
         }
     }
 

@@ -6,7 +6,7 @@
 // `SHAPE_MAX` keys) and that builds a `Record<string, V>` is made by `recordShapedNew`: its keys
 // are a static the compiler made for the literal (the *shape*: their number, a tag per key, then
 // the strings), its values a slot array in the shape's order, both in a `RecordShaped` that the
-// record's field 4 (`view`) holds, tagged. The map (field 0) stays empty. Only the record types
+// record's field 4 (`view`) holds, tagged. The record has no map (field 0). Only the record types
 // such a literal builds can be shaped: in any other, `recordShapedIs` is `false` and the other
 // intrinsics are no code, so a program without such literals compiles as before.
 //

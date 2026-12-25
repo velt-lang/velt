@@ -1,0 +1,105 @@
+// check: no leaks
+// A value of a union asserted to a member it isn't held as, which it fits all the same: Node
+// reads the one value (#5341). A tuple and an array as a wider read-only array and as an
+// `Iterable`, a `Map` and an array behind an `Iterable`, and both as a recursive union.
+
+type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly Json[]
+  | { readonly [key: string]: Json };
+type Pair = [number, string];
+type Wide = readonly (number | string)[];
+
+function tuples(): void {
+  const e: Pair = [1, "t"];
+  const v: readonly (Wide | readonly unknown[] | Pair)[] = [e];
+  const w = v[0] as Wide;
+  console.log(w.length, w[1], (w as unknown) === (e as unknown));
+  e[1] = "later";
+  console.log(w[1]);
+  const i: readonly (Iterable<number | string> | Wide | Pair)[] = [e];
+  console.log([...(i[0] as Iterable<number | string>)].join());
+}
+
+function kept(u: Pair | Wide | boolean): number {
+  const w = u as Wide;
+  return w.length;
+}
+
+function maybe(u: Pair | Wide | readonly unknown[] | undefined): number | undefined {
+  const w = u as Wide | undefined;
+  return w?.length;
+}
+
+function maps(): void {
+  const a = new Map([["a", 1]]);
+  const v: readonly (Iterable<unknown> | Iterable<[string, number]>)[] = [a];
+  console.log([...(v[0] as Iterable<[string, number]>)][0][0], v[0] === a, v.indexOf(a));
+}
+
+function sum(v: Iterable<unknown> | Iterable<[string, number]> | number): number {
+  let s = 0;
+  for (const [k, n] of v as Iterable<[string, number]>) s += k.length + n;
+  return s;
+}
+
+function* pairs(): Generator<[string, number]> {
+  yield ["ab", 3];
+  yield ["c", 4];
+}
+
+function wider(): void {
+  const e: number[] = [1, 2];
+  const v: readonly (boolean | Iterable<number | string> | number[])[] = [e];
+  console.log([...(v[0] as Iterable<number | string>)].join("+"));
+  const direct = e as Iterable<number | string>;
+  e.push(3);
+  console.log([...direct].length);
+}
+
+function json(): void {
+  const e: number[] = [1, 2];
+  const v: readonly (Iterable<number> | Json | number[])[] = [e];
+  const j = v[0] as Json;
+  console.log(JSON.stringify(j), (j as unknown) === (e as unknown));
+  e.push(3);
+  console.log(JSON.stringify(j));
+  const p: [string, number][] = [["a", 1]];
+  const w: readonly (Iterable<[string, number]> | Json | [string, number][])[] = [p];
+  console.log(JSON.stringify(w[0] as Json));
+}
+
+function size<T>(u: [T, string] | readonly (T | string)[] | readonly unknown[]): number {
+  return (u as readonly (T | string)[]).length;
+}
+
+interface Box {
+  v: Iterable<number> | Json | number[];
+  o?: Pair | Wide | readonly unknown[];
+}
+
+async function get(b: Box): Promise<Json> {
+  await Promise.resolve();
+  return b.v as Json;
+}
+
+async function len(b: Box): Promise<number> {
+  const o = b.o;
+  if (o === undefined) return -1;
+  await Promise.resolve();
+  return (o as Wide).length;
+}
+
+tuples();
+const t: Pair = [1, "t"];
+console.log(kept(t), kept(["x", 2, 3]), maybe(t), maybe(undefined));
+maps();
+const list: [string, number][] = [["z", 1]];
+console.log(sum(new Map([["a", 1]])), sum(list), sum(pairs()));
+wider();
+json();
+console.log(size<number>(t));
+console.log(JSON.stringify(await get({ v: [1, 2] })), await len({ v: 1 }), await len({ v: "x", o: t }));

@@ -93,6 +93,9 @@ impl FnLower<'_, '_> {
             if self.cx.fn_def(def).generics as usize != targs.len() {
                 continue;
             }
+            if r == Receiver::Arr && matches!(name, "push" | "unshift" | "splice") {
+                self.cx.note_item_views(targs[0]);
+            }
             let next = self.on_key(key, name);
             let this = match self.cx.kind(ty) {
                 // A number held at another width (`size` read through `any`) is a `number`.
@@ -319,9 +322,16 @@ impl FnLower<'_, '_> {
             def,
             targs: targs.to_vec(),
             ret: any,
-            throws: None,
+            throws: self.cx.fn_throws(self.cx.fn_def(def), targs),
         };
-        self.any_invoke(&r, this, args, outp);
+        // A callback's error (`ANY_CALL_MODULES`) is the slot's, as a method's of the program.
+        match self.slot_catches(r.throws) {
+            Some(e) => {
+                let v = self.call_catching(e, outp, vec![], |s| s.invoke_ready(&r, this, args));
+                self.any_box_result(v, &r, outp);
+            }
+            None => self.any_invoke(&r, this, args, outp),
+        }
         self.ret_status(ST_OK);
     }
 

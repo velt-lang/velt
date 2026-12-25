@@ -9,6 +9,7 @@ import {
   readArchive,
 } from "../src/archive";
 import { ArchiveError } from "../src/archive_error";
+import { LICENSE_FILES, NO_LICENSE_FILES } from "./_license_names";
 
 function entry(path: string, text: string): ArchiveEntry {
   return { path, bytes: utf8Encode(text) };
@@ -101,6 +102,13 @@ describe("archives", () => {
     expect(pathRefusal(() => checkPackagePaths([entry("sub/c-headers.json", "")], null))).toBe(
       "archive contains a disallowed path `sub/c-headers.json`",
     );
+    checkPackagePaths(LICENSE_FILES.map((path) => entry(path, "")), null);
+    const others = ["README.md", "docs/LICENSE", "LICENSE/MIT", "LICENSE-MIT/x", "LİCENSE"];
+    for (const path of [...NO_LICENSE_FILES, ...others]) {
+      expect(pathRefusal(() => checkPackagePaths([entry(path, "")], null))).toBe(
+        `archive contains a disallowed path \`${path}\``,
+      );
+    }
     expect(pathRefusal(() => checkPackagePaths([entry("package.vlt", "")], null))).toContain(
       // velt-ext: keep
       "the manifest's old name",

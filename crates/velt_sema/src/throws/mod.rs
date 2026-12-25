@@ -26,6 +26,7 @@ pub use fn_flows::closure_site_defs;
 mod fn_types;
 mod generator_sites;
 mod groups;
+mod held_params;
 mod hints;
 mod infer;
 mod inits;
@@ -62,7 +63,7 @@ mod walk;
 mod walk_tests;
 mod wrappers;
 mod written_args;
-pub(crate) use wrappers::{gives_wrappers, Wrapped};
+pub(crate) use wrappers::{gives_wrappers, Wrapped, Wraps};
 mod written_params;
 
 use rustc_hash::FxHashSet;

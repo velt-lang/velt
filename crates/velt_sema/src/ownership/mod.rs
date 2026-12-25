@@ -38,6 +38,11 @@ mod validate;
 mod worklist;
 
 pub(crate) use boundary::check_boundaries;
+
+/// What errors about a value that would cross to another thread say, each of them one of these:
+/// `crate::rounds` knows them by it.
+pub(crate) const MUST_STAY: &str = "so it must stay on the task that created it";
+pub(crate) const RUNS_ELSEWHERE: &str = "and it runs on other threads";
 pub(crate) use cells::{
     assignment_in, box_cells, boxable_local, enclosing_fns_in, unshareable_note, Unshareable,
     NESTED_ASSIGN,
@@ -50,8 +55,8 @@ pub(crate) use kept_fns::{creates_no_closure, KeptFns};
 pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
 pub(crate) use local_async::{
-    app_props, check_crossing_changes, check_spawned_changes, infer_local_async,
-    record_changed_captures, subclasses_from, Crossing, ValueInstall,
+    app_props, check_changes_after_handover, check_crossing_changes, check_spawned_changes,
+    infer_local_async, record_changed_captures, subclasses_from, Crossing, ValueInstall,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{check_locked, WeakCrossings};
