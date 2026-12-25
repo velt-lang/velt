@@ -81,6 +81,7 @@ pub(super) fn check_late_writes(
         lits: lits.clone(),
         entry: entry(cx),
         cuts: FxHashMap::default(),
+        known: true,
         uses,
         held: FxHashMap::default(),
         errors: FxHashMap::default(),
@@ -248,6 +249,8 @@ pub(super) struct Before {
     entry: Option<DefId>,
     /// The bodies on the line to the install, each with where its part after the install starts.
     cuts: FxHashMap<Code, u32>,
+    /// Is that line known, not just the entry's first part that may lead to an install?
+    known: bool,
     pub(super) uses: Uses,
     held: FxHashMap<DefId, Rc<HeldCalls>>,
     errors: FxHashMap<DefId, Rc<Caught>>,
@@ -398,7 +401,11 @@ impl Before {
             from => self.cuts.get(&from).is_some_and(|&cut| u.at >= cut),
         };
         if late {
-            return Err(why(u.span, "this runs after the install"));
+            let text = match self.known {
+                true => "this runs after the install",
+                false => "an install may be made in this call, or before it",
+            };
+            return Err(why(u.span, text));
         }
         let mut settle = None;
         if let Some(m) = wanted {
@@ -577,10 +584,11 @@ impl Before {
     /// The bodies on the straight line from the entry to the install, each with where its part
     /// after the install starts (module docs). When the line is not known, the entry alone, with
     /// its first part that may lead to an install; none when that isn't known either.
-    fn line(&self, cx: &mut Ctx, spans: &[Span]) -> FxHashMap<Code, u32> {
+    fn line(&mut self, cx: &mut Ctx, spans: &[Span]) -> FxHashMap<Code, u32> {
         if let Some(line) = self.climb(cx, spans) {
             return line;
         }
+        self.known = false;
         let Some(entry) = self.entry else {
             return FxHashMap::default();
         };

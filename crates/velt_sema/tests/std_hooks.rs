@@ -446,7 +446,8 @@ fn every_hook_resolves_with_its_signature() {
 /// (`velt_common` `hook_sig.rs`). This program holds an `any`, arrays and functions, and has no
 /// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection, no
 /// `RwLock`, no tuple converted to or from `any`, no `NativeCallback` and
-/// no `get message()` on an error class, which the unchecked hooks wait for. Its `any` may hold a float, so the float writers are
+/// no `get message()` on an error class, which the unchecked hooks wait for. The off-task hub
+/// (share_off.velt) is checked with the executor's installs, which arm it (`sched_isolate.velt`). Its `any` may hold a float, so the float writers are
 /// checked (`TextFloat`).
 #[test]
 fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
@@ -465,13 +466,6 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "pow_f64",
             "pow_i64",
             "panic_raise",
-            // The off-task hub (share_off.velt): a promise without the executor, or a function C
-            // calls.
-            "share_off",
-            "share_off_id",
-            "share_off_arm",
-            // Tuple views: an `any` converted to or from a type holding a tuple in the program's
-            // code (`Construct::TupleView`).
             "tuple_view_new",
             "tuple_view_at",
             "tuple_view_keeps",
