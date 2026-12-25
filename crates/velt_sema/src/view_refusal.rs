@@ -632,21 +632,22 @@ impl Ctx<'_> {
             }
             None => {}
         };
-        for (i, d) in self.defs.iter().enumerate() {
-            if std_def(self, DefId(i as u32)) {
+        // None of std's unit: reading a definition of it decodes it.
+        for d in self.defs_past_std_unit() {
+            if std_def(self, d) {
                 continue;
             }
-            match d {
+            match self.defs.get(d.0 as usize).and_then(|d| d.as_ref()) {
                 Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(e, &f.body.locals)),
                 Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(e, &[])),
                 _ => {}
             }
         }
-        for (i, info) in self.info.iter().enumerate() {
-            if std_def(self, DefId(i as u32)) {
+        for d in self.defs_past_std_unit() {
+            if std_def(self, d) {
                 continue;
             }
-            match info {
+            match &self.info[d.0 as usize] {
                 DefInfo::Global(g) => {
                     if let Some(init) = &g.init {
                         visit::exprs_in(init, &mut |e| scan(e, &[]));

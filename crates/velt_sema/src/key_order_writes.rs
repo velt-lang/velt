@@ -101,7 +101,8 @@ fn within_dynamic(cx: &Ctx, converted: Vec<TyId>) -> FxHashSet<DefId> {
         wider.entry(i.iface).or_default().push(i.ty);
     }
     let mut subclasses: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    for d in (0..cx.info.len() as u32).map(DefId) {
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
         if let Some(TyKind::Adt(b, _)) = cx.adt(d).and_then(|a| a.base).map(|b| cx.ty.kind(b)) {
             subclasses.entry(*b).or_default().push(d);
         }

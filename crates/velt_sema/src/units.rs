@@ -128,7 +128,8 @@ pub struct Summaries {
     pub(crate) primitive_classes: Vec<crate::hir::DefId>,
     pub(crate) value_of_classes: Vec<crate::hir::DefId>,
     /// The unit's definitions that convert an `any` to the options an error's `cause` is given in
-    /// (`names_cause`).
+    /// (`names_cause`): none today, which a test checks. One of them counts for every program,
+    /// whether it has that code or not.
     pub(crate) gives_options: Vec<crate::hir::DefId>,
     /// Each definition of the unit's kind ([`place`]) and module ([`NO_MODULE`] for an enum,
     /// which keeps none): the app's passes over every definition of a kind find the unit's in the
