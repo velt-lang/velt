@@ -136,7 +136,7 @@ impl Walk<'_, '_> {
         .then_some(self.g.indirect.len() as u32);
         // Or a local such a call gave its value (`const v = await f(); v as unknown`).
         let local = match &inner.kind {
-            E::Local(l, _) => Some(self.local(*l)),
+            E::Local(l, _) => Some(self.local(*l, inner.ty)),
             _ => None,
         };
         self.g.dynamic.push(DynConv {

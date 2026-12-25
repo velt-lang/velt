@@ -1,0 +1,69 @@
+// check: no leaks
+// `const` type parameters are decided for each call: one that needs the wide types leaves the
+// others theirs (#6287). A rest parameter, and either side of a `?:`.
+function id<const K>(k: K): K {
+  return k;
+}
+console.log(id(["k", { v: 1 }])[1].v);
+
+// These need the wide types.
+function f<const K extends unknown[]>(k: K): K {
+  return k;
+}
+const r = f(["a", 1]);
+r.push("a");
+console.log(r.length);
+
+function box<const V>(v: V): V[] {
+  return [v];
+}
+const st = box("s");
+const up: string[] = st;
+up.push("t");
+console.log(st.length, up.join());
+
+function entry<const K>(key: K): { key: K; list: K[] } {
+  return { key, list: [key] };
+}
+const wide: { key: string; list: string[] } = entry("e");
+wide.list.push("more");
+console.log(wide.key, wide.list);
+
+// These their own, one behind another.
+const first = id([{ at: 2 }, "x"]);
+const second = id([first[0].at, { up: first[1] }]);
+console.log(second[0].toFixed(1), second[1].up.toUpperCase());
+
+type Mode = "dark" | "light";
+const show = (m: Mode): string => `mode ${m}`;
+console.log(show(id("dark")), box("light").map(show).join());
+
+// A rest parameter.
+function names<const N extends string>(...ns: N[]): N[] {
+  return ns;
+}
+const modes: Mode[] = names("dark", "light");
+console.log(modes.map(show).join());
+function after<const N>(n: number, ...ns: N[]): N {
+  return ns[n];
+}
+console.log(show(after(1, "light", "dark")), after(0, ["a", { v: 5 }])[1].v);
+
+// Either side of a `?:`.
+for (const on of [true, false]) {
+  console.log(id(on ? ["a", 1] : ["b", 2])[1].toFixed(1), show(id(on ? "dark" : "light")));
+}
+
+// In a method and a callback.
+class Router {
+  on<const P>(path: P, use: (p: P) => string): string {
+    return use(path);
+  }
+}
+console.log(new Router().on(["user", { id: 7 }], (p) => p[0].toUpperCase() + p[1].id));
+
+// Written `as const`, each literal by itself too: one written to through an `any` stays an array.
+const pair = ["m", { v: 3 }] as const;
+const grown = ["a", 1] as const;
+(grown as any).push("z");
+console.log(pair[1].v, (grown as readonly unknown[]).length);

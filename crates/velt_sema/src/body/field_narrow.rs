@@ -291,8 +291,9 @@ impl FnCx<'_, '_> {
         }
         let outer = self.field_test.replace(inner.span);
         let tested = self.tested_nullish.replace(inner.span);
-        let test =
-            super::expr::is_cast_member(inner).then_some((inner.span, super::expr::CastTest::AsIs));
+        let test = self
+            .is_cast_member(inner)
+            .then_some((inner.span, super::expr::CastTest::AsIs));
         let cast = std::mem::replace(&mut self.cast_member_test, test);
         let h = self.chain_operand(e, |s| s.expr(e, None, Want::Borrow));
         self.tested_nullish = tested;
@@ -568,7 +569,7 @@ impl FnCx<'_, '_> {
                 None if k + 1 == path.len() && self.cx.union_def(step).is_some() => {
                     self.trial_with(|s| s.unnarrowed(e).ty)?
                 }
-                None => return None,
+                None => self.known_key_ty(root, &path[..=k])?,
             };
         }
         let core = self.cx.ty.core(t).unwrap_or(t);

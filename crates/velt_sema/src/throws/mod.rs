@@ -38,6 +38,7 @@ mod promise_vars;
 mod proxy_field_fns;
 mod proxy_fields;
 mod recheck;
+pub(crate) mod recursive_types;
 mod sets;
 mod site_twins;
 pub(crate) mod slot_generators;
@@ -54,6 +55,7 @@ mod vars;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
+mod written_args;
 mod written_params;
 
 use rustc_hash::FxHashSet;

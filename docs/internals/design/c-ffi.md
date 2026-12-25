@@ -33,7 +33,7 @@ of the C signature, and a wrong one corrupts memory. So the design has three par
 crosses** (types and their lowering), **checking the declaration against the library's
 headers**, and **marking and confining the code that relies on it** (`unsafe`, `allowNative`).
 
-`packages/sqlite` is the worked example: it calls SQLite's C API directly, each call one direct C
+The `velt/db/sqlite` package of [velt-lang/db](https://github.com/velt-lang/db) is the worked example: it calls SQLite's C API directly, each call one direct C
 call with no glue layer, no handle table and no lock in between, and passes strings without
 copying them:
 
@@ -1100,8 +1100,12 @@ Every library is a logical name in `native.c`, with one source per target:
   code). The header check reads the headers with the target's lists. Built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
-  package root with relative paths and `SOURCE_DATE_EPOCH=0`, so two builds in other directories
-  give the same bytes. A library that has Objective-C sources or a `framework:` link on an Apple
+  package root with relative paths and `SOURCE_DATE_EPOCH=0`, and shared libraries are linked with
+  `-s` (zig's parts of glibc and its runtime bring debug information with its paths; the names of
+  functions that aren't exported go with it), so two builds in other directories give the same
+  bytes, on any Linux machine. On Windows zig rounds `long double` constants of its C library for
+  x86_64 Windows, so libraries that others compare are built on Linux. A library that has
+  Objective-C sources or a `framework:` link on an Apple
   target compiles against the macOS SDK (`SDKROOT`, else `xcrun --show-sdk-path`; Cocoa's headers
   and those they include are the SDK's, which zig does not ship): its headers come before zig's,
   its version is part of the bundle's key, and without one the build says so. A source may read
@@ -1188,7 +1192,7 @@ Every library is a logical name in `native.c`, with one source per target:
   (`crates/veltc/src/native/c_decls.rs`). A static library adds only what a program calls, so
   this costs nothing when unused.
 
-`packages/sqlite` builds SQLite's amalgamation from `native/` with the options rusqlite's
+The `velt/db/sqlite` package builds SQLite's amalgamation from its `native/` with the options rusqlite's
 `bundled` build uses as `defines`, and declares its `SQLITE_*` constants with `declare c const`.
 
 ### std's system calls

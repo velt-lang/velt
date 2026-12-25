@@ -44,8 +44,13 @@ impl Parser<'_> {
     }
 
     /// Gives each setter of `methods` whose parameter has no type its getter's; `fields` are the
-    /// class's.
-    pub(super) fn type_setters(&mut self, methods: &mut [Method], fields: &[ast::Field]) {
+    /// those of the class, `class`.
+    pub(super) fn type_setters(
+        &mut self,
+        methods: &mut [Method],
+        fields: &[ast::Field],
+        class: &str,
+    ) {
         for i in 0..methods.len() {
             let set = &methods[i];
             let Some(param) = set.decl.sig.params.first().filter(|p| is_untyped(&p.ty)) else {
@@ -60,8 +65,10 @@ impl Parser<'_> {
             );
             let ty = getter.and_then(|g| match &g.decl.sig.ret {
                 Some(ty) => Some(ty.clone()),
-                None => returned_field(g).and_then(|f| {
-                    let field = fields.iter().find(|x| x.name.name == f && !x.optional);
+                None => returned_field(g, class).and_then(|f| {
+                    let field = fields
+                        .iter()
+                        .find(|x| x.name.name == f && x.is_static == g.is_static && !x.optional);
                     field.map(|x| x.ty.clone())
                 }),
             });
@@ -88,8 +95,8 @@ impl Parser<'_> {
     }
 }
 
-/// The `x` of a getter that is `return this.x;`.
-fn returned_field(getter: &Method) -> Option<&str> {
+/// The `x` of a getter that is `return this.x;`, or `return C.x;` in the class `C` itself.
+fn returned_field<'a>(getter: &'a Method, class: &str) -> Option<&'a str> {
     let [stmt] = getter.decl.body.stmts.as_slice() else {
         return None;
     };
@@ -101,7 +108,11 @@ fn returned_field(getter: &Method) -> Option<&str> {
             object,
             prop,
             optional: false,
-        } if matches!(object.kind, ExprKind::This) => Some(&prop.name),
+        } => match &object.kind {
+            ExprKind::This => Some(&prop.name),
+            ExprKind::Ident(c) if getter.is_static && c.name == class => Some(&prop.name),
+            _ => None,
+        },
         _ => None,
     }
 }

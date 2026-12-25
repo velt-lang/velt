@@ -92,9 +92,11 @@ pub(crate) struct Views {
     pub classes: Vec<TyId>,
     /// The types the program calls `Object.freeze` at.
     pub frozen: Vec<TyId>,
-    /// The types of the values whose keys the program copies: spreads (`{ ...x }`, a rest
-    /// pattern, `FnCx::spread_fields`) and `Object.assign`'s sources (`Ctx::note_copied_keys`).
+    /// The types of the values the program spreads (`{ ...x }`, a rest pattern,
+    /// `FnCx::spread_fields`).
     pub spreads: Vec<TyId>,
+    /// The types of `Object.assign`'s sources.
+    pub assigned: Vec<TyId>,
 }
 
 /// How a dynamic value gets to an object type (`FnCx::note_view_cast`).
@@ -109,18 +111,22 @@ enum Target {
 }
 
 impl Views {
-    /// What lowering makes views of.
-    pub(crate) fn into_program(mut self) -> hir::ObjectViews {
+    /// What lowering makes views of; `strings`: `Ctx::string_sites`.
+    pub(crate) fn into_program(mut self, strings: Vec<Span>) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
         if self.accepted.is_empty() {
-            return hir::ObjectViews::default();
+            return hir::ObjectViews {
+                strings,
+                ..hir::ObjectViews::default()
+            };
         }
         self.casts.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
         hir::ObjectViews {
             pairs: self.accepted,
             casts: self.casts,
             getters: self.getters,
+            strings,
         }
     }
 
@@ -137,7 +143,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, given, fills, stopped, no_fills, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, given, fills, stopped, no_fills, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, assigned }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -181,10 +187,17 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
 }
 
 impl Ctx<'_> {
-    /// The program copies the keys of a value of type `t` (`Views::spreads`).
-    pub(crate) fn note_copied_keys(&mut self, t: TyId) {
+    /// The program spreads a value of type `t` (`Views::spreads`).
+    pub(crate) fn note_spread(&mut self, t: TyId) {
         if !self.object_impls.views.spreads.contains(&t) {
             self.object_impls.views.spreads.push(t);
+        }
+    }
+
+    /// The program gives `Object.assign` a source of type `t` (`Views::assigned`).
+    pub(crate) fn note_assigned(&mut self, t: TyId) {
+        if !self.object_impls.views.assigned.contains(&t) {
+            self.object_impls.views.assigned.push(t);
         }
     }
 

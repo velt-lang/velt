@@ -1,0 +1,13 @@
+plain false false true true 1 7 undefined undefined
+plain text false true t t 7
+lists false false true a a 1 7 undefined
+no spread false true 1 7
+no spread plain false true 1 7
+same true 1 1 a
+same plain true 1
+calls false false false true hi 7
+list calls false true a 7
+a a 1 undefined
+b b 7 undefined
+c c 9 z
+pairs 3 false true a 7

@@ -43,7 +43,7 @@ results of the suites at this level and the lessons from past optimization work;
 | `http/` | HTTP server scaling, middleware, TLS, and the fetch client | [RESULTS](http/RESULTS.md) |
 | `websocket/` | a WebSocket echo and broadcast server against Node, Bun and Rust | [README](websocket/README.md) |
 | `chat/` | a chat app (auth, JSON, SQLite, rooms) in Velt, Go, Bun and Node | [README](chat/README.md), [SPEC](chat/SPEC.md) |
-| `db/`, `sqlite/`, `feed/` | database clients against Node and Rust; SQLite rows; the feed API | [db README](db/README.md), [feed README](feed/README.md) |
+| `feed/` | the feed API on SQLite | [README](feed/README.md) |
 | `reload/` | `velt dev`: save to first response | [RESULTS](reload/RESULTS.md) |
 | `perf_lint/` | the programs behind `velt check --perf`'s rules | [README](perf_lint/README.md) |
 | `showcase/` | one run of every comparison on one machine, for the website | [README](showcase/README.md) |

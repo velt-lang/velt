@@ -466,25 +466,48 @@ fn deep_fingerprint(
     Canon::new(&program, mode).function(&program.funcs[0])
 }
 
-/// What hot reload cuts off deep down (aggregates past 16 levels, statics past 8) and leaves out
-/// (`is_poll`) still counts in link mode: code compiled into another object would be wrong.
+/// What hot reload cuts off deep down (statics past 8 levels) and leaves out (`is_poll`) still
+/// counts in link mode: code compiled into another object would be wrong. Aggregates count at
+/// every depth in both.
 #[test]
-fn link_mode_sees_deep_layouts_statics_and_poll_functions() {
+fn link_mode_sees_deep_statics_and_poll_functions() {
     let base = |mode| deep_fingerprint(chain(20, 8), static_chain(12, b"a"), false, mode);
-    let changes = [
-        |mode| deep_fingerprint(chain(20, 12), static_chain(12, b"a"), false, mode),
-        |mode| deep_fingerprint(chain(20, 8), static_chain(12, b"b"), false, mode),
-    ];
-    for (i, change) in changes.iter().enumerate() {
-        assert_eq!(
-            base(Mode::HotReload),
-            change(Mode::HotReload),
-            "change {i}, hot reload"
-        );
-        assert_ne!(base(Mode::Link), change(Mode::Link), "change {i}, link");
-    }
+    let layout = |mode| deep_fingerprint(chain(20, 12), static_chain(12, b"a"), false, mode);
+    let statics = |mode| deep_fingerprint(chain(20, 8), static_chain(12, b"b"), false, mode);
+    assert_ne!(base(Mode::HotReload), layout(Mode::HotReload));
+    assert_eq!(base(Mode::HotReload), statics(Mode::HotReload));
+    assert_ne!(base(Mode::Link), layout(Mode::Link));
+    assert_ne!(base(Mode::Link), statics(Mode::Link));
     let poll = deep_fingerprint(chain(20, 8), static_chain(12, b"a"), true, Mode::Link);
     assert_ne!(base(Mode::Link), poll);
+}
+
+/// A hot reload's texts name an aggregate in as many bytes whatever it holds: each function that
+/// reads a module-level value names the module state's tuple, which holds them all, so spelled
+/// out the texts grew with the square of the program (#2621).
+#[test]
+fn a_hot_reload_text_does_not_grow_with_the_aggregates_it_names() {
+    let text = |fields: u32, last: Ty| {
+        let mut held = vec![(Ty::I64, 0); fields as usize];
+        held.push((last, 8 * fields));
+        let state = AggLayout {
+            name: "tuple".into(),
+            size: 8 * (fields + 1),
+            align: 8,
+            fields: held,
+        };
+        let mut f = Function::new("_V1f".into(), vec![], Ty::Unit, Linkage::Internal);
+        f.locals.push(LocalDecl::new(Ty::Agg(AggId(0)), None));
+        let program = Program {
+            aggs: vec![state],
+            funcs: vec![f],
+            ..Program::default()
+        };
+        Canon::new(&program, Mode::HotReload).text(&program.funcs[0])
+    };
+    let (few, many) = (text(1, Ty::I64), text(5000, Ty::I64));
+    assert!(many.len() < few.len() + 8, "{} bytes", many.len());
+    assert_ne!(many, text(5000, Ty::F64), "its last field counts");
 }
 
 /// The fingerprint of `f`, a lowered function that throws, on line `1 + lines` of its file.
