@@ -27,6 +27,15 @@ pub fn system_libraries(c_libs: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Says that the first C library built for `target` on this machine takes longer: zig builds the
+/// target's C runtime with it.
+pub fn first_for_target(target: &str) {
+    crate::style::status(
+        "Building",
+        &format!("the C runtime for {target}, kept for later builds (this can take a few minutes)"),
+    );
+}
+
 /// The bundle of `package` for `target`: published, or built here.
 fn bundle_of(package: &GraphPackage, target: &str) -> Result<NativeLib, String> {
     match &package.c_bundle {
@@ -53,6 +62,7 @@ fn bundle_of(package: &GraphPackage, target: &str) -> Result<NativeLib, String> 
                         );
                     }
                 },
+                first_for_target: &|| first_for_target(target),
             })
         }
         None => Err(format!(
