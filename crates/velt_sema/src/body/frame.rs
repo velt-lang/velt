@@ -377,6 +377,9 @@ pub(crate) struct Frame {
     /// Where variables hold an `s[i]` of a string, `""` where it is past the end
     /// (`expr/str_index.rs`).
     pub index_reads: FxHashMap<LocalId, Vec<super::expr::index_locals::Held>>,
+    /// The compiler's variables that hold a number made of standard library integers, or nothing
+    /// (`expr/std_ints.rs`).
+    pub std_int_temps: FxHashMap<LocalId, super::expr::std_ints::StdInts>,
     /// In a method returning `this`, the names its body assigns something other than `this`
     /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
     pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
@@ -583,6 +586,7 @@ impl Frame {
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),
+            std_int_temps: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
             this_arrays: FxHashMap::default(),

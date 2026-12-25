@@ -660,7 +660,9 @@ fn program_subclasses(cx: &Ctx) -> Vec<(hir::DefId, hir::DefId)> {
         _ => None,
     };
     let mut out = vec![];
-    for s in (0..cx.info.len() as u32).map(hir::DefId) {
+    // Std's unit, whose definitions come first, has none of them: reading one decodes it.
+    let first = crate::body::lazy_std::walk_base(cx).unwrap_or(0);
+    for s in (first..cx.info.len() as u32).map(hir::DefId) {
         if base_of(s).is_none() || crate::any_iface_sites::std_def(cx, s) {
             continue;
         }

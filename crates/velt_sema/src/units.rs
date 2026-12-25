@@ -344,7 +344,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.fn_sites.any_calls = false;
     cx.fn_sites.any_promises = false;
     if let Some(a) = &mut cx.any {
-        a.members = false;
+        (a.members, a.used) = (false, false);
     }
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
@@ -355,6 +355,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.body_spans = crate::object_copies::units_reached::body_spans(cx);
     cx.object_copies.makes_proxies = None;
     cx.object_copies.trap_proxies = None;
+    cx.object_copies.names_any = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
     cx.unit_sums.places = cx.info.iter().map(place).collect();

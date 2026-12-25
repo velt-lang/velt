@@ -250,7 +250,9 @@ fn run_from<'m>(
         // With the `catch`es that took a check's error as written given it by the strict rule
         // alone: first, as each step below gives up errors that a `catch` could take.
         if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
-            (seeds, views) = Default::default();
+            // What the checks before gave up stays so: no `catch` was read as written in them, or this
+            // would have come first, so their errors would only be found again.
+            (seeds, views) = (cx.fn_sites.seeds.given_up(), Default::default());
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
