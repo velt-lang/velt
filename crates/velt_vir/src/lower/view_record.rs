@@ -77,4 +77,24 @@ impl FnLower<'_, '_> {
         }
         any.then_some(done)
     }
+
+    /// What the untagged proxy `u` stands for: its `any`, in place.
+    fn view_target_place(&mut self, u: &Operand) -> Place {
+        let (pd, pty) = self.proxy_def();
+        let i = self.proxy_field_index(pd, "#target");
+        self.proxy_hot_place(u, pty, i)
+    }
+
+    /// Is the untagged proxy `u` a view, without traps of its own?
+    fn is_object_view(&mut self, u: &Operand) -> Operand {
+        let (pd, pty) = self.proxy_def();
+        let i = self.proxy_field_index(pd, "#view");
+        Operand::Copy(self.proxy_hot_place(u, pty, i))
+    }
+
+    /// The address of the `any` table of type `ty`.
+    fn any_table_of(&mut self, ty: TyId) -> Option<Operand> {
+        let imp = self.cx.hir.any_impl()?;
+        Some(self.vtable_addr(super::glue::VtableKey::Impl(imp, ty)))
+    }
 }
