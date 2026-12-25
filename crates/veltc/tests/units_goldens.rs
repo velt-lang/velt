@@ -355,6 +355,13 @@ fn std_s_types_are_not_the_program_s() {
     ]);
 }
 
+/// A generator's `toArray()` is the `IteratorHelper`'s of std, which a check by units has from the
+/// start and loads for nothing (#6458).
+#[test]
+fn a_generator_s_to_array_alone_is_found() {
+    run_by_units(&["lang/generator_to_array_alone"]);
+}
+
 /// std's members that a program's class inherits and implements an interface with keep their modes
 /// beside std's frozen unit (`units::raised`, `Ctx::fix_modes`): the unit is not written.
 #[test]
