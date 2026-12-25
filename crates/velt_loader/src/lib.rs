@@ -381,6 +381,7 @@ impl Loader<'_, '_> {
             path: canonical,
             is_std,
             package,
+            worker_class: locate::workers::class(self.opts.packages, path, &origin),
             extra: is_std && self.std_extras,
             file,
             ast,

@@ -267,7 +267,7 @@ impl Ctx<'_> {
     /// }`) is not: deferred types over it are reduced for the instances sema saw, so it keeps
     /// its def, and a mismatch it may cause is an error, which a check without variables then
     /// decides.
-    fn seen_anon(&self, d: DefId) -> Option<()> {
+    pub(super) fn seen_anon(&self, d: DefId) -> Option<()> {
         let a = self.adt(d)?;
         (a.kind == AdtKind::Anon && a.generics.names.is_empty() && !self.reaches_itself(d))
             .then_some(())
@@ -400,7 +400,7 @@ impl Ctx<'_> {
                 .fold(true, |ok, (x, y)| self.same_ty(*x, *y) && ok)
     }
 
-    fn unify_parts(&mut self, a: TyId, b: TyId, depth: u32) {
+    pub(super) fn unify_parts(&mut self, a: TyId, b: TyId, depth: u32) {
         if a == b || depth > 32 {
             return;
         }
@@ -426,7 +426,7 @@ impl Ctx<'_> {
             let va: Vec<u32> = self.vars_of(a);
             let vb: Vec<u32> = self.vars_of(b);
             if va.is_empty() && vb.is_empty() {
-                return;
+                return self.unify_members(a, b, depth);
             }
             if self.plain_type(a) != self.plain_type(b) {
                 self.fn_sites.var_sets.unsupported = true;

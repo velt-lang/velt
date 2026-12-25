@@ -1,0 +1,12 @@
+// velt/lang/record (internal): an error of an accessor or a trap that has nowhere to go. A module of
+// its own, without an `extend`: velt/lang/hooks/proxy_spread needs it, and a program whose casts
+// make views loads that in the middle of its check, where no module that extends a type of
+// others can be added (velt_loader `std_index/rule.rs`).
+
+import { uncaught } from "velt/lang/intrinsics";
+
+/** Reports `e` as uncaught and exits 1 at once, as Node does for an error nothing catches. Not by a
+ * rejected promise: one `async` function here gave every program with a `Proxy` the executor. */
+export function accessorUncaught<T, E>(e: E): T {
+  uncaught(e);
+}

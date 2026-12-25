@@ -35,7 +35,7 @@ pub use codec::{
     decode_fragment, decode_module, encode_fragment, encode_module, Fragment, FORMAT as AST_FORMAT,
 };
 pub use js_number::js_number;
-pub use parser::default_types::destructured_default_type;
+pub use parser::default_types::{destructured_default_type, typed_by_defaults};
 pub use parser::optional_types::or_undefined;
 /// The names code reads without declaring them, scope-aware (sema checks the root file's early
 /// uses with these).
