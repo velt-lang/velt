@@ -49,6 +49,19 @@ const KINDS: [&str; 7] = [
     "[Symbol.",
 ];
 
+/// Makes std's unit in `units` as `file` needs it, which no build of a user's does.
+fn make_unit(file: &Path, units: &Path) {
+    let made = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .arg("check")
+        .arg(file.file_name().unwrap())
+        .current_dir(file.parent().unwrap())
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", units)
+        .env("VELT_UNITS_MAKE", "1")
+        .output();
+    made.unwrap();
+}
+
 fn velt(dir: &Path, args: &[&str], units: Option<&Path>) -> (String, String, bool) {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
@@ -56,11 +69,11 @@ fn velt(dir: &Path, args: &[&str], units: Option<&Path>) -> (String, String, boo
         .env("VELT_DEBUG_ALLOC", "1")
         .env_remove("VELT_UNITS_PACKAGES");
     match units {
+        // As a build of a user's goes by units, but whatever the program's size.
         Some(kept) => cmd
-            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS", "always")
             .env("VELT_UNITS_DISK", kept)
-            .env("VELT_UNITS_SAY", "1")
-            .env("VELT_UNITS_MAKE", "1"),
+            .env("VELT_UNITS_SAY", "1"),
         None => cmd.env("VELT_UNITS", "off"),
     };
     let out = cmd.output().unwrap();
@@ -89,8 +102,9 @@ fn compare(file: &Path, units: &Path) -> Compared {
     let args = ["build", "--emit", "vir", name.to_str().unwrap()];
     let (whole, _, built) = velt(dir, &args, None);
     let (mut by_units, mut said, mut too) = velt(dir, &args, Some(units));
-    if said.contains("is not on disk") {
-        // The first program of a unit of its own makes it; the next build starts from it.
+    if !said.contains("std's unit loaded from disk") {
+        // The first program that needs a unit of its own.
+        make_unit(file, units);
         (by_units, said, too) = velt(dir, &args, Some(units));
     }
     if built != too {
@@ -134,7 +148,7 @@ fn on_every_core<T: Sync>(all: &[T], f: impl Fn(&T) + Sync) {
 fn with_unit() -> test_dir::TestDir {
     let units = test_dir::TestDir::new();
     std::fs::write(units.path().join("warm.velt"), "console.log(1);\n").unwrap();
-    velt(units.path(), &["check", "warm.velt"], Some(units.path()));
+    make_unit(&units.path().join("warm.velt"), units.path());
     units
 }
 
@@ -237,7 +251,7 @@ fn no_code_by_units_is_more_closed_than_the_whole_builds() {
 /// The programs print what a whole-program build of them prints, which is what their `.out` says.
 #[test]
 fn the_programs_print_the_same_by_units() {
-    let units = test_dir::TestDir::new();
+    let units = with_unit();
     for file in programs() {
         let (dir, name) = (file.parent().unwrap(), file.file_name().unwrap());
         let args = ["run", name.to_str().unwrap()];
