@@ -9,7 +9,8 @@ use velt_vir::vir::{Function, Program, Ty};
 use super::Code;
 
 /// A number for `f`'s parameters and result, the same in every program where they are laid out
-/// the same, and never 0. Of one compiler: another may number them otherwise.
+/// the same, and never 0. Of one compiler: another may number them otherwise. All a caller's code
+/// depends on is in it, so a function without blocks keeps the name of its out-pointer.
 pub fn call_shape(program: &Program, f: &Function) -> u32 {
     let mut h = FxHasher::default();
     for &ty in f.params.iter().chain([&f.ret]) {
@@ -18,8 +19,19 @@ pub fn call_shape(program: &Program, f: &Function) -> u32 {
     if let Some(abi) = &f.c_abi {
         format!("{abi:?}").hash(&mut h);
     }
+    has_out_pointer(f).hash(&mut h);
     let h = h.finish();
     ((h >> 32) as u32 ^ h as u32).max(1)
+}
+
+/// Whether `f`'s last parameter is its out-pointer, which lowering names `ret.out` and `f` writes
+/// before it reads it (vir.rs invariant 2): a caller may lend it a slot something else used
+/// (`function/slots`).
+pub(crate) fn has_out_pointer(f: &Function) -> bool {
+    let last = f.params.len().wrapping_sub(1);
+    f.ret == Ty::Unit
+        && f.params.last() == Some(&Ty::Ptr)
+        && f.locals.get(last).and_then(|l| l.name.as_deref()) == Some("ret.out")
 }
 
 fn hash_ty(program: &Program, ty: Ty, h: &mut FxHasher) {
