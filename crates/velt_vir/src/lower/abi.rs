@@ -144,6 +144,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             spreads_late: vec![],
             spread_vars: vec![],
             any_call_routes: false,
+            other_key: false,
             cast_routes: false,
             refusing: false,
             slot_catch: false,
