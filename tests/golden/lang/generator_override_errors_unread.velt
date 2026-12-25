@@ -85,12 +85,12 @@ class Of<S> extends Plain {
 const of = new Of<number>(7);
 try {
   for (const x of of.one()) console.log(x);
-} catch (e) {
+} catch (e: any) {
   console.log((e as Bad<number>).v + 1);
 }
 try {
   for (const x of of.two()) console.log(x);
-} catch (e) {
+} catch (e: any) {
   console.log((e as Bad<number>).v + 2);
 }
 for (const x of new Plain().one()) console.log(x);
@@ -111,7 +111,7 @@ class Both<A, C> extends Shape<C> {
 }
 try {
   for (const x of new Both<number, string>(7, "c").parts()) console.log(x);
-} catch (e) {
+} catch (e: any) {
   console.log((e as Bad<number>).v + 3);
 }
 // Said in the base class's own parameter: shared, and read through it.
@@ -133,7 +133,7 @@ class Swap<A, C> extends Held<C> {
 for (const h of [new Held("held"), new Swap<number, string>(1, "swap")] as Held<string>[]) {
   try {
     for (const x of h.parts()) console.log(x);
-  } catch (e) {
+  } catch (e: any) {
     console.log((e as Bad<string>).v.length);
   }
 }

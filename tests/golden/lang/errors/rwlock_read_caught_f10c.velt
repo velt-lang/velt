@@ -3,9 +3,9 @@
 class Store { xs: number[] = [1]; f: () => void = () => {}; }
 function main() {
   const lk = new RwLock(new Store());
-  lk.write((s) => { const k = s.xs; s.f = () => { throw k; }; });
+  lk.write((s) => { const k = s.xs; s.f = () => { throw k as any; }; });
   const r = lk.read((s): number[] => {
-    try { s.f(); } catch (e) { return e as number[]; }
+    try { s.f(); } catch (e: any) { return e as number[]; }
     return [0];
   });
   r.push(9);

@@ -21,13 +21,13 @@ async function nothing(): Promise<void> {}
 
 async function check(ok: boolean): Promise<void> {
   if (!ok) {
-    throw new Oops(0);
+    throw new Oops(0) as any;
   }
 }
 
 async function fail(code: number): Promise<number> {
   if (code > 0) {
-    throw new Oops(code);
+    throw new Oops(code) as any;
   }
   return code;
 }

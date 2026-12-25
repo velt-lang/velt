@@ -33,9 +33,9 @@ const boom: any = (n: number): number => {
     case 5:
       throw new E5("e");
     case 6:
-      throw "a text value that is long enough for the heap";
+      throw "a text value that is long enough for the heap" as any;
     case 7:
-      throw 42;
+      throw 42 as any;
     case 8:
       throw new RangeError("plain range");
     case 9:

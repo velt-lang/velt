@@ -1,1 +1,0 @@
-fn_array_variable_wider.velt:13:13: error: cannot use `fs` (`(() => Promise<f64, RangeError>)[]`) as `(() => Promise<f64>)[]`

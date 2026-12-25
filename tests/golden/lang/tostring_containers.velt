@@ -10,7 +10,7 @@ class Oops {
 
 function check(xs: i64[]): i64[] {
   if (xs.length == 0) {
-    throw new Oops("empty");
+    throw new Oops("empty") as any;
   }
   return xs;
 }

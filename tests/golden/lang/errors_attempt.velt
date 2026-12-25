@@ -1,5 +1,5 @@
 // Errors as values: `attempt(() => f())` returns `f`'s result or its error as a union
-// (`T | E`), or `E | null` when `f` returns nothing; narrow it like any union.
+// (`T | Error`), or `Error | null` when `f` returns nothing; narrow it like any union.
 class NotFound extends Error {
   id: string;
 
@@ -40,6 +40,9 @@ function show(id: string): string {
   if (r instanceof Forbidden) {
     return `forbidden: ${r.message}`;
   }
+  if (r instanceof Error) {
+    throw r;
+  }
   return r;
 }
 
@@ -49,9 +52,9 @@ function main() {
     const err = attempt(() => save(ok));
     console.log(err == null ? "saved" : `not saved: ${err.message}`);
   }
-  // A function that cannot throw just gives its result.
+  // Also of a function that throws nothing: the type is `number | Error`.
   const n = attempt(() => 40 + 2);
-  console.log(n + 1);
+  console.log(n instanceof Error ? n.message : n + 1);
   const found = find("404");
   console.log(found instanceof NotFound ? `absent ${found.id}` : found);
   const results = ["1", "404"].map((id) => attempt(() => load(id)));

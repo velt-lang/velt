@@ -72,7 +72,7 @@ class Over extends Base {
 async function use(s: Source): Promise<void> {
   try {
     console.log((await s.read()).length, await s.text(), await s.size());
-  } catch (e) {
+  } catch (e: any) {
     const io: IoError = e;
     console.log(`caught ${io.message}`);
   }
