@@ -77,7 +77,7 @@ impl Builder<'_, '_> {
     /// `gpuCode` describes the structs that the marked function `d` takes as bytes a library copies:
     /// an error for one with a `bool`, which is a byte here and has no place in a block there.
     pub(super) fn no_bool_in_block(&mut self, d: DefId, func: FuncId) -> R<()> {
-        if !self.cx.gpu.calls.contains(&d) {
+        if !self.cx.gpu.calls.iter().any(|c| c.0 == d) {
             return Ok(());
         }
         let Some(Def::Fn(def)) = &self.cx.defs[d.0 as usize] else {

@@ -392,6 +392,11 @@ or of a container's change (`Map.clear`, a replaced record), whose live owner st
 released: tracing either reads freed memory. The release only sets a bit, and the next `new` of a
 tracked class in the program's own code collects, before it allocates (`cycleSafepoint`, one
 compare of a thread-local word when nothing is due). There every object is whole or still zero.
+A call that copies what its closure captured asks as well, before it copies (an async closure's state,
+a function in `shared(...)`; `cycle_safepoint_copying`): the copy of a cycle is garbage when the call
+is over, and a program that only calls such a function, a server's request handler say, makes no
+`new` of a tracked class itself. It is as good a place as a `new`: the callee's first statement might
+be one, and sema takes the call for code that may be.
 While a drop runs code of the program (a dispose, the `finally` of a dropped generator), which may
 itself allocate, collections are held off (`cycleHold`; an unwind pad lets go after a panic).
 std's own `new`s are no safe points: its hooks allocate where the compiler takes them as running no
@@ -516,7 +521,7 @@ These cycles are not freed yet (#3119 step D):
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
 reaches the weak core (`crates/velt_common/src/std_hooks/weak_hooks.rs`): `cycleAdopt(obj, desc)`
-at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new`, `cycleHold()` and `cycleUnhold()` around code a drop runs,
+at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new` and at a call that copies its captures, `cycleHold()` and `cycleUnhold()` around code a drop runs,
 `cyclesExit()` at exit, `cycleStep()`, `cycleCollectAll()`, `cycleHoldBegins(growth)`, `cycleHoldEnds(hold)`,
 `cycleClock(f)`, `cyclePaused(ns)` and `cycleStat(which)` for `velt/mem`, and
 `cycleTableSet(at, n, slots)` with the program's descriptors; the executor calls the task's end through
