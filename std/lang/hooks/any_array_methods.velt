@@ -99,7 +99,8 @@ export function anyArr_sort<T>(a: T[], args: any[]): any {
       `TypeError: The comparison function must be either a function or undefined: ${anyText(f, "")}`,
     );
   }
-  a.sort((x: T, y: T): number => {
+  // An error of the comparator leaves the array as it was and reaches the caller.
+  a.sortDynamic((x: T, y: T): number => {
     const ex: any = x;
     const ey: any = y;
     // `SortCompare` puts `undefined` last before it calls the comparator.
