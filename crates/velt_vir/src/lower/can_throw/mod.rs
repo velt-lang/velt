@@ -134,6 +134,22 @@ impl CanThrow {
     }
 }
 
+impl std::fmt::Display for CanThrow {
+    /// The counts, for `VELT_LOWER_PROFILE`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let known = self.values.borrow();
+        write!(
+            f,
+            "{} of {} functions, {} of {} function types called, {} made values",
+            self.fns.iter().filter(|y| **y).count(),
+            self.fns.len(),
+            known.values().filter(|y| **y).count(),
+            known.len(),
+            self.made.len(),
+        )
+    }
+}
+
 /// Does the function type `t` say that its values may throw?
 fn may_throw(types: &TyTable, t: TyId) -> bool {
     match types.kind(t) {

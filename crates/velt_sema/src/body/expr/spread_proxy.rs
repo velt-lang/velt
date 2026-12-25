@@ -250,7 +250,7 @@ impl FnCx<'_, '_> {
         let goes = self.proxy_errors_count();
         if goes {
             self.cx.fn_sites.proxy_fields = true;
-            self.proxy_field_spans.insert(span);
+            self.note_throwing(span);
         }
         let list = self.cx.ty.array(any);
         Some(match (names, goes) {

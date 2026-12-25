@@ -675,6 +675,8 @@ pub(crate) struct Ctx<'m> {
     /// The functions that make a `Proxy` of a type parameter, and that parameter
     /// (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
+    /// The spans of `hir::Program::throwing_ops`.
+    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
     /// The spans of the `super.m(args)` calls (`hir::Program::super_calls`).
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).

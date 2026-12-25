@@ -17,8 +17,6 @@ pub(super) struct Scan<'p> {
     pub closures: Vec<(DefId, TyId)>,
     /// In how many `try` blocks with a `catch` this is.
     caught: u32,
-    /// Do the program's reads and writes of objects throw what a proxy's trap does?
-    traps: bool,
 }
 
 impl<'p> Scan<'p> {
@@ -29,7 +27,6 @@ impl<'p> Scan<'p> {
             made: vec![],
             closures: vec![],
             caught: 0,
-            traps: p.proxy_field_errors,
         }
     }
 
@@ -54,6 +51,9 @@ impl<'p> Scan<'p> {
 
     pub(super) fn block(&mut self, b: &Block) {
         for s in &b.stmts {
+            if self.p.throwing_ops.contains(&s.span) {
+                self.source(Source::Always);
+            }
             self.stmt(&s.kind);
         }
         if let Some(e) = &b.value {
@@ -114,6 +114,9 @@ impl<'p> Scan<'p> {
     }
 
     pub(super) fn value(&mut self, e: &Expr) {
+        if self.p.throwing_ops.contains(&e.span) {
+            self.source(Source::Always);
+        }
         match &e.kind {
             E::Block(b) => return self.block(b),
             E::Throw(x) if !self.never(x.ty) => self.source(Source::Always),
@@ -138,7 +141,6 @@ impl<'p> Scan<'p> {
                 }
                 self.source(Source::Inits(*def, Some(type_args.clone())));
             }
-            E::Field { .. } | E::Index { .. } if self.traps => self.source(Source::Always),
             E::Call { callee, args } => self.call(callee, args, e.ty),
             _ => {}
         }

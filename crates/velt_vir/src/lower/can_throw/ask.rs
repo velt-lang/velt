@@ -19,7 +19,11 @@ impl Cx<'_> {
         if let Some(c) = &self.can_throw {
             return c.clone();
         }
+        let start = std::time::Instant::now();
         let c = Rc::new(CanThrow::of(self.hir.program(), &mut self.types));
+        if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+            eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
+        }
         self.can_throw = Some(c.clone());
         c
     }

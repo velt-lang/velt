@@ -262,6 +262,10 @@ pub struct Program {
     /// too (`Dyn(object, [])`), with the same representation and tables as `any`.
     pub object: Option<DefId>,
     pub function: Option<DefId>,
+    /// The operations of the program's own bodies that throw though no `throw` or call says so:
+    /// a write a proxy's trap or a view's source refuses, a read whose trap throws, a
+    /// `JSON.stringify` of a value whose `toJSON` does. Additive.
+    pub throwing_ops: HashSet<Span>,
     /// The spans of the `super.m(args)` calls (hir_encodings.md "Classes"): each is a
     /// `Callee::Def` call of the base implementation with `this` as `args[0]`, which JavaScript
     /// makes without reading `m` from `this` (so no proxy trap runs, typed proxies, #823).

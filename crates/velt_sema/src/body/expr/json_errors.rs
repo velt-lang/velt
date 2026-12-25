@@ -201,7 +201,7 @@ impl FnCx<'_, '_> {
         if own != 0 && (targs.first()).is_none_or(|&t| self.may_run_own(t, own)) {
             if let Some(any) = self.any_ty() {
                 self.cx.fn_sites.proxy_fields = true;
-                self.proxy_field_spans.insert(span);
+                self.note_throwing(span);
                 self.throw_src(ThrowSrc::Direct(any, span));
                 return;
             }
@@ -211,7 +211,7 @@ impl FnCx<'_, '_> {
             return;
         }
         self.cx.fn_sites.proxy_fields = true;
-        self.proxy_field_spans.insert(span);
+        self.note_throwing(span);
         for m in methods {
             // What one of a generic class throws doesn't say which instance it is of.
             let n = self.cx.fn_info(m).generics.len();

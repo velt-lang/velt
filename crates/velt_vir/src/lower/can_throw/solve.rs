@@ -144,12 +144,30 @@ impl<'p, 't> Solver<'p, 't> {
         for (d, t) in w.closures {
             self.made.push((t, d, None));
             let Def::Fn(f) = self.p.def(d) else { continue };
-            match self.types.kind(t) {
-                // One of a class's field may be copied to a subclass with other type arguments.
-                TyKind::FnPtr { throws, .. } if f.throws.is_none_or(|own| own == *throws) => {
+            match self.types.kind(t).clone() {
+                TyKind::FnPtr { params, rest, .. } => {
+                    // One of a class's field may be copied to a subclass with other type
+                    // arguments: its definition says which are its own.
+                    let own: Vec<TyId> = (f.params.iter().skip(f.captures.len()))
+                        .map(|p| p.ty)
+                        .collect();
+                    let t = match own == params {
+                        true => t,
+                        false => {
+                            let throws = match f.throws {
+                                Some(t) => t,
+                                None => self.types.intern(TyKind::Never),
+                            };
+                            self.types.intern(TyKind::FnPtr {
+                                params: own,
+                                ret: f.ret,
+                                throws,
+                                rest,
+                            })
+                        }
+                    };
                     self.out.closures.entry(d).or_insert(t);
                 }
-                TyKind::FnPtr { .. } => {}
                 // A generic closure, called through a slot.
                 _ => _ = self.fixed.insert(d),
             }

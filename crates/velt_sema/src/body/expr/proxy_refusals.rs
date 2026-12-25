@@ -88,6 +88,13 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The operation at `span` throws by itself, with no `throw` or call of a throwing function in
+    /// the checked body that says so.
+    pub(crate) fn note_throwing(&mut self, span: Span) {
+        self.proxy_field_spans.insert(span);
+        self.cx.throwing_ops.insert(span);
+    }
+
     /// The error `te` of the operation at `span`, counted (`leaves`: outside a `try` with a
     /// `catch` in its function); whether it was.
     fn count_refusal(&mut self, te: TyId, leaves: bool, span: Span) -> bool {
@@ -102,7 +109,7 @@ impl FnCx<'_, '_> {
         if (list.iter()).any(|s| matches!(s, ThrowSrc::Direct(t, _) if *t == te)) {
             return false;
         }
-        self.proxy_field_spans.insert(span);
+        self.note_throwing(span);
         self.throw_src(ThrowSrc::Direct(te, span));
         true
     }
