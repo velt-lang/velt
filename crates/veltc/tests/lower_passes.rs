@@ -178,6 +178,129 @@ fn a_pass_that_another_follows_builds_only_the_calls_of_bodies() {
     );
 }
 
+/// A class whose instance is shared, so the first pass is not the last, and `await`s nothing
+/// observes: only `main` runs.
+const AWAITS_ALONE: &str = "
+class Log {
+  lines: string[] = [];
+}
+async function add(log: Log, line: string): Promise<number> {
+  await sleep(0);
+  log.lines.push(line);
+  return log.lines.length;
+}
+async function main() {
+  const log = new Log();
+  const same = log;
+  await add(log, \"a\");
+  console.log(await add(same, \"b\"), log.lines);
+}
+";
+
+/// The call of a step an `await` takes (std/lang/hooks/sched.velt).
+const STEP: &str = "schedAwaitTick";
+
+/// The lines of a profile that say why a complete program was lowered again.
+fn again(stderr: &str) -> Vec<&str> {
+    (stderr.lines())
+        .filter_map(|l| Some(l.split_once(" again: ")?.1))
+        .collect()
+}
+
+/// That nothing observes the `await` steps is known after the first pass, so the second leaves
+/// them out, with no pass of its own for it.
+#[test]
+fn await_steps_nothing_observes_take_no_pass_of_their_own() {
+    let (vir, err) = lower(AWAITS_ALONE, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(again(&err), Vec::<&str>::new(), "{err}");
+    assert_eq!(growth(&err).len(), 1, "{err}");
+    assert_eq!(passes(&err).len(), 2, "{err}");
+    let steps = |vir: &str| vir.contains(STEP);
+    assert!(!steps(&vir), "the program takes steps");
+    // A promise started and not awaited at once does observe them.
+    let started = AWAITS_ALONE.replace(
+        "await add(log, \"a\");",
+        "const p = add(log, \"a\");\n  await p;",
+    );
+    let (vir, err) = lower(&started, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(passes(&err).len(), 2, "{err}");
+    assert!(steps(&vir), "the program takes no steps");
+}
+
+/// A promise only a class's `clone()` starts, which is lowered once a pass has found that its
+/// objects are copied: the steps left out until then are back in the program.
+#[test]
+fn a_promise_found_in_the_last_pass_brings_the_await_steps_back() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/std/");
+    let golden = format!("{root}catch_panic_in_clone_cycle.velt");
+    let src = std::fs::read_to_string(golden).unwrap();
+    let (vir, err) = lower(&src, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(
+        again(&err),
+        ["something observes the await steps left out"],
+        "{err}"
+    );
+    assert!(vir.contains(STEP), "the program takes no steps");
+}
+
+/// The first pass starts from the types of the program's record literals, so what std shares of a
+/// shaped record is found with it and not a pass later.
+#[test]
+fn a_record_literal_takes_no_pass_more() {
+    let (vir, err) = lower(RECORD_READ, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(growth(&err).len(), 1, "{err}");
+    assert_eq!(passes(&err).len(), 2, "{err}");
+    assert!(vir.contains(SHAPED), "the record has no shape");
+}
+
+/// A record read by its key, which shares its `RecordShaped`.
+const RECORD_READ: &str = "
+const ages: Record<string, number> = { ada: 36, alan: 41 };
+let k = \"ada\";
+console.log(ages[k]);
+";
+
+/// Reads a key of a shaped record (std/lang/hooks/record_shaped.velt).
+const SHAPED: &str = "recordShapedGet";
+
+/// Reads a record without a shape, and has a function of its own with a literal.
+const RECORD_FILLED: &str = "
+function literal(): number {
+  const r: Record<string, number> = { a: 1, b: 2 };
+  return r[\"a\"] ?? 0;
+}
+const ages: Record<string, number> = {};
+let k = \"ada\";
+ages[k] = 36;
+console.log(ages[k]);
+";
+
+/// A literal in a function nothing calls, as a package has many, doesn't make the program's
+/// records of its type shaped ones, and costs no pass.
+#[test]
+fn a_record_literal_in_a_function_never_called_shapes_no_record() {
+    let (vir, err) = lower(RECORD_FILLED, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(again(&err), Vec::<&str>::new(), "{err}");
+    assert!(!vir.contains(SHAPED), "the record has a shape");
+}
+
+/// Nor does one in code that is called and never lowered, which the first pass took for one of
+/// the program's: the pass is thrown away.
+#[test]
+fn a_record_literal_in_code_left_out_shapes_no_record() {
+    let src = RECORD_FILLED.replace(
+        "console.log(ages[k]);",
+        "console.log(ages[k]);\nif (false) {\n  console.log(literal());\n}",
+    );
+    let (vir, err) = lower(&src, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!(
+        again(&err),
+        ["a record type taken for a shaped one is none"],
+        "{err}"
+    );
+    assert!(!vir.contains(SHAPED), "the record has a shape");
+}
+
 /// Shared classes, so the first pass is not the last, and a tuple parameter whose callee writes
 /// the tuple: that the type is counted is known from the calls of functions already built.
 const TUPLE_PARAM: &str = "
