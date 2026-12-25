@@ -7,6 +7,7 @@ use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::arg_moves::PartOp;
 use super::operand::proj;
+use super::spawn_args::SpawnedOn;
 use super::stabilize::ArgReach;
 use super::view_unswitch::plain::FLOAT_INDEX;
 use super::{ice, unit, FnLower, LkMode, Work};
@@ -169,6 +170,10 @@ impl FnLower<'_, '_> {
         if f.self_ty.is_some() && !args.is_empty() && pre.is_empty() && !sup {
             let rty = self.sub(args[0].ty);
             if self.cx.is_class(rty) && self.cx.proxiable(rty) {
+                if let Some(name) = self.accessor_name(def, args.len()) {
+                    let ret = self.cx.subst(ret, &targs);
+                    return self.proxy_accessor_call((def, targs), args, (&name, ret));
+                }
                 self.proxy_recv = Some((def, targs.clone()));
             }
         }
@@ -216,13 +221,14 @@ impl FnLower<'_, '_> {
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
         let refusable = self.refusable_set(def, &modes, args, &argv);
-        let routed = match refusable {
+        let routed = match &refusable {
             Some(_) => None,
             None => self.record_routed(def, &modes, args, &argv, ret),
         };
         let routed = self.record_view_caught(routed, def, &modes, args, &argv, ret);
-        let fault = refusable.is_none() && self.fault_call(&f.name);
-        let (fid, argv, throws) = refusable.unwrap_or((fid, argv, throws));
+        let thrown = refusable.or_else(|| self.caught_write(def, &modes, args, &argv));
+        let fault = thrown.is_none() && self.fault_call(&f.name);
+        let (fid, argv, throws) = thrown.unwrap_or((fid, argv, throws));
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
@@ -558,9 +564,12 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
         receiver_mut: bool,
-        transfer: bool,
+        spawned: Option<&mut SpawnedOn>,
     ) -> (Vec<Operand>, Vec<Ty>) {
-        let (mut argv, mut params) = (vec![], vec![]);
+        let transfer = spawned.is_some();
+        let mut out = (vec![], vec![]);
+        // A spawned call's arguments: handed over once all are evaluated (spawn_args.rs).
+        let mut given = vec![];
         let spread = std::mem::take(&mut self.spread_last);
         let any_mut = receiver_mut || modes.is_some_and(|m| m.contains(&PassMode::BorrowMut));
         let later = self.later_each(args);
@@ -585,18 +594,12 @@ impl FnLower<'_, '_> {
             } else if self.moved_arg(a) {
                 self.own_moved_arg(a)
             } else {
-                // A spawned call's borrows are settled right away, before the later arguments.
-                let rest = if transfer { &[][..] } else { &args[i + 1..] };
                 let sibling = args.len() > 1 && self.sibling_container(args, i);
                 let reach = ArgReach {
                     sibling,
                     ..ArgReach::default()
                 };
-                let v = self.stable_borrow_in(a, rest, true, reach);
-                if transfer {
-                    // The copy for the task reads the argument now.
-                    self.finish_borrows(Vec::new());
-                }
+                let v = self.stable_borrow_in(a, &args[i + 1..], true, reach);
                 match mode {
                     // A value the callee modifies stays where it is; a frozen one changes for
                     // nobody, and is not counted (frozen.rs).
@@ -614,42 +617,64 @@ impl FnLower<'_, '_> {
                 }
             };
             self.view_widen = false;
-            let v = match transfer {
-                true => self.transfer_copy(v, a.ty),
-                false => v,
-            };
-            if spread && i + 1 == args.len() {
-                self.push_rest_tuple(v, a.ty, &mut argv, &mut params);
+            if transfer {
+                given.push(((v, a.ty), i));
                 continue;
             }
-            match t {
-                Ty::Unit => {}
-                Ty::Agg(_) => {
-                    // A closure the callee runs may also give the place another value.
-                    let copy = any_mut
-                        || self.changes_during_call(a)
-                        || args.len() > 1 && self.sibling_container(args, i);
-                    let v = if copy
-                        && mode != Some(PassMode::BorrowMut)
-                        && super::reg_args::is_copy_read(a)
-                    {
-                        let tmp = self.copy_to_temp(v, t);
-                        Operand::Copy(Place::local(tmp))
-                    } else {
-                        v
-                    };
-                    argv.push(self.operand_addr(v, t));
-                    params.push(Ty::Ptr);
-                }
-                s => {
-                    argv.push(v);
-                    params.push(s);
-                }
-            }
+            // A closure the callee runs may also give the place another value.
+            let copies = (mode != Some(PassMode::BorrowMut)).then_some(any_mut);
+            self.push_borrow((args, i), v, spread, copies, &mut out);
         }
         self.finish_borrows(outer);
+        if let Some(on) = spawned {
+            let (mut vals, at): (Vec<_>, Vec<usize>) = given.into_iter().unzip();
+            self.transfer_copies(on, &mut vals);
+            for ((v, _), i) in vals.into_iter().zip(at) {
+                self.push_borrow((args, i), v, spread, None, &mut out);
+            }
+        }
         self.keep_never(never);
-        (argv, params)
+        out
+    }
+
+    /// Argument `i` of `args`, lowered to `v`, as `borrow_args` passes it, and its parameter's
+    /// type; `spread`: the last one's elements are arguments of their own; `copies`: the callee
+    /// doesn't modify it, and whether it modifies another.
+    fn push_borrow(
+        &mut self,
+        (args, i): (&[hir::Expr], usize),
+        v: Operand,
+        spread: bool,
+        copies: Option<bool>,
+        out: &mut (Vec<Operand>, Vec<Ty>),
+    ) {
+        let a = &args[i];
+        let (argv, params) = out;
+        if spread && i + 1 == args.len() {
+            return self.push_rest_tuple(v, a.ty, argv, params);
+        }
+        match self.vty(a.ty) {
+            Ty::Unit => {}
+            t @ Ty::Agg(_) => {
+                let copy = copies.is_some_and(|any_mut| {
+                    any_mut
+                        || self.changes_during_call(a)
+                        || args.len() > 1 && self.sibling_container(args, i)
+                });
+                let v = if copy && super::reg_args::is_copy_read(a) {
+                    let tmp = self.copy_to_temp(v, t);
+                    Operand::Copy(Place::local(tmp))
+                } else {
+                    v
+                };
+                argv.push(self.operand_addr(v, t));
+                params.push(Ty::Ptr);
+            }
+            s => {
+                argv.push(v);
+                params.push(s);
+            }
+        }
     }
 
     /// Emit the call; aggregate/`Result` results go through an out-pointer temp. Owned results

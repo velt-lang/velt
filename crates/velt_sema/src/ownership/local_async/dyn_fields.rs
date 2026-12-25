@@ -7,6 +7,7 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId};
 
 use super::containers::{followed, Containers};
+use super::from_std::given_by_std;
 use super::graph::{
     field_key, untraced_field, untraced_value, FieldKey, Graph, Node, Why, CROSSES,
 };
@@ -23,6 +24,7 @@ impl Propagation {
         dynamic: types::Dynamic,
     ) -> bool {
         let mut changed = false;
+        self.cross_filled(g, &dynamic.fields);
         let keyed = (dynamic.fields.into_iter()).map(|(name, w)| {
             let key = w.field.and_then(|(d, i)| field_key(cx, d, i));
             (key.unwrap_or(FieldKey::Name(name)), w)
@@ -54,6 +56,7 @@ impl Propagation {
             };
             let exact = Why {
                 via: Some(g.tys[n]),
+                given: None,
                 ..w
             };
             let put = held.local(d, l);
@@ -169,6 +172,12 @@ impl Propagation {
                 self.set(n, CROSSES, Some(w));
             }
         }
+        // What a promise is rejected with by hand (`reject(f)`) is caught as a thrown value is.
+        if let Some(w) = any.or(thrown) {
+            for s in g.settles.iter().filter(|s| s.rejects) {
+                self.set(s.node, CROSSES, Some(w));
+            }
+        }
         any.is_some() || thrown.is_some()
     }
 
@@ -179,9 +188,12 @@ impl Propagation {
         if g.reads.contains_key(&n) {
             self.reads.push((n, w));
         }
+        self.cross_given(cx, g, n, w);
         let ty = g.tys[n];
-        let untraced = untraced_value(cx, g, n) || g.std_fed.binary_search(&n).is_ok();
-        if untraced && types::throws_dynamic(cx, ty) {
+        let untraced = untraced_value(cx, g, n)
+            || g.std_given.contains(&n)
+            || g.std_fed.binary_search(&n).is_ok();
+        if (untraced || g.opaque[n]) && types::throws_dynamic(cx, ty) {
             self.thrown.push(w);
         }
         if !untraced || !types::dynamic_root(cx, ty) {
@@ -191,9 +203,9 @@ impl Propagation {
         if g.caught.contains(&n) || matches!(w.made_dyn, Some((_, None))) {
             self.thrown.push(w);
         } else if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
-            self.sent.push((n, w));
+            self.sent.push((n, given_by_std(g, n, w)));
         } else {
-            self.dynamic.push(w);
+            self.dynamic.push(given_by_std(g, n, w));
         }
     }
 

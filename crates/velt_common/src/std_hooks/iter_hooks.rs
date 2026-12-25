@@ -87,13 +87,20 @@ macro_rules! with_iter_hooks {
             any_gen_values => lang_hooks_any_generators, "anyGenValues", sig((move any, bool) -> any);
             /// `const [a, b] = v` of an `any` `v`: the reads of the pattern's elements, one at a
             /// time from a generator (closed after the last), by index from anything else.
-            any_take => lang_hooks_any_generators, "anyTake", sig((move any) -> AnyTake);
+            any_take => lang_hooks_any_generators, "anyTake", sig((move any, usize, bool) -> AnyTake throws TypeError);
+            /// `const [a, b] = v` of an `any` `v` that holds no generator: what the pattern's
+            /// (here 2) elements are read from by index.
+            any_elements => lang_hooks_any_elements, "anyElements", sig((move any, usize, bool) -> any throws TypeError);
             // any_generator_view.velt: a generator held as `any` where one that may throw anything
             // is expected (`velt_sema` `body/expr/dynamic_generator.rs`).
             /// What a function held as `any` returns as a `Generator<T, E>`, `E` being `any`.
             any_generator => lang_hooks_any_generator_view, "anyGenerator", sig(<A, B>(move any) -> Generator(A, B, never) throws B);
             /// The same as an `AsyncGenerator<T, E>`.
             any_async_generator => lang_hooks_any_generator_view, "anyAsyncGenerator", sig(async <A, B>(move any) -> AsyncGenerator(A, B) throws B);
+            /// The same as a `Generator<T>` that throws nothing (any_generator_plain.velt).
+            any_generator_plain => lang_hooks_any_generator_plain, "anyGeneratorPlain", sig(<A>(move any) -> Generator(A, never, never));
+            /// As an `AsyncGenerator<T>` that throws nothing.
+            any_async_generator_plain => lang_hooks_any_generator_plain, "anyAsyncGeneratorPlain", sig(async <A>(move any) -> AsyncGenerator(A, never));
         }
     };
 }

@@ -6,6 +6,7 @@ use velt_common::std_hooks::hook_index;
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
+use crate::names_cause;
 
 use super::{
     class_methods, hook_class, live_classes, live_types, note_std_uses, units_walk, ANY_BIGINT,
@@ -74,7 +75,7 @@ pub(super) struct Followed {
 impl Followed {
     /// The types of the values that values of the types `todo` may have in them and that this
     /// walk had not met: elements, fields (a class's subclasses' too), the members of unions and
-    /// the payloads of enums, and `todo` itself.
+    /// the payloads of enums, and `todo` itself. Not an error's `cause`, which nothing prints.
     fn follow(&mut self, cx: &mut Ctx, mut todo: Vec<TyId>) -> Vec<TyId> {
         let mut met = vec![];
         while let Some(t) = todo.pop() {
@@ -90,7 +91,7 @@ impl Followed {
             while let Some(d) = adts.pop() {
                 if self.adts.insert(d) {
                     if let Some(a) = cx.adt(d) {
-                        todo.extend(a.fields.iter().map(|f| f.ty).chain(a.base));
+                        todo.extend(names_cause::field_types(cx, d).into_iter().chain(a.base));
                     }
                     adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten());
                 }

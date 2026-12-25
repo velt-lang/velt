@@ -208,6 +208,9 @@ function* range(n: i64): Generator<i64> {
   `F` is expected, as TypeScript allows: the compiler passes its values through a generator of
   the wider type (`generatorWiden` in `std/prelude/iter.velt`), as it widens a promise. An
   error a caller injects with `throw()` leaves the wrapper as it came.
+  A generator that throws only what a call through `any` does, or a promise held in a value it
+  yields, is accepted as an iterable that names no error too: in an iterator (`EndingGenerator`)
+  that reports such an error as uncaught (with a warning where one can come).
 
 **Compilation** (`crates/velt_vir/src/lower/async_fn/generator.rs`, `gen_object.rs`,
 `gen_send.rs`):
@@ -372,9 +375,9 @@ caller (section 4): no allocation per item, the same runtime calls as the pull l
 | `FileReader` (`std/fs/file_reader.velt`) | `async *lines(): AsyncGenerator<string, IoError>` | remaining lines | `IoError` |
 | `velt/process` (`std/process/stdin.velt`) | `export async function* lines()` | remaining lines of stdin | `IoError` |
 | `WebSocket` (`std/net/websocket/socket.velt`) | `implements AsyncIterable<WsMessage, IoError>` | messages until the peer closed | `IoError` |
-| `RedisSubscriber` (`packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
+| `RedisSubscriber` (velt-lang/db, `packages/redis/src/subscriber.velt`) | `implements AsyncIterable<RedisMessage, RedisError>` | messages until `close()` | `RedisError` |
 | `Ticker` (`std/time/ticker.velt`) | `implements AsyncIterable<i64>` | tick numbers 1, 2, … until stopped | `never` |
-| `CopyReader` (`packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
+| `CopyReader` (velt-lang/db, `packages/postgres/src/copy_reader.velt`) | `implements AsyncIterable<string, PgError>` | `read()` chunks to the end | `PgError` |
 
 `FileReader` and stdin have a `lines()` method rather than being iterable themselves: a reader
 also reads bytes and chunks, so the line view is named, like Node's `filehandle.readLines()`.
@@ -415,8 +418,9 @@ write `E`. The prelude defines:
 
 `Map`'s `keys()`, `values()` and `entries()` return `MapIterator<K>`, `MapIterator<V>` and
 `MapIterator<[K, V]>`, and `Set`'s `SetIterator<T>` (and `SetIterator<[T, T]>`): prelude classes
-holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor, so they have only their own type
-argument and work through `any` too. Like JavaScript's they have no `return()`.
+holding a `MapWalk<T>` (std/lang/map/walk.velt) and a cursor of a type the loops over maps don't
+share (`IteratorCursor`, std/lang/map/cursor.velt: an iterator held as an `any` would put every
+loop's on the heap), so they have only their own type argument and work through `any` too. Like JavaScript's they have no `return()`.
 
 ES2025's iterator helpers on them (`map`, `filter`, `flatMap`, `take`, `drop`, `reduce`, `some`,
 `every`, `find`, `forEach`; `toArray` is a method) are functions of

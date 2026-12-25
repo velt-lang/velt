@@ -1,0 +1,187 @@
+// check: no leaks
+// An element read past the end is `undefined` where the code only asks whether it is there: in a
+// condition, behind `!`, `&&` and `||`, for `typeof`, before `?.` and cast to a type with
+// `undefined`, as in Node.
+type P = { v: number; tags: string[]; up?: P };
+
+class Shape {
+  constructor(public side: number) {}
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+function word(xs: string[], i: number): string {
+  return xs[i] || "none";
+}
+
+function orElse<T>(xs: T[], i: number, d: T): T {
+  return xs[i] || d;
+}
+
+function there<T>(xs: T[], i: number): boolean {
+  if (xs[i]) {
+    return true;
+  }
+  return false;
+}
+
+function next(calls: number[], i: number): number {
+  calls.push(i);
+  return i;
+}
+
+const table: number[][] = [[1, 2], [3]];
+
+function numbers(far: number): void {
+  const xs = [0, 7, NaN];
+  console.log(
+    xs[far] ? "yes" : "no",
+    xs[0] ? "yes" : "no",
+    xs[1] ? "yes" : "no",
+    xs[2] ? "yes" : "no",
+  );
+  console.log(!xs[far], !xs[1], xs[far] || 5, xs[0] || 5, xs[1] || 5, xs[-1 + far * 0] || 6);
+  if (xs[far]) {
+    console.log("never");
+  } else {
+    console.log("past the end");
+  }
+  let n = 0;
+  while (xs[n + 1]) {
+    n++;
+  }
+  console.log(n);
+  for (let i = 1; xs[i]; i++) {
+    console.log(i, xs[i]);
+  }
+  console.log(typeof xs[far], typeof xs[0], xs[far] && 1, xs[1] && far > 100);
+  console.log(
+    xs[0.5] ? 1 : 2,
+    xs[far / 2] || 4,
+    !xs[3 / 2],
+    table[1 / 2]?.[0],
+    typeof xs[Math.sqrt(2)],
+  );
+  if (xs[1] && xs[far]) {
+    console.log("never");
+  }
+  if (xs[far] || xs[1]) {
+    console.log("the second");
+  }
+  console.log(
+    table[far]?.[0],
+    table[1]?.[far],
+    table[0]?.[1],
+    table[1]?.length,
+    table[far]?.length ?? -1,
+  );
+}
+
+function strings(far: number): void {
+  const xs = ["", "ab"];
+  console.log(word(xs, far), word(xs, 0), word(xs, 1), xs[far]?.length, xs[1]?.length);
+  console.log(
+    xs[far]?.toUpperCase() ?? "nothing",
+    xs[1]?.toUpperCase() ?? "nothing",
+    typeof xs[far],
+  );
+  if (!xs[far]) {
+    console.log("no word");
+  }
+  const line = "a b";
+  console.log(line.split(" ")[2]?.trim() || "no third", line.split(" ")[1]?.trim() || "no second");
+}
+
+function objects(far: number): void {
+  const xs: P[] = [
+    { v: 0, tags: ["t"] },
+    { v: 2, tags: [], up: { v: 3, tags: ["u"] } },
+  ];
+  console.log(xs[far] ? 1 : 2, xs[0] ? 1 : 2, !xs[far], typeof xs[far], typeof xs[0]);
+  console.log(xs[far]?.v, xs[0]?.v, xs[far]?.v ?? 9, xs[0]?.v ?? 9, xs[far]?.v || 8, xs[1]?.up?.v);
+  console.log(xs[far]?.tags[0], xs[1]?.up?.tags[0], xs[far]?.up?.tags?.[0], xs[0]?.tags?.[far]);
+  console.log((xs[far] || xs[1]).v, xs[far]?.v === undefined, xs[1]?.v === 2);
+  const v: number | undefined = xs[far]?.v;
+  const w: P | undefined = xs[far] || undefined;
+  console.log(v, w);
+  if (xs[0] && xs[0].tags[far]) {
+    console.log("never");
+  }
+  if (xs[far] && xs[far].v) {
+    console.log("never");
+  }
+  console.log((xs[far] as (P | undefined))?.v, (xs[0] as (P | undefined))?.v);
+  const shapes = [new Shape(2)];
+  console.log(shapes[far]?.area(), shapes[0]?.area(), shapes[far] ? 1 : 2, shapes[0] ? 1 : 2);
+  (shapes[far] || shapes[0]).side = 5;
+  console.log(shapes);
+  shapes[far]?.area();
+}
+
+function functions(far: number): void {
+  const fs = [(x: number): number => x + 1];
+  console.log(fs[far] ? 1 : 2, fs[0] ? 1 : 2, typeof fs[far], typeof fs[0], !fs[far]);
+  console.log(fs[far]?.(1), fs[0]?.(1), fs[far]?.(1) ?? "not called");
+  if (fs[0]) {
+    console.log(fs[0](4));
+  }
+}
+
+function once(): void {
+  const calls: number[] = [];
+  const xs = [1, 2];
+  console.log(
+    xs[next(calls, 5)] || 3,
+    xs[next(calls, 1)] ? "a" : "b",
+    !xs[next(calls, 7)],
+    typeof xs[next(calls, 0)],
+  );
+  let i = 0;
+  while (xs[i++]) {
+    calls.push(i * 10);
+  }
+  console.log(calls, i);
+}
+
+async function awaited(far: number): Promise<void> {
+  const xs = await Promise.resolve([{ v: 1 }]);
+  await null;
+  const jobs = [async (n: number): Promise<number> => n + 1];
+  console.log(await jobs[far]?.(1), await jobs[0]?.(1), (await jobs[far]?.(1)) ?? "no job");
+  await jobs[far]?.(1);
+  void jobs[far]?.(2);
+  [0, far].forEach((i) => xs[i]?.v);
+  console.log(
+    xs[far]?.v,
+    xs[await Promise.resolve(far)] ? 1 : 2,
+    xs[far] ? await Promise.resolve(1) : 0,
+  );
+}
+
+async function main(): Promise<void> {
+  numbers(9);
+  strings(9);
+  objects(9);
+  functions(9);
+  once();
+  await awaited(9);
+  console.log(
+    orElse([0, 1], 9, 4),
+    orElse(["x"], 0, "d"),
+    orElse(["x"], 1, "d"),
+    there([[0]], 0),
+    there([[0]], 1),
+  );
+  const cells: (number | null)[] = [null, 0, 3];
+  console.log(
+    cells[9] || 1,
+    cells[0] || 1,
+    cells[2] || 1,
+    !cells[9],
+    typeof cells[9],
+    typeof cells[0],
+  );
+  const flags = [true, false];
+  console.log(flags[9] ? 1 : 2, flags[0] ? 1 : 2, !flags[9], !flags[1], flags[9] || flags[0]);
+}

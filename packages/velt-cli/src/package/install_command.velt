@@ -16,6 +16,7 @@ import {
   InstallOptions,
   installWorkspace,
   latestVersion,
+  removeDependency,
   Locations,
   NO_FIELDS,
   VpmError,
@@ -165,7 +166,7 @@ export async function addCommand(args: AddArgs): Promise<void> throws VpmError {
     return;
   }
   const { name, path } = args;
-  const version = args.version ?? (path == null ? await latestVersion(loc, name) : null);
+  const version = args.version ?? (path == null ? await latestVersion(loc, name, how) : null);
   const dep: Dependency =
     path == null ? { ...NO_FIELDS, simple: version } : { ...NO_FIELDS, version, path };
   const installed = await addDependency(root, name, dep, loc, how, format);
@@ -174,6 +175,22 @@ export async function addCommand(args: AddArgs): Promise<void> throws VpmError {
     version == null ? `path ${path}` : path == null ? version : `${version} (path ${path})`;
   status("Adding", `\`${name}\` ${what}`);
   sayNative(installed, how.target);
+}
+
+/** `velt remove`'s package. */
+export function parseRemove(args: string[]): string throws UsageError {
+  if (args.length != 1 || args[0].startsWith("-")) {
+    throw new UsageError("`velt remove` takes one package (e.g. `velt remove json`)");
+  }
+  return args[0];
+}
+
+/** Takes a dependency out of the current package and installs. */
+export async function removeCommand(name: string): Promise<void> throws VpmError {
+  const root = currentPackage();
+  const how = options(false, false);
+  sayWarnings(await removeDependency(root, name, registryOf(root), how, format));
+  status("Removed", `\`${name}\``);
 }
 
 /** Adds the package in the archive at `url`. */

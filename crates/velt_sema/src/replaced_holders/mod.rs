@@ -316,10 +316,11 @@ fn field_keys(cx: &Ctx, parent: TyId, index: u32, ty: TyId) -> Option<(FieldKey,
 /// passing an argument there that names no function (a type parameter's value can hold one)
 /// may run any function value.
 fn fn_slots(cx: &Ctx) -> Vec<Option<Box<[bool]>>> {
+    use crate::body::lazy_std::walks;
     (0..cx.defs.len())
-        .map(|i| match &cx.defs[i] {
-            _ if !crate::body::lazy_std::walks(cx, DefId(i as u32)) => None,
-            Some(Def::Fn(f)) if f.params.iter().any(|p| fn_or_null(cx, p.ty)) => {
+        // Asked before the definition is read: reading one of std's unit decodes it.
+        .map(|i| match walks(cx, DefId(i as u32)).then(|| &cx.defs[i]) {
+            Some(Some(Def::Fn(f))) if f.params.iter().any(|p| fn_or_null(cx, p.ty)) => {
                 Some(f.params.iter().map(|p| fn_or_null(cx, p.ty)).collect())
             }
             _ => None,

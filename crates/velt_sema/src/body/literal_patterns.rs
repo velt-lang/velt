@@ -15,7 +15,8 @@
 //!
 //! A pattern taking apart an `any` (`const [a, b] = v`, `const { p, q = 1 } = v`) reads each
 //! element or property through the `any` (`v[0]`, `v.p`), each an `any`, as TypeScript types
-//! them; a default applies where the read gives `undefined` (`v.q === undefined ? 1 : v.q`).
+//! them (an array pattern from what `anyElements` gives for `v`: a `Set`'s values, a string's
+//! characters); a default applies where the read gives `undefined` (`v.q === undefined ? 1 : v.q`).
 //!
 //! An object pattern with a computed key (`const { [k]: v } = r`, the parser's `[k]` key) reads
 //! each property the same way: `r[k]` for a key naming a variable, the member a `[KEY]` naming
@@ -23,10 +24,13 @@
 
 use std::borrow::Cow;
 
+use velt_common::std_hooks::{hook_index as ix, HOOKS};
+use velt_common::Span;
 use velt_syntax::ast::{self, Expr, ExprKind as E, PatternKind as P, VarDecl, VarKind};
 
+use super::consume::Synth;
 use super::pattern_defaults::{ident, mk, pat};
-use super::FnCx;
+use super::{FnCx, Want};
 use crate::any::Dynamic;
 use crate::hir;
 use crate::hook_calls::{self as hooks, ty, HookTy};
@@ -193,6 +197,53 @@ impl FnCx<'_, '_> {
         self.read_pattern_decls(kind, pattern, tmp, true, out);
     }
 
+    /// The arguments `x, n, proxied` of `anyElements` and `anyTake`: `proxied` tests for a proxy of
+    /// an array, in a program with proxies.
+    pub(super) fn any_elements_args(&self, syn: &Synth, x: &Expr, n: usize) -> Vec<Expr> {
+        let proxied = match self.uses_proxy() && !self.cx.scopes[self.module].is_std {
+            true => hooks::any_is_array_proxy(ty::Any::of(x.clone())).ast(syn.at),
+            false => syn.expr(E::Lit(ast::Lit::Bool(false))),
+        };
+        vec![x.clone(), syn.int(n), proxied]
+    }
+
+    /// `const <elements> = Array.isArray(tmp) ? tmp : anyElements(tmp, n, proxied)` into `out`: what an array pattern of `n`
+    /// elements reads by index from the `any` `tmp`, where that may hold a `Set`, a string or
+    /// another iterable (std/lang/hooks/any_elements.velt). The name; `tmp` where the hook cannot
+    /// be loaded, and in std, whose patterns take arrays apart.
+    fn any_elements_local(
+        &mut self,
+        tmp: &Expr,
+        n: usize,
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) -> Expr {
+        if self.cx.scopes[self.module].is_std {
+            return tmp.clone();
+        }
+        let hook = &HOOKS[ix::any_elements];
+        let Some(d) = self.cx.hook_fn(hook, span) else {
+            return tmp.clone();
+        };
+        let syn = Synth::new(span, self.f.locals.len());
+        let args = self.any_elements_args(&syn, tmp, n);
+        let call = self.fn_call(d, hook.item, &[], &args, None, span);
+        // An array, the usual value, without a call.
+        let (read, b) = (self.expr(tmp, None, Want::Borrow), self.cx.ty.bool_);
+        let is_array = self.intrinsic(hir::Intrinsic::AnyIsArray, vec![read], b, span);
+        let array = self.expr(tmp, None, Want::Move);
+        let ty = array.ty;
+        let kind = hir::ExprKind::If {
+            cond: Box::new(is_array),
+            then: Box::new(array),
+            els: Box::new(self.coerce(call, ty)),
+        };
+        let elements = self.mk(kind, ty, span);
+        let name = format!("<elements@{}>", self.f.locals.len());
+        self.hidden_local(syn.ident(&name), elements, false, out);
+        syn.name(&name)
+    }
+
     /// `kind pattern = tmp`, each element or property read from `tmp` (an index, a member, or
     /// `tmp[k]` for a computed key); `dynamic`: `tmp` is an `any` (module docs).
     fn read_pattern_decls(
@@ -207,6 +258,13 @@ impl FnCx<'_, '_> {
         if dynamic && self.any_take_decls(kind, pattern, tmp, out) {
             return;
         }
+        let elements = match &pattern.kind {
+            P::Array { elems, .. } if dynamic => {
+                Some(self.any_elements_local(tmp, elems.len(), pattern.span, out))
+            }
+            _ => None,
+        };
+        let tmp = elements.as_ref().unwrap_or(tmp);
         let reads: Vec<(&ast::Pattern, Expr)> = match &pattern.kind {
             P::Array { elems, rest } => {
                 if let Some(r) = rest {
@@ -343,6 +401,9 @@ impl FnCx<'_, '_> {
     /// key naming a variable (an error expression where the key was reported).
     pub(super) fn pattern_key_read(&mut self, tmp: &Expr, key: &ast::Ident) -> Expr {
         let read = match self.key_read(key) {
+            KeyRead::Member(k) if k.name.starts_with('\u{FFFF}') && Self::computed(key) => {
+                self.symbol_key_read(tmp, k, key)
+            }
             KeyRead::Index(k) => E::Index {
                 object: Box::new(tmp.clone()),
                 index: Box::new(mk(E::Ident(k), key.span)),
@@ -357,6 +418,43 @@ impl FnCx<'_, '_> {
             KeyRead::Reported => E::Ident(ident(crate::body::REPORTED, key.span)),
         };
         mk(read, key.span)
+    }
+
+    /// The read of the property the symbol constant in `key` (`[KEY]`) names, whose member is `k`:
+    /// `tmp[KEY]`, as a record or a proxy has it by the symbol, not by its name. Of `null` and
+    /// `undefined` the member, whose `TypeError` a `catch` takes; and of a constant with another type
+    /// than `symbol` (`const KEY: any = …`), which is no such key.
+    fn symbol_key_read(&mut self, tmp: &Expr, k: ast::Ident, key: &ast::Ident) -> E {
+        let span = key.span;
+        let member = E::Member {
+            object: Box::new(tmp.clone()),
+            prop: k,
+            optional: false,
+        };
+        let constant = mk(
+            E::Ident(ident(&key.name[1..key.name.len() - 1], span)),
+            span,
+        );
+        let t = self.trial_expr(&constant).ty;
+        if !matches!(self.cx.ty.kind(t), crate::hir::TyKind::Symbol) {
+            return member;
+        }
+        let missing = E::Binary {
+            op: ast::BinaryOp::Eq,
+            lhs: Box::new(tmp.clone()),
+            rhs: Box::new(mk(E::Lit(ast::Lit::Null), span)),
+        };
+        let read = E::Index {
+            object: Box::new(tmp.clone()),
+            index: Box::new(constant),
+            optional: false,
+            more: Vec::new(),
+        };
+        E::Cond {
+            cond: Box::new(mk(missing, span)),
+            then: Box::new(mk(member, span)),
+            els: Box::new(mk(read, span)),
+        }
     }
 
     /// The value of `...r` of an object pattern on the `any` in `tmp` (`any_object_rest`).
@@ -393,6 +491,13 @@ impl FnCx<'_, '_> {
                 KeyRead::Reported => continue,
             });
         }
+        // The names of those taken, a symbol's among them (`REST_SYMBOLS`).
+        let names: Vec<Expr> = (fields.iter())
+            .filter_map(|(key, _)| match self.key_read(key) {
+                KeyRead::Member(k) => Some(mk(E::Lit(ast::Lit::Str(k.name)), key.span)),
+                _ => None,
+            })
+            .collect();
         let taken = ty::Any::of(any(mk(E::Array(taken), span), true));
         let call = match self.uses_proxy() {
             true => hooks::rest_any_proxy(ty::Any::of(tmp.clone()), taken),
@@ -400,7 +505,19 @@ impl FnCx<'_, '_> {
         };
         // The keys and values are read through the value's descriptor.
         self.note_dyn_members();
-        call.ast(span)
+        let call = call.ast(span);
+        if !self.uses_proxy() {
+            return call;
+        }
+        let callee = mk(E::Ident(ident(crate::body::REST_SYMBOLS, span)), span);
+        let args = [call, tmp.clone()].into_iter().chain(names).collect();
+        let call = E::Call {
+            callee: Box::new(callee),
+            type_args: vec![],
+            args,
+            optional: false,
+        };
+        mk(call, span)
     }
 }
 
