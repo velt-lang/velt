@@ -62,6 +62,23 @@ describe("a map whose keys pile up", () => {
     }
   });
 
+  it("draws one by which numbers among strings spread, whichever came last", () => {
+    // Of any secrets, less than a half would do: not twenty in a row.
+    for (let r = 0; r < 20; r++) {
+      const m = piling<unknown, i64>();
+      if (r % 2 == 0) {
+        // The map looks every 128 entries: at a string then, else at a number.
+        m.set(null, -1);
+      }
+      for (let i: i64 = 0; i < 600; i++) {
+        m.set(`k${i}`, i);
+        m.set(i as number, i);
+      }
+      expect(m.secret == 1).toBe(false);
+      expect(stepsSpread(m.secret)).toBe(true);
+    }
+  });
+
   it("does so with string keys, looked up by their bytes too", () => {
     const m = piling<string, i64>();
     for (let i: i64 = 0; i < 5000; i++) {
