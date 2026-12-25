@@ -260,16 +260,22 @@ pub(crate) fn conflict(cx: &mut Ctx, live: &FxHashSet<DefId>) -> bool {
 /// own, its threads' functions, which only its code hands to the system. One whose address the
 /// program's code takes is live by that.
 pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<DefId>) {
-    use velt_common::std_hooks::prebuilt;
-    let Some(entry) = cx
-        .loads
-        .and_then(|l| l.entries)
-        .filter(|_| !exported.is_empty())
-    else {
+    if exported.is_empty() {
         return;
+    }
+    let start = velt_common::std_hook!(sched_start);
+    let there = match cx.unit_objects {
+        // Std's unit has every module: one the program doesn't load has no live export anyway.
+        Some(l) => {
+            !cx.wasm32
+                && unit_links(cx, prebuilt::EXECUTOR)
+                && l.entries.is_some_and(|entry| entry(start).is_some())
+        }
+        None => {
+            (cx.loads.and_then(|l| l.entries)).is_some_and(|entry| entry(start).is_some())
+                && crate::body::lazy_std::executor_there(cx)
+        }
     };
-    let there = crate::body::lazy_std::executor_there(cx)
-        && entry(velt_common::std_hook!(sched_start)).is_some();
     if there {
         let its = prebuilt::private(prebuilt::EXECUTOR);
         exported.retain(|&d| {
