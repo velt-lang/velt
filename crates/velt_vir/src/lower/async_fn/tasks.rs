@@ -36,7 +36,7 @@ impl Cx<'_> {
 
     /// The wrapper state of `Promise.all` whose children leave `slot` (`all_join`).
     /// As `build_all_poll` chooses: a `Result` slot settles the buffer.
-    pub(super) fn all_state_agg(&mut self, slot: TyId) -> AggId {
+    pub(in crate::lower) fn all_state_agg(&mut self, slot: TyId) -> AggId {
         crate::lower::record::answer("all_state", slot, || self.find_all_state_agg(slot))
     }
 
