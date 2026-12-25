@@ -13,14 +13,12 @@ pub(super) struct Scan<'p> {
     p: &'p Program,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
-    pub made: Vec<(DefId, TyId)>,
+    pub made: Vec<(DefId, Vec<TyId>, TyId)>,
     pub closures: Vec<(DefId, TyId)>,
     /// In how many `try` blocks with a `catch` this is.
     caught: u32,
     /// Do the program's reads and writes of objects throw what a proxy's trap does?
     traps: bool,
-    /// Does something done with an `any` throw?
-    dynamic: bool,
 }
 
 impl<'p> Scan<'p> {
@@ -32,7 +30,6 @@ impl<'p> Scan<'p> {
             closures: vec![],
             caught: 0,
             traps: p.proxy_field_errors,
-            dynamic: p.any_calls_throw || p.proxy_field_errors || p.refusals_caught,
         }
     }
 
@@ -128,7 +125,7 @@ impl<'p> Scan<'p> {
                 }
             }
             E::Closure(d) => self.closures.push((*d, e.ty)),
-            E::FnRef(d, _) => self.made.push((*d, e.ty)),
+            E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
             E::New { def, type_args, .. } => {
                 if let Def::Adt(a) = self.p.def(*def) {
                     if let Some(c) = a.ctor {
@@ -181,9 +178,8 @@ impl<'p> Scan<'p> {
                     self.called(a.ty);
                     self.generator(a.ty);
                 }
-                if self.dynamic && args.iter().any(|a| self.any(a.ty))
-                    || self.any(ret) && self.dynamic
-                {
+                // What is done with an `any` may run any code, or refuse with a `TypeError`.
+                if self.any(ret) || args.iter().any(|a| self.any(a.ty)) {
                     self.source(Source::Always);
                 }
             }

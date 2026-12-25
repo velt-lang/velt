@@ -559,7 +559,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Does an error thrown here reach a `catch` of this function, or leave the function?
-    fn error_leaves(&self) -> bool {
+    fn error_leaves(&mut self) -> bool {
         let handler = (self.scopes.iter().enumerate().rev())
             .filter(|(i, _)| !self.left_by_edge(*i))
             .find_map(|(_, s)| match s.kind {
@@ -567,7 +567,7 @@ impl FnLower<'_, '_> {
                 ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(false),
                 _ => None,
             });
-        handler.unwrap_or(self.throws.is_some())
+        handler.unwrap_or_else(|| self.own_error(None).is_some())
     }
 
     /// Does error type `t` hold only std's classes (`Error`, `TypeError`, …), or nothing?

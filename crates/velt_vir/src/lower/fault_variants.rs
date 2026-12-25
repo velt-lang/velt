@@ -51,11 +51,11 @@ impl FnLower<'_, '_> {
         if !self.user_body || self.dead() {
             return false;
         }
-        let Some(to) = self.innermost_catch().unwrap_or(self.throws) else {
+        let Some((_, te)) = self.type_error_def() else {
             return false;
         };
-        self.type_error_def()
-            .is_some_and(|(_, te)| self.takes_error(to, te))
+        let to = (self.innermost_catch()).unwrap_or_else(|| self.own_error(Some(te)));
+        to.is_some_and(|to| self.takes_error(to, te))
     }
 
     /// The error type of the innermost `catch` of this function around this point (`finally`

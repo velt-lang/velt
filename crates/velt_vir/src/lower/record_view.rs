@@ -527,11 +527,10 @@ impl FnLower<'_, '_> {
     /// source refuses (std/lang/hooks/any_record.velt `recordSetCaught`)? `Record`'s methods
     /// throw nothing: the program stops there.
     fn throws_refusals(&mut self) -> bool {
-        let Some(throws) = self.throws.filter(|_| !self.user_body) else {
+        let Some((_, te)) = self.type_error_def().filter(|_| !self.user_body) else {
             return false;
         };
-        self.type_error_def()
-            .is_some_and(|(_, te)| self.takes_error(throws, te))
+        (self.own_error(Some(te))).is_some_and(|throws| self.takes_error(throws, te))
     }
 
     /// The source's own read (`AnyGet`, slot 5) of the key at `kp` through the view whose source

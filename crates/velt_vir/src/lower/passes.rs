@@ -59,6 +59,7 @@ struct Handed {
     assigned_fields: Option<super::index_order::AssignedFields>,
     reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
     fn_writes: Option<super::write_effects::FnWrites>,
+    can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
 }
 
 impl Handed {
@@ -72,6 +73,7 @@ impl Handed {
             assigned_fields: cx.assigned_fields.take(),
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
+            can_throw: cx.can_throw.take(),
         }
     }
 
@@ -84,6 +86,7 @@ impl Handed {
         cx.assigned_fields = self.assigned_fields;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
+        cx.can_throw = self.can_throw;
         self.locs
     }
 }
