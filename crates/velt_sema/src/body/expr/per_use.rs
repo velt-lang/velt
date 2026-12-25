@@ -95,10 +95,12 @@ impl FnCx<'_, '_> {
 
     /// `e`, of type `ty`, used as a value: when it is a function that is a part of a module
     /// constant evaluated at each use, the constant is kept in the module state, where that can
-    /// be, so that each use gives the one function.
+    /// be, so that each use gives the one function. Not for an `any`, which may hold one: a part of a
+    /// constant that is an object is kept as any part taken over is, and `d.k` of a function
+    /// `const d: any = f` is a property of that one function at every use.
     pub(crate) fn per_use_fn(&mut self, e: &ast::Expr, ty: TyId) {
         let core = self.cx.ty.core(ty).unwrap_or(ty);
-        if !self.cx.is_function_ty(core) {
+        if !self.cx.is_function_ty(core) || self.is_any(core) {
             return;
         }
         if let Some((d, ..)) = self.per_use_root(e, false, Parts::Take) {
