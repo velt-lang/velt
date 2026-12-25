@@ -245,11 +245,9 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   The blocks of module state and the writer have objects of their own there, which programs without
   the executor link too, so the executor's object calls their entry points
   (`prebuilt::calls_objects`) and a program that links it links them. Its private modules are
-  imported by some std modules outside them (`AbortSignal`'s, the sockets', child processes'): a
-  program that loads one loads the executor too and calls none of the object. Such a module loads
-  before any hook is declared, but for one loaded for a hook live code calls (the blocking pool's,
-  in a program that also gives C a callback): the program is then checked again without the
-  object (`hook_stubs::late_conflicts`).
+  imported by some std modules outside them (`AbortSignal`'s, the sockets', child processes'). On
+  WebAssembly a program that loads one loads the executor too and calls none of the object;
+  natively it calls the object's entries.
   The object is compiled as a release build: the executor of a debug program runs without the
   checks a debug build of std has (its cell checks are lowered in the program and still run,
   through the object's hooks). A build that may link it lowers the same whether it finds it or
@@ -258,6 +256,20 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   statics under their symbols (`prebuilt::shares_static`), which stay the program's internal
   statics in every other build. On arm64 Windows, whose debug backend shares no thread-local
   storage, it is a miss.
+- **Entries** (`prebuilt.rs` "Entries", #5249): the executor's native object also defines std's
+  plain functions, so a server's debug build leaves out most of the std code it reaches. Of the
+  modules in `std_hooks/entry_modules.rs`, every free function that crosses as a hook does, throws
+  nothing and is neither generic nor `async` is an entry. Sema takes a live one as a stub, its
+  body never checked (`velt_sema` `entries.rs`), and lowering declares it like any imported
+  function: calls, function values and `fnAddress` name the object's. The rest of its module is
+  compiled into the program and works on the same state: the words of static atomics go by
+  symbols the program defines (`velt_word_<id>`), as thread-local values do. A function stays out
+  when a second copy of what it uses would differ from the program's (`prebuilt_entries.rs`):
+  a word holding a reference (whose class the program lays out), a function std tells by its
+  address that is no entry, a symbol, `async` code, the catch of a panic. A constant initialized
+  through an entry is decided by the function's real body (`entries::keep`). The world of the
+  object is the general program's: panics unwind in it, and every fact (`stdUsed`) its code reads
+  is on; the facts it notes hold for the program that calls it (`fact:` entries of the manifest).
 - **Pinned.** Once sema has called the entry points the build must link the object, so a build
   hard-links (or copies) the object it finds into a temporary directory it holds until it is done;
   another build's garbage collection or `velt clean --cache` cannot fail it. An object that

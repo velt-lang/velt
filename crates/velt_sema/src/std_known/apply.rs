@@ -67,6 +67,7 @@ pub(crate) fn install<'m>(
         ..l
     });
     cx.make_std_known = opts.make_std_known;
+    cx.entry_world = opts.entry_world;
 }
 
 /// Is the table good for the plain functions only, as far as the program's source tells ([`install`])?

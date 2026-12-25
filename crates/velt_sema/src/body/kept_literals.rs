@@ -49,6 +49,10 @@ pub(crate) struct Kept {
     /// The mixed array literals `as const` that are tuples, and what is in them.
     tuples: Vec<Span>,
     pub(crate) left_out: Vec<Span>,
+    /// The groups of matches in object and array literals (`expr/group_locals.rs`) that are the `""`
+    /// of a `string` where they are missing, not `undefined`; whether all are.
+    groups: Vec<Span>,
+    all_groups: bool,
 }
 
 /// Array literals and literals, each with the literals its type has besides its own.
@@ -75,6 +79,12 @@ pub(crate) struct KeptLiterals {
     mixed: Vec<Span>,
     /// The functions whose callers may leave out a parameter (`asked_defaults`).
     pub(crate) left_out: LeftOut,
+    /// The groups in literals that are texts in this round, and those that are not.
+    group_texts: Vec<Span>,
+    all_group_texts: bool,
+    groups: Vec<Span>,
+    /// Those of `groups` that a `let` without a type is assigned.
+    pub(crate) let_groups: Vec<Span>,
 }
 
 /// A mismatch that literal types would solve.
@@ -99,8 +109,11 @@ struct Wanted {
 }
 
 crate::units::codec::structs! {
-    Kept { literals, guards, left_out, tuples, }
-    KeptLiterals { narrowed, candidates, asked, guards, left_out, tuples, mixed, }
+    Kept { literals, guards, left_out, tuples, groups, all_groups, }
+    KeptLiterals {
+        narrowed, candidates, asked, guards, left_out, tuples, mixed, group_texts, all_group_texts, let_groups,
+        groups,
+    }
     Ask { at, literals, inside, }
 }
 
@@ -252,7 +265,19 @@ impl Ctx<'_> {
 impl KeptLiterals {
     /// May errors ask for literal types, for the narrowing of a guard's call, or for tuples?
     fn may_ask(&self) -> bool {
-        !self.asked.is_empty() || self.guards.any() || !self.mixed.is_empty()
+        !self.asked.is_empty()
+            || self.guards.any()
+            || !self.mixed.is_empty()
+            || !self.groups.is_empty()
+    }
+
+    /// Does the group at `span`, in a literal, keep its `undefined` in this round? Notes it then.
+    pub(crate) fn group_kept(&mut self, span: Span) -> bool {
+        let kept = !self.all_group_texts && !self.group_texts.contains(&span);
+        if kept && !self.groups.contains(&span) {
+            self.groups.push(span);
+        }
+        kept
     }
 
     /// Is there a literal or an array literal that could keep its literal types?
@@ -279,7 +304,7 @@ fn asked(cx: &mut Ctx) -> (Kept, [Kept; 2]) {
         literals,
         guards: guards.clone(),
         left_out: left_out.clone(),
-        tuples: vec![],
+        ..Kept::default()
     });
     (asked, [tags, named])
 }
@@ -386,6 +411,8 @@ pub(crate) fn assume(cx: &mut Ctx, kept: &Kept) {
         guards: GuardCalls::assuming(kept.guards.clone()),
         tuples: kept.tuples.clone(),
         left_out: LeftOut::assuming(kept.left_out.clone()),
+        group_texts: kept.groups.clone(),
+        all_group_texts: kept.all_groups,
         ..KeptLiterals::default()
     };
 }
