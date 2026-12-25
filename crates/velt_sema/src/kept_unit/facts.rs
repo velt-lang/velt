@@ -10,7 +10,7 @@ use velt_common::Span;
 use crate::body::recheck::Bodies;
 use crate::ctx::Ctx;
 use crate::defs::FnInfo;
-use crate::hir::{DefId, PassMode, Program};
+use crate::hir::{DefId, PassMode, Program, TyId};
 
 /// The facts of the program that the edit changed and other definitions read, if any. `done` is
 /// the kept program's context as it was finished; both were cloned from one, and the sets and
