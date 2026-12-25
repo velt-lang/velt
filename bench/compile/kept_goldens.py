@@ -17,6 +17,18 @@ workers = int(sys.argv[5]) if len(sys.argv) > 5 else 4
 work = os.environ.get('KEPT_GOLDENS_WORK', tempfile.gettempdir())
 extra = dict(kv.split('=') for kv in os.environ.get('KEPT_GOLDENS_ENV', '').split())
 out, lock = open(report, 'a'), threading.Lock()
+# KEPT_GOLDENS_UNIT=<a cache that `velt cache warm` made>: each golden starts from a copy of it, so that std's unit is read.
+warm, builds = os.environ.get('KEPT_GOLDENS_UNIT'), collections.Counter()
+
+def copy_cache(of, to):
+    """The large files are never written again: they are linked."""
+    def one(a, b):
+        os.link(a, b) if os.path.getsize(a) > 1 << 20 else shutil.copy2(a, b)
+    shutil.copytree(of, to, copy_function=one)
+    return to
+
+def empty_cache(at):
+    return copy_cache(warm, at) if warm else at
 # The edits: what is called, and what is added for it. The first adds functions, a class and an override; the second turns
 # answers about the whole program: its first proxy, a closure that changes what it captured and is held as an `any`. The third
 # moves every line of the file.
@@ -43,7 +55,7 @@ def run(exe, cwd):
 
 class Built:
     def __init__(self, src, exe, cache, kept, check=False):
-        env = dict(os.environ, VELT_STD=std, VELT_BUILD_CACHE=cache, VELT_BUILD_STAMP='off', VELT_LOWER_PROFILE='1',
+        env = dict(os.environ, VELT_STD=std, VELT_BUILD_CACHE=cache, VELT_BUILD_STAMP='off', VELT_LOWER_PROFILE='1', VELT_UNITS_SAY='1',
                    VELT_KEPT_FUNCTIONS='1' if kept else '0', VELT_KEPT_FROM_FIRST='1', VELT_KEPT_STRICT='1', VELT_PROGRAM_PARTS=exe + '.parts', VELT_KEPT_CHECK='1' if check else '0', VELT_PROGRAM_VIR=exe + '.vir')
         self.exe = exe
         try:
@@ -52,6 +64,8 @@ class Built:
             self.ok, self.said, self.taken, self.reaches = False, 'timeout', None, None
             return
         said = p.stderr.decode(errors='replace')
+        with lock:
+            builds['with std\'s unit' if "std's unit loaded from disk" in said else 'without'] += 1
         self.ok = p.returncode == 0
         self.crashed = p.returncode not in (0, 1) or 'ICE' in said or 'internal compiler error' in said
         m = re.search(r'velt: (\d+) functions: (\d+) taken', said)
@@ -106,12 +120,12 @@ def edited(text, call, added):
     return text + added + call + '\n'
 
 def check(src, t):
-    cwd, cache = os.path.dirname(src), t + '/cache'
+    cwd, cache = os.path.dirname(src), empty_cache(t + '/cache')
     first = Built(src, t + '/first', cache, True)
     if not first.ok:
         return ('CRASH recording ' + first.said if first.crashed else 'nobuild'), None
     # Recording changes no code: the same as a plain build from an empty cache.
-    cold = Built(src, t + '/cold', t + '/cold.cache', False)
+    cold = Built(src, t + '/cold', empty_cache(t + '/cold.cache'), False)
     a, b = (dict(vir(x.exe)) for x in (cold, first))
     if a != b:
         other = sorted(f for f in set(a) | set(b) if a.get(f) != b.get(f))
@@ -129,12 +143,12 @@ def check(src, t):
     same, compared, taken = 0, 0, kept.taken
     try:
         shutil.copy(src, copy)
-        before = t + '/before'
+        before = empty_cache(t + '/before')
         if not Built(copy, t + '/first', before, True).ok:
             return 'ok-unedited', kept.taken
         for n, (call, added) in enumerate(EDITS):
             for to in ['plain', 'kept']:
-                shutil.copytree(before, f'{t}/{to}{n}.cache')
+                copy_cache(before, f'{t}/{to}{n}.cache')
             with open(copy, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
                 f.write(edited(text, call, added))
             plain = Built(copy, t + '/plain', f'{t}/plain{n}.cache', True, check=True)
@@ -174,3 +188,4 @@ with cf.ThreadPoolExecutor(workers) as pool:
 print(dict(collections.Counter(o for o, _ in done)))
 taken = [t for _, t in done if t]
 print(f'{sum(1 for t in taken if t[0])} programs took functions: {sum(t[0] for t in taken)} of {sum(t[1] for t in taken)}')
+print(f'builds: {dict(builds)}')
