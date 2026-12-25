@@ -36,7 +36,8 @@ pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
 
 /// Is definition `d` one the program has: in the app's stage of a check by units, one of a
 /// module lazy std would have loaded, or an object type of a shape the program writes too
-/// ([`defs_of`]), told by the unit's summary without reading it; otherwise every definition.
+/// ([`defs_of`]), or a function a prebuilt object defines for it (`entries::take_from_unit`), told
+/// by the unit's summary without reading it; otherwise every definition.
 pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
     if cx.units_stage != crate::units::Stage::App
         || d.0 >= cx.unit_base
@@ -45,7 +46,7 @@ pub(crate) fn exists(cx: &Ctx, d: DefId) -> bool {
         return true;
     }
     match cx.unit_sums.places.get(d.0 as usize) {
-        Some(_) if cx.shared_shapes.contains(&d) => true,
+        Some(_) if cx.shared_shapes.contains(&d) || cx.entries.contains_key(&d) => true,
         Some(&(_, m)) if m != crate::units::NO_MODULE => {
             (cx.lazy.units_loaded_memo.get(m as usize).copied()).unwrap_or(true)
         }
