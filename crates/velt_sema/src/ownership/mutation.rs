@@ -147,7 +147,7 @@ pub(super) fn apply(
 }
 
 /// Capture modes of closure `f` from what its body does to the captured variables.
-fn captures(cx: &mut Ctx, d: DefId, f: &mut FnDef, ev: &Evidence) -> bool {
+pub(super) fn captures(cx: &mut Ctx, d: DefId, f: &mut FnDef, ev: &Evidence) -> bool {
     let escaping = cx.fn_info(d).escaping;
     let mut changed = false;
     for k in 0..f.captures.len() {
