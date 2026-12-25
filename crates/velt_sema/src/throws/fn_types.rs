@@ -164,6 +164,9 @@ pub(crate) struct FnSites {
     generic_sites: Vec<TyId>,
     /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
     pub(super) resolving: Option<Vec<Span>>,
+    /// The sites each place resolved through where an object type is written
+    /// (`Ctx::join_object_sites`).
+    pub(super) object_places: FxHashMap<TyId, Vec<Vec<Span>>>,
     /// `sites` by file, as indices into it.
     pub(super) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
     /// `seeds` with what this check found added.

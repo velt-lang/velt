@@ -368,7 +368,7 @@ impl FnCx<'_, '_> {
         };
         // Stored into a `Promise<T>` written without an error type: the program is checked
         // again with this promise's errors written there (`throws::promise_sites`).
-        if self.cx.seed_promise_site(h.ty, exp) {
+        if self.cx.join_object_sites(h.ty, exp) || self.cx.seed_promise_site(h.ty, exp) {
             return Err(h);
         }
         if let Some(widens) = self.cx.fn_throws_differ(h.ty, exp) {
