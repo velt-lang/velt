@@ -25,12 +25,19 @@ use crate::vir::{self, BlockId};
 pub(super) struct Pads {
     /// The first block of the pad for each chain of entries (by key, outermost first).
     cache: FxHashMap<String, BlockId>,
+    /// The links of the exits errors take (error_exits.rs), by key as in `cache`.
+    pub(super) exits: FxHashMap<String, BlockId>,
+    /// The `finally` blocks those keys name by address, kept alive as `keyed_pats` are.
+    pub(super) keyed_blocks: Vec<std::rc::Rc<velt_sema::hir::Block>>,
+    /// The locals that hold what an exit carries through `finally` blocks (error_exits.rs
+    /// `exit_value`), by how many such blocks it starts in and its type.
+    pub(super) exit_values: Vec<(usize, vir::Ty, vir::Local)>,
     /// The patterns of the `Rest` entries the keys in `cache` name by address (`entry_key`),
     /// kept alive while the function is lowered: a pattern made later (a `switch` makes one per
     /// case and drops it after the case) can't be allocated at one of their addresses and take
     /// a pad that drops what another pattern leaves. Without them, which pads were shared
     /// depended on the allocator, and the VIR on the threads of the check.
-    keyed_pats: Vec<std::rc::Rc<velt_sema::hir::Pat>>,
+    pub(super) keyed_pats: Vec<std::rc::Rc<velt_sema::hir::Pat>>,
     /// The block calling `velt_eh_resume`, once built.
     resume: Option<BlockId>,
     /// In a poll or resume function: the block marking the state machine finished before the
@@ -190,9 +197,15 @@ impl FnLower<'_, '_> {
         b
     }
 
+    /// Is a pad, a drop or an awaited poll being lowered, whose pads own more than the scopes?
+    pub(super) fn pads_busy(&self) -> bool {
+        let p = &self.pads;
+        p.inside || p.awaited.is_some() || !p.popped.is_empty() || !p.dropping.is_empty()
+    }
+
     /// Whether dropping `d` now emits code (`drop_entry`): a local only when it is a cell, has
     /// a drop flag or is statically initialized; every other entry always.
-    fn drops_something(&self, d: &DropEntry) -> bool {
+    pub(super) fn drops_something(&self, d: &DropEntry) -> bool {
         match d {
             DropEntry::Local(id) if self.pads.dropping.contains(id) => false,
             DropEntry::Local(id) => {
@@ -204,7 +217,7 @@ impl FnLower<'_, '_> {
     }
 
     /// What the code dropping `d` now depends on.
-    fn entry_key(&self, d: &DropEntry) -> String {
+    pub(super) fn entry_key(&self, d: &DropEntry) -> String {
         match d {
             DropEntry::Local(id) => {
                 let i = &self.info[id.0 as usize];

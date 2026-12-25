@@ -81,6 +81,7 @@ mod expansive_types;
 mod extra_keys;
 mod ffi_ptr;
 mod field_inference;
+mod field_literals;
 mod finalize;
 mod flow;
 mod fn_hiding;
@@ -117,8 +118,10 @@ pub mod value_params;
 pub use hook_calls::hook_args;
 pub use hooks::NAMES as HOOK_NAMES;
 mod canon_key;
+mod detached_methods;
 mod glue_reach;
 pub mod ide;
+mod iface_inherited;
 mod iface_method_checks;
 mod iface_method_values;
 mod iface_method_writes;
@@ -157,6 +160,8 @@ mod module_scripts;
 mod module_state;
 mod moved_copies;
 mod moves;
+mod names_cause;
+mod names_errors;
 mod namespaces;
 mod nested_closures;
 mod object_assigns;
@@ -233,9 +238,8 @@ mod weak_types;
 mod whole_check;
 mod written_types;
 
+pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
 use velt_common::{Diagnostic, Diagnostics, Span};
-
-pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS};
 
 /// The names of Node's globals `globalThis.<name>` reads (for tests).
 #[doc(hidden)]

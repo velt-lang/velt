@@ -26,6 +26,8 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_peek),
     velt_common::std_hook!(sched_await_tick),
     velt_common::std_hook!(sched_all_tick),
+    velt_common::std_hook!(sched_all_behind),
+    velt_common::std_hook!(sched_all_hand),
     velt_common::std_hook!(sched_await_ready),
     velt_common::std_hook!(sched_microtask),
     velt_common::std_hook!(sched_latch_new),

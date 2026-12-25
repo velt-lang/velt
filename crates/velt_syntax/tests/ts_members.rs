@@ -81,7 +81,7 @@ fn constructor_visibility() {
 }
 
 #[test]
-fn constructor_modifiers_and_protected_members_are_rejected() {
+fn constructor_modifiers_are_rejected() {
     let e = errors("class A { static constructor() {} }");
     assert!(
         e.iter()
@@ -90,16 +90,43 @@ fn constructor_modifiers_and_protected_members_are_rejected() {
     );
     let e = errors("class A { private protected constructor() {} }");
     assert!(!e.is_empty());
-    for src in [
-        "class A { protected x: i64 = 0; }",
-        "class A { protected f() {} }",
+}
+
+#[test]
+fn protected_members() {
+    let m = parse_ok(
+        "abstract class A { protected x = 1; protected static readonly k: i64 = 2; protected f() {} protected get g(): i64 { return 1; } protected abstract h(): void; protected abstract y: i64; constructor(protected p: i64, public q: i64) {} open() {} }",
+    );
+    let c = class(&m);
+    let fields: Vec<(&str, bool)> = (c.fields.iter())
+        .map(|f| (f.name.name.as_str(), f.is_protected))
+        .collect();
+    assert_eq!(
+        fields,
+        [("x", true), ("k", true), ("p", true), ("q", false)]
+    );
+    let methods: Vec<(&str, bool)> = (c.methods.iter())
+        .map(|m| (m.decl.sig.name.name.as_str(), m.is_protected))
+        .collect();
+    let y = ("y", true);
+    assert_eq!(
+        methods,
+        [("f", true), ("g", true), ("h", true), y, y, ("open", false)]
+    );
+    for (src, what) in [
+        (
+            "struct S { protected x: i64; }",
+            "a `struct` has no `protected` members",
+        ),
+        ("interface I { protected x: i64; }", "TS1070"),
+        ("class A { protected #x = 1; }", "private name"),
+        (
+            "class A { protected f(x: string): void; f(x: any): void {} }",
+            "TS2385",
+        ),
     ] {
         let e = errors(src);
-        assert!(
-            e.iter()
-                .any(|m| m.contains("Velt has no `protected` members")),
-            "{src}: {e:?}"
-        );
+        assert!(e.iter().any(|m| m.contains(what)), "{src}: {e:?}");
     }
 }
 

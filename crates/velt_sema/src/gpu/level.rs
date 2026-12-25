@@ -212,8 +212,8 @@ impl Look<'_> {
             | Expr::Bits(_, x)
             | Expr::Part(x, ..)
             | Expr::Column(x, _)
-            | Expr::Load(_, x)
-            | Expr::Store(_, x)
+            | Expr::Load(.., x)
+            | Expr::Store(.., x)
             | Expr::Field(x, ..) => self.expr(x, cond),
             Expr::Binary(op, a, b) => {
                 let a = self.expr(a, cond);
@@ -231,7 +231,6 @@ impl Look<'_> {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
-            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Mat(_, xs) => self.list(xs, cond),
@@ -250,6 +249,10 @@ impl Look<'_> {
                 }
             }
             Expr::Call(f, xs) => self.call(*f, xs, cond),
+            Expr::AtomicAdd(_, xs) => {
+                self.list(&xs[..], cond);
+                Depends::differs()
+            }
         }
     }
 
