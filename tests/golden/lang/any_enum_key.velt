@@ -1,0 +1,54 @@
+// An enum's member, or a variable of the enum, as the key of an `any`: the text or the number the
+// member is (#7023), for reading, writing, calling, `in` and `delete`.
+enum Name {
+  First = "first",
+  Last = "last",
+}
+
+enum Place {
+  Zero,
+  Two = 2,
+}
+
+const enum Fixed {
+  Size = "size",
+}
+
+function named(o: any, k: Name): any {
+  return o[k];
+}
+
+function main(): void {
+  const o: any = { first: 1, last: "z", size: 3 } as Record<string, any>;
+  console.log(o[Name.First], o[Name.Last], o[Fixed.Size], o?.[Name.First]);
+  o[Name.First] = 5;
+  o[Name.First] += 2;
+  o[Fixed.Size]++;
+  console.log(o.first, o.size);
+
+  const xs: any = ["a", "b", "c"];
+  console.log(xs[Place.Zero], xs[Place.Two]);
+  xs[Place.Zero] = "A";
+  console.log(xs.join(""));
+
+  for (const k of [Name.First, Name.Last]) {
+    console.log(k, o[k], named(o, k));
+    o[k] = k + "!";
+  }
+  console.log(o.first, o.last);
+  const at = Place.Two;
+  xs[at] = xs[at] + xs[Place.Two];
+  console.log(xs[2]);
+
+  const r: any = {} as Record<string, number>;
+  r[Name.First] = 1;
+  r[Name.Last] = 2;
+  console.log(Name.First in r, Name.Last in r, Fixed.Size in r, Place.Two in xs);
+  delete r[Name.First];
+  console.log(Name.First in r, Object.keys(r).join());
+
+  const f: any = { first: (n: number) => n * 2 };
+  console.log(f[Name.First](4));
+}
+
+main();
