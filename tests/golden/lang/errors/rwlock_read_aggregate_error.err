@@ -1,0 +1,1 @@
+rwlock_read_aggregate_error.velt:11:15: error: this stores a part of the value an `RwLock` holds outside the `read` callback, where JavaScript would share it
