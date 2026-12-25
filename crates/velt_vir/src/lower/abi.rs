@@ -124,6 +124,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
             closure_assigned: None,
+            closure_changed: None,
             self_env: None,
             in_reflect: false,
             ref_loads: false,
