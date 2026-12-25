@@ -120,14 +120,14 @@ unit_fields! {
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
-        stack_base, stack_budget, held_borrows, settled_errors, ide, any_called_methods, dynamic_orders, body_records, source_facts, std_missed,
+        stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,
         never_call_memo, open_unions,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
-        kept_demand, write_refusals, refusals_caught,
+        write_refusals, refusals_caught,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
         arrow_defaults,
         // What the source rewrites found, installed again by every check.

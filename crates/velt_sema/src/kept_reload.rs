@@ -83,6 +83,24 @@ pub(crate) fn hash_of_module(m: &SourceModule) -> u64 {
     h.finish()
 }
 
+/// What a check found that a reload from it (`crate::kept`) compares with what the edited program
+/// has (`Ctx::for_reload`).
+#[derive(Clone, Default)]
+pub(crate) struct ForReload {
+    /// Before generated code (`analysis::before_generated`): the generic methods called through
+    /// `any`, by their type, and the types whose objects carry their own key order for a write by
+    /// another way than their type.
+    pub any_called_methods: Vec<(DefId, DefId)>,
+    pub dynamic_orders: Vec<DefId>,
+    /// The rounds of the check ended with a warning of their own (`rounds::run`: a `catch` that
+    /// misses errors), which no single round gives.
+    pub rounds_warned: bool,
+    /// What the source rewrites and scans found; `None` unless the check keeps itself.
+    pub source_facts: Option<std::sync::Arc<Facts>>,
+    /// The generated code demanded when the check was kept (`crate::kept::stash`).
+    pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+}
+
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
         Facts {
@@ -123,6 +141,15 @@ pub fn body_name(item: &str, of: Owner) -> String {
 pub(crate) enum Code<'a> {
     Fn(&'a ast::FnDecl),
     Init(&'a ast::Expr),
+}
+
+impl Code<'_> {
+    pub(crate) fn span(&self) -> velt_common::Span {
+        match self {
+            Code::Fn(f) => f.body.span,
+            Code::Init(e) => e.span,
+        }
+    }
 }
 
 /// Where a [`Code`] is in its item.
@@ -347,6 +374,25 @@ pub(crate) fn same_nested_items(old: Code, new: Code) -> bool {
     of(old) == of(new)
 }
 
+/// The definitions made of the declaration `decl`; `None` for one made of a copy of it, which the
+/// edited text does not reach.
+pub(crate) fn same_source<'c>(
+    cx: &'c Ctx,
+    decl: &'c ast::FnDecl,
+) -> impl Iterator<Item = Option<DefId>> + 'c {
+    (0..cx.defs.len() as u32).map(DefId).filter_map(move |d| {
+        let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+            return None;
+        };
+        let Some(crate::defs::FnSource::Decl(of)) = f.source.get() else {
+            return None;
+        };
+        let (a, b) = (of.body.span, decl.body.span);
+        let same = (a.file, a.lo, a.hi) == (b.file, b.lo, b.hi);
+        same.then(|| std::ptr::eq(of, decl).then_some(d))
+    })
+}
+
 /// The hash of a variable's value, without where its expressions end: a function literal in it is a
 /// function of its own (its closure's), whose length moves the end of what it is in.
 fn value_of(init: Option<&crate::hir::Expr>) -> u64 {
@@ -436,10 +482,11 @@ pub(crate) fn reanalyze(
     mut cx: Ctx,
     opts: crate::CheckOptions,
     before: usize,
+    mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
     // The kept context checked the generated code for the instances the code demanded then.
-    if let Some(kept) = cx.kept_demand.take() {
+    if let Some(kept) = cx.for_reload.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
             return Err("other generated code".into());
         }
@@ -450,6 +497,7 @@ pub(crate) fn reanalyze(
     crate::analyze_after_phase(&mut cx);
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
+    crate::lock_copies::check(&mut cx, entry);
     crate::alias_expand::check_unused_aliases(&mut cx);
     if cx.diags.len() > before || crate::error_count(&cx) > 0 {
         let d = (cx.diags.get(before)).or_else(|| cx.diags.iter().find(|d| d.is_error()));
@@ -458,18 +506,8 @@ pub(crate) fn reanalyze(
             d.map_or("", |d| &d.message)
         ));
     }
-    if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
-        return Err("another round".into());
-    }
-    if cx.held_borrows && crate::retry_sharing(&cx) {
-        return Err("the sharing retry".into());
-    }
-    let mut assumed = crate::body::lazy_std::Assumed::default();
-    if crate::body::lazy_std::too_late(&mut cx, &mut assumed) {
-        return Err("std it now needs".into());
-    }
-    if cx.record_views_late(&mut assumed) {
-        return Err("a view of an object as a record".into());
+    if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
+        return Err(why.into());
     }
     crate::union_views::finish(&mut cx);
     cx.upcast_writes();
