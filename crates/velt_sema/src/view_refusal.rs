@@ -313,7 +313,6 @@ impl Ctx<'_> {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
-        let held = self.view_fields(from).unwrap_or_default();
         if fits.iter().all(|f| matches!(f.2, Fit::Missing))
             && !self.writes_one(to, &names, uses, false)
         {
