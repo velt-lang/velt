@@ -85,3 +85,15 @@ const bare = {
 };
 relabel(bare, "labelled");
 console.log(square.label, made.label, bare.label, bare.area(), new Dot().area());
+const DIRECTIVE = Symbol.for("demo.directive");
+function defineMarked(definition) {
+  definition[DIRECTIVE] = true;
+  return definition;
+}
+const isDirective = (value)=>value != null && typeof value === "object" && value[DIRECTIVE] === true;
+const hidden = defineMarked({
+  props (value) {
+    return value ? 1 : 2;
+  }
+});
+console.log(isDirective(hidden), isDirective({}), hidden.props(false), Object.keys(hidden).join());

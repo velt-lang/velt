@@ -11,11 +11,21 @@
 // has from `Object.prototype`. Loaded when the program's own code converts an `any` to an object
 // type (velt_common `Construct::ExtraKeys`), so that other programs don't load these hooks.
 
-import { hookCall, inspectNested, share, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import {
+  hookCall,
+  inspectNested,
+  share,
+  strBorrowedWords,
+  strByteAt,
+  strByteLen,
+  strDataAddress,
+  strLen,
+} from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
 import { RECORD_SET } from "velt/lang/hooks/keys";
 import { namesSymbol, noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
+import { ownedText } from "velt/lang/string/owned";
 
 /**
  * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
@@ -367,9 +377,11 @@ export function extraInspect(
     }
     hookCall("str_append", buf, open);
     open = ", ";
+    hookCall("str_append", buf, "[");
     // Made before the call: `buf` is appended to in place.
-    const text = `[${symbolText(k)}]: `;
+    const text = symbolText(k);
     hookCall("str_append", buf, text);
+    hookCall("str_append", buf, "]: ");
     inspectNested(buf, x[k], depth);
   }
   hookCall("str_append", buf, open === ", " ? " }" : "{}");
@@ -384,14 +396,21 @@ function addSymbols(to: string[], names: string[]) {
   }
 }
 
-/** The text of the symbol that the key `k` names: without a second one's number (` #2`). */
-function symbolText(k: string): string {
-  let end = strByteLen(k);
-  while (end > 0 && strByteAt(k, (end - 1) as u64) !== 0x29) {
-    end--;
+/**
+ * The text of the symbol that the key `key` names: without its U+FFFF, and without the number of
+ * the second one with a description (` #2`). Read with intrinsics, as `panicKeyText` does: `slice`
+ * would bring in more code to check.
+ */
+function symbolText(key: string): string {
+  let n = strByteLen(key) as u64;
+  let units = strLen(key) as u64;
+  while (n > 3 && strByteAt(key, n - 1) !== 0x29) {
+    n--;
+    units--;
   }
-  const back = (strByteLen(k) - end) as i64;
-  return back === 0 ? k.slice(1) : k.slice(1, -back);
+  // The U+FFFF is 3 bytes and 1 UTF-16 unit. A copy, made while `key` is alive.
+  const at = strDataAddress(key) as u64;
+  return ownedText(strBorrowedWords(at + 3, ((units - 1) << 32) | (n - 3)));
 }
 
 /** The text of the number `n` used as a key: `x[5]` is `x["5"]`. */

@@ -123,3 +123,25 @@ const bare: Shape = {
 };
 relabel(bare, "labelled");
 console.log(square.label, made.label, (bare as Labelled).label, bare.area(), new Dot().area());
+
+// A type whose fields name its type parameters in another order than it declares them.
+const DIRECTIVE = Symbol.for("demo.directive");
+interface Def<T = any, El = any> {
+  mounted?(el: El, value: T): void;
+  props?(value: T): number;
+}
+interface MarkedDef<T = any, El = any> extends Def<T, El> {
+  [DIRECTIVE]: true;
+}
+function defineMarked<T = any, El = any>(definition: Def<T, El>): Def<T, El> {
+  (definition as MarkedDef<T, El>)[DIRECTIVE] = true;
+  return definition;
+}
+const isDirective = (value: any): boolean =>
+  value != null && typeof value === "object" && (value as any)[DIRECTIVE] === true;
+const hidden = defineMarked<boolean, string>({
+  props(value) {
+    return value ? 1 : 2;
+  },
+});
+console.log(isDirective(hidden), isDirective({}), hidden.props!(false), Object.keys(hidden).join());

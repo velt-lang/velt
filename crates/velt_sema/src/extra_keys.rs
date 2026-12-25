@@ -332,12 +332,12 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
         out.push(own);
         for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
             // `D<number>` is lowered as the shape `{ a: T }` at `number`, or as `{ a: number }`.
-            let params = cx.adt(d).map_or(0, |a| a.generics.names.len());
-            if d == own || params != 0 && params != args.len() {
+            if d == own {
                 continue;
             }
-            let given = if params == 0 { vec![] } else { args.clone() };
-            let other = cx.ty.intern(TyKind::Adt(d, given));
+            let Some(other) = instance_like(cx, d, (own, &args)) else {
+                continue;
+            };
             if cx.one_type(other, t) {
                 out.push(d);
             }
@@ -346,6 +346,45 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// The instance of object type `d` whose fields are of the types those of `own` have at `args`, which
+/// has fields of the same names: a shape names its type parameters in the order its fields do.
+fn instance_like(cx: &mut Ctx, d: DefId, (own, args): (DefId, &[TyId])) -> Option<TyId> {
+    let params = cx.adt(d)?.generics.names.len();
+    let mut given: Vec<Option<TyId>> = vec![None; params];
+    if params > 0 {
+        let of = |cx: &Ctx, d: DefId| -> Option<Vec<TyId>> {
+            Some(cx.adt(d)?.fields.iter().map(|f| f.ty).collect())
+        };
+        for (p, t) in of(cx, d)?.into_iter().zip(of(cx, own)?) {
+            let t = cx.subst(t, args);
+            bind(cx, p, t, &mut given, 0);
+        }
+    }
+    // One no field has: at its own place.
+    let given = (given.into_iter().enumerate()).map(|(i, g)| g.or(args.get(i).copied()));
+    let given = given.collect::<Option<Vec<TyId>>>()?;
+    Some(cx.ty.intern(TyKind::Adt(d, given)))
+}
+
+/// Gives each type parameter in `p` the type `t` has in its place.
+fn bind(cx: &Ctx, p: TyId, t: TyId, given: &mut [Option<TyId>], depth: u32) {
+    if let TyKind::Param(i) = *cx.ty.kind(p) {
+        if let Some(slot) = given.get_mut(i as usize) {
+            slot.get_or_insert(t);
+        }
+        return;
+    }
+    let (ps, ts) = (
+        crate::types::contents(cx.ty.kind(p)),
+        crate::types::contents(cx.ty.kind(t)),
+    );
+    if depth < 16 && ps.len() == ts.len() {
+        for (p, t) in ps.into_iter().zip(ts) {
+            bind(cx, p, t, given, depth + 1);
+        }
+    }
 }
 
 /// `hir::Program::source_members`, of `members` (`Program::dyn_members`) in a program whose types
