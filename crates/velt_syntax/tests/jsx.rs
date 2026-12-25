@@ -221,6 +221,25 @@ fn generic_arrows() {
 }
 
 #[test]
+fn const_type_params_of_arrows() {
+    // `<const T>` alone as in `.ts` files, the others in `.tsx` too.
+    for written in ["<const T,>", "<const T>"] {
+        assert_eq!(
+            init(&format!("{written}(x: T) => x")),
+            "(arrow <T>(x: T) x)"
+        );
+    }
+    assert_eq!(
+        init("async <const T extends unknown[], U>(x: T, y: U): T => x"),
+        "(async arrow <T extends unknown[], U>(x: T, y: U): T x)"
+    );
+    assert_eq!(
+        j("f(<const T extends Show>(x: T) => x)"),
+        "(call f [(arrow <T extends Show>(x: T) x)])"
+    );
+}
+
+#[test]
 fn ts_style_generic_arrows() {
     // Written as in `.ts` files: no trailing comma needed (#111).
     assert_eq!(init("<T>(x: T) => x"), "(arrow <T>(x: T) x)");

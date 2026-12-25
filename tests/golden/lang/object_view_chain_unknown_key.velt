@@ -1,0 +1,66 @@
+// check: no leaks
+// An object converted to one type and then to another is one object, also beside a write of a key
+// known only at run time, a `Reflect.set` or a `Reflect.deleteProperty`: the second type shows the
+// fields the first doesn't name, and a write reaches the object (#6526). Node twin:
+// object_view_chain_unknown_key.mjs.
+type M = { height: number; width?: number };
+type Style = { width?: number; height?: number };
+
+const made = new Proxy({ a: 1 }, {});
+console.log(made.a);
+
+function key(...parts: string[]): string {
+  return parts.join("");
+}
+
+function computed(): void {
+  const src = { height: 5, deep: 1 };
+  const m: M = src;
+  const s: Style = m;
+  (s as any)[key("hei", "ght")] = 8;
+  console.log(src.height, m.height, s, JSON.stringify(s));
+}
+computed();
+
+function reflect(): void {
+  const src = { height: 5, deep: 1 };
+  const m: M = src;
+  const s: Style = m;
+  console.log(Reflect.set(s, "height", 9), src.height, Object.keys(s).join());
+  console.log(Reflect.deleteProperty(s, "width"), s);
+}
+reflect();
+
+// Nothing shows a field left out: the write through `any` alone tells the two apart.
+type P = { size: number; gap?: number };
+type Q = { gap?: number; size?: number };
+
+function sameFields(): void {
+  const src = { size: 5 };
+  const p: P = src;
+  const q: Q = p;
+  (q as any)[key("si", "ze")] = 6;
+  console.log(src.size, p.size, q.size);
+  Reflect.set(q, "size", 7);
+  console.log(src.size, p.size, q.size);
+}
+sameFields();
+
+// An object nothing else holds takes a field its literal doesn't have.
+type R = { r: number; g?: number };
+type S = { g?: number; r?: number };
+
+function fresh(): R {
+  const o = { r: 1 };
+  return o;
+}
+
+function patched(): void {
+  const s: S = fresh();
+  const patch: Record<string, number> = { g: 4, r: 2 };
+  for (const k of Object.keys(patch)) {
+    (s as any)[k] = patch[k];
+  }
+  console.log(s.r, s.g);
+}
+patched();

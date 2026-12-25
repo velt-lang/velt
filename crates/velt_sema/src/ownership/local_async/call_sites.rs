@@ -465,6 +465,7 @@ pub(super) fn keeps_result(node: &Node) -> bool {
     matches!(
         node,
         Node::Local(..)
+            | Node::ConstLocal(..)
             | Node::Callee(_)
             | Node::Dyn(_)
             | Node::Scrut(_)
