@@ -120,6 +120,21 @@ fn layout_and_signature_changes_restart() {
     assert_eq!(reason, "the signature of label changed");
 }
 
+/// An object type without a name is another type once a field changes, whatever its last one is: a
+/// body that makes other objects swaps.
+#[test]
+fn an_object_type_without_a_name_is_known_by_all_its_fields() {
+    let items = |made: &str| {
+        format!(
+            "function label(n: number): string {{ const o = {made}; return JSON.stringify(o); }}\n\
+             async function tick() {{ await sleep(1); }}"
+        )
+    };
+    let before = program(&items("{ a: n, last: true }"), MAIN);
+    let after = program(&items("{ b: n, c: \"c\", last: true }"), MAIN);
+    assert!(swaps(&before, &after) >= 1);
+}
+
 #[test]
 fn main_and_closure_capture_changes_restart() {
     let items = "function label(n: number): string { return `${n}`; }\n\
