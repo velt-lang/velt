@@ -3,11 +3,11 @@
 type Policy<P> = (p: P | null, op: string) => boolean;
 
 function run(p: Policy<unknown>): boolean {
-    return p(null, "x");
+  return p(null, "x");
 }
 
 function app<P>(pol: Policy<P>): boolean {
-    return run(pol as Policy<unknown>);
+  return run(pol as Policy<unknown>);
 }
 
 console.log(app<{ id: number }>((p, op) => p === null && op === "x"));
