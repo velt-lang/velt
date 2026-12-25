@@ -4,7 +4,8 @@
 //!
 //! - What the unit saves is the check of the std the program reaches: less than reading the unit
 //!   takes in a program that loads little of std. A build lowers too, and one without `async` code
-//!   ([`runs_tasks`]) costs less whole however large it is (#5249). ([`little`])
+//!   ([`runs_tasks`]) costs less whole however large it is (#5249). And nothing in one it can't
+//!   serve. ([`little`])
 //! - A check that starts over reads the unit again each time, while a whole check keeps what it
 //!   knows of std's bodies. From [`MOST_ROUNDS`] rounds on it costs more by the unit, whatever the
 //!   program's size, and only a check tells how many it takes: a build leaves a [`Note`] in the
@@ -71,10 +72,14 @@ fn std_loaded(loaded: &Loaded) -> usize {
         .count()
 }
 
-/// Why the unit saves less of `loaded` than reading it takes, if it does.
+/// Why the unit saves less of `loaded` than reading it takes, or can't serve it and it would be
+/// checked again, if so.
 fn little(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
     if !scope.check_only && !runs_tasks(loaded) {
         return Some("it has no async code".to_string());
+    }
+    if velt_sema::may_have_error_message_getters(&loaded.modules) {
+        return Some("it has `get message()` on a class extending `Error`".to_string());
     }
     let few = match scope.check_only {
         true => FEW_FOR_CHECK,
@@ -98,7 +103,7 @@ fn names_much(opts: &BuildOptions, scope: &CheckScope) -> bool {
     let text = opts.root_source.clone().or_else(read).unwrap_or_default();
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
     let much = has(&["import", "fetch("]) || !scope.check_only && has(&["JSON", "catch"]);
-    has(&["async", "await"]) && much
+    has(&["async", "await"]) && much && !has(&["get message("])
 }
 
 /// The bytes of the program's own source files.

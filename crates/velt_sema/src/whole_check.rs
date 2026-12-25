@@ -70,6 +70,10 @@ fn check_renaming(
     // Outlives every `Ctx` below, with the modules the driver generates during the check.
     let generator = gen.and_then(|g| g.generate).map(generated::Generator::new);
     let input = modules;
+    if opts.std_stubs && error_message::may_have_getters(input) {
+        error_message::refuse_unit();
+        return ((None, vec![]), Default::default());
+    }
     // With std's unreached modules as stubs, what the rewrites read of std comes from the facts
     // kept with std's unit; without them the check is refused (`CheckOptions::std_stubs`).
     let std_facts = match opts.std_stubs {

@@ -496,12 +496,16 @@ fn a_build_from_std_s_unit_calls_the_objects() {
         format!("{CALLBACK}\nasync function main() {{\n  onThread();\n  console.log(calls);\n}}\n");
     #[cfg(not(unix))]
     let calls_c = String::from(TASKS);
-    for src in [TASKS, SIGNAL, SERVER, CAUGHT, FAILS, &calls_c] {
+    // The unit serves no program with a `get message()` of an error.
+    let caught = CAUGHT.replace("override get message()", "own()");
+    assert_ne!(caught, CAUGHT);
+    for src in [TASKS, SIGNAL, SERVER, &caught, FAILS, &calls_c] {
         let (without, whole) = velt(dir, src, &[], &[("VELT_UNITS", "off")]);
         let say = ("VELT_UNITS_SAY", "1");
         let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "always")]);
         assert!(err.contains("std's unit loaded from disk"), "{err}");
-        assert!(!err.contains("whole-program"), "{err}");
+        let whole_after_all = err.contains("whole-program") || err.contains("can't serve");
+        assert!(!whole_after_all, "{err}");
         assert_eq!(linked(&err), SHARES, "{err}");
         assert_eq!(text(&ran.stdout), text(&whole.stdout));
         assert_eq!(text(&ran.stderr), text(&whole.stderr));
