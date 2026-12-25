@@ -603,3 +603,29 @@ fn a_version_that_stops_proxying_is_a_representation_change() {
     let v2 = v2.replace("console.log(", "wrap({ a: 1 });\n  console.log(");
     assert_eq!(change(PROXY_V1, &v2), None);
 }
+
+/// Classes held through a proxy: only the reads of their fields lead from one to the next.
+const PROXY_CLASSES: &str = "class Leaf { n: number = 1; }
+class Inner { leaf: Leaf = new Leaf(); }
+class State { inner: Inner = new Inner(); }
+function main() {
+  const p: any = new Proxy(new State(), {});
+  const s = p as State;
+  const i = s.inner;
+  const l = i.leaf;
+  l.n += 1;
+  console.log(s.inner.leaf.n);
+}
+";
+
+/// The first pass of a build finds all of them, though it doesn't know yet that the program
+/// makes proxies.
+#[test]
+fn the_first_pass_finds_the_types_the_fields_of_a_proxy_hold() {
+    let (_, seed, passes) = lower(PROXY_CLASSES, None);
+    for class in ["Leaf", "Inner", "State"] {
+        assert!(seed.names(&format!("adt {class}")), "{class} is counted");
+    }
+    // One more where only the second pass wrote down what is read; the rest find std's own.
+    assert!(passes <= 4, "{passes} passes");
+}
