@@ -37,6 +37,10 @@ enum Link {
 pub(super) struct AssignedFields {
     fields: FxHashSet<(hir::DefId, u32)>,
     any_key: bool,
+    /// Of those, written by such a key (`Intrinsic::KeyWrite`), and into a value of no known type (not an
+    /// interface's, whose setters assign the fields of their own types).
+    keyed: bool,
+    unknown: bool,
 }
 
 impl FnLower<'_, '_> {
@@ -419,6 +423,23 @@ impl FnLower<'_, '_> {
 }
 
 impl super::Cx<'_> {
+    /// Does some code assign field `index` of the object type `d`, by its name or a key known only
+    /// at run time? A type of the same fields counts as `d`: an anonymous shape has one definition here,
+    /// which may not be the one an assignment names, and an object of either may be seen as the other.
+    pub(super) fn object_field_assigned(&mut self, d: hir::DefId, index: u32) -> bool {
+        let hir = self.hir;
+        let af = (self.assigned_fields).get_or_insert_with(|| assigned_fields(hir));
+        let yes = af.unknown
+            || af.keyed && hir.assigned_objects().contains(&d)
+            || af.fields.contains(&(d, index))
+            || af
+                .fields
+                .iter()
+                .any(|&(o, i)| i == index && same_names(hir, o, d));
+        super::record::asked("object_field_assigned", || (d, index).say(), || yes.say());
+        yes
+    }
+
     /// Does some code assign field `index` of the definition `d` (a class: its hierarchy's root), or
     /// a field by a key known only at run time ([`AssignedFields`])?
     pub(super) fn def_field_assigned(&mut self, d: hir::DefId, index: u32) -> bool {
@@ -428,6 +449,15 @@ impl super::Cx<'_> {
         super::record::asked("field_assigned", || (d, index).say(), || yes.say());
         yes
     }
+}
+
+/// Are `a` and `b` object types of the same fields by name, in one order?
+fn same_names(hir: Whole<'_>, a: hir::DefId, b: hir::DefId) -> bool {
+    let (hir::Def::Adt(a), hir::Def::Adt(b)) = (hir.def(a), hir.def(b)) else {
+        return false;
+    };
+    let names = |d: &hir::AdtDef| d.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    a.kind != AdtKind::Class && a.fields.len() == b.fields.len() && names(a) == names(b)
 }
 
 /// The fields the program assigns (one walk over every body, once). A constructor's
@@ -466,14 +496,15 @@ pub(super) fn assigned_fields(hir: Whole<'_>) -> AssignedFields {
                         out.fields.insert((root_of(hir, *d), *index));
                     }
                     TyKind::Shared(_) | TyKind::Tuple(_) => {}
-                    _ => out.any_key = true,
+                    TyKind::Dyn(..) => out.any_key = true,
+                    _ => (out.any_key, out.unknown) = (true, true),
                 }
             }
         }
         hir::ExprKind::Call {
             callee: hir::Callee::Intrinsic(Intrinsic::KeyWrite),
             ..
-        } => out.any_key = true,
+        } => (out.any_key, out.keyed) = (true, true),
         _ => {}
     });
     out

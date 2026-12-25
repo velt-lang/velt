@@ -81,17 +81,13 @@ impl Cx<'_> {
                 TyKind::Adt(d, _)
                     if !self.is_class(t) && matches!(self.hir.def(d), Def::Adt(_)) =>
                 {
-                    // By name for an anonymous type: its shape has one definition here, which may not
-                    // be the one an assignment names.
-                    let anon = matches!(self.hir.def(d), Def::Adt(a) if a.kind == AdtKind::Anon);
                     let tys = self.adt_field_tys(t);
                     for (i, f) in tys.into_iter().enumerate() {
                         if self.refers(f)
                             && self.field_assigned(t, i as u32)
-                            && (anon
-                                || self.boxing.any_writes.get()
+                            && (self.boxing.any_writes.get()
                                 || self.has_proxies()
-                                || self.def_field_assigned(d, i as u32))
+                                || self.object_field_assigned(d, i as u32))
                         {
                             return true;
                         }
