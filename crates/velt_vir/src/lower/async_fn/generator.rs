@@ -24,6 +24,7 @@
 
 use velt_sema::hir::{self, DefId, FnDef, Intrinsic, PassMode, TyId, TyKind};
 
+use super::gen_close::RETURN_THREW;
 use super::{AsyncInfo, Unstarted, CLOSE_BIT, DONE, DROP_BIT};
 use crate::lower::operand::proj;
 use crate::lower::{cint, unit, Cx, FnLower, Work};
@@ -149,7 +150,7 @@ impl FnLower<'_, '_> {
             (I::GeneratorReturn, [g]) => self.gen_return(g, true),
             (I::GeneratorDispose, [g]) => self.gen_return(g, false),
             (I::GeneratorClosing, []) => self.gen_closing(),
-            (I::GeneratorClosing, [_]) => self.gen_dropped(),
+            (I::GeneratorClosing, [_]) => self.gen_stopped(),
             (I::AsyncGeneratorDispose, [g]) => self.gen_dispose(g),
             _ => crate::lower::ice("a generator operation with other operands"),
         }
@@ -404,8 +405,8 @@ impl FnLower<'_, '_> {
         self.after_poll(k, r.clone(), |_| {});
         let gty = self.sub(g.ty);
         let te = self.cx.gen_value_args(gty);
-        self.raise_close_error(&gr, (&r, GEN_THREW + 1), te);
-        if !flag {
+        self.raise_close_error(&gr, &r, cint(GEN_THREW + 1, Ty::U32), te);
+        if self.dead() || !flag {
             return unit();
         }
         self.rvalue_temp(
@@ -512,7 +513,7 @@ impl FnLower<'_, '_> {
             let gty = self.sub(g.ty);
             let te = self.cx.gen_value_args(gty);
             if self.cx.value_throws(gty) {
-                self.raise_close_error(&gr, (&r, super::gen_close::RETURN_THREW), te);
+                self.raise_close_error(&gr, &r, cint(RETURN_THREW, Ty::U32), te);
             }
         }
         r
@@ -545,13 +546,13 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, cx, cint(0, Ty::Ptr)))
     }
 
-    /// `GeneratorClosing(true)`: is this the close path of the generator being lowered, run by its
-    /// drop (which polls without a `cx`) and not by an explicit close?
-    fn gen_dropped(&mut self) -> Operand {
+    /// `GeneratorClosing(true)`: does the drop of the generator being lowered run this, and no
+    /// explicit close, which hands on what it throws? The drop polls without a `cx`.
+    fn gen_stopped(&mut self) -> Operand {
         if !self.in_generator() || !self.actx().closing {
             return Operand::Const(vir::Const::Bool(false), Ty::Bool);
         }
-        let cx = Operand::Copy(Place::local(self.actx().cx));
+        let cx = self.poll_cx();
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, cx, cint(0, Ty::Ptr)))
     }
 

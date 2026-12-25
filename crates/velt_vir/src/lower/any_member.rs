@@ -612,6 +612,7 @@ impl FnLower<'_, '_> {
         let args = vec![data.clone(), key.clone(), out.clone()];
         let st = self.any_slot(desc.clone(), SLOT_GET, args, vec![Ty::Ptr; 3]);
         let st = self.any_get_again(st, (data, desc), (&key, &out));
+        let st = self.any_read_threw(st, &out);
         let st = match self.in_reflect {
             true => self.reflect_fn_method_read(st, &key, &out),
             false => st,

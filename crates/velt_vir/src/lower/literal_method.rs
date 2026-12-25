@@ -16,7 +16,7 @@ use velt_sema::hir::{DefId, DynMemberKind, FloatTy, TyId, TyKind};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::FnLower;
-use crate::vir::{self, Callee, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, Operand, Place, Proj, Rvalue, Ty};
 
 /// The hook (velt_common `std_hooks.rs`).
 const LITERAL_METHOD: &str = velt_common::std_hook!(literal_method);
@@ -120,9 +120,8 @@ impl FnLower<'_, '_> {
         }
         let (d, _) = self.plain_adt(ty)?;
         let m = self.class_method(d, key);
-        let f = self.cx.calm_fn(m, vec![], self.mode);
         let out = Place::local(self.temp(rt));
-        self.call(Callee::Func(f), args, Some(out.clone()), false);
+        self.call_plain(m, vec![], args, Some(out.clone()));
         Some(Operand::Copy(out))
     }
 }

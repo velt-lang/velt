@@ -1,0 +1,90 @@
+rejected 0
+  rejected no r.b
+  caught sibling
+fulfilled 0
+  all
+  caught sibling
+race 0
+  race h.a
+  caught sibling
+any 0
+  any y.b
+  caught sibling
+any all 0
+  any rejected
+  caught sibling
+rejected 1
+  rejected no r.b
+  caught sibling
+fulfilled 1
+  all
+  caught sibling
+race 1
+  race h.a
+  caught sibling
+any 1
+  any y.b
+  caught sibling
+any all 1
+  any rejected
+  caught sibling
+rejected 2
+  rejected no r.b
+  caught sibling
+fulfilled 2
+  all
+  caught sibling
+race 2
+  race h.a
+  caught sibling
+any 2
+  any y.b
+  caught sibling
+any all 2
+  any rejected
+  caught sibling
+rejected 3
+  rejected no r.b
+  caught sibling
+fulfilled 3
+  all
+  caught sibling
+race 3
+  race h.a
+  caught sibling
+any 3
+  any y.b
+  caught sibling
+any all 3
+  any rejected
+  caught sibling
+rejected 4
+  rejected no r.b
+  caught sibling
+fulfilled 4
+  all
+  caught sibling
+race 4
+  race h.a
+  caught sibling
+any 4
+  any y.b
+  caught sibling
+any all 4
+  any rejected
+  caught sibling
+rejected 5
+  rejected no r.b
+  caught sibling
+fulfilled 5
+  all
+  caught sibling
+race 5
+  race h.a
+  caught sibling
+any 5
+  any y.b
+  caught sibling
+any all 5
+  any rejected
+  caught sibling

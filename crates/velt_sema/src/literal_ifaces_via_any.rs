@@ -128,8 +128,9 @@ impl Ctx<'_> {
         for (j, m) in methods.iter().enumerate() {
             let margs = self.method_args(&full, m);
             // What the literal's method throws isn't known yet: not for a method that says what it
-            // may throw.
-            if m.name.starts_with("set ") || m.throws.is_some() {
+            // may throw. (With one error type for all, no method says it.)
+            let says = m.throws.is_some() && self.ty.table.one_error.is_none();
+            if m.name.starts_with("set ") || says {
                 return None;
             }
             if m.is_getter {

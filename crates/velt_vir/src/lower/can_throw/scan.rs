@@ -2,19 +2,65 @@
 //! makes values.
 
 use velt_sema::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Pat, PatKind, Program,
-    StmtKind as S, TyId, TyKind,
+    Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I, Mentions, Pat,
+    PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
 use super::super::frame_envs::children;
+use super::types::viewable;
 use super::Source;
 
-pub(super) struct Scan<'p> {
+/// The types views have (`Program::object_views`), each with the accessors of the objects they are
+/// views of: `None` for one at a type known only per instantiation.
+pub(super) type Views = Vec<(Option<TyId>, Vec<Source>)>;
+
+/// The [`Views`] of `p`. Only where every function type has one error type: elsewhere an object with
+/// an accessor that throws has no view (velt_sema `Ctx::accessor_throws`).
+pub(super) fn views(p: &Program) -> Views {
+    let Some(members) = p
+        .dyn_members
+        .as_ref()
+        .filter(|_| p.types.one_error.is_some())
+    else {
+        return vec![];
+    };
+    let of = |s: TyId| -> Vec<Source> {
+        let d = match p.types.kind(s) {
+            TyKind::Adt(d, _) => d,
+            // A literal with accessors, by the interface of its own.
+            TyKind::Dyn(i, _) => {
+                let Def::Interface(def) = p.def(*i) else {
+                    return vec![];
+                };
+                let slots = 0..def.methods.len() as u32;
+                return slots.map(|k| Source::Slot(*i, k)).collect();
+            }
+            _ => return vec![],
+        };
+        let accessors = (members.get(d).into_iter().flatten())
+            .filter(|m| matches!(m.kind, DynMemberKind::Getter | DynMemberKind::Setter));
+        accessors.map(|m| Source::Fn(m.def, vec![])).collect()
+    };
+    (p.object_views.pairs.iter())
+        .map(|&(s, t)| ((!p.object_views.anywhere).then_some(t), of(s)))
+        .filter(|(_, found)| !found.is_empty())
+        .collect()
+}
+
+pub(super) struct Scan<'p, 'v> {
     p: &'p Program,
+    pub views: Option<&'v Views>,
+    /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
+    /// place to say so (std's code)?
+    pub traps: bool,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
     pub closures: Vec<(DefId, TyId)>,
+    /// The functions whose address is taken.
+    pub addresses: Vec<DefId>,
+    /// The function types whose values go into memory as they are, or come out of it.
+    pub raw: Vec<TyId>,
     /// Does a `finally` block have a source, or is another generator embedded?
     finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
@@ -29,13 +75,17 @@ pub(in crate::lower) fn finally_may_throw(p: &Program, b: &Block) -> bool {
     w.finally_throws
 }
 
-impl<'p> Scan<'p> {
+impl<'p> Scan<'p, '_> {
     pub(super) fn new(p: &'p Program) -> Self {
         Scan {
             p,
+            views: None,
+            traps: false,
             found: vec![],
             made: vec![],
             closures: vec![],
+            addresses: vec![],
+            raw: vec![],
             caught: 0,
             finally_throws: false,
         }
@@ -175,6 +225,7 @@ impl<'p> Scan<'p> {
             E::Await(x) => {
                 self.awaited(x);
             }
+            E::Field { base, .. } => self.viewed(Some(base.ty)),
             E::Closure(d) => self.closures.push((*d, e.ty)),
             E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
             E::New { def, type_args, .. } => {
@@ -206,13 +257,33 @@ impl<'p> Scan<'p> {
                 ps.iter().for_each(|p| self.pattern(p));
             }
             PatKind::Array { elems, .. } => elems.iter().for_each(|p| self.pattern(p)),
-            PatKind::Adt { fields } => fields.iter().for_each(|(_, p)| self.pattern(p)),
+            PatKind::Adt { fields } => {
+                self.viewed(None);
+                fields.iter().for_each(|(_, p)| self.pattern(p));
+            }
             PatKind::Some(p) => self.pattern(p),
             PatKind::Wildcard
             | PatKind::Binding(..)
             | PatKind::Lit(_)
             | PatKind::None
             | PatKind::InstanceOf(_) => {}
+        }
+    }
+
+    /// A read or a write of a field of a value of type `t` (`None`: any), which may be a view.
+    fn viewed(&mut self, t: Option<TyId>) {
+        let object = |t| matches!(self.p.types.kind(t), TyKind::Adt(..) | TyKind::Dyn(..));
+        if self.traps && t.is_none_or(object) {
+            self.source(Source::Getter);
+        }
+        for (view, found) in self.views.into_iter().flatten() {
+            let may = match (t, view) {
+                (Some(t), Some(v)) => viewable(self.p, &self.p.types, t, *v),
+                _ => true,
+            };
+            if may {
+                found.iter().for_each(|s| self.source(s.clone()));
+            }
         }
     }
 
@@ -227,6 +298,10 @@ impl<'p> Scan<'p> {
             Callee::Indirect(f) => self.called(f.ty),
             Callee::Virtual { slot } => {
                 let of = args.first().map(|r| self.p.types.kind(r.ty));
+                if let (Some(TyKind::Adt(d, _)), true) = (of, self.p.types.one_error.is_some()) {
+                    let class = super::solve::slot_class(self.p, *d, *slot);
+                    return self.source(Source::Slot(class, *slot));
+                }
                 let m = match of {
                     Some(TyKind::Adt(d, _)) => match self.p.def(*d) {
                         Def::Adt(a) => a.vtable.get(*slot as usize).copied(),
@@ -246,16 +321,41 @@ impl<'p> Scan<'p> {
             Callee::ParamMethod { iface, slot, .. } => self.source(Source::Slot(*iface, *slot)),
             Callee::Intrinsic(I::Attempt) => {}
             // A view's source may refuse it.
+            Callee::Intrinsic(I::ToString | I::ConcatToString | I::TemplateToString)
+                if args.iter().any(|a| self.object(a.ty)) =>
+            {
+                self.source(Source::Text);
+            }
+            Callee::Intrinsic(I::RecordViewGet) => self.source(Source::Getter),
             Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
                 self.source(Source::Always);
             }
+            Callee::Intrinsic(I::FnAddress | I::ExportedAddress | I::CFunctionOf) => {
+                for a in args {
+                    if let E::FnRef(d, _) = &a.kind {
+                        self.addresses.push(*d);
+                    }
+                }
+            }
             Callee::Intrinsic(i) => {
+                let of = match i {
+                    I::SlotTake => Some(ret),
+                    I::SlotPut | I::SlotStore | I::SlotTransfer => args.last().map(|a| a.ty),
+                    _ => None,
+                };
+                self.raw.extend(of.filter(|&t| {
+                    let own = self.p.types.may_mention(t, Mentions::PARAM);
+                    !own && matches!(self.p.types.kind(t), TyKind::FnPtr { .. })
+                }));
                 self.finally_throws |= matches!(i, I::GeneratorEmbed | I::YieldDelegate);
                 for a in args {
                     self.called(a.ty);
                     self.generator(a.ty);
                 }
                 // What is done with an `any` may run any code, or refuse with a `TypeError`.
+                if quiet(*i) {
+                    return;
+                }
                 if self.any(ret) || args.iter().any(|a| self.any(a.ty)) {
                     self.source(Source::Always);
                 }
@@ -277,9 +377,49 @@ impl<'p> Scan<'p> {
         }
     }
 
+    /// May the text of a value of type `t` be an object's?
+    fn object(&self, t: TyId) -> bool {
+        !matches!(
+            self.p.types.kind(t),
+            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Literal(_)
+        )
+    }
+
     fn any(&self, t: TyId) -> bool {
         matches!(self.p.types.kind(t), TyKind::Dyn(d, _)
             if [self.p.unknown, self.p.object, self.p.function].contains(&Some(*d))
                 || self.p.any_impl.is_some_and(|i| self.p.impls[i as usize].iface == *d))
     }
+}
+
+/// Is `i` one that throws nothing whatever its operands hold: that moves, shares, stores or prints a
+/// value, or tells what it is?
+fn quiet(i: I) -> bool {
+    use I::*;
+    matches!(
+        i,
+        Share | ArrayPush | ArrayPop | ArraySwap | ArrayRemove | ArrayTake | ArrayMove
+    ) || matches!(i, Print | PrintErr | Inspect | InspectNested | Uncaught)
+        || matches!(i, NeedsDrop | NeedsTransfer | HoldsNull | NullAs)
+        || matches!(i, IsNull | IsNullish | MayBeUndefined | HoldsDynamic)
+        || matches!(
+            i,
+            FieldAbsent | FieldPresent | SharedNew | MutexNew | RwLockNew
+        )
+        || matches!(
+            i,
+            ThreadLocalGet | ThreadLocalSet | Identity | ToAny | NoteStdUse
+        )
+        || matches!(
+            i,
+            AnyTypeof | AnyTruthy | AnyStrictEq | AnyTag | AnyZeroSign
+        )
+        || matches!(
+            i,
+            AnyUnboundMethod | AnyMethodCalled | AnyIsList | AnyIsArray
+        )
+        || matches!(i, AnyRecordSymbols | AnySymbolField | AnyProxyTarget)
+        || matches!(i, AnyPromise | AnyIsPromise | AnyAccessor | AnyHasAccessor)
+        || matches!(i, AnyToExact | AnyReflectInfo | AnyReflectCount)
+        || matches!(i, AnyReflectName | AnyReflectOptional)
 }

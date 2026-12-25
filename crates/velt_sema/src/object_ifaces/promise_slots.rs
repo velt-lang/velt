@@ -31,7 +31,8 @@ impl Ctx<'_> {
     /// from its calls through `any`, ends the program there, as such a method's does
     /// (`throws::conventions`); one that throws another error can't be such a method.
     pub(crate) fn slot_rejects(&mut self, f: TyId, m: &IfaceMethod, full: &[TyId]) -> bool {
-        if self.ty.promise_payload(m.ret).is_none() {
+        // (With one error type for all the slot itself says whether it throws, velt_vir can_throw/.)
+        if self.ty.promise_payload(m.ret).is_none() || self.ty.table.one_error.is_some() {
             return true;
         }
         let TyKind::FnPtr { ret, throws, .. } = *self.ty.kind(f) else {

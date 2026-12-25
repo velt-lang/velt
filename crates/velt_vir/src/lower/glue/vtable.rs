@@ -392,7 +392,8 @@ impl Cx<'_> {
         let mut entries = vec![];
         for (slot, &m) in self.adt_def(d).vtable.iter().enumerate() {
             let targs = self.method_targs(m, cls);
-            entries.push((slot as i128, self.self_entry(m, targs)));
+            let entry = self.class_slot_entry((d, slot as u32), (m, targs));
+            entries.push((slot as i128, entry));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::ObjDrop, cls))));
         if self.dispose_of(d).is_some() {

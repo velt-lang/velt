@@ -603,7 +603,6 @@ impl FnLower<'_, '_> {
             } => {
                 let quiet = match self.cx.hir.def(*d) {
                     hir::Def::Fn(f) if f.is_async => true,
-                    hir::Def::Fn(f) if f.throws.is_none() => true,
                     hir::Def::Fn(_) => {
                         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
                         self.cx.own_throws(*d, &targs).is_none()

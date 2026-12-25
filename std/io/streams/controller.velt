@@ -132,7 +132,7 @@ export class ReadableStreamDefaultController<R> {
   private static make<R>(
     source: UnderlyingSource<R>,
     hwm: number,
-  ): ReadableStreamDefaultController<R> throws unknown {
+  ): ReadableStreamDefaultController<R> {
     const c = new ReadableStreamDefaultController<R>(source, hwm);
     const start = source.start;
     if (start == null) {

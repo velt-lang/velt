@@ -7,11 +7,11 @@ import { INSPECT } from "velt/lang/hooks/keys";
 import { AbortSignal } from "velt/task/signal";
 
 /** A listener function: called with the event. */
-export type EventListener = (evt: Event) => void throws unknown;
+export type EventListener = (evt: Event) => void;
 
 /** A listener object: its `handleEvent` is called with the event. */
 export interface EventListenerObject {
-  handleEvent(object: Event): void throws unknown;
+  handleEvent(object: Event): void;
 }
 
 /** What `addEventListener` takes: a function or an object with `handleEvent`. */

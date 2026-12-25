@@ -125,6 +125,24 @@ impl Alike<'_> {
     }
 }
 
+/// May a value of type `t` have the fields of the object type `view`? Of two definitions of object
+/// types, where they name the same fields.
+pub(super) fn viewable(p: &Program, types: &TyTable, t: TyId, view: TyId) -> bool {
+    let anon = |t: TyId| match types.kind(t) {
+        TyKind::Adt(d, _) => match p.def(*d) {
+            Def::Adt(a) if a.kind == AdtKind::Anon => Some((*d, &a.fields)),
+            _ => None,
+        },
+        _ => None,
+    };
+    match (anon(t), anon(view)) {
+        (Some((d, a)), Some((e, b))) if d != e => {
+            a.len() == b.len() && a.iter().all(|f| b.iter().any(|g| g.name == f.name))
+        }
+        _ => alike(p, types, t, view, &mut vec![]),
+    }
+}
+
 /// Parameter `n` is `t`: the first type it meets. Where it meets another one too, the two types
 /// aren't one, or differ in what isn't compared; what throws by the parameter is then asked for a
 /// type that may be wrong only where nothing of `made` is `asked`. A parameter that meets none

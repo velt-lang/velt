@@ -42,7 +42,7 @@ use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
 
 const VIEW_CLASS: &str = velt_common::std_hook!(tuple_view);
 const VIEW_NEW: &str = velt_common::std_hook!(tuple_view_new);
-const VIEWS_LIVE: &str = velt_common::std_hook!(tuple_views_live);
+pub(super) const VIEWS_LIVE: &str = velt_common::std_hook!(tuple_views_live);
 
 impl Cx<'_> {
     /// May a value of the tuple type `t` be a view?

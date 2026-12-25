@@ -98,7 +98,19 @@ impl FnLower<'_, '_> {
         let f = self.cx.func_for_direct(m, targs, self.mode);
         if let Some(e) = throws {
             // A `toJSON` that throws, called where its error is caught (any_reflect.rs).
+            // In code no one catches an error of (glue), it is uncaught.
+            let nowhere = self.throws.is_none() && self.never_throws.is_none() && !self.in_try();
+            if nowhere {
+                self.push_scope(super::ScopeKind::Uncaught);
+            }
             let v = self.finish_call(vir::Callee::Func(f), args, ret, Some(e));
+            if nowhere {
+                self.scopes.pop();
+            }
+            // The caller moves or drops the result, as one of a hook that throws nothing.
+            if let Operand::Copy(p) = &v {
+                self.take_temp(&p.clone());
+            }
             return (self.place_of(v, ret), ret);
         }
         let abi = self.cx.ret_abi(ret, None);

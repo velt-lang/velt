@@ -7,7 +7,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 use super::CanThrow;
 use crate::lower::glue::SlotKey;
 use crate::lower::record;
-use crate::lower::{ice, Cx, FnLower, LkMode};
+use crate::lower::{ice, Cx, FnLower, ThunkKind, Work};
 use crate::vir::FuncId;
 
 /// `VELT_CAN_THROW=0`: what a type says may be thrown is (to compare both).
@@ -93,6 +93,34 @@ impl Cx<'_> {
         off() || record::answer("body_throws", d, || self.can_throw().bodies.contains(&d))
     }
 
+    /// Do the slots of an `any` carry the error of a function they call back to who asked
+    /// (`Program::any_calls_throw`)? With one error type for all also that of an accessor.
+    pub(in crate::lower) fn any_calls_throw(&mut self) -> bool {
+        self.hir.any_calls_throw() || self.hir.types().one_error.is_some() && self.held_throws()
+    }
+
+    /// May a function of the program throw that an `any` can hold, or a member of what one holds?
+    pub(in crate::lower) fn held_throws(&mut self) -> bool {
+        record::answer("held_throws", (), || self.can_throw().held)
+    }
+
+    /// Is `d` one of the functions called as ones that throw nothing, by their address or their
+    /// symbol, in a program with one error type for all? What such a one throws is uncaught.
+    pub(in crate::lower) fn plain_fn(&mut self, d: DefId) -> bool {
+        if self.hir.types().one_error.is_none() {
+            return false;
+        }
+        self.hir.entry_of(d).is_some()
+            || record::answer("plain_fn", d, || self.can_throw().plain.contains(&d))
+    }
+
+    /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
+    /// read through a view of its object throw?
+    pub(in crate::lower) fn trap_errors(&mut self) -> bool {
+        let views = |cx: &mut Self| record::answer("views_throw", (), || cx.can_throw().views);
+        self.hir.proxy_field_errors() || self.hir.types().one_error.is_some() && views(self)
+    }
+
     fn find_instance_throws(&mut self, d: DefId, targs: &[TyId]) -> bool {
         let c = self.can_throw();
         if let Some(&t) = c.closures.get(&d) {
@@ -114,7 +142,8 @@ impl Cx<'_> {
         }
     }
 
-    /// Does slot `slot` of the interface `iface`, whose type says it may, throw?
+    /// Does slot `slot` of the interface `iface`, whose type says it may, throw? Of a class: with
+    /// one error type for all, does a method in the slot (of the class that has it first)?
     pub(in crate::lower) fn slot_can_throw(&mut self, iface: DefId, slot: u32) -> bool {
         if off() {
             return true;
@@ -148,13 +177,6 @@ impl Cx<'_> {
         }
     }
 
-    /// The code of std's function `d<targs>` for a call that takes no error from it. One that
-    /// throws all the same would write over the caller's frame: the compiler stops instead.
-    pub(in crate::lower) fn calm_fn(&mut self, d: DefId, targs: Vec<TyId>, mode: LkMode) -> FuncId {
-        self.meets(d, &targs, None, "a call lowering makes");
-        self.func_for_direct(d, targs, mode)
-    }
-
     /// [`meets`](Self::meets) of the methods of class `cls`'s table and those they override, whose
     /// callers ask the method of the class they know.
     pub(in crate::lower) fn overrides_meet(&mut self, cls: TyId) {
@@ -168,9 +190,13 @@ impl Cx<'_> {
             return;
         };
         let (own, over) = (&self.adt_def(d).vtable, &self.adt_def(b).vtable);
-        for (&m, &o) in own.iter().zip(over).filter(|(m, o)| m != o) {
+        for (slot, (&m, &o)) in own.iter().zip(over).enumerate() {
+            // (An async function or a generator gets an entry that says what the slot does.)
+            if m == o || self.hir.types().one_error.is_some() && self.quiet_call(m) {
+                continue;
+            }
             let targs = self.method_targs(o, base);
-            let says = self.call_sig(o, &targs).1;
+            let says = self.class_slot_throws((b, slot as u32), (o, &targs));
             let targs = self.method_targs(m, cls);
             self.meets(m, &targs, says, "a class's table");
         }
@@ -190,8 +216,56 @@ impl Cx<'_> {
         self.entry_meets(&(iface, iargs, slot), m);
     }
 
+    /// solve.rs `quiet_call` and `slot_class`, asked while code is made.
+    fn quiet_call(&self, d: DefId) -> bool {
+        let f = self.fn_def(d);
+        f.is_generator || f.is_async
+    }
+
+    fn slot_class(&mut self, d: DefId, slot: u32) -> DefId {
+        let mut at = d;
+        while let Some(base) = self.adt_def(at).base {
+            let TyKind::Adt(b, _) = self.kind(base) else {
+                break;
+            };
+            if slot as usize >= self.adt_def(b).vtable.len() {
+                break;
+            }
+            at = b;
+        }
+        at
+    }
+
+    /// What a call of `m<targs>` through slot `slot` of the class `d`'s table throws.
+    pub(in crate::lower) fn class_slot_throws(
+        &mut self,
+        (d, slot): (DefId, u32),
+        (m, targs): (DefId, &[TyId]),
+    ) -> Option<TyId> {
+        let one = self.hir.types().one_error;
+        if one.is_none() || !self.quiet_call(m) {
+            return self.call_sig(m, targs).1;
+        }
+        let class = self.slot_class(d, slot);
+        one.filter(|_| self.slot_can_throw(class, slot))
+    }
+
+    /// The entry of slot `slot` of the class `d`'s table for the method `m<targs>`.
+    pub(in crate::lower) fn class_slot_entry(
+        &mut self,
+        (d, slot): (DefId, u32),
+        (m, targs): (DefId, Vec<TyId>),
+    ) -> FuncId {
+        if self.hir.types().one_error.is_some() && self.quiet_call(m) {
+            if let Some(e) = self.class_slot_throws((d, slot), (m, &targs)) {
+                return self.func(Work::Thunk(ThunkKind::SelfThrows(e), m, targs));
+            }
+        }
+        self.self_entry(m, targs)
+    }
+
     /// What slot `slot` of implementation `index` for `ty` throws where its method `m` is a
-    /// generator, whose call throws nothing (solve.rs leaves it out of the slot's answer).
+    /// generator or async, whose call throws nothing (solve.rs leaves it out of the slot's answer).
     pub(in crate::lower) fn slot_adds_errors(
         &mut self,
         index: u32,
@@ -199,12 +273,18 @@ impl Cx<'_> {
         m: DefId,
         ty: TyId,
     ) -> Option<TyId> {
-        if !self.fn_def(m).is_generator {
-            return None;
-        }
         let iargs = self.impl_iface_args(index, ty);
         let iface = self.hir.imp(index).iface;
-        self.slot_throws(iface, slot, &iargs)
+        self.entry_adds_errors(&(iface, iargs, slot), m)
+    }
+
+    /// [`slot_adds_errors`](Self::slot_adds_errors) of the code `d` in slot `key` of a table.
+    pub(in crate::lower) fn entry_adds_errors(&mut self, key: &SlotKey, d: DefId) -> Option<TyId> {
+        let f = self.fn_def(d);
+        if !f.is_generator && !(f.is_async && self.hir.types().one_error.is_some()) {
+            return None;
+        }
+        self.slot_throws(key.0, key.2, &key.1)
     }
 
     /// [`meets`](Self::meets) of the code `d<targs>` in a table's slot.

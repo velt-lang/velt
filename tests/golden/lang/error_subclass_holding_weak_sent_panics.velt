@@ -1,0 +1,36 @@
+// An error whose type says nothing of it, a subclass holding a `WeakRef`, thrown out of a spawned task:
+// it is stopped when it crosses, not lost and not handed on (#7066).
+class Base extends Error {}
+class Holding extends Base {
+  held: WeakRef<{ n: number }>;
+  constructor(o: { n: number }) {
+    super("holding");
+    this.held = new WeakRef(o);
+  }
+}
+const kept = { n: 1 };
+function fail(k: number): void {
+  if (k > 0) {
+    throw (k > 1 ? new Holding(kept) : new Base("plain")) as Base;
+  }
+}
+async function work(k: number): Promise<number> {
+  await null;
+  const own = { n: 2 };
+  if (k > 1) {
+    const e: Base = new Holding(own);
+    throw e;
+  }
+  fail(k);
+  return k;
+}
+async function main(): Promise<void> {
+  for (const k of [0, 1, 2]) {
+    try {
+      console.log(await spawn(work(k)));
+    } catch (e) {
+      console.log("caught", (e as Error).message);
+    }
+  }
+}
+await main();

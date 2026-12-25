@@ -85,21 +85,19 @@ impl FnLower<'_, '_> {
         })
     }
 
-    /// After the close of `gr`, a `Generator<t, e>` or an async one, gave `r`, `code` where its
-    /// `finally` threw: that error, thrown here, or dropped on the way of another error.
+    /// After the close of `gr`, a `Generator<t, e>`, gave `r`: where that is `code`, the error its
+    /// `finally` threw, thrown here, or dropped on the way of another error.
     pub(super) fn raise_close_error(
         &mut self,
         gr: &GenRef,
-        (r, code): (&Operand, i128),
+        r: &Operand,
+        code: Operand,
         (t, e): (TyId, TyId),
     ) {
         let Some(e) = self.cx.error_ty(Some(e)) else {
             return;
         };
-        let threw = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, r.clone(), cint(code, Ty::U32)),
-        );
+        let threw = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, r.clone(), code));
         let (err_bb, ok_bb) = (self.new_block(), self.new_block());
         self.branch(threw, err_bb, ok_bb);
         self.switch_to(err_bb);

@@ -1,0 +1,14 @@
+break caught RangeError finally 1
+return caught RangeError finally 2
+body caught TypeError body 1
+delegate caught RangeError finally 4
+call caught RangeError finally 5
+held caught RangeError finally 6
+end caught RangeError finally 7
+using caught RangeError dispose sync
+using call caught RangeError dispose sync
+using destructured caught RangeError dispose sync
+using async caught RangeError dispose in async
+await using caught RangeError async dispose awaited
+await using call caught RangeError async dispose awaited
+end

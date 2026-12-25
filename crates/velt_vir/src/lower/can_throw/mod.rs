@@ -50,7 +50,11 @@ enum Source {
     Fn(DefId, Vec<TyId>),
     /// An `await` of a call of this async function, whose body throws where it does.
     Body(DefId),
-    /// A call through a slot of an interface.
+    /// An operation on an `any` that may run an accessor or a trap of the program.
+    Getter,
+    /// The text of an object, which its `toString` may write.
+    Text,
+    /// A call through a slot of an interface, or of a class (of the class that has it first).
     Slot(DefId, u32),
     /// What gives the class's fields their first values, for these type arguments (`None`: the
     /// class's own parameters).
@@ -79,6 +83,13 @@ pub(super) struct CanThrow {
     /// The types of the functions a generic function is given and calls.
     by: FxHashMap<DefId, Vec<TyId>>,
     slots: FxHashSet<(DefId, u32)>,
+    /// The functions whose address goes to code that calls them as ones that throw nothing (a
+    /// future's poll, a callback of C): what one throws is uncaught.
+    plain: FxHashSet<DefId>,
+    /// May an accessor of an object the program has a view of throw?
+    views: bool,
+    /// May a function of the program throw that an `any` can hold, or a member of what one holds?
+    held: bool,
     /// The async functions whose body may throw: the promise of any other never rejects, whatever
     /// its type says.
     bodies: FxHashSet<DefId>,
@@ -86,6 +97,11 @@ pub(super) struct CanThrow {
     closures: FxHashMap<DefId, TyId>,
     /// The functions that may throw and are made values.
     made: Vec<Made>,
+    /// The function types whose values std's prebuilt objects (velt_common `std_hooks/prebuilt.rs`)
+    /// take out of memory the program puts them in, or the other way round: with one error type for
+    /// all, they throw, in the program and in the object, which know nothing of each other's
+    /// functions.
+    raw: Vec<TyId>,
     /// The function types asked about so far.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
@@ -102,6 +118,11 @@ impl CanThrow {
 
     fn throws(&self, d: DefId) -> bool {
         self.fns.get(d.0 as usize).copied().unwrap_or(true)
+    }
+
+    /// May a value of type `t` be one that crosses between a program and an object ([`Self::raw`])?
+    fn crosses(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
+        (self.raw.iter()).any(|&r| alike(p, types, r, t, &mut vec![]))
     }
 
     /// Does a value of function type `t` (of lowering's types) throw?
@@ -133,6 +154,9 @@ impl CanThrow {
         }
         if !seen.insert(t) {
             return false;
+        }
+        if self.crosses(p, types, t) {
+            return true;
         }
         self.made.iter().any(|m| {
             let mut binds = vec![];
@@ -167,9 +191,13 @@ impl CanThrow {
         new.fns.get(..self.fns.len()) == Some(&self.fns[..])
             && self.by == new.by
             && self.slots == new.slots
+            && self.plain == new.plain
+            && self.views == new.views
+            && self.held == new.held
             && self.bodies == new.bodies
             && self.closures == new.closures
             && self.made == new.made
+            && self.raw == new.raw
     }
 }
 
@@ -179,9 +207,10 @@ impl std::fmt::Display for CanThrow {
         let known = self.values.borrow();
         write!(
             f,
-            "{} of {} functions, {} of {} function types called, {} made values",
+            "{} of {} functions, {} slots, {} of {} function types called, {} made values",
             self.fns.iter().filter(|y| **y).count(),
             self.fns.len(),
+            self.slots.len(),
             known.values().filter(|y| **y).count(),
             known.len(),
             self.made.len(),

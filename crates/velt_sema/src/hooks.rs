@@ -104,11 +104,10 @@ pub(crate) fn final_hook(
     name: &str,
 ) -> Option<(DefId, TyId)> {
     let (m, ret) = hook(cx, d, args, name)?;
-    let throws = match crate::throws::common::common().types {
-        true => cx.certain_error(m),
-        false => cx.fn_throws(m),
-    };
-    let throws = throws.is_some_and(|t| t != cx.ty.never);
+    // With one error type for all, whoever asks for the text gets what it throws (velt_vir
+    // lower/hooks.rs `call_hook`).
+    let one = crate::throws::common::common().types;
+    let throws = !one && cx.fn_throws(m).is_some_and(|t| t != cx.ty.never);
     if throws && name != TO_JSON {
         return None;
     }
@@ -152,8 +151,10 @@ pub(crate) fn cannot_throw(cx: &Ctx, def: DefId) -> bool {
     let Some(a) = cx.adt(owner).filter(|a| a.kind == AdtKind::Class) else {
         return false;
     };
-    [TO_STRING, crate::error_message::KEY]
+    let texts = cx.ty.table.one_error.is_none().then_some(TO_STRING);
+    [texts, Some(crate::error_message::KEY)]
         .iter()
+        .flatten()
         .filter_map(|n| a.methods.get(*n))
         .any(|m| m.def == def && !m.is_static)
 }
@@ -186,7 +187,11 @@ pub(crate) fn check_shapes(cx: &mut Ctx) {
 
 /// After throws inference: a `toString` that can throw is an error (glue has nowhere to send
 /// it). What a `toJSON` throws, `JSON.stringify` throws (std/lang/hooks/json_fault.velt, #4372).
+/// With one error type for all, what asks for the text throws it (velt_vir lower/hooks.rs).
 pub(crate) fn check_throws(cx: &mut Ctx) {
+    if cx.ty.table.one_error.is_some() {
+        return;
+    }
     for (_, m, name) in hook_methods(cx) {
         if name != TO_STRING {
             continue;
