@@ -266,10 +266,18 @@ async function main() {
 }
 "#;
 
-/// The size of the program [`velt`] built last.
+/// The size of the program [`velt`] built last: on Linux of its code, as the debug information and
+/// the symbols, which Windows keeps in a file of their own, outweigh it.
 fn size(dir: &Path) -> u64 {
     let exe = dir.join(if cfg!(windows) { "a.exe" } else { "a" });
-    std::fs::metadata(exe).unwrap().len()
+    if !cfg!(target_os = "linux") {
+        return std::fs::metadata(exe).unwrap().len();
+    }
+    use object::{Object, ObjectSection};
+    let file = std::fs::read(exe).unwrap();
+    let file = object::File::parse(&file[..]).unwrap();
+    let code = |s: &object::Section| s.kind() == object::SectionKind::Text;
+    file.sections().filter(code).map(|s| s.size()).sum()
 }
 
 /// A program that loads the executor's internals calls the object for the functions it defines:
