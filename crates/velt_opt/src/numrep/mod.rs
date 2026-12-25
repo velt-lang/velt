@@ -129,10 +129,15 @@ impl<'p> Env<'p> {
     }
 
     /// [`Env::of`] for debug builds, without what depends on the program's other functions: no
-    /// facts about parameters, which are its callers', and a formatter's twin only where every
-    /// program with the formatter has it.
-    pub fn alone(externs: &'p [ExternFn], funcs: &[Function], aggs: &[AggLayout]) -> Env<'p> {
-        let formatters = print::own_pairs(funcs);
+    /// facts about parameters, which are its callers', and a formatter's twin only where
+    /// the formatter calls it itself.
+    pub fn alone(
+        externs: &'p [ExternFn],
+        funcs: &[Function],
+        aggs: &[AggLayout],
+        kept: &crate::KeptCalls,
+    ) -> Env<'p> {
+        let formatters = print::own_pairs(funcs, kept);
         Env::with(
             externs,
             funcs,

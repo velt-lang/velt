@@ -186,7 +186,7 @@ mod vtable_loads;
 mod whole_copies;
 
 pub use callgraph::used_externs;
-pub use debug::{debug_inlined, optimize_debug_noting};
+pub use debug::{debug_inlined, optimize_debug_noting, KeptCalls};
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
 };
@@ -283,10 +283,15 @@ pub fn optimize_timed(program: &mut vir::Program, level: OptLevel, t: &mut PassT
 
 /// What every pipeline ends with but the removal of unused functions: which functions it inlined
 /// into which.
-fn finish(program: &mut vir::Program, speed: bool, t: &mut PassTimings) -> inline::Inlined {
+fn finish(
+    program: &mut vir::Program,
+    speed: bool,
+    kept: &KeptCalls,
+    t: &mut PassTimings,
+) -> inline::Inlined {
     let mut inlined = inline::Inlined::default();
     t.time("heap_calls", || {
-        heap_calls::run_noting(program, speed, &mut inlined)
+        heap_calls::run_noting(program, speed, kept, &mut inlined)
     });
     // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
     t.time("inline_hints", || inline::hints::check(program, speed));
@@ -315,7 +320,7 @@ pub fn optimize_served(
 fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings, served: Served) {
     match level {
         OptLevel::None => {
-            debug::optimize_debug(program, t);
+            debug::optimize_debug(program, &KeptCalls::default(), t);
         }
         OptLevel::Speed => {
             t.time("dead_funcs", || dead_funcs::run(program));
@@ -602,7 +607,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
         }
     }
     let speed = matches!(level, OptLevel::Speed);
-    finish(program, speed, t);
+    finish(program, speed, &KeptCalls::default(), t);
     t.time("dead_funcs", || dead_funcs::run(program));
 }
 
