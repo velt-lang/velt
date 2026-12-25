@@ -7,7 +7,7 @@ use cranelift_module::{
 use rustc_hash::FxHashMap;
 use velt_vir::vir::{self, Const, ExternFn};
 
-use super::{Code, CodeData, CodeUnwind, KeptCode, SharedStatic, Target};
+use super::{call_shape, Code, CodeData, CodeUnwind, KeptCode, SharedStatic, Target};
 use crate::debug_info::kept::KeptUnit;
 use crate::module::Declarations;
 use crate::unwind::Unwind;
@@ -39,7 +39,10 @@ pub(crate) fn externs(program: &vir::Program, kept: &dyn KeptCode) -> Vec<Extern
 /// What the kept functions defined so far share.
 pub(crate) struct Giving<'a> {
     kept: &'a dyn KeptCode,
+    program: &'a vir::Program,
     statics: &'a [DataId],
+    /// The program's functions' [`call_shape`]s, by their id in the module.
+    shapes: Vec<u32>,
     constants: FxHashMap<Contents, DataId>,
     /// Static atomics' words, by their id.
     words: FxHashMap<u64, DataId>,
@@ -49,7 +52,7 @@ pub(crate) struct Giving<'a> {
 
 impl<'a> Giving<'a> {
     pub(crate) fn new(
-        program: &vir::Program,
+        program: &'a vir::Program,
         decls: &'a Declarations,
         kept: &'a dyn KeptCode,
     ) -> Self {
@@ -64,8 +67,18 @@ impl<'a> Giving<'a> {
                 }
             }
         }
+        let mut shapes = vec![];
+        for (id, f) in decls.funcs.iter().zip(&program.funcs) {
+            let id = id.as_u32() as usize;
+            if shapes.len() <= id {
+                shapes.resize(id + 1, 0);
+            }
+            shapes[id] = call_shape(program, f);
+        }
         Giving {
             kept,
+            program,
+            shapes,
             statics: &decls.statics,
             constants,
             words,
@@ -86,9 +99,16 @@ impl<'a> Giving<'a> {
             symbols: Vec::with_capacity(code.symbols.len()),
             ..Found::default()
         };
-        for name in &code.symbols {
+        code.fits(self.program, func).map_err(at)?;
+        for (name, &shape) in code.symbols.iter().zip(&code.shapes) {
             let known = module.declarations().get_name(name);
             let known = known.ok_or_else(|| at(format!("the program has no `{name}`")))?;
+            if let FuncOrDataId::Func(f) = known {
+                let here = self.shapes.get(f.as_u32() as usize).copied();
+                if shape != 0 && here != Some(shape) {
+                    return Err(at(format!("`{name}` has another signature here")));
+                }
+            }
             found.symbols.push(match known {
                 FuncOrDataId::Func(f) => (true, f.as_u32()),
                 FuncOrDataId::Data(d) => (false, d.as_u32()),

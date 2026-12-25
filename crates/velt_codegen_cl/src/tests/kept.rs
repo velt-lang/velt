@@ -76,6 +76,18 @@ pub(super) fn emit(program: &Program, target: &str, optimize: bool, store: &Stor
     made.unwrap_or_else(|e| panic!("{target}: {e}")).0
 }
 
+/// [`emit`] in a debug build, where it may fail.
+fn try_emit(program: &Program, target: &str, store: &Store) -> Result<Vec<u8>, String> {
+    let opts = CodegenOptions {
+        target: target.into(),
+        optimize: false,
+        cpu: None,
+    };
+    let mut program = program.clone();
+    let made = emit_object_keeping(&mut program, &opts, None, store, &mut vec![]);
+    made.map(|(object, _)| object)
+}
+
 /// Every kind of code the backend makes: the test programs, thread-locals, static atomics, a
 /// cleanup pad, source lines.
 fn all() -> Vec<(&'static str, Program)> {
@@ -210,6 +222,115 @@ fn a_static_without_a_name_is_not_kept() {
     for why in refused {
         assert_eq!(why, "it uses a static whose address counts");
     }
+}
+
+/// Start-up code is compiled for the baseline CPU: code of one kind never becomes the other.
+#[test]
+fn start_up_code_is_kept_as_such() {
+    let mut program = programs::math().program;
+    let target = "x86_64-unknown-linux-gnu";
+    let first = Store::of(&program, BTreeMap::new());
+    emit(&program, target, false, &first);
+    let plain = first.made();
+    let symbol = "velt_main";
+    assert_eq!(plain[symbol].fits(&program, func(&program, symbol)), Ok(()));
+    program.funcs.iter_mut().for_each(|f| f.baseline = true);
+    let first = Store::of(&program, BTreeMap::new());
+    let object = emit(&program, target, false, &first);
+    let start_up = first.made();
+    let refused = plain[symbol].fits(&program, func(&program, symbol));
+    assert_eq!(refused, Err("not compiled as start-up code".into()));
+    assert_eq!(
+        start_up[symbol].fits(&program, func(&program, symbol)),
+        Ok(())
+    );
+    let again = emit(
+        &program,
+        target,
+        false,
+        &Store::of(&program, start_up.clone()),
+    );
+    assert!(object == again);
+    let e = try_emit(&program, target, &Store::of(&program, plain)).unwrap_err();
+    assert!(e.contains("not compiled as start-up code"), "{e}");
+    program.funcs.iter_mut().for_each(|f| f.baseline = false);
+    let refused = start_up[symbol].fits(&program, func(&program, symbol));
+    assert_eq!(refused, Err("compiled as start-up code".into()));
+}
+
+fn func<'a>(program: &'a Program, symbol: &str) -> &'a Function {
+    program.funcs.iter().find(|f| f.symbol == symbol).unwrap()
+}
+
+/// A function that takes or gives something else than when its caller was compiled is an error in
+/// the build, and so is one whose own signature changed; an equal layout under another number is
+/// the same.
+#[test]
+fn another_signature_is_refused() {
+    let program = static_atomic::dev_program(1, false);
+    let target = "x86_64-unknown-linux-gnu";
+    let first = Store::of(&program, BTreeMap::new());
+    emit(&program, target, false, &first);
+    let mut kept = first.made();
+    let callees: Vec<_> = kept["main"].callees().map(|(name, _)| name).collect();
+    assert_eq!(callees, ["bump", "answer"]);
+    let mut other = program.clone();
+    let answer = other.funcs.iter_mut().find(|f| f.symbol == "answer");
+    let mut fb = super::FuncBuilder::internal("answer", &[Ty::I64], Ty::I64);
+    let b = fb.block();
+    fb.term(b, Terminator::Return(super::int(1, Ty::I64)));
+    *answer.unwrap() = fb.finish();
+    let store = Store::of(&other, kept.clone());
+    let e = try_emit(&other, target, &store).unwrap_err();
+    assert!(
+        e.contains("`answer`") && e.contains("another signature"),
+        "{e}"
+    );
+    kept.retain(|name, _| name == "main");
+    let e = try_emit(&other, target, &Store::of(&other, kept)).unwrap_err();
+    assert!(
+        e.contains("`main`") && e.contains("`answer` has another signature"),
+        "{e}"
+    );
+
+    let mut f = Function::new(
+        "f".into(),
+        vec![Ty::Agg(AggId(0))],
+        Ty::Unit,
+        Linkage::Internal,
+    );
+    let layout = |size| AggLayout {
+        size,
+        ..super::str_agg()
+    };
+    let with = |aggs| Program {
+        aggs,
+        ..Program::default()
+    };
+    let shape = crate::call_shape(&with(vec![layout(24)]), &f);
+    assert_ne!(shape, crate::call_shape(&with(vec![layout(32)]), &f));
+    f.params = vec![Ty::Agg(AggId(1))];
+    assert_eq!(
+        shape,
+        crate::call_shape(&with(vec![layout(32), layout(24)]), &f)
+    );
+}
+
+/// A symbol with a number that only this program gave it names nothing elsewhere: neither that
+/// function is kept nor one that calls it.
+#[test]
+fn a_numbered_duplicate_is_not_kept() {
+    let mut program = static_atomic::dev_program(1, false);
+    let answer = program.funcs.iter_mut().find(|f| f.symbol == "answer");
+    answer.unwrap().symbol = "answer$dup2".into();
+    let store = Store::of(&program, BTreeMap::new());
+    emit(&program, "x86_64-unknown-linux-gnu", false, &store);
+    let made = store.made.into_inner().unwrap();
+    let refused: Vec<_> = (made.iter())
+        .filter(|(_, code)| code.is_err())
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(refused, ["answer$dup2", "main"]);
 }
 
 /// Code that calls a function the program doesn't have is an error that names both.

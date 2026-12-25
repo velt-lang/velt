@@ -76,7 +76,7 @@ pub use hook_libraries::{
 };
 pub use isa::has_thread_local_data;
 pub use kept::{
-    Code, CodeData, CodeLines, CodeReloc, CodeUnwind, KeptCode, Placed, SharedStatic,
+    call_shape, Code, CodeData, CodeLines, CodeReloc, CodeUnwind, KeptCode, Placed, SharedStatic,
     Target as CodeTarget,
 };
 
