@@ -54,7 +54,7 @@ export async function settled<R>(
  * takes for an adopted promise, so `cancel`'s promise keeps Node's order (#3695). An async
  * function, not callbacks, for the reason `settled` is one.
  */
-export async function adopted(p: Promise<void>): Promise<void> throws unknown {
+export async function adopted(p: Promise<void>): Promise<void> {
   await velt_sched_microtask();
   try {
     await p;

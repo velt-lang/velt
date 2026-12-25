@@ -73,7 +73,10 @@ export function route(store: ItemStore, method: string, path: string, body: stri
   try {
     return dispatch(store, method, path, body);
   } catch (e) {
-    const err: ErrorBody = { error: { code: e.code.clone(), message: e.message.clone() } };
-    return json(e.status, err);
+    if (e instanceof ApiError) {
+      const err: ErrorBody = { error: { code: e.code.clone(), message: e.message.clone() } };
+      return json(e.status, err);
+    }
+    throw e;
   }
 }
