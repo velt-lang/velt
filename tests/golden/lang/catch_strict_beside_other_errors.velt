@@ -1,7 +1,7 @@
 // A program that needs two fallbacks of the check at once: the errors through `any` left out (`Like`,
 // as in `wrapper_cast_own_error`), and a `catch` that isn't reached by a check's error, as it leaves `r`
-// without a value (TypeScript refuses that `return r`; Velt compiles it). The check ended without
-// either once, then never (#6953).
+// without a value (TypeScript refuses that `return r`; Velt compiles it). Each stays given up while the other is
+// tried, so the check ends (#6953).
 function before(data: any): number {
   let r: number;
   try {
