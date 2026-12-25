@@ -156,6 +156,7 @@ impl<'h> Cx<'h> {
             reaches_fn_memo: FxHashMap::default(),
             program_disposes: None,
             reaches_dispose_memo: FxHashMap::default(),
+            new_tags: FxHashMap::default(),
             fn_replaceable_memo: FxHashMap::default(),
             reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
@@ -204,11 +205,8 @@ impl<'h> Cx<'h> {
     pub(super) fn finish(mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = self
-            .funcs
-            .into_iter()
-            .map(|f| f.unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs,
@@ -224,9 +222,8 @@ impl<'h> Cx<'h> {
     pub(super) fn finish_copy(&mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = (self.funcs.iter())
-            .map(|f| f.clone().unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.iter().flatten().cloned().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs.clone(),
@@ -244,6 +241,24 @@ impl<'h> Cx<'h> {
                 .map(|d| d.types.clone())
                 .unwrap_or_default(),
         }
+    }
+
+    /// Every function asked for is built: one asked for after the queue was empty for good is an
+    /// internal error, which says what it is.
+    fn assert_all_built(&self) {
+        let Some(i) = self.funcs.iter().position(Option::is_none) else {
+            return;
+        };
+        let work = (self.work_map.iter()).find(|(_, id)| id.0 as usize == i);
+        let name = work
+            .and_then(|(w, _)| work_def(w))
+            .map(|d| &self.fn_def(d).name);
+        ice(format_args!(
+            "function never lowered: {} {:?}, asked for by {:?}",
+            name.map_or("", |n| n.as_str()),
+            work.map(|(w, _)| w),
+            self.fn_sites.get(&FuncId(i as u32)),
+        ));
     }
 
     /// The function for `work` (queued for building on first request), whose address may be taken: it may run in any mode.
@@ -301,6 +316,8 @@ impl<'h> Cx<'h> {
                 | Work::Deferred(_)
                 | Work::Main
                 | Work::ModuleInit(..)
+                | Work::ModuleSlot(_)
+                | Work::Constant(_)
                 | Work::ModuleDrop
                 | Work::ModuleCopy
                 | Work::StaticsDrop

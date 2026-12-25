@@ -371,3 +371,262 @@ function main() { console.log(f(), W, N); }
 ";
     refused(&edit(src, "id(W)", "id(N)"), "it reports something");
 }
+
+/// A package the app uses by path, outside the app's directory (a UI library worked on with the
+/// app that shows it): an edit of its bodies reloads warm as one of the app's does.
+#[test]
+fn an_edit_in_a_package_used_by_path_reloads_warm() {
+    let lib = "export { label } from \"./label\";
+export function twice(n: number): number {
+  return n * 2;
+}
+export const card = (title: string) => `<b>${title}</b>`;
+export function last(xs: number[]): number { return xs[3]; }
+";
+    let label = "export function label(n: number): string { return `n${n}`; }\n";
+    let files = [
+        (
+            "app/main.velt",
+            "import { twice, card, last, label } from \"kit\";
+function main() { console.log(twice(4), card(\"a\"), last([1, 2, 3, 4]), label(5)); }
+",
+        ),
+        (
+            "app/package.velt",
+            "import type { Package } from \"velt/package\";
+export const pkg: Package = {
+  name: \"app\",
+  version: \"0.1.0\",
+  dependencies: { kit: { path: \"../kit\" } },
+};
+",
+        ),
+        (
+            "kit/package.velt",
+            "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
+",
+        ),
+        ("kit/src/lib.velt", lib),
+        ("kit/src/label.velt", label),
+    ];
+    let mut d = Differential::start_at(&files, "app/main.velt").expect("the program builds");
+    let mut now = lib.to_string();
+    for (from, to) in [
+        ("return n * 2;", "const more = 1;\n  return n * 2 + more;"),
+        ("<b>${title}</b>", "<strong>${title}</strong>"),
+        ("return xs[3];", "return xs[0] + xs[3];"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("kit/src/lib.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
+        assert_eq!(d.whole, None, "{from}: lowered whole");
+    }
+    let out = d.reload(&[(
+        "kit/src/label.velt",
+        &label.replace("`n${n}`", "`no. ${n}`"),
+    )]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+}
+
+/// Where unsafe code may be, and its `// SAFETY:` comments, are checked on a reload too: an edit
+/// that breaks a rule is the cold front end's to report, in the program and in a package it uses
+/// by path; one that keeps the rules reloads warm.
+#[test]
+fn an_edit_that_breaks_a_rule_of_unsafe_code_refuses() {
+    let main = "import { one } from \"kit\";
+function two(): number { return 2; }
+function main() { console.log(one(), two()); }
+";
+    let kit = "export function one(): number {
+  // SAFETY: nothing here needs any.
+  return unsafe { 1 };
+}
+";
+    let app = "import type { Package } from \"velt/package\";
+export const pkg: Package = {
+  name: \"app\",
+  version: \"0.1.0\",
+  dependencies: { kit: { path: \"../kit\" } },
+  allowNative: [\"kit\"],
+};
+";
+    let native = "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"kit\", version: \"0.1.0\", native: { c: {} } };
+";
+    let start = || {
+        let files = [
+            ("app/main.velt", main),
+            ("app/package.velt", app),
+            ("kit/package.velt", native),
+            ("kit/src/lib.velt", kit),
+        ];
+        Differential::start_at(&files, "app/main.velt").expect("the program builds")
+    };
+    let mut d = start();
+    let kept = kit.replace("{ 1 }", "{ 10 }");
+    let out = d.reload(&[("kit/src/lib.velt", &kept)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let bare = kit.replace("SAFETY: nothing", "Nothing");
+    refused(&[d.reload(&[("kit/src/lib.velt", &bare)])], "unsafe code");
+    let raw = main.replace("return 2;", "return unsafe { 3 };");
+    refused(&[start().reload(&[("app/main.velt", &raw)])], "unsafe code");
+}
+
+/// A constant that is an object or a call is made by a function of its own: an edit of its
+/// initializer, whatever its length, changes that function and no user of the constant, in its file
+/// or another, `main` included.
+#[test]
+fn an_edited_constant_reloads_warm() {
+    let lib = "type Color = { r: number; g: number };
+export type Style = { gap: number; color: Color; name: string };
+function rgb(n: number): Color { return { r: Math.floor(n / 256), g: n % 256 }; }
+export const RED = rgb(0xaa00);
+export const CARD: Style = { gap: 5, color: RED, name: \"card\" };
+export const BIG: Style = { ...CARD, gap: 9 };
+export const list = Object.freeze({ n: [1, 2].map((x) => x * CARD.gap) });
+export class Theme { static readonly dark: Style = { gap: 1, color: RED, name: \"dark\" }; }
+";
+    let main = "import { BIG, CARD, list, RED, Theme } from \"./lib\";
+import { width } from \"./other\";
+function main() {
+  console.log(RED.r, CARD.gap, CARD.color.g, BIG.gap, BIG.name, list.n[1], Theme.dark.gap, width());
+}
+";
+    let other = "import { CARD } from \"./lib\";
+export function width(): number { return CARD.gap * 2; }
+";
+    let files = [
+        ("main.velt", main),
+        ("lib.velt", lib),
+        ("other.velt", other),
+    ];
+    let mut d = Differential::start(&files).expect("the program builds");
+    let mut now = lib.to_string();
+    for (from, to) in [
+        ("rgb(0xaa00)", "rgb(0x1)"),
+        ("gap: 5, color: RED", "gap: 1005, color: RED"),
+        (
+            "{ ...CARD, gap: 9 }",
+            "{ ...CARD, gap: 9, name: \"big one\" }",
+        ),
+        ("x * CARD.gap", "x * CARD.gap + CARD.color.r"),
+        ("{ gap: 1, color: RED", "{ gap: 2, color: RED"),
+        ("rgb(0x1)", "rgb(0xbeef)"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("lib.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(d.whole, None, "{to}: only what changed is lowered again");
+    }
+    // Another type is what others see of it.
+    let other_type = now.replacen(
+        "export const RED = rgb(0xbeef)",
+        "export const RED = { r: 4 }",
+        1,
+    );
+    let out = d.reload(&[("lib.velt", &other_type)]);
+    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+}
+
+/// What a call's function is known to be is asked of the edited program: a call that now names
+/// another closure, one that writes the field a local was read from, at the place of the old one.
+#[test]
+fn a_call_that_names_another_closure_is_known_as_that_one() {
+    let src = "class Box { s: string = \"a\"; n: number = 0; }
+function go(b: Box): string {
+  const quiet = (n: number): void => { b.n += n; };
+  const noisy = (n: number): void => { b.s = `z${n}`; };
+  const s = b.s;
+  quiet(1);
+  noisy(2);
+  return s + b.s;
+}
+function main() {
+  const b = new Box();
+  console.log(go(b), go(b), b.n);
+}
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let swapped = src.replace("quiet(1);\n  noisy(2);", "noisy(1);\n  quiet(2);");
+    let once = src.replace("quiet(1);\n  noisy(2);", "quiet(1);\n  quiet(2);");
+    for text in [&once, &swapped, &src.to_string(), &swapped] {
+        let out = d.reload(&[("main.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+    }
+}
+
+/// A constant that is a literal, a text or a list, or computed of these, is written into the code
+/// that uses it: an edit of it checks and lowers that code again, in every file, and nothing else.
+#[test]
+fn an_edited_literal_reloads_warm_with_the_code_that_uses_it() {
+    let lib = "export const GAP = 18;
+export const RATE = 0.5;
+export const WIDE = GAP * 2;
+export const ON = true;
+export const BASE = \"api\";
+export const USERS = BASE + \"/users\";
+export const SIZES: readonly number[] = [1, 2, 3];
+export const NAMES = [\"a\", \"b\"];
+export const CARD = { gap: GAP, wide: WIDE };
+export class Theme { static readonly pad = GAP + 1; }
+export let count = 3;
+export function near(n: number): number { return n + GAP; }
+";
+    let main = "import { BASE, CARD, count, GAP as G, near, NAMES, ON, RATE, SIZES, Theme, USERS, WIDE } from \"./lib\";
+import { kind, sum } from \"./other\";
+function show(): string {
+  return `${G / 4} ${RATE} ${WIDE} ${ON ? \"on\" : \"off\"} ${BASE}/x ${USERS} ${CARD.gap} ${CARD.wide}`;
+}
+function rest(): string {
+  return [near(1), SIZES[1], SIZES.length, NAMES.join(), Theme.pad, count, kind(19), sum()].join(\" \");
+}
+function main() { console.log(show(), rest()); }
+";
+    let other = "import * as lib from \"./lib\";
+export function kind(n: number): string {
+  switch (n) { case lib.GAP: return \"gap\"; default: return \"other\"; }
+}
+export function sum(): number { let s = 0; for (const n of lib.SIZES) s += n; return s; }
+";
+    let files = [
+        ("main.velt", main),
+        ("lib.velt", lib),
+        ("other.velt", other),
+    ];
+    let mut d = Differential::start(&files).expect("the program builds");
+    let mut now = lib.to_string();
+    for (from, to) in [
+        ("GAP = 18", "GAP = 19"),
+        ("RATE = 0.5", "RATE = 0.12345"),
+        ("GAP * 2", "GAP * 20 + 1"),
+        ("ON = true", "ON = false"),
+        ("BASE = \"api\"", "BASE = \"other/api\""),
+        ("[1, 2, 3]", "[1, 20, 3, 4]"),
+        ("[\"a\", \"b\"]", "[\"a\", \"bcd\", \"\"]"),
+        ("GAP + 1", "GAP + 100"),
+        ("count = 3", "count = 4"),
+        ("GAP = 19", "GAP = -7"),
+        ("GAP = -7", "GAP = 18"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("lib.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(d.whole, None, "{to}: only what changed is lowered again");
+    }
+}
+
+/// A symbol is written as a call and is known where it is used, by its description too.
+#[test]
+fn an_edited_symbol_is_checked_cold() {
+    let src = "const KEY = Symbol(\"a\");
+function show(): string { return String(KEY.description); }
+function main() { console.log(show()); }
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let out = d.reload(&[("main.velt", &src.replace("\"a\"", "\"b\""))]);
+    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+}

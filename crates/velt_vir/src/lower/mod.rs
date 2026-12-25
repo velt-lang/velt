@@ -31,6 +31,7 @@ mod any_builtin;
 mod any_call_field;
 mod any_cast_lacks;
 mod any_checks;
+mod any_collection_methods;
 mod any_delete;
 mod any_enum;
 mod any_eq;
@@ -113,6 +114,7 @@ mod kept;
 mod passes;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
+pub use module_slot::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
@@ -141,7 +143,6 @@ mod cfg;
 mod checked_place;
 mod class_ids;
 mod class_order;
-mod class_statics;
 mod class_test;
 mod cleanup;
 mod closure;
@@ -149,6 +150,7 @@ mod closure_assigns;
 mod code_cache;
 mod console;
 mod console_format;
+mod constant_fn;
 mod copied_args;
 mod cpu_checks;
 mod ctor_init;
@@ -220,6 +222,7 @@ mod glue;
 mod half;
 mod hand_result;
 mod held_order;
+mod hidden_writes;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
@@ -228,6 +231,7 @@ mod index_order;
 mod instance_unions;
 mod intrinsic_parts;
 mod intrinsics;
+mod item_views;
 mod job;
 mod js_string;
 mod json;
@@ -248,6 +252,7 @@ mod matching;
 mod math;
 mod module_copy;
 mod module_lock;
+mod module_slot;
 mod module_state;
 mod narrowed_paths;
 mod numbering;
@@ -391,7 +396,7 @@ pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
 #[cfg(test)]
-pub(crate) use lower_profile::WALK_ANSWERS;
+pub(crate) use lower_profile::{CYCLE_EDGES, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
@@ -561,6 +566,8 @@ struct FnLower<'c, 'h> {
     /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
     /// `mistyped_reason`).
     awaited_error: bool,
+    /// The function is `Glue::AnyErrorInto`, whose tests are its code (widen.rs).
+    in_any_error_glue: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
@@ -637,6 +644,8 @@ struct FnLower<'c, 'h> {
     /// from this index on (`consume_detached`). Those locals (the temporaries of a `Record`
     /// literal, ...) belong to no function body: declared at their `let` (`declare_init_local`).
     init_locals: Option<u32>,
+    /// The function is one module state slot's initializer (`Work::ModuleSlot`).
+    in_module_slot: bool,
     /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
     init_flagged: Vec<bool>,
     /// While lowering a class's constructor: the (concrete) class type, whose field

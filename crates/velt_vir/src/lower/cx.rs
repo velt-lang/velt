@@ -268,6 +268,8 @@ pub(super) struct Cx<'h> {
     /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
     /// (`drop_may_dispose`, disposes.rs), found on first use.
     pub(super) program_disposes: Option<bool>,
+    /// The tags one error union's members have in another, where only these differ (widen.rs).
+    pub(super) new_tags: FxHashMap<(TyId, TyId), Option<Rc<[u32]>>>,
     /// Memoized `reaches_dispose` answers per type (disposes.rs).
     pub(super) reaches_dispose_memo: FxHashMap<TyId, bool>,
     /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue
@@ -287,7 +289,7 @@ pub(super) struct Cx<'h> {
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
-    pub(super) generated_canon: Option<FxHashMap<(DefId, Vec<TyId>), DefId>>,
+    pub(super) generated_canon: Option<super::generated_bodies::Generated>,
     /// The function whose instance is being built (for `nothing_clashes`).
     pub(super) cur_def: Option<DefId>,
     /// The read mode of the function being built (`Work::Checked`, `Work::Read`).

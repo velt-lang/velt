@@ -113,6 +113,24 @@ function main() { console.log(A.hello(), B.hello()); }
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
+/// A round of the check before the last may read a file of std's that the last has no use for: it is
+/// no file of the program, which would have been added since.
+#[test]
+fn a_file_of_std_the_last_round_does_not_use_is_none_of_the_programs() {
+    let src = "function main() { console.log(text()); }
+function text(): string { return \"was\"; }
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    // As such a round leaves it: read, marked as std's, and in no module.
+    let std = velt_loader::std_root()
+        .expect("std")
+        .join("fmt/no_module.velt");
+    let file = d.cold_files.add(std, "export const N = 1;\n");
+    d.kept.as_mut().expect("a kept check").std_files.push(file);
+    let out = d.reload(&[("main.velt", &src.replace("was", "now"))]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+}
+
 /// What a check asks once its bodies are checked (`rounds::unfinished`): an edit after which a cold
 /// check would start another round refuses.
 #[test]

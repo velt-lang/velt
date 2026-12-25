@@ -114,10 +114,6 @@ impl FnLower<'_, '_> {
             self.fn_prop_keys(data, &outp, ty);
             return self.ret_status(ST_OK);
         }
-        if let Some(names) = self.class_static_names(data, ty) {
-            self.store(outp, names);
-            return self.ret_status(ST_OK);
-        }
         if let Some((d, _)) = self.plain_adt(ty) {
             self.any_subclass_dispatch(Glue::AnyKeys, ty, d, &[data, out]);
             return self.any_keys_fields(data, &outp, ty, d);
@@ -536,7 +532,12 @@ impl FnLower<'_, '_> {
         self.any_invoke(&r, this, vec![], &boxed);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        Some((self.any_unbox(&boxed, any, sa), sa))
+        // A list std made for this call, taken out as it is: no view of an array the program holds,
+        // which would make every `string[]` of the program one that may be (`note_array_view`).
+        let std = std::mem::replace(&mut self.cx.shapes.std_glue, true);
+        let v = self.any_unbox(&boxed, any, sa);
+        self.cx.shapes.std_glue = std;
+        Some((v, sa))
     }
 }
 

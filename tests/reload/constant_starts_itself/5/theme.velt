@@ -1,0 +1,31 @@
+type View = { name: string; draw: () => string };
+
+export const ran: string[] = [];
+export const hits: string[] = [];
+
+function made<T>(name: string, value: T): T {
+  ran.push(name);
+  return value;
+}
+
+function component(name: string, draw: () => string): View {
+  ran.push(name);
+  return { name, draw: () => draw() };
+}
+
+function twice(): number {
+  return theme.gap * 2;
+}
+
+function check(n: number): number {
+  if (n < 0) {
+    throw new Error("no such limit");
+  }
+  return n;
+}
+
+export const theme: { gap: number; names: string[] } = made("theme", { gap: 3, names: ["a", "b"] });
+export const doubled: { n: number } = made("doubled", { n: twice() });
+export const label = made("label", "m" + 1);
+export const card = component("card", () => `gap ${theme.gap}`);
+export const limit: { n: number } = made("limit", { n: check(7) });

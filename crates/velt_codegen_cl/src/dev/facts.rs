@@ -40,6 +40,10 @@ pub(crate) struct Facts {
     pub address_taken: FxHashSet<String>,
     /// `velt_main` and the user `main` functions it starts (already running, never re-run).
     pub main: FxHashSet<String>,
+    /// The code of each, a call of a std hook spelled the same through its function or its entry in
+    /// the hook library (`Canon::function_hooks_as_entries`): a version that takes the library
+    /// calls the same hooks there, which leaves what `main` did as it was.
+    pub main_code: FxHashMap<String, Fingerprint>,
     /// The program's module state, if it has any.
     pub module_state: Option<ModuleState>,
     /// The read-only statics whose address code may compare (a type's table), by contents, with
@@ -62,7 +66,8 @@ pub(crate) struct ModuleState {
     /// drop the block) and the fingerprints of those functions, which spell the block's layout
     /// and the initializers, a std hook's call the same through its function or its entry in
     /// the hook library (`Canon::function_hooks_as_entries`): two versions with the same key can
-    /// share one block.
+    /// share one block. The initializers are functions each (`velt_vir::SLOT_INIT`), which the
+    /// one of the whole block only calls: they are not in the key ([`super::refresh`]).
     pub key: Vec<Fingerprint>,
     /// Keys of the functions that reach the block (pass the descriptor to the runtime: a slot's
     /// address, or the whole block's).
@@ -82,6 +87,7 @@ impl Facts {
             layouts: FxHashMap::default(),
             address_taken: FxHashSet::default(),
             main: FxHashSet::default(),
+            main_code: FxHashMap::default(),
             module_state: None,
             tables,
             repeated,
@@ -103,6 +109,7 @@ impl Facts {
         facts
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
+        facts.main_code = main_code(program, &canon, &facts);
         facts.module_state = module_state(program, &canon);
         let desc = facts.module_state.as_ref().map(|m| m.desc);
         facts.type_tables = type_tables(program, &canon, desc);
@@ -120,6 +127,7 @@ impl Facts {
             layouts: layouts(program, &canon),
             address_taken: FxHashSet::default(),
             main: prev.main.clone(),
+            main_code: FxHashMap::default(),
             module_state: None,
             tables,
             repeated,
@@ -154,6 +162,7 @@ impl Facts {
         facts
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
+        facts.main_code = main_code(program, &canon, &facts);
         facts.module_state = module_state(program, &canon);
         let desc = facts.module_state.as_ref().map(|m| m.desc);
         facts.type_tables = type_tables(program, &canon, desc);
@@ -181,6 +190,16 @@ impl Facts {
             prints.insert(canon.static_fingerprint(id));
         }
     }
+}
+
+/// [`Facts::main_code`], once `facts` has the functions and `main`.
+fn main_code(program: &Program, canon: &Canon, facts: &Facts) -> FxHashMap<String, Fingerprint> {
+    (facts.main.iter())
+        .filter_map(|k| {
+            let func = program.funcs.get(facts.funcs.get(k)?.index)?;
+            Some((k.clone(), canon.function_hooks_as_entries(func)))
+        })
+        .collect()
 }
 
 /// The facts of `func`, the program's function `index`, and for `velt_main` the keys of `main`.
@@ -288,8 +307,12 @@ fn type_tables(
     out
 }
 
-/// The type that static `s` is a table of ([`Facts::type_tables`]).
+/// The type that static `s` is a table of ([`Facts::type_tables`]). (The list of what the cycle
+/// collector looks through names the glue of many, and no value points at it.)
 fn table_type<'p>(program: &'p Program, s: &StaticData) -> Option<&'p str> {
+    if s.address_free {
+        return None;
+    }
     s.relocs.iter().find_map(|(_, target)| match target {
         Const::Func(f) => {
             let glue = program.funcs.get(f.0 as usize)?;

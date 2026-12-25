@@ -73,6 +73,8 @@ pub struct CountedSeed {
     /// A cycle collection looks into dynamic values, and the `any` tables say how
     /// (`CycleCapable::any_walked`).
     any_walked: bool,
+    /// A cycle collection may run code of the program (`CycleCapable::runs_code`).
+    collections_run_code: bool,
     any_call_keys: BTreeSet<String>,
     any_write_keys: BTreeSet<String>,
     /// The proxy sets, of a program that makes proxies and has no lock value (module docs).
@@ -81,6 +83,9 @@ pub struct CountedSeed {
     /// (await_order.rs): the next version starts so, and is lowered again with them where
     /// something of it does (`lower_program_kept`).
     pub(crate) no_await_steps: bool,
+    /// The implementation tables of each interface (its name) that the trace glue dispatches on:
+    /// their implementation's index and type. Not compared: no live value carries them.
+    iface_tables: Vec<(String, u32, String)>,
     /// The sets never seeded but compared ([`CountedSeed::representation_change`]): live values
     /// carry them too (a weak-capable object's flag, a tagged proxy pointer). Weak-capable
     /// types and class hierarchies, then the types and hierarchies that may hold a proxy.
@@ -131,13 +136,19 @@ const TYPE_SETS: [Option<&str>; 8] = [
     Some("an overload set with its function"),
 ];
 
+/// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
+const CYCLE_CAPABLE: usize = 4;
+
 /// Likewise for [`CountedSeed::defs`].
-const DEF_SETS: [&str; 5] = [
+const DEF_SETS: [&str; 6] = [
     "counted",
     "counted (recursive)",
     "carrying its `any` table",
     "counted under an `RwLock`",
     "cycle-capable (released through the cycle collector)",
+    // What its fields hold may be replaced through one: code that lends them without a count, in a
+    // function of the old version that waits, would use what the new one's write frees.
+    "held as an `any`, in a program that writes through one",
 ];
 
 /// Likewise for [`CountedSeed::unseeded_types`] and [`CountedSeed::unseeded_defs`] (the last has
@@ -184,6 +195,12 @@ impl CountedSeed {
     #[cfg(test)]
     pub(crate) fn names(&self, name: &str) -> bool {
         (self.types.iter().chain(&self.defs)).any(|s| s.contains(name))
+    }
+
+    /// Is the class hierarchy `name` cycle-capable?
+    #[cfg(test)]
+    pub(crate) fn cycle_capable(&self, name: &str) -> bool {
+        self.defs[CYCLE_CAPABLE].contains(name)
     }
 
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
@@ -331,11 +348,12 @@ impl Cx<'_> {
             // Not seeded: found again from each lowering's closures, like the weak sets.
             env_traced: _,
             weak_envs: _,
-            built_classes: _,
-            iface_traced: _,
+            built_classes,
+            iface_traced,
             class_instances: _,
             gen_types: _,
             dyn_types: _,
+            any_held,
             direct_fns,
             dyn_to_any,
             proxy_roots,
@@ -398,7 +416,15 @@ impl Cx<'_> {
             proxy_types,
         ];
         let held = held.into_iter().flat_map(|s| s.all());
-        let made = self.made_types(held.chain(proxy_traced.all()).copied());
+        let mut tables: Vec<(String, u32, String)> = (iface_traced.whole().iter())
+            .filter_map(|(d, of)| Some((self.seed_def_name(*d)?, of)))
+            .flat_map(|(d, of)| of.iter().map(move |(i, t)| (d.clone(), *i, *t)))
+            .map(|(d, i, t)| (d, i, self.type_key(t)))
+            .collect();
+        tables.sort();
+        let traced = built_classes.whole().iter();
+        let traced = traced.chain(iface_traced.whole().values().flatten().map(|(_, t)| t));
+        let made = self.made_types(held.chain(proxy_traced.all()).chain(traced).copied());
         CountedSeed {
             made,
             types: vec![
@@ -415,16 +441,20 @@ impl Cx<'_> {
                 types(&mut tuple_views.all()),
                 types(&mut record_shaped.all()),
                 types(&mut direct_fns.all()),
+                types(&mut built_classes.whole().iter()),
             ],
+            iface_tables: tables,
             defs: vec![
                 defs(&mut roots.all()),
                 defs(&mut recursive.all()),
                 defs(&mut dyn_to_any.all()),
                 defs(&mut lock_roots.all()),
                 defs(&mut cycles.0.iter().flat_map(|c| c.walked.iter())),
+                defs(&mut any_held.all()),
             ],
             flags: flags.to_vec(),
             any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
+            collections_run_code: cycles.0.as_ref().is_some_and(|c| c.runs_code),
             any_call_keys: any_call_keys.all().cloned().collect(),
             any_write_keys: any_write_keys.all().cloned().collect(),
             proxies: proxies.then(|| ProxySeed {
@@ -489,6 +519,22 @@ impl Cx<'_> {
         b.tuple_views.extend(t(10));
         b.record_shaped.extend(t(11));
         b.direct_fns.extend(t(12));
+        // Found again whole by every pass that needs them (weak.rs `close_weak`).
+        if self.collects_cycles() {
+            let mut built: Vec<TyId> = t(13).collect();
+            built.sort_by_key(|t| t.0);
+            b.built_classes.set(built);
+            let mut tables: FxHashMap<DefId, Vec<(u32, TyId)>> = FxHashMap::default();
+            for (d, i, t) in &seed.iface_tables {
+                if let (Some(&d), Some(&t)) = (defs.get(d), tys.get(t)) {
+                    tables.entry(d).or_default().push((*i, t));
+                }
+            }
+            for of in tables.values_mut() {
+                of.sort_by_key(|&(i, t)| (i, t.0));
+            }
+            b.iface_traced.set(tables);
+        }
         let d = |i: usize| {
             (seed.defs.get(i).into_iter().flatten()).filter_map(|n| defs.get(n).copied())
         };
@@ -496,11 +542,15 @@ impl Cx<'_> {
         b.recursive.extend(d(1));
         b.dyn_to_any.extend(d(2));
         b.lock_roots.extend(d(3));
-        let cycle_roots: Vec<_> = d(4).collect();
+        b.any_held.extend(d(5));
+        let cycle_roots: Vec<_> = d(CYCLE_CAPABLE).collect();
         if !cycle_roots.is_empty() {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
-            cycles.walked.extend(cycle_roots);
+            cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;
+            // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
+            cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
+            cycles.runs_code |= seed.collections_run_code;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,
@@ -556,8 +606,15 @@ impl Cx<'_> {
     ) -> FxHashMap<String, TyId> {
         let proxies = (seed.proxies.iter()).flat_map(|p| p.types.iter().chain(&p.traced));
         let parts = seed.made.values().flat_map(|(_, parts)| parts);
-        let wanted: FxHashSet<&String> =
-            (seed.types.iter().flatten().chain(proxies).chain(parts)).collect();
+        let tables = seed.iface_tables.iter().map(|(.., t)| t);
+        let wanted: FxHashSet<&String> = (seed
+            .types
+            .iter()
+            .flatten()
+            .chain(proxies)
+            .chain(parts)
+            .chain(tables))
+        .collect();
         let named: Vec<(String, TyId)> = (0..self.types.len())
             .map(|i| TyId(i as u32))
             .filter(|&t| self.types.get(self.raw_kind(t)) == Some(t))

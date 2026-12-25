@@ -626,6 +626,7 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class A { n = 1; }\nclass B extends A { v: any = null; }\nfunction main() { const b = new B(); b.v = b; console.log(1); }",
         "class A { v: any = null; }\nfunction main() { const a = new A(); a.v = a; console.log(1); }",
         "class A { b: B | null = null; }\nclass B { list: unknown[] = []; }\nfunction main() { const a = new A(); const b = new B(); a.b = b; b.list.push(a); console.log(1); }",
+        "class Fail extends Error { why = 1; }\nfunction main() { try { const f = new Fail(\"x\"); f.cause = f; throw f; } catch (e) { console.log((e as any).message); } }",
     ] {
         let (present, _) = live(with);
         assert!(present & Construct::Cycles.bit() != 0, "{with}: {present:#x}");
@@ -673,5 +674,32 @@ fn own_to_json_is_noted_with_such_a_member_only() {
         "class F { toJSON: (() => string) | null = null; }\nconsole.log(new F().toJSON === null);\n",
     ] {
         assert!(noted(&format!("{with}{json}")), "not noted: {with}");
+    }
+}
+
+/// A method of a `Map` or a `Set` is a function value behind `stdUsed("fnMethods")`: noted when the
+/// program's own code calls `bind`, `call` or `apply` through `any`, not otherwise (#6898).
+#[test]
+fn fn_methods_is_noted_with_such_a_call_only() {
+    let noted = |src: &str| {
+        let names = after_check(src, || NOTED.with_borrow(Vec::clone));
+        names.iter().any(|n| n == super::own_json::FN_METHODS)
+    };
+    let proxy =
+        "const p: any = new Proxy({ a: 1 }, { get(t, k) { return Reflect.get(t, k); } });\n";
+    for without in [
+        "console.log(p.a);\n",
+        "console.log(p.bound());\n",
+        "console.log(\"bind\", p.bind);\n",
+        "const f = (x: number): number => x;\nconsole.log(f.call(null, 1));\n",
+    ] {
+        assert!(!noted(&format!("{proxy}{without}")), "noted: {without}");
+    }
+    for with in [
+        "console.log(p.f.bind(p)(1));\n",
+        "console.log(p.f.call(p, 1));\n",
+        "console.log(p.f.apply(p, [1]));\n",
+    ] {
+        assert!(noted(&format!("{proxy}{with}")), "not noted: {with}");
     }
 }

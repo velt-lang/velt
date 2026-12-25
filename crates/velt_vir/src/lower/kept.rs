@@ -211,6 +211,7 @@ impl KeptLowering {
         cx.prelude_defs = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
+        cx.known_calls = None;
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
@@ -327,6 +328,10 @@ impl Cx<'_> {
             hir::Def::Fn(f) => files.contains(&f.span.file),
             _ => false,
         };
+        let edited_constant = |d: DefId| match hir.def(d) {
+            hir::Def::Global(g) => files.contains(&g.span.file),
+            _ => false,
+        };
         // Built from everything else: the function tables and the function releasing the
         // static atomics. (`velt_main` is not built again: what it depends on, whether a task
         // is pinned, is checked to stay as it was.)
@@ -346,7 +351,8 @@ impl Cx<'_> {
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
                 work_def(w).is_some_and(|d| edited(d) || holds.contains(&id.0))
-                    || matches!(w, Work::ModuleInit(..))
+                    || matches!(w, Work::ModuleInit(..) | Work::ModuleSlot(_))
+                    || matches!(w, Work::Constant(d) if edited_constant(*d))
             })
             .map(|(w, &id)| (id, w.clone()))
             .collect();
@@ -370,6 +376,9 @@ impl Cx<'_> {
         let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
         let facts = self.facts.clone();
+        // A table may be another now, whose elements' code reads them where they stand; that code
+        // is in one of `files` too.
+        self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
         let asked = self.forget_answers(files, literals);
