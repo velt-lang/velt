@@ -2,12 +2,11 @@
 //! `abstract readonly name: string` (or an abstract `get name()`), `count = 3` for `abstract
 //! count: number` (its getter and setter), `run: () => i64 = …` for `abstract run(): i64`. The
 //! class gets methods reading, writing or calling the field, which fill the abstract members'
-//! vtable slots.
+//! vtable slots. So does a field in the place of a method with a body (`method_fields`).
 
 use velt_common::{Diagnostic, Span};
 
 use super::abstracts::implements_abstract;
-use super::forwarders::{synth_method, Host, Target};
 use super::getters::{field_getter, field_setter};
 use super::hidden_accessors;
 use super::lookup::{lookup_method, Found};
@@ -15,7 +14,8 @@ use crate::ctx::Ctx;
 use crate::defs::{member_key, MethodRef};
 use crate::hir::{DefId, TyId, TyKind};
 
-/// The abstract members class `d` implements with fields: (method key, field index).
+/// The abstract members class `d` implements with fields, and the inherited ones its fields take
+/// the place of: (method key, field index).
 pub(super) fn field_impls(cx: &Ctx, d: DefId) -> Vec<(String, usize)> {
     let Some(a) = cx.adt(d) else { return vec![] };
     let mut out = vec![];
@@ -23,7 +23,10 @@ pub(super) fn field_impls(cx: &Ctx, d: DefId) -> Vec<(String, usize)> {
         for setter in [false, true] {
             let key = member_key(&f.name, setter);
             let own = a.methods.get(&key).is_some_and(|m| !m.is_static);
-            if !own && (implements_abstract(cx, d, &key) || hidden_accessors::hides(cx, d, &key)) {
+            let fills = implements_abstract(cx, d, &key)
+                || hidden_accessors::hides(cx, d, &key)
+                || super::method_fields::replaces(cx, d, i, &key);
+            if !own && fills {
                 out.push((key, i));
             }
         }
@@ -76,36 +79,7 @@ pub(super) fn field_methods(cx: &mut Ctx, d: DefId) -> Vec<(String, DefId)> {
             mismatch(cx, fty, want, &fname, fspan, "property")
                 .then(|| field_getter(cx, d, self_ty, i, fty))
         } else {
-            let params: Vec<_> = (params.into_iter())
-                .map(|mut p| {
-                    p.ty = cx.subst(p.ty, &args);
-                    p
-                })
-                .collect();
-            let ret = cx.subst(ret, &args);
-            let pts: Vec<TyId> = params.iter().map(|p| p.ty).collect();
-            let ok = match cx.ty.kind(fty).clone() {
-                TyKind::FnPtr {
-                    params: fp,
-                    ret: fr,
-                    ..
-                } => cx.same_tys(&fp, &pts) && cx.same_ty(fr, ret),
-                _ => false,
-            };
-            if !ok {
-                method_mismatch(cx, &fname, fspan);
-            }
-            ok.then(|| {
-                let qual = cx.adt(d).expect("ICE: adt").qual_name.clone();
-                let host = Host::adt(cx, d);
-                let target = Target::Field {
-                    index: i as u32,
-                    fn_ty: fty,
-                    this: None,
-                };
-                let name = format!("{qual}.{fname}");
-                synth_method(cx, &host, self_ty, name, params, ret, false, target)
-            })
+            super::method_fields::method(cx, d, self_ty, i, &base)
         };
         let Some(def) = def else {
             reported.push(i);
@@ -139,16 +113,4 @@ fn mismatch(cx: &mut Ctx, ty: TyId, want: TyId, name: &str, span: Span, what: &s
         span,
     ));
     false
-}
-
-fn method_mismatch(cx: &mut Ctx, name: &str, span: Span) {
-    cx.error(
-        Diagnostic::error(
-            format!("field `{name}` does not have the type of the abstract method it implements (TypeScript's TS2416)"),
-            span,
-        )
-        .with_note(format!(
-            "declare its function type, with the method's parameters and result (`{name}: (…) => T = …`)"
-        )),
-    );
 }

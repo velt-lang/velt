@@ -394,6 +394,9 @@ impl FnCx<'_, '_> {
                 .with_note(format!("read it as a property: `.{}`", prop.name)),
             );
         }
+        if let Some(f) = self.field_called_as_typed(&recv, &r, prop, args, span) {
+            return self.call_value(f, args, span);
+        }
         match r {
             Resolved::Def {
                 def,
