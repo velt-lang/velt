@@ -55,7 +55,13 @@ impl FnCx<'_, '_> {
             && matches!(self.cx.ty.kind(exp), TyKind::Dyn(..))
             && (self.cx.generator_result(exp))
                 .is_some_and(|(_, to)| to.len() == 2 && to[1] == never && to[0] == args[0]);
-        if !takes || !self.cx.any_call_report(h.span, args[1], Some(never)) {
+        // While bodies are checked a report of an `any` can't tell the program's own from one a call
+        // through `any` threw, and has the program checked again (`throws::any_calls`): not of a
+        // generator that says it throws nothing else.
+        if !takes
+            || !(self.cx.throws_only_any_calls(&h)
+                || self.cx.any_call_report(h.span, args[1], Some(never)))
+        {
             return Err(h);
         }
         let hook = match Some(d) == self.cx.async_generator_class() {

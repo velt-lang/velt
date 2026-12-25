@@ -88,7 +88,6 @@ impl FnCx<'_, '_> {
         let value = match self.cx.is_method_iface(m) {
             true => {
                 self.cx.note_dyn_object_target(m);
-                self.note_dynamic_member(m, span);
                 self.intrinsic(Intrinsic::AnyTo, vec![share], u, span)
             }
             false => self.cast_dynamic(share, m),

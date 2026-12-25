@@ -159,10 +159,7 @@ impl FnLower<'_, '_> {
             self.fn_changed_check(&st, k);
         }
         match key {
-            Some(k) => {
-                self.throw_proto_key(before, k, after);
-                self.panic_with_key(before, k, after);
-            }
+            Some(k) => self.panic_with_key(before, k, after),
             None => self.panic_msg(&format!("{before}{after}")),
         }
         self.terminate(Terminator::Unreachable);
