@@ -81,42 +81,36 @@ macro_rules! lists {
 
             /// Adds these to the lists of `cx`, with what `children` noted at the places where they
             /// were checked.
-            fn write_out(self, children: Vec<Node>, cx: &mut Ctx) {
-                let mut rest = Rest {
-                    $($name: self.$name.into_iter(),)*
-                    fns: self.made.fns.into_iter(),
-                    consts: self.made.consts.into_iter(),
-                    values: self.made.values.into_iter(),
-                    reported: self.made.reported.into_iter(),
-                };
-                let mut ide = self.ide.unwrap_or_default();
-                if let Some(r) = cx.ide.as_mut() {
+            fn write_out(mut self, children: Vec<Node>, cx: &mut Ctx) {
+                if let (Some(r), Some(ide)) = (cx.ide.as_mut(), self.ide.as_mut()) {
                     r.refs.append(&mut ide.refs);
                     r.types.append(&mut ide.types);
                     r.scopes.append(&mut ide.scopes);
                 }
+                cx.made.add(&self.made);
+                if children.is_empty() {
+                    // Most note a few things and check nothing else.
+                    $(if !self.$name.is_empty() {
+                        cx.$($at).+.append(&mut self.$name);
+                    })*
+                    return;
+                }
+                let mut rest = Rest {
+                    $($name: self.$name.into_iter(),)*
+                };
                 let mut from = Lens::default();
                 for c in children {
                     $(cx.$($at).+.extend(rest.$name.by_ref().take(c.at.$name - from.$name));)*
-                    cx.made.fns.extend(rest.fns.by_ref().take(c.at.made.fns - from.made.fns));
                     from = c.at;
                     c.write_out(cx);
                 }
                 $(cx.$($at).+.extend(rest.$name);)*
-                cx.made.fns.extend(rest.fns);
-                cx.made.consts.extend(rest.consts);
-                cx.made.values.extend(rest.values);
-                cx.made.reported.extend(rest.reported);
             }
         }
 
         /// What [`Lists::write_out`] has not written yet.
         struct Rest {
             $($name: std::vec::IntoIter<$of>,)*
-            fns: std::vec::IntoIter<DefId>,
-            consts: std::vec::IntoIter<DefId>,
-            values: std::vec::IntoIter<DefId>,
-            reported: std::vec::IntoIter<DefId>,
         }
 
         impl Lens {
@@ -131,7 +125,7 @@ macro_rules! lists {
                 }
             }
 
-            fn of(l: &Lists) -> Lens {
+            pub(super) fn of(l: &Lists) -> Lens {
                 Lens {
                     $($name: l.$name.len(),)*
                     made: l.made.lens(),
@@ -345,8 +339,9 @@ impl Node {
     /// `f` of each body and constant in it (itself too), with where its notes start and end when
     /// the outermost node is written out from `at` on.
     pub(super) fn places(&self, at: Lens, f: &mut dyn FnMut(&Node, Lens, Lens)) {
-        let mut before = Lens::default();
+        let (mut before, own) = (Lens::default(), Lens::of(&self.lists));
         for c in &self.children {
+            debug_assert!(c.at.cut(own) == c.at, "a check stands within the lists");
             c.places(at.plus(c.at).plus(before), f);
             before = before.plus(c.len());
         }

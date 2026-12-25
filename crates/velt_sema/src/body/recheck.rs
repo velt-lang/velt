@@ -441,8 +441,8 @@ pub(crate) fn leave_undone(cx: &mut Ctx) {
 
 /// The check that [`enter`] began is done: its notes go to the one around it, or into the lists.
 fn leave(cx: &mut Ctx, mut of: Of) {
-    let frame = cx.rechecks.pop().unwrap_or_default();
-    for d in frame.reuse {
+    let mut frame = cx.rechecks.pop().unwrap_or_default();
+    for d in std::mem::take(&mut frame.reuse) {
         drop_orphan(cx, d);
     }
     if let Of::Body(_, c) | Of::Global(_, c) = &mut of {
@@ -454,6 +454,7 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         _ => frame.open.is_some_and(|at| at < frame.at),
     };
     let lists = Lists::take(cx);
+    cut_children(&mut frame.children, Lens::of(&lists));
     frame.saved.put(cx);
     let node = Node {
         at: Lens::now(cx),
@@ -473,14 +474,20 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         }
     }
     if !matches!(node.of, Of::Once) || !node.is_empty() {
-        // A trial cut the lists shorter than they were at an earlier one (`diags.truncate`).
-        for n in outer.children.iter_mut().rev() {
-            match n.at.cut(node.at) {
-                at if at == n.at => break,
-                at => n.at = at,
-            }
-        }
+        cut_children(&mut outer.children, node.at);
         outer.children.push(node);
+    }
+}
+
+/// The lists that `children` stand in are `to` long now: a trial cut them shorter than they were when
+/// it had one of these checked (`diags.truncate`), which stands at the end then. Those before one
+/// that lies within lie within too.
+fn cut_children(children: &mut [Node], to: Lens) {
+    for n in children.iter_mut().rev() {
+        match n.at.cut(to) {
+            at if at == n.at => break,
+            at => n.at = at,
+        }
     }
 }
 
