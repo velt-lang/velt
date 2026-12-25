@@ -43,6 +43,7 @@ static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
 static RELATED: AtomicU64 = AtomicU64::new(0);
 static VIEW_COPY_STEPS: AtomicU64 = AtomicU64::new(0);
+static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
 static CLASS_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
@@ -274,6 +275,7 @@ pub struct CheckWork {
     pub type_spelling: u64,
     /// Types compared to find the copies a view sees (`object_copies::view_spreads`).
     pub view_copy_steps: u64,
+    pub alike_types: u64,
     /// Definitions looked at to find the classes that extend one
     /// (`ownership::local_async::types`).
     pub class_steps: u64,
@@ -307,6 +309,7 @@ pub fn check_work() -> CheckWork {
         element_flow_steps: ELEMENT_FLOW_STEPS.load(Ordering::Relaxed),
         type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
         view_copy_steps: VIEW_COPY_STEPS.load(Ordering::Relaxed),
+        alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
         class_steps: CLASS_STEPS.load(Ordering::Relaxed),
     }
 }
