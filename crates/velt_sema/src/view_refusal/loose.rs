@@ -4,7 +4,7 @@
 //! `any` would stop the program, and the cast would be a copy, whose writes are lost. Such a property
 //! is an `any` instead, which takes anything.
 //!
-//! The writes are those through an `any`, by the property's name, and those to a field of a type that
+//! The writes are those through an `any`, by the property's name where the object may get to them, and those to a field of a type that
 //! dynamic values are converted to, of an object that is told from a copy. They are known once the
 //! bodies are checked: the next round assumes the properties, by their values' spans
 //! (`crate::rounds`, `Assumed::loose`).
@@ -15,11 +15,13 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::{Known, Write};
+use crate::any_iface_sites::std_def;
 use crate::body::lazy_std::Assumed;
 use crate::body::narrow::nothing_word;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::{self, ExprKind as H, TyId, TyKind};
+use crate::defs::DefInfo;
+use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 use crate::object_copies::holders::{Held, Holders};
 
 /// A property of an object literal held as an `any`.
@@ -33,8 +35,19 @@ pub(crate) struct Property {
     pub(crate) of: TyId,
 }
 
+/// A value written through an `any` to the member `name`.
+#[derive(Clone)]
+pub(crate) struct Put {
+    pub(crate) name: String,
+    /// `None`: `null` or `undefined`.
+    pub(crate) ty: Option<TyId>,
+    /// The name's.
+    pub(crate) span: Span,
+}
+
 crate::units::codec::structs! {
     Property { span, name, ty, of }
+    Put { name, ty, span }
 }
 
 /// Where the value of a property is: `{ name: value }`, or `{ name }`.
@@ -84,9 +97,12 @@ impl FnCx<'_, '_> {
             return;
         }
         let name = match &target.kind {
-            ast::ExprKind::Member { prop, .. } => &prop.name,
+            ast::ExprKind::Member { prop, .. } => prop.clone(),
             ast::ExprKind::Index { index, .. } => match &index.kind {
-                ast::ExprKind::Lit(ast::Lit::Str(name)) => name,
+                ast::ExprKind::Lit(ast::Lit::Str(name)) => ast::Ident {
+                    name: name.clone(),
+                    span: index.span,
+                },
                 _ => return,
             },
             ast::ExprKind::Paren(inner) => return self.note_loose_write(inner, value, v),
@@ -100,7 +116,11 @@ impl FnCx<'_, '_> {
         if ty.is_some_and(|t| self.cx.dynamic(t).is_some() || self.cx.ty.is_bottom(t)) {
             return;
         }
-        self.cx.object_impls.views.put.push((name.clone(), ty));
+        self.cx.object_impls.views.put.push(Put {
+            name: name.name.clone(),
+            ty,
+            span: name.span,
+        });
     }
 }
 
@@ -122,16 +142,19 @@ impl Ctx<'_> {
         // go (`Ctx::given_pairs`): only what surely stops the program is worth it there.
         let views = &self.object_impls.views;
         let shifting = views.deletes || views.unknown_keys;
-        for (name, v) in &put {
-            for p in named.get(name.as_str()).into_iter().flatten() {
-                if !new.contains(&p.span)
-                    && !self.holds_put(p.ty, *v)
-                    && (!shifting || self.never_holds(p.ty, *v))
+        // The writes that don't fit, each with the property.
+        let mut misfits: Vec<(&Property, &Put)> = vec![];
+        for w in &put {
+            for p in named.get(w.name.as_str()).into_iter().flatten() {
+                if !self.holds_put(p.ty, w.ty)
+                    && (!shifting || self.never_holds(p.ty, w.ty))
+                    && !self.read_by_interface(p)
                 {
-                    new.push(p.span);
+                    misfits.push((p, w));
                 }
             }
         }
+        self.reached_by_writes(&misfits, &mut new);
         self.loose_through_types(&named, &mut new);
         new.retain(|s| !assumed.loose.contains(s));
         assumed.loose.extend(&new);
@@ -139,6 +162,43 @@ impl Ctx<'_> {
             .loose
             .sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
         !new.is_empty()
+    }
+
+    /// The properties of `misfits` whose write may be of their object: another object with a property
+    /// of that name keeps its type, which is far cheaper to read once it is cast back
+    /// (`crate::element_flow`).
+    fn reached_by_writes(&mut self, misfits: &[(&Property, &Put)], new: &mut Vec<Span>) {
+        let def = |cx: &Self, p: &Property| match *cx.ty.kind(p.of) {
+            TyKind::Adt(d, _) => Some(d),
+            _ => None,
+        };
+        let mut types: Vec<DefId> = (misfits.iter()).filter_map(|(p, _)| def(self, p)).collect();
+        types.sort_unstable();
+        types.dedup();
+        if types.is_empty() {
+            return;
+        }
+        let writes: Vec<crate::object_copies::Write> = (misfits.iter())
+            .map(|(_, w)| crate::object_copies::Write {
+                ty: None,
+                name: w.name.clone(),
+                span: w.span,
+                dynamic: true,
+                checkable: false,
+                view: false,
+                iface: None,
+                holder: None,
+            })
+            .collect();
+        let refs: Vec<_> = writes.iter().collect();
+        let reached = crate::element_flow::held_written(self, &types, &refs);
+        for (p, w) in misfits {
+            let at = def(self, p).and_then(|d| types.binary_search(&d).ok());
+            let hit = at.is_some_and(|i| reached[i].iter().any(|x| x.span == w.span));
+            if hit && !new.contains(&p.span) {
+                new.push(p.span);
+            }
+        }
     }
 
     /// The properties written through a type their object is converted to (module docs).
@@ -171,6 +231,7 @@ impl Ctx<'_> {
             };
             for p in named.get(name.as_str()).into_iter().flatten() {
                 if new.contains(&p.span)
+                    || self.read_by_interface(p)
                     || self.dynamic(value).is_some()
                     || self.holds_put(p.ty, Some(value))
                 {
@@ -197,6 +258,23 @@ impl Ctx<'_> {
         let mut is = |cx: &mut Ctx, x: TyId| x == t || cx.one_type(x, t);
         let views = &self.object_impls.views;
         views.generic || (views.converted().into_iter()).any(|x| holders.holds(self, x, &mut is))
+    }
+
+    /// Has an interface with methods that the literal of `p` may implement a field of that name? Its
+    /// getter would convert what a property that holds anything has at each read, which refuses
+    /// programs that write into it; and the write by that name may be of another object.
+    fn read_by_interface(&self, p: &Property) -> bool {
+        let has = |name: &str| self.has_field(p.of, name);
+        self.info.iter().enumerate().any(|(i, info)| {
+            let DefInfo::Iface(x) = info else {
+                return false;
+            };
+            !x.methods.is_empty()
+                && x.fields.iter().any(|f| f.name == p.name)
+                && x.fields.iter().all(|f| f.optional || has(&f.name))
+                && x.methods.iter().all(|m| has(&m.name))
+                && !std_def(self, DefId(i as u32))
+        })
     }
 
     /// Does a property of type `have` hold a value of type `v` (`None`: `null` or `undefined`) as it

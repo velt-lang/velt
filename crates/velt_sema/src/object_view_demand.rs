@@ -20,7 +20,7 @@ use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
 use crate::object_copies::{holders::Holders, related};
-use crate::view_refusal::loose::Property;
+use crate::view_refusal::loose::{Property, Put};
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -50,11 +50,11 @@ pub(crate) struct Views {
     /// (`crate::deleted_props`).
     pub deleted: Vec<(Option<TyId>, String)>,
     pub absent: Vec<String>,
-    /// The properties of object literals held as an `any`, and what is written through an `any`, by
-    /// name (`None`: `null` or `undefined`); and the properties that hold anything, by their
+    /// The properties of object literals held as an `any`, what is written through an
+    /// `any`, and the properties that hold anything, by their
     /// values' spans (`crate::view_refusal::loose`).
     pub properties: Vec<Property>,
-    pub put: Vec<(String, Option<TyId>)>,
+    pub put: Vec<Put>,
     pub loose: Vec<Span>,
     /// The program writes, through an `any`, a key known only at run time, other than the index
     /// of an array's element (`o.list[i] = v`, `FnCx::is_element_index`): it may be any field.
