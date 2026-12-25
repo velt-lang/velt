@@ -177,9 +177,13 @@ struct Run<'d> {
     background: HashMap<String, Background>,
 }
 
-/// `case`, with each warm version also built cold and compared (`VELT_DEV_VERIFY=1`).
-fn run_case(case: &Path, mode: Mode) -> Result<(), String> {
-    let log = run_case_with(case, mode, &[], &[("VELT_DEV_VERIFY", "1")])?;
+/// `case`, with each warm version also built cold and compared (`VELT_DEV_VERIFY=1`), and the
+/// build cache in `cache`. In a cache other tests use too, one of them may store prebuilt code of
+/// std between the warm build and the cold one, which then takes it: two versions that differ.
+fn run_case(case: &Path, mode: Mode, cache: &Path) -> Result<(), String> {
+    let cache = cache.to_str().expect("a UTF-8 temporary directory");
+    let env = [("VELT_DEV_VERIFY", "1"), ("VELT_BUILD_CACHE", cache)];
+    let log = run_case_with(case, mode, &[], &env)?;
     match log.lines().find(|l| l.contains("is not the cold one")) {
         Some(line) => Err(format!("{}: {line}", case.display())),
         None => Ok(()),
@@ -500,6 +504,8 @@ fn reload_golden(name: &str) {
     }
     let case = root().join("tests/reload").join(name);
     let mut failures = vec![];
+    // One cache for both modes, which run one after the other.
+    let cache = TestDir::new();
     for mode in [Mode::Jit, Mode::Exe] {
         if let Some((.., issue)) = KNOWN_FAILING
             .iter()
@@ -508,7 +514,7 @@ fn reload_golden(name: &str) {
             println!("reload: {name} {mode:?} skipped here, known to fail ({issue})");
             continue;
         }
-        if let Err(msg) = run_case(&case, mode) {
+        if let Err(msg) = run_case(&case, mode, cache.path()) {
             failures.push(format!("{name} {mode:?}: {msg}"));
         }
     }
