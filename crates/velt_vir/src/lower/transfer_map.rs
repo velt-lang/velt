@@ -103,23 +103,17 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `f` transfers a value of type `ty` that the program gives its own `spawn`: a function value
-    /// is a copy there by design.
+    /// `f` transfers a value of type `ty` that the program gives its own `spawn`. The task works on
+    /// a copy of it, as documented, and so do the plain functions in it: a change one makes is
+    /// the copy's. Not where the type holds an `any` or `unknown`: that hides the function, from
+    /// the reader too, and a change lost that way is reported (glue/closure_left.rs).
     pub(in crate::lower) fn xfer_given(
         &mut self,
         ty: velt_sema::hir::TyId,
         f: impl FnOnce(&mut Self),
     ) {
-        use velt_sema::hir::TyKind;
-        let mut inner = ty;
-        while let TyKind::Option(x, _) = self.cx.kind(inner) {
-            inner = x;
-        }
-        let function = matches!(
-            self.cx.kind(inner),
-            TyKind::FnPtr { .. } | TyKind::Closure(_)
-        );
-        if !function || self.in_std() || !self.has_xfer() {
+        let ty = self.sub(ty);
+        if self.in_std() || !self.has_xfer() || !self.cx.reaches_fn(ty) || self.cx.holds_any(ty) {
             return f(self);
         }
         _ = hooks::xfer_spawned(self, Construct::Transfer, ty::U8::arg(cint(1, Ty::U8))).emit(self);
