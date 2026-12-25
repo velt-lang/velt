@@ -167,11 +167,16 @@ pub struct Session {
     /// `velt dev`: keep the check of the program (`velt_sema::KeptCheck`, in [`Session::kept`]),
     /// when it can be kept (dev-warm-front-end.md step 3, "C2").
     pub keep_check: bool,
+    /// With it: the kept check keeps its finished program too, over which a reload checks the edited
+    /// functions alone (`velt_sema::CheckOptions::keep_finished`).
+    pub keep_finished: bool,
     /// The room for edits a warm reload's load fits the program's files into (`compile_for_jit_warm`);
     /// without it a build that keeps its check makes new room (velt_loader `EditRoom`).
     pub edit_room: Option<loader::EditRoom>,
     /// The kept check of the last build, owning the program's parsed modules.
     pub kept: Option<velt_sema::KeptCheck>,
+    /// What the kept check says of the last reload (`velt_sema::KeptCheck::checked_alone`).
+    pub checked_alone: Option<Result<(), String>>,
     /// Why a warm reload (`compile_for_jit_warm`) needs the cold front end.
     pub warm_refused: Option<String>,
     /// `velt dev`: keep the lowering of a JIT build ([`Session::kept_lowering`]).

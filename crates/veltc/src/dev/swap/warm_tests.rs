@@ -11,6 +11,7 @@ use crate::driver::{self, BuildOptions, Session};
 
 use super::warm_harness::{mutate, Rng};
 
+mod alone;
 mod bodies;
 mod c_constants;
 mod differential;

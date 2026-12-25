@@ -85,6 +85,7 @@ fn warm_inner(
             check_only: false,
             make_std_known: false,
             entry_world: false,
+            keep_finished: false,
         };
         if !crate::native::c_inputs_hold(kept.c_inputs()) {
             sess.warm_refused = Some("a C header changed".into());
@@ -117,6 +118,7 @@ fn warm_inner(
             sess.diagnostics.truncate(said);
             found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, false);
         }
+        sess.checked_alone = kept.checked_alone();
         match found {
             Fast::Checked(checked, edited_files, edited) => {
                 sess.record("sema (warm)", t);

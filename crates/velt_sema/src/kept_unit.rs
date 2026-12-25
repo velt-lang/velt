@@ -206,11 +206,10 @@ pub(crate) fn replace(
     was: &Was,
 ) -> Result<Program, String> {
     let kept = program.defs.len();
-    if !done.object_impls.widen.widened.is_empty()
-        || done.objects.layouts.families.values().any(|f| f.used)
-    {
-        return Err("the program widens object layouts".into());
+    if !facts::same_layouts(cx, done) {
+        return Err("the edit widens another object layout".into());
     }
+    let places = done.for_reload.places.clone();
     // Their text is in the bodies that ask for it, printed when the whole program is finished.
     if !cx.gpu.marked.is_empty() {
         return Err("the program has code for the graphics card".into());
@@ -249,6 +248,9 @@ pub(crate) fn replace(
     for i in ids {
         if let Some(g) = cx.global(DefId(i as u32)) {
             let mut init = g.init.clone();
+            if let (Some(p), Some(e)) = (&places, &mut init) {
+                crate::visit::expr(e, &mut p.renumber(&cx.ty));
+            }
             (init.iter_mut()).for_each(|e| cx.erase_expr(e));
             match (&mut out.defs[i], init) {
                 (Def::Global(g), Some(e)) if same_value(&g.init, &e) => g.init = e,
@@ -260,6 +262,9 @@ pub(crate) fn replace(
         let Some(Def::Fn(mut f)) = cx.defs[i].clone() else {
             return Err("a function the edit left without a body".into());
         };
+        if let Some(p) = &places {
+            crate::visit::block(&mut f.body.block, &mut p.renumber(&cx.ty));
+        }
         cx.erase_fn(&mut f);
         match i < kept {
             true => out.defs[i] = Def::Fn(f),

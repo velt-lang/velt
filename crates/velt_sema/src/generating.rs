@@ -65,7 +65,7 @@ pub fn check_generating_kept(
         generate,
     };
     on_sema_thread(|budget| {
-        let _request = crate::kept::request(modules);
+        let _request = crate::kept::request(modules, opts.keep_finished);
         let out = check_on_current_thread(modules, root, opts, &[], Some(args), load, budget);
         (out, crate::kept::take())
     })

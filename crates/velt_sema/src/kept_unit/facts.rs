@@ -232,6 +232,15 @@ fn into<K: Hash + Eq + Clone, V: Clone>(
     to.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
 }
 
+/// Are the object types widened (`crate::layout_merge`) those of the kept program?
+pub(super) fn same_layouts(cx: &Ctx, done: &Ctx) -> bool {
+    let used = |c: &Ctx| -> std::collections::BTreeSet<DefId> {
+        let families = c.objects.layouts.families.iter();
+        families.filter(|f| f.1.used).map(|f| *f.0).collect()
+    };
+    used(cx) == used(done) && cx.object_impls.widen.widened == done.object_impls.widen.widened
+}
+
 /// Every function's parameters taken as `before` has them, as a cold check of the bodies reads them:
 /// how they are passed is found after all bodies. What they were found to be, to set again
 /// ([`set_modes`]); the `edited` functions start from `before` as a whole.

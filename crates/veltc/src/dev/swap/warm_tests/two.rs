@@ -8,8 +8,11 @@ fn one_program_as_another() {
     let read = |p: &str| std::fs::read_to_string(p).expect("a file");
     let a = read(&std::env::var("VELT_WARM_A").expect("VELT_WARM_A"));
     let mut d = Differential::start(&[("main.velt", &a)]).expect("the program builds");
-    for b in std::env::var("VELT_WARM_B").expect("VELT_WARM_B").split(':') {
+    for b in std::env::var("VELT_WARM_B")
+        .expect("VELT_WARM_B")
+        .split(':')
+    {
         let out = d.reload(&[("main.velt", &read(b))]);
-        eprintln!("{b}: {out:?}, whole {:?}", d.whole);
+        eprintln!("{b}: {out:?}, alone {:?}, whole {:?}", d.alone, d.whole);
     }
 }
