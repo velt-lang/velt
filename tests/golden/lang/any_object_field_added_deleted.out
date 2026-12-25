@@ -1,0 +1,8 @@
+{ n: 4 } false { tag: 'c', n: 9 }
+[ { n: 2 }, { n: 4 } ] [{"n":2},{"n":4}]
+{ n: 3, tag: 'new' } new [ 'n', 'tag' ]
+{ n: 4 } undefined false [ 'n' ]
+{ n: 4, tag: 'again' } again
+any
+{ n: 4 } true {"n":4}
+{ in: { n: 6, tag: 'deep' } }
