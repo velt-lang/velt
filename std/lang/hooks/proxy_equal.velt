@@ -63,6 +63,11 @@ export function deepEqProxy(a: any, b: any, deep: bool): bool {
   return true;
 }
 
+/** The target of the proxy `v` is, through proxies of proxies; `v` itself where it is none. */
+export function proxyTargetOf(v: any): any {
+  return v instanceof Proxy ? proxyTargetOf(v[PROXY_TARGET]()) : v;
+}
+
 /**
  * What stands for the prototype of `v`, or of the target of the proxy `v` is, through proxies of
  * proxies: its runtime type (`kind|repr|name`, as `equalDynamic` compares), an array's and an
