@@ -1,5 +1,6 @@
 //! The debug pipeline ([`crate::OptLevel::None`]).
 
+use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
 use crate::{dead_funcs, inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings};
@@ -44,19 +45,52 @@ pub(crate) fn debug_passes(program: &mut vir::Program, which: Vec<usize>, t: &mu
     per_thread.iter().for_each(|thread| t.add(thread));
 }
 
+/// What functions without a body here call or take the address of: functions kept from an earlier
+/// build, whose code is there already. By symbol, as functions are renumbered.
+#[derive(Clone, Debug, Default)]
+pub struct KeptCalls(pub FxHashMap<String, Vec<String>>);
+
+impl KeptCalls {
+    /// The callees of each function of `program`, by index; empty for one that isn't kept.
+    pub(crate) fn by_index(&self, program: &vir::Program) -> Vec<Vec<usize>> {
+        if self.0.is_empty() {
+            return vec![];
+        }
+        let at: FxHashMap<&str, usize> = (program.funcs.iter().enumerate())
+            .map(|(i, f)| (f.symbol.as_str(), i))
+            .collect();
+        (program.funcs.iter())
+            .map(|f| {
+                let calls = self.0.get(&f.symbol).into_iter().flatten();
+                calls.filter_map(|c| at.get(c.as_str()).copied()).collect()
+            })
+            .collect()
+    }
+
+    /// Does a kept function that `program` has call `symbol`?
+    pub(crate) fn call(&self, program: &vir::Program, symbol: &str) -> bool {
+        !self.0.is_empty()
+            && (program.funcs.iter())
+                .filter_map(|f| self.0.get(&f.symbol))
+                .any(|calls| calls.iter().any(|c| c == symbol))
+    }
+}
+
 /// The debug pipeline ([`crate::OptLevel::None`]) over `program`, and which functions it inlined into
 /// which, by symbol: (caller, the functions inlined into it). A caller's code then depends on what
-/// theirs does. One can come twice.
+/// theirs does. One can come twice. What the functions of `kept` call stays in the program, and the
+/// allocator's wrappers are made where they call them (`heap_calls`).
 pub fn optimize_debug_noting(
     program: &mut vir::Program,
+    kept: &KeptCalls,
     t: &mut PassTimings,
 ) -> Vec<(String, Vec<String>)> {
     let mut inlined = optimize_debug(program, t);
     let mut names = inlined.named(&program.funcs);
-    inlined = crate::finish(program, false, t);
+    inlined = crate::finish(program, false, kept, t);
     names.extend(inlined.named(&program.funcs));
     // The functions are renumbered here.
-    t.time("dead_funcs", || dead_funcs::run(program));
+    t.time("dead_funcs", || dead_funcs::run_keeping(program, kept));
     names
 }
 

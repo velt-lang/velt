@@ -531,7 +531,8 @@ fn a_debug_build_says_what_it_inlined() {
     ));
     pb.add(caller_named("none", &[big], 1, Linkage::Export));
     let mut p = pb.finish();
-    let noted = crate::optimize_debug_noting(&mut p, &mut crate::PassTimings::new());
+    let noted =
+        crate::optimize_debug_noting(&mut p, &Default::default(), &mut crate::PassTimings::new());
     let into = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     let both = into(&["_V3stdP1aN5other", "_V3stdP1aN4leaf"]);
     assert_eq!(noted, [("both".to_string(), both)]);
