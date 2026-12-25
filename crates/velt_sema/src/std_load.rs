@@ -85,7 +85,6 @@ pub fn iteration_module(path: &str) -> bool {
     [
         iter_helpers::CLASS_MODULE,
         iter_helpers::MODULE,
-        iter_helpers::THROWING,
         iter_helpers::SLICES,
         velt_common::std_module!(lang_hooks_range_iter),
         for_any::MODULE,

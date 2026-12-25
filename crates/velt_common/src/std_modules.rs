@@ -244,7 +244,6 @@ table! {
     lang_map => "lang/map",
     lang_map_iterator_helper => "lang/map/iterator_helper",
     lang_map_iterator_helpers => "lang/map/iterator_helpers",
-    lang_map_iterator_helpers_throwing => "lang/map/iterator_helpers_throwing",
     lang_map_iterator_slices => "lang/map/iterator_slices",
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",

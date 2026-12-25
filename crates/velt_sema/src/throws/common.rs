@@ -279,7 +279,7 @@ impl Ctx<'_> {
 
     /// With `sets`: what the body of `d` throws beside what calls through values may (the common
     /// type): its own `throw`s and those of the functions it calls, up to their written clauses.
-    pub(super) fn certain_error(&mut self, d: DefId) -> Option<TyId> {
+    pub(crate) fn certain_error(&mut self, d: DefId) -> Option<TyId> {
         let srcs = self.fn_info(d).throw_srcs.clone();
         self.certain_of(&srcs, &mut FxHashSet::from_iter([d]))
     }

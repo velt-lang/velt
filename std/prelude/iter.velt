@@ -8,7 +8,6 @@
 // narrowing gives `T | undefined`); std's iterators and generators write it out, as JS's do.
 
 import {
-  generatorClosing,
   generatorDispose,
   generatorResume,
   generatorResumeWith,
@@ -17,13 +16,12 @@ import {
   generatorValue,
   share,
 } from "velt/lang/intrinsics";
-import { GENERATOR_RETURN_VALUE, INSPECT } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE } from "velt/lang/hooks/keys";
 import { iteratorCursor } from "velt/lang/map/cursor";
 import { entryWalk } from "velt/lang/map/walk";
 import { ArrayKeys } from "velt/lang/array/keys";
 import { Thrown, thrownError } from "velt/lang/hooks/thrown";
 import { iteratorDone } from "velt/lang/iterator/done";
-import { endUncaught } from "velt/lang/iterator/uncaught";
 
 /**
  * One step of an iterator: `{ value, done: false }` for the next value, `{ done: true }` once it
@@ -275,139 +273,3 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
 /** `generatorReturn`'s results: closed, ended by a `return` in a `finally`, or running. */
 const RETURN_RETURNED: u32 = 1;
 const RETURN_RUNNING: u32 = 2;
-
-// A generator as one of a wider error type (`Generator<T, E>` where a `Generator<T, F>` is
-// expected, `F` allowing every `E`): its results are laid out by the error type, so the compiler
-// passes its values through a generator of the wider type, as it widens a promise. Only what the
-// inner generator throws converts to `F`: an error a caller injects with `throw()` is not the
-// inner one's, so it leaves the wrapper as it came (`Generator.throw` rethrows it), and the inner
-// generator is closed.
-function* generatorWiden<T, E, F>(g: Generator<T, E>): Generator<T, F> {
-  if (generatorClosing()) {
-    generatorWidenClose<T, E, F>(g);
-    return;
-  }
-  try {
-    while (true) {
-      const r = generatorWidenStep<T, E, F>(g);
-      if (r.done) {
-        return;
-      }
-      yield r.value;
-    }
-  } finally {
-    // `g` may be held elsewhere: closed with this generator, not dropped with it.
-    if (generatorClosing()) {
-      generatorWidenClose<T, E, F>(g);
-    }
-  }
-}
-
-// Closes `g` (`generatorWiden`), what a `finally` block of it throws converted to `F`.
-function generatorWidenClose<T, E, F>(g: Generator<T, E>): void throws F {
-  try {
-    g.return();
-  } catch (e) {
-    throw e as F;
-  }
-}
-
-// The next result of `g` (`generatorWiden`), what it throws converted to `F`.
-function generatorWidenStep<T, E, F>(g: Generator<T, E>): IteratorResult<T> throws F {
-  try {
-    return g.next();
-  } catch (e) {
-    throw e as F;
-  }
-}
-
-// A generator that may throw what a function called through `any` does, as an iterable whose type
-// names no error (velt_sema `generator_widen.rs`): an error it throws is uncaught, as it has nowhere
-// to go. An object, not a second generator, which would cost each value twice as much.
-class EndingGenerator<T, E> implements Iterator<T>, Iterable<T>, IterableIterator<T>, IteratorObject<T> {
-  #g: Generator<T, E>;
-
-  constructor(g: Generator<T, E>) {
-    this.#g = g;
-  }
-
-  next(): IteratorResult<T> {
-    try {
-      return this.#g.next();
-    } catch (e) {
-      endUncaught<E>(e);
-    }
-  }
-
-  return(): IteratorResult<T> {
-    try {
-      return this.#g.return();
-    } catch (e) {
-      endUncaught<E>(e);
-    }
-  }
-
-  [Symbol.iterator](): Iterator<T> {
-    return this;
-  }
-
-  // It stands for the generator, and prints as Node prints one.
-  [INSPECT](): string {
-    return "Object [Generator] {}";
-  }
-}
-
-function generatorEnding<T, E>(g: Generator<T, E>): EndingGenerator<T, E> {
-  return new EndingGenerator<T, E>(g);
-}
-
-// An iterable where one that may throw more is expected (`Iterable<T, E>` as an `Iterable<T, F>`,
-// `F` allowing every `E`): a result of `next()` is laid out by the error type, so its iterators
-// pass on what the ones of `of` give, and convert what those throw.
-class WidenedIterable<T, E, F> implements Iterable<T, F> {
-  #of: Iterable<T, E>;
-
-  constructor(of: Iterable<T, E>) {
-    this.#of = of;
-  }
-
-  [Symbol.iterator](): Iterator<T, F> {
-    return new WidenedIterator<T, E, F>(this.#of[Symbol.iterator]());
-  }
-}
-
-class WidenedIterator<T, E, F> implements Iterator<T, F>, Iterable<T, F>, IterableIterator<T, F>, IteratorObject<T, F> {
-  #of: Iterator<T, E>;
-
-  constructor(of: Iterator<T, E>) {
-    this.#of = of;
-  }
-
-  next(): IteratorResult<T> throws F {
-    try {
-      return this.#of.next();
-    } catch (e) {
-      throw e as F;
-    }
-  }
-
-  return(): IteratorResult<T> throws F {
-    try {
-      return this.#of.return();
-    } catch (e) {
-      throw e as F;
-    }
-  }
-
-  [Symbol.iterator](): Iterator<T, F> {
-    return this;
-  }
-}
-
-function iterableWiden<T, E, F>(of: Iterable<T, E>): WidenedIterable<T, E, F> {
-  return new WidenedIterable<T, E, F>(of);
-}
-
-function iteratorWiden<T, E, F>(of: Iterator<T, E>): WidenedIterator<T, E, F> {
-  return new WidenedIterator<T, E, F>(of);
-}

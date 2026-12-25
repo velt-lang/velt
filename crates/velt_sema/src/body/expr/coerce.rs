@@ -368,8 +368,7 @@ impl FnCx<'_, '_> {
             };
             return Ok(self.mk(call, exp, span));
         }
-        // A generator that throws nothing as one that throws: through a generator of that type.
-        let h = match (self.promise_retype(h, exp)).or_else(|h| self.widen_generator(h, exp)) {
+        let h = match self.promise_retype(h, exp) {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
