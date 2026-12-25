@@ -26,7 +26,7 @@ use crate::lower::module_state::Access;
 use crate::lower::operand::proj;
 use crate::lower::record::{self, Say as _};
 use crate::lower::rw_calls::LockCall;
-use crate::lower::{cint, ice, FnLower};
+use crate::lower::{cint, ice, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// When a read of a `shared<T>` in its box retains the box for the statement. While the value or
@@ -490,7 +490,13 @@ impl FnLower<'_, '_> {
             _ if by_ref => (self.addr(value.clone()), Ty::Ptr),
             s => (Operand::Copy(value.clone()), s),
         };
-        let abi = self.cx.ret_abi(ret, None);
+        // The callback throws nothing (velt_sema refuses one that may), but its type may be one of
+        // functions that do: its result comes back as theirs, and an error would be uncaught.
+        let throws = match self.cx.kind(fty) {
+            TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
+            _ => None,
+        };
+        let abi = self.cx.ret_abi(ret, throws);
         let mut params = vec![Ty::Ptr, pt];
         if abi.out.is_some() {
             params.push(Ty::Ptr);
@@ -500,7 +506,12 @@ impl FnLower<'_, '_> {
             params,
             ret: abi.ret,
         };
-        let r = self.finish_call(callee, vec![env, arg], ret, None);
+        self.push_scope(ScopeKind::Uncaught);
+        let r = self.finish_call(callee, vec![env, arg], ret, throws);
+        let owned = self.scopes.pop().map(|s| s.drops).unwrap_or_default();
+        if let Some(s) = self.scopes.last_mut() {
+            s.drops.extend(owned);
+        }
         // The callback's environment, holding what it took along, is released under the lock;
         // released after it, it would race the next holder.
         if let Some((key, p)) = env_key {
