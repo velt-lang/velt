@@ -47,18 +47,20 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let never = self.cx.ty.never;
-        let throws_any = self.cx.is_generator_class(d)
+        let throws = self.cx.is_generator_class(d)
             && args.len() >= 2
-            && Some(args[1]) == self.cx.any_type()
+            && args[1] != never
             && args[2..].iter().all(|t| *t == never);
-        let takes = throws_any
+        let given = throws
             && matches!(self.cx.ty.kind(exp), TyKind::Dyn(..))
             && (self.cx.generator_result(exp))
                 .is_some_and(|(_, to)| to.len() == 2 && to[1] == never && to[0] == args[0]);
         // While bodies are checked a report of an `any` can't tell the program's own from one a call
         // through `any` threw, and has the program checked again (`throws::any_calls`): not of a
-        // generator that says it throws nothing else.
-        if !takes
+        // generator that says it throws nothing else. An error of its own (a `RangeError`) is
+        // reported where calls through `any` throw nothing yet, and noted there: with them it is
+        // one `any`, refused as well.
+        if !given
             || !(self.cx.throws_only_any_calls(&h)
                 || self.cx.any_call_report(h.span, args[1], Some(never)))
         {
