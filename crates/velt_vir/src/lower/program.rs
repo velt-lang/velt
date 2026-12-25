@@ -38,6 +38,7 @@ impl<'h> Cx<'h> {
             any_call_unions: std::cell::OnceCell::new(),
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
+            executor_object: false,
             heap_hooks: false,
             heap_checks: false,
             target: String::new(),
