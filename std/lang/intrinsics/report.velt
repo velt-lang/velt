@@ -2,7 +2,7 @@
 // `util.inspect` write them.
 
 import { intrinsic } from "./decorators";
-import type { Mut } from "./modes";
+import type { Mut, Owned } from "./modes";
 
 /**
  * What the report of `error` thrown and not caught writes after `Uncaught ` and before the
@@ -18,6 +18,14 @@ export declare function errorText<T>(error: T): string;
  */
 @intrinsic
 export declare function throwLoc(): string;
+
+/**
+ * What an uncaught `throw error` does, for code that can't throw: reports `error` with the location
+ * of the last `throw` on this thread, and ends the process with 1. Needs no task, so a program
+ * that calls it doesn't have the executor for it.
+ */
+@intrinsic
+export declare function uncaught<T>(error: Owned<T>): never;
 
 /**
  * `value` as Node's `util.inspect` writes it (`'a'`, `[ 1, 2 ]`, `{ a: 1 }`: as `console.log`
