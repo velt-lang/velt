@@ -21,6 +21,12 @@ const LITERAL_PASSES: usize = 3;
 pub(crate) fn check_bodies(cx: &mut Ctx) {
     super::lazy_std::plan(cx);
     super::added_bodies::check_bodies_from(cx, 0);
+    crate::timings::pass("expansive_types::check_early", || {
+        crate::expansive_types::check_early(cx)
+    });
+    if cx.objects.endless {
+        return;
+    }
     finish_bodies(cx, 0);
 }
 
