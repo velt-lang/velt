@@ -14,7 +14,8 @@ import type { Copied } from "./modes";
 export declare unsafe function addressLoad<T>(address: usize): T;
 
 /**
- * An array of the `length` `T`s (a number type or `bool`) at `address` that does not own them:
+ * An array of the `length` `T`s (a number type, `bool`, or `string`s that own nothing: static or
+ * inline ones) at `address` that does not own them:
  * dropping it frees nothing. Unsafe: the memory must be there, aligned for `T`, and stay there
  * and unchanged for as long as the array or a `shared` handle of it lives; the array must never
  * be written or grown, so hand it out only as `shared<T[]>`.
