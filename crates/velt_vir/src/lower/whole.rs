@@ -297,7 +297,12 @@ impl<'h> Whole<'h> {
     /// Is definition `d` a function of std the program calls in std's prebuilt object
     /// (`Program::entries`), and is it passed its caller's call site?
     pub(super) fn entry_of(self, d: DefId) -> Option<bool> {
-        self.0.entries.get(&d).copied()
+        (self.0.entries.get(&d)).map(|e| *e == velt_sema::hir::Entry::Sites)
+    }
+
+    /// Is definition `d` a prebuilt hook the program calls in its object (`hir::Entry::Hook`)?
+    pub(super) fn is_hook_entry(self, d: DefId) -> bool {
+        self.0.entries.get(&d) == Some(&velt_sema::hir::Entry::Hook)
     }
 
     /// Every implementation, by index.

@@ -55,9 +55,10 @@ pub(super) fn whole_again(
 /// Only the program's own load tells whether it pays; its root file's text tells it of most
 /// programs before ([`names_tasks`]), and only one guessed wrong is loaded twice.
 ///
-/// A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects are
-/// built from the whole-program check's std, so such a build compiles std with the program. A
-/// source generator's host is built apart, as a check by units builds it.
+/// A build by units lowers what a check by units checks (`all_std`). With a unit on disk a debug
+/// build calls what std's prebuilt objects define (`velt_sema::entries`); one that every build is
+/// asked for compiles std with the program. A source generator's host is built apart, as a check by
+/// units builds it.
 pub(super) fn load(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -76,7 +77,8 @@ pub(super) fn load(
     if !by_units.units {
         return super::load_stage(sess, opts, scope);
     }
-    by_units.prebuilt = false;
+    // A debug build calls what std's prebuilt objects define, as a whole-program build does.
+    by_units.prebuilt = scope.prebuilt && !scope.jit && !opts.release;
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let again = |sess: &mut Session| {
         sess.sm.truncate(before.0);
