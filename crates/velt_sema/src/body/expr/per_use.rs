@@ -4,7 +4,10 @@
 //! (`K!.a`, `N.a`). Each use makes a new value, so a write through one of these forms, or a
 //! variable taking one over, would change a copy where TypeScript changes the one object: the
 //! constant is kept in the module state (`crate::kept_consts::keep`), as for `K.v = 1` and
-//! `const v = K`, or, when it can't be (it holds a promise), reported as those are.
+//! `const v = K`, or, when it can't be (it holds a promise), reported as those are. A function that is
+//! a part of one (`bus.on(api.load)`) has nothing to write, but is told from another by `===`,
+//! wherever it is passed on to (`bus.off(api.load)`, #6832): one used as a value, not called, keeps
+//! the constant too.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -55,12 +58,26 @@ impl FnCx<'_, '_> {
     /// the module state, or it is the error of `const v = K` (`moved_out_of_const`). A bare `K`
     /// is `global_read`'s.
     pub(crate) fn per_use_taken(&mut self, e: &ast::Expr, ty: TyId) {
+        self.per_use_fn(e, ty);
         if self.copied_value(ty) {
             return;
         }
         if let Some((d, _, span)) = self.per_use_root(e, false, Parts::Take) {
             let part = crate::body::moved_const::ast_part(e);
             self.moved_out_of_const(d, ty, span, part);
+        }
+    }
+
+    /// `e`, of type `ty`, used as a value: when it is a function that is a part of a module
+    /// constant evaluated at each use, the constant is kept in the module state, where that can
+    /// be, so that each use gives the one function.
+    pub(crate) fn per_use_fn(&mut self, e: &ast::Expr, ty: TyId) {
+        let core = self.cx.ty.core(ty).unwrap_or(ty);
+        if !self.cx.is_function_ty(core) {
+            return;
+        }
+        if let Some((d, ..)) = self.per_use_root(e, false, Parts::Take) {
+            crate::kept_consts::keep(self.cx, d);
         }
     }
 

@@ -1,0 +1,56 @@
+// A function taken out of an object in a module constant is one function wherever it is used
+// (#6832): the constant was evaluated at each use, so a handler could not be removed again by the
+// expression that gave it, unless the program compared it where it was named. Each constant here
+// is used in one way only, by functions that read no module state, which would keep it as well.
+type Handler = (n: number) => void;
+class Bus {
+  private list: Handler[] = [];
+  on(f: Handler): void {
+    this.list.push(f);
+  }
+  off(f: Handler): boolean {
+    const i = this.list.indexOf(f);
+    if (i >= 0) this.list.splice(i, 1);
+    return i >= 0;
+  }
+  size(): number {
+    return this.list.length;
+  }
+}
+
+const api = { load: (n: number): void => {}, size: 3 };
+const outer = { deep: { stop: (n: number): void => {} } };
+const written: { f: Handler } = { f: (n) => {} };
+const list = [(n: number): void => {}];
+const maybe: { f?: Handler } = { f: (n) => {} };
+const events = { hit: (): void => console.log("hit") };
+const called = { add: (a: number, b: number): number => a + b };
+
+// A wider type: each conversion stands for the one function.
+type Wide = (n: number) => string | number | null;
+const text = { f: (n: number): string => `t${n}` };
+const propText = { f: (n: number): string => `p${n}` };
+const same = (a: Wide, b: Wide): boolean => a === b;
+const prop = (f: Wide): { f: Wide } => ({ f });
+
+function main(): void {
+  const bus = new Bus();
+  bus.on(api.load);
+  bus.on(outer.deep.stop);
+  bus.on(written.f);
+  bus.on(list[0]);
+  bus.on(maybe.f!);
+  console.log(bus.off(api.load), bus.off(outer.deep.stop), bus.off(written.f));
+  console.log(bus.off(list[0]), bus.off(maybe.f!), bus.off(api.load), bus.size());
+
+  console.log(same(text.f, text.f), same(prop(propText.f).f, prop(propText.f).f));
+
+  const target = new EventTarget();
+  target.addEventListener("x", events.hit);
+  target.dispatchEvent(new Event("x"));
+  target.removeEventListener("x", events.hit);
+  target.dispatchEvent(new Event("x"));
+  console.log(called.add(api.size, 1), [3, 1, 2].map(double.by).join());
+}
+const double = { by: (n: number): number => n * 2 };
+main();
