@@ -1,0 +1,56 @@
+// A program that needs two fallbacks of the check at once: the errors through `any` left out (`Like`,
+// as in `wrapper_cast_own_error`), and a `catch` that isn't reached by a check's error, as it leaves `r`
+// without a value (TypeScript refuses that `return r`; Velt compiles it). Each stays given up while the other is
+// tried, so the check ends (#6953).
+function before(data: any): number {
+  let r: number;
+  try {
+    r = data.items.length;
+  } catch (e) {
+    const name = () => (e as Error).name;
+    console.log(name());
+  }
+  return r;
+}
+
+console.log(before({ items: [1, 2] }));
+const raw: any = (n: number) => {
+  if (n > 5) {
+    throw new TypeError(`k ${n}`);
+  }
+  return n;
+};
+
+class Like<T> {
+  constructor(readonly sample: { f: T }) {}
+  of(x: any): T {
+    return x as T;
+  }
+}
+
+const thrower = (n: number) => {
+  if (n > 1) {
+    throw new TypeError("own");
+  }
+  return n;
+};
+const h = new Like({ f: thrower }).of(raw);
+try {
+  console.log(h(1));
+  console.log(h(6));
+} catch (e) {
+  console.log("caught", String(e));
+}
+
+function unset(data: any): number {
+  let r: number;
+  try {
+    r = data.items.length;
+  } catch (e) {
+    const name = () => (e as Error).name;
+    console.log(name());
+  }
+  return r;
+}
+
+console.log(unset({ items: [1, 2] }));

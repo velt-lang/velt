@@ -93,6 +93,9 @@ fn run_from<'m>(
     // Unions of interfaces made views of (`union_views`): their uses are checked again with
     // arms for the view.
     let mut views = first_views(off);
+    // What was given up last, which a check with strict `catch`es starts from: each step only ever
+    // gives up more, so the rounds end.
+    let mut given_up = (seeds.clone(), views.clone());
     let mut view_rounds = 0;
     let (mut cx, mut entry) = new_cx("round: first", true, &seeds, false, &views);
     let (mut first, mut kept_first) = (None, false);
@@ -259,7 +262,7 @@ fn run_from<'m>(
         // With the `catch`es that took a check's error as written given it by the strict rule
         // alone: first, as each step below gives up errors that a `catch` could take.
         if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
-            (seeds, views) = Default::default();
+            (seeds, views) = given_up.clone();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
@@ -275,6 +278,10 @@ fn run_from<'m>(
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
+            // The `catch`es as written again, whose strict rule didn't help: this may. Errors left
+            // after it bring the strict rule back, beside what is given up here.
+            assumed.borrow_mut().strict_catches = false;
+            given_up = (seeds.clone(), views.clone());
             timings::started_over_for(&cx.diags);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
             continue 'check;
@@ -284,6 +291,8 @@ fn run_from<'m>(
         if error_count(&cx) > 0 {
             if let Some(v) = cx.without_views_from_any() {
                 (seeds, views, settled_sets) = (Default::default(), v, None);
+                assumed.borrow_mut().strict_catches = false;
+                given_up = (seeds.clone(), views.clone());
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
                 (cx, entry) = new_cx("round: no views from any", held, &seeds, false, &views);
@@ -293,6 +302,8 @@ fn run_from<'m>(
         // With the types of their own of literals that lost a field, or without them again.
         if left_out::retry(&mut cx, &mut assumed.borrow_mut().left_out) {
             (seeds, views, settled_sets) = Default::default();
+            assumed.borrow_mut().strict_catches = false;
+            given_up = Default::default();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: left out fields", held, &seeds, false, &views);

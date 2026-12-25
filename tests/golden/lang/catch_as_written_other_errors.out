@@ -1,0 +1,5 @@
+1
+caught TypeError: k 6
+TypeError
+-1 1
+xCannot read properties of undefined (reading 'name')
