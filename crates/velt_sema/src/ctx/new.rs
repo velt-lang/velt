@@ -93,6 +93,7 @@ impl<'m> Ctx<'m> {
             readonly_widening: vec![],
             any_unknown_views: false,
             never_call_memo: FxHashMap::default(),
+            throwing_to_json: Default::default(),
             prelude_classes: Default::default(),
             literal_this_ifaces: FxHashSet::default(),
             objects: Default::default(),
