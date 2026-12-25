@@ -13,11 +13,12 @@
 //!
 //! A `valueOf()` whose result may be an object (`valueOf(): any`, `string | Date`) counts where it
 //! gives a primitive ([`FnCx::concat_loose_value_of`], #1465): that is known when it has run, so the
-//! operand is written as JavaScript's `OrdinaryToPrimitive` does it, one method after the other.
+//! operand is written as JavaScript's `OrdinaryToPrimitive` does it, one method after the other. A
+//! subclass's is asked behind a test of the class ([`FnCx::concat_by_class`]).
 
 use super::any_text::Hint;
-use crate::body::FnCx;
-use crate::hir::{self, AdtKind, DefId, Intrinsic, TyId, TyKind};
+use crate::body::{FnCx, Want};
+use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Is `t` a class whose `valueOf()` gives a value that may be a primitive or an object, or
@@ -70,27 +71,88 @@ impl FnCx<'_, '_> {
         if candidates.is_empty() || self.primitive_hooks(c).is_some() {
             return Err(h);
         }
-        // One whose `valueOf()` may give an object: known when it has run, as an `any`'s is.
-        let any = self.any_ty().filter(|_| self.writes_dynamic_text());
-        let loose = any.is_some()
-            && candidates
-                .iter()
-                .any(|&d| d != c && self.cx.class_extends(d, c) && self.loose_hook(d));
-        if let (Some(any), true) = (any, loose) {
-            let h = self.share_if_place(h);
-            return match self.try_coerce(h, any) {
-                Ok(a) => Ok(self.implicit_any_text(a, "a string concatenation", Hint::Default)),
-                Err(h) => Err(h),
+        // Those whose `valueOf()` may give an object: known when it has run.
+        let loose = self.loose_subclasses(c, &candidates);
+        if !loose.is_empty() {
+            return Ok(match h.ty == class_ty {
+                true => self.concat_by_class(h, &loose, &candidates),
+                false => self.nothing_or_text(h, class_ty, |s, v| s.concat_operand(v)),
+            });
+        }
+        match self.writes_below(c, &candidates) {
+            true => Ok(self.concat_to_string(h)),
+            false => Err(h),
+        }
+    }
+
+    /// The text of the class instance `h` by the class it is of: as an instance of the first of
+    /// `loose` it is one of, whose calls are typed, so that what they throw counts, else as one of
+    /// its own class.
+    fn concat_by_class(
+        &mut self,
+        h: hir::Expr,
+        loose: &[DefId],
+        candidates: &[DefId],
+    ) -> hir::Expr {
+        let span = h.span;
+        let init = self.share_if_place(h);
+        self.with_temp("<text>", init, span, span, |lw, v| {
+            let own = lw.expr(v, None, Want::Borrow);
+            let ty = own.ty;
+            let below = (lw.cx.class_of(ty)).is_some_and(|(c, _)| lw.writes_below(c, candidates));
+            let mut text = match below {
+                true => lw.concat_to_string(own),
+                false => lw.concat_object_text(own),
             };
-        }
-        let below = candidates.into_iter().any(|d| {
-            d != c && self.cx.class_extends(d, c) && self.primitive_hooks(d) == Some(true)
-        });
-        if !below {
-            return Err(h);
-        }
+            for &d in loose.iter().rev() {
+                let held = lw.expr(v, None, Want::Borrow);
+                let Some(is) = lw.class_test(held.clone(), d, span) else {
+                    continue;
+                };
+                let sub = lw.cx.ty.intern(TyKind::Adt(d, vec![]));
+                let sub = lw.mk(H::Downcast(Box::new(held)), sub, span);
+                let then = lw.concat_operand(sub);
+                let str_ = lw.cx.ty.str_;
+                let kind = H::If {
+                    cond: Box::new(is),
+                    then: Box::new(then),
+                    els: Box::new(text),
+                };
+                text = lw.mk(kind, str_, span);
+            }
+            text
+        })
+    }
+
+    fn concat_to_string(&mut self, h: hir::Expr) -> hir::Expr {
         let (str_, span) = (self.cx.ty.str_, h.span);
-        Ok(self.intrinsic(Intrinsic::ConcatToString, vec![h], str_, span))
+        self.intrinsic(Intrinsic::ConcatToString, vec![h], str_, span)
+    }
+
+    /// Does a class under `c` among `candidates` have a `valueOf()` that gives a primitive?
+    fn writes_below(&mut self, c: DefId, candidates: &[DefId]) -> bool {
+        candidates.iter().any(|&d| {
+            d != c && self.cx.class_extends(d, c) && self.primitive_hooks(d) == Some(true)
+        })
+    }
+
+    /// The classes under `c` among `candidates` with a [`Self::loose_hook`], a class before the
+    /// one it extends. One with type parameters isn't told from others by a test: its text stays
+    /// its `toString()`'s.
+    fn loose_subclasses(&mut self, c: DefId, candidates: &[DefId]) -> Vec<DefId> {
+        if !self.writes_dynamic_text() || self.any_ty().is_none() {
+            return vec![];
+        }
+        let mut out: Vec<DefId> = vec![];
+        for &d in candidates {
+            let below = d != c && self.cx.class_extends(d, c);
+            let plain = self.cx.adt(d).is_some_and(|a| a.generics.len() == 0);
+            if below && plain && self.loose_hook(d) {
+                let at = out.iter().position(|&o| self.cx.class_extends(d, o));
+                out.insert(at.unwrap_or(out.len()), d);
+            }
+        }
+        out
     }
 
     /// Has class `d` a `valueOf()` that may give an object or a primitive, and no

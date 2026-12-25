@@ -18,3 +18,7 @@ caught from valueOf
 ok
 caught Cannot convert object to primitive value
 undefined 5 null text n text
+below
+5
+object
+caught no value

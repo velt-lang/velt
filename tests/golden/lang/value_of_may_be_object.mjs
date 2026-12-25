@@ -165,3 +165,39 @@ const named = {
   },
 };
 console.log("" + new Quiet(), "" + five, "" + nullish, "" + literal, "" + named, `${literal}`);
+
+// Of a subclass, where the value is held as its base class: its own text, and a `catch` takes
+// what it throws.
+class Below {
+  toString() {
+    return "below";
+  }
+}
+class BelowFive extends Below {
+  valueOf() {
+    return 5;
+  }
+}
+class BelowObject extends BelowFive {
+  valueOf() {
+    return {};
+  }
+  toString() {
+    return "object";
+  }
+}
+class BelowFails extends Below {
+  valueOf() {
+    throw new Error("no value");
+  }
+}
+function belowText(h) {
+  try {
+    return "" + h;
+  } catch (e) {
+    return "caught " + e.message;
+  }
+}
+for (const h of [new Below(), new BelowFive(), new BelowObject(), new BelowFails()]) {
+  console.log(belowText(h));
+}
