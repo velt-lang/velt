@@ -277,7 +277,7 @@ pub(super) fn lower_program_kept<'h>(
         if profile && next != counted {
             eprintln!("velt-lower: pass {pass} grew: {}", counted.changes(&next));
             if pass > 0 {
-                let late = cx.found_names(&counted, &next).join(", ");
+                let late = cx.found_names(&counted, &next).join("; ");
                 eprintln!("velt-lower: pass {pass} found: {late}");
             }
         }
