@@ -556,3 +556,19 @@ fn a_spread_of_an_any_keeps_the_members_symbols_name() {
     run_by_units(&golden);
     run_by_units_in("1", &golden);
 }
+
+/// A call that a `catch` may take the `RangeError` of asks for the variant of the std method that
+/// throws it as the body is checked: no call names that function, and the walk for the code the
+/// program has of std's unit started without what the bodies had asked for (#7093).
+#[test]
+fn a_catch_takes_the_range_errors_of_std() {
+    run_by_units(&[
+        "lang/range_error_any_args",
+        "lang/range_error_any_catch",
+        "lang/range_error_any_values",
+        "lang/range_error_caught",
+        "lang/range_error_lengths",
+        "lang/range_error_shapes",
+        "lang/range_error_wider_catch",
+    ]);
+}

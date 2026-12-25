@@ -551,7 +551,7 @@ impl FnCx<'_, '_> {
             // What `[Symbol.toPrimitive]` gives may be Node's `TypeError`, thrown to a `catch` here.
             self.note_any_call();
             for hook in [hook_index::any_string, hook_index::any_concat_text] {
-                crate::body::lazy_std::mark_hook(self.cx, hook);
+                crate::body::lazy_std::ask_hook(self.cx, hook);
             }
         }
         own
