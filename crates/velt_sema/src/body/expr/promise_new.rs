@@ -80,6 +80,16 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// What is expected of `e`, returned from an async function of result `ret`: that, or for a
+    /// promise made on the spot (`makes_promise`), whose type comes from here, either.
+    pub(super) fn returned_hint(&mut self, e: &ast::Expr, ret: TyId) -> TyId {
+        if !makes_promise(e) || self.cx.dynamic(ret).is_some() {
+            return ret;
+        }
+        let promise = self.cx.ty.promise(ret);
+        self.cx.union_of(&[ret, promise], false, e.span)
+    }
+
     /// `Promise.withResolvers<T, E>()`: a call of the prelude's `promiseWithResolvers`. `T` and
     /// `E` come from the type arguments (`E` defaults to `never`), else from the expected type.
     pub(super) fn promise_with_resolvers(
@@ -297,15 +307,14 @@ fn never_a_promise(e: &ast::Expr) -> bool {
 }
 
 /// Is `e` a promise made on the spot whose type comes from where it stands: `new Promise(…)`,
-/// `Promise.resolve(…)` or `reject`, or a conditional or `a ?? b` that may give one?
-pub(super) fn makes_promise(e: &ast::Expr) -> bool {
+/// `Promise.resolve(…)` or `reject`, or an `a ?? b` that may give one?
+fn makes_promise(e: &ast::Expr) -> bool {
     use ast::{BinaryOp as B, ExprKind as E};
     match &unparen(e).kind {
         E::New { class, .. } => promise_class(class).is_some_and(|targs| targs.is_empty()),
         E::Call { callee, .. } => matches!(&callee.kind, E::Member { object, prop, .. }
             if matches!(prop.name.as_str(), "resolve" | "reject")
                 && matches!(&object.kind, E::Ident(name) if name.name == "Promise")),
-        E::Cond { then, els, .. } => makes_promise(then) || makes_promise(els),
         E::Binary {
             op: B::Or | B::Nullish,
             rhs,

@@ -117,4 +117,82 @@
     await q;
     await w;
     console.log(log.join());
+}{
+    async function load(k) {
+        await null;
+        if (k === "bad") {
+            throw new RangeError("bad key");
+        }
+        return k.length;
+    }
+    class S {
+        p;
+        m = new Map([
+            [
+                "k",
+                (async ()=>4)()
+            ]
+        ]);
+        n = 0;
+        async a(b) {
+            return b ? 1 : this.p ??= load("abc");
+        }
+        async b(b) {
+            return b ? 1 : this.p ?? load("abc");
+        }
+        async c(b) {
+            return b ? 1 : this.p;
+        }
+        async d(b) {
+            return b ? 1 : this.m.get("k");
+        }
+        async e(b) {
+            return b ? 1 : load("abc");
+        }
+        async f(b) {
+            return b ? 1 : this.p = load("abcde");
+        }
+        async g(b) {
+            return this.p ?? (b ? 1 : load("abc"));
+        }
+        async h(b) {
+            this.p = undefined;
+            return this.p ?? (b ? 1 : load("abcdefg"));
+        }
+        async i(k) {
+            try {
+                return k ? load(k) : -1;
+            } catch  {
+                return -2;
+            } finally{
+                this.n++;
+            }
+        }
+        async j(x, b) {
+            return x || (b ? load("ab") : 3);
+        }
+        async k(b) {
+            return b > 2 ? "s" : b > 1 ? load("abc") : b > 0 ? Promise.resolve("p") : 5;
+        }
+    }
+    const s = new S();
+    console.log(await s.a(true), await s.a(false), await s.b(false), await s.c(false), await s.d(false), await s.e(false), await s.f(false), await s.g(false), await s.h(true), await s.h(false), await s.i("abc"), await s.i(""), await s.j(null, true), await s.j(0, false), await s.j(9, false));
+    console.log(await s.k(3), await s.k(2), await s.k(1), await s.k(0));
+    try {
+        await s.i("bad");
+    } catch (e) {
+        console.log(e.name, s.n);
+    }
+    const ids = await Promise.all([
+        "a",
+        "b"
+    ].map(async (id, i)=>i));
+    console.log(ids);
+    const ids2 = await Promise.all([
+        "a",
+        "bcd"
+    ].map(async (id, i)=>i > 0 ? load(id) : i));
+    console.log(ids2, await Promise.all([
+        "x"
+    ].map(async (id)=>id.indexOf("x"))));
 }

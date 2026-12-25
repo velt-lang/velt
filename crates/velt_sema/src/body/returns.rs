@@ -257,10 +257,8 @@ impl FnCx<'_, '_> {
             return self.trap_answer(e, ret);
         }
         let adopts = self.f.is_async && self.f.yield_ty.is_none() && self.adopts_promise(ret);
-        // (An async callback's `return` takes a promise too.)
-        let int = self.f.int_returns_number
-            && (!adopts || self.trial_type(e).is_some_and(|t| self.cx.ty.is_int(t)));
-        if int {
+        // (An async callback's `return` takes a promise too: `async_returned`.)
+        if self.f.int_returns_number && !adopts {
             // Its own type first: `x.n != y.n ? y.n - x.n : -1` with `n: i64` is an `i64`.
             let h = self.expr(e, None, Want::Move);
             if self.cx.ty.is_int(h.ty) {
