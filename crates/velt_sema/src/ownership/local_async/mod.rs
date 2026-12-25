@@ -48,9 +48,9 @@
 //!
 //! What a value of a dynamic type the program threw or rejected with holds (`catch (e)`, the
 //! error of a `Promise<T, any>`) is one of them: followed here it would be every value the program
-//! throws anywhere. A local closure in it that changes what it captured
-//! (`Program::closure_changes`) is reported where it crosses, when the task that made it still
-//! uses it (glue/closure_left.rs).
+//! throws anywhere. A closure in it that changes what it captured (`Program::closure_changes`,
+//! record.rs) is reported where it crosses, when the task that made it still holds it or the
+//! variable (glue/closure_left.rs).
 
 mod as_error;
 mod call_sites;
@@ -274,7 +274,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             break;
         }
     }
-    record::record_closure_changes(cx, &g);
+    record::record_closure_changes(cx, &g, &p.flags, !p.thrown.is_empty());
     let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
     for &c in &g.skipped {
         finish(cx, c, true, None);
@@ -419,6 +419,9 @@ fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
     let Some(w) = as_error::at_type(cx, t, w) else {
         return;
     };
+    if types::throws_dynamic(cx, t) {
+        p.thrown.push(w);
+    }
     // A type parameter may hold any closure; a dynamic type (`unknown`, `any`, `object`,
     // `Function`) what the program made dynamic (#2865: `keepAndSpawn<unknown>(job)`).
     if types::mentions_param(cx, t) {
@@ -426,7 +429,8 @@ fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
         p.push_wild(w);
     } else if types::is_dynamic(cx, t) && matches!(w.made_dyn, Some((_, None))) {
         // Thrown again, what a `catch` took (std's report of an uncaught error): a value the
-        // program threw, which the run time reports (module docs).
+        // program threw.
+        p.thrown.push(w);
     } else if types::mentions_dynamic(cx, t) {
         // A dynamic type holds what the program made dynamic (`Graph::dynamic`), not every type
         // and closure there is; the rest of the type (`Box<unknown>`) is as any other. A bare
@@ -534,6 +538,9 @@ struct Propagation {
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
     /// it (`Graph::dynamic`).
     dynamic: Vec<Why>,
+    /// Why a value crosses whose type throws or rejects with a dynamic type: anything the program
+    /// throws may cross with it, which the run time looks at (module docs).
+    thrown: Vec<Why>,
     /// The untraced inputs of conversions that cross (`DynConv::untraced`), as `hits`, queued
     /// until the program's flow is done.
     untraced: Vec<(DefId, TyId, Why)>,
@@ -568,6 +575,10 @@ impl Propagation {
             .filter(|(t, _)| types::dynamic_root(cx, *t))
             .map(|&(_, w)| w)
             .collect();
+        let thrown = (g.roots.iter())
+            .filter(|(t, _)| types::throws_dynamic(cx, *t))
+            .map(|&(_, w)| w)
+            .collect();
         Propagation {
             flags: vec![0; g.nodes.len()],
             why: vec![None; g.nodes.len()],
@@ -578,6 +589,7 @@ impl Propagation {
             hits: g.generic_roots.clone(),
             error_ty: None,
             dynamic,
+            thrown,
             untraced: vec![],
             crossing: 0,
             params_seen: None,
@@ -759,6 +771,9 @@ impl Propagation {
                 }
                 if types::dynamic_root(cx, t) {
                     self.dynamic.push(w);
+                }
+                if types::throws_dynamic(cx, t) {
+                    self.thrown.push(w);
                 }
             }
         }

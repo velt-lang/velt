@@ -146,7 +146,7 @@ questions! {
         type_ops: TyId => TyId,
         upcasts: DefId => Vec<DefId>,
         cpu_targets: DefId => CpuTargets,
-        closure_changes: DefId => Vec<(String, Span)>,
+        closure_changes: DefId => (bool, Vec<(String, Span)>),
         type_names: TyId => String,
         fresh_closures: DefId => FreshClosure,
         fn_wrappers: DefId => FnWrapped,

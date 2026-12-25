@@ -205,13 +205,13 @@ pub struct Program {
     /// on it (velt_vir glue/many.rs). A fact of the whole program (it follows the program's
     /// fields), kept out of the definitions (#2943).
     pub changes_held: HashSet<DefId>,
-    /// The async closures that change what they captured, each with the variables it changes and
-    /// the first place it does (none, for one that only calls a closure that does), and the plain
-    /// closures through which one of them changes a variable. The check keeps such a closure on the task that made it wherever
-    /// it sees it cross; on a way it doesn't follow (a value thrown out of a task), the transfer
-    /// to the other task reports one whose variable is still in use there (velt_vir
-    /// glue/closure_left.rs).
-    pub closure_changes: HashMap<DefId, Vec<(String, Span)>>,
+    /// Closures that change what they captured, each with the variables it changes and the first
+    /// place it does (none, for one that only calls a closure that does). The check keeps such a
+    /// closure on the task that made it wherever it sees it cross; on a way it doesn't follow (a
+    /// value thrown out of a task), the transfer to the other task reports one that is still held
+    /// there, or whose variable is (velt_vir glue/closure_left.rs). `false`: a plain closure, only
+    /// reported with an async one that changes something through it.
+    pub closure_changes: HashMap<DefId, (bool, Vec<(String, Span)>)>,
     /// The functions that may run code of the program not known where they are called (a
     /// conversion of a value that may be an object, an operation on an `any`, a call of a
     /// function value, an `await`, or a call of such a function), and the classes and structs

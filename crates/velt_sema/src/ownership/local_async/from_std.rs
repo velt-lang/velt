@@ -37,7 +37,7 @@ impl Propagation {
     ) {
         let ty = g.tys[n];
         // The elements of a container are what was put in it (`Graph::given`).
-        if !types::mentions_dynamic(cx, ty)
+        if !(types::mentions_dynamic(cx, ty) || types::throws_dynamic(cx, ty))
             || types::mentions_param(cx, ty)
             || g.given.contains(&n)
             || g.parts.contains(&n)
@@ -48,16 +48,20 @@ impl Propagation {
         {
             return;
         }
-        if !an_error(cx, outermost(g, call.owner), g.tys[a]) {
+        if types::mentions_dynamic(cx, ty) && !an_error(cx, outermost(g, call.owner), g.tys[a]) {
             self.dynamic.push(passed(g, n, w));
+        } else {
+            self.thrown.push(w);
         }
     }
 
     /// Objects with the fields `fields` cross: what std filled in them does.
     pub(super) fn cross_filled(&mut self, g: &Graph, fields: &[(String, Why)]) {
         for (_, w) in fields {
-            if let Some(false) = w.field.and_then(|f| g.std_fields.get(&f)) {
-                self.dynamic.push(*w);
+            match w.field.and_then(|f| g.std_fields.get(&f)) {
+                Some(true) => self.thrown.push(*w),
+                Some(false) => self.dynamic.push(*w),
+                None => {}
             }
         }
     }

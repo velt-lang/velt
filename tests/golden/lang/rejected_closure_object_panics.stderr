@@ -1,2 +1,2 @@
-an async closure that changes captured `o`
-went to another task, and the variable is still held by the task that made it: each would change a copy of its own
+a closure that changes captured `o`
+still held by the task that made it: each would change a copy of its own
