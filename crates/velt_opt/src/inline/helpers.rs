@@ -173,6 +173,11 @@ pub(crate) fn std_forwarders(funcs: &[Function], helpers: &mut [bool]) {
     }
 }
 
+/// Whether `func` is an append at an array's length (`velt_vir::ARRAY_APPEND_PREFIX`).
+pub(crate) fn is_append(func: &Function) -> bool {
+    func.symbol.starts_with(velt_vir::ARRAY_APPEND_PREFIX)
+}
+
 /// The symbol prefix of std/lang/equal: `generated.velt`'s helpers (`identity`, `beginPair`, …).
 const STD_EQUAL: &str = "_V3stdP4langP5equal";
 
