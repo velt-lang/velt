@@ -1,0 +1,39 @@
+// A generator that can throw, given by a function held as `any` and called through a function type
+// that says nothing of errors, in a program with no cast of a generator itself and no `catch`, either of
+// which hid the fault: a loop left early closes it, though it is held elsewhere too (#5938).
+// Node twin: any_as_generator_from_fn.mjs.
+// check: no leaks
+class Bad extends Error {}
+
+function* inner(n: string): Generator<number> {
+  try {
+    yield 1;
+    if (n === "bad") {
+      throw new Bad(n);
+    }
+    yield 2;
+  } finally {
+    console.log("closed", n);
+  }
+}
+
+const held = inner("held");
+const get: any = () => held;
+for (const v of (get as () => Generator<number>)()) {
+  console.log(v);
+  break;
+}
+console.log("after held", held.next().done);
+
+const make: any = (n: string) => inner(n);
+for (const v of (make as (n: string) => Generator<number>)("made")) {
+  console.log(v);
+}
+
+const member = inner("member");
+const object: any = { get: () => member };
+for (const v of (object as { get(): Generator<number> }).get()) {
+  console.log(v);
+  break;
+}
+console.log("after member", member.next().done);
