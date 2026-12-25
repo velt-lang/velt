@@ -1,0 +1,89 @@
+// check: no leaks
+// A class's field `kind = "circle" as const` has the literal type where the program needs it: for
+// an interface it implements, and to tell the classes of a union apart. Text of a literal type
+// joins with a conditional of a number and a text.
+interface Circle {
+  kind: "circle";
+  area(): number;
+}
+
+interface Square {
+  kind: "square";
+  area(): number;
+  side: number;
+}
+
+class Disc implements Circle {
+  kind = "circle" as const;
+  area(): number {
+    return 3;
+  }
+}
+
+class Box implements Square {
+  kind = "square" as const;
+  level = (2 as const);
+  side: number;
+  constructor(side: number) {
+    this.side = side;
+  }
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+class Small extends Box {
+  small = true as const;
+}
+
+const shapes: (Circle | Square)[] = [new Disc(), new Box(2), new Small(3)];
+for (const s of shapes) {
+  console.log(s.kind, s.kind === "square" ? s.side : "round", s.area());
+}
+console.log(new Disc().kind.length, new Small(1).kind + new Small(1).level);
+
+class Add {
+  type = "add" as const;
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  twice(): number {
+    return this.n * 2;
+  }
+}
+
+class Clear {
+  type = "clear" as const;
+}
+
+function run(s: number, a: Add | Clear): number {
+  switch (a.type) {
+    case "add":
+      return s + a.n;
+    case "clear":
+      return 0;
+  }
+}
+
+function twice(a: Add | Clear): number | string {
+  return a.type === "add" ? a.twice() : a.type;
+}
+
+console.log(run(1, new Add(2)), run(5, new Clear()), twice(new Add(4)), twice(new Clear()));
+
+type S = { kind: "s"; w: number } | { kind: "t" };
+
+function text(s: S): string {
+  return s.kind + (s.kind === "s" ? s.w : "");
+}
+
+console.log(text({ kind: "s", w: 1 }), text({ kind: "t" }));
+
+type Key = { k?: "a" | "b"; n: "x" | null };
+
+function joined(o: Key, c: boolean): string {
+  return o.k + (c ? "1" : "2") + (o.n + (c ? "3" : "4"));
+}
+
+console.log(joined({ n: null }, true), joined({ k: "b", n: "x" }, false));

@@ -345,7 +345,7 @@ fn own_fresh(cx: &Ctx, d: DefId) -> Option<Vec<DefId>> {
         return ctor_fresh(cx, d);
     }
     let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
-        return None;
+        return crate::std_known::gives_new(cx, d).then(Vec::new);
     };
     if f.is_generator {
         return None;
@@ -428,7 +428,7 @@ fn ctor_fresh(cx: &Ctx, d: DefId) -> Option<Vec<DefId>> {
         return Some(vec![]);
     };
     let Some(Some(Def::Fn(f))) = cx.defs.get(ctor.0 as usize) else {
-        return None;
+        return crate::std_known::gives_new(cx, ctor).then(Vec::new);
     };
     let this = f
         .params
@@ -479,7 +479,7 @@ fn keeps_this(cx: &Ctx, m: DefId, memo: &mut FxHashMap<DefId, bool>) -> bool {
     memo.insert(m, true);
     let b = (|| {
         let Some(Some(Def::Fn(f))) = cx.defs.get(m.0 as usize) else {
-            return false;
+            return crate::std_known::keeps_this(cx, m);
         };
         if f.is_generator || f.is_async {
             return false;
@@ -496,6 +496,11 @@ fn keeps_this(cx: &Ctx, m: DefId, memo: &mut FxHashMap<DefId, bool>) -> bool {
     })();
     memo.insert(m, b);
     b
+}
+
+/// [`keeps_this`] of one method.
+pub(crate) fn method_keeps_this(cx: &Ctx, m: DefId) -> bool {
+    keeps_this(cx, m, &mut FxHashMap::default())
 }
 
 /// The methods a call of slot `slot` on a `class` object may run: the class's own and every

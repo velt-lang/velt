@@ -1,0 +1,118 @@
+// check: no leaks
+// Structs made by a spread, by themselves and beside others, compared and hashed as `any`.
+struct Plain {
+  readonly n: i64;
+  readonly f?: string;
+}
+
+struct Lists {
+  readonly m: string[];
+  readonly n: i64;
+  readonly f?: string;
+}
+
+struct Call {
+  readonly n: i64;
+  readonly f?: () => string;
+}
+
+struct ListCall {
+  readonly m: string[];
+  readonly n: i64;
+  readonly f?: () => string;
+}
+
+function plain(): void {
+  const a: Plain = { n: 1 };
+  const b: Plain = { ...a, n: 7 };
+  const x: any = a;
+  const y: any = b;
+  console.log("plain", x === y, y === x, x === x, y === y, x.n, y.n, x.f, y.f);
+}
+
+function plainText(): void {
+  const a: Plain = { n: 1, f: "t" };
+  const b: Plain = { ...a, n: 7 };
+  const x: any = a;
+  const y: any = b;
+  console.log("plain text", x === y, x === x, x.f, y.f, y.n);
+}
+
+function lists(): void {
+  const a: Lists = { m: ["a"], n: 1 };
+  const b: Lists = { ...a, n: 7 };
+  const x: any = a;
+  const y: any = b;
+  console.log("lists", x === y, y === x, x === x, x.m[0], y.m[0], x.n, y.n, y.f);
+}
+
+function noSpread(): void {
+  const a: Lists = { m: ["a"], n: 1 };
+  const b: Lists = { m: ["a"], n: 7 };
+  const x: any = a;
+  const y: any = b;
+  console.log("no spread", x === y, x === x, x.n, y.n);
+  const c: Plain = { n: 1 };
+  const d: Plain = { n: 7 };
+  const u: any = c;
+  const v: any = d;
+  console.log("no spread plain", u === v, u === u, u.n, v.n);
+}
+
+function same(): void {
+  const a: Lists = { m: ["a"], n: 1 };
+  const x: any = a;
+  const y: any = a;
+  const z: any = x;
+  console.log("same", x === z, x.n, y.n, y.m[0]);
+  const c: Plain = { n: 1 };
+  const u: any = c;
+  const v: any = u;
+  console.log("same plain", u === v, v.n);
+}
+
+function calls(): void {
+  const a: Call = { n: 1 };
+  const b: Call = { ...a, n: 7 };
+  const c: Call = { ...a, f: () => "hi" };
+  const x: any = a;
+  const y: any = b;
+  const z: any = c;
+  console.log("calls", x === y, y === z, x === z, z === z, z.f(), y.n);
+  const d: ListCall = { m: ["a"], n: 1 };
+  const e: ListCall = { ...d, n: 7 };
+  const u: any = d;
+  const v: any = e;
+  console.log("list calls", u === v, v === v, v.m[0], v.n);
+}
+
+function pairs(): void {
+  const s: Plain = { n: 1 };
+  const ps: [string, Plain][] = [
+    ["a", s],
+    ["b", { ...s, n: 7 }],
+    ["c", { n: 9, f: "z" }],
+  ];
+  const seen = new Map<any, string>();
+  for (const [k, v] of ps) {
+    const key: any = v;
+    seen.set(key, k);
+    console.log(k, seen.get(key), key.n, key.f);
+  }
+  const l: Lists = { m: ["a"], n: 1 };
+  const ls: [string, Lists][] = [
+    ["a", l],
+    ["b", { ...l, n: 7 }],
+  ];
+  const p: any = ls[0][1];
+  const q: any = ls[1][1];
+  console.log("pairs", seen.size, p === q, p === p, p.m[0], q.n);
+}
+
+plain();
+plainText();
+lists();
+noSpread();
+same();
+calls();
+pairs();

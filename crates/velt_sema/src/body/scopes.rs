@@ -38,6 +38,8 @@ pub(crate) struct Scope {
     pub names: FxHashMap<String, LocalId>,
     /// Option locals narrowed to their payload inside this scope.
     pub narrowed: Vec<LocalId>,
+    /// Where the tests of field paths narrowed inside this scope are (`moved_elements`).
+    pub tested_at: Vec<(LocalId, u32)>,
     /// `T | null | undefined` locals known not to hold this nothing inside this scope, and union
     /// locals known not to be `true`, or not `false`.
     pub excluded: Vec<(LocalId, Excluded)>,
