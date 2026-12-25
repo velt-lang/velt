@@ -40,6 +40,7 @@ pub fn serve_reloads(
     let spawned = std::thread::Builder::new()
         .name("velt-dev-reload".into())
         .spawn(move || {
+            carried.prepare();
             while let Ok(changed) = wait_reload(&channel) {
                 step(Step::Started);
                 match crash.as_deref() {
@@ -67,6 +68,7 @@ pub fn serve_reloads(
                 if let Some((running, _)) = &carried.dev_program {
                     session.keep_running(running);
                 }
+                carried.prepare();
             }
         });
     if let Err(e) = spawned {
@@ -138,6 +140,16 @@ pub struct Carried {
     /// The running version's optimized program, and what the debug pipeline kept of it: a
     /// splice changes only some of its functions (`driver::Session::dev_program`).
     pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
+}
+
+impl Carried {
+    /// What the next reload needs and can be made while nobody waits: after the program started
+    /// and after each reload was answered.
+    fn prepare(&self) {
+        if let Some(kept) = self.kept.as_ref().filter(|_| self.warm) {
+            kept.prepare();
+        }
+    }
 }
 
 /// Whether `velt dev` keeps a check to reload body edits from: unless `VELT_DEV_WARM=off` (or
@@ -272,6 +284,9 @@ fn attempt(
         snapshot = taken.lock().ok().and_then(|mut c| c.take());
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
+        if verbose && sess.literals_only {
+            crate::style::line(format_args!("velt dev: only literals changed"));
+        }
         // A save that fails before its lowering leaves the last version as it was: the next save
         // still changes only some of its functions. (Lowering takes both.)
         if !matches!(out, Ok(Some(_))) {

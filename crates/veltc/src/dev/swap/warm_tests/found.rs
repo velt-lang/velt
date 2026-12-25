@@ -233,7 +233,7 @@ fn random_edits_that_once_gave_another_program_give_the_cold_one() {
         ("any_union_cast_own_code", 576),
         ("class_ctor_name_compare", 1154),
     ] {
-        let ((w, _), _) = random_edits(name, seed, 6, false).expect("it keeps its check");
+        let ((w, _), ..) = random_edits(name, seed, 6, false).expect("it keeps its check");
         warm += w;
     }
     assert!(warm > 0, "every edit was refused");
