@@ -115,6 +115,46 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     }
 }
 
+/// Records in `Ctx::closure_changes` the async closures that change what they captured, for the
+/// report where one leaves its task on a way the analysis doesn't follow (velt_vir
+/// glue/closure_left.rs): with what each changes itself (nothing, when it only calls a closure
+/// that does), and the plain closures through which one changes something.
+pub(super) fn record_closure_changes(cx: &mut Ctx, g: &super::graph::Graph) {
+    let lits = (g.nodes.iter()).filter_map(|n| match n {
+        super::graph::Node::Lit(c) => Some(*c),
+        _ => None,
+    });
+    let closures: Vec<DefId> = lits.chain(g.skipped.iter().copied()).collect();
+    let is_async = |cx: &Ctx, c: DefId| match &cx.defs[c.0 as usize] {
+        Some(Def::Fn(f)) if !f.is_generator => Some(f.is_async),
+        _ => None,
+    };
+    let mut through = FxHashSet::default();
+    for &c in &closures {
+        if is_async(cx, c) == Some(true) {
+            let info = cx.fn_info(c);
+            if info.mutated_captures.is_empty() && info.mutated_through.is_empty() {
+                continue;
+            }
+            through.extend(info.mutated_through.iter().cloned());
+            let own = info.mutated_captures.clone();
+            cx.closure_changes.insert(c, own);
+        }
+    }
+    if through.is_empty() {
+        return;
+    }
+    for &c in &closures {
+        if is_async(cx, c) == Some(false) {
+            let own = &cx.fn_info(c).mutated_captures;
+            if own.iter().any(|m| through.contains(m)) {
+                let own = own.clone();
+                cx.closure_changes.insert(c, own);
+            }
+        }
+    }
+}
+
 /// Does the program put a value that may hold a function in `shared(...)`, outside a lock?
 fn shares_a_function(cx: &mut Ctx) -> bool {
     let mut tys: Vec<TyId> = vec![];
@@ -144,6 +184,7 @@ fn may_hold_fn(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..) | TyKind::Param(_) => true,
         TyKind::Shared(_) => false,
         TyKind::Adt(d, _) if Some(d) == cx.mutex_ty() || Some(d) == cx.rwlock_ty() => false,
+        TyKind::Adt(d, _) if crate::names_cause::holds_no_cause(cx, d) => false,
         k => cx.parts_of(k).into_iter().any(|p| may_hold_fn(cx, p, seen)),
     }
 }

@@ -56,6 +56,9 @@ pub(super) struct Why {
     /// The variable of a dynamic type, with its function, that std's generic code gave the value
     /// (`super::from_std`): what it holds isn't known, so it stands for everything made dynamic.
     pub given: Option<(DefId, LocalId)>,
+    /// Only an error crosses: the value goes where its type is an error's class, and is of a type
+    /// here that says nothing (`super::as_error`).
+    pub error: bool,
 }
 
 impl Why {
@@ -72,6 +75,7 @@ impl Why {
             made_dyn: None,
             field: None,
             given: None,
+            error: false,
         }
     }
 
@@ -203,7 +207,7 @@ pub(super) fn heap_reaches(cx: &crate::ctx::Ctx, w: &Why, c: crate::hir::DefId) 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Why {
-        span, boundary, library, in_library, via, depth, in_value, made_dyn, field, given,
+        span, boundary, library, in_library, via, depth, in_value, made_dyn, field, given, error,
     }
 }
 crate::units::codec::enums! {

@@ -14,6 +14,7 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{TyId, TyKind};
 use crate::names_cause::holds_no_cause;
+use crate::names_errors::errors_field;
 
 use super::graph::{fn_field_key, FieldKey, Why};
 
@@ -88,11 +89,9 @@ pub(super) fn crossing_fns(
                         .collect();
                     work.extend(impls);
                 }
-                // What it rejects with is a value the program threw (`throws_dynamic`).
-                TyKind::Promise(v, e) if is_dynamic(cx, e) => {
-                    dynamic.thrown.push(w);
-                    work.push(v);
-                }
+                // What it rejects with is a value the program threw, which the run time reports
+                // where it crosses (module docs of `super`).
+                TyKind::Promise(v, e) if is_dynamic(cx, e) => work.push(v),
                 k => work.extend(crate::types::contents(&k)),
             }
         }
@@ -116,8 +115,6 @@ pub(super) struct Dynamic {
     /// The fields of a function type that are told by what is stored in them, each with the
     /// function type and why its object crosses.
     pub fn_fields: Vec<(FieldKey, TyId, Why)>,
-    /// Why a promise crosses that rejects with a dynamic type.
-    pub thrown: Vec<Why>,
 }
 
 impl Dynamic {
@@ -159,7 +156,13 @@ impl Dynamic {
             return;
         };
         let std = cx.scopes[a.module].is_std;
-        let fields: Vec<_> = a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
+        // What promises were rejected with (an `AggregateError`'s `errors`) was thrown: the run
+        // time reports a closure in it (module docs of `super`).
+        let kept = a.fields.iter().map(|f| match errors_field(cx, f) {
+            Some(_) => (f.name.clone(), cx.ty.never),
+            None => (f.name.clone(), f.ty),
+        });
+        let fields: Vec<_> = kept.collect();
         for (i, (name, declared)) in fields.into_iter().enumerate() {
             let why = Why {
                 field: Some((d, i as u32)),
@@ -249,6 +252,19 @@ pub(super) fn adt_parts_below(
     adt_parts_where(cx, d, args, below, &|_, _, _| true)
 }
 
+/// The types of what field `f` holds: its own, or for the `errors` of an `AggregateError` those of
+/// the reasons it can have, where they are known. A dynamic one was thrown (`Dynamic::fields_of`).
+fn held(cx: &Ctx, f: &crate::defs::FieldInfo) -> Vec<TyId> {
+    match errors_field(cx, f) {
+        Some(known) => known
+            .iter()
+            .copied()
+            .filter(|&t| !is_dynamic(cx, t))
+            .collect(),
+        None => vec![f.ty],
+    }
+}
+
 /// [`adt_parts_below`], without the fields (a class or object type, and the index) `keep` leaves
 /// out.
 fn adt_parts_where(
@@ -262,10 +278,14 @@ fn adt_parts_where(
     // defines accessors; elsewhere the field is always `null`, and its function types stand
     // for no closure of the program.
     let record = Some(d) == cx.prelude_adt("Record") && !cx.objects.record_accessors;
+    // No error of the program has a `cause`, which may be any value.
+    if holds_no_cause(cx, d) {
+        return vec![];
+    }
     let raw: Vec<TyId> = match &cx.info[d.0 as usize] {
         DefInfo::Adt(a) => (a.fields.iter().enumerate())
             .filter(|(i, f)| !(record && f.name == "accessors") && keep(cx, d, *i as u32))
-            .map(|(_, f)| f.ty)
+            .flat_map(|(_, f)| held(cx, f))
             .collect(),
         DefInfo::Enum(e) => e
             .variants
@@ -278,7 +298,7 @@ fn adt_parts_where(
     for &s in below {
         if let DefInfo::Adt(a) = &cx.info[s.0 as usize] {
             let kept = (a.fields.iter().enumerate()).filter(|(i, _)| keep(cx, s, *i as u32));
-            out.extend(kept.map(|(_, f)| f.ty));
+            out.extend(kept.flat_map(|(_, f)| held(cx, f)));
         }
     }
     out
@@ -384,49 +404,27 @@ pub(super) fn mentions_param(cx: &Ctx, t: TyId) -> bool {
 
 /// Does `t` mention a dynamic type (`any`, `unknown`, `object`, `Function`), which may hold any
 /// value, a closure included? Not as what a function throws or a promise rejects with: only
-/// what the program throws comes out there ([`throws_dynamic`]).
+/// what the program throws comes out there, which the run time reports (module docs of `super`).
 pub(super) fn mentions_dynamic(cx: &Ctx, t: TyId) -> bool {
-    dynamic_parts(cx, t).0
-}
-
-/// Does `t` mention a function that throws, or a promise that rejects with, a dynamic type: the
-/// `any` of a call through `any` (`throws::any_calls`), most often?
-pub(super) fn throws_dynamic(cx: &Ctx, t: TyId) -> bool {
-    dynamic_parts(cx, t).1
-}
-
-/// Is a dynamic type mentioned in `t` as a value, and as an error?
-fn dynamic_parts(cx: &Ctx, t: TyId) -> (bool, bool) {
-    let (mut value, mut error) = (false, false);
     if cx.any.is_none() {
-        return (value, error);
+        return false;
     }
     let mut seen = rustc_hash::FxHashSet::default();
-    let mut work = vec![(t, false)];
-    while let Some((t, thrown)) = work.pop() {
-        if !seen.insert((t, thrown)) {
+    let mut work = vec![t];
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
             continue;
         }
         if is_dynamic(cx, t) {
-            value |= !thrown;
-            error |= thrown;
-            continue;
+            return true;
         }
         match cx.ty.kind(t) {
-            TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                ..
-            } => {
-                work.extend(params.iter().chain([ret]).map(|&p| (p, thrown)));
-                work.push((*throws, true));
-            }
-            &TyKind::Promise(v, e) => work.extend([(v, thrown), (e, true)]),
-            k => work.extend(crate::types::children(k).into_iter().map(|p| (p, thrown))),
+            TyKind::FnPtr { params, ret, .. } => work.extend(params.iter().chain([ret])),
+            &TyKind::Promise(v, _) => work.push(v),
+            k => work.extend(crate::types::children(k)),
         }
     }
-    (value, error)
+    false
 }
 
 /// Is `t` itself a dynamic type (`any`, `unknown`, `object`, `Function`, or one of them or
@@ -520,7 +518,11 @@ pub(super) fn may_be(cx: &Ctx, lit: TyId, f: TyId) -> bool {
             let param = |t: &TyId| matches!(cx.ty.kind(*t), TyKind::Param(_));
             // A type parameter may be a promise, `void` or anything else.
             let either = param(r1) || param(r2);
+            // A dynamic result is no number, string or other plain value: a function returning one
+            // is never held where such a value is returned.
+            let untyped = is_dynamic(cx, *r1) && !carries_fn(cx, *r2);
             p1.len() == p2.len()
+                && !untyped
                 && (promise(r1) == promise(r2) || either)
                 && (promise(r1) || unit(r1) == unit(r2) || either)
                 && p1.iter().zip(p2).all(|(a, b)| same_shape(cx, *a, *b, 0))
@@ -553,6 +555,15 @@ fn same_shape(cx: &Ctx, a: TyId, b: TyId, depth: u32) -> bool {
             std::mem::discriminant(ka) == std::mem::discriminant(kb)
                 && all(&crate::types::children(ka), &crate::types::children(kb))
         }
+    }
+}
+
+/// Can a value of type `t` hand a function to another thread: as [`carries_fn`], but a started
+/// promise hands over only what it resolves or rejects with.
+pub(super) fn hands_fn(cx: &Ctx, t: TyId) -> bool {
+    match *cx.ty.kind(t) {
+        TyKind::Promise(v, e) => carries_fn(cx, v) || carries_fn(cx, e),
+        _ => carries_fn(cx, t),
     }
 }
 
@@ -633,6 +644,8 @@ fn may_hold_fn_in(cx: &mut Ctx, t: TyId, seen: &mut rustc_hash::FxHashSet<TyId>)
     match cx.ty.kind(t).clone() {
         TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..) | TyKind::Param(_) => true,
         TyKind::Shared(_) => false,
+        // No error of the program has a `cause`, which may be any value.
+        TyKind::Adt(d, _) if holds_no_cause(cx, d) => false,
         k => cx
             .parts_of(k)
             .into_iter()

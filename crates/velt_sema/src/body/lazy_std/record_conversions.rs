@@ -23,16 +23,21 @@ pub(super) fn note_user_conversions(
     if !cx.lazy.user_record {
         cx.lazy.user_record = gives_record(cx, types, targs, asked);
     }
+    if !cx.lazy.generic_to {
+        cx.lazy.generic_to = to.iter().any(|&t| cx.ty.mentions_param(t));
+    }
+    if !cx.lazy.record_to {
+        cx.lazy.record_to =
+            (to.iter()).any(|&t| matches!(record_args(cx, t), Some((k, _)) if k == cx.ty.str_));
+    }
     if !cx.lazy.generic_any {
         cx.lazy.generic_any = to.iter().chain(&held).any(|&t| cx.ty.mentions_param(t));
     }
     if !cx.lazy.record_conversion {
         // An `any` converted to a record with string keys (a copy, or a view of the object:
         // velt_vir record_view.rs) needs the hooks too.
-        cx.lazy.record_conversion = held.iter().any(|&t| holds_record_inside(cx, t, asked))
-            || to
-                .iter()
-                .any(|&t| matches!(record_args(cx, t), Some((k, _)) if k == cx.ty.str_));
+        cx.lazy.record_conversion =
+            cx.lazy.record_to || held.iter().any(|&t| holds_record_inside(cx, t, asked));
     }
 }
 

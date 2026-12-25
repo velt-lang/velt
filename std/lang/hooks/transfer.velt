@@ -178,7 +178,16 @@ function clearMap(t: usize): void {
   }
 }
 
-/** Releases the references block `t` deferred, each through its drop glue. */
+/**
+ * The bit marking an object the transfer only holds to ask, when all else is released, whether
+ * something still holds it (velt_vir glue/closure_left.rs). An object's address has it clear.
+ */
+const WATCHED: usize = 1;
+
+/**
+ * Releases the references block `t` deferred, each through its drop glue; the watched objects
+ * after all others, which may hold them.
+ */
 function releaseDeferred(t: usize): void {
   const n = ld(t + DEF_LEN);
   if (n == 0) {
@@ -190,12 +199,28 @@ function releaseDeferred(t: usize): void {
   st(t + DEF, 0);
   st(t + DEF_CAP, 0);
   st(t + DEF_LEN, 0);
+  let watched = false;
   for (let i: usize = 0; i < n; i++) {
     // The pair's first word is a slot holding the object, as drop glue takes it.
     const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) != 0) {
+      watched = true;
+      continue;
+    }
     // SAFETY: `xferDefer` stored the object and its drop glue, a reference the transfer owns.
     unsafe {
       stateDrop(ld(at + W), at);
+    }
+  }
+  for (let i: usize = 0; watched && i < n; i++) {
+    const at = list + i * 2 * W;
+    const object = ld(at);
+    if ((object & WATCHED) != 0) {
+      st(at, object - WATCHED);
+      // SAFETY: as above.
+      unsafe {
+        stateDrop(ld(at + W), at);
+      }
     }
   }
   if (cap <= KEEP && ld(t + DEF) == 0) {
