@@ -153,6 +153,9 @@ pub(crate) struct Assumed {
     pub(crate) views: bool,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
+    /// An object literal with getters or setters stands where data is expected
+    /// (`Views::literals`): it is a view of its own object, as in a program that makes proxies.
+    pub(crate) literal_views: bool,
     /// Conversions of objects with more fields that would lose a write (`Ctx::fills_stopped`).
     pub(crate) no_fills: bool,
 }
@@ -778,5 +781,6 @@ crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
         constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views, no_fills,
+        literal_views,
     }
 }
