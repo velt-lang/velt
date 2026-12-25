@@ -355,6 +355,13 @@ fn std_s_types_are_not_the_program_s() {
     ]);
 }
 
+/// A generator's `toArray()` is the `IteratorHelper`'s of std, which a check by units has from the
+/// start and loads for nothing (#6458).
+#[test]
+fn a_generator_s_to_array_alone_is_found() {
+    run_by_units(&["lang/generator_to_array_alone"]);
+}
+
 /// std's members that a program's class inherits and implements an interface with keep their modes
 /// beside std's frozen unit (`units::raised`, `Ctx::fix_modes`): the unit is not written.
 #[test]
@@ -381,7 +388,8 @@ fn a_std_class_s_override_throws() {
 }
 
 /// The errors of each of `goldens` (paths below tests/golden) by units are a whole-program
-/// check's, with their notes and in their order.
+/// check's, with their notes and in their order: of the check that makes std's unit and of one
+/// that loads it from disk, which has only what the unit saves.
 fn errors_by_units(goldens: &[&str]) {
     let dir = test_dir::TestDir::new();
     for g in goldens {
@@ -405,7 +413,8 @@ fn errors_by_units(goldens: &[&str]) {
         };
         let whole = check(false);
         assert_ne!(whole.0, Some(0), "{g} has errors");
-        assert_eq!(check(true), whole, "{g}");
+        assert_eq!(check(true), whole, "{g}, std's unit made");
+        assert_eq!(check(true), whole, "{g}, std's unit from disk");
     }
 }
 

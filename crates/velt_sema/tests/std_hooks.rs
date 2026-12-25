@@ -60,7 +60,8 @@ const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/hooks/range_iter\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
     import \"velt/lang/hooks/any_generators\";\n\
-    import \"velt/lang/hooks/any_generator_view\";\n";
+    import \"velt/lang/hooks/any_generator_view\";\n\
+    import \"velt/lang/hooks/any_generator_plain\";\n";
 
 /// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
 /// of `JSON.stringify`, a `BigInt`) and this test's loader does not.

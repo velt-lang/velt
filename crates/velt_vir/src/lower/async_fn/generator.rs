@@ -3,9 +3,9 @@
 //!
 //! - The poll function of a generator instance is its *resume* function: `f$poll(state, cx)`
 //!   with a null `cx` (it never awaits) returning [`GEN_DONE`], [`GEN_YIELDED`] (the value is in
-//!   the result region at offset 0: the `Ok` payload of `Result<T, E>` when the body throws,
-//!   else the `T` itself) or [`GEN_THREW`] (the region holds `Err(e)`). Each `yield` stores the
-//!   value, sets the tag and returns; its resume block continues after the `yield`.
+//!   the result region at offset 0: the `Ok` payload of `Result<T, E>`, at the same place
+//!   whatever `E` is, `gen_slot_error`) or [`GEN_THREW`] (the region holds `Err(e)`). Each `yield`
+//!   stores the value, sets the tag and returns; its resume block continues after the `yield`.
 //! - The *close* path (`f$drop`, `return()`, dropping the generator): the dispatch case
 //!   `DROP_BIT | k` of `yield` `k` runs everything a `return;` there would run — the `finally`
 //!   blocks and drops (`using` disposals) of the scopes the `yield` is in — then finishes. A
@@ -94,6 +94,16 @@ impl Cx<'_> {
         match self.kind(ret) {
             TyKind::Adt(_, a) if a.len() == 3 => a[2],
             _ => self.intern(TyKind::Never),
+        }
+    }
+
+    /// The error type a generator's result slot is laid out with: `e`, or where the body throws
+    /// nothing, any other, so the value is in the same place whatever the error type
+    /// (gen_error.rs).
+    pub(in crate::lower) fn gen_slot_error(&mut self, e: Option<TyId>) -> TyId {
+        match self.error_ty(e) {
+            Some(e) => e,
+            None => self.intern(TyKind::Bool),
         }
     }
 
@@ -422,18 +432,16 @@ impl FnLower<'_, '_> {
             let (err_bb, ok_bb) = (self.new_block(), self.new_block());
             self.branch(threw, err_bb, ok_bb);
             self.switch_to(err_bb);
-            let state = self.gen_state(gr);
-            let rty = self.cx.intern(TyKind::Result(t, e));
-            let rv = self.cx.ty(rty);
-            let sp = self.operand_place(state, Ty::Ptr);
-            let ev = self.cx.view(rty, 1);
-            let payload = proj(
-                &proj(&proj(&sp, Proj::Deref(rv)), Proj::Cast(ev)),
-                Proj::Field(1),
-            );
-            let et = self.cx.ty(e);
-            let err = self.copy_to_temp(Operand::Copy(payload), et);
-            self.route_error(Operand::Copy(Place::local(err)), e);
+            let err = match self.gen_error_as_any(gr, e) {
+                Some(err) => err,
+                None => {
+                    let state = self.gen_state(gr);
+                    let at = self.gen_error_slot(state, (t, e));
+                    let et = self.cx.ty(e);
+                    Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(at), et)))
+                }
+            };
+            self.route_error(err, e);
             self.switch_to(ok_bb);
         }
         yielded
@@ -446,22 +454,17 @@ impl FnLower<'_, '_> {
         let gr = self.gen_ref(g);
         let state = self.gen_state(&gr);
         let sp = self.operand_place(state, Ty::Ptr);
-        let vt = self.cx.ty(t);
-        if vt == Ty::Unit {
+        if self.cx.ty(t) == Ty::Unit {
             return unit();
         }
-        let slot = match self.cx.error_ty(Some(e)) {
-            Some(e) => {
-                let rty = self.cx.intern(TyKind::Result(t, e));
-                let rv = self.cx.ty(rty);
-                let ov = self.cx.view(rty, 0);
-                proj(
-                    &proj(&proj(&sp, Proj::Deref(rv)), Proj::Cast(ov)),
-                    Proj::Field(1),
-                )
-            }
-            None => proj(&sp, Proj::Deref(vt)),
-        };
+        let e = self.cx.gen_slot_error(Some(e));
+        let rty = self.cx.intern(TyKind::Result(t, e));
+        let rv = self.cx.ty(rty);
+        let ov = self.cx.view(rty, 0);
+        let slot = proj(
+            &proj(&proj(&sp, Proj::Deref(rv)), Proj::Cast(ov)),
+            Proj::Field(1),
+        );
         self.own_value(Operand::Copy(slot), t)
     }
 

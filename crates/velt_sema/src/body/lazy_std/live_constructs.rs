@@ -155,6 +155,9 @@ pub(crate) struct Assumed {
     pub(crate) views: bool,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
+    /// An object literal with getters or setters stands where data is expected
+    /// (`Views::literals`): it is a view of its own object, as in a program that makes proxies.
+    pub(crate) literal_views: bool,
     /// Conversions of objects with more fields that would lose a write (`Ctx::fills_stopped`).
     pub(crate) no_fills: bool,
 }
@@ -723,8 +726,9 @@ pub(super) fn format_bit(cx: &mut Ctx, t: TyId) -> ConstructSet {
 /// the constructs of live code, std's included.
 pub(super) fn note_program_code(
     cx: &mut Ctx,
-    w: &super::Walk,
+    w: &mut super::Walk,
     (types, conversions, into_any, first_text): (usize, usize, usize, usize),
+    targs: usize,
 ) {
     cx.lazy.live.texts.extend(&w.texts[first_text..]);
     note_program_dyn(cx, &w.into_any[into_any..]);
@@ -742,6 +746,7 @@ pub(super) fn note_program_code(
         super::super::record_conversions::note_user_conversions(
             cx,
             &w.types[types..],
+            (&w.targs[targs..], &mut w.asked_records),
             &w.conversions[conversions..],
             &w.into_any[into_any..],
         );
@@ -779,5 +784,6 @@ crate::units::codec::structs! {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
         strict_catches,
         constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views, no_fills,
+        literal_views,
     }
 }

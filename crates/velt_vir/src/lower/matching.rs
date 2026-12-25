@@ -350,6 +350,9 @@ impl FnLower<'_, '_> {
                     }
                     false => self.place_of(v, ty),
                 };
+                if !frozen {
+                    self.refers_to_place(pat, (!shared).then_some(init));
+                }
                 self.bind_frozen(frozen, pat, &p, ty);
             }
             return;
@@ -414,7 +417,9 @@ impl FnLower<'_, '_> {
         }
         let outer_copy = std::mem::replace(&mut self.binds_copy, !in_place);
         let stores = self.stores_while_bound(pat, None);
+        self.part_private = if in_place || whole { 0 } else { 2 };
         self.bind_declared((pat, how, written), stores, &sp, ty, true);
+        self.part_private = 0;
         self.binds_copy = outer_copy;
         if whole {
             self.take_temp(&sp);

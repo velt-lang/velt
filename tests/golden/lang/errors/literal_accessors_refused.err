@@ -1,0 +1,10 @@
+literal_accessors_refused.velt:12:18: error: missing field `b` in `Q`
+literal_accessors_refused.velt:21:3: error: no field `zz` on type `P`
+literal_accessors_refused.velt:24:6: error: object spread (`...x`) in an object literal with getters, setters or methods using `this` is not supported yet
+literal_accessors_refused.velt:31:12: error: mismatched types
+literal_accessors_refused.velt:35:7: error: getters and setters in object literals are not supported yet where no interface with methods is expected
+  = note: they are where an object type or an interface is expected, not a class, a `Record` or a union: annotate the literal with such a type, or declare a class with the accessor
+literal_accessors_refused.velt:40:7: error: getters and setters in object literals are not supported yet where no interface with methods is expected
+  = note: they are where an object type or an interface is expected, not a class, a `Record` or a union: annotate the literal with such a type, or declare a class with the accessor
+literal_accessors_refused.velt:48:3: error: the method `inc` uses `this`, which an object literal of an object type can't have yet
+  = note: its getters and setters may use `this`; in the method use the object's variable instead (`o.n++`), or declare the expected type as an interface with the method (`interface T { m(): R }`)
