@@ -7,6 +7,7 @@
 
 import {
   ArchiveEntry,
+  beginsAsLicense,
   C_HEADERS_FILE,
   C_SOURCES_DIR,
   compareUtf8,
@@ -106,6 +107,31 @@ export function listFiles(root: string): string[] throws VpmError {
   }
   files.sort(compareUtf8);
   return files;
+}
+
+/**
+ * What at `root` looks like a license file and isn't distributed, each with the reason: a name that
+ * only begins like one (`license.key`), and a link.
+ */
+export function unpublishedLicenses(root: string): string[] throws VpmError {
+  const found: string[] = [];
+  try {
+    for (const name of readDirSync(root)) {
+      const path = join(root, name);
+      if (!beginsAsLicense(name) || isDirectory(path)) {
+        continue;
+      }
+      if (!isLicenseFile(name)) {
+        found.push(`\`${name}\`, not a license file's name`);
+      } else if (!lstatSync(path).isFile()) {
+        found.push(`\`${name}\`, a link: put a copy of the file there`);
+      }
+    }
+  } catch (e) {
+    throw new VpmError(`cannot read \`${root}\`: ${(e as Error).message}`);
+  }
+  found.sort(compareUtf8);
+  return found;
 }
 
 /** `files` of `root`, read. */

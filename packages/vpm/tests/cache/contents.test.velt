@@ -4,7 +4,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "velt/fs";
 import { platform } from "velt/os";
 import { dirname, join } from "velt/path";
 import { describe, expect, it } from "velt/test";
-import { listFiles, packageChecksum } from "../../src/cache/contents";
+import { listFiles, packageChecksum, unpublishedLicenses } from "../../src/cache/contents";
 import { tempDir } from "../extract/_archives";
 
 /** The message `f` throws, or "". */
@@ -59,7 +59,7 @@ describe("a package's files", () => {
     put(a, "package.velt", "");
     put(a, "src/lib.velt", "");
     const bare = packageChecksum(a);
-    for (const path of ["README.md", "docs/LICENSE", "COPYING.d/x", "UNLICENSE"]) {
+    for (const path of ["README.md", "docs/LICENSE", "COPYING.d/x", "UNLICENSE", "license.key"]) {
       put(a, path, "");
     }
     expect(packageChecksum(a)).toBe(bare);
@@ -70,6 +70,9 @@ describe("a package's files", () => {
     if (platform() != "win32") {
       symlinkSync("README.md", join(a, "LICENSE-LINK"));
     }
+    const link =
+      platform() == "win32" ? [] : ["`LICENSE-LINK`, a link: put a copy of the file there"];
+    expect(unpublishedLicenses(a)).toEqual([...link, "`license.key`, not a license file's name"]);
     expect(listFiles(a)).toEqual([...names, "package.velt", "src/lib.velt"]);
     // What crates/vpm's test of the same files says.
     expect(packageChecksum(a)).toBe(

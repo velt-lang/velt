@@ -11,6 +11,7 @@
 import { sha256 } from "velt/crypto";
 import { hexEncode, utf8Decode, utf8Encode } from "velt/encoding";
 import { ArchiveError } from "./archive_error";
+import { isLicenseFile } from "./license_names";
 import { shownPath } from "./shown_path";
 
 /** The first bytes of every archive. */
@@ -26,8 +27,6 @@ export const OLD_MANIFEST_FILE = "package.vlt"; // velt-ext: keep
 export const C_HEADERS_FILE = "c-headers.json";
 /** What a package says of its prebuilt libraries (./native/native_libraries.velt). */
 export const NATIVE_LIBRARIES_FILE = "native-libraries.json";
-/** How the names of a package's license files begin, in any case (`LICENSE`, `license-mit.txt`). */
-const LICENSE_NAMES = ["license", "licence", "copying", "notice"];
 /** The directory of a package's sources. */
 export const SRC_DIR = "src";
 
@@ -48,19 +47,6 @@ export function isSafePath(path: string): bool {
     }
   }
   return true;
-}
-
-/**
- * Whether `path` is a license file of a package, which is distributed with it: a file at its root
- * whose name begins with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, in any case. As
- * crates/vpm/src/contents.rs decides: the content checksum depends on it.
- */
-export function isLicenseFile(path: string): bool {
-  if (path.includes("/")) {
-    return false;
-  }
-  const lower = path.toLowerCase();
-  return LICENSE_NAMES.some((name) => lower.startsWith(name));
 }
 
 /** `u64`'s largest number, the largest a length line may have. */

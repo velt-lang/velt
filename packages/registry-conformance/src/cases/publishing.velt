@@ -1,11 +1,18 @@
 // registry-conformance: publishing, reading back, and the checks of an upload.
 
 import { utf8Decode, utf8Encode } from "velt/encoding";
-import { ArchiveEntry, contentChecksum, packArchive, readArchive } from "registry-core";
+import {
+  ArchiveEntry,
+  compareUtf8,
+  contentChecksum,
+  packArchive,
+  readArchive,
+} from "registry-core";
 import { Case } from "../case";
 import { Run } from "../run";
 import { file, packageFiles, rawArchive } from "../client";
 import { IndexBody } from "../index_body";
+import { LICENSE_FILES, NO_LICENSE_FILES } from "../license_names";
 import { Reply } from "../reply";
 
 const JSON_TYPE = "application/json";
@@ -74,12 +81,9 @@ async function uploadsAreChecked(run: Run): Promise<void> {
 // The license files at a package's root are part of it; other files there aren't.
 async function licensesAreKept(run: Run): Promise<void> {
   const p = run.name("licensed");
-  const files = [
-    file("LICENSE-MIT", "MIT License"),
-    file("NOTICE", "Notice"),
-    file("licence.txt", "text"),
-    ...packageFiles(p, "1.0.0"),
-  ];
+
+  const files = [...LICENSE_FILES.map((name) => file(name, name)), ...packageFiles(p, "1.0.0")];
+  files.sort((a, b) => compareUtf8(a.path, b.path));
   const sum = contentChecksum(files);
   const answer = await run.client.upload(p, "1.0.0", rawArchive(files), sum, run.users.alice);
   run.check.answer("a package with license files", answer, 201);
@@ -87,8 +91,11 @@ async function licensesAreKept(run: Run): Promise<void> {
   const read = readArchive(got.bytes, (path: string): bool => true);
   run.check.is("the licensed archive's checksum", contentChecksum(read), sum);
   const other = run.name("readme");
-  const extra = [file("README.md", "# x"), ...packageFiles(other, "1.0.0")];
-  await refusal(run, "another file at the root", other, extra, "README.md");
+  for (const name of ["README.md", ...NO_LICENSE_FILES]) {
+    const extra = [file(name, "x"), ...packageFiles(other, "1.0.0")];
+    extra.sort((a, b) => compareUtf8(a.path, b.path));
+    await refusal(run, `${name} at the root`, other, extra, name);
+  }
 }
 
 // The refusal of an archive of `files`, as `name` 1.0.0.

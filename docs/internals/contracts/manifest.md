@@ -730,10 +730,12 @@ registry: "https://registry.example.com",
   `"checksum"` (omitted when absent), taken from the published `package.velt`, also by the server
   from the uploaded archive (never from request headers).
 - Archives (`packages/registry-core/src/archive.velt`) carry `package.velt` + `src/**` (+
-  `c-headers.json`, + the license files at the package's root: regular files, not links, whose names
-  begin with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE` in any case, + for C `sources` or a Rust
-  `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any `target/`
-  under `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
+  `c-headers.json`, + the license files at the package's root: regular files, not links, named
+  `LICENSE`, `LICENCE`, `COPYING` or `NOTICE` in any case, alone or followed by `.md`, `.txt`,
+  `.rst` or `.html`, by `-` or `_` and a part such as `APACHE-2.0` or `third_party.txt`, or by a dot
+  and a kind such as `MIT` or `LESSER` (`license_names.velt`; not `license.key`), + for C `sources`
+  or a Rust `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any
+  `target/` under `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
   `src/target/` is a module, and ships); an archive with any other path, such as a `velt.toml`, is
   rejected. Their checksum is the same content hash `velt.lock.json` records, and every download is
   verified against it before it enters the cache.

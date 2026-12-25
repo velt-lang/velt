@@ -46,7 +46,10 @@ describe("a registry server", () => {
       useRegistry(s, "greet", url);
       s.write("greet/LICENSE-MIT", "MIT License\n");
       s.write("greet/NOTICE", "Notice\n");
-      expect(await s.ok("greet", ["publish"], a)).toContain("License LICENSE-MIT, NOTICE\n");
+      s.write("greet/license.key", "secret");
+      const published = await s.ok("greet", ["publish"], a);
+      expect(published).toContain("License LICENSE-MIT, NOTICE\n");
+      expect(published).toContain("not published: `license.key`, not a license file's name");
       expect(await s.out("greet", ["owner", "list", "greet"], a)).toBe("alice\n");
       expect(await s.out("greet", ["search", "gre"], a)).toContain("greet  0.1.0");
 
@@ -58,6 +61,7 @@ describe("a registry server", () => {
       expect(lock).toContain("sha256:");
       // With its license files, which the compiler hashes too.
       expect(s.read("b/cache/greet-0.1.0/LICENSE-MIT")).toBe("MIT License\n");
+      expect(s.has("b/cache/greet-0.1.0/license.key")).toBe(false);
       await s.ok("app", ["check"], b);
       // Errors name the registry asked, by its URL.
       const missing = `package \`nothing-here\` is not in the registry \`${url}\``;

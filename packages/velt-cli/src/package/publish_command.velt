@@ -5,7 +5,7 @@
 
 import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
-import { status } from "../terminal/style";
+import { status, warning } from "../terminal/style";
 import { compilerDoes } from "../toolchain/compiler";
 import { isLicenseFile, Manifest } from "registry-core";
 import { join } from "velt/path";
@@ -21,6 +21,7 @@ import {
   META_FILE,
   promisedTargets,
   publish,
+  unpublishedLicenses,
   VpmError,
 } from "vpm";
 import { currentDirectory, currentPackage, warnUnusedRegistry } from "./current";
@@ -56,6 +57,9 @@ export async function publishCommand(args: PublishArgs): Promise<void> throws Vp
   const manifest = ownManifestAt(root);
   // Before anything is built for it.
   checkPublic(manifest);
+  if (!nativeOnly) {
+    sayLicenses(root);
+  }
   if (manifest.native != null && !nativeOnly) {
     // Records what the package's C headers say, for the builds that fetch it.
     await compilerDoes(["native", "headers"], root);
@@ -66,10 +70,6 @@ export async function publishCommand(args: PublishArgs): Promise<void> throws Vp
   const entry =
     nativeOnly ? await addNative(root, loc, bundles) : await publish(root, loc, bundles);
   status("Published", `\`${manifest.name}\` ${entry.version} to ${loc.describe()}`);
-  const licenses = nativeOnly ? [] : listFiles(root).filter(isLicenseFile);
-  if (licenses.length > 0) {
-    status("License", licenses.join(", "));
-  }
   if (manifest.native?.prebuilt != null) {
     for (const target of manifest.native?.targets ?? []) {
       status("Native", `library for ${target} in the package's release, checksum published`);
@@ -85,6 +85,17 @@ export async function publishCommand(args: PublishArgs): Promise<void> throws Vp
   const url = loc.remote;
   if (url != null && !nativeOnly) {
     await sendReadme(root, url, manifest.name, entry.version);
+  }
+}
+
+/** Names the license files that go with the package, and what looks like one and doesn't. */
+function sayLicenses(root: string): void throws VpmError {
+  const licenses = listFiles(root).filter(isLicenseFile);
+  if (licenses.length > 0) {
+    status("License", licenses.join(", "));
+  }
+  for (const left of unpublishedLicenses(root)) {
+    warning(`not published: ${left}`);
   }
 }
 

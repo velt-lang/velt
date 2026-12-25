@@ -1,6 +1,6 @@
 //! The contents of a package as distributed: `package.velt`, everything under `src/`, the record
 //! of its C declarations' header check (`c-headers.json`, [`crate::c_headers`]), its license files
-//! ([`is_license_file`]), and for a
+//! ([`crate::license_names`]), and for a
 //! package with C libraries it builds (from `sources` or a Rust `crate`) those, without `.git/`
 //! and build output: a `target/` directly under `native/` or beside a `Cargo.toml` (a crate's
 //! `src/target/` is a module, and is shipped), and any `target/` under `src/`.
@@ -10,6 +10,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
+use crate::license_names::is_license_file;
 use crate::manifest::{Manifest, C_SOURCES_DIR, MANIFEST_FILE, SRC_DIR};
 
 /// The checksums of a package's prebuilt libraries, which `velt publish` puts into it
@@ -43,16 +44,6 @@ pub fn list_files(root: &Path) -> Result<Vec<String>, String> {
     }
     files.sort();
     Ok(files)
-}
-
-/// Whether `name`, at a package's root, is a license file, which is distributed with it: it begins
-/// with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, in any case (`isLicenseFile` in
-/// `packages/registry-core/src/archive.velt`).
-fn is_license_file(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    ["license", "licence", "copying", "notice"]
-        .iter()
-        .any(|n| name.starts_with(n))
 }
 
 /// The license files at `root`: files, not links, as what a link leads to may be outside the package.
@@ -169,6 +160,7 @@ mod tests {
         write(a, "docs/LICENSE", "");
         write(a, "COPYING.d/x", "");
         write(a, "UNLICENSE", "");
+        write(a, "license.key", "");
         assert_eq!(checksum(a).unwrap(), bare);
         let names = [
             "COPYING",
