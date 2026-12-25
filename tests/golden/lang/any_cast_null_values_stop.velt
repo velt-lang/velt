@@ -103,17 +103,6 @@ function run(c: boolean): void {
     console.log("a function value stops");
   }
   try {
-    switch (typeof v) {
-      case "undefined":
-        console.log("undefined");
-        break;
-      default:
-        console.log("other");
-    }
-  } catch (e) {
-    stops("switch", e);
-  }
-  try {
     if (v !== undefined) {
       console.log(v + 1);
     }

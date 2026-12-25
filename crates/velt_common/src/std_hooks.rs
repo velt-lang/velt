@@ -126,6 +126,8 @@ with_outside_hooks! {
     float_index => lang_hooks_number, "floatIndex", sig((f64) -> usize), lowered;
     /// A float position argument (`xs.at(i)`, `s.slice(i)`).
     float_position => lang_hooks_number, "floatPosition", sig((f64) -> usize), lowered;
+    /// `s[i]` of a string with `i: number` (`velt_sema` `str_index_uses.rs`).
+    string_index => lang_hooks_number, "stringIndex", sig((&string, f64) -> string);
     // number_digits.velt: numbers rounded to a number of digits, which std calls by role.
     /// `x.toExponential(digits)` (`digits` below 0: omitted; the prelude's method).
     number_to_exponential => lang_hooks_number_digits, "toExponentialText", sig((f64, i64) -> string),
@@ -435,6 +437,7 @@ with_outside_hooks! {
     /// gives it back unpolled, `(fut, report_drop)`; whether a combinator handled the boxed promise
     /// whose state is at `(state)` (velt_vir `async_fn/widen.rs`, #4158).
     sched_wrapped => lang_hooks_sched_share_alias, "schedWrapped", sig((usize, usize) -> void), lowered, prebuilt;
+    sched_converts => lang_hooks_sched_share_alias, "schedConverts", sig((usize, usize, usize, usize) -> void), lowered, prebuilt;
     sched_given_back => lang_hooks_sched_share_alias, "schedGivenBack", sig((usize, usize) -> void), lowered, prebuilt;
     sched_box_handled => lang_hooks_sched_share_alias, "schedBoxHandled", sig((usize) -> bool), lowered, prebuilt;
     /// The `n` promises at `futs` go to a combinator, which handles them: `(futs, n, quiet_drop)`.
@@ -442,6 +445,8 @@ with_outside_hooks! {
     /// `Promise.all` over an array: `(futs, n, result_size, results, result_drop, reject)`, the
     /// join's heap future (#2944).
     sched_all => lang_hooks_sched_all, "schedAll", sig((usize, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
+    /// The join `schedAll` just made goes to another task with its inputs: whether they could.
+    sched_all_hand => lang_hooks_sched_all, "schedAllHand", sig((usize) -> bool), lowered, prebuilt;
     /// `Promise.race` and `Promise.any` over an array: `(futs, n, result_size, reject_drop,
     /// first_ok)`, the race's heap future (#2196).
     sched_race => lang_hooks_sched_race, "schedRace", sig((usize, u64, u64, usize, bool) -> usize), lowered, prebuilt;
@@ -454,6 +459,9 @@ with_outside_hooks! {
     /// The first step of an `await Promise.all([…])` compiled in place, or the place in the queue it keeps
     /// when an input settles before the others: `(cx, place, settled)`.
     sched_all_tick => lang_hooks_sched, "schedAllTick", sig((usize, u64, bool) -> u64), lowered, prebuilt;
+    /// Input `j` of such an `all` rejected before input `i`, which rejects in this poll, though its
+    /// reaction hasn't run yet: `(i, j, wraps)`.
+    sched_all_behind => lang_hooks_sched, "schedAllBehind", sig((usize, usize, bool) -> u32), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
@@ -601,8 +609,9 @@ with_outside_hooks! {
     array_view_kept => lang_hooks_array_view, "arrayViewKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// Before a change of a view's length (`push`, `pop`): the mirror of the original's length.
     array_view_sync_len => lang_hooks_array_view, "arrayViewSyncLen", sig(<A>(&mut ArrayView(A), bool) -> void), lowered;
-    /// After a write of element `i` of a view: that element written back to the original.
-    array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize) -> void), lowered;
+    /// After a write of element `i` of a view: that element written back to the original (`stored`: it
+    /// was replaced, not written into).
+    array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize, bool) -> void), lowered;
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
     array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &Fn((A, A) -> B), &Fn((B) -> bool)) -> void), lowered;
 
@@ -653,6 +662,11 @@ with_outside_hooks! {
     /// `JSON.stringify(value, replacer)` with a replacer function, called by role from the
     /// prelude's `jsonStringifyReplaced` (std/prelude/json/layout.velt).
     json_stringify_replaced => lang_hooks_json_replace, "jsonStringifyReplaced", sig(<A>(&A, &Fn((string, JsonValue) -> or_undefined(JsonValue))) -> string throws union(RangeError, TypeError));
+    // json_revive.velt: demanded, as json_replace.velt is.
+    /// `JSON.parse(text, reviver)` (`velt_sema` `json_callbacks.rs`).
+    json_parse_revived => lang_hooks_json_revive, "jsonParseRevived", sig(<A>(&string, &Fn((string, any) -> any throws A)) -> any throws union(JsonError, RangeError, A));
+    /// The same with a reviver of type `Function`, called with the member's holder as `this`.
+    json_parse_revived_this => lang_hooks_json_revive, "jsonParseRevivedThis", sig((&string, &Function) -> any throws union(JsonError, RangeError));
 
     // proxy.velt: the operations on `any` that ask a proxy, used once a program has loaded `Proxy`
     // (std/prelude/global/proxy.velt).
@@ -716,6 +730,10 @@ with_outside_hooks! {
     spread_any_sym => lang_hooks_proxy, "spreadAnySym", sig((&mut Record(string, any), &any, &string, symbol) -> void);
     /// The symbol keys the source of `o` has, of `{ ...o }` of an object converted from it.
     spread_any_source => lang_hooks_proxy, "spreadAnySource", sig((&mut Record(string, any), &any) -> void);
+    /// The object whose type names the symbols a proxy lists as its target's, `undefined` for none.
+    proxy_symbol_holder => lang_proxy_traps, "proxySymbolHolder", sig((&any) -> any);
+    /// `spread_any_sym` of `{ a, ...rest }`: into the rest's object.
+    rest_any_sym => lang_hooks_proxy, "restAnySym", sig((&any, &any, &string, symbol) -> void);
     /// `rest_any` in a program that loads `Proxy`.
     rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
 }
@@ -730,9 +748,11 @@ pub use lookup::{find, is_lowered};
 mod fault_variants;
 mod on_demand;
 pub mod prebuilt;
+mod range_faults;
 mod text_faults;
 pub use fault_variants::{fault_variant, refused_trap, FAULT_VARIANTS};
 pub use on_demand::*;
+pub use range_faults::{literal_passes, range_fault, RangeFault, RANGE_FAULTS};
 pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]

@@ -1,0 +1,194 @@
+// check: no leaks
+// A `catch` takes a check's `TypeError` whatever its body does with the variables around it: gives
+// a value to one declared without, narrows one, leaves a loop, takes the error apart.
+const nothing: any = null;
+const parts: any = { size: { w: 3 }, name: "part" };
+
+function size(a: any): number {
+  let w: number;
+  try {
+    w = a.size.w * 2;
+  } catch (e) {
+    console.log("size:", (e as Error).message);
+    w = 0;
+  }
+  return w;
+}
+
+function label(a: any): string {
+  let text: string;
+  let error: string | undefined;
+  let fallback: string | null = null;
+  try {
+    text = "long text of forty characters or more: ";
+    text += a.name.toUpperCase();
+  } catch (e) {
+    error = (e as Error).message;
+    fallback = "no name";
+    text = fallback + "!".repeat(30);
+  }
+  if (error !== undefined) {
+    return `${text} ${error.length} ${fallback?.length}`;
+  }
+  return text;
+}
+
+function first(list: any[]): string {
+  let found: string | undefined;
+  for (const x of list) {
+    try {
+      found = x.name.toLowerCase();
+      if (found) {
+        break;
+      }
+    } catch (e) {
+      console.log("skipped", e instanceof TypeError);
+      if (list.length > 3) {
+        break;
+      }
+      continue;
+    }
+  }
+  return found ?? "none";
+}
+
+function apart(a: any): string {
+  try {
+    return a.b.c;
+  } catch ({ message, name }: any) {
+    return `${name}: ${message}`;
+  }
+}
+
+function counter(a: any): number {
+  try {
+    return a.f();
+  } catch (e) {
+    const state = {
+      n: e instanceof TypeError ? 1 : 0,
+      up(): number {
+        this.n++;
+        return this.n;
+      },
+    };
+    state.up();
+    return state.up();
+  }
+}
+
+function described(a: any): string {
+  try {
+    return a.size.w.toFixed(1);
+  } catch (e) {
+    let kind: string;
+    if (e instanceof RangeError) {
+      kind = "range";
+    } else if (e instanceof TypeError) {
+      kind = "type";
+    } else {
+      kind = "other";
+    }
+    return kind;
+  }
+}
+
+class Loaded {
+  value: number;
+  problem = "none";
+
+  constructor(a: any) {
+    try {
+      this.value = a.size.w;
+    } catch (e) {
+      this.problem = (e as Error).name;
+      this.value = -1;
+    }
+  }
+}
+
+function wrapped(a: any): string {
+  try {
+    try {
+      return a.b.c;
+    } catch (e) {
+      const m = (e as Error).message;
+      throw new Error("wrapped: " + m);
+    }
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+async function loaded(a: Promise<any>): Promise<string> {
+  let out: string;
+  try {
+    out = (await a).name.trim();
+  } catch (e) {
+    await null;
+    out = "failed: " + (e as Error).message;
+  }
+  return out;
+}
+
+class AppError extends Error {
+  constructor(message: string, readonly code: number) {
+    super(message);
+    this.name = "AppError";
+  }
+}
+
+// Asked for a class that only another program's error has.
+function asked(a: any): string {
+  try {
+    return a.size.w.toFixed(1);
+  } catch (e) {
+    if (e instanceof AppError) {
+      return "app " + e.code;
+    }
+    if (e instanceof TypeError) {
+      return "type " + e.message;
+    }
+    return "other " + String(e);
+  }
+}
+
+function askedInside(a: any): string {
+  let text = "";
+  try {
+    text = a.f();
+  } catch (e) {
+    const m = e instanceof AppError ? e.code : e instanceof Error ? e.message : String(e);
+    text = "inside " + m;
+  } finally {
+    text += ".";
+  }
+  return text;
+}
+
+function askedOrThrown(a: any): string {
+  try {
+    try {
+      return a.f();
+    } catch (e) {
+      if (e instanceof AppError && e.code === 4) {
+        return "four";
+      }
+      throw e;
+    }
+  } catch (e) {
+    return "thrown again: " + (e as Error).message;
+  }
+}
+
+async function main(): Promise<void> {
+  console.log(size(parts), size(null), size({}));
+  console.log(label(parts), label({}));
+  console.log(first([null, { name: "B" }]), first([1, null]), first([null, 1, 2, { name: "C" }]));
+  console.log(apart(null), counter({ f: 1 }), described(parts), described(null));
+  console.log(new Loaded(parts), new Loaded(nothing));
+  console.log(wrapped(null), wrapped({ b: { c: "in" } }));
+  console.log(await loaded(Promise.resolve({ name: " x " })), await loaded(Promise.resolve(null)));
+  console.log(asked(null), askedInside(null), askedInside({ f: () => "fine" }));
+  console.log(askedOrThrown({ f: 1 }), askedOrThrown({ f: () => "fine" }));
+  console.log("goes on");
+}

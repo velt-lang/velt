@@ -60,7 +60,7 @@ structs! {
     Item { kind, exported, span }
     Import { names, from, from_span, namespace, all, default_import, type_only }
     ImportName { name, alias, type_only }
-    GenericParam { name, bounds, default }
+    GenericParam { name, constant, bounds, default }
     Param { name, pattern, ty, default, decorators, optional, rest, span }
     FnSig {
         name, generics, params, ret, throws, is_async, is_unsafe, is_decorator,

@@ -30,6 +30,8 @@
 //! - `vtable_loads`: loads of a new object's vtable pointer and of method slots of static
 //!   vtables become constants, so `constfold` turns virtual calls on objects of a known class
 //!   into direct calls.
+//! - `fresh_words`: integers known to be in a new object are read as constants, so the test
+//!   whether a string its constructor replaces owns a block goes away.
 //! - `constfold`: sparse conditional constant propagation + folding, branch folding,
 //!   devirtualization of calls through constant function pointers.
 //! - `addr_forward`: places through a pointer that always holds `&a…` name `a…` directly.
@@ -53,7 +55,8 @@
 //! - `simplify_cfg`: jump threading, unreachable-block removal, block merging, renumbering.
 //! - `dead_funcs`: drops internal functions unreachable from exported ones.
 //! - `append_versions`: once the rounds are done, a loop around a write that may append (an
-//!   `_Garray_append_*` call) is copied, and the append leaves the original for the copy.
+//!   `_Garray_append_*` call) is copied, and the append leaves the original for the copy; of a
+//!   large loop, and of a function with such writes outside loops, only what follows the write.
 //! - `fits_pair`: once the rounds are done (inlining left `fits` as bare externs),
 //!   `fits(a, j) && fits(b, j)` with the same lane type and index becomes one test against the
 //!   smaller length, one exit test for a loop over two arrays.
@@ -106,8 +109,11 @@
 //! - `null_exits`: after it, a call of a function that returns at once when a pointer it is
 //!   passed points at null (every drop glue) first tests that pointer, so a null field or a
 //!   value moved out costs no call, and none where the value is known.
-//! - `return_slots`: right before it, a call whose result the function only returns writes it to
-//!   the function's own return slot instead of a temporary, so LLVM can make the call a jump.
+//! - `shared_exits`: after that, the drop glue of a counted object counts down without saving
+//!   registers: what drops its fields and frees it is a function of its own.
+//! - `return_slots`: right before `null_exits`, a call whose result the function only returns
+//!   writes it to the function's own return slot instead of a temporary, so LLVM can make the
+//!   call a jump.
 //!
 //! Every pass keeps `Function::locs` aligned with the statements it edits (`srclocs`).
 //!
@@ -125,6 +131,7 @@ mod addr_forward;
 mod append_versions;
 mod borrowed_copies;
 mod bounds;
+mod box_parts;
 mod callgraph;
 mod char_cursor;
 mod check_spans;
@@ -143,6 +150,7 @@ mod enum_sroa;
 mod fits_pair;
 mod frame_slots;
 mod fresh;
+mod fresh_words;
 mod frozen;
 mod frozen_reuse;
 mod frozen_tests;
@@ -161,6 +169,7 @@ mod parallel;
 mod range_versions;
 mod return_slots;
 mod scc;
+mod shared_exits;
 mod simplify_cfg;
 mod srclocs;
 mod sroa;
@@ -440,6 +449,25 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     false
                 });
             }
+            // Functions left that return an object they make: callers that only read its parts.
+            let optimizes = |f: &vir::Function| served.optimizes(f);
+            let parts = t.time("box_parts", || box_parts::copies(program, optimizes));
+            if let Some(allocator) =
+                heap_sroa::Allocator::find(program).filter(|_| parts.iter().any(Option::is_some))
+            {
+                let aggs = &program.aggs;
+                each_function(served.bodies(&mut program.funcs), t, |t, func| {
+                    if t.time("box_parts", || {
+                        box_parts::run(aggs, allocator, &parts, func)
+                    }) {
+                        t.time("sroa", || sroa::run(aggs, func));
+                        t.time("copyprop", || copyprop::run(func));
+                        t.time("dce", || dce::run(aggs, func));
+                        t.time("simplify_cfg", || simplify_cfg::run(func));
+                    }
+                    false
+                });
+            }
             // The objects whose appends are calls until here, and those only dead copies tie to an
             // escaping pointer (#4172).
             let allocator = heap_sroa::Allocator::find(program);
@@ -591,6 +619,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 false
             });
             t.time("null_exits", || null_exits::run(program));
+            t.time("shared_exits", || shared_exits::run(program));
         }
     }
     let speed = matches!(level, OptLevel::Speed);
@@ -701,6 +730,7 @@ fn speed_round(
         let mut changed = t.time("vtable_loads", || {
             vtable_loads::run(aggs, statics, allocator, func)
         });
+        changed |= t.time("fresh_words", || fresh_words::run(aggs, allocator, func));
         changed |= t.time("constfold", || constfold::run(&fold, func));
         changed |= t.time("copyprop", || copyprop::run(func));
         changed |= t.time("struct_slots", || struct_slots::run(aggs, func));

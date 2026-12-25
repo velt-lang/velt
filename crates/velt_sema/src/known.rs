@@ -213,13 +213,16 @@ impl Ctx<'_> {
 
     /// Does the private field `private_to`/`name` hold data that JSON may skip? Only the
     /// prelude `Error`'s `#name` and `#named` (behind `e.name`) and `#extras` (behind `e.stack` and
-    /// `e.cause`): they are no runtime handles, so error classes keep their JSON form (written
-    /// without them, as Node leaves out a `name` from the prototype and the non-enumerable
-    /// `stack` and `cause`; decoded with their defaults).
+    /// `e.cause`), and `AggregateError`'s `#errors`: they are no runtime handles, so error classes
+    /// keep their JSON form (written without them, as Node leaves out a `name` from the prototype
+    /// and the non-enumerable `stack`, `cause` and `errors`; decoded with their defaults).
     pub(crate) fn plain_private(&self, private_to: Option<DefId>, name: &str) -> bool {
-        matches!(name, "#name" | "#named" | "#extras")
-            && private_to.is_some()
-            && private_to == self.prelude_adt("Error")
+        let class = match name {
+            "#name" | "#named" | "#extras" => "Error",
+            "#errors" => "AggregateError",
+            _ => return false,
+        };
+        private_to.is_some() && private_to == self.prelude_adt(class)
     }
 
     /// An ADT exported by the prelude under `name`, or the compiler hook class with qualified
@@ -388,7 +391,7 @@ impl Ctx<'_> {
             }
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return true;
             }
@@ -409,12 +412,6 @@ impl Ctx<'_> {
         parts
             .into_iter()
             .all(|p| self.frozen_readable_in(p, frozen, seen))
-    }
-
-    /// Is `d` a generic type that refers to itself at a growing type argument? Asked only of a
-    /// type whose arguments nest deeper than `types::MAX_ARG_DEPTH`.
-    pub(crate) fn expansive(&self, d: DefId) -> bool {
-        crate::expansive_types::is_expansive(self, d)
     }
 
     /// Does some class extend class `d`? Looked for among the object type defs (`adt_defs`): a
@@ -440,7 +437,7 @@ impl Ctx<'_> {
             TyKind::Shared(_) | TyKind::Dyn(..) => return false,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -477,7 +474,7 @@ impl Ctx<'_> {
             TyKind::Shared(_) | TyKind::FnPtr { .. } | TyKind::Dyn(..) => return false,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -609,7 +606,7 @@ impl Ctx<'_> {
             TyKind::Adt(d, _) if Some(d) == self.atomic_ty() => return true,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }

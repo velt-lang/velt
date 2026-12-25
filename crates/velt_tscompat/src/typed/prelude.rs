@@ -269,6 +269,7 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
 /// Members TypeScript's baseline has on the same owner, with the same meaning.
 #[cfg(test)]
 pub(crate) const TS_MEMBERS: &[(&str, &[&str])] = &[
+    ("AggregateError", &["errors"]),
     (
         "Array",
         &[
