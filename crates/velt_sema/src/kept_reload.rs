@@ -11,6 +11,7 @@ use velt_syntax::ast::{self, ItemKind};
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::SourceModule;
+use velt_common::Span;
 
 /// What the source rewrites and scans found of a program (`check_timed`), as hashes: of each
 /// rewritten module's syntax tree, and of everything else they hand the check (the scans'
@@ -218,6 +219,7 @@ pub(crate) fn signature(
     Option<crate::hir::TyId>,
     bool,
     (bool, Vec<String>),
+    Vec<(Span, Option<Span>)>,
 ) {
     let srcs = cx.fn_info(def).throw_srcs.clone();
     let thrown = crate::throws::srcs_now(cx, &srcs);
@@ -226,7 +228,8 @@ pub(crate) fn signature(
         Some(crate::defs::FnSource::Decl(d)) => crate::throws::gives_wrappers(&d.sig, &d.body),
         _ => Default::default(),
     };
-    (f.ret, thrown, f.inherits_this, wraps)
+    let (ret, inherits_this) = (f.ret, f.inherits_this);
+    (ret, thrown, inherits_this, wraps, cx.wrappers_by(def))
 }
 
 /// The rest of `crate::analyze` for a clone of a kept check whose edited bodies were checked

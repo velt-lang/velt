@@ -41,6 +41,11 @@ impl FnCx<'_, '_> {
         let c = self.fn_callable(ctor, "the base class constructor".into(), span);
         let slots = ctor_args.iter().map(|t| Some(*t)).collect();
         let ck = self.check_call(&c, slots, args, None, span);
+        // What the base constructor makes of the class's own type parameters (#6841).
+        for p in &c.params {
+            let t = self.cx.subst(p.ty, &ck.type_args);
+            self.note_wrapper_passed(p.span, t);
+        }
         // The arguments run before the base constructor: `this` is usable after it.
         self.f.before_super = false;
         let this = self.this_expr(Want::BorrowMut, span);

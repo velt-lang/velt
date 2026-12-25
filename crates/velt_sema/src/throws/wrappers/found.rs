@@ -1,0 +1,152 @@
+//! The wrappers that the source doesn't show ([`Wrapped`](super::Wrapped)), found by the types
+//! while bodies are checked (#6841):
+//!
+//! ```ts
+//! function limited<T extends (...a: any[]) => any>(f: T): T { return cache.get("x"); }
+//! class Limited<T extends F> { call: T; constructor(f: T) { this.call = made(f); } }
+//! ```
+//!
+//! A body that converts an `any` to a type naming its type parameter `T` may give back a wrapper as
+//! `T`: the parameters of its function (of its class's constructor, for the class's own `T`) that
+//! name `T` are marked. So are those of a body that calls a marked function with its own `T`
+//! ([`Wraps::passes`]), whatever the call goes through.
+//!
+//! A call checked before the body that marks its function took the argument's type as it is: in a
+//! program whose calls through `any` throw, the program is checked again, knowing the marks
+//! (`FnTypeSeeds::wrappers`). A program without such a call is checked once.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
+
+use crate::body::FnCx;
+use crate::ctx::Ctx;
+use crate::hir::{DefId, TyId};
+use crate::types;
+
+/// What stands for the parameter of a function that isn't known: a call through a value.
+const ANY_FUNCTION: Span = Span::DUMMY;
+
+/// What one check finds of the functions that may give back a wrapper, each parameter by its
+/// name's span. The marks themselves are in `FnSites::found`.
+#[derive(Clone, Default)]
+pub(crate) struct Wraps {
+    /// The parameters that a call took the argument's type for, as they weren't marked.
+    pub(crate) asked: FxHashSet<Span>,
+    /// The parameters to mark once the first is.
+    pub(crate) passes: FxHashMap<Span, Vec<Span>>,
+    /// By function, what its body added: a parameter it marks, and the one that is so because of.
+    pub(crate) by: FxHashMap<DefId, Vec<(Span, Option<Span>)>>,
+}
+
+impl Ctx<'_> {
+    /// `param`, or what stands for it when it is no parameter of the program's functions.
+    fn wrapper_key(&mut self, param: Span) -> Span {
+        match self.wrapped_params().knows(param) {
+            true => param,
+            false => ANY_FUNCTION,
+        }
+    }
+
+    /// May the call of a function with the parameter whose name is at `param` give back a wrapper?
+    pub(super) fn may_wrap(&mut self, param: Span) -> bool {
+        let key = self.wrapper_key(param);
+        if self.wrapped_params().may(param) || self.fn_sites.found.wrappers.contains(&key) {
+            return true;
+        }
+        self.fn_sites.wraps.asked.insert(key);
+        false
+    }
+
+    /// The parameters `to` may be given back as wrappers, if a call of the function with
+    /// parameter `from` gives one back (`None`: they may), as the body of `by` has it.
+    fn note_wrapper(&mut self, by: DefId, from: Option<Span>, to: Vec<Span>) {
+        let from = from.map(|p| (p, self.wrapper_key(p)));
+        let source = self.wrapped_params();
+        let known = from.is_none_or(|(param, key)| {
+            source.may(param) || self.fn_sites.found.wrappers.contains(&key)
+        });
+        let key = from.map(|f| f.1);
+        let own = self.fn_sites.wraps.by.entry(by).or_default();
+        for &p in &to {
+            if !own.contains(&(p, key)) {
+                own.push((p, key));
+            }
+        }
+        if let (false, Some(key)) = (known, key) {
+            let passes = self.fn_sites.wraps.passes.entry(key).or_default();
+            let new: Vec<Span> = to.into_iter().filter(|p| !passes.contains(p)).collect();
+            passes.extend(new);
+            return;
+        }
+        let (mut left, mut late) = (to, false);
+        while let Some(p) = left.pop() {
+            let sites = &mut self.fn_sites;
+            if source.may(p) || !sites.found.wrappers.insert(p) {
+                continue;
+            }
+            late |= sites.wraps.asked.contains(&p);
+            left.extend(sites.wraps.passes.get(&p).into_iter().flatten());
+            if p != ANY_FUNCTION {
+                left.push(ANY_FUNCTION);
+            }
+        }
+        // Where the calls through `any` throw nothing so far, a program found to have one that
+        // throws is checked again anyway (`any_calls_now`).
+        if late && !self.fn_sites.is_last() && self.any_calls_now() {
+            self.fn_sites.grew = true;
+        }
+    }
+
+    /// What the body of `def` tells of the wrappers given back, to compare it before and after an
+    /// edit.
+    pub(crate) fn wrappers_by(&self, def: DefId) -> Vec<(Span, Option<Span>)> {
+        let mut own = self
+            .fn_sites
+            .wraps
+            .by
+            .get(&def)
+            .cloned()
+            .unwrap_or_default();
+        own.sort_unstable_by_key(|&(p, from)| (p.file, p.lo, from.map(|f| (f.file, f.lo))));
+        own
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// The body checked converts an `any` to type `t`.
+    pub(crate) fn note_any_as_param(&mut self, t: TyId) {
+        self.note_given_back(None, t);
+    }
+
+    /// The body checked gives type `t` to a type parameter in the type of the parameter whose
+    /// name is at `param`.
+    pub(crate) fn note_wrapper_passed(&mut self, param: Span, t: TyId) {
+        self.note_given_back(Some(param), t);
+    }
+
+    fn note_given_back(&mut self, from: Option<Span>, t: TyId) {
+        if self.cx.scopes[self.module].is_std {
+            return;
+        }
+        let mut named = vec![];
+        types::collect_params(&self.cx.ty, t, &mut named);
+        let Some(by) = self.body_def.or(self.owner).filter(|_| !named.is_empty()) else {
+            return;
+        };
+        // A class's own type parameters are what its constructor is given.
+        let ctor = (self.owner).and_then(|o| self.cx.adt(o)?.own_ctor);
+        let mut to = vec![];
+        for d in self.body_def.into_iter().chain(ctor) {
+            for p in &self.cx.fn_info(d).params {
+                let mut has = vec![];
+                types::collect_params(&self.cx.ty, p.ty, &mut has);
+                if has.iter().any(|k| named.contains(k)) && !to.contains(&p.span) {
+                    to.push(p.span);
+                }
+            }
+        }
+        if !to.is_empty() {
+            self.cx.note_wrapper(by, from, to);
+        }
+    }
+}

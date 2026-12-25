@@ -21,11 +21,14 @@
 //! names a function that may ([`Wrapped::of`]: `outer(f) { return limited(f); }`). What a call
 //! reaches through a value or an interface isn't known: there any function of the program may be
 //! it. All this is told by the source alone, before any body is checked, so a call's type doesn't
-//! depend on which body was checked first. Too many only widens what a `catch` takes.
+//! depend on which body was checked first. Too many only widens what a `catch` takes. What the
+//! source doesn't show, the check of the bodies finds by the types ([`found`]).
+
+mod found;
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E, TypeExprKind as K};
 use velt_syntax::visit::{self, Visit};
@@ -35,6 +38,8 @@ use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::types;
+
+pub(crate) use found::Wraps;
 
 /// The parameters (by name's span) whose type names a type parameter that their function may give
 /// a wrapper back as, and those of every other function of the program.
@@ -62,10 +67,11 @@ struct Found<'a> {
 }
 
 /// What a function's body does that may give back a wrapper as its type parameter `param`.
+/// (`anys` and `returned` by name.)
 struct Body<'a> {
     param: &'a str,
     casts: bool,
-    /// The locals declared `any`, and what is returned by name.
+    /// The locals that are `any`, and what is returned by name.
     anys: FxHashSet<&'a str>,
     returned: FxHashSet<&'a str>,
     /// Every name in it, called or not.
@@ -102,6 +108,29 @@ fn read_name(e: &ast::Expr) -> Option<&str> {
     }
 }
 
+/// The expressions one of which `e` is the value of: `r` and `f` of `(on ? r! : f)`.
+fn given(e: &ast::Expr) -> Vec<&ast::Expr> {
+    let (mut left, mut found) = (vec![e], vec![]);
+    while let Some(e) = left.pop() {
+        match &e.kind {
+            E::Paren(e) | E::NonNull(e) => left.push(e),
+            E::Cond { then, els, .. } => left.extend([&**then, &**els]),
+            E::Binary {
+                op: ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish,
+                lhs,
+                rhs,
+            } => left.extend([&**lhs, &**rhs]),
+            _ => found.push(e),
+        }
+    }
+    found
+}
+
+/// Is `e` written `… as any`?
+fn as_any(e: &ast::Expr) -> bool {
+    matches!(&e.kind, E::Cast { ty, .. } if plain_name(ty) == Some("any"))
+}
+
 impl<'a> Visit<'a> for Body<'a> {
     fn expr(&mut self, e: &'a ast::Expr) {
         if let E::Cast { ty, .. } = &e.kind {
@@ -111,7 +140,11 @@ impl<'a> Visit<'a> for Body<'a> {
     }
 
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
-        let any = (v.ty.as_ref()).is_some_and(|t| plain_name(t) == Some("any"));
+        let any = match (&v.ty, &v.init) {
+            (Some(t), _) => plain_name(t) == Some("any"),
+            (None, Some(e)) => given(e).into_iter().any(as_any),
+            _ => false,
+        };
         if let (true, ast::PatternKind::Ident(i)) = (any, &v.pattern.kind) {
             self.anys.insert(&i.name);
         }
@@ -119,9 +152,9 @@ impl<'a> Visit<'a> for Body<'a> {
 
     fn stmt(&mut self, s: &'a ast::Stmt) {
         if let ast::StmtKind::Return(Some(e)) = &s.kind {
-            match &e.kind {
-                E::Cast { ty, .. } => self.casts |= plain_name(ty) == Some("any"),
-                _ => self.returned.extend(read_name(e)),
+            for e in given(e) {
+                self.casts |= as_any(e);
+                self.returned.extend(read_name(e));
             }
         }
     }
@@ -259,25 +292,36 @@ impl Wrapped {
     /// The functions that may give back a wrapper: those that make one, and those that name one of
     /// these, by any of its names.
     fn of(found: Found) -> Self {
+        // What a name being one of a wrapper's makes one: the functions that name it, and its other
+        // names. Each is looked at once, so a chain of functions costs its length.
+        let mut named: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        let mut other_names: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+        let mut left = vec![];
+        for (i, g) in found.generics.iter().enumerate() {
+            for &name in &g.body.names {
+                named.entry(name).or_default().push(i);
+            }
+            if g.wraps {
+                left.push(i);
+            }
+        }
+        for (other, name) in &found.aliases {
+            other_names.entry(name).or_default().push(other);
+        }
         let mut marked = FxHashSet::default();
+        let mut wraps = vec![false; found.generics.len()];
         let mut names: FxHashSet<&str> = FxHashSet::default();
-        let mut left = found.generics;
-        loop {
-            let (now, still): (Vec<_>, Vec<_>) =
-                (left.into_iter()).partition(|g| g.wraps || !names.is_disjoint(&g.body.names));
-            let before = names.len();
-            for g in &now {
-                marked.extend(&g.params);
-                names.insert(g.name);
+        while let Some(i) = left.pop() {
+            if std::mem::replace(&mut wraps[i], true) {
+                continue;
             }
-            for (other, name) in &found.aliases {
-                if names.contains(name) {
-                    names.insert(other);
+            marked.extend(&found.generics[i].params);
+            let mut of = vec![found.generics[i].name];
+            while let Some(name) = of.pop() {
+                if names.insert(name) {
+                    left.extend(named.get(name).into_iter().flatten());
+                    of.extend(other_names.get(name).into_iter().flatten());
                 }
-            }
-            left = still;
-            if now.is_empty() && names.len() == before {
-                break;
             }
         }
         Wrapped {
@@ -289,6 +333,11 @@ impl Wrapped {
     /// May the call of a function with the parameter whose name is at `param` give back a wrapper?
     fn may(&self, param: Span) -> bool {
         self.marked.contains(&param) || !self.marked.is_empty() && !self.others.contains(&param)
+    }
+
+    /// Is `param` a parameter of a function of the program?
+    fn knows(&self, param: Span) -> bool {
+        self.marked.contains(&param) || self.others.contains(&param)
     }
 }
 
@@ -322,8 +371,11 @@ impl FnCx<'_, '_> {
             let mut named = vec![];
             types::collect_params(&self.cx.ty, p.ty, &mut named);
             for k in named.into_iter().filter(|k| given.contains(k)) {
-                let t = args.get(k as usize).copied();
-                if let Some(t) = t.and_then(|t| self.wrapper_type(c, p.span, k as usize, t)) {
+                let Some(&t) = args.get(k as usize) else {
+                    continue;
+                };
+                self.note_wrapper_passed(p.span, t);
+                if let Some(t) = self.wrapper_type(c, p.span, k as usize, t) {
                     args[k as usize] = t;
                 }
             }
@@ -342,7 +394,7 @@ impl FnCx<'_, '_> {
         };
         let bound = c.constraints.get(k).copied().flatten();
         if bound.is_some_and(|b| self.cx.exact_fn_bound(b))
-            || !self.cx.wrapped_params().may(param)
+            || !self.cx.may_wrap(param)
             || !self.cx.any_calls_now()
         {
             return None;
