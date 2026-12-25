@@ -160,7 +160,8 @@ fn every_std_definition_lowering_names_is_a_root() {
     // a live regex's `[INSPECT]()` returns, format_inspect.rs; a foreign loop's `runReady` and
     // `letGo`: velt_opt's module_state.rs finds the functions that may hand the module lock over
     // by their calls of them; `sliceWide` and `cutWide`: velt_opt's char_cursor.rs lets a loop
-    // keep its cursor across calls of them), never looks up: a call of one is checked code calling
+    // keep its cursor across calls of them; `ClientGoneError` and `BodyTooLarge`: the classes of an
+    // uncaught error that ends only its task, async_fn/client_gone.rs), never looks up: a call of one is checked code calling
     // a checked function.
     const RECOGNIZED: &[(&str, &str)] = &[
         ("std/lang/string/positions", "sliceWide"),
@@ -171,6 +172,8 @@ fn every_std_definition_lowering_names_is_a_root() {
         ("std/math/bigint", "BigInt"),
         ("std/lang/hooks/sched_foreign_loop_turn", "runReady"),
         ("std/lang/hooks/sched_foreign_loop", "letGo"),
+        ("std/net/http/client_gone", "ClientGoneError"),
+        ("std/net/http/body_too_large", "BodyTooLarge"),
     ];
     let missing: Vec<_> = (names.iter())
         .filter(|(m, name)| !INTERFACES.contains(&(m.as_str(), name.as_str())))
