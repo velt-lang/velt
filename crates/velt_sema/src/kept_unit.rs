@@ -6,12 +6,11 @@
 
 mod facts;
 
-use velt_syntax::ast::FnDecl;
-
 use crate::body::recheck::Bodies;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnSource};
 use crate::hir::{Def, DefId, Program};
+use crate::kept_reload::Code;
 
 /// The kept check's context (`cx`, and `done` with its `program` as it was finished) with the edited
 /// functions checked again alone: the program after the edit and its diagnostics, or why the edit
@@ -19,7 +18,7 @@ use crate::hir::{Def, DefId, Program};
 pub(crate) fn reload(
     (cx, done, program): (&Ctx<'static>, &Ctx<'static>, &Program),
     before: &Ctx<'static>,
-    edited: &[(DefId, &'static FnDecl)],
+    edited: &[(DefId, Code<'static>)],
     swap: impl FnOnce(&mut Ctx<'static>),
 ) -> Result<(Program, velt_common::Diagnostics), String> {
     let mut unit = crate::timings::pass("unit: copy", || cx.clone());
@@ -61,7 +60,7 @@ pub(crate) struct Was {
 pub(crate) fn check<'m>(
     cx: &mut Ctx<'m>,
     before: &Ctx<'m>,
-    edited: &[(DefId, &'m FnDecl)],
+    edited: &[(DefId, Code<'m>)],
 ) -> Result<Was, String> {
     cx.stack_base = crate::stack_address();
     let kept = cx.info.len();
@@ -98,14 +97,24 @@ pub(crate) fn check<'m>(
     let mut closures = vec![];
     let values: Vec<DefId> = cx.generator_values.values().map(|v| v.0).collect();
     crate::timings::pass("unit: bodies", || {
-        for &(d, decl) in edited {
+        for &(d, code) in edited {
             let gone = crate::units::glue::edit(cx, d, |cx| {
-                if let DefInfo::Fn(f) = &before.info[d.0 as usize] {
-                    let mut f = f.clone();
-                    f.set_source(Some(FnSource::Decl(decl)));
-                    f.state = BodyState::Unchecked;
-                    cx.info[d.0 as usize] = DefInfo::Fn(f);
+                let mut info = before.info[d.0 as usize].clone();
+                match (&mut info, code) {
+                    (DefInfo::Fn(f), Code::Fn(decl)) => {
+                        f.set_source(Some(FnSource::Decl(decl)));
+                        f.state = BodyState::Unchecked;
+                    }
+                    (DefInfo::Global(g), Code::Init(e)) => {
+                        let stored = crate::collect::stored_from_start(before, g);
+                        (g.ty, g.weak, g.stored, g.init) = (cx.ty.error, false, stored, None);
+                        g.src.init = Some(e);
+                        g.state = BodyState::Unchecked;
+                        cx.defs[d.0 as usize] = None;
+                    }
+                    _ => return,
                 }
+                cx.info[d.0 as usize] = info;
             });
             closures.extend(gone);
         }
@@ -139,7 +148,7 @@ pub(crate) fn check<'m>(
         if interface(cx, d) != was {
             return Err(format!(
                 "the edit changes what callers see of `{}`",
-                cx.fn_info(d).name
+                cx.try_fn(d).map_or("a constant", |f| &f.name)
             ));
         }
     }
@@ -148,6 +157,9 @@ pub(crate) fn check<'m>(
 
 /// What other definitions' passes read of function `d`: its signature as the passes finished it.
 fn interface(cx: &Ctx, d: DefId) -> String {
+    if let Some(g) = cx.global(d) {
+        return format!("{:?} {} {}", g.ty, g.weak, g.stored);
+    }
     let f = cx.fn_info(d);
     let params: Vec<_> = f.params.iter().map(|p| (p.ty, p.mode)).collect();
     let this = f.this.as_ref().map(|t| t.mode);
@@ -215,7 +227,12 @@ pub(crate) fn replace(
     ids.extend(was.closures.iter().map(|d| d.0 as usize));
     ids.extend(kept..cx.info.len());
     ids.sort_unstable();
-    if (ids.iter()).any(|&i| !matches!(cx.info[i], DefInfo::Fn(_))) {
+    let code = |i: usize| match cx.info[i] {
+        DefInfo::Fn(_) => true,
+        DefInfo::Global(_) => i < kept,
+        _ => false,
+    };
+    if !ids.iter().all(|&i| code(i)) {
         return Err("the edit makes a type".into());
     }
     cx.thaw_defs();
@@ -223,6 +240,15 @@ pub(crate) fn replace(
     cx.erasure = done.erasure.clone();
     let mut out = program.clone();
     for i in ids {
+        if let Some(g) = cx.global(DefId(i as u32)) {
+            let mut init = g.init.clone();
+            (init.iter_mut()).for_each(|e| cx.erase_expr(e));
+            match (&mut out.defs[i], init) {
+                (Def::Global(g), Some(e)) if same_value(&g.init, &e) => g.init = e,
+                _ => return Err("the edit changes the value of a constant itself".into()),
+            }
+            continue;
+        }
         crate::finalize::finish_fn(cx, i);
         let Some(Def::Fn(mut f)) = cx.defs[i].clone() else {
             return Err("a function the edit left without a body".into());
@@ -236,4 +262,15 @@ pub(crate) fn replace(
     facts::adopt(cx, &mut out, &was.bodies, &was.closures);
     out.types = cx.ty.table.clone();
     Ok(out)
+}
+
+/// Is the value of a constant what it was, but for the bodies of its functions? The passes put it
+/// where it is read, so another one, or code of it that moved, concerns more than the constant.
+fn same_value(was: &crate::hir::Expr, now: &crate::hir::Expr) -> bool {
+    let read = |e| {
+        let (text, spans) = crate::kept_literals::cut_spans(&format!("{e:?}"))?;
+        Some((text, spans.iter().map(|s| s.lo).collect::<Vec<_>>()))
+    };
+    let was = read(was);
+    was.is_some() && was == read(now)
 }

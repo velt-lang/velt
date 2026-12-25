@@ -113,7 +113,7 @@ fn check_again(cx: &mut Ctx, d: DefId) {
     edit(cx, d, |cx| cx.fn_info_mut(d).state = BodyState::Unchecked);
 }
 
-/// Check the body of the finished function `d` again as the later unit's, its record made ready
+/// Check the body of the finished function (or the value of the constant) `d` again as the later unit's, its record made ready
 /// by `reset`: its closures are made again in the definitions they had ([`check_again`]).
 /// Gives the definitions of those the new body has no longer, which are empty now.
 pub(crate) fn edit<'m>(cx: &mut Ctx<'m>, d: DefId, reset: impl FnOnce(&mut Ctx<'m>)) -> Vec<DefId> {
@@ -136,7 +136,10 @@ pub(crate) fn edit<'m>(cx: &mut Ctx<'m>, d: DefId, reset: impl FnOnce(&mut Ctx<'
         crate::body::recheck::reuse_closures(cx, &old);
     }
     reset(cx);
-    crate::body::ensure_body(cx, d);
+    match cx.global(d) {
+        Some(_) => crate::body::ensure_global(cx, d),
+        None => crate::body::ensure_body(cx, d),
+    }
     if old.is_empty() {
         return old;
     }
@@ -156,15 +159,21 @@ fn closures_of(cx: &Ctx, d: DefId) -> Vec<DefId> {
     let mut out: Vec<DefId> = vec![];
     let mut work = vec![d];
     while let Some(f) = work.pop() {
-        let Some(crate::hir::Def::Fn(def)) = &cx.defs[f.0 as usize] else {
-            continue;
-        };
         let mut found = vec![];
-        crate::visit::exprs(&def.body.block, &mut |e| {
+        let mut closure = |e: &crate::hir::Expr| {
             if let crate::hir::ExprKind::Closure(c) = e.kind {
                 found.push(c);
             }
-        });
+        };
+        match (cx.global(f), &cx.defs[f.0 as usize]) {
+            (Some(g), _) => {
+                (g.init.iter()).for_each(|e| crate::visit_ref::exprs_in(e, &mut closure))
+            }
+            (_, Some(crate::hir::Def::Fn(f))) => {
+                crate::visit::exprs(&f.body.block, &mut closure);
+            }
+            _ => {}
+        }
         for c in found {
             if c != d && !out.contains(&c) {
                 out.push(c);

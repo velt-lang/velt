@@ -755,15 +755,15 @@ impl KeptCheck {
                     }
                 }
             }
-            // The edited functions as a unit over the finished program, but for an initializer.
-            let decls: Option<Vec<(DefId, &'static velt_syntax::ast::FnDecl)>> = (defs.iter())
+            // The edited functions as a unit over the finished program.
+            let decls: Vec<(DefId, Code<'static>)> = (defs.iter())
                 .map(|&(d, code)| match code {
-                    // SAFETY: as for the module above.
-                    Code::Fn(decl) => Some((d, unsafe { &*(decl as *const _) })),
-                    Code::Init(_) => None,
+                    // SAFETY: as for the module above, in both.
+                    Code::Fn(decl) => (d, Code::Fn(unsafe { &*(decl as *const _) })),
+                    Code::Init(e) => (d, Code::Init(unsafe { &*(e as *const _) })),
                 })
                 .collect();
-            if let Some(((done, program), decls)) = finished.zip(decls) {
+            if let Some((done, program)) = finished {
                 crate::timings::pass("unit: before", || {
                     crate::kept_reload::same_before_passes(&mut cx)
                 })?;

@@ -31,7 +31,30 @@ use crate::visit::VisitMut;
 
 /// The bodies of some functions and of the closures in them, as their check left them, before the
 /// passes that follow.
-pub(crate) type Bodies = FxHashMap<DefId, FnDef>;
+pub(crate) type Bodies = FxHashMap<DefId, Body>;
+
+/// A function, or the value of a module constant or static field.
+#[derive(Clone, Debug)]
+pub(crate) enum Body {
+    Fn(FnDef),
+    Init(Expr),
+}
+
+impl Body {
+    fn visit(&mut self, v: &mut impl VisitMut) {
+        match self {
+            Body::Fn(f) => crate::visit::block(&mut f.body.block, v),
+            Body::Init(e) => crate::visit::expr(e, v),
+        }
+    }
+
+    fn span(&self) -> Span {
+        match self {
+            Body::Fn(f) => f.span,
+            Body::Init(e) => e.span,
+        }
+    }
+}
 
 /// A version made since the kept check.
 #[derive(Clone, Default)]
@@ -102,15 +125,24 @@ pub(crate) fn bodies(cx: &Ctx, defs: impl IntoIterator<Item = DefId>) -> Option<
         if out.contains_key(&d) {
             continue;
         }
-        let Some(Def::Fn(f)) = cx.defs.get(d.0 as usize)? else {
-            return None;
-        };
-        crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+        let mut closure = |e: &Expr| {
             if let E::Closure(c) = e.kind {
                 todo.push(c);
             }
-        });
-        out.insert(d, f.clone());
+        };
+        let body = match (cx.defs.get(d.0 as usize)?, &cx.info[d.0 as usize]) {
+            (Some(Def::Fn(f)), _) => {
+                crate::visit_ref::exprs(&f.body.block, &mut closure);
+                Body::Fn(f.clone())
+            }
+            (_, DefInfo::Global(g)) => {
+                let e = g.init.as_ref()?;
+                crate::visit_ref::exprs_in(e, &mut closure);
+                Body::Init(e.clone())
+            }
+            _ => return None,
+        };
+        out.insert(d, body);
     }
     Some(out)
 }
@@ -177,7 +209,13 @@ pub(crate) fn between(cx: &Ctx, old: &Bodies, new: &Bodies, types: usize) -> Opt
             return None;
         }
         if a.spans != b.spans || a.lits != b.lits {
-            changed.push((*d, f.span));
+            changed.push((*d, f.span()));
+        }
+        // The passes put the value of a constant where it is read, whose code keeps its lines: nothing
+        // in it but its functions' bodies may move.
+        let starts = |s: &Shape| s.spans.iter().map(|s| s.lo).collect::<Vec<_>>();
+        if matches!(f, Body::Init(_)) && starts(&a) != starts(&b) {
+            return None;
         }
         for (x, y) in a.spans.into_iter().zip(b.spans) {
             if *edit.spans.entry(x).or_insert(y) != y {
@@ -219,21 +257,25 @@ impl LiteralEdit {
     pub fn apply(&self, p: &mut Program) -> Result<(), String> {
         let mut done = vec![];
         for &d in &self.fns {
-            let Some(Def::Fn(f)) = p.defs.get(d.0 as usize) else {
-                return Err("an edited function is gone from the program".into());
+            let body = match p.defs.get(d.0 as usize) {
+                Some(Def::Fn(f)) => Body::Fn(f.clone()),
+                Some(Def::Global(g)) => Body::Init(g.init.clone()),
+                _ => return Err("an edited function is gone from the program".into()),
             };
-            done.push((d, f.clone()));
+            done.push((d, body));
         }
         let mut put = Put {
             edit: self,
             found: vec![0; self.lits.len()],
         };
         for (_, f) in &mut done {
-            put.span(&mut f.span);
-            for l in &mut f.body.locals {
-                put.span(&mut l.span);
+            if let Body::Fn(f) = f {
+                put.span(&mut f.span);
+                for l in &mut f.body.locals {
+                    put.span(&mut l.span);
+                }
             }
-            crate::visit::block(&mut f.body.block, &mut put);
+            f.visit(&mut put);
         }
         if put.found.contains(&0) {
             return Err("a changed literal is not in the finished program".into());
@@ -248,7 +290,11 @@ impl LiteralEdit {
             }
         }
         for (d, f) in done {
-            p.defs[d.0 as usize] = Def::Fn(f);
+            match (&mut p.defs[d.0 as usize], f) {
+                (Def::Global(g), Body::Init(e)) => g.init = e,
+                (at, Body::Fn(f)) => *at = Def::Fn(f),
+                _ => {}
+            }
         }
         let moved = |s: &Span| self.spans.get(s).copied().unwrap_or(*s);
         if p.fn_shapes.keys().any(|s| moved(s) != *s) {
@@ -315,13 +361,17 @@ struct Shape {
 
 impl Shape {
     /// `None` when it names a type not among the first `types`.
-    fn of(cx: &Ctx, f: &FnDef, types: usize) -> Option<Shape> {
+    fn of(cx: &Ctx, f: &Body, types: usize) -> Option<Shape> {
         let mut f = f.clone();
         let mut free = Free { cx, lits: vec![] };
-        if let Some(v) = &mut f.body.block.value {
-            free.take(v);
+        // A constant's own value may be put where it is read, or decide what it is kept as: only the
+        // literals of its functions are free.
+        if let Body::Fn(f) = &mut f {
+            if let Some(v) = &mut f.body.block.value {
+                free.take(v);
+            }
+            crate::visit::block(&mut f.body.block, &mut free);
         }
-        crate::visit::block(&mut f.body.block, &mut free);
         let lits = free.lits;
         let (text, spans) = cut_spans(&format!("{f:?}"))?;
         let known = |n: &str| {
@@ -334,7 +384,7 @@ impl Shape {
 }
 
 /// `text`, `Debug` output, without its positions, and these in order.
-fn cut_spans(text: &str) -> Option<(String, Vec<Span>)> {
+pub(crate) fn cut_spans(text: &str) -> Option<(String, Vec<Span>)> {
     const START: &str = "Span { file: FileId(";
     let (mut out, mut spans) = (String::with_capacity(text.len()), vec![]);
     let mut rest = text;
