@@ -235,7 +235,10 @@ impl Ctx<'_> {
                 ThrowSrc::Direct(t, _) => Some(*t).filter(|t| Some(*t) != common),
                 ThrowSrc::Call(g, targs, _) => {
                     let said = self.try_fn(*g).and_then(|f| f.declared_throws);
-                    let t = match said.filter(|t| !t.from_body) {
+                    // A closure's was opened with its type: its body says.
+                    let opened = |t: &DeclaredThrows| t.written.is_none() && t.ty == common;
+                    let t = match said.filter(|t| !t.from_body && !(common.is_some() && opened(t)))
+                    {
                         Some(t) => t.written.or(t.ty).filter(|t| Some(*t) != common),
                         None if self.try_fn(*g).is_some() && seen.insert(*g) => {
                             let own = self.fn_info(*g).throw_srcs.clone();
@@ -267,6 +270,56 @@ impl Ctx<'_> {
         }
     }
 
+    /// With `types`: does one of `srcs` call a function value whose body isn't known there, itself or
+    /// through the functions it calls by name (up to their written clauses)?
+    fn calls_unknown(&mut self, srcs: &[ThrowSrc], seen: &mut FxHashSet<DefId>) -> bool {
+        srcs.iter().any(|s| {
+            let of = match s {
+                ThrowSrc::Direct(t, _) => return self.common_error() == Some(*t),
+                ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) | ThrowSrc::Through(..) => {
+                    return true
+                }
+                ThrowSrc::Call(g, ..) => vec![*g],
+                ThrowSrc::Slot { iface, slot, .. } => {
+                    let groups = self.throw_groups();
+                    let group = groups.slot_group(*iface, *slot);
+                    group.map_or(vec![], |g| groups.list[g].members.clone())
+                }
+                ThrowSrc::Defaults(c, args, at) => {
+                    let own = match seen.insert(*c) {
+                        true => super::defaults_srcs(self, *c, args, *at),
+                        false => vec![],
+                    };
+                    return self.calls_unknown(&own, seen);
+                }
+            };
+            of.into_iter().any(|g| {
+                let Some(f) = self.try_fn(g) else {
+                    return false;
+                };
+                let never = f
+                    .declared_throws
+                    .is_some_and(|t| !t.from_body && t.ty.is_none());
+                let own = f.throw_srcs.clone();
+                !never && seen.insert(g) && self.calls_unknown(&own, seen)
+            })
+        })
+    }
+
+    /// Does the error type `t` of a function type say that nothing is thrown, or, with `types`,
+    /// nothing at all?
+    pub(crate) fn no_errors(&self, t: TyId) -> bool {
+        t == self.ty.never || self.ty.table.one_error == Some(t)
+    }
+
+    /// The errors of a generic function type that says `t`: the common type with `types`.
+    pub(crate) fn generic_errors(&mut self, t: Option<TyId>) -> Option<TyId> {
+        match common().types {
+            true => self.common_error(),
+            false => t,
+        }
+    }
+
     /// With `types`: a function type says nothing of errors, so `throws never` written in one, which a
     /// value of the type was checked against, is refused rather than ignored.
     pub(super) fn no_never_type(&mut self, err: Option<TyId>, at: Option<crate::Span>) {
@@ -295,7 +348,11 @@ impl Ctx<'_> {
         if let Some(m) = self.error_outside(allowed, certain) {
             return Some(m);
         }
-        match allowed.is_none() && !decl.by_c {
+        let srcs = match allowed.is_none() && !decl.by_c {
+            true => self.fn_info(d).throw_srcs.clone(),
+            false => return None,
+        };
+        match self.calls_unknown(&srcs, &mut FxHashSet::from_iter([d])) {
             true => self.error_outside(None, throws),
             false => None,
         }
