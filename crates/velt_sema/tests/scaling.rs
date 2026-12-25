@@ -55,6 +55,8 @@ mod stringify_args;
 mod struct_tuples;
 #[path = "scaling/wide_types.rs"]
 mod wide_types;
+#[path = "scaling/worker_held.rs"]
+mod worker_held;
 #[path = "scaling/wrapper_args.rs"]
 mod wrapper_args;
 
