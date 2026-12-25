@@ -42,7 +42,9 @@
 //! The fields of a view of a record are its entries (`crate::record_cast_views`).
 //! **The writes.** A write to a field of the same type works as in a program without views. A
 //! write to one of the others must store a value of the object's own field's type
-//! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
+//! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. One of another type
+//! makes the field of a literal held as an `any` hold anything, where the program could see that the
+//! object never got it (view_refusal/open_fields.rs); elsewhere the pair is no view. A write through a
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
 //! the view's type may have become one, has no such value.
 //!
@@ -60,25 +62,26 @@
 //! a view ([`Ctx::may_hold_frozen`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
 
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, StmtKind, TyId, TyKind,
-};
-use crate::key_order::SPREAD_RESULT;
+use crate::hir::{Def, DefId, Expr, LitValue, LocalDef, TyId, TyKind};
 use crate::object_copies::holders::{Held, Holders};
 use crate::visit_ref as visit;
 
 mod added;
 mod frozen;
 mod lists;
+pub(crate) mod lost_writes;
 mod only_read;
+pub(crate) mod open_fields;
 mod same_type;
 mod strings;
 mod tested;
 mod wide;
+mod writes;
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
 struct Write {
@@ -90,6 +93,8 @@ struct Write {
     value: Option<TyId>,
     /// `delete o.f`.
     delete: bool,
+    /// Where it is, if known.
+    span: Span,
 }
 
 /// What the program's own code does that a view could tell from a copy.
@@ -117,6 +122,15 @@ struct Known {
     /// asked for them.
     lists: Option<Vec<TyId>>,
     tested: tested::Tested,
+    /// The fields that would have to hold anything for the pair looked at to fit
+    /// (view_refusal/open_fields.rs).
+    opens: Vec<(TyId, String)>,
+    /// The program's reads, once asked for (view_refusal/lost_writes.rs).
+    reads: Option<lost_writes::Reads>,
+    /// A value the object's field may not hold is written through the pair looked at, and the
+    /// fields written through an `any` that may be such a view.
+    misfit: bool,
+    dynamic_writes: Vec<(TyId, String)>,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -155,6 +169,10 @@ impl Ctx<'_> {
             return false;
         }
         let (accepted, all, extended) = self.accepted_views();
+        // The next round decides, with the literals' fields that hold anything then.
+        if self.fields_to_open() {
+            return false;
+        }
         // The hooks that keep an added key are demanded in a round that knows of one.
         let late = !extended.is_empty() && !self.object_impls.views.extends;
         // `extends` may be on for a write that names its object, before a class is found.
@@ -277,6 +295,10 @@ impl Ctx<'_> {
             sources: None,
             lists: None,
             tested: Default::default(),
+            opens: vec![],
+            reads: None,
+            misfit: false,
+            dynamic_writes: vec![],
         };
         sources.retain(|&s| !self.declared_by_std(s));
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
@@ -306,17 +328,31 @@ impl Ctx<'_> {
                 && !unmade.contains(&(s, t))
                 && !self.may_hold_frozen(s, &mut known)
                 && !self.may_hold_frozen(t, &mut known);
+            known.opens.clear();
+            known.misfit = false;
+            known.dynamic_writes.clear();
             let mut fits = may && self.views_as(s, t, (&uses, &mut known, false), &mut seen);
             // With fields of wider types where a copy could be told from the object.
             if may && !fits && !getter && !record && self.cast_told(s, t, &mut known) {
                 seen.clear();
-                known.tested.on = self.stops_otherwise(s, t);
+                known.opens.clear();
+                known.misfit = false;
+                known.dynamic_writes.clear();
+                known.tested.on = true;
                 fits = self.views_as(s, t, (&uses, &mut known, true), &mut seen);
-                known.tested.end(fits);
             }
             // An object with an array in a field, whose copy says the same.
             fits &= !(copied.contains(&t) && !array && seen.iter().any(|p| self.is_list(p.0)));
-            if fits {
+            // A copy, which costs less, does where the object can't hold what is written and the
+            // program sees no write to either (view_refusal/lost_writes.rs).
+            fits &= !known.misfit
+                || getter
+                || self.stops_otherwise(s, t)
+                || self.sees_write(t, &seen, &uses, &mut known);
+            known.tested.end(fits && known.opens.is_empty());
+            if fits && !getter && !known.opens.is_empty() {
+                self.open_fields(std::mem::take(&mut known.opens));
+            } else if fits && known.opens.is_empty() {
                 let mut seen: Vec<_> = seen.into_iter().collect();
                 seen.sort_unstable();
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
@@ -393,6 +429,9 @@ impl Ctx<'_> {
             // An optional field can be deleted, unlike one that is always there and may hold
             // `undefined`; of one the object lacks (`None`) a `delete` does nothing.
             let optional = held.iter().find(|f| f.0 == *name).map(|f| f.2);
+            // Is a value written that the object's field may not hold?
+            let mut misfit = false;
+            let mut tested = known.tested.on;
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
                 let here = match w.at {
                     None => true,
@@ -417,14 +456,16 @@ impl Ctx<'_> {
                     (None, v) => v.is_some_and(|v| self.takes_write(*have, v)),
                 };
                 let fits = !never && takes;
-                // (A record's writes stop on their own: `record_cast_views`.)
-                let tested =
-                    here && record.is_none() && !never && !fits && !self.takes_symbol(*have);
-                if tested && known.tested.takes(w, (from, to), name) {
-                    continue;
-                }
                 if here && !fits {
-                    return false;
+                    // What a record holds is told by its own check, and its entries aren't opened.
+                    if never || w.delete || w.name.is_empty() || record.is_some() {
+                        return false;
+                    }
+                    misfit = true;
+                    // One at another type is of that type's own pair.
+                    known.misfit |= w.at.is_none_or(|t| t == to);
+                    // (A symbol is what std asks with why a write is refused.)
+                    tested &= !self.takes_symbol(*have) && known.tested.takes(w, (from, to), name);
                 }
             }
             // A field that holds anything takes what is written through `any`.
@@ -436,7 +477,24 @@ impl Ctx<'_> {
                 && uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
-                return false;
+                if matches!(fit, Fit::Unwritten(_) | Fit::Read)
+                    || uses.dynamic.contains(&String::new())
+                {
+                    return false;
+                }
+                (misfit, known.misfit) = (true, true);
+                known.dynamic_writes.push((from, name.clone()));
+            }
+            if misfit {
+                if let Some(open) = self.openable(from, to, name, known) {
+                    known.tested.leave((from, to), name);
+                    known.opens.push((from, name.clone()));
+                    parts.extend(open);
+                    continue;
+                }
+                if !tested {
+                    return false;
+                }
             }
             parts.extend(part);
         }
@@ -680,116 +738,10 @@ impl Ctx<'_> {
                     name: name.clone(),
                     value: None,
                     delete: false,
+                    span: Span::DUMMY,
                 });
             }
         }
         out
-    }
-
-    /// The write `e` makes, if it is one; `Err` for one that fills the new object of a spread
-    /// (`{ ...r }`, a local of `locals`), which nothing else holds yet (`spread_posts.rs`).
-    fn field_write(&self, e: &Expr, locals: &[LocalDef]) -> Option<Result<Write, Write>> {
-        let back = || self.object_impls.views.write_backs.contains(&e.span);
-        let (place, value) = match &e.kind {
-            E::Call { .. } if back() => return None,
-            E::Assign { place, value } => (place, stored(value)),
-            E::CompoundAssign { place, .. } => (place, place.ty),
-            E::Call {
-                callee: Callee::Dyn { slot, .. },
-                args,
-            } => {
-                let TyKind::Dyn(i, _) = self.ty.kind(args.first()?.ty) else {
-                    return None;
-                };
-                return self.setter_write(*i, *slot, args).map(Ok);
-            }
-            E::Call {
-                callee: Callee::ParamMethod { iface, slot, .. },
-                args,
-            } => return self.setter_write(*iface, *slot, args).map(Ok),
-            _ => return None,
-        };
-        let mut place = &**place;
-        while let E::UnwrapSome(x, _) | E::UnwrapVariant { expr: x, .. } | E::Downcast(x) =
-            &place.kind
-        {
-            place = x;
-        }
-        let E::Field { base, index, .. } = &place.kind else {
-            return None;
-        };
-        let mut t = base.ty;
-        while let Some(inner) = match self.ty.kind(t) {
-            TyKind::Option(inner, _) | TyKind::Shared(inner) => Some(*inner),
-            _ => None,
-        } {
-            t = inner;
-        }
-        let TyKind::Adt(d, _) = self.ty.kind(t) else {
-            return None;
-        };
-        if !self.is_object_type(t) {
-            return None;
-        }
-        let name = self.adt(*d)?.fields.get(*index as usize)?.name.clone();
-        let w = Write {
-            at: Some(t),
-            name,
-            value: Some(value),
-            delete: matches!(&e.kind, E::Assign { value, .. } if absent(value)),
-        };
-        let spread = matches!(&base.kind, E::Local(l, _)
-            if locals.get(l.0 as usize).is_some_and(|l| l.name == SPREAD_RESULT));
-        Some(if spread { Err(w) } else { Ok(w) })
-    }
-
-    /// A call of slot `slot` of interface `iface`: a write where it is a setter.
-    fn setter_write(&self, iface: DefId, slot: u32, args: &[Expr]) -> Option<Write> {
-        let (i, slot) = (self.iface(iface)?, slot as usize);
-        let name = match i.methods.get(slot) {
-            Some(m) => m.name.strip_prefix("set ")?.to_string(),
-            // A field's (`Ctx::setter_slot`).
-            None => {
-                let field = slot.checked_sub(i.methods.len() + i.fields.len())?;
-                i.fields.get(field)?.name.clone()
-            }
-        };
-        Some(Write {
-            at: None,
-            name,
-            value: Some(stored(args.last()?)),
-            delete: false,
-        })
-    }
-}
-
-/// Is `e` what `delete o.f` stores?
-fn absent(e: &Expr) -> bool {
-    matches!(
-        e.kind,
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::FieldAbsent),
-            ..
-        }
-    )
-}
-
-/// The type of the value `e` stores, out of the option or the union it is wrapped in, and out of the
-/// temporary it waits in for the test of a frozen mark (`FnCx::frozen_after_value`).
-fn stored(e: &Expr) -> TyId {
-    match &e.kind {
-        E::Block(b) => match b.value.as_deref() {
-            Some(v) => {
-                let init = (b.stmts.iter()).find_map(|s| match (&s.kind, &v.kind) {
-                    (StmtKind::Let { local, init }, E::Local(l, _)) if local == l => init.as_ref(),
-                    _ => None,
-                });
-                stored(init.unwrap_or(v))
-            }
-            None => e.ty,
-        },
-        E::WrapSome(inner) => stored(inner),
-        E::Variant { args, .. } if args.len() == 1 => stored(&args[0]),
-        _ => e.ty,
     }
 }
