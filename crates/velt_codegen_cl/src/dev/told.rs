@@ -14,7 +14,7 @@ const ON_SWAP: &str = "std/dev/swaps::ON_SWAP:U64";
 impl DevSession {
     /// A swap that compiled `functions` is in place, the last thing to do of it: the word that
     /// loops compare before they await a function (velt_vir `tls::SWAPS_WORD`), the program's
-    /// count, then the function it asked to be called. Nothing where it uses none of them.
+    /// count, then the function that calls those it asked for. Nothing where it uses none of them.
     pub(super) fn tell(&self, functions: usize) {
         if functions == 0 {
             return;
@@ -28,7 +28,7 @@ impl DevSession {
         }
         let wake = word(ON_SWAP).map_or(0, |w| w.load(Ordering::Acquire));
         if wake != 0 {
-            // SAFETY: `onSwap` stores a `CFunction<() => void>` or 0: a C function without
+            // SAFETY: `onSwap` stores std's own `CFunction<() => void>`: a C function without
             // parameters or result that may be called on any thread. Its address is its
             // trampoline's, which stays for the session and leads to its newest code, and a version
             // without it restarts the program (`classify::removed_entry_point`).

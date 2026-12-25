@@ -284,11 +284,14 @@ frames on Windows arm64 have no registered unwind information.
 ## Telling the program
 
 A program that draws only when something changes goes on showing what its old functions drew.
-`velt/dev`'s `swaps()` counts the swaps, and `onSwap(wake)` has a C function of the program
-(`CFunction<() => void>`, which can capture nothing and reads no module state) called after each.
-Both are words of std/dev/swaps.velt, static atomics, which the session owns
+`velt/dev`'s `swaps()` counts the swaps, and `onSwap(wake)` adds a C function of the program
+(`CFunction<() => void>`, which can capture nothing and reads no module state) to those called after
+each, in the order they were added; what it returns takes it off again. The count and the function
+to call are words of std/dev/swaps.velt, static atomics, which the session owns
 (`static_atomic_words`): once the functions, the module state and the moved positions of a swap are
-in place, the host writes the count and calls the function, on its own thread (`dev/told.rs`).
+in place, the host writes the count and calls the function, on its own thread (`dev/told.rs`). That
+one is std's: it calls the program's functions from a list that is never changed, only replaced, so
+one added or taken off during the calls counts from the next swap.
 A version that compiled nothing doesn't count. Without `velt dev` they are a load and a store.
 
 ## Runtime cost

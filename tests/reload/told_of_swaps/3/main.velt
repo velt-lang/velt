@@ -1,9 +1,12 @@
 // A program that draws only when it is woken: `onSwap` tells it that functions were swapped, and
-// `swaps` how often, once the new functions are in place.
+// `swaps` how often, once the new functions are in place. A library's function is called after the
+// program's, until the program takes it off; one added during a call is called from the next swap.
 import { serve } from "http-server";
 import { onSwap, swaps } from "velt/dev";
 
 const WOKEN = new Atomic<u32>(0);
+/// A digit for each call, in their order.
+const CALLS = new Atomic<u64>(0);
 
 let drawn = "nothing";
 let drawings = 0;
@@ -12,8 +15,22 @@ function picture(): string {
   return "star";
 }
 
+function called(digit: u64): void {
+  CALLS.store(CALLS.load() * 10 + digit);
+}
+
 function wake(): void {
+  called(1);
   WOKEN.add(1);
+}
+
+function library(): void {
+  called(2);
+  onSwap(added);
+}
+
+function added(): void {
+  called(3);
 }
 
 function draw(): void {
@@ -23,14 +40,16 @@ function draw(): void {
 
 async function main() {
   onSwap(wake);
+  const off = onSwap(library);
   draw();
   const server = await serve(
     { port: 0 },
-    async (req: Request): Promise<Response> => new Response(drawn),
+    async (req: Request): Promise<Response> => new Response(`${drawn}, calls ${CALLS.load()}`),
   );
   console.log(`listening on ${server.port}`);
   while (true) {
     if (WOKEN.exchange(0) > 0) {
+      off();
       draw();
     }
     await sleep(5);

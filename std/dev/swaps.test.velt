@@ -12,11 +12,12 @@ function called(): void {
 describe("velt/dev swaps", () => {
   it("counts none and calls nothing without velt dev", () => {
     expect(swaps()).toBe(0);
-    onSwap(called);
+    const off = onSwap(called);
     onSwap(() => {
       CALLS.add(1);
     });
-    onSwap(null);
+    off();
+    off();
     expect(swaps()).toBe(0);
     expect(CALLS.load()).toBe(0);
   });

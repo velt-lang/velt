@@ -1,2 +1,2 @@
 action: start
-get /: circle 0 1
+get /: circle 0 1, calls 0
