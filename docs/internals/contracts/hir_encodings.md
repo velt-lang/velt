@@ -2217,6 +2217,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   conversions keep a proxy's identity: `AdtLit` has `converted` ("Object conversions" below),
   and a converted literal whose source has a proxiable type gives the source's proxy when it
   holds one (and makes the target type proxiable, as `Upcast` does).
+  Accessors (velt_vir `lower/proxy_getter.rs`): a class's getter read, or setter written, on a
+  receiver that holds a proxy is `[PROXY_GET]` or `[PROXY_SET]` of its name, as a field's is.
+  `Reflect.get` and `Reflect.set` with a receiver run the target's accessor with `this` the
+  receiver (velt_vir `lower/any_receiver.rs`, std/lang/proxy/receiver.velt): `Intrinsic::AnyAccessor`,
+  `(x: borrow any, key: borrow any, setter: bool) -> any`, gives it from slot 21 of the `any`
+  table as a function that takes its `this` first (`Intrinsic::AnyHasAccessor`: whether there may be one). For
+  another `this` than the literal, a literal stores each member that uses `this` a second time, in a
+  hidden field (`#get k`, `#set k`, `#call k`) with `this` an `any` (velt_sema `literal_receiver.rs`).
 - Views (#1485, velt_vir `lower/any_view.rs`): in a program with typed proxies, `AnyTo` to a
   proxiable object type (not a class) of an `any` holding an object or function of another type
   (and not a proxy) is the tagged result of the prelude's `Proxy[PROXY_VIEW](x)`, a `Proxy`
