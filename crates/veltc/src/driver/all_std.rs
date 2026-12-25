@@ -244,6 +244,7 @@ pub(crate) fn add_stubs(
             path,
             is_std: true,
             package: None,
+            worker_class: Default::default(),
             extra: true,
             file: id,
             ast: velt_syntax::ast::Module {

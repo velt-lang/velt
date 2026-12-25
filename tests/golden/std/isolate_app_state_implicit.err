@@ -1,0 +1,16 @@
+isolate_app_state_implicit.velt:39:5: error: request handlers change `asNumber`, but each worker would have its own copy of it
+isolate_app_state_implicit.velt:39:5: `asNumber` is assigned here, in code that runs on every worker
+isolate_app_state_implicit.velt:17:3: error: request handlers change `started`, but each worker would have its own copy of it
+isolate_app_state_implicit.velt:17:3: `started` is assigned here, in code that runs on every worker
+isolate_app_state_implicit.velt:21:3: error: request handlers change `counted`, but each worker would have its own copy of it
+isolate_app_state_implicit.velt:21:3: `counted` is assigned here, in code that runs on every worker
+isolate_app_state_implicit.velt:50:17: error: request handlers change `byName`, but each worker would have its own copy of it
+isolate_app_state_implicit.velt:50:17: `byName` is assigned here, in code that runs on every worker
+isolate_app_state_implicit.velt:28:30: error: request handlers change `dropped`, but each worker would have its own copy of it
+isolate_app_state_implicit.velt:28:30: `dropped` is assigned here, in code that runs on every worker
+isolate_app_state_implicit.velt:33:5: error: request handlers change `asJson`, but each worker would have its own copy of it
+isolate_app_state_implicit.velt:33:5: `asJson` is assigned here, in code that runs on every worker
+isolate_app_state_implicit.velt:45:5: error: request handlers change `asText`, but each worker would have its own copy of it
+isolate_app_state_implicit.velt:45:5: `asText` is assigned here, in code that runs on every worker
+isolate_app_state_implicit.velt:26:29: error: request handlers change `direct`, but each worker would have its own copy of it
+isolate_app_state_implicit.velt:26:29: `direct` is assigned here, in code that runs on every worker

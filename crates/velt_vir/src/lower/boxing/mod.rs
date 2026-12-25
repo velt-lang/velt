@@ -75,6 +75,10 @@ pub(super) struct Boxing {
     /// value to fit a function type: wrappers lead to the function they wrap
     /// (closure/fn_wrappers.rs).
     pub(super) fn_wrappers: Known<bool>,
+    /// The program holds functions with properties (callable objects) and function values as
+    /// `any`, and makes wrappers: one of an `any` that holds such an object leads to it
+    /// (closure/fn_wrappers.rs `fn_to_any`).
+    pub(super) callable_anys: Known<bool>,
     /// The program makes a rest wrapper (`hir::FnWrapped::Rest`) and tests a function value for
     /// one (`Intrinsic::IsRestWrapper`): rest wrappers carry the wrapper bit and header
     /// (closure/fn_wrappers.rs) though function values are not compared.
@@ -170,6 +174,9 @@ pub(super) struct Boxing {
     /// program, which compiles as before.
     pub(super) weak_object: Known<bool>,
     pub(super) dyn_types: Set<TyId>,
+    /// The function types values held as `any` have, of those a closure calling one of them looks
+    /// for (any_same_fn.rs). Empty in a program where none is held.
+    pub(super) direct_fns: Set<TyId>,
     /// In a program with weak references: the closures of the program by the key of the
     /// function type they were made at, whose environments the trace glue looks into
     /// (glue/trace_env.rs). Empty in every other program.
@@ -461,6 +468,8 @@ pub(super) struct Facts {
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
+    /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
+    fns_asked: Notes<TyId>,
     /// Concrete types converted to `object` straight from a typed value.
     pub(super) object_types: Notes<TyId>,
     /// An `any`, `unknown` or interface value is converted to `object`: it may hold any type
@@ -523,8 +532,11 @@ impl Cx<'_> {
         let fn_props = self.facts.any_set.get()
             && (self.facts.dyn_types.iter())
                 .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
+        let callables = self.holds_callables();
+        next.callable_anys |= callables;
         next.fn_identity |= self.facts.fn_compared.get() || fn_props;
-        next.fn_wrappers |= next.fn_identity.get() && self.facts.fn_wrapper.get();
+        // Wrappers of an `any` lead back to it without an identity of every other function.
+        next.fn_wrappers |= (next.fn_identity.get() || callables) && self.facts.fn_wrapper.get();
         next.rest_wrappers |= self.facts.rest_wrapper.get() && self.facts.rest_unwrap.get();
         next.fn_props |= fn_props;
         next.generic_any |= self.facts.generic_any.get();
@@ -557,6 +569,7 @@ impl Cx<'_> {
             .extend(self.facts.dyn_to_any.iter().copied());
         self.close_dyn_to_any(&mut next);
         self.close_class_instances(&mut next);
+        self.close_direct_fns(&mut next);
         let dyns = self.facts.identity.iter().copied();
         let dyns: Vec<TyId> = dyns
             .filter(|t| matches!(self.kind(*t), TyKind::Dyn(..)))

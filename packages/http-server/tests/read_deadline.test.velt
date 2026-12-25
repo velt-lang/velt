@@ -1,0 +1,53 @@
+// `ReadDeadline` (src/read_deadline.velt): one timer for a connection's waits, also when they end by
+// different stop signals in turn, as an HTTP/2 connection's do with and without streams.
+import { connect, listen } from "velt/net";
+import { AbortController } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { ReadDeadline } from "../src/read_deadline";
+
+describe("ReadDeadline", () => {
+  it("keeps its timer for waits with another stop signal and a later deadline", async () => {
+    const l = await listen("127.0.0.1:0");
+    const c = await connect(`127.0.0.1:${l.port}`);
+    const s = await l.accept();
+    const waits = new ReadDeadline();
+    const server = new AbortController();
+    const other = new AbortController();
+    const now = Date.now() as i64;
+    for (let i: i64 = 0; i < 50; i++) {
+      await c.write("x");
+      // Idle: 5 s from now. With a request: its own, later one.
+      expect(await waits.readable(s, now + 5000 + i, server.signal)).toBe(true);
+      await s.read();
+      await c.write("x");
+      expect(await waits.readable(s, now + 300000, other.signal)).toBe(true);
+      await s.read();
+    }
+    expect(waits.timers).toBe(1);
+    // An earlier deadline needs a timer of its own, and ends the wait.
+    expect(await waits.readable(s, (Date.now() as i64) + 5, server.signal)).toBe(false);
+    expect(waits.timers).toBe(2);
+    // A timer still pending from a wait with an earlier deadline doesn't end one with a later one.
+    const t0 = Date.now() as i64;
+    await c.write("x");
+    expect(await waits.readable(s, t0 + 60, server.signal)).toBe(true);
+    await s.read();
+    const late = waits.readable(s, t0 + 60000, other.signal);
+    await sleep(120); // timing: past the deadline above
+    await c.write("x");
+    expect(await late).toBe(true);
+    await s.read();
+    // Either signal ends a wait with it, long before its deadline.
+    const begun = Date.now() as i64;
+    const first = waits.readable(s, begun + 60000, server.signal);
+    server.abort();
+    expect(await first).toBe(false);
+    const second = waits.readable(s, begun + 60000, other.signal);
+    other.abort();
+    expect(await second).toBe(false);
+    expect((Date.now() as i64) - begun < 30000).toBe(true);
+    c.close();
+    s.close();
+    l.close();
+  });
+});

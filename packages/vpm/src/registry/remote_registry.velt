@@ -152,7 +152,7 @@ export class RemoteRegistry {
   /** The archive of `name` `version`, not checked yet. */
   async archive(name: string, version: string): Promise<u8[]> throws VpmError {
     checkPackage(name);
-    const response = await this.#send("GET", `${name}/${version}`);
+    const response = await this.#send("GET", `${name}/${version}`, "download it");
     if (response.status != 200) {
       throw failed(this.url, response, ` downloading \`${name}\` ${version}`);
     }
@@ -166,7 +166,11 @@ export class RemoteRegistry {
     target: string,
   ): Promise<u8[]> throws VpmError {
     checkPackage(name);
-    const response = await this.#send("GET", `${name}/${version}/native/${target}`);
+    const response = await this.#send(
+      "GET",
+      `${name}/${version}/native/${target}`,
+      `download the ${target} native library of \`${name}\` ${version}`,
+    );
     if (response.status != 200) {
       throw failed(
         this.url,
@@ -187,7 +191,13 @@ export class RemoteRegistry {
     checkPackage(name);
     accepted(
       this.url,
-      await this.#write("PUT", `${name}/${version}`, { "X-Velt-Checksum": checksum }, archive),
+      await this.#write(
+        "PUT",
+        `${name}/${version}`,
+        `publish \`${name}\` ${version}`,
+        { "X-Velt-Checksum": checksum },
+        archive,
+      ),
     );
   }
 
@@ -201,7 +211,9 @@ export class RemoteRegistry {
   ): Promise<void> throws VpmError {
     checkPackage(name);
     const path = `${name}/${version}/native/${target}`;
-    accepted(this.url, await this.#write("PUT", path, { "X-Velt-Checksum": checksum }, archive));
+    const doing = `publish the ${target} native library of \`${name}\` ${version}`;
+    const headers: Record<string, string> = { "X-Velt-Checksum": checksum };
+    accepted(this.url, await this.#write("PUT", path, doing, headers, archive));
   }
 
   /**
@@ -212,7 +224,7 @@ export class RemoteRegistry {
     checkPackage(name);
     const headers: Record<string, string> = { "Content-Type": "text/markdown; charset=utf-8" };
     const path = `${name}/${version}/readme`;
-    const response = await this.#write("PUT", path, headers, utf8Encode(text));
+    const response = await this.#write("PUT", path, "send the README", headers, utf8Encode(text));
     if (response.status == 404 || response.status == 405) {
       return false;
     }
@@ -223,13 +235,15 @@ export class RemoteRegistry {
   /** Yanks `name` `version`, or brings it back. */
   async yank(name: string, version: string, yanked: bool): Promise<void> throws VpmError {
     checkPackage(name);
-    accepted(this.url, await this.#write(yanked ? "PUT" : "DELETE", `${name}/${version}/yank`));
+    const doing = `${yanked ? "yank" : "unyank"} \`${name}\` ${version}`;
+    const path = `${name}/${version}/yank`;
+    accepted(this.url, await this.#write(yanked ? "PUT" : "DELETE", path, doing));
   }
 
   /** The owners of `name`: of one segment (`acme`), those of every package under it. */
   async owners(name: string): Promise<string[]> throws VpmError {
     checkOwned(name);
-    const response = await this.#send("GET", `${name}/owners`);
+    const response = await this.#send("GET", `${name}/owners`, `list the owners of \`${name}\``);
     if (response.status == 404) {
       throw new VpmError(`\`${name}\` is not in the registry ${this.url}`);
     }
@@ -243,12 +257,14 @@ export class RemoteRegistry {
   async setOwner(name: string, user: string, add: bool): Promise<void> throws VpmError {
     checkOwned(name);
     checkUser(user);
-    accepted(this.url, await this.#write(add ? "PUT" : "DELETE", `${name}/owners/${user}`));
+    const doing = `change the owners of \`${name}\``;
+    const path = `${name}/owners/${user}`;
+    accepted(this.url, await this.#write(add ? "PUT" : "DELETE", path, doing));
   }
 
   /** The packages the registry finds for `query`, the best first. */
   async search(query: string): Promise<SearchEntry[]> throws VpmError {
-    const response = await this.#send("GET", `search?q=${encodeQuery(query)}`);
+    const response = await this.#send("GET", `search?q=${encodeQuery(query)}`, "search it");
     if (response.status != 200) {
       throw failed(this.url, response, " searching");
     }
@@ -269,7 +285,9 @@ export class RemoteRegistry {
   /** Revokes `token` here (`velt logout`). */
   async revokeToken(token: string): Promise<Revoked> throws VpmError {
     checkTransport(this.url, "the token");
-    const response = await this.#send("DELETE", "token", { Authorization: `Bearer ${token}` });
+    const response = await this.#send("DELETE", "token", "revoke the token", {
+      Authorization: `Bearer ${token}`,
+    });
     const status = response.status;
     if (status >= 200 && status < 300) {
       return "revoked";
@@ -283,21 +301,35 @@ export class RemoteRegistry {
     throw failed(this.url, response);
   }
 
-  /** The answer to a request for `path` below `/api/v1/`, whatever its status. */
+  /**
+   * The answer to a request for `path` below `/api/v1/`, whatever its status. `doing` is what it is for,
+   * which the error says when none comes: a write may have got there, and is safe to send again.
+   */
   async #send(
     method: string,
     path: string,
+    doing: string,
     headers: Record<string, string> = {},
     body: u8[] = [],
   ): Promise<HttpResponse> throws VpmError {
     const target = `${this.#base}/${path}`;
-    return await ask(method, target, { headers, body, limits: this.#limits });
+    try {
+      return await ask(method, target, { headers, body, limits: this.#limits });
+    } catch (e) {
+      if (!(e instanceof Unreachable)) {
+        throw e;
+      }
+      throw new Unreachable(
+        `cannot reach the registry ${this.url} to ${doing}: ${e.message}\ncheck the network connection and run the command again: nothing is done twice`,
+      );
+    }
   }
 
   /** `#send` with the user's token for this registry. */
   async #write(
     method: string,
     path: string,
+    doing: string,
     headers: Record<string, string> = {},
     body: u8[] = [],
   ): Promise<HttpResponse> throws VpmError {
@@ -306,6 +338,6 @@ export class RemoteRegistry {
     if (token != null) {
       sent["Authorization"] = `Bearer ${token}`;
     }
-    return await this.#send(method, path, sent, body);
+    return await this.#send(method, path, doing, sent, body);
   }
 }

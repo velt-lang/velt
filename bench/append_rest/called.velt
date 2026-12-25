@@ -1,0 +1,63 @@
+// Element writes that may append (#5895): twelve in a function that stays a call (it is called
+// through a table), strings in a small loop, and three in a loop that reads its own elements.
+const N: i64 = 10000;
+function put(m: f32[], p: f32[], s: i64): void {
+  const [k, o] = [s * 12, s * 16];
+  const [x, y, z, w] = [p[k + 4], p[k + 5], p[k + 6], p[k + 7]];
+  m[o] = x * y + z;
+  m[o + 1] = x * z - w;
+  m[o + 2] = y * z + w;
+  m[o + 3] = p[k];
+  m[o + 4] = x * w + y;
+  m[o + 5] = z * w - x;
+  m[o + 6] = x * x + y;
+  m[o + 7] = p[k + 1];
+  m[o + 8] = y * y - z;
+  m[o + 9] = z * z + w;
+  m[o + 10] = w * w - x;
+  m[o + 11] = p[k + 2];
+}
+// Strings taken in turn from two.
+function names(xs: string[], w: string[], n: i32): void {
+  for (let i = 0; i < n; i++) {
+    xs[i] = w[i % 2];
+  }
+}
+function swap3(a: number[], order: i32[]): void {
+  for (const o of order) {
+    a[o] = a[o + 1] + 1;
+    a[o + 1] = a[o + 2] * 2;
+    a[o + 2] = o;
+  }
+}
+function measure(name: string, run: () => void): void {
+  const times: f64[] = [];
+  for (let round = 0; round < 200; round++) {
+    const start = performance.now();
+    run();
+    times.push(performance.now() - start);
+  }
+  const t = times.toSorted((a, b) => a - b);
+  console.log(`${name} best ${t[0].toFixed(4)} median ${t[100].toFixed(4)} ms`);
+}
+function main(): void {
+  const p: f32[] = [];
+  for (let i: i64 = 0; i < N * 12; i++) p.push(Math.sin(i as f64) as f32);
+  const order: i64[] = [];
+  const o3: i32[] = [];
+  for (let i: i64 = 0; i < N; i++) {
+    order.push((i * 7919) % N);
+    o3.push((((i * 7919) % N) * 3) as i32);
+  }
+  const puts = [put, (m: f32[], p: f32[], s: i64) => put(m, p, s)];
+  const m = new Array<f32>(N * 16).fill(0.0);
+  const xs = new Array<string>(N).fill("");
+  const nums = new Array<number>(N * 3).fill(1);
+  measure("a call   ", () => { for (const s of order) puts[(s & 1) as i32](m, p, s); });
+  measure("strings  ", () => names(xs, ["some", "word"], 10000));
+  measure("three    ", () => swap3(nums, o3));
+  let sum = 0;
+  for (const v of m) sum += v as number;
+  for (const v of nums) sum += v;
+  console.log(sum, xs.join("").length);
+}
