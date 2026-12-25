@@ -628,6 +628,7 @@ struct FnLower<'c, 'h> {
     caller_bound: FxHashSet<LocalId>,
     /// The variables its closures assign by address, once asked (closure_assigns.rs).
     closure_assigned: Option<FxHashSet<LocalId>>,
+    closure_changed: Option<FxHashSet<LocalId>>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section
