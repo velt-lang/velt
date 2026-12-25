@@ -307,6 +307,32 @@ fn check_renaming(
             None
         }
     };
+    // A context of the whole program (not of a unit), with what every round starts with.
+    let fill = on_cx_with(|cx, (seeds, last, held_borrows, views)| {
+        install(cx);
+        body::lazy_std::assume(cx, &assumed.borrow());
+        cx.union_views.assumed = views.clone();
+        cx.fn_sites = throws::FnSites::new(seeds.clone(), last);
+        cx.held_borrows = held_borrows;
+        if cx.units_stage != units::Stage::Std {
+            rewrite_diags(cx);
+        }
+    });
+    // The last whole round that a later one may go on from (`rounds::going_on`). Not by units,
+    // whose rounds start from std's unit, nor of a check that keeps itself.
+    let kept_round = std::cell::RefCell::new(None);
+    let goes_on = !opts.units && !kept::wanted(input) && rounds::may_go_on();
+    let collect = |seeds: &throws::FnTypeSeeds,
+                   views: &union_views::Families,
+                   held_borrows: bool,
+                   types: types::Types| {
+        let mut cx = ctx::Ctx::new(modules, root);
+        fill(&mut cx, (seeds, false, held_borrows, views));
+        rounds::assume(&mut cx, &assumed.borrow());
+        cx.ty = types;
+        analysis::collect_program(&mut cx);
+        cx
+    };
     let new_cx = |round: &'static str,
                   held_borrows: bool,
                   seeds: &throws::FnTypeSeeds,
@@ -366,21 +392,21 @@ fn check_renaming(
         }
         if fresh {
             cx.units_stage = stage.get();
-            install(&mut cx);
-            body::lazy_std::assume(&mut cx, &assumed.borrow());
-            cx.union_views.assumed = views.clone();
-            cx.fn_sites = throws::FnSites::new(seeds.clone(), last);
-            cx.held_borrows = held_borrows;
-            if stage.get() != units::Stage::Std {
-                rewrite_diags(&mut cx);
-            }
+            fill(&mut cx, (seeds, last, held_borrows, views));
         }
         rounds::assume(&mut cx, &assumed.borrow());
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }
+        // From the second round for the sets on: most programs have none, and don't pay for it.
+        if goes_on && round == rounds::GROWN && cx.ide.is_none() {
+            cx.goes_on = true;
+            cx.body_records = Some(Default::default());
+        }
         let cx_root = cx.root;
-        let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
+        let entry = timings::pass(round, || {
+            analyze(&mut cx, &kept_round, cx_root, root_mod, opts)
+        });
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
             overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
@@ -412,7 +438,7 @@ fn check_renaming(
             }
             None => {
                 stage.set(units::Stage::Std);
-                let run = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None);
+                let run = rounds::run(&new_cx, &|_: &ctx::Ctx| false, &assumed, false, None, None);
                 let mut std_cx = match run {
                     Ok((cx, _, _)) => cx,
                     Err(stopped) => return *stopped,
@@ -439,6 +465,12 @@ fn check_renaming(
         &assumed,
         !recovered.is_empty(),
         generator.as_ref(),
+        goes_on
+            .then_some(rounds::GoingOn {
+                kept: &kept_round,
+                collect: &collect,
+            })
+            .as_ref(),
     ) {
         Ok(done) => done,
         Err(stopped) => return *stopped,
@@ -490,5 +522,19 @@ fn check_renaming(
 /// `f`, a function of one check's contexts (their modules' lifetime fixed: a closure's own
 /// parameter would get a lifetime of its own).
 fn on_cx<'m, F: Fn(&mut ctx::Ctx<'m>)>(f: F) -> F {
+    f
+}
+
+/// What a round starts with: the sets, whether it is the last, whether borrows are held, and the
+/// families of union views.
+type Start<'a> = (
+    &'a throws::FnTypeSeeds,
+    bool,
+    bool,
+    &'a union_views::Families,
+);
+
+/// [`on_cx`] of a function given a [`Start`] too.
+fn on_cx_with<'m, F: Fn(&mut ctx::Ctx<'m>, Start<'_>)>(f: F) -> F {
     f
 }

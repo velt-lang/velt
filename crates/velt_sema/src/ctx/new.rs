@@ -212,6 +212,8 @@ impl<'m> Ctx<'m> {
             throw_checks: vec![],
             fn_sites: Default::default(),
             collected_defs: 0,
+            goes_on: false,
+            collected_keys: None,
             iface_generators: vec![],
             unless_converts: None,
             converted_results: vec![],

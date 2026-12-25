@@ -4,6 +4,24 @@
 use super::*;
 
 impl FnSites {
+    /// These sites, of a round that is gone on from (`rounds::going_on`), with the sets of
+    /// `fresh` and the sites it resolved in the declarations collected with them.
+    pub(crate) fn go_on(&mut self, fresh: &FnSites) {
+        self.reseed(fresh.seeds.clone(), fresh.last);
+        for &(span, ty) in &fresh.sites {
+            if self.seen.insert((span, ty)) {
+                self.by_file.entry(span.file).or_default().push(self.sites.len());
+                self.sites.push((span, ty));
+                self.site_types.insert(ty);
+            }
+        }
+        for &t in &fresh.generic_sites {
+            if !self.generic_sites.contains(&t) {
+                self.generic_sites.push(t);
+            }
+        }
+    }
+
     /// These sites for another round of a check by units (`crate::units`), which starts from
     /// std's frozen unit: what std's check recorded (where types are written, std's sites and
     /// flows) stays; what depends on the round's sets starts as [`Self::new`] starts it.
@@ -32,6 +50,28 @@ impl FnSites {
 }
 
 impl FnTypeSeeds {
+    /// Do `next`, the sets of a later round, differ from these only by what they hold: sets that
+    /// grew, not how the program is checked (a flag, a trap or a method met first)?
+    pub(crate) fn only_sets_differ(&self, next: &FnTypeSeeds) -> bool {
+        let mut now = self.clone();
+        now.sites = next.sites.clone();
+        now.hints = next.hints.clone();
+        now.slots = next.slots.clone();
+        now.part_slots = next.part_slots.clone();
+        now.closure_targets = next.closure_targets.clone();
+        now.base_reported = next.base_reported.clone();
+        now.origins = next.origins.clone();
+        now == *next
+    }
+
+    /// The sites whose sets in `next` are not these.
+    pub(crate) fn grown_sites(&self, next: &FnTypeSeeds) -> Vec<Span> {
+        (next.sites.iter())
+            .filter(|(s, set)| self.sites.get(s) != Some(set))
+            .map(|(s, _)| *s)
+            .collect()
+    }
+
     /// The seeds of a check that starts over without `any_calls_throw`
     /// (`Ctx::without_any_calls`), keeping where `now` (the current seeds) turns a typed proxy's
     /// field errors off. `from`: where this check reported errors and what it refused

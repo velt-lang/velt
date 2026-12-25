@@ -15,6 +15,9 @@ use crate::{
     union_views, Checked,
 };
 
+mod going_on;
+pub(crate) use going_on::{keys, Kept};
+
 /// How many times at most a program is checked again for the error types of function types
 /// written without `throws`. The sets are propagated within one check's inference, so one more
 /// check is usually enough (a `catch` that rethrows its variable throws what its `try` body's
@@ -45,6 +48,27 @@ pub(crate) type NewCx<'a, 'm> = dyn Fn(
     ) -> (Ctx<'m>, Option<DefId>)
     + 'a;
 
+/// The name of the rounds in which the throws sets of function types grow.
+pub(crate) const GROWN: &str = "round: grown throws sets";
+
+/// Do rounds go on from one another ([`going_on`])? Not with `VELT_WHOLE_ROUNDS` set, which checks
+/// everything in every round, to compare.
+pub(crate) fn may_go_on() -> bool {
+    std::env::var_os("VELT_WHOLE_ROUNDS").is_none_or(|v| v.is_empty())
+}
+
+/// Collects the program with the given sets, and the type table of the round it goes on from
+/// ([`going_on`]).
+pub(crate) type Collect<'a, 'm> =
+    dyn Fn(&throws::FnTypeSeeds, &union_views::Families, bool, crate::types::Types) -> Ctx<'m> + 'a;
+
+/// What a round needs to go on from the last whole one ([`going_on`]).
+pub(crate) struct GoingOn<'a, 'm> {
+    /// The last whole round that could be gone on from.
+    pub kept: &'a RefCell<Option<Kept<'m>>>,
+    pub collect: &'a Collect<'a, 'm>,
+}
+
 /// The rounds of a check, each started by `new_cx`, until none finds more: the last round's
 /// context, entry and bound generated code, or the check's result when it stops early (errors,
 /// a generator that stopped, a demand for generated code).
@@ -54,6 +78,7 @@ pub(crate) fn run<'m>(
     assumed: &RefCell<Assumed>,
     recovered: bool,
     generator: Option<&generated::Generator>,
+    going_on: Option<&GoingOn<'_, 'm>>,
 ) -> Result<(Ctx<'m>, Option<DefId>, generated::bind::Bound), Box<script_locals::Checked>> {
     // Function types written without `throws` throw what the closures stored into them throw
     // (`throws::fn_types`): check again while those sets grow.
@@ -108,6 +133,7 @@ pub(crate) fn run<'m>(
                 continue;
             }
             if grown_views.is_some() || grown_seeds.is_some() {
+                let only_seeds = grown_views.is_none();
                 if let Some(g) = grown_views {
                     view_rounds += 1;
                     views = g;
@@ -116,8 +142,19 @@ pub(crate) fn run<'m>(
                     rounds += 1;
                     seeds = g;
                 }
+                // Until they grow no more, from the last whole round: one more has the result.
+                if let (Some(g), true) = (going_on, only_seeds && !object_views) {
+                    drop(cx);
+                    while rounds < FN_SITE_ROUNDS {
+                        let Some(more) = go_on(g, &seeds, &views, held) else {
+                            break;
+                        };
+                        rounds += 1;
+                        seeds = more;
+                    }
+                }
                 let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: grown throws sets", held, &seeds, last, &views);
+                (cx, entry) = new_cx(GROWN, held, &seeds, last, &views);
             } else if held && retry_sharing(&cx) {
                 held = false;
                 let last = rounds == FN_SITE_ROUNDS;
@@ -280,6 +317,26 @@ pub(crate) fn run<'m>(
         cx.diags.push(w);
     }
     Ok((cx, entry, generated))
+}
+
+/// A round that goes on from the last whole one with `seeds` ([`going_on`]): the sets it found to
+/// grow, `None` when they don't or when it takes a whole round.
+fn go_on(
+    g: &GoingOn,
+    seeds: &throws::FnTypeSeeds,
+    views: &union_views::Families,
+    held: bool,
+) -> Option<throws::FnTypeSeeds> {
+    let kept = g.kept.borrow();
+    let kept = kept.as_ref().filter(|k| k.serves(seeds))?;
+    timings::pass("round: going on", || {
+        let fresh = timings::pass("going on: collect", || {
+            (g.collect)(seeds, views, held, kept.types())
+        });
+        let mut cx = timings::pass("going on: bodies", || kept.go_on(fresh))?;
+        timings::pass("going on: passes", || crate::analysis::analyze_after_bodies(&mut cx));
+        cx.fn_sites.grown()
+    })
 }
 
 /// The seeds to start over with when this check followed errors that are never a compile error (a

@@ -5,8 +5,9 @@
 use super::*;
 
 /// Steps 1–5 and the checks of the whole program: the entry point, if there is one.
-pub(crate) fn analyze(
-    cx: &mut ctx::Ctx,
+pub(crate) fn analyze<'m>(
+    cx: &mut ctx::Ctx<'m>,
+    kept_round: &std::cell::RefCell<Option<rounds::Kept<'m>>>,
     root: usize,
     root_mod: &SourceModule,
     opts: CheckOptions,
@@ -14,6 +15,11 @@ pub(crate) fn analyze(
     check_definitions(cx);
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return None;
+    }
+    // A later round may go on from here.
+    if cx.goes_on {
+        *kept_round.borrow_mut() = Some(timings::pass("keep the round", || rounds::Kept::new(cx)));
+        cx.body_records = None;
     }
     // A check that keeps itself keeps this point too, once the generated code is checked: a
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
@@ -79,15 +85,23 @@ pub(crate) fn analyze_bodies(cx: &mut ctx::Ctx) {
     analyze_after_bodies(cx);
 }
 
+/// Every definition collected, as every round's check starts.
+pub(crate) fn collect_program(cx: &mut ctx::Ctx) {
+    timings::pass("script_tdz::check", || script_tdz::check(cx));
+    timings::pass("collect::collect", || collect::collect(cx));
+}
+
 /// Every definition collected and every body checked.
 fn check_definitions(cx: &mut ctx::Ctx) {
     if cx.units {
         units::check_definitions(cx);
         return;
     }
-    timings::pass("script_tdz::check", || script_tdz::check(cx));
-    timings::pass("collect::collect", || collect::collect(cx));
+    collect_program(cx);
     cx.collected_defs = cx.defs.len();
+    if cx.goes_on {
+        cx.collected_keys = Some(rounds::keys(cx).into());
+    }
     cx.move_hints(0);
     timings::pass("decorators::check", || decorators::check(cx, 0));
     timings::pass("global_this::declare", || global_this::declare(cx));
@@ -105,7 +119,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
 }
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
-fn analyze_after_bodies(cx: &mut ctx::Ctx) {
+pub(crate) fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     crate::any_defaults::method_calls::generic_entries(cx);
     // Before generated code reads the key orders.
     key_order_writes::note_dynamic_writes(cx);

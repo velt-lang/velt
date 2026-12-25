@@ -480,6 +480,10 @@ pub(crate) struct Ctx<'m> {
     pub fn_sites: crate::throws::FnSites,
     /// The number of definitions collected from declarations, before any body was checked.
     pub collected_defs: usize,
+    /// A later round may go on from this one (`crate::rounds::going_on`): its bodies' checks are
+    /// recorded, and the declarations as collected are kept as `collected_keys`.
+    pub goes_on: bool,
+    pub collected_keys: Option<std::rc::Rc<Vec<u64>>>,
     /// Generator methods implementing an interface method (`Iterable.[Symbol.iterator]`) with an
     /// inferred error type, which must be `never` (the interface's is fixed; throws/checks.rs).
     pub iface_generators: Vec<(crate::hir::DefId, String)>,
