@@ -20,6 +20,10 @@ thread_local! {
     static PROF: RefCell<Option<Prof>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    pub(super) static LAST: RefCell<Vec<(String, Duration)>> = const { RefCell::new(vec![]) };
+}
+
 #[cfg(test)]
 thread_local! {
     /// Passes `lower_program` has run on this thread (tests of the counted seed).
@@ -81,6 +85,7 @@ pub(super) fn end_pass(n: usize, d: Duration) {
     let Some(mut p) = PROF.with(|p| p.borrow_mut().take()) else {
         return;
     };
+    LAST.with(|l| *l.borrow_mut() = p.fns.iter().map(|f| (f.0.clone(), f.1)).collect());
     let blocks: usize = p.fns.iter().map(|f| f.2).sum();
     let stmts: usize = p.fns.iter().map(|f| f.3).sum();
     let mut out = format!(

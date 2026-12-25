@@ -147,6 +147,7 @@ pub(super) fn lower_program_kept<'h>(
     let mut seeded = false;
     // What each function of the passes so far asked and told (`LowerOptions::asked`).
     let mut asked_before = vec![];
+    let mut zz_prev: rustc_hash::FxHashMap<String, u64> = Default::default();
     while counted_passes < MAX_PASSES {
         let pass = next_pass;
         next_pass += 1;
@@ -197,7 +198,8 @@ pub(super) fn lower_program_kept<'h>(
             counted.record_shaped.extend(shaped.iter().copied());
             cx.boxing = counted.clone();
         }
-        if opts.asked.is_some() {
+        let zz = std::env::var("ZZ_REC").ok();
+        if opts.asked.is_some() || zz.is_some() {
             record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields()));
         }
         cx.seed_functions();
@@ -213,6 +215,17 @@ pub(super) fn lower_program_kept<'h>(
         cx.build_iface_glues();
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
+        if zz.is_some() {
+            let t = std::time::Instant::now();
+            let asked = record::stop();
+            let q: usize = asked.values().map(|a| a.questions.len()).sum();
+            let told: usize = asked.values().map(|a| a.told.len()).sum();
+            eprintln!("ZZ pass {pass}: {} functions recorded, {q} questions, {told} told", asked.len());
+            if zz.as_deref() == Some("cmp") {
+                zz_prev = cx.zz_compare(asked, std::mem::take(&mut zz_prev));
+            }
+            eprintln!("ZZ compare took {} ms", t.elapsed().as_millis());
+        }
         cx.shapes_close();
         if !cx.shaped_found(&shaped) {
             // Nothing the pass found of the types it started from is the program's.

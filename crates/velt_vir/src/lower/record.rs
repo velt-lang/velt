@@ -372,6 +372,54 @@ impl super::Cx<'_> {
         }
     }
 
+    fn zz_said(&self, said: &Said, out: &mut String) -> bool {
+        use std::fmt::Write as _;
+        match said {
+            Said::Unsaid => return false,
+            Said::Agg(a) => out.push_str(&self.agg_text(*a)),
+            Said::Func(f) => out.push_str(self.funcs.get(f.0 as usize).and_then(Option::as_ref).map_or("?", |f| &f.symbol)),
+            Said::List(l) => { out.push('('); for s in l { if !self.zz_said(s, out) { return false; } out.push(','); } out.push(')'); }
+            other => _ = write!(out, "{other:?}"),
+        }
+        true
+    }
+
+    pub(super) fn zz_compare(&mut self, asked: FxHashMap<FuncId, Asked>, prev: FxHashMap<String, u64>) -> FxHashMap<String, u64> {
+        use std::hash::{Hash, Hasher};
+        let times: FxHashMap<String, f64> = super::lower_profile::LAST.with(|l| l.borrow_mut().drain(..).map(|(s, d)| (s, d.as_secs_f64() * 1e3)).collect());
+        let mut now = FxHashMap::default();
+        // functions, ms: own, new, changed, same
+        let mut why: std::collections::BTreeMap<&str, usize> = Default::default();
+        let mut n = [0usize; 4]; let mut ms = [0f64; 4];
+        for (f, a) in asked {
+            let Some(func) = &self.funcs[f.0 as usize] else { continue };
+            let sym = func.symbol.clone();
+            let t = times.get(&sym).copied().unwrap_or(0.0);
+            if let Some((w, _)) = a.own { *why.entry(w).or_default() += 1; }
+            // What these read is the checked program's, the same in every pass.
+            let mut own = a.own.is_some_and(|(w, _)| w.contains("counted types") || w.contains("so far") || w == "a shared body" || w == "fresh_closures" || w == "fn_shapes");
+            let (declared, mut unsaid) = (own, 0);
+            let mut sum = 0u64;
+            for (what, of, is) in &a.questions {
+                if super::keep::changing(what) { continue; }
+                let mut text = format!("{what} ");
+                if !self.zz_said(of, &mut text) { own = true; unsaid += 1; if !declared { *why.entry(what).or_default() += 1; } }
+                text.push(':');
+                if !self.zz_said(is, &mut text) { own = true; unsaid += 1; if !declared { *why.entry(what).or_default() += 1; } }
+                let mut h = rustc_hash::FxHasher::default();
+                text.hash(&mut h);
+                sum = sum.wrapping_add(h.finish().wrapping_mul(0x9E3779B97F4A7C15) ^ h.finish().rotate_left(17));
+            }
+            let _ = unsaid;
+            let i = if own { 0 } else { match prev.get(&sym) { None => 1, Some(p) if *p != sum => 2, _ => 3 } };
+            n[i] += 1; ms[i] += t;
+            if !own { now.insert(sym, sum); }
+        }
+        eprintln!("ZZ why own {why:?}");
+        eprintln!("ZZ own {} ({:.0} ms), new {} ({:.0} ms), changed {} ({:.0} ms), same {} ({:.0} ms)", n[0], ms[0], n[1], ms[1], n[2], ms[2], n[3], ms[3]);
+        now
+    }
+
     /// [`FnAsked`] of each function of the pass.
     pub(super) fn said_by_functions(&mut self, asked: FxHashMap<FuncId, Asked>) -> Vec<FnAsked> {
         // For the test of the comparison: a question left out, which must show.

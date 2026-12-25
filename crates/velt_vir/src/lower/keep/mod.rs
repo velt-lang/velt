@@ -10,3 +10,5 @@ mod unsay;
 
 pub(super) use again::report;
 pub(super) use unsay::Unsay;
+
+pub(super) fn changing(what: &str) -> bool { again::CHANGING.contains(&what) }
