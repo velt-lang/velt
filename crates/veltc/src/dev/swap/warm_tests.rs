@@ -12,6 +12,7 @@ use crate::driver::{self, BuildOptions, Session};
 use super::warm_harness::{by_content, lines, mutate, Rng};
 
 mod bodies;
+mod c_constants;
 mod lazy_return;
 
 /// A cold build kept, and the reloads of edits from it, each compared with a cold build.

@@ -296,6 +296,7 @@ impl PendingKept {
         Ok(KeptCheck {
             owned: self.owned,
             checked: self.checked,
+            c: CRead::default(),
         })
     }
 }
@@ -313,6 +314,17 @@ pub struct KeptCheck {
     owned: Owned,
     /// Where the rewrites' copy the context checked is, when `owned.stage` holds it.
     checked: Place,
+    c: CRead,
+}
+
+/// What the driver read of C headers for the program of a kept check, after the check
+/// ([`KeptCheck::keep_c`]).
+#[derive(Default)]
+struct CRead {
+    /// The `declare c const` globals with their names and values.
+    values: Vec<(DefId, String, crate::hir::CValue)>,
+    /// The files these came from, as the driver writes them down.
+    inputs: Vec<String>,
 }
 
 // SAFETY: as for `PendingKept`.
@@ -321,6 +333,36 @@ unsafe impl Send for KeptCheck {}
 impl KeptCheck {
     fn cx(&self) -> &Ctx<'static> {
         &self.owned.ctx
+    }
+
+    /// Keeps the values the driver gave the C constants of `program`, this check's, for the
+    /// programs of its reloads: no body declares one. `inputs`: the files they came from.
+    pub fn keep_c(&mut self, program: &crate::hir::Program, inputs: Vec<String>) {
+        let values = (program.defs.iter().enumerate())
+            .filter_map(|(i, d)| match d {
+                crate::hir::Def::Global(g) => {
+                    Some((DefId(i as u32), g.name.clone(), g.c_const?.value?))
+                }
+                _ => None,
+            })
+            .collect();
+        self.c = CRead { values, inputs };
+    }
+
+    /// The files the C constants' values came from ([`Self::keep_c`]).
+    pub fn c_inputs(&self) -> &[String] {
+        &self.c.inputs
+    }
+
+    /// Gives the C constants of a reload's `program` their values ([`Self::keep_c`]).
+    fn give_c(&self, program: &mut crate::hir::Program) {
+        for (d, name, value) in &self.c.values {
+            if let Some(crate::hir::Def::Global(g)) = program.defs.get_mut(d.0 as usize) {
+                if let Some(c) = g.c_const.as_mut().filter(|_| g.name == *name) {
+                    c.value = Some(*value);
+                }
+            }
+        }
     }
 
     /// The modules the context checked, their paths in order (generated ones included).
@@ -477,7 +519,7 @@ impl KeptCheck {
             return Err("no context kept from before the passes".into());
         };
         let shared = Shared(before, modules);
-        crate::generating::on_sema_thread(|_| {
+        let checked = crate::generating::on_sema_thread(|_| {
             let (kept, modules) = shared.get();
             // Declared before the clone, which borrows the modules in it: dropped after it.
             let probed;
@@ -576,7 +618,10 @@ impl KeptCheck {
                 Ok(())
             })?;
             finish(cx, opts, from)
-        })
+        });
+        let (mut program, diags) = checked?;
+        self.give_c(&mut program);
+        Ok((program, diags))
     }
 
     /// The names of the program's own functions with a recorded body (the root module and the

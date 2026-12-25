@@ -85,14 +85,15 @@ fn warm_inner(
             check_only: false,
             make_std_known: false,
         };
+        if !crate::native::c_inputs_hold(kept.c_inputs()) {
+            sess.warm_refused = Some("a C header changed".into());
+            return Ok(None);
+        }
         let t = Instant::now();
         match reparsed(sess, kept, cold_files, &edited, sema_opts) {
             Fast::Checked(checked, edited_files) => {
                 sess.record("sema (warm)", t);
-                sess.splice_files = Some(edited_files);
-                sess.keep_lowering = true;
-                let lowered = lower_checked(sess, opts, VirFor::Jit, *checked, None);
-                return warm_lowered(sess, lowered);
+                return lower_warm(sess, opts, *checked, edited_files);
             }
             Fast::Refused(why) => {
                 sess.warm_refused = Some(why);
@@ -168,11 +169,25 @@ fn warm_inner(
             }
         };
         sess.record("sema (warm)", t);
-        sess.splice_files = Some(edited_files);
-        sess.keep_lowering = true;
-        let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
-        warm_lowered(sess, lowered)
+        lower_warm(sess, opts, checked, edited_files)
     }
+}
+
+/// Lowers the program `checked` of a warm reload that edited `files`.
+fn lower_warm(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    checked: hir::Program,
+    files: Vec<velt_common::FileId>,
+) -> Result<Option<vir::Program>, BuildError> {
+    if let Err(why) = super::sema_stage::c_libraries(sess, opts, &checked) {
+        sess.warm_refused = Some(why);
+        return Ok(None);
+    }
+    sess.splice_files = Some(files);
+    sess.keep_lowering = true;
+    let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
+    warm_lowered(sess, lowered)
 }
 
 /// The warm path's lowering, or the cold front end when it failed: an internal error there (a

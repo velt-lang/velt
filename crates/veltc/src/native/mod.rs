@@ -122,8 +122,9 @@ pub use c_sources::{
     dev_libraries as c_dev_libraries, system_libraries as c_system_libraries, velt_h_dir,
 };
 pub use headers::{
-    never_met as std_c_files_never_met, read_constants as read_c_constants,
-    stamp_inputs as c_stamp_inputs, zig_target, Checked as CChecked, Constants as CConstants,
+    inputs_hold as c_inputs_hold, never_met as std_c_files_never_met,
+    read_constants as read_c_constants, stamp_inputs as c_stamp_inputs, zig_target,
+    Checked as CChecked, Constants as CConstants,
 };
 pub use missing_libs::explain as explain_missing_libraries;
 pub use report::note_checked;
