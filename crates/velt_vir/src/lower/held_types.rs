@@ -46,10 +46,14 @@ impl Cx<'_> {
         held
     }
 
-    /// Bring [`HeldTypes`] up to the types held now. A pass only adds types, so their number tells
-    /// whether there are new ones.
+    /// Bring [`HeldTypes`] up to the types held now. Types are added as functions are built, and those
+    /// of a shared body are taken out for others (`Facts::take_types`): so their number alone doesn't
+    /// tell whether they are the same.
     fn spell_held_types(&mut self) {
-        if self.held_types.0.len() == self.facts.dyn_types.len() {
+        let now = &self.facts.dyn_types;
+        if self.held_types.0.len() == now.len()
+            && self.held_types.0.iter().all(|(_, t)| now.contains(t))
+        {
             return;
         }
         let was = std::mem::take(&mut self.held_types.0);
@@ -58,7 +62,6 @@ impl Cx<'_> {
         let mut now: Vec<(String, TyId)> = (self.facts.dyn_types.iter())
             .map(|t| (was.remove(t).unwrap_or_else(|| self.spell_held(*t)), *t))
             .collect();
-        debug_assert!(was.is_empty(), "ICE: a type held as `any` is no longer");
         now.sort_by(|a, b| a.0.cmp(&b.0));
         self.held_types = HeldTypes(now);
     }
