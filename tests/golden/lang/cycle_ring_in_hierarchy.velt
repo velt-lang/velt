@@ -1,0 +1,37 @@
+// check: no leaks
+// Rings of a class with subclasses, through fields of the base class: each object is given back as
+// one of its own class, with the fields only that class has (#3119). A ring still held stays whole.
+class Shape {
+  parent: Shape | null = null;
+  constructor(public name: string) {}
+  area(): number { return 0; }
+}
+class Sq extends Shape {
+  tag: string[] = [];
+  constructor(name: string, public side: number) { super(name); this.tag.push(name + "!"); }
+  override area(): number { return this.side * this.side; }
+}
+class Group extends Shape {
+  kids: Shape[] = [];
+  add(s: Shape): void { s.parent = this; this.kids.push(s); }
+  override area(): number { let n = 0; for (const k of this.kids) n += k.area(); return n; }
+}
+function make(i: number): number {
+  const g = new Group("g" + i);
+  g.add(new Sq("a" + i, 2));
+  const inner = new Group("i" + i);
+  inner.add(new Sq("b" + i, 3));
+  g.add(inner);
+  return g.area();
+}
+class Keep extends Group { extra: Sq | null = null; }
+function main() {
+  const keep = new Keep("keep");
+  keep.add(new Sq("k", 4));
+  keep.extra = new Sq("x", 5);
+  keep.extra.parent = keep;
+  let sum = 0;
+  for (let i = 0; i < 30000; i++) sum += make(i);
+  console.log(sum, keep.area(), keep.extra.tag[0], keep.kids[0].parent === keep, keep.kids[0].name);
+}
+main();
