@@ -209,6 +209,7 @@ fn forwarding_decl(decl: &ast::FnDecl, name: &str, span: Span) -> ast::FnDecl {
             span,
         }],
         span: decl.body.span,
-    };
+    }
+    .into();
     fwd
 }
