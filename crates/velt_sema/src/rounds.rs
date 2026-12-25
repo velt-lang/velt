@@ -89,6 +89,7 @@ fn run_from<'m>(
     // Function types written without `throws` throw what the closures stored into them throw
     // (`throws::fn_types`): check again while those sets grow.
     let off = all_off.is_some();
+    assumed.borrow_mut().no_fn_keeps |= off;
     let mut seeds = first_seeds(off);
     // Unions of interfaces made views of (`union_views`): their uses are checked again with
     // arms for the view.
