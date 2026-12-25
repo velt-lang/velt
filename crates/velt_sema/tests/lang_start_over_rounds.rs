@@ -1,43 +1,49 @@
-//! A check that is sure to start over does so at once (`rounds::starts_over`): what the ladder's later
-//! steps would each check the program again for, here a type that may be frozen, is noted for the
-//! check that follows. The process-wide round counter (`velt_sema::check_rounds`) counts the rounds
-//! of one program: this file has one test.
+//! A program that compiles only with the errors of calls through `any` off everywhere: the check
+//! with them off is made from nothing, and every check after it (with some of them on, then off
+//! again) starts from the error sets it found (#5221, `rounds::give_up`).
+//! The process-wide round counter (`velt_sema::check_rounds`) counts the rounds of one program:
+//! this file has one test.
 
 mod common;
 
 use common::programs::ok_src;
 
-/// `all` may not throw, which only the strict rule for `val`'s `catch` keeps: a start-over.
+/// `make`'s error comes from a constructor, which no step that turns the errors off in some
+/// functions finds; the closures give the error sets a few rounds to grow.
 const PROGRAM: &str = r#"
-interface Theme { name: string; dark: boolean }
-function lock(t: Theme): Theme { return Object.freeze(t); }
-function paint(t: Theme): void { t.dark = !t.dark; }
-
-const o: any = { f: () => { throw new RangeError("any"); } };
-function soft() {
-  try { o.f(); } catch (e) { return "caught " + String(e); }
-  return "-";
+function thrower(s: string): string {
+  if (s.length > 3) throw new Error("no");
+  return s;
 }
-function val(data: any) {
-  try {
-    return data.items.length as number;
-  } catch (e) {
-    const fail = () => { throw e; };
-    fail();
-    return 0;
+const h: any = thrower;
+class Shown {
+  t: string;
+  constructor(s: string) { this.t = h(s) as string; }
+}
+function make(): string { return new Shown("a").t; }
+type Strict = () => string throws RangeError;
+const table: Strict[] = [make];
+type Step = (n: number) => Promise<number>;
+class Chain {
+  steps: Step[] = [];
+  last: Promise<number> | null = null;
+  add(s: Step): void { this.steps.push(s); }
+  async run(n: number): Promise<number> {
+    let v = n;
+    for (const s of this.steps) { const p: Promise<number> = s(v); this.last = p; v = await p; }
+    return v;
   }
 }
-function all(): number throws never { return val({ items: [1, 2, 3] }); }
-
-const theme: Theme = { name: "t", dark: false };
-paint(theme);
-console.log(lock(theme).dark, soft(), all());
+const c = new Chain();
+c.add(async (n) => { if (n > 5) throw new RangeError("far"); return n + 1; });
+console.log(table[0](), await c.run(1));
+try { h("long one"); } catch (e) { console.log("caught", (e as Error).message); }
 "#;
 
 #[test]
-fn a_check_that_starts_over_takes_what_it_found_with_it() {
+fn checks_after_the_settled_one_start_from_its_sets() {
     let before = velt_sema::check_rounds();
     ok_src(PROGRAM);
-    // 3 when the program is first checked again with the frozen type.
-    assert_eq!(velt_sema::check_rounds() - before, 2);
+    // 15 when each of them starts from nothing.
+    assert_eq!(velt_sema::check_rounds() - before, 9);
 }
