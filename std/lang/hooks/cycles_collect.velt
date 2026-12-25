@@ -53,13 +53,7 @@ const C_ADDED: usize = 24;
 const C_HELD: usize = 32;
 /** The blocks the counting looks through (cycles_blocks.velt), while `findLive` runs. */
 const C_BLOCKS: usize = 40;
-/**
- * What `visit` found in the program's table: eight pairs of words (trace glue, its descriptor),
- * a glue's at the bits `SEEN` of its address. A search of the table is most of a visit's cost.
- */
-const C_SEEN: usize = 48;
-const SEEN: usize = 0x70;
-const C: usize = 176;
+const C: usize = 48;
 const SUBTRACT: usize = 0;
 const MARK: usize = 1;
 
@@ -73,18 +67,17 @@ function visit(ctx: u64, child: u64, t: u64): void {
   if (child === 0) {
     return;
   }
+  const d = descOf(t as usize);
+  if (d === 0) {
+    return;
+  }
   const c = ctx as usize;
   const o = child as usize;
-  const seen = c + C_SEEN + ((t as usize) & SEEN);
-  let d = ld(seen + 8);
-  if (ld(seen) !== (t as usize)) {
-    d = descOf(t as usize);
-    st(seen, t as usize);
-    st(seen + 8, d);
-  }
-  if (d <= BLOCK) {
-    if (d === BLOCK) {
-      visitBlock(c, o, t as usize);
+  if (d === BLOCK) {
+    if (ld(c + C_MODE) === SUBTRACT) {
+      blockLess(c + C_BLOCKS, o, t as usize);
+    } else {
+      blockLive(c + C_BLOCKS, o);
     }
     return;
   }
@@ -113,16 +106,6 @@ function visit(ctx: u64, child: u64, t: u64): void {
   }
 }
 
-/** `visit` of a block `o` with trace glue `t`; apart, so that `visit` stays small. */
-@noInline
-function visitBlock(c: usize, o: usize, t: usize): void {
-  if (ld(c + C_MODE) === SUBTRACT) {
-    blockLess(c + C_BLOCKS, o, t);
-  } else {
-    blockLive(c + C_BLOCKS, o);
-  }
-}
-
 /** Runs the trace glue of slot `s`'s object, and of the blocks it leads to, with collection state `c`. */
 function trace(c: usize, s: usize): void {
   const t = ld(ts.slotDesc(s) + D_TRACE);
@@ -132,9 +115,7 @@ function trace(c: usize, s: usize): void {
     unsafe {
       addressCall3(t, ts.slotObject(s), fnAddress(visit), c);
     }
-    if (ld(c + C_BLOCKS) !== 0) {
-      traceBlocks(c + C_BLOCKS, fnAddress(visit), c);
-    }
+    traceBlocks(c + C_BLOCKS, fnAddress(visit), c);
   }
 }
 

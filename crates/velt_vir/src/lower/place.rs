@@ -102,6 +102,11 @@ impl FnLower<'_, '_> {
                 return self.take_part(fp, fty);
             }
         }
+        if mode == UseMode::Copy {
+            if let Some(v) = self.any_field_read(base, bty, index) {
+                return v;
+            }
+        }
         let hold = match self.proj_hold.take() {
             Some(h) => h,
             // A part that is not a number goes on being read where it is (passed on, looped
@@ -594,6 +599,7 @@ impl FnLower<'_, '_> {
                 }
             }
             K::Downcast(inner) => {
+                self.note_narrowed(inner.ty, e.ty);
                 let p = self.place_expr_with(inner, pre);
                 self.downcast_place(p, (inner.ty, e.ty))
             }

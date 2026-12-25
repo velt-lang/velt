@@ -70,6 +70,9 @@ pub struct CountedSeed {
     defs: Vec<BTreeSet<String>>,
     /// [`Boxing`]'s flags, likewise.
     flags: Vec<bool>,
+    /// A cycle collection looks into dynamic values, and the `any` tables say how
+    /// (`CycleCapable::any_walked`).
+    any_walked: bool,
     any_call_keys: BTreeSet<String>,
     any_write_keys: BTreeSet<String>,
     /// The proxy sets, of a program that makes proxies and has no lock value (module docs).
@@ -146,7 +149,7 @@ const UNSEEDED_SETS: [&str; 3] = [
 ];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 22;
+const FLAG_COUNT: usize = 23;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -161,6 +164,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "the `any` tables' delete slot",
     "the `any` tables' keys slot",
     "the `any` tables' reflection slot",
+    "whether a read of a record held as `any` asks again",
     "the `any` tables' number slot",
     "what a shared read counts",
     "the `any` tables' member slots",
@@ -224,6 +228,9 @@ impl CountedSeed {
         }
         if self.unseeded_flags != next.unseeded_flags {
             return Some("whether `object` values can be held weakly changed".to_string());
+        }
+        if self.any_walked != next.any_walked {
+            return Some("the `any` tables' trace slot changed".to_string());
         }
         (self.flags.iter().zip(&next.flags).zip(FLAGS))
             .find(|((a, b), _)| a != b)
@@ -295,6 +302,7 @@ impl Cx<'_> {
             array_owners,
             any_keys,
             any_reflect,
+            any_named_reads,
             any_number,
             // Not seeded: found again by each lowering (it enters a context in `run`), so a program
             // that uses contexts costs a reload one more pass.
@@ -363,6 +371,7 @@ impl Cx<'_> {
             any_delete.get(),
             any_keys.get(),
             any_reflect.get(),
+            any_named_reads.get(),
             any_number.get(),
             read_indirect.get(),
             any_members.get(),
@@ -413,6 +422,7 @@ impl Cx<'_> {
                 defs(&mut cycles.0.iter().flat_map(|c| c.walked.iter())),
             ],
             flags: flags.to_vec(),
+            any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
             any_call_keys: any_call_keys.all().cloned().collect(),
             any_write_keys: any_write_keys.all().cloned().collect(),
             proxies: proxies.then(|| ProxySeed {
@@ -486,7 +496,9 @@ impl Cx<'_> {
         b.lock_roots.extend(d(3));
         let cycle_roots: Vec<_> = d(4).collect();
         if !cycle_roots.is_empty() {
-            (b.cycles.0.get_or_insert_with(Default::default).walked).extend(cycle_roots);
+            let cycles = b.cycles.0.get_or_insert_with(Default::default);
+            cycles.walked.extend(cycle_roots);
+            cycles.any_walked |= seed.any_walked;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,
@@ -499,6 +511,7 @@ impl Cx<'_> {
             &mut b.any_delete,
             &mut b.any_keys,
             &mut b.any_reflect,
+            &mut b.any_named_reads,
             &mut b.any_number,
             &mut b.read_indirect,
             &mut b.any_members,

@@ -153,8 +153,11 @@ impl FnLower<'_, '_> {
                 self.switch_to(done);
             }
             TyKind::Adt(..) if self.cx.is_class(ty) => self.trace_uncounted(place, ty, tv),
-            // A dynamic value when `object` is weakly held (issue #926): its descriptor says.
-            TyKind::Dyn(..) if self.cx.is_dynamic(ty) && self.cx.weak_object() => {
+            // A dynamic value when `object` is weakly held (issue #926) or may be on a cycle a
+            // collection walks: its descriptor says.
+            TyKind::Dyn(..)
+                if self.cx.is_dynamic(ty) && (self.cx.weak_object() || self.cx.traces_any()) =>
+            {
                 self.trace_dyn(place, tv, false);
             }
             // An interface value whose tables keep `any` tables (weak_object.rs).

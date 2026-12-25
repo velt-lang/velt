@@ -292,15 +292,20 @@ lock-set or freezable, whose count words carry other marks, and have no class ta
 keep their release, and a cycle of them stays allocated ("What stays allocated" below).
 
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
-between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: the map behind a
-`Record<string, any>` may hold itself, but only through an `any`, where a collection stops, so
-tracking it would cost at every release and free nothing.
+between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
+back to itself is a closure or an interface value would cost at every release and free nothing.
+A cycle also needs an object that got a reference after it was made: a proxy's target, and the values
+an array's method was bound to, are older than the object that holds them, so those alone close none
+(`Cx::holds_older`). And a dynamic value leads to the types one is held at (`Facts::dyn_held`), not to
+those code only compares one with (`x as any[]`).
 
 Sema decides whether a program has the collector at all, before lowering knows which classes are
 counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class lies on a cycle of
 classes by the types of their fields, or leads to one. Its edges are the same links, so a program
-whose classes hold one another in one direction only, or hold callbacks and `any` values, loads,
-checks and links nothing of the collector. The owner's module (`cycles_owner_sched.velt`) finds the
+whose classes hold one another in one direction only, or hold callbacks, loads,
+checks and links nothing of the collector. A dynamic value leads to every class that live code puts
+into one (`Lazy::dyn_held`), so a program has the collector too when such a class, or one it leads to,
+has a field that may hold an `any` (`counted::note_demand`). The owner's module (`cycles_owner_sched.velt`) finds the
 running task through `worker_here.velt`, which imports nothing of the executor: a program with the
 collector that runs no task loads none of the executor.
 
@@ -522,8 +527,16 @@ what it holds is live. The collection keeps these counts in a table by address
 collection that meets none, and a program that collects nothing, allocate nothing for it. A block is
 never freed by the collection itself: the garbage objects that hold it release it as their fields drop.
 
+**Dynamic values.** An `any`, `unknown` or `object` is its data and the `any` table of its type. Where
+a cycle a collection can walk goes through one (`CycleCapable::any_walked`, closed with the pass),
+every `any` table has one word more: the trace glue of the type whose object the data points to, 1 for
+an object that refers to nothing, 0 for a value that is no counted object (a number, a string, a boxed
+tuple or function). It is the word that says so where `object` is a weak key (lower/weak_object.rs).
+Trace glue then visits what a dynamic value holds as a field of that type; elsewhere it stops there,
+and the tables are as they were.
+
 **What stays allocated.** A collection frees a cycle whose every link is a field, an array, a map, a
-record, a tuple or an object of an object type between objects of tracked classes, once one of those
+record, a tuple, a dynamic value or an object of an object type between objects of tracked classes, once one of those
 objects was released while shared. These cycles are not freed yet (#3119 step D):
 
 | Cycle through | Why |
@@ -532,7 +545,7 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
 | a closure's environment (`a.f = () => a.v`) or a captured variable's cell | it is a counted block whose trace glue is built only in a program with weak references |
 | a class with a table: one with a subclass, one implementing an interface that is used as a type, one whose dispose is also called explicitly or may keep `this` | not tracked |
-| an interface value, `any` or `unknown`, also the object that one converted from `any` is a view of or keeps for its extra keys | its trace glue reports nothing here |
+| an interface value, or a function in an `any` | its trace glue reports nothing here |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |

@@ -1,0 +1,104 @@
+// check: no leaks
+// A number or boolean field read through a cast, `(x as C).n`: where `x` holds a `C`, the object is
+// read where it is; any other value converts as it does for every cast.
+class Ev {
+  kind: number;
+  seen: boolean;
+  data: any;
+  constructor(kind: number, data: any) {
+    this.kind = kind;
+    this.seen = kind % 2 === 0;
+    this.data = data;
+  }
+}
+
+class Sub extends Ev {
+  more = 5;
+  constructor(kind: number) {
+    super(kind, null);
+  }
+}
+
+class Other {
+  kind = "text";
+}
+
+class Box<T> {
+  n = 1;
+  constructor(public value: T) {}
+}
+
+function read(x: any): string {
+  return `${(x as Ev).kind} ${(x as Ev).seen}`;
+}
+
+function caught(x: any): string {
+  try {
+    return `${(x as Ev).kind}`;
+  } catch (e) {
+    return (e as Error).name;
+  }
+}
+
+/** What a proxy, an accessor, a value of another shape and a missing field give. */
+function others(): void {
+  const log: string[] = [];
+  const proxy: any = new Proxy(new Ev(20, null), {
+    get(target, key, receiver) {
+      log.push(String(key));
+      return key === "kind" ? 21 : Reflect.get(target, key, receiver);
+    },
+  });
+  console.log(read(proxy), log.join());
+  const nothing: Ev | null = null;
+  const accessor: any = {
+    get kind() {
+      log.push("get");
+      return 22;
+    },
+    seen: true,
+    data: nothing,
+  };
+  console.log(caught(accessor), log.join());
+  console.log(caught({ kind: 23, seen: false, data: nothing }));
+  console.log(caught({ kind: "24", seen: false, data: nothing }));
+  console.log(caught({ seen: false }), caught([1, 2]), caught(25));
+}
+
+/** The `any` is replaced while a sum of two reads is made: the first value is out already. */
+function replaced(e: Ev): number {
+  const swap = (): number => {
+    e.data = new Ev(100, null);
+    return 0;
+  };
+  return (e.data as Ev).kind + swap() + (e.data as Ev).kind;
+}
+
+function main(): void {
+  const e = new Ev(7, new Ev(8, null));
+  console.log(read(e), read(e.data), read(new Sub(4)));
+  console.log(((e.data as Ev).data as Ev | null)?.kind, (new Sub(3) as any as Sub).more);
+  console.log(caught(new Other()), caught("s"), caught(null), caught(undefined));
+
+  const boxed: any = new Box<string>("b");
+  console.log((boxed as Box<string>).n);
+
+  const list: any[] = [new Ev(1, null), new Ev(2, null), new Sub(3)];
+  let sum = 0;
+  for (const x of list) sum += (x as Ev).kind;
+  for (let i = 0; i < list.length; i++) sum += (list[i] as Ev).kind;
+  console.log(sum);
+
+  others();
+  console.log(replaced(new Ev(1, new Ev(2, null))));
+
+  (e.data as Ev).kind += 1;
+  (e.data as Ev).kind++;
+  console.log((e.data as Ev).kind, (e as any).data.kind);
+
+  const { data } = e;
+  e.data = null;
+  console.log((data as Ev).kind);
+}
+
+main();

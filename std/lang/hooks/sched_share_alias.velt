@@ -125,6 +125,11 @@ export function claimed(n: usize): void {
  */
 @inline("always")
 export function lazyDone(n: usize, claim: bool): void {
+  if (m.load32(n + nd.N_FLAGS) === 0 && m.load(n + nd.N_REFS) === 1) {
+    // Its owner's alone, neither converted nor handed over: nothing else touches its flags.
+    m.st32(n + nd.N_FLAGS, nd.FINISHED);
+    return;
+  }
   tr.finish(n, 0, nd.FINISHED);
   if (claim) {
     claimed(n);

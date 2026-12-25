@@ -160,6 +160,7 @@ impl<'h> Cx<'h> {
             cycle_facts: |()| () => cx.cycle_facts;
             cycle_roots: |()| () => cx.lw().cycle_roots();
             has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
+            traces_any: |()| () => cx.traces_any();
             never_taken: |()| () => cx.lw().never_taken();
             cpu_check: |d| DefId => cx.cpu_check(d);
             debug_info: |()| () => cx.debug.is_some();
@@ -230,6 +231,7 @@ impl<'h> Cx<'h> {
             per_object: |d| DefId => cx.per_object(d);
             prelude_error: |()| () => cx.prelude_error();
             prelude_proxy_ty: |()| () => cx.prelude_proxy_ty();
+            proxy_loaded: |()| () => cx.proxy_loaded;
             reaches_fn: |t| TyId => cx.reaches_fn(t);
             referring_closures: |t| TyId => cx.referring_closures(t);
             refers: |t| TyId => cx.refers(t);
