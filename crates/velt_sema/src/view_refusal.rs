@@ -276,10 +276,7 @@ impl Ctx<'_> {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
-        let optional: Vec<String> = (self.view_fields(from).into_iter().flatten())
-            .filter(|f| f.2)
-            .map(|f| f.0)
-            .collect();
+        let optional = self.optional_fields(from);
         // A spread lists the type's fields, where Node lists the object's own keys.
         let array = self.is_list(from);
         let more = array
@@ -441,19 +438,6 @@ impl Ctx<'_> {
             false => self.literal_object(h)?,
         };
         (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
-    }
-
-    /// Is `t` (or its payload) an enum, or a union with one, whose values an `any` holds as a
-    /// number or a string?
-    pub(crate) fn enum_in(&mut self, t: TyId) -> bool {
-        let core = self.view_core(t);
-        match self.union_members(core) {
-            Some(members) => members.into_iter().any(|m| self.enum_in(m)),
-            None => match *self.ty.kind(core) {
-                TyKind::Adt(d, _) => self.enum_info(d).is_some(),
-                _ => false,
-            },
-        }
     }
 
     /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of an

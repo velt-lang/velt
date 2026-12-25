@@ -17,7 +17,7 @@ use velt_syntax::visit::{self, Visit};
 use crate::body::lazy_std::Assumed;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::TyId;
+use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// `delete o.name` of the program's own code, of an `o` of type `t` (`None`: an `any`).
@@ -26,6 +26,21 @@ impl FnCx<'_, '_> {
         if !self.cx.scopes[self.module].is_std && !deleted.iter().any(|d| d.0 == t && d.1 == name) {
             deleted.push((t, name.to_string()));
         }
+    }
+
+    /// Is property `name`, of type `t`, of an object literal held as an `any` one that may be
+    /// deleted (module docs)? Not one that holds anything or a function,
+    /// which can't be deleted yet.
+    pub(crate) fn may_be_deleted(&mut self, name: &ast::Ident, t: TyId) -> bool {
+        let ty = &self.cx.ty;
+        ty.opt_payload(t).is_none()
+            && !matches!(
+                ty.kind(t),
+                TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..)
+            )
+            && !ty.is_bottom(t)
+            && self.cx.dynamic(t).is_none()
+            && self.deletes_member(&name.name)
     }
 
     /// May a property `name` of an object literal held as an `any` be deleted (module docs)?

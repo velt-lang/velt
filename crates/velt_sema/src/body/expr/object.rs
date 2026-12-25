@@ -498,21 +498,6 @@ impl FnCx<'_, '_> {
     }
 
     /// The anonymous object def of this shape (generic over the type params it mentions).
-    /// Is property `name`, of type `t`, of an object literal held as an `any` one that may be
-    /// deleted (`crate::deleted_props`)? Not one that holds anything or a function,
-    /// which can't be deleted yet.
-    fn may_be_deleted(&mut self, name: &ast::Ident, t: TyId) -> bool {
-        let ty = &self.cx.ty;
-        ty.opt_payload(t).is_none()
-            && !matches!(
-                ty.kind(t),
-                TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..)
-            )
-            && !ty.is_bottom(t)
-            && self.cx.dynamic(t).is_none()
-            && self.deletes_member(&name.name)
-    }
-
     pub(super) fn anon_def(&mut self, fields: &[(String, TyId)]) -> (DefId, Vec<TyId>) {
         self.cx.anon_def(fields, self.module)
     }

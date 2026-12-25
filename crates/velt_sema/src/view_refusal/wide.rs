@@ -132,6 +132,27 @@ impl Ctx<'_> {
         }
     }
 
+    /// Is `t` (or its payload) an enum, or a union with one, whose values an `any` holds as a
+    /// number or a string?
+    pub(crate) fn enum_in(&mut self, t: TyId) -> bool {
+        let core = self.view_core(t);
+        match self.union_members(core) {
+            Some(members) => members.into_iter().any(|m| self.enum_in(m)),
+            None => match *self.ty.kind(core) {
+                TyKind::Adt(d, _) => self.enum_info(d).is_some(),
+                _ => false,
+            },
+        }
+    }
+
+    /// The names of the fields of object type `t` an object may be without.
+    pub(super) fn optional_fields(&mut self, t: TyId) -> Vec<String> {
+        (self.view_fields(t).into_iter().flatten())
+            .filter(|f| f.2)
+            .map(|f| f.0)
+            .collect()
+    }
+
     /// Is each value of type `t` a string, a number, a boolean, `null` or `undefined`?
     fn only_primitives(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
