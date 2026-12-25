@@ -26,7 +26,7 @@ function* parse(lines: string[]): Generator<i64> {
 }
 
 // `E` written as the second type argument.
-function* bounded(max: i64): Generator<i64, Limit> {
+function* bounded(max: i64): Generator<i64> throws Limit {
   let i = 0;
   while (true) {
     if (i > max) {

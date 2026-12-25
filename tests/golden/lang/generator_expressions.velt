@@ -65,7 +65,7 @@ async function main() {
       3,
     ),
   );
-  const nonEmpty = function* (xs: string[]): Generator<string, Empty> {
+  const nonEmpty = function* (xs: string[]): Generator<string> throws Empty {
     for (const x of xs) {
       if (x == "") {
         throw new Empty("empty string");

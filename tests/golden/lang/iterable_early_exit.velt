@@ -15,7 +15,7 @@ class ReadError extends Error {
 class Stop extends Error {}
 
 // An iterator holding a resource it releases in `return()`.
-class LineIter implements Iterator<string, ReadError> {
+class LineIter implements Iterator<string> {
   name: string;
   lines: string[];
   i: usize = 0;
@@ -47,7 +47,7 @@ class LineIter implements Iterator<string, ReadError> {
   }
 }
 
-class File implements Iterable<string, ReadError> {
+class File implements Iterable<string> {
   name: string;
   lines: string[];
   failAt: i64;
@@ -58,7 +58,7 @@ class File implements Iterable<string, ReadError> {
     this.failAt = failAt;
   }
 
-  [Symbol.iterator](): Iterator<string, ReadError> {
+  [Symbol.iterator](): Iterator<string> {
     return new LineIter(this.name, this.lines, this.failAt);
   }
 }
@@ -84,7 +84,7 @@ function throwing(f: File) {
   }
 }
 
-function count<E>(xs: Iterable<string, E>): i64 throws E {
+function count<E>(xs: Iterable<string>): i64 throws E {
   let n = 0;
   for (const _ of xs) {
     n += 1;

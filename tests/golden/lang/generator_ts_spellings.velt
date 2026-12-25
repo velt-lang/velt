@@ -17,7 +17,7 @@ function* c(): Iterator<number, any> {
 
 class Boom extends Error {}
 
-function* d(): Generator<number, Boom> {
+function* d(): Generator<number> throws Boom {
   yield 4;
   throw new Boom("d failed");
 }

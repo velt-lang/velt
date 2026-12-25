@@ -29,11 +29,11 @@ try {
 }
 
 class Written {
-  *all(): Generator<string, RangeError> {
+  *all(): Generator<string> throws RangeError {
     yield "written";
     throw new RangeError("range");
   }
-  *less(): Generator<string, RangeError> {
+  *less(): Generator<string> throws RangeError {
     yield "less";
   }
 }
@@ -73,7 +73,7 @@ class Of<S> extends Plain {
   constructor(public s: S) {
     super();
   }
-  override *one(): Generator<string, Bad<S>> {
+  override *one(): Generator<string> throws Bad<S> {
     yield "of one";
     throw new Bad<S>(this.s);
   }

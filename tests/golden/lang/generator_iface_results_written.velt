@@ -4,7 +4,7 @@
 class NotFound extends Error {}
 
 interface Source {
-  rows(n: number): AsyncGenerator<string, NotFound>;
+  rows(n: number): AsyncGenerator<string>;
 }
 
 async function* rows(n: number): AsyncGenerator<string> {

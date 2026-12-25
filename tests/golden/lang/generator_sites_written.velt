@@ -7,7 +7,7 @@ async function* rows(n: number): AsyncGenerator<string> {
   yield "row";
 }
 
-function keep(g: AsyncGenerator<string, NotFound>): AsyncGenerator<string, NotFound> {
+function keep(g: AsyncGenerator<string>): AsyncGenerator<string> {
   return g;
 }
 

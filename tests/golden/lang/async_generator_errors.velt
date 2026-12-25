@@ -21,7 +21,7 @@ async function check(n: i64): Promise<i64> throws TooBig {
   return n;
 }
 
-async function* failing(after: i64): AsyncGenerator<i64, Oops> {
+async function* failing(after: i64): AsyncGenerator<i64> throws Oops {
   for (let i = 0; i < 10; i++) {
     if (i == after) {
       throw new Oops(`failed at ${i}`);
@@ -31,7 +31,7 @@ async function* failing(after: i64): AsyncGenerator<i64, Oops> {
   }
 }
 
-async function* early(): AsyncGenerator<i64, Oops> {
+async function* early(): AsyncGenerator<i64> throws Oops {
   throw new Oops("before any await");
 }
 
