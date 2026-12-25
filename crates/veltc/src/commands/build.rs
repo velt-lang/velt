@@ -8,6 +8,7 @@ use crate::backend::Backend;
 use crate::cli::{BuildArgs, Emit};
 use crate::driver::{self, Artifact, BuildError, BuildOptions, Session};
 
+use super::discarded_output::Discarded;
 use super::project::Project;
 
 /// Node's `process.argv[1]`: the script `velt run` / `velt test` / `velt dev` runs, passed in
@@ -132,6 +133,11 @@ fn runnable_here(target: &str) -> Result<(), String> {
 /// Resolve the build inputs (file or package), run the pipeline, print diagnostics / timings.
 /// `Err` carries the process exit code.
 fn build(args: &BuildArgs) -> Result<Artifact, ExitCode> {
+    let discarded = Discarded::of(args).map_err(|msg| {
+        crate::style::error(&msg);
+        ExitCode::from(1)
+    })?;
+    let args = discarded.as_ref().map_or(args, |(_, args)| args);
     build_with_input(args, true, false).map(|(artifact, _)| artifact)
 }
 
@@ -194,7 +200,7 @@ fn finish_executable(opts: &BuildOptions, artifact: &Artifact) -> Result<(), Str
 /// `velt build --json`: `{"executable", "debugInfo", "lldbScript", "diagnostics", "errors",
 /// "warnings"}` on stdout, for editors (the VS Code debugger runs the executable it names, with
 /// the LLDB formatters loaded). `executable` is the absolute path of the linked program, `null`
-/// when the build failed or made no program (`--emit obj|vir|llvm`); `debugInfo` says whether it
+/// when the build failed, made no program (`--emit obj|vir|llvm`) or threw it away (`-o /dev/null`); `debugInfo` says whether it
 /// has line information for debuggers ([`BuildOptions::has_line_info`]); `lldbScript` is the toolchain's
 /// `velt_lldb.py` (`null` if missing). Exit codes are those of `velt build`.
 fn build_json(args: &BuildArgs) -> ExitCode {
@@ -203,7 +209,12 @@ fn build_json(args: &BuildArgs) -> ExitCode {
         Some(file) => super::project::check_input_file(file),
         None => Ok(()),
     };
-    let (debug_info, result) = match checked.and_then(|()| build_options(args)) {
+    let discarded = checked.and_then(|()| Discarded::of(args));
+    let options = discarded.as_ref().map_err(String::clone).and_then(|d| {
+        let args = d.as_ref().map_or(args, |(_, args)| args);
+        build_options(args)
+    });
+    let (debug_info, result) = match options {
         Ok(mut opts) => {
             // What F5 debugs.
             opts.debug_vars = true;
@@ -222,7 +233,7 @@ fn build_json(args: &BuildArgs) -> ExitCode {
     };
     let mut out = super::check::report_json(&sess, failure.as_deref(), &[]);
     out["executable"] = match &result {
-        Ok(Artifact::Executable(exe)) => {
+        Ok(Artifact::Executable(exe)) if matches!(discarded, Ok(None)) => {
             serde_json::json!(vpm::relpath::absolute(exe).to_string_lossy())
         }
         _ => serde_json::Value::Null,
