@@ -53,7 +53,7 @@ fn an_error_that_lasts_starts_the_check_over_once() {
     // An error about what is thrown lasts too, until the calls through `any` are off: nor for it.
     let before = velt_sema::check_rounds();
     ok_src(include_str!(
-        "../../../tests/golden/lang/any_call_generator_proxy.velt"
+        "../../../tests/golden/lang/any_call_fn_type_named.velt"
     ));
     assert_eq!(velt_sema::check_rounds() - before, 3);
 
