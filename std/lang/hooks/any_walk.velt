@@ -1,16 +1,16 @@
 // velt/lang/hooks (internal): `for...of` through `any` (`velt_sema` `for_any.rs`), out of the
-// program's code (a spread: std/lang/hooks/any_values.velt): an array is walked by index, reading its length before each step as
-// JavaScript's array iterator does, and a `Map`'s or a `Set`'s iterator (or a helper, which the
-// caller tells, as only a program that makes helpers has their class) live on its own cursor, so
-// a loop left early leaves the rest; a `Map` live on a cursor of the loop's, so it visits what is
-// added while it runs, and a `Set` on that of a new iterator of it, its class's own if it has one,
-// whose errors reach the loop's `catch`; a string by its code points. Anything else stops the
-// program with a `TypeError` saying it is not supported through `any` yet (#924). A program with
-// no loop through `any` does not load this module.
+// program's code (a spread: std/lang/hooks/any_values.velt): an array is walked by index, reading
+// its length before each step as JavaScript's array iterator does, and a `Map`'s or a `Set`'s
+// iterator (or a helper, which the caller tells, as only a program that makes helpers has their
+// class) live, so a loop left early leaves the rest; a `Map` on a walk of its own
+// (std/lang/map/any_entries.velt), live, so it visits what is added while it runs, and a `Set` on a
+// new iterator of it, its class's own if it has one, whose errors reach the loop's `catch`; a string
+// by its code points. Anything else stops the program with a `TypeError` saying it is not supported
+// through `any` yet (#924). A program with no loop through `any` does not load this module.
 
 import { Set } from "velt/collections/set";
 import { AnyWalk } from "velt/lang/hooks/any_walker";
-import { MAP_CURSOR, SET_WALK } from "velt/lang/hooks/keys";
+import { MAP_WALK, SET_WALK } from "velt/lang/hooks/keys";
 
 /**
  * The walk of a `for...of` over `x`: an array, a string, a `Map`, a `Set`, an iterator of one of
@@ -20,7 +20,7 @@ import { MAP_CURSOR, SET_WALK } from "velt/lang/hooks/keys";
  */
 export function anyWalk(x: any, helper: bool, proxied: bool): AnyWalk {
   if (proxied || Array.isArray(x)) {
-    return new AnyWalk(x, true, false, undefined);
+    return new AnyWalk(x, true);
   }
   return otherWalk(x, helper);
 }
@@ -28,19 +28,19 @@ export function anyWalk(x: any, helper: bool, proxied: bool): AnyWalk {
 // The walk over `x`, which is no array: out of `anyWalk`, whose code each loop over an array has.
 function otherWalk(x: any, helper: bool): AnyWalk {
   if (x instanceof MapIterator || x instanceof SetIterator || helper) {
-    return new AnyWalk(x, false, false, x[MAP_CURSOR]());
+    return new AnyWalk(x, false);
   }
   if (typeof x === "string") {
-    return new AnyWalk([...x], true, false, undefined);
+    return new AnyWalk([...x], true);
   }
   if (x instanceof Map) {
-    return new AnyWalk(x, false, true, x[MAP_CURSOR]());
+    return new AnyWalk(x[MAP_WALK](), false);
   }
   if (x instanceof Set) {
     // A subclass may have a `[Symbol.iterator]()` of its own.
     const it = x[SET_WALK]();
     if (it instanceof SetIterator || it instanceof MapIterator) {
-      return new AnyWalk(it, false, false, it[MAP_CURSOR]());
+      return new AnyWalk(it, false);
     }
   }
   return panic(

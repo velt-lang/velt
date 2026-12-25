@@ -4,7 +4,7 @@
 // `next()` and `return()`) are the program's (`velt_common::std_modules::ANY_CALL_MODULES`).
 
 import { Set } from "velt/collections/set";
-import { MAP_ADVANCE, MAP_CURSOR, MAP_VALUE_AT } from "velt/lang/hooks/keys";
+import { ANY_NEXT, ANY_VALUE } from "velt/lang/hooks/keys";
 import { Symbol } from "velt/lang/symbol";
 
 /**
@@ -60,12 +60,11 @@ export function anyElements(x: any, n: usize, proxied: bool): any {
   throw new TypeError(`${what} is not iterable`);
 }
 
-// The first `n` values of a `Map`'s or a `Set`'s iterator, on its own cursor: it keeps the rest.
+// The first `n` values of a `Map`'s or a `Set`'s iterator, stepped itself: it keeps the rest.
 function firstSteps(it: any, n: usize): any {
   const values: any[] = [];
-  const cursor: any = it[MAP_CURSOR]();
-  while (values.length < n && (it[MAP_ADVANCE](cursor) as bool)) {
-    values.push(it[MAP_VALUE_AT](cursor));
+  while (values.length < n && (it[ANY_NEXT]() as bool)) {
+    values.push(it[ANY_VALUE]());
   }
   return values;
 }
