@@ -4,7 +4,7 @@
 //! is transferred to another thread, a counted object referenced more than once is copied once
 //! (`find_copy`, glue/transfer.rs), so the copy keeps the graph's sharing and cycles.
 
-use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
+use velt_sema::hir::{PassMode, TyId, TyKind};
 
 use super::{Glue, SLOT_CLONE};
 use crate::lower::operand::proj;
@@ -357,14 +357,9 @@ impl FnLower<'_, '_> {
             return;
         }
         let name = format!("{MAP}.rehashCopied");
-        let found = self.cx.hir.all_defs().iter().position(|x| match x {
-            hir::Def::Fn(f) => f.name == name && f.self_ty.is_some(),
-            _ => false,
-        });
-        let Some(i) = found else {
+        let Some(m) = self.cx.method_named(&name) else {
             crate::lower::ice(format_args!("std's `Map` has no `rehashCopied`"));
         };
-        let m = DefId(i as u32);
         let targs = self.cx.method_targs(m, ty);
         let f = self.cx.func_for_direct(m, targs, self.mode);
         self.call(vir::Callee::Func(f), vec![new], None, false);

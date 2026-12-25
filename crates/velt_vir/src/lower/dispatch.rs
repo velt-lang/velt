@@ -17,7 +17,7 @@ impl super::Cx<'_> {
     /// every implementation (`BorrowMut` if any of them modifies the param); `None` when
     /// nothing implements the interface.
     pub(in crate::lower) fn dyn_modes(&mut self, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
-        super::record::answer("dyn_modes", (iface, slot), || {
+        super::record::answer("dyn_modes", (iface, slot), |_| {
             self.find_dyn_modes(iface, slot)
         })
     }
@@ -38,12 +38,11 @@ impl super::Cx<'_> {
             ice("interface call on a non-interface")
         };
         let impls = self.impls_of(iface);
-        let hir_impls = &self.hir.all_impls();
-        let methods = idef.methods[slot as usize].default.into_iter().chain(
-            impls
-                .iter()
-                .map(|&i| hir_impls[i as usize].methods[slot as usize]),
-        );
+        let hir = self.hir;
+        let methods = idef.methods[slot as usize]
+            .default
+            .into_iter()
+            .chain(impls.iter().map(|&i| hir.imp(i).methods[slot as usize]));
         let mut join: Option<Vec<PassMode>> = None;
         for m in methods {
             // An implementation of a std module the program doesn't load, which a build by

@@ -525,7 +525,7 @@ impl FnLower<'_, '_> {
 
     /// The definition of std hook `qualified`.
     pub(super) fn ffi_hook(&mut self, qualified: &'static str) -> DefId {
-        crate::lower::record::answer("ffi_hook", qualified, || {
+        crate::lower::record::answer("ffi_hook", qualified, |_| {
             let known = self.cx.ffi_hooks.get(qualified).copied();
             let d = known.unwrap_or_else(|| self.cx.std_hook(qualified));
             self.cx.ffi_hooks.insert(qualified, d);
@@ -647,6 +647,31 @@ pub(crate) struct CSig {
 }
 
 impl Cx<'_> {
+    /// Notes C declaration `def` as a call of it does (keep/take.rs); `None` when another declaration
+    /// of its symbol has another signature, for the call to report.
+    pub(super) fn note_c_fn(&mut self, def: DefId) -> Option<()> {
+        let hir::Def::ExternFn(x) = self.hir.def(def) else {
+            return None;
+        };
+        let c = x.c.as_ref()?;
+        let (link, sig) = (base_symbol(&x.symbol), CSig::of(c));
+        if let Some(o) = self.c_symbols.get(link) {
+            return o.sig.same(&sig).then_some(());
+        }
+        let at = self
+            .locs
+            .as_ref()
+            .and_then(|m| m.loc(x.span).map(|l| m.describe(l)));
+        let decl = CDecl {
+            span: x.span,
+            at: at.unwrap_or_default(),
+            shown: shown_signature(&x.symbol, c),
+            sig,
+        };
+        self.c_symbols.insert(link.to_string(), decl);
+        Some(())
+    }
+
     /// The program's C function `symbol`, declared as `shown` at `at` (`variadic` or not), has
     /// another signature than the compiler's own calls of it (the runtime's),
     /// which are `there_variadic` or not: an error at the declaration, once, whichever comes

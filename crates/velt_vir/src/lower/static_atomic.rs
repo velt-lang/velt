@@ -17,6 +17,7 @@ use super::operand::proj;
 use super::record::{self, stored_def};
 use super::thread_local::literal_word;
 use super::{FnLower, ScopeKind, Work};
+use crate::lower::record::Overview;
 use crate::vir::{
     Const, Function, Linkage, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty,
 };
@@ -40,9 +41,15 @@ impl FnLower<'_, '_> {
 
     /// The data holding static atomic `d`'s word, made on first use; `None` for any other
     /// global.
-    fn static_atomic_data(&mut self, d: hir::DefId) -> Option<StaticId> {
+    pub(super) fn static_atomic_data(&mut self, d: hir::DefId) -> Option<StaticId> {
+        // What the definition alone rules out is no question of its own.
+        if !matches!(self.cx.hir.def(d), hir::Def::Global(g)
+            if !g.is_slot && matches!(g.init.kind, K::AdtLit { .. }))
+        {
+            return None;
+        }
         let say = |s: &Option<StaticId>| stored_def(d, s.is_some());
-        record::answer_as("static_atomic", d, || self.find_static_atomic(d), say)
+        record::answer_as("static_atomic", d, |_| self.find_static_atomic(d), say)
     }
 
     fn find_static_atomic(&mut self, d: hir::DefId) -> Option<StaticId> {
@@ -129,7 +136,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return;
         }
         // The `undefined` box of an unset array field is freed there too (#4320).
-        if self.cx.reference_statics().is_empty() && !self.cx.undefined_arrays() {
+        if self
+            .cx
+            .reference_statics(super::record::never_kept("the static atomics"))
+            .is_empty()
+            && !self.cx.undefined_arrays()
+        {
             return;
         }
         // The runtime reads nothing of the table: `heapEnd` with std's checking allocator
@@ -161,7 +173,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn build_statics_drop(cx: &'c mut super::Cx<'h>) -> Function {
         let mut lw = FnLower::bare(cx, vec![]);
         lw.push_scope(ScopeKind::Block);
-        for (d, t) in lw.cx.reference_statics() {
+        for (d, t) in lw
+            .cx
+            .reference_statics(super::record::never_kept("the static atomics"))
+        {
             // One no code uses has no word to release (and gets none here): a program that
             // never holds a `shared` value in an `Atomic` keeps no static for epoch's registry.
             if !matches!(lw.cx.static_atomics.get(&d), Some(Some(_))) {
@@ -206,17 +221,19 @@ impl super::Cx<'_> {
     /// Does the code use a static atomic holding a reference (`statics_drop`)?
     pub(super) fn statics_used(&mut self) -> bool {
         self.undefined_arrays()
-            || (self.reference_statics().into_iter())
-                .any(|(d, _)| matches!(self.static_atomics.get(&d), Some(Some(_))))
+            || (self
+                .reference_statics(super::record::never_kept("the static atomics"))
+                .into_iter())
+            .any(|(d, _)| matches!(self.static_atomics.get(&d), Some(Some(_))))
     }
 
     /// The module constant whose qualified name is `name` (a process static, `std_hooks.rs`).
     pub(in crate::lower) fn global_def(&self, name: &str) -> Option<hir::DefId> {
-        crate::lower::record::answer("global", name, || self.find_global_def(name))
+        crate::lower::record::answer("global", name, |o| self.find_global_def(name, o))
     }
 
-    fn find_global_def(&self, name: &str) -> Option<hir::DefId> {
-        let found = (self.hir.all_defs().iter())
+    fn find_global_def(&self, name: &str, o: Overview<'_>) -> Option<hir::DefId> {
+        let found = (self.hir.all_defs(o).iter())
             .position(|d| matches!(d, hir::Def::Global(g) if g.name == name));
         found.map(|i| hir::DefId(i as u32))
     }
@@ -225,10 +242,10 @@ impl super::Cx<'_> {
     /// `Atomic<shared<T> | null>` made with `null`), in definition order, with their value type.
     /// Read from the program, not from the static data made so far: a function lowered after
     /// `velt_main` may be the first to use one.
-    fn reference_statics(&mut self) -> Vec<(hir::DefId, hir::TyId)> {
+    fn reference_statics(&mut self, o: Overview<'_>) -> Vec<(hir::DefId, hir::TyId)> {
         let mut out = vec![];
         let hir = self.hir;
-        for (i, def) in hir.all_defs().iter().enumerate() {
+        for (i, def) in hir.all_defs(o).iter().enumerate() {
             let hir::Def::Global(g) = def else {
                 continue;
             };

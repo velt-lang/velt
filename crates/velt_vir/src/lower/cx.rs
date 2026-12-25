@@ -6,6 +6,9 @@ use super::*;
 /// Program-level lowering state.
 pub(super) struct Cx<'h> {
     pub(super) hir: Whole<'h>,
+    /// The context that lowered this very pass before, whose functions are taken over
+    /// (keep/beside.rs, `VELT_LOWER_BESIDE`).
+    pub(super) beside: Option<Box<super::keep::Beside<'h>>>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
@@ -101,11 +104,13 @@ pub(super) struct Cx<'h> {
     pub(super) sketched: usize,
     /// Who got an answer in this pass that turned since (late_answers.rs).
     pub(super) late: super::late_answers::Late,
-    /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
-    /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
-    /// cycle analysis reads (closure environments by key, interface tables, generator states)
+    /// The pass works the cycle-capable set out (boxing/cycles.rs). The facts the
+    /// analysis reads (closure environments by key, interface tables, generator states)
     /// are recorded in every pass (`Boxing::cycles`).
     pub(super) cycle_facts: bool,
+    /// Record where the values of each type are made (boxing/cycles_sites.rs): the cycle report of
+    /// `VELT_DEBUG_COUNTED` or the `perf/cycle-capable` lint is asked for.
+    pub(super) report_sites: bool,
     /// The program has loaded the prelude's `Proxy`: it may make proxies.
     pub(super) proxy_loaded: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the
@@ -288,6 +293,8 @@ pub(super) struct Cx<'h> {
     pub(super) anon: types::AnonShapes,
     /// The value types whose promises all reject with `any` (promise_payloads.rs).
     pub(super) rejecting: super::promise_payloads::Rejecting,
+    /// The digests of definitions functions asked about, once asked for (record.rs).
+    pub(super) digests: std::cell::RefCell<Option<record::DefDigests<'h>>>,
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).

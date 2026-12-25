@@ -60,8 +60,7 @@ impl Cx<'_> {
         };
         let mut classes = vec![d];
         if self.is_class(ty) && self.has_subclasses(d) {
-            let all = (0..self.hir.all_defs().len() as u32).map(DefId);
-            classes.extend(all.filter(|&s| self.extends(s, d)));
+            classes.extend(self.subclasses(d));
         }
         let mut word = 0;
         for d in classes {

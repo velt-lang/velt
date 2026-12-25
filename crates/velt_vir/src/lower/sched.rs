@@ -91,7 +91,7 @@ impl FnLower<'_, '_> {
     /// Can lowering call module_blocks.velt's hook `name`: sema declared the hooks in the
     /// module's object (prebuilt, the module not loaded; all of them or none), or checked it?
     pub(super) fn module_hook_live(&self, name: &str) -> bool {
-        crate::lower::record::answer("module_hook", name, || self.find_module_hook_live(name))
+        crate::lower::record::answer("module_hook", name, |_| self.find_module_hook_live(name))
     }
 
     fn find_module_hook_live(&self, name: &str) -> bool {
@@ -657,6 +657,14 @@ fn observer_of(r: Job) -> Option<&'static str> {
 pub(super) const USED: &str = "used";
 pub(super) const TASKS: &str = "tasks";
 const STEPS: &str = "steps";
+
+/// `what` of [`Cx::sched_does`] by its text (keep/take.rs).
+pub(super) fn doing(what: &str) -> Option<&'static str> {
+    use super::async_fn::await_order::{INLINE_ALL, INLINE_ALL_AWAITS, OBSERVERS};
+    ([USED, TASKS, STEPS, INLINE_ALL, INLINE_ALL_AWAITS].into_iter())
+        .chain(OBSERVERS.iter().copied())
+        .find(|s| *s == what)
+}
 
 impl super::Cx<'_> {
     /// The function being built does `what` with the executor: [`USED`], [`TASKS`], [`STEPS`], or

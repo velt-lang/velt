@@ -67,7 +67,7 @@ impl<'h> Cx<'h> {
         let mut out = Again::default();
         let mut seen = rustc_hash::FxHashSet::default();
         let all = asked.values().filter(|a| a.own.is_none());
-        for (what, of, is) in all.flat_map(|a| &a.questions) {
+        for (what, of, is) in all.flat_map(|a| a.questions.iter()) {
             if !seen.insert((*what, of, is)) {
                 continue;
             }
@@ -97,8 +97,7 @@ impl<'h> Cx<'h> {
     /// The answer to `what` about `of` in this program.
     pub(in crate::lower) fn ask_again(&mut self, what: &str, of: &Said) -> Option<Said> {
         match (what, of) {
-            ("def", Said::Def(d)) => return Some(Said::Content(*d, false)),
-            ("body", Said::Def(d)) => return Some(Said::Content(*d, true)),
+            ("def", Said::Def(d)) => return Some(Said::Content(*d)),
             // That it is here is the answer.
             ("imp", _) => return Some(().say()),
             ("dyn_members_known", _) => return Some(self.hir.dyn_members().is_some().say()),
@@ -134,6 +133,13 @@ impl<'h> Cx<'h> {
                 };
                 return Some(self.number_of(kind, id).say());
             }
+            ("generic_slot", _) => {
+                let (iface, iargs, slot, margs) = Unsay::unsay(of)?;
+                self.dyn_call_lookup = true;
+                let i = self.generic_slot_index((iface, iargs, slot), margs);
+                self.dyn_call_lookup = false;
+                return Some(i.say());
+            }
             ("entry", Said::Def(d)) => return Some(self.hir.is_entry(*d).say()),
             _ => {}
         }
@@ -150,14 +156,40 @@ impl<'h> Cx<'h> {
         let cx = self;
         questions! { cx, what, of;
             adopt: |p| TyId => cx.adopt_agg(p);
-            align: |d| DefId => cx.align_of(d);
             all_state: |t| TyId => cx.all_state_agg(t);
+            calls_members: |()| () => cx.calls_members();
+            class_loaded: |n| String => cx.class_loaded(&n);
+            class_named: |n| String => cx.class_named(&n);
+            class_order: |d| DefId => cx.class_order(d);
+            fn_named: |n| String => cx.fn_named(&n);
+            generated_code: |d| DefId => cx.generated_code(d);
+            held_types: |()| () => cx.held_types(None);
+            hierarchy: |t| TyId => cx.hierarchy_classes(None, t);
+            holds_values: |t| TyId => cx.holds_values(t);
+            iface_slots: |()| () => cx.iface_slots();
+            implements: |t| TyId => cx.implements(t);
+            method_named: |n| String => cx.method_named(&n);
+            nothing_carrier: |()| () => cx.nothing_carrier();
+            proxy_traced_as: |t| TyId => cx.proxy_traced_as(None, t);
+            this_use: |d| DefId => cx.this_use(d);
+            undefined_arrays: |()| () => cx.undefined_arrays();
+            undefined_union: |t| TyId => cx.may_be_undefined_union(t);
+            unset_array: |t| TyId => cx.may_be_undefined_array(t);
+            upcast_base: |d| DefId => cx.upcast_base(d);
+            user_throws: |()| () => cx.lw().user_throws();
+            view_sources: |t| TyId => cx.lw().view_sources(t);
+            views_arrays: |t| TyId => cx.views_arrays(t);
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
             canon: |t| TyId => cx.canon(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
-            cycle_facts: |()| () => cx.cycle_facts;
+            collected: |d| DefId => cx.collected_root(d);
+            collections_run_code: |()| () => cx.collections_run_code();
+            never_made: |d| DefId => cx.never_made_def(d);
+            no_cause: |d| DefId => cx.no_cause(d);
+            returns_literals: |d| DefId => cx.returns_literals(d);
+            returns_plain: |d| DefId => cx.returns_plain_tuples(d);
             cycle_roots: |()| () => cx.lw().cycle_roots();
             has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
             traces_any: |()| () => cx.traces_any();
@@ -175,7 +207,6 @@ impl<'h> Cx<'h> {
             class_id_word: |t, i| TyId, bool => cx.class_id_word(t, i);
             class_key: |d| DefId => cx.class_key(d);
             class_record: |d| DefId => cx.class_record(d);
-            cold: |d| DefId => cx.is_rare(d);
             disposed_link_slot: |d| DefId => cx.disposed_link_slot(d);
             drop_may_dispose: |t| TyId => cx.drop_may_dispose(t);
             drops_dispose: |t| TyId => cx.drops_dispose(t);
@@ -216,7 +247,6 @@ impl<'h> Cx<'h> {
             hidden_wrapper_env: |()| () => cx.hidden_wrapper_env_agg();
             holds_mutex: |t, depth, atomic| TyId, u32, bool => cx.holds_mutex(t, depth, atomic);
             inherits_clone: |t| TyId => cx.inherits_clone(t);
-            inline: |d| DefId => cx.inline_of(d);
             json_error: |()| () => cx.json_error_def();
             keeps_this: |d| DefId => cx.keeps_this(d);
             key_order: |d| DefId => cx.key_order(d);
@@ -249,8 +279,8 @@ impl<'h> Cx<'h> {
             tla_mark: |()| () => cx.tla_mark();
             tracks_by_arg: |d| DefId => cx.tracks_by_arg(d);
             tracks_caller: |d| DefId => cx.tracks_caller(d);
-            transparent: |d| DefId => cx.transparent(d);
             type_error_def: |()| () => cx.lw().type_error_def();
+            uncopied: |t| TyId => cx.uncopied(t);
             unwind_pads: |()| () => cx.unwind_pads();
             value_of_method: |d| DefId => cx.value_of_method(d);
             view: |t, v| TyId, u32 => cx.view(t, v);
@@ -287,5 +317,8 @@ pub(in crate::lower) fn report(
 ) {
     if std::env::var_os("VELT_ASKED_AGAIN").is_some() {
         eprint!("{}", cx.check_again(asked));
+        for at in crate::lower::record::early_answers() {
+            eprintln!("again-early {at}");
+        }
     }
 }

@@ -117,7 +117,7 @@ impl<'h> Cx<'h> {
     /// is one of the forms too: its fields may name a generic instance that has a concrete def
     /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). One layout: one type.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
-        super::record::answer("canon", t, || self.find_canon(t))
+        super::record::answer("canon", t, |_| self.find_canon(t))
     }
 
     fn find_canon(&mut self, t: TyId) -> TyId {
@@ -271,8 +271,9 @@ impl<'h> Cx<'h> {
             return r;
         }
         if self.anon.ops.is_none() {
-            let keys: Vec<(TyId, TyId)> =
-                self.hir.type_ops().all().map(|(k, v)| (*k, *v)).collect();
+            let keys: Vec<(TyId, TyId)> = super::record::table(|o| {
+                self.hir.type_ops().all(o).map(|(k, v)| (*k, *v)).collect()
+            });
             let mut by_canon = FxHashMap::default();
             for (k, v) in keys {
                 let TyKind::Op(o, args) = self.kind(k) else {
@@ -340,7 +341,7 @@ impl<'h> Cx<'h> {
 
     /// Does a value of this type own resources that must be released (drop glue)?
     pub(super) fn needs_drop(&mut self, t: TyId) -> bool {
-        crate::lower::record::answer("needs_drop", t, || self.find_needs_drop(t))
+        crate::lower::record::answer("needs_drop", t, |_| self.find_needs_drop(t))
     }
 
     fn find_needs_drop(&mut self, t: TyId) -> bool {

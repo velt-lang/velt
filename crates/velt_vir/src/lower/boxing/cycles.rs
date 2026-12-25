@@ -139,7 +139,7 @@ impl Cx<'_> {
     /// collector can walk)?
     pub(in crate::lower) fn traces_any(&self) -> bool {
         self.collects_cycles()
-            && crate::lower::record::answer("traces_any", (), || {
+            && crate::lower::record::answer("traces_any", (), |_| {
                 (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.any_walked)
             })
     }
@@ -147,10 +147,14 @@ impl Cx<'_> {
     /// May a `new` of `ty` run code of the program before its constructor: a collection that is
     /// due starts there (`FnLower::cycle_safepoint`) and drops what it finds?
     pub(in crate::lower) fn new_may_run_code(&mut self, ty: TyId) -> bool {
-        self.tracked_class(ty)
-            && crate::lower::record::answer("collections_run_code", (), || {
-                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
-            })
+        self.tracked_class(ty) && self.collections_run_code()
+    }
+
+    /// May what a collection drops run code of the program?
+    pub(in crate::lower) fn collections_run_code(&self) -> bool {
+        crate::lower::record::answer("collections_run_code", (), |_| {
+            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
+        })
     }
 
     /// Does the class `ty` reach a class of its own hierarchy through the static types of its
@@ -194,7 +198,7 @@ impl Cx<'_> {
 
     /// [`Self::cycle_class`] of the hierarchy whose root is `root`.
     pub(in crate::lower) fn cycle_root(&self, root: DefId) -> bool {
-        crate::lower::record::answer("cycle_class", root, || {
+        crate::lower::record::answer("cycle_class", root, |_| {
             (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
         })
     }

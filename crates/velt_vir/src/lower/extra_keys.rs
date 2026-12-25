@@ -63,7 +63,7 @@ impl Cx<'_> {
         // In a program with proxies an object converted to a proxiable type is a view of it
         // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one,
         // and a view adds keys to the object it is of (#5791).
-        let extended = self.hir.object_views().extended.binary_search(&d).is_ok();
+        let extended = self.hir.object_views().extended().sorted_has(&d);
         let proxies = self.boxing.proxies_anywhere.get() && self.proxiable(t);
         if proxies && !self.hir.record_fills() && !extended {
             return None;
@@ -79,7 +79,9 @@ impl Cx<'_> {
         let to = self.canon(ty);
         let hir = self.hir;
         let mut out: Vec<(TyId, bool)> = vec![];
-        for &s in hir.extra_sources().all() {
+        for &s in hir.extra_sources().all(super::record::never_kept(
+            "the types objects with more keys come from",
+        )) {
             let s = self.canon(s);
             if s == to || out.iter().any(|(o, _)| *o == s) {
                 continue;

@@ -79,7 +79,7 @@ impl Cx<'_> {
 
     /// Does function `d` of the program return nothing but tuple literals?
     pub(super) fn returns_literals(&mut self, d: DefId) -> bool {
-        super::record::answer("returns_literals", d, || self.find_returns_literals(d))
+        super::record::answer("returns_literals", d, |_| self.find_returns_literals(d))
     }
 
     fn find_returns_literals(&mut self, d: DefId) -> bool {

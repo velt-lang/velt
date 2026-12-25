@@ -89,7 +89,8 @@ impl Cx<'_> {
     /// The functions that give the default of parameter `i`, of type `ty`, of the arrows that
     /// have one a call through `any` fills in (`Program::arrow_defaults`), each with its arrow.
     fn arrow_defaults(&mut self, i: u32, ty: TyId) -> Vec<(Span, DefId)> {
-        let all = self.hir.arrow_defaults().all();
+        let o = super::record::never_kept("the arrows with a default");
+        let all = self.hir.arrow_defaults().all(o);
         let ty = self.canon(ty);
         (all.iter().filter(|(_, k, _)| *k == i))
             .filter(|(.., e)| {

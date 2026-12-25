@@ -11,6 +11,7 @@ use velt_sema::hir::{self, TyId, TyKind};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::hooks::Hook;
 use super::{FnLower, ScopeKind};
+use crate::lower::record::Overview;
 use crate::vir::{Operand, Place, Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
@@ -430,13 +431,13 @@ const PRELUDE_ERROR: &str = velt_common::std_item!(prelude_error, "Error");
 impl super::Cx<'_> {
     /// The prelude's `Error` class, if the program has it.
     pub(super) fn prelude_error(&mut self) -> Option<hir::DefId> {
-        crate::lower::record::answer("prelude_error", (), || self.find_prelude_error())
+        crate::lower::record::answer("prelude_error", (), |o| self.find_prelude_error(o))
     }
 
-    fn find_prelude_error(&mut self) -> Option<hir::DefId> {
+    fn find_prelude_error(&mut self, o: Overview<'_>) -> Option<hir::DefId> {
         let hir = self.hir;
         *self.prelude_error.get_or_insert_with(|| {
-            (0..hir.all_defs().len() as u32)
+            (0..hir.all_defs(o).len() as u32)
                 .map(hir::DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Adt(a) if a.name == PRELUDE_ERROR))
         })

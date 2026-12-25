@@ -77,7 +77,8 @@ impl Cx<'_> {
         };
         let root = self.class_root(d);
         let mut tys = vec![cls];
-        for i in 0..self.hir.all_defs().len() as u32 {
+        let o = crate::lower::record::never_kept("the classes a virtual call may run a method of");
+        for i in 0..self.hir.all_defs(o).len() as u32 {
             let x = DefId(i);
             let class = matches!(self.hir.def(x), hir::Def::Adt(a)
                 if a.kind == AdtKind::Class && a.generics == 0);

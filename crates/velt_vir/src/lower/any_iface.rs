@@ -57,7 +57,7 @@ impl Cx<'_> {
         let fit = self.ext_impl_for(iface, None, t)?;
         let unknown = self.intern(TyKind::Error);
         let xs: Vec<TyId> = fit.binds.iter().map(|b| b.unwrap_or(unknown)).collect();
-        let args = self.hir.all_impls()[fit.index as usize].iface_args.clone();
+        let args = self.hir.imp(fit.index).iface_args.clone();
         let from: Vec<TyId> = args.iter().map(|a| self.subst(*a, &xs)).collect();
         from.iter()
             .all(|a| self.closed(*a, 0))
@@ -81,18 +81,17 @@ impl Cx<'_> {
                 if self.hir.extension_impls().contains_key(&j) {
                     continue;
                 }
-                let j = j as usize;
-                let imp = &self.hir.all_impls()[j];
+                let imp = self.hir.imp(j);
                 if imp.iface != iface || self.is_adapter(imp.ty) || self.is_dynamic(imp.ty) {
                     continue;
                 }
                 let (ty, n, args) = (imp.ty, imp.generics, imp.iface_args.clone());
                 if n == 0 {
                     if ty == cur && args.as_slice() == to {
-                        return Some((j as u32, cur, args));
+                        return Some((j, cur, args));
                     }
                     if ty == cur && first.is_none() {
-                        first = Some((j as u32, cur, args));
+                        first = Some((j, cur, args));
                     }
                     continue;
                 }
@@ -102,7 +101,7 @@ impl Cx<'_> {
                 if let Some(xs) = self.identity_instance(ty, n, cur) {
                     let from: Vec<TyId> = args.iter().map(|a| self.subst(*a, &xs)).collect();
                     if from.iter().all(|a| self.closed(*a, 0)) {
-                        return Some((j as u32, cur, from));
+                        return Some((j, cur, from));
                     }
                 }
             }
@@ -156,7 +155,8 @@ impl Cx<'_> {
 
     /// The generic adapter sema made to `iface<to>`: its implementation and its struct.
     fn dynamic_adapter(&self, iface: DefId, to: &[TyId]) -> Option<(u32, DefId)> {
-        (self.hir.all_impls().iter().enumerate()).find_map(|(k, a)| {
+        let o = crate::lower::record::never_kept("the adapter to an interface");
+        (self.hir.all_impls(o).iter().enumerate()).find_map(|(k, a)| {
             if a.iface != iface || a.generics == 0 || a.iface_args != to || !self.is_adapter(a.ty) {
                 return None;
             }
@@ -206,7 +206,8 @@ impl Cx<'_> {
         if !from.iter().any(|f| self.is_never(*f)) || from.len() != to.len() {
             return None;
         }
-        let imps = self.hir.all_impls();
+        let imps =
+            (self.hir).all_impls(crate::lower::record::never_kept("the adapter of a `never`"));
         let (k, d) = (imps.iter().enumerate()).find_map(|(k, a)| {
             let TyKind::Adt(d, _) = self.kind(a.ty) else {
                 return None;

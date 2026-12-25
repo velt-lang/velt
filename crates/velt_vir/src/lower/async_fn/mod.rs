@@ -169,7 +169,7 @@ impl Cx<'_> {
     /// Layout of `def<targs>`'s state, building its poll function now if needed. `None` while
     /// that poll function is itself being built (a recursive await), so callers box instead.
     pub(super) fn async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
-        let info = crate::lower::record::answer("frame", (def, targs), || {
+        let info = crate::lower::record::answer("frame", (def, targs), |_| {
             self.find_async_info(def, targs)
         });
         if info.is_none() {

@@ -126,7 +126,7 @@ impl Cx<'_> {
     /// The static shape of the keys `keys`: their number, each one's tag ([`shape_tag`]), then
     /// each as a static string's three words (`{ptr, units << 32 | len, 0}`, strings.rs).
     /// Memoized.
-    fn shape_static(&mut self, keys: Vec<String>) -> vir::StaticId {
+    pub(super) fn shape_static(&mut self, keys: Vec<String>) -> vir::StaticId {
         if let Some(&id) = self.shapes_made.get(&keys) {
             return id;
         }

@@ -55,6 +55,7 @@ use velt_sema::hir::{DefId, Nothing, TyId, TyKind};
 use super::shapes::Shapes;
 use super::Boxing;
 use crate::lower::ask::Known;
+use crate::lower::record;
 use crate::lower::Cx;
 
 /// The counted types of a lowered program, in a form that outlives its type table.
@@ -369,6 +370,7 @@ impl Cx<'_> {
             lock_exclusive: _,
             read_indirect,
         } = b;
+        let o = record::between();
         let types = |s: &mut dyn Iterator<Item = &TyId>| s.map(|t| self.type_key(*t)).collect();
         let defs = |s: &mut dyn Iterator<Item = &DefId>| {
             s.filter_map(|d| self.seed_def_name(*d)).collect()
@@ -408,59 +410,59 @@ impl Cx<'_> {
             direct_fns,
             proxy_types,
         ];
-        let held = held.into_iter().flat_map(|s| s.all());
-        let mut tables: Vec<(String, u32, String)> = (iface_traced.whole().iter())
+        let held = held.into_iter().flat_map(|s| s.all(o));
+        let mut tables: Vec<(String, u32, String)> = (iface_traced.whole(o).iter())
             .filter_map(|(d, of)| Some((self.seed_def_name(*d)?, of)))
             .flat_map(|(d, of)| of.iter().map(move |(i, t)| (d.clone(), *i, *t)))
             .map(|(d, i, t)| (d, i, self.type_key(t)))
             .collect();
         tables.sort();
-        let traced = built_classes.whole().iter();
-        let traced = traced.chain(iface_traced.whole().values().flatten().map(|(_, t)| t));
-        let made = self.made_types(held.chain(proxy_traced.all()).chain(traced).copied());
+        let traced = built_classes.whole(o).iter();
+        let traced = traced.chain(iface_traced.whole(o).values().flatten().map(|(_, t)| t));
+        let made = self.made_types(held.chain(proxy_traced.all(o)).chain(traced).copied());
         CountedSeed {
             made,
             types: vec![
-                types(&mut boxes.all()),
-                types(&mut interior.all()),
-                types(&mut identity_dyns.all()),
-                types(&mut transferred.all()),
-                types(&mut array_views.all()),
-                types(&mut lock_values.all()),
-                types(&mut lock_boxes.all()),
-                types(&mut set_fns.all()),
-                types(&mut record_views.all()),
-                types(&mut frozen_arrays.all()),
-                types(&mut tuple_views.all()),
-                types(&mut record_shaped.all()),
-                types(&mut direct_fns.all()),
-                types(&mut built_classes.whole().iter()),
+                types(&mut boxes.all(o)),
+                types(&mut interior.all(o)),
+                types(&mut identity_dyns.all(o)),
+                types(&mut transferred.all(o)),
+                types(&mut array_views.all(o)),
+                types(&mut lock_values.all(o)),
+                types(&mut lock_boxes.all(o)),
+                types(&mut set_fns.all(o)),
+                types(&mut record_views.all(o)),
+                types(&mut frozen_arrays.all(o)),
+                types(&mut tuple_views.all(o)),
+                types(&mut record_shaped.all(o)),
+                types(&mut direct_fns.all(o)),
+                types(&mut built_classes.whole(o).iter()),
             ],
             iface_tables: tables,
             defs: vec![
-                defs(&mut roots.all()),
-                defs(&mut recursive.all()),
-                defs(&mut dyn_to_any.all()),
-                defs(&mut lock_roots.all()),
+                defs(&mut roots.all(o)),
+                defs(&mut recursive.all(o)),
+                defs(&mut dyn_to_any.all(o)),
+                defs(&mut lock_roots.all(o)),
                 defs(&mut cycles.0.iter().flat_map(|c| c.walked.iter())),
-                defs(&mut any_held.all()),
+                defs(&mut any_held.all(o)),
             ],
             flags: flags.to_vec(),
             any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
-            any_call_keys: any_call_keys.all().cloned().collect(),
-            any_write_keys: any_write_keys.all().cloned().collect(),
+            any_call_keys: any_call_keys.all(o).cloned().collect(),
+            any_write_keys: any_write_keys.all(o).cloned().collect(),
             proxies: proxies.then(|| ProxySeed {
-                roots: defs(&mut proxy_roots.all()),
-                types: types(&mut proxy_types.all()),
-                traced: types(&mut proxy_traced.all()),
+                roots: defs(&mut proxy_roots.all(o)),
+                types: types(&mut proxy_types.all(o)),
+                traced: types(&mut proxy_traced.all(o)),
                 hooks: self.hir.hooks_demanded().set().clone(),
             }),
             no_await_steps: self.no_await_steps,
-            unseeded_types: vec![types(&mut weak.all()), types(&mut proxy_types.all())],
+            unseeded_types: vec![types(&mut weak.all(o)), types(&mut proxy_types.all(o))],
             unseeded_defs: vec![
-                defs(&mut weak_roots.all()),
-                defs(&mut proxy_roots.all()),
-                defs(&mut weak_graph_roots.all()),
+                defs(&mut weak_roots.all(o)),
+                defs(&mut proxy_roots.all(o)),
+                defs(&mut weak_graph_roots.all(o)),
             ],
             unseeded_flags: vec![weak_object.get()],
             known: self.known_names(),
@@ -471,13 +473,13 @@ impl Cx<'_> {
     /// Every type key and definition name of the program ([`CountedSeed::known`]). Types made
     /// in an earlier pass around one of its shape placeholders are left out: no value has them.
     fn known_names(&self) -> FxHashSet<String> {
-        let stale = self.stale_ph_types();
+        let (stale, o) = (self.stale_ph_types(), record::between());
         let mut known: FxHashSet<String> = (0..self.types.len())
             .filter(|&i| !stale.get(i).copied().unwrap_or(true))
             .map(|i| self.type_key(TyId(i as u32)))
             .collect();
         known.extend(
-            (0..self.hir.all_defs().len()).filter_map(|i| self.seed_def_name(DefId(i as u32))),
+            (0..self.hir.all_defs(o).len()).filter_map(|i| self.seed_def_name(DefId(i as u32))),
         );
         known
     }
@@ -488,7 +490,7 @@ impl Cx<'_> {
         if seed.is_empty() {
             return b;
         }
-        let defs: FxHashMap<String, DefId> = (0..self.hir.all_defs().len())
+        let defs: FxHashMap<String, DefId> = (0..self.hir.all_defs(record::between()).len())
             .filter_map(|i| {
                 let d = DefId(i as u32);
                 self.seed_def_name(d).map(|n| (n, d))
@@ -704,7 +706,7 @@ impl Cx<'_> {
     /// (not an anonymous object type, which is structural and `recursive_objects` finds again).
     fn seed_def_name(&self, d: DefId) -> Option<String> {
         use velt_sema::hir::{AdtKind, Def};
-        match self.hir.all_defs().get(d.0 as usize)? {
+        match self.hir.all_defs(record::between()).get(d.0 as usize)? {
             Def::Adt(a) if a.kind == AdtKind::Anon => None,
             Def::Adt(a) => Some(format!("adt {}", a.name)),
             Def::Enum(e) => Some(format!("enum {}", e.name)),

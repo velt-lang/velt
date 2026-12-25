@@ -353,7 +353,7 @@ impl FnLower<'_, '_> {
         // the standard class it extends, at the type arguments it gives it.
         let (mut base, mut bd) = (ty, d);
         let class = loop {
-            let (name, b) = match &self.cx.hir.all_defs()[bd.0 as usize] {
+            let (name, b) = match self.cx.hir.def(bd) {
                 hir::Def::Adt(a) => (a.name.clone(), a.base),
                 _ => return,
             };
