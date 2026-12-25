@@ -37,8 +37,10 @@ impl FnLower<'_, '_> {
         };
         let throws = self.cx.call_sig(v, targs).1?;
         let refuses = velt_common::std_hooks::refused_trap(name).is_some();
-        let leaves = || self.leaves_with_faults().filter(|_| refuses);
-        let to = self.innermost_catch().unwrap_or_else(leaves)?;
+        let to = match self.innermost_catch() {
+            Some(to) => to,
+            None => self.leaves_with_faults().filter(|_| refuses),
+        }?;
         if !self.takes_error(to, throws) || !self.same_modes(def, v) {
             return None;
         }

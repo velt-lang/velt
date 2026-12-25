@@ -2,15 +2,45 @@
 //! makes values.
 
 use velt_sema::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Pat, PatKind, Program,
-    StmtKind as S, TyId, TyKind,
+    Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I, Pat, PatKind,
+    Program, StmtKind as S, TyId, TyKind,
 };
 
 use super::super::frame_envs::children;
+use super::types::alike;
 use super::Source;
 
-pub(super) struct Scan<'p> {
+/// The types views have (`Program::object_views`), each with the accessors of the objects they are
+/// views of: `None` for one at a type known only per instantiation.
+pub(super) type Views = Vec<(Option<TyId>, Vec<Source>)>;
+
+/// The [`Views`] of `p`. Only where every function type has one error type: elsewhere an object with
+/// an accessor that throws has no view (velt_sema `Ctx::accessor_throws`).
+pub(super) fn views(p: &Program) -> Views {
+    let Some(members) = p
+        .dyn_members
+        .as_ref()
+        .filter(|_| p.types.one_error.is_some())
+    else {
+        return vec![];
+    };
+    let of = |s: TyId| -> Vec<Source> {
+        let TyKind::Adt(d, _) = p.types.kind(s) else {
+            return vec![];
+        };
+        let accessors = (members.get(d).into_iter().flatten())
+            .filter(|m| matches!(m.kind, DynMemberKind::Getter | DynMemberKind::Setter));
+        accessors.map(|m| Source::Fn(m.def, vec![])).collect()
+    };
+    (p.object_views.pairs.iter())
+        .map(|&(s, t)| ((!p.object_views.anywhere).then_some(t), of(s)))
+        .filter(|(_, found)| !found.is_empty())
+        .collect()
+}
+
+pub(super) struct Scan<'p, 'v> {
     p: &'p Program,
+    pub views: Option<&'v Views>,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
@@ -29,10 +59,11 @@ pub(in crate::lower) fn finally_may_throw(p: &Program, b: &Block) -> bool {
     w.finally_throws
 }
 
-impl<'p> Scan<'p> {
+impl<'p> Scan<'p, '_> {
     pub(super) fn new(p: &'p Program) -> Self {
         Scan {
             p,
+            views: None,
             found: vec![],
             made: vec![],
             closures: vec![],
@@ -175,6 +206,7 @@ impl<'p> Scan<'p> {
             E::Await(x) => {
                 self.awaited(x);
             }
+            E::Field { base, .. } => self.viewed(Some(base.ty)),
             E::Closure(d) => self.closures.push((*d, e.ty)),
             E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
             E::New { def, type_args, .. } => {
@@ -206,13 +238,29 @@ impl<'p> Scan<'p> {
                 ps.iter().for_each(|p| self.pattern(p));
             }
             PatKind::Array { elems, .. } => elems.iter().for_each(|p| self.pattern(p)),
-            PatKind::Adt { fields } => fields.iter().for_each(|(_, p)| self.pattern(p)),
+            PatKind::Adt { fields } => {
+                self.viewed(None);
+                fields.iter().for_each(|(_, p)| self.pattern(p));
+            }
             PatKind::Some(p) => self.pattern(p),
             PatKind::Wildcard
             | PatKind::Binding(..)
             | PatKind::Lit(_)
             | PatKind::None
             | PatKind::InstanceOf(_) => {}
+        }
+    }
+
+    /// A read or a write of a field of a value of type `t` (`None`: any), which may be a view.
+    fn viewed(&mut self, t: Option<TyId>) {
+        for (view, found) in self.views.into_iter().flatten() {
+            let may = match (t, view) {
+                (Some(t), Some(v)) => alike(self.p, &self.p.types, t, *v, &mut vec![]),
+                _ => true,
+            };
+            if may {
+                found.iter().for_each(|s| self.source(s.clone()));
+            }
         }
     }
 

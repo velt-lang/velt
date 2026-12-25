@@ -93,6 +93,13 @@ impl Cx<'_> {
         off() || record::answer("body_throws", d, || self.can_throw().bodies.contains(&d))
     }
 
+    /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor
+    /// read through a view of its object throw?
+    pub(in crate::lower) fn trap_errors(&mut self) -> bool {
+        let views = |cx: &mut Self| record::answer("views_throw", (), || cx.can_throw().views);
+        self.hir.proxy_field_errors() || self.hir.types().one_error.is_some() && views(self)
+    }
+
     fn find_instance_throws(&mut self, d: DefId, targs: &[TyId]) -> bool {
         let c = self.can_throw();
         if let Some(&t) = c.closures.get(&d) {

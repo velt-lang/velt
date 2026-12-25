@@ -79,6 +79,8 @@ pub(super) struct CanThrow {
     /// The types of the functions a generic function is given and calls.
     by: FxHashMap<DefId, Vec<TyId>>,
     slots: FxHashSet<(DefId, u32)>,
+    /// May an accessor of an object the program has a view of throw?
+    views: bool,
     /// The async functions whose body may throw: the promise of any other never rejects, whatever
     /// its type says.
     bodies: FxHashSet<DefId>,
@@ -167,6 +169,7 @@ impl CanThrow {
         new.fns.get(..self.fns.len()) == Some(&self.fns[..])
             && self.by == new.by
             && self.slots == new.slots
+            && self.views == new.views
             && self.bodies == new.bodies
             && self.closures == new.closures
             && self.made == new.made

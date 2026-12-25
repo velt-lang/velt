@@ -41,6 +41,8 @@ pub(super) struct Solver<'p, 't> {
     generated: Vec<(TyId, DefId)>,
     /// The class of generators.
     generators: Option<DefId>,
+    /// The types of views of objects with accessors, and what those throw.
+    views: scan::Views,
     /// Does the program have std's `Proxy`?
     proxies: bool,
     /// Who throws when the node does.
@@ -65,6 +67,7 @@ impl<'p, 't> Solver<'p, 't> {
             generators: (0..p.defs.len() as u32)
                 .map(DefId)
                 .find(|&d| super::is_generator(p, d)),
+            views: scan::views(p),
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             then: FxHashMap::default(),
@@ -186,13 +189,15 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     /// Reads a body or a value: its sources, and the functions it makes values.
-    fn body(&mut self, read: impl FnOnce(&mut scan::Scan<'_>)) -> Vec<Source> {
+    fn body(&mut self, read: impl FnOnce(&mut scan::Scan<'_, '_>)) -> Vec<Source> {
         let mut w = scan::Scan::new(self.p);
+        w.views = Some(&self.views);
         read(&mut w);
-        for (d, targs, t) in w.made {
+        let (made, closures, found) = (w.made, w.closures, w.found);
+        for (d, targs, t) in made {
             self.made.push((t, d, Some(targs)));
         }
-        for (d, t) in w.closures {
+        for (d, t) in closures {
             self.made.push((t, d, None));
             let Def::Fn(f) = self.p.def(d) else { continue };
             if f.is_async || f.is_generator {
@@ -228,7 +233,7 @@ impl<'p, 't> Solver<'p, 't> {
             }
             self.rest_entry(d);
         }
-        w.found
+        found
     }
 
     /// The rest entry closure `d`'s environment holds (`hir::FnWrapped`), which is called as a
@@ -497,6 +502,8 @@ impl<'p, 't> Solver<'p, 't> {
     }
 
     fn finish(mut self) -> CanThrow {
+        self.out.views = (self.views.iter().flat_map(|(_, s)| s))
+            .any(|s| matches!(s, Source::Fn(d, _) if self.yes.contains(&Node::Fn(*d))));
         self.out.fns = (0..self.p.defs.len() as u32)
             .map(|i| self.yes.contains(&Node::Fn(DefId(i))))
             .collect();

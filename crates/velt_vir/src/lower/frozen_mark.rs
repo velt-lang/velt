@@ -541,7 +541,7 @@ impl FnLower<'_, '_> {
     /// its error type does (velt_sema `json_trap_src`, #5424); any other error is as above
     /// (`any_error_into`).
     pub(super) fn json_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.user_body && self.cx.hir.proxy_field_errors() && self.error_leaves() {
+        if self.user_body && self.cx.trap_errors() && self.error_leaves() {
             return call(self);
         }
         let hir = self.cx.hir;
