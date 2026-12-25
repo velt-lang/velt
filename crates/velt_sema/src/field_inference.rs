@@ -68,9 +68,24 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
+    /// The functions with defaults in their initializers (`crate::body::asked_defaults`).
+    functions: Rc<Vec<Candidate>>,
     /// The interfaces (by their span) whose values the program converts to their `Partial`,
     /// which is an interface then (`crate::synth_ifaces::partial`).
     partials: Rc<FxHashSet<Span>>,
+}
+
+impl Found {
+    /// The next check has callers leave out parameters of the functions `taken`: where one is in a
+    /// field's initializer, it finds the types of the fields again.
+    pub(crate) fn left_out(&mut self, taken: &[Span]) {
+        if self.functions.iter().any(|f| taken.contains(&f.at)) {
+            *self = Found {
+                partials: self.partials.clone(),
+                ..Found::default()
+            };
+        }
+    }
 }
 
 // std's unit is saved without: its classes have no such field.
@@ -208,6 +223,7 @@ pub(crate) fn converted_partials(cx: &mut Ctx) {
     if partials.len() > had {
         cx.field_inference.next = Some(Found {
             types: cx.field_inference.found.types.clone(),
+            functions: cx.field_inference.found.functions.clone(),
             partials: Rc::new(partials),
         });
     }
@@ -261,6 +277,7 @@ pub(crate) fn infer(cx: &mut Ctx) {
     if types.len() > had {
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
+            functions: Rc::new(cx.objects.kept_literals.left_out.candidates.clone()),
             partials: cx.field_inference.found.partials.clone(),
         });
         return;
