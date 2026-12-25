@@ -59,6 +59,9 @@ impl FnLower<'_, '_> {
         let hir::ExprKind::Local(l, _) = g.kind else {
             return None;
         };
+        if self.delegates_close(l) {
+            return None;
+        }
         let info = &self.info[l.0 as usize];
         // (`gen_object`: a generator that loops over a call of itself.)
         let def = info.gen.as_ref().map(|gen| gen.def).or(info.gen_object)?;
@@ -140,6 +143,26 @@ impl FnLower<'_, '_> {
             let at = self.gen_error_slot(Operand::Copy(Place::local(state)), (t, e));
             self.drop_glue(at, e);
         }
+    }
+
+    /// Is the loop being lowered that of a `yield*` whose own `finally` closes the generator in `l`
+    /// (sema for_iter.rs `delegate_closing`: `if (GeneratorClosing()) { if (GeneratorReturn(l) == 1)
+    /// return; }`)? What that close says would be lost to one made before it.
+    fn delegates_close(&self, l: hir::LocalId) -> bool {
+        let fin = (self.scopes.iter().rev()).find_map(|s| match &s.kind {
+            ScopeKind::Finally(b) => b.as_ref(),
+            _ => None,
+        });
+        let Some((cond, _)) = fin.and_then(|b| only_if(only_if(b)?.1)) else {
+            return false;
+        };
+        let hir::ExprKind::Binary { lhs, .. } = &cond.kind else {
+            return false;
+        };
+        matches!(&lhs.kind, hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(Intrinsic::GeneratorReturn),
+            args,
+        } if matches!(args.as_slice(), [g] if matches!(g.kind, hir::ExprKind::Local(x, _) if x == l)))
     }
 
     /// Is `fin` the `finally` block of a loop over an iterator, which calls its `return()` (sema
@@ -282,5 +305,16 @@ impl FnLower<'_, '_> {
         lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));
         let sym = format!("{}$return", lw.cx.instance_symbol(&name, targs));
         lw.finish(sym, vec![Ty::Ptr; 2], Ty::U32)
+    }
+}
+
+/// The condition and the block of the `if` that `b` is.
+fn only_if(b: &hir::Block) -> Option<(&hir::Expr, &hir::Block)> {
+    match b.stmts.as_slice() {
+        [hir::Stmt {
+            kind: hir::StmtKind::If { cond, then, .. },
+            ..
+        }] => Some((cond, then)),
+        _ => None,
     }
 }
