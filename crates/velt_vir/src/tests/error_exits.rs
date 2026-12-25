@@ -1,6 +1,7 @@
 //! The exits errors take out of a function share the drops they run (lower/error_exits.rs), and a
 //! routed read of a proxy's field is a call (`Glue::ProxyGetTry`): the code of a literal whose
-//! every field may throw grows with the number of fields, not with its square.
+//! every field may throw grows with the number of fields, not with its square. They share the
+//! `finally` blocks on the way too.
 
 use super::*;
 
@@ -73,4 +74,53 @@ fn a_routed_read_of_a_proxy_is_a_call() {
         called.iter().any(|s| s.starts_with("_Gproxygettry_")),
         "`show` calls {called:?}"
     );
+}
+
+/// How often `over`, a function with the body `body`, calls `mark`.
+fn marks(body: &str) -> usize {
+    let src = format!(
+        "function may(n: number): number {{ if (n > 90) throw new Error(\"big\"); return n; }}\n\
+         function mark(): void {{ console.log(\"in\"); }}\n\
+         function over(n: number): number {{\n{body}\n  return 0;\n}}\nconsole.log(over(1));\n"
+    );
+    let v = lower_src(&src);
+    let calls = user_fn(&v, "over").blocks.iter().filter(|b| match &b.term {
+        crate::vir::Terminator::Call {
+            callee: crate::vir::Callee::Func(f),
+            ..
+        } => v.funcs[f.0 as usize].symbol.contains("mark"),
+        _ => false,
+    });
+    calls.count()
+}
+
+/// One copy where the `try` ends, and one per kind of exit: not one per call that may throw.
+#[test]
+fn a_finally_block_is_lowered_once_per_kind_of_exit() {
+    let calls = "may(n);".repeat(9);
+    assert_eq!(
+        marks(&format!("try {{ {calls} }} finally {{ mark(); }}")),
+        2
+    );
+    let returns = "if (may(n) === 5) return n;".repeat(9);
+    assert_eq!(
+        marks(&format!("try {{ {returns} }} finally {{ mark(); }}")),
+        3
+    );
+    let jumps = "if (may(n) === 5) continue; if (n === 6) break;".repeat(9);
+    let each = format!("for (let i = 0; i < n; i++) {{ try {{ {jumps} }} finally {{ mark(); }} }}");
+    assert_eq!(marks(&each), 4);
+}
+
+/// The innermost of `finally` blocks in one another, each reached by nine calls that may throw.
+#[test]
+fn nested_finally_blocks_do_not_multiply_by_the_calls() {
+    let calls = "may(n);".repeat(9);
+    let nested = |depth: usize| {
+        let inner = (0..depth).fold("mark();".to_string(), |inner, _| {
+            format!("try {{ {calls} }} finally {{ {calls} {inner} }}")
+        });
+        marks(&inner)
+    };
+    assert_eq!([1, 2, 3, 4].map(nested), [2, 4, 8, 16]);
 }

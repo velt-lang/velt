@@ -75,7 +75,13 @@ impl FnLower<'_, '_> {
     }
 
     /// The number at `slot` as the member `v` of the union `ty`, into `out`.
-    fn union_member_into(&mut self, ty: TyId, v: u32, slot: Place, out: &Place) {
+    pub(in crate::lower) fn union_member_into(
+        &mut self,
+        ty: TyId,
+        v: u32,
+        slot: Place,
+        out: &Place,
+    ) {
         let view = self.cx.view(ty, v);
         let vp = proj(out, Proj::Cast(view));
         self.assign(

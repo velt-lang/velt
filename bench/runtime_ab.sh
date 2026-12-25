@@ -51,6 +51,7 @@ echo "building velt and B's runtime (release)..." >&2
 cargo build --release -q -p veltc --manifest-path "$ROOT/Cargo.toml"
 cp "$TARGET/release/libvelt_support.a" "$WORK/rt-b.a"
 VELT="$TARGET/release/velt"
+VELT_DB=$("$HERE/velt_db.sh")
 
 # name|source|arguments: the string-heavy benchmarks, the ones a string runtime change can move,
 # and SQLite rows into typed values.
@@ -64,8 +65,8 @@ benches() {
     echo "typical/$n|$b/typical/$n.velt|"
   done
   echo "typical/consume 1000000|$b/typical/consume.velt|1000000"
-  echo "sqlite/rows feed|$b/sqlite/rows.velt|feed 2000"
-  echo "sqlite/rows post|$b/sqlite/rows.velt|post 2000"
+  echo "sqlite/rows feed|$VELT_DB/bench/sqlite/rows.velt|feed 2000"
+  echo "sqlite/rows post|$VELT_DB/bench/sqlite/rows.velt|post 2000"
 }
 
 # one "name|source|arguments": prints "name\tA\tB\tsame|DIFF".

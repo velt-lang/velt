@@ -742,6 +742,9 @@ impl FnLower<'_, '_> {
                 // A literal member (`"a" | "b"`, a key type known per instantiation): the value
                 // held is that one.
                 TyKind::Literal(l) => self.any_holds_literal_member(p, &l),
+                // One that may be missing itself (`R | R[]` at `R = string | undefined`): no value has
+                // its descriptor, but its nothing and what it takes do.
+                TyKind::Option(..) | TyKind::Unit => self.value_accepts(p, pt),
                 _ => {
                     let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));

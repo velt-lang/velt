@@ -192,11 +192,9 @@ impl Ctx<'_> {
         }
         let mut found = vec![];
         for (name, ty) in &want {
-            let (index, f) = a
-                .fields
-                .iter()
-                .enumerate()
-                .find(|(_, f)| f.name == *name && f.private_to.is_none())?;
+            let (index, f) = a.fields.iter().enumerate().find(|(_, f)| {
+                f.name == *name && f.private_to.is_none() && self.protected_field(d, name).is_none()
+            })?;
             if f.ty != *ty {
                 return None;
             }

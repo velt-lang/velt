@@ -45,6 +45,7 @@ mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod callable_later;
 mod cast_narrowed;
 mod checked_copies;
 pub(crate) mod closure_arrays;
@@ -122,6 +123,7 @@ pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
+mod meet_narrowing;
 pub(crate) mod moved_const;
 mod moved_elements;
 mod must_return;
@@ -158,8 +160,9 @@ pub(crate) mod returns;
 mod scopes;
 mod shown_objects;
 mod stmt;
-mod stmt_shapes;
+pub(crate) mod stmt_shapes;
 mod stored_all;
+pub(crate) mod tag_tests;
 mod this_patterns;
 mod tuple_cast_reads;
 mod tuple_length;
@@ -172,6 +175,7 @@ pub(crate) use unsafe_code::unsafe_fn;
 mod untyped_let;
 pub(crate) mod using;
 mod void_local;
+mod want;
 mod written_type;
 mod yield_infer;
 
@@ -196,21 +200,7 @@ pub(crate) use once_errors::{field_defaults, field_init_type};
 pub(crate) use pattern_defaults::{REST_SYMBOLS, UNDEFINED_OR};
 pub(crate) use promise_state::{holds_promise_by_value, promise_in_state};
 pub(crate) use scopes::{Adopted, CaptureCx, Excluded, Scope, ADOPT_LABEL};
-
-/// What the consumer of an expression's value does with it (only matters for non-Copy types).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Want {
-    Move,
-    Borrow,
-    BorrowMut,
-}
-
-/// What an `undefined` would be given for (`FnCx::optional_slots`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OptionalSlot {
-    Param,
-    Field,
-}
+pub(crate) use want::{OptionalSlot, Want};
 
 pub(crate) struct FnCx<'a, 'm> {
     pub cx: &'a mut Ctx<'m>,
@@ -282,6 +272,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The object-literal method written at `.0` takes the object it is called on, of type
     /// `.1`, as its `this` parameter (`expr/literal_this.rs`).
     pub method_this: Option<(Span, TyId)>,
+    /// In a member's copy for another `this` (`expr/literal_receiver.rs`).
+    pub receiver_copy: bool,
     /// Hidden temporaries of the call being checked, evaluated before it (`spread_args`): the
     /// call's expression is a block with these first (`FnCx::expr`).
     pub call_temps: Vec<hir::Stmt>,
@@ -324,6 +316,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The member of a union of function types each arrow (by span) was typed by, for the
     /// members it was tried against and the types of the locals it names (`expr/closure.rs`).
     pub member_choices: FxHashMap<(Span, Vec<TyId>, Vec<NamedLocal>), TyId>,
+    /// The type arguments each call that may give back a wrapper had when its arguments were checked
+    /// again (`expr/wrapped_args.rs`).
+    pub wrapper_calls: FxHashMap<expr::wrapped_args::WrapperCall, Vec<Option<TyId>>>,
     /// While an arrow (by span) is tried against a `void` member of a union of function types:
     /// whether its expression body gave a promise, which that member would drop (#3644).
     pub dropped_promise: Option<(Span, bool)>,
@@ -357,7 +352,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Whether a `catch` body (by span, with the enclosing locals it names as they read) takes
     /// Node's `TypeError` (`expr::catch_any`), by the type its variable would have: decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
-    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>, TyId), bool>,
+    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>, TyId), Option<TyId>>,
     /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
     /// the spans of those found.
     pub rethrow_types: FxHashMap<Span, TyId>,
@@ -398,6 +393,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The compound assignment or update being checked has an asserted target
     /// (`crate::asserted_targets`), until its read uses the mark (`expr/asserted_rmw.rs`).
     pub asserted_target: bool,
+    /// The keys `"k" in x` found in an `object` (`Fact::HasKey`).
+    pub known_keys: Vec<String>,
     /// The call about to be checked is of a host or C function: its buffer parameters take
     /// views too (`system_args.rs`).
     pub system_args: bool,
@@ -411,6 +408,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The `any` being converted is an object literal with accessors, which its object type views
+    /// (`object_view_cast.rs`): no copy of it is made, so a `Partial<I>` takes it too.
+    pub literal_view: bool,
     /// The keys the spread being checked leaves out, those an object pattern took before its
     /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
     pub rest_taken: Vec<String>,
@@ -521,6 +521,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A conditional in a branch of another, whose expected type is only what the other branch is:
     /// it may have another (`expr/ternary.rs`).
     pub soft_cond: Option<Span>,
+    /// A conditional returned from an async function, and the function's result: its branches are
+    /// returned too (`FnCx::async_returned`).
+    returned_cond: Option<(Span, TyId)>,
     /// Checking code under a condition that is `false` while compiling (`false && e`, `true ||
     /// e`, a branch of `false ? a : b` or `if (false)`; a package's `define`, `__DEV__: "false"`,
     /// makes one): it never runs, so what only its compiled code would refuse ("cannot tell")
@@ -649,6 +652,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             kept_arms: None,
             kept_plain_arms: false,
             soft_cond: None,
+            returned_cond: None,
             dead: 0,
             in_as_const: false,
             fresh_call: false,
@@ -668,6 +672,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             promise_callback: false,
             literal_slot: None,
             method_this: None,
+            receiver_copy: false,
             call_temps: vec![],
             array_form_trial: None,
             defining: false,
@@ -682,6 +687,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             method_hide: None,
             task_callback: None,
             member_choices: FxHashMap::default(),
+            wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
             null_set: vec![],
@@ -714,11 +720,13 @@ impl<'a, 'm> FnCx<'a, 'm> {
             weak_key_args: false,
             species_ctor: false,
             asserted_target: false,
+            known_keys: vec![],
             system_args: false,
             c_args: expr::CCall::No,
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            literal_view: false,
             rest_taken: vec![],
             fieldless_source: None,
             unsafe_depth: 0,
@@ -776,18 +784,5 @@ impl<'a, 'm> FnCx<'a, 'm> {
             printed_arg: None,
             tested_nullish: None,
         }
-    }
-
-    pub fn mk(&self, kind: hir::ExprKind, ty: TyId, span: Span) -> hir::Expr {
-        hir::Expr { kind, ty, span }
-    }
-
-    /// Error-typed placeholder expression.
-    pub fn error_expr(&self, span: Span) -> hir::Expr {
-        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.error, span)
-    }
-
-    pub fn unit_expr(&self, span: Span) -> hir::Expr {
-        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.unit, span)
     }
 }

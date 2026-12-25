@@ -238,8 +238,12 @@ pub(crate) fn erase(
     for t in counted_objects.iter_mut() {
         *t = e(*t);
     }
-    for (s, t) in object_impls.views.accepted.iter_mut() {
+    let views = &mut object_impls.views;
+    for (s, t) in (views.accepted.iter_mut()).chain(&mut views.literal_pairs) {
         (*s, *t) = (e(*s), e(*t));
+    }
+    for t in object_impls.views.uncopied.iter_mut() {
+        *t = e(*t);
     }
     // The instances of generated functions, by the type arguments lowering sees.
     *generated = erase_instances(std::mem::take(generated), &mut e);

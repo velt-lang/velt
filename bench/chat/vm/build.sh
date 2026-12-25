@@ -6,6 +6,7 @@ export PATH=$HOME/.cargo/bin:$HOME/.bun/bin:/usr/local/go/bin:$PATH
 cd ~/velt
 export VELT_STD=$PWD/std
 cargo build --release -q -p veltc
+. bench/velt_cli.sh target/release/velt
 mkdir -p bench/chat/.work
 target/release/velt build --release bench/chat/velt/server.velt -o bench/chat/.work/chat-velt
 target/release/velt build --release bench/chat/velt/server-topics.velt -o bench/chat/.work/chat-velt-topics

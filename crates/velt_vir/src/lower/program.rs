@@ -131,6 +131,7 @@ impl<'h> Cx<'h> {
             dispose_types: FxHashMap::default(),
             known_calls: None,
             callee_stores: FxHashMap::default(),
+            plain_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
@@ -233,8 +234,7 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// The function built for `work`; queued for building on first request.
-    /// The function for `work`, whose address may be taken: it may run in any mode.
+    /// The function for `work` (queued for building on first request), whose address may be taken: it may run in any mode.
     pub(super) fn func(&mut self, work: Work) -> FuncId {
         self.func_in(work, super::LkMode::Checked)
     }
@@ -246,8 +246,7 @@ impl<'h> Cx<'h> {
     }
 
     /// The function for `read` callback literal `work` that code outside read mode calls
-    /// (`Work::ReadOwn`).
-    /// With `deep`, the literal is in a `Work::Deferred` instance (`FnLower::own_deep`).
+    /// (`Work::ReadOwn`). With `deep`, the literal is in a `Work::Deferred` instance (`FnLower::own_deep`).
     pub(super) fn func_read_own(&mut self, work: Work, deep: bool) -> FuncId {
         let work = match deep {
             true => Work::Deferred(Box::new(work)),
@@ -272,6 +271,7 @@ impl<'h> Cx<'h> {
 
     fn find_func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         use super::LkMode as M;
+        let work = self.one_for_functions(work);
         // At a placeholder type inside a shared instance: a dictionary entry (shape/).
         if let Some(id) = self.shape_work(&work, mode) {
             return id;

@@ -498,9 +498,10 @@ pub(super) fn lock_types(cx: &mut Ctx, t: TyId, out: &mut FxHashSet<TyId>) -> bo
                 params.extend([ret, throws]);
                 params
             }
+            TyKind::Adt(d, _) if crate::names_cause::holds_no_cause(cx, d) => vec![],
             TyKind::Adt(d, args) => {
                 let mut parts: Vec<TyId> = if let Some(a) = cx.adt(d) {
-                    a.fields.iter().map(|f| f.ty).collect()
+                    crate::names_errors::field_types(cx, &a.fields)
                 } else if let Some(en) = cx.enum_info(d) {
                     en.variants.iter().flat_map(|v| v.payload.clone()).collect()
                 } else {
