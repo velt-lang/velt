@@ -284,6 +284,7 @@ impl<'m> Ctx<'m> {
             stack_base: crate::stack_address(),
             stack_budget: crate::SEMA_STACK_BUDGET,
             held_borrows: true,
+            settled_errors: Default::default(),
             ns_private: vec![],
             global_namespaces: Default::default(),
             held_borrows_used: false,

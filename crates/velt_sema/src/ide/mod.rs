@@ -189,7 +189,7 @@ fn analyze(
     // As in `crate::check_with`: the error types of function types written without `throws`.
     let mut seeds = crate::throws::FnTypeSeeds::default();
     let mut cx = new_cx(true, &seeds, false);
-    if let Some(s) = cx.checked_again(!cx.diags.is_empty()) {
+    if let Some(s) = cx.checked_again(!cx.diags.is_empty() && !cx.only_settled_errors()) {
         seeds = s;
         cx = new_cx(true, &seeds, false);
     }
@@ -205,6 +205,8 @@ fn analyze(
         } else if !retried && crate::retry_sharing(&cx) {
             retried = true;
             cx = new_cx(false, &seeds, rounds == crate::FN_SITE_ROUNDS);
+        } else if before_kept.is_none() && cx.only_settled_errors() {
+            break;
         } else if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
             (seeds, rounds, retried) = (s, 0, false);
             cx = new_cx(true, &seeds, false);

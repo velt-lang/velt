@@ -59,6 +59,9 @@ impl FnCx<'_, '_> {
                 ),
             });
         }
+        if self.cx.settled_member(t) {
+            self.cx.settle(&d);
+        }
         self.cx.error(d);
     }
 }

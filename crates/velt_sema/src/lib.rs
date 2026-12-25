@@ -191,6 +191,7 @@ mod rest_tuples;
 mod rounds;
 mod script_locals;
 mod script_tdz;
+mod settled_errors;
 mod solved_matches;
 mod source_module;
 mod source_scans;

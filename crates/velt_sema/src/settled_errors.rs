@@ -1,0 +1,94 @@
+//! Errors that no round of the check takes away (`crate::rounds`).
+//!
+//! A program with errors is checked again in several ways, each for errors that come from what the
+//! check assumed: without variables for what function types throw (`throws::vars`), without the
+//! errors of calls through `any`, with array literals that keep their literal types
+//! (`body/retries.rs`), and so on. Each is a check of the whole program, and most errors are none of
+//! these: a `string` where a `number` is expected, or a name or a class's member that isn't there, is
+//! the same in every round. A check whose errors are all such reports them at once: a program costs with a type error
+//! what it costs without, as a person who types expects of it, and no error is shown beside them that
+//! only a round's assumptions made.
+//!
+//! An error counts as settled where it is reported, with the types at hand. When in doubt it doesn't:
+//! then the program is checked again, as for any other error.
+
+use rustc_hash::FxHashSet;
+
+use velt_common::{Diagnostic, Span};
+
+use crate::ctx::Ctx;
+use crate::error_message;
+use crate::hir::{TyId, TyKind};
+
+/// The settled errors reported so far, each by where it is and what it says: a check that is rolled
+/// back drops its reports, not these, and may report another error at the place.
+#[derive(Clone, Default)]
+pub(crate) struct Settled(FxHashSet<(Span, String, Option<String>)>);
+
+fn key(d: &Diagnostic) -> Option<(Span, String, Option<String>)> {
+    let at = d.labels.first()?.span;
+    Some((at, d.message.clone(), d.notes.first().cloned()))
+}
+
+/// What a value of a type is, for types that differ in it in every round.
+#[derive(Clone, Copy, PartialEq)]
+enum Sort {
+    Str,
+    Num,
+    Bool,
+    Object,
+    Array,
+}
+
+impl Ctx<'_> {
+    /// `d`, about to be reported, is an error no round takes away.
+    pub(crate) fn settle(&mut self, d: &Diagnostic) {
+        self.settled_errors.0.extend(key(d));
+    }
+
+    /// Is a value of type `found` where `expected` is one no round takes away: a string, a number or
+    /// a boolean for a value of another sort, or the other way round? Two numbers are not (an `f32`
+    /// may be read as one, `body/number_reads.rs`), nor is what a guard, a `catch` or a literal may
+    /// change: a union, a literal type, a function, a promise, an `any`.
+    pub(crate) fn settled_mismatch(&self, expected: TyId, found: TyId) -> bool {
+        let (Some(e), Some(f)) = (self.sort(expected), self.sort(found)) else {
+            return false;
+        };
+        let plain = |s: Sort| matches!(s, Sort::Str | Sort::Num | Sort::Bool);
+        e != f && (plain(e) || plain(f))
+    }
+
+    /// Is a member that a value of type `t` lacks missing in every round: is `t` a class, a string, a
+    /// number or a boolean? Not an object type: a literal keeps the fields it lost in another round
+    /// (`object_copies::left_out`).
+    pub(crate) fn settled_member(&self, t: TyId) -> bool {
+        match self.sort(t) {
+            Some(Sort::Object) => self.class_of(t).is_some(),
+            s => s.is_some_and(|s| s != Sort::Array),
+        }
+    }
+
+    fn sort(&self, t: TyId) -> Option<Sort> {
+        Some(match self.ty.kind(t) {
+            TyKind::Str => Sort::Str,
+            TyKind::Int(_) | TyKind::Float(_) => Sort::Num,
+            TyKind::Bool => Sort::Bool,
+            // Not an error's class: what a `catch` binds is told by the errors a round follows.
+            TyKind::Adt(d, _)
+                if self.enum_info(*d).is_none()
+                    && error_message::error_class(self, t).is_none() =>
+            {
+                Sort::Object
+            }
+            TyKind::Array(_) => Sort::Array,
+            _ => return None,
+        })
+    }
+
+    /// Has this check errors, all of them settled?
+    pub(crate) fn only_settled_errors(&self) -> bool {
+        let mut errors = self.diags.iter().filter(|d| d.is_error()).peekable();
+        errors.peek().is_some()
+            && errors.all(|d| key(d).is_some_and(|k| self.settled_errors.0.contains(&k)))
+    }
+}
