@@ -445,3 +445,73 @@ fn an_edit_of_code_is_no_representation_change() {
         assert_eq!(change(TYPES, &next), None, "{to}");
     }
 }
+
+/// State held through proxies: the types a `get` trap's answer may be are found a pass at a
+/// time, from the proxied object to the ones its fields hold.
+const PROXY_V1: &str = "type Leaf = { n: number };
+type Inner = { leaf: Leaf; name: string };
+type State = { inner: Inner; count: number };
+function wrap<T extends object>(t: T): T {
+  return new Proxy(t, {
+    get(o, k, r) {
+      const v: any = Reflect.get(o, k, r);
+      return typeof v === \"object\" && v !== null ? wrap(v) : v;
+    },
+  });
+}
+function main() {
+  const s: State = wrap<State>({ inner: { leaf: { n: 1 }, name: \"a\" }, count: 0 });
+  s.inner.leaf.n += 1;
+  s.count += 1;
+  console.log(s.inner.leaf.n, s.count, s.inner.name);
+}
+";
+
+/// The next version starts from the proxy types too: one pass, and the program a lowering
+/// without the seed gives.
+#[test]
+fn a_seed_carries_the_types_that_may_hold_a_proxy() {
+    let (cold, seed, cold_passes) = lower(PROXY_V1, None);
+    assert!(cold_passes >= 3, "found a pass at a time: {cold_passes}");
+    let (warm, again, warm_passes) = lower(PROXY_V1, Some(&seed));
+    assert_eq!(warm_passes, 1, "the seed's types are the program's");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+    let v2 = PROXY_V1.replace("s.count += 1;", "s.count += 2;");
+    let (cold, _, _) = lower(&v2, None);
+    let (warm, _, warm_passes) = lower(&v2, Some(&seed));
+    assert_eq!(warm_passes, 1, "the edit proxies the same types");
+    assert!(warm == cold, "the edited program with and without the seed");
+}
+
+/// A version that makes no proxy any more is lowered as without the seed: that a program makes
+/// proxies decides more than how its values are held.
+#[test]
+fn a_version_without_proxies_forgets_the_ones_before_it() {
+    let (_, seed, _) = lower(PROXY_V1, None);
+    let v2 = PROXY_V1.replace("wrap<State>(", "(");
+    let (cold, cold_seed, _) = lower(&v2, None);
+    let (warm, warm_seed, _) = lower(&v2, Some(&seed));
+    assert!(warm == cold, "as without the seed");
+    assert_eq!(warm_seed, cold_seed);
+}
+
+/// Whether an `RwLock`'s `read` is exclusive follows from what may hold a proxy: the version that
+/// adds a lock is lowered as without the seed, and so is the one after it.
+#[test]
+fn a_version_with_a_lock_finds_its_proxy_types_itself() {
+    let (_, seed, _) = lower(PROXY_V1, None);
+    let v2 = PROXY_V1.replace(
+        "function main() {",
+        "class Config { n: number = 1; }
+function main() {
+  const lk = new RwLock(new Config());
+  lk.read((x) => console.log(x.n));",
+    );
+    let (cold, cold_seed, _) = lower(&v2, None);
+    for from in [&seed, &cold_seed] {
+        let (warm, warm_seed, _) = lower(&v2, Some(from));
+        assert!(warm == cold, "as without the seed");
+        assert_eq!(&warm_seed, &cold_seed);
+    }
+}

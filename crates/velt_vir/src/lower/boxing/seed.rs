@@ -17,9 +17,16 @@
 //! a read that stayed exclusive after the edit removed the reason would not let two readers in at
 //! once, so readers waiting for each other could deadlock where the cold build lets them both
 //! read. So `lock_exclusive` is never seeded, nor what `lock_reach` makes it of: the weak sets
-//! (`weak_roots`, `weak`, and `weak_object` with its `dyn_types`) and the proxy sets
-//! (`proxy_roots`, `proxy_types`, `proxy_traced`, `proxy_class`). Each lowering finds them again;
-//! they are rare, so they rarely cost a second pass.
+//! (`weak_roots`, `weak`, and `weak_object` with its `dyn_types`), which each lowering finds
+//! again, and in a program with a lock value the proxy sets.
+//!
+//! In a program without one the proxy sets are carried ([`ProxySeed`]): each pass finds the
+//! types the conversions made for the ones of the pass before may hold, so a program that proxies
+//! its state took two or three passes to find them all again, at every reload. They are left out
+//! where the next version calls fewer of std's hooks than this one, as the code of a possible
+//! proxy calls them, and a version that makes no proxy any more is lowered without the seed
+//! (`Cx::seed_outlived`): whether a program makes proxies decides more than representation
+//! (what a conversion out of `any` copies).
 //!
 //! Those sets are built by walking counted types (`close_weak` follows a weak key's fields into
 //! counted classes), seeded ones included, so a class counted only because the seed names it can
@@ -42,6 +49,7 @@
 use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::std_hooks::HookSet;
 use velt_sema::hir::{DefId, TyId};
 
 use super::shapes::Shapes;
@@ -59,6 +67,9 @@ pub struct CountedSeed {
     /// [`Boxing`]'s flags, likewise.
     flags: Vec<bool>,
     any_call_keys: BTreeSet<String>,
+    any_write_keys: BTreeSet<String>,
+    /// The proxy sets, of a program that makes proxies and has no lock value (module docs).
+    proxies: Option<ProxySeed>,
     /// The sets never seeded but compared ([`CountedSeed::representation_change`]): live values
     /// carry them too (a weak-capable object's flag, a tagged proxy pointer). Weak-capable
     /// types and class hierarchies, then the types and hierarchies that may hold a proxy.
@@ -72,6 +83,17 @@ pub struct CountedSeed {
     known: FxHashSet<String>,
     /// The program's types and signatures, compared only.
     shapes: Shapes,
+}
+
+/// The types and class hierarchies that may hold a proxy, and what finding them again would
+/// start from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ProxySeed {
+    roots: BTreeSet<String>,
+    types: BTreeSet<String>,
+    traced: BTreeSet<String>,
+    /// The hooks of std the program called for.
+    hooks: HookSet,
 }
 
 /// What each of [`CountedSeed::types`] decides about values of its types, for
@@ -197,6 +219,8 @@ impl CountedSeed {
             && self.defs.iter().all(BTreeSet::is_empty)
             && !self.flags.contains(&true)
             && self.any_call_keys.is_empty()
+            && self.any_write_keys.is_empty()
+            && self.proxies.is_none()
     }
 }
 
@@ -262,14 +286,13 @@ impl Cx<'_> {
             any_promise_types,
             any_never_calls,
             any_call_keys,
-            // Not seeded: found again by each lowering from its own facts.
-            any_write_keys: _,
+            any_write_keys,
             recursive,
             transferred,
-            // Not seeded: whether a class or type is weak-capable or may hold a proxy decides
-            // whether an `RwLock` read of it is exclusive (locks.rs `lock_reach`), which is
-            // behavior (module docs). Each lowering finds them again; the seed records them only
-            // to compare versions (`unseeded_types`).
+            // Not seeded: whether a class or type is weak-capable decides whether an `RwLock` read
+            // of it is exclusive (locks.rs `lock_reach`), which is behavior (module docs). Each
+            // lowering finds them again; the seed records them only to compare versions
+            // (`unseeded_types`).
             weak_roots,
             weak_graph_roots,
             weak,
@@ -291,9 +314,10 @@ impl Cx<'_> {
             dyn_to_any,
             proxy_roots,
             proxy_types,
-            proxies_anywhere: _,
+            proxies_anywhere,
+            // Found by its name (`with_seed`).
             proxy_class: _,
-            proxy_traced: _,
+            proxy_traced,
             array_views,
             record_views,
             record_shaped,
@@ -334,6 +358,7 @@ impl Cx<'_> {
             any_never_calls.get(),
             callable_anys.get(),
         ];
+        let proxies = proxies_anywhere.get() && lock_values.is_empty();
         CountedSeed {
             types: vec![
                 types(&mut boxes.all()),
@@ -358,6 +383,13 @@ impl Cx<'_> {
             ],
             flags: flags.to_vec(),
             any_call_keys: any_call_keys.all().cloned().collect(),
+            any_write_keys: any_write_keys.all().cloned().collect(),
+            proxies: proxies.then(|| ProxySeed {
+                roots: defs(&mut proxy_roots.all()),
+                types: types(&mut proxy_types.all()),
+                traced: types(&mut proxy_traced.all()),
+                hooks: self.hir.hooks_demanded().set().clone(),
+            }),
             unseeded_types: vec![types(&mut weak.all()), types(&mut proxy_types.all())],
             unseeded_defs: vec![
                 defs(&mut weak_roots.all()),
@@ -457,7 +489,26 @@ impl Cx<'_> {
             *flag |= seeded;
         }
         b.any_call_keys.extend(seed.any_call_keys.iter().cloned());
+        b.any_write_keys.extend(seed.any_write_keys.iter().cloned());
+        let hooks = self.hir.hooks_demanded().set();
+        let class = self.find_proxy_class();
+        let proxies = (seed.proxies.as_ref()).filter(|p| class.is_some() && p.hooks.within(hooks));
+        if let Some(p) = proxies {
+            b.proxies_anywhere.set(true);
+            b.proxy_class.set(class);
+            (b.proxy_roots).extend(p.roots.iter().filter_map(|n| defs.get(n).copied()));
+            (b.proxy_types).extend(p.types.iter().filter_map(|n| tys.get(n).copied()));
+            (b.proxy_traced).extend(p.traced.iter().filter_map(|n| tys.get(n).copied()));
+        }
         b
+    }
+
+    /// Whether the lowering of this pass, started from a seed, has to be done again without it: a
+    /// lock's `read` may follow the seed ([`Boxing::locks_may_follow_seed`]), or the seed's
+    /// program made proxies and this one makes none (module docs).
+    pub(in crate::lower) fn seed_outlived(&self, next: &Boxing) -> bool {
+        next.locks_may_follow_seed()
+            || (next.proxies_anywhere.get() && !self.makes_proxies_anywhere())
     }
 
     /// A definition's name in a seed: its qualified name, when it has one that names it alone

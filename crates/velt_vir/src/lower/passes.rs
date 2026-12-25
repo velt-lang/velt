@@ -223,7 +223,7 @@ pub(super) fn lower_program_kept<'h>(
             continue;
         }
         let next = cx.close_boxing();
-        if next == counted && seeded && next.locks_may_follow_seed() {
+        if next == counted && seeded && cx.seed_outlived(&next) {
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
         if opts.asked.is_some() && (next != counted || cx.sketches()) {

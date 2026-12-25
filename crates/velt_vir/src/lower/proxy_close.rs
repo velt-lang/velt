@@ -35,22 +35,31 @@ impl Cx<'_> {
         self.facts.proxy_reads.insert((bty, fty));
     }
 
+    /// Does the program make proxies of its own, by what this pass found?
+    pub(super) fn makes_proxies_anywhere(&self) -> bool {
+        self.facts.proxy_new.get() || self.hir.nothing_slots()
+    }
+
+    /// The prelude's `Proxy` class, where the program has loaded it.
+    pub(super) fn find_proxy_class(&self) -> Option<DefId> {
+        (0..self.hir.all_defs().len() as u32)
+            .map(DefId)
+            .find(|d| matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == PRELUDE_PROXY))
+    }
+
     /// The proxiable types implied by this pass's facts (rules 1 to 3 of #823's design), and
     /// the counts they need.
     pub(super) fn close_proxies(&mut self, next: &mut Boxing) {
         // The pairs of `Program::object_views` make their types hold a view; any conversion does
         // where the program makes proxies of its own.
-        let anywhere = self.facts.proxy_new.get() || self.hir.nothing_slots();
+        let anywhere = self.makes_proxies_anywhere();
         let views = self.object_view_pairs();
         if !anywhere && views.is_empty() {
             return;
         }
         next.proxies_anywhere |= anywhere;
         if next.proxy_class.get().is_none() {
-            let class = (0..self.hir.all_defs().len() as u32)
-                .map(DefId)
-                .find(|d| matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == PRELUDE_PROXY));
-            next.proxy_class.set(class);
+            next.proxy_class.set(self.find_proxy_class());
         }
         let Some(proxy) = next.proxy_class.get() else {
             return;
