@@ -209,6 +209,9 @@ impl FnLower<'_, '_> {
             TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
             _ => None,
         };
+        if own.is_some() && wanted.is_none() {
+            self.cx.meets(def, &targs, None, "its function type");
+        }
         let adapt = (wanted != own).then_some(wanted).flatten();
         let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(adapt), def, targs));
         self.cx.note_fn_value(def, thunk);

@@ -388,6 +388,7 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(cls) else {
             ice("vtable of a non-class type")
         };
+        self.overrides_meet(cls);
         let mut entries = vec![];
         for (slot, &m) in self.adt_def(d).vtable.iter().enumerate() {
             let targs = self.method_targs(m, cls);
@@ -558,6 +559,7 @@ impl Cx<'_> {
                 }
                 continue;
             }
+            self.slot_meets(index, slot as u32, (m, &targs), ty);
             entries.push((slot as i128, self.self_entry(m, targs)));
         }
         entries.push((SLOT_DROP, self.func(Work::Glue(Glue::DynDrop, ty))));

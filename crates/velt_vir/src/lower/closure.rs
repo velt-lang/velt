@@ -188,6 +188,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             super::record::named("rest_closure", || def.say());
             self.cx.rest_closures.insert(def);
         }
+        let own = self.targs.clone();
+        self.cx.closure_meets(def, &own, ty);
         self.note_closure_made(def);
         self.note_wrapper_made(def);
         self.note_closure_env(def, ty);

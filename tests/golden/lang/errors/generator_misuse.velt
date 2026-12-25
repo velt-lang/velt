@@ -41,7 +41,7 @@ function mayThrow(): void throws Boom {
   throw new Boom("x");
 }
 
-function* throwingFinally(): Generator<i64> {
+async function* throwingFinally(): AsyncGenerator<i64> {
   try {
     yield 1;
   } finally {

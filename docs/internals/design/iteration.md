@@ -610,7 +610,7 @@ The generator's state is embedded in the filling loop, so the only allocation is
 | `g.next(5)` without `N` | `` `next()` takes no argument `` |
 | `const r = yield* inner();` | `` the value of `yield*` cannot be used `` |
 | `yield` in a `finally` block | `` `yield` cannot be used in a `finally` block `` |
-| a `finally` block that may throw | `` a `finally` block in a generator cannot throw, but this one may throw `Boom` `` |
+| a `finally` block that may throw, in an async generator | `` a `finally` block in an async generator cannot throw, but this one may throw `Boom` `` |
 | `break` out of a `finally` block | `` `break` cannot leave a `finally` block in a generator `` |
 | `Generator<number, string>` | `` the second type argument of `Generator` is the error type it throws, and `string` is not an error type `` |
 | `Generator<number, string, unknown>` | `` `Generator` takes no return type: `string` is TypeScript's `TReturn` `` |
