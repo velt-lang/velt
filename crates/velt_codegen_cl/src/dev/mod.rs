@@ -23,6 +23,7 @@
 
 mod classify;
 mod facts;
+mod part;
 mod roles;
 mod trampoline;
 mod version;
@@ -131,6 +132,32 @@ fn reaches_new_pinned(program: &vir::Program, i: usize, define: &FxHashSet<&str>
     false
 }
 
+/// The statics of a program, or of a part of one, that a version may take from an earlier one, by
+/// their index there.
+struct Statics {
+    /// The program has module state, and its descriptor (`None` too in a part that doesn't name it).
+    state: bool,
+    desc: Option<usize>,
+    /// The tables that code may tell apart by address, by contents (`Facts::tables`).
+    tables: Vec<(Fingerprint, usize)>,
+}
+
+impl Statics {
+    /// Those of the version whose facts are `facts`, which `index` numbers from the whole
+    /// program's indices.
+    fn of(facts: &Facts, index: impl Fn(usize) -> Option<usize>) -> Statics {
+        let desc = facts.module_state.as_ref().map(|m| m.desc.0 as usize);
+        let tables = (facts.tables.iter())
+            .filter(|(_, &i)| Some(i) != desc)
+            .filter_map(|(&print, &i)| Some((print, index(i)?)));
+        Statics {
+            tables: tables.collect(),
+            state: desc.is_some(),
+            desc: desc.and_then(&index),
+        }
+    }
+}
+
 /// The functions the module state descriptor `desc` (a static of `program`) points at.
 fn descriptor_functions(program: &vir::Program, desc: usize) -> Vec<usize> {
     let relocs = program.statics.get(desc).map_or(&[][..], |s| &s.relocs[..]);
@@ -236,7 +263,8 @@ impl DevSession {
             .ok_or("codegen: the program has no `velt_main`")?;
         let all: FxHashSet<&str> = program.funcs.iter().map(|f| f.symbol.as_str()).collect();
         let facts = Facts::of(program);
-        let code = self.install(program, &all, true, &facts, false, timings)?;
+        let statics = Statics::of(&facts, Some);
+        let code = self.install(program, &all, true, &statics, false, timings)?;
         self.running = Some(facts);
         let main = code[main_index].ok_or("ICE: `velt_main` was not compiled")?;
         Ok(JitProgram { main })
@@ -299,7 +327,12 @@ impl DevSession {
                 // Nothing compiled (e.g. only comments changed): no new module either.
                 if !keys.is_empty() {
                     let define: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
-                    self.install(program, &define, false, &facts, share, timings)?;
+                    let start = std::time::Instant::now();
+                    let part = part::of(program, &define);
+                    let own = |i: usize| part.statics.get(&i).copied();
+                    let statics = Statics::of(&facts, own);
+                    timings.push(("part", start.elapsed()));
+                    self.install(&part.program, &define, false, &statics, share, timings)?;
                     self.swaps += 1;
                 }
                 self.running = Some(facts);
@@ -310,15 +343,15 @@ impl DevSession {
         }
     }
 
-    /// Compile the functions of `program` (whose facts are `facts`) in `define` as a new version
-    /// and switch to them; `share`: it keeps the running version's module state. Returns the
-    /// code address of each defined function.
+    /// Compile the functions of `program` (the whole one, or the part of it they name:
+    /// [`part::of`]) in `define` as a new version and switch to them; `share`: it keeps the
+    /// running version's module state. Returns the code address of each defined function.
     fn install(
         &mut self,
         program: &vir::Program,
         define: &FxHashSet<&str>,
         first: bool,
-        facts: &Facts,
+        statics: &Statics,
         share: bool,
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Vec<Option<usize>>, String> {
@@ -326,7 +359,7 @@ impl DevSession {
         let mut imports = self.imports(program, &names)?;
         imports.extend(self.tls_key_slots(program));
         imports.extend(self.static_atomic_words(program));
-        let desc = facts.module_state.as_ref().map(|m| m.desc.0 as usize);
+        let desc = statics.desc;
         let mut shared: FxHashMap<usize, String> = FxHashMap::default();
         if let (Some(desc), Some(address), true) = (desc, self.module_desc, share) {
             imports.push((SHARED_MODULE_DESC.to_string(), address));
@@ -334,7 +367,7 @@ impl DevSession {
         }
         let own_desc = desc.filter(|d| !shared.contains_key(d));
         let mut own_tables: Vec<(Fingerprint, usize)> = vec![];
-        for (&print, &i) in (facts.tables.iter()).filter(|(_, i)| Some(**i) != desc) {
+        for &(print, i) in &statics.tables {
             match self.tables.get(&print) {
                 Some(&address) if !reaches_new_pinned(program, i, define) => {
                     let name = format!("{SHARED_TABLE}{i}");
@@ -359,7 +392,7 @@ impl DevSession {
         };
         let version = version::compile(program, &inputs, timings)?;
         // A version with module state of its own: its descriptor keys the block from now on.
-        if desc.is_none() || own_desc.is_some() {
+        if !statics.state || own_desc.is_some() {
             self.module_desc = own_desc.and_then(|d| version.statics.get(&d).copied());
         }
         for (print, i) in own_tables {

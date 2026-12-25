@@ -1,0 +1,24 @@
+// `JSON.stringify` of a `JsonValue` in a program that holds a `StringBuilder` in two places (#6502):
+// the text went to a copy of the builder's, so nothing was written.
+import { StringBuilder } from "velt/text";
+
+class Page {
+  text: StringBuilder;
+  constructor(text: StringBuilder) {
+    this.text = text;
+  }
+}
+
+type Row = { v: JsonValue };
+
+const row = JSON.parse<Row>('{"v":{"a":[1,null,"s"]}}');
+const text = new StringBuilder();
+const page = new Page(text);
+text.append("x");
+page.text.append("y");
+console.log(text.toString(), page.text.toString());
+console.log(JSON.stringify(row), JSON.stringify(row.v), JSON.stringify([row, row]));
+
+const made = JsonValue.object();
+made.set("k", JsonValue.of("built"));
+console.log(JSON.stringify(made), JSON.stringify({ made, n: 1 }));

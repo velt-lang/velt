@@ -1,0 +1,84 @@
+// check: no leaks
+// Structs whose types refer to themselves through an object type or a class, with a number before the
+// reference, keep their value as `any`: compared, and as keys of `Map<any, V>` and `Set<any>`.
+struct Mid {
+  n: f64;
+  node: Node | null;
+}
+
+type Node = { mid: Mid | null; kids: Node[] };
+
+struct Mids {
+  n: f64;
+  list: Tree | null;
+}
+
+type Tree = { mids: Mids[]; name: string };
+
+struct Hold {
+  n: f64;
+  owner: Owner | null;
+}
+
+class Owner {
+  hold: Hold | null = null;
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+struct Whole {
+  n: i64;
+  f: f64;
+  node: Knot | null;
+}
+
+type Knot = { whole: Whole | null; kids: Knot[] };
+
+function one(): void {
+  const a: any = { n: 1.0, node: null } as Mid;
+  const b: any = { n: 1.0, node: null } as Mid;
+  const c: any = { n: 2.5, node: { mid: null, kids: [] } } as Mid;
+  const s = new Set<any>([a, c]);
+  console.log("mid", s.size, s.has(a), s.has(c), a === a, a === c, a.n, c.n, c.node.kids.length);
+  const m = new Map<any, string>([
+    [a, "a"],
+    [c, "c"],
+  ]);
+  console.log("map", m.get(a), m.get(c), [a, c].includes(c), [a].includes(c), [a, c].indexOf(c));
+  console.log("equal", a === b, new Set<any>([a, b]).size, m.has(b));
+}
+
+function many(): void {
+  const a: any = { n: 1.0, list: null } as Mids;
+  const c: any = { n: 3.0, list: { mids: [{ n: 4.0, list: null }], name: "t" } } as Mids;
+  const m = new Map<any, string>([
+    [a, "a"],
+    [c, "c"],
+  ]);
+  console.log("mids", m.size, m.get(a), m.get(c), a === c, c.list.mids[0].n, [a].includes(a));
+}
+
+function owned(): void {
+  const o = new Owner(5);
+  const a: any = { n: 1.0, owner: null } as Hold;
+  const c: any = { n: 3.0, owner: o } as Hold;
+  const m = new Map<any, string>([
+    [a, "a"],
+    [c, "c"],
+  ]);
+  console.log("class", m.size, m.get(a), m.get(c), a === c, c.owner.id, [a, c].includes(c));
+}
+
+function whole(): void {
+  const a: any = { n: 7, f: 0.5, node: null } as Whole;
+  const c: any = { n: 8, f: 1.5, node: { whole: null, kids: [] } } as Whole;
+  const s = new Set<any>([a, c, a]);
+  console.log("whole", s.size, s.has(c), a === c, a.f, c.n);
+}
+
+one();
+many();
+owned();
+whole();

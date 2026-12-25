@@ -1,0 +1,19 @@
+// http-server (internal): `Bell`, how a writer in another task reaches the connection's task
+// (h2/far_writer.velt).
+
+import { AbortController } from "velt/task";
+import { BodyAsk } from "../body_ask";
+import { FarQueue } from "./far_body";
+
+/// What wakes a connection's task for its far writers.
+export class Bell {
+  /// The queues with something in them, and the stream of each.
+  ids: i64[] = [];
+  queues: FarQueue[] = [];
+  /// The reads of request bodies asked for.
+  asks: BodyAsk[] = [];
+  /// The connection ended: nobody hears it any more.
+  over: bool = false;
+  /// Ends the wait for the bell (`attend`).
+  wake: AbortController | null = null;
+}

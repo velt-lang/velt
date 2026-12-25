@@ -1,0 +1,72 @@
+// Catch bodies that ask something a RangeError rules out (a class of the program, a string, a
+// member it lacks): the catch takes the RangeErrors of std's methods as an Error or an `any`.
+// Output is Node 22's.
+// check: no leaks
+class My extends Error {}
+
+function a(n: number): string {
+  try {
+    return "x".repeat(n);
+  } catch (e) {
+    if (e instanceof My) {
+      return "my";
+    }
+    return "other";
+  }
+}
+
+function b(n: number): string {
+  try {
+    return "x".repeat(n);
+  } catch (e) {
+    return typeof e === "string" ? e : "other";
+  }
+}
+
+function c(n: number): string {
+  try {
+    return "x".repeat(n);
+  } catch (e: any) {
+    return e.message + e.code;
+  }
+}
+
+function f(n: number): string {
+  try {
+    if (n === 5) {
+      throw new My("five");
+    }
+    return "x".repeat(n);
+  } catch (e) {
+    if (e instanceof My) {
+      return "my " + e.message;
+    }
+    return "other " + (e instanceof Error ? e.message : "?");
+  }
+}
+
+function g(n: number): string {
+  try {
+    if (n === 5) {
+      throw new My("five");
+    }
+    return n.toFixed(n);
+  } catch (e) {
+    return typeof e === "string" ? e : e instanceof My ? "my" : String(e);
+  }
+}
+
+function h(n: number): string {
+  try {
+    if (n === 5) {
+      throw "five";
+    }
+    return n.toFixed(n);
+  } catch (e) {
+    return typeof e === "string" ? e : String(e);
+  }
+}
+
+for (const n of [2, -1, 5]) {
+  console.log(a(n), b(n), c(n), f(n), g(n), h(n));
+}
