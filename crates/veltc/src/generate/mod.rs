@@ -613,7 +613,7 @@ fn generated_module(
         is_std: false,
         file,
         ast: ast.into(),
-        imports: imports.to_vec(),
+        imports: imports.to_vec().into(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
         // The program's, as for a std generator's module (`is_std: false`): lowering builds what a

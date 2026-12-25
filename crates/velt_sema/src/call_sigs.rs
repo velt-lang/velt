@@ -442,14 +442,16 @@ pub(crate) fn check(modules: &[SourceModule]) -> Vec<Diagnostic> {
         }
     }
     // Each module on its own (`crate::par`), the errors in module order.
-    let own: Vec<&SourceModule> = modules.iter().filter(|m| !m.is_std).collect();
-    let weight = crate::par::module_weight(own.iter().copied());
-    let found = crate::par::map(&own, weight, |m| {
+    let own: Vec<_> = (modules.iter().enumerate())
+        .filter(|(_, m)| !m.is_std)
+        .map(|(i, m)| (i, m, ()))
+        .collect();
+    let found = crate::kept_scans::map("call_sigs::check", &own, |(_, m, ())| {
         let mut v = Sigs(vec![]);
         walk_module(&m.ast, &mut v);
         v.0
     });
-    found.into_iter().flatten().collect()
+    found.iter().flat_map(|d| d.iter().cloned()).collect()
 }
 
 #[cfg(test)]

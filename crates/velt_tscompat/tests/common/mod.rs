@@ -125,7 +125,7 @@ impl Loader {
             extra: false,
             file: id,
             ast: ast.into(),
-            imports: vec![],
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         });
