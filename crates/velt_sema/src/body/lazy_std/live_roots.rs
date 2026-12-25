@@ -25,7 +25,8 @@ pub(super) fn seed(cx: &mut Ctx) {
     let program: Vec<bool> = (cx.modules.iter().enumerate())
         .map(|(m, sm)| (!sm.is_std && !sm.is_dependency()) || m == cx.root)
         .collect();
-    let exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
+    let mut exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
+    crate::entries::leave_exports(cx, &mut exported);
     let any_live_type = !cx.lazy.live.adts.is_empty();
     // A check nothing lowers has neither (`crate::body::lazy_std::lowers`).
     let lowers = crate::body::lazy_std::lowers(cx);

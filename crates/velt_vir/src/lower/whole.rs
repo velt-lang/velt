@@ -255,6 +255,11 @@ impl<'h> Whole<'h> {
         velt_sema::entries::is_entry(self.0, d)
     }
 
+    /// Does the program call functions of std's prebuilt object (`Program::entries`)?
+    pub(super) fn calls_object(self) -> bool {
+        !self.0.entries.is_empty()
+    }
+
     /// The facts of a program std's prebuilt object notes, where the program calls it.
     pub(super) fn entry_facts(self) -> &'h [String] {
         &self.0.entry_facts
