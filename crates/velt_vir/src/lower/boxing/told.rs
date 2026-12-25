@@ -57,6 +57,7 @@ impl Facts {
             weak_ref_seeds
             weak_object
             dyn_types
+            dyn_held
             object_types
             object_from_dyn
             dyn_to_any

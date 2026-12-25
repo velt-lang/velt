@@ -294,6 +294,10 @@ keep their release, and a cycle of them stays allocated ("What stays allocated" 
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
 between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
 back to itself is a closure or an interface value would cost at every release and free nothing.
+A cycle also needs an object that got a reference after it was made: a proxy's target, and the values
+an array's method was bound to, are older than the object that holds them, so those alone close none
+(`Cx::holds_older`). And a dynamic value leads to the types one is held at (`Facts::dyn_held`), not to
+those code only compares one with (`x as any[]`).
 
 Sema decides whether a program has the collector at all, before lowering knows which classes are
 counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class lies on a cycle of

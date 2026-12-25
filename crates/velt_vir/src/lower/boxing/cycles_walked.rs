@@ -51,11 +51,18 @@ impl Cx<'_> {
         let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
         let mut walked = FxHashSet::default();
         let mut any = false;
-        for i in comps.into_iter().flatten() {
-            match nodes[i] {
-                RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
-                RefNode::Ty(_) => {}
-                RefNode::Held => any = true,
+        for comp in comps {
+            // A cycle has an object given a reference after it was made.
+            let closes = (comp.iter()).any(|&i| match nodes[i] {
+                RefNode::Ty(t) => self.counted(t) && !self.holds_older(t),
+                RefNode::Held => false,
+            });
+            for i in comp.into_iter().filter(|_| closes) {
+                match nodes[i] {
+                    RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
+                    RefNode::Ty(_) => {}
+                    RefNode::Held => any = true,
+                }
             }
         }
         (walked, any)

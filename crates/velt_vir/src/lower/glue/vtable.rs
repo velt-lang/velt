@@ -101,6 +101,17 @@ impl Cx<'_> {
 
     /// The table for `key` (built once).
     pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
+        if let VtableKey::Impl(index, ty) = key {
+            if self.is_any_impl(index) {
+                self.note_dyn_held(ty);
+            }
+        }
+        self.vtable_compared(key)
+    }
+
+    /// [`Self::vtable`] for code that only compares a value's descriptor with it (`x as any[]`),
+    /// which makes no dynamic value hold one.
+    pub(in crate::lower) fn vtable_compared(&mut self, key: VtableKey) -> StaticId {
         record::named("table", || key.say());
         if let Some(&s) = self.lay.vtables.get(&key) {
             return s;

@@ -63,7 +63,8 @@ impl FnLower<'_, '_> {
             }
             None => {
                 let imp = self.cx.hir.any_impl().unwrap_or(0);
-                let want = self.vtable_addr(VtableKey::Impl(imp, ty));
+                let want = self.cx.vtable_compared(VtableKey::Impl(imp, ty));
+                let want = Operand::Const(Const::Static(want), Ty::Ptr);
                 let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
                 let subs = self.generic_base_subclasses(ty);
                 let insts = self.held_instances(ty);
