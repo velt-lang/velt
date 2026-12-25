@@ -164,7 +164,9 @@ impl<'h> Cx<'h> {
     /// Does `work` have no version for the lock's read mode: the program has no lock set, or it is
     /// found by its symbol?
     pub(super) fn has_one_version(&self, work: &super::Work) -> bool {
-        !self.has_lock_set() || self.found_by_symbol(work)
+        let declared = matches!(work, super::Work::Fn(d, _) | super::Work::Tracked(d, ..)
+            if self.hir.entry_of(*d).is_some());
+        !self.has_lock_set() || declared || self.found_by_symbol(work)
     }
 
     /// Is `work` one of the hooks the optimizer finds by their plain symbol (velt_opt

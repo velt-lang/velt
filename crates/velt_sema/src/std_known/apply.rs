@@ -59,6 +59,7 @@ pub(crate) fn install<'m>(
         ..l
     });
     cx.make_std_known = opts.make_std_known;
+    cx.entry_world = opts.entry_world;
 }
 
 /// Take the table's answers for the definitions from `from` on (`lazy_std::plan`).

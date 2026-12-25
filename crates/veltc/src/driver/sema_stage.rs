@@ -83,6 +83,7 @@ fn sema_once(
         std_stubs: sess.stubbed,
         check_only: scope.check_only,
         make_std_known: sess.make_std_known,
+        entry_world: sess.entry_world,
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;

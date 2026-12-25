@@ -175,6 +175,8 @@ fn checked<T: Send>(
                 run: &none,
                 kept: &kept,
                 prebuilt: None,
+                entries: None,
+                entry_facts: None,
                 known,
             });
             let (modules, budget) = (&l.modules, SEMA_STACK_BUDGET);

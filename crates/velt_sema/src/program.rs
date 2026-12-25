@@ -135,6 +135,8 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         dyn_bounds,
         lock_free_callbacks,
         unchecked,
+        entries,
+        entry_facts,
         hooks_demanded,
         live,
         any_fn_views,
@@ -204,6 +206,15 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("dyn_bounds", set(dyn_bounds)),
         ("lock_free_callbacks", set(lock_free_callbacks)),
         ("unchecked", set(unchecked)),
+        ("entry_facts", one(entry_facts)),
+        (
+            "entries",
+            one({
+                let mut e: Vec<_> = entries.iter().collect();
+                e.sort_unstable();
+                e
+            }),
+        ),
         ("hooks_demanded", one(hooks_demanded)),
         ("live", one(live.as_ref().map(set))),
         ("any_fn_views", one((any_fn_views, object_views))),
@@ -367,6 +378,8 @@ fn build(
         dyn_bounds: dyn_bounds.into_iter().collect(),
         lock_free_callbacks: lock_free_callbacks.into_iter().collect(),
         unchecked: unchecked.into_iter().collect(),
+        entries: std::mem::take(&mut cx.entries).into_iter().collect(),
+        entry_facts: std::mem::take(&mut cx.entry_facts),
         hooks_demanded,
         live: live.map(|l| l.into_iter().collect()),
         any_fn_views,

@@ -2,8 +2,9 @@
 //! `std_hooks/prebuilt.rs` `EXECUTOR`, #5249): where the build cache holds it, an async program
 //! calls its entry points and loads none of the executor; the object calls module_blocks.velt's
 //! and the stdout writer's objects, which the program links too. Same output with the object or
-//! without. A release build compiles the executor in, and so does a program that loads a std
-//! module holding executor internals (`AbortSignal`'s): its state would be in two copies.
+//! without. The object defines std's plain functions too (`prebuilt.rs` "Entries"): a program that
+//! loads std modules holding executor internals (sockets, `AbortSignal`) calls those it reaches
+//! there and shares the words of state with it. A release build compiles the executor in.
 //! WebAssembly's: tests/prebuilt_executor_wasm.rs.
 
 use std::path::Path;
@@ -195,6 +196,14 @@ fn linked(err: &str) -> bool {
     })
 }
 
+/// How many functions a `-v` build says it generated code for.
+fn functions(err: &str) -> usize {
+    (err.lines())
+        .find(|l| l.starts_with("velt: codegen"))
+        .and_then(|l| l.split_once(" of ")?.1.split(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no function count in\n{err}"))
+}
+
 /// The std lines a `-v` build says it loaded.
 fn std_lines(err: &str) -> usize {
     (err.lines())
@@ -228,16 +237,113 @@ fn an_async_program_calls_the_executor_s_object_in_a_debug_build() {
     assert!(!linked(&release), "{release}");
 }
 
-/// A program that loads the executor's internals with a module of its own keeps one copy of the
-/// executor: its own.
+/// Two connections at once over the loopback address, a signal that aborts, and an environment
+/// variable read, with the executor's modules loaded for them.
+const SERVER: &str = r#"import { connect, listen } from "velt/net";
+
+async function main() {
+  const server = await listen("127.0.0.1:0");
+  const served = (async (): Promise<number> => {
+    let n = 0;
+    for (let i = 0; i < 2; i++) {
+      const c = await server.accept();
+      const got = await c.read(16);
+      n += got.length;
+      await c.writeBytes(got);
+      c.close();
+    }
+    return n;
+  })();
+  const ask = async (text: string): Promise<string> => {
+    const c = await connect(`127.0.0.1:${server.port}`);
+    await c.write(text);
+    const got = await c.read(16);
+    c.close();
+    return new TextDecoder().decode(got).toUpperCase();
+  };
+  console.log(await Promise.all([ask("one"), ask("three")]), await served);
+  server.close();
+}
+"#;
+
+/// A program that loads the executor's internals calls the object for the functions it defines:
+/// it checks and compiles fewer, and prints the same.
 #[test]
-fn a_program_with_executor_internals_links_no_executor_object() {
+fn a_program_with_executor_internals_calls_the_object_too() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     fill(dir);
-    let (err, ran) = velt(dir, SIGNAL, &[], &[]);
-    assert_eq!(text(&ran.stdout), "true\n");
-    assert!(!linked(&err), "{err}");
+    for (src, out) in [(SIGNAL, "true\n"), (SERVER, "[ 'ONE', 'THREE' ] 8\n")] {
+        let (err, ran) = velt(dir, src, &[], &[OFF]);
+        assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
+        let without = functions(&err);
+        let (err, ran) = velt(dir, src, &[], &[]);
+        assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
+        assert_eq!(linked(&err), SHARES, "{err}");
+        if SHARES {
+            let with = functions(&err);
+            assert!(
+                with * 10 < without * 7,
+                "{with} functions, {without} without"
+            );
+        }
+    }
+}
+
+/// What std tells by an address or decides from a function's body holds with the object: a caught
+/// panic unwinds the program's frames, a constant that `Date.now()` initializes is not there
+/// before its line ran, and an error made without a message reads its class's getter.
+#[test]
+fn what_the_program_decides_is_as_without_the_object() {
+    const CAUGHT: &str = r#"import { catchPanic } from "velt/task";
+
+class Late extends Error {
+  override get message(): string {
+    return "from the getter";
+  }
+}
+
+async function main() {
+  const e: any = new Late();
+  console.log(`${e.message}`);
+  try {
+    await catchPanic(async () => {
+      const xs: number[] = [];
+      console.log(xs[2] + 1);
+    });
+  } catch (e) {
+    console.log("after");
+  }
+}
+"#;
+    const EARLY: &str = r#"function early(): boolean {
+  return AT > 0;
+}
+
+console.log("before");
+const was = early();
+const AT = Date.now();
+console.log(was, early());
+"#;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let cases = [
+        (CAUGHT, "from the getter\nafter\n", 0),
+        (EARLY, "before\n", 1),
+    ];
+    for (src, out, code) in cases {
+        let (_, off) = velt(dir, src, &[], &[OFF]);
+        let (err, on) = velt(dir, src, &[], &[]);
+        assert_eq!(text(&on.stdout), out, "{}", text(&on.stderr));
+        assert_eq!(text(&off.stdout), out);
+        assert_eq!(text(&on.stderr), text(&off.stderr));
+        assert_eq!(
+            (on.status.code(), off.status.code()),
+            (Some(code), Some(code))
+        );
+        assert_eq!(linked(&err), SHARES, "{err}");
+    }
 }
 
 /// What ends the program goes through the object too: the report of an uncaught error, what was
@@ -257,11 +363,11 @@ fn an_uncaught_error_is_reported_as_without_the_object() {
 }
 
 /// A program that gives C a callback and has no async code reaches the executor by hook alone: it
-/// links the object and the ones that calls. One that then reads a file on the blocking pool,
-/// whose module is the executor's own, is checked again and compiles the executor.
+/// links the object and the ones that calls. So does one that then reads a file on the blocking
+/// pool, whose module is the executor's own.
 #[cfg(unix)]
 #[test]
-fn a_program_with_a_c_callback_links_the_object_unless_it_loads_the_executor() {
+fn a_program_with_a_c_callback_links_the_object() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     std::fs::write(dir.join("package.velt"), C_PACKAGE).unwrap();
@@ -288,7 +394,8 @@ fn a_program_with_a_c_callback_links_the_object_unless_it_loads_the_executor() {
          onThread();\n  const text = await readFile(\"a.velt\");\n  \
          console.log(calls, text.length > 0);\n}}\n"
     );
-    let (_, ran) = velt(dir, &reads, &[], &[]);
+    let (err, ran) = velt(dir, &reads, &[], &[]);
+    assert!(linked(&err), "{err}");
     assert_eq!(
         text(&ran.stdout),
         "called\n1 true\n",

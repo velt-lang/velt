@@ -44,6 +44,8 @@ pub(super) struct Cx<'h> {
     /// The build may link the executor's prebuilt object (`LowerOptions::executor_object`, and
     /// every WebAssembly build).
     pub(super) executor_object: bool,
+    /// Lower the entries of std's prebuilt object (`LowerOptions::entries`).
+    pub(super) entries: bool,
     /// Lower std's allocator hooks with the first allocator call of each kind (`heap_hooks`).
     pub(super) heap_hooks: bool,
     /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).

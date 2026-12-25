@@ -151,6 +151,7 @@ mod deferred_versions;
 mod dispatch;
 mod disposes;
 mod drops;
+pub(crate) mod entries;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;

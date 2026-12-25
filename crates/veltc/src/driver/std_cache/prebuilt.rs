@@ -131,6 +131,8 @@ pub(crate) struct Finder {
     heap: ObjectHeap,
     /// A release build.
     release: bool,
+    /// The entries of the executor's object beside its hooks ([`Finder::entry`]).
+    entries: std::sync::OnceLock<std::collections::HashSet<String>>,
 }
 
 impl Finder {
@@ -208,6 +210,7 @@ impl Finder {
             debug_runtime,
             heap,
             release: opts.release,
+            entries: Default::default(),
         })
     }
 
@@ -249,6 +252,52 @@ impl Finder {
             found.ok()
         });
         found.is_some()
+    }
+
+    /// Does the executor's object define the plain function of std named `name`
+    /// (`velt_sema::entries`), and does it take its callers' sites? Natively only.
+    pub(crate) fn entry(&self, name: &str) -> Option<bool> {
+        let wasm = velt_codegen_llvm::is_wasm(&self.target);
+        let (first, _) = prebuilt::of_module(prebuilt::EXECUTOR).next()?;
+        if wasm || !self.linked(first) {
+            return None;
+        }
+        // The objects it calls, which the link adds with it.
+        let theirs = prebuilt::calls_objects(prebuilt::EXECUTOR, wasm);
+        let there =
+            |o: &&'static str| (prebuilt::of_module(o).next()).is_some_and(|(i, _)| self.linked(i));
+        if !theirs.iter().all(there) {
+            return None;
+        }
+        let symbols = self.entries.get_or_init(|| {
+            let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            let found = seen.get(prebuilt::EXECUTOR).and_then(|f| f.as_ref());
+            found.map_or_else(Default::default, |f| {
+                (f.entries.iter())
+                    .filter_map(|l| l.split(' ').next()?.strip_prefix(entries::PREFIX))
+                    .map(str::to_string)
+                    .collect()
+            })
+        });
+        let own = velt_vir::mangle::mangle(name);
+        match symbols.contains(&format!("{own}_LA")) {
+            true => Some(true),
+            false => symbols.contains(&own).then_some(false),
+        }
+    }
+
+    /// The facts of a program the executor's object notes, once [`Finder::entry`] found it.
+    pub(crate) fn entry_facts(&self) -> Vec<String> {
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let found = seen.get(prebuilt::EXECUTOR).and_then(|f| f.as_ref());
+        (found.iter())
+            .flat_map(|f| {
+                f.entries
+                    .iter()
+                    .filter_map(|l| l.strip_prefix(entries::FACT))
+            })
+            .map(str::to_string)
+            .collect()
     }
 
     /// The lookup key of module `module_entry`.
@@ -616,6 +665,10 @@ pub(crate) fn linked_objects(
 ) -> Result<Linked, String> {
     let mut linked = Linked::default();
     let calls = |object: &str| {
+        let entry = |f: &vir::Function| f.symbol.starts_with(entries::PREFIX);
+        if object == prebuilt::EXECUTOR && program.funcs.iter().any(entry) {
+            return true;
+        }
         (prebuilt::of_object(object, wasm, true)).any(|(_, h)| {
             let symbol = prebuilt::symbol(h);
             program.externs.iter().any(|e| e.symbol == symbol)
@@ -628,7 +681,7 @@ pub(crate) fn linked_objects(
         .copied()
         .collect();
     for (module_entry, f) in found {
-        let mut called = theirs.contains(module_entry);
+        let mut called = theirs.contains(module_entry) || calls(module_entry);
         // A JS host's turns too: a program calls them only on one (`prebuilt::HOST_MODULES`).
         for (_, h) in prebuilt::of_object(module_entry, wasm, true) {
             let symbol = prebuilt::symbol(h);
@@ -694,6 +747,15 @@ pub(in crate::driver) fn link(
     {
         return Err(BuildError::Ice(format!(
             "ICE: the prebuilt objects call `{missing}`, which the program does not export"
+        )));
+    }
+    // The start-up check runs before anything knows the CPU, which the object needs.
+    if let Some(f) =
+        (program.funcs.iter()).find(|f| f.baseline && f.symbol.starts_with(entries::PREFIX))
+    {
+        return Err(BuildError::Ice(format!(
+            "ICE: the start-up check of the CPU calls `{}` of a prebuilt object",
+            f.symbol
         )));
     }
     define_statics(program, &linked.statics);
@@ -763,6 +825,9 @@ pub(crate) use jit::{library_files, link_library, say_link, SAY};
 #[path = "prebuilt_defines.rs"]
 mod defines;
 use defines::{define_statics, define_tls, shares_thread_locals};
+
+#[path = "prebuilt_entries.rs"]
+pub(super) mod entries;
 
 #[path = "prebuilt_manifest.rs"]
 mod manifest;

@@ -397,6 +397,7 @@ fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
 /// Check `def`'s body now unless it is already checked or being checked. A body whose
 /// inferred return type was needed before it was known is checked again (`body::recursion`).
 pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
+    crate::entries::take(cx, def);
     let f = cx.fn_info(def);
     if f.state != BodyState::Unchecked {
         return;
