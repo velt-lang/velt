@@ -4,6 +4,7 @@ interface Page {
   body: Generator<string>;
   n: number;
 }
+
 interface Book {
   page: Page;
   title: string;
