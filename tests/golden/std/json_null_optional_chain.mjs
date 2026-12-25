@@ -60,6 +60,14 @@ for (const n of names) {
   }
 }
 
+function text(v) {
+  return `${v == null} ${v ?? "none"} ${v?.toString() ?? "skipped"}`;
+}
+const textOrNull = text;
+const asserted = doc.get("nil");
+console.log(text(asserted), text("s"), text(doc.get("zero")));
+console.log(textOrNull(asserted), textOrNull(null), textOrNull("s"), textOrNull(doc.get("no")));
+
 console.log(doc.get("o")?.get("k")?.get("n")?.asNumber());
 console.log(doc.get("o")?.get("k")?.get(key("nil"))?.get(key("not asked"))?.asNumber());
 console.log(doc.get("nil")?.get(key("nor this"))?.get("n") === undefined, asked.join());

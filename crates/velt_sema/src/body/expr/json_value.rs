@@ -96,10 +96,10 @@ impl FnCx<'_, '_> {
         Ok(self.negated(holds, !is_eq, span))
     }
 
-    /// The left side `h` of `??`, or the object of `?.`: a `JsonValue`, or a nullable one, that holds `null` is `null`.
+    /// The left side `h` of `??`, or the object of `?.`: a `JsonValue`, a nullable one or a union's
+    /// that holds `null` is `null`.
     pub(super) fn json_value_or_null(&mut self, h: hir::Expr) -> hir::Expr {
-        let core = self.cx.ty.core(h.ty).unwrap_or(h.ty);
-        if !self.is_json_valued(core) {
+        if !self.json_valued(h.ty) {
             return h;
         }
         let (from, span) = (h.ty, h.span);
@@ -135,6 +135,30 @@ impl FnCx<'_, '_> {
             span,
         };
         self.mk(H::Block(block), to, span)
+    }
+
+    /// The object `s` of a link `?.` of the chain at `span`: `null` where `== null` is true, for a
+    /// `JsonValue` that holds JSON's too.
+    pub(super) fn json_chain_object(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
+        if self.cx.ty.nothing_of(s.ty).is_none() && self.json_valued(s.ty) {
+            self.f.json_chains.push(span);
+        }
+        self.json_value_or_null(s)
+    }
+
+    /// `v?.m()` with `v` a `JsonValue` where a type without `undefined` is expected: says that JSON's
+    /// `null` is why. False when `found` is no such chain.
+    pub(super) fn json_chain_error(&mut self, expected: TyId, found: &hir::Expr) -> bool {
+        if !self.f.json_chains.contains(&found.span) {
+            return false;
+        }
+        let (e, f) = (self.cx.display(expected), self.cx.display(found.ty));
+        self.cx.error(
+            velt_common::Diagnostic::error("mismatched types", found.span)
+                .with_note(format!("expected {e}, found {f}"))
+                .with_note("a `JsonValue` may hold JSON's `null`, and `?.` gives `undefined` for it; write `v.m()` where the value answers for itself, or a default: `v?.m() ?? …`"),
+        );
+        true
     }
 
     /// The operands of `op`, a `JsonValue` as its `any`. Text (`"v: " + v`) is the value's as it is.

@@ -39,6 +39,18 @@ for (const n of names) {
   }
 }
 
+// One of a union's members.
+function text(v: JsonValue | string): string {
+  return `${v == null} ${v ?? "none"} ${v?.toString() ?? "skipped"}`;
+}
+
+function textOrNull(v: JsonValue | string | null): string {
+  return `${v == null} ${v ?? "none"} ${v?.toString() ?? "skipped"}`;
+}
+const asserted = doc.get("nil")!;
+console.log(text(asserted), text("s"), text(doc.get("zero")!));
+console.log(textOrNull(asserted), textOrNull(null), textOrNull("s"), textOrNull(doc.get("no")));
+
 // In a chain, and what a skipped link's arguments do.
 console.log(doc.get("o")?.get("k")?.get("n")?.asNumber());
 console.log(doc.get("o")?.get("k")?.get(key("nil"))?.get(key("not asked"))?.asNumber());

@@ -10,6 +10,8 @@ o false false false false read
 l false false false false read
   false false false
 missing true true skipped skipped skipped
+true none skipped false s s false 0 0
+true none skipped true none skipped false s s false false false
 1
 undefined
 true nil
