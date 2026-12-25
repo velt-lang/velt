@@ -1,0 +1,138 @@
+// A value a spawned call changes is no error (#2014) where no path leads from the `spawn` to a use
+// of it, where the variable has another value by then, or where only other fields are read; nor
+// where the two are under conditions of their own, and the program may never do both.
+class C {
+  n = 0;
+  name = "c";
+}
+
+async function work(c: C): Promise<number> {
+  c.n += 1;
+  return c.n;
+}
+
+// Judged where it is called: the task gets the new object.
+async function replaced(c: C): Promise<number> {
+  c = new C();
+  return await spawn(work(c));
+}
+
+async function early(on: boolean): Promise<number> {
+  const c = new C();
+  if (on) {
+    return await spawn(work(c));
+  }
+  return c.n - 1;
+}
+
+async function thrown(on: boolean): Promise<number> {
+  const c = new C();
+  if (on) {
+    const r = await spawn(work(c));
+    throw new Error(`thrown ${r}`);
+  }
+  return c.n;
+}
+
+async function branches(k: string): Promise<number> {
+  const c = new C();
+  switch (k) {
+    case "spawn":
+      return await spawn(work(c));
+    case "ternary":
+      return c.n === 0 ? await spawn(work(c)) : c.n;
+    default:
+      return c.n + 5;
+  }
+}
+
+async function caught(): Promise<number> {
+  const c = new C();
+  try {
+    return await spawn(work(c));
+  } catch (e) {
+    return c.n;
+  } finally {
+    console.log("finally");
+  }
+}
+
+async function leaves(xs: number[]): Promise<number> {
+  const c = new C();
+  outer: for (const x of xs) {
+    for (let i = 0; i < x; i++) {
+      if (i === 2) {
+        console.log("in the loop", await spawn(work(c)));
+        break outer;
+      }
+      c.n += 1;
+    }
+  }
+  while (true) {
+    const own = new C();
+    if (xs.length > 1) {
+      return await spawn(work(own));
+    }
+    own.n++;
+  }
+}
+
+async function main(): Promise<void> {
+  let c = new C();
+  console.log(await spawn(work(c)));
+  c = new C();
+  console.log(c.n);
+  for (let i = 0; i < 2; i++) {
+    console.log("turn", i, await spawn(work(c)));
+    c = new C();
+  }
+
+  let r = 0;
+  if (c.n === 0) {
+    r = await spawn(work(c));
+  } else {
+    r = c.n;
+  }
+  console.log(r);
+
+  console.log(await early(true), await early(false));
+  try {
+    console.log(await thrown(false), await thrown(true));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(await branches("spawn"), await branches("ternary"), await branches("other"));
+  console.log(await caught());
+  console.log(await leaves([1, 4]));
+
+  // Another field, and the changed one written before it is read.
+  const o = new C();
+  console.log(await spawn(work(o)), o.name);
+  o.n = 7;
+  console.log(o.n);
+
+  // The first value, which another name still has.
+  let v = new C();
+  const first = v;
+  v = new C();
+  console.log(await spawn(work(v)), first.n);
+
+  // One of the two only.
+  const either = new C();
+  if (r === 1) {
+    console.log(await spawn(work(either)));
+  }
+  if (r !== 1) {
+    console.log(either.n);
+  }
+
+  // Called where nothing reads it after.
+  const kept = new C();
+  const go = (): Promise<number> => spawn(work(kept));
+  console.log(kept.n, await go());
+
+  const given = new C();
+  console.log(await replaced(given), given.n);
+}
+
+main();
