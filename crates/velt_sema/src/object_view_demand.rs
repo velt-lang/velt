@@ -29,6 +29,10 @@ pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
 pub(crate) struct Views {
     /// The object types dynamic values are cast to (`FnCx::note_view_cast`).
     pub targets: Vec<TyId>,
+    /// The type of the value of each such cast (`c as unknown as Marked` of a `c: Ctx`) with the
+    /// type it is cast to; `None`: known only at run time. Only these make a view that adds a
+    /// field (`Ctx::cast_makes`).
+    pub casts_from: Vec<(Option<TyId>, TyId)>,
     /// The object types among the members of the unions dynamic values are cast to. A cast to a
     /// union tests its value first and copies the member: a pair is a view only where the program
     /// could tell the copy (`Ctx::member_pairs`).
@@ -103,8 +107,17 @@ pub(crate) struct Views {
     pub getters: Vec<DefId>,
     /// The pairs (object type, view type) a view works for (`Ctx::accepted_views`).
     pub accepted: Vec<(TyId, TyId)>,
+    /// The object types among them that a write through a view adds a field to, which keep the
+    /// keys their type lacks (`crate::extra_keys`, #5791).
+    pub extended: Vec<TyId>,
+    /// A round before found one (`Assumed::view_extends`): the hooks that keep such keys are
+    /// demanded.
+    pub extends: bool,
     /// The classes whose instances are converted to `any`.
     pub classes: Vec<TyId>,
+    /// The program's interfaces whose values are converted to `any`: the objects are of the object
+    /// types that implement one (`Ctx::iface_objects`).
+    pub ifaces: Vec<TyId>,
     /// The types the program calls `Object.freeze` at.
     pub frozen: Vec<TyId>,
     /// The types of the values the program spreads (`{ ...x }`, a rest pattern,
@@ -131,8 +144,13 @@ impl Views {
         self.literal_casts.contains(&h.span)
     }
 
-    /// What lowering makes views of; `strings`: `Ctx::string_sites`.
-    pub(crate) fn into_program(mut self, strings: Vec<Span>) -> hir::ObjectViews {
+    /// What lowering makes views of; `extended`: `extra_keys::extended`, `strings`:
+    /// `Ctx::string_sites`.
+    pub(crate) fn into_program(
+        mut self,
+        extended: Vec<DefId>,
+        strings: Vec<Span>,
+    ) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
         if self.accepted.is_empty() {
@@ -151,6 +169,7 @@ impl Views {
             pairs: self.accepted,
             casts: self.casts,
             getters: self.getters,
+            extended,
             anywhere: self.literals_anywhere,
             strings,
         }
@@ -169,7 +188,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, given, fills, stopped, no_fills, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, assigned }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, ifaces, frozen, spreads, assigned }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -231,6 +250,7 @@ impl Ctx<'_> {
     /// (`Ctx::views_changed`).
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
+        self.object_impls.views.extends = assumed.view_extends && !assumed.no_views;
         self.object_impls.views.no_fills = assumed.no_fills;
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
@@ -483,6 +503,14 @@ impl FnCx<'_, '_> {
             Target::Cast => self.cx.note_view_target(h.ty),
             Target::Member => self.cx.note_member_target(core),
             Target::Given => return self.cx.note_given_target(core, value.span),
+        }
+        let from = match &value.kind {
+            H::ToDyn { expr, .. } => self.cx.cast_source(expr.ty),
+            _ => None,
+        };
+        let casts = &mut self.cx.object_impls.views.casts_from;
+        if !casts.contains(&(from, core)) {
+            casts.push((from, core));
         }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).

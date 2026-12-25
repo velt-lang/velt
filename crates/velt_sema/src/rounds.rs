@@ -99,7 +99,7 @@ fn run_from<'m>(
     // A check with sharing may grow the sets too: the checks after it share as well.
     let (mut rounds, mut held) = (0, true);
     // The round that takes views of objects found too late, once taken (`late_views_round`).
-    let mut late_views = false;
+    let mut late_views = 0;
     // What the first check with errors reported, and what the ones after it are to assume.
     let mut before_kept = None;
     // Why the errors of calls through `any` were not followed everywhere any more, and the first
@@ -463,17 +463,18 @@ fn of_value_types(message: &str) -> bool {
     !message.starts_with("cannot find ") && !message.contains("not supported yet")
 }
 
-/// The round that takes views of objects found too late (`Ctx::views_changed`): one per check,
-/// since every round after it assumes them (`Ctx::assume_views`). A second means a round didn't
-/// take them, and each round would find them again without end, growing as it goes: an internal
-/// error instead.
-fn late_views_round(taken: bool) -> bool {
+/// The rounds that take views of objects found too late (`Ctx::views_changed`), `taken` so far:
+/// two per check at most, one for the views and one for fields they add to their objects
+/// (`Assumed::view_extends`), since every round after them assumes both (`Ctx::assume_views`).
+/// A third means a round didn't take them, and each round would find them again without end,
+/// growing as it goes: an internal error instead.
+fn late_views_round(taken: u32) -> u32 {
     assert!(
-        !taken,
-        "ICE: views of objects found too late a second time: a round didn't take them \
+        taken < 2,
+        "ICE: views of objects found too late a third time: a round didn't take them \
          (`Ctx::assume_views`)"
     );
-    true
+    taken + 1
 }
 
 /// Starts a round with what the rounds before found, also one of the app's stage, which starts
@@ -506,13 +507,13 @@ mod tests {
     use super::late_views_round;
 
     #[test]
-    fn the_first_late_views_round_is_taken() {
-        assert!(late_views_round(false));
+    fn the_first_two_late_views_rounds_are_taken() {
+        assert_eq!(late_views_round(late_views_round(0)), 2);
     }
 
     #[test]
-    #[should_panic(expected = "ICE: views of objects found too late a second time")]
-    fn a_second_late_views_round_is_an_internal_error() {
-        late_views_round(true);
+    #[should_panic(expected = "ICE: views of objects found too late a third time")]
+    fn a_third_late_views_round_is_an_internal_error() {
+        late_views_round(2);
     }
 }
