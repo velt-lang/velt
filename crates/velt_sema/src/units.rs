@@ -423,8 +423,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.object_copies.trap_proxies = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
-    cx.unit_sums.primitive_classes = cx.classes_declaring("[Symbol.toPrimitive]", None);
-    cx.unit_sums.value_of_classes = cx.classes_declaring("valueOf", None);
+    cx.unit_sums.primitive_classes = cx.classes_declaring(asked::Question::ToPrimitive);
+    cx.unit_sums.value_of_classes = cx.classes_declaring(asked::Question::ValueOf);
     cx.unit_sums.gives_options = crate::names_cause::giving_options(cx);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
     cx.unit_sums.impls = cx.impls.len() as u32;

@@ -8,6 +8,7 @@
 //! trap reads a method its call runs. A program that only calls such methods through `any`
 //! (`o.m(x)`, the slot passes the object) doesn't load it.
 
+use crate::units::asked::Question;
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
@@ -35,7 +36,11 @@ pub(super) fn note_boxed(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
 fn generic(cx: &mut Ctx) {
     let mut names = vec![];
     let new: Vec<usize> = match cx.lazy.literal_scan_from {
-        0 => cx.own_types().iter().map(|d| d.0 as usize).collect(),
+        0 => cx
+            .types_asked(Question::Pass)
+            .iter()
+            .map(|d| d.0 as usize)
+            .collect(),
         from => (from..cx.info.len()).collect(),
     };
     for i in new {
