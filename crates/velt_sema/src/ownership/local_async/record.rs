@@ -195,6 +195,10 @@ fn shares_a_function(cx: &mut Ctx) -> bool {
         let of = cx.code_answer(d, |k| &k.shares, |cx| shares(cx, d));
         tys.extend(of.iter().flat_map(|t| t.iter()));
     }
+    any_holds_fn(cx, tys)
+}
+
+fn any_holds_fn(cx: &mut Ctx, tys: Vec<TyId>) -> bool {
     let mut seen = FxHashSet::default();
     tys.into_iter().any(|t| may_hold_fn(cx, t, &mut seen))
 }
@@ -211,3 +215,7 @@ fn may_hold_fn(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         k => cx.parts_of(k).into_iter().any(|p| may_hold_fn(cx, p, seen)),
     }
 }
+
+#[cfg(test)]
+#[path = "record_tests.rs"]
+mod tests;
