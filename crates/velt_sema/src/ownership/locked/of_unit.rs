@@ -238,3 +238,7 @@ crate::units::codec::structs! {
     Settled { sum, runs, classes }
     OfUnit { settled, named }
 }
+
+#[cfg(test)]
+#[path = "of_unit_tests.rs"]
+mod tests;
