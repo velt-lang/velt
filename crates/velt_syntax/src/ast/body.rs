@@ -107,6 +107,13 @@ fn asked(name: &str, by: &Location, stop: bool) {
     if stop {
         panic!("ICE: {what}");
     }
+    note_left_out_read(what);
+}
+
+/// Notes `what`, a read of a left-out body, as a released compiler does (public for the test of what a
+/// driver makes of it).
+#[doc(hidden)]
+pub fn note_left_out_read(what: String) {
     let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
     read.get_or_insert(what);
 }
@@ -127,16 +134,13 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        debug_assertions,
-        should_panic(expected = "ICE: the body of `Map.get`")
-    )]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "ICE: the body of `Map.get`, which its unit left out")]
     fn a_left_out_body_is_not_walked() {
         assert!(left_out().stmts.is_empty());
-        #[cfg(not(debug_assertions))]
-        assert!(take_left_out_read().is_some());
     }
 
+    /// The one test here that notes a read: the note is the process's.
     #[test]
     fn a_read_is_noted_once_with_its_place_from_any_thread() {
         let by = Location::caller();
@@ -147,6 +151,12 @@ mod tests {
         let said = take_left_out_read().expect("noted");
         assert!(said.contains("`f`") && said.contains("body.rs"), "{said}");
         assert_eq!(take_left_out_read(), None);
+        // A released compiler goes on with an empty block.
+        #[cfg(not(debug_assertions))]
+        {
+            assert!(left_out().stmts.is_empty());
+            assert!(take_left_out_read().is_some_and(|what| what.contains("`Map.get`")));
+        }
     }
 
     #[test]
