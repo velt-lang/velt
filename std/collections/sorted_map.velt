@@ -94,7 +94,7 @@ export class SortedMap<K extends Comparable<K>, V> {
   }
 
   /** Visits the entries in key order, borrowing them (JS argument order: value, key). */
-  forEach<E>(f: (value: V, key: K) => void throws E) throws E {
+  forEach(f: (value: V, key: K) => void) {
     for (let i: usize = 0; i < this.sortedKeys.length; i++) {
       f(this.vals[i], this.sortedKeys[i]);
     }

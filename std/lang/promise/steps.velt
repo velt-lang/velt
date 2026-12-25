@@ -2,15 +2,16 @@
 // (std/prelude/promise.velt, promise_catch.velt): how a promise settled, a promise a callback
 // returns adopted, and a value a callback gives.
 
+import { Thrown } from "velt/lang/hooks/thrown";
 import { anyIsPromise, holdsDynamic } from "velt/lang/intrinsics";
 
 declare async function velt_sched_microtask(): Promise<void>;
 
-/** How a promise settled (`E`: what it rejects with); the prelude's `PromiseSettledResult`. */
-export type Settled<T, E> = { status: "fulfilled"; value: T } | { status: "rejected"; reason: E };
+/** How a promise settled; the prelude's `PromiseSettledResult` has the reason as a program threw it. */
+export type Settled<T> = { status: "fulfilled"; value: T } | { status: "rejected"; reason: Thrown };
 
 /** How `p` settled, moved out (one step of the task: no tick of its own). */
-export async function settledOf<T, E>(p: Promise<T, E>): Promise<Settled<T, E>> {
+export async function settledOf<T>(p: Promise<T>): Promise<Settled<T>> {
   try {
     return { status: "fulfilled", value: await p };
   } catch (e) {
@@ -23,9 +24,9 @@ export async function settledOf<T, E>(p: Promise<T, E>): Promise<Settled<T, E>> 
  * (the job that calls its `then`) and one after it settles (that `then`'s callback), so the new
  * promise settles when Node's would.
  */
-export async function adopted<U, F>(q: Promise<U, F>): Promise<U> throws F {
+export async function adopted<U>(q: Promise<U>): Promise<U> {
   await velt_sched_microtask();
-  const r = await settledOf<U, F>(q);
+  const r = await settledOf<U>(q);
   await velt_sched_microtask();
   if (r.status == "rejected") {
     throw r.reason;

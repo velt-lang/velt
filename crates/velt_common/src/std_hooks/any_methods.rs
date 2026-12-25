@@ -188,8 +188,8 @@ macro_rules! with_any_method_hooks {
             any_num_value_of => lang_hooks_any_methods, "anyNum_valueOf", sig((f64, &[any]) -> any), lowered, method(Num);
             any_bool_to_string => lang_hooks_any_methods, "anyBool_toString", sig((bool, &[any]) -> any), lowered, method(Bool);
             any_bool_value_of => lang_hooks_any_methods, "anyBool_valueOf", sig((bool, &[any]) -> any), lowered, method(Bool);
-            any_promise_to_string => lang_hooks_any_methods, "anyPromise_toString", sig(<A, B>(&Promise(A, B), &[any]) -> any), lowered, method(Promise);
-            any_promise_value_of => lang_hooks_any_methods, "anyPromise_valueOf", sig(<A, B>(move Promise(A, B), &[any]) -> any), lowered, method(Promise);
+            any_promise_to_string => lang_hooks_any_methods, "anyPromise_toString", sig(<A>(&Promise(A, any), &[any]) -> any), lowered, method(Promise);
+            any_promise_value_of => lang_hooks_any_methods, "anyPromise_valueOf", sig(<A>(move Promise(A, any), &[any]) -> any), lowered, method(Promise);
             // any_array_methods.velt: an array's, at its element type.
             any_arr_push => lang_hooks_any_array_methods, "anyArr_push", sig(<A>(&mut [A], &[any]) -> any), lowered, method(Arr);
             any_arr_pop => lang_hooks_any_array_methods, "anyArr_pop", sig(<A>(&mut [A], &[any]) -> any), lowered, method(Arr);

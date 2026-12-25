@@ -141,7 +141,7 @@ export class Set<T> implements Iterable<T>, ReadonlySetLike<T> {
   }
 
   /** Visits the elements in insertion order, borrowing them. */
-  forEach<E>(f: (value: T) => void throws E) throws E {
+  forEach(f: (value: T) => void) {
     this.items.forEach((_present, key) => {
       f(key);
     });

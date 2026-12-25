@@ -242,11 +242,11 @@ export const INLINE_PANICKED: u8 = 1;
  * goes through this worker's catch arguments, which nothing reads between a `take` and a
  * catching poll; returning it makes it the function's own, so the caller's isn't shared.
  */
-export function inlineNode<T, E>(p: Promise<T, E>): Promise<T, E> {
+export function inlineNode<T>(p: Promise<T>): Promise<T> {
   const at = t.exec() + nc.E_CATCH_ARGS;
   // SAFETY: two words of this worker's, free here; `p` is taken back at once.
   unsafe {
-    slotStore<Promise<T, E>>(at, p);
+    slotStore<Promise<T>>(at, p);
   }
   const f = m.ld(at);
   let h: usize = 0;
@@ -260,7 +260,7 @@ export function inlineNode<T, E>(p: Promise<T, E>): Promise<T, E> {
   }
   m.st(at + 8, h);
   // SAFETY: the promise stored there just now.
-  return unsafe { slotTake<Promise<T, E>>(at) };
+  return unsafe { slotTake<Promise<T>>(at) };
 }
 
 /** The handle `inlineNode` left: 0 when `catchPanic` doesn't poll the body itself. */
