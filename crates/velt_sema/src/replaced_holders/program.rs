@@ -99,8 +99,19 @@ pub(super) struct Program {
     pub(super) shared: FxHashSet<TyId>,
     /// The code that runs without a call ([`Implicit`]).
     pub(super) im: Implicit,
+    /// What a type parameter or a function value may reach ([`Implicit::open`]), once asked for.
+    pub(super) open: std::cell::OnceCell<Reach>,
     /// How deep each type asked about is nested ([`Program::nesting`]).
     pub(super) nesting: std::cell::RefCell<FxHashMap<TyId, u32>>,
+}
+
+/// What one search ([`Program::may_assign`]) asked for the hooks of ([`Program::hooks_of`]): the
+/// types, with whether of a drop, and whether of all that a type parameter may be (of glue, of a
+/// drop).
+#[derive(Default)]
+struct Hooks {
+    types: FxHashSet<(TyId, bool)>,
+    open: [bool; 2],
 }
 
 impl Program {
@@ -175,7 +186,8 @@ impl Program {
         let mut work: Vec<(&Effects, Option<Vec<TyId>>)> = vec![(rhs, None)];
         let mut values = false;
         let mut names: FxHashSet<Option<String>> = FxHashSet::default();
-        let (mut resumed, mut open): (bool, Option<Reach>) = (false, None);
+        let mut resumed = false;
+        let mut hooks = Hooks::default();
         while let Some((fx, frame)) = work.pop() {
             if self.hits(cx, fx, &frame, tys) {
                 return May::Yes;
@@ -184,9 +196,8 @@ impl Program {
             // The hooks glue and drops call, and the generator bodies a resume runs.
             for (set, dispose) in [(&fx.drops, true), (&fx.glue, false)] {
                 for &t in set {
-                    let args = self.type_args_all(cx);
-                    let r = self.im.resolve(cx, t, &frame, args, &mut open);
-                    next.extend(self.im.hooks_of(&r, dispose).into_iter().map(|d| (d, None)));
+                    let found = self.hooks_of(cx, (t, dispose), &frame, &mut hooks);
+                    next.extend(found.into_iter().map(|d| (d, None)));
                 }
             }
             if fx.resumes && !resumed {
@@ -233,6 +244,32 @@ impl Program {
             }
         }
         May::No
+    }
+
+    /// The hooks a value of type `t` may run in a function run with type arguments `frame`, but
+    /// for those `asked` gave already: each runs whatever it may run once per search.
+    fn hooks_of(
+        &self,
+        cx: &mut Ctx,
+        (t, dispose): (TyId, bool),
+        frame: &Option<Vec<TyId>>,
+        asked: &mut Hooks,
+    ) -> Vec<DefId> {
+        let t = match frame {
+            Some(f) if !f.is_empty() => cx.subst(t, f),
+            _ => t,
+        };
+        if !asked.types.insert((t, dispose)) {
+            return vec![];
+        }
+        let r = self.im.reach(cx, t);
+        let mut out = self.im.hooks_of(&r, dispose);
+        // A type parameter or a function value: of every type it may stand for or capture.
+        if self.im.is_open(&r) && !std::mem::replace(&mut asked.open[dispose as usize], true) {
+            let all = (self.open).get_or_init(|| self.im.open(cx, self.type_args_all(cx)));
+            out.extend(self.im.hooks_of(all, dispose));
+        }
+        out
     }
 
     /// Every type the program passes as a type argument ([`type_args_closure`]).
