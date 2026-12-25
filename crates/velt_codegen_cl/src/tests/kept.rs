@@ -420,3 +420,113 @@ fn a_damaged_function_is_refused() {
     }
     assert!(damaged > 200, "{damaged}");
 }
+
+/// A kept function's bytes give it back; cut anywhere, longer or changed, they give another one,
+/// which [`Code::check`] and the store's checksum judge, or none, and never a panic.
+#[test]
+fn a_kept_function_goes_through_bytes() {
+    let check = |code: &Code| {
+        let bytes = code.to_bytes().unwrap();
+        let read = Code::from_bytes(&bytes).unwrap();
+        assert_eq!(format!("{read:?}"), format!("{code:?}"));
+        for cut in 0..bytes.len() {
+            assert!(Code::from_bytes(&bytes[..cut]).is_none(), "cut at {cut}");
+        }
+        assert!(Code::from_bytes(&[&bytes[..], &[0]].concat()).is_none());
+        for at in 0..bytes.len() {
+            for change in [1, 0x80, 0xff] {
+                let mut other = bytes.clone();
+                other[at] ^= change;
+                if let Some(code) = Code::from_bytes(&other) {
+                    let _ = code.check();
+                }
+            }
+        }
+    };
+    for (target, ..) in TARGETS {
+        for (_, program) in all() {
+            let first = Store::of(&program, BTreeMap::new());
+            emit(&program, target, false, &first);
+            first.made().values().for_each(check);
+        }
+    }
+    check(&every_kind());
+}
+
+/// A `Code` with every kind of part, some of which the test programs don't have.
+fn every_kind() -> Code {
+    let ext = |c_abi| ExternFn {
+        symbol: "c".into(),
+        params: vec![Ty::Ptr, Ty::F64, Ty::V128],
+        ret: Ty::Unit,
+        noreturn: true,
+        host: None,
+        c_decl: Some("a.velt:1:2".into()),
+        variadic: true,
+        c_abi,
+    };
+    let params = vec![
+        CParam::Sret { size: 24, align: 8 },
+        CParam::ByVal {
+            size: 32,
+            align: 16,
+        },
+        CParam::Value,
+    ];
+    let abi = |ret| CAbi {
+        params: params.clone(),
+        ret,
+        fixed: Some(2),
+    };
+    let targets = [
+        CodeTarget::Own(300),
+        CodeTarget::Symbol(1),
+        CodeTarget::Data(2),
+        CodeTarget::Shared(3),
+        CodeTarget::Table(4),
+        CodeTarget::Lib("FloorF64".into()),
+        CodeTarget::Known("CoffTlsIndex".into()),
+    ];
+    let addends = [i64::MIN, i64::MAX, -1, 0, -4, 64, 1];
+    let relocs = (targets.iter().zip(addends)).map(|(target, addend)| crate::CodeReloc {
+        at: u32::MAX,
+        kind: 4,
+        addend,
+        target: target.clone(),
+    });
+    Code {
+        shape: u32::MAX,
+        baseline: true,
+        shapes: vec![7, 0],
+        bytes: vec![0x90; 300],
+        align: 16,
+        relocs: relocs.collect(),
+        symbols: vec!["f".into(), "é".into()],
+        externs: vec![
+            ext(None),
+            ext(Some(abi(CRet::Value))),
+            ext(Some(abi(CRet::Words))),
+        ],
+        tables: vec![vec![0xff, 0], vec![]],
+        unwind: Some(crate::CodeUnwind::WindowsX64(vec![1, 2])),
+        sites: vec![(1, 2)],
+        pad_returns: vec![3],
+        shared: vec![crate::SharedStatic {
+            id: Some(u64::MAX),
+            symbol: None,
+            import: false,
+            c_global: true,
+            bytes: vec![0; 8],
+            align: 8,
+        }],
+        ..Code::default()
+    }
+}
+
+/// What only one program or no native program has isn't written.
+#[test]
+fn what_no_other_program_has_is_not_written() {
+    let mut code = every_kind();
+    code.externs[0].ret = Ty::Agg(AggId(0));
+    assert!(code.to_bytes().is_none());
+}
