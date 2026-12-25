@@ -275,10 +275,6 @@ const KNOWN: &[(&str, Kind)] = &[
     // is known; without them their type takes what others of its shape throw, or an `any`.
     ("golden/lang/tuple_result_infer.velt", Kind::Vir("tuple")),
     ("golden/lang/callable_any_bound.velt", Kind::Vir("T[]")),
-    (
-        "golden/lang/any_held_promises_same.velt",
-        Kind::Vir(" (never) => void }"),
-    ),
     ("golden/lang/in_on_function_from_any.velt", Kind::Vir("_V6nested")),
     // `P = () => Promise<number>`, which an `async` function that throws `E1` is stored into, beside
     // `Q = () => Promise<number, E1>`: with variables `P`'s promise is known to reject with `E1`.
