@@ -129,6 +129,8 @@ pub struct Session {
     pub units_key: Option<u64>,
     /// The functions earlier builds compiled (`kept_fns`).
     pub kept_fns: Option<kept_fns::Build>,
+    /// The thread that leaves this build's for the next ones.
+    pub kept_writing: Option<std::thread::JoinHandle<std::time::Duration>>,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
@@ -587,6 +589,7 @@ fn lower_checked(
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
     on_pipeline_thread(sess, |sess| {
         let built = build_on_current_thread(sess, opts);
+        kept_fns::finish(sess);
         // `velt run` goes on to the program, which holds up no build.
         sess.turn = None;
         built

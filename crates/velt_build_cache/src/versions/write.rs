@@ -1,25 +1,33 @@
 //! Writing a file of versions (format.rs).
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::format::{self, Counts, Header};
 use super::Version;
 use crate::{files, Key};
 
 /// Versions on their way into one file of a scope.
+///
+/// Many versions name the same texts and ask the same questions: whoever has them by number gives
+/// each to the writer once ([`Writer::text`], [`Writer::pair`]) and versions by those numbers
+/// ([`Writer::add_numbered`]).
 #[derive(Default)]
 pub struct Writer {
-    texts: HashMap<Vec<u8>, u32>,
+    texts: FxHashMap<Vec<u8>, u32>,
+    /// A checksum of each text, which stands for it in the versions' identities.
+    text_sums: Vec<[u8; 16]>,
     text_ends: Vec<u32>,
     text_bytes: Vec<u8>,
-    pairs: HashMap<(u32, u32), u32>,
+    pairs: FxHashMap<(u32, u32), u32>,
     pair_list: Vec<(u32, u32)>,
+    pair_sums: Vec<[u8; 16]>,
     /// The versions of each function, by the function's text.
-    functions: HashMap<u32, Vec<Written>>,
-    ids: std::collections::HashSet<[u8; 16]>,
+    functions: FxHashMap<u32, Vec<Written>>,
+    ids: FxHashSet<[u8; 16]>,
     words: Vec<u32>,
     /// The code of the versions, one after the other; empty where whoever writes the file has it
     /// (`add_known`).
@@ -29,6 +37,26 @@ pub struct Writer {
     uses: Vec<([u8; 16], u32)>,
     /// A number no longer fits: nothing is written.
     full: bool,
+}
+
+/// A text a [`Writer`] has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Text(u32);
+
+/// A question with its answer that a [`Writer`] has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Pair(u32);
+
+/// A [`Version`] of one pass, by a [`Writer`]'s numbers.
+#[derive(Clone, Copy, Debug)]
+pub struct Numbered<'a> {
+    pub function: Text,
+    pub asked: &'a [Pair],
+    pub told: &'a [Text],
+    pub calls: &'a [Text],
+    pub signature: Text,
+    pub frame: Option<Text>,
+    pub code: &'a [u8],
 }
 
 struct Written {
@@ -68,35 +96,70 @@ impl Writer {
         &mut self,
         version: &Version,
         used: u32,
-        (sum, len): ([u8; 16], usize),
+        code: ([u8; 16], usize),
     ) -> bool {
-        let id = identity(version);
+        let texts = |w: &mut Writer, all: &[&[u8]]| all.iter().map(|t| w.text(t)).collect();
+        let calls: Vec<Text> = texts(self, &version.calls);
+        let mut passes: Vec<(Vec<Pair>, Vec<Text>)> = vec![];
+        for pass in &version.passes {
+            let pair = |&(q, a): &(&[u8], &[u8])| {
+                let (question, answer) = (self.text(q), self.text(a));
+                self.pair(question, answer)
+            };
+            let asked = pass.asked.iter().map(pair).collect();
+            passes.push((asked, texts(self, &pass.told)));
+        }
+        let passes: Vec<_> = passes.iter().map(|(a, t)| (&a[..], &t[..])).collect();
+        let function = self.text(version.function);
+        let signature = self.text(version.signature);
+        let frame = version.frame.map(|f| self.text(f));
+        self.put(function, &passes, &calls, (signature, frame), (code, used))
+    }
+
+    /// [`Self::add`] of a version by numbers.
+    pub fn add_numbered(&mut self, v: &Numbered) {
+        let code = (format::short_checksum(v.code), v.code.len());
+        let now = crate::minutes(std::time::SystemTime::now());
+        let outside = (v.signature, v.frame);
+        let pass = [(v.asked, v.told)];
+        if self.put(v.function, &pass, v.calls, outside, (code, now)) {
+            self.code.extend_from_slice(v.code);
+        }
+    }
+
+    fn put(
+        &mut self,
+        function: Text,
+        passes: &[(&[Pair], &[Text])],
+        calls: &[Text],
+        (signature, frame): (Text, Option<Text>),
+        ((sum, len), used): (([u8; 16], usize), u32),
+    ) -> bool {
+        let id = self.identity(function, passes);
         if !self.ids.insert(id) {
             return false;
         }
-        let function = self.text(version.function);
         let first = self.words.len();
-        let mut words = vec![self.text(version.signature)];
-        words.push(version.frame.map_or(0, |f| self.text(f).saturating_add(1)));
-        words.push(count(version.calls.len()));
-        words.extend(version.calls.iter().map(|c| self.text(c)));
-        words.push(count(version.passes.len()));
-        for pass in &version.passes {
-            words.push(count(pass.asked.len()));
-            words.extend(pass.asked.iter().map(|&(q, a)| self.pair(q, a)));
-            words.push(count(pass.told.len()));
-            words.extend(pass.told.iter().map(|t| self.text(t)));
+        self.words.push(signature.0);
+        self.words.push(frame.map_or(0, |f| f.0.saturating_add(1)));
+        self.words.push(count(calls.len()));
+        self.words.extend(calls.iter().map(|c| c.0));
+        self.words.push(count(passes.len()));
+        for (asked, told) in passes {
+            self.words.push(count(asked.len()));
+            self.words.extend(asked.iter().map(|p| p.0));
+            self.words.push(count(told.len()));
+            self.words.extend(told.iter().map(|t| t.0));
         }
-        self.words.extend_from_slice(&words);
         let written = Written {
             id,
             sum,
             code: (self.code_len, count(len)),
-            words: (count(first), count(words.len())),
+            words: (count(first), count(self.words.len() - first)),
             used,
         };
         self.code_len += len as u64;
-        self.functions.entry(function).or_default().push(written);
+        self.functions.entry(function.0).or_default().push(written);
         self.full |= [
             self.words.len(),
             self.text_bytes.len(),
@@ -108,29 +171,49 @@ impl Writer {
         true
     }
 
+    /// What makes a version the one it is: the function and what it asked, with the answers.
+    fn identity(&self, function: Text, passes: &[(&[Pair], &[Text])]) -> [u8; 16] {
+        let mut all = Vec::with_capacity(32 + 24 * passes.len());
+        all.extend_from_slice(&self.text_sums[function.0 as usize]);
+        for (asked, _) in passes {
+            all.extend_from_slice(&(asked.len() as u64).to_le_bytes());
+            for pair in *asked {
+                all.extend_from_slice(&self.pair_sums[pair.0 as usize]);
+            }
+        }
+        format::short_checksum(&all)
+    }
+
     /// Note that a version of another file was used at `used` (`Kept::note_uses`).
     pub(super) fn used(&mut self, id: [u8; 16], used: u32) {
         self.uses.push((id, used));
     }
 
-    fn text(&mut self, bytes: &[u8]) -> u32 {
+    /// `bytes`, by number.
+    pub fn text(&mut self, bytes: &[u8]) -> Text {
         if let Some(&n) = self.texts.get(bytes) {
-            return n;
+            return Text(n);
         }
         let n = count(self.text_ends.len());
         self.text_bytes.extend_from_slice(bytes);
         self.text_ends.push(count(self.text_bytes.len()));
+        self.text_sums.push(format::short_checksum(bytes));
         self.texts.insert(bytes.to_vec(), n);
-        n
+        Text(n)
     }
 
-    fn pair(&mut self, question: &[u8], answer: &[u8]) -> u32 {
-        let pair = (self.text(question), self.text(answer));
-        let next = count(self.pair_list.len());
-        *self.pairs.entry(pair).or_insert_with(|| {
-            self.pair_list.push(pair);
-            next
-        })
+    /// The question `question` with its answer, by number.
+    pub fn pair(&mut self, question: Text, answer: Text) -> Pair {
+        let pair = (question.0, answer.0);
+        if let Some(&n) = self.pairs.get(&pair) {
+            return Pair(n);
+        }
+        let n = count(self.pair_list.len());
+        self.pair_list.push(pair);
+        let sums = [question, answer].map(|t| self.text_sums[t.0 as usize]);
+        self.pair_sums.push(format::short_checksum(&sums.concat()));
+        self.pairs.insert(pair, n);
+        Pair(n)
     }
 
     /// The file's header and head. `None` when it is too large for the format.
@@ -235,22 +318,4 @@ pub(super) const EXTENSION: &str = "fnv";
 /// A count in the file; one that doesn't fit is noticed at the end of `add_used`.
 fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
-}
-
-/// What makes a version the one it is: the function and what it asked, with the answers.
-fn identity(version: &Version) -> [u8; 16] {
-    let mut h = blake3::Hasher::new();
-    let mut part = |bytes: &[u8]| {
-        h.update(&(bytes.len() as u64).to_le_bytes());
-        h.update(bytes);
-    };
-    part(version.function);
-    for pass in &version.passes {
-        part(&(pass.asked.len() as u64).to_le_bytes());
-        for (question, answer) in &pass.asked {
-            part(question);
-            part(answer);
-        }
-    }
-    format::first_half(h.finalize().as_bytes())
 }

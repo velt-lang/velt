@@ -364,7 +364,9 @@ impl Cx<'_> {
         if self.has_subclasses(d) && self.enter_ref(w, Node::Below(d, counted)) {
             return self.hierarchy_classes(b, t);
         }
-        let built = b.unwrap_or(&self.boxing).built_classes.whole();
+        // Between functions, or inside an answer; a function that asks it itself isn't kept.
+        let all = crate::lower::record::between();
+        let built = b.unwrap_or(&self.boxing).built_classes.whole(all);
         built.iter().copied().filter(|&c| c == t).collect()
     }
 

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use velt_build_cache::versions::{Answers, Kept, Pass, Step, Version, VersionId, Writer};
+use velt_build_cache::versions::{Answers, Kept, Numbered, Pair, Step, Text, VersionId, Writer};
 use velt_build_cache::{Cache, Key, KeyHasher};
 use velt_codegen_cl::{CacheStats, Code, CodegenOptions, KeptCode};
 use velt_vir::vir::{self, FuncId, StaticId};
@@ -228,13 +228,13 @@ fn hand_on(out: &mut KeptAndMade, inlined: &[(String, Vec<String>)]) {
             .or_default()
             .extend(callees.iter().map(String::as_str));
     }
-    let mut more: Vec<(usize, Option<Vec<(u32, u32)>>)> = vec![];
+    let mut more: Vec<(usize, Option<Vec<u32>>)> = vec![];
     for (caller, callees) in &into {
         let Some(&caller_at) = at.get(caller) else {
             continue;
         };
         let mut asked = out.made[caller_at].asked.clone();
-        let mut has: HashSet<(u32, u32)> = asked.iter().copied().collect();
+        let mut has: HashSet<u32> = asked.iter().copied().collect();
         let mut seen = HashSet::from([*caller]);
         // In the order they were inlined.
         let mut work: Vec<&str> = callees.iter().rev().copied().collect();
@@ -319,7 +319,7 @@ pub(super) fn emit(
     timings: &mut Vec<(&'static str, Duration)>,
 ) -> Option<Result<(Vec<u8>, CacheStats), String>> {
     let l = sess.kept_fns.take()?.lowered?;
-    Some(l.emit(program, opts, timings))
+    Some(l.emit(program, opts, timings, &mut sess.kept_writing))
 }
 
 impl Lowered {
@@ -328,6 +328,7 @@ impl Lowered {
         program: &mut vir::Program,
         opts: &CodegenOptions,
         timings: &mut Vec<(&'static str, Duration)>,
+        writing: &mut Option<std::thread::JoinHandle<Duration>>,
     ) -> Result<(Vec<u8>, CacheStats), String> {
         let start = Instant::now();
         let codes = self.codes(program)?;
@@ -336,17 +337,23 @@ impl Lowered {
         let functions = crate::build_cache::Functions(self.cache);
         let done =
             velt_codegen_cl::emit_object_keeping(program, opts, Some(&functions), &codes, timings)?;
-        let start = Instant::now();
-        let written = self.write(program, &codes);
-        timings.push(("kept code written", start.elapsed()));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!(
-                "velt: {} functions: {} taken, {written} left for later; not kept: {:?} {:?}",
+                "velt: {} functions: {} taken, {} left for later; not kept: {:?} {:?}",
                 program.funcs.len(),
                 codes.has.iter().flatten().count(),
+                lock(&codes.made).len(),
                 self.out.refused,
                 lock(&codes.refused),
             );
+        }
+        let made = std::mem::take(&mut *lock(&codes.made));
+        let made: Vec<_> = (made.into_iter())
+            .map(|(f, code)| (program.funcs[f.0 as usize].symbol.clone(), code))
+            .collect();
+        if !made.is_empty() {
+            // Beside the link (`finish`): the next build needs them, this one doesn't.
+            *writing = Some(std::thread::spawn(move || self.write(made)));
         }
         Ok(done)
     }
@@ -414,33 +421,55 @@ impl Lowered {
         })
     }
 
-    /// Leave the functions made for later builds: how many.
-    fn write(&self, program: &vir::Program, codes: &Codes) -> usize {
+    /// Leave the functions made, by symbol, for later builds: the time it took.
+    fn write(self, made: Vec<(String, Code)>) -> Duration {
+        let start = Instant::now();
         let of: HashMap<&str, _> = (self.out.made.iter())
             .map(|m| (m.symbol.as_str(), m))
             .collect();
-        let text = |n: &u32| self.out.texts[*n as usize].as_slice();
         let mut writer = Writer::new();
-        let mut count = 0;
-        for (func, code) in lock(&codes.made).iter() {
-            let made = of.get(program.funcs[func.0 as usize].symbol.as_str());
-            let (Some(made), Some(bytes)) = (made, code.to_bytes()) else {
+        let texts: Vec<Text> = self.out.texts.iter().map(|t| writer.text(t)).collect();
+        let text = |n: &u32| texts[*n as usize];
+        let pairs: Vec<Pair> = (self.out.pairs.iter())
+            .map(|(q, a)| writer.pair(text(q), text(a)))
+            .collect();
+        for (symbol, code) in &made {
+            let (Some(made), Some(bytes)) = (of.get(symbol.as_str()), code.to_bytes()) else {
                 continue;
             };
-            writer.add(&Version {
-                function: &made.function,
-                passes: vec![Pass {
-                    asked: made.asked.iter().map(|(q, a)| (text(q), text(a))).collect(),
-                    told: made.told.iter().map(text).collect(),
-                }],
-                calls: code.callees().map(|(s, _)| s.as_bytes()).collect(),
-                signature: &made.head,
-                frame: Some(&joined(std::iter::once(&made.frame).chain(&code.tables))),
+            let asked: Vec<Pair> = made.asked.iter().map(|p| pairs[*p as usize]).collect();
+            let told: Vec<Text> = made.told.iter().map(text).collect();
+            let calls: Vec<Text> = (code.callees())
+                .map(|(s, _)| writer.text(s.as_bytes()))
+                .collect();
+            let frame = joined(std::iter::once(&made.frame).chain(&code.tables));
+            let version = Numbered {
+                function: writer.text(&made.function),
+                asked: &asked,
+                told: &told,
+                calls: &calls,
+                signature: writer.text(&made.head),
+                frame: Some(writer.text(&frame)),
                 code: &bytes,
-            });
-            count += 1;
+            };
+            writer.add_numbered(&version);
         }
         self.cache.keep_versions(&self.scope, &writer);
-        count
+        start.elapsed()
+    }
+}
+
+/// Wait for what a build leaves for later ones ([`Lowered::write`]).
+pub(super) fn finish(sess: &mut Session) {
+    let Some(writing) = sess.kept_writing.take() else {
+        return;
+    };
+    let start = Instant::now();
+    let took = writing.join().unwrap_or_default();
+    if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+        eprintln!(
+            "velt: kept functions written in {took:?}, waited for {:?}",
+            start.elapsed()
+        );
     }
 }

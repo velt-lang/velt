@@ -28,7 +28,7 @@ mod tests;
 mod write;
 
 pub use read::{Answers, Codes, Kept, Step, VersionId};
-pub use write::Writer;
+pub use write::{Numbered, Pair, Text, Writer};
 
 /// The build cache's kind for them.
 pub const KIND: &str = "fn-versions";

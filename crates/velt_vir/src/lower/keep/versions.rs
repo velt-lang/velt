@@ -57,6 +57,8 @@ pub struct KeptAndMade {
     pub made: Vec<MadeFunction>,
     /// What [`MadeFunction`]s name by number.
     pub texts: Vec<Vec<u8>>,
+    /// The questions with their answers, by the numbers of their texts.
+    pub pairs: Vec<(u32, u32)>,
     /// The statics that code names by number, by a name that means the same in every program.
     pub statics: Vec<(StaticId, Vec<u8>)>,
     /// Why the others can't be, with how many.
@@ -68,8 +70,8 @@ pub struct MadeFunction {
     pub symbol: String,
     /// What it is built for.
     pub function: Vec<u8>,
-    /// Its questions with their answers, in the order asked.
-    pub asked: Vec<(u32, u32)>,
+    /// Its questions with their answers ([`KeptAndMade::pairs`]), in the order asked.
+    pub asked: Vec<u32>,
     pub told: Vec<u32>,
     /// Its symbol and signature.
     pub head: Vec<u8>,
@@ -296,7 +298,7 @@ impl Keeper {
                 start.elapsed().as_secs_f64() * 1e3,
             );
         }
-        out.texts = texts.all;
+        (out.texts, out.pairs) = (texts.all, texts.pairs);
         out.statics = (self.statics.borrow().iter())
             .map(|(name, id)| (*id, name.clone()))
             .collect();
@@ -342,7 +344,9 @@ impl Keeper {
                 own_names.write(cx, of, &mut question)?;
                 let mut answer = vec![];
                 own_names.write(cx, is, &mut answer)?;
-                Some((texts.add(question), texts.add(answer)))
+                let pair = (texts.add(question), texts.add(answer));
+                texts.pairs.push(pair);
+                Some(texts.pairs.len() as u32 - 1)
             });
             asked.push(pair.ok_or_else(|| {
                 let what = records.questions[q as usize].what;
@@ -382,7 +386,7 @@ impl Keeper {
 /// none.
 struct MarkNames {
     frames: super::frame::Frames,
-    questions: Vec<Option<Option<(u32, u32)>>>,
+    questions: Vec<Option<Option<u32>>>,
     facts: Vec<Option<Option<u32>>>,
 }
 
@@ -390,6 +394,7 @@ struct MarkNames {
 #[derive(Default)]
 struct Texts {
     all: Vec<Vec<u8>>,
+    pairs: Vec<(u32, u32)>,
     by_bytes: FxHashMap<Vec<u8>, u32>,
 }
 
