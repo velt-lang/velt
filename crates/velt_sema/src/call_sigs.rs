@@ -168,32 +168,24 @@ pub(crate) fn rewrite(
     // Each module on its own (`crate::par`), the errors in module order.
     let done = crate::par::map(modules, crate::par::module_weight(modules), |m| {
         let mut diags = vec![];
-        let mut ast = m.ast.clone();
-        if ast.items.iter().any(|i| callable(i, m.is_std)) {
-            let items = std::mem::take(&mut ast.items);
-            ast.items = items
-                .into_iter()
-                .map(|item| match item.kind {
-                    ast::ItemKind::Interface(d) if is_callable(&d, m.is_std) => ast::Item {
-                        kind: ast::ItemKind::TypeAlias(interface_alias(d, item.span, &mut diags)),
-                        ..item
-                    },
-                    _ => item,
-                })
-                .collect();
+        if !m.ast.items.iter().any(|i| callable(i, m.is_std)) {
+            return (m.clone(), diags);
         }
-        let m = SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast,
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        };
+        let items = (m.ast.items.iter())
+            .map(|item| match &item.kind {
+                ast::ItemKind::Interface(d) if is_callable(d, m.is_std) => ast::Item {
+                    kind: ast::ItemKind::TypeAlias(interface_alias(
+                        d.clone(),
+                        item.span,
+                        &mut diags,
+                    )),
+                    exported: item.exported,
+                    span: item.span,
+                },
+                _ => item.clone(),
+            })
+            .collect();
+        let m = m.with_items(items);
         (m, diags)
     });
     let mut diags = vec![];

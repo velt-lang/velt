@@ -90,6 +90,24 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
                 _ => None,
             })
             .collect();
+        // Items without overloads that import none stay as they are.
+        let target = |imp: &ast::Import| match imp.from.is_empty() {
+            true => Some(&local),
+            false => (m.imports.iter())
+                .find(|(spec, _)| *spec == imp.from)
+                .and_then(|(_, path)| sets.get(path)),
+        };
+        let changes = |i: &ast::Item| match &i.kind {
+            ast::ItemKind::Import(imp) => {
+                target(imp).is_some_and(|t| imp.names.iter().any(|n| t.contains_key(&n.name.name)))
+            }
+            _ => has_overloads(i),
+        };
+        if !m.ast.items.iter().any(changes) {
+            out.methods.extend(others);
+            out.modules.push(m.clone());
+            continue;
+        }
         let mut items = vec![];
         for item in &m.ast.items {
             let mut item = item.clone();
@@ -116,15 +134,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
                 ast::ItemKind::Extend(x) => methods(&mut x.methods, None, &classes, &mut out),
                 ast::ItemKind::Interface(d) => crate::iface_overloads::rewrite(d, &mut out),
                 ast::ItemKind::Import(imp) => {
-                    let target = match imp.from.is_empty() {
-                        true => Some(&local),
-                        false => m
-                            .imports
-                            .iter()
-                            .find(|(spec, _)| *spec == imp.from)
-                            .and_then(|(_, path)| sets.get(path)),
-                    };
-                    if let Some(target) = target {
+                    if let Some(target) = target(imp) {
                         add_sig_names(&mut imp.names, target);
                     }
                 }
@@ -136,23 +146,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
             std.extend(out.methods.iter().cloned());
         }
         out.methods.extend(others);
-        out.modules.push(SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: ast::Module {
-                items,
-                span: m.ast.span,
-                jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names: m.ast.fn_names.clone(),
-            },
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
-        });
+        out.modules.push(m.with_items(items));
     }
     Some(out)
 }
@@ -691,7 +685,7 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file: velt_common::FileId(0),
-            ast,
+            ast: ast.into(),
             imports: vec![],
             jsx_runtime: None,
             lazy_bodies: Default::default(),
@@ -716,7 +710,7 @@ mod tests {
     fn std_rewritten(src: Option<&str>) -> String {
         let out = rewrite(&modules(src)).expect("std has overloads");
         let std: Vec<&ast::Module> = (out.modules.iter().filter(|m| m.is_std))
-            .map(|m| &m.ast)
+            .map(|m| &*m.ast)
             .collect();
         format!("{std:?}")
     }
