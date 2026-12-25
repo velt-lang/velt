@@ -288,9 +288,19 @@ impl FnLower<'_, '_> {
         Operand::Copy(proj(&dp, Proj::Deref(vt)))
     }
 
+    /// The program reads a value of type `from` that passed `instanceof` as the class `to`: such a
+    /// class may hold a proxy, as one converted to may (`any_holds_own`). Lowering's own downcasts
+    /// follow a test that no proxy passes.
+    pub(super) fn note_narrowed(&mut self, from: TyId, to: TyId) {
+        let (from, to) = (self.sub(from), self.sub(to));
+        if matches!(self.cx.kind(from), TyKind::Dyn(..)) && self.cx.is_class(to) {
+            self.cx.note_proxy_target(to);
+        }
+    }
+
     /// The table of the dynamic value at `p` (an `any`) narrowed to the class `to`, where it may be
     /// the `Proxy` class's: `instanceof` asks a proxy's target (proxy_union.rs), so what passed it
-    /// may be a proxy, as after a conversion (`any_holds_own`). An interface value's data is a
+    /// may be a proxy. An interface value's data is a
     /// tagged proxy already.
     fn narrowed_table(&mut self, p: &Place, from: TyId, to: TyId) -> Option<Operand> {
         let TyKind::Adt(class, _) = self.cx.kind(to) else {
@@ -299,7 +309,6 @@ impl FnLower<'_, '_> {
         if !self.cx.is_class(to) || self.cx.boxing.proxy_class.get() == Some(class) {
             return None;
         }
-        self.cx.note_proxy_target(to);
         if !self.cx.is_dynamic(from) || !self.cx.proxiable(to) {
             return None;
         }
