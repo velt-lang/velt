@@ -39,8 +39,7 @@ use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, Reloaded, Version, Versions};
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
-    code_at, find_code, others_stay, same_nested_items, same_signature, same_source, signature,
-    Code,
+    check_again, code_at, find_code, others_stay, same_nested_items, same_source, Code,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -743,64 +742,6 @@ fn find_fn(cx: &Ctx, name: &str) -> Result<crate::hir::DefId, String> {
                 && cx.fn_info(d).name == name
         })
         .ok_or_else(|| format!("no function `{name}`"))
-}
-
-/// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
-/// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
-/// order of the first checks, and what they now reach of std walked. `Err` when an edit changes
-/// what other bodies' checks read of its function (`signature`), or makes std code live that the
-/// kept check did not check or load. `Ok`: how many diagnostics the context had before the
-/// bodies were checked again (the edited bodies' own went with their first checks).
-fn check_again(
-    cx: &mut Ctx<'static>,
-    defs: &[DefId],
-    mut swap: impl FnMut(&mut Ctx<'static>, DefId) -> Result<(), String>,
-) -> Result<usize, String> {
-    // The clone checks on this thread: how deep its checks nest is measured from here.
-    cx.stack_base = crate::stack_address();
-    let name = |cx: &Ctx, d: DefId| match cx.global(d) {
-        Some(g) => g.name.clone(),
-        None => cx.fn_info(d).name.clone(),
-    };
-    let mut order: Vec<(usize, DefId)> = vec![];
-    for &d in defs {
-        let at = crate::body::recheck::recorded_at(cx, d);
-        order.push((
-            at.ok_or_else(|| format!("`{}` was not recorded", name(cx, d)))?,
-            d,
-        ));
-    }
-    order.sort_by_key(|&(at, d)| (at, d.0));
-    let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
-    if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
-        return Err(format!("`{}` was not recorded", name(cx, d)));
-    }
-    let from = cx.diags.len();
-    for &(_, d) in &order {
-        swap(cx, d)?;
-    }
-    for &(_, d) in &order {
-        match cx.global(d).is_some() {
-            true => crate::body::ensure_global(cx, d),
-            false => crate::body::ensure_body(cx, d),
-        }
-    }
-    crate::body::recheck::put_back(cx);
-    if let Some(why) = crate::body::recheck::made_otherwise(cx) {
-        return Err(why);
-    }
-    for (d, sig) in before {
-        if !same_signature(cx, d, &sig) {
-            return Err(format!(
-                "the edit changes what other code sees of `{}`: its type, what it returns or throws",
-                name(cx, d)
-            ));
-        }
-    }
-    if crate::body::lazy_std::reach_again(cx, defs) {
-        return Err("the edit reaches std code the kept check did not check or load".into());
-    }
-    Ok(from)
 }
 
 /// The passes after the bodies' check, on a context whose edited bodies were checked again;
