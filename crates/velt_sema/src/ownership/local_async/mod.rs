@@ -75,6 +75,7 @@ mod labels;
 mod leftovers;
 mod memo;
 mod module_installs;
+mod named;
 mod passed;
 mod reach;
 mod readers;
@@ -99,6 +100,7 @@ mod worker_caught;
 mod worker_held;
 mod worker_implicit;
 mod worker_late;
+mod worker_line;
 mod worker_nested;
 mod worker_places;
 mod worker_roots;
@@ -153,8 +155,7 @@ pub(crate) struct ValueInstall {
     pub types: Vec<crate::hir::TyId>,
     /// No function the program installs there is known (`installOnWorkers(new App())`).
     pub object: bool,
-    /// The closure of a package's own that is installed there; `types` are those of what it
-    /// captured.
+    /// The closure of a package's own installed there; `types`: of what it captured.
     pub package: Option<crate::hir::DefId>,
 }
 

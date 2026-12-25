@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId};
 
-use super::holds::Dynamic;
+use super::named::Dynamic;
 
 /// What the walks of one callback remember: whether a function changes its parameter (given
 /// whether the argument may be the captured value itself), and whether one returns new values.
@@ -78,10 +78,10 @@ impl WholeProgram {
         }
     }
 
-    /// What the program converts to dynamic values and back ([`super::holds::dynamic`]).
+    /// What the program converts to dynamic values and back ([`super::named::dynamic`]).
     pub(super) fn dynamic(&self, cx: &Ctx) -> Rc<Dynamic> {
         self.dynamic
-            .get_or_init(|| Rc::new(super::holds::dynamic(cx)))
+            .get_or_init(|| Rc::new(super::named::dynamic(cx)))
             .clone()
     }
 
