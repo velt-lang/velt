@@ -6,17 +6,25 @@ class Bad extends Error {
     super(text);
   }
 }
+
 class A1 extends Bad {}
+
 class B2 extends Bad {}
+
 class C3 extends Bad {}
+
 class D4 extends Bad {}
+
 class E5 extends Error {
   constructor(public parts: string[]) {
     super(parts.join("+"));
   }
 }
+
 class F6 extends RangeError {}
+
 class Zeta extends Error {}
+
 class Alpha extends Error {}
 
 function few(n: number): string {
