@@ -351,6 +351,8 @@ pub(crate) struct Frame {
     /// The tokens of array elements that were tested and may be other elements now
     /// (`moved_elements`).
     pub moved_elements: rustc_hash::FxHashSet<LocalId>,
+    /// What may have changed a tested place since its test (`expr::await_cleared`).
+    pub tested: super::expr::await_cleared::Tested,
     /// The tokens of paths tested through an assertion (`x!.kind`): what the test left is only
     /// asked for where that is needed, as a value that `!` gives has the declared type
     /// (`cast_narrowed`).
@@ -569,6 +571,7 @@ impl Frame {
             literal_binding: None,
             checked_copies: Default::default(),
             moved_elements: Default::default(),
+            tested: Default::default(),
             asserted_paths: Default::default(),
             nullable_paths: Default::default(),
             element_copies: Default::default(),
