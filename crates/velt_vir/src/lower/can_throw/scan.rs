@@ -2,8 +2,8 @@
 //! makes values.
 
 use velt_sema::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Program, StmtKind as S, TyId,
-    TyKind,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic as I, Pat, PatKind, Program,
+    StmtKind as S, TyId, TyKind,
 };
 
 use super::super::frame_envs::children;
@@ -79,7 +79,10 @@ impl<'p> Scan<'p> {
                     self.value(e);
                 }
             }
-            S::LetPat { init, .. } => self.value(init),
+            S::LetPat { pat, init } => {
+                self.pattern(pat);
+                self.value(init);
+            }
             S::Expr(e) => self.value(e),
             S::If { cond, then, els } => {
                 self.value(cond);
@@ -97,7 +100,13 @@ impl<'p> Scan<'p> {
                     self.value(e);
                 }
             }
-            S::ForOf { iter, body, .. } => {
+            S::ForOf {
+                binding,
+                iter,
+                body,
+                ..
+            } => {
+                self.pattern(binding);
                 self.generator(iter.ty);
                 self.value(iter);
                 self.block(body);
@@ -160,9 +169,30 @@ impl<'p> Scan<'p> {
                 self.source(Source::Inits(*def, Some(type_args.clone())));
             }
             E::Call { callee, args } => self.call(callee, args, e.ty),
+            E::Match { arms, .. } => arms.iter().for_each(|a| self.pattern(&a.pat)),
             _ => {}
         }
         children(e, &mut |x| self.value(x));
+    }
+
+    /// A pattern reads the value it takes apart, which may be a proxy.
+    fn pattern(&mut self, p: &Pat) {
+        if self.p.throwing_ops.contains(&p.span) {
+            self.source(Source::Always);
+        }
+        match &p.kind {
+            PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) | PatKind::Or(ps) => {
+                ps.iter().for_each(|p| self.pattern(p));
+            }
+            PatKind::Array { elems, .. } => elems.iter().for_each(|p| self.pattern(p)),
+            PatKind::Adt { fields } => fields.iter().for_each(|(_, p)| self.pattern(p)),
+            PatKind::Some(p) => self.pattern(p),
+            PatKind::Wildcard
+            | PatKind::Binding(..)
+            | PatKind::Lit(_)
+            | PatKind::None
+            | PatKind::InstanceOf(_) => {}
+        }
     }
 
     fn call(&mut self, callee: &Callee, args: &[Expr], ret: TyId) {
