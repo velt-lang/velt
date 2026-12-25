@@ -107,6 +107,7 @@ impl FnCx<'_, '_> {
                 [velt_common::std_hooks::hook_index::any_string_index];
             self.cx.hook_fn(hook, span);
         }
+        self.count_any_read(i, &args, span);
         if i == hir::Intrinsic::AnyGet {
             match args.get(1).map(|k| &k.kind) {
                 Some(H::Lit(hir::Lit::Str(name))) => self.note_named_read(&name.clone()),
@@ -186,7 +187,10 @@ impl FnCx<'_, '_> {
     /// (a function reading a field passed where a function type allows no throw) checks the
     /// program again without them (`Ctx::without_proxy_fields`).
     pub(crate) fn proxy_field_src(&mut self, t: hir::TyId, write: bool, span: Span) {
-        if !self.proxy_errors_count() || !self.program_has_traps() {
+        // A view of an object literal with accessors runs those (`object_view_cast.rs`; #3926).
+        let accessors = self.cx.object_impls.views.literals_taken
+            && (self.program_accessor_throws(false) || self.program_accessor_throws(write));
+        if !self.proxy_errors_count() || !(self.program_has_traps() || accessors) {
             return;
         }
         // A type parameter's value whose field is read (`T extends { name: string }`) may be one

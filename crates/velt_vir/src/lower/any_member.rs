@@ -17,8 +17,8 @@
 //! dropped). The status is `ST_OK` (`*out` written), `ST_UNSUPPORTED` (a member this phase
 //! cannot reach yet), `ST_NOT_FN` (the member is not a function) or `ST_CLASS_CALL` (a class
 //! object called without `new`, its message in `*out`: any_not_fn.rs); the caller turns the
-//! last three into a `TypeError`. A call slot also returns `ST_THREW` (the function threw, its
-//! error boxed in `*out`) in a program whose calls through `any` throw (any_threw.rs). The slots
+//! last three into a `TypeError`. A call slot, and `AnyGet` of a getter, also returns `ST_THREW`
+//! (the function threw, its error boxed in `*out`) in a program whose calls through `any` throw (any_threw.rs). The slots
 //! exist only when `Program::dyn_members` is set.
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
@@ -610,7 +610,12 @@ impl FnLower<'_, '_> {
             "' through `any` is not supported for this value yet (#924)"
         };
         self.uses_this_check(&st, None, true);
-        self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
+        // What a getter threw (any_threw.rs), in the `any` at `out`.
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let threw = proj(&self.operand_place(out, Ty::Ptr), Proj::Deref(avt));
+        let unsupported = ("TypeError: reading '", Some(&key), tail);
+        self.any_status_check(st, unsupported, None, Some((&threw, true)));
         self.proxy_join(done);
     }
 
@@ -631,13 +636,17 @@ impl FnLower<'_, '_> {
                 lw.proxy_get_direct((obj, pty, r), ProxyKey::Num(n), out.clone());
             },
         );
-        let args = vec![data.clone(), i, out];
+        let args = vec![data.clone(), i, out.clone()];
         let st = self.any_slot(
             desc.clone(),
             SLOT_INDEX,
             args,
             vec![Ty::Ptr, Ty::F64, Ty::Ptr],
         );
+        // What a getter named by a number threw (`any_get_str`).
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let threw = proj(&self.operand_place(out, Ty::Ptr), Proj::Deref(avt));
         self.any_status_check(
             st,
             (
@@ -646,7 +655,7 @@ impl FnLower<'_, '_> {
                 "",
             ),
             None,
-            None,
+            Some((&threw, true)),
         );
         self.proxy_join(done);
     }

@@ -116,6 +116,8 @@ impl FnCx<'_, '_> {
             let value = args.remove(0);
             args.insert(0, self.share_if_place(value));
         }
+        // (`anyTrySet` in the hook of a view: its object's setter.)
+        self.count_any_set(i, span);
         let e = self.intrinsic(i, args, ck.ret, span);
         if i == Intrinsic::SpawnHandled {
             self.spawned_promises(&e);
