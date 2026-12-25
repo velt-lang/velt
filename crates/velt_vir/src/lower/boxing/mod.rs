@@ -145,6 +145,10 @@ pub(super) struct Boxing {
     /// and the promise it converts, any_promise_cast.rs): only then does `===` of two `any`s of
     /// different types look for one promise seen through two of them (any_eq.rs).
     pub(super) any_promise_types: Known<bool>,
+    /// The program holds a function with properties as `any` at a type whose call can't be made
+    /// (any_unbox_slow/never_call.rs): only then does `===` of two `any`s of different types look
+    /// for one such function seen through two of them (any_eq.rs).
+    pub(super) any_never_calls: Known<bool>,
     /// The method names called through `any` with a key known at compile time (`""`: a key
     /// known only at run time, which may name any): the built-in methods the `AnyCall` slots
     /// of strings, arrays, numbers and booleans look for (any_builtin.rs).
@@ -161,6 +165,9 @@ pub(super) struct Boxing {
     /// Weak-capable class hierarchies (by root class) and other counted types: their release
     /// tells a weakly held object apart (weak.rs). Empty in a program without weak references.
     weak_roots: Set<DefId>,
+    /// Those of `weak_roots` that a weak map's key or value may be or lead to: the weak core
+    /// follows their references (`RC_GATED`). The others are `WeakRef` and `weak` targets alone.
+    weak_graph_roots: Set<DefId>,
     weak: Set<TyId>,
     /// The cycle-capable blocks (cycles.rs), from the counted types and the facts of the pass
     /// that closed, in a build that asks for them (`ClosedCycles`), so that a pass's code can
@@ -173,6 +180,9 @@ pub(super) struct Boxing {
     /// and the trace glue looks into dynamic values (weak_object.rs). False in every other
     /// program, which compiles as before.
     pub(super) weak_object: Known<bool>,
+
+    /// The program has weak maps (or a weak `object`): the weak core walks trace glue.
+    pub(super) weak_graph: Known<bool>,
     pub(super) dyn_types: Set<TyId>,
     /// The function types values held as `any` have, of those a closure calling one of them looks
     /// for (any_same_fn.rs). Empty in a program where none is held.
@@ -462,8 +472,11 @@ pub(super) struct Facts {
     /// Concrete types a vtable was built for: interface implementors and classes in a
     /// hierarchy (transfers.rs).
     vtable_types: Notes<TyId>,
-    /// Types of weak keys, `WeakRef` targets and weak map values (weak.rs).
+    /// Types of weak keys and weak map values (weak.rs), and of a `WeakRef` target that may be
+    /// a proxy.
     weak_seeds: Notes<TyId>,
+    /// Types of `WeakRef` targets and of `weak` fields and variables (weak.rs).
+    weak_ref_seeds: Notes<TyId>,
     /// `object` is a weak key or a `WeakRef` target.
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
@@ -560,6 +573,8 @@ impl Cx<'_> {
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
             .nth(1)
             .is_some();
+        let held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
+        next.any_never_calls |= held.into_iter().any(|t| self.never_call(t));
         self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());
@@ -718,11 +733,6 @@ impl Cx<'_> {
             TyKind::Adt(d, _) if b.recursive.contains(d) => true,
             _ => b.boxes.contains(&t),
         }
-    }
-
-    /// Is `d` an object type that contains itself (always boxed; its values can form cycles)?
-    pub(super) fn recursive_object(&self, d: DefId) -> bool {
-        self.boxing.recursive.contains(&d)
     }
 
     /// Is `t` an array or object type stored as a counted box (a `Ptr` to its inline value)?

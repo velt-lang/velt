@@ -9,9 +9,10 @@
 // their blocks. After disposes the count is made again, with what those attached to the garbage.
 
 import { addressCall3, addressCallWord, fnAddress } from "velt/lang/intrinsics";
-import { free, ld, ld64, st, st64, vat, vecPop, vlen, vpush, vset, vtruncate } from "./weak_mem";
+import { free, ld, st, vat, vecPop, vlen, vpush, vset, vtruncate } from "./weak_mem";
 import { D_DISPOSE, D_TRACE, descOf } from "./cycles_table";
 import { freeGarbage, inBlock, resurrected } from "./cycles_collect";
+import { pin } from "./cycles_walks";
 import { NEW, ONE, R_MEMBERS, R_SET, R_STACK, lower, note, noteOf } from "./cycles_notes";
 import * as ts from "./cycles_roots";
 
@@ -108,10 +109,7 @@ function visitMember(ctx: u64, child: u64, t: u64): void {
 /** Pins the garbage `dead` (pairs: object, descriptor) from pair `from` on, and runs its disposes. */
 function disposeFrom(dead: usize, from: usize): bool {
   const n = vlen(dead) / 2;
-  for (let j = from; j < n; j++) {
-    const o = vat(dead, j * 2);
-    st64(o - 8, ld64(o - 8) + 1);
-  }
+  pin(dead, from);
   let ran = false;
   for (let j = from; j < n; j++) {
     const glue = ld(vat(dead, j * 2 + 1) + D_DISPOSE);

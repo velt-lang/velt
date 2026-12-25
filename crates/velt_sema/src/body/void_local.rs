@@ -60,7 +60,9 @@ impl FnCx<'_, '_> {
     /// allows. `None` for any other `return`.
     pub(crate) fn undefined_returned(&mut self, e: &ast::Expr, ret: TyId) -> Option<hir::Expr> {
         let undefined = self.cx.ty.undefined();
-        if ret != self.cx.ty.unit || self.trial_type(e) != Some(undefined) {
+        if ret != self.cx.ty.unit
+            || self.trial_type(e) != Some(undefined) && !self.is_awaited_nothing(e)
+        {
             return None;
         }
         let h = self.expr(e, None, Want::Move);

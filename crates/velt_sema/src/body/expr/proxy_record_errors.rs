@@ -69,8 +69,12 @@ impl FnCx<'_, '_> {
                 K::Str | K::Bool | K::Int(_) | K::Float(_) | K::Literal(_)
             )
         });
+        if plain || self.f.catch_depth > 0 {
+            return;
+        }
+        self.json_method_src(targs, span);
         let traps = ["get", "ownKeys", "getOwnPropertyDescriptor"];
-        if plain || self.f.catch_depth > 0 || !self.trap_errors_count(&traps, span) {
+        if !self.trap_errors_count(&traps, span) {
             return;
         }
         self.proxy_src_named(std_key!(proxy_get), span);
@@ -78,8 +82,14 @@ impl FnCx<'_, '_> {
     }
 
     /// Before a call of `Record`'s method `method`, with a string key or none, on a record of
-    /// type `t`: the body throws what the `Proxy` method behind it throws.
+    /// type `t`: the body throws what the `Proxy` method behind it throws, and what a view's
+    /// source refuses.
     pub(super) fn record_trap_src(&mut self, t: TyId, method: &str, span: Span) {
+        self.view_refusal_src(t, method, span);
+        // Of a view of an object with getters: what one throws (velt_vir record_view_caught.rs).
+        if method == std_key!(record_get) && self.record_of_strings(t) {
+            self.count_any_read(hir::Intrinsic::AnyGet, &[], span);
+        }
         if let Some(name) = record_trap_method(method) {
             if self.record_errors_count(t, record_traps(method), span) {
                 self.proxy_src_named(name, span);

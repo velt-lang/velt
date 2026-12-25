@@ -60,6 +60,12 @@ keys! {
     json_inspect => "JSON_INSPECT", "jsonInspect";
     json_write => "JSON_WRITE", "jsonWrite";
     json_from_reader => "JSON_FROM_READER", "jsonFromReader";
+    // JsonValue: what kind of value one holds, a number's (or boolean's) and a string's, and one
+    // of such a value, for conversions to and from `any` (`velt_vir` `any_json_value.rs`).
+    json_kind => "JSON_KIND", "jsonKind";
+    json_number => "JSON_NUMBER", "jsonNumber";
+    json_text => "JSON_TEXT", "jsonText";
+    json_of_primitive => "JSON_OF_PRIMITIVE", "jsonOfPrimitive";
     // Map: what a `for...of` over a map reads (`velt_sema` `for_map.rs`, `velt_vir` `frozen.rs`),
     // what `console.log` calls (`velt_vir` `glue/format_map.rs`).
     map_cursor => "MAP_CURSOR", "mapCursor";
@@ -89,6 +95,7 @@ keys! {
     record_extend => "RECORD_EXTEND", "recordExtend";
     record_extend_from => "RECORD_EXTEND_FROM", "recordExtendFrom";
     record_extend_maybe => "RECORD_EXTEND_MAYBE", "recordExtendMaybe";
+    record_extend_symbols => "RECORD_EXTEND_SYMBOLS", "recordExtendSymbols";
     record_get => "RECORD_GET", "recordGet";
     record_has => "RECORD_HAS", "recordHas";
     record_in_any => "RECORD_IN_ANY", "recordInAny";
@@ -129,8 +136,6 @@ keys! {
     record_descriptor => "RECORD_DESCRIPTOR", "recordDescriptor";
     record_put_sym => "RECORD_PUT_SYM", "recordPutSym";
     // Proxy: what an operation on `any` asks a proxy (`velt_vir` `any_proxy.rs` & co.).
-    proxy_get_getter => "PROXY_GET_GETTER", "proxyGetGetter";
-    proxy_reads_getter => "PROXY_READS_GETTER", "proxyReadsGetter";
     proxy_view => "PROXY_VIEW", "proxyView";
     proxy_is_view => "PROXY_IS_VIEW", "proxyIsView";
     proxy_plain => "PROXY_PLAIN", "proxyPlain";

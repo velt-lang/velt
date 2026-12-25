@@ -1,0 +1,31 @@
+// A text read from a field holds its value while a function out of an array runs `main` again,
+// which writes the field.
+type Item = { name: string };
+
+let count = 0;
+let depth = 0;
+
+function fresh(k: string): string {
+  return k + " text, made while the program runs " + count++;
+}
+
+const xs: Item[] = [{ name: fresh("first") }];
+const again: (() => void)[] = [];
+
+function use(e: Item): void {
+  const { name } = e;
+  if (depth < 2) {
+    again[0]();
+  }
+  fresh("filler");
+  console.log(name);
+}
+
+function main(): void {
+  if (depth === 0) {
+    again.push(main);
+  }
+  depth++;
+  xs[0].name = fresh("main " + depth);
+  use(xs[0]);
+}

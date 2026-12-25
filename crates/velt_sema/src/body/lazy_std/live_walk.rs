@@ -5,7 +5,7 @@ use velt_common::std_hooks::Construct;
 
 use super::{add_walk, constructs, evaluate, kind_bit, sets, Walk};
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, Callee, DefId, ExprKind as E, Intrinsic as I, TyId, TyKind};
 /// Walk the checked code of live definition `d` into `w`; false if it is not checked yet.
 pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
@@ -23,6 +23,11 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
             let text = |t: &hir::HostTy| matches!(t, hir::HostTy::Str | hir::HostTy::Bytes { .. });
             h.params.iter().any(text) || text(&h.ret)
         });
+        // The runtime's declaration, not the executor's own `declare c` of the symbol. Read from
+        // the record: `finalize` makes a declared function's definition only after this walk.
+        w.tasks |= f.kind == FnKind::Extern
+            && f.c.is_none()
+            && velt_common::std_hooks::SCHED_EXTERNS.contains(&f.name.as_str());
     }
     let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
     let noted = &cx.lazy.live.std_noted;
@@ -94,12 +99,6 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 };
                 crate::visit_ref::expr(e, &mut v);
             }
-            true
-        }
-        (Some(hir::Def::ExternFn(x)), _) => {
-            // The runtime's declaration, not the executor's own `declare c` of the symbol.
-            let sched = velt_common::std_hooks::SCHED_EXTERNS.contains(&x.symbol.as_str());
-            w.tasks |= sched && x.c.is_none();
             true
         }
         _ => true,
@@ -298,7 +297,8 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.formats.extend(glued);
         }
         E::Call {
-            callee: Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText)),
+            callee:
+                Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText | I::Uncaught)),
             args,
         } => {
             w.formats.extend(args.iter().map(|a| a.ty));

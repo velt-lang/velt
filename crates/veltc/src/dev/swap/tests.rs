@@ -319,6 +319,38 @@ console.log(s.area() + a.speak());
     }
 }
 
+/// A type the checker made a twin of (`TyTable::twin`: `string[]`, by the array literal that
+/// `firsts` returns) is counted in the next version when the seed names it. The twin was counted
+/// in its place, and lowering the view's helper, shared by shape, with the type uncounted was an
+/// ICE ("a placeholder's kind").
+#[test]
+fn a_seed_counts_a_type_that_has_a_twin() {
+    let source = program(
+        "function firsts(x: any): string[] {
+  const rows = x as string[][];
+  return [rows[0][0]];
+}
+const names: any = [[\"a\", \"b\"], [\"c\"]];",
+        "console.log(firsts(names).join());",
+    );
+    let lower = |seed: velt_vir::CountedSeed| {
+        let mut sess = Session::new();
+        sess.counted_seed = Some(seed);
+        let opts = BuildOptions {
+            input: PathBuf::from("main.velt"),
+            root_source: Some(source.clone()),
+            ..BuildOptions::default()
+        };
+        let p = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+        (p.to_string(), sess.counted_seed.take().expect("a seed"))
+    };
+    let (first, seed) = lower(velt_vir::CountedSeed::default());
+    let (second, again) = lower(seed.clone());
+    assert_eq!(again, seed);
+    let by_content = super::warm_harness::by_content;
+    assert!(by_content(&first) == by_content(&second), "another program");
+}
+
 #[test]
 fn a_dev_build_keeps_its_check_when_asked() {
     let source = program(
