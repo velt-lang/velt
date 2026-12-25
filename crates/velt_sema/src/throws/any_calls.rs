@@ -283,10 +283,15 @@ impl Ctx<'_> {
             if self.fn_sites.any_now.live && Some(m) == self.any_type() {
                 self.fn_sites.any_now.unclear = true;
             }
-            self.fn_sites.found.base_reported.insert(key);
+            if self.fn_sites.found.base_reported.insert(key) {
+                self.say_reported(key, m, "reported without the errors of calls through `any`");
+            }
             return false;
         }
         let reported = self.fn_sites.found.base_reported.contains(&key);
+        if reported && Some(m) == self.any_type() {
+            self.say_reported(key, m, "an error, as an earlier check reported one there");
+        }
         if reported || Some(m) != self.any_type() {
             return false;
         }
@@ -295,6 +300,31 @@ impl Ctx<'_> {
             self.any_calls_off_at.get_or_insert((key, t));
         }
         true
+    }
+
+    /// Prints, with timing on, that the function at `key` throws `m`, and what becomes of it.
+    fn say_reported(&mut self, key: Span, m: TyId, what: &str) {
+        if !crate::timings::on() {
+            return;
+        }
+        let at = |d: &hir::DefId| {
+            let f = self.fn_info(*d);
+            f.span == key || f.name_span == key
+        };
+        let name = (self.unit_fns().iter().find(|d| at(d)))
+            .map_or(String::new(), |d| self.fn_info(*d).name.to_string());
+        let (m, round) = (self.display(m), crate::check_rounds());
+        let grew = self.fn_sites.grew;
+        crate::timings::say(&format!(
+            "round {round}: `{name}` ({}..{}) throws `{m}`: {what}{}",
+            key.lo,
+            key.hi,
+            if grew {
+                " (the sets grow in this round)"
+            } else {
+                ""
+            }
+        ));
     }
 
     /// Can lowering send an `any` that leaves for error type `t` on as a value of `t` when it
@@ -366,6 +396,9 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
             let at = cx.fn_info(d).name_span;
             cx.fn_sites.found.base_reported.insert(at);
             let t = cx.fn_throws(d);
+            if let Some(t) = t {
+                cx.say_reported(at, t, "a method that may not throw");
+            }
             let held = match (t, any) {
                 (Some(t), Some(a)) => t == a || cx.error_members(t).contains(&a),
                 _ => false,
