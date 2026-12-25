@@ -41,17 +41,17 @@ fn a_record_write_throws_only_in_a_program_that_may_view_an_object() {
         velt_sema::check_rounds() - before
     };
     assert_eq!(rounds(SRC), 1);
-    // One that may, as it names `any`: checked with what the write throws, and then without it, for
-    // the `catch` that has no room for it. One found to make a view only once its bodies are
-    // checked takes a round more.
+    // One that may, as it names `any`: the `catch` is read as written, whose field is the one of the
+    // program's own error, and takes no second check. One found to make a view only once its
+    // bodies are checked takes a round more: with what the write throws.
     let named = r#"
 const o: any = { a: "1" };
 console.log(o.a);
 "#;
-    assert_eq!(rounds(&format!("{SRC}{named}")), 2);
+    assert_eq!(rounds(&format!("{SRC}{named}")), 1);
     let found = r#"
 const o = JSON.parse("{\"a\":\"1\"}");
 console.log(Object.keys(o as Record<string, string>).length);
 "#;
-    assert_eq!(rounds(&format!("{SRC}{found}")), 3);
+    assert_eq!(rounds(&format!("{SRC}{found}")), 2);
 }
