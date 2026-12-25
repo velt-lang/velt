@@ -165,6 +165,16 @@ fn a_catch_generated_code_reaches_has_the_program_s_errors() {
     run_by_units(&["lang/proxy_throws_reason_one"]);
 }
 
+/// A function `toJSON` of an object's own, which the walk of the program's code finds, is called.
+#[test]
+fn an_object_s_own_to_json_is_called() {
+    run_by_units(&[
+        "lang/json_own_tojson",
+        "lang/json_own_tojson_getter",
+        "lang/json_own_tojson_throws",
+    ]);
+}
+
 /// std's calls through an interface the program implements reject with what the program's
 /// implementations throw: a `Promise<T, E>` std's unit typed without those is typed again.
 #[test]
