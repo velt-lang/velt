@@ -1,0 +1,38 @@
+// A dispose of cyclic garbage that stores another member in a shared array the program still reaches: the
+// member and what it leads to stay allocated, and their disposes do not run again
+// (docs/internals/design/cycles.md "The collector"). Node runs no dispose for garbage: no Node twin.
+class N {
+  peers: N[] = [];
+  readonly keep: N[];
+  disposed = 0;
+
+  constructor(keep: N[]) {
+    this.keep = keep;
+  }
+
+  [Symbol.dispose](): void {
+    this.disposed++;
+    const all = this.keep;
+    all.push(this.peers[0]);
+  }
+}
+
+function pair(keep: N[]): void {
+  const a = new N(keep);
+  const b = new N(keep);
+  const ps = a.peers;
+  ps.push(b);
+  b.peers.push(a);
+}
+
+function main(): void {
+  console.log("start");
+  const keep: N[] = [];
+  for (let i = 0; i < 20000 && keep.length === 0; i++) {
+    pair(keep);
+  }
+  console.log("kept", keep.length > 0);
+  console.log(keep.every((n) => n.disposed === 1 && n.peers.length === 1 && n.peers[0] !== n));
+}
+
+main();

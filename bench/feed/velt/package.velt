@@ -1,17 +1,17 @@
 import type { Package } from "velt/package";
 
-// The benchmark's Velt server, on the repository's HTTP server package and the sqlite
-// package of velt-lang/db (its C sources build with VELT_NATIVE_FROM_SOURCE=1).
+// The benchmark's Velt server, on the repository's HTTP server package and the
+// `velt/db/sqlite` package of velt-lang/db (its C sources build with VELT_NATIVE_FROM_SOURCE=1).
 export const pkg: Package = {
   name: "feed-bench",
   version: "0.1.0",
   // Packages with native code run with no safety net, so the program lists the ones it trusts.
-  allowNative: [{ name: "sqlite", git: "https://github.com/velt-lang/db" }],
+  allowNative: [{ name: "velt/db/sqlite", git: "https://github.com/velt-lang/db" }],
   dependencies: {
     "http-server": { path: "../../../packages/http-server" },
-    sqlite: {
+    "velt/db/sqlite": {
       git: "https://github.com/velt-lang/db",
-      rev: "53bf44b36df009a14c79a3d7073f48088af50d1e",
+      rev: "0bc367173d2a0242602618732e556b113332d5b4",
       path: "packages/sqlite",
     },
   },

@@ -29,6 +29,10 @@ impl FnLower<'_, '_> {
         let mut keys = vec![];
         let mut default = None;
         for (i, p) in pats.iter().enumerate() {
+            if self.takes_undefined(p, ty) {
+                keys.push(vec![i128::from(self.union_len(ty))]);
+                continue;
+            }
             match self.pat_keys(p, ty, vt) {
                 Some(k) if default.is_none() => keys.push(k),
                 None if catch_all(p) && i + 1 == pats.len() => default = Some(i),

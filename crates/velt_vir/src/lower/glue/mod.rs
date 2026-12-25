@@ -188,6 +188,9 @@ pub(crate) enum Glue {
     AnyNumber,
     AnyHash,
     AnyGet,
+    /// `AnyGet` of a record with string keys, the key one of `Object.prototype`'s names, which that
+    /// one leaves to it (any_named_get.rs).
+    AnyGetNamed,
     AnyIndex,
     AnyCall,
     AnyApply,
@@ -222,6 +225,9 @@ pub(crate) enum Glue {
     /// [`Glue::AnyIface`] as a member of a union told apart by literals: not from an object whose
     /// own field of such a name may hold another value later (any_iface.rs `union_iface`).
     AnyIfaceMember,
+    /// `(code) -> bool`: does the function with that code take another value than the function type
+    /// says (never_seen.rs)?
+    FnTakesValue,
     /// `(data, desc, out) -> bool`: a number of another numeric type in an `any`, converted
     /// (any_number.rs).
     AnyNumeric,
@@ -358,6 +364,7 @@ impl Glue {
             Glue::AnyNumber => "anynumber",
             Glue::AnyHash => "anyhash",
             Glue::AnyGet => "anyget",
+            Glue::AnyGetNamed => "anygetnamed",
             Glue::AnyIndex => "anyindex",
             Glue::AnyCall => "anycall",
             Glue::AnyApply => "anyapply",
@@ -378,6 +385,7 @@ impl Glue {
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
             Glue::AnyIfaceMember => "anyifacemember",
+            Glue::FnTakesValue => "fntakesvalue",
             Glue::FnLength => "fnlength",
             Glue::FnName => "fnname",
             Glue::FnKind => "fnkind",
@@ -468,7 +476,7 @@ impl Glue {
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
             Glue::AnyNumber => (vec![Ptr], F64),
             Glue::AnyHash => (vec![Ptr], U64),
-            Glue::AnyGet => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnyGet | Glue::AnyGetNamed => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnyIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
@@ -489,6 +497,7 @@ impl Glue {
             | Glue::AnyNumeric
             | Glue::AnyNumericFits
             | Glue::AnyNeverCall => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::FnTakesValue => (vec![Ptr], Bool),
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
@@ -576,6 +585,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyGet | Glue::AnyIndex | Glue::AnyCall | Glue::AnyApply => {
                 lw.any_member_glue(g, &args, ty)
             }
+            Glue::AnyGetNamed => lw.any_get_named_body(args[0], args[1], args[2], ty),
             Glue::AnyApplyThis => {
                 lw.push_scope(super::ScopeKind::Block);
                 lw.any_apply_this_body(&args, ty);
@@ -598,6 +608,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
             Glue::AnyIfaceMember => lw.any_iface_body(args[0], args[1], args[2], ty, true),
             Glue::AnyNeverCall => lw.any_never_call_body(args[0], args[1], args[2], ty),
+            Glue::FnTakesValue => lw.fn_takes_value_body(args[0], ty),
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),
@@ -672,9 +683,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if tries.contains(&g) {
             f.inline = vir::Inline::Never;
         }
-        // Run for a proxy alone, out of the code that spreads a plain object (#5711), and for an
-        // object with kept keys alone (#5360).
-        if matches!(g, Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy) {
+        // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object
+        // with kept keys alone (#5360), and for a key named as an inherited member (#6516).
+        if matches!(
+            g,
+            Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy | Glue::AnyGetNamed
+        ) {
             f.inline = vir::Inline::Never;
             f.rare = true;
         }

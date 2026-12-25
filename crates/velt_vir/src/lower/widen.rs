@@ -151,6 +151,16 @@ impl FnLower<'_, '_> {
         let src = self.copy_to_temp(v, vt);
         let dt = self.cx.ty(to);
         let dst = self.temp(dt);
+        // `undefined`, which no member is, stays that in a wider union and in an `any`.
+        let after = match (self.undefined_tag(to), self.cx.is_dynamic(to)) {
+            (Some(tag), _) => self.when_undefined(&Place::local(src), from, |lw| {
+                lw.assign(proj(&Place::local(dst), Proj::Field(0)), Rvalue::Use(tag));
+            }),
+            (None, true) => self.when_undefined(&Place::local(src), from, |lw| {
+                lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &Place::local(dst));
+            }),
+            (None, false) => None,
+        };
         let join = self.new_block();
         self.for_each_member(&Place::local(src), from, |lw, payload, m| {
             let w = lw.widen_error(payload, m, to);
@@ -158,6 +168,7 @@ impl FnLower<'_, '_> {
             lw.goto(join);
         });
         self.switch_to(join);
+        self.unset_join(after);
         Operand::Copy(Place::local(dst))
     }
 
@@ -195,7 +206,7 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
-        self.terminate(crate::vir::Terminator::Unreachable);
+        self.no_member(u);
     }
 }
 

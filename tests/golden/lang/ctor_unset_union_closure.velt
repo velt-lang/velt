@@ -1,0 +1,20 @@
+// A closure that reads a field of a union type (`Box | string`) before the constructor assigns it
+// (#4191): the member it takes out of `undefined` stops the program with a `TypeError`, as in Node,
+// where it printed an empty text. Velt's exit code is 101 where Node's uncaught error exits with 1.
+class Box {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class R {
+  u: Box | string;
+  constructor() {
+    const read = () => (typeof this.u === "string" ? this.u : "box" + this.u.v);
+    console.log(read());
+    this.u = "s";
+  }
+}
+new R();
+console.log("not reached");

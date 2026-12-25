@@ -201,11 +201,15 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
             process,
             fns,
         } = m;
+        // Without the closures: each is compared as a function, and one more or fewer in an edited
+        // body is that body's.
+        let mut declared = h.names(fns.iter().copied());
+        declared.retain(|name| !name.contains("::{closure#"));
         (
             h.ty(*ty),
             h.names(slots.iter().copied()),
             deferred,
-            (process, h.names(fns.iter().copied())),
+            (process, declared),
         )
     });
     // As a set: two stubs may share a name.

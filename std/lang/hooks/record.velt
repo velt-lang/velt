@@ -5,14 +5,17 @@
 // comparisons compare.
 
 import {
+  PROTOTYPE_BASE,
   PROTOTYPE_HAS_KEY,
   PROTOTYPE_SAME_AS,
   RECORD_ENTRIES_OF,
   RECORD_FROM_MAP,
+  RECORD_GET,
   RECORD_HAS,
   RECORD_IS_NULL_PROTO,
 } from "velt/lang/hooks/keys";
 import { recordViewIn, recordViewIs, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
 
 /** `a === b` on prototypes (or `null`, a prototype-less object's). */
 export function prototypeSame(a: ObjectPrototype | null, b: ObjectPrototype | null): bool {
@@ -28,6 +31,11 @@ export function prototypeSame(a: ObjectPrototype | null, b: ObjectPrototype | nu
 /** `key in p` of a prototype `p` for a key known only at run time. */
 export function prototypeIn(key: string, p: ObjectPrototype): bool {
   return p[PROTOTYPE_HAS_KEY](key);
+}
+
+/** `Object.getPrototypeOf(p)` of a prototype `p` held as `any`. */
+export function anyPrototypeBase(p: any): ObjectPrototype | null {
+  return p instanceof ObjectPrototype ? p[PROTOTYPE_BASE]() : null;
 }
 
 /**
@@ -75,6 +83,21 @@ export function recordInMaybeNullProto<V>(key: string, r: Record<string, V>): bo
     return recordViewIn(r, key);
   }
   return r[RECORD_HAS](key) || (!r[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(key));
+}
+
+/**
+ * Is `key`, one of `objectPrototypeKey`'s names, a member `r` inherits: no own key of `r`, which
+ * `Object.create(null)` didn't make (velt_vir any_record.rs)?
+ */
+@cold
+export function recordInherits<V>(r: Record<string, V>, key: string): bool {
+  return !(r[RECORD_HAS](key) || r[RECORD_IS_NULL_PROTO]());
+}
+
+/** The value of `key`, for which `recordInherits` is `false`, held as `any`. */
+@cold
+export function recordOwnGet<V>(r: Record<string, V>, key: string): any {
+  return r[RECORD_GET](key);
 }
 
 /**

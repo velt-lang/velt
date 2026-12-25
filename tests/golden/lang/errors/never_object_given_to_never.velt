@@ -1,0 +1,33 @@
+// A value at another type argument is not one at `never` (TypeScript's TS2322, TS2345). An array
+// without a written type, of an object at `never` and one that isn't, has no one type for the two:
+// not supported yet (#6287).
+interface Cell<T> {
+  get(): T | null;
+  on(f: (v: T) => void): void;
+}
+
+const EMPTY: Cell<never> = {
+  get() {
+    return null;
+  },
+  on(f) {},
+};
+
+function num(v: number): Cell<number> {
+  return {
+    get: () => v,
+    on(f) {
+      f(v);
+    },
+  };
+}
+
+function takes(c: Cell<never>): void {
+  c.get();
+}
+
+const z: Cell<never> = num(5);
+takes(num(6));
+for (const x of [EMPTY, num(7)]) {
+  console.log(x.get());
+}

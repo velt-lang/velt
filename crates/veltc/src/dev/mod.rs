@@ -59,7 +59,7 @@ pub fn dev_command(args: DevArgs) -> ExitCode {
 fn read_files(sess: &crate::driver::Session) -> Vec<handover::ReadFile> {
     let files = sess.sm.files().map(|(_, f)| handover::ReadFile {
         path: f.path.clone(),
-        contents: (!f.is_unread()).then(|| watch::contents_hash(f.text().as_bytes())),
+        contents: (!f.is_unread()).then(|| watch::contents_hash(f.written().as_bytes())),
     });
     files.collect()
 }

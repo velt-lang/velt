@@ -57,36 +57,111 @@ fn on_cycle(cx: &mut Ctx, d: DefId) -> bool {
     false
 }
 
+/// May an object of the object type `d` keep the object it was converted from, as an `any`: for its
+/// extra keys (`extra_keys.rs`), or as a view of it? A type parameter converted to stands for any
+/// object type.
+fn keeps_source(cx: &Ctx, d: DefId) -> bool {
+    let live = &cx.lazy.live;
+    live.present & (Construct::ExtraKeys.bit() | Construct::View.bit()) != 0
+        && cx.adt(d).is_some_and(|a| a.kind != AdtKind::Class)
+        && (live.extra_targets.iter()).any(|&t| match cx.ty.kind(t) {
+            TyKind::Adt(a, _) => *a == d,
+            _ => true,
+        })
+}
+
+/// What the walk of live code demands once it stands still: the hooks of extra keys, and the
+/// collector for what an `any` holds.
+pub(super) fn note_demand(cx: &mut Ctx) {
+    super::extra_keys::note_demand(cx);
+    note_held(cx);
+}
+
+/// Notes the collector where a cycle goes through a dynamic value: one of the classes whose objects
+/// live code puts into an `any`, or a class those lead to, holds an `any` itself, which may hold any
+/// of them, or an object that keeps one ([`keeps_source`]). Asked once the walk of live code stands still, and again when more is put into one.
+fn note_held(cx: &mut Ctx) {
+    let live = &cx.lazy.live;
+    let seen = (
+        (cx.lazy.dyn_held.len(), live.adts.len()),
+        (live.extra_targets.len(), live.present),
+    );
+    if live.present & Construct::Cycles.bit() != 0
+        || live.held_seen == seen
+        || !crate::body::lazy_std::lowers(cx)
+    {
+        return;
+    }
+    cx.lazy.live.held_seen = seen;
+    let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
+    let (mut todo, _) = classes_in(cx, held);
+    let mut met = FxHashSet::default();
+    while let Some(d) = todo.pop() {
+        if !met.insert(d) || tabled(cx, d) {
+            continue;
+        }
+        let (more, dynamic) = held_by(cx, d);
+        if dynamic {
+            cx.lazy.live.present |= Construct::Cycles.bit();
+            return;
+        }
+        todo.extend(more);
+    }
+}
+
+/// Is `d` a class with subclasses, whose objects have a table and are not tracked?
+fn tabled(cx: &Ctx, d: DefId) -> bool {
+    (cx.lazy.subclasses.get(&d)).is_some_and(|s| !s.is_empty())
+}
+
 /// The classes whose objects an object of class `d` may hold by a reference that a collection
-/// follows: those the types of its fields name, through arrays, options, tuples, maps, structs,
-/// unions and type arguments. Not through a function, interface or dynamic value, a promise or a
-/// `shared` value, nor by a `weak` field. None for a class of a hierarchy, whose objects have a
-/// table and are not tracked, nor for one std marks `@acyclic()`.
+/// follows: those the types of its fields name ([`classes_in`]), but for a `weak` field's. None for a
+/// class of a hierarchy, whose objects have a table and are not tracked, nor for one std marks
+/// `@acyclic()`.
 fn held_classes(cx: &Ctx, d: DefId) -> Vec<DefId> {
-    let mut out = vec![];
+    held_by(cx, d).0
+}
+
+/// [`held_classes`], and whether a field may hold a dynamic value.
+fn held_by(cx: &Ctx, d: DefId) -> (Vec<DefId>, bool) {
     let Some(a) = cx.adt(d) else {
-        return out;
+        return (vec![], false);
     };
     if a.base.is_some() || crate::decorators::acyclic::marked(cx, d) {
-        return out;
+        return (vec![], false);
     }
+    classes_in(
+        cx,
+        a.fields.iter().filter(|f| !f.weak).map(|f| f.ty).collect(),
+    )
+}
+
+/// The classes the types `todo` name, through arrays, options, tuples, maps, structs, unions and
+/// type arguments, and whether an `any` or `unknown` is among them, or an object that keeps one. Not through a function or
+/// interface value, a promise or a `shared` value.
+fn classes_in(cx: &Ctx, mut todo: Vec<TyId>) -> (Vec<DefId>, bool) {
+    let (mut out, mut dynamic) = (vec![], false);
     let mut seen = FxHashSet::default();
     let mut parts = FxHashSet::default();
-    let mut todo: Vec<TyId> = a.fields.iter().filter(|f| !f.weak).map(|f| f.ty).collect();
     while let Some(t) = todo.pop() {
         if !seen.insert(t) {
             continue;
         }
         let kind = cx.ty.kind(t);
         match kind {
-            TyKind::FnPtr { .. }
-            | TyKind::Closure(_)
-            | TyKind::Dyn(..)
-            | TyKind::Promise(..)
-            | TyKind::Shared(_) => continue,
+            TyKind::Dyn(..) => {
+                dynamic |= cx.dynamic(t).is_some();
+                continue;
+            }
+            TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Promise(..) | TyKind::Shared(_) => {
+                continue
+            }
             TyKind::Adt(c, _) if parts.insert(*c) => match cx.adt(*c) {
                 Some(b) if b.kind == AdtKind::Class => out.push(*c),
-                Some(b) => todo.extend(b.fields.iter().map(|f| f.ty)),
+                Some(b) => {
+                    dynamic |= keeps_source(cx, *c);
+                    todo.extend(b.fields.iter().map(|f| f.ty));
+                }
                 None => {
                     let variants = cx.enum_info(*c).into_iter().flat_map(|e| &e.variants);
                     todo.extend(variants.flat_map(|v| v.payload.iter().copied()));
@@ -96,5 +171,5 @@ fn held_classes(cx: &Ctx, d: DefId) -> Vec<DefId> {
         }
         todo.extend(crate::types::contents(kind));
     }
-    out
+    (out, dynamic)
 }

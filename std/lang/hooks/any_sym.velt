@@ -3,10 +3,12 @@
 // (velt_sema `dynamic_member.rs`, `dynamic_write.rs`, `dynamic_in.rs`, `dynamic_delete.rs`; #5353).
 // A record keeps its symbol keys in a table of its own (std/lang/record/symbols.velt), apart from
 // its string keys, so `Object.keys`, `for...in` and `JSON.stringify` leave them out, as Node's
-// object does; any other value has the member the symbol names. With `Proxy` loaded,
+// object does; any other value has the member the symbol names. An object converted from an `any` may
+// have it from the record it was (`askSymbol`, #6695). With `Proxy` loaded,
 // std/lang/hooks/proxy.velt's `anyGetSym` and the rest ask a proxy first, then these.
 
 import { anyDeleteChecked, anyDeleteFault } from "velt/lang/hooks/any_object";
+import { askSymbol } from "velt/lang/hooks/extra_source";
 import {
   RECORD_SYM_DELETE,
   RECORD_SYM_GET,
@@ -20,6 +22,7 @@ export function anyGetSymPlain(o: any, name: string, key: symbol): any {
   if (o instanceof Record) {
     return o[RECORD_SYM_GET](key);
   }
+  askSymbol(key);
   return o[name];
 }
 
@@ -29,6 +32,7 @@ export function anySetSymPlain(o: any, name: string, key: symbol, v: any): void 
     o[RECORD_SYM_SET](key, v);
     return;
   }
+  askSymbol(key);
   o[name] = v;
 }
 
@@ -41,6 +45,7 @@ export function anySetSymFault(o: any, name: string, key: symbol, v: any): void 
     o[RECORD_SYM_SET](key, v);
     return;
   }
+  askSymbol(key);
   if (!anyTrySet<bool, string>(o, name, v)) {
     throw new TypeError(anyTrySet<string, string>(o, name, undefined));
   }
@@ -51,6 +56,7 @@ export function anyHasSymPlain(o: any, name: string, key: symbol): boolean {
   if (o instanceof Record) {
     return o[RECORD_SYM_HAS](key) as boolean;
   }
+  askSymbol(key);
   return name in o;
 }
 
@@ -63,6 +69,7 @@ export function anyDeleteSymFault(o: any, name: string, key: symbol): boolean {
     o[RECORD_SYM_DELETE](key);
     return true;
   }
+  askSymbol(key);
   return anyDeleteFault(o, name);
 }
 
@@ -75,5 +82,6 @@ export function anyDeleteSymChecked(o: any, name: string, key: symbol): string {
     o[RECORD_SYM_DELETE](key);
     return "";
   }
+  askSymbol(key);
   return anyDeleteChecked(o, name);
 }

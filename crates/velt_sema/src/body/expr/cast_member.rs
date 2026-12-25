@@ -401,10 +401,13 @@ impl FnCx<'_, '_> {
             return None;
         }
         let members = self.cx.union_members(u)?;
-        if !members.contains(&target) || self.adt_of(target).is_none() {
+        if !members.contains(&target) {
             return None;
         }
-        let (_, field) = self.field_of(target, name)?;
+        let field = match self.adt_of(target) {
+            Some(_) => self.field_of(target, name)?.1,
+            None => self.partial_field(target, name)?,
+        };
         let optional = (self.cx.ty.nothing_of(field)).is_some_and(|n| n.has_undefined());
         let reads: Vec<_> = (members.iter())
             .map(|&m| self.typed_read(m, name))
@@ -435,6 +438,15 @@ impl FnCx<'_, '_> {
             .any(|(m, r)| *r == Read::Held || m != target && self.is_class_ty(m))
     }
 
+    /// The type of field `name` of `t`, a `Partial` of an interface that is one itself.
+    fn partial_field(&mut self, t: TyId, name: &str) -> Option<TyId> {
+        match self.cx.ty.kind(t) {
+            TyKind::Dyn(d, _) => self.cx.partial_of(*d)?,
+            _ => return None,
+        };
+        self.iface_field_of(t, name).map(|f| f.ty)
+    }
+
     /// What union member `m` gives for its property `name` by its type alone; `None` when that
     /// needs a run-time lookup (module docs).
     fn typed_read(&mut self, m: TyId, name: &str) -> Option<Read> {
@@ -450,6 +462,10 @@ impl FnCx<'_, '_> {
                 || self.has_getter(m, name)
                 || self.is_method_value(m, name);
             return (!looked_up).then_some(Read::Undefined);
+        }
+        // A `Partial` of an interface that is one (`crate::synth_ifaces::partial`).
+        if self.partial_field(m, name).is_some() {
+            return Some(Read::Field);
         }
         if self.cx.lit_value(m).is_some() {
             let looked_up = named(STRING_PROTO) || named(NUMBER_PROTO) || name == "length" || index;

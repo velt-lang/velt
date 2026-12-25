@@ -244,6 +244,7 @@ impl FnCx<'_, '_> {
             sig,
             dynamic,
             plain,
+            partial_of: None,
         };
         self.cx.object_impls.method_values.reads.push(r);
     }

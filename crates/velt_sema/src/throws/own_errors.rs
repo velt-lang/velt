@@ -4,6 +4,7 @@
 //! source's type there, and asked about again.
 
 use rustc_hash::FxHashSet;
+use velt_common::Span;
 
 use super::infer::src_final;
 use crate::ctx::Ctx;
@@ -16,6 +17,28 @@ impl Ctx<'_> {
     /// promise, from a function value or from an interface's method may stand for any error.
     pub(super) fn only_any_calls_beside(&mut self, d: DefId, allowed: Option<TyId>) -> bool {
         self.beside_any_calls(d, allowed, &mut FxHashSet::default())
+    }
+
+    /// For a function `d` that throws `m`, the `any` of calls through `any`: an error it throws
+    /// itself, by a `throw` or a call whose type names it, that `allowed` doesn't hold, and where.
+    /// The two are one `any` in its error type.
+    pub(super) fn named_beside_any(
+        &mut self,
+        d: DefId,
+        m: TyId,
+        allowed: Option<TyId>,
+    ) -> Option<(TyId, Span)> {
+        if Some(m) != self.any_type() {
+            return None;
+        }
+        let srcs = self.fn_info(d).throw_srcs.clone();
+        srcs.iter().find_map(|s| {
+            let t = src_final(self, s).map(|t| self.solved_type(t))?;
+            let named = (self.error_members(t).into_iter()).find(|&t| {
+                t != m && !self.ty.is_bottom(t) && self.error_outside(allowed, Some(t)).is_some()
+            })?;
+            Some((named, s.span()))
+        })
     }
 
     fn beside_any_calls(

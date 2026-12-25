@@ -3,17 +3,25 @@
 // between but the group's own disposes. This check alone decides what is freed.
 //
 // The references to each member are counted from the objects as they are now, less those from
-// other members. A member with one left is live, and so is what it reaches; the others have no
+// other members and from the blocks they lead to (cycles_blocks.velt). A member with one left is live, and so is what it reaches; the others have no
 // reference but their own, so nothing else in the program reaches them. They are freed as a
 // collection frees garbage (cycles_collect.velt): pinned, disposed of, their fields dropped, then
 // their blocks. After disposes the count is made again, with what those attached to the garbage.
 
 import { addressCall3, addressCallWord, fnAddress } from "velt/lang/intrinsics";
 import { free, ld, st, vat, vecPop, vlen, vpush, vset, vtruncate } from "./weak_mem";
-import { D_DISPOSE, D_TRACE, descOf } from "./cycles_table";
-import { freeGarbage, inBlock, resurrected } from "./cycles_collect";
+import { BLOCK, D_DISPOSE, D_TRACE, descOf } from "./cycles_table";
+import {
+  blockLess,
+  blockLive,
+  blocksHeld,
+  dropBlocks,
+  inBlock,
+  traceBlocks,
+} from "./cycles_blocks";
+import { freeGarbage, resurrected } from "./cycles_collect";
 import { pin } from "./cycles_walks";
-import { NEW, ONE, R_MEMBERS, R_SET, R_STACK, lower, note, noteOf } from "./cycles_notes";
+import { NEW, ONE, R_BLOCKS, R_MEMBERS, R_SET, R_STACK, lower, note, noteOf } from "./cycles_notes";
 import * as ts from "./cycles_roots";
 
 /**
@@ -56,7 +64,7 @@ function collectDead(dead: usize, s: usize): usize {
   return vpush(vpush(dead, ts.slotObject(s)), ts.slotDesc(s));
 }
 
-/** Runs the trace glue of slot `s`'s object with `visit` and the search `r`. */
+/** Runs the trace glue of slot `s`'s object, and of the blocks it leads to, with `visit` and `r`. */
 function trace(s: usize, visit: usize, r: usize): void {
   const t = ld(ts.slotDesc(s) + D_TRACE);
   if (t !== 0) {
@@ -64,11 +72,18 @@ function trace(s: usize, visit: usize, r: usize): void {
     unsafe {
       addressCall3(t, ts.slotObject(s), visit, r);
     }
+    traceBlocks(r + R_BLOCKS, visit, r);
   }
 }
 
-/** Marks the slots in `members` that still have references, and the members those reach, live. */
+/**
+ * Marks the slots in `members` that still have references, and the members those and the blocks
+ * referenced from outside reach, live. The blocks are done with then.
+ */
 function mark(r: usize, members: usize): void {
+  blocksHeld(r + R_BLOCKS);
+  traceBlocks(r + R_BLOCKS, fnAddress(visitMark), r);
+  markStack(r);
   const n = vlen(members);
   for (let j: usize = 0; j < n; j++) {
     const s = vat(members, j);
@@ -77,18 +92,28 @@ function mark(r: usize, members: usize): void {
       ts.setSlotRefs(s, ts.REFS_LIVE);
       st(r + R_STACK, vpush(ld(r + R_STACK), s));
     }
-    while (vlen(ld(r + R_STACK)) !== 0) {
-      trace(vecPop(r + R_STACK), fnAddress(visitMark), r);
-    }
+    markStack(r);
+  }
+  dropBlocks(r + R_BLOCKS);
+}
+
+function markStack(r: usize): void {
+  while (vlen(ld(r + R_STACK)) !== 0) {
+    trace(vecPop(r + R_STACK), fnAddress(visitMark), r);
   }
 }
 
 /** `child` is reached from a live object: it is live, and traced in its turn. */
 export function visitMark(ctx: u64, child: u64, t: u64): void {
-  if (child === 0 || descOf(t as usize) === 0) {
+  const d = child === 0 ? 0 : descOf(t as usize);
+  if (d === 0) {
     return;
   }
   const r = ctx as usize;
+  if (d === BLOCK) {
+    blockLive(r + R_BLOCKS, child as usize);
+    return;
+  }
   const s = noteOf(child as usize, ld(r + R_SET));
   if (s !== 0) {
     ts.setSlotRefs(s, ts.REFS_LIVE);
@@ -98,11 +123,18 @@ export function visitMark(ctx: u64, child: u64, t: u64): void {
 
 /** One reference to `child` is from a member of the group. */
 function visitMember(ctx: u64, child: u64, t: u64): void {
-  if (child !== 0 && descOf(t as usize) !== 0) {
-    const s = noteOf(child as usize, ld((ctx as usize) + R_SET));
-    if (s !== 0) {
-      lower(s);
-    }
+  const d = child === 0 ? 0 : descOf(t as usize);
+  if (d === 0) {
+    return;
+  }
+  const r = ctx as usize;
+  if (d === BLOCK) {
+    blockLess(r + R_BLOCKS, child as usize, t as usize);
+    return;
+  }
+  const s = noteOf(child as usize, ld(r + R_SET));
+  if (s !== 0) {
+    lower(s);
   }
 }
 
@@ -192,6 +224,10 @@ function visitDisposed(ctx: u64, child: u64, t: u64): void {
   }
   const r = ctx as usize;
   const o = child as usize;
+  if (d === BLOCK) {
+    blockLess(r + R_BLOCKS, o, t as usize);
+    return;
+  }
   const set = ld(r + R_SET);
   let n = ts.numberOf(o);
   let s: usize = 0;
