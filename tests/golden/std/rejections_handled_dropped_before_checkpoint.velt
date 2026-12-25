@@ -16,7 +16,7 @@ async function bad(n: number): Promise<number> {
   throw new Tracked("x" + n);
 }
 
-function widened(p: Promise<unknown, Error>): Promise<unknown, Error> {
+function widened(p: Promise<unknown>): Promise<unknown> {
   return p;
 }
 
@@ -26,7 +26,7 @@ async function loop(convert: boolean): Promise<number> {
   for (let i = 0; i < 100; i++) {
     const b = bad(i);
     if (convert) {
-      const c: Promise<unknown, Error> = b;
+      const c: Promise<unknown> = b;
     }
     try {
       await b;

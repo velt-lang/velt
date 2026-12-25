@@ -7,7 +7,7 @@
 // timing: the sleep puts the late claim in a later turn, after the report.
 class Boom extends Error {}
 
-async function holdOne(q: Promise<number, Boom>): Promise<number> {
+async function holdOne(q: Promise<number>): Promise<number> {
   try {
     return await q;
   } catch (e) {
@@ -24,7 +24,7 @@ async function rejects(): Promise<number> throws Boom {
   throw new Boom("late");
 }
 
-async function claimLate(q: Promise<number, Boom>): Promise<void> {
+async function claimLate(q: Promise<number>): Promise<void> {
   await sleep(30);
   try {
     await q;

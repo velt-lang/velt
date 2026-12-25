@@ -59,13 +59,13 @@ async function main(): Promise<void> {
   // A rejection of an explicit error type: an `Error` passes, a string doesn't.
   const f: any = fails();
   try {
-    await (f as Promise<number, Error>);
+    await (f as Promise<number>);
   } catch (e) {
     console.log("explicit", e.message);
   }
   const r: any = Promise.reject("text");
   try {
-    await (r as Promise<number, Error>);
+    await (r as Promise<number>);
   } catch (e) {
     console.log("explicit", e instanceof TypeError, e.message);
   }

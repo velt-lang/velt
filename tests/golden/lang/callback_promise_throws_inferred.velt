@@ -3,7 +3,7 @@
 // for `Promise<T, E>` (it was "cannot infer type parameter `E`" outside std).
 class Rollback extends Error {}
 
-async function transaction<T, E>(fn: (tx: i64) => Promise<T> throws E): Promise<T, E> {
+async function transaction<T, E>(fn: (tx: i64) => Promise<T> throws E): Promise<T> throws E {
   return await fn(1);
 }
 

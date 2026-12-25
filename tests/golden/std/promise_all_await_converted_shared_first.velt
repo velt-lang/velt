@@ -12,7 +12,7 @@ async function settled(s: string, n: number): Promise<number> {
   return n;
 }
 
-async function settledF(s: string, n: number): Promise<number, Failed> {
+async function settledF(s: string, n: number): Promise<number> throws Failed {
   console.log(s, "s");
   await Promise.resolve(0);
   console.log(s, "e");

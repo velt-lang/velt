@@ -32,22 +32,22 @@ async function double(n: i64): Promise<i64> {
 }
 
 // A return value converts like an assignment.
-function pick(ok: bool): Promise<i64, Oops> {
+function pick(ok: bool): Promise<i64> {
   if (ok) {
     return double(1);
   }
   return failing(1);
 }
 
-async function either(p: Promise<i64, Oops | Other>): Promise<i64> throws Oops | Other {
+async function either(p: Promise<i64>): Promise<i64> throws Oops | Other {
   return await p;
 }
 
 async function main() {
   // Started at once, in creation order, like JS. `b` is created later and sleeps longer, so it
   // finishes later however long `main` takes between the two.
-  const a: Promise<string, Oops> = work("a", 10);
-  const b: Promise<string, Oops> = work("b", 80);
+  const a: Promise<string> = work("a", 10);
+  const b: Promise<string> = work("b", 80);
   console.log("created");
   console.log(await a, await b);
 
@@ -68,16 +68,16 @@ async function main() {
   // The winner comes second. The loser can only settle once `main` closes `gate` after the race
   // (a 60 s timer would do the same, but the program would wait for it).
   const gate = channel<bool>();
-  const ps: Promise<i64, Oops>[] = [failingAfter(gate), double(3)];
+  const ps: Promise<i64>[] = [failingAfter(gate), double(3)];
   console.log(await Promise.race(ps));
   gate.close();
-  const mixed: Promise<i64, Oops>[] = [double(4), failing(1)];
+  const mixed: Promise<i64>[] = [double(4), failing(1)];
   const settled = await Promise.allSettled(mixed);
   console.log(settled.length);
 
   // A converted runtime timer that loses a race is dropped, like any race loser: the program
   // doesn't wait for it.
-  const timers: Promise<void, Oops>[] = [sleep(60000), quiet()];
+  const timers: Promise<void>[] = [sleep(60000), quiet()];
   await Promise.race(timers);
   console.log("race done");
 }

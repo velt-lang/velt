@@ -9,7 +9,7 @@ class Box<T> {
   }
 }
 
-extend<V, E> Box<Promise<V, E>> {
+extend<V, E> Box<Promise<V>> {
   kind(): string {
     return "a box of a promise";
   }

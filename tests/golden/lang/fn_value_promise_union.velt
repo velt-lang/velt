@@ -12,7 +12,7 @@ class Resp {
 
 class Denied extends Error {}
 
-async function call<E>(h: (x: number) => Resp | Promise<Resp, E>): Promise<number> {
+async function call<E>(h: (x: number) => Resp | Promise<Resp>): Promise<number> {
   const r = await h(1);
   return r.v;
 }

@@ -18,7 +18,7 @@ async function main() {
   console.log("spawned task saw:", await waiter, "| local:", s.aborted);
 
   const escaped = await taskScope(
-    async (scope: TaskScope<never>): Promise<TaskScope<never>> => scope,
+    async (scope: TaskScope): Promise<TaskScope> => scope,
   );
   console.log("escaped scope signal:", escaped.signal.aborted);
   // An `AbortSignal.any` over a scope's signal has the same reason: an `AbortError`.
@@ -26,7 +26,7 @@ async function main() {
   escaped.cancel("late");
   console.log("after cancel:", escaped.signal.aborted, escaped.signal.reason);
   console.log("any of it:", anyOf.reason);
-  await taskScope(async (scope: TaskScope<never>): Promise<void> => {
+  await taskScope(async (scope: TaskScope): Promise<void> => {
     const any = AbortSignal.any([scope.signal]);
     scope.cancel();
     console.log("cancel():", scope.signal.reason, "| any:", any.reason);

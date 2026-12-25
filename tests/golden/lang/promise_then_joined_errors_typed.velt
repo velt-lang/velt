@@ -10,5 +10,5 @@ function half(n: number): number {
   return n / 2;
 }
 
-const p: Promise<number, RangeError> = checked(4).then(half);
+const p: Promise<number> = checked(4).then(half);
 p.catch(() => 0);

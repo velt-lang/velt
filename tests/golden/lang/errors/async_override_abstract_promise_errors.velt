@@ -4,11 +4,11 @@ class IoError extends Error {}
 class Other extends Error {}
 
 abstract class Source {
-  abstract read(): Promise<u8[], IoError>;
+  abstract read(): Promise<u8[]>;
 }
 
 class Base {
-  read(): Promise<u8[], IoError> {
+  read(): Promise<u8[]> {
     return Promise.resolve([]);
   }
 }
@@ -20,7 +20,7 @@ class Bad extends Source {
 }
 
 class Worse extends Base {
-  override async read(): Promise<u8[], IoError | Other> {
+  override async read(): Promise<u8[]> throws IoError | Other {
     return [];
   }
 }

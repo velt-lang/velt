@@ -83,7 +83,7 @@ function sum(src: Iterable<i64, Oops>): i64 throws Oops {
   return t;
 }
 
-async function all(src: AsyncIterable<i64, Oops>): Promise<i64[], Oops> {
+async function all(src: AsyncIterable<i64, Oops>): Promise<i64[]> throws Oops {
   const out: i64[] = [];
   for await (const v of src) {
     out.push(v);

@@ -9,15 +9,15 @@ async function value(): Promise<string> throws Oops {
 }
 
 class Holder {
-  p: Promise<string, Oops>;
+  p: Promise<string>;
 
-  constructor(p: Promise<string, Oops>) {
+  constructor(p: Promise<string>) {
     this.p = p;
   }
 }
 
 async function main() {
   const h = new Holder(value());
-  const w: Promise<string, Oops | Other> = h.p;
+  const w: Promise<string> = h.p;
   console.log(await w);
 }

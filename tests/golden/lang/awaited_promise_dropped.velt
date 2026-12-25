@@ -44,7 +44,7 @@ async function local(tag: string): Promise<number> {
 }
 
 class Box {
-  p: Promise<number, Failed>;
+  p: Promise<number>;
   constructor(tag: string) {
     this.p = later(tag);
   }
@@ -60,7 +60,7 @@ async function field(tag: string): Promise<number> {
 }
 
 async function element(tag: string): Promise<number> {
-  const ps: Promise<number, Failed>[] = [later(tag)];
+  const ps: Promise<number>[] = [later(tag)];
   try {
     return await ps[0];
   } catch (e) {

@@ -22,7 +22,7 @@ async function one(): Promise<number> {
   return 1;
 }
 
-async function strict(p: Promise<number, RangeError>): Promise<number> {
+async function strict(p: Promise<number>): Promise<number> {
   return await p;
 }
 

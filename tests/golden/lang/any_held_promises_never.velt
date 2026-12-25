@@ -2,7 +2,7 @@
 // A program that holds a promise that rejects as `any`, and passes one read through an object type
 // where one that can't reject is written: it is taken as such, and the `catch` around a call through
 // `any` still takes what that throws (#5937).
-const calm = (p: Promise<number, never>): Promise<number, never> => p;
+const calm = (p: Promise<number>): Promise<number> => p;
 
 function fails(): string {
   throw new Error("called");

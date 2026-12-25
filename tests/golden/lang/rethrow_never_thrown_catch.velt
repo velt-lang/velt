@@ -12,7 +12,7 @@ function f() {
 class Rollback extends Error {}
 
 // Generic over the callback's error type: rethrows exactly what `fn` rejects with.
-async function guarded<T, E>(fn: () => Promise<T, E>): Promise<T> throws E {
+async function guarded<T, E>(fn: () => Promise<T>): Promise<T> throws E {
   try {
     return await fn();
   } catch (e) {

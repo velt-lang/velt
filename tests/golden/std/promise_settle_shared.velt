@@ -30,7 +30,7 @@ async function flush(title: string): Promise<void> {
 /** A pending promise and its resolver. */
 class Gate {
   open: (n: number) => void = (n: number) => {};
-  p: Promise<number, never>;
+  p: Promise<number>;
 
   constructor() {
     this.p = new Promise<number>((resolve) => {
