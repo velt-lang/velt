@@ -559,6 +559,7 @@ impl Ctx<'_> {
         // A promise carries the method's errors (`slot_rejects` has seen to them).
         let throws_fit = throws == self.ty.never
             || m.throws.is_none()
+            || self.ty.table.one_error.is_some()
             || self.ty.promise_payload(m.ret).is_some();
         if rest || !throws_fit || (m.rest && params.len() > m.params.len()) {
             return None;

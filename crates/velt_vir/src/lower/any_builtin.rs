@@ -85,6 +85,8 @@ impl FnLower<'_, '_> {
         let outp = self.any_out(out);
         let targs = match self.cx.kind(ty) {
             TyKind::Array(e) => vec![e],
+            // (Std's code names no error type of a promise where all have one.)
+            TyKind::Promise(t, _) if self.cx.hir.types().one_error.is_some() => vec![t],
             TyKind::Promise(t, e) => vec![t, e],
             _ => vec![],
         };

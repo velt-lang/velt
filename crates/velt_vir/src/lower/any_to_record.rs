@@ -119,4 +119,35 @@ impl FnLower<'_, '_> {
         }
         v
     }
+
+    /// Calls std's function `def<targs>` for lowering's own purpose, its result into `dest`. An
+    /// error out of it is uncaught, as out of [`call_std_hook`](Self::call_std_hook): with one error
+    /// type for all, a function that throws nothing may be one can_throw/ can't tell from one that
+    /// does.
+    pub(super) fn call_plain(
+        &mut self,
+        def: DefId,
+        targs: Vec<TyId>,
+        mut args: Vec<Operand>,
+        dest: Option<Place>,
+    ) {
+        let (ret, throws) = self.cx.call_sig(def, &targs);
+        if throws.is_some() {
+            let v = self.call_std_hook(def, targs, args);
+            if let Some(dest) = dest {
+                self.assign(dest, Rvalue::Use(v));
+            }
+            return;
+        }
+        let f = self.cx.func_for_direct(def, targs, self.mode);
+        let out = self.cx.ret_abi(ret, None).out.is_some();
+        match dest {
+            Some(dest) if out => {
+                let a = self.addr(dest);
+                args.push(a);
+                self.call(Callee::Func(f), args, None, false);
+            }
+            dest => self.call(Callee::Func(f), args, dest, false),
+        }
+    }
 }

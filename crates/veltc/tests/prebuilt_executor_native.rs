@@ -444,3 +444,36 @@ fn a_program_with_a_c_callback_links_the_object() {
         text(&ran.stderr)
     );
 }
+
+/// A closure the program gives the executor is called by the object, which was compiled without
+/// the program: both must say the same of whether a `() => void` throws, whatever closures the
+/// program has (#7066).
+#[test]
+fn a_closure_kept_by_the_executor_is_called_as_the_program_made_it() {
+    const FIRST_RUNS: &str = r#"import { catchPanic } from "velt/task";
+
+async function late(): Promise<string> {
+  await yieldNow();
+  return "y";
+}
+
+async function main() {
+  let n = 0;
+  const v = await catchPanic(
+    async () => await late(),
+    () => {
+      n++;
+    },
+  );
+  console.log(v, n);
+}
+"#;
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    for hooks in [&[][..], &[OFF]] {
+        let (err, ran) = velt(dir, FIRST_RUNS, &[], hooks);
+        assert_eq!(text(&ran.stdout), "y 1\n", "{}", text(&ran.stderr));
+        assert_eq!(linked(&err), hooks.is_empty(), "{err}");
+    }
+}

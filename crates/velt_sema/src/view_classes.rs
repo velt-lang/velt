@@ -315,7 +315,12 @@ impl Ctx<'_> {
     /// May the getter or the setter `name` of class `t` (or of its bases), or of the literal with
     /// accessors whose hidden struct is `t`, throw? A view reads and writes through `any`, whose
     /// accessor calls end the process on an error a `catch` would take.
+    /// With one error type for all, what such a call throws reaches the `catch` (velt_vir
+    /// lower/any_threw.rs `getter_catches`).
     pub(crate) fn accessor_throws(&mut self, t: TyId, name: &str) -> bool {
+        if self.ty.table.one_error.is_some() {
+            return false;
+        }
         if self.literal_struct(t) {
             // A literal's accessors are functions in its fields `name` and `set name`.
             let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {

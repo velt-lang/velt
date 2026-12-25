@@ -783,7 +783,8 @@ impl Ctx<'_> {
         // too (`std_known`). Without one, as the app's passes raised it, for a finished unit's
         // (`units::raised`).
         let throws = match f.declared_throws {
-            Some(clause) => clause.ty,
+            // The clause as written, where its type allows more (`throws::common`).
+            Some(clause) => clause.written.or(clause.ty),
             None => self.fn_throws(m.def),
         };
         let throws = throws.is_some_and(|e| !matches!(self.ty.kind(e), TyKind::Never));

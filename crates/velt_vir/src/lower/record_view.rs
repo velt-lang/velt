@@ -554,9 +554,15 @@ impl FnLower<'_, '_> {
         let key = self.addr(kp.clone());
         let out = self.addr(got.clone());
         let st = self.any_slot(desc, SLOT_GET, vec![data, key, out], vec![Ty::Ptr; 3]);
-        let ok = Rvalue::Binary(BinOp::Eq, st, cint(ST_OK, Ty::U8));
+        let ok = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8));
         let ok = self.rvalue_temp(Ty::Bool, ok);
         self.branch(ok, done, slow);
+        if self.cx.hir.types().one_error.is_some() {
+            // A getter that threw isn't run again.
+            self.switch_to(slow);
+            self.any_threw_check(&st, got, true);
+            return self.cur;
+        }
         slow
     }
 

@@ -450,7 +450,7 @@ impl FnLower<'_, '_> {
             self.ret_status(ST_OK);
             self.switch_to(plain);
         }
-        self.record_get_into(&r, (data, key), out, ty);
+        self.record_get_into(&r, (data, key), (out, out), ty);
         self.ret_status(ST_OK);
     }
 
@@ -504,12 +504,13 @@ impl FnLower<'_, '_> {
     }
 
     /// The value the record (`data`, of type `ty`) holds at the string `key`, boxed into `out`
-    /// (`undefined` for a key it lacks), read with its `[RECORD_GET]` `r`.
+    /// (`undefined` for a key it lacks), read with its `[RECORD_GET]` `r`; what that throws (an
+    /// accessor of the object the record is a view of) goes to `err`.
     fn record_get_into(
         &mut self,
         r: &Ready,
         (data, key): (vir::Local, vir::Local),
-        out: &Place,
+        (out, err): (&Place, &Place),
         ty: TyId,
     ) {
         let (k, _) = self
@@ -520,7 +521,7 @@ impl FnLower<'_, '_> {
         let ks = self.share_value(Operand::Copy(kp), k);
         let kslot = Place::local(self.copy_to_temp(ks, kvt));
         let this = self.any_this(data, ty);
-        self.any_invoke(r, this, vec![(kslot, k)], out);
+        self.any_invoke_handing(r, this, vec![(kslot, k)], out, err);
     }
 
     /// `rec.k(args)` on a record with string keys held by an `any` (`Object.create(null)`
@@ -558,7 +559,8 @@ impl FnLower<'_, '_> {
             self.switch_to(plain);
             read
         });
-        self.record_get_into(&r, (data, key), &held, ty);
+        let err = self.any_out(out);
+        self.record_get_into(&r, (data, key), (&held, &err), ty);
         if let Some(read) = read {
             self.goto(read);
             self.switch_to(read);

@@ -14,9 +14,11 @@
 use velt_sema::hir::{self, Nothing, TyId};
 
 use super::any_member::{ST_NOT_FN, ST_OK, ST_THREW};
+use super::any_ready::Ready;
 use super::any_reflect::THREW;
+use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
-use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
+use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The start of the names of the functions that read a value's entries to write JSON text, which
 /// keep what threw for `JSON.stringify` to throw (std/encoding/json/any.velt).
@@ -25,8 +27,36 @@ const JSON_WRITERS: &str = "std/encoding/json/any::";
 impl FnLower<'_, '_> {
     /// In a slot: the error type of a function it calls that throws `throws`, when the slot
     /// carries that error back (module docs).
-    pub(super) fn slot_catches(&self, throws: Option<TyId>) -> Option<TyId> {
-        throws.filter(|_| self.cx.hir.any_calls_throw())
+    pub(super) fn slot_catches(&mut self, throws: Option<TyId>) -> Option<TyId> {
+        let throws = throws?;
+        self.cx.any_calls_throw().then_some(throws)
+    }
+
+    /// [`slot_catches`](Self::slot_catches) of a getter the read slot runs, whose error goes to
+    /// who reads only with one error type for all: elsewhere velt_sema counts no read as throwing.
+    pub(super) fn getter_catches(&mut self, throws: Option<TyId>) -> Option<TyId> {
+        self.cx.hir.types().one_error?;
+        self.slot_catches(throws)
+    }
+
+    /// [`any_invoke`](Self::any_invoke) in a slot of what may run an accessor
+    /// ([`getter_catches`](Self::getter_catches)): what `r` throws goes to the `any` at `err`, with
+    /// the status [`ST_THREW`].
+    pub(super) fn any_invoke_handing(
+        &mut self,
+        r: &Ready,
+        this: Operand,
+        args: Vec<(Place, TyId)>,
+        out: &Place,
+        err: &Place,
+    ) {
+        match self.getter_catches(r.throws) {
+            Some(e) => {
+                let v = self.call_catching(e, err, vec![], |s| s.invoke_ready(r, this, args));
+                self.any_box_result(v, r, out);
+            }
+            None => self.any_invoke(r, this, args, out),
+        }
     }
 
     /// In a slot writing its result to the `any` at `out`: `call` (a call that throws `throws`)
@@ -84,12 +114,26 @@ impl FnLower<'_, '_> {
         v
     }
 
+    /// After a read slot's status `st`: with one error type for all, what an accessor threw (in the
+    /// `any` `out` points at) goes on from here. The status, for the other answers.
+    pub(super) fn any_read_threw(&mut self, st: Operand, out: &Operand) -> Operand {
+        if self.cx.hir.types().one_error.is_none() || !self.cx.any_calls_throw() {
+            return st;
+        }
+        let st = Operand::Copy(Place::local(self.copy_to_temp(st, Ty::U8)));
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let read = proj(&self.operand_place(out.clone(), Ty::Ptr), Proj::Deref(avt));
+        self.any_threw_check(&st, &read, true);
+        st
+    }
+
     /// After the call slot's status `st` was found not `ST_OK`: for [`ST_THREW`] (only in a
     /// program whose calls through `any` throw), the error in the `any` at `out` thrown where
     /// sema counted it (`routed`: a call through `any`, in a body that routes them), or reported as
     /// uncaught. Continues in the block for another status.
     pub(super) fn any_threw_check(&mut self, st: &Operand, out: &Place, routed: bool) {
-        if !self.cx.hir.any_calls_throw() || self.dead() {
+        if !self.cx.any_calls_throw() || self.dead() {
             return;
         }
         let threw = self.rvalue_temp(
@@ -235,9 +279,8 @@ impl FnLower<'_, '_> {
             .std_hook_if_loaded(velt_common::std_hook!(json_threw));
         match hook.filter(|_| json) {
             Some(h) => {
-                let f = self.cx.func_for(h, vec![]);
                 let at = self.addr(value.clone());
-                self.call(Callee::Func(f), vec![at], None, false);
+                self.call_plain(h, vec![], vec![at], None);
                 self.any_nothing_into(Nothing::Undefined, value);
                 self.goto(no);
             }

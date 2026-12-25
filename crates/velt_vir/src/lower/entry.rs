@@ -439,7 +439,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// (`RangeError: outer`), else the value as [`push_thrown_value`](Self::push_thrown_value)
     /// writes it, appended to the builder at `buf`.
     fn push_dynamic_thrown(&mut self, buf: &Operand, ep: &Place, err: TyId) {
-        let Some(root) = self.cx.prelude_error() else {
+        // In a program no code of which makes an `Error` the header is a stub
+        // (`Program::unchecked`): the value is none.
+        let root = self.cx.prelude_error().filter(|_| {
+            let header = self.cx.std_hook(velt_common::std_hook!(uncaught_header));
+            !self.cx.hir.unchecked().contains(&header)
+        });
+        let Some(root) = root else {
             return self.push_thrown_value(buf, ep, err);
         };
         let is_error = self.instance_test(ep, err, root);

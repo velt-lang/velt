@@ -68,8 +68,8 @@ impl FnLower<'_, '_> {
         // what a promise rejects with that is held as an `any` (promise_payloads.rs).
         let kept = self.cx.hir.types().one_error.is_some();
         let leaves_any = (kept
-            || self.cx.hir.any_calls_throw()
-            || self.cx.hir.proxy_field_errors()
+            || self.cx.any_calls_throw()
+            || self.cx.trap_errors()
             || !self.cx.rejecting.is_empty())
             && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
@@ -86,9 +86,11 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
-            // C, or glue, takes no error.
+            // C takes no error, and neither does glue, where any function may throw the one error
+            // type of all. (In a function's own code a wrong answer of can_throw/ stopped above.)
             let ends = |d: hir::DefId| self.cx.hir.ends_uncaught().contains(&d);
-            if self.cx.cur_def.is_some_and(ends) {
+            let glue = self.never_throws.is_none() && self.cx.hir.types().one_error.is_some();
+            if glue || self.cx.cur_def.is_some_and(ends) {
                 return self.uncaught_error(err, from);
             }
             let name = match self
@@ -169,11 +171,15 @@ impl FnLower<'_, '_> {
                 .func(super::Work::Glue(super::glue::Glue::Uncaught, from));
             return self.call(vir::Callee::Func(f), vec![at], None, true);
         }
+        // What the report itself calls may throw by its type: that is reported by a call, not by
+        // another report written out here.
+        let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
         self.report_uncaught(&p, from);
         if vt != Ty::Unit {
             self.drop_glue(p, from);
         }
         self.exit_uncaught();
+        self.uncaught_glue = via;
     }
 
     /// `uncaught(e)` (`Intrinsic::Uncaught`): [`Self::uncaught_error`] of `e`, by the glue of its

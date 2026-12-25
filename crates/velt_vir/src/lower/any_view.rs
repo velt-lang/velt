@@ -35,7 +35,7 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 use super::any::{TAG_FUNCTION, TAG_NULL, TAG_OBJECT};
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// The class of `Cx::nothing_carrier`.
 const NOTHING_CARRIER: &str = concat!(velt_common::std_module!(lang_proxy), "/array::ArrayMethod");
@@ -147,10 +147,9 @@ impl FnLower<'_, '_> {
             return;
         }
         // `__view(target: any): Proxy` takes the `any` by move (an aggregate, by address).
-        let f = self.cx.calm_fn(view, vec![], self.mode);
         let arg = self.addr(p.clone());
         let r = self.temp(Ty::Ptr);
-        self.call(Callee::Func(f), vec![arg], Some(Place::local(r)), false);
+        self.call_plain(view, vec![], vec![arg], Some(Place::local(r)));
         let r = Operand::Copy(Place::local(r));
         self.view_put(data, r.clone());
         let tagged = self.proxy_tag(r);
@@ -359,10 +358,9 @@ impl FnLower<'_, '_> {
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(nil, yes, no);
         self.switch_to(yes);
-        let f = self.cx.calm_fn(view, vec![], self.mode);
         let arg = self.addr(p.clone());
         let r = self.temp(Ty::Ptr);
-        self.call(Callee::Func(f), vec![arg], Some(Place::local(r)), false);
+        self.call_plain(view, vec![], vec![arg], Some(Place::local(r)));
         let tagged = self.proxy_tag(Operand::Copy(Place::local(r)));
         self.assign(out.clone(), Rvalue::Use(tagged));
         self.goto(done);
@@ -681,29 +679,20 @@ impl FnLower<'_, '_> {
     /// `Proxy[PROXY_IS_VIEW]()` of the (untagged, borrowed) `Proxy` object at `obj`.
     pub(super) fn proxy_is_view(&mut self, pd: DefId, obj: &Place) -> Operand {
         let m = self.class_method(pd, velt_common::std_key!(proxy_is_view));
-        let f = self.cx.calm_fn(m, vec![], self.mode);
         let b = self.temp(Ty::Bool);
         let this = Operand::Copy(obj.clone());
-        self.call(Callee::Func(f), vec![this], Some(Place::local(b)), false);
+        self.call_plain(m, vec![], vec![this], Some(Place::local(b)));
         Operand::Copy(Place::local(b))
     }
 
     /// `Proxy[PROXY_TARGET]()` of the (untagged, borrowed) `Proxy` object at `obj`: an owned `any`.
     pub(super) fn proxy_view_target(&mut self, pd: DefId, obj: &Place) -> Place {
         let m = self.class_method(pd, velt_common::std_key!(proxy_target));
-        let f = self.cx.calm_fn(m, vec![], self.mode);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let held = Place::local(self.temp(avt));
-        let abi = self.cx.ret_abi(any, None);
         let this = Operand::Copy(obj.clone());
-        match abi.out {
-            Some(_) => {
-                let a = self.addr(held.clone());
-                self.call(Callee::Func(f), vec![this, a], None, false);
-            }
-            None => self.call(Callee::Func(f), vec![this], Some(held.clone()), false),
-        }
+        self.call_plain(m, vec![], vec![this], Some(held.clone()));
         held
     }
 

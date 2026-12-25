@@ -541,7 +541,7 @@ impl FnLower<'_, '_> {
     /// its error type does (velt_sema `json_trap_src`, #5424); any other error is as above
     /// (`any_error_into`).
     pub(super) fn json_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.user_body && self.cx.hir.proxy_field_errors() && self.error_leaves() {
+        if self.user_body && self.cx.trap_errors() && self.error_leaves() {
             return call(self);
         }
         let hir = self.cx.hir;
@@ -589,7 +589,11 @@ impl FnLower<'_, '_> {
     }
 
     fn fault_as(&mut self, via: UncaughtVia, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.routes_type_error() {
+        // With one error type for all such a call is one of a function that throws, as any other:
+        // can_throw/ has seen it, and the error leaves this function.
+        let one = self.cx.hir.types().one_error.is_some()
+            && (self.throws.is_some() || self.never_throws.is_some());
+        if one || self.routes_type_error() {
             return call(self);
         }
         self.push_scope(ScopeKind::Uncaught);

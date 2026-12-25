@@ -115,6 +115,11 @@ impl Cx<'_> {
 
     /// What the type of `f<targs>` says it throws at most, whether it does or not (can_throw/).
     pub(super) fn type_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        // With one error type for all the type says nothing: any function may throw it, and
+        // can_throw/ finds which do.
+        if let Some(e) = self.hir.types().one_error {
+            return (!self.plain_fn(d)).then_some(e);
+        }
         // A generated body is what runs, and says for itself what it throws.
         let (d, targs) = match self.generated_body(d, targs) {
             Some(body) => (body, &[][..]),

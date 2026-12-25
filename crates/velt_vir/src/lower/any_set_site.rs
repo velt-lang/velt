@@ -328,7 +328,9 @@ impl FnLower<'_, '_> {
         let text = self.any_unbox(&text, any, str_);
         let at = self.operand_addr(text, Ty::Agg(STR_AGG));
         self.push_scope(super::ScopeKind::Block);
-        self.finish_call(crate::vir::Callee::Func(fid), vec![at], any, Some(te));
+        // (`te`, or the one error type of every function.)
+        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
+        self.finish_call(crate::vir::Callee::Func(fid), vec![at], any, throws);
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }
