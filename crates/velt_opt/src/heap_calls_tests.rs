@@ -314,3 +314,70 @@ fn unused_functions_keep_a_hook_while_its_extern_is_called() {
     assert_eq!(p.funcs.len(), 6, "the hooks and the wrappers are called");
     assert_valid(&p);
 }
+
+/// A program in which only a function kept from an earlier build, `kept` (its code isn't here),
+/// allocates a size known at run time, and only it calls `helper`, which calls `leaf`.
+fn with_a_kept_function() -> (Program, KeptCalls) {
+    let mut pb = ProgramBuilder::new();
+    let u = Ty::U64;
+    pb.add(hook(velt_common::std_hook!(heap_alloc), &[u, u], u));
+    pb.add(hook(velt_common::std_hook!(heap_realloc), &[u, u, u, u], u));
+    let leaf = pb.add(hook("leaf", &[u], u));
+    let mut fb = FuncBuilder::internal("helper", &[u], u);
+    let x = fb.param(0);
+    let b = fb.block();
+    let b = fb.call(b, Callee::Func(leaf), vec![copy_local(x)], Some(x));
+    fb.ret(b, copy_local(x));
+    let helper = pb.add(fb.finish());
+    assert_eq!(helper.0, 3);
+    pb.add(hook("unused", &[u], u));
+    let kept = pb.add(Function::new("kept".into(), vec![u], u, Linkage::Internal));
+    let mut fb = FuncBuilder::export("main", &[u], u);
+    let n = fb.param(0);
+    let b = fb.block();
+    let b = fb.call(b, Callee::Func(kept), vec![copy_local(n)], Some(n));
+    fb.ret(b, copy_local(n));
+    pb.add(fb.finish());
+    let calls = [ALLOC_WRAPPER, REALLOC_WRAPPER, "helper"].map(str::to_string);
+    let kept = [("kept".to_string(), calls.to_vec())];
+    (pb.finish(), KeptCalls(kept.into_iter().collect()))
+}
+
+/// What a kept function calls stays, with what that calls in turn, and the wrappers it calls are
+/// made, though no code here allocates.
+#[test]
+fn a_kept_function_has_what_it_calls() {
+    let (mut p, kept) = with_a_kept_function();
+    crate::optimize_debug_noting(&mut p, &kept, &mut crate::PassTimings::new());
+    let name = |hook| velt_vir::mangle::mangle(hook);
+    let hooks = [
+        name(velt_common::std_hook!(heap_alloc)),
+        name(velt_common::std_hook!(heap_realloc)),
+    ];
+    for (wrapper, hook) in [ALLOC_WRAPPER, REALLOC_WRAPPER].into_iter().zip(&hooks) {
+        let (_, w) = func(&p, wrapper);
+        let [Callee::Func(called)] = callees(w)[..] else {
+            panic!("{wrapper} calls {:?}", callees(w));
+        };
+        assert_eq!(&p.funcs[called.0 as usize].symbol, hook);
+    }
+    let left: Vec<&str> = p.funcs.iter().map(|f| f.symbol.as_str()).collect();
+    for symbol in ["helper", &name("leaf"), "kept", "main"] {
+        assert!(left.contains(&symbol), "{symbol} is gone: {left:?}");
+    }
+    assert!(!left.contains(&name("unused").as_str()), "{left:?}");
+}
+
+/// Without a kept function that calls them, none of it is there.
+#[test]
+fn a_program_without_kept_functions_has_no_wrappers() {
+    let (mut p, _) = with_a_kept_function();
+    crate::optimize_debug_noting(
+        &mut p,
+        &KeptCalls::default(),
+        &mut crate::PassTimings::new(),
+    );
+    let left: Vec<&str> = p.funcs.iter().map(|f| f.symbol.as_str()).collect();
+    assert_eq!(left, ["kept", "main"]);
+    assert!(p.externs.is_empty());
+}
