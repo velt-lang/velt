@@ -171,6 +171,7 @@ impl KeptLowering {
         files: &[FileId],
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
+        let files = &with_shaders(self.hir(), &program, files);
         if let Some(why) = refuse(self.hir(), &program, files) {
             return Err((why, program));
         }
@@ -208,6 +209,17 @@ impl KeptLowering {
             }
         }
     }
+}
+
+/// `files`, and those of functions that hold a shader's text the edit changed: the text of
+/// `gpuCode(shade)` is made of the functions `shade` calls, whatever file they are in.
+fn with_shaders(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Vec<FileId> {
+    let mut all = files.to_vec();
+    let changed = (new.gpu_code.iter()).filter(|code| !old.gpu_code.contains(code));
+    all.extend(changed.map(|&(file, _)| file));
+    all.sort_unstable_by_key(|f| f.0);
+    all.dedup();
+    all
 }
 
 /// Why `new` cannot be spliced into the lowering of `old`, if it cannot.

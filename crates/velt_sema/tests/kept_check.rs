@@ -70,6 +70,36 @@ fn a_kept_check_owns_the_rewritten_modules_it_borrows() {
     assert!(kept.items() > 0);
 }
 
+/// Whichever rewrite copied the modules last, the check is kept: one that is not makes every
+/// save of the program cold.
+#[test]
+fn a_check_is_kept_after_each_source_rewrite() {
+    for (rewrite, src) in [
+        ("module_destructure", "const { a, b } = { a: 1, b: 2 };\nfunction main() { console.log(a + b); }"),
+        ("namespaces", "namespace N { export type A = number; }\nfunction main() { const a: N.A = 1; console.log(a); }"),
+        (
+            "interface_merge",
+            "interface I { a: number }\ninterface I { b: number }\nfunction main() { const i: I = { a: 1, b: 2 }; console.log(i.b); }",
+        ),
+        ("generic_arrows", "const id = <T>(x: T): T => x;\nfunction main() { console.log(id(1)); }"),
+        (
+            "overloads",
+            "function f(x: number): number;\nfunction f(x: string): string;\nfunction f(x: number | string): number | string { return x; }\nfunction main() { console.log(f(1)); }",
+        ),
+        ("init_this", "class C { a = 1; b = this.a + 1; }\nfunction main() { console.log(new C().b); }"),
+        (
+            "param_copies",
+            "function main() { const next = (n: number) => { n = n + 1; return n; }; console.log(next(1)); }",
+        ),
+        (
+            "nested_closures",
+            "function main() { const f = (n: number) => { const g = (k: number) => k + n; return g(1); }; console.log(f(2)); }",
+        ),
+    ] {
+        assert!(pending(src).0.is_some(), "{rewrite}");
+    }
+}
+
 #[test]
 fn a_kept_check_takes_over_only_the_modules_it_borrows() {
     let (pending, modules) = pending("function main() { console.log(1); }");
