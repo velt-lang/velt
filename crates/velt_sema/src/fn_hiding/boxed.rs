@@ -48,46 +48,59 @@ pub(super) fn boxed_fns(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
     if unknown {
         tys.extend(instances::type_args(cx, sites));
     }
-    let mut out = rustc_hash::FxHashSet::default();
-    for t in tys {
-        out.extend(held_fns(cx, t));
-    }
-    let mut out: Vec<TyId> = out.into_iter().collect();
+    let mut out = held_fns(cx, tys);
     out.sort_unstable_by_key(|t| t.0);
     out
 }
 
-/// The function types a value of type `t` holds: `t` itself, or those of its members, elements,
-/// and the type arguments and fields of a class (a `Map`'s values), wherever in `t` the class is.
-fn held_fns(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+/// The function types values of the types `tys` hold: those types themselves, or those of their
+/// members, elements, and the type arguments and fields of a class (a `Map`'s values), wherever in
+/// one the class is. A type several of them hold is looked into once.
+fn held_fns(cx: &mut Ctx, tys: impl IntoIterator<Item = TyId>) -> Vec<TyId> {
     let mut out = vec![];
     let mut seen = rustc_hash::FxHashSet::default();
-    let mut work = vec![t];
-    while let Some(t) = work.pop() {
-        if !seen.insert(t) || seen.len() > 512 {
-            continue;
-        }
-        out.extend(cx.fn_types_in(t));
-        match cx.ty.kind(t).clone() {
-            TyKind::Adt(d, args) => {
-                work.extend(args.iter().copied());
-                let fields = cx.adt(d).map(|a| {
-                    let own = a.fields.iter().map(|f| f.ty);
-                    own.collect::<Vec<_>>()
-                });
-                for f in fields.unwrap_or_default() {
-                    work.push(cx.subst(f, &args));
-                }
-                work.extend(cx.union_members(t).unwrap_or_default());
+    for t in tys {
+        let mut work = vec![t];
+        // Types that hold ever larger ones end somewhere.
+        let mut left = 512;
+        while let Some(t) = work.pop() {
+            if left == 0 {
+                break;
             }
-            TyKind::Array(x) | TyKind::Option(x, _) => work.push(x),
-            TyKind::Tuple(xs) => work.extend(xs),
-            // What a promise resolves and rejects with.
-            TyKind::Map(k, v) | TyKind::Promise(k, v) => work.extend([k, v]),
-            _ => {}
+            if !seen.insert(t) {
+                continue;
+            }
+            left -= 1;
+            crate::check_work::add_boxed_type();
+            let kind = cx.ty.kind(t).clone();
+            let itself = match &kind {
+                TyKind::FnPtr { .. } => true,
+                TyKind::Op(..) => cx.has_type_params(t),
+                _ => cx.is_overload_set(t) || cx.is_generic_fn(t),
+            };
+            if itself && arity(cx, t).is_some() {
+                out.push(t);
+            }
+            match kind {
+                TyKind::Adt(d, args) => {
+                    work.extend(args.iter().copied());
+                    let fields = cx.adt(d).map(|a| {
+                        let own = a.fields.iter().map(|f| f.ty);
+                        own.collect::<Vec<_>>()
+                    });
+                    for f in fields.unwrap_or_default() {
+                        work.push(cx.subst(f, &args));
+                    }
+                    work.extend(cx.union_members(t).unwrap_or_default());
+                }
+                TyKind::Array(x) | TyKind::Option(x, _) => work.push(x),
+                TyKind::Tuple(xs) => work.extend(xs),
+                // What a promise resolves and rejects with.
+                TyKind::Map(k, v) | TyKind::Promise(k, v) => work.extend([k, v]),
+                _ => {}
+            }
         }
     }
-    out.retain(|&f| arity(cx, f).is_some());
     out
 }
 
