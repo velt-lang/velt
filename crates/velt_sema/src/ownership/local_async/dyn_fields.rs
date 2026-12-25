@@ -150,6 +150,17 @@ impl Propagation {
     /// (`done`: how many of them and of `thrown` it saw), and for those in `thrown` what it threw.
     /// False when there are none.
     pub(super) fn cross_made(&mut self, cx: &Ctx, g: &Graph, done: &mut (usize, usize)) -> bool {
+        // An experiment, for measuring only: what an `any` or a thrown value holds is left to a
+        // check at the crossing itself. 1: both, 2: the `any` alone, 3: what is thrown alone.
+        let left = std::env::var("VELT_ANY_CROSSING").unwrap_or_default();
+        if left == "1" || left == "2" {
+            self.dynamic.clear();
+            done.0 = 0;
+        }
+        if left == "1" || left == "3" {
+            self.thrown.clear();
+            done.1 = 0;
+        }
         // The first reason of the batch, or one that ranks before it: a node keeps the first
         // reason it gets, so one is enough.
         let best = |ws: &[Why]| {
