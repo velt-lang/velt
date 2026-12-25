@@ -224,6 +224,32 @@ fn bench_scripts_with_a_home_of_their_own_name_the_clang() {
     );
 }
 
+/// The tests of the showcase's report (bench/showcase/test_report.py), which `run.sh` there runs
+/// first: that every Benchmarks Game program says how many threads it computes on, among them. A
+/// program added without that stops the showcase at its start.
+#[test]
+fn the_showcase_s_report_passes_its_tests() {
+    let python = ["python3", "python"].into_iter().find(|p| {
+        let version = no_window::command(p).arg("--version").output();
+        version.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).starts_with("Python 3"))
+    });
+    let Some(python) = python else {
+        assert!(std::env::var_os("CI").is_none(), "no Python 3");
+        eprintln!("skipped: no Python 3");
+        return;
+    };
+    let out = no_window::command(python)
+        .args(["-B", "-m", "unittest", "test_report"])
+        .current_dir(root().join("bench/showcase"))
+        .output()
+        .expect("run the report's tests");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "bench/showcase/test_report.py:\n{said}"
+    );
+}
+
 #[test]
 fn bench_programs_compile() {
     let root = &root();

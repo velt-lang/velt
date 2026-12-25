@@ -3,7 +3,7 @@
 
 use velt_common::Span;
 
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, LocalId, TyId};
 
 use super::graph::Site;
 
@@ -20,6 +20,10 @@ pub(super) enum Boundary {
     Channel,
     /// A value that settles a promise, which another task may await.
     Settle,
+    /// Installed on the workers (`Intrinsic::WorkerInstall`, #5224): each worker runs its own copy,
+    /// made once. Not a crossing for the heap-by-type part (`Propagation::root`): what the value
+    /// reaches is copied with it, not shared with another thread.
+    Install,
 }
 
 /// Why a value crosses: the boundary, where (in the program when the boundary is in a library, std
@@ -49,6 +53,9 @@ pub(super) struct Why {
     /// The field, of an object that crosses, holding the dynamic values (`made_dyn`) in a container
     /// (an `unknown[]`): its class or object type, and its index there.
     pub field: Option<(DefId, u32)>,
+    /// The variable of a dynamic type, with its function, that std's generic code gave the value
+    /// (`super::from_std`): what it holds isn't known, so it stands for everything made dynamic.
+    pub given: Option<(DefId, LocalId)>,
 }
 
 impl Why {
@@ -64,16 +71,18 @@ impl Why {
             in_value: false,
             made_dyn: None,
             field: None,
+            given: None,
         }
     }
 
     /// Is the value handed to another task, which runs a sync closure held in it on a copy of what
-    /// it captured, so that a change the closure makes is refused: sent on a channel, or run by a
-    /// library's spawn? What a `Mutex` holds, a value the program spawns and one that settles a
+    /// it captured, so that a change the closure makes is refused: sent on a channel, run by a
+    /// library's spawn, or installed on the workers? What a `Mutex` holds, a value the program spawns and one that settles a
     /// promise say nothing against such a closure, so none of them may stand for a channel the
     /// value reaches too (#6125); `shared` has a walk of its own (`Propagation::shared`).
     pub(super) fn hands_over(&self) -> bool {
-        self.boundary == Boundary::Channel || self.in_library && self.boundary == Boundary::Spawn
+        matches!(self.boundary, Boundary::Channel | Boundary::Install)
+            || self.in_library && self.boundary == Boundary::Spawn
     }
 
     /// Does `self` tell more of a node that crosses for `old`: it hands the value over, `old`
@@ -95,9 +104,12 @@ impl Why {
 
     /// The order in which reasons are preferred: one in user code, one that hands the value over
     /// ([`Self::hands_over`]), the earliest, and between two at one place one that doesn't go
-    /// through a dynamic value (the more direct), then the holder whose name sorts first, so that
+    /// through a dynamic value (the more direct), nor through one std gave, then the holder whose name sorts first, so that
     /// the choice never depends on how types happen to be numbered.
-    pub(super) fn rank(&self, cx: &crate::ctx::Ctx) -> (bool, bool, u32, u32, u8, bool, String) {
+    pub(super) fn rank(
+        &self,
+        cx: &crate::ctx::Ctx,
+    ) -> (bool, bool, u32, u32, u8, bool, bool, String) {
         let via = self.via.map(|t| cx.display(t)).unwrap_or_default();
         (
             self.library,
@@ -106,6 +118,7 @@ impl Why {
             self.span.lo,
             self.depth,
             self.made_dyn.is_some(),
+            self.given.is_some(),
             via,
         )
     }
@@ -120,6 +133,7 @@ impl Why {
                 w.span.lo,
                 w.depth,
                 w.made_dyn.is_some(),
+                w.given.is_some(),
             )
         };
         match key(self).cmp(&key(other)) {
@@ -189,7 +203,7 @@ pub(super) fn heap_reaches(cx: &crate::ctx::Ctx, w: &Why, c: crate::hir::DefId) 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Why {
-        span, boundary, library, in_library, via, depth, in_value, made_dyn, field,
+        span, boundary, library, in_library, via, depth, in_value, made_dyn, field, given,
     }
 }
 crate::units::codec::enums! {
@@ -199,5 +213,6 @@ crate::units::codec::enums! {
         2 => Mutex,
         3 => Channel,
         4 => Settle,
+        5 => Install,
     }
 }

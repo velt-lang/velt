@@ -14,6 +14,7 @@ use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as E, StmtKind as S};
 use velt_syntax::visit::{self, Visit};
 
+use crate::body::expr::member::is_as_const;
 use crate::ctx::Ctx;
 
 /// How far the walk goes.
@@ -553,6 +554,8 @@ impl<'a> Walk<'_, 'a> {
             }
             E::New { args, .. } | E::Array(args) => self.todo.extend(args),
             E::Comma(xs) => self.todo.extend(xs.last()),
+            // `as const` writes no type.
+            E::Cast { expr, ty } if is_as_const(ty) => self.todo.push(expr),
             E::Member { object, prop, .. } => {
                 self.todo.push(object);
                 self.member(object, prop);

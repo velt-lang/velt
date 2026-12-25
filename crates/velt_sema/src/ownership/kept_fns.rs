@@ -56,8 +56,15 @@ pub(crate) struct KeptFns {
     /// The function creating each closure.
     pub parents: FxHashMap<DefId, DefId>,
     /// The functions of `fns` whose bodies create no closure: no local of theirs holds one
-    /// (`evidence::closure_locals`). The inference only changes modes, it adds no closures.
+    /// (`evidence::closure_locals`). Neither the inference nor a pass after it adds a closure to a
+    /// body, so those that look for one pass these bodies over ([`creates_no_closure`]).
     pub closure_free: FxHashSet<DefId>,
+}
+
+/// Does the body of function `d` create no closure? Known from the mode inference on
+/// ([`KeptFns::closure_free`]); false where it isn't.
+pub(crate) fn creates_no_closure(cx: &Ctx, d: DefId) -> bool {
+    cx.kept_fns.closure_free.contains(&d)
 }
 
 /// Record the function creating each closure of `fns`, and those creating none.
@@ -123,7 +130,7 @@ pub(super) fn sharable(cx: &Ctx, d: DefId, f: &FnDef, l: LocalId) -> bool {
     if !cx.kept_fns.on || cx.fn_info(rd).local_kinds.get(rl.0 as usize) != Some(&LocalKind::Param) {
         return false;
     }
-    if cx.fn_info(rd).fixed_modes || cx.kept_fns.forced.contains(&(rd, rl)) {
+    if cx.has_fixed_modes(rd) || cx.kept_fns.forced.contains(&(rd, rl)) {
         return true;
     }
     let params = match (rd == d, &cx.defs[rd.0 as usize]) {
@@ -210,7 +217,7 @@ pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
         };
         // A parameter of a function with inferred modes that the body keeps is owned (the HIR
         // params get their inferred modes only after inference).
-        let fixed = cx.fn_info(d).fixed_modes;
+        let fixed = cx.has_fixed_modes(d);
         let kinds = &cx.fn_info(d).local_kinds;
         // A variable of a generic type may hold a function too (`put(t: T) { this.items.push(t);
         // }` in a class implementing `Sink<T>`).
@@ -274,7 +281,7 @@ pub(super) fn force_roots(cx: &mut Ctx, d: DefId, f: &mut FnDef) -> Vec<DefId> {
             continue;
         };
         let param = cx.fn_info(rd).local_kinds.get(rl.0 as usize) == Some(&LocalKind::Param);
-        if param && !cx.fn_info(rd).fixed_modes && cx.kept_fns.forced.insert((rd, rl)) {
+        if param && !cx.has_fixed_modes(rd) && cx.kept_fns.forced.insert((rd, rl)) {
             changed.push(rd);
         }
     }
@@ -323,7 +330,7 @@ pub(super) fn may_keep_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
     cx.kept_fns.on
         && matches!(
             super::patch::call_target(cx, callee, args),
-            Some(super::patch::Target::Fn(m)) if cx.fn_info(m).fixed_modes
+            Some(super::patch::Target::Fn(m)) if cx.has_fixed_modes(m)
         )
 }
 

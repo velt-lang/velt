@@ -15,7 +15,7 @@
     {
       "name": "sqlite",
       "version": "0.2.0",
-      "source": "git+https://github.com/velt-lang/db?rev=d871d45c78c52142a7f8bf9df721a8a764c14fd0&path=packages/sqlite&sparse=1#d871d45c78c52142a7f8bf9df721a8a764c14fd0",
+      "source": "git+https://github.com/velt-lang/db?rev=53bf44b36df009a14c79a3d7073f48088af50d1e&path=packages/sqlite&sparse=1#53bf44b36df009a14c79a3d7073f48088af50d1e",
       "checksum": "sha256:14324325b6433b1ef9a36dcec365f48a35be4b75caad84eb4564e8f0c2b0e707"
     }
   ]

@@ -35,13 +35,14 @@ pub use codec::{
     decode_fragment, decode_module, encode_fragment, encode_module, Fragment, FORMAT as AST_FORMAT,
 };
 pub use js_number::js_number;
-pub use parser::default_types::destructured_default_type;
+pub use parser::default_types::{destructured_default_type, typed_by_defaults};
 pub use parser::optional_types::or_undefined;
 /// The names code reads without declaring them, scope-aware (sema checks the root file's early
 /// uses with these).
 pub use parser::script_names::{
     expr_free_uses, free_names as item_free_names, stmt_free_uses, FreeUse,
 };
+pub use parser::static_blocks::own_returns;
 
 /// The name of the identifier a hole of an array literal parses as (`[a, , b]`): empty, so it
 /// prints as nothing and no source can name it. Only a destructuring assignment target takes
