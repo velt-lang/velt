@@ -9,12 +9,16 @@ none true
 none true
 2 true
 RangeError: at 1 true
+3 true
+RangeError: at 1 true
 6 true
 RangeError: at 4 true
 7 true
 RangeError: at 5 true
-20 true
-RangeError: at 18 true
+16 true
+RangeError: at 14 true
+17 true
+RangeError: at 15 true
 21 true
 RangeError: at 19 true
 300 true
@@ -23,11 +27,13 @@ RangeError: at 298 true
 39 0
 [ 1, 2, 3 ]
 [ [ 8, 9 ], [ 1, 2, 3 ] ]
+2 pop 2 true, empty 2 true, splice 2 true, write 2 true, push 3 true
 3 pop 3 true, empty 3 true, splice 3 true, write 3 true, push 4 true
 6 pop 6 true, empty 6 true, splice 6 true, write 6 true, push 7 true
 7 pop 7 true, empty 7 true, splice 7 true, write 7 true, push 8 true
 8 pop 8 true, empty 8 true, splice 8 true, write 8 true, push 9 true
-20 pop 20 true, empty 20 true, splice 20 true, write 20 true, push 21 true
+16 pop 16 true, empty 16 true, splice 16 true, write 16 true, push 17 true
+17 pop 17 true, empty 17 true, splice 17 true, write 17 true, push 18 true
 21 pop 21 true, empty 21 true, splice 21 true, write 21 true, push 22 true
 33 pop 33 true, empty 33 true, splice 33 true, write 33 true, push 34 true
 300 pop 300 true, empty 300 true, splice 300 true, write 300 true, push 301 true

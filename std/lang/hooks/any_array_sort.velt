@@ -8,10 +8,18 @@
 // (velt_vir `param_attrs.rs`), as these methods are in all of them.
 
 import { anyString } from "./any_text";
-import { arrayMove, arraySwap, arrayWithCapacity, noInline } from "velt/lang/intrinsics";
+import {
+  arrayMove,
+  arraySetLen,
+  arraySwap,
+  arrayTruncate,
+  arrayWithCapacity,
+  noInline,
+} from "velt/lang/intrinsics";
 
-// Arrays at most this long are sorted without a list of their elements as `any`, and longer ones
-// in blocks of this many, which are merged.
+// Arrays at most this long are sorted without a list of their elements as `any`; longer ones in
+// blocks of `BLOCK`, which are merged.
+const FEW: usize = 16;
 const BLOCK: usize = 6;
 
 /**
@@ -20,7 +28,19 @@ const BLOCK: usize = 6;
  * once no call can throw any more.
  */
 export function anySort<T>(a: T[], f: any) {
-  if (a.length <= BLOCK) {
+  if (a.length < 2) {
+    return;
+  }
+  // The usual short one: no copy to sort.
+  if (a.length == 2) {
+    const x = a[0];
+    const y = a[1];
+    const swap = (f === undefined ? compareTexts(y, x) : compare(y, x, f)) < 0;
+    put(a, 0, swap ? y : x);
+    put(a, 1, swap ? x : y);
+    return;
+  }
+  if (a.length <= FEW) {
     sortFew(a, f);
     return;
   }
@@ -31,9 +51,11 @@ export function anySort<T>(a: T[], f: any) {
   const old = a.slice();
   // An error of the comparator leaves here.
   const places = sortedPlaces(keys, f);
-  for (let k: usize = 0; k < places.length; k++) {
-    putBack(a, k, old[places[k]]);
+  const work: T[] = arrayWithCapacity(places.length);
+  for (const k of places) {
+    work.push(old[k]);
   }
+  putBack(a, work);
 }
 
 /** Sorts a short `a`: on a copy, as `a` stays as it was when `f` throws. */
@@ -44,20 +66,33 @@ function sortFew<T>(a: T[], f: any) {
   for (let i: usize = 1; i < n; i++) {
     const x: any = work[i];
     for (let j = i; j > 0; j--) {
-      const y: any = work[j - 1];
-      if ((byText ? compareTexts(x, y) : compare(x, y, f)) >= 0) {
+      if ((byText ? compareTexts(x, work[j - 1]) : compare(x, work[j - 1], f)) >= 0) {
         break;
       }
       arraySwap(work, j, j - 1);
     }
   }
-  for (let i: usize = 0; i < n; i++) {
-    putBack(a, i, work[i]);
-  }
+  putBack(a, work);
 }
 
-/** Element `i` of the sorted `a`: written over what the comparator, which may have cut `a`, left. */
-function putBack<T>(a: T[], i: usize, x: T) {
+/**
+ * Moves the elements of `work` to the front of `a`, over what is there. What the comparator added
+ * to `a` stays behind them.
+ */
+function putBack<T>(a: T[], work: T[]) {
+  const n = work.length;
+  for (let i = n; i < a.length; i++) {
+    work.push(a[i]);
+  }
+  const all = work.length;
+  arrayTruncate(a, 0);
+  arraySetLen(a, all);
+  arrayMove(a, 0, work, 0, all);
+  arraySetLen(work, 0);
+}
+
+/** Writes `x` to place `i` of `a`, which the comparator may have cut shorter. */
+function put<T>(a: T[], i: usize, x: T) {
   if (i < a.length) {
     a[i] = x;
   } else {

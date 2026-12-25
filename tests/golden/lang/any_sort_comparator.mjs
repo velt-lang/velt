@@ -33,7 +33,7 @@ console.log(un);
 const un2 = Array.from({ length: 30 }, (_, i) => i % 7 === 3 ? void 0 : 30 - i);
 un2.sort((x, y) => x - y);
 console.log(un2.length, un2[0], un2[25], un2[26], un2[29]);
-for (const n of [0, 1, 2, 6, 7, 20, 21, 300]) {
+for (const n of [0, 1, 2, 3, 6, 7, 16, 17, 21, 300]) {
   const src = Array.from({ length: n }, (_, i) => "k" + i * 7919 % 1e3);
   const v = src.slice();
   v.sort((x, y) => x < y ? -1 : x > y ? 1 : 0);
@@ -93,7 +93,7 @@ try {
 } catch (e) {
   console.log("no");
 }
-for (const n of [3, 6, 7, 8, 20, 21, 33, 300]) {
+for (const n of [2, 3, 6, 7, 8, 16, 17, 21, 33, 300]) {
   const src = Array.from({ length: n }, (_, i) => "k" + i * 7919 % 1e3);
   const changes = [
     ["pop", (v) => v.pop()],
@@ -117,7 +117,7 @@ for (const n of [3, 6, 7, 8, 20, 21, 33, 300]) {
     const v = src.slice();
     let calls = 0;
     v.sort((x, y) => {
-      if (++calls === 2) {
+      if (++calls === Math.min(2, n - 1)) {
         change(v);
       }
       return x < y ? -1 : x > y ? 1 : 0;
