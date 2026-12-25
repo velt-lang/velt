@@ -22,6 +22,20 @@ use crate::hir::{self, ExprKind as H, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::symbols::Presence;
 
+/// Is `e` a variable or a chain of fields of one, which can be read twice?
+fn is_path(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
+        ast::ExprKind::Member {
+            object,
+            optional: false,
+            ..
+        } => is_path(object),
+        ast::ExprKind::Paren(x) => is_path(x),
+        _ => false,
+    }
+}
+
 /// The object of [`FnCx::delete_of_object`].
 const HELD: &str = "<held>";
 
@@ -74,6 +88,10 @@ impl FnCx<'_, '_> {
                     ),
                 );
             }
+        }
+        self.note_deleted(Some(t), &name);
+        if !is_path(object) && self.may_be_typed_proxy(t) {
+            return self.delete_from_value(operand, object, key, span);
         }
         if self.keys_of_object(t) {
             return Some(self.delete_of_object(operand, object, (&name, t), span));

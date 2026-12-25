@@ -81,19 +81,22 @@ impl FnCx<'_, '_> {
             // its result is better typed by the call's context where that gives the slot
             // (`const n: i32 = pick({ get: () => 1 })`).
             let (takes, bare) = match &value.kind {
-                ast::ExprKind::Arrow {
-                    type_params,
-                    params,
-                    ret: written_ret,
-                    ..
-                } => {
-                    if !type_params.is_empty() || params.iter().any(|p| p.rest) {
-                        continue;
-                    }
-                    if params.iter().any(|p| p.ty.is_none()) {
+                ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_) => {
+                    let Some((taken, written_ret)) = written_parts(value) else {
+                        // An arrow with only some of its parameters' types written, if any.
                         let method = methods.iter().find(|(n, ..)| *n == key.name);
-                        if let Some((_, ps, _)) = method {
-                            self.match_written_params(params, ps, &sargs, slots);
+                        if let (
+                            ast::ExprKind::Arrow {
+                                type_params,
+                                params,
+                                ..
+                            },
+                            Some((_, ps, _)),
+                        ) = (&value.kind, method)
+                        {
+                            if type_params.is_empty() && !params.iter().any(|p| p.rest) {
+                                self.match_written_params(params, ps, &sargs, slots);
+                            }
                         }
                         continue;
                     };

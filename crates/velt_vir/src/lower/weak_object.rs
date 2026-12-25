@@ -25,6 +25,9 @@
 //! (`Cx::any_table_entry`, as for a conversion to `any`), whose weak word says what the data
 //! pointer is. A `WeakRef` of an interface keeps the interface table, from which `deref()`
 //! rebuilds the interface value.
+//!
+//! A program whose cycles go through `any` values has the word too (`Cx::traces_any`), for the
+//! cycle collector: there it says only how to trace the object the data pointer leads to.
 
 use velt_sema::hir::{self, DefId, Nothing, TyId, TyKind};
 
@@ -65,8 +68,15 @@ impl WeakUse {
 
 impl Cx<'_> {
     /// The weak slot of the `any` table of `t` (module docs).
+    ///
+    /// Where only a cycle collection reads it (`Cx::traces_any`), it is the trace glue of a counted
+    /// object, or 1 for one that refers to nothing.
     pub(in crate::lower) fn weak_slot(&mut self, t: TyId) -> WeakSlot {
-        if !self.weak_keyable(t) {
+        let object = match self.weak_object() {
+            true => self.weak_keyable(t),
+            false => (self.is_class(t) || self.boxed(t)) && self.counted(t),
+        };
+        if !object {
             return WeakSlot::No;
         }
         if self.traceable(t) && self.object_refers(t) {
