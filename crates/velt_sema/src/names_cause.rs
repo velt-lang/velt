@@ -13,6 +13,8 @@ use crate::hir::{self, Callee, Def, DefId, Intrinsic, TyId, TyKind};
 
 /// The class of what few errors have, their `cause` among it (std/prelude/errors.velt).
 const EXTRAS: &str = "ErrorExtras";
+/// The options an error's constructor takes.
+const OPTIONS: &str = "ErrorOptions";
 const CAUSE: &str = "cause";
 const SETTER: &str = "set cause";
 /// Its field with the options a cause is in.
@@ -25,13 +27,16 @@ pub(crate) fn holds_cause(cx: &Ctx, d: DefId) -> bool {
     cx.adt(d).is_some_and(|a| a.name == EXTRAS) && cx.declared_in_std(d)
 }
 
-/// Is class `d` what holds an error's `cause`, in a program that gives none ([`gives_cause`])? A
+/// Is `d` what holds an error's `cause`, or the options it is given in, in a program that gives none
+/// ([`gives_cause`])? A
 /// value of it then holds the text of a `stack` and nothing else: a walk over what a value may hold
 /// (a closure or a weak collection that must stay on its task, a part of what a lock protects)
 /// takes nothing from it, where the `unknown` of a cause would stand for every dynamic value of the
 /// program, and every value with an error in it (an `AbortSignal`'s reason) would hold them.
 pub(crate) fn holds_no_cause(cx: &Ctx, d: DefId) -> bool {
-    holds_cause(cx, d) && !gives_cause(cx)
+    let holder = holds_cause(cx, d)
+        || cx.adt(d).is_some_and(|a| a.name == OPTIONS) && options(cx) == Some(d);
+    holder && !gives_cause(cx)
 }
 
 /// Is `m` the prelude `Error`'s getter or setter of `cause`?
@@ -103,11 +108,15 @@ fn named(cx: &Ctx, reads: bool) -> bool {
 /// holds nothing of a dynamic type. One is given by
 /// - options for a constructor: any value of type `ErrorOptions`, whatever it was made of, also in
 ///   an initializer, and where the class is called as a value;
-/// - an assignment: the setter, or a write through an `any` by that name or by a key that is not
-///   written out;
-/// - what writes keys it is given (`Object.assign`, `Object.defineProperty`, `Reflect`);
+/// - an assignment: the setter, or a write through an `any` by that name;
+/// - what writes keys it is given (`Object.assign`, `Object.defineProperty`);
 /// - anything else that names a `cause` other than to read it: a literal's member may get to a
 ///   constructor through an `any`.
+///
+/// A write through an `any` by a key known only at run time (`o[k] = v`, `Reflect.set`) counts as none: libraries
+/// write any field of any object so, and each error of a program that has one would stand for every
+/// dynamic value. In a program that gives no other `cause`, such a write of an error's is a
+/// `TypeError`, like one of a property its class doesn't have ([`unwritable`]).
 ///
 /// Asked only once the program's bodies are checked.
 pub(crate) fn gives_cause(cx: &Ctx) -> bool {
@@ -143,7 +152,7 @@ fn find_given(cx: &Ctx) -> bool {
                             let table = class.and_then(|(c, _)| cx.vtable_of(c));
                             table.is_some_and(|t| t.get(*slot as usize) == Some(&set))
                         }
-                        Callee::Intrinsic(Intrinsic::AnySet) => !args.get(1).is_some_and(other_key),
+                        Callee::Intrinsic(Intrinsic::AnySet) => args.get(1).is_some_and(is_cause),
                         _ => false,
                     }
             }
@@ -183,9 +192,16 @@ fn find_given(cx: &Ctx) -> bool {
     found
 }
 
-/// Is `key` text written out that is not `cause`?
-fn other_key(key: &hir::Expr) -> bool {
-    matches!(&key.kind, hir::ExprKind::Lit(hir::Lit::Str(s)) if s != CAUSE)
+/// Is `key` the text `cause`, written out?
+fn is_cause(key: &hir::Expr) -> bool {
+    matches!(&key.kind, hir::ExprKind::Lit(hir::Lit::Str(s)) if s == CAUSE)
+}
+
+/// Is `m` the setter of an error's `cause` in a program that gives none ([`gives_cause`])? No write
+/// through an `any` may reach it: what the program is checked and compiled with rests on every
+/// error's `cause` being `undefined`.
+pub(crate) fn unwritable(cx: &Ctx, m: DefId) -> bool {
+    is_setter(cx, m) && !gives_cause(cx)
 }
 
 /// Is `t` the type `ErrorOptions`, or that or nothing?
@@ -276,7 +292,6 @@ impl<'a> Visit<'a> for Named {
     fn expr(&mut self, e: &'a Expr) {
         match &e.kind {
             E::Member { prop, .. } => self.member(prop),
-            E::Ident(n) if !self.reads => self.found |= n.name == "Reflect",
             E::Lit(Lit::Str(s)) => self.found |= s == CAUSE,
             E::Object(props) => props.iter().for_each(|p| match p {
                 P::KeyValue(k, _) | P::Shorthand(k) => self.name(k),

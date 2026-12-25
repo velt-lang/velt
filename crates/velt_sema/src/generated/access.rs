@@ -36,25 +36,23 @@ pub(crate) fn inherit_scopes(cx: &mut Ctx, ms: &[usize]) {
             continue;
         }
         let decl = &cx.scopes[d];
-        let items: Vec<_> = decl.items.iter().map(|(n, i)| (n.clone(), *i)).collect();
+        let items = decl.items.clone();
         let namespaces: Vec<_> = (decl.namespaces.iter())
             .map(|(n, m)| (n.clone(), *m))
             .collect();
-        let type_only: Vec<String> = decl.type_only.iter().cloned().collect();
-        let via_export_type: Vec<String> = decl.via_export_type.iter().cloned().collect();
+        let type_only = decl.type_only.clone();
+        let via_export_type = decl.via_export_type.clone();
         let type_keys = decl.type_keys;
         let own = &mut cx.scopes[g];
-        for (name, item) in items {
-            if !own.items.contains_key(&name) {
-                if type_only.contains(&name) {
-                    own.type_only.insert(name.clone());
-                }
-                if via_export_type.contains(&name) {
-                    own.via_export_type.insert(name.clone());
-                }
-                own.items.insert(name, item);
+        let (types, via) = (&mut own.type_only, &mut own.via_export_type);
+        own.items.inherit(&items, |name| {
+            if type_only.contains(name) {
+                types.insert(name.to_string());
             }
-        }
+            if via_export_type.contains(name) {
+                via.insert(name.to_string());
+            }
+        });
         for (name, m) in namespaces {
             own.namespaces.entry(name).or_insert(m);
         }

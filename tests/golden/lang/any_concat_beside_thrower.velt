@@ -1,0 +1,30 @@
+// check: no leaks
+// `concat` of an array held as `any`, in a program that holds a function that throws as `any`: the
+// steps of a loop over an `any` may throw there, and `concat` went through one. Node prints the same.
+function main(): void {
+  const m: unknown = new Map([["a", [1, 2]]]);
+  if (m instanceof Map) {
+    m.forEach((v: any) => {
+      if (v === 1) {
+        throw new TypeError("no");
+      }
+      console.log(v[0]);
+    });
+  }
+  const u: any = [1, "two"];
+  console.log(u.concat([4, [5]], 6, [], ["x", null]));
+  const own = u.concat(u);
+  own.push(7);
+  console.log(own.length, u.length, own);
+  try {
+    for (const x of u) {
+      if (x === "two") {
+        throw new RangeError("at two");
+      }
+    }
+  } catch (e) {
+    console.log(e instanceof RangeError);
+  }
+}
+
+main();
