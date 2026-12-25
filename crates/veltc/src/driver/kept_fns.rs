@@ -56,6 +56,10 @@ pub(super) struct Store {
     check: Option<kept_check::Fits>,
     /// The functions whose mark was passed over (kept_marks.rs).
     pub(super) tried: Mutex<HashSet<Vec<u8>>>,
+    /// The number of this build among those that met a mark.
+    pub(super) build: std::sync::OnceLock<u64>,
+    pub(super) cache: &'static Cache,
+    pub(super) scope: Key,
 }
 
 impl Store {
@@ -261,6 +265,9 @@ pub(super) fn open(
         others: std::env::var_os("VELT_LOWER_PROFILE").map(|_| Mutex::default()),
         check: kept_check::wanted(),
         tried: Mutex::default(),
+        build: Default::default(),
+        cache,
+        scope,
     };
     sess.kept_scope = Some((cache, scope));
     Some((Arc::new(store), scope, cache))

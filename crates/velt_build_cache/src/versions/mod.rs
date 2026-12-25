@@ -61,6 +61,21 @@ impl Cache {
         written
     }
 
+    /// How many times this was asked for `scope` before: it counts the builds that ask. Two builds at
+    /// once may be given the same number; one that can't be read is 0.
+    pub fn count_build(&self, scope: &Key) -> u64 {
+        let Ok(own) = self.own_dir_for_write(KIND) else {
+            return 0;
+        };
+        let dir = format::scope_dir(&own, scope);
+        let file = dir.join("builds");
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let n: u64 = text.trim().parse().unwrap_or(0);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(file, n.wrapping_add(1).to_string());
+        n
+    }
+
     /// Remove the versions of `scope`, which a build couldn't go on with.
     pub fn drop_versions(&self, scope: &Key) {
         for path in read::version_files(&format::scope_dir(&self.own_dir(KIND), scope)) {

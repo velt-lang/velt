@@ -532,3 +532,18 @@ fn a_cache_that_cannot_be_written_keeps_nothing() {
     assert!(!cache.keep_versions(&SCOPE, &writer(&[version("f", "no", b"code")])));
     assert!(cache.versions(&[SCOPE]).is_empty());
 }
+
+/// Each build is told how many came before it; what can't be read counts from 0 again.
+#[test]
+fn builds_are_counted_by_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = cache(tmp.path());
+    let counts: Vec<u64> = (0..3).map(|_| cache.count_build(&SCOPE)).collect();
+    assert_eq!(counts, [0, 1, 2]);
+    assert_eq!(cache.count_build(&Key([9; 32])), 0);
+    std::fs::write(dir_of(&cache).join("builds"), "x").unwrap();
+    assert_eq!(
+        [cache.count_build(&SCOPE), cache.count_build(&SCOPE)],
+        [0, 1]
+    );
+}
