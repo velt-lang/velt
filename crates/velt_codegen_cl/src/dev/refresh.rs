@@ -3,13 +3,12 @@
 //! hears of it (docs/internals/design/hot-reload.md "Module state").
 //!
 //! An initializer runs again when it changed, or when it read a slot that is made again, itself or
-//! in what it called ([`Readers::again`]): its value was made of the old one. A constant without a
-//! slot is in the code that uses it, so an initializer also runs again when it ran a function that
-//! changed though its own text did not ([`super::DevSession::edited_are`]). A closure it only made,
-//! which will read the slot when it is called, is no reader: a component stays the one it is when a
-//! style it uses changes. Which function an indirect call reaches isn't known, so with one in what
-//! an initializer runs, every function of that signature counts as called that any initializer names,
-//! itself or in what it runs.
+//! in what it called: its value was made of the old one. A constant without a slot is in the code
+//! that uses it, so an initializer also runs again when it ran a function that changed though its
+//! own text did not ([`super::DevSession::edited_are`]). What it read and ran, it noted when it did
+//! ([`super::notes`]); one that has not come to its end, or left something running that may read
+//! more, counts as having read everything. A closure it only made, which will read the slot when it
+//! is called, is no reader: a component stays the one it is when a style it uses changes.
 //!
 //! The program runs them at its first access of module state through the new version's descriptor,
 //! under the module lock (std/lang/hooks/module_blocks.velt `takeOver`), from the [`Record`] made
@@ -17,11 +16,9 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rustc_hash::{FxHashMap, FxHashSet};
-use velt_vir::vir::{Callee, Const, Function, Operand, Program, StaticId, Terminator, Ty};
+use velt_vir::vir::{Const, Program};
 
 use super::facts::StateHooks;
-use super::part::for_each_id;
 use super::{DevSession, State};
 
 /// How much the process may grow while initializers run again, whose old values are kept (std's
@@ -59,7 +56,7 @@ impl DevSession {
     ) -> Result<State, String> {
         let edited = std::mem::take(&mut self.edited);
         let used = |k: &&String| slot_of(k).is_none() && !is_of(k, &edited);
-        let ran: FxHashSet<&str> = changed.iter().filter(used).map(|k| &**k).collect();
+        let ran: Vec<&str> = changed.iter().filter(used).map(|k| &**k).collect();
         let changed: Vec<u32> = changed.iter().filter_map(|k| slot_of(k)).collect();
         let waiting = !changed.is_empty();
         let open = self.record.as_ref().map_or(vec![], |r| r.open(waiting));
@@ -67,7 +64,12 @@ impl DevSession {
             return Ok(State::Kept);
         }
         let from = [changed, open].concat();
-        let again = Readers::new(program).again(&from, &ran);
+        let mut slots: Vec<u32> = (program.funcs.iter())
+            .filter_map(|f| slot_of(&f.symbol))
+            .collect();
+        slots.sort_unstable();
+        let notes = self.notes.as_ref().ok_or("ICE: a version without notes")?;
+        let again = notes.made_of(&slots, &from, &ran);
         if again.is_empty() {
             return Ok(State::Kept);
         }
@@ -109,6 +111,9 @@ impl DevSession {
                 .get(&key)
                 .ok_or("ICE: a slot without initializer")?;
             runs.push((slot, *code));
+        }
+        if let Some(notes) = &mut self.notes {
+            again.iter().for_each(|&slot| notes.again(slot));
         }
         let word = (self
             .static_atomics
@@ -228,217 +233,4 @@ pub(crate) fn names(program: &Program, slots: &[u32]) -> Vec<String> {
             .map(|n| String::from_utf8_lossy(n).into_owned())
     };
     slots.iter().filter_map(name).collect()
-}
-
-/// The functions of std/lang/hooks/error.velt, which writes the report of an uncaught error.
-const REPORT: &str = "_V3stdP4langP5hooksP5errorN";
-
-/// What one function does itself, as far as the slots its caller reads are concerned.
-#[derive(Default)]
-struct Does {
-    calls: Vec<usize>,
-    /// Functions it takes the address of: a closure it makes, a table it names.
-    names: Vec<usize>,
-    /// Slots it reads; `None` in it: one that isn't known.
-    reads: Vec<Option<u32>>,
-    /// The signatures of the function values it calls.
-    indirect: Vec<Signature>,
-}
-
-type Signature = (Vec<Ty>, Ty);
-
-/// Finds the initializers that read a slot.
-pub(crate) struct Readers<'p> {
-    program: &'p Program,
-    hooks: StateHooks,
-    does: FxHashMap<usize, Does>,
-    /// The initializer of each slot.
-    slots: FxHashMap<u32, usize>,
-    /// The functions the initializers name in all they run, by signature: what an indirect call in
-    /// one may reach.
-    named: FxHashMap<Signature, Vec<usize>>,
-}
-
-impl<'p> Readers<'p> {
-    pub fn new(program: &'p Program) -> Readers<'p> {
-        let slots = program.funcs.iter().enumerate();
-        let mut readers = Readers {
-            program,
-            hooks: StateHooks::new(),
-            does: FxHashMap::default(),
-            slots: slots
-                .filter_map(|(i, f)| Some((slot_of(&f.symbol)?, i)))
-                .collect(),
-            named: FxHashMap::default(),
-        };
-        readers.find_named();
-        readers
-    }
-
-    /// `changed`, the slots whose initializers ran one of the functions `ran`, and those whose
-    /// initializers read one of these or of the ones they add, in the order they are initialized
-    /// in.
-    pub fn again(&mut self, changed: &[u32], ran: &FxHashSet<&str>) -> Vec<u32> {
-        let mut all: Vec<u32> = self.slots.keys().copied().collect();
-        all.sort_unstable();
-        let mut again: FxHashSet<u32> = changed.iter().copied().collect();
-        let reads: Vec<(u32, Option<FxHashSet<u32>>)> = (all.iter())
-            .filter(|s| !again.contains(s))
-            .map(|&s| (s, self.reads(s, ran)))
-            .collect();
-        // An initializer reads only slots made before it, but for what a function it calls does
-        // later: until nothing is added.
-        loop {
-            let more: Vec<u32> = (reads.iter())
-                .filter(|(s, _)| !again.contains(s))
-                .filter(|(_, r)| (r.as_ref()).is_none_or(|r| r.iter().any(|s| again.contains(s))))
-                .map(|&(s, _)| s)
-                .collect();
-            if more.is_empty() {
-                break;
-            }
-            again.extend(more);
-        }
-        all.retain(|s| again.contains(s));
-        all
-    }
-
-    /// The slots the initializer of `slot` reads, in all it calls; `None`: one that isn't known, or
-    /// it calls one of `ran`.
-    fn reads(&mut self, slot: u32, ran: &FxHashSet<&str>) -> Option<FxHashSet<u32>> {
-        let mut out = FxHashSet::default();
-        for f in self.runs(vec![*self.slots.get(&slot)?]) {
-            if (self.program.funcs.get(f)).is_some_and(|f| ran.contains(&*f.symbol)) {
-                return None;
-            }
-            for r in &self.does(f).reads {
-                out.insert((*r)?);
-            }
-        }
-        Some(out)
-    }
-
-    /// The functions that run when those of `todo` do, them included. An indirect call reaches
-    /// every function of its signature that any initializer names in all it runs: whatever one
-    /// finds in a slot, or gets from a function it calls, was put there by an initializer.
-    fn runs(&mut self, mut todo: Vec<usize>) -> FxHashSet<usize> {
-        let mut seen = FxHashSet::default();
-        while let Some(f) = todo.pop() {
-            if !seen.insert(f) {
-                continue;
-            }
-            let does = self.does(f);
-            todo.extend(&does.calls);
-            for s in does.indirect.clone() {
-                todo.extend(self.named.get(&s).into_iter().flatten());
-            }
-        }
-        seen
-    }
-
-    /// Finds [`Readers::named`]: what the initializers name in all they run, which grows with what
-    /// their indirect calls reach.
-    fn find_named(&mut self) {
-        let inits: Vec<usize> = self.slots.values().copied().collect();
-        let mut found = 0;
-        loop {
-            let mut named: FxHashSet<usize> = FxHashSet::default();
-            for f in self.runs(inits.clone()) {
-                named.extend(&self.does(f).names);
-            }
-            if named.len() == found {
-                return;
-            }
-            found = named.len();
-            self.named.clear();
-            for f in named {
-                if let Some(func) = self.program.funcs.get(f) {
-                    let of = (func.params.clone(), func.ret);
-                    self.named.entry(of).or_default().push(f);
-                }
-            }
-        }
-    }
-
-    fn does(&mut self, f: usize) -> &Does {
-        if !self.does.contains_key(&f) {
-            let does = (self.program.funcs.get(f)).map_or_else(Does::default, |f| self.look(f));
-            self.does.insert(f, does);
-        }
-        &self.does[&f]
-    }
-
-    fn look(&self, func: &Function) -> Does {
-        let mut out = Does::default();
-        // The state's own functions: their callers name the slot.
-        if func.symbol.starts_with("_Gmodule_") && slot_of(&func.symbol).is_none() {
-            return out;
-        }
-        // Nor is a value made of what the report of an uncaught error runs (an error's `toString`):
-        // the initializer threw.
-        if func.symbol.starts_with(REPORT) {
-            return out;
-        }
-        // Dropping a value runs no initializer's code.
-        let drops = func.symbol.starts_with("_Gdrop") || func.symbol.starts_with("_Gdyndrop");
-        for b in &func.blocks {
-            let Terminator::Call { callee, args, .. } = &b.term else {
-                continue;
-            };
-            let slot = |at: usize| match args.get(at) {
-                Some(Operand::Const(Const::Int(n), _)) => u32::try_from(*n).ok(),
-                _ => None,
-            };
-            match callee {
-                Callee::Func(f) => {
-                    let symbol = (self.program.funcs.get(f.0 as usize)).map(|f| f.symbol.as_str());
-                    match symbol {
-                        Some("_Gmodule_state" | "_Gmodule_state_process") => {
-                            out.reads.push(slot(0));
-                        }
-                        Some(s) if self.hooks.is_state(s) => out.reads.push(slot(1)),
-                        _ => out.calls.push(f.0 as usize),
-                    }
-                }
-                Callee::Extern(e) => {
-                    let e = self.program.externs.get(e.0 as usize);
-                    if e.is_some_and(|e| e.symbol == "velt_module_state") {
-                        out.reads.push(slot(1));
-                    }
-                }
-                Callee::Ptr { params, ret, .. } if !drops => {
-                    out.indirect.push((params.clone(), *ret));
-                }
-                Callee::Ptr { .. } => {}
-            }
-        }
-        let mut statics = vec![];
-        for_each_id(&mut func.clone(), &mut |c| match c {
-            Const::Func(f) => out.names.push(f.0 as usize),
-            Const::Static(s) => statics.push(*s),
-            _ => {}
-        });
-        let mut seen = FxHashSet::default();
-        while let Some(StaticId(s)) = statics.pop() {
-            if !seen.insert(s) {
-                continue;
-            }
-            for (_, target) in self
-                .program
-                .statics
-                .get(s as usize)
-                .map_or(&[][..], |s| &s.relocs)
-            {
-                match target {
-                    Const::Func(f) => out.names.push(f.0 as usize),
-                    Const::Static(s) => statics.push(*s),
-                    _ => {}
-                }
-            }
-        }
-        out.names.sort_unstable();
-        out.names.dedup();
-        out.names.retain(|f| !out.calls.contains(f));
-        out
-    }
 }

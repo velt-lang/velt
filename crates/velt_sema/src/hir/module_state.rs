@@ -57,18 +57,23 @@ pub struct GlobalDef {
 }
 
 impl GlobalDef {
-    /// Does the initializer make an object, or call a function: is it more than a literal, a name or
-    /// what those compute?
+    /// Does the initializer make its value ([`is_made`])?
     pub fn is_made(&self) -> bool {
-        let mut e = &self.init;
-        while let ExprKind::Upcast(x) | ExprKind::WrapSome(x) | ExprKind::Cast(x) = &e.kind {
-            e = x;
-        }
-        match &e.kind {
-            ExprKind::AdtLit { .. } | ExprKind::New { .. } | ExprKind::Tuple(_) => true,
-            ExprKind::Call { callee, .. } => !matches!(callee, Callee::Intrinsic(_)),
-            _ => false,
-        }
+        is_made(&self.init)
+    }
+}
+
+/// Does the initializer `e` make an object, or call a function: is it more than a literal, a name or
+/// what those compute? In a program for `velt dev` a constant with such a one is a function of its
+/// own (velt_vir lower/constant_fn.rs), and no check of other code looks into it.
+pub fn is_made(mut e: &Expr) -> bool {
+    while let ExprKind::Upcast(x) | ExprKind::WrapSome(x) | ExprKind::Cast(x) = &e.kind {
+        e = x;
+    }
+    match &e.kind {
+        ExprKind::AdtLit { .. } | ExprKind::New { .. } | ExprKind::Tuple(_) => true,
+        ExprKind::Call { callee, .. } => !matches!(callee, Callee::Intrinsic(_)),
+        _ => false,
     }
 }
 
