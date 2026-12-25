@@ -1,5 +1,6 @@
 // velt/task (tests): a released install gives its copies of module state back (install.velt,
 // #5224), run by `velt test std/`.
+// timing: nothing tells when a task has ended after its promise settled: the tests ask until then.
 import { newest } from "velt/lang/hooks/sched_isolate_blocks";
 import { AbortSignal, installOnWorkers, workerCount } from "velt/task";
 import { describe, expect, it } from "velt/test";

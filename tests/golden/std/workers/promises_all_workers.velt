@@ -5,6 +5,7 @@
 // once (#5224): a worker's copy of a promise is a holder of its own, whose result is the worker's
 // own copy, the same object for every task there. A promise in a result, a rejection the function
 // catches and a promise nobody awaits too.
+// timing: the promises settle while the workers are taking and awaiting their copies of them.
 import { installOnWorkers, workerCount } from "velt/task";
 import { delay } from "velt/time";
 

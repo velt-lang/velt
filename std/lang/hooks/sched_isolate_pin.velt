@@ -2,7 +2,7 @@
 // worker. Kept apart from the isolates' module state, so the executor's spawn and poll, which
 // every program runs, load no more than this.
 
-import { inline } from "velt/lang/intrinsics";
+import { inline, stdUsed } from "velt/lang/intrinsics";
 import { setIdsHere, setPropsMine } from "./fn_props_here";
 import { isOutside } from "./isolate_outside";
 import * as ib from "./sched_isolate_blocks";
@@ -131,5 +131,16 @@ export function enterIf(e: usize, k: usize, fl: u32): void {
 export function leaveIf(e: usize, fl: u32): void {
   if ((fl & isoF.ISOLATED) !== 0) {
     leave(e);
+  }
+}
+
+/**
+ * Task `k`, polled by worker `e` until now, is over: when its flags `fl` say it was in an isolate,
+ * it needs its install's copies of module state no more (sched_isolate_blocks.velt `ended`).
+ */
+@inline("always")
+export function endedIf(e: usize, k: usize, fl: u32): void {
+  if (stdUsed("isolates") && (fl & isoF.ISOLATED) !== 0) {
+    ib.ended(e, k);
   }
 }

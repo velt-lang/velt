@@ -128,6 +128,7 @@ pub(super) fn check_held(
         let (Some(own), Some(Def::Fn(f))) = (&mut x.held, &cx.defs[x.closure.0 as usize]) else {
             continue;
         };
+        let mut known: FxHashSet<LocalId> = FxHashSet::default();
         for c in &f.captures {
             let Some((made_in, through)) = declared_in(cx, &parents, x.closure, c.inner) else {
                 continue;
@@ -135,6 +136,15 @@ pub(super) fn check_held(
             // A function both run has a variable for each call: the workers have one of `main`'s
             // only when a closure that captured it gets to them.
             let theirs = |k: &DefId| elsewhere.contains(k);
+            // An error names the change where a closure around this one captures the variable.
+            let name = &f.body.locals[c.inner.0 as usize].name;
+            let named = |k: &DefId| match cx.def_spans.get(k.0 as usize) {
+                Some(&at) => cx.reported_captures.contains(&(name.clone(), at)),
+                None => false,
+            };
+            if through.iter().any(named) {
+                known.insert(c.inner);
+            }
             if ran.contains(&made_in) && (!app.contains(&made_in) || !through.iter().any(theirs)) {
                 own.push(c.inner);
             }
@@ -150,7 +160,7 @@ pub(super) fn check_held(
             let cap = (f.captures.iter())
                 .map(|c| (c.inner, &f.body.locals[c.inner.0 as usize]))
                 .find(|(_, l)| &l.name == name);
-            if let Some((_, l)) = cap.filter(|(i, _)| !own.contains(i)) {
+            if let Some((_, l)) = cap.filter(|(i, _)| !own.contains(i) && !known.contains(i)) {
                 let what = if f.is_async {
                     "async closure"
                 } else {
