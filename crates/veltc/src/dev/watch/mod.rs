@@ -179,7 +179,6 @@ impl Watcher {
     /// saved since (during the build) counts as changed right away.
     pub fn set(&mut self, paths: impl IntoIterator<Item = impl Into<ReadFile>>, snap: &Snapshot) {
         self.files.clear();
-        self.contents.clear();
         self.dirs.clear();
         self.appeared.clear();
         self.dirty_since = None;
@@ -191,6 +190,9 @@ impl Watcher {
     /// the files it read may differ from the last good build's, e.g. a newly added import).
     pub fn add(&mut self, paths: impl IntoIterator<Item = impl Into<ReadFile>>, snap: &Snapshot) {
         self.changed.clear();
+        // Only what this build read counts: a file it missed (deleted, and back with the text an
+        // earlier build read) is a change.
+        self.contents.clear();
         let mut newer = false;
         for file in paths {
             let ReadFile { path: p, contents } = file.into();

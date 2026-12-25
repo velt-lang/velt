@@ -265,6 +265,35 @@ fn a_start_is_followed_by_no_reload_of_its_own() {
     assert!(changed[0].ends_with("main.velt"), "{log:?}");
 }
 
+/// A module moved away and back with the text it had: the save that failed without it runs once
+/// it is there again.
+#[test]
+fn a_module_that_comes_back_unchanged_reloads() {
+    let dir = TestDir::new();
+    manifest(dir.path());
+    let word = dir.path().join("word.velt");
+    save(&word, "export const word = \"a\";\n");
+    let main = |mark: &str| {
+        format!(
+            "import {{ word }} from \"./word\";\nfunction show(): string {{ return word + \"{mark}\"; }}\n\
+             async function main() {{\n  let last = \"\";\n  while (true) {{\n    const now = show();\n    \
+             if (now !== last) console.log(now);\n    last = now;\n    await sleep(5);\n  }}\n}}\n"
+        )
+    };
+    save(&dir.path().join("main.velt"), main("1"));
+    let dev = Dev::start(dir.path(), &[]);
+    dev.wait_stdout(Mark::default(), "a1")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let away = dir.path().join("word.away");
+    std::fs::rename(&word, &away).unwrap();
+    save(&dir.path().join("main.velt"), main("2"));
+    let failed = dev.wait_stderr(Mark::default(), "build failed");
+    failed.unwrap_or_else(|e| panic!("{e}"));
+    std::fs::rename(&away, &word).unwrap();
+    dev.wait_stdout(Mark::default(), "a2")
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
 impl Run<'_> {
     fn check(&mut self, mark: Mark, e: &Expect) -> Result<(), String> {
         match e {

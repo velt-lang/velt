@@ -236,14 +236,16 @@ not: a changed layout restarts, see decision 2).
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host
 builds on a background thread while the program runs, and answers `swapped <n>`,
 `restart <reason>` or `failed`. The request comes at the first notice of a change, so an editor
-may still be writing: `reload` names the files seen to change, and a version one of which holds
-another text by the time it is built is not swapped in but built again. A failure or a restart is
-answered only once every file the build read has been quiet for 30 ms and holds what was read, so
-a half-written file shows no error (`crates/veltc/src/dev/swap/settled.rs`). A restart runs the front end twice (once in the running host to
-decide, once in the new host). After a reload that restarted, the same kind of edit likely
+may still be writing. A version one of whose files holds another text by the time it is built is
+not swapped in but built again. A failure or a restart is answered only once every file the build
+read has been quiet for 30 ms and holds what was read, and a file that was missing is still not
+there, so a half-written or half-renamed file shows no error
+(`crates/veltc/src/dev/swap/settled.rs`). A restart runs the front end twice (once in the
+running host to decide, once in the new host). After a reload that restarted, the same kind of edit likely
 follows, so on Linux and Apple platforms the next host starts together with the next `reload`
 request instead of after the answer: both builds run in parallel, and on `swapped` or `failed`
-the spare host is killed before it ran any user code. After a swap no spare starts: a second
+the spare host is killed before it ran any user code. So is one whose report
+names a file that holds another text by then. After a swap no spare starts: a second
 front end beside the running host's only slows the swap down. The spare prints nothing about its
 build (`VELT_DEV_QUIET`; the running host reports the same build), and the supervisor tells its
 build report from a stale one by the peer's process id (`SO_PEERCRED`, `LOCAL_PEERPID`). Windows

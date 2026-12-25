@@ -353,6 +353,12 @@ impl Supervisor {
             match self.reports.recv_timeout(POLL) {
                 // A report from a host given up on earlier.
                 Ok(built) if built.pid.is_some_and(|pid| pid != candidate.id()) => {}
+                // A host started ahead of need began at the first notice of the change, and may
+                // have read a file that was still being written.
+                Ok(built) if quiet && !built.files.iter().all(ReadFile::is_current) => {
+                    candidate.kill(&self.dev_socket);
+                    return self.rebuild_jit(None);
+                }
                 Ok(built) if built.ok => {
                     self.stop_running();
                     // A host that cannot receive `go` has died; its exit is reported later.

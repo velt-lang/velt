@@ -226,6 +226,23 @@ fn same_contents(notify: bool) {
     let mut w = Watcher::new(notify);
     w.set([read_as(&main, "half")], &w.snapshot());
     assert!(reported(&mut w), "read half-written");
+    // Back with the text an earlier build read, after a build that failed without it.
+    let away = dir.path().join("away");
+    let module = dir.path().join("module.velt");
+    std::fs::write(&module, "m").unwrap();
+    let mut w = Watcher::new(notify);
+    w.set([read_as(&main, "b"), read_as(&module, "m")], &w.snapshot());
+    std::fs::rename(&module, &away).unwrap();
+    assert!(reported(&mut w), "gone");
+    let snap = w.snapshot();
+    w.add([read_as(&main, "b")], &snap);
+    assert!(!wait(&mut w, SETTLE * 3), "the build knew that it was gone");
+    std::fs::rename(&away, &module).unwrap();
+    assert!(reported(&mut w), "back");
+    assert!(read_as(&module, "m").is_current() && !read_as(&module, "n").is_current());
+    let mut w = Watcher::new(notify);
+    w.set([read_as(&main, "half")], &w.snapshot());
+    assert!(reported(&mut w));
     assert_eq!(w.changed(), std::slice::from_ref(&main));
 }
 

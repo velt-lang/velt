@@ -4,7 +4,7 @@
 use std::hash::Hasher;
 use std::path::Path;
 
-use super::{Notifier, Stamp, Watcher};
+use super::{Notifier, ReadFile, Stamp, Watcher};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
@@ -14,6 +14,15 @@ pub fn contents_hash(text: &[u8]) -> u64 {
     h.write(text);
     h.write_usize(text.len());
     h.finish()
+}
+
+impl ReadFile {
+    /// Does the file hold what the build read of it, where that is known?
+    pub fn is_current(&self) -> bool {
+        self.contents.is_none_or(|read| {
+            std::fs::read(&self.path).is_ok_and(|text| contents_hash(&text) == read)
+        })
+    }
 }
 
 impl Watcher {

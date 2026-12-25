@@ -17,18 +17,31 @@ const RECENT: Duration = Duration::from_secs(3);
 /// How long [`unsettled`] waits at most: something may write beside the sources all the time.
 const LONGEST: Duration = Duration::from_millis(300);
 
-/// Does one of the files seen to change hold another text now than the build of `sess` read?
-pub(super) fn torn(sess: &Session, changed: &[PathBuf]) -> bool {
+/// Does a file hold another text now than the build of `sess`, which began at `start`, read?
+/// Every file it read is asked, not only those seen to change before it: the next file of the
+/// same save may have come since.
+pub(super) fn torn(sess: &Session, start: SystemTime) -> bool {
+    let since = start.checked_sub(RECENT).unwrap_or(start);
     (sess.sm.files())
-        .filter(|(_, f)| !f.is_unread() && changed.contains(&f.path))
+        .filter(|(_, f)| !f.is_unread() && modified(&f.path).is_some_and(|t| t > since))
         .any(|(_, f)| differs(&f.path, f.text()))
 }
 
+/// Those of the files seen to change that aren't there: deleted, or renamed away for a moment.
+pub(super) fn missing(changed: &[PathBuf]) -> Vec<&Path> {
+    (changed.iter().map(PathBuf::as_path))
+        .filter(|p| !p.exists())
+        .collect()
+}
+
 /// Before the build of `sess`, which began at `start`, is reported as failed or restarts the
-/// program: waits until the files it read have been quiet for [`SETTLE`], then says whether one
-/// holds another text than it read, or a source file came beside them (the module a build may
-/// have missed).
-pub(super) fn unsettled(sess: &Session, start: SystemTime) -> bool {
+/// program: waits until the files it read have been quiet for [`SETTLE`], and as long since its
+/// beginning, then says whether one holds another text than it read, one of the `missing` files is
+/// back, or a source file came beside them (the module a build may have missed).
+pub(super) fn unsettled(sess: &Session, start: SystemTime, missing: &[&Path]) -> bool {
+    if let Some(left) = (start.elapsed().ok()).and_then(|t| SETTLE.checked_sub(t)) {
+        std::thread::sleep(left);
+    }
     let files: Vec<_> = sess.sm.files().map(|(_, f)| f).collect();
     let dirs: BTreeSet<&Path> = files.iter().filter_map(|f| f.path.parent()).collect();
     let newest = || {
@@ -47,9 +60,6 @@ pub(super) fn unsettled(sess: &Session, start: SystemTime) -> bool {
     }
     let since = start.checked_sub(RECENT).unwrap_or(start);
     let recent = |p: &Path| modified(p).is_some_and(|t| t > since);
-    let rewritten = (files.iter())
-        .filter(|f| !f.is_unread() && recent(&f.path))
-        .any(|f| differs(&f.path, f.text()));
     // Beside the files that were there when the build began.
     let came = |dir: &&Path| {
         let sources = std::fs::read_dir(dir).into_iter().flatten().flatten();
@@ -57,7 +67,9 @@ pub(super) fn unsettled(sess: &Session, start: SystemTime) -> bool {
             .filter(|p| vpm::sources::is_source_file(p))
             .any(|p| modified(&p).is_some_and(|t| t > start) && !files.iter().any(|f| f.path == p))
     };
-    rewritten || dirs.iter().filter(|d| recent(d)).any(came)
+    torn(sess, start)
+        || missing.iter().any(|p| p.exists())
+        || dirs.iter().filter(|d| recent(d)).any(came)
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -89,11 +101,10 @@ mod tests {
     fn a_file_written_after_it_was_read_is_torn() {
         let dir = tempfile::tempdir().unwrap();
         let (sess, path) = read(dir.path(), "half");
-        let changed = [path.clone()];
-        assert!(!torn(&sess, &changed));
+        let now = SystemTime::now();
+        assert!(!torn(&sess, now));
         std::fs::write(&path, "half and half").unwrap();
-        assert!(torn(&sess, &changed));
-        assert!(!torn(&sess, &[]), "not one seen to change");
+        assert!(torn(&sess, now));
     }
 
     #[test]
@@ -101,14 +112,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let began = SystemTime::now() - Duration::from_secs(1);
         let (sess, path) = read(dir.path(), "half");
-        assert!(!unsettled(&sess, began));
+        assert!(!unsettled(&sess, began, &[]));
         std::fs::write(&path, "half and half").unwrap();
-        assert!(unsettled(&sess, began), "written on");
+        assert!(unsettled(&sess, began, &[]), "written on");
         std::fs::write(&path, "half").unwrap();
         std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
-        assert!(!unsettled(&sess, began), "not a source file");
+        assert!(!unsettled(&sess, began, &[]), "not a source file");
         std::fs::write(dir.path().join("module.velt"), "x").unwrap();
-        assert!(unsettled(&sess, began), "the module it missed");
+        assert!(unsettled(&sess, began, &[]), "the module it missed");
+    }
+
+    /// An entry file or an import renamed away and back: nothing in the session names it.
+    #[test]
+    fn a_missing_file_that_comes_back_is_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.velt");
+        let changed = [path.clone()];
+        let gone = missing(&changed);
+        assert_eq!(gone, [path.as_path()]);
+        let began = SystemTime::now();
+        assert!(!unsettled(&Session::new(), began, &gone), "still missing");
+        // timing: a failure right after the build's start waits this long for the file.
+        assert!(began.elapsed().unwrap() >= SETTLE);
+        std::fs::write(&path, "x").unwrap();
+        assert!(unsettled(&Session::new(), began, &gone));
+        assert!(missing(&changed).is_empty());
     }
 
     /// A program whose `word` answers `text`.
@@ -151,9 +179,9 @@ mod tests {
             details: false,
         };
         std::fs::write(&main, read).unwrap();
-        let changed = [main.clone()];
         let mut reload = |load: &dyn Fn() -> Result<(), String>| {
-            let edited = (&changed[..], false);
+            // Not named by the request: another file of the save came first.
+            let edited = (&[][..], false);
             attempt(&mut session, &opts, flags, &mut carried, edited, |_| load())
         };
         let torn = reload(&|| {

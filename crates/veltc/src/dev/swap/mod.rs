@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crate::dev::handover::reload::{reply_reload, wait_reload, Reloaded};
-use crate::dev::handover::Stream;
+use crate::dev::handover::{ReadFile, Stream};
 use velt_codegen_cl::{DevSession, Reload};
 
 use super::native::{source_files, Fingerprint};
@@ -197,6 +197,7 @@ fn attempt(
     load: impl FnOnce(&Session) -> Result<(), String>,
 ) -> Option<Reloaded> {
     let began = std::time::SystemTime::now();
+    let missing = settled::missing(edited);
     let verbose = flags.verbose;
     let mut sess = Session::new();
     sess.show_details = flags.details;
@@ -305,14 +306,6 @@ fn attempt(
         carried.own = Some(own);
         carried.interfaces = interfaces;
     }
-    let mut files = super::read_files(&sess);
-    let named = source_files(opts.packages.as_ref()).into_iter();
-    files.extend(named.map(Into::into));
-    files.extend(
-        crate::driver::prebuilt_library_files()
-            .into_iter()
-            .map(Into::into),
-    );
     let program = program.and_then(|p| {
         step(Step::Loading);
         load(&sess).map_err(crate::driver::BuildError::Failed)?;
@@ -322,16 +315,20 @@ fn attempt(
         Ok(program) => program,
         Err(err) => {
             carried.seed = Some(running);
-            if !last && settled::unsettled(&sess, began) {
+            if !last && settled::unsettled(&sess, began, &missing) {
                 return None;
             }
             report(&sess, verbose);
             failure_code(&err);
-            return Some(Reloaded::Failed { files });
+            return Some(Reloaded::Failed {
+                files: files_read(&sess, opts),
+            });
         }
     };
-    let again =
-        || settled::torn(&sess, edited) || (changed.is_some() && settled::unsettled(&sess, began));
+    let again = || {
+        settled::torn(&sess, began)
+            || (changed.is_some() && settled::unsettled(&sess, began, &missing))
+    };
     if !last && again() {
         carried.seed = Some(running);
         return None;
@@ -339,6 +336,7 @@ fn attempt(
     if let Some(reason) = changed {
         carried.seed = next;
         report(&sess, verbose);
+        let files = files_read(&sess, opts);
         return Some(Reloaded::Restart { reason, files });
     }
     step(Step::Swapping);
@@ -356,7 +354,7 @@ fn attempt(
     };
     // A restart is decided before anything of the running version is touched.
     let restarts = matches!(outcome, Ok(Reload::Restart(_)));
-    if restarts && !last && settled::unsettled(&sess, began) {
+    if restarts && !last && settled::unsettled(&sess, began, &missing) {
         carried.seed = Some(running);
         return None;
     }
@@ -370,6 +368,8 @@ fn attempt(
     sess.timings.push(("jit", start.elapsed()));
     sess.record_details("jit", &steps);
     report(&sess, verbose);
+    // Not before the swap: the new code doesn't wait for it.
+    let files = files_read(&sess, opts);
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },
         Ok(Reload::Restart(reason)) => Reloaded::Restart { reason, files },
@@ -378,6 +378,19 @@ fn attempt(
             files,
         },
     })
+}
+
+/// The files the build of `sess` read, for the supervisor to watch.
+fn files_read(sess: &Session, opts: &BuildOptions) -> Vec<ReadFile> {
+    let mut files = super::read_files(sess);
+    let named = source_files(opts.packages.as_ref()).into_iter();
+    files.extend(named.map(Into::into));
+    files.extend(
+        crate::driver::prebuilt_library_files()
+            .into_iter()
+            .map(Into::into),
+    );
+    files
 }
 
 /// For tests: [`attempt`] of sources that nobody writes meanwhile.
