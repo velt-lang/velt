@@ -1,0 +1,26 @@
+A: why std's plain functions aren't taken from objects (6e6ac666cc, warm cache; http_hello 35,675 / chat 90,516 statements).
+The reason is one rule, velt_sema entries.rs `may_be`: before its body is checked, a function is taken only if it is free (no method), not async, throws nothing, passes only numbers, bools, strings and addresses, and is in a module on the list ENTRY_MODULES. It isn't the warm-up programs nor a key per program.
+What each holds back (they overlap):
+  its types                 31,033 / 82,566   (87 % / 91 %)
+  its module isn't listed   24,751 / 74,643
+  it is a method            13,760 / 37,281
+  it may throw               8,723 / 31,524
+  it is async                4,287 / 10,643
+  passes every test and is compiled all the same: 1,538 / 2,042, reason not looked for yet
+By type, statements of functions with one in their signature: classes 18,092 / 49,211; arrays 9,716 / 35,813; object types and unions 5,906 / 16,525; options 3,825 / 7,598; interfaces or any 591 / 3,427; function values 113 / 116. I can't tell Uint8Array from other classes, nor arrays of numbers from others, in this count yet.
+What each step would free, taken in this order, each with those above it (http_hello / chat / of it TLS and crypto, 41,045):
+  1. list every std module          3,638 /  6,035 /  1,339
+  2. methods                        3,811 /  6,260 /  1,339
+  3. class objects cross           11,448 / 22,788 /  5,541
+  4. arrays                        18,377 / 41,978 / 16,092
+  5. options, object types, tuples 23,166 / 50,554 / 18,353
+  6. errors thrown                 29,409 / 74,352 / 33,789
+  7. async                         34,694 / 85,835 / 37,734
+So lists alone win little; types are what matters, then errors. Steps 1-6 leave about 63,000 / 101,000 statements to lower, before the glue only they need: http_hello near 0.6.0's 62,142, chat not (86,896). That is an upper bound for the win: an object must have every function it calls too.
+What stands in the way, from reading, not tried:
+  layout: whether a class's objects are counted, have a weak word or a slot for the cycle collector is decided per program (Boxing in velt_vir). An object needs one fixed layout for the std classes that cross, and the program must take the same. This is the hard part. Arrays the same: a counted box or not.
+  counting: fixed with the layout; the object's code must count as the program's does.
+  errors: a Result with a union of std's error classes is a value like others once classes cross; the lists of what throws must be known without the body, so they go in the manifest.
+  async: a task's state and its poll function; I would leave it out at first, it is 12 %.
+How I would begin: the module list and methods, with classes that stay inside std (never reach the program's own code), arrays of numbers and the errors, for std/crypto and std/net/tls's record and handshake code; and measure after that.
+Two questions: is somebody on the layout of std's classes already (cloud-c39a, cloud-e0b7)? And do you want me to do A, or B now and A split between several? B is a few hours and helps both programs at once.
