@@ -294,12 +294,6 @@ impl<'a> Printer<'a> {
         } else {
             ""
         };
-        // Not in the AST either.
-        let is_override = if has_modifier(self.src, f.span.lo, f.name.span.lo, "override") {
-            "override "
-        } else {
-            ""
-        };
         let readonly = if f.readonly { "readonly " } else { "" };
         if key_pattern(&f.name.name).is_some() {
             let ty = self.ty(&f.ty);
@@ -323,7 +317,6 @@ impl<'a> Printer<'a> {
             private,
             is_static,
             declare,
-            is_override,
             readonly,
             self.prop_key(&f.name),
             optional,

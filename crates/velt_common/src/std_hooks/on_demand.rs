@@ -143,11 +143,12 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The errors of a write to a frozen object (#2623), demanded by sema's test of the mark.
     "std/lang/hooks/frozen",
     // The `RangeError`s of std's methods as errors thrown (#4186), demanded by sema for a call in
-    // a `try` whose `catch` may take one.
+    // a `try` whose `catch` may take one. Those of `take` and `drop` (`range_iter`) are not here,
+    // as the methods' own module isn't: they load `IteratorHelper`, which a program without the
+    // methods doesn't have.
     "std/lang/hooks/range_array",
     "std/lang/hooks/range_date",
     "std/lang/hooks/range_fixed",
-    "std/lang/hooks/range_iter",
     "std/lang/hooks/range_number",
     "std/lang/hooks/range_text",
     // A program's own symbol as a key of an `any` without `Proxy` (#5353): a record's table of
