@@ -407,7 +407,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   the transfer ends, a closure in it that changes a captured variable, itself or through a
   closure it captured, panics while the task that made it still holds the closure or the variable
   (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
-  the task doesn't use it again. Where the analysis does not follow a path, the transfer at the boundary
+  the task doesn't use it again. A change is also one a captured object's method makes (`m.set(k, v)`),
+  unless the analysis saw the closure cross. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
   rest; a captured variable's cell that crosses through a spawn of a function value is guarded
   only by the analysis.
