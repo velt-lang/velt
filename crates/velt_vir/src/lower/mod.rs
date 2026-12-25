@@ -645,6 +645,9 @@ struct FnLower<'c, 'h> {
     init_locals: Option<u32>,
     /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
     init_flagged: Vec<bool>,
+    /// Those of that expression a pattern binds without owning them (matching.rs
+    /// `borrow_bindings`), from the `match` until they are declared.
+    init_lent: FxHashSet<LocalId>,
     /// While lowering a class's constructor: the (concrete) class type, whose field
     /// initializers the constructor runs (ctor_init.rs).
     ctor_self: Option<TyId>,
