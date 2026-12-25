@@ -108,7 +108,7 @@ export { tokens } from "./manifest/lexer";
 export { Token, TokenKind } from "./manifest/token";
 // For a server that answers requests of its own beside `Registry`'s (`registry-server`'s native
 // libraries), with the same callers, refusals and upload limits.
-export { NATIVE_TARGETS } from "./manifest/checks";
+export { isRegistryUrl, NATIVE_TARGETS } from "./manifest/checks";
 export { authorize, ownerOf, writer } from "./server/access";
 export {
   archive as archiveAnswer,

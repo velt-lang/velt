@@ -13,6 +13,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PrintErr
         | I::ToString
         | I::ErrorText
+        | I::Uncaught
         | I::Inspect
         | I::TemplateToString
         | I::ConcatToString
@@ -123,6 +124,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArrayPop
         | I::ArraySwap
         | I::ArrayRemove
+        | I::ArrayTake
         | I::ArrayTruncate
         | I::ArrayClearPair
         | I::ArrayMove
@@ -151,7 +153,9 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArraySwapNested
         | I::Subarray
         | I::ParamOrdering
+        | I::WorkerInstall
         | I::Hash
+        | I::HashBySecret
         | I::KeyEq
         | I::KeyOf
         | I::IncludesEq
@@ -193,6 +197,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::NoteStdUse
         | I::StdUsed
         | I::HoldsDynamic
+        | I::HoldsString
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FieldUnset

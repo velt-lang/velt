@@ -61,8 +61,15 @@ A struct or object type does not convert to a record implicitly, except to a rec
 `unknown` values: an object of an object literal type, or a record of other values, converts to
 one as a view of the one object (`crates/velt_vir/src/lower/record_view.rs`), as
 `x as Record<string, any>` of an `any` holding an object does. Reads see the object's current
-entries and writes reach it; adding a key the object type has no field for throws a `TypeError`
-where Node adds it.
+entries and writes reach it; a write the object can't take (a key its type has no field for, a
+value the field's type doesn't hold) throws a `TypeError` where Node makes it.
+
+An object of an object literal type (not an interface or a class) also converts to a
+`Record<string, V>` of another value type, the same way, when each of its properties is a `V` as it
+stands: `const h: Record<string, string> = NO_STORE` with `NO_STORE = { "cache-control":
+"no-store" } as const`. A property that would have to be converted itself (an object of a wider
+type) is an error. Spread into a record literal (`{ ...NO_STORE, vary: "x" }`), such an object's
+properties are set one by one, without a view.
 
 **Key order.** Entries follow JavaScript's order: keys that are array indices (canonical `"0"`
 to `"4294967294"`) first, ascending, then the others in insertion order. This applies to

@@ -315,6 +315,7 @@ impl Reader<'_> {
         let mut manifest = Manifest {
             c_targets: Vec::new(),
             registry: None,
+            private: false,
             registries: BTreeMap::new(),
             package: Package {
                 name: String::new(),
@@ -337,6 +338,7 @@ impl Reader<'_> {
             ts_compat: vec![],
             lint: None,
             build: None,
+            workers: None,
         };
         let Some(fields) = self.object(value, "the manifest") else {
             return manifest;
@@ -383,6 +385,13 @@ impl Reader<'_> {
                         manifest.registry = Some(s.to_string());
                     }
                 }
+                "private" => match v.kind {
+                    ValueKind::Bool(b) => manifest.private = b,
+                    ref other => self.error(
+                        format!("`private` must be a boolean, not {}", other.describe()),
+                        v.span,
+                    ),
+                },
                 "registries" => manifest.registries = self.registries(v),
                 "dependencies" => manifest.dependencies = self.dependencies(v),
                 "paths" => manifest.paths = self.paths(v),
@@ -397,6 +406,7 @@ impl Reader<'_> {
                 "tsCompat" => manifest.ts_compat = self.ts_compat(v),
                 "lint" => manifest.lint = self.lint(v),
                 "build" => manifest.build = self.build(v),
+                "workers" => manifest.workers = self.workers(v),
                 _ => self.unknown_key(key, schema::PACKAGE),
             }
         }
@@ -410,6 +420,19 @@ impl Reader<'_> {
                 "a package with a scoped name (`@scope/name`) cannot have `native` code yet",
                 value.span,
             );
+        }
+        if let Some(w) = &manifest.workers {
+            let unknown = w
+                .checked
+                .iter()
+                .find(|n| !manifest.dependencies.contains_key(*n));
+            if let Some(n) = unknown {
+                let span = workers::entry_span(value, "checked", n).unwrap_or(value.span);
+                self.error(
+                    format!("`workers.checked` names `{n}`, which is not in `dependencies`"),
+                    span,
+                );
+            }
         }
         manifest
     }
@@ -763,9 +786,11 @@ mod native;
 #[cfg(test)]
 mod tests;
 mod ts_compat;
+mod workers;
 mod workspace;
 
 pub use imports::read_std_imports;
 pub use workspace::read_workspace;
 
 pub use ts_compat::missing_ts_compat_dirs;
+pub use workers::missing_workers_files;

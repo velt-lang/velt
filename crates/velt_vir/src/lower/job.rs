@@ -32,6 +32,10 @@ pub(super) enum Job {
     YieldNowFut,
     /// The microtask step of `await`.
     AwaitTick,
+    /// The same of an inline `Promise.all`'s reaction, or its mark (`(cx, mark, settled)`).
+    AllTick,
+    /// Did another input of it reject before the one that rejects now (`(i, j, wraps)`)?
+    AllBehind,
     AwaitReady,
     Sleep,
     All,
@@ -52,8 +56,8 @@ impl Job {
         match self {
             Job::FutPeek => U8,
             Job::FutId => U64,
-            Job::AwaitTick => U64,
-            Job::AwaitReady => U32,
+            Job::AwaitTick | Job::AllTick => U64,
+            Job::AwaitReady | Job::AllBehind => U32,
             Job::FutBox
             | Job::Race
             | Job::RaceOk

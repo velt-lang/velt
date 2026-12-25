@@ -1,0 +1,119 @@
+// check: no leaks
+// A write through a view (`x as Record<string, unknown>` of an `any`) that the object can't take
+// is a `TypeError` the writing function's `catch` takes: a value of another kind than the field
+// holds, `null`, a method, a new key, a deleted field, an element of an array, a frozen object's
+// field, and the same by `Object.assign`, which writes the keys before it as in Node. The object
+// and the view stay as they were (std/lang/hooks/any_record.velt).
+class In {
+  v = 1;
+}
+
+class P {
+  n = 1;
+  s = "a";
+  in: In = new In();
+  meth(): string {
+    return "m";
+  }
+}
+
+function tried(what: string, f: () => void) {
+  try {
+    f();
+    console.log(what, "written");
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+const x: any = new P();
+const r = x as Record<string, unknown>;
+try {
+  r.n = "two";
+} catch (e) {
+  console.log("n", e instanceof TypeError, (e as Error).message);
+}
+try {
+  r.n = null;
+} catch (e) {
+  console.log("null", (e as Error).message);
+}
+try {
+  r.in = { w: 1 };
+} catch (e) {
+  console.log("in", (e as Error).message);
+}
+try {
+  r.meth = 1;
+} catch (e) {
+  console.log("meth", (e as Error).message);
+}
+try {
+  r.other = 1;
+} catch (e) {
+  console.log("other", (e as Error).message);
+}
+try {
+  delete r.s;
+} catch (e) {
+  console.log("delete", (e as Error).message);
+}
+try {
+  Object.assign(r, { s: "b", n: "x", other: 2 });
+} catch (e) {
+  console.log("assign", (e as Error).message);
+}
+console.log(x.n, r.n, x.s, r.s, x.in.v, x.meth(), Object.keys(r).join(","));
+
+const xs: any = [1, 2];
+const rx = xs as Record<string, unknown>;
+try {
+  rx["0"] = "one";
+} catch (e) {
+  console.log("element", (e as Error).message);
+}
+try {
+  rx["5"] = 1;
+} catch (e) {
+  console.log("end", (e as Error).message);
+}
+rx["1"] = 7;
+console.log(xs[0], xs[1], xs.length);
+
+// An array whose innermost element doesn't fit.
+type List = string | List[];
+const list: { v: List } = { v: "a" };
+const rl = list as Record<string, any>;
+rl.v = ["c", ["d"]];
+try {
+  rl.v = ["c", ["d", [5]]];
+} catch (e) {
+  console.log("inside", (e as Error).message);
+}
+console.log(JSON.stringify(list));
+
+const fz: any = Object.freeze({ f: 1 });
+const rf = fz as Record<string, unknown>;
+try {
+  rf.f = 2;
+} catch (e) {
+  console.log("frozen", (e as Error).message);
+}
+console.log(fz.f);
+
+// A write that fits, in a `try` too.
+tried("fits", () => {
+  r.n = 5;
+});
+console.log(x.n);
+// Another record in the same `try` is written as before.
+const plain: Record<string, unknown> = {};
+try {
+  plain.a = 1;
+  plain.a = "one";
+  delete plain.b;
+  Object.assign(plain, { c: 3 });
+} catch (e) {
+  console.log("not reached");
+}
+console.log(JSON.stringify(plain));
