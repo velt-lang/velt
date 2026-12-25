@@ -212,7 +212,7 @@ impl super::Cx<'_> {
             .get(&i)
             .cloned()
             .unwrap_or_default();
-        let args = self.impl_binds(&binds);
+        let args = self.impl_binds(binds);
         (bounds.iter())
             .map(|b| {
                 let bargs = b.args.iter().map(|&a| self.subst(a, &args)).collect();
