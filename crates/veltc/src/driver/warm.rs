@@ -204,7 +204,10 @@ fn other_interfaces(
     let (Some(running), Some(now)) = (&sess.running, &sess.interfaces) else {
         return false;
     };
-    let edited: Vec<&str> = edited.iter().map(|(_, name)| name.as_str()).collect();
+    // An initializer is named `const k`, its function literals after `k`.
+    let edited: Vec<&str> = (edited.iter())
+        .map(|(_, name)| name.strip_prefix("const ").unwrap_or(name))
+        .collect();
     let mut left = running.changes(now);
     left.retain(|c| !c.is_in(&edited));
     let Some(first) = left.first() else {

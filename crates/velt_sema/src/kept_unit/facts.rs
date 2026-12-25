@@ -1,0 +1,193 @@
+//! What the program says besides its definitions, after an edit checked as a unit of its own: every
+//! field of `hir::Program` either is taken from the unit's context, for facts of the edited
+//! functions' own places, or must be what it was, since the other definitions' passes read it.
+
+use std::hash::Hash;
+
+use rustc_hash::FxHashMap;
+use velt_common::Span;
+
+use crate::ctx::Ctx;
+use crate::hir::Program;
+
+/// The facts of the program that the edit changed and other definitions read, if any. `done` is
+/// the kept program's context as it was finished; both were cloned from one, and the sets and
+/// lists only grow while bodies are checked and passes run, so their sizes tell. What an edit no
+/// longer does stays noted, as a fact that holds is never wrong to keep.
+pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
+    let changed = |c: &[(&'static str, bool)]| c.iter().find(|c| c.1).map(|c| c.0);
+    macro_rules! more {
+        ($($what:literal: $($field:ident).+),* $(,)?) => {
+            [$(($what, cx.$($field).+.len() > done.$($field).+.len())),*]
+        };
+    }
+    macro_rules! other {
+        ($($what:literal: $($field:ident).+),* $(,)?) => {
+            [$(($what, cx.$($field).+ != done.$($field).+)),*]
+        };
+    }
+    let sets = more! {
+        "the implementations": impls,
+        "the counted types": counted_objects,
+        "the assigned types": assigned_objects,
+        "the types disposed of by hand": disposed_explicitly,
+        "the unset fields": unset_fields,
+        "the types changed while held": changes_held,
+        "the types whose writes run code": reaches_writes,
+        "the types held across threads weakly": weak_crossed,
+        "the bodies of glue": glue_bodies,
+        "the functions for one processor": cpu_targets,
+        "the generic methods called on interfaces": generic_called.on,
+        "the generic methods called on parameters": generic_called.on_params,
+        "the interfaces converted to others": generic_called.upcasts,
+        "the generic function types": generic_fns.free_of_args,
+        "the callbacks that take no lock": lock_free_callbacks,
+        "the function types held as any": fn_views.made,
+        "the C exports": c_exports,
+        "the C functions": c_thunks,
+        "the native callbacks": native_callbacks,
+        "the readonly types": readonly_twins,
+        "the branded types": brands,
+        "the module state": kept_consts,
+        "the hidden keys": added_hidden,
+        "the freezable types": objects.freezable,
+        "the frozen types": objects.frozen_found,
+        "the types tested for being frozen": objects.is_frozen_types,
+        "the class values": objects.class_values,
+        "the object views": object_impls.views.accepted,
+        "the types held as views": object_impls.views.targets,
+        "the object types held as any": object_impls.sources,
+        "the names called through any": method_facts.call_names,
+        "the names read through any": method_facts.read_names,
+        "the interface conversions": synth_ifaces.upcasts,
+        "the types reduced": type_level.reduced,
+        "the types solved for errors": fn_sites.vars,
+    };
+    let flags = other! {
+        "whether a generator is thrown into": gen_throw,
+        "whether void members are kept": void_members_kept,
+        "whether a slot holds nothing": nothing_slots,
+        "whether records have no prototype": objects.null_proto_records,
+        "whether records have accessors": objects.record_accessors,
+        "whether constructors are read": objects.ctor_reads,
+        "whether records are filled": objects.record_fills,
+        "the writes that reach key orders": dynamic_orders,
+        "the methods called through any": any_called_methods,
+        "whether any is iterated": method_facts.any_iterated,
+        "whether a proxy's reads throw": fn_sites.proxy_fields,
+    };
+    changed(&sets).or_else(|| changed(&flags))
+}
+
+/// Takes the facts of the edited functions' own places into the program `out`, whose others are
+/// what they were ([`grown`]). What it says of an expression in one of `places`, where the edited
+/// bodies were, goes first: another may be there now. Destructured field by field: a new field fails to build until it is
+/// decided here.
+pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
+    let Program {
+        fn_shapes,
+        super_calls,
+        fresh_closures,
+        fn_wrappers,
+        decorators,
+        key_orders,
+        arrow_defaults,
+        literal_orders,
+        // The definitions and types, put in place by the caller.
+        types: _,
+        defs: _,
+        // The same as they were: `grown`, or made of what it compares.
+        entry: _,
+        impls: _,
+        anon_shapes: _,
+        union_shapes: _,
+        counted_objects: _,
+        assigned_objects: _,
+        unset_fields: _,
+        kept_closures: _,
+        freezable: _,
+        disposed_explicitly: _,
+        changes_held: _,
+        runs_code: _,
+        code_written: _,
+        code_writes_values: _,
+        weak_crossed: _,
+        glue_bodies: _,
+        null_proto_records: _,
+        void_members_kept: _,
+        record_fills: _,
+        module_state: _,
+        type_ops: _,
+        any_impl: _,
+        unknown: _,
+        object: _,
+        function: _,
+        dyn_members: _,
+        array_methods_open: _,
+        any_call_names: _,
+        generator_throw: _,
+        nothing_slots: _,
+        any_calls_throw: _,
+        proxy_field_errors: _,
+        any_generators: _,
+        closes_delegates: _,
+        upcasts: _,
+        upcast_impls: _,
+        cpu_targets: _,
+        type_names: _,
+        generic_dyn_methods: _,
+        arg_free_generic_fns: _,
+        extension_impls: _,
+        dyn_bounds: _,
+        lock_free_callbacks: _,
+        unchecked: _,
+        hooks_demanded: _,
+        live: _,
+        any_fn_views: _,
+        object_views: _,
+        generated: _,
+        c_exports: _,
+        c_callbacks: _,
+        added_keys: _,
+        extra_keys: _,
+        extra_sources: _,
+        any_rejecting: _,
+        source_members: _,
+        symbol_members: _,
+    } = out;
+    let inside =
+        |s: &Span| (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi);
+    fn_shapes.retain(|s, _| !inside(s));
+    super_calls.retain(|s| !inside(s));
+    fresh_closures.retain(|d, _| !cx.unit_glue.contains(d));
+    fn_wrappers.retain(|d, _| !cx.unit_glue.contains(d));
+    into(fn_shapes, &cx.fn_shapes);
+    super_calls.extend(cx.super_calls.iter().copied());
+    into(fresh_closures, &cx.generic_fns.fresh);
+    into(fn_wrappers, &cx.generic_fns.wrappers);
+    into(decorators, &cx.decorator_uses);
+    if key_orders.len() != cx.key_orders.len() {
+        let mut k = std::mem::take(&mut cx.key_orders);
+        k.extend(std::mem::take(key_orders));
+        k.sort_unstable();
+        k.dedup();
+        *key_orders = k;
+    }
+    // Of the edited places anew, the others twice, as an entry is one by its place.
+    arrow_defaults.retain(|(s, ..)| !inside(s));
+    arrow_defaults.append(&mut cx.arrow_defaults);
+    arrow_defaults.sort_unstable_by_key(|(s, i, _)| (s.file.0, s.lo, s.hi, *i));
+    arrow_defaults.dedup_by_key(|(s, i, _)| (*s, *i));
+    literal_orders.retain(|(s, _)| !inside(s));
+    literal_orders.append(&mut cx.literal_orders);
+    literal_orders.sort_unstable_by_key(|(s, _)| (s.file.0, s.lo, s.hi));
+    literal_orders.dedup();
+}
+
+/// Adds the entries of `from` to `to`.
+fn into<K: Hash + Eq + Clone, V: Clone>(
+    to: &mut std::collections::HashMap<K, V>,
+    from: &FxHashMap<K, V>,
+) {
+    to.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+}

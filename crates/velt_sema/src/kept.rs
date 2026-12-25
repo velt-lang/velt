@@ -638,7 +638,7 @@ impl KeptCheck {
                     crate::body::expr::written_literals_edited(&mut unit, *m, &inside);
                 }
                 let r = crate::kept_unit::check(&mut unit, kept, &decls)
-                    .and_then(|()| crate::kept_unit::replace(&mut unit, done, program))
+                    .and_then(|at| crate::kept_unit::replace(&mut unit, done, program, &at))
                     .map(|p| (p, std::mem::take(&mut unit.diags)));
                 crate::timings::finish();
                 match r {

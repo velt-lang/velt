@@ -4,6 +4,8 @@
 //! that the passes after the bodies go through them alone and read the finished results of every
 //! other definition.
 
+mod facts;
+
 use velt_syntax::ast::FnDecl;
 
 use crate::ctx::Ctx;
@@ -30,12 +32,12 @@ pub(crate) fn finish<'m>(cx: &mut Ctx<'m>, done: &Ctx<'m>) {
 /// The bodies of `edited` (each function with its new declaration) checked again in `cx`
 /// ([`finish`]), as the unit after it, and the passes after the bodies over them. `before` is the
 /// kept check's context from before those passes, whose records the functions start from. `Err`
-/// says why the edit concerns more than its functions.
+/// says why the edit concerns more than its functions; `Ok` gives where the bodies were.
 pub(crate) fn check<'m>(
     cx: &mut Ctx<'m>,
     before: &Ctx<'m>,
     edited: &[(DefId, &'m FnDecl)],
-) -> Result<(), String> {
+) -> Result<Vec<velt_common::Span>, String> {
     cx.stack_base = crate::stack_address();
     let kept = cx.info.len();
     let was: Vec<_> = (edited.iter()).map(|&(d, _)| interface(cx, d)).collect();
@@ -52,6 +54,13 @@ pub(crate) fn check<'m>(
             (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
         })
     });
+    crate::body::recheck::forget_places(cx, &places);
+    let inside = |s: &velt_common::Span| {
+        (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
+    };
+    cx.arrow_defaults.retain(|(s, ..)| !inside(s));
+    cx.literal_orders.retain(|(s, _)| !inside(s));
+    (edited.iter()).for_each(|&(d, _)| crate::body::recheck::forget_notes(cx, d));
     let from = cx.diags.len();
     crate::timings::pass("unit: bodies", || {
         for &(d, decl) in edited {
@@ -90,7 +99,7 @@ pub(crate) fn check<'m>(
             ));
         }
     }
-    Ok(())
+    Ok(places)
 }
 
 /// What other definitions' passes read of function `d`: its signature as the passes finished it.
@@ -126,8 +135,13 @@ fn raised(cx: &Ctx, kept: usize) -> Option<&'static str> {
 
 /// The kept `program` with the functions checked again in `cx` ([`check`]) in place of theirs,
 /// finished as `crate::program` finished the rest from `done`. `Err` says what of the program the
-/// edit adds to or changes besides.
-pub(crate) fn replace(cx: &mut Ctx, done: &Ctx, program: &Program) -> Result<Program, String> {
+/// edit adds to or changes besides. `places`: where the bodies were.
+pub(crate) fn replace(
+    cx: &mut Ctx,
+    done: &Ctx,
+    program: &Program,
+    places: &[velt_common::Span],
+) -> Result<Program, String> {
     let kept = program.defs.len();
     if !done.object_impls.widen.widened.is_empty()
         || done.objects.layouts.families.values().any(|f| f.used)
@@ -137,8 +151,8 @@ pub(crate) fn replace(cx: &mut Ctx, done: &Ctx, program: &Program) -> Result<Pro
     if !done.fn_sites.vars.is_empty() {
         return Err("the program solves error-set variables".into());
     }
-    if let Some(what) = grown(cx, done) {
-        return Err(format!("the edit adds to {what}"));
+    if let Some(what) = facts::grown(cx, done) {
+        return Err(format!("the edit changes {what}"));
     }
     let mut ids: Vec<usize> = cx.unit_glue.iter().map(|d| d.0 as usize).collect();
     ids.extend(kept..cx.info.len());
@@ -161,22 +175,7 @@ pub(crate) fn replace(cx: &mut Ctx, done: &Ctx, program: &Program) -> Result<Pro
             false => out.defs.push(Def::Fn(f)),
         }
     }
+    facts::adopt(cx, &mut out, places);
     out.types = cx.ty.table.clone();
     Ok(out)
-}
-
-/// The program-wide facts the edit added to, if any: each only grows while bodies are checked.
-fn grown(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
-    let sizes = |c: &Ctx| {
-        [
-            ("the implementations", c.impls.len()),
-            ("the counted types", c.counted_objects.len()),
-            ("the readonly types", c.readonly_twins.len()),
-            ("the branded types", c.brands.len()),
-            ("the unset fields", c.unset_fields.len()),
-            ("the object views", c.object_impls.views.accepted.len()),
-            ("the module state", c.kept_consts.len()),
-        ]
-    };
-    (sizes(cx).into_iter().zip(sizes(done))).find_map(|(a, b)| (a.1 > b.1).then_some(a.0))
 }

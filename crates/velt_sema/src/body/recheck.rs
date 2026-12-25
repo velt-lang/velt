@@ -20,7 +20,9 @@ use velt_common::Diagnostic;
 
 #[path = "recheck_records.rs"]
 mod records;
-pub(crate) use records::{forget_all, record, record_global, recorded_at, BodyRecord};
+pub(crate) use records::{
+    forget_all, forget_notes, forget_places, record, record_global, recorded_at, BodyRecord,
+};
 
 /// One body being checked (`Ctx::rechecks`, innermost last).
 #[derive(Clone, Default)]

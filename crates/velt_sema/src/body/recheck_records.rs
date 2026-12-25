@@ -182,25 +182,9 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         },
     };
     let places: Vec<velt_common::Span> = defs.iter().map(|&d| place(d)).collect();
-    let inside = |s: &velt_common::Span| {
-        (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
-    };
-    cx.fn_shapes.retain(|s, _| !inside(s));
-    cx.frozen_elems.retain(|s| !inside(s));
-    cx.loop_roots.retain(|s, _| !inside(s));
-    cx.late_consts.retain(|s| !inside(s));
-    cx.widening_values.retain(|s, _| !inside(s));
-    cx.default_throws.retain(|s, _| !inside(s));
-    cx.generic_defaults.retain(|s, _| !inside(s));
-    cx.delegate_closes.retain(|s, _| !inside(s));
-    cx.super_calls.retain(|s| !inside(s));
-    cx.catch_spans.retain(|s| !inside(s));
-    cx.any_off_catches.retain(|s| !inside(s));
+    forget_places(cx, &places);
     for (def, r) in &records {
-        cx.literal_types.remove(def);
-        cx.any_uses.remove(def);
-        cx.late_returns.forget(*def);
-        cx.key_bodies.forget(*def);
+        forget_notes(cx, *def);
         if let Some((name, count)) = &r.closures {
             match count {
                 Some(n) => cx.closure_counts.insert(name.clone(), *n),
@@ -226,6 +210,32 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         }
     }
     Ok(())
+}
+
+/// Forgets what the checks of the bodies at `places` recorded by the place of an expression.
+pub(crate) fn forget_places(cx: &mut Ctx, places: &[velt_common::Span]) {
+    let inside = |s: &velt_common::Span| {
+        (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
+    };
+    cx.fn_shapes.retain(|s, _| !inside(s));
+    cx.frozen_elems.retain(|s| !inside(s));
+    cx.loop_roots.retain(|s, _| !inside(s));
+    cx.late_consts.retain(|s| !inside(s));
+    cx.widening_values.retain(|s, _| !inside(s));
+    cx.default_throws.retain(|s, _| !inside(s));
+    cx.generic_defaults.retain(|s, _| !inside(s));
+    cx.delegate_closes.retain(|s, _| !inside(s));
+    cx.super_calls.retain(|s| !inside(s));
+    cx.catch_spans.retain(|s| !inside(s));
+    cx.any_off_catches.retain(|s| !inside(s));
+}
+
+/// Forgets what the check of `def`'s body noted of it.
+pub(crate) fn forget_notes(cx: &mut Ctx, def: DefId) {
+    cx.literal_types.remove(&def);
+    cx.any_uses.remove(&def);
+    cx.late_returns.forget(def);
+    cx.key_bodies.forget(def);
 }
 
 /// When `def`'s recorded check started, in the order bodies were checked (how many were done
