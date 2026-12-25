@@ -63,7 +63,7 @@ export function readRecord(out: Output, model: Model, t: Type): void {
     out.line(`try {`);
     readInto(out, model, t.args[1], "x");
     out.line(`m.set(${value}, x);`);
-    out.line(`} catch (fail) { fail.at(${out.literal("." + keys[i])}); throw fail; }`);
+    out.line(`} catch (fail) { jsonFailedIn(fail, ${out.literal("." + keys[i])}); throw fail; }`);
     if (required) {
       out.line(`seen${i} = true;`);
     }
@@ -99,7 +99,7 @@ export function readEntries(
   out.line(`try {`);
   readInto(out, model, vid, "x");
   out.line(put("k", "x"));
-  out.line(`} catch (fail) { fail.at("." + k); throw fail; }`);
+  out.line(`} catch (fail) { jsonFailedIn(fail, "." + k); throw fail; }`);
   out.line(`}`);
 }
 
@@ -118,7 +118,7 @@ export function readArray(out: Output, model: Model, t: Type): void {
   out.line(`try {`);
   readInto(out, model, t.args[0], "x");
   out.line(`out.push(x);`);
-  out.line("} catch (fail) { fail.at(`[${i}]`); throw fail; }");
+  out.line("} catch (fail) { jsonFailedIn(fail, `[${i}]`); throw fail; }");
   out.line(`i++;`);
   out.line(`}`);
   out.line(`return out;`);
@@ -143,7 +143,7 @@ export function readTuple(out: Output, model: Model, t: Type): void {
   }
   out.line(`if (r.arrayNext() != 0) { throw jsonFailed(${expected}); }`);
   out.line(`return [${names.join(", ")}];`);
-  out.line("} catch (fail) { if (at >= 0) { fail.at(`[${at}]`); } throw fail; }");
+  out.line("} catch (fail) { if (at >= 0) { jsonFailedIn(fail, `[${at}]`); } throw fail; }");
 }
 
 /**
@@ -324,7 +324,9 @@ export function readObject(out: Output, model: Model, t: Type): void {
     out.line(`return o;`);
   }
   if (n > 0) {
-    out.line(`} catch (fail) { if (at >= 0) { fail.at([${segs.join(", ")}][at]); } throw fail; }`);
+    out.line(
+      `} catch (fail) { if (at >= 0) { jsonFailedIn(fail, [${segs.join(", ")}][at]); } throw fail; }`,
+    );
   } else {
     out.line(`} catch (fail) { throw fail; }`);
   }

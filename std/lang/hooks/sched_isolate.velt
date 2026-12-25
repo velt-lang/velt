@@ -60,6 +60,8 @@ const TAKE: u64 = 1;
 const REACHING = new ThreadLocal<u32>(0);
 /** The snapshot this thread's install took last (`taken`), 0 meanwhile. */
 const TAKEN = new ThreadLocal<u64>(0);
+/** The snapshot this thread makes its worker's copy of now (`workerCopy`), or 0. */
+const FROM = new ThreadLocal<u64>(0);
 
 /**
  * `velt_module_state` in a program with isolates: in an isolate, the worker's copy of the block of
@@ -85,6 +87,10 @@ export function stateIso(desc: usize, copy: usize, slot: u64): usize {
 export function blockIso(desc: usize, copy: usize): usize {
   const e = isolated();
   if (e !== 0) {
+    const from = FROM.get() as usize;
+    if (from !== 0) {
+      return m.ld(from + ib.S_BLOCK);
+    }
     ensure(e, desc);
     return m.ld(e + isoF.E_ISO_BLOCK);
   }
@@ -95,9 +101,21 @@ export function blockIso(desc: usize, copy: usize): usize {
   return p;
 }
 
-/** A slot not ready in this worker's copy, or its copy not made yet: the block. */
+/**
+ * A slot not ready in this worker's copy, or its copy not made yet: the block. While this thread
+ * makes the copy, a class's own `clone()` that reads a module variable is given the snapshot's,
+ * under the lock of the copies, which this thread holds: what it takes from there into its result
+ * is copied with the rest.
+ */
 @noInline
 function isoSlow(e: usize, desc: usize, slot: u64): usize {
+  const from = FROM.get() as usize;
+  if (from !== 0) {
+    if (slot >= (m.ld(from + ib.S_READY) as u64)) {
+      notCopied(slot);
+    }
+    return m.ld(from + ib.S_BLOCK);
+  }
   ensure(e, desc);
   const c = m.ld(e + isoF.E_ISO_COPY);
   // The copy's own count: the worker's is 0 while an install asks (`ask`, `reach`).
@@ -262,6 +280,13 @@ export function takenId(): u64 {
 }
 
 /**
+ * The key in the transfer map that says a transfer makes copies by design, so a closure whose
+ * variable stays in use where it was made isn't reported (velt_vir glue/closure_left.rs
+ * `COPIED`): no object's address.
+ */
+const COPIED: usize = 5;
+
+/**
  * A copy made under the lock of the copies ends, or a class's own `clone()` in it panics: either
  * way the lock is given back, and this thread is as before (dropped while a panic unwinds too).
  * What a panic left half made stays so, reached by nothing.
@@ -283,6 +308,7 @@ class Making {
   [Symbol.dispose](): void {
     if (this.from !== 0) {
       copying(false);
+      FROM.set(0);
       if (!this.made) {
         ib.notCopied(this.from, this.worker);
       }
@@ -343,6 +369,7 @@ function take(desc: usize, copy: usize, p: usize, e: usize, c: usize, last: usiz
   }
   const b = ib.newBlock(desc);
   hookCall("xfer_begin");
+  hookCall("xfer_record", COPIED, COPIED);
   // SAFETY: `copy` is the descriptor's copy glue, `(dst, src, n)`: `b` a zeroed block of its size
   // and alignment, `p` its block, initialized below `n`.
   unsafe {
@@ -419,8 +446,10 @@ function workerCopy(e: usize, desc: usize, c: usize, s: usize, n: usize): usize 
   // The snapshot's cells are read by one copy at a time, under the lock: no task's, also when
   // the transfer's end releases what it replaced.
   copying(true);
+  FROM.set(s as u64);
   fi.copyFrom(m.ld(s + ib.S_NUMBER) as u64);
   hookCall("xfer_begin");
+  hookCall("xfer_record", COPIED, COPIED);
   // SAFETY: as in `take`; the snapshot is a block of `desc` initialized below `n`.
   unsafe {
     addressCall3(m.ld(s + ib.S_COPY), b, m.ld(s + ib.S_BLOCK), n);

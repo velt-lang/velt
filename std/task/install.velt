@@ -233,7 +233,7 @@ async function clear(id: i64): Promise<void> {
 }
 
 /** The task of `Installed.spawnOn`: `run` with this worker's copy of value `id`. */
-async function start<T, R, E>(id: i64, run: (value: T) => Promise<R, E>): Promise<R, E> {
+async function start<T, R, E>(id: i64, run: (value: T) => Promise<R, E>): Promise<R> throws E {
   return await run(Kept.value<T>(installed[id]));
 }
 
@@ -242,6 +242,6 @@ async function startWith<T, A, R, E>(
   id: i64,
   arg: A,
   run: (value: T, arg: A) => Promise<R, E>,
-): Promise<R, E> {
+): Promise<R> throws E {
   return await run(Kept.value<T>(installed[id]), arg);
 }
