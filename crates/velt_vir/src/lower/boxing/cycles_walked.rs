@@ -75,12 +75,12 @@ impl Cx<'_> {
             // A cycle has an object given a reference after it was made.
             let closes = (comp.iter()).any(|&i| match nodes[i] {
                 RefNode::Ty(t) => self.counted(t) && !self.holds_older(t),
-                RefNode::Held => false,
+                RefNode::Held | RefNode::Below(..) => false,
             });
             for i in comp.into_iter().filter(|_| closes) {
                 match nodes[i] {
                     RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
-                    RefNode::Ty(_) => {}
+                    RefNode::Ty(_) | RefNode::Below(..) => {}
                     RefNode::Held => any = true,
                 }
             }
