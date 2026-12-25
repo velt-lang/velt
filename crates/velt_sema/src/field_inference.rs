@@ -20,6 +20,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::anon::ShapeField;
+use crate::body::asked_defaults::Candidate;
 use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, Nothing, TyId, TyKind};
@@ -67,6 +68,18 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
+    /// The functions with defaults in their initializers (`crate::body::asked_defaults`).
+    functions: Rc<Vec<Candidate>>,
+}
+
+impl Found {
+    /// The next check has callers leave out parameters of the functions `taken`: where one is in a
+    /// field's initializer, it finds the types of the fields again.
+    pub(crate) fn left_out(&mut self, taken: &[Span]) {
+        if self.functions.iter().any(|f| taken.contains(&f.at)) {
+            *self = Found::default();
+        }
+    }
 }
 
 // std's unit is saved without: its classes have no such field.
@@ -148,6 +161,8 @@ pub(crate) fn lacks_args(cx: &Ctx, module: usize, ty: &ast::TypeExpr, init: &ast
 /// The next check of the program knows the types in `found`.
 pub(crate) fn assume(cx: &mut Ctx, found: &Found) {
     cx.field_inference.found = found.clone();
+    let left_out = &mut cx.objects.kept_literals.left_out;
+    left_out.candidates.extend(found.functions.iter().cloned());
 }
 
 /// What the next check starts with, when this one stopped for it.
@@ -208,6 +223,7 @@ pub(crate) fn infer(cx: &mut Ctx) {
     if types.len() > had {
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
+            functions: Rc::new(cx.objects.kept_literals.left_out.candidates.clone()),
         });
         return;
     }
