@@ -58,7 +58,7 @@ class ByteChunks implements AsyncIterator<Uint8Array, Error> {
     this.chunks = chunks;
   }
 
-  async next(): Promise<IteratorResult<Uint8Array>, Error> {
+  async next(): Promise<IteratorResult<Uint8Array>> throws Error {
     const r = await this.chunks.next();
     if (r.done) {
       return iteratorDone();

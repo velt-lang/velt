@@ -5,10 +5,11 @@
 
 use velt_sema::hir::{AdtKind, TyId, TyKind};
 
+use crate::lower::glue::format::DEPTH;
 use crate::lower::glue::literals::inspect_key;
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::{cint, FnLower};
-use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
     /// An object `Name { a: 1, b: 'x' }` (`{ … }` without a name), `Name {}` when it shows no
@@ -25,23 +26,98 @@ impl FnLower<'_, '_> {
         depth: &Operand,
     ) {
         let shown = self.shown_fields(ty);
-        let anon = matches!(self.cx.kind(ty),
-            TyKind::Adt(d, _) if self.cx.adt_def(d).kind == AdtKind::Anon);
-        let void = shown
-            .iter()
-            .find(|(_, _, t)| anon && matches!(self.cx.kind(*t), TyKind::Unit));
-        if let Some((_, n, _)) = void {
-            let n = n.clone();
-            self.void_field_panic(&n);
+        for (_, n, t) in &shown {
+            self.check_void_field(n, *t);
         }
-        if shown.is_empty() {
-            let text = match &name {
-                Some(n) => format!("{n} {{}}"),
-                None => "{}".into(),
-            };
+        if !shown.is_empty() {
+            return self.format_shown(buf, name, (place, ty), shown, obj, depth);
+        }
+        let text = no_fields_text(&name);
+        // One with keys its type lacks shows them, and is cut at the depth limit.
+        let Some(has) = self.has_extras(place, ty) else {
             return self.format_no_fields(buf, &name, ty, &text, depth);
-        }
+        };
+        let (keys, none, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(has, keys, none);
+        self.switch_to(none);
+        self.format_no_fields(buf, &name, ty, &text, depth);
+        self.goto(done);
+        self.switch_to(keys);
+        self.format_shown(buf, name, (place, ty), shown, obj, depth);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// [`Self::format_object`] of an object that has a key to show.
+    fn format_shown(
+        &mut self,
+        buf: &Operand,
+        name: Option<String>,
+        (place, ty): (&Place, TyId),
+        shown: Vec<(u32, String, TyId)>,
+        obj: Option<Operand>,
+        depth: &Operand,
+    ) {
         let optional = self.optional_fields(ty, &shown);
+        let empty = optional.iter().all(|o| *o).then(|| self.new_block());
+        if let Some(done) = empty {
+            self.format_empty_past_depth(buf, &name, place, ty, (&shown, depth), done);
+        }
+        self.format_filled(buf, name, place, ty, (&shown, &optional), obj, depth);
+        if let Some(done) = empty {
+            self.goto(done);
+            self.switch_to(done);
+        }
+    }
+
+    /// Past the depth limit, an object of a type whose fields are all optional prints as one
+    /// without fields (`{}`), and not cut, when it has none: Node looks at an object's keys
+    /// before it checks the depth. Goes on to `done` then, and in the current block otherwise.
+    fn format_empty_past_depth(
+        &mut self,
+        buf: &Operand,
+        name: &Option<String>,
+        place: &Place,
+        ty: TyId,
+        (shown, depth): (&[(u32, String, TyId)], &Operand),
+        done: BlockId,
+    ) {
+        let past = Rvalue::Binary(BinOp::Gt, depth.clone(), cint(DEPTH, Ty::U32));
+        let past = self.rvalue_temp(Ty::Bool, past);
+        let (look, filled) = (self.new_block(), self.new_block());
+        self.branch(past, look, filled);
+        self.switch_to(look);
+        // Keys its type lacks count too (extra_lists.rs).
+        if let Some(extras) = self.has_extras(place, ty) {
+            let next = self.new_block();
+            self.branch(extras, filled, next);
+            self.switch_to(next);
+        }
+        for (index, _, t) in shown {
+            let fp = self.field_place(place, ty, *index);
+            let present = self.field_present(&fp, ty, *index, *t);
+            let next = self.new_block();
+            self.branch(present, filled, next);
+            self.switch_to(next);
+        }
+        let text = no_fields_text(name);
+        self.format_no_fields(buf, name, ty, &text, depth);
+        self.goto(done);
+        self.switch_to(filled);
+    }
+
+    /// [`Self::format_object`] for an object with (possibly absent) `shown` fields.
+    #[allow(clippy::too_many_arguments)] // the arguments of `format_object`, plus the fields
+    fn format_filled(
+        &mut self,
+        buf: &Operand,
+        name: Option<String>,
+        place: &Place,
+        ty: TyId,
+        (shown, optional): (&[(u32, String, TyId)], &[bool]),
+        obj: Option<Operand>,
+        depth: &Operand,
+    ) {
         let cut = format!("[{}]", name.as_deref().unwrap_or("Object"));
         // An object with its own key order places its separators at run time too.
         let own = self.cx.order_slot(ty).is_some();
@@ -50,10 +126,8 @@ impl FnLower<'_, '_> {
             // One with keys its type lacks shows them all (extra_lists.rs).
             lw.format_extras(buf, &open, (place, ty), child, |lw| {
                 match own || optional.iter().any(|o| *o) {
-                    true => {
-                        lw.format_fields_optional(buf, name, place, ty, &shown, &optional, child)
-                    }
-                    false => lw.format_fields(buf, name, place, ty, &shown, child),
+                    true => lw.format_fields_optional(buf, name, place, ty, shown, optional, child),
+                    false => lw.format_fields(buf, name, place, ty, shown, child),
                 }
             });
         };
@@ -96,18 +170,6 @@ impl FnLower<'_, '_> {
         }
         self.goto(done);
         self.switch_to(done);
-    }
-
-    /// Panic: the object (of an object type) has a field that is `void` after substitution
-    /// (velt_sema `void_fields`, #1411), which keeps no value, so what the program wrote to it
-    /// (`ref: null as any`) can't be shown as Node shows it. Printing or JSON-writing it through
-    /// a generic or an `any`, or reading the field through an `any`, stops here rather than
-    /// showing `undefined`.
-    pub(in crate::lower) fn void_field_panic(&mut self, name: &str) {
-        self.panic_msg(&format!(
-            "TypeError: the field `{name}` is `void` here and keeps no value, so it can't be read \
-             or shown through a generic or an `any` yet (#1411)"
-        ));
     }
 
     /// For each of the `shown` fields: is it optional (`a?: T`), so that it shows only while
@@ -331,11 +393,7 @@ impl FnLower<'_, '_> {
         self.push_text(buf, " }");
         self.goto(done);
         self.switch_to(none);
-        let empty = match &name {
-            Some(n) => format!("{n} {{}}"),
-            None => "{}".into(),
-        };
-        self.push_text(buf, &empty);
+        self.push_text(buf, &no_fields_text(&name));
         self.goto(done);
         self.switch_to(done);
     }
@@ -366,6 +424,33 @@ impl FnLower<'_, '_> {
             None if self.cx.is_dynamic(t) => self.any_defined(fp),
             None => self.option_is_some(fp, t),
         }
+    }
+
+    /// A `WeakMap` or a `WeakSet` (`kind`): `WeakMap { <items unknown> }`, as Node, which can't
+    /// list what one holds; a subclass's own fields follow (`C [WeakMap] { <items unknown>,
+    /// a: 1 }`).
+    pub(super) fn format_weak(
+        &mut self,
+        buf: &Operand,
+        place: &Place,
+        ty: TyId,
+        kind: &str,
+        depth: &Operand,
+    ) {
+        let mut name = self.cx.type_name(ty);
+        if name != kind {
+            name = format!("{name} [{kind}]");
+        }
+        let shown = self.shown_fields(ty);
+        self.within_depth(buf, depth, &format!("[{name}]"), None, |lw, child| {
+            lw.push_text(buf, &format!("{name} {{ <items unknown>"));
+            for (index, n, t) in &shown {
+                lw.push_key(buf, ", ", n);
+                let fp = lw.field_place(place, ty, *index);
+                lw.format_nested(buf, &fp, *t, &child);
+            }
+            lw.push_text(buf, " }");
+        });
     }
 
     /// An object that shows no fields: `text` (`Name {}`), or at `%o`'s depth within the limit,
@@ -445,6 +530,14 @@ impl FnLower<'_, '_> {
         matches!(self.cx.kind(t), TyKind::Adt(d, _)
             if matches!(self.cx.hir.def(d), velt_sema::hir::Def::Adt(a)
                 if a.kind == AdtKind::Struct && a.fields.is_empty()))
+    }
+}
+
+/// An object without fields: `Name {}`, or `{}` without a name.
+fn no_fields_text(name: &Option<String>) -> String {
+    match name {
+        Some(n) => format!("{n} {{}}"),
+        None => "{}".into(),
     }
 }
 

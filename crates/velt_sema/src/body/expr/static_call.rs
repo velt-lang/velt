@@ -132,6 +132,10 @@ impl FnCx<'_, '_> {
                 return h;
             }
         }
+        // `C.f(args)` of a static getter `f`: what it returns, called.
+        if let Some(f) = self.static_getter_read(d, this_class, prop, span) {
+            return self.getter_called(f, prop, args, span);
+        }
         self.note_reflect_call(d, &prop.name, args, span);
         let cname = self.cx.adt(d).expect("ICE: adt").name.clone();
         // `JSON.parse(text)` with its type from the context (`as T`, an annotated variable):
@@ -166,8 +170,7 @@ impl FnCx<'_, '_> {
         };
         self.cx
             .rec_ref(prop.span, crate::ide::record::Target::Def(m.def));
-        let private_to = self.fn_private_to(m.def);
-        self.check_private(private_to, &prop.name, prop.span);
+        self.check_static_access(m.def, &prop.name, prop.span);
         let def = self.static_def_for(m.def, this_class);
         // velt/arch's instructions run only where the CPU has their feature.
         self.check_gated_call(def, &format!("{cname}.{}", prop.name), span);

@@ -1,0 +1,29 @@
+// A write into the object that `o[k]` reads by a key known at run time changes the one object of
+// a module `const`, whatever else the program does with it (#6231).
+const byCast = { a: { n: 1 }, b: { n: 2 } };
+
+function bumpCast(s: string): void {
+  byCast[s as keyof typeof byCast].n++;
+}
+
+bumpCast("b");
+console.log(byCast);
+
+const byKey = { a: { n: 1 }, b: { n: 2 } };
+
+function bumpKey(k: "a" | "b"): void {
+  byKey[k].n += 4;
+}
+
+bumpKey("b");
+console.log(byKey);
+
+const lists = { a: [1], b: [2] };
+
+function replace(s: string): void {
+  lists[s as keyof typeof lists][0] = 9;
+  lists[s as keyof typeof lists].push(3);
+}
+
+replace("a");
+console.log(lists);

@@ -243,13 +243,14 @@ pub(super) fn promise_as(cx: &mut Ctx, have: TyId, want: TyId) -> Option<TyId> {
     (other && settles_as(cx, x, y)).then(|| cx.ty.intern(TyKind::Promise(y, e)))
 }
 
-fn settles_as(cx: &mut Ctx, x: TyId, y: TyId) -> bool {
+/// Does a value of type `x` convert to `y` as an error does (`promise_as`)?
+pub(crate) fn settles_as(cx: &mut Ctx, x: TyId, y: TyId) -> bool {
     if cx.same_ty(x, y) {
         return true;
     }
     if let TyKind::Option(yp, m) = *cx.ty.kind(y) {
         if let TyKind::Option(xp, n) = *cx.ty.kind(x) {
-            return n == m && (xp == cx.ty.never || settles_as(cx, xp, yp));
+            return n.join(m) == m && (xp == cx.ty.never || settles_as(cx, xp, yp));
         }
         return settles_as(cx, x, yp);
     }
@@ -523,6 +524,10 @@ fn with_own(class: &Generics, method: &Generics, n: usize) -> Generics {
     let len = class.len();
     pad(&mut g.defaults, &method.defaults, len);
     pad(&mut g.constraints, &method.constraints, len);
+    if method.consts.len() > n {
+        g.consts.resize(len, false);
+        g.consts.extend(&method.consts[n..]);
+    }
     g
 }
 

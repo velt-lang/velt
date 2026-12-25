@@ -1,0 +1,95 @@
+// check: no leaks
+// A closure that changes a class instance only it holds, and that is called again while it runs
+// (#6408): what the outer run walks stays, as it does for an instance that others hold too.
+class Item {
+  constructor(readonly name: string, readonly n: number) {}
+}
+
+let listener: (n: number) => string = (n) => "";
+let depth = 0;
+
+/** Calls the listener again, two calls deep at most. */
+function tell(n: number): string {
+  if (depth > 1) {
+    return "";
+  }
+  depth++;
+  const out = listener(n);
+  depth--;
+  return out;
+}
+
+class Store {
+  items: Item[] = [new Item("first item", 1), new Item("second item", 2)];
+  title = "the title of the store";
+  named = new Map<string, Item>([["one", new Item("named item", 3)]]);
+
+  /** Gives every field another value while an outer call walks the old one. */
+  replace(n: number): void {
+    this.items = [new Item("replaced item", n)];
+    this.title = "another title of the store " + n;
+    this.named.delete("one");
+    this.named.set("two", new Item("another named item", n));
+  }
+
+  walk(): string {
+    let out = "";
+    for (const item of this.items) {
+      out += item.name + " " + tell(1) + item.n + "; ";
+    }
+    return out;
+  }
+
+  held(): string {
+    const first = this.items[0];
+    const title = this.title;
+    const told = tell(2);
+    return first.name + ", " + title + ", " + told + this.title;
+  }
+
+  map(): string {
+    let out = "";
+    for (const [key, item] of this.named) {
+      out += key + " " + tell(3) + item.name + "; ";
+    }
+    return out;
+  }
+}
+
+function change(store: Store, n: number): string {
+  store.replace(n);
+  return "(changed " + n + ") ";
+}
+
+/** The closure takes the store over: nothing else has it. */
+function taken(what: number): (n: number) => string {
+  const store = new Store();
+  return (n) => {
+    if (n > 0) {
+      return change(store, n);
+    }
+    return what === 0 ? store.walk() : what === 1 ? store.held() : store.map();
+  };
+}
+
+/** The closure goes while it runs. */
+function released(): (n: number) => string {
+  const store = new Store();
+  return (n) => {
+    store.replace(7);
+    listener = (n) => "gone ";
+    return tell(1) + store.title + ", " + store.walk();
+  };
+}
+
+function main(): void {
+  for (const what of [0, 1, 2]) {
+    listener = taken(what);
+    console.log(listener(0));
+  }
+  listener = released();
+  console.log(listener(0));
+  listener = (n) => "";
+}
+
+main();

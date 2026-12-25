@@ -88,8 +88,8 @@ gpu_textures_refused.velt:103:7: error: `more_than_pixels` changes `line`, decla
   = note: the loop's turns run there at once, so none can go on with what another left in `line`: declare it in the loop
   = note: `more_than_pixels` is marked `@gpu`
 
-gpu_textures_refused.velt:106:9: error: `more_than_pixels` goes on with an outer loop from an inner one or a `switch`: this can't run on the graphics card
-  = note: set a variable the outer loop looks at, or put the inner loop in a function
+gpu_textures_refused.velt:106:9: error: `more_than_pixels` leaves its loop with `continue`: this can't run on the graphics card
+  = note: the loop's turns run there at once, so none can keep the later ones from running; `continue` ends one turn
   = note: `more_than_pixels` is marked `@gpu`
 
 gpu_textures_refused.velt:109:9: error: `more_than_pixels` leaves its loop with `break`: this can't run on the graphics card

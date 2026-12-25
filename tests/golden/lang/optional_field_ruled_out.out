@@ -1,0 +1,3 @@
+[ 'none undefined 1', 'dog Rex', 'cat 9' ] [ 'none undefined 1', 'dog Rex', 'cat 9' ] none undefined no home
+[ 'undefined', 'null', 'l', 'r' ] [ 'undefined', 'null', 'l', 'r' ] undefined
+[ 'no width', 'no width', 'number', 'string' ] [ 'no width, object', 'no width, object', 'number', 'string' ] no width, undefined

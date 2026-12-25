@@ -4,8 +4,9 @@
 //
 // Layout (like CPython's dict / indexmap):
 // - Entries live in two dense parallel arrays (`entryKeys`, `entryValues`) in insertion order,
-//   so iteration is a linear scan and order matches JS. A deleted entry's value is dropped at
-//   once (set to null); its key stays as a tombstone until the next compaction. (One array of
+//   so iteration is a linear scan and order matches JS. A deleted entry's value and key are
+//   dropped at once: its value is set to null, its key's slot to zeros (`arrayTake`; a key that
+//   needs no dropping stays), and it stays as a tombstone until the next compaction. (One array of
 //   `{ key, value }` entries measured ~20% slower on k-nucleotide: probing reads only keys, and
 //   they pack densest on their own. Values stay `V | null` so a delete drops the value at once.)
 // - A null value marks a deleted entry only where `V` excludes null. When `V` includes null
@@ -13,7 +14,7 @@
 //   may hold a `null!` in this program, whose slot holds null then), `V | null` is `V` and a live
 //   entry may hold null too: such an entry is live when the map has no tombstones (`dead == 0`,
 //   the common case) or a slot of the index points at it (a delete removes the entry's slot at
-//   once, its key stays). `holdsNull` is a constant per instantiation, so maps
+//   once, and hashing the zeros it leaves for a key is safe). `holdsNull` is a constant per instantiation, so maps
 //   whose `V` excludes null keep this layout and code unchanged (no extra field, no per-entry
 //   flag). Maps whose `V` includes null pay only while they have tombstones: `keys()`,
 //   `values()`, `entries()`, `compact` and the other bulk readers then mark the live positions
@@ -35,7 +36,7 @@
 // Ownership: `set` takes ownership of the key and value. `get` returns the stored value like JS
 // (an object is shared — another reference to it — and numbers or strings are copied); `upsert`
 // / `update` change a value in place. `keys()`, `values()` and `entries()` return the stored
-// keys and values the same way; `forEach` borrows. A map holds at most 2^31 entries.
+// keys and values the same way; `forEach` borrows. A map holds at most 3/4 of `MAX_SLOTS` entries.
 //
 // Live iteration (JS order: entries added while a loop runs are visited, deleted ones are not):
 // `forEach`, `for...of` over a map (or its `keys()`, `values()`, `entries()`) and the iterators
@@ -60,15 +61,20 @@ export const FIB: u64 = 0x9e3779b97f4a7c15;
 export const POS_MASK: u64 = 0xffffffff;
 
 /**
- * Entries (tombstones included) a map may hold: keeps positions within `POS_MASK` and the index
- * at most 2^32 slots, so home slots (`shift` >= 32) come from the tag half of a slot word.
+ * The most slots an index may have. At 3/4 load, and with as many tombstones as live entries before a
+ * delete compacts them, that keeps the positions under `MAX_ENTRIES`, so that an insertion needn't
+ * check it.
  */
+export const MAX_SLOTS: usize = 0x40000000;
+
+/** Past every position of an entry (tombstones included), which stay within `POS_MASK`. */
 export const MAX_ENTRIES: usize = 0x80000000;
 
 /**
  * The top bit of `edits` marks the entries of a record made by `Object.create(null)`, which has
  * no prototype (`[MAP_MARK]`). `edits` is only ever compared for equality and incremented,
- * which keeps the bit; no map reaches 2^62 edits.
+ * which keeps the bit; no map reaches 2^56 edits (the bits from there up to `DEFINES` count the
+ * secrets the map drew, spread.velt).
  */
 export const NULL_PROTO: u64 = 0x8000000000000000;
 

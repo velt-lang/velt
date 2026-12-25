@@ -1,0 +1,25 @@
+// A handler installed on the workers (#5224) that changes a captured variable in a closure it
+// makes, and one held in a variable first: the change is named where it is made, as for
+// isolate_handler_changes_capture.velt, not where code on a worker calls the handler.
+import { installOnWorkers } from "velt/task";
+
+async function main() {
+  let hits = 0;
+  const nested = installOnWorkers((k: number): number => {
+    const add = () => {
+      hits += k;
+    };
+    add();
+    return k;
+  });
+  let total = 0;
+  const handler = (k: number): number => {
+    total += k;
+    return total;
+  };
+  const held = installOnWorkers(handler);
+  console.log(await nested.spawnOn(0, async (f: (k: number) => number): Promise<number> => f(1)));
+  console.log(await held.spawnOn(0, async (f: (k: number) => number): Promise<number> => f(1)));
+}
+
+await main();

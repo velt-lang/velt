@@ -179,7 +179,12 @@ impl FnLower<'_, '_> {
         // own enumerable ones; a standard library class has none.
         let std_prefix = if std { all } else { self.std_base_fields(d) };
         let vp = self.any_value_place(data, ty);
-        let ap = self.field_keys(Some(data), &vp, ty, d, std_prefix);
+        let ap = match self.cx.error_keys(d) {
+            Some(keys) if self.cx.class_word_index(ty).is_none() => {
+                self.error_field_keys(&vp, ty, d, &keys)
+            }
+            _ => self.field_keys(Some(data), &vp, ty, d, std_prefix),
+        };
         // Those its type lacks too, when it keeps them (extra_keys.rs).
         self.extras_list(&vp, ty, &ap);
         self.store(out.clone(), Operand::Copy(ap));
@@ -398,6 +403,40 @@ impl FnLower<'_, '_> {
                         self.push_field_key(vp, ty, (*index, name, *optional), (&arr, str_));
                     }
                 }
+            }
+        }
+        ap
+    }
+
+    /// The keys of the error at `vp` (of type `ty`, class `d`): `keys` ([`Cx::error_keys`]), its
+    /// own `name` only once it is set.
+    fn error_field_keys(&mut self, vp: &Place, ty: TyId, d: hir::DefId, keys: &[u32]) -> Place {
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let v = self.array_lit(&[], sa);
+        let svt = self.cx.ty(sa);
+        let ap = Place::local(self.copy_to_temp(v, svt));
+        let arr = self.content(&ap, sa);
+        let fields = &self.cx.adt_def(d).fields;
+        let items: Vec<(u32, String, bool)> = (keys.iter())
+            .map(|&i| (i, &fields[i as usize]))
+            .map(|(i, f)| (i, f.name.clone(), f.declared_only))
+            .collect();
+        for (i, name, optional) in items {
+            if self.cx.is_error_name(d, i) {
+                let named = self.error_named(vp, ty, d);
+                let (yes, no) = (self.new_block(), self.new_block());
+                match named {
+                    Some(named) => self.branch(named, yes, no),
+                    None => self.goto(yes),
+                }
+                self.switch_to(yes);
+                let lit = self.str_lit("name");
+                self.push_value(&arr, str_, lit);
+                self.goto(no);
+                self.switch_to(no);
+            } else if !velt_sema::property_order::is_hidden_key(&name) {
+                self.push_field_key(vp, ty, (i, &name, optional), (&arr, str_));
             }
         }
         ap

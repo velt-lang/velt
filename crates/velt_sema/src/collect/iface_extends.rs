@@ -92,6 +92,7 @@ pub(crate) fn inherit_from(cx: &mut Ctx, d: DefId, p: &Bound, keep: &dyn Fn(&str
     );
     for mut f in pfields.into_iter().filter(|f| keep(&f.name)) {
         f.ty = cx.subst(f.ty, &p.args);
+        f.declared = cx.subst(f.declared, &p.args);
         inherit_field(cx, d, f, &pname);
     }
     let n = cx.iface(d).expect("ICE: iface").generics.len() as u32;
@@ -115,6 +116,10 @@ pub(crate) fn inherit_from(cx: &mut Ctx, d: DefId, p: &Bound, keep: &dyn Fn(&str
             for b in bs.iter_mut() {
                 *b = subst_bound(cx, b, &margs);
             }
+        }
+        let own = &mut m.generics;
+        for t in own.constraints.iter_mut().chain(&mut own.defaults) {
+            *t = t.map(|t| cx.subst(t, &margs));
         }
         inherit_method(cx, d, m, &margs, &pname);
     }

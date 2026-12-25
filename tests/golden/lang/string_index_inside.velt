@@ -1,0 +1,265 @@
+// `s[i]` read where `i < s.length` is known to hold is not tested for being past the end (#5927);
+// these are the loops it holds in, and ones like them where it does not.
+function f1(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    if ("abc".includes(s[i])) {
+      n++;
+    }
+  }
+  return n;
+}
+
+function f2(s: string): number {
+  let i = 0;
+  while (i < s.length && "0123".includes(s[i])) {
+    i++;
+  }
+  return i;
+}
+
+function f3(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    out += "[" + "xy".indexOf(s[i]) + "]";
+    i++;
+    out += "x".includes(s[i]) + ",";
+  }
+  return out;
+}
+
+function f4(s: string): string {
+  let out = "";
+  const n = s.length;
+  for (let i = 0; i < n; i++) {
+    let j = i + 1;
+    out += "ab".includes(s[j]) + "|" + "ab".includes(s[i]) + " ";
+  }
+  return out;
+}
+
+function f5(s: string): string {
+  let out = "";
+  for (let i = 2; i < s.length; i--) {
+    if (i < -2) {
+      break;
+    }
+    out += `${s[i]}`;
+  }
+  return out;
+}
+
+function f6(s: string, i: number): string {
+  if (i < s.length) {
+    return `${s[i]}`;
+  }
+  return "no";
+}
+
+function f7(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    s = "z";
+    out += `${s[i]}`;
+  }
+  return out;
+}
+
+function f8(s: string): string {
+  let out = "";
+  let i = 0;
+  const bump = () => {
+    i++;
+  };
+  while (i < s.length) {
+    bump();
+    out += `${s[i]}`;
+  }
+  return out;
+}
+
+function f9(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    while (true) {
+      out += `${s[i]}`;
+      if (++i > 4) {
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+function f10(s: string, t: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const s = t;
+    out += `${s[i]} ${t[i]}`;
+  }
+  return out;
+}
+
+function f11(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i += 0.5) {
+    out += `${s[i]}`;
+  }
+  return out;
+}
+
+function f12(s: string): string {
+  const fs: (() => string)[] = [];
+  let i = 0;
+  while (i < s.length) {
+    fs.push(() => `${s[i]}`);
+    i++;
+  }
+  return fs.map((f) => f()).join();
+}
+
+function f13(s: string): string {
+  let i = 0;
+  const r = i < s.length ? `${s[i]}` : `${s[i]}`;
+  return r + (i < s.length && "a".includes(s[i]));
+}
+
+function f14(s: string, start: number): string {
+  let out = "";
+  for (let i = start; i < s.length; i++) {
+    out += `${s[i]}`;
+  }
+  return out;
+}
+
+console.log(
+  f1("aXbc"),
+  f2("0123x"),
+  f2("012"),
+  f3("xyx"),
+  f4("ab"),
+  f5("abc"),
+  f6("ab", -1),
+  f6("ab", 1),
+  f7("ab"),
+  f8("abc"),
+  f9("abc"),
+  f10("abc", "x"),
+  f11("ab"),
+  f12("ab"),
+  f13(""),
+  f13("a"),
+  f14("abc", -2),
+);
+
+function two(s: string): string {
+  let r = "";
+  for (let i = 0; i < s.length; i++) {
+    let op = s[i];
+    if (op === "=") {
+      op += s[i + 1];
+    }
+    r += op + ",";
+  }
+  return r;
+}
+
+function eq(s: string, t: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === t[i]) {
+      n++;
+    } else if (t[i] !== s[i]) {
+      n += 100;
+    }
+  }
+  return n;
+}
+
+console.log(two("a=b="), eq("abc", "ab"), eq("ab", "abc"), eq("a", ""));
+
+// A variable assigned in the test itself, and `+=` on one that holds an `s[i]`.
+let j = 0;
+let q = "";
+const s = "ab";
+let out = "";
+while ((q = s[j++]) !== undefined) {
+  out += q;
+}
+console.log(out, j, (q = s[7]) === undefined, (q = s[7]) ?? "none", `${(q = s[8])}`);
+
+function pair(s: string, i: number): string {
+  let p = s[i];
+  p += s[i + 1];
+  return p;
+}
+
+console.log(pair("abc", 0), pair("abc", 2), pair("abc", 1));
+
+function ops(t: string): string {
+  let r = "";
+  for (let i = 0; i < t.length; i++) {
+    let op = t[i];
+    if (t[i + 1] === "=") {
+      op += "=";
+      i++;
+    }
+    r += op + " ";
+  }
+  return r;
+}
+
+console.log(ops("a<=b=="), ops("=="));
+
+function pairs(t: string): string {
+  let r = "";
+  for (let i = 0; i + 1 < t.length; i += 2) {
+    let p = t[i];
+    p += t[i + 1];
+    r += p + t[i + 2] + "|";
+  }
+  return r;
+}
+
+console.log(pairs("abcde"));
+
+function last(t: string): string {
+  let r = "";
+  for (let i = 0; i < t.length - 1; i++) {
+    r += `${t[i + 1]}${t[i + 2]} `;
+  }
+  return r;
+}
+
+console.log(last("abc"));
+
+// The condition itself changes the index, and another string has the name.
+function word(s: string): string {
+  let i = 0;
+  let o = "";
+  while (i < s.length && s[i++] !== "\\") {
+    o += `[${s[i]}]${"ab".includes(s[i])}`;
+  }
+  return o;
+}
+
+function step(s: string): string {
+  let i = 2;
+  const r = i < s.length && ++i > 0 ? s[i] : "x";
+  return `${r}`;
+}
+
+function named(s: string): string {
+  const n = s.length;
+  let out = "";
+  {
+    const s = "x";
+    for (let i = 0; i < n; i++) {
+      out += `${s[i]}${"x".indexOf(s[i])},`;
+    }
+  }
+  return out;
+}
+
+console.log(word("abc"), step("aaa"), named("abc"));

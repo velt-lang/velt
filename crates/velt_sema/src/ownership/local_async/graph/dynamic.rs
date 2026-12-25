@@ -136,7 +136,7 @@ impl Walk<'_, '_> {
         .then_some(self.g.indirect.len() as u32);
         // Or a local such a call gave its value (`const v = await f(); v as unknown`).
         let local = match &inner.kind {
-            E::Local(l, _) => Some(self.local(*l)),
+            E::Local(l, _) => Some(self.local(*l, inner.ty)),
             _ => None,
         };
         self.g.dynamic.push(DynConv {
@@ -151,8 +151,9 @@ impl Walk<'_, '_> {
                 E::New { .. } | E::AdtLit { .. } | E::ArrayLit(_) | E::Tuple(_) | E::Lit(_)
             ),
         });
-        // A number or a string (`m.data = await p.then(() => 1)`) takes no function along.
-        if !super::super::types::carries_fn(self.cx, x.ty) {
+        // A number or a string (`m.data = await p.then(() => 1)`) takes no function along, nor does a
+        // promise of one: it runs on the task that started it, and what it gives is handed over.
+        if !super::super::types::hands_fn(self.cx, x.ty) {
             self.value(x, To::Drop);
             return self.connect(n, to);
         }
@@ -169,6 +170,27 @@ impl Walk<'_, '_> {
         }
         self.connect(n, to);
     }
+}
+
+/// The functions of std that report an error nothing catches: they throw it where only the end of
+/// the program is left (`promise.velt`, `timers.velt`: a promise that is dropped at once), so it is
+/// caught on no thread.
+const REPORTS: &[(&str, &str)] = &[
+    ("std/prelude/promise", "rethrow"),
+    ("std/prelude/timers", "rethrow"),
+    ("std/lang/proxy/traps", "uncaught"),
+];
+
+/// Is what function `d`, or the one closure `d` is written in, throws an uncaught error's report?
+pub(super) fn uncaught(cx: &Ctx, d: DefId) -> bool {
+    let Some(f) = cx.try_fn(d).filter(|f| cx.scopes[f.module].is_std) else {
+        return false;
+    };
+    let path = cx.modules.get(f.module).map_or("", |m| m.path.as_str());
+    REPORTS.iter().any(|&(at, reports)| {
+        let own = f.name.rsplit("::").any(|n| n == reports);
+        at == path && own
+    })
 }
 
 /// The graph's dynamic-value tables, once its walk is done: what is untraced (per node, and per
@@ -205,13 +227,14 @@ pub(super) fn finish(cx: &Ctx, g: &mut Graph) {
 
 /// Does intrinsic `i` only inspect a borrowed `any` (`typeof x`, `x === y`, `Array.isArray(x)`),
 /// keeping nothing of it?
-pub(super) fn inspects_only(i: crate::hir::Intrinsic) -> bool {
+pub(in crate::ownership::local_async) fn inspects_only(i: crate::hir::Intrinsic) -> bool {
     use crate::hir::Intrinsic;
     matches!(
         i,
         Intrinsic::AnyTypeof
             | Intrinsic::AnyTruthy
             | Intrinsic::AnyUnboundMethod
+            | Intrinsic::AnyHasAccessor
             | Intrinsic::AnyStrictEq
             | Intrinsic::AnyLooseEq
             | Intrinsic::AnyHas

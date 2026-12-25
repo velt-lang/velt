@@ -1,0 +1,8 @@
+// Used by moved_elements_modules.velt.
+type Q = (string | null)[];
+
+function shiftIt(q: Q): void {
+  q.shift();
+}
+
+export { shiftIt as look };

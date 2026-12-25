@@ -158,6 +158,7 @@ fn parse(
     SourceModule {
         is_std: canonical.starts_with("std/"),
         package: None,
+        worker_class: Default::default(),
         extra: false,
         path: canonical,
         file,

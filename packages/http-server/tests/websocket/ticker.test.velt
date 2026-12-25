@@ -1,0 +1,45 @@
+// A handler that only sends, to clients that reset the connection: nothing throws, and its loop
+// learns from `closeCode` that the client is gone.
+import { connect } from "velt/net";
+import { WebSocket } from "velt/net/websocket";
+import { channel, Channel } from "velt/sync";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { HttpRequest, HttpResponse, serveHttp } from "../../src/lib";
+import { acceptWebSocket } from "../../src/websocket";
+
+const OPENING: string =
+  "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+
+async function ticker(ws: WebSocket, ended: Channel<i64>): Promise<void> {
+  while (ws.closeCode == 0) {
+    await ws.send("tick");
+    await yieldNow();
+  }
+  await ended.send(ws.closeCode);
+  await ws.close();
+}
+
+describe("a handler that only sends", () => {
+  it("learns from closeCode that its client is gone", async () => {
+    const ended = channel<i64>(20);
+    const out = ended;
+    const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const ws = acceptWebSocket(req, res);
+      if (ws != null) {
+        spawn(ticker(ws, out));
+      }
+    });
+    for (let i = 0; i < 20; i++) {
+      const c = await connect(`127.0.0.1:${server.port}`);
+      await c.write(OPENING);
+      await c.readable();
+      c.close();
+    }
+    for (let i = 0; i < 20; i++) {
+      expect(await timeout(ended.receive(), 10000)).toBe(1006);
+    }
+    ended.close();
+    server.close();
+  });
+});

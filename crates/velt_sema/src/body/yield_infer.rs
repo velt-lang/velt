@@ -9,7 +9,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::{FnCx, Want};
-use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId};
 use crate::visit::{self, VisitMut};
 
 impl FnCx<'_, '_> {
@@ -19,14 +19,9 @@ impl FnCx<'_, '_> {
         let v = match arg {
             Some(a) => {
                 let h = self.expr(a, None, Want::Move);
-                let h = match self.cx.ty.kind(h.ty).clone() {
-                    TyKind::Promise(v, _) if self.f.is_async => {
-                        self.awaited_using_shares(&h);
-                        self.await_throws(&h);
-                        let at = h.span;
-                        self.mk(H::Await(Box::new(h)), v, at)
-                    }
-                    _ => h,
+                let h = match self.f.is_async {
+                    true => self.awaited_yield(h, None),
+                    false => h,
                 };
                 self.widen_value(h)
             }

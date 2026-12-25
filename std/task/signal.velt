@@ -7,6 +7,7 @@ import {
   signalAbort,
   signalAborted,
   signalAny,
+  signalEnd,
   signalFree,
   signalNew,
   signalReason,
@@ -145,6 +146,22 @@ export class AbortSignal {
   // The signal behind a signal handle the caller owns (std only: a signal made outside this
   // module, such as the dev-mode stop that std/dev/stop.velt joins).
   private static adopt(handle: u64): AbortSignal {
+    return new AbortSignal(signalCell(handle));
+  }
+
+  // The signal behind `handle`, which the caller owns and `source` aborts too (std only:
+  // velt/net/http `RequestController`): its reason is the one it was aborted with, as an `any`'s.
+  private static follower(handle: u64, source: AbortSignal): AbortSignal {
+    const s = new AbortSignal(signalCell(handle));
+    s.#any = true;
+    s.#timed = source.#timed;
+    return s;
+  }
+
+  // A signal nothing aborts (std only: a `Request`'s made without one).
+  private static never(): AbortSignal {
+    const handle = signalNew();
+    signalEnd(handle);
     return new AbortSignal(signalCell(handle));
   }
 

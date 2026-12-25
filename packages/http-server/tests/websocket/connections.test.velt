@@ -174,23 +174,16 @@ describe("the order frames go out in", () => {
     await crowdWs.close();
   });
 
-  it("refuses a send after the close frame, and on a released handle", async () => {
+  it("sends nothing after the close frame, nor on a released handle", async () => {
     const late = await connectWebSocket(`${base}/quiet`);
-    const closing = late.close();
-    let why = "";
-    try {
-      await late.send("too late");
-    } catch (e) {
-      why = `${e.code} ${e.message}`;
-    }
-    expect(why).toBe("EPIPE the WebSocket is closed");
+    const closing = late.close(1001, "leaving");
+    await late.send("too late");
     await closing;
-    try {
-      await late.send("released");
-    } catch (e) {
-      why = `${e.code} ${e.message}`;
-    }
-    expect(why).toBe("EBADF handle is closed");
+    await late.send("released");
+    await late.sendBytes([1u8]);
+    expect(await late.receive()).toBeNull();
+    expect(`${late.closeCode} ${late.closeReason}`).toBe("1001 leaving");
+    // The server saw no message after the close frame.
     expect(await done.receive()).toBe("quiet closed");
   });
 });
@@ -360,13 +353,9 @@ describe("topics", () => {
     expect(publish("race", "z")).toBe(2);
     await s3.close();
     expect([publish("race", "z"), publish("other", "z")]).toEqual([1, 0]);
-    let code = "";
-    try {
-      await s3.subscribe("race");
-    } catch (e) {
-      code = e.code;
-    }
-    expect(code).toBe("EBADF");
+    // One that is closed joins none.
+    await s3.subscribe("other");
+    expect(publish("other", "z")).toBe(0);
     await s2.close();
     expect(publish("race", "z")).toBe(0);
     expect(await counted).toBeGreaterThan(0);

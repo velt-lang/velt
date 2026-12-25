@@ -13,9 +13,14 @@ one vCPU serves, so CPU per request is the number that decides it.
 ```sh
 git clone https://github.com/arjaythedev/twelve-dollar-server-challenge challenge
 bash challenge/seed/make-seed.sh                     # feed.db and tokens.json; needs node, sqlite3
-velt build --release bench/feed/velt/server.velt -o feed-velt
+VELT_NATIVE_FROM_SOURCE=1 velt build --release bench/feed/velt/server.velt -o feed-velt
 bench/feed/measure.py --seed challenge/seed rust=<a Rust submission's binary> velt=./feed-velt
 ```
+
+The package `velt/db/sqlite` comes from [velt-lang/db](https://github.com/velt-lang/db) at the commit `package.velt` pins (named `sqlite` there). An
+installed velt fetches it; for a `velt` that cargo built, `. bench/velt_cli.sh <that velt>` (from the
+repository's root) builds the command that does and names it in `VELT_CLI`. Its C sources build here
+with `VELT_NATIVE_FROM_SOURCE=1`, which the script sets too.
 
 The Rust bar used so far is the challenge's `rust-axum-SvetlinZarev` submission (axum, rusqlite,
 per-thread read connections, a writer thread with group commit).
@@ -24,7 +29,7 @@ per-thread read connections, a writer thread with group commit).
 
 Apple M4, macOS, wrk on the same machine, one server worker, best of 5 rounds, 2026-10-13, on the
 runtime of #1060 (merged as 802ba2b83: SQLite rows read without a JSON text round trip). The Velt
-server then ran on the runtime's HTTP server, not the `velt/net/http/server` package. The machine was
+server then ran on the runtime's HTTP server, not the `http-server` package. The machine was
 busy, so only server CPU per request is worth reading, and only to about ±10%.
 
 | test | Rust axum | Velt |

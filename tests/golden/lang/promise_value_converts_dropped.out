@@ -1,0 +1,6 @@
+race: p6 race7 0 1 2 3 4 5
+all: 0 1 all 2 3 p1 p2 4 5
+same turn: 0 1 q1 q2 2 any1 3 4 5
+twice: 0 1 p1 2 race1 3 4 5
+both held: 0 1 own1 p1 p2 w1 w2 own2 2 3 4 5
+rejected: 0 own1 p1 p2 own2 1 2 3 4 5

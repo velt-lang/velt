@@ -4,7 +4,8 @@
 //! `Item | undefined`, `{ a: { v } }` for `{ a: Item }` and `undefined` for `number | undefined`
 //! fit; a field fills the interface's when the assignment keeps the object itself (an `Upcast`
 //! of an object of the same layout, however deep), so a write into a part of it reaches the
-//! object, as in Node.
+//! object, as in Node. A function's parameters may be wider than the method's, or more when they
+//! may be left out (`{ log(m: string, n = 1) { … } }` for `log(m: string): void`).
 
 use velt_common::Span;
 
@@ -200,6 +201,83 @@ impl Ctx<'_> {
         if let Some(copies) = copies {
             self.object_copies.rollback(copies);
         }
+        if let Some(Def::Fn(f)) = &mut self.defs[def.0 as usize] {
+            f.body.locals = frame.locals;
+            f.body.block.stmts = stmts;
+        }
+    }
+}
+
+impl Ctx<'_> {
+    /// Does a function's parameter of type `param` take a `given` passed for it (`None`: nothing
+    /// is), as the same value: its type, one of a union's members, or an optional one's?
+    pub(crate) fn param_takes(&mut self, param: TyId, given: Option<TyId>, module: usize) -> bool {
+        let optional = (self.ty.nothing_of(param)).is_some_and(|n| n.has_undefined());
+        let Some(given) = given else {
+            return optional && self.ty.opt_payload(param).is_some();
+        };
+        if self.same_ty(param, given) {
+            return true;
+        }
+        let core = self.ty.opt_payload(param).unwrap_or(param);
+        let members = self.union_members(core).unwrap_or_else(|| vec![core]);
+        let holds = core != param && self.same_ty(core, given)
+            || members.iter().any(|m| self.same_ty(*m, given));
+        holds && self.assigns(given, param, module).is_some()
+    }
+
+    /// Make synthesized method `def` (of object type `d`) call the function of type `fn_ty` it
+    /// calls with `takes` arguments: the method's own, converted where the function's parameter
+    /// is wider (`Ctx::param_takes`), and `undefined` for those the method doesn't have.
+    pub(crate) fn assign_args(&mut self, def: DefId, d: DefId, takes: usize, fn_ty: TyId) {
+        let hir::TyKind::FnPtr { params, .. } = self.ty.kind(fn_ty).clone() else {
+            return;
+        };
+        let given: Vec<TyId> = self.fn_info(def).params.iter().map(|p| p.ty).collect();
+        let same = given.len() >= takes
+            && (given.iter().zip(&params).take(takes)).all(|(g, p)| self.same_ty(*g, *p));
+        if same {
+            return;
+        }
+        let module = self.adt(d).map_or(0, |a| a.module);
+        let Some(Def::Fn(f)) = &mut self.defs[def.0 as usize] else {
+            return;
+        };
+        let (span, old_locals) = (f.span, f.body.locals.clone());
+        let mut stmts = std::mem::take(&mut f.body.block.stmts);
+        let env = TyEnv::new(module, &[]);
+        let mut g = FnCx::new(self, module, env, Frame::new(FnKind::Method, None));
+        g.body_def = Some(def);
+        g.owner = Some(d);
+        for (k, l) in old_locals.iter().enumerate() {
+            let kind = match k {
+                0 => LocalKind::This,
+                _ => LocalKind::Param,
+            };
+            g.new_local(&l.name, l.ty, l.mutable, span, kind);
+        }
+        for s in &mut stmts {
+            let (StmtKind::Expr(call) | StmtKind::Return(Some(call))) = &mut s.kind else {
+                continue;
+            };
+            let H::Call { args, .. } = &mut call.kind else {
+                continue;
+            };
+            for (k, &param) in params.iter().enumerate().take(takes) {
+                match args.get_mut(k) {
+                    None => args.push(g.mk(H::Lit(hir::Lit::Null), param, span)),
+                    Some(a) if !g.cx.same_ty(a.ty, param) => {
+                        let own = g.share_if_place(a.clone());
+                        *a = match g.try_coerce(own, param) {
+                            Ok(v) | Err(v) => v,
+                        };
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        let frame = std::mem::replace(&mut g.f, Frame::new(FnKind::Method, None));
+        drop(g);
         if let Some(Def::Fn(f)) = &mut self.defs[def.0 as usize] {
             f.body.locals = frame.locals;
             f.body.block.stmts = stmts;

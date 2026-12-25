@@ -17,7 +17,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::children::real_children;
-use super::component::ComponentFn;
+use super::component::{ComponentFn, TypeParams};
 use super::key::is_key;
 use super::props::is_constant;
 use super::provider::{children_field_of, string_const, Provider};
@@ -512,9 +512,10 @@ impl FnCx<'_, '_> {
     ) -> Option<(
         ElementType,
         super::automatic_decl::Declared,
-        Vec<String>,
+        TypeParams,
         String,
     )> {
+        let none = TypeParams::default();
         let Some(name) = &el.name else {
             if a.fragment.is_none() {
                 self.cx.error(
@@ -527,13 +528,13 @@ impl FnCx<'_, '_> {
                 return None;
             }
             let decl = self.open_props();
-            return Some((ElementType::Fragment, decl, vec![], "<>".to_string()));
+            return Some((ElementType::Fragment, decl, none, "<>".to_string()));
         };
         if let Some(tag) = super::intrinsic_tag(name) {
             self.void_children(p, el, &tag);
             let decl = self.tag_props(a, &tag, name.span())?;
             let ty = ElementType::Tag(tag.clone(), name.span());
-            return Some((ty, decl, vec![], tag));
+            return Some((ty, decl, none, tag));
         }
         let tag = name.to_source();
         let c = self.component(name, &tag, true)?;
@@ -543,15 +544,16 @@ impl FnCx<'_, '_> {
             if let Some(LitValue::Str(s)) = self.cx.lit_value(v.ty) {
                 let decl = self.tag_props(a, &s, name.span())?;
                 let ty = ElementType::Component(Box::new(c.func), name.span());
-                return Some((ty, decl, vec![], tag));
+                return Some((ty, decl, none, tag));
             }
         }
         if !self.component_result_fits(a, c.ret, &tag, name.span()) {
             return None;
         }
-        let decl = self.component_props_decl(a, c.props, &c.slot_names, &tag, name.span())?;
+        let decl =
+            self.component_props_decl(a, c.props, &c.type_params.names, &tag, name.span())?;
         let ty = ElementType::Component(Box::new(c.func), name.span());
-        Some((ty, decl, c.slot_names, tag))
+        Some((ty, decl, c.type_params, tag))
     }
 
     /// TS2786: a component's result must be a `JSX.Element` or `null`, unless `JSX.ElementType`

@@ -1,0 +1,114 @@
+// `break` and `continue` of an outer loop from an inner one or a `switch` in a `@gpu` function: a
+// variable says so behind the inner one.
+import { gpu, gpuBlock, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+/** The first row and column whose number is above `least`. */
+function find(xs: readonly f32[], wide: u32, high: u32, least: f32): u32 {
+  let found: u32 = 1000;
+  rows: for (let y: u32 = 0; y < high; y++) {
+    for (let x: u32 = 0; x < wide; x++) {
+      if (xs[y * wide + x] > least) {
+        found = y * 10 + x;
+        break rows;
+      }
+    }
+    found += 1;
+  }
+  return found;
+}
+
+/** The sum of the rows without a negative number; `continue` still counts the outer loop on. */
+function whole(xs: readonly f32[], wide: u32, high: u32): f32 {
+  let sum: f32 = 0;
+  rows: for (let y: u32 = 0; y < high; y++) {
+    let row: f32 = 0;
+    for (let x: u32 = 0; x < wide; x++) {
+      if (xs[y * wide + x] < 0) {
+        continue rows;
+      }
+      row += xs[y * wide + x];
+    }
+    sum += row;
+  }
+  return sum;
+}
+
+/** Both of one loop, from three deep, from a `switch` and in a loop that has no end of its own. */
+function deep(k: u32): u32 {
+  let steps: u32 = 0;
+  const ways: u32[] = [1, 2, 3];
+  outer: while (true) {
+    steps += 1;
+    if (steps > 300) {
+      break;
+    }
+    for (const way of ways) {
+      let left: u32 = 4;
+      while (left > 0) {
+        left -= 1;
+        steps += way;
+        switch ((steps + k) % 7) {
+          case 0:
+            continue outer;
+          case 3:
+            if (steps > 40) {
+              break outer;
+            }
+            break;
+          case 5:
+            left = 0;
+            continue;
+          default:
+            steps += 1;
+        }
+      }
+    }
+    steps += 100;
+  }
+  return steps;
+}
+
+/** A `break` of a `switch` leaves only that, one of the loop around it leaves both. */
+function walk(k: u32): u32 {
+  let at = k;
+  loop: for (let i: u32 = 0; i < 9; i++) {
+    switch (at % 4) {
+      case 0:
+        at += 3;
+        break;
+      case 1:
+        for (let j: u32 = 0; j < 3; j++) {
+          at += 1;
+          if (at > 30) {
+            break loop;
+          }
+        }
+        break;
+      default:
+        at += 5;
+    }
+    at += 1;
+  }
+  return at;
+}
+
+@gpu
+function outer(out: f32[], xs: readonly f32[], wide: u32, @index i: u32): void {
+  out[i] = (find(xs, wide, 3, i as f32) as f32) + whole(xs, wide, i % 4) * 0.5;
+  out[i] += ((deep(i) * 1000 + walk(i)) as f32) * 10;
+}
+
+const xs: f32[] = [1, 2, 3, 0, -1, 4, 5, 6, 7];
+const out: f32[] = [0, 0, 0, 0, 0, 0];
+console.log(find(xs, 3, 3, 3), find(xs, 3, 3, 9), whole(xs, 3, 3));
+console.log([0, 1, 2, 3].map((k) => deep(k as u32)), [0, 1, 2, 13].map((k) => walk(k as u32)));
+for (let i: u32 = 0; i < 6; i++) {
+  outer(out, xs, 3, i);
+}
+console.log(out);
+const code = gpuCode(outer);
+show(code);
+const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+const values = fields.map((f) => f.value);
+console.log(JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }));

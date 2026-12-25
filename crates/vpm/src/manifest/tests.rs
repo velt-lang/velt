@@ -284,6 +284,7 @@ fn std_package_types_match_the_schema() {
         ("AllowNativeSource", schema::ALLOW_NATIVE),
         ("Jsx", schema::JSX),
         ("Native", schema::NATIVE),
+        ("Prebuilt", schema::PREBUILT),
         ("CLibrary", schema::C_LIBRARY),
         ("CPlatform", schema::C_PLATFORM),
         ("Build", schema::BUILD),
@@ -487,6 +488,27 @@ fn a_manifest_with_the_old_name_is_found_and_told_to_rename() {
     std::fs::write(tmp.path().join(MANIFEST_FILE), renamed).unwrap();
     let read = Manifest::from_dir(tmp.path());
     assert!(read.is_ok(), "{read:?}");
+}
+
+/// `private`: a boolean, left out where it is false.
+#[test]
+fn private_is_a_boolean() {
+    let manifest = |value: &str| {
+        Manifest::parse(&format!(
+            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", private: {value} }};"
+        ))
+    };
+    let m = manifest("true").unwrap();
+    assert!(m.private);
+    assert_eq!(Manifest::parse(&m.to_velt()).unwrap(), m);
+    assert!(m.to_json().to_string().contains("\"private\":true"));
+    let open = manifest("false").unwrap();
+    assert!(!open.private && !open.to_velt().contains("private"));
+    let wrong = manifest("\"yes\"").unwrap_err().to_string();
+    assert!(
+        wrong.contains("`private` must be a boolean, not a string"),
+        "{wrong}"
+    );
 }
 
 /// `registries`: a URL for each root, written back as read.

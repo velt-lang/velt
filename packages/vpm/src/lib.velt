@@ -71,7 +71,7 @@ export { download } from "./url/download";
 export { UrlSpec } from "./url/url_spec";
 export { Dependency } from "registry-core";
 export { isWorkspace, NO_FIELDS } from "./manifest/dependencies";
-export { ManifestRefused, manifestAt } from "./manifest/manifest_at";
+export { ManifestRefused, manifestAt, ownManifestAt } from "./manifest/manifest_at";
 export { findPackageRoot, findWorkspaceRoot, workspaceListing } from "./workspace/find";
 export { segmentMatches } from "./workspace/globs";
 export { Member } from "./workspace/member";
@@ -86,7 +86,9 @@ export {
   describeDependency,
   Format,
   latestVersion,
+  removeDependency,
 } from "./install/add";
+export { Unreachable } from "./registry/unreachable";
 export {
   FetchedTree,
   GraphPackage,
@@ -111,11 +113,11 @@ export {
   tokenFor,
 } from "./registry/credentials";
 export { DEFAULT_REGISTRY, Locations, veltHome } from "./registry/locations";
-export { addNative, Bundles, publish } from "./registry/publish";
+export { addNative, Bundles, checkPublic, publish } from "./registry/publish";
 export { RemoteRegistry, Revoked } from "./registry/remote_registry";
 export { checksumOf, listFiles, pack, readFiles } from "./cache/contents";
 export { placeFiles } from "./files/place";
-export { metaOf, openBundleArchive, readBundle } from "./native/bundle";
+export { metaOf, openBundleArchive, packBundle, readBundle } from "./native/bundle";
 export { searchEntries } from "./registry/client";
 export { parseIndex } from "./registry/parse_index";
 export {

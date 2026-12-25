@@ -15,7 +15,8 @@
 // ever. The task outlives every such entry wherever the holder lives: the hub is freed, its
 // entries with it, before its node gives back its task's reference (sched_share_drop.velt
 // `free`).
-// Not listed: a hub that settled, a node of `main`'s root task. A node whose original is handed to
+// Listed in `main`'s root task too, whose park is never looked at: a join over copies may be one
+// nothing can wake then (sched_join_dead.velt). Not listed: a hub that settled. A node whose original is handed to
 // another task and still held there is listed too: it leaves the list before the roles are gone,
 // which is when that holder may drop it there (sched_share_drop.velt `release`, #4153). A node leaves the list as
 // any listed one does (it finishes, or is given up), and when a holder of it is handed to another
@@ -26,6 +27,7 @@ import * as sw from "./sched_share_sweep";
 import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
+import * as nc from "./sched_node_catch";
 import * as lost from "./sched_node_lost";
 import * as sh from "./sched_share";
 import * as wt from "./sched_share_wait";
@@ -82,7 +84,7 @@ export function list(task: usize, n: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
   const is = nd.STARTED | sh.HUB_HERE;
   const busy =
-    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
   if ((fl & (is | busy | lt.LISTED)) === (is | lt.LISTED) && m.ld(n + nd.N_TASK) === task) {
     // Listed already, maybe in a wait of a promise of the task while it ran: that promise's
     // entry, idle now, can be taken as it would have been then (`waiting`).
@@ -92,7 +94,7 @@ export function list(task: usize, n: usize): void {
   if ((fl & (is | busy | lt.LISTED)) !== is || m.load(n + nd.N_REFS) !== 2) {
     return;
   }
-  if (m.ld(n + nd.N_TASK) !== task || t.has(task, t.ROOT)) {
+  if (m.ld(n + nd.N_TASK) !== task) {
     return;
   }
   const h = m.ld(n + sh.N_HUB);
@@ -151,7 +153,7 @@ export function sweep(task: usize, h: usize): void {
 export function waiting(task: usize, h: usize, at: usize, w: usize): void {
   const fl = m.load32(w + nd.N_FLAGS);
   const busy =
-    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
   // A promise handed to another task (a proxy too) is not listed: its owner may drop it there
   // (`handedWaiting`). A shared one (`Promise.allSettled`'s inputs are) is listed with its own
   // hub, as `list` lists one.
@@ -201,7 +203,7 @@ export function waiting(task: usize, h: usize, at: usize, w: usize): void {
  */
 function handedWaiting(task: usize, h: usize, at: usize, w: usize, fl: u32): void {
   const busy =
-    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
   if ((fl & (nd.STARTED | busy | lt.LISTED | sw.SWEEP)) === (nd.STARTED | nd.RUNNING)) {
     // Its run holds a reference of its own (it was woken by reference): counted at its end.
     sw.later(w, h);

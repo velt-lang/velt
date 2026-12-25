@@ -1,0 +1,108 @@
+// Methods that return promises, where one class rejects with an `Error` and another with a
+// subclass of it: a caller through the base class reads one type, whichever method runs (#6326).
+class Reader {
+  read(x: number): Promise<number | undefined> {
+    return Promise.resolve(7);
+  }
+}
+
+class Strict extends Reader {
+  override read(x: number): Promise<number | undefined> {
+    return new Promise((ok, no) => {
+      if (x > 0) {
+        no(new TypeError("strict"));
+      } else {
+        ok(1);
+      }
+    });
+  }
+}
+
+class Loose extends Reader {
+  override async read(x: number): Promise<number | undefined> {
+    if (x > 1) {
+      throw new Error("loose");
+    }
+    return 2;
+  }
+}
+
+class Looser extends Loose {
+  override read(x: number): Promise<number | undefined> {
+    if (x > 0) {
+      return Promise.reject(new RangeError("looser"));
+    }
+    return super.read(0);
+  }
+}
+
+async function fail<T>(e: Error, _like: T): Promise<T> {
+  throw e;
+}
+
+// An `async` method of a generic class, with two overrides that return another function's promise.
+class Box<T> {
+  constructor(readonly value: T) {}
+  async open(): Promise<T> {
+    return this.value;
+  }
+}
+
+class Jammed extends Box<number> {
+  override open(): Promise<number> {
+    return fail(new Error("jammed"), 1);
+  }
+}
+
+class Locked extends Box<number> {
+  override open(): Promise<number> {
+    return fail(new RangeError("locked"), 1);
+  }
+}
+
+// An interface implemented by an `async` method, whose subclass returns another's promise.
+interface Source {
+  next(): Promise<string>;
+}
+
+class Steady implements Source {
+  async next(): Promise<string> {
+    return "steady";
+  }
+}
+
+class Broken extends Steady {
+  override next(): Promise<string> {
+    return fail(new Error("broken"), "");
+  }
+}
+
+class Ended implements Source {
+  next(): Promise<string> {
+    return Promise.reject(new TypeError("ended"));
+  }
+}
+
+function show(e: unknown): string {
+  return `${e instanceof TypeError} ${e instanceof RangeError} ${(e as Error).message}`;
+}
+
+async function main(): Promise<void> {
+  for (const r of [new Reader(), new Strict(), new Loose(), new Looser()] as Reader[]) {
+    for (const x of [0, 1, 2]) {
+      try {
+        console.log(x, await r.read(x));
+      } catch (e) {
+        console.log(x, e instanceof TypeError, e instanceof RangeError, (e as Error).message);
+      }
+    }
+  }
+  for (const b of [new Box(3), new Jammed(1), new Locked(2)] as Box<number>[]) {
+    console.log(await b.open().catch(show));
+  }
+  for (const s of [new Steady(), new Broken(), new Ended()] as Source[]) {
+    console.log(await s.next().catch(show));
+  }
+}
+
+main();

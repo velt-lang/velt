@@ -100,7 +100,8 @@ function nativeJson(native: NativeConfig): string {
     libraries.push(`${quote(name)}:{${fields.join(",")}}`);
   }
   const targets = native.targets.length > 0 ? `"targets":${strings(native.targets)},` : "";
-  return `{${targets}"c":{${libraries.join(",")}}}`;
+  const prebuilt = native.prebuilt == null ? "" : `"prebuilt":{"url":${quote(native.prebuilt)}},`;
+  return `{${targets}${prebuilt}"c":{${libraries.join(",")}}}`;
 }
 
 function allowNativeJson(a: AllowNative): string {
@@ -120,6 +121,8 @@ export class Manifest {
   description: string | null = null;
   keywords: string[] = [];
   entry: string = "src/main.velt";
+  /** `private`: `velt publish` refuses the package. */
+  isPrivate: bool = false;
   registry: string | null = null;
   /** The registry of every package under a root, by root. */
   registries: Map<string, string> = new Map();
@@ -153,6 +156,9 @@ export class Manifest {
       out.push(`"keywords":${strings(this.keywords)}`);
     }
     out.push(`"entry":${quote(this.entry)}`);
+    if (this.isPrivate) {
+      out.push(`"private":true`);
+    }
     if (this.registry != null) {
       out.push(`"registry":${quote(this.registry)}`);
     }

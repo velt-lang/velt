@@ -17,8 +17,11 @@ use velt_syntax::ast;
 
 use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, FnSource, RetSource};
-use crate::hir::{AdtKind, DefId, LitValue, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, TyId, TyKind};
 use crate::resolve::TyEnv;
+
+#[path = "default_queries.rs"]
+mod defaults;
 
 /// Free functions' signatures with a type query that needs a body checked (`ReturnType<typeof
 /// f>` of a function whose result is inferred) wait until collection is finished
@@ -37,6 +40,11 @@ pub(crate) struct SigQueries<'m> {
     /// The name spans of the parameters declared with a read-only array type (`xs: readonly
     /// string[]`): an argument for one may be a copy (`widen_fresh::readonly_array_arg`).
     pub readonly_params: rustc_hash::FxHashSet<velt_common::Span>,
+    /// The name spans of the parameters with a default of their own (`key = f`, not `key?`,
+    /// `key = null` or a rest parameter): the
+    /// function may make values of a type parameter that only its default names
+    /// (`FnCx::default_slots`).
+    pub defaulted_params: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolving the argument of `ReturnType` or `Parameters`: as in TypeScript, `typeof f` of a
     /// generic `f` is its signature with each type parameter at its constraint, else `unknown`.
     pub erase_generics: bool,
@@ -66,13 +74,16 @@ impl Ctx<'_> {
             self.err("`typeof this` is not supported yet (#936)", t.span);
             return self.ty.error;
         }
+        // Without the word `typeof` the parser wrote it, for a parameter's default (`n = LIMIT`,
+        // `defaults`).
+        let stated = head.span.lo == t.span.lo;
         let local = self
             .query_locals
             .iter()
             .rev()
             .find(|(n, _)| *n == head.name)
             .map(|&(_, ty)| ty);
-        let (mut ty, rest) = match local {
+        let (ty, rest) = match local {
             Some(ty) => (ty, &path[1..]),
             None => {
                 // `typeof ns.sub.x`: how many names lead to the member.
@@ -99,6 +110,13 @@ impl Ctx<'_> {
                     .map(|i| i.name.as_str())
                     .collect::<Vec<_>>()
                     .join(".");
+                let member = match (item, rest) {
+                    (Some(Item::Def(d)), [m, ..]) => self.query_member(d, m, stated, t.span),
+                    _ => None,
+                };
+                if let Some(ty) = member {
+                    return self.query_rest(ty, &rest[1..], t.span);
+                }
                 let ty = match item {
                     Some(Item::Def(d)) => self.query_def(d, &named, t.span),
                     Some(Item::Alias(_)) => {
@@ -110,19 +128,28 @@ impl Ctx<'_> {
                         return self.ty.error;
                     }
                 };
+                let ty = match stated && rest.is_empty() {
+                    true => self.default_of_item(item, ty),
+                    false => ty,
+                };
                 (ty, rest)
             }
         };
+        self.query_rest(ty, rest, t.span)
+    }
+
+    /// The type of the fields `rest` of a value of type `ty`, one after the other.
+    fn query_rest(&mut self, mut ty: TyId, rest: &[ast::Ident], span: Span) -> TyId {
         for seg in rest {
             if ty == self.ty.error {
                 return ty;
             }
-            ty = self.query_field(ty, seg, t.span);
+            ty = self.query_field(ty, seg, span);
         }
         if let TyKind::Closure(_) = self.ty.kind(ty) {
             self.err(
                 "`typeof` of a local function value is not supported yet (#936)",
-                t.span,
+                span,
             );
             return self.ty.error;
         }
@@ -137,7 +164,7 @@ impl Ctx<'_> {
     }
 
     /// The type of the value item `d` (named `name`).
-    fn query_def(&mut self, d: DefId, name: &str, span: Span) -> TyId {
+    pub(crate) fn query_def(&mut self, d: DefId, name: &str, span: Span) -> TyId {
         match &self.info[d.0 as usize] {
             DefInfo::Fn(_) => self.query_fn(d, name, span),
             DefInfo::Global(g) => {
@@ -174,6 +201,9 @@ impl Ctx<'_> {
                 }
                 crate::body::ensure_global(self, d);
                 self.global(d).map_or(self.ty.error, |g| g.ty)
+            }
+            DefInfo::Enum(_) if self.declared_enum(d).is_some() => {
+                self.enum_object_type(d).unwrap_or(self.ty.error)
             }
             DefInfo::Adt(_) | DefInfo::Enum(_) => {
                 self.error(
@@ -346,8 +376,10 @@ impl Ctx<'_> {
 
     /// The type of function `d` from its declaration alone, before signatures are resolved
     /// (`typeof f` in an interface field): a function with a written result and plain
-    /// parameters, not generic, async or a generator, with no `throws` written (its function
-    /// type allows no error, as one written out would). `None` for any other.
+    /// parameters, not async or a generator, with no `throws` written (its function type allows
+    /// no error, as one written out would), and generic only in the errors of its callbacks
+    /// (`setTimeout`, #6796), which `ReturnType` and `Parameters` leave out. `None` for any
+    /// other.
     fn declared_fn_type(&mut self, d: DefId) -> Option<TyId> {
         let f = self.fn_info(d);
         let (module, Some(FnSource::Decl(decl))) = (f.module, f.source.get()) else {
@@ -358,14 +390,16 @@ impl Ctx<'_> {
             .params
             .iter()
             .all(|p| !p.rest && !p.optional && p.default.is_none());
-        if !sig.generics.is_empty() || sig.is_async || sig.is_generator || !plain {
+        let generic = !sig.generics.is_empty();
+        if generic && !self.sigq.erase_generics || sig.is_async || sig.is_generator || !plain {
             return None;
         }
         if sig.throws.is_some() || sig.this_param.is_some() {
             return None;
         }
         let ret = sig.ret.as_ref()?;
-        let env = TyEnv::new(module, &[]);
+        let names: Vec<String> = (sig.generics.iter()).map(|g| g.name.name.clone()).collect();
+        let env = TyEnv::new(module, &names);
         let params: Vec<TyId> = sig
             .params
             .iter()
@@ -375,7 +409,14 @@ impl Ctx<'_> {
         if params.contains(&self.ty.error) || ret == self.ty.error {
             return None;
         }
+        let mut types = params.iter().chain([&ret]);
+        if generic && types.any(|&t| self.mentions_beyond_errors(t, 0)) {
+            return None;
+        }
         let throws = self.ty.never;
+        let errors = vec![throws; names.len()];
+        let params = params.iter().map(|&p| self.subst(p, &errors)).collect();
+        let ret = self.subst(ret, &errors);
         Some(self.ty.intern(TyKind::FnPtr {
             params,
             ret,
@@ -596,19 +637,11 @@ impl Ctx<'_> {
                 };
                 let mut names: Vec<String> = fields.into_iter().map(|f| f.name).collect();
                 names.extend(self.public_methods(d));
-                names.retain(|n| !crate::property_order::is_hidden_key(n));
-                let mut keys: Vec<TyId> = vec![];
-                for n in names {
-                    let k = self.lit_type(LitValue::Str(n));
-                    if !keys.contains(&k) {
-                        keys.push(k);
-                    }
-                }
-                match keys.len() {
-                    0 => self.ty.never,
-                    1 => keys[0],
-                    _ => self.union_of(&keys, false, t.span),
-                }
+                self.member_keys(names, t.span)
+            }
+            // An interface with methods (`interface Ctx { url: string; status(c: number): void }`).
+            TyKind::Dyn(d, args) if self.dynamic(ty).is_none() && self.iface(d).is_some() => {
+                self.iface_keys(d, &args, t.span)
             }
             _ => {
                 self.err(
@@ -634,7 +667,7 @@ impl Ctx<'_> {
             let methods = a.decl.get().into_iter().flat_map(|d| &d.methods);
             names.extend(
                 methods
-                    .filter(|m| !m.is_static && !m.is_private)
+                    .filter(|m| !m.is_static && !m.is_private && !m.is_protected)
                     .map(|m| m.decl.sig.name.name.clone()),
             );
             class = (a.base).and_then(|b| match self.ty.kind(b) {

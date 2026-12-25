@@ -1,5 +1,7 @@
 // velt-cli: `velt publish`, the current package copied into a directory registry or uploaded to a
-// server, with a prebuilt library for every target its `native` promises.
+// server, with a prebuilt library for every target its `native` promises, or with the checksums of those
+// its release has (`native.prebuilt`); without targets, whoever
+// installs the package builds its sources.
 
 import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
@@ -11,9 +13,10 @@ import {
   addNative,
   below,
   Bundles,
+  checkPublic,
   isFile,
   Locations,
-  manifestAt,
+  ownManifestAt,
   META_FILE,
   promisedTargets,
   publish,
@@ -49,7 +52,9 @@ export function parsePublish(args: string[]): PublishArgs throws UsageError {
 export async function publishCommand(args: PublishArgs): Promise<void> throws VpmError {
   const { nativeOnly } = args;
   const root = currentPackage();
-  const manifest = manifestAt(root);
+  const manifest = ownManifestAt(root);
+  // Before anything is built for it.
+  checkPublic(manifest);
   if (manifest.native != null && !nativeOnly) {
     // Records what the package's C headers say, for the builds that fetch it.
     await compilerDoes(["native", "headers"], root);
@@ -60,8 +65,17 @@ export async function publishCommand(args: PublishArgs): Promise<void> throws Vp
   const entry =
     nativeOnly ? await addNative(root, loc, bundles) : await publish(root, loc, bundles);
   status("Published", `\`${manifest.name}\` ${entry.version} to ${loc.describe()}`);
-  for (const target of bundles.keys()) {
-    status("Native", `prebuilt library for ${target}`);
+  if (manifest.native?.prebuilt != null) {
+    for (const target of manifest.native?.targets ?? []) {
+      status("Native", `library for ${target} in the package's release, checksum published`);
+    }
+  } else {
+    for (const target of bundles.keys()) {
+      status("Native", `prebuilt library for ${target}`);
+    }
+  }
+  if (promisedTargets(manifest)?.length == 0) {
+    status("Native", "sources only: whoever installs it builds them");
   }
   const url = loc.remote;
   if (url != null && !nativeOnly) {
@@ -86,11 +100,21 @@ async function collectBundles(
     }
     return bundles;
   }
+  if (targets.length == 0 && args.artifacts != null) {
+    throw new VpmError(
+      `package \`${manifest.name}\` has no \`native.targets\` in package.velt (list the targets the native libraries are for)`,
+    );
+  }
+  // Read from the release when it is published; those given are compared with them.
+  const inRelease = manifest.native?.prebuilt != null && !args.nativeOnly;
   const given = args.artifacts == null ? null : below(currentDirectory(), args.artifacts);
   for (const target of targets) {
     const brought = given == null ? null : join(given, target);
     if (brought != null && isFile(join(brought, META_FILE))) {
       bundles.set(target, brought);
+      continue;
+    }
+    if (inRelease) {
       continue;
     }
     const built = join(join(root, "target/velt-native"), target);

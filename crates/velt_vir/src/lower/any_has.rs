@@ -66,7 +66,7 @@ impl FnLower<'_, '_> {
         let optional = self.cx.adt_def(d).fields[i as usize].optional;
         (optional && matches!(self.cx.kind(fty), TyKind::Option(..))).then(|| {
             let fp = self.field_place(vp, ty, i);
-            self.option_present(&fp, fty)
+            self.option_is_some(&fp, fty)
         })
     }
 

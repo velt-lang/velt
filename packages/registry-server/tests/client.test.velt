@@ -18,6 +18,7 @@ import {
   TOKEN_VAR,
   yank,
 } from "vpm";
+import { RegistryLimits } from "registry-core";
 import { fails, manifest, put, tempDir, TestRegistry } from "./_registry";
 
 const LINUX: string = "x86_64-unknown-linux-gnu";
@@ -117,6 +118,34 @@ describe("the package manager", () => {
     );
     expect(await new RemoteRegistry(registry.url).revokeToken(token)).toBe("revoked");
     expect(await new RemoteRegistry(registry.url).revokeToken(token)).toBe("not-valid");
+    removeEnv(TOKEN_VAR);
+    removeEnv("VELT_REGISTRY");
+    registry.close();
+  });
+
+  it("says how to go on when the version is published and its library isn't", async () => {
+    const limits = new RegistryLimits();
+    limits.maxArchiveBytes = 4000;
+    const registry = await TestRegistry.start(join(tempDir(), "server"), limits);
+    const loc = machine(registry.url);
+    setEnv(TOKEN_VAR, await registry.user("alice"));
+    setEnv("VELT_REGISTRY", registry.url);
+    const fields = `native: { targets: ["${LINUX}"], c: { z: { sources: ["native/z.c"], unchecked: true } } }`;
+    const dir = makePackage("n", "1.0.0", fields);
+    put(dir, "native/z.c", "int z_get(void) { return 1; }\n");
+    const files = libraryFiles("n", "z", LINUX);
+    const meta = new NativeMeta("n", "1.0.0", LINUX);
+    meta.libraries.set("z", files);
+    const bundle = tempDir();
+    put(bundle, "native.json", meta.toJson());
+    put(bundle, files.shared, "x".repeat(5000));
+    put(bundle, files.staticLib ?? "", "v1");
+    const bundles: Map<string, string> = new Map([[LINUX, bundle]]);
+    expect(await fails(() => publish(dir, loc, bundles))).toContain(
+      `\n\`n\` 1.0.0 is published, but not its native library for ${LINUX}: add what is missing with \`velt publish --native-only\``,
+    );
+    writeFileSync(join(bundle, files.shared), "v1");
+    expect((await addNative(dir, loc, bundles)).native.size).toBe(1);
     removeEnv(TOKEN_VAR);
     removeEnv("VELT_REGISTRY");
     registry.close();

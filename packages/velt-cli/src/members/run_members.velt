@@ -7,7 +7,7 @@ import { UsageError } from "../args/usage_error";
 import { CLI_VAR } from "../compile/cli_var";
 import { checkOptions } from "../compile/own_arguments";
 import { colored, error, line, paint, status } from "../terminal/style";
-import { compilerPath, toolchainInfo } from "../toolchain/compiler";
+import { compilerPath, stdDirectory, toolchainInfo } from "../toolchain/compiler";
 import { ownPath } from "../toolchain/own_path";
 import { utf8DecodeLossy, utf8Encode } from "velt/encoding";
 import { availableParallelism } from "velt/os";
@@ -46,6 +46,7 @@ export async function runMembers(
       update: false,
       target: null,
       toolchain: toolchainInfo().version,
+      std: stdDirectory(),
     });
   }
   const run = new Runs(workspace, members);

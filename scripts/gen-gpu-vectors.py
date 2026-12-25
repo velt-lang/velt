@@ -37,6 +37,29 @@ def comparisons(n, T, number):
     return '\n'.join(out)
 
 
+def by_number(n, T, number):
+    """A part by its number, read and changed."""
+    ps = P[:n]
+    pick = ''.join(f'i < {k + 1} ? this.{p} : ' for k, p in enumerate(ps[:-1])) + f'this.{ps[-1]}'
+
+    def new(k):
+        cond = {0: 'i < 1', n - 1: f'!(i < {k})'}.get(k, f'i >= {k} && i < {k + 1}')
+        return f'{ps[k]}: {cond} ? value : this.{ps[k]}'
+    return f'''  /**
+   * The part with the number `i`: 0 is `x`. Outside the vector it is the nearest one, the first or
+   * the last, on the graphics card as well; `-1` is no way to the last.
+   */
+  component(i: number): {number} {{
+    return {pick};
+  }}
+
+  /** This vector with `value` for the part `component(i)` gives. */
+  withComponent(i: number, value: {number}): {T} {{
+    return {{ {', '.join(new(k) for k in range(n))} }};
+  }}
+'''
+
+
 def ints(n):
     T, ps = f'Vec{n}i', P[:n]
     obj = lambda f: '{ ' + ', '.join(f'{p}: {f(p)}' for p in ps) + ' }'
@@ -95,6 +118,7 @@ export struct {T} {{''')
     return this.max(least).min(most);
   }}
 ''')
+    a(by_number(n, T, 'i32'))
     a(comparisons(n, T, 'i32').rstrip('\n'))
     a('}')
     names = ', '.join(f'`{p}`' for p in ps[:-1]) + f' and `{ps[-1]}`'
@@ -169,7 +193,9 @@ def gen(n):
     for t in others: a(f'import type {{ {t} }} from "velt/gpu/{t.lower()}";')
     a(f'import type {{ Vec{n}b }} from "velt/gpu/vec{n}b";')
     a(f'import type {{ Vec{n}i }} from "velt/gpu/vec{n}i";')
+    a('import { exp2, inverseSqrt, roundEven } from "velt/gpu/numbers";')
     a('import "velt/lang/math/exp_functions";')
+    a('import "velt/lang/math/trig_functions";')
     a('')
     a(f'''/**
  * A vector of {W[n]} `f32`: a struct like any other on the processor, {4*n} bytes in an array or
@@ -245,6 +271,16 @@ export struct {T} {{''')
   reflect(n: {T}): {T} {{
     return this - n * (2 * this.dot(n));
   }}
+
+  /**
+   * The vector, of length 1, as a surface with the normal `n` bends it, by the quotient `eta` of the
+   * two materials' refraction. The zero vector where it is thrown back.
+   */
+  refract(n: {T}, eta: f32): {T} {{
+    const by = this.dot(n);
+    const k = 1 - eta * eta * (1 - by * by);
+    return k < 0 ? {T}.splat(0) : this * eta - n * (eta * by + Math.sqrt(k));
+  }}
 ''')
     for f in ('min','max'):
         a(f'''  /** The {'smaller' if f=='min' else 'larger'} of each part and `o`'s, or one number, as `Math.{f}`. */
@@ -282,7 +318,25 @@ export struct {T} {{''')
     return {obj(lambda p:f'e.{p} <= this.{p} ? 1 : 0')};
   }}
 ''')
-    for f,doc,ex in [('abs','Each part without its sign',None),('floor','The largest whole number not above each part',None),('fract','What each part has above its `floor`',lambda p:f'this.{p} - Math.floor(this.{p})'),('sqrt','The square root of each part, `NaN` below 0',None),('exp','`Math.exp` of each part',None)]:
+    a(f'''  /** The step of each part from 0, up to `low`, to 1, from `high` on, along a smooth curve. */
+  smoothstep(low: {T}, high: {T}): {T};
+  smoothstep(low: f32, high: f32): {T};
+  smoothstep(low: f32, high: {T}): {T};
+  smoothstep(low: {T}, high: f32): {T};
+  smoothstep(low: {T} | f32, high: {T} | f32): {T} {{
+    const from = typeof low == "number" ? {T}.splat(low) : low;
+    const to = typeof high == "number" ? {T}.splat(high) : high;
+    const t = ((this - from) / (to - from)).clamp(0, 1);
+    return t * t * (3 - 2 * t);
+  }}
+''')
+    word=lambda f: lambda p: f'{f}(this.{p})'
+    for f,doc,ex in [('abs','Each part without its sign',None),('floor','The largest whole number not above each part',None),('fract','What each part has above its `floor`',lambda p:f'this.{p} - Math.floor(this.{p})'),('sqrt','The square root of each part, `NaN` below 0',None),('exp','`Math.exp` of each part',None),
+                     ('sin','`Math.sin` of each part',None),('cos','`Math.cos` of each part',None),
+                     ('ceil','The smallest whole number not below each part',None),('trunc','Each part without what is behind its point',None),
+                     ('roundEven','The nearest whole number to each part, a half to the even one',word('roundEven')),
+                     ('exp2','2 to the power of each part',word('exp2')),
+                     ('inverseSqrt','`1 / Math.sqrt(x)` of each part, which has to be above 0',word('inverseSqrt'))]:
         ex=ex or (lambda p,f=f:f'Math.{f}(this.{p})')
         a(f'''  /** {doc}. */
   {f}(): {T} {{
@@ -297,6 +351,7 @@ export struct {T} {{''')
     return {obj(lambda p:f'this.{p} ** p.{p}')};
   }}
 ''')
+    a(by_number(n, T, 'f32'))
     a(comparisons(n, T, 'f32').rstrip('\n'))
     a('}\n')
     a({2:'''/** The vector of `x` and `y`, of one number, or of the parts of a `Vec2i`. */

@@ -80,6 +80,23 @@ export struct Vec3i {
     return this.max(least).min(most);
   }
 
+  /**
+   * The part with the number `i`: 0 is `x`. Outside the vector it is the nearest one, the first or
+   * the last, on the graphics card as well; `-1` is no way to the last.
+   */
+  component(i: number): i32 {
+    return i < 1 ? this.x : i < 2 ? this.y : this.z;
+  }
+
+  /** This vector with `value` for the part `component(i)` gives. */
+  withComponent(i: number, value: i32): Vec3i {
+    return {
+      x: i < 1 ? value : this.x,
+      y: i >= 1 && i < 2 ? value : this.y,
+      z: !(i < 2) ? value : this.z,
+    };
+  }
+
   /** Which parts are the same as those of `o`, or one number. */
   eq(o: Vec3i): Vec3b;
   eq(k: i32): Vec3b;

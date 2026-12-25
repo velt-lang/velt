@@ -4,10 +4,10 @@
 // https://veltlang.com/docs/std/net/websocket/.
 //
 // `WebSocket` is a handle like velt/net's `TcpStream` (its copies share one connection, so one
-// task can wait in `receive` while another `send`s), released by `close()`: a `receive` already
-// waiting then sees the peer's close (null), and later operations through any copy throw
-// `IoError` `EBADF` ("handle is closed"). Messages are pulled with `receive` (null once the peer
-// has closed); pings are answered automatically. `WebSocketKeepAlive` pings quiet connections and
+// task can wait in `receive` while another `send`s), released by `close()`. Messages are pulled with
+// `receive`: null once there are no more, when either side closed the connection or it broke
+// (`closeCode` says why); a `send` then does nothing. None of that throws, as in JavaScript. Pings are
+// answered automatically. `WebSocketKeepAlive` pings quiet connections and
 // closes the ones nothing arrives from any more.
 
 export { connectWebSocket, WsConnectOptions } from "velt/net/websocket/connect";

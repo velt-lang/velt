@@ -1,0 +1,47 @@
+// The type arguments of a call may start with `typeof`, `new`, `this` or a template (#5839). They
+// were read as comparisons, `make < typeof f > ("f")`, which `velt fmt` wrote so into the source.
+function make<F>(name: string): string {
+  return name;
+}
+
+function make2<A, B>(name: string): string {
+  return name;
+}
+
+function f(x: number): number {
+  return x * 2;
+}
+
+const obj = { a: 1, g: f, s: "x" };
+const xs = [1, 2];
+
+class C {
+  m(): string {
+    return make<this>("this");
+  }
+}
+
+console.log(
+  make<typeof f>("f"),
+  make<typeof obj.g>("member"),
+  make<typeof xs[]>("array"),
+  make<typeof f | null>("union"),
+);
+console.log(
+  make2<typeof f, typeof xs>("two"),
+  make2<string, typeof f>("second"),
+  make<new () => C>("new"),
+  new C().m(),
+);
+console.log(make<`a`>("template"), make<typeof f extends Function ? 1 : 2>("conditional"));
+
+const o = { make };
+console.log(o.make<typeof f>("method"), o?.make<typeof f>("optional"));
+
+// Comparisons with `typeof` stay comparisons.
+const n = 3;
+const y = 1;
+console.log("a" < typeof n, typeof n > typeof f, n < y ? typeof n : typeof f);
+for (let i = 0; "a" < typeof i && i < 2; i++) {
+  console.log(i, typeof i < typeof f);
+}

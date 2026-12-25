@@ -1,8 +1,8 @@
 # TechEmpower-style web benchmarks
 
 The six [TechEmpower Framework Benchmarks](https://github.com/TechEmpower/FrameworkBenchmarks/wiki/Project-Information-Framework-Tests-Overview)
-test types, served by Velt (the `velt/net/http/server` and `velt/db/postgres` packages, path dependencies of
-`package.velt`) and by the usual baselines, against Postgres 17 with the TFB `hello_world`
+test types, served by Velt (the repository's `velt/net/http/server` package and the `velt/db/postgres` package of
+[velt-lang/db](https://github.com/velt-lang/db), at the commit `package.velt` pins) and by the usual baselines, against Postgres 17 with the TFB `hello_world`
 schema. `bench/http/techempower` is the database-free variant (plaintext, JSON and an in-memory
 fortunes page).
 

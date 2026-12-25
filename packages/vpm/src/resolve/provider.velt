@@ -8,7 +8,7 @@
 import {
   compareUtf8,
   IndexEntry,
-  isValidDependencyName,
+  isValidPackageName,
   Manifest,
   PackageIndex,
   Requirement,
@@ -27,6 +27,7 @@ import { VpmError } from "../vpm_error";
 import { Candidate, Fetched, gitCandidate, pathCandidate, urlCandidate } from "./candidate";
 import { lockedElsewhere, noMatch } from "./report";
 import { Source } from "./resolution";
+import { StdModules } from "./std_modules";
 import { Asked, Named, parseRequirement } from "./want";
 
 /** An index's entry with its version read. */
@@ -53,13 +54,15 @@ export class Provider {
   #manifests: Map<string, Manifest>;
   #target: string | null;
   #useCache: bool = true;
+  /** The packages that std has taken over. */
+  readonly std: StdModules;
   #indexes: Map<string, Published[] | null> = new Map();
 
   /**
    * `prefer` is the lockfile whose versions go first. `manifests` are the manifests to use instead of
    * reading them, by directory: a workspace's members', with `"workspace"` replaced. `target` is the
    * build's triple: a locked package with prebuilt libraries but none for it asks the index, which
-   * may have one added since.
+   * may have one added since. `std` is what the toolchain's standard library has.
    */
   constructor(
     loc: Locations,
@@ -67,7 +70,9 @@ export class Provider {
     prefer: Lockfile | null,
     manifests: Map<string, Manifest>,
     target: string | null,
+    std: StdModules,
   ) {
+    this.std = std;
     this.#loc = loc;
     this.#rootDir = rootDir;
     this.#prefer = prefer;
@@ -248,7 +253,7 @@ export class Provider {
   ): Candidate throws VpmError {
     const dependencies: Named[] = [];
     for (const [dep, text] of listed) {
-      if (!isValidDependencyName(dep)) {
+      if (!isValidPackageName(dep)) {
         throw new VpmError(
           `the registry \`${this.#registryOf(name)}\` lists a dependency \`${dep}\` for \`${name}\` ${version.toString()}, which is not a valid package name; nothing was installed, report this to the registry's operators`,
         );

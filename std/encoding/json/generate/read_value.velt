@@ -4,6 +4,7 @@
 
 import { Model, Output, Type } from "velt/generate";
 import { Choice, choices, choicesExpected } from "velt/encoding/json/generate/choice";
+import { isDynamic } from "velt/encoding/json/generate/facts";
 
 /** The prelude's dynamic JSON value, decoded by its `[JSON_FROM_READER]`. */
 const JSON_VALUE = "std/prelude/json/json_value::JsonValue";
@@ -81,6 +82,9 @@ export function readExpr(out: Output, model: Model, id: i64): string {
   if (isJsonValue(t)) {
     // A tape over the reader's text, or a rows driver's value parsed from its row text.
     return "readJsonValue(r)";
+  }
+  if (isDynamic(t)) {
+    return "readJsonAny(r)";
   }
   if (k == "option" || isChoice(model, t)) {
     return "";

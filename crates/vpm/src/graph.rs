@@ -42,6 +42,8 @@ pub struct GraphPackage {
     pub jsx_import_source: Option<String>,
     /// The package's `define` (name → literal source); the root package's apply to the build.
     pub define: BTreeMap<String, String>,
+    /// The package's `workers` (#5224); the root package's apply to the build.
+    pub workers: Option<crate::manifest::WorkersConfig>,
     /// The package's `nativeThreads` (library → pool size); the root package's apply to the build.
     pub native_threads: BTreeMap<String, u32>,
     /// npm packages its git dependencies provide (`packages/vpm/src/npm/provided.velt`): package name → its
@@ -160,6 +162,7 @@ impl PackageGraph {
             checkout: false,
             jsx_import_source: None,
             define: BTreeMap::new(),
+            workers: None,
             native_threads: BTreeMap::new(),
             npm: BTreeMap::new(),
             key,
@@ -222,6 +225,13 @@ impl PackageGraph {
             .first()
             .map(|p| p.define.clone())
             .unwrap_or_default()
+    }
+
+    /// Where the state of the program's own modules lives once a value is installed on the
+    /// workers: the root package's (the first added) `workers`, and its root directory.
+    pub fn workers(&self) -> Option<(&Path, &crate::manifest::WorkersConfig)> {
+        let p = self.packages.first()?;
+        Some((p.root.as_path(), p.workers.as_ref()?))
     }
 
     /// The most threads each C library's pool runs as the build's manifests set it, by library

@@ -1,0 +1,86 @@
+// Constants of the module that are arrays of vectors, matrices and structs, read by a `@gpu`
+// function: `const TAPS: array<Tap, 4>` in the text.
+import { gpu, gpuBlock, gpuCode, index, mat3f, Mat4f, vec2f, vec2i, vec3f, vec4f } from "velt/gpu";
+import type { Mat3f, Vec2f, Vec2i, Vec3f, Vec4f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Tap {
+  at: Vec2f;
+  weight: f32;
+}
+
+struct Side {
+  name: u32;
+  normal: Vec3f;
+  tap: Tap;
+}
+
+struct Lamp {
+  at: Vec4f;
+  turn: Mat3f;
+  first: Tap;
+}
+
+/** Holds a struct with a vector of four at another place than a multiple of 16. */
+struct Late {
+  id: u32;
+  lamp: Lamp;
+}
+
+const HALF: f32 = 0.5;
+const WEIGHT: f32 = HALF * HALF;
+const FIRST: Tap = { at: vec2f(-HALF, 1), weight: WEIGHT };
+const TAPS: readonly Tap[] = [FIRST, { at: { x: 2, y: -3 }, weight: 1 - WEIGHT }];
+const WAYS: readonly Vec3f[] = [
+  vec3f(1, 0, 0),
+  vec3f(0, -1, 0),
+  vec3f(HALF),
+  vec3f(vec2f(3, 4), 5),
+];
+const CORNERS: readonly Vec2f[] = [vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3)];
+const STEPS: readonly Vec2i[] = [vec2i(0, 1), vec2i(1, 0), vec2i(-1)];
+/** Fields in another order than the struct's. */
+const TURNED: readonly Side[] = [
+  { tap: { weight: 3, at: vec2f(4) }, normal: vec3f(0, 0, 1), name: 1 },
+];
+/** Read as a whole, too, but it can't change. */
+const KEPT: readonly f32[] = [5, 6];
+const UP: Vec3f = vec3f(0, 1, 0);
+const TURN: Mat3f = mat3f(vec3f(0, 1, 0), vec3f(-1, 0, 0), vec3f(0, 0, 1));
+const TURNS: readonly Mat4f[] = [Mat4f.identity()];
+const SIDES: readonly Side[] = [
+  { name: 7, normal: vec3f(0, 0, 1), tap: FIRST },
+  { name: 8, normal: UP, tap: { at: vec2f(1), weight: 2 } },
+];
+const LATE: readonly Late[] = [
+  { id: 3, lamp: { at: vec4f(1, 2, 3, 4), turn: TURN, first: FIRST } },
+];
+
+@gpu
+function tables(out: f32[], v: Vec3f, @index i: u32): void {
+  const tap = TAPS[i % 2];
+  let sum = tap.at.x * tap.weight + TAPS[1].at.y;
+  for (const way of WAYS) {
+    sum += way.dot(v);
+  }
+  const corner = CORNERS[i % (CORNERS.length as u32)];
+  const step = STEPS[i % 3] * 2;
+  sum += (TURNS[0] * vec4f(corner, 0, 1)).x + (step.x as f32);
+  const side = SIDES[i % 2];
+  sum += (side.name as f32) * side.normal.y + side.tap.at.x;
+  const late = LATE[i / 100];
+  sum += (late.lamp.turn * v).x + late.lamp.at.w + late.lamp.first.weight + (late.id as f32);
+  sum += TURNED[0].tap.at.x * TURNED[0].normal.z + KEPT[i % 2];
+  out[i] = sum;
+}
+
+const out: f32[] = [0, 0, 0, 0, 0, 0];
+for (let i: u32 = 0; i < 6; i++) {
+  tables(out, vec3f(1, 2, 3), i);
+}
+console.log(out, KEPT);
+const code = gpuCode(tables);
+show(code);
+const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+const values = fields.map((f) => f.value);
+console.log(JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }));

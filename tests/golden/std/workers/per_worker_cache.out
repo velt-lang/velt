@@ -1,0 +1,2 @@
+each worker its own copy: true
+main: 1

@@ -1,0 +1,71 @@
+// A key of a `Record<string, unknown>` taken by a destructuring declaration is narrowed by a test
+// as one read by name is, an `x ??= v` with a `v` that is `any` is used as an `x`, and an element
+// of a record's array is written.
+function name(entry: Record<string, unknown>): string {
+  const { id, name } = entry;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+    return "no id";
+  }
+  if (typeof name !== "string" || name === "") {
+    return "no name";
+  }
+  return name + (id + 1);
+}
+
+console.log(name({ id: 1, name: "a" }), name({ id: "x" }), name({ id: 2, name: 3 }), name({}));
+
+function renamed(entry: Record<string, any>): number {
+  let { id: k, list } = entry;
+  if (typeof k === "number" && Array.isArray(list)) {
+    k = k + 1;
+    return k + list.length;
+  }
+  return -1;
+}
+
+console.log(renamed({ id: 1, list: [1, 2] }), renamed({ id: 1 }));
+
+const counts: Record<string, number> = { a: 1 };
+const { a, b } = counts;
+const { a: again } = { ...counts, a: 5 };
+counts.a = 9;
+console.log(a + 1, b === undefined, again);
+
+function upper(pattern: unknown): unknown {
+  if (!Array.isArray(pattern)) {
+    return pattern;
+  }
+  let mapped: unknown[] | undefined;
+  for (let i = 0; i < pattern.length; i++) {
+    const el = pattern[i] as unknown;
+    if (typeof el === "string") {
+      (mapped ??= pattern.slice())[i] = el.toUpperCase();
+    }
+  }
+  return mapped ?? pattern;
+}
+
+const p = [1, "a", null, "b"];
+console.log(upper(p), p, upper([1, 2]), upper("z"));
+
+// Any other `v` that is `any`.
+function first(p: any): unknown {
+  let m: unknown[] | undefined;
+  (m ??= p.slice())[0] = 9;
+  return m;
+}
+
+console.log(first([1, 2]));
+
+// An element of an array that a record holds.
+const lists: Record<string, number[]> = { a: [1, 2] };
+const key = "a";
+lists[key][0] = 5;
+lists["a"][1] += 2;
+lists.a[2] = 7;
+lists[key][0]++;
+console.log(lists);
+const tables: Record<string, Record<string, number>[]> = { t: [{ n: 1 }] };
+tables[Object.keys(tables)[0]][0].n = 4;
+tables.t[1] = { n: 2 };
+console.log(tables);

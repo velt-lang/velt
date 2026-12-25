@@ -82,6 +82,9 @@ pub struct Manifest {
     /// [`crate::locations::DEFAULT_REGISTRY`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,
+    /// `private`: `velt publish` refuses the package.
+    #[serde(skip)]
+    pub private: bool,
     /// `registries`: the registry of every package under a root, by root (the root package's
     /// apply; [`crate::Locations::for_name`]).
     #[serde(skip)]
@@ -118,6 +121,10 @@ pub struct Manifest {
     /// `native.targets` of a package whose libraries are C `sources`: what `velt publish` builds.
     #[serde(skip)]
     pub c_targets: Vec<String>,
+    /// `native.prebuilt.url`: where the author's release has the libraries for `native.targets`, with
+    /// `{version}` and `{triple}` in it. `packages/vpm` downloads them; the compiler only checks it.
+    #[serde(skip)]
+    pub c_prebuilt: Option<String>,
     /// `allowNative`: the packages with native code the program allows, and where from (the root
     /// package's).
     #[serde(skip)]
@@ -146,6 +153,22 @@ pub struct Manifest {
     /// `build`: how the package's program is built. Only the root package's applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildConfig>,
+    /// `workers`: where the state of the package's own modules lives once a value is installed
+    /// on the workers (#5224). Only the root package's applies.
+    #[serde(skip)]
+    pub workers: Option<WorkersConfig>,
+}
+
+/// The `workers` object: module paths relative to the package root (`/`-separated, as
+/// written), and dependency names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkersConfig {
+    /// `process`: modules whose state the whole process shares (behind the module lock).
+    pub process: Vec<String>,
+    /// `perWorker`: modules whose state each worker keeps a copy of.
+    pub per_worker: Vec<String>,
+    /// `checked`: dependencies whose module state is checked as the package's own.
+    pub checked: Vec<String>,
 }
 
 /// The `build` object.
@@ -265,16 +288,23 @@ impl Manifest {
         Manifest::read(FileId(0), src).map_err(|d| render(Path::new(MANIFEST_FILE), src, &d))
     }
 
+    /// [`Manifest::parse`] of a package that is installed ([`Manifest::installed_at`]).
+    pub fn parse_installed(src: &str) -> Result<Manifest, String> {
+        Manifest::read_installed(FileId(0), src)
+            .map_err(|d| render(Path::new(MANIFEST_FILE), src, &d))
+    }
+
     /// Read and validate the manifest file at `path`. The file is never read past
     /// [`read::MAX_BYTES`].
     pub fn from_path(path: &Path) -> Result<Manifest, String> {
-        Manifest::from_path_shown_as(path, path)
+        Manifest::from_path_with(path, Manifest::read)
     }
 
-    /// [`Manifest::from_path`] with every message naming the file `shown` instead of `path`: the
-    /// registry server reads uploads from a staging directory its clients must not see.
-    pub fn from_path_shown_as(path: &Path, shown: &Path) -> Result<Manifest, String> {
-        let cannot = |e: &dyn std::fmt::Display| format!("cannot read {}: {e}", shown.display());
+    fn from_path_with(
+        path: &Path,
+        read: impl Fn(FileId, &str) -> Result<Manifest, Diagnostics>,
+    ) -> Result<Manifest, String> {
+        let cannot = |e: &dyn std::fmt::Display| format!("cannot read {}: {e}", path.display());
         let file = std::fs::File::open(path).map_err(|e| cannot(&e))?;
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(
@@ -285,13 +315,22 @@ impl Manifest {
         if bytes.len() > read::MAX_BYTES {
             return Err(format!(
                 "{}: the manifest is larger than {} KiB",
-                shown.display(),
+                path.display(),
                 read::MAX_BYTES / 1024
             ));
         }
         let src = String::from_utf8(bytes)
-            .map_err(|_| format!("{}: the manifest is not valid UTF-8", shown.display()))?;
-        Manifest::read(FileId(0), &src).map_err(|d| render(shown, &src, &d))
+            .map_err(|_| format!("{}: the manifest is not valid UTF-8", path.display()))?;
+        let manifest = read(FileId(0), &src).map_err(|d| render(path, &src, &d))?;
+        // `workers` names files of the package: each must be one (#5224).
+        if manifest.workers.is_some() {
+            let root = path.parent().unwrap_or(Path::new(""));
+            let missing = read::missing_workers_files(FileId(0), &src, root);
+            if !missing.is_empty() {
+                return Err(render(path, &src, &missing));
+            }
+        }
+        Ok(manifest)
     }
 
     /// Read the manifest of the package rooted at `dir`. A directory with only a `velt.toml` gets
@@ -308,6 +347,12 @@ impl Manifest {
             return Err(legacy::migration_error(dir));
         }
         Manifest::from_path(&path)
+    }
+
+    /// The manifest of the installed package at `dir`, which a newer velt may have published:
+    /// `native.targets` may have targets this one doesn't know.
+    pub fn installed_at(dir: &Path) -> Result<Manifest, String> {
+        Manifest::from_path_with(&dir.join(MANIFEST_FILE), Manifest::read_installed)
     }
 
     /// The manifest as `package.velt` text, formatted like `velt fmt` formats it. Defaults are left
@@ -457,9 +502,24 @@ fn check_import_source(source: &str) -> Result<(), String> {
     }
 }
 
+/// Whether `text` is well formed as a target triple (docs/internals/contracts/native_abi.md): it is
+/// part of a URL and of a path in the cache.
+fn is_triple(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('-').collect();
+    let word = |part: &&str| {
+        !part.starts_with(['_', '.'])
+            && !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+    };
+    text.len() <= 64 && (3..=4).contains(&parts.len()) && parts.iter().all(word)
+}
+
 /// The message names the value, not the table: callers prefix it.
-fn check_native_target(target: &str) -> Result<(), String> {
-    if NATIVE_TARGETS.contains(&target) {
+/// `any`: one this velt doesn't know is right too, when it reads as a target triple.
+fn check_native_target(target: &str, any: bool) -> Result<(), String> {
+    if NATIVE_TARGETS.contains(&target) || (any && is_triple(target)) {
         Ok(())
     } else {
         Err(format!(

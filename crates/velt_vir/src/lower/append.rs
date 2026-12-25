@@ -99,10 +99,19 @@ impl FnLower<'_, '_> {
         if target.element && !alone {
             return None;
         }
-        Some(match alone {
+        let done = match alone {
             true => self.append_now(place, rest, ty),
             false => self.append_keeping_old(place, rest, ty),
-        })
+        };
+        // The flag of a field a constructor may find unassigned (`Cx::set_slot`).
+        if let hir::ExprKind::Field { base, index, .. } = &place.kind {
+            let bt = self.sub(base.ty);
+            if !self.dead() && self.cx.set_slot(bt, *index).is_some() {
+                let p = self.place_expr(place);
+                self.mark_written(place, &p);
+            }
+        }
+        Some(done)
     }
 
     /// Can `place` be appended to in place: does it own its string, the way an assignment

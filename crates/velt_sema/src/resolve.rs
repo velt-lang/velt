@@ -127,7 +127,7 @@ impl Ctx<'_> {
                 let lowered = crate::call_sigs::lower(sigs, members, t.span);
                 self.resolve_type(&lowered, env)
             }
-            ast::TypeExprKind::Query(path) => self.resolve_query(t, path, env),
+            ast::TypeExprKind::Query(path) => self.resolve_named_query(t, path, env),
             ast::TypeExprKind::KeyOf(inner) => self.resolve_keyof(t, inner, env),
             ast::TypeExprKind::Weak(inner) => self.weak_misplaced(t, inner, env),
             ast::TypeExprKind::Conditional(c) => self.resolve_conditional(t, c, env),
@@ -265,12 +265,8 @@ impl Ctx<'_> {
             }
             // A namespace declaration's member that is missing or not exported (TS2694).
             let (ns, member) = name.rsplit_once('.').unwrap_or_default();
-            let prefix = format!("{ns}.");
             let is_namespace = !self.scopes[env.module].namespaces.contains_key(ns)
-                && self.scopes[env.module]
-                    .items
-                    .keys()
-                    .any(|k| k.starts_with(&prefix));
+                && self.scopes[env.module].items.has_members(ns);
             match is_namespace {
                 true => self.err(
                     format!("namespace `{ns}` has no exported member `{member}`"),

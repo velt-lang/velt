@@ -68,6 +68,7 @@ import {
   RECORD_EXTEND,
   RECORD_EXTEND_FROM,
   RECORD_EXTEND_MAYBE,
+  RECORD_EXTEND_SYMBOLS,
   RECORD_FROM_MAP,
   RECORD_GET,
   RECORD_HAS,
@@ -297,7 +298,10 @@ export class Record<K, V> {
       (!recordViewIs(this) && !this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(String(key)));
   }
 
-  /** `{ ...other }`: every entry of `other`, later entries replacing earlier ones. */
+  /**
+   * `{ ...other }`: every entry of `other`, later entries replacing earlier ones (into a view, each
+   * goes to its source), then its symbol keys, as in Node.
+   */
   [RECORD_EXTEND](other: Record<K, V>) {
     if (recordShapedIs(this)) {
       recordUnshape(this);
@@ -320,18 +324,20 @@ export class Record<K, V> {
       // From a view, as in Node: its own keys, then each key's descriptor, value and write.
       recordCopyFromView(this, other);
     } else {
-      const copied = !recordViewIs(this) && mapCopyFrom(this.entries, other.entries);
-      if (copied) {
+      if (!recordViewIs(this) && mapCopyFrom(this.entries, other.entries)) {
         // Into a record that never held a key: the same entries, order and array-index keys.
         this.unordered = this.unordered || other.unordered;
       } else {
-        // One by one (into a view, each to its source).
         for (const [k, v] of other[RECORD_ENTRIES]()) {
           this[RECORD_SET](k, v);
         }
       }
     }
-    // A spread copies the symbol keys too, as in Node.
+    this[RECORD_EXTEND_SYMBOLS](other);
+  }
+
+  /** The symbol-keyed entries of `other`, which `[RECORD_EXTEND]` copies last. */
+  [RECORD_EXTEND_SYMBOLS](other: Record<K, V>) {
     const t = other.symbols;
     if (t != null) {
       for (const [s, v] of t.entries()) {

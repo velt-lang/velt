@@ -1,0 +1,118 @@
+// Arrays of textures of velt/gpu: read by layer, and written in a loop over layers, rows and columns,
+// on the processor and split into runs.
+import {
+  gpu,
+  gpuBlock,
+  gpuCode,
+  Texture2DArray,
+  vec2f,
+  vec2i,
+  vec4f,
+  WritableTexture2DArray,
+} from "velt/gpu";
+import type { GpuCode, Sampler, Vec2f, Vec2i, Vec4f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+/** Two grounds of a landscape, mixed. */
+@gpu
+function ground(all: Texture2DArray, smooth: Sampler, at: Vec2f, first: u32, more: f32): Vec4f {
+  const a = all.sample(smooth, at, first as i32);
+  const b = all.sampleLevel(smooth, at * 2, (first as i32) + 1, 1);
+  return a.mix(b, more) + all.load(vec2i(0, 0), all.layers() - 1, 0);
+}
+
+function put(to: WritableTexture2DArray, at: Vec2i, layer: i32, color: Vec4f): void {
+  to.store(at, layer, color);
+}
+
+/** The faces of a cube in one go, with constants between the loops. */
+@gpu
+function faces(out: WritableTexture2DArray, from: Texture2DArray, by: f32): void {
+  const size = out.size();
+  for (let face: i32 = 0; face < out.layers(); face++) {
+    const bright = by * (face as f32 + 1);
+    for (let y: i32 = 0; y < size.y; y++) {
+      const line = (y as f32) / (size.y as f32);
+      for (let x: i32 = 0; x < size.x; x++) {
+        if (x == 1 && face == 1) {
+          continue;
+        }
+        const color = from.load(vec2i(x, y) / 2, face % from.layers(), 0) * bright;
+        put(out, vec2i(x, y), face, vec4f(color.x, line, color.z, 1));
+      }
+    }
+  }
+}
+
+/** `number`s that count, two textures of one size, and an array that all pixels add to. */
+@gpu
+function counted(a: WritableTexture2DArray, b: WritableTexture2DArray, counts: u32[]): void {
+  for (let layer = 0; layer < b.layers(); layer++) {
+    for (let row = 0; row < b.size().y; row++) {
+      for (let column = 0; column < b.size().x; column++) {
+        const at = vec2i(column as i32, row as i32);
+        a.store(at, layer as i32, vec4f(layer as f32));
+        b.store(at, layer as i32, vec4f(column as f32, row as f32, 0, 0));
+        counts[layer as u32] += (column as u32) + 1;
+      }
+    }
+  }
+}
+
+function uses<F>(code: GpuCode<F>): void {
+  show(code);
+  const block = gpuBlock(code.params.filter((p) => p.kind == "value"));
+  console.log(code.params.map((p) => `${p.name} ${p.type.name} ${p.written}`).join(", "));
+  const fields = block.fields.map((f) => f.value);
+  const { name, pixelOnly } = code;
+  const about = { block: name, variable: "gpu_block", pixelOnly, uniform: [], ...block, fields };
+  console.log(JSON.stringify(about));
+}
+
+function parts(t: Texture2DArray): string {
+  const all: string[] = [];
+  const size = t.size(0);
+  for (let layer: i32 = 0; layer < t.layers(); layer++) {
+    for (let y: i32 = 0; y < size.y; y++) {
+      for (let x: i32 = 0; x < size.x; x++) {
+        const { x: r, y: g, z: b } = t.load(vec2i(x, y), layer, 0);
+        all.push(`${r}/${g}/${b}`);
+      }
+    }
+  }
+  return `${t.layers()} of ${size.x} x ${size.y}: ${all.join(" ")}`;
+}
+
+const plain = (x: f32): Vec4f[] => [1, 2, 3, 4].map((k) => vec4f(x + (k as f32), 0, x, 1));
+const all = Texture2DArray.of(
+  2,
+  2,
+  [plain(0), plain(10), plain(20)],
+  [[[vec4f(100)], [vec4f(200)], [vec4f(300)]]],
+);
+const at = vec2f(0.25, 0.25);
+console.log(all.sampleLevel({}, at, 1, 0), all.sampleLevel({}, at, 1, 9));
+console.log(all.sampleLevel({}, at, -4, 0).x, all.sampleLevel({}, at, 4, 0).x, all.size(1));
+console.log(ground(all, {}, at, 1, 0.5));
+const out = WritableTexture2DArray.of(2, 2, 6);
+faces(out, all, 0.5);
+console.log(parts(out.texture()));
+const [a, b] = [WritableTexture2DArray.of(3, 1, 2), WritableTexture2DArray.of(3, 1, 2)];
+const counts: u32[] = [0, 0];
+counted(a, b, counts);
+console.log(parts(a.texture()));
+console.log(parts(b.texture()), counts);
+for (const make of [
+  () => parts(Texture2DArray.of(1, 1, [])),
+  () => parts(Texture2DArray.of(1, 1, [[vec4f(1)]], [[]])),
+  () => parts(WritableTexture2DArray.of(1, 1, 0).texture()),
+]) {
+  try {
+    console.log(make());
+  } catch (e) {
+    console.log(`${e}`);
+  }
+}
+uses(gpuCode(ground));
+uses(gpuCode(faces));
+uses(gpuCode(counted));

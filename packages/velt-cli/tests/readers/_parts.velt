@@ -121,6 +121,9 @@ export const VERSIONS: string[] = ["\"1.0.0\"", "\"1.0\"", "\"v1.0.0\"", "\"1.0.
 
 /** One more field. */
 export const FIELDS: string[] = [
+  "private: true",
+  "private: false",
+  "private: \"yes\"",
   "registries: {}",
   "registries: { acme: \"https://r.example\", velt: \"http://127.0.0.1:1\" }",
   "registries: { \"acme/auth\": \"https://r.example\" }",
@@ -154,6 +157,7 @@ export const FIELDS: string[] = [
   "entry: \"c:/x\"",
   "registry: \"ftp://x\"",
   "registry: \"http://x\"",
+  "registry: \"HTTPS://X\"",
   "dependencies: { b: \"1\" }",
   "dependencies: { b: \">=1 <2\" }",
   "dependencies: { b: \"1.2.*\" }",

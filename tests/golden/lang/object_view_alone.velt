@@ -1,0 +1,86 @@
+// Views of objects in a program without `new Proxy`: each operation on one is the operation on
+// the object, also where the program only writes through the view and reads the object itself.
+interface Point {
+  x: number;
+  y: number;
+}
+interface Wide {
+  x: number;
+  label?: string;
+}
+interface Named {
+  first: string;
+  last?: string;
+  tags: string[];
+  note?: string;
+  id: number;
+}
+interface Loose {
+  first: string;
+  last?: string;
+  tags: string[];
+  note?: string;
+}
+
+// Written through the view alone.
+const p: Point = { x: 1, y: 2 };
+(p as unknown as Wide).x = 5;
+console.log(p.x, p.y);
+function move(w: Wide): void {
+  w.x += 1;
+}
+move(p as unknown as Wide);
+console.log(p.x);
+
+// Read, written, listed, tested and removed through it.
+const n: Named = { first: "a", last: "b", tags: ["t"], id: 1 };
+const l = n as unknown as Loose;
+l.first += "!";
+l.note ??= "new";
+l.tags.push("u");
+console.log(n.first, l.last, l.note, n.tags.join());
+console.log(Object.keys(l).join(), Object.keys(n).join(), JSON.stringify(l), JSON.stringify(n));
+console.log("note" in l, "last" in l, Object.hasOwn(l, "first"), Object.hasOwn(l, "last"));
+delete l.last;
+console.log("last" in l, l.last, n.last, Object.keys(n).join());
+const dynamic: string[] = ["first", "absent", "note"];
+for (const k of dynamic) {
+  console.log(k, k in l);
+}
+for (const k in l) {
+  console.log(k);
+}
+console.log((l as unknown) === n, `${l}`, String(l), typeof l);
+console.log(new Set<unknown>([n]).has(l), new Map<unknown, number>([[l, 1]]).get(n));
+
+// A view that outlives the function it is made in, changed in a closure and after an `await`.
+function make(): [Loose, () => string] {
+  const o: Named = { first: "f", tags: [], id: 2 };
+  const v = o as unknown as Loose;
+  return [v, () => o.first + (o.last ?? "-")];
+}
+const [made, read] = make();
+made.first = "g";
+await Promise.resolve();
+made.last = "h";
+console.log(read(), made.first);
+
+// A nothing in a slot of the view's type.
+class Holder {
+  view: Loose = null!;
+}
+const h = new Holder();
+console.log(h.view === null);
+try {
+  console.log(h.view.first);
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  h.view.first = "x";
+} catch (e) {
+  console.log((e as Error).message);
+}
+h.view = l;
+h.view.first = "last";
+console.log(n.first, h.view === l);

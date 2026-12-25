@@ -1,0 +1,173 @@
+// A read by a text asserted to `keyof typeof o` has the fields' type, as in TypeScript, wherever
+// a type is made from it: literals, type arguments, results, variables (#6231).
+const o = { a: 1, b: 2 };
+
+type Key = keyof typeof o;
+
+function id<T>(x: T): T {
+  return x;
+}
+
+class Box<T> {
+  constructor(public v: T) {}
+}
+
+function made(s: string): number[] {
+  const v = o[s as Key];
+  const w = { v, twice: v * 2 };
+  const box = new Box(v);
+  const xs = [v, 1].map((x) => x + 1);
+  return [id(v), w.v, w.twice, box.v + 1, ...xs];
+}
+
+console.log(made("a"), made("b"));
+
+const arrow = (s: string) => o[s as Key];
+const block = (s: string) => {
+  const v = o[s as Key];
+  return v;
+};
+
+function plain(s: string) {
+  return o[s as Key];
+}
+
+const later = async (s: string) => o[s as Key];
+
+class Reader {
+  read(s: string) {
+    return o[s as Key];
+  }
+  first = o["a" as string as Key];
+}
+
+console.log(
+  arrow("a") + 1,
+  block("b") + 1,
+  plain("a") + 1,
+  (await later("b")) + 1,
+  new Reader().read("a") + new Reader().first,
+);
+
+const names = ["a", "b"];
+console.log(
+  names.map((s) => o[s as Key]).map((x) => x + 1),
+  names.reduce((sum, s) => sum + o[s as Key], 0),
+);
+const pairs = names.map((s): [string, number] => [s, o[s as Key]]);
+console.log(pairs, Object.fromEntries(pairs), names.sort((x, y) => o[y as Key] - o[x as Key]));
+
+const v = o["a" as string as Key];
+const list: number[] = [];
+list.push(v, v);
+list[1] = v + 5;
+const seen = new Set([v]);
+console.log(
+  list,
+  seen,
+  new Map([["x", v]]).get("x")! + 1,
+  Math.max(v, 2),
+  v.toString(),
+  JSON.stringify({ v }),
+  JSON.stringify(v),
+);
+
+let count = o["b" as string as Key];
+const bump = (): void => {
+  count++;
+};
+bump();
+count += 2;
+console.log(count);
+
+// An object read this way is the one `o` holds.
+const items = { a: { n: 1, tags: ["p"] }, b: { n: 2, tags: ["q"] } };
+
+type Field = "n" | "tags";
+
+function change(s: string, f: Field): void {
+  const it = items[s as Key];
+  it.n = 5;
+  it["n"]++;
+  it.tags.push("z");
+  it.tags[0] = "y";
+  items[s as Key].tags[1] += "!";
+  const { n, ...others } = it;
+  console.log(n, others, it[f], { ...it, n: 0 }, [...it.tags], "n" in it, it === items.a);
+  for (const t of it.tags) {
+    console.log(t);
+  }
+}
+
+change("a", "n");
+change("b", "tags");
+console.log(items);
+const ops = { inc: (x: number) => x + 1, dbl: (x: number) => x * 2 };
+type Fn = (x: number) => number;
+const op = ops["dbl" as string as keyof typeof ops];
+const same: Fn = op;
+console.log(op(4), same(5), [1, 2].map(op));
+
+// `++` and `--` on a variable declared from a read.
+function step(s: string): string {
+  let v = o[s as Key];
+  v++;
+  ++v;
+  const before = v--;
+  const after = --v;
+  return `${before} ${after} ${v}`;
+}
+
+console.log(step("a"), "|", step("zz"));
+
+// A field of an object whose interface has a method.
+interface Named {
+  n: number;
+  hi(): string;
+}
+
+const named: { a: Named; b: Named } = { a: { n: 1, hi: () => "a" }, b: { n: 2, hi: () => "b" } };
+
+function rename(s: string): number {
+  named[s as Key].n = 5;
+  named[s as Key].n += 1;
+  const it = named[s as Key];
+  it.n = it.n * 2;
+  it.n++;
+  return it.n;
+}
+
+console.log(rename("a"), named.a.n, named.b.n, named["b" as string as Key].hi());
+
+// A union narrowed by its tag, with and without a test for a missing one.
+type Shape = { kind: "circle"; r: number } | { kind: "square"; w: number };
+
+const shapes: { a: Shape; b: Shape } = { a: { kind: "circle", r: 1 }, b: { kind: "square", w: 2 } };
+
+function area(s: string): number {
+  const shape = shapes[s as Key];
+  switch (shape.kind) {
+    case "circle":
+      return shape.r * 3;
+    case "square":
+      return shape.w * shape.w;
+  }
+}
+
+function side(s: string): number {
+  const shape = shapes[s as Key];
+  if (!shape) {
+    return -1;
+  }
+  return shape.kind === "square" ? shape.w : shape.r;
+}
+
+console.log(area("a"), area("b"), side("a"), side("b"), side("zz"));
+
+// A default, and an assignment that takes the read.
+const first = o["a" as string as Key];
+const [x = first, y = o["b" as string as Key]] = [] as number[];
+const holder: { f?: number } = {};
+holder.f ??= first;
+holder.f += first;
+console.log(x, y, holder.f);

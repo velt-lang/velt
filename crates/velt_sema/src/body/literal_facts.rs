@@ -136,6 +136,7 @@ impl FnCx<'_, '_> {
             return h;
         }
         let h = self.local_expr(l, want, span);
+        let h = self.key_local_read(h, exp);
         self.string_read(l, h, exp, want)
     }
 

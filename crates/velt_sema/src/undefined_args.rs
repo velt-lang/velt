@@ -30,7 +30,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Nothing, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Mentions, Nothing, TyId, TyKind};
 use crate::types::children;
 
 /// Which nothings options of a type parameter have: `NULL` and/or `UNDEFINED`.
@@ -139,7 +139,7 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
         let mut walked = FxHashSet::default();
         let mut stack = own_types(cx, d);
         while let Some(t) = stack.pop() {
-            if !walked.insert(t) {
+            if !cx.ty.table.may_mention(t, Mentions::PARAM) || !walked.insert(t) {
                 continue;
             }
             let k = cx.ty.kind(t).clone();
@@ -328,7 +328,7 @@ fn direct_mask(cx: &Ctx, tys: &[TyId]) -> Vec<Mask> {
     let mut walked = FxHashSet::default();
     let mut stack = tys.to_vec();
     while let Some(t) = stack.pop() {
-        if !walked.insert(t) {
+        if !cx.ty.table.may_mention(t, Mentions::PARAM) || !walked.insert(t) {
             continue;
         }
         let k = cx.ty.kind(t).clone();

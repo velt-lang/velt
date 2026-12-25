@@ -1,0 +1,18 @@
+isolate_app_state_late_finally.velt:14:3: error: `returned` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_finally.velt:14:3: `returned` is assigned here, after the install
+isolate_app_state_late_finally.velt:49:15: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_finally.velt:19:3: error: `broken` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_finally.velt:19:3: `broken` is assigned here, after the install
+isolate_app_state_late_finally.velt:85:17: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_finally.velt:24:3: error: `continued` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_finally.velt:24:3: `continued` is assigned here, after the install
+isolate_app_state_late_finally.velt:94:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_finally.velt:29:3: error: `thrownIn` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_finally.velt:29:3: `thrownIn` is assigned here, after the install
+isolate_app_state_late_finally.velt:57:13: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_finally.velt:34:3: error: `dropped` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_finally.velt:34:3: `dropped` is assigned here, after the install
+isolate_app_state_late_finally.velt:70:12: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_finally.velt:39:3: error: `sibling` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_finally.velt:39:3: `sibling` is assigned here, after the install
+isolate_app_state_late_finally.velt:77:24: this call starts that work, and nothing awaits it on every path to the install

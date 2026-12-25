@@ -1,14 +1,6 @@
 {
   "version": 1,
-  "allowNative": [
-    "velt/db/sqlite"
-  ],
   "packages": [
-    {
-      "name": "velt/db/sqlite",
-      "version": "0.2.0",
-      "source": "path+../../../packages/sqlite"
-    },
     {
       "name": "velt/net/http/server",
       "version": "0.1.0",

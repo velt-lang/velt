@@ -70,7 +70,7 @@ impl FnCx<'_, '_> {
 }
 
 /// The operand `e` tests for a nothing, if any.
-fn tested_operand(e: &ast::Expr) -> Option<&ast::Expr> {
+pub(super) fn tested_operand(e: &ast::Expr) -> Option<&ast::Expr> {
     use ast::{BinaryOp as B, ExprKind as A};
     match &e.kind {
         A::Binary { op, lhs, rhs } => match op {
@@ -115,7 +115,7 @@ fn chain_link_object(mut e: &ast::Expr) -> Option<&ast::Expr> {
     }
 }
 
-fn unparen(mut e: &ast::Expr) -> &ast::Expr {
+pub(super) fn unparen(mut e: &ast::Expr) -> &ast::Expr {
     while let ast::ExprKind::Paren(inner) = &e.kind {
         e = inner;
     }
@@ -152,7 +152,7 @@ fn is_nothing(e: &ast::Expr) -> bool {
     )
 }
 
-fn is_name(e: &ast::Expr, name: &str) -> bool {
+pub(super) fn is_name(e: &ast::Expr, name: &str) -> bool {
     matches!(&unparen(e).kind, ast::ExprKind::Ident(i) if i.name == name)
 }
 
@@ -352,7 +352,7 @@ impl<'a> Visit<'a> for Guards<'_> {
 }
 
 /// The spans of the `Ident`s named `.0`.
-struct Uses<'n>(&'n str, Vec<Span>);
+pub(super) struct Uses<'n>(pub &'n str, pub Vec<Span>);
 
 impl<'a> Visit<'a> for Uses<'_> {
     fn expr(&mut self, e: &'a ast::Expr) {

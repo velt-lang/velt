@@ -1,0 +1,105 @@
+// error: E2 (#5224): a `finally` that leaves its block (`return`, `break`, `continue`) drops the
+// error, as a `catch` does, so the program goes on to the install without the `await` it skipped.
+import { installOnWorkers } from "velt/task";
+
+let returned = "a";
+let broken = "a";
+let continued = "a";
+let thrownIn = "a";
+let dropped = "a";
+let sibling = "a";
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+async function setReturned(): Promise<string> {
+  await tick();
+  returned = "b";
+  return "returned";
+}
+async function setBroken(): Promise<string> {
+  await tick();
+  broken = "b";
+  return "broken";
+}
+async function setContinued(): Promise<string> {
+  await tick();
+  continued = "b";
+  return "continued";
+}
+async function setThrownIn(): Promise<string> {
+  await tick();
+  thrownIn = "b";
+  return "thrownIn";
+}
+async function setDropped(): Promise<string> {
+  await tick();
+  dropped = "b";
+  return "dropped";
+}
+async function setSibling(): Promise<string> {
+  await tick();
+  sibling = "b";
+  return "sibling";
+}
+async function other(): Promise<string> { return "o"; }
+async function fails(): Promise<string> { throw new Error("no"); }
+function thrower(): Promise<string> { throw new Error("sync"); }
+function stop(): void { throw new Error("stop"); }
+
+async function leaves(): Promise<void> {
+  try {
+    const p = setReturned();
+    stop();
+    await p;
+  } finally {
+    return;
+  }
+}
+async function inner(): Promise<void> {
+  const p = setThrownIn();
+  await fails();
+  await p;
+}
+async function calls(): Promise<void> {
+  try {
+    await inner();
+  } finally {
+    return;
+  }
+}
+async function drops(): Promise<string> {
+  try {
+    return setDropped();
+  } finally {
+    return "z";
+  }
+}
+async function beside(): Promise<void> {
+  try {
+    await Promise.all([setSibling(), thrower()]);
+  } catch (e) {}
+}
+
+async function main() {
+  await leaves();
+  for (const i of [1]) {
+    try {
+      const p = setBroken();
+      stop();
+      await p;
+    } finally {
+      break;
+    }
+  }
+  for (const i of [1]) {
+    try {
+      await Promise.all([setContinued(), fails()]);
+    } finally {
+      continue;
+    }
+  }
+  await calls();
+  await drops();
+  await beside();
+  const inst = installOnWorkers((k: string): string => `${returned} ${broken} ${continued} ${thrownIn} ${dropped} ${sibling} ${k}`);
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();

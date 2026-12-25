@@ -79,6 +79,12 @@ class Decoder {
           this.p.check(checkEntry(s));
           m.entry = s;
         }
+      } else if (key == "private") {
+        if (v.kind == DataKind.Bool) {
+          m.isPrivate = v.bool;
+        } else {
+          this.p.problems.push(`\`private\` must be a boolean, not ${v.describe()}`);
+        }
       } else if (key == "registry") {
         const s = this.p.string(v, "registry");
         if (s != null) {

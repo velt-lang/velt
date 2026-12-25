@@ -1,0 +1,6 @@
+// A write through the record an object is cast to reaches the object (#6427).
+const made = new Proxy({}, {});
+const base: { href?: string; target?: string } = { href: "h" };
+const r = base as Record<string, string | undefined>;
+r["target"] = "t";
+console.log(base.target);

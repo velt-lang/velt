@@ -1,0 +1,80 @@
+// After `x?.`, `x` has a value: the arguments and indexes of the rest of the chain read it
+// (`s?.slice(0, s.length - 1)`), through every link before them.
+
+interface Item {
+  list?: number[];
+  start: number;
+  text?: string;
+  scale(by: number): number;
+}
+class Node {
+  next?: Node;
+  constructor(readonly n: number) {}
+  add(k: number): number {
+    return this.n + k;
+  }
+  sum(): number {
+    return this.next?.add(this.next.n + this.n) ?? this.n;
+  }
+}
+
+function last(xs?: readonly number[]): number | undefined {
+  return xs?.[xs.length - 1];
+}
+
+function dotted(s: string | null): string | undefined {
+  return s?.slice(0, s.length - 1).padEnd(s.length, ".");
+}
+
+function parts(o?: Item): string {
+  const end = o?.list?.[o.list.length - 1];
+  const from = o?.list?.slice(o.start).join("+");
+  const text = o?.text?.substring(o.text.indexOf("b"), o.text.length + o.start);
+  return `${o?.scale(o.start)} ${end} ${from} ${text}`;
+}
+
+function offsets(xs?: number[]): number[] | undefined {
+  return xs?.map((x, i) => x + xs.length * i);
+}
+
+function optionalCall(o?: { f?: (x: number) => number; k: number }): number {
+  return o?.f?.(o.k) ?? -1;
+}
+
+// The empty string is one of the values it has.
+function padded(s: "" | "abc" | undefined): string {
+  return s?.padEnd(5, s === "" ? "e" : "x") ?? "none";
+}
+
+function digits(x: string | number | undefined): string {
+  return typeof x === "string" ? x : (x?.toFixed(x > 1 ? 1 : 2) ?? "none");
+}
+
+// An argument that takes the object's place: the chain goes on with the one it had.
+function replaced(o: { text?: string }): string {
+  const clear = (): string => {
+    o.text = undefined;
+    return "!";
+  };
+  return o.text?.concat(clear(), String(o.text)) ?? "none";
+}
+
+let current: { words: string[]; at: number } | null = { words: ["a", "b"], at: 1 };
+function word(): string {
+  return current?.words[current.at] ?? "none";
+}
+
+const item: Item = { list: [1, 2, 3], start: 1, text: "abc", scale: (by) => by * 10 };
+console.log(last([1, 2]), last([7]), last(undefined), dotted("abc"), dotted(null));
+console.log(parts(item), "|", parts({ start: 2, scale: () => 0 }), "|", parts());
+console.log(offsets([1, 1, 1]), offsets());
+console.log(optionalCall({ f: (x) => x + 1, k: 4 }), optionalCall({ k: 1 }), optionalCall());
+console.log(padded(""), padded("abc"), padded(undefined));
+console.log(digits("s"), digits(2), digits(0.5), digits(undefined));
+console.log(replaced({ text: "t" }), replaced({}));
+console.log(word());
+current = null;
+console.log(word());
+const node = new Node(1);
+node.next = new Node(5);
+console.log(node.sum(), node.next.sum());

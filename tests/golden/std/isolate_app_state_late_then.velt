@@ -1,0 +1,24 @@
+// error: E2 (#5224): the parameter of a `then` callback is what an `await` of the promise gives, so a
+// callback that changes it changes the variable: a named function, an arrow function a `const` holds,
+// and one written there.
+import { installOnWorkers } from "velt/task";
+
+const named: string[] = ["a"];
+const started: string[] = ["a"];
+const given: string[] = ["a"];
+const arrow: string[] = ["a"];
+
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+function fill(to: string[]): void { to[0] = "b"; }
+const set = (to: string[]) => { to[0] = "b"; };
+
+async function main() {
+  const p = tick().then(() => started).then(fill);
+  const inst = installOnWorkers((k: string): string => `${named[0]} ${started[0]} ${given[0]} ${arrow[0]} ${k}`);
+  await Promise.resolve(named).then(fill);
+  await tick().then(() => given).then((to) => { to[0] = "b"; });
+  await Promise.resolve(arrow).then(set);
+  await p;
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();

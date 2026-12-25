@@ -26,6 +26,9 @@ pub(super) fn to_velt(m: &Manifest) -> String {
     if m.package.entry != DEFAULT_ENTRY {
         fields.push(format!("entry: {}", string_lit(&m.package.entry)));
     }
+    if m.private {
+        fields.push("private: true".into());
+    }
     if let Some(registry) = &m.registry {
         fields.push(format!("registry: {}", string_lit(registry)));
     }
@@ -98,6 +101,9 @@ pub(super) fn to_velt(m: &Manifest) -> String {
         if !m.c_targets.is_empty() {
             let targets: Vec<String> = m.c_targets.iter().map(|t| string_lit(t)).collect();
             parts.push(format!("targets: [{}]", targets.join(", ")));
+        }
+        if let Some(url) = &m.c_prebuilt {
+            parts.push(format!("prebuilt: {{ url: {} }}", string_lit(url)));
         }
         if let Some(libraries) = &m.c_libraries {
             let libs = libraries.iter().map(|(name, lib)| {
@@ -183,6 +189,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
         out.insert("keywords".into(), json!(m.package.keywords));
     }
     out.insert("entry".into(), json!(m.package.entry));
+    if m.private {
+        out.insert("private".into(), json!(true));
+    }
     if let Some(registry) = &m.registry {
         out.insert("registry".into(), json!(registry));
     }
@@ -268,6 +277,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
         let mut o = Map::new();
         if !m.c_targets.is_empty() {
             o.insert("targets".into(), json!(m.c_targets));
+        }
+        if let Some(url) = &m.c_prebuilt {
+            o.insert("prebuilt".into(), json!({ "url": url }));
         }
         if let Some(libraries) = &m.c_libraries {
             let libs: Map<String, Value> = libraries

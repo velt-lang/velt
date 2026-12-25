@@ -1,0 +1,188 @@
+// velt/task (internal): the waits for an abort signal (signal_core.velt).
+//
+// A wait is a heap future (rt_abi_async.md §1: poll, drop; no result) that completes once the
+// signal is aborted. A pending wait is linked into its signal's list (any number per signal;
+// dropped, it leaves in constant time); the abort wakes the waits in the order they began, as Node
+// calls a signal's listeners, and aborts the derived signals in the order they were made. The
+// signal's spin lock guards its lists, the waits' wakers and its reason; no waker is woken or
+// dropped under it (either may end a task that owns another wait for the same signal, whose drop
+// takes the lock).
+//
+// A wait `timed` (a timer may abort its signal: an `AbortSignal.timeout`, or an `AbortSignal.any`
+// of one) holds a keep-alive reference while it is pending, so it keeps the process alive as a
+// wait for a timer does (Node unrefs that timer, but then nothing awaiting the signal would run);
+// a signal only `abort()` can abort leaves that to whoever may call it.
+
+import { fnAddress, noInline } from "velt/lang/intrinsics";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as aw from "velt/lang/hooks/sched_node_await";
+import {
+  isAborted,
+  lock,
+  release,
+  S_LAST_WAITER,
+  S_NEVER,
+  S_REFS,
+  S_WAITERS,
+  unlock,
+} from "velt/task/signal_core";
+
+declare function velt_sched_keep_alive_acquire();
+declare function velt_sched_keep_alive_release();
+
+// A wait: the heap future's header (poll, drop, an unused result word), its signal (a reference
+// of its own), its place in the signal's list, its waker, whether it is linked, whether it is
+// `timed`, whether it holds a keep-alive reference.
+const W_SIG: usize = 24;
+const W_PREV: usize = 32;
+const W_NEXT: usize = 40;
+const W_WAKER: usize = 48;
+const W_LINKED: usize = 56;
+const W_TIMED: usize = 64;
+const W_KEPT: usize = 72;
+const W_SIZE: usize = 80;
+
+/**
+ * A wait for signal `s` (a live handle; the wait takes a reference of its own): a heap future,
+ * for `promiseAt<void>` or a waiter that polls it beside its own source
+ * (std/net/tcp_sched.velt).
+ */
+export function waitFuture(s: usize, timed: bool): usize {
+  m.inc(s + S_REFS);
+  const f = m.alloc(W_SIZE);
+  m.st(f, fnAddress(waitPoll));
+  m.st(f + 8, fnAddress(waitDrop));
+  m.st(f + 16, 0);
+  m.st(f + W_SIG, s);
+  m.st(f + W_PREV, 0);
+  m.st(f + W_NEXT, 0);
+  m.st(f + W_WAKER, 0);
+  m.st(f + W_LINKED, 0);
+  m.st(f + W_TIMED, timed ? 1 : 0);
+  m.st(f + W_KEPT, 0);
+  return f;
+}
+
+/**
+ * Wakes every wait linked into signal `s` (locked, and aborted or one nothing can abort; unlocked
+ * when this returns), the first that began first: each is unlinked and its waker taken under the
+ * lock, so a wait dropped later finds nothing to undo, and woken without it. No wait joins
+ * meanwhile: `waitPoll` links none into such a signal.
+ */
+export function wakeAll(s: usize): void {
+  let w = m.ld(s + S_WAITERS);
+  while (w !== 0) {
+    unlinkLocked(w, s);
+    const k = m.ld(w + W_WAKER);
+    m.st(w + W_WAKER, 0);
+    unlock(s);
+    if (k !== 0) {
+      m.wakeOwned(k);
+    }
+    lock(s);
+    w = m.ld(s + S_WAITERS);
+  }
+  unlock(s);
+}
+
+function waitPoll(f: usize, cx: usize): u32 {
+  const s = m.ld(f + W_SIG);
+  if (isAborted(s)) {
+    done(f, s);
+    return 1;
+  }
+  lock(s);
+  if (isAborted(s)) {
+    unlock(s);
+    done(f, s);
+    return 1;
+  }
+  if (m.ld(s + S_NEVER) !== 0) {
+    // Nothing wakes it: it keeps no waker (`endAborts` took the one it had).
+    unlock(s);
+    unkeep(f);
+    aw.awaitsAwayIfOwn(m.ld(cx + 8));
+    return 0;
+  }
+  const w = m.ld(cx + 8);
+  const old = m.ld(f + W_WAKER);
+  if (old !== w) {
+    m.st(f + W_WAKER, m.wakerClone(w));
+  }
+  if (m.ld(f + W_LINKED) === 0) {
+    const last = m.ld(s + S_LAST_WAITER);
+    m.st(f + W_PREV, last);
+    m.st(f + W_NEXT, 0);
+    if (last !== 0) {
+      m.st(last + W_NEXT, f);
+    } else {
+      m.st(s + S_WAITERS, f);
+    }
+    m.st(s + S_LAST_WAITER, f);
+    m.st(f + W_LINKED, 1);
+  }
+  unlock(s);
+  // Dropped without the lock: the last reference to a task ends it, and it may own another wait
+  // for this signal, whose drop takes the lock.
+  if (old !== w && old !== 0) {
+    m.wakerDrop(old);
+  }
+  if (m.ld(f + W_TIMED) !== 0 && m.ld(f + W_KEPT) === 0) {
+    m.st(f + W_KEPT, 1);
+    velt_sched_keep_alive_acquire();
+  }
+  return 0;
+}
+
+/** Wait `f` completes: out of its signal's list, its keep-alive reference given back. */
+@noInline
+function done(f: usize, s: usize): void {
+  lock(s);
+  unlinkLocked(f, s);
+  unlock(s);
+  unkeep(f);
+}
+
+/** Takes wait `f` out of signal `s`'s list (locked), if it is there. */
+function unlinkLocked(f: usize, s: usize): void {
+  if (m.ld(f + W_LINKED) === 0) {
+    return;
+  }
+  const prev = m.ld(f + W_PREV);
+  const next = m.ld(f + W_NEXT);
+  if (prev === 0) {
+    m.st(s + S_WAITERS, next);
+  } else {
+    m.st(prev + W_NEXT, next);
+  }
+  if (next !== 0) {
+    m.st(next + W_PREV, prev);
+  } else {
+    m.st(s + S_LAST_WAITER, prev);
+  }
+  m.st(f + W_LINKED, 0);
+}
+
+/** Gives wait `f`'s keep-alive reference back, if it holds one. */
+function unkeep(f: usize): void {
+  if (m.ld(f + W_KEPT) !== 0) {
+    m.st(f + W_KEPT, 0);
+    velt_sched_keep_alive_release();
+  }
+}
+
+function waitDrop(f: usize): void {
+  const s = m.ld(f + W_SIG);
+  lock(s);
+  unlinkLocked(f, s);
+  // Unlinked: nothing else reaches its waker now.
+  const k = m.ld(f + W_WAKER);
+  m.st(f + W_WAKER, 0);
+  unlock(s);
+  if (k !== 0) {
+    m.wakerDrop(k);
+  }
+  unkeep(f);
+  m.release(f, W_SIZE);
+  release(s);
+}

@@ -1,0 +1,11 @@
+1 1
+2 3 3
+lamp 4 count,stock 4
+10 10 {"price":7,"name":"s","tags":[1,2]}
+3 2 {"stock":3,"z":1,"name":"a","price":2} stock,z,name,price,none
+9 2 {"z":1,"name":"b","stock":9,"price":2} z,name,stock,price,none
+6 6 z,name,stock,price,none
+2 {"name":"k","price":1,"watts":5}
+[{"name":"x","price":2,"t":"x"},{"name":"y","price":4}] 7
+{"name":"x","price":7,"t":"x"}
+{"q":1}

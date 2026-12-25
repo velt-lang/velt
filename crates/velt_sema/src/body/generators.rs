@@ -333,6 +333,9 @@ impl FnCx<'_, '_> {
         if self.f.yield_ty.is_none() {
             return self.block(b);
         }
+        if self.f.using_finallies.contains(&b.span) {
+            return self.unless_stopped(b);
+        }
         self.f.finally_depth += 1;
         let loops = self.f.finally_loops.replace(self.f.loops.len());
         self.f.tries.push(vec![]);
@@ -356,6 +359,27 @@ impl FnCx<'_, '_> {
         }
         srcs.into_iter().for_each(|s| self.throw_src(s));
         hb
+    }
+
+    /// The `finally` of a `using` in a generator (`using.rs`): `if (GeneratorClosing(true)) {} else
+    /// { b }`. It may throw, as it runs where the body goes on: where the generator is closed or
+    /// dropped at a `yield` instead, it leaves the value to its drop.
+    fn unless_stopped(&mut self, b: &ast::Block) -> hir::Block {
+        let hb = self.block(b);
+        let bool_ = self.cx.ty.bool_;
+        let dropped = self.mk(H::Lit(hir::Lit::Bool(true)), bool_, b.span);
+        let cond = self.intrinsic_hir(Intrinsic::GeneratorClosing, vec![dropped], bool_, b.span);
+        let block = |stmts| hir::Block {
+            stmts,
+            value: None,
+            span: b.span,
+        };
+        let kind = hir::StmtKind::If {
+            cond,
+            then: block(vec![]),
+            els: Some(hb),
+        };
+        block(vec![hir::Stmt { kind, span: b.span }])
     }
 
     /// The result type of calling generator `d` (declared `ret`, with `E = never`): `ret` with

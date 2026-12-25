@@ -46,11 +46,12 @@ pub(crate) use exclusive::check_exclusive;
 pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
 pub(crate) use kept_closures::kept_closures;
-pub(crate) use kept_fns::KeptFns;
+pub(crate) use kept_fns::{creates_no_closure, KeptFns};
 pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
 pub(crate) use local_async::{
-    check_crossing_changes, infer_local_async, record_changed_captures, subclasses_from, Crossing,
+    app_props, check_crossing_changes, check_spawned_changes, infer_local_async,
+    record_changed_captures, subclasses_from, Crossing, ValueInstall,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{check_locked, WeakCrossings};

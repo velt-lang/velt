@@ -402,14 +402,47 @@ reaches it through one of the places above, never through a runtime hook of its 
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call
   site (`crossing_params`), and a crossing value whose type mentions a type parameter crosses
   with that parameter's instantiations, so one spawn helper does not make every closure of its
-  function type cross. Where the analysis does not follow a path, the transfer at the boundary
+  function type cross. What a thrown or rejected value of a dynamic type holds (`catch (e)`, the
+  error of a `Promise<T, any>`) isn't followed, as it may be anything the program throws: when
+  the transfer ends, a closure in it that changes a captured variable, itself or through a
+  closure it captured, panics while the task that made it still holds the closure or the variable
+  (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
+  the task doesn't use it again. An arrow in a class field given to the program's own `spawn`, by itself or in its
+  object, isn't reported for changing `this`: the two hold each other, so the counts don't tell
+  whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
   rest; a captured variable's cell that crosses through a spawn of a function value is guarded
   only by the analysis.
 - **Changes lost to a copy are errors.** A sync closure that changes what it captured and is sent
   to another task on a channel would run on a copy, so it is an error, as for an async closure,
   and a library's spawn is checked the same way. A closure the program spawns itself runs on its
-  own copy and may change it.
+  own copy and may change it. What is installed on the workers is checked further (#5224,
+  #5423): a function value that code calls may be one the program keeps in a field, an array, a
+  map or a module variable, so one of those that changes what it captured is an error too
+  (`ownership/local_async/worker_held.rs`), when it may get to a worker (`holds.rs`). A worker has
+  copies of what is installed and of module state, nothing of `main`'s variables, so a kept
+  function gets there when its type fits a function type held by the type of an installed value,
+  of a variable an installed function (or another that gets there) captured, or of a module
+  variable of the program the workers' code reads; or by that of a library's module variable, or
+  of what a package's own installed closure captured, when some code of the program, `main`
+  included, gives a library something that can hold it (for a variable of std: when code of the
+  program or a package gives std one). A call in a library's code runs only those
+  that got to the library: also held by the type of what the workers' code gives a library or
+  returns, or of one of the above that the library reads. A closure written where it is given
+  counts as that one, not as its type. `any`, `unknown` and `object` hold what the
+  program or a package converts to them somewhere other than to read it or write it as text
+  (`holds.rs` `Converts`), a type parameter the type arguments they name, and a promise's
+  `unknown` error what they throw. A kept object literal's `toString`, `valueOf`, `toJSON` and
+  `[Symbol.iterator]` count as called where one is called unwritten (`worker_implicit.rs`). A method of an installed object that changes a module variable is an error like a
+  function's.
+- **Properties of the app's functions** (`(tag as any).hits = 1`) are one per process in Node, and
+  one copy per worker here (#5423). A change by code on the workers, or by the program after the
+  install when that code reads the function as a dynamic value, is an error, as a change of a
+  module variable is (`worker_roots.rs`). Where sema sees no function (one held as `any` that it
+  can't follow), the worker stops: a write there throws a `TypeError` that names the property, and
+  so does a read of one the program changed after the install
+  (`std/lang/hooks/fn_props_late.velt`). Functions of packages and of `workers.perWorker` modules
+  are left alone.
 - **Async closures** that may reach another thread copy what they capture per call (deep copies
   of shared captures), since an HTTP handler runs them concurrently. A capture owning a resource
   without `clone()` is shared with the call instead; such a capture still referenced by the
@@ -482,7 +515,10 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
 - `struct` values have no identity;
 - `using x` of a value that is also shared elsewhere disposes at the last reference, not at the
   block end (unless the program also disposes of its class explicitly);
-- deep copies at `spawn` and handler boundaries do not preserve aliasing inside the copied graph;
+- a value a task gets is a copy while the program still holds it. What one spawned call gives its
+  task, its arguments, the receiver and the captures, is copied as one, so an object reached twice
+  is one object there too (`lower/spawn_args.rs`); a function value or a resource with a `clone()`
+  of its own reached twice is two;
 - `Map` and `Set` keys of tuple type compare part by part (JavaScript compares arrays by
   identity).
 

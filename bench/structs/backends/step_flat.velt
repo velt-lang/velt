@@ -1,0 +1,45 @@
+// The particle step of step_struct.velt with a variable per coordinate instead of a `Vec3`.
+function step(pos: f32[], vel: f32[], dt: f32, i: u32): void {
+  let px = pos[i * 3];
+  let py = pos[i * 3 + 1];
+  let pz = pos[i * 3 + 2];
+  let vx = vel[i * 3];
+  let vy = vel[i * 3 + 1];
+  let vz = vel[i * 3 + 2];
+  vy = vy - 9.81 * dt;
+  px = px + vx * dt;
+  py = py + vy * dt;
+  pz = pz + vz * dt;
+  if (py < 0.0) {
+    py = -py;
+    vx = vx * 0.5;
+    vy = -vy * 0.5;
+    vz = vz * 0.5;
+  }
+  pos[i * 3] = px;
+  pos[i * 3 + 1] = py;
+  pos[i * 3 + 2] = pz;
+  vel[i * 3] = vx;
+  vel[i * 3 + 1] = vy;
+  vel[i * 3 + 2] = vz;
+}
+
+function main(): void {
+  const n: u32 = 100000;
+  const pos = new Array<f32>(300000).fill(0.0);
+  const vel = new Array<f32>(300000).fill(0.0);
+  for (let i = 0; i < 300000; i++) {
+    pos[i] = ((i % 101) * 0.25) as f32;
+    vel[i] = ((i % 13) * 0.5 - 3) as f32;
+  }
+  for (let s = 0; s < 100; s++) {
+    for (let i: u32 = 0; i < n; i++) {
+      step(pos, vel, 0.01, i);
+    }
+  }
+  let sum = 0;
+  for (let i = 0; i < 300000; i++) {
+    sum += pos[i] as f64;
+  }
+  console.log(sum);
+}

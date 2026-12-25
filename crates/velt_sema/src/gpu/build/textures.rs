@@ -4,9 +4,10 @@
 
 use velt_common::{std_item, Diagnostic, Span};
 
+use super::own::Texel;
 use super::{Builder, Frame, Reported, Slot, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{Array, Buffer, Expr, FuncId, StmtKind, TextureOp, Ty, VarId};
+use crate::gpu::ir::{Array, Buffer, Expr, FuncId, Handle, Lit, StmtKind, TextureOp, Ty, VarId};
 use crate::gpu::level;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic};
 
@@ -16,23 +17,60 @@ impl Builder<'_, '_> {
         let Some(DefInfo::Fn(f)) = self.cx.info.get(d.0 as usize) else {
             return None;
         };
-        let op = match f.name.as_str() {
-            std_item!(gpu_writable_texture_2d, "WritableTexture2D.size") => TextureOp::Size,
-            std_item!(gpu_texture_2d, "Texture2D.sample") => TextureOp::Sample,
-            std_item!(gpu_texture_2d, "Texture2D.sampleLevel") => TextureOp::SampleLevel,
-            std_item!(gpu_texture_2d, "Texture2D.load") => TextureOp::Load,
-            std_item!(gpu_texture_2d, "Texture2D.size") => TextureOp::Size,
+        // The method, and the type it is of.
+        let (of, method) = f.name.rsplit_once('.')?;
+        let op = match (of, method) {
+            (
+                std_item!(gpu_writable_texture_2d, "WritableTexture2D")
+                | std_item!(gpu_writable_texture_2d_array, "WritableTexture2DArray"),
+                _,
+            ) => match method {
+                "size" => TextureOp::Size,
+                "layers" => TextureOp::Layers,
+                _ => return None,
+            },
+            (
+                std_item!(gpu_texture_2d, "Texture2D")
+                | std_item!(gpu_texture_2d_array, "Texture2DArray")
+                | std_item!(gpu_texture_cube, "TextureCube"),
+                _,
+            ) => match method {
+                "sample" => TextureOp::Sample,
+                "sampleLevel" => TextureOp::SampleLevel,
+                "load" => TextureOp::Load,
+                "size" => TextureOp::Size,
+                "layers" => TextureOp::Layers,
+                _ => return None,
+            },
+            (
+                std_item!(gpu_depth_texture_2d, "DepthTexture2D")
+                | std_item!(gpu_depth_texture_2d_array, "DepthTexture2DArray")
+                | std_item!(
+                    gpu_depth_texture_multisampled_2d,
+                    "DepthTextureMultisampled2D"
+                ),
+                _,
+            ) => match method {
+                "compare" => TextureOp::Compare,
+                "load" => TextureOp::LoadDepth,
+                "size" => TextureOp::Size,
+                "layers" => TextureOp::Layers,
+                "samples" => TextureOp::Samples,
+                _ => return None,
+            },
             _ => return None,
         };
         let (texture, rest) = args.split_first()?;
         let (sampler, rest) = match op {
-            TextureOp::Sample | TextureOp::SampleLevel => (rest.first(), rest.get(1..)?),
+            TextureOp::Sample | TextureOp::SampleLevel | TextureOp::Compare => {
+                (rest.first(), rest.get(1..)?)
+            }
             _ => (None, rest),
         };
         Some(self.read_texture(op, texture, sampler, rest))
     }
 
-    /// `texture.store(at, color)`; `None` for a call of any other function than that.
+    /// `texture.store(at, color)`, or `store(at, layer, color)`; `None` for a call of any other function than that.
     pub(super) fn store_texel(
         &mut self,
         d: DefId,
@@ -40,19 +78,32 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Option<R<()>> {
         let info = self.cx.try_fn(d)?;
-        if info.name != std_item!(gpu_writable_texture_2d, "WritableTexture2D.store") {
-            return None;
-        }
+        let layered = match info.name.as_str() {
+            std_item!(gpu_writable_texture_2d, "WritableTexture2D.store") => false,
+            std_item!(
+                gpu_writable_texture_2d_array,
+                "WritableTexture2DArray.store"
+            ) => true,
+            _ => return None,
+        };
         let [texture, rest @ ..] = args else {
             return None;
         };
         Some(self.named(texture).and_then(|texture| {
-            let [at, color] =
-                <[Val; 2]>::try_from(self.values(rest.iter())?).map_err(|_| Reported)?;
+            let mut vals = self.values(rest.iter())?.into_iter();
+            let mut next = || vals.next().map(|v| v.e).ok_or(Reported);
+            let at = next()?;
+            let layer = layered.then(&mut next).transpose()?;
+            let color = next()?;
             self.f.writes = true;
-            let spot = self.spot(&at.e);
-            self.f.touched.texels.push((texture, spot, span));
-            self.emit(StmtKind::StoreTexel(texture, at.e, color.e));
+            let texel = Texel {
+                texture,
+                at: self.spot(&at),
+                layer: layer.as_ref().map(|l| self.line(l)),
+                span,
+            };
+            self.f.touched.texels.push(texel);
+            self.emit(StmtKind::StoreTexel(texture, at, layer, color));
             Ok(())
         }))
     }
@@ -67,12 +118,13 @@ impl Builder<'_, '_> {
         let texture = self.named(texture)?;
         let sampler = sampler.map(|s| self.named(s)).transpose()?;
         let vals = self.values(rest.iter())?;
-        let e = Expr::Texture(
-            op,
-            texture,
-            sampler,
-            vals.into_iter().map(|v| v.e).collect(),
-        );
+        let mut xs: Vec<Expr> = vals.into_iter().map(|v| v.e).collect();
+        // A pixel of one sample has levels instead, of which a texture of depths is read at the first.
+        let handle = self.program.handles.get(&texture);
+        if op == TextureOp::LoadDepth && handle != Some(&Handle::DepthSamples2d) {
+            xs.push(Expr::Lit(Lit::I32(0)));
+        }
+        let e = Expr::Texture(op, texture, sampler, xs);
         let ty = self.expr_ty(&e);
         Ok(Val { e, ty, known: None })
     }
@@ -103,6 +155,7 @@ impl Builder<'_, '_> {
         root: Frame,
         func: FuncId,
         runs: Option<&str>,
+        discards: bool,
     ) -> R<Option<Vec<VarId>>> {
         let f = &self.program.funcs[func.0];
         let may_be_same = |v: VarId| {
@@ -130,6 +183,9 @@ impl Builder<'_, '_> {
         // At the marked function's own line: what it calls may be right for another.
         let at = read.way.first().copied().unwrap_or(Span::DUMMY);
         let mut d = Diagnostic::error(msg, at).with_note(note);
+        if discards && runs.is_none() {
+            d = d.with_note("a pixel it returned `null` for has to go on to the read, but goes through no loop: read the texture before the `return null`, or before the loop");
+        }
         if let Some(inner) = read.way.last().filter(|s| **s != at) {
             d = d.with_label(*inner, "read here");
         }
@@ -146,7 +202,7 @@ impl Builder<'_, '_> {
         }
         match self.array(e)? {
             Array::Buffer(b) => Ok(b),
-            Array::Const(_) => Err(Reported),
+            Array::Const(_) | Array::Local(_) => Err(Reported),
         }
     }
 }

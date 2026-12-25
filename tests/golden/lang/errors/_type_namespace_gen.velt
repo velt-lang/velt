@@ -1,0 +1,5 @@
+import { InstanceRequest, Output } from "velt/generate";
+
+export function make(req: InstanceRequest, out: Output): void {
+  out.body("return lib.value();");
+}

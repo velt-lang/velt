@@ -79,6 +79,14 @@ pub(super) fn declare_added(cx: &mut Ctx, ms: &[usize], items: &mut ItemDefs) {
     for &m in ms {
         super::imports::resolve_imports(cx, m);
         super::imports::bind_jsx_runtime(cx, m);
+        // `Proxy`, demanded by a check that expects views: what the check asks of a program that
+        // loads it (`FnCx::uses_proxy`) finds it as in one that names it. The program's code can't
+        // see the name: one that does has the module from the start.
+        if crate::object_view_demand::object_views_module(&cx.modules[m].path) {
+            for (name, it) in super::exports::all_exports(cx, m).iter() {
+                cx.prelude.entry(name.clone()).or_insert(*it);
+            }
+        }
     }
 }
 
@@ -106,7 +114,7 @@ pub(super) fn declare_generated(cx: &mut Ctx, ms: &[usize], items: &mut ItemDefs
 pub(super) fn generic_names(gs: &[ast::GenericParam]) -> Generics {
     let mut g = Generics::default();
     for p in gs {
-        g.push(&p.name.name);
+        g.push_param(p);
     }
     g
 }

@@ -36,7 +36,9 @@ impl FnLower<'_, '_> {
             self.awaited_call = awaited && i == 0;
             let rest = (&b.stmts[i + 1..], b.value.as_deref());
             self.note_spread_reads(s, rest);
+            self.note_awaited_join(s, rest);
             self.stmt(s);
+            self.lazy_call = false;
             self.note_str_data(s, rest);
         }
     }

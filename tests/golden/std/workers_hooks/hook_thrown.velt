@@ -1,0 +1,22 @@
+// As hook_set, the function being what the installed code's promise rejects with, which the
+// package catches and calls (#5423).
+import { installOnWorkers } from "velt/task";
+import { attempt } from "hooks";
+
+let onChange: () => void = () => {};
+
+async function main() {
+  let count = 0;
+  onChange = () => {
+    count++;
+  };
+  const inst = installOnWorkers(async (): Promise<void> => {
+    await attempt(async () => {
+      throw onChange;
+    });
+  });
+  await inst.spawnOn(0, async (f: () => Promise<void>): Promise<void> => await f());
+  console.log(count);
+}
+
+await main();

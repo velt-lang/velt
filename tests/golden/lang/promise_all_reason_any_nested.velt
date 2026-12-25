@@ -1,0 +1,18 @@
+// As promise_all_reason_any, with a `Promise.any` among the inputs (#6385), which stopped the
+// compiler.
+async function now(n: number): Promise<number> {
+  return n;
+}
+
+async function bad(n: number): Promise<number> {
+  throw new Error("e" + n);
+}
+
+function after(n: number): Promise<number> {
+  return new Promise<number>((r) => r(n));
+}
+
+Promise.all([Promise.any([now(20)]), after(22), bad(3)]).catch((e) => {
+  const a: any = e;
+  console.log(a.message);
+});

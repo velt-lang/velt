@@ -1,0 +1,14 @@
+// A handler installed on the workers (#5224) that changes a variable it captured: each worker
+// runs its own copy, so a change one worker makes would not be seen on the others (E3).
+import { installOnWorkers } from "velt/task";
+
+async function main() {
+  let hits = 0;
+  const inst = installOnWorkers((k: number): number => {
+    hits += k;
+    return hits;
+  });
+  console.log(await inst.spawnOn(0, async (f: (k: number) => number): Promise<number> => f(1)));
+}
+
+await main();

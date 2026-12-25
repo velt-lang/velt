@@ -1,0 +1,87 @@
+// check: no leaks
+// A tuple asserted with `as` to another tuple type in generic code is the one tuple, as in Node
+// (#4516): a write through the result reaches the original. It was a copy, element by element, as
+// the checker can't tell before the instantiation whether the two types differ. For a type
+// parameter instantiated with a number, a string (then the types are one) and a class; the result
+// of a call, a field, a tuple in a tuple, in a loop.
+class P {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+function first<T>(p: [T | string, string]): [T, string] {
+  const v = p as [T, string];
+  v[1] = "changed";
+  return v;
+}
+
+function swap<T>(p: [T | null, number], x: T): T {
+  const v = p as [T, number];
+  v[0] = x;
+  v[1]++;
+  return v[0];
+}
+
+function call<A, B>(mk: () => [A | B, B], a: A): [A, B] {
+  const v = mk() as [A, B];
+  v[0] = a;
+  return v;
+}
+
+class Box<T> {
+  p: [T | undefined, number];
+  constructor(p: [T | undefined, number]) {
+    this.p = p;
+  }
+  full(): [T, number] {
+    return this.p as [T, number];
+  }
+}
+
+function nested<T>(p: [[T | string, number], string]): void {
+  const v = p as [[T, number], string];
+  v[0][1] = 7;
+}
+
+function same<T>(p: [T | string, string]): boolean {
+  return (p as [T, string]) as unknown === p as unknown;
+}
+
+const a: [number | string, string] = [1, "x"];
+const ra = first<number>(a);
+console.log(a[1], ra[0], ra[1]);
+const s: [string, string] = ["s", "x"];
+const rs = first<string>(s);
+console.log(s[1], rs[1]);
+const o: [P | string, string] = [new P(3), "x"];
+const ro = first<P>(o);
+ro[0].n = 4;
+ro[0] = new P(9);
+console.log(JSON.stringify(o), ro[0] === o[0]);
+const q: [number | null, number] = [3, 1];
+console.log(swap<number>(q, 5), JSON.stringify(q));
+const q2: [P | null, number] = [new P(1), 1];
+console.log(swap<P>(q2, new P(6)).n, JSON.stringify(q2));
+const kept: [number | string, string] = [1, "k"];
+const c = call<number, string>(() => kept, 8);
+console.log(JSON.stringify(kept), JSON.stringify(c));
+const b = new Box<string>(["t", 1]);
+const bf = b.full();
+bf[1] = 5;
+bf[0] = "u";
+console.log(JSON.stringify(b.p));
+const n: [[number | string, number], string] = [[1, 2], "n"];
+nested<number>(n);
+console.log(JSON.stringify(n));
+console.log(same<number>([1, "a"]), same<string>(["a", "a"]));
+const sum = (() => {
+  let t = 0;
+  for (let i = 0; i < 1000; i++) {
+    const p: [number | string, string] = [i, "x"];
+    t += first<number>(p)[0];
+  }
+  return t;
+})();
+console.log(sum);

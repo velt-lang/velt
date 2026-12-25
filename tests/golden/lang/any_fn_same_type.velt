@@ -1,0 +1,179 @@
+// A function taken out of an `any` as its own type, in a program where a method that throws is held
+// as `any` too, so that a call through one may throw: called with the values as they are, it does
+// what it does when it is given directly.
+class Counter {
+  n: number = 0;
+  put(v: number): void {
+    if (v < 0) {
+      throw new RangeError("below 0");
+    }
+    this.n = v;
+  }
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+class Node1 {
+  next: Node1 | null = null;
+  constructor(public name: string) {}
+}
+
+const log: string[] = [];
+
+function add(a: number[], b: number[], i: number): void {
+  a[i] = a[i] + b[i];
+}
+function join(a: string, b: string): string {
+  return a + b;
+}
+function turned(p: Point): Point {
+  return { x: p.y, y: p.x };
+}
+function named(n: Node1, k: string): Node1 {
+  const made = new Node1(n.name + k);
+  made.next = n;
+  return made;
+}
+function pick(a: number | string | null): number | string | null {
+  return a === null ? "none" : a;
+}
+function maybe(a?: number): number | undefined {
+  return a === undefined ? undefined : a + 1;
+}
+function each(xs: number[], f: (x: number) => number): number[] {
+  return xs.map((x) => f(x));
+}
+function none(): void {
+  log.push("none");
+}
+function halved(n: number): number {
+  if (n % 2 !== 0) {
+    throw new TypeError(`${n} is odd`);
+  }
+  return n / 2;
+}
+function doubled(n: number): number {
+  return n * 2;
+}
+function fixed(n: number): number {
+  return n;
+}
+
+function out<T>(f: any): T {
+  return f as T;
+}
+
+function tried(f: () => string): string {
+  try {
+    return f();
+  } catch (e) {
+    return `${e}`;
+  }
+}
+
+const counter: any = new Counter();
+counter.put(3);
+console.log(tried(() => {
+  counter.put(-1);
+  return "put";
+}));
+
+const a = [1, 2, 3];
+const addAny: any = add;
+const adds = addAny as (a: number[], b: number[], i: number) => void;
+for (let i = 0; i < 3; i++) {
+  adds(a, a, i);
+}
+console.log(a);
+
+const joinAny: any = join;
+console.log((joinAny as (a: string, b: string) => string)("a", `b${a.length}`));
+
+const turnedAny: any = turned;
+const turn = turnedAny as (p: Point) => Point;
+const p = { x: 1, y: 2 };
+console.log(turn(turn(turn(p))), p);
+
+const namedAny: any = named;
+const first = new Node1("a");
+const second = (namedAny as (n: Node1, k: string) => Node1)(first, "b");
+console.log(second.name, second.next === first, first.next);
+
+const pickAny: any = pick;
+const picks = pickAny as (a: number | string | null) => number | string | null;
+console.log(picks(1), picks("x"), picks(null));
+
+const maybeAny: any = maybe;
+const may = maybeAny as (a?: number) => number | undefined;
+console.log(may(), may(1), may(undefined));
+
+const eachAny: any = each;
+let calls = 0;
+console.log(
+  (eachAny as (xs: number[], f: (x: number) => number) => number[])([1, 2], (x) => {
+    calls++;
+    return x * 10;
+  }),
+  calls,
+);
+
+const noneAny: any = none;
+(noneAny as () => void)();
+console.log(log);
+
+// One place, several functions: of its own type and throwing nothing, one that throws, and one
+// that keeps what it changes.
+let total = 0;
+const sums = (n: number): number => {
+  total += n;
+  return total;
+};
+const all: any[] = [doubled, halved, fixed, sums, sums];
+for (const f of all) {
+  const g = f as (n: number) => number;
+  console.log(tried(() => `${g(3)} ${g(4)}`));
+}
+console.log(total);
+
+// Fewer parameters than the type has, more, and other types: through `any` as before.
+const one: any = (n: number): string => `one ${n}`;
+console.log((one as (n: number, m: number) => string)(1, 2));
+const two: any = (n: number, m?: number): string => `two ${n} ${m}`;
+console.log((two as (n: number) => string)(1));
+const loose: any = (n: any): any => n;
+console.log((loose as (n: number) => number)(7));
+
+// Asked for in a function of any type, held in an object, and replaced while it runs.
+console.log(out<(n: number) => number>(doubled)(21), out<(a: string, b: string) => string>(join)("c", "d"));
+const box: { f: any } = { f: doubled };
+const again = box.f as (n: number) => number;
+box.f = null;
+console.log(again(5), box.f);
+const back: any = again;
+console.log((back as (n: number) => number)(6), back === again);
+
+// In a generic function, at classes, object types, numbers and strings.
+class Red {
+  constructor(public r: number) {}
+}
+class Blue {
+  constructor(public b: string) {}
+}
+function applied<T>(f: any, x: T): T {
+  const g = f as (x: T) => T;
+  return g(g(x));
+}
+function listed<T>(f: any, xs: T[]): T[] {
+  return (f as (xs: T[]) => T[])(xs);
+}
+console.log(applied((r: Red): Red => new Red(r.r + 1), new Red(1)).r);
+console.log(applied((b: Blue): Blue => new Blue(b.b + "!"), new Blue("b")).b);
+console.log(applied(turned, p), applied(doubled, 4), applied((s: string): string => s + s, "z"));
+console.log(
+  listed((xs: Red[]): Red[] => [...xs, new Red(9)], [new Red(8)]).map((r) => r.r),
+  listed((xs: Blue[]): Blue[] => xs.slice(1), [new Blue("x"), new Blue("y")]).map((b) => b.b),
+);
+console.log(tried(() => `${applied(halved, 6)}`));

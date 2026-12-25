@@ -105,8 +105,9 @@ impl Ctx<'_> {
         // A union is a type of its own members, erased alike where they are one by one. (Not a
         // member and a union whose members are one array once erased, `crate::array_rest`.)
         self.holds_union(ea)
-            && self.plain_arrays(ea) == self.plain_arrays(eb)
-            && (self.readonly_widens(a, b, true, 0) || self.readonly_widens(b, a, true, 0))
+            && (self.plain_arrays(ea) == self.plain_arrays(eb)
+                && (self.readonly_widens(a, b, true, 0) || self.readonly_widens(b, a, true, 0))
+                || crate::collect::same_shape::alike(self, a, b))
     }
 
     fn holds_union(&self, t: TyId) -> bool {

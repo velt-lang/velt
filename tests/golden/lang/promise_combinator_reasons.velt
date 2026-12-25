@@ -1,0 +1,66 @@
+// The reasons of `Promise.all`, `race` and `any` over inputs that reject with different errors, held
+// as `any` and `unknown`, in a list, a `Map` and a template (#6385).
+async function bad(n: number): Promise<number> {
+  throw new Error("e" + n);
+}
+
+async function now(n: number): Promise<number> {
+  return n;
+}
+
+class Own extends Error {
+  constructor(public code: number) {
+    super("own");
+  }
+}
+
+async function own(n: number): Promise<number> {
+  throw new Own(n);
+}
+
+function after(n: number): Promise<number> {
+  return new Promise<number>((r) => r(n));
+}
+
+function msg(e: unknown): string {
+  return (e as any).message;
+}
+
+async function main() {
+  await Promise.all([after(1), bad(1)]).catch((e) => {
+    const a: any = e;
+    console.log(a.message);
+  });
+  await Promise.all([after(1), bad(2)]).then(
+    (v) => console.log(v),
+    (e) => console.log(msg(e), (e as any).message),
+  );
+  await Promise.all([Promise.any([now(20)]), after(22), bad(3)]).catch((e) => {
+    const a: any = e;
+    console.log(a.message);
+  });
+  await Promise.race([after(1).then(() => bad(4)), own(5)]).catch((e) => {
+    const u: unknown = e;
+    console.log(u instanceof Own ? u.code : "other", [e].length, `${e}`, typeof e);
+  });
+  await Promise.any([bad(6), own(7)]).catch((e) => {
+    const a: any = e;
+    console.log(a.constructor === AggregateError, e instanceof AggregateError);
+  });
+  await Promise.all([after(1), own(8)]).catch((e) => {
+    const m = new Map<string, unknown>([["e", e]]);
+    console.log((m.get("e") as Own).code, JSON.stringify({ c: (e as Own).code }));
+  });
+  await Promise.all([after(1), new Promise<number>((_, j) => j(new Own(9)))]).catch((e) => {
+    const xs: unknown[] = [e];
+    console.log((xs[0] as any).code);
+  });
+  try {
+    await Promise.all([after(1), own(10)]);
+  } catch (e) {
+    const a: any = e;
+    console.log(a.code);
+  }
+}
+
+void main();

@@ -114,6 +114,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: false,
             defaults: vec![],
+            consts: vec![],
         };
         let mut ck = self.check_call(&c, vec![], args, None, span);
         if ck.args.len() != longest.len() {

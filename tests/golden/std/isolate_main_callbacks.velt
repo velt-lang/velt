@@ -1,0 +1,116 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// Functions `main` keeps in its own variables, which change them (#5423): installed code that calls
+// functions of the same types, its own, finds none of `main`'s. A worker's copy has what the
+// installed value captured and what module variables hold.
+import { installOnWorkers } from "velt/task";
+
+class Emitter {
+  private listeners: ((n: number) => void)[] = [];
+
+  on(f: (n: number) => void): void {
+    this.listeners.push(f);
+  }
+
+  emit(n: number): void {
+    for (const f of this.listeners) {
+      f(n);
+    }
+  }
+}
+
+function run(f: () => void): void {
+  f();
+}
+
+function apply(f: (n: number) => number, n: number): number {
+  return f(n);
+}
+
+const later = (f: () => void): Promise<void> => new Promise<void>((resolve) => {
+  // timing: that a timer runs the callback is the subject; nothing depends on when.
+  setTimeout(
+    () => {
+      f();
+      resolve();
+    },
+    0,
+  );
+});
+
+async function work(n: number): Promise<string> {
+  const f = (): void => {};
+  f();
+  let k = 0;
+  run(() => {
+    k += n;
+  });
+  const own = new Emitter();
+  own.on((m) => {
+    k += m;
+  });
+  own.emit(1);
+  const table = new Map<string, () => void>();
+  table.set("a", () => {
+    k += 10;
+  });
+  table.get("a")!();
+  const rec: Record<string, (n: number) => number> = { twice: (m) => m * 2 };
+  k += rec["twice"](n);
+  k = apply((m) => m + 1, k);
+  await later(() => {
+    k += 100;
+  });
+  const sorted = [3, n, 1].sort((a, b) => a - b);
+  return `${k} ${sorted.join()}`;
+}
+
+async function main() {
+  let count = 0;
+  let total = 0;
+  const job = {
+    onDone: (): void => {
+      count++;
+    },
+  };
+  const ls: (() => void)[] = [];
+  ls.push(() => {
+    count++;
+  });
+  const emitter = new Emitter();
+  emitter.on((n) => {
+    total += n;
+  });
+  const names = new Map<string, () => void>();
+  names.set("x", () => {
+    count++;
+  });
+  const recs: Record<string, (n: number) => number> = {
+    add: (n) => {
+      total += n;
+      return total;
+    },
+  };
+  const order = {
+    cmp: (a: number, b: number): number => {
+      count++;
+      return b - a;
+    },
+  };
+  const inst = installOnWorkers(work);
+  const small = installOnWorkers((n: number): number => {
+    const f = (): void => {};
+    f();
+    return n;
+  });
+  console.log(await inst.spawnOn(0, async (f: (n: number) => Promise<string>) => await f(2)));
+  console.log(await small.spawnOn(0, async (f: (n: number) => number) => f(7)));
+  job.onDone();
+  ls[0]();
+  emitter.emit(5);
+  names.get("x")!();
+  recs["add"](6);
+  console.log([1, 2].sort(order.cmp).join(), count > 3, total);
+}
+
+await main();

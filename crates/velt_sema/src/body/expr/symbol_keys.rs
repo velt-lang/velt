@@ -277,7 +277,9 @@ impl FnCx<'_, '_> {
                 self.cx.object_copies.in_optional.push(test);
             }
             // A key the program adds with `defineProperty` (added_props.rs): asked at run time.
-            let added = *p == Presence::No && self.may_be_added(m, &key);
+            // So is one a view may have added to an interface's object (#5791).
+            let gained = matches!(key, InKey::Str(_)) && self.may_gain_keys(m);
+            let added = *p == Presence::No && (gained || self.may_be_added(m, &key));
             let (pat, body) = match p {
                 Presence::No if held.is_empty() && !added && !by_value => continue,
                 Presence::Yes => {
@@ -293,7 +295,6 @@ impl FnCx<'_, '_> {
                         Presence::No if added => self.added_in(obj, key.name(), span),
                         Presence::Optional(flag) => self.present_test(obj, key.name(), *flag, span),
                         Presence::Entry if self.is_function_value(m) => {
-                            self.cx.fn_key_tests.push((key.name().to_string(), span));
                             self.added_in(obj, key.name(), span)
                         }
                         Presence::Entry => {

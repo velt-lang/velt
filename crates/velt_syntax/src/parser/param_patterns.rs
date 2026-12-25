@@ -60,22 +60,23 @@ impl Parser<'_> {
         default: &Expr,
         before: &[Param],
     ) -> PResult<TypeExpr> {
-        let known = Known {
-            params: (before.iter())
-                .filter(|p| p.pattern.is_none() && !p.rest)
-                .map(|p| (&p.name, &p.ty))
-                .collect(),
+        let mut known = Known {
+            params: vec![],
+            bound: vec![],
             class: self.class_type.as_ref(),
         };
+        for b in before {
+            match b.pattern.is_none() && !b.rest {
+                true => known.params.push((&b.name, &b.ty)),
+                false => known.bind(&b.name, b.pattern.as_ref()),
+            }
+        }
         let found = match pattern {
             Some(p) => known.type_of_pattern(p, default),
             None => known.type_of(default),
         };
         if let Some(t) = found {
-            return Ok(TypeExpr {
-                span: default.span,
-                ..t
-            });
+            return Ok(super::default_types::placed(t, default));
         }
         let msg = if name.name.starts_with('#') {
             "cannot infer the type of this parameter from its default; write `pattern: T = ...`"
@@ -166,11 +167,12 @@ impl Parser<'_> {
                 let in_order = !in_callee.is_empty() && !is_constant(d);
                 let blocker = if generator {
                     Some(Unmovable::Generator)
-                } else if let Some(t) = p.ty {
-                    has_null(t).then_some(Unmovable::Null)
                 } else {
-                    Some(Unmovable::Untyped)
+                    p.ty.is_none().then_some(Unmovable::Untyped)
                 };
+                // An arrow's callers place one of a type with `null` where it needs nothing of
+                // the function's.
+                let arrows = in_function && !p.ty.is_some_and(has_null);
                 if let Some(used) = first_use_of(d, &bound) {
                     self.diags
                         .push(earlier_param_error(used, Unmovable::Pattern));
@@ -184,10 +186,10 @@ impl Parser<'_> {
                     );
                 } else if let (Some(used), Some(why)) = (uses_plain, blocker) {
                     self.diags.push(earlier_param_error(used, why));
-                } else if let (true, Some(why)) = (in_order, blocker) {
-                    self.diags.push(out_of_order_error(d, why));
+                } else if in_order && blocker.is_some() {
+                    self.diags.push(out_of_order_error(d));
                 } else if blocker.is_none()
-                    && (in_function || uses_plain.is_some() || in_order || runs_in_body(d))
+                    && (arrows || uses_plain.is_some() || in_order || runs_in_body(d))
                 {
                     in_callee.push(i);
                 }
@@ -216,9 +218,6 @@ enum Unmovable {
     /// The parameter has no written type (an arrow's `(a: number, b = a)`), which the
     /// `T | undefined` callers see needs.
     Untyped,
-    /// The parameter's type includes `null`, which the body's `T` would drop with the
-    /// `undefined` (`p!`).
-    Null,
 }
 
 impl Unmovable {
@@ -228,7 +227,6 @@ impl Unmovable {
             Unmovable::Pattern => "Velt applies such a default when the call starts, before it unpacks destructured parameters, so it can't use a name one binds yet; compute the value in the body instead (`q?: number`, then `const r = q ?? p + 1;`)",
             Unmovable::Generator => "a generator's parameter defaults are evaluated where it is called, so they can't use earlier parameters yet; compute the value in the body instead (`q?: number`, then `const r = q ?? p + 1;`)",
             Unmovable::Untyped => "Velt applies such a default when the call starts, which needs the parameter's written type: write `q: T = …`, or take `q?: T` and write `const r = q ?? p + 1;` in the body",
-            Unmovable::Null => "Velt applies such a default when the call starts, which it can't do yet for a parameter whose type includes `null`; take `q?: T | null` and write `const r = q === undefined ? p + 1 : q;` in the body",
         }
     }
 }
@@ -245,53 +243,40 @@ fn earlier_param_error(used: &Ident, why: Unmovable) -> Diagnostic {
 }
 
 /// A non-constant default `d` after one the function applies itself: JavaScript runs it after
-/// that one, so it must run in the function too, which `why` prevents.
-fn out_of_order_error(d: &Expr, why: Unmovable) -> Diagnostic {
-    let what = match why {
-        Unmovable::Null => "cannot be on a parameter whose type includes `null` yet",
-        _ => "needs the parameter's written type",
-    };
+/// that one, so it must run in the function too, which needs the parameter's type.
+fn out_of_order_error(d: &Expr) -> Diagnostic {
     Diagnostic::error(
-        format!("a parameter default after one the function applies itself {what}"),
+        "a parameter default after one the function applies itself needs the parameter's written type",
         d.span,
     )
-    .with_note(format!(
-        "JavaScript runs parameter defaults in order. An earlier default uses an earlier parameter, `this` or a closure, so the function applies it when the call starts, and this one must run after it, there too. {}",
-        match why {
-            Unmovable::Null => "Velt can't apply it there for a type that includes `null`; take `q?: T | null` and write `const r = q === undefined ? f() : q;` in the body",
-            _ => "Write the parameter's type (`q: T = …`)",
-        }
-    ))
+    .with_note("JavaScript runs parameter defaults in order. An earlier default uses an earlier parameter, `this` or a closure, so the function applies it when the call starts, and this one must run after it, there too. Write the parameter's type (`q: T = …`)")
 }
 
 /// Give an arrow's untyped parameter whose default uses an earlier one (`(a: number, b = a * 2)`)
-/// the type the default tells, which the function needs to apply it. Any other untyped parameter
-/// keeps its type from the context, or from the value of its default.
+/// the type the default tells, which the function needs to apply it; so do those after it whose
+/// default is no constant, which must run in order (`check_param_defaults`). Any other
+/// untyped parameter keeps its type from the context, or from the value of its default.
 pub(super) fn type_defaults_of_earlier(params: &mut [ArrowParam]) {
-    for i in 1..params.len() {
+    let mut in_order = false;
+    for i in 0..params.len() {
         let (before, p) = params.split_at_mut(i);
         let p = &mut p[0];
-        let open = p.ty.is_none() && p.pattern.is_none() && !p.optional && !p.rest;
-        let Some(d) = p.default.as_ref().filter(|_| open) else {
+        let Some(d) = p.default.as_ref().filter(|_| !p.optional && !p.rest) else {
             continue;
         };
         let names: Vec<&str> = before.iter().map(|b| b.name.name.as_str()).collect();
-        if first_use_of(d, &names).is_some() {
-            let typed = before.iter().filter(|b| b.pattern.is_none() && !b.rest);
-            let known = Known {
-                params: typed
-                    .filter_map(|b| Some((&b.name, b.ty.as_ref()?)))
-                    .collect(),
-                class: None,
-            };
-            let span = d.span;
-            p.ty = known.type_of(d).map(|t| TypeExpr { span, ..t });
+        let uses = first_use_of(d, &names).is_some();
+        let open = p.ty.is_none() && p.pattern.is_none();
+        if open && (uses || in_order && !is_constant(d)) {
+            let found = Known::of_arrow(before).type_of(d);
+            p.ty = found.map(|t| super::default_types::placed(t, d));
         }
+        in_order |= uses;
     }
 }
 
 /// The names pattern `p` binds, appended to `out`.
-fn pattern_names<'p>(p: &'p Pattern, out: &mut Vec<&'p str>) {
+pub(super) fn pattern_names<'p>(p: &'p Pattern, out: &mut Vec<&'p str>) {
     match &p.kind {
         PatternKind::Ident(id) => out.push(&id.name),
         PatternKind::Wildcard => {}

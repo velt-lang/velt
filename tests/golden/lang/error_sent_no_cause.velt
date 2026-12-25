@@ -1,0 +1,70 @@
+// check: no leaks
+// An error, or what may hold one (an `AbortSignal`, whose reason may be an error), goes to another
+// task in a program that gives no error a `cause`: a weak collection, or a closure that must stay
+// on its task, that became an `unknown` elsewhere is in none of them.
+import { AbortController, AbortSignal } from "velt/task";
+
+class Node {
+  constructor(public name: string) {}
+}
+
+class Errors {
+  byName: Map<string, Error> = new Map();
+}
+
+function kind(x: unknown): string {
+  return typeof x;
+}
+
+async function message(e: Error): Promise<string> {
+  return e.message;
+}
+
+async function stopped(s: AbortSignal): Promise<bool> {
+  return s.aborted;
+}
+
+async function made(): Promise<Error> {
+  return new RangeError("made there");
+}
+
+async function count(s: shared<Mutex<Errors>>): Promise<number> {
+  return s.with((e) => e.byName.size);
+}
+
+async function fails(): Promise<number> {
+  throw new TypeError("thrown there");
+}
+
+async function main() {
+  const node = new Node("a");
+  const names = new WeakMap<Node, string>();
+  names.set(node, "first");
+  console.log(kind(names), kind(new WeakRef(node)));
+  let runs = 0;
+  const run = async () => {
+    await Promise.resolve();
+    runs++;
+  };
+  console.log(kind(run));
+  await run();
+
+  console.log(await spawn(message(new Error("sent"))));
+  const c = new AbortController();
+  c.abort();
+  console.log(await spawn(stopped(c.signal)));
+  console.log((await spawn(made())).message);
+  const errors = shared(new Mutex(new Errors()));
+  errors.with((e) => {
+    e.byName.set("x", new Error("kept"));
+  });
+  console.log(await spawn(count(errors)));
+  try {
+    await spawn(fails());
+  } catch (e) {
+    console.log(e instanceof TypeError ? e.message : "?", e instanceof Error);
+  }
+  console.log(runs, names.get(node));
+}
+
+main();

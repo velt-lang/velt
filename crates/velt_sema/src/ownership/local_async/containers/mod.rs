@@ -24,7 +24,7 @@ use super::{instances, types};
 mod calls;
 mod flow;
 
-pub(super) use calls::given_elements;
+pub(super) use calls::{given_elements, given_parts, keeps_elements};
 
 /// A place a container can be in.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -259,7 +259,8 @@ pub(super) fn reads_element(cx: &Ctx, e: &Expr) -> bool {
             args,
         } => calls::gives_element(cx, *f, args),
         E::Call {
-            callee: Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove),
+            callee:
+                Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove | Intrinsic::ArrayTake),
             args,
         } => (args.first()).is_some_and(|xs| followed(cx, xs.ty)),
         _ => false,

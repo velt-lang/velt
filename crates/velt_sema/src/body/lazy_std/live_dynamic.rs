@@ -6,6 +6,7 @@ use velt_common::std_hooks::hook_index;
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
+use crate::names_cause;
 
 use super::{
     class_methods, hook_class, live_classes, live_types, note_std_uses, units_walk, ANY_BIGINT,
@@ -74,7 +75,7 @@ pub(super) struct Followed {
 impl Followed {
     /// The types of the values that values of the types `todo` may have in them and that this
     /// walk had not met: elements, fields (a class's subclasses' too), the members of unions and
-    /// the payloads of enums, and `todo` itself.
+    /// the payloads of enums, and `todo` itself. Not an error's `cause`, which nothing prints.
     fn follow(&mut self, cx: &mut Ctx, mut todo: Vec<TyId>) -> Vec<TyId> {
         let mut met = vec![];
         while let Some(t) = todo.pop() {
@@ -90,7 +91,7 @@ impl Followed {
             while let Some(d) = adts.pop() {
                 if self.adts.insert(d) {
                     if let Some(a) = cx.adt(d) {
-                        todo.extend(a.fields.iter().map(|f| f.ty).chain(a.base));
+                        todo.extend(names_cause::field_types(cx, d).into_iter().chain(a.base));
                     }
                     adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten());
                 }
@@ -103,11 +104,7 @@ impl Followed {
 /// The program's own code prints, throws or puts into an `any` values of the types `formats`: one
 /// that mentions a type parameter may be of any live type ([`Held::generic`]).
 pub(super) fn note_generic(cx: &mut Ctx, formats: &[TyId]) {
-    let generic = &mut cx.lazy.live.held.generic;
-    for &t in formats {
-        cx.ty
-            .visit(t, &mut |k| *generic |= matches!(k, TyKind::Param(_)));
-    }
+    cx.lazy.live.held.generic |= formats.iter().any(|&t| cx.ty.mentions_param(t));
 }
 
 /// The members of the unions, and the payloads of the enums, in a value that is printed, thrown

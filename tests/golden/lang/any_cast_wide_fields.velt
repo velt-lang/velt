@@ -1,0 +1,97 @@
+// check: no leaks
+// An object held as `any` and cast to a type with a field that may hold more than the object's own
+// (`string | number`, `string | null`, `unknown`, a union of object types) stays the one object: a
+// write to any of its fields changes it, as in Node. Before, the cast copied it.
+type B = { e: string | number; n: number };
+const l: any = { e: "s", n: 1 };
+const b = l as B;
+b.n++;
+b.e = "t";
+console.log(l.n, l.e, b.e);
+l.e = "u";
+console.log(b.e, b === (l as B), JSON.stringify(b));
+
+type Row = {
+  name: string | null;
+  size: number | undefined;
+  on: boolean | number;
+  data: unknown;
+  tags: string[] | null;
+  run: (() => number) | string;
+  n: number;
+};
+const row: any = {
+  name: "r",
+  size: 2,
+  on: true,
+  data: { z: 1 },
+  tags: ["a"],
+  run: () => 3,
+  n: 0,
+  more: "kept",
+};
+const r = row as Row;
+r.name = "renamed";
+r.n = 5;
+r.tags!.push("b");
+(r.data as { z: number }).z = 8;
+if (typeof r.on === "boolean") {
+  r.on = !r.on;
+}
+if (r.size !== undefined) {
+  r.size = r.size * 2;
+}
+console.log(row.name, row.n, row.tags.length, row.data.z, row.on, row.size, row.more);
+if (typeof r.run === "function") {
+  console.log(r.run());
+}
+
+// A union of object types in the object, a class instance and an array in a union.
+type E = { t: "a"; x: number } | { t: "b"; y: string };
+type Holder = { o: string; i: E };
+const h: any = { o: "1", i: { t: "a", x: 1 } };
+const holder = h as Holder;
+if (holder.i.t === "a") {
+  holder.i.x = 5;
+}
+holder.o = "2";
+console.log(JSON.stringify(h));
+class Item {
+  a = 1;
+}
+type Mixed = { c: Item | string; l: string[] | string; n: number };
+const m: any = { c: new Item(), l: ["x"], n: 1 };
+const mixed = m as Mixed;
+mixed.n++;
+if (typeof mixed.c !== "string") {
+  mixed.c.a = 9;
+}
+if (typeof mixed.l !== "string") {
+  mixed.l[0] = "z";
+  mixed.l.push("w");
+}
+console.log(m.n, m.c.a, m.l.join());
+
+// An instance whose accessor answers for a field, and a function given the cast.
+let v = "v0";
+type Read = { text: string | null; count: number };
+class Live {
+  count = 1;
+  get text(): string {
+    return v;
+  }
+}
+const live = new Live();
+const seen = live as any as Read;
+v = "v1";
+function change(x: Read): void {
+  x.count += 10;
+}
+change(seen);
+console.log(seen.text, live.count);
+
+// A field written `null` in the literal takes what the type allows.
+const empty: any = { text: null, count: 1 };
+const filled = empty as Read;
+filled.count++;
+console.log(empty.count, filled.text);

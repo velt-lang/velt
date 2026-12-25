@@ -1,0 +1,174 @@
+// The RangeErrors of std's methods for an argument out of range go to a `catch` of the same
+// function, as in Node. Without one around it, such a call types and compiles as before.
+// check: no leaks
+function show(what: string, e: unknown): void {
+  if (e instanceof RangeError) {
+    console.log(what, e.name, "|", e.message, "|", e instanceof Error);
+  } else {
+    console.log(what, "other");
+  }
+}
+
+function repeat(s: string, n: number): string {
+  try {
+    return s.repeat(n);
+  } catch (e) {
+    show("repeat", e);
+    return "none";
+  }
+}
+
+console.log(repeat("ab", 2), repeat("ab", -1), repeat("ab", Infinity), repeat("ab", 2 ** 30));
+console.log(repeat("", 2 ** 40) === "", repeat("ab", 0.9) === "");
+
+function digits(x: number, d: number): void {
+  try {
+    console.log(x.toFixed(d));
+  } catch (e) {
+    show("toFixed", e);
+  }
+  try {
+    console.log(x.toPrecision(d));
+  } catch (e) {
+    show("toPrecision", e);
+  }
+  try {
+    console.log(x.toExponential(d));
+  } catch (e) {
+    show("toExponential", e);
+  }
+  try {
+    console.log(x.toString(d));
+  } catch (e) {
+    show("toString", e);
+  }
+}
+
+digits(255.5, 2);
+digits(255.5, 0);
+digits(-1.5, 101);
+digits(3, -1);
+digits(NaN, 16);
+
+function codePoints(...points: number[]): string {
+  try {
+    return String.fromCodePoint(...points);
+  } catch (e) {
+    show("fromCodePoint", e);
+  }
+  return "";
+}
+
+console.log(
+  codePoints(72, 105, 0x1f600),
+  codePoints(-1),
+  codePoints(65, 1.5),
+  codePoints(0x110000),
+);
+
+function iso(text: string): string {
+  try {
+    return new Date(text).toISOString();
+  } catch {
+    return "no date";
+  }
+}
+
+console.log(iso("2024-06-05"), iso("junk"));
+
+function withAt(xs: string[], i: number): string {
+  try {
+    return xs.with(i, "x" + i).join();
+  } catch (e) {
+    show("with", e);
+    return "none";
+  } finally {
+    console.log("finally", i);
+  }
+}
+
+console.log(withAt(["a", "b"], 1), withAt(["a", "b"], -2), withAt(["a", "b"], 2), withAt([], 0));
+
+// Beside an error the program throws, and one passed on.
+class Refused extends Error {}
+
+function mixed(n: number): string {
+  try {
+    if (n > 100) {
+      throw new Refused("too many");
+    }
+    return "-".repeat(n);
+  } catch (e) {
+    if (e instanceof Refused) {
+      return e.message;
+    }
+    return e instanceof RangeError ? "range" : "other";
+  }
+}
+
+console.log(mixed(3), mixed(-3), mixed(101));
+
+function nested(n: number): string {
+  try {
+    try {
+      return "=".repeat(n);
+    } finally {
+      console.log("inner");
+    }
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(nested(1), nested(-7));
+
+async function later(n: number): Promise<string> {
+  try {
+    await null;
+    return "~".repeat(n);
+  } catch (e) {
+    return e instanceof RangeError ? "later: " + e.message : "other";
+  }
+}
+
+// A callback may still call them.
+console.log([1, 2].map((n) => "*".repeat(n)).join(), [1.25].map((x) => x.toFixed(1)).join());
+
+for (const n of [1, -1, 2]) {
+  try {
+    console.log("loop", "+".repeat(n));
+  } catch {
+    console.log("loop caught");
+    continue;
+  }
+}
+
+later(2)
+  .then((s) => {
+    console.log(s);
+    return later(-2);
+  })
+  .then((s) => console.log(s));
+
+function filled(n: number): number {
+  try {
+    return new Array<number>(n).fill(1).length;
+  } catch (e) {
+    show("fill", e);
+    return -1;
+  }
+}
+
+console.log(filled(3), filled(-1), filled(1.5));
+
+function some(n: number): string {
+  const xs = new Set([1, 2, 3]);
+  try {
+    return [...xs.values().take(n)].join() + "|" + [...xs.values().drop(n)].join();
+  } catch (e) {
+    show("take", e);
+    return "none";
+  }
+}
+
+console.log(some(2), some(-1), some(NaN));
