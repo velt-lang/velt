@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x69";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x6a";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -110,12 +110,12 @@ unit_fields! {
         var_union_matches,
     ],
     // Saved in part (`special`).
-    special: [sigq, type_level],
+    special: [sigq, type_level, gen],
     skip: [
         // The program's own functions.
         literal_unions, tag_tests,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, gen, units, wasm32, import_targets, unit_imports, loads, std_known,
+        modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
         make_std_known,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
@@ -294,6 +294,18 @@ mod special {
         fn dec_part(&mut self, r: &mut Reader) {
             self.readonly_params = Codec::dec(r);
             self.defaulted_params = Codec::dec(r);
+        }
+    }
+
+    /// Where each top-level alias of std is declared: the app's check keeps a type's alias of
+    /// std for messages only where the program loads that module (`units::own_names`), and
+    /// generated code names the type by it. The rest is the caller's or the generation's own.
+    impl Part for crate::generated::Gen<'_> {
+        fn enc_part(&self, w: &mut Writer) {
+            self.binding.alias_homes.enc(w);
+        }
+        fn dec_part(&mut self, r: &mut Reader) {
+            self.binding.alias_homes = Codec::dec(r);
         }
     }
 
