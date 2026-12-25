@@ -37,7 +37,7 @@ import { ServeInfo } from "../serve_info";
 export async function serve(
   opts: HttpServeOptions,
   handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
-): Promise<HttpServer, IoError> {
+): Promise<HttpServer> throws IoError {
   const stop = new AbortController();
   const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
   const done = spawn(acceptAll(handler, maxBody, stop.signal));
@@ -56,7 +56,7 @@ async function acceptAll(
 ): Promise<void> {
   await taskScope(
     // `accept` rejects only when the host stops the program.
-    async (scope: TaskScope): Promise<void, IoError> => {
+    async (scope: TaskScope): Promise<void> throws IoError => {
       while (!stopped.aborted) {
         const req = await Promise.race([accepted(), whenStopped(stopped)]);
         if (req == null) {
@@ -71,12 +71,12 @@ async function acceptAll(
 }
 
 /** The next request. */
-async function accepted(): Promise<HostRef | null, IoError> {
+async function accepted(): Promise<HostRef | null> throws IoError {
   return await worker.accept();
 }
 
 /** Null once `stopped` is aborted. */
-async function whenStopped(stopped: AbortSignal): Promise<HostRef | null, IoError> {
+async function whenStopped(stopped: AbortSignal): Promise<HostRef | null> throws IoError {
   await stopped.whenAborted();
   return null;
 }

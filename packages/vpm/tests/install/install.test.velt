@@ -298,7 +298,7 @@ describe("an index", () => {
 });
 
 describe("without the registry", () => {
-  const at = async (w: World, options: InstallOptions): Promise<Installed, Error> => await install(
+  const at = async (w: World, options: InstallOptions): Promise<Installed> => await install(
     w.app,
     offline(w),
     options,

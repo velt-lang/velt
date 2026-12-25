@@ -36,7 +36,7 @@ export class Element {
   /** The markup before the first pending component. */
   html: string;
   /** The pending async components, in document order. */
-  waits: Promise<Element, RenderError>[] = [];
+  waits: Promise<Element>[] = [];
   /** `tails[i]` is the markup after `waits[i]`. */
   tails: string[] = [];
 
@@ -66,7 +66,7 @@ export class Builder {
     }
   }
 
-  wait(p: Promise<Element, RenderError>) {
+  wait(p: Promise<Element>) {
     this.el.waits.push(p);
     this.el.tails.push("");
   }
@@ -76,7 +76,7 @@ export class Builder {
  * The element's HTML, as Hono's `await (<App />).toString()` renders it: every async component
  * awaited (they all started when their elements were built, so they load concurrently).
  */
-export async function renderToString(el: Element): Promise<string, RenderError> {
+export async function renderToString(el: Element): Promise<string> throws RenderError {
   let out = el.html;
   for (let i = 0; i < el.waits.length; i++) {
     const done = await el.waits[i];

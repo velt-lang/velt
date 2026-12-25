@@ -84,7 +84,7 @@ export class ReadableStream<R> extends ByteSource {
    * reads get `done`. Rejects with a `TypeError` while a reader holds the stream (cancel
    * through the reader then).
    */
-  cancel(reason?: CancelReason): Promise<void, unknown> {
+  cancel(reason?: CancelReason): Promise<void> {
     if (this.ctl.locked) {
       return Promise.reject<void>(invalidState("ReadableStream is locked"));
     }
@@ -138,7 +138,7 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
   private ctl: ReadableStreamDefaultController<R>;
   // `values({ preventCancel: true })`: `return()` releases the reader without cancelling.
   private preventCancel: bool;
-  private current: Promise<IteratorResult<R>, unknown> | null = null;
+  private current: Promise<IteratorResult<R>> | null = null;
   private started: bool = false;
   private done: bool = false;
   // The read waiting in the controller, until its answer is caught up with (read_flags.velt).
@@ -173,7 +173,7 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
     }
   }
 
-  next(): Promise<IteratorResult<R>, Reason> {
+  next(): Promise<IteratorResult<R>> {
     this.caughtUp();
     if (!this.started) {
       // The first read waits a microtask, as in Node.
@@ -181,7 +181,7 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
       this.started = true;
     }
     const cur = this.current;
-    let p: Promise<IteratorResult<R>, unknown>;
+    let p: Promise<IteratorResult<R>>;
     if (cur != null) {
       // Node's `current.then(nextSteps)`: the read runs in the reaction, and its promise is
       // adopted as JS adopts a promise a reaction returns, attached a microtask later.
@@ -194,7 +194,7 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
   }
 
   // One read, as the spec's read request: its result clears the current promise.
-  private nextSteps(): Promise<IteratorResult<R>, unknown> {
+  private nextSteps(): Promise<IteratorResult<R>> {
     this.caughtUp();
     if (this.done) {
       return Promise.resolve<IteratorResult<R>>(iteratorDone<R>());
@@ -205,7 +205,7 @@ class StreamIterator<R> implements AsyncIterator<R, Reason>, AsyncIterable<R, Re
       this.current = null;
       return Promise.resolve<IteratorResult<R>>({ value: ctl.take(), done: false });
     }
-    const { promise, resolve, reject } = Promise.withResolvers<IteratorResult<R>, unknown>();
+    const { promise, resolve, reject } = Promise.withResolvers<IteratorResult<R>>();
     const flags = new ReadFlags();
     this.reading = flags;
     readFor(ctl, resolve, reject, flags);
@@ -273,7 +273,7 @@ class BodyBytes<R> implements AsyncIterator<u8[], IoError | AbortError> {
     this.stream = stream;
   }
 
-  async next(): Promise<IteratorResult<u8[]>, IoError | AbortError> {
+  async next(): Promise<IteratorResult<u8[]>> throws IoError | AbortError {
     if (this.ended) {
       return iteratorDone();
     }

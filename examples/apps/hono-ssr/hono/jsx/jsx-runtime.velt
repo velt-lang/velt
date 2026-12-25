@@ -156,7 +156,7 @@ export function jsxComponent<P>(
  * a generic `E` is not inferred for a component that cannot fail in a package provider (#2259).
  */
 export function jsxAsyncComponent<P>(
-  component: (props: P) => Promise<Element, Error>,
+  component: (props: P) => Promise<Element>,
   props: P,
   key: string | null,
   name: string,
@@ -168,7 +168,7 @@ export function jsxAsyncComponent<P>(
 
 // The component's promise with its error turned into a `RenderError` (an Element holds one error
 // type).
-async function settle(p: Promise<Element, Error>, name: string): Promise<Element, RenderError> {
+async function settle(p: Promise<Element>, name: string): Promise<Element> throws RenderError {
   try {
     return await p;
   } catch (e) {

@@ -28,7 +28,7 @@ import { list } from "./velt_h";
 import * as m from "velt/lang/hooks/sched_mem";
 
 /** What a call of an async C function with a `Completion<R>` returns. */
-export type CompletionPromise<R> = Promise<R, IoError>;
+export type CompletionPromise<R> = Promise<R>;
 
 /** A call waiting for its completion, which it leaves when it is dropped. */
 class Waiting {

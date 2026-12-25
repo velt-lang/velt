@@ -10,7 +10,7 @@ import * as tw from "velt/lang/hooks/sched_turn_work";
 
 class Boom extends Error {}
 
-async function holdOne(q: Promise<number, Boom>): Promise<number> {
+async function holdOne(q: Promise<number>): Promise<number> {
   try {
     return await q;
   } catch (e) {

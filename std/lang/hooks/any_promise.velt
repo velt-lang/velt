@@ -8,7 +8,7 @@
 import { anyIsPromise, anyPromise } from "velt/lang/intrinsics";
 
 /** The promise `v` holds, as `unknown` (no step more than awaiting it), or a `TypeError`. */
-function heldPromise(v: unknown, name: string): Promise<unknown, unknown> {
+function heldPromise(v: unknown, name: string): Promise<unknown> {
   const p = anyPromise(v);
   if (p === undefined) {
     panic(`TypeError: Method Promise.prototype.${name} called on incompatible receiver`);

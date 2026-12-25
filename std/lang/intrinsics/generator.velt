@@ -63,7 +63,7 @@ export declare function generatorClosing(): bool;
  * An error the body throws rejects it.
  */
 @intrinsic
-export declare function asyncGeneratorResume<T, E>(g: Mut<AsyncGenerator<T, E>>): Promise<bool, E>;
+export declare function asyncGeneratorResume<T, E>(g: Mut<AsyncGenerator<T, E>>): Promise<bool>;
 
 /** Like `generatorValue`. */
 @intrinsic
@@ -76,9 +76,7 @@ export declare function asyncGeneratorValue<T, E>(g: Mut<AsyncGenerator<T, E>>):
  * ended the close.
  */
 @intrinsic
-export declare function asyncGeneratorReturn<T, E>(
-  g: Mut<AsyncGenerator<T, E>>,
-): Promise<bool, never>;
+export declare function asyncGeneratorReturn<T, E>(g: Mut<AsyncGenerator<T, E>>): Promise<bool>;
 
 /**
  * Closes the async generator without awaiting (its drop): like `asyncGeneratorReturn`, except

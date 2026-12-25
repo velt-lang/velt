@@ -46,7 +46,7 @@ export function ended(): IoError {
 /// The answer to an ask, by its `reply`, in the task that asked.
 export async function answered(
   reply: Channel<BodyReply>,
-): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+): Promise<u8[] | null> throws IoError | BodyTooLarge | RangeError {
   const r = await reply.receive();
   if (r == null) {
     throw ended();
@@ -60,8 +60,8 @@ export async function answered(
 
 /// What `read` gives of an answer: only `body` finds a body too large.
 export async function pieceOf(
-  p: Promise<u8[] | null, IoError | BodyTooLarge | RangeError>,
-): Promise<u8[] | null, IoError | RangeError> {
+  p: Promise<u8[] | null>,
+): Promise<u8[] | null> throws IoError | RangeError {
   try {
     return await p;
   } catch (e) {

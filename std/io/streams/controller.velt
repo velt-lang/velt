@@ -283,7 +283,7 @@ export class ReadableStreamDefaultController<R> {
 
   // `reader.read()`, done at once as in JS (a queued chunk is taken, a pull started); the
   // promise settles with the chunk, or when one arrives.
-  private read(): Promise<ReadableStreamReadResult<R>, unknown> {
+  private read(): Promise<ReadableStreamReadResult<R>> {
     // The field itself, not a copy in a local: such a copy is freed too early (#1140).
     if (this.state == ERRORED) {
       return Promise.reject<ReadableStreamReadResult<R>>(this.stored);
@@ -295,11 +295,7 @@ export class ReadableStreamDefaultController<R> {
       return Promise.resolve<ReadableStreamReadResult<R>>(iteratorDone<R>());
     }
     // Its own waiting read, not `readFor`: a read per chunk is a streamed body's hot path.
-    const {
-      promise,
-      resolve,
-      reject,
-    } = Promise.withResolvers<ReadableStreamReadResult<R>, unknown>();
+    const { promise, resolve, reject } = Promise.withResolvers<ReadableStreamReadResult<R>>();
     this.requests.push({ resolve: resolve, reject: reject, flags: null });
     this.callPullIfNeeded();
     return promise;
@@ -335,21 +331,21 @@ export class ReadableStreamDefaultController<R> {
   }
 
   // `reader.closed`: settles when the stream closes or errors.
-  private closed(): Promise<void, unknown> {
+  private closed(): Promise<void> {
     if (this.state == ERRORED) {
       return Promise.reject<void>(this.stored);
     }
     if (this.state == CLOSED) {
       return Promise.resolve();
     }
-    const { promise, resolve, reject } = Promise.withResolvers<void, unknown>();
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
     this.closeWaits.push({ resolve: resolve, reject: reject });
     return promise;
   }
 
   // The spec's `ReadableStreamCancel`, done at once as in JS: the stream closes, its queue is
   // dropped and the source's `cancel` is called; the promise settles when that has finished.
-  private cancel(reason: CancelReason): Promise<void, unknown> {
+  private cancel(reason: CancelReason): Promise<void> {
     if (this.state == ERRORED) {
       return Promise.reject<void>(this.stored);
     }
@@ -377,7 +373,7 @@ export class ReadableStreamDefaultController<R> {
       }
     } catch (e) {
       // Typed here, not inferred: `cancel`'s error type is in a recursion (#3695).
-      return new Promise<void, unknown>((resolve, reject) => queueMicrotask(() => reject(e)));
+      return new Promise<void>((resolve, reject) => queueMicrotask(() => reject(e)));
     }
     return Promise.resolve().then(() => {});
   }

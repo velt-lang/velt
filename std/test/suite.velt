@@ -20,13 +20,13 @@ const KIND = Symbol("kind");
  */
 export interface Settles {
   /** Waits for it if it is a promise; its rejection is the callback's error. */
-  [SETTLE](): Promise<void, unknown>;
+  [SETTLE](): Promise<void>;
   /** `"promise"`, `"function"` or `"value"`. */
   [KIND](): string;
 }
 
 extend<T> T implements Settles {
-  async [SETTLE](): Promise<void, unknown> {}
+  async [SETTLE](): Promise<void> {}
 
   [KIND](): string {
     return typeof this == "function" ? "function" : "value";
@@ -34,7 +34,7 @@ extend<T> T implements Settles {
 }
 
 extend<V> Promise<V> implements Settles {
-  async [SETTLE](): Promise<void, unknown> {
+  async [SETTLE](): Promise<void> {
     await this;
   }
 
@@ -133,14 +133,14 @@ function join(outer: string, name: string): string {
 }
 
 function body<R extends Settles>(fn: () => R throws unknown): Body {
-  return async (): Promise<void, unknown> => {
+  return async (): Promise<void> => {
     await fn()[SETTLE]();
   };
 }
 
 /** A hook's `fn` as a `Body`; one that returns a function (a teardown) fails. */
 function hook<R extends Settles>(fn: () => R throws unknown): Body {
-  return async (): Promise<void, unknown> => {
+  return async (): Promise<void> => {
     const r = fn();
     if (r[KIND]() == "function") {
       throw new Error(TEARDOWN);
@@ -174,7 +174,7 @@ export function describe<R extends Settles>(name: string, fn: () => R throws unk
     collecting = outer;
     if (error != null) {
       collected.splice(start as i64, collected.length as i64);
-      collected.push(new Case(suite.name, async (): Promise<void, unknown> => {}, suite, error));
+      collected.push(new Case(suite.name, async (): Promise<void> => {}, suite, error));
     }
   });
 }
