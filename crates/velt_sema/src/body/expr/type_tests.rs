@@ -203,21 +203,7 @@ impl FnCx<'_, '_> {
         let null_is_object = |n: Nothing| tag == "object" && n == Nothing::Null;
         let test = self.type_test(s, &pred, &null_is_object, span);
         if let Some(what) = test.never_msg.filter(|_| !self.cast_null_has(tag)) {
-            let mut d = Diagnostic::error(
-                format!("this `typeof` test is always false: no member of {what} is a \"{tag}\""),
-                span,
-            );
-            // TypeScript accepts it. A value has fewer types where a `catch` always takes the error.
-            // A value of an object type may be a function in Node, which one of Velt's isn't: a
-            // test for it stays an error (#2655).
-            let inner = self.cx.ty.core(tested).unwrap_or(tested);
-            let members = self.cx.union_members(inner).unwrap_or_default();
-            let unsure =
-                tag == "function" && members.iter().any(|&t| self.cx.typeof_tag(t) == "object");
-            if crate::throws::common::common().types && !unsure {
-                d.severity = velt_common::Severity::Warning;
-            }
-            self.cx.error(d);
+            self.typeof_is_never(tested, &what, tag, span);
         }
         self.negated(test.expr, negate, span)
     }

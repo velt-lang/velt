@@ -436,6 +436,7 @@ mod tuple_rest_reads;
 mod tuple_text;
 mod type_tests;
 mod typeof_member;
+mod typeof_never;
 mod unary;
 mod uninferred;
 mod union_array_view;
