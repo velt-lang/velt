@@ -65,6 +65,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         lock_free_callbacks: _, // Per function.
         gpu_code: _, // Text in the functions' bodies: the files it changed are lowered again.
         unchecked,   // "reached std"
+        named_errors: _, // Read by a test only.
         hooks_demanded, // "flags"
         entries: _,  // stubs of std's, as `unchecked`
         entry_facts: _,

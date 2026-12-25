@@ -261,6 +261,31 @@ impl Ctx<'_> {
         certain
     }
 
+    /// `hir::Program::named_errors`.
+    pub(crate) fn hook_errors(&mut self) -> std::collections::HashMap<DefId, TyId> {
+        if !common().types || self.lazy.on {
+            return Default::default();
+        }
+        let hooks: FxHashSet<String> = (velt_common::std_hooks::HOOKS.iter())
+            .map(|h| h.qualified())
+            .collect();
+        let fns: Vec<DefId> = (0..self.info.len() as u32)
+            .map(DefId)
+            .filter(|d| self.try_fn(*d).is_some_and(|f| hooks.contains(&f.name)))
+            .collect();
+        (fns.into_iter())
+            .filter_map(|d| {
+                // What its clause says, as a caller by name reads it.
+                let said = self.fn_info(d).declared_throws.filter(|t| !t.from_body);
+                let t = match said.and_then(|t| t.written) {
+                    Some(t) => Some(t),
+                    None => self.certain_error(d),
+                };
+                Some((d, self.canon_error(t)?))
+            })
+            .collect()
+    }
+
     /// With `sets`: the function `d` generated for a declaration without `throws` throws what it
     /// certainly does; an error of a call through a function value ends the program there.
     pub(crate) fn keep_generated(&mut self, d: DefId) {
