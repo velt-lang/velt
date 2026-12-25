@@ -61,14 +61,23 @@ pub(crate) fn install<'m>(
         opts.check_only
             && !crate::units::disk::shapes_std(modules, &Default::default(), &Default::default())
     };
-    let defines = !brands.sites.is_empty() || !brands.added.is_empty();
-    cx.std_known.plain_only =
-        found[..4].contains(&true) || defines || !global_namespaces.is_empty();
+    cx.std_known.plain_only = plain_only(brands, global_namespaces, found);
     cx.loads = loads.map(|l| Loads {
         known: l.known.filter(|_| usable()),
         ..l
     });
     cx.make_std_known = opts.make_std_known;
+}
+
+/// Is the table good for the plain functions only, as far as the program's source tells ([`install`])?
+pub(super) fn plain_only(
+    brands: &crate::defined_props::Brands,
+    global_namespaces: &crate::namespaces::GlobalNamespaces,
+    found: [bool; 5],
+) -> bool {
+    let defines = !brands.sites.is_empty() || !brands.added.is_empty();
+    // The last one changes nothing std's facts tell.
+    found[..4].contains(&true) || defines || !global_namespaces.is_empty()
 }
 
 /// Take the table's answers for the definitions from `from` on (`lazy_std::plan`).

@@ -511,11 +511,25 @@ fn a_function_no_object_reaches_is_plain() {
     }
 }
 
+/// Each thing the source rewrites find leaves the plain functions only, by itself: an object
+/// without a prototype, a record's accessor (which `Object.defineProperty`, that has a rule of its
+/// own, makes), a read of `constructor`, a call of a generator's `throw`; not the `void` members.
+#[test]
+fn each_thing_found_in_the_source_leaves_the_plain_functions() {
+    let only = |found| super::apply::plain_only(&Default::default(), &Default::default(), found);
+    assert!(!only([false; 5]));
+    for (i, plain) in [true, true, true, true, false].into_iter().enumerate() {
+        let mut found = [false; 5];
+        found[i] = true;
+        assert_eq!(only(found), plain, "{i}");
+    }
+}
+
 /// The hook the module of `Proxy` calls, which the tests' loader serves to no check that asks.
 const WALK: &str = "import \"velt/lang/hooks/any_walk\";\n";
 
 /// A program whose objects do more than hold their fields does without the bodies of the plain
-/// functions, and of no other. (A record's accessor: veltc's tests, `json_of_plain_data_…`.)
+/// functions, and of no other.
 #[test]
 fn a_program_with_objects_that_run_code_skips_the_plain_functions() {
     let known = open(table("function main() {}"));
