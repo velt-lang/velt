@@ -130,4 +130,3 @@ tests/golden/lang/timer_captures.velt
 tests/golden/lang/type_level_deferred.velt
 tests/golden/lang/uncaught_microtask_first.velt
 tests/golden/lang/union_ownership.velt
-bench/sqlite/fuzz.velt

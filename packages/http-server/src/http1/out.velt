@@ -19,6 +19,11 @@ const SHRINK_OUT_ABOVE: i64 = 16384;
 export class Out {
   buf: u8[] = [];
   length: i64 = 0;
+  /// What handing it to the connection gave (`later`): the bytes still to be sent, or why there are
+  /// none, a number below 0. Kept here, since a variable a `with` callback sets is boxed.
+  left: i64 = 0;
+  /// The connection's error, when it failed.
+  failed: string = "";
 
   /// Everything buffered was written: an empty buffer, its first size again if it grew large.
   written() {

@@ -1,0 +1,20 @@
+// check: heap blocks at most 240
+// check: no leaks
+// The texts, loops and spreads of `any` values hold no `string[]` in an `any`: that gave every
+// `string[]` of the program a counted box, two more blocks for each value that `JSON.stringify` of an
+// `any[]` writes.
+function main() {
+  const values: any[] = [];
+  for (let i = 0; i < 60; i++) {
+    values.push(0);
+  }
+  console.log(String(values[3]), String(["a", 1, null, [2, "b"]] as any));
+  const text: any = "aé😀";
+  for (const c of text) {
+    console.log(c);
+  }
+  console.log([...text].length);
+  console.log(JSON.stringify(values).length);
+}
+
+main();

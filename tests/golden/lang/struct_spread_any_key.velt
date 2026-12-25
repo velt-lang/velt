@@ -1,0 +1,120 @@
+// check: no leaks
+// A `struct` made by a spread, with a field of a literal type beside optional ones, keeps its value
+// as `any`: as a key of `Map<any, V>` and `Set<any>`, compared, printed, as JSON and by its members.
+enum Level {
+  Low,
+  High = 7,
+}
+
+enum Color {
+  Red = "red",
+  Blue = "blue",
+}
+
+struct Tag {
+  readonly unit: "km" | "mile";
+  readonly short?: () => string;
+}
+
+struct Counted {
+  readonly n: 1 | 2 | 3;
+  readonly show?: (x: number) => string;
+  readonly level: Level;
+}
+
+struct Mixed {
+  readonly on: true | false;
+  readonly color: Color;
+  readonly list?: string[];
+  readonly at?: Date;
+  readonly name?: string;
+}
+
+struct Outer {
+  readonly tag: Tag;
+  readonly kind: "a" | 1 | null;
+  readonly inner?: Counted;
+}
+
+class Holder {
+  constructor(readonly tag: Tag, readonly side: "l" | "r") {}
+}
+
+function check(what: string, a: any, same: any, other: any): void {
+  const m = new Map<any, number>();
+  console.log(what, m.get(a), m.has(same));
+  m.set(a, 1);
+  m.set(other, 2);
+  const s = new Set<any>([a, same, other, "km", 1]);
+  console.log(
+    " ",
+    m.size,
+    m.get(a),
+    m.get(same),
+    m.get(other),
+    s.size,
+    s.has(same),
+    s.delete(same),
+    s.has(a),
+  );
+  console.log(
+    " ",
+    a === same,
+    a === other,
+    a == same,
+    a !== other,
+    Object.is(a, same),
+    [a].includes(same),
+    [other].indexOf(a),
+  );
+  console.log(" ", typeof a, a === "km", a === 1, a === null);
+}
+
+function main(): void {
+  const short = () => "k";
+  const a: Tag = { unit: "km" };
+  const b: Tag = { ...a, unit: "mile" };
+  check("override", b, { ...a, unit: "mile" } as Tag, a);
+  check("plain spread", { ...a } as Tag, a, b);
+  check("function", { ...a, short } as Tag, { ...b, unit: "km", short } as Tag, a);
+  const none: Tag = { ...b, short: undefined };
+  check("no function", none, b, a);
+  console.log((b as any).unit, ({ ...a, short } as any).short(), b as any);
+  console.log(JSON.stringify(b as any), Object.keys(b as any).join());
+
+  const c: Counted = { n: 1, level: Level.Low };
+  const d: Counted = { ...c, level: Level.High };
+  check("enum", d, { ...c, level: Level.High } as Counted, c);
+  check(
+    "number literal",
+    { ...c, n: 3 } as Counted,
+    { ...c, n: 3 } as Counted,
+    { ...c, n: 2 } as Counted,
+  );
+  console.log(d as any, JSON.stringify(d as any));
+
+  const list = ["x"];
+  const at = new Date(0);
+  const e: Mixed = { on: true, color: Color.Red };
+  const f: Mixed = { ...e, color: Color.Blue, list, at, name: "a name longer than sixteen bytes" };
+  check("strings", f, { ...f } as Mixed, e);
+  check("boolean", { ...e, on: false } as Mixed, { ...e, on: false } as Mixed, e);
+  console.log(f as any, JSON.stringify(f as any));
+
+  const o: Outer = { tag: a, kind: "a" };
+  check("nested", { ...o, tag: b } as Outer, { ...o, tag: { ...a, unit: "mile" } } as Outer, o);
+  check(
+    "mixed literal",
+    { ...o, kind: 1 } as Outer,
+    { ...o, kind: 1 } as Outer,
+    { ...o, kind: null } as Outer,
+  );
+  check("inner", { ...o, inner: d } as Outer, { ...o, inner: { ...d } } as Outer, o);
+  console.log({ ...o, inner: d } as any);
+
+  const h = new Holder(b, "l");
+  check("class", h, h, new Holder(b, "l"));
+  console.log(h as any, JSON.stringify(h as any));
+}
+
+main();

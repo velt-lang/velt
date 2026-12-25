@@ -16,6 +16,7 @@ import {
   parseRemove,
   removeCommand,
 } from "./package/install_command";
+import { archiveCommand, parseArchives } from "./package/archive_command";
 import { currentDirectory } from "./package/current";
 import { locatedMistake } from "./package/refused_manifest";
 import { parsePublish, publishCommand } from "./package/publish_command";
@@ -81,9 +82,16 @@ async function run(name: string, args: string[]): Promise<i32> {
     case "doc":
     case "lsp":
     case "manifest":
-    case "native":
     case "cache":
       return await runCompilerCommand(name, args);
+    case "native": {
+      const archives = parseArchives(args);
+      if (archives == null) {
+        return await runCompilerCommand(name, args);
+      }
+      await archiveCommand(archives);
+      return 0;
+    }
     case "--version":
     case "-V":
     case "version":
