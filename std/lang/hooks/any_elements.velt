@@ -1,0 +1,87 @@
+// velt/lang/hooks (internal): what an array pattern reads from the value held in an `any`
+// (`velt_sema` `body/literal_patterns.rs` and `any_take.rs`), out of the program's code; a
+// program with no such pattern does not load this module. Its calls through `any` (an iterator's
+// `next()` and `return()`) are the program's (`velt_common::std_modules::ANY_CALL_MODULES`).
+
+import { Set } from "velt/collections/set";
+import { MAP_ADVANCE, MAP_CURSOR, MAP_VALUE_AT } from "velt/lang/hooks/keys";
+import { Symbol } from "velt/lang/symbol";
+
+/**
+ * What an array pattern of `n` elements reads by index from `x`, as JavaScript's destructuring
+ * iterates it: an array (or a typed array) itself; a string's first `n` characters, a pair of
+ * surrogates being one; the first `n` values of anything else with `[Symbol.iterator]` (a `Set`,
+ * a `Map`, an iterator, which keeps the rest), closed after them. Else a `TypeError`.
+ * `proxied`: `x` is a proxy of an array, which the caller tests in a program with proxies; its
+ * elements are read through its traps.
+ */
+export function anyElements(x: any, n: usize, proxied: bool): any {
+  if (proxied || Array.isArray(x)) {
+    return x;
+  }
+  if (typeof x === "string") {
+    const chars: any[] = [];
+    if (n > 0) {
+      for (const c of x as string) {
+        chars.push(c);
+        if (chars.length >= n) {
+          break;
+        }
+      }
+    }
+    return chars;
+  }
+  if (typeof x === "object" && x !== null) {
+    // A typed array, by a member the others lack (its class would be loaded for a test of it).
+    if ("BYTES_PER_ELEMENT" in x) {
+      return x;
+    }
+    if (x instanceof Set) {
+      return firstSteps(x.values(), n);
+    }
+    if (x instanceof Map) {
+      return firstSteps(x.entries(), n);
+    }
+    if (x instanceof MapIterator || x instanceof SetIterator) {
+      return firstSteps(x, n);
+    }
+    // The name std spells `Symbol.iterator`'s member by.
+    if ("[Symbol.iterator]" in x) {
+      return firstValues(x[Symbol.iterator](), n);
+    }
+    // An iterable class of std whose iterator isn't called through `any` yet.
+    if ("entries" in x) {
+      return panic(
+        "TypeError: an array pattern on this value through `any` is not supported yet (#924)",
+      );
+    }
+  }
+  const what = x === null ? "null" : x === undefined ? "undefined" : typeof x;
+  throw new TypeError(`${what} is not iterable`);
+}
+
+// The first `n` values of a `Map`'s or a `Set`'s iterator, on its own cursor: it keeps the rest.
+function firstSteps(it: any, n: usize): any {
+  const values: any[] = [];
+  const cursor: any = it[MAP_CURSOR]();
+  while (values.length < n && (it[MAP_ADVANCE](cursor) as bool)) {
+    values.push(it[MAP_VALUE_AT](cursor));
+  }
+  return values;
+}
+
+// The first `n` values of the iterator `it`, which is closed unless it is done.
+function firstValues(it: any, n: usize): any {
+  const values: any[] = [];
+  while (values.length < n) {
+    const r = it.next();
+    if (r.done) {
+      return values;
+    }
+    values.push(r.value);
+  }
+  if ("return" in it) {
+    it.return();
+  }
+  return values;
+}
