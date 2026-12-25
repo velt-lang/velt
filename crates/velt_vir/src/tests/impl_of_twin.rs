@@ -38,7 +38,7 @@ fn an_implementation_for_a_twin_definition_converts_the_value() {
     assert!(twins > 0, "the object type implements no interface");
     let v = lower_ok(&p);
     assert!(
-        v.funcs.iter().any(|f| f.symbol.contains("AnyIface")),
+        v.funcs.iter().any(|f| f.symbol.contains("_Ganyiface")),
         "no conversion from `any`:\n{v}"
     );
 }
