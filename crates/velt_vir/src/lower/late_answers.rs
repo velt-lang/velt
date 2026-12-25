@@ -8,7 +8,10 @@
 //! `Error` keeps its options only where some code reads a `cause`, which is lowered later.
 //!
 //! So a pass that is not the last keeps which functions got such a "no" ([`Late`]), and lowers
-//! these again once it knows better ([`Cx::again_late`]), for their facts alone. Nothing depends on
+//! these again once it knows better ([`Cx::again_late`]), for their facts alone. The slots of the
+//! `any` tables are such answers too: whether a table has one that writes a member, or lists the
+//! keys, depends on whether some code asks for it, and what the slot reaches is all of std's code
+//! for it ([`Cx::late_any_slots`]). Nothing depends on
 //! it being complete: the last pass is still the one that finds nothing new.
 
 use std::cell::RefCell;
@@ -16,8 +19,8 @@ use std::cell::RefCell;
 use velt_sema::hir::TyId;
 
 use super::boxing::Boxing;
-use super::{Cx, Work};
-use crate::vir::FuncId;
+use super::{Cx, VtableKey, Work};
+use crate::vir::{FuncId, StaticId};
 
 /// How often a pass goes over its late answers: what the functions lowered again reach may bring
 /// another one. What is left after that takes a pass, as before.
@@ -112,7 +115,8 @@ impl Cx<'_> {
                 }
             }
             self.late.on = true;
-            if stale.is_empty() {
+            let slots = self.late_any_slots(&next);
+            if stale.is_empty() && !slots {
                 break;
             }
             self.late.again += stale.len();
@@ -127,5 +131,45 @@ impl Cx<'_> {
         }
         self.boxing = started;
         next
+    }
+
+    /// Asks for the slots that the `any` tables made so far have by the answers of `next` and
+    /// lacked when they were made: what the slots do is then lowered in this pass. Were there any?
+    fn late_any_slots(&mut self, next: &Boxing) -> bool {
+        let mut turned = false;
+        macro_rules! take {
+            ($($flag:ident),*) => {$(
+                if self.boxing.$flag != next.$flag {
+                    self.boxing.$flag.clone_from(&next.$flag);
+                    turned = true;
+                }
+            )*};
+        }
+        // What `any_entries` asks, and nothing of how a value is held.
+        take!(
+            any_members,
+            any_writes,
+            any_try_writes,
+            any_has,
+            any_delete,
+            any_keys,
+            any_reflect,
+            any_number
+        );
+        let Some(any) = self.hir.any_impl().filter(|_| turned) else {
+            return false;
+        };
+        let mut tables: Vec<(StaticId, TyId)> = (self.lay.vtables.iter())
+            .filter_map(|(key, table)| match key {
+                VtableKey::Impl(index, t) if *index == any => Some((*table, *t)),
+                _ => None,
+            })
+            .collect();
+        // In the order they were made, which the numbers of what they bring follow.
+        tables.sort_by_key(|(table, _)| table.0);
+        for (_, t) in tables {
+            self.any_entries(t);
+        }
+        true
     }
 }
