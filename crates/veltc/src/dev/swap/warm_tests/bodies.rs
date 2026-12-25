@@ -145,12 +145,12 @@ export const Buttons = component(({ signal }) => {
   const add = () => { count.value += 1; };
   return () => {
     add();
-    return <section><h2>Buttons</h2><Card title=\"Primary\" /><p>{count.value} clicks</p></section>;
+    return <div><h1>Buttons</h1><Card title=\"Primary\" /><p>{count.value} clicks</p></div>;
   };
 });
 export const Links = component(({ signal, name }) => {
   const seen = signal(5);
-  return () => <nav class={name}>Links: {seen.value}</nav>;
+  return () => <span class={name}>Links: {seen.value}</span>;
 });
 export function last(xs: number[]): number { return xs[2]; }
 ";
@@ -191,7 +191,7 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
         (">Buttons<", ">Bottoms<"),
         (">Bottoms<", ">All of the buttons<"),
         ("\"Primary\"", "\"One\""),
-        (" clicks</p>", " clicks</p>\n      <hr />"),
+        (" clicks</p>", " clicks</p>\n      <br />"),
         (">Links: ", ">Where to go: "),
     ] {
         assert!(now.contains(from), "{from}");

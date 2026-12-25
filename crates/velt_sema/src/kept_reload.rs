@@ -310,6 +310,22 @@ pub(crate) struct Signature {
     closures: Vec<(DefId, Vec<TyId>, TyId, Option<TyId>)>,
 }
 
+/// The hash of a variable's value, without where its expressions end: a function literal in it is a
+/// function of its own (its closure's), whose length moves the end of what it is in.
+fn value_of(init: Option<&crate::hir::Expr>) -> u64 {
+    struct Starts;
+    impl crate::visit::VisitMut for Starts {
+        fn expr(&mut self, e: &mut crate::hir::Expr) {
+            e.span.hi = e.span.lo;
+        }
+    }
+    let mut init = init.cloned();
+    if let Some(e) = &mut init {
+        crate::visit::expr(e, &mut Starts);
+    }
+    hash_of(&init)
+}
+
 /// What other bodies' checks read of the function or variable `def`: a function's result type when
 /// inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which decides
 /// whether a caller's `catch` can be reached; a variable's type and how it is kept. (A function's
@@ -326,7 +342,7 @@ pub(crate) fn signature(cx: &mut Ctx, def: DefId) -> Signature {
             thrown: None,
             inherits_this: false,
             stored: g.stored,
-            value: (!g.stored).then(|| hash_of(&g.init)),
+            value: (!g.stored).then(|| value_of(g.init.as_ref())),
             widening: (g.src.init).and_then(|e| cx.widening_values.get(&e.span).copied()),
             closures: vec![],
         },
