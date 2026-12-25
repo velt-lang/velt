@@ -10,7 +10,8 @@ use velt_build_cache::versions::VersionId;
 use velt_codegen_cl::Code;
 use velt_vir::vir::ExternFn;
 
-use super::kept_fns::{list, lock, Lowered};
+use super::kept_fns::{list, lock, Lowered, EXTRA};
+use super::kept_passed::PASSED;
 
 /// The versions the build would have taken, by the name of the function.
 pub(super) type Fits = Mutex<HashMap<Vec<u8>, VersionId>>;
@@ -74,7 +75,11 @@ impl Lowered {
         let pairs: Vec<_> = (made.into_iter())
             .filter_map(|(symbol, code)| {
                 let m = *of.get(symbol.as_str())?;
-                Some((symbol, code, m, *fits.get(&m.function)?))
+                let id = *fits.get(&m.function)?;
+                // The build would have found out that it is passed something else.
+                let passed = &self.passes.get(&symbol)?[1];
+                let id = self.store.passed_that(id, passed)?;
+                Some((symbol, code, m, id))
             })
             .collect();
         let ids: Vec<VersionId> = pairs.iter().map(|p| p.3).collect();
@@ -97,11 +102,17 @@ impl Lowered {
             let (own, was) = (list(&own), of.frame.and_then(list));
             let part = |of: &Option<Vec<&[u8]>>, i: usize| -> Vec<Vec<u8>> {
                 let all = of.iter().flatten().skip(i);
-                all.take(if i < 3 { 1 } else { usize::MAX })
+                all.take(if i < EXTRA { 1 } else { usize::MAX })
                     .map(|p| p.to_vec())
                     .collect()
             };
-            for (i, what) in [(0, "state"), (2, "whether it is trivial"), (3, "statics")] {
+            for (i, what) in [
+                (0, "state"),
+                (2, "whether it is trivial"),
+                (3, "what it passes"),
+                (4, "what it is passed"),
+                (EXTRA, "statics"),
+            ] {
                 if part(&own, i) != part(&was, i) {
                     says(what);
                 }
@@ -130,6 +141,7 @@ impl Lowered {
             let had: BTreeSet<_> = (version.iter())
                 .filter_map(|v| v.passes.first())
                 .flat_map(|p| p.asked.iter().copied())
+                .filter(|(q, _)| *q != PASSED)
                 .collect();
             for pair in asked.symmetric_difference(&had) {
                 let now = if asked.contains(pair) { "now" } else { "then" };

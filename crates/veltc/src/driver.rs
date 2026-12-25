@@ -22,6 +22,7 @@ mod heap_hooks;
 mod host_modules;
 mod kept_check;
 mod kept_fns;
+mod kept_passed;
 mod kept_scope;
 mod last_counted;
 pub(crate) mod memory;

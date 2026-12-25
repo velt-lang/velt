@@ -90,7 +90,7 @@ impl Late {
 }
 
 /// Is `work` a poll function? Its state is part of what builds it: left to the next pass.
-fn polls(work: &Work) -> bool {
+pub(super) fn polls(work: &Work) -> bool {
     match work {
         Work::Checked(w)
         | Work::Read(w)
@@ -109,6 +109,13 @@ impl Cx<'_> {
             No::Name(n) => self.any_called(n),
             No::Shaped(t) => self.record_shaped(*t),
         }
+    }
+
+    /// Builds what functions lowered after the pass's others asked for.
+    pub(super) fn build_asked_for(&mut self) {
+        self.drain(true);
+        self.build_iface_glues();
+        self.build_fn_tables();
     }
 
     /// Lowers the functions again that got a "no" which is a "yes" in `next`, what the pass
@@ -147,9 +154,7 @@ impl Cx<'_> {
                 self.funcs[f.0 as usize] = None;
                 self.build_now(f, &work);
             }
-            self.drain(true);
-            self.build_iface_glues();
-            self.build_fn_tables();
+            self.build_asked_for();
             next = self.close_boxing();
         }
         self.boxing = started;

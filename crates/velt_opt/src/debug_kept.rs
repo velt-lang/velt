@@ -14,10 +14,15 @@ pub struct DebugKept {
     helpers: Vec<bool>,
     /// Their bodies as lowered, which the inliner copies.
     helper_bodies: rustc_hash::FxHashMap<usize, vir::Function>,
+    /// Each function's part of the parameter facts, after inlining (`numrep::params`).
+    calls: Vec<numrep::params::Calls>,
+    /// The parameter facts the run used (`numrep::params::merge_rounded`).
+    params: numrep::params::ParamFacts,
 }
 
 /// The debug pipeline ([`OptLevel::None`]) over `program`, keeping what
-/// [`optimize_debug_delta`] needs.
+/// [`optimize_debug_delta`] needs. What it knows of the parameters from the calls is rounded, so
+/// that few edits change it (`numrep::params::merge_rounded`).
 pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> DebugKept {
     let helpers = debug_inlined(&program.funcs, &KeptCalls::default());
     let helper_bodies = (helpers.iter().enumerate())
@@ -27,9 +32,12 @@ pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> D
     if helpers.contains(&true) {
         t.time("inline", || inline::run_helpers(program, &helpers));
     }
+    let calls: Vec<_> = program.funcs.iter().map(numrep::params::calls_of).collect();
+    let params = numrep::params::merge_rounded(&program.funcs, &program.statics, &calls);
     debug_passes(
         program,
         &KeptCalls::default(),
+        params.clone(),
         (0..program.funcs.len()).collect(),
         t,
     );
@@ -39,13 +47,15 @@ pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> D
     DebugKept {
         helpers,
         helper_bodies,
+        calls,
+        params,
     }
 }
 
 /// The debug pipeline over the functions `changed` of `program`, whose other functions are as
 /// the last run over it ([`optimize_debug_kept`]) left them. Refused, and nothing is changed,
 /// when that would change what the run makes of another function: a changed function is (or
-/// was) a helper the others inline.
+/// was) a helper the others inline, or the calls change a parameter fact.
 pub fn optimize_debug_delta(
     program: &mut vir::Program,
     kept: &mut DebugKept,
@@ -65,10 +75,24 @@ pub fn optimize_debug_delta(
         }
     }
     kept.helpers.resize(n, false);
+    let mut calls = kept.calls.clone();
+    calls.resize(n, Default::default());
+    let mut inlined: Vec<(usize, vir::Function)> = vec![];
     for &i in changed {
+        let before = program.funcs[i].clone();
         inline::run_helpers_into(program, i, &kept.helpers, &kept.helper_bodies);
+        calls[i] = numrep::params::calls_of(&program.funcs[i]);
+        inlined.push((i, before));
     }
-    debug_passes(program, &KeptCalls::default(), changed.to_vec(), t);
+    let params = numrep::params::merge_rounded(&program.funcs, &program.statics, &calls);
+    if params != kept.params {
+        for (i, before) in inlined {
+            program.funcs[i] = before;
+        }
+        return Err("the calls change what a parameter is known to hold".into());
+    }
+    kept.calls = calls;
+    debug_passes(program, &KeptCalls::default(), params, changed.to_vec(), t);
     Ok(())
 }
 

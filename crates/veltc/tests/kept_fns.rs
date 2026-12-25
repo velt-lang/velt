@@ -82,6 +82,112 @@ function main() { console.log(twice(3), Math.max(4, 5)); }
     kept((SRC, "7 5\n"), (&edited, "20000000001 5\n"));
 }
 
+/// A loop to a parameter counts in an integer where every caller passes a constant (velt_opt
+/// `Passed`): a kept function was compiled for what its callers passed then.
+#[test]
+fn a_kept_function_is_right_for_what_its_callers_pass() {
+    const SRC: &str = "function sum(n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) { s += i % 7; }
+  return s;
+}
+function twice(f: (n: number) => number, n: number): number { return f(n) * 2; }
+function other(): number { return 1; }
+function main() { console.log(sum(10), other(), twice((n) => n + 1, 1)); }
+";
+    let edit = |from: &str, to: &str| {
+        assert!(SRC.contains(from));
+        SRC.replace(from, to)
+    };
+    // The only caller's constant.
+    let constant = edit("sum(10)", "sum(20.5)");
+    // A second caller, which passes another.
+    let second = edit("return 1;", "return sum(8);");
+    let known = edit("return 1;", "return sum(3.5);");
+    // One that is not known.
+    let unknown = edit("sum(10), other()", "sum(10), sum(other() + 3)");
+    // Its address.
+    let address = edit("twice((n) => n + 1, 1)", "twice(sum, 10)");
+    after_edits(
+        (SRC, "24 1 4\n"),
+        &[
+            (&constant, "63 1 4\n"),
+            (&second, "24 21 4\n"),
+            (&known, "24 6 4\n"),
+            (&unknown, "24 6 4\n"),
+            (&address, "24 1 48\n"),
+            (&SRC.to_string(), "24 1 4\n"),
+            (&constant, "63 1 4\n"),
+        ],
+    );
+}
+
+/// A constant goes through two functions, and a second caller comes and goes: the last one is passed
+/// a parameter of the other's, which nobody knows, until it is passed a constant too.
+#[test]
+fn a_constant_passed_on_through_a_function() {
+    const SRC: &str = "function last(n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) { s += i % 7; }
+  return s;
+}
+function middle(n: number): number { let s = 1; for (let i = 0; i < n; i++) { s += last(n); } return s; }
+function first(): number { return middle(3); }
+function main() { console.log(first()); }
+";
+    let both = SRC.replace("log(first())", "log(first(), middle(2.5))");
+    let direct = SRC.replace("log(first())", "log(first(), last(20.5))");
+    let known = SRC.replace("last(n)", "last(9)");
+    after_edits(
+        (SRC, "10\n"),
+        &[
+            (&both, "10 10\n"),
+            (&SRC.to_string(), "10\n"),
+            (&direct, "10 63\n"),
+            (&known, "67\n"),
+            (&both, "10 10\n"),
+            (&SRC.to_string(), "10\n"),
+        ],
+    );
+}
+
+/// Builds `first`, then each of `then` from what the builds before it left: what each prints, and
+/// that each function kept is what compiling it anew gives.
+fn after_edits(first: (&str, &str), then: &[(&String, &str)]) {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    assert_eq!(run(dir, first.0).0, first.1);
+    for (src, printed) in then {
+        let (out, taken) = run(dir, src);
+        assert_eq!(&out, printed, "{src}");
+        assert!(taken > 100, "{taken} taken: {src}");
+        // Compiled anew, each function is what is kept of it.
+        let said = build_with(dir, &[("VELT_KEPT_CHECK", "1")]);
+        let counts = said.lines().find(|l| l.contains("kept check: "));
+        let counts = counts.unwrap_or_else(|| panic!("{said}"));
+        assert!(counts.ends_with(" 0 differ"), "{said}");
+        assert!(!counts.contains(" 0 compared"), "{said}");
+    }
+}
+
+/// Builds `dir`'s program with `env`: what the build said.
+fn build_with(dir: &Path, env: &[(&str, &str)]) -> String {
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .arg("build")
+        .arg(dir.join("main.velt"))
+        .arg("-o")
+        .arg(dir.join("checked.exe"))
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_KEPT_FUNCTIONS", "1")
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{said}");
+    said
+}
+
 /// Types, methods and subclasses change under functions that ask about them.
 #[test]
 fn an_edit_of_a_type_reaches_what_asked_about_it() {
@@ -204,6 +310,29 @@ function main() {
         let said = build(dir, &SRC.replace("n + 1", &format!("n + {n}")));
         assert!(!said.contains("starts from nothing"), "{said}");
     }
+}
+
+/// An edit gives a question of a kept function an answer that has no name: the function is lowered.
+#[test]
+fn an_answer_without_a_name_is_another_one() {
+    const SRC: &str = include_str!("../../../tests/golden/lang/partial_interface_inherited.velt");
+    const PRINTED: &str =
+        include_str!("../../../tests/golden/lang/partial_interface_inherited.out");
+    let main = "function main() {\n";
+    assert!(SRC.contains(main));
+    let edited = SRC.replace(main, &format!("{main}  turned();\n"));
+    let edited = format!(
+        "{edited}
+function turned(): number {{
+  const seen: any = new Proxy({{ a: 1 }}, {{}});
+  let n = 0;
+  const add: any = (by: number) => {{ n += by; }};
+  add(seen.a);
+  return n;
+}}
+"
+    );
+    kept((SRC, PRINTED), (&edited, PRINTED));
 }
 
 /// The drop of an `async` function's state and the program's entry know a poll function from the

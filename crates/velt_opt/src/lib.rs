@@ -169,6 +169,7 @@ mod noalias;
 mod null_exits;
 mod numrep;
 mod parallel;
+mod passed;
 mod range_versions;
 mod return_slots;
 mod scc;
@@ -195,6 +196,7 @@ pub use inline::helpers::trivial_std;
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
 pub use numrep::{Unnarrowed, Why as UnnarrowedWhy};
+pub use passed::{passes, Passed};
 pub use timings::PassTimings;
 
 /// The `number` variables inside loops of the (optimized) `program` that stay doubles, with
