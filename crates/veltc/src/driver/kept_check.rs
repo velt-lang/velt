@@ -8,8 +8,9 @@ use std::sync::Mutex;
 
 use velt_build_cache::versions::VersionId;
 use velt_codegen_cl::Code;
+use velt_vir::vir::ExternFn;
 
-use super::kept_fns::{lock, Lowered};
+use super::kept_fns::{list, lock, Lowered};
 
 /// The versions the build would have taken, by the name of the function.
 pub(super) type Fits = Mutex<HashMap<Vec<u8>, VersionId>>;
@@ -26,7 +27,8 @@ fn parts_differ(was: Code, now: Code) -> Vec<&'static str> {
         ($($part:ident)*) => {
             // Every part by name: a new one doesn't compile until it is here.
             let Code { line: _, $($part: _),* } = &was;
-            $(if format!("{:?}", was.$part) != format!("{:?}", now.$part) {
+            $(if format!("{:?}", was.$part) != format!("{:?}", now.$part)
+                && !(stringify!($part) == "externs" && alike(&was.externs) == alike(&now.externs)) {
                 out.push(stringify!($part));
             })*
         };
@@ -42,6 +44,23 @@ fn parts_differ(was: Code, now: Code) -> Vec<&'static str> {
         eprintln!("was {was:?}\nnow {now:?}");
     }
     out
+}
+
+/// The externs without what only says which of several equal declarations the build met first: where
+/// a C function is declared, and which access a thread's word is known by.
+fn alike(externs: &[ExternFn]) -> BTreeSet<String> {
+    let word = |e: &ExternFn| {
+        let (_access, word) = e.symbol.strip_prefix("velt_tls_")?.split_once('_')?;
+        Some(format!("a thread's word {word}"))
+    };
+    let whole = |e: &ExternFn| {
+        let mut e = e.clone();
+        e.c_decl = e.c_decl.map(|_| String::new());
+        format!("{e:?}")
+    };
+    (externs.iter())
+        .map(|e| word(e).unwrap_or_else(|| whole(e)))
+        .collect()
 }
 
 impl Lowered {
@@ -70,10 +89,29 @@ impl Lowered {
                     .or_default()
                     .push(what.to_string())
             };
-            let extra = self.extra(m, &symbol, &code);
-            let own = extra.as_deref().map(|e| (&m.head[..], Some(e)));
-            if own.is_none() || own != kept.outside(id).map(|(head, extra, _)| (head, extra)) {
-                says("signature, state or statics");
+            let (head, extra, _) = kept.outside(id).unwrap_or_default();
+            if head != m.head {
+                says("signature");
+            }
+            let own = self.extra(m, &symbol, &code).unwrap_or_default();
+            let (own, was) = (list(&own), extra.and_then(list));
+            let part = |of: &Option<Vec<&[u8]>>, i: usize| -> Vec<Vec<u8>> {
+                let all = of.iter().flatten().skip(i);
+                all.take(if i < 3 { 1 } else { usize::MAX })
+                    .map(|p| p.to_vec())
+                    .collect()
+            };
+            for (i, what) in [(0, "state"), (2, "whether it is trivial"), (3, "statics")] {
+                if part(&own, i) != part(&was, i) {
+                    says(what);
+                }
+            }
+            let externs = |of| {
+                let bytes = part(of, 1).pop()?;
+                Some(alike(&velt_codegen_cl::externs_from_bytes(&bytes)?))
+            };
+            if externs(&own) != externs(&was) {
+                says("externs as lowered");
             }
             let was = codes.get(i).and_then(Code::from_bytes);
             let differs = was.map_or(vec!["code damaged"], |was| parts_differ(was, code));

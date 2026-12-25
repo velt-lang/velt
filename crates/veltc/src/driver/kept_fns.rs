@@ -123,7 +123,7 @@ fn joined<'a>(names: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
 }
 
 /// The names of [`joined`].
-fn list(mut from: &[u8]) -> Option<Vec<&[u8]>> {
+pub(super) fn list(mut from: &[u8]) -> Option<Vec<&[u8]>> {
     let mut out = vec![];
     while !from.is_empty() {
         let (len, rest) = from.split_first_chunk()?;
