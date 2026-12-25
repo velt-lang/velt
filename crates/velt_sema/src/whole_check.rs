@@ -204,7 +204,8 @@ fn check_renaming(
     let disk = (order.as_ref())
         .and_then(|_| units::disk::path(opts, found))
         .filter(|_| {
-            !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
+            !units::at::packages()
+                && !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
         });
     if opts.std_stubs && disk.is_none() {
         units::refuse_stubs("std's unit is not this program's");
