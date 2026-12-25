@@ -127,13 +127,19 @@ impl Ctx<'_> {
         let (Some(any), Some(p)) = (self.any_type(), self.promise_part(to)) else {
             return;
         };
-        let Some(t) = self.ty.promise_payload(p) else {
+        // A generator type is `seed_any_generators`'s; an iteration interface is one as a promise is
+        // (`v as AsyncIterable<T>`): a generator held as `any` may throw anything.
+        if matches!(self.ty.kind(p), TyKind::Adt(..)) {
             return;
-        };
+        }
         if user {
             self.fn_sites.any_promises = true;
+            if self.ty.promise_payload(p).is_none() {
+                self.method_facts.any_iterated = true;
+                self.any_generator_casts = true;
+            }
         }
-        let from = self.ty.promise_rejecting(t, any);
+        let from = self.with_rejection_error(p, any);
         let outside = self.rejection_error(p);
         let outside = self.error_outside(outside, Some(any)).is_some();
         if !outside || !self.any_calls_now() {
