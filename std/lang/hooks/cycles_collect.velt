@@ -34,6 +34,7 @@ import { BLOCK, D_DISPOSE, D_DROP, D_FREE, D_TRACE, descOf, sortTable } from "./
 import { noteCollection } from "./cycles_stats";
 import { clearWeak, pin } from "./cycles_walks";
 import {
+  blockAlone,
   blockLess,
   blockLive,
   blocksHeld,
@@ -116,6 +117,9 @@ function visit(ctx: u64, child: u64, t: u64): void {
 /** `visit` of a block `o` with trace glue `t`; apart, so that `visit` stays small. */
 @noInline
 function visitBlock(c: usize, o: usize, t: usize): void {
+  if (blockAlone(c + C_BLOCKS, o, t)) {
+    return;
+  }
   if (ld(c + C_MODE) === SUBTRACT) {
     blockLess(c + C_BLOCKS, o, t);
   } else {

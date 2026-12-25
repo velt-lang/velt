@@ -148,3 +148,43 @@ fn passes(err: &str, what: &str) -> usize {
         .filter(|l| l.starts_with("velt-lower: pass ") && l.ends_with(what))
         .count()
 }
+
+#[test]
+fn only_older_links_close_no_cycle() {
+    // Fields only the constructor sets and values a closure captures lead to objects that were
+    // there before: no object of the class is on a cycle.
+    let src = |more: &str| {
+        format!(
+            "class Chain {{
+               note = 0;
+               constructor(public before: Chain | null, public get: () => number) {{}}
+             }}
+             function main() {{
+               let c: Chain | null = null;
+               for (let i = 0; i < 3; i++) {{
+                 const last: Chain | null = c;
+                 c = new Chain(last, () => i + (last === null ? 0 : last.get()));
+               }}
+               if (c !== null) {{
+                 c.note = c.get();
+                 {more}
+                 console.log(c.note);
+               }}
+             }}"
+        )
+    };
+    assert!(!vir_out(&src("")).contains("cycleAdopt"), "a chain is tracked");
+    for later in ["c.before = c;", "const d = c; d.get = () => d.note;"] {
+        let vir = vir_out(&src(later));
+        assert!(vir.contains("cycleAdopt"), "`{later}` closes a cycle");
+    }
+    // The helpers of an iterator, whose class only sets them in its constructor.
+    let vir = vir_out(
+        "function main() {
+           const m = new Map<number, string>([[1, \"a\"], [2, \"b\"]]);
+           const h = m.keys().map((k) => k + 1).filter((k) => k > 2);
+           for (const k of h) console.log(k, m.size);
+         }",
+    );
+    assert!(!vir.contains("cycleAdopt"), "an iterator helper is tracked");
+}

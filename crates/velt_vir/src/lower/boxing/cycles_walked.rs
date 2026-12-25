@@ -12,7 +12,7 @@ use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
 use super::cycles::{CycleCapable, Graph, Node};
 use super::cycles_scc::cyclic_components;
-use super::refs::Node as RefNode;
+use super::refs::{Link, Node as RefNode};
 use crate::lower::Cx;
 
 impl Cx<'_> {
@@ -37,8 +37,9 @@ impl Cx<'_> {
     }
 
     /// The class hierarchies of `roots` (the cycle-capable ones, their types in `g`) with a class
-    /// on a cycle of the references its objects' trace glue reports, and whether one of those cycles
-    /// goes through a dynamic value.
+    /// on a cycle of the references its objects' trace glue reports, at least one of which may be
+    /// written once its holder is known ([`Link::later`]): the others lead to older objects. And
+    /// whether one of those cycles goes through a dynamic value.
     pub(super) fn walked_roots(
         &mut self,
         g: &Graph,
@@ -63,21 +64,27 @@ impl Cx<'_> {
                 nodes.len() - 1
             })
         };
-        for (from, to) in links {
+        let mut later: Vec<(usize, usize)> = vec![];
+        for Link { from, to, later: l } in links {
             let (from, to) = (number(from, &mut edges), number(to, &mut edges));
             edges[from].push(to);
+            if l {
+                later.push((from, to));
+            }
         }
         let starts: Vec<usize> = (0..nodes.len()).collect();
         let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
+        let mut comp_of: Vec<Option<usize>> = vec![None; nodes.len()];
+        for (c, comp) in comps.iter().enumerate() {
+            comp.iter().for_each(|&i| comp_of[i] = Some(c));
+        }
+        let closed: FxHashSet<usize> = (later.iter())
+            .filter_map(|&(from, to)| comp_of[from].filter(|_| comp_of[from] == comp_of[to]))
+            .collect();
         let mut walked = FxHashSet::default();
         let mut any = false;
-        for comp in comps {
-            // A cycle has an object given a reference after it was made.
-            let closes = (comp.iter()).any(|&i| match nodes[i] {
-                RefNode::Ty(t) => self.counted(t) && !self.holds_older(t),
-                RefNode::Held => false,
-            });
-            for i in comp.into_iter().filter(|_| closes) {
+        for (_, comp) in (comps.into_iter().enumerate()).filter(|(c, _)| closed.contains(c)) {
+            for i in comp {
                 match nodes[i] {
                     RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
                     RefNode::Ty(_) => {}
