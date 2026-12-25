@@ -173,7 +173,8 @@ impl FnLower<'_, '_> {
             Place::local(t)
         });
         let before = self.carrying_exits;
-        self.finally_body(b);
+        let quiet = c.error && self.closes_iterator(b);
+        self.losing_errors(quiet, |lw| lw.finally_body(b));
         let written = self.carrying_exits != before;
         if !self.dead() {
             if let Some(t) = held {
