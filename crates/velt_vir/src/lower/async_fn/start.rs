@@ -2,7 +2,7 @@
 //! function — or of a function value returning a promise — whose promise is kept as a value
 //! (stored, put in an array, passed on, returned) is started at once with `schedStart`:
 //! its body runs until its first suspension, like calling an async function in JS, and the
-//! current task drives it from then on. So is a rejecting `Promise.all` / `race` kept as a
+//! current task drives it from then on. So is a `Promise.all` / `race` kept as a
 //! value (kept.rs), and the promise inside one widened to a wider error type (widen.rs).
 //!
 //! The zero-cost forms never get here: `await f()` embeds `f`'s state in the caller's state and
