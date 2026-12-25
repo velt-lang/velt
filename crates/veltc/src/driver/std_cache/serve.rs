@@ -74,15 +74,15 @@ pub(in crate::driver) fn serve(
         );
     }
     let inputs = key::Inputs::debug(&cg.target);
-    let mut digests = Digests::default();
-    let looked_up: Vec<(usize, Key)> = (select::candidates(program, &names, rule).into_iter())
-        .map(|i| (i, digests.key(program, &canon, &inputs, i)))
-        .collect();
+    let candidates = select::candidates(program, &names, rule);
+    let keys = keys_of(program, &canon, &inputs, &candidates);
     drop(canon);
     let mut found: Vec<(usize, PathBuf)> = vec![];
     let mut missing: Vec<(usize, Key)> = vec![];
-    for (i, key) in looked_up {
-        match cache.path_of(KIND, &key) {
+    let looked = on_threads(&keys, |key| cache.look(KIND, key));
+    let paths = cache.paths_of(KIND, &keys, looked);
+    for ((i, key), path) in candidates.into_iter().zip(keys).zip(paths) {
+        match path {
             Some(path) => found.push((i, path)),
             None => missing.push((i, key)),
         }
@@ -157,38 +157,60 @@ pub(super) fn compile_missing(
         .collect()
 }
 
-/// What each function adds to a key, worked out once: a function is in the keys of everything
-/// that inlines it, and a debug build asks for the key of every std function it reaches.
-#[derive(Default)]
-struct Digests {
-    code: HashMap<usize, Key>,
-    declared: HashMap<usize, Key>,
+/// `work` of each of `items`, in their order, by the compiler's threads.
+fn on_threads<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    const CHUNK: usize = 32;
+    let of = |_, part: &[T]| part.iter().map(&work).collect::<Vec<R>>();
+    let jobs = velt_vir::parallel::jobs();
+    let parts = velt_vir::parallel::map_chunks(items, CHUNK, 2 * CHUNK, jobs, of);
+    parts.into_iter().flatten().collect()
 }
 
-impl Digests {
-    /// `key::Inputs::key` of function `i` (`select::inlinable` and `select::declared`).
-    fn key(
-        &mut self,
-        program: &vir::Program,
-        canon: &Canon,
-        inputs: &key::Inputs,
-        i: usize,
-    ) -> Key {
-        let set = select::inlinable(program, i, DEPTH);
-        let declared = select::declared(program, &set);
-        let code = set.iter().map(|&j| {
-            *(self.code)
-                .entry(j)
-                .or_insert_with(|| digest(&key::Code::of(&program.funcs[j], canon, PROGRAM)))
-        });
-        let mut parts: Vec<Key> = code.collect();
-        parts.extend(declared.iter().map(|&j| {
-            *(self.declared)
-                .entry(j)
-                .or_insert_with(|| digest(&key::Code::declared(&program.funcs[j], PROGRAM)))
-        }));
-        inputs.key_of_digests(&parts)
+/// `key::Inputs::key` of each of `functions` (`select::inlinable` and `select::declared`). What a
+/// function adds to a key is worked out once: it is in the keys of everything that inlines it, and
+/// a debug build asks for the key of every std function it reaches.
+fn keys_of(
+    program: &vir::Program,
+    canon: &Canon,
+    inputs: &key::Inputs,
+    functions: &[usize],
+) -> Vec<Key> {
+    struct Sets {
+        code: Vec<usize>,
+        declared: Vec<usize>,
     }
+    let sets = on_threads(functions, |&i| {
+        let code = select::inlinable(program, i, DEPTH);
+        let declared = select::declared(program, &code);
+        Sets { code, declared }
+    });
+    let each = |of: fn(&Sets) -> &[usize]| {
+        let mut all: Vec<usize> = sets.iter().flat_map(of).copied().collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    let (code, declared) = (each(|s| &s.code), each(|s| &s.declared));
+    let of_code = |&j: &usize| digest(&key::Code::of(&program.funcs[j], canon, PROGRAM));
+    let of_declared = |&j: &usize| digest(&key::Code::declared(&program.funcs[j], PROGRAM));
+    let by_function = |all: Vec<usize>, digests: Vec<Key>| -> HashMap<usize, Key> {
+        all.into_iter().zip(digests).collect()
+    };
+    let digests = (
+        on_threads(&code, of_code),
+        on_threads(&declared, of_declared),
+    );
+    let (code, declared) = (
+        by_function(code, digests.0),
+        by_function(declared, digests.1),
+    );
+    (sets.iter())
+        .map(|set| {
+            let mut parts: Vec<Key> = set.code.iter().map(|j| code[j]).collect();
+            parts.extend(set.declared.iter().map(|j| declared[j]));
+            inputs.key_of_digests(&parts)
+        })
+        .collect()
 }
 
 fn digest(code: &key::Code) -> Key {
