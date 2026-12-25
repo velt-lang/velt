@@ -1,0 +1,34 @@
+// velt/dev (internal): the hot swaps of `velt dev` (docs/internals/design/hot-reload.md "Telling the
+// program"). `velt dev`'s host writes `SWAPS` once every function of a swap is in place, then calls
+// the function at `ON_SWAP` (velt_codegen_cl `dev/told.rs`, which finds both words by their names).
+// Without it both stay 0.
+
+import { CFunction } from "velt/ffi/c_function";
+import { Ptr } from "velt/ffi/ptr";
+
+/** How many swaps there were. */
+const SWAPS = new Atomic<u64>(0);
+/** The address of the C function to call after a swap, or 0. */
+const ON_SWAP = new Atomic<u64>(0);
+
+/**
+ * How many times `velt dev` swapped functions of this program since it started: 0 without
+ * `velt dev`. The count changes once all functions of a swap are in place, so a program that draws
+ * again when it does draws with the new ones. Reading it is one load: a frame loop can compare it
+ * in each frame.
+ */
+export function swaps(): number {
+  return SWAPS.load("acquire") as number;
+}
+
+/**
+ * Has `velt dev` call `wake` after each swap, once `swaps()` counts it: for a program that sleeps
+ * until something happens, which draws again only when it is woken. `wake` runs on a thread of
+ * `velt dev`'s, so it is a function that captures nothing and reads no module state (a
+ * `CFunction`): it wakes the program's own loop (posts an event, say), which then reads `swaps()`.
+ * One function at a time: another replaces it, and `null` takes it back. Without `velt dev` it is
+ * never called.
+ */
+export function onSwap(wake: CFunction<() => void> | null): void {
+  ON_SWAP.store(Ptr.addressOf(wake) as u64, "release");
+}

@@ -281,6 +281,16 @@ trampoline bytes are unit-tested per architecture. On Windows, each version's un
 aligned to 16 bytes: Windows reads an odd base address's unwind data as a chained entry. JIT
 frames on Windows arm64 have no registered unwind information.
 
+## Telling the program
+
+A program that draws only when something changes goes on showing what its old functions drew.
+`velt/dev`'s `swaps()` counts the swaps, and `onSwap(wake)` has a C function of the program
+(`CFunction<() => void>`, which can capture nothing and reads no module state) called after each.
+Both are words of std/dev/swaps.velt, static atomics, which the session owns
+(`static_atomic_words`): once the functions, the module state and the moved positions of a swap are
+in place, the host writes the count and calls the function, on its own thread (`dev/told.rs`).
+A version that compiled nothing doesn't count. Without `velt dev` they are a load and a store.
+
 ## Runtime cost
 
 Save to first new response is measured by `bench_save_to_first_response` in
