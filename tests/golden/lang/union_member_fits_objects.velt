@@ -1,0 +1,97 @@
+// check: no leaks
+// A value of a union asserted to an object type or a record it isn't held as, which its fields
+// fit (#5341, #4992): the one object, so a write through the assertion reaches it, as in Node.
+
+interface Loud {
+  cry(): string;
+}
+interface Pt {
+  n: number;
+  tag?: string;
+}
+interface Named {
+  s: string;
+}
+class Both implements Loud {
+  n = 4;
+  cry(): string {
+    return "b" + this.n;
+  }
+}
+class More extends Both {
+  s = "m";
+}
+class P {
+  n = 1;
+}
+class Q extends P {
+  s = "q";
+}
+interface Cfg {
+  kind: "cfg";
+  host: string;
+}
+type Table = Cfg | Record<string, string>;
+
+function bump(p: Pt): void {
+  p.n++;
+}
+
+function instances(): void {
+  const b = new Both();
+  const m = new More();
+  const v: (Loud | Pt)[] = [b, m, { n: 7 }];
+  const p = v[0] as Pt;
+  p.n = 9;
+  p.n += 1;
+  bump(v[0] as Pt);
+  (v[1] as Pt).n *= 2;
+  const last = v[2] as Pt;
+  console.log(p.n, b.n, b.cry(), m.n, last.n, p.tag);
+  console.log((v[1] as Pt).n, Object.keys(v[1] as Pt).join());
+}
+
+function subclass(): void {
+  const q = new Q();
+  const v: (P | Named)[] = [q, { s: "o" }];
+  const h = v[0] as Named;
+  h.s = "z";
+  console.log(q.s, h.s, (v[1] as Named).s, JSON.stringify(h));
+}
+
+async function later(u: Loud | Pt): Promise<number> {
+  const p = u as Pt;
+  await Promise.resolve();
+  return p.n;
+}
+
+function entries(u: Table): string {
+  let s = "";
+  for (const [k, x] of Object.entries(u as Record<string, string>)) s += k + "=" + x + ";";
+  return s;
+}
+
+function rename(u: Table): void {
+  const r = u as Record<string, string>;
+  r["host"] = "new";
+}
+
+function records(): void {
+  const c: Cfg = { kind: "cfg", host: "h" };
+  console.log(entries(c), entries({ a: "1" }));
+  rename(c);
+  console.log(c.host);
+  const plain: Record<string, string> = {};
+  rename(plain);
+  console.log(Object.keys(plain).join());
+}
+
+function keys(u: P | Record<string, unknown>): string {
+  return Object.keys(u as Record<string, unknown>).join();
+}
+
+instances();
+subclass();
+console.log(await later(new Both()), await later({ n: 3 }));
+records();
+console.log(keys(new Q()), keys({ z: 1 }));
