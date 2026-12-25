@@ -1,0 +1,20 @@
+// Only an integer of the standard library converts in an arm of a conditional: any other number is
+// refused as it is alone, whatever the condition and the other arm are.
+type Options = { round: bool; list?: number[] };
+
+function arms(flag: bool, o: Options, xs: number[], n: number, k: i64): void {
+  const a: i64 = flag ? xs.length : n;
+  const b: i64 = o.round ? n : xs.length;
+  const c: i64 = flag ? xs.length : 0.5;
+  const d: i64 = o.round ? xs.length / 2 : 0;
+  const e: i64 = flag ? xs.length : (k as number);
+  const f: i32 = flag ? xs.length : 0;
+  const g: usize = flag ? xs.length : -1;
+  const h: usize = o.round ? xs.indexOf(1) : 0;
+  const i: i64 = o.list?.length ?? n;
+  const j: i64 = n || xs.length;
+  const kept = xs.length;
+  const l: i64 = flag ? kept : 0;
+}
+
+arms(true, { round: true }, [1], 2, 3);

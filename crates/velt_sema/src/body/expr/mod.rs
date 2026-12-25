@@ -388,6 +388,7 @@ mod spread_reads;
 mod spread_symbols;
 mod static_accessor;
 pub(crate) mod static_copy;
+pub(crate) mod std_ints;
 pub(super) mod str_index;
 pub(super) mod str_index_uses;
 mod struct_lit_removed;
