@@ -423,6 +423,8 @@ fn lower_checked(
         target: Some(&target),
         // Generic instances shared by shape: debug builds only, for now (shape-sharing.md).
         shapes: !opts.release,
+        // For builds that keep code (#5249), of which there are none yet; `VELT_UNWIND_PADS=1`.
+        pads: false,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
