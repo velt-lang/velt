@@ -136,6 +136,9 @@ const TYPE_SETS: [Option<&str>; 8] = [
     Some("an overload set with its function"),
 ];
 
+/// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
+const CYCLE_CAPABLE: usize = 4;
+
 /// Likewise for [`CountedSeed::defs`].
 const DEF_SETS: [&str; 5] = [
     "counted",
@@ -194,7 +197,7 @@ impl CountedSeed {
     /// Is the class hierarchy `name` cycle-capable?
     #[cfg(test)]
     pub(crate) fn cycle_capable(&self, name: &str) -> bool {
-        self.defs.last().is_some_and(|s| s.contains(name))
+        self.defs[CYCLE_CAPABLE].contains(name)
     }
 
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
@@ -538,7 +541,7 @@ impl Cx<'_> {
         b.dyn_to_any.extend(d(2));
         b.lock_roots.extend(d(3));
         b.any_held.extend(d(5));
-        let cycle_roots: Vec<_> = d(4).collect();
+        let cycle_roots: Vec<_> = d(CYCLE_CAPABLE).collect();
         if !cycle_roots.is_empty() {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
