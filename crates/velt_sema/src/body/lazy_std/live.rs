@@ -214,13 +214,11 @@ struct Walk {
     prints_float: bool,
     /// A print whose literal format string has a `%o` (`Construct::FormatHidden`).
     hidden: bool,
-    /// The types of the values printed at the top level, each with whether it is written as
-    /// text (`String(x)`, a template's part) and not inspected (`console.log`, `util.inspect`):
-    /// one that may hold containers needs the line breaking's hooks
-    /// ([`super::live_constructs::may_hold_containers`]).
+    /// The types printed at the top level, each with whether it is written as text (`String(x)`)
+    /// and not inspected (`console.log`): one that may hold containers needs the line breaking's
+    /// hooks ([`super::live_constructs::may_hold_containers`]).
     prints: Vec<(TyId, bool)>,
-    /// The types thrown, which are printed when not caught. Only the program's count: std
-    /// throws its error classes in nearly every program.
+    /// The types the program (std throws in nearly every one) throws, printed when not caught.
     thrown: Vec<TyId>,
     /// The interfaces whose methods it calls on a type parameter's value.
     ifaces: Vec<DefId>,
@@ -251,6 +249,8 @@ struct Walk {
     std_guarded: Vec<(String, DefId)>,
     /// The type arguments it gives ([`sets`]).
     targs: Vec<TyId>,
+    /// Types a type parameter was given that hold no record ([`super::record_conversions`]).
+    asked_records: FxHashSet<TyId>,
     /// Its definitions making an overload set, whose function it left out ([`sets`]).
     sets_left: Vec<DefId>,
     /// It reads the function of a set.
@@ -451,7 +451,7 @@ fn walk_set(cx: &mut Ctx) {
                 w.promises = w.promises
                     || cx.lazy.live.promises
                     || super::share_off::holds_promise(cx, &w.types[start.0..], &mut no_promise);
-                constructs::note_program_code(cx, &w, start);
+                constructs::note_program_code(cx, &mut w, start, targs);
                 super::demand_record_module(cx);
                 let thrown = w.thrown[thrown..].to_vec();
                 constructs::note_prints(cx, thrown.into_iter().map(|t| (t, false)));

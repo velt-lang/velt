@@ -241,6 +241,10 @@ fn build(
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
     }
+    let instances: Vec<_> = generated.keys().cloned().collect();
+    crate::timings::pass("key_order_seen", || {
+        crate::key_order_seen::forget_unseen(&mut cx, &instances)
+    });
     let type_names = readonly::erase(&mut cx, &mut generated);
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);

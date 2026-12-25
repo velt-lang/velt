@@ -29,8 +29,8 @@ fn order_shows(a: Acts, b: Acts) -> bool {
 
 /// The parameters of constructor `def` (written `ctor`) of class `decl` in `module` whose defaults
 /// the constructor applies itself, made `T | undefined`: every one that isn't constant, where the
-/// order of one and of a field initializer shows. With one whose type is computed from a type
-/// parameter they all stay where they are.
+/// order of one and of a field initializer shows. A type that holds a `null` can't be one yet
+/// (`undefined_only`), so with such a default they all stay where they are.
 pub(super) fn after_fields(
     cx: &mut Ctx,
     def: DefId,
@@ -59,19 +59,21 @@ pub(super) fn after_fields(
     let mut own = vec![];
     for (i, _) in defaults {
         let ty = cx.fn_info(def).params[i].ty;
-        if crate::body::defaults::takes_undefined(cx, ty) || cx.dynamic(ty).is_some() {
+        if crate::body::defaults::undefined_only(cx, ty).is_some() || cx.dynamic(ty).is_some() {
             continue; // Applied there already.
         }
-        if matches!(cx.ty.kind(ty), TyKind::Op(..) | TyKind::Error) {
+        if cx.ty.nothing_of(ty).is_some()
+            || matches!(
+                cx.ty.kind(ty),
+                TyKind::Param(_) | TyKind::Op(..) | TyKind::Error
+            )
+        {
             return;
         }
         own.push((i, ty));
     }
     for (i, ty) in own {
-        let ty = match (cx.ty.nothing_of(ty), cx.ty.opt_payload(ty)) {
-            (Some(_), Some(inner)) => cx.ty.option_of(inner, Nothing::Both),
-            _ => cx.ty.option_of(ty, Nothing::Undefined),
-        };
+        let ty = cx.ty.option_of(ty, Nothing::Undefined);
         let mode = declared_mode(cx, ty);
         let p = &mut cx.fn_info_mut(def).params[i];
         (p.ty, p.mode) = (ty, mode);

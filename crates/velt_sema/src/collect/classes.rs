@@ -522,7 +522,7 @@ fn mark_dispatched(cx: &mut Ctx, entries: &[DefId]) {
         .filter(|d| !cx.is_frozen(*d))
         .collect();
     for def in own {
-        cx.fn_info_mut(def).fixed_modes = true;
+        cx.fix_modes(def);
     }
 }
 

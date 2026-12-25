@@ -61,7 +61,6 @@ mod any_number;
 mod any_object_fill;
 mod any_own;
 mod any_promise_cast;
-mod any_proto_key;
 mod any_proxy;
 mod any_ready;
 mod any_record;
@@ -78,6 +77,7 @@ mod any_to_record;
 mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
+mod any_union_object;
 mod any_view;
 mod app_fn_values;
 mod append;
@@ -156,6 +156,7 @@ mod drops;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
+mod error_exits;
 mod error_keys;
 mod error_message;
 mod errors;
@@ -180,7 +181,6 @@ mod native_threads;
 mod never_args;
 mod never_operand;
 mod never_receiver;
-mod never_seen;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
@@ -472,6 +472,9 @@ struct FnLower<'c, 'h> {
     /// Converting a value a write or an argument passes: an object built from another's members
     /// keeps their numbers, or stops (any_kept.rs).
     keeps_members: bool,
+    /// Tests of whether a type takes a value look at the first element of an array only, this many
+    /// arrays deep (0: at every element; any_union_object.rs).
+    first_items: u32,
     /// The code of the function value called, whose arrow's defaults its missing arguments take
     /// (fn_shapes.rs `arrow_default_into`).
     any_fn_code: Option<Operand>,
@@ -629,6 +632,7 @@ struct FnLower<'c, 'h> {
     caller_bound: FxHashSet<LocalId>,
     /// The variables its closures assign by address, once asked (closure_assigns.rs).
     closure_assigned: Option<FxHashSet<LocalId>>,
+    closure_changed: Option<FxHashSet<LocalId>>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section
@@ -714,6 +718,8 @@ struct FnLower<'c, 'h> {
     any_memo: Option<vir::Local>,
     /// In `Glue::AnyItemsFit`, the address of its note of the value it looks into (any_fits.rs).
     items_up: Option<vir::Local>,
+    /// In `Glue::AnyMembersFit`, how many more objects in objects it looks into.
+    fits_depth: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
     /// The operands of the expressions being lowered that are known not to diverge, by the

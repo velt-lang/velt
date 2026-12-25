@@ -162,7 +162,7 @@ impl<'h> Cx<'h> {
 
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
-    fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
+    pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
         super::record::answer("loose_may_write", (base, index), || {
             self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
         })
@@ -626,9 +626,11 @@ impl<'h> Cx<'h> {
     }
 
     /// `new C(…)`: the constructor and the first values of the fields of `C` and its base classes.
-    /// A generic class's are given up on.
+    /// A generic class's are given up on, and so is a `new` before which the cycle collector may run
+    /// code of the program (a `dispose` of any garbage).
     fn scan_new(&mut self, t: TyId, s: &mut Scan) {
         let ty = self.subst(t, &s.targs);
+        s.opaque |= self.new_may_run_code(ty);
         let hir = self.hir;
         let outer = std::mem::take(&mut s.targs);
         let mut at = Some(ty);

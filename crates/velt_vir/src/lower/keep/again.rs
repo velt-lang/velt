@@ -199,6 +199,7 @@ impl<'h> Cx<'h> {
             extern_rejects: |t| TyId => cx.extern_rejects(t);
             field_rewritten: |t, i| TyId, u32 => cx.field_rewritten(t, i);
             field_written: |t, i, moves| TyId, u32, bool => cx.field_written_as(t, i, moves);
+            loose_may_write: |t, i| TyId, u32 => cx.loose_may_write(t, i);
             fn_replaceable: |t| TyId => cx.fn_replaceable_in(t);
             fn_view: |t| TyId => cx.fn_view(t);
             foreign: |t| TyId => cx.foreign_ty(t);
