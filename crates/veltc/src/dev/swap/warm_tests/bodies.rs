@@ -596,7 +596,8 @@ export const USERS = BASE + \"/users\";
 export const SIZES: readonly number[] = [1, 2, 3];
 export const NAMES = [\"a\", \"b\"];
 export const CARD = { gap: GAP, wide: WIDE };
-export class Theme { static readonly pad = GAP + 1; }
+export class Theme { static readonly pad = GAP + 1; static readonly name = \"dark\"; }
+export interface Named { name: string }
 export let count = 3;
 export function near(n: number): number { return n + GAP; }
 ";
@@ -606,7 +607,7 @@ function show(): string {
   return `${G / 4} ${RATE} ${WIDE} ${ON ? \"on\" : \"off\"} ${BASE}/x ${USERS} ${CARD.gap} ${CARD.wide}`;
 }
 function rest(): string {
-  return [near(1), SIZES[1], SIZES.length, NAMES.join(), Theme.pad, count, kind(19), sum()].join(\" \");
+  return [near(1), SIZES[1], SIZES.length, NAMES.join(), Theme.pad, Theme.name, count, kind(19), sum()].join(\" \");
 }
 function main() { console.log(show(), rest()); }
 ";
@@ -632,6 +633,7 @@ export function sum(): number { let s = 0; for (const n of lib.SIZES) s += n; re
         ("[1, 2, 3]", "[1, 20, 3, 4]"),
         ("[\"a\", \"b\"]", "[\"a\", \"bcd\", \"\"]"),
         ("GAP + 1", "GAP + 100"),
+        ("\"dark\"", "\"light\""),
         ("count = 3", "count = 4"),
         ("GAP = 19", "GAP = -7"),
         ("GAP = -7", "GAP = 18"),
@@ -642,6 +644,19 @@ export function sum(): number { let s = 0; for (const n of lib.SIZES) s += n; re
         assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
         assert_eq!(d.whole, None, "{to}: only what changed is lowered again");
     }
+}
+
+/// Its value is in the callers that leave the parameter out.
+#[test]
+fn an_edited_static_field_named_after_a_comment_is_checked_cold() {
+    let lib = "export class Theme { static readonly size = 3; }\n";
+    let main = "import { Theme } from \"./lib\";
+function g(n: number = Theme./* the */size): number { return n; }
+function main() { console.log(g()); }
+";
+    let mut d = Differential::start(&[("main.velt", main), ("lib.velt", lib)]).expect("it builds");
+    let out = d.reload(&[("lib.velt", &lib.replace("= 3", "= 40"))]);
+    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
 }
 
 /// A symbol is written as a call and is known where it is used, by its description too.
