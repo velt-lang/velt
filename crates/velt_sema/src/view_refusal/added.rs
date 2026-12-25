@@ -41,7 +41,8 @@ impl Ctx<'_> {
         from: &[Option<TyId>],
         made: &mut FxHashMap<TyId, FxHashSet<TyId>>,
     ) -> Option<bool> {
-        let required = self.lacks_field_of(s, t)?;
+        // One held as an `any` may have been given the field (`crate::extra_keys::any_literals`).
+        let required = self.lacks_field_of(s, t)? && !self.grown_literal(s);
         let known: Vec<Option<TyId>> = (from.iter().copied())
             .filter(|f| !required || f.is_some())
             .collect();
