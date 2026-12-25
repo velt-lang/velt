@@ -300,6 +300,19 @@ impl<'h> Cx<'h> {
         }
     }
 
+    /// `look`, which only asks: for a whole table of the program, not for code. A type it can't
+    /// reduce is no error (`Cx::unreduced`), and [`Self::canon`] forgets what it made of it, so
+    /// that code which has the type gets its error.
+    pub(super) fn asking<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
+        let (mark, known) = (self.unreduced.len(), self.anon.memo.clone());
+        let out = look(self);
+        if self.unreduced.len() > mark {
+            self.unreduced.truncate(mark);
+            self.anon.memo = known;
+        }
+        out
+    }
+
     /// VIR type of a concrete HIR type. `Unit` and `Never` map to `Ty::Unit` (no value), and
     /// an option of such a type to `Bool`.
     pub(super) fn ty(&mut self, t: TyId) -> Ty {
@@ -637,3 +650,7 @@ pub(super) struct AnonShapes {
 
 /// The name of a union view's variant (velt_sema `union_views.rs`).
 pub(super) const UNION_VIEW_VARIANT: &str = "<view>";
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;
