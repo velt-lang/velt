@@ -1,31 +1,29 @@
-// What `next()` throws is part of an iterator's type: an `Iterator<i64>` (`E` = `never`) is not
-// an `Iterator<i64, Read>`, whose callers handle `Read` (a call through it returns a result
-// that may hold an error; one through `Iterator<i64>` does not).
+// What `next()` throws is part of an iterator's type: an `Iterator<i64, Read>` is not an
+// `Iterator<i64>` (`E` = `never`), whose callers handle no error (a call through the first returns a
+// result that may hold one). The other way is accepted (lang/iterator_error_types_fit).
 class Read extends Error {
   constructor(msg: string) {
     super(msg);
   }
 }
 
-class Count implements Iterator<i64> {
+class File implements Iterator<i64, Read> {
   n: i64 = 0;
-  next(): IteratorResult<i64> {
+  next(): IteratorResult<i64> throws Read {
     this.n += 1;
-    return this.n > 2 ? { done: true } : { value: this.n, done: false };
+    if (this.n > 2) {
+      throw new Read("past the end");
+    }
+    return { value: this.n, done: false };
   }
 }
 
-function* nums(): Iterator<i64> {
-  yield 1;
-}
-
-function drain(it: Iterator<i64, Read>) {
+function drain(it: Iterator<i64>) {
   console.log(it.next());
 }
 
 function main() {
-  const a: Iterator<i64> = new Count();
+  const a: Iterator<i64, Read> = new File();
   drain(a);
-  drain(nums());
-  drain(new Count());
+  drain(new File());
 }
