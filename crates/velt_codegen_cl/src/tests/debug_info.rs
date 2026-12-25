@@ -413,7 +413,6 @@ fn ranges_size(function: crate::debug_info::FunctionLines) -> usize {
     let program = fib_with_variables();
     let mut unit = crate::debug_info::build_unit(
         &program,
-        &[],
         &[function],
         |_| Address::Constant(0x1000),
         Some(gimli::X86_64::RBP),

@@ -10,7 +10,7 @@
 //!
 //! `out` makes a [`Code`] of a function just compiled; `into` defines one in a module.
 
-use velt_vir::vir::{self, ExternFn, FuncId, StaticId};
+use velt_vir::vir::{ExternFn, FuncId, StaticId};
 
 mod check;
 pub(crate) mod into;
@@ -119,12 +119,24 @@ pub enum CodeUnwind {
     WindowsX64(Vec<u8>),
 }
 
-/// The function's source lines. Its variables aren't kept: a debugger shows none in it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The function's source lines and its name, as finished debug information
+/// (`crate::debug_info::kept`). Its variables aren't kept: a debugger shows none in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodeLines {
-    /// The paths `vir::SrcLoc::file` indexes here.
+    /// The paths of its files.
     pub files: Vec<String>,
-    pub decl: Option<vir::SrcLoc>,
-    pub rows: Vec<(u32, Option<vir::SrcLoc>)>,
-    pub body: u32,
+    /// Its part of the line program.
+    pub sequence: Placed,
+    /// Its entry in `.debug_info`.
+    pub entry: Placed,
+}
+
+/// Bytes that are placed as they are, but for the function's address and its files' numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Placed {
+    pub bytes: Vec<u8>,
+    /// Where the function's address goes (8 bytes).
+    pub address: u32,
+    /// Where the number of each file goes, by its index in [`CodeLines::files`].
+    pub files: Vec<(u32, u32)>,
 }

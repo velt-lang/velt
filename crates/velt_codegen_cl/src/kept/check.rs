@@ -49,12 +49,8 @@ impl Code {
         }
         super::into::unwind(self)?;
         if let Some(lines) = &self.lines {
-            let rows = lines.rows.iter().filter_map(|(_, loc)| *loc);
-            for loc in rows.chain(lines.decl) {
-                index(loc.file, lines.files.len())?;
-            }
-            for (at, _) in &lines.rows {
-                inside(*at, 0, size)?;
+            for part in [&lines.sequence, &lines.entry] {
+                crate::debug_info::kept::check(part, lines.files.len())?;
             }
         }
         Ok(())

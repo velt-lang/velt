@@ -17,6 +17,7 @@ mod hot_swap_tables;
 mod jit;
 mod jit_relocs;
 mod kept;
+mod kept_lines;
 mod link;
 mod math_ops;
 mod objects;

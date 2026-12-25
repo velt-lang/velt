@@ -76,7 +76,8 @@ pub use hook_libraries::{
 };
 pub use isa::has_thread_local_data;
 pub use kept::{
-    Code, CodeData, CodeLines, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target as CodeTarget,
+    Code, CodeData, CodeLines, CodeReloc, CodeUnwind, KeptCode, Placed, SharedStatic,
+    Target as CodeTarget,
 };
 
 /// Internal result type: errors are human-readable messages.
@@ -231,7 +232,7 @@ fn emit_object_from(
     let start = Instant::now();
     let mut product = module.finish();
     unwind::add_unwind_info(&mut product, &*isa, &built.unwind, built.eh.as_ref())?;
-    debug_info::object::add_debug_info(&mut product, program, &built.files, &built.lines)?;
+    debug_info::object::add_debug_info(&mut product, program, &built.lines, &built.kept)?;
     let obj = product
         .emit()
         .map_err(|e| format!("codegen: cannot write object file: {e}"))?;
