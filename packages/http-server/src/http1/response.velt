@@ -207,7 +207,13 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
     this.switched = true;
     this.keepAlive = false;
     writeSwitch(out, protocol, fields);
-    this.conn.writeBytesLater(out.buf, 0, out.length as number);
+    // Sent at once where the socket takes it: queued, it would leave the connection its buffer for
+    // responses (4 KiB), which nothing uses again and an open WebSocket would hold for hours.
+    const length = out.length as number;
+    const sent = this.conn.tryWrite(out.buf, 0, length) as number;
+    if (sent < length) {
+      this.conn.writeBytesLater(out.buf, sent, length);
+    }
     out.length = 0;
     return this.conn;
   }
