@@ -156,6 +156,10 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // from std's unit may carry its stage's.
     cx.copies_checked = false;
     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
+    // Before the passes that read conversions, and after every body is made.
+    timings::pass("fits_made::strip_unmade", || {
+        crate::fits_made::strip_unmade(cx)
+    });
     timings::pass("module_scripts::declare", || module_scripts::declare(cx));
     timings::pass("any_defaults::arrows", || {
         crate::any_defaults::arrows::default_fns(cx)

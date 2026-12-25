@@ -84,6 +84,7 @@ mod ffi_ptr;
 mod field_inference;
 mod field_literals;
 mod finalize;
+mod fits_made;
 mod flow;
 mod fn_hiding;
 mod fn_types;
