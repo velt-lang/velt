@@ -146,6 +146,7 @@ impl Untyped {
                     },
                     None => None,
                 };
+                super::trace::next(Some(n), || "is passed by the call of an `any` to".into());
                 changed |= p.flow_from(cx, g, a, n, w);
             }
         }

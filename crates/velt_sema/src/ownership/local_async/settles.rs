@@ -79,6 +79,7 @@ pub(super) fn open(
         };
         if open && !settled[i] {
             settled[i] = true;
+            super::trace::next(None, || "settles a promise".into());
             p.set(s.node, CROSSES, Some(s.why));
             opened = true;
         }

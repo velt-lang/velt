@@ -39,6 +39,11 @@ mod worklist;
 
 pub(crate) use boundary::check_boundaries;
 
+/// TRACE, not for merging.
+pub(crate) fn crossing_trace(cx: &crate::ctx::Ctx, what: &str) {
+    local_async::trace::errors(cx, what, &cx.diags);
+}
+
 /// What errors about a value that would cross to another thread say, each of them one of these:
 /// `crate::rounds` knows them by it.
 pub(crate) const MUST_STAY: &str = "so it must stay on the task that created it";

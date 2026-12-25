@@ -49,7 +49,14 @@ impl Propagation {
             return;
         }
         if types::mentions_dynamic(cx, ty) && !an_error(cx, outermost(g, call.owner), g.tys[a]) {
-            self.dynamic.push(passed(g, n, w));
+            let w = passed(g, n, w);
+            super::trace::dynamic(Some(n), &w, || {
+                format!(
+                    "std passes a value of its own by the call at {} to",
+                    super::trace::place(cx, call.span)
+                )
+            });
+            self.dynamic.push(w);
         } else {
             self.thrown.push(w);
         }
@@ -60,7 +67,12 @@ impl Propagation {
         for (_, w) in fields {
             match w.field.and_then(|f| g.std_fields.get(&f)) {
                 Some(true) => self.thrown.push(*w),
-                Some(false) => self.dynamic.push(*w),
+                Some(false) => {
+                    super::trace::dynamic(None, w, || {
+                        "std fills a field of a crossing object".into()
+                    });
+                    self.dynamic.push(*w)
+                }
                 None => {}
             }
         }
