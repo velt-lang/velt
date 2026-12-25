@@ -7,6 +7,7 @@ use crate::ownership::local_async::graph::{Graph, Node};
 use crate::ownership::local_async::types;
 
 use super::flow::Flow;
+use super::intrinsics::{on_container, OnContainer};
 use super::{followed, Place};
 
 /// What a function of std does with the container it is called on.
@@ -128,25 +129,14 @@ impl Flow<'_, '_> {
                 args.iter().for_each(|a| self.escapes(a));
                 return self.c.fresh();
             }
-            (
-                I::ArrayLen
-                | I::SpreadLen
-                | I::ArrayPop
-                | I::ArrayRemove
-                | I::ArrayTake
-                | I::ArrayTruncate
-                | I::ArrayClearPair
-                | I::ArraySwap
-                | I::ArrayReserve
-                | I::Print
-                | I::PrintErr
-                | I::IsNull
-                | I::IsNullish
-                | I::Truthy
-                | I::LooseEq
-                | I::Same,
-                _,
-            ) => {
+            // The object's keys that its type lacks go into the record (`{...x}` in JSX).
+            (I::SpreadExtra, [r, x]) if followed(self.cx, r.ty) => {
+                self.escapes(x);
+                let k = self.group(r);
+                self.put_hidden(k, x);
+                return k;
+            }
+            _ if on_container(i) == OnContainer::Reads => {
                 let mut first = None;
                 for a in args {
                     if followed(self.cx, a.ty) {
@@ -169,6 +159,20 @@ impl Flow<'_, '_> {
         }
         args.iter().for_each(|a| self.escapes(a));
         self.unknown()
+    }
+
+    /// What object `x` holds under keys its type lacks is put in the containers of group `k`: that is
+    /// in the `any` it was converted from. An object the graph doesn't follow to its conversion, like
+    /// one that crosses itself, says nothing of such keys: the run time reports a closure there that
+    /// changes a variable its task still uses (std/lang/hooks/transfer.velt).
+    fn put_hidden(&mut self, k: usize, x: &Expr) {
+        let (Some((d, _)), ExprKind::Local(l, _)) = (self.of, &x.kind) else {
+            return;
+        };
+        if let Some(&n) = self.g.ids.get(&Node::Local(d, *l)) {
+            let from = self.g.converted_from(n);
+            self.c.put.extend(from.into_iter().map(|n| (k, n)));
+        }
     }
 
     /// The group whose container the call of `f`, one of std's functions, gives an element of.

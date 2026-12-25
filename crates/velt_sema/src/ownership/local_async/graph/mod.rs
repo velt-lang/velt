@@ -168,6 +168,9 @@ pub(super) struct Graph {
     pub opaque: Vec<bool>,
     /// The same, for a value std's own code gives on (to a callback of the program's).
     pub std_opaque: Vec<bool>,
+    /// Per node of an object type: the dynamic values converted to it, whose other keys the object
+    /// keeps (`crate::extra_keys`).
+    pub conversions: FxHashMap<usize, Vec<usize>>,
     /// Per node: the elements of containers of dynamic values that flow in (`fields::Read`).
     pub reads: FxHashMap<usize, Vec<Read>>,
     /// Of these, the parameters of callbacks, which std's calls give the elements.
