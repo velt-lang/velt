@@ -6,7 +6,7 @@
 
 use rustc_hash::FxHashMap;
 
-use velt_vir::vir::{Callee, Const, Function, Linkage, Operand, StaticData, Terminator, Ty};
+use velt_vir::vir::{Callee, Const, Function, Linkage, Operand, StaticData, Terminator};
 
 use super::fact::Fact;
 
