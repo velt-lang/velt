@@ -108,6 +108,9 @@ pub(super) enum Work {
     Poll(DefId, Vec<TyId>),
     /// `(state: ptr)` drop function of an async function instance.
     AsyncDrop(DefId, Vec<TyId>),
+    /// `(state: ptr)`: the unstarted state of an async function instance goes to another task
+    /// (async_fn/hand.rs).
+    AsyncHand(DefId, Vec<TyId>),
     /// `(state: ptr)`: request the awaited close of an async generator instance (sets
     /// `CLOSE_BIT`; async_fn/generator.rs).
     AsyncCloseStart(DefId, Vec<TyId>),
@@ -209,6 +212,7 @@ impl Cx<'_> {
             | Work::EnvTransfer(def, _)
             | Work::EnvLeft(def, ..)
             | Work::AsyncDrop(def, _)
+            | Work::AsyncHand(def, _)
             | Work::AsyncCloseStart(def, _)
             | Work::GenThrow(def, _)
             | Work::GenReturn(def, _)
