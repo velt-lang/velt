@@ -2,7 +2,7 @@
 
 /** `TextDecoder`'s options. */
 export type TextDecoderOptions = {
-  /** Throw `EncodingError` on invalid UTF-8 instead of writing U+FFFD (default false). */
+  /** Throw a `TypeError` on invalid UTF-8 instead of writing U+FFFD (default false). */
   fatal?: bool;
   /** Keep a leading byte order mark instead of dropping it (default false). */
   ignoreBOM?: bool;

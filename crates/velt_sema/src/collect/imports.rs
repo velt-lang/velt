@@ -217,8 +217,7 @@ fn import_name(cx: &mut Ctx, m: usize, t: usize, imp: &ast::Import, n: &ast::Imp
         let local = bound_name(n).clone();
         // Both are namespaces: TypeScript's TS2440 (a type or value import merges with a
         // local namespace instead).
-        let prefix = format!("{}.", local.name);
-        if cx.scopes[m].items.keys().any(|k| k.starts_with(&prefix)) {
+        if cx.scopes[m].items.has_members(&local.name) {
             cx.error(crate::namespaces::conflict(&local, None));
             return;
         }
@@ -328,14 +327,19 @@ fn bind_members(
     bound: &mut FxHashMap<usize, String>,
 ) {
     cx.scopes[m].namespaces.insert(path.to_string(), t);
-    for (name, it) in all_exports(cx, t).iter() {
-        let scope = &mut cx.scopes[m];
-        scope.type_keys |= crate::type_meanings::of_type_key(name).is_some();
-        let key = format!("{path}.{name}");
-        if type_only {
+    let all = all_exports(cx, t);
+    let scope = &mut cx.scopes[m];
+    scope.type_keys |=
+        (all.iter()).any(|(name, _)| crate::type_meanings::of_type_key(name).is_some());
+    if type_only {
+        // Written out, each with its mark, which the scope of generated code takes over by name.
+        for (name, it) in all.iter() {
+            let key = format!("{path}.{name}");
             scope.type_only.insert(key.clone());
+            scope.items.insert(key, *it);
         }
-        scope.items.insert(key, *it);
+    } else {
+        scope.items.insert_members(path, &all);
     }
     for (sub, s) in exported_namespaces(cx, t) {
         let nested = format!("{path}.{sub}");
@@ -390,9 +394,8 @@ fn define(cx: &mut Ctx, m: usize, local: &ast::Ident) -> bool {
 fn check_export_list(cx: &mut Ctx, m: usize, imp: &ast::Import) {
     for n in &imp.names {
         let item = local_of(cx, m, &n.name.name);
-        let prefix = format!("{}.", n.name.name);
         let namespace = cx.scopes[m].namespaces.contains_key(&n.name.name)
-            || cx.scopes[m].items.keys().any(|k| k.starts_with(&prefix));
+            || cx.scopes[m].items.has_members(&n.name.name);
         if item.is_some() || namespace {
             cx.rec_item(n.name.span, item);
             continue;

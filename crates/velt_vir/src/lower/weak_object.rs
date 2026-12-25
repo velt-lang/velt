@@ -367,7 +367,7 @@ impl FnLower<'_, '_> {
 impl Cx<'_> {
     /// The function types a dynamic value may hold in a box of its own (`trace_dyn_fn`) whose
     /// environment the trace glue visits, sorted; found once per pass.
-    fn held_fns(&mut self) -> std::rc::Rc<[TyId]> {
+    pub(in crate::lower) fn held_fns(&mut self) -> std::rc::Rc<[TyId]> {
         crate::lower::record::answer("held_fns", (), || self.find_held_fns())
     }
 

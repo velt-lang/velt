@@ -1,0 +1,58 @@
+// check: no leaks
+// The optional members of an interface seen through a `Partial` of it: `undefined` written to one,
+// one left out of a literal or deleted, and `in`, `Object.keys`, `for...in` and a spread, which agree.
+interface Ctx { n: number; name?: string; status(code: number): number }
+interface Wide extends Ctx { tag?: string | null; free?: any }
+class K implements Ctx { n = 4; name?: string; status(c: number): number { return c; } }
+const keys = (x: any): string => Object.keys(x).join();
+function show(label: string, p: Partial<Ctx>): void {
+  const loop: string[] = [];
+  for (const k in p) loop.push(k);
+  console.log(label, "name" in p, Object.keys(p).join(), loop.join(), keys({ ...p }), JSON.stringify(p));
+}
+const k = new K();
+const p: Partial<Ctx> = k as Ctx;
+p.name = "t";
+console.log(k.name);
+p.name = undefined;
+console.log(k.name, p.name);
+const fresh = new K();
+const q: Partial<Ctx> = fresh as Ctx;
+q.name = undefined;
+console.log(fresh.name, "name" in q);
+
+const lit: Ctx = { n: 1, status: (c) => c };
+show("left out", lit);
+lit.name = "a";
+show("written", lit);
+const view: Partial<Ctx> = lit;
+view.name = undefined;
+show("undefined", view);
+console.log(lit.name, "name" in lit);
+delete view.name;
+show("deleted", lit);
+view.name = "b";
+delete lit.name;
+show("deleted", view);
+show("undefined", { n: 1, name: undefined });
+const given: Ctx = { n: 1, name: undefined, status: (c) => c };
+show("given", given);
+
+const e: Partial<Ctx> = { n: 1, name: "q" };
+delete e.name;
+show("deleted", e);
+const none: Partial<Ctx> = {};
+none.name = undefined;
+show("undefined", none);
+delete none.name;
+show("deleted", none);
+
+const w: Wide = { n: 2, status(c) { return c + this.n; } };
+const wp0: Partial<Ctx> = w;
+console.log("name" in w, keys(w), Object.keys(wp0).join());
+console.log("tag" in w, "free" in w, w.status(1));
+w.tag = null; w.free = undefined;
+console.log("tag" in w, "free" in w, keys(w), w.tag, w.free);
+const wp: Partial<Ctx> = w;
+wp.name = "z";
+console.log("name" in w, keys(w), Object.keys(wp0).join());

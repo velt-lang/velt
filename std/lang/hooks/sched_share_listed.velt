@@ -15,7 +15,8 @@
 // ever. The task outlives every such entry wherever the holder lives: the hub is freed, its
 // entries with it, before its node gives back its task's reference (sched_share_drop.velt
 // `free`).
-// Not listed: a hub that settled, a node of `main`'s root task. A node whose original is handed to
+// Listed in `main`'s root task too, whose park is never looked at: a join over copies may be one
+// nothing can wake then (sched_join_dead.velt). Not listed: a hub that settled. A node whose original is handed to
 // another task and still held there is listed too: it leaves the list before the roles are gone,
 // which is when that holder may drop it there (sched_share_drop.velt `release`, #4153). A node leaves the list as
 // any listed one does (it finishes, or is given up), and when a holder of it is handed to another
@@ -25,7 +26,9 @@ import { inline, noInline } from "velt/lang/intrinsics";
 import * as sw from "./sched_share_sweep";
 import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
+import * as aw from "./sched_node_await";
 import * as nd from "./sched_node";
+import * as nc from "./sched_node_catch";
 import * as lost from "./sched_node_lost";
 import * as sh from "./sched_share";
 import * as wt from "./sched_share_wait";
@@ -82,7 +85,7 @@ export function list(task: usize, n: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
   const is = nd.STARTED | sh.HUB_HERE;
   const busy =
-    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
   if ((fl & (is | busy | lt.LISTED)) === (is | lt.LISTED) && m.ld(n + nd.N_TASK) === task) {
     // Listed already, maybe in a wait of a promise of the task while it ran: that promise's
     // entry, idle now, can be taken as it would have been then (`waiting`).
@@ -92,7 +95,7 @@ export function list(task: usize, n: usize): void {
   if ((fl & (is | busy | lt.LISTED)) !== is || m.load(n + nd.N_REFS) !== 2) {
     return;
   }
-  if (m.ld(n + nd.N_TASK) !== task || t.has(task, t.ROOT)) {
+  if (m.ld(n + nd.N_TASK) !== task) {
     return;
   }
   const h = m.ld(n + sh.N_HUB);
@@ -150,8 +153,12 @@ export function sweep(task: usize, h: usize): void {
 @noInline
 export function waiting(task: usize, h: usize, at: usize, w: usize): void {
   const fl = m.load32(w + nd.N_FLAGS);
+  if ((fl & nd.DETACHED) !== 0) {
+    droppedWaiting(h, at, w, fl);
+    return;
+  }
   const busy =
-    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
   // A promise handed to another task (a proxy too) is not listed: its owner may drop it there
   // (`handedWaiting`). A shared one (`Promise.allSettled`'s inputs are) is listed with its own
   // hub, as `list` lists one.
@@ -183,8 +190,61 @@ export function waiting(task: usize, h: usize, at: usize, w: usize): void {
   if (shared) {
     sweep(task, m.ld(w + sh.N_HUB));
   }
-  // `w` may be a dead child of a join (sched_join_dead.velt).
-  jd.waited(w);
+  passOn(task, w);
+}
+
+/**
+ * Promise `w` of task `task` was listed: nothing wakes it any more. A promise of the task that
+ * awaits it gets its waker back, as at the end of a run (sched_node_lost.velt `chained`), and is
+ * looked at; else `w` may be a dead child of a join (sched_join_dead.velt).
+ */
+function passOn(task: usize, w: usize): void {
+  const a = m.load(w + aw.N_AWAITER);
+  if (a === 0 || !nd.ownNode(task, a)) {
+    jd.waited(w);
+    return;
+  }
+  aw.takePlain(w);
+  // Not the last: its task holds one.
+  m.wakerDrop(a);
+  jd.after(a);
+}
+
+/**
+ * `waiting`'s promise `w` (flags `fl`) was dropped by its owner: when this entry's waker is the only
+ * one it has, nothing can wake it, so the entry holds it without a reference and it is given up
+ * (sched_node_lost.velt `dropped`: in a run of its own, which waits here again and leaves the entry
+ * as it is). One that is running is looked at when the run ends (`droppedRan`).
+ */
+function droppedWaiting(h: usize, at: usize, w: usize, fl: u32): void {
+  const busy = nd.FINISHED | nd.QUEUED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
+  const out = tr.HANDED_OVER | sh.HUB_HERE | lt.LISTED | sw.SWEEP;
+  if ((fl & (nd.STARTED | busy | out)) !== nd.STARTED) {
+    return;
+  }
+  const refs = m.load(w + nd.N_REFS);
+  if ((fl & nd.RUNNING) !== 0) {
+    if (refs === 3) {
+      sw.later(w, h);
+    }
+  } else if (refs === 2) {
+    m.st(at + 8, w | UNCOUNTED);
+    // Not the last: its task's is left.
+    m.dec(w + nd.N_REFS);
+    lost.dropped(w);
+  }
+}
+
+/**
+ * The run of `w`, dropped by its owner, is over and left it waiting at the entry `at` (`later`):
+ * with its task's and the run's the only other references, the entry gives its own back, and the
+ * end of the run gives `w` up (sched_share_sweep.velt `ended`).
+ */
+export function droppedRan(at: usize, w: usize): void {
+  if ((m.ld(at + 8) & UNCOUNTED) === 0 && m.load(w + nd.N_REFS) === 3) {
+    m.st(at + 8, w | UNCOUNTED);
+    m.dec(w + nd.N_REFS);
+  }
 }
 
 /**
@@ -201,7 +261,7 @@ export function waiting(task: usize, h: usize, at: usize, w: usize): void {
  */
 function handedWaiting(task: usize, h: usize, at: usize, w: usize, fl: u32): void {
   const busy =
-    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nd.CATCHES | nd.PANICKED | nd.ADOPTED;
+    nd.FINISHED | nd.RUNNING | nd.QUEUED | nd.DETACHED | nc.LENDS | nd.PANICKED | nd.ADOPTED;
   if ((fl & (nd.STARTED | busy | lt.LISTED | sw.SWEEP)) === (nd.STARTED | nd.RUNNING)) {
     // Its run holds a reference of its own (it was woken by reference): counted at its end.
     sw.later(w, h);

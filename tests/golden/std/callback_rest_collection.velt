@@ -1,0 +1,36 @@
+// check: no leaks
+// JavaScript passes the callback of an array method, a typed array's, a `Map`'s and a `Set`'s the
+// collection itself last, so a rest parameter holds it too (#6506). The results are Node's.
+const xs = [3, 1, 2];
+console.log(
+  xs.map((...a) => a.length),
+  xs.map((x, ...r) => r.length),
+  xs.filter((...a) => a[2].length > 2 && a[1] > 0),
+);
+xs.forEach((...a) => console.log(a.length, a[0], a[1], a[2] === xs));
+console.log(
+  xs.reduce((...a) => a[0] + a[1] + a.length, 0),
+  xs.some((...a) => a.length === 3),
+  xs.findIndex((...a) => a[0] === 1 && a.length === 3),
+);
+const m = new Map<string, number>([
+  ["a", 1],
+  ["b", 2],
+]);
+m.forEach((...a) => console.log(a.length, a[0], a[1], a[2] === m));
+m.forEach((v, ...r) => console.log(v, r.length, r[0]));
+m.forEach((v, k, self) => console.log(v, k, self.size));
+const s = new Set([5, 6]);
+s.forEach((...a) => console.log(a.length, a[0], a[1], a[2] === s));
+s.forEach((v, again) => console.log(v, again));
+s.forEach((v, again, self) => console.log(v, again, self.size));
+const t = new Uint8Array([1, 2]);
+console.log(t.map((...a) => a.length), Array.from(t, (...a) => a.length));
+const show = (...a: unknown[]) => a.length;
+console.log(xs.map(show), xs.flatMap((...a) => [a.length]));
+console.log(
+  [
+    [1, 2],
+    [3, 4],
+  ].map(([a, b], ...r) => a + b + r.length),
+);

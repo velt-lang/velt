@@ -77,6 +77,17 @@ export function anyArr_copyWithin<T>(a: T[], args: any[]): any {
   return a;
 }
 
+export function anyArr_fill<T>(a: T[], args: any[]): any {
+  const x = anyToKept<T>(anyArg(args, 0), true);
+  const n = a.length as i64;
+  const start = anyPos(anyIntArg(args, 1, 0), n);
+  const end = anyPos(anyIntArg(args, 2, 9223372036854775807), n);
+  if (start < end) {
+    a.fill(x, start, end);
+  }
+  return a;
+}
+
 export function anyArr_sort<T>(a: T[], args: any[]): any {
   const f = anyArg(args, 0);
   if (f === undefined) {
@@ -123,8 +134,11 @@ export function anyArr_concat<T>(a: T[], args: any[]): any {
   for (let k: i64 = 0; k < (args.length as i64); k++) {
     const x = args[k as usize];
     if (Array.isArray(x)) {
-      for (const y of x) {
-        out.push(y);
+      // By index: the steps of a loop over an `any` may throw, and the glue calls this as one that
+      // doesn't.
+      const n = x.length as number;
+      for (let i = 0; i < n; i++) {
+        out.push(x[i]);
       }
     } else {
       out.push(x);

@@ -142,6 +142,16 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/mutex_slow",
     // The errors of a write to a frozen object (#2623), demanded by sema's test of the mark.
     "std/lang/hooks/frozen",
+    // The `RangeError`s of std's methods as errors thrown (#4186), demanded by sema for a call in
+    // a `try` whose `catch` may take one. Those of `take` and `drop` (`range_iter`) are not here,
+    // as the methods' own module isn't: they load `IteratorHelper`, which a program without the
+    // methods doesn't have.
+    "std/lang/hooks/any_range",
+    "std/lang/hooks/range_array",
+    "std/lang/hooks/range_date",
+    "std/lang/hooks/range_fixed",
+    "std/lang/hooks/range_number",
+    "std/lang/hooks/range_text",
     // A program's own symbol as a key of an `any` without `Proxy` (#5353): a record's table of
     // symbol keys, demanded where sema writes such a key.
     "std/lang/hooks/any_sym",

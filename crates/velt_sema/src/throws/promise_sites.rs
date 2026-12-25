@@ -610,13 +610,7 @@ impl crate::body::FnCx<'_, '_> {
         }
         // The receiver's site, or where its type is written (`new Box<Promise<T>>()`: a
         // parameter typed by a type argument of the receiver's class).
-        let site = self.site_of_value(recv).or_else(|| match &recv.kind {
-            crate::hir::ExprKind::Local(l, _) => {
-                let def = self.f.locals.get(l.0 as usize)?;
-                self.cx.written_range(def.span)
-            }
-            _ => None,
-        })?;
+        let site = self.place_site(recv)?;
         Some((arg.span, site))
     }
 
@@ -714,7 +708,7 @@ impl Ctx<'_> {
     }
 
     /// All of them.
-    fn promise_sites_in(&self, range: Span, promise: TyId) -> Vec<Span> {
+    pub(super) fn promise_sites_in(&self, range: Span, promise: TyId) -> Vec<Span> {
         self.matching_sites(range, promise).collect()
     }
 

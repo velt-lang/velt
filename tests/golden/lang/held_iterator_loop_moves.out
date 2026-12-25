@@ -1,0 +1,10 @@
+a 1
+[ 'c', 3 ] [Map Entries] { [ 'd', 4 ] }
+d 4
+true []
+[Set Iterator] { 3, 5 }
+rest 3
+rest 5
+[] true
+200902
+x x [ 'y', 'y' ]

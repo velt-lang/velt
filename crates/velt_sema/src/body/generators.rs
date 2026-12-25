@@ -51,7 +51,7 @@ impl FnCx<'_, '_> {
         }
         let infer = self.f.infer_yields.is_some();
         let h = match (delegate, arg) {
-            (true, _) if infer => self.yield_star_inferred(span),
+            (true, arg) if infer => self.yield_star_inferred(arg, span),
             (false, arg) if infer => self.yield_inferred(arg, span),
             (true, Some(a)) => match self.yield_delegate(a, t, span) {
                 Some(h) => h,
@@ -82,14 +82,15 @@ impl FnCx<'_, '_> {
             Some(a) if self.f.is_async => self.yielded_awaiting(a, t),
             Some(a) => self.expr_coerce(a, t, Want::Move),
             None if t == self.cx.ty.unit || self.cx.ty.is_bottom(t) => self.unit_expr(span),
-            None => {
+            // `undefined`, where `T` holds it.
+            None => self.no_next_value(t, span).unwrap_or_else(|| {
                 let tn = self.cx.display(t);
                 self.cx.error(
                     Diagnostic::error(format!("`yield` needs a value of type `{tn}`"), span)
-                        .with_note("a bare `yield` is only allowed in a `Generator<void>`"),
+                        .with_note("a bare `yield` is only allowed in a `Generator<void>`, and where the type allows `undefined`"),
                 );
                 self.error_expr(span)
-            }
+            }),
         };
         // In a program that calls `throw()`, a `yield` in a `try` with a `catch` may throw
         // what `throw()` passes in, as an `any` (`ts_protocol::calls_throw`).
@@ -118,8 +119,9 @@ impl FnCx<'_, '_> {
         self.mk(kind, ty, span)
     }
 
-    /// The value of a `yield` of type `n` resumed by a `next()` without a value: `undefined`
-    /// as an `n`, when `n` holds it (`None`: such a resume panics).
+    /// The value of a `yield` of type `n` resumed by a `next()` without a value, and of a bare
+    /// `yield` in a generator of `n`: `undefined` as an `n`, when `n` holds it (`None`: such a
+    /// resume panics, such a `yield` is an error).
     fn no_next_value(&mut self, n: TyId, span: Span) -> Option<hir::Expr> {
         let dynamic = matches!(
             self.cx.dynamic(n),
@@ -277,7 +279,7 @@ impl FnCx<'_, '_> {
 
     /// `yield* src`: `for (const <yield@N> of src) { yield <yield@N>; }`, or `for await` in an
     /// async generator (module docs).
-    fn yield_star(&mut self, src: &ast::Expr, span: Span) -> hir::Expr {
+    pub(super) fn yield_star(&mut self, src: &ast::Expr, span: Span) -> hir::Expr {
         let name = ast::Ident {
             name: format!("<yield@{}>", span.lo),
             span,
@@ -333,6 +335,9 @@ impl FnCx<'_, '_> {
         if self.f.yield_ty.is_none() {
             return self.block(b);
         }
+        if self.f.using_finallies.contains(&b.span) {
+            return self.unless_stopped(b);
+        }
         self.f.finally_depth += 1;
         let loops = self.f.finally_loops.replace(self.f.loops.len());
         self.f.tries.push(vec![]);
@@ -356,6 +361,27 @@ impl FnCx<'_, '_> {
         }
         srcs.into_iter().for_each(|s| self.throw_src(s));
         hb
+    }
+
+    /// The `finally` of a `using` in a generator (`using.rs`): `if (GeneratorClosing(true)) {} else
+    /// { b }`. It may throw, as it runs where the body goes on: where the generator is closed or
+    /// dropped at a `yield` instead, it leaves the value to its drop.
+    fn unless_stopped(&mut self, b: &ast::Block) -> hir::Block {
+        let hb = self.block(b);
+        let bool_ = self.cx.ty.bool_;
+        let dropped = self.mk(H::Lit(hir::Lit::Bool(true)), bool_, b.span);
+        let cond = self.intrinsic_hir(Intrinsic::GeneratorClosing, vec![dropped], bool_, b.span);
+        let block = |stmts| hir::Block {
+            stmts,
+            value: None,
+            span: b.span,
+        };
+        let kind = hir::StmtKind::If {
+            cond,
+            then: block(vec![]),
+            els: Some(hb),
+        };
+        block(vec![hir::Stmt { kind, span: b.span }])
     }
 
     /// The result type of calling generator `d` (declared `ret`, with `E = never`): `ret` with

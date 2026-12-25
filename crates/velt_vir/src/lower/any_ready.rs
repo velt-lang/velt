@@ -339,6 +339,9 @@ impl FnLower<'_, '_> {
             (true, Some((&last, fixed))) => {
                 let mut args = self.any_fixed_params(argv, argc, fixed, &exact);
                 self.any_exact_args = exact[fixed.len()];
+                if let Some(a) = &mut self.cast_fail.args {
+                    a.done.clone_from(&args);
+                }
                 args.push(self.any_rest_arg(argv, argc, fixed.len() as u64, last));
                 self.any_exact_args = false;
                 args
@@ -470,6 +473,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(given);
             }
             self.any_exact_args = exact.get(k) == Some(&true);
+            self.converting_arg(cint(k as i128 + 1, Ty::U64), |a| a.done.clone_from(&out));
             let v = match self.any_exact_args {
                 true => self.any_unbox_written(&ap, p),
                 false => self.any_unbox(&ap, any, p),
@@ -495,10 +499,15 @@ impl FnLower<'_, '_> {
             } else {
                 let want = self.any_target_name(p);
                 let an = super::any_errors::article_of(&want);
-                self.panic_msg(&format!(
-                    "TypeError: the value is not {an} {want} (it is undefined)"
-                ));
-                self.terminate(Terminator::Unreachable);
+                let msg = format!("the value is not {an} {want} (it is undefined)");
+                self.converting_arg(cint(k as i128 + 1, Ty::U64), |a| a.done.clone_from(&out));
+                match self.cast_fail.args.is_some() {
+                    true => self.cast_failed(&msg),
+                    false => {
+                        self.panic_msg(&format!("TypeError: {msg}"));
+                        self.terminate(Terminator::Unreachable);
+                    }
+                }
                 let dead = self.new_block();
                 self.switch_to(dead);
             }

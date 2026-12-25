@@ -1,16 +1,17 @@
 //! `delete x[key]` of an `any` that is not a proxy (`Intrinsic::AnyDelete`, std only; issue
 //! #823, hir_encodings.md "Proxy and Reflect"): one indirect call through slot 15 of the
 //! descriptor, `AnyDelete (data, key: *string) -> u8`, present only when the program has such a
-//! delete (`Boxing::any_delete`). The slot answers `DEL_FALSE`, `DEL_TRUE` or
-//! `DEL_UNSUPPORTED` (a `TypeError`):
+//! delete (`Boxing::any_delete`). The slot answers `DEL_FALSE`, `DEL_TRUE`, `DEL_FIXED` or
+//! `DEL_UNSUPPORTED` (each of the last two a `TypeError`):
 //!
 //! - a `Record<string, V>`: its entry is removed (`[RECORD_DELETE]`), `true`; a property
 //!   `Object.defineProperty` defined on it is as for an object below (`FnLower::record_defined`);
 //! - class instances and object types: an object type's optional field is made absent, `true`;
 //!   a frozen object's own property (a freezable type's mark, frozen_mark.rs) is `false`;
 //!   a key the value does not have as its own (a class's methods and accessors live on its
-//!   prototype) is `true`; a fixed field and a class's field, optional or not, which Velt cannot
-//!   remove, are not supported;
+//!   prototype) is `true`; a fixed field and a class's field, optional or not (but for one it only
+//!   declares), which Velt cannot remove, are not supported (`DEL_FIXED`; a record view's delete says `false`, for Node's
+//!   own `TypeError` for an object that keeps its properties, std/lang/hooks/any_record.velt);
 //! - arrays: `length` is `false` (not configurable, as in Node); other keys come later;
 //! - a property `Object.defineProperty` added to an object (any_added_props.rs): a configurable
 //!   one is removed, `true`; one that is not is `false`, and the delete site throws Node's
@@ -29,13 +30,17 @@ pub(super) const SLOT_DELETE: i128 = 15;
 pub(super) const DEL_FALSE: i128 = 0;
 const DEL_TRUE: i128 = 1;
 const DEL_UNSUPPORTED: i128 = 2;
+/// A property of a fixed shape, which stays.
+const DEL_FIXED: i128 = 3;
 
 impl FnLower<'_, '_> {
-    /// `AnyDelete`: `delete o[k]` with a string key on a value that is not a proxy.
+    /// `AnyDelete`: `delete o[k]` with a string key on a value that is not a proxy; `refuses`:
+    /// `false` for a property of a fixed shape, in place of the `TypeError`.
     pub(super) fn any_delete(
         &mut self,
         o: &velt_sema::hir::Expr,
         k: &velt_sema::hir::Expr,
+        refuses: bool,
     ) -> Operand {
         self.cx.note_any_delete();
         // As a write (`any_set`), a delete must reach the object itself: an object type
@@ -56,7 +61,10 @@ impl FnLower<'_, '_> {
         let st = self.any_slot(desc, SLOT_DELETE, vec![data, ka], vec![Ty::Ptr; 2]);
         let bad = self.rvalue_temp(
             Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, st.clone(), cint(DEL_UNSUPPORTED, Ty::U8)),
+            match refuses {
+                true => Rvalue::Binary(BinOp::Eq, st.clone(), cint(DEL_UNSUPPORTED, Ty::U8)),
+                false => Rvalue::Binary(BinOp::Ge, st.clone(), cint(DEL_UNSUPPORTED, Ty::U8)),
+            },
         );
         let (no, ok) = (self.new_block(), self.new_block());
         self.branch(bad, no, ok);
@@ -126,7 +134,13 @@ impl FnLower<'_, '_> {
                 let fty = self.cx.member_ty(ty, i as u32);
                 // A class's fields are its own properties even when optional (`undefined`), so
                 // removing one would leave a key Velt still lists.
-                if *optional && !class && matches!(self.cx.kind(fty), TyKind::Option(..)) {
+                // But one it only declares, as the class of an object literal with `this` does, is no
+                // key once deleted.
+                let declared = class && self.cx.adt_def(d).fields[i].declared_only;
+                if *optional
+                    && (!class || declared)
+                    && matches!(self.cx.kind(fty), TyKind::Option(..))
+                {
                     let fp = self.field_place(&vp, ty, i as u32);
                     if let Some(slot) = self.cx.presence_slot(ty, i as u32) {
                         let mut flag = fp.clone();
@@ -137,10 +151,13 @@ impl FnLower<'_, '_> {
                         self.assign(flag, Rvalue::Use(f));
                     }
                     let none = self.none_value(fty);
-                    self.any_replace(fp, none, fty);
+                    self.any_replace(fp.clone(), none, fty);
+                    if declared {
+                        self.class_order_deleted(&fp, ty, i as u32);
+                    }
                     self.ret_status(DEL_TRUE);
                 } else {
-                    self.ret_status(DEL_UNSUPPORTED);
+                    self.ret_status(DEL_FIXED);
                 }
                 self.switch_to(next);
             }
@@ -155,7 +172,7 @@ impl FnLower<'_, '_> {
                     }
                     let next = self.on_key(key, &m.name);
                     self.unless_frozen(&frozen, |s| s.ret_status(DEL_FALSE));
-                    self.ret_status(DEL_UNSUPPORTED);
+                    self.ret_status(DEL_FIXED);
                     self.switch_to(next);
                 }
             }

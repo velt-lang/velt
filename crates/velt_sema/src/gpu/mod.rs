@@ -16,6 +16,7 @@ mod build;
 mod encode;
 mod fold;
 mod ir;
+mod kept;
 mod level;
 mod mark;
 mod names;
@@ -57,8 +58,9 @@ pub(crate) struct Gpu {
     pub masks: Vec<(DefId, u8)>,
     /// `Texture2D`, `WritableTexture2D` and `Sampler`.
     pub handles: Vec<(DefId, ir::Handle)>,
-    /// The marked function of each call of `gpuCode`; the call has its place here as its number.
-    pub calls: Vec<DefId>,
+    /// The marked function of each call of `gpuCode`, and whether its indices are checked; the call
+    /// has its place here as its number.
+    pub calls: Vec<(DefId, bool)>,
     /// What each of [`Gpu::calls`] gives, once the functions are checked.
     pub printed: Vec<Printed>,
 }

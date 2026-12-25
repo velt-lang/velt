@@ -23,9 +23,14 @@ impl FnLower<'_, '_> {
 
     /// Drop the arguments `from..argc` of `argv`.
     pub(super) fn any_drop_args(&mut self, argv: vir::Local, from: u64, argc: vir::Local) {
+        self.any_drop_args_from(argv, cint(from as i128, Ty::U64), argc);
+    }
+
+    /// [`Self::any_drop_args`] from an index known only when the program runs.
+    pub(super) fn any_drop_args_from(&mut self, argv: vir::Local, from: Operand, argc: vir::Local) {
         let any = self.cx.any_ty();
         let i = Place::local(self.temp(Ty::U64));
-        self.assign(i.clone(), Rvalue::Use(cint(from as i128, Ty::U64)));
+        self.assign(i.clone(), Rvalue::Use(from));
         let (head, body, exit) = (self.new_block(), self.new_block(), self.new_block());
         self.goto(head);
         self.switch_to(head);

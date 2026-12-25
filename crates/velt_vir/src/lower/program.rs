@@ -2,18 +2,20 @@
 //! functions to build ([`Work`] → [`FuncId`], each built exactly once, in request order).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::VecDeque;
 
-use velt_sema::hir::{self, DefId, TyId};
+use velt_sema::hir::{self, DefId};
 
 use super::layout::Layouts;
 pub(super) use super::numbering::Numbered;
 use super::record::{self, Said, Say};
 use super::rt::Rt;
 use super::whole::Whole;
+use super::work_defs::work_def;
 use super::{ice, Cx, Work};
-use crate::vir::Ty;
-use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
+use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId, Ty};
+
+/// Before a position's text in `Cx::str_objects`, apart from an ordinary string of that text.
+const POSITION: char = '\u{0}';
 
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
@@ -37,6 +39,7 @@ impl<'h> Cx<'h> {
             any_call_unions: std::cell::OnceCell::new(),
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
+            executor_object: false,
             heap_hooks: false,
             heap_checks: false,
             target: String::new(),
@@ -60,6 +63,7 @@ impl<'h> Cx<'h> {
             may_sketch: false,
             sketched: 0,
             cycle_facts: false,
+            proxy_loaded: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],
             versioned: 0,
@@ -105,10 +109,11 @@ impl<'h> Cx<'h> {
             prelude_type_error: None,
             tla_mark: None,
             static_map: FxHashMap::default(),
+            undefined_unions: None,
             tables: FxHashMap::default(),
             funcs: vec![],
             work_map: FxHashMap::default(),
-            queue: VecDeque::new(),
+            queue: Default::default(),
             iface_glues: vec![],
             fn_tables: vec![],
             unique_params: vec![],
@@ -130,6 +135,7 @@ impl<'h> Cx<'h> {
             dispose_types: FxHashMap::default(),
             known_calls: None,
             callee_stores: FxHashMap::default(),
+            plain_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
@@ -232,8 +238,7 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// The function built for `work`; queued for building on first request.
-    /// The function for `work`, whose address may be taken: it may run in any mode.
+    /// The function for `work` (queued for building on first request), whose address may be taken: it may run in any mode.
     pub(super) fn func(&mut self, work: Work) -> FuncId {
         self.func_in(work, super::LkMode::Checked)
     }
@@ -245,8 +250,7 @@ impl<'h> Cx<'h> {
     }
 
     /// The function for `read` callback literal `work` that code outside read mode calls
-    /// (`Work::ReadOwn`).
-    /// With `deep`, the literal is in a `Work::Deferred` instance (`FnLower::own_deep`).
+    /// (`Work::ReadOwn`). With `deep`, the literal is in a `Work::Deferred` instance (`FnLower::own_deep`).
     pub(super) fn func_read_own(&mut self, work: Work, deep: bool) -> FuncId {
         let work = match deep {
             true => Work::Deferred(Box::new(work)),
@@ -265,13 +269,13 @@ impl<'h> Cx<'h> {
 
     fn func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         let id = self.find_func_in(work, mode);
-        // Its symbol is in the code, and may say more than what it is called with here.
-        record::asked("callee", || Said::Func(id), || ().say());
+        record::called(id);
         id
     }
 
     fn find_func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         use super::LkMode as M;
+        let work = self.one_for_functions(work);
         // At a placeholder type inside a shared instance: a dictionary entry (shape/).
         if let Some(id) = self.shape_work(&work, mode) {
             return id;
@@ -328,39 +332,6 @@ impl<'h> Cx<'h> {
             self.register_inst(id, &w);
         }
         id
-    }
-
-    /// `work` for an instance of a generated function built from its generated definition
-    /// instead (`hir::Program::generated`; docs/internals/design/source-generators.md).
-    fn generated_instance(&mut self, mut work: Work) -> Work {
-        if self.hir.generated().is_empty() {
-            return work;
-        }
-        if self.generated_canon.is_none() {
-            // Work items carry canonical type arguments (one type per anonymous shape), which
-            // the instances' own may not be (a generic object type at its arguments).
-            let hir = self.hir;
-            let entries: Vec<_> = (hir.generated().all())
-                .map(|((g, targs), body)| {
-                    let targs = targs.iter().map(|t| self.canon(*t)).collect();
-                    ((*g, targs), *body)
-                })
-                .collect();
-            self.generated_canon = Some(canonical_generated(entries));
-        }
-        let map = self.generated_canon.as_ref().expect("ICE: made above");
-        if let Some((d, targs)) = work_target(&mut work) {
-            if let Some(&body) = map.get(&(*d, targs.clone())) {
-                *d = body;
-                targs.clear();
-            } else if map.keys().any(|(g, _)| g == d) {
-                let name = &self.fn_def(*d).name;
-                ice(format_args!(
-                    "no generated code for an instance of `{name}`"
-                ));
-            }
-        }
-        work
     }
 
     /// Build the function for `work` now unless it is already built or being built (in which
@@ -703,99 +674,27 @@ impl<'h> Cx<'h> {
         self.str_objects.insert(s.to_string(), id);
         id
     }
-}
 
-/// The function `work` builds an instance (or a part) of.
-/// The function and type arguments `work` builds code for.
-pub(super) fn work_target(work: &mut Work) -> Option<(&mut DefId, &mut Vec<TyId>)> {
-    match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => work_target(w),
-        Work::Fn(d, a)
-        | Work::Thunk(_, d, a)
-        | Work::EnvDrop(d, a)
-        | Work::EnvDropFrame(d, a)
-        | Work::EnvClone(d, a)
-        | Work::EnvTrace(d, a)
-        | Work::EnvTransfer(d, a)
-        | Work::Tracked(d, a, _)
-        | Work::Frozen(d, a, _, _, _)
-        | Work::Poll(d, a)
-        | Work::AsyncDrop(d, a)
-        | Work::AsyncCloseStart(d, a)
-        | Work::GenThrow(d, a)
-        | Work::GenReturn(d, a)
-        | Work::ValuePoll(d, a)
-        | Work::ValueDrop(d, a)
-        | Work::GenNew(d, a)
-        | Work::GenFree(d, a)
-        | Work::GenTrace(d, a) => Some((d, a)),
-        _ => None,
-    }
-}
-
-pub(super) fn work_def(work: &Work) -> Option<DefId> {
-    match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => work_def(w),
-        Work::Fn(d, _)
-        | Work::Thunk(_, d, _)
-        | Work::EnvDrop(d, _)
-        | Work::EnvDropFrame(d, _)
-        | Work::EnvClone(d, _)
-        | Work::EnvTrace(d, _)
-        | Work::EnvTransfer(d, _)
-        | Work::Tracked(d, _, _)
-        | Work::Frozen(d, _, _, _, _)
-        | Work::Poll(d, _)
-        | Work::AsyncDrop(d, _)
-        | Work::AsyncCloseStart(d, _)
-        | Work::GenThrow(d, _)
-        | Work::GenReturn(d, _)
-        | Work::ValuePoll(d, _)
-        | Work::ValueDrop(d, _)
-        | Work::GenNew(d, _)
-        | Work::GenFree(d, _)
-        | Work::GenTrace(d, _) => Some(*d),
-        _ => None,
-    }
-}
-
-/// The generated definitions by canonical instance (`hir::Program::generated` with canonical
-/// type arguments). Two instances can have one canonical form, such as two unions that erase to
-/// one layout, and their generated bodies are then the same code; which one is used must not
-/// depend on the map's iteration order (#2243: it changed from run to run), so the smallest
-/// `DefId` wins.
-fn canonical_generated(
-    entries: impl IntoIterator<Item = ((DefId, Vec<TyId>), DefId)>,
-) -> FxHashMap<(DefId, Vec<TyId>), DefId> {
-    let mut map: FxHashMap<(DefId, Vec<TyId>), DefId> = FxHashMap::default();
-    for (key, body) in entries {
-        let kept = map.entry(key).or_insert(body);
-        *kept = (*kept).min(body);
-    }
-    map
-}
-
-#[cfg(test)]
-mod canonical_generated_tests {
-    use super::*;
-
-    /// Two instances with one canonical form: whatever order they come in, the same body.
-    #[test]
-    fn the_same_body_whatever_the_order() {
-        let key = (DefId(7), vec![TyId(3)]);
-        let a = ((key.clone(), DefId(20)), (key.clone(), DefId(12)));
-        let other = ((DefId(7), vec![TyId(4)]), DefId(30));
-        let forward = canonical_generated([a.0.clone(), a.1.clone(), other.clone()]);
-        let backward = canonical_generated([other, a.1, a.0]);
-        assert_eq!(forward, backward);
-        assert_eq!(forward[&key], DefId(12));
+    /// The string object of `s`, a text that says where in the source something is
+    /// (`StaticData::position`). Memoized apart from other strings of that text.
+    pub(super) fn position_object(&mut self, s: &str) -> StaticId {
+        let key = format!("{POSITION}{s}");
+        if let Some(&id) = self.str_objects.get(&key) {
+            return id;
+        }
+        let text = self.static_bytes(s.as_bytes().to_vec(), 1);
+        let mut object = vec![0u8; 24];
+        object[8..16].copy_from_slice(&super::strings::str_w1(s).to_le_bytes());
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes: object,
+            align: 8,
+            relocs: vec![(0, vir::Const::Static(text))],
+            address_free: true,
+            position: true,
+            ..Default::default()
+        });
+        self.str_objects.insert(key, id);
+        id
     }
 }

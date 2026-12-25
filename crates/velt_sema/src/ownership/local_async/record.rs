@@ -144,6 +144,7 @@ fn may_hold_fn(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
         TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..) | TyKind::Param(_) => true,
         TyKind::Shared(_) => false,
         TyKind::Adt(d, _) if Some(d) == cx.mutex_ty() || Some(d) == cx.rwlock_ty() => false,
+        TyKind::Adt(d, _) if crate::names_cause::holds_no_cause(cx, d) => false,
         k => cx.parts_of(k).into_iter().any(|p| may_hold_fn(cx, p, seen)),
     }
 }

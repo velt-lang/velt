@@ -408,7 +408,12 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             args,
         } => {
-            u.convs.push((e.ty, e.span));
+            // A `null` alone (`x!` of a `T | null`, for a `T` that holds one) is converted to no
+            // interface and no function (#6916).
+            let null = |a: &Expr| matches!(unwrap_to_dyn(a).kind, E::Lit(crate::hir::Lit::Null));
+            if !args.first().is_some_and(null) {
+                u.convs.push((e.ty, e.span));
+            }
             // Its value is in `held` too (the arm below).
             if let [a @ Expr {
                 kind: E::ToDyn { expr, .. },

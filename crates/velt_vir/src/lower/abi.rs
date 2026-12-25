@@ -54,6 +54,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             unset_exempt: None,
             changed: None,
             scope_stores: None,
+            refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
             frozen_binds: false,
             read_target: false,
@@ -66,6 +67,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             any_write: false,
             any_exact_args: false,
             keeps_members: false,
+            first_items: 0,
             any_fn_code: None,
             view_loops: Default::default(),
             str_datas: vec![],
@@ -83,6 +85,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             kept_drops: vec![],
             read_info: Default::default(),
             lock_callback: None,
+            lent_capture: None,
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
@@ -101,9 +104,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             binds_copy: false,
             ref_binds: Default::default(),
             part_written: false,
+            part_private: 0,
             part_stores: None,
+            plain_tuples: FxHashSet::default(),
             instance: None,
-            transfer_args: false,
             transfer_call: false,
             proxy_recv: None,
             super_call: false,
@@ -124,6 +128,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
             closure_assigned: None,
+            closure_changed: None,
             self_env: None,
             in_reflect: false,
             ref_loads: false,
@@ -146,14 +151,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
             carrying_exits: 0,
             held_targets: vec![],
             for_heads: vec![],
+            loop_conds: 0,
             pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
             copied_members: false,
+            string_site: false,
+            string_fill: false,
             element: None,
             any_memo: None,
             items_up: None,
+            fits_depth: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
@@ -168,11 +177,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
-        velt_common::ice::noting(
+        let mut f = velt_common::ice::noting(
             cx,
             |cx| FnLower::build_work(cx, work),
             |cx| cx.place_of(work),
-        )
+        );
+        f.trim();
+        f
     }
 
     fn build_work(cx: &'c mut Cx<'h>, work: &Work) -> Function {
@@ -214,6 +225,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::AsyncCloseStart(def, targs) => Self::build_close_start(cx, *def, targs),
             Work::GenThrow(def, targs) => Self::build_gen_throw(cx, *def, targs),
             Work::GenReturn(def, targs) => Self::build_gen_return(cx, *def, targs),
+            Work::GenError(def, targs) => Self::build_gen_error(cx, *def, targs),
             Work::ValuePoll(def, targs) => Self::build_value_poll(cx, *def, targs),
             Work::ValueDrop(def, targs) => Self::build_value_drop(cx, *def, targs),
             Work::AllPoll(t) => Self::build_all_poll(cx, *t),
@@ -350,6 +362,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
         lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
+        lw.call_same_fn(def, f);
         lw.lower_body(f);
         lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
@@ -358,11 +371,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         match caller {
             // `_L` never follows a mangled name or `_T` list, so instances stay distinct.
             Some(super::srcloc::ARG_LOC) => symbol.push_str("_LA"),
-            // The file by the order lowering meets it, not its `FileId`: what else is loaded, and
-            // when (lazy-std.md "Loading on demand"), does not change the symbol.
             Some(at) => {
-                let file = lw.cx.number_of(super::program::Numbered::File, at.file);
-                symbol.push_str(&format!("_L{}_{}_{}", file, at.line, at.col))
+                let file = lw.cx.file_tag(at.file);
+                symbol.push_str(&format!("_L{file:x}_{}_{}", at.line, at.col))
             }
             None => {}
         }
@@ -647,8 +658,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lazy_return {
                 self.lazy_call = true;
             }
-            self.note_spread_reads(s, (&block.stmts[i + 1..], block.value.as_deref()));
+            let rest = (&block.stmts[i + 1..], block.value.as_deref());
+            self.note_spread_reads(s, rest);
+            self.note_awaited_join(s, rest);
             self.stmt(s);
+            self.lazy_call = false;
             if unit_super == Some(i) {
                 self.unit_super_inits();
             }
@@ -741,7 +755,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn out_place(&mut self) -> Place {
         let out = self.out_ptr.unwrap_or_else(|| ice("no out pointer"));
         let ret = self.ret_ty.unwrap_or_else(|| ice("ret"));
-        match self.throws {
+        match self.out_error() {
             Some(e) => {
                 let r = self.cx.intern(TyKind::Result(ret, e));
                 let rv = self.cx.ty(r);
@@ -758,37 +772,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     proj: vec![Proj::Deref(rv)],
                 }
             }
-        }
-    }
-}
-
-impl LInfo {
-    pub(super) fn new(
-        vir: Option<crate::vir::Local>,
-        ty: TyId,
-        indirect: bool,
-        droppable: bool,
-        state: LState,
-    ) -> Self {
-        LInfo {
-            vir,
-            ty,
-            indirect,
-            droppable,
-            flag: None,
-            state,
-            moved_fields: vec![],
-            zero_parts: false,
-            assigned: false,
-            cell: false,
-            in_cell: false,
-            gen: None,
-            gen_object: None,
-            fixed: false,
-            weak: None,
-            cursor: None,
-            fate: super::flags::GOES,
-            held: false,
         }
     }
 }

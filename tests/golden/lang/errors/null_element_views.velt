@@ -1,0 +1,12 @@
+// An array or a tuple whose elements may be `null` where a read-only array's may only be
+// `undefined`, or the other way (TypeScript's TS2322): the note says what to write instead
+// (lang/null_element_copies.velt).
+const a: (string | null)[] = ["a"];
+const v: readonly (string | undefined)[] = a;
+const t: [string | null, number] = ["a", 1];
+const w: readonly (string | number | undefined)[] = t;
+function f(x: [number | undefined]): readonly (number | null)[] {
+  return x;
+}
+// Another element doesn't fit either: no such note.
+const o: readonly (number | undefined)[] = t;

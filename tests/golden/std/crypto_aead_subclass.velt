@@ -1,3 +1,4 @@
+// check: no leaks
 // A subclass of `AesGcm` or `ChaCha20Poly1305` that overrides `sealInPlace` and `openInPlace`:
 // `seal` and `open` call the overrides, and what they throw comes through. The subclasses have
 // methods of their own named as std's internal functions are (#5249).
@@ -69,4 +70,3 @@ try {
 const c = new Chacha(key);
 const other = c.seal(nonce, [1, 2, 3]);
 console.log(c.open(nonce, other), c.sealed, c.opened, c.sealRange());
-// check: no leaks

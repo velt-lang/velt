@@ -159,8 +159,9 @@ fn holds_no_value(cx: &Ctx, class: DefId, f: u32) -> bool {
     use crate::hir::TyKind as T;
     match cx.ty.kind(fl.ty) {
         // A class instance; an object type too, tested where it holds a slot type (velt_vir
-        // `slot_part`, #4298). Not an enum.
-        T::Adt(d, _) => cx.adt(*d).is_some(),
+        // `slot_part`, #4298), and a union, tested where a member is of a slot type (velt_vir
+        // `unset_member`, #4191). Not an enum.
+        T::Adt(d, _) => cx.adt(*d).is_some() || cx.enum_info(*d).is_some_and(|e| e.is_union),
         // A type parameter: tested where it is one of those (velt_vir `field_unset`).
         T::Map(..) | T::FnPtr { .. } | T::Closure(_) | T::Param(_) => true,
         // An `any` or `unknown` too (#4285), whose zero isn't a value (its descriptor is null):

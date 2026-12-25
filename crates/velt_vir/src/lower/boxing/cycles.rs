@@ -70,6 +70,9 @@ pub(in crate::lower) struct CycleCapable {
     /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
     /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
     pub(in crate::lower) any_walked: bool,
+    /// Dropping an object of one of `walked` may run code of the program (`Cx::drops_dispose`): so
+    /// may a collection, whichever objects it is about.
+    pub(in crate::lower) runs_code: bool,
     /// Other counted types: arrays, object types, boxed values.
     pub(in crate::lower) tys: FxHashSet<TyId>,
     /// The closure environments (and their captured variables' cells), by key.
@@ -137,6 +140,15 @@ impl Cx<'_> {
             })
     }
 
+    /// May a `new` of `ty` run code of the program before its constructor: a collection that is
+    /// due starts there (`FnLower::cycle_safepoint`) and drops what it finds?
+    pub(in crate::lower) fn new_may_run_code(&mut self, ty: TyId) -> bool {
+        self.tracked_class(ty)
+            && crate::lower::record::answer("collections_run_code", (), || {
+                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.runs_code)
+            })
+    }
+
     /// Does the class `ty` reach a class of its own hierarchy through the static types of its
     /// fields (an `Element` with `Element[]` children)? Not through `any`, interface values or
     /// closures, whose contents the types don't show (a `Proxy`'s target).
@@ -171,14 +183,16 @@ impl Cx<'_> {
             return false;
         }
         match self.kind(ty) {
-            TyKind::Adt(d, _) if self.is_class(ty) => {
-                let root = self.class_root(d);
-                crate::lower::record::answer("cycle_class", root, || {
-                    (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
-                })
-            }
+            TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
             _ => false,
         }
+    }
+
+    /// [`Self::cycle_class`] of the hierarchy whose root is `root`.
+    pub(in crate::lower) fn cycle_root(&self, root: DefId) -> bool {
+        crate::lower::record::answer("cycle_class", root, || {
+            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+        })
     }
 }
 
@@ -270,6 +284,15 @@ impl Cx<'_> {
             }
         }
         (out.walked, out.any_walked) = self.walked_roots(&g, &out.roots);
+        out.runs_code = g.nodes.iter().any(|n| match n {
+            Node::Ty(t) => match self.kind(*t) {
+                TyKind::Adt(d, _) if self.is_class(*t) => {
+                    out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
+                }
+                _ => false,
+            },
+            _ => false,
+        });
         self.unreduced.truncate(mark);
         let disposed = self.disposed_parts(&g, &out.walked, &edges);
         (out, witnesses, disposed)
@@ -646,6 +669,8 @@ impl Cx<'_> {
                     out.extend(vs.iter().copied().map(Node::Ty));
                 }
             }
+            // What an error keeps of a `cause`, in a program that gives none.
+            Node::Ty(t) if matches!(self.kind(t), TyKind::Adt(d, _) if self.no_cause(d)) => {}
             Node::Ty(t) => {
                 match self.kind(t) {
                     TyKind::FnPtr { .. } => {
@@ -725,7 +750,7 @@ impl Cx<'_> {
 
 impl Cx<'_> {
     /// Does `t`, a type as a definition writes it, mention its type parameter `i`?
-    fn mentions_param(&self, t: TyId, i: u32) -> bool {
+    pub(in crate::lower) fn mentions_param(&self, t: TyId, i: u32) -> bool {
         match self.raw_kind(t) {
             TyKind::Param(n) => *n == i,
             TyKind::Adt(_, ts) | TyKind::Dyn(_, ts) | TyKind::Tuple(ts) | TyKind::Op(_, ts) => {

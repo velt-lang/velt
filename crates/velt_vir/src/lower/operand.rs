@@ -183,6 +183,9 @@ impl FnLower<'_, '_> {
 
     /// The `null` value of an option type.
     pub(super) fn none_value(&mut self, opt: TyId) -> Operand {
+        if self.cx.is_union(opt) {
+            return self.undefined_of(opt);
+        }
         match self.cx.ty(opt) {
             Ty::Ptr => cint(0, Ty::Ptr),
             Ty::Bool => Operand::Const(Const::Bool(false), Ty::Bool),

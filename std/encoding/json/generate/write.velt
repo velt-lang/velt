@@ -31,6 +31,7 @@ import {
   writable,
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
+import { ownRecordHook, ownRecordTest, ownToJson } from "velt/encoding/json/generate/own_hook";
 import { unwritten } from "velt/encoding/json/generate/unwritten";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { writeEntries, writeViewEntries } from "velt/encoding/json/generate/entries";
@@ -133,6 +134,11 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     }
     out.line(`w.append("]");`);
   } else if (t.kind == "union") {
+    // One read from a field a constructor hasn't assigned yet is `undefined`. (A member with a
+    // `null` of its own, `T | A` at `T = A | null`, has no such test, #930.)
+    if (!t.arms.some((a) => model.type(a).kind == "option")) {
+      out.line(`if (${v} === undefined) { w.append("null"); return; }`);
+    }
     for (let i: i64 = 0; i < (t.arms.length as i64); i++) {
       out.line(`if (__arm(${v}, ${i})) {`);
       writeValue(out, model, t.arms[i], v, key, raw);
@@ -145,6 +151,10 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     writeSubclasses(out, model, t, v, key, raw);
     out.line(`w.append("{}");`);
   } else if (t.kind == "record") {
+    if (ownRecordHook(model, t)) {
+      const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+      out.line(`if (${ownRecordTest(v)}) { ${any}(w, jsonHeld(${v}), ${key}); return; }`);
+    }
     // A record view (`x as Record<string, any>`) is written as the object it views, the `any`
     // it converts to, as in Node, where the cast is a no-op (an array as an array, #3675).
     if (isDynamic(model.type(t.args[1]))) {
@@ -176,6 +186,11 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     t.kind == "date" ||
     (t.kind == "opaque" && toJsonMethod(t) >= 0)
   ) {
+    if (ownToJson(model, t)) {
+      const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
+      out.line(`${any}(w, jsonHeld(${v}), ${key});`);
+      return;
+    }
     // A typed proxy is written as the `any` it converts to, where one may stand for the type.
     if (t.mayBeProxy) {
       const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
@@ -314,6 +329,8 @@ function writeResult(out: Output, model: Model, id: i64, v: string, key: string)
   const r = model.type(id);
   if (isDynamic(r)) {
     out.line(`writeJsonResult(w, ${v}, ${key});`);
+  } else if (ownToJson(model, r)) {
+    out.line(`writeJsonResult(w, jsonHeld(${v}), ${key});`);
   } else if (r.kind == "interface") {
     out.line(`writeJsonResult(w, dynamicOf(${v}), ${key});`);
   } else if (r.kind == "option") {
@@ -327,6 +344,10 @@ function writeResult(out: Output, model: Model, id: i64, v: string, key: string)
       out.line(`}`);
     }
   } else if (r.kind != "class" && toJsonMethod(r) < 0) {
+    if (ownRecordHook(model, r)) {
+      const call = `writeJsonResult(w, jsonHeld(${v}), ${key})`;
+      out.line(`if (${ownRecordTest(v)}) { ${call}; return; }`);
+    }
     writeValue(out, model, id, v, key);
   } else {
     // A typed proxy is written as the `any` it converts to, where one may stand for the type.

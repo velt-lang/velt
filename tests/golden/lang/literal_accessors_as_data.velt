@@ -1,0 +1,322 @@
+// check: no leaks
+// An object literal with getters or setters where an object type or a fields-only interface is
+// expected (#6247), in a program without a `Proxy`: a view of the literal's own object, so each
+// read runs the getter, a write the setter, and `this` is that object. It was refused. As Node:
+// `Object.keys`, `in`, `for...in`, a spread, `JSON.stringify`, `console.log` and `===`; beside
+// plain objects of the same type, in arrays, maps, generic functions, async functions and
+// generators; also with optional members left out, and with a setter alone.
+function own(): void {
+  interface C {
+    request: string;
+    readonly who: string;
+  }
+  const outer: C = {
+    request: "outer",
+    get who() {
+      return this.request;
+    },
+  };
+  console.log(outer.who);
+  outer.request = "x";
+  console.log(outer.who, Object.keys(outer).join(), JSON.stringify(outer));
+  const c2 = { ...outer };
+  outer.request = "y";
+  console.log(c2.who, outer.who, outer === outer);
+  console.log(outer);
+}
+
+function alias(): void {
+  type P = { a: number; readonly b: string };
+  let n = 1;
+  const p: P = {
+    get a() {
+      return n;
+    },
+    set a(v) {
+      n = v;
+    },
+    get b() {
+      return "b" + n;
+    },
+  };
+  p.a = 4;
+  p.a += 2;
+  console.log(n, p.a, p.b);
+  function f(q: P): string {
+    return q.a + q.b;
+  }
+  console.log(f(p));
+  const { a, b } = p;
+  console.log(a, b);
+  const xs: P[] = [p, { a: 9, b: "plain" }];
+  n = 8;
+  console.log(xs.map((x) => x.a + x.b).join());
+}
+
+function optional(): void {
+  interface C {
+    request: string;
+    readonly who: string;
+  }
+  function mk(r: string): C {
+    return {
+      request: r,
+      get who() {
+        return this.request + "!";
+      },
+    };
+  }
+  const x = mk("q");
+  console.log(x.who);
+  x.request = "z";
+  console.log(x.who);
+  interface O {
+    a?: number;
+    b?: string;
+  }
+  const o: O = {
+    get a() {
+      return 3;
+    },
+  };
+  console.log(o.a, o.b, Object.keys(o).join());
+  let k = 0;
+  const w: O = {
+    set b(v: string | undefined) {
+      k++;
+    },
+  };
+  w.b = "s";
+  console.log(k, w.b);
+}
+
+function looks(): void {
+  interface C {
+    a: number;
+    readonly b: string;
+    c?: number;
+  }
+  let k = 1;
+  const o: C = {
+    get a() {
+      return k;
+    },
+    set a(v) {
+      k = v;
+    },
+    get b() {
+      return "b" + this.a;
+    },
+  };
+  for (const x in o) {
+    console.log(x);
+  }
+  console.log("b" in o, "c" in o, o.c);
+  o.a++;
+  o.a += 5;
+  console.log(k, o.b);
+  const t: C = o;
+  t.a = 1;
+  console.log(o.a, t === o);
+  const s = { ...o };
+  k = 50;
+  console.log(s.a, s.b, o.b);
+  const { a, ...rest } = o;
+  console.log(a, JSON.stringify(rest));
+  console.log(o);
+  const copy = structuredClone({ ...o });
+  console.log(copy.a);
+  const xs = [o];
+  xs[0].a = 3;
+  console.log(k, xs.includes(o));
+  const m = new Map<string, C>([["k", o]]);
+  m.get("k")!.a = 4;
+  console.log(k);
+  function f({ a: q }: C): number {
+    return q;
+  }
+  console.log(f(o));
+  console.log(o.a > 3 ? o.b : "-");
+}
+
+function generic(): void {
+  interface Box<T> {
+    value: T;
+    readonly len: number;
+  }
+  function box<T>(v: T, f: (x: T) => number): Box<T> {
+    let cur = v;
+    return {
+      get value() {
+        return cur;
+      },
+      set value(x) {
+        cur = x;
+      },
+      get len() {
+        return f(cur);
+      },
+    };
+  }
+  const a = box("abc", (s) => s.length);
+  const b = box(5, (n) => n);
+  a.value = "hello";
+  b.value += 2;
+  console.log(a.value, a.len, b.value, b.len);
+  const c = box([1], (x) => x.length);
+  c.value.push(2);
+  console.log(c.len);
+}
+
+function parts(): void {
+  type P = { a: number; list: number[]; o: { x: number } };
+  const st = { x: 1 };
+  const l = [1];
+  const p: P = {
+    get a() {
+      return l.length;
+    },
+    get list() {
+      return l;
+    },
+    get o() {
+      return st;
+    },
+  };
+  p.list.push(2);
+  p.o.x = 9;
+  console.log(p.a, l.join(), st.x, p.o === st, p.list === l);
+  const d = p.o;
+  d.x++;
+  console.log(st.x);
+  const f = (q: { a: number }): number => q.a;
+  console.log(f(p));
+  let r: P = p;
+  r = { a: 1, list: [], o: { x: 0 } };
+  console.log(r.a, p.a);
+}
+
+interface C {
+  a: number;
+  readonly b: string;
+}
+
+async function mk(n: number): Promise<C> {
+  let k = n;
+  await null;
+  return {
+    get a() {
+      return k;
+    },
+    set a(v) {
+      k = v;
+    },
+    get b() {
+      return "b" + k;
+    },
+  };
+}
+
+async function main(): Promise<void> {
+  const c = await mk(2);
+  c.a = 9;
+  console.log(c.a, c.b);
+  const all = await Promise.all([mk(1), mk(2)]);
+  all[0].a = 7;
+  console.log(all.map((x) => x.b).join());
+  const u: C | null = Math.random() > 2 ? null : c;
+  console.log(u?.b, u!.a);
+  function* g(): Generator<C> {
+    yield c;
+  }
+  for (const x of g()) {
+    x.a = 1;
+  }
+  console.log(c.a);
+  const arr: C[] = [
+    {
+      get a() {
+        return 1;
+      },
+      b: "p",
+    },
+    { a: 2, b: "q" },
+  ];
+  console.log(arr.map((x) => x.a + x.b).join(), arr.find((x) => x.b === "q")?.a);
+  const nest: { c: C; d?: C } = {
+    c: {
+      get a() {
+        return 5;
+      },
+      get b() {
+        return "n";
+      },
+    },
+  };
+  console.log(nest.c.a, nest.d?.a, JSON.stringify(nest));
+}
+
+function self(): void {
+  interface C {
+    a: number;
+    readonly b: string;
+    readonly me: C;
+  }
+  function look(c: C): string {
+    return c.b + c.a;
+  }
+  let k = 1;
+  const o: C = {
+    get a() {
+      return k;
+    },
+    set a(v) {
+      k = v;
+    },
+    get b() {
+      return "b";
+    },
+    get me() {
+      return this;
+    },
+  };
+  console.log(look(o.me), o.me === o);
+  o.me.a = 5;
+  console.log(k, o.me.me.a);
+  type P = { n: number; readonly s: string };
+  const all: P[] = [];
+  function reg(p: P): string {
+    all.push(p);
+    return "r" + p.n;
+  }
+  const q: P = {
+    n: 1,
+    get s() {
+      return reg(this);
+    },
+  };
+  console.log(q.s, all[0] === q);
+  all[0].n = 7;
+  console.log(q.n, q.s);
+  const r: P = {
+    n: 2,
+    get s() {
+      const self: P = this;
+      const f = () => self.n;
+      self.n++;
+      return "x" + f();
+    },
+  };
+  console.log(r.s, r.n);
+  // It holds the object whose getter holds it.
+  all.length = 0;
+}
+
+own();
+self();
+alias();
+optional();
+looks();
+generic();
+parts();
+main();

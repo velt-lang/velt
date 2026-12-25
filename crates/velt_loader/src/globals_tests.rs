@@ -443,3 +443,29 @@ fn std_s_files_as_extra_roots_are_not_the_program_s() {
         .collect();
     assert_eq!(own, paths(&alone));
 }
+
+/// `AggregateError` and `Promise.any` (std/prelude/global/promise_any.velt): loaded by either, and
+/// by nothing else a program does with errors and promises.
+#[test]
+fn aggregate_error_is_loaded_by_its_name_or_a_read_of_promise_any() {
+    let of = |main: &str| std_modules(main, &["std/lang/promise/a"]);
+    let both = ["std/lang/promise/aggregate_error", "std/lang/promise/any"];
+    for main in [
+        "await Promise.any([Promise.resolve(1)]);\n",
+        "const { any } = Promise;\n",
+        "class AggregateError {}\nawait Promise.any([Promise.resolve(1)]);\n",
+        "function f(e: unknown): boolean { return e instanceof AggregateError; }\n",
+    ] {
+        let loaded = of(main);
+        for m in both {
+            assert!(loaded.contains(&m.to_string()), "{main}: {loaded:?}");
+        }
+    }
+    for main in [
+        "const any = 1;\nawait Promise.all([Promise.resolve(any)]);\n",
+        "// Promise.any and AggregateError\nconst x: any = new Error(\"any\");\nawait Promise.race([x]);\n",
+        "const o = { any: 1 };\nawait Promise.resolve(o);\n",
+    ] {
+        assert_eq!(of(main), Vec::<String>::new(), "{main}");
+    }
+}

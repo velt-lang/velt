@@ -1,0 +1,146 @@
+// check: no leaks
+// A function that waits for a promise is given back once nobody can settle it any more, also when
+// `resolve` and `reject` go away after the wait began and nobody holds the function's own promise.
+// One whose promise can still be settled goes on. The lines are those of Node, with a plain call for
+// each `spawn`.
+const lines: string[] = [];
+let made = 0;
+
+function text(): string {
+  made += 1;
+  return `a text that takes a block ${made > 0}`;
+}
+
+async function show(name: string, p: Promise<string>): Promise<void> {
+  const kept = [text()];
+  try {
+    lines.push(`${name}: ${await p}, ${kept.length}`);
+  } finally {
+    lines.push(`${name}: over`);
+  }
+}
+
+async function outer(p: Promise<void>): Promise<void> {
+  const kept = text();
+  await p;
+  lines.push(`outer, ${kept.length > 0}`);
+}
+
+class Settlers {
+  resolve: ((value: string) => void) | null = null;
+}
+
+// Each way starts waiting for `p` and lets go of what waits.
+type Way = (name: string, p: Promise<string>) => void;
+
+const ways = new Map<string, Way>([
+  ["call", (name, p) => void show(name, p)],
+  ["caught", (name, p) => void show(name, p).catch(() => {})],
+  ["nested", (name, p) => void outer(show(name, p)).catch(() => {})],
+  ["then", (name, p) => void p.then((v) => lines.push(`${name}: ${v}`))],
+  ["all", (name, p) => void Promise.all([p, p]).then((v) => lines.push(`${name}: ${v.length}`))],
+  [
+    "settled",
+    (name, p) => void Promise.allSettled([p]).then((v) => lines.push(`${name}: ${v.length}`)),
+  ],
+  ["race", (name, p) => void Promise.race([p, p]).then((v) => lines.push(`${name}: ${v}`))],
+  [
+    "arrow",
+    (name, p) => {
+      void (async () => {
+        const kept = text();
+        const v = await p;
+        lines.push(`${name}: ${v}, ${kept.length > 0}`);
+      })();
+    },
+  ],
+]);
+
+/// `resolve` goes away while the wait is on (`settles`: once it was called).
+async function once(name: string, way: Way, settles: boolean): Promise<void> {
+  const s = new Settlers();
+  const p = new Promise<string>((resolve) => {
+    s.resolve = resolve;
+  });
+  way(name, p);
+  await sleep(1);
+  // A second one, started later.
+  way(`${name} again`, p);
+  await sleep(1);
+  if (settles) {
+    s.resolve?.("settled");
+  }
+  s.resolve = null;
+}
+
+/// One wait, which is all that holds the promise.
+async function alone(name: string, way: Way): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  way(name, promise);
+  await sleep(1);
+}
+
+/// Two that get to their wait when `resolve` is gone.
+async function late(name: string, way: Way): Promise<void> {
+  const s = new Settlers();
+  const p = new Promise<string>((resolve) => {
+    s.resolve = resolve;
+  });
+  for (let nth = 1; nth < 3; nth++) {
+    const wait = nth;
+    void (async () => {
+      const kept = text();
+      await sleep(wait);
+      way(`${name} late`, p);
+      lines.push(`${name}: ${wait} waits: ${(await p).length + kept.length}`);
+    })();
+  }
+  s.resolve = null;
+  await sleep(4);
+}
+
+/// `resolve` in a variable, let go of last, with waits that began apart.
+async function apart(): Promise<void> {
+  let settle: ((value: string) => void) | null = null;
+  const p = new Promise<string>((resolve) => {
+    settle = resolve;
+  });
+  show("apart", p).catch(() => {});
+  await sleep(1);
+  show("apart", p).catch(() => {});
+  await sleep(1);
+  settle = null;
+}
+
+async function below(p: Promise<void>): Promise<void> {
+  await p;
+}
+
+async function nested(name: string, way: Way, settles: boolean): Promise<void> {
+  await once(name, way, settles);
+}
+
+async function main() {
+  for (const [name, way] of ways) {
+    for (let i = 0; i < 3; i++) {
+      await once(name, way, false);
+      await nested(name, way, false);
+      await spawn(once(name, way, false));
+      await alone(name, way);
+      await late(name, way);
+    }
+    await once(`${name}, settled`, way, true);
+    await nested(`${name}, settled below`, way, true);
+  }
+  for (let i = 0; i < 3; i++) {
+    await apart();
+    await below(apart());
+  }
+  await sleep(5);
+  lines.sort();
+  console.log(lines.join("\n"));
+}
+
+await main();
+
+// timing: the short sleeps only let a wait begin before its `resolve` goes away

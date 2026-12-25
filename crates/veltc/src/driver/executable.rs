@@ -8,6 +8,9 @@ pub(super) fn build_on_current_thread(
     opts: &BuildOptions,
 ) -> Result<Artifact, BuildError> {
     let target = opts.target();
+    if matches!(opts.emit, Emit::Exe | Emit::Obj) {
+        OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target).check()?;
+    }
     // From before the stamp, which names objects a build at the same time could remove, through
     // the link. With no lock there yet, no build has placed any: its turn comes at placing them.
     let place =

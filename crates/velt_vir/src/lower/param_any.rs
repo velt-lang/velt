@@ -31,6 +31,7 @@ impl FnLower<'_, '_> {
     pub(super) fn any_unpacks(&self, t: TyId) -> bool {
         match self.cx.kind(t) {
             TyKind::Option(..) | TyKind::Unit | TyKind::Literal(_) => true,
+            _ if self.cx.is_json_value(t) => true,
             TyKind::Adt(d, _) if self.is_enum(t) => {
                 let e = self.cx.enum_def(d);
                 e.is_union || e.variants.iter().all(|v| v.payload.is_empty())
@@ -84,6 +85,8 @@ impl FnLower<'_, '_> {
             _ if self.cx.is_union(t) => {
                 let vt = self.cx.ty(t);
                 let p = Place::local(self.copy_to_temp(v, vt));
+                let after =
+                    self.when_undefined(&p, t, |lw| lw.any_nothing_into(Nothing::Undefined, out));
                 self.for_each_variant_total(&p, t, |lw, k, parts| match parts.as_slice() {
                     [(pp, pt)] => lw.any_into(Operand::Copy(pp.clone()), *pt, ty, out),
                     _ => match lw.variant_literal(t, k) {
@@ -91,6 +94,7 @@ impl FnLower<'_, '_> {
                         None => lw.any_nothing_into(Nothing::Undefined, out),
                     },
                 });
+                self.unset_join(after);
             }
             _ if self.is_enum(t) => self.any_enum_into(v, t, out),
             _ => self.any_box_into(v, t, out),
@@ -320,7 +324,7 @@ impl FnLower<'_, '_> {
     fn static_typeof(&self, t: TyId) -> Option<&'static str> {
         match self.cx.kind(t) {
             TyKind::Option(..) | TyKind::Dyn(..) | TyKind::Op(..) | TyKind::Param(_) => None,
-            _ if self.cx.is_union(t) => None,
+            _ if self.cx.is_union(t) || self.cx.is_json_value(t) => None,
             _ if self.is_bigint(t) => Some("bigint"),
             _ if self.is_enum(t) => Some(match self.enum_strings(t) {
                 Some(_) => "string",

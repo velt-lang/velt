@@ -33,11 +33,11 @@ impl Builder<'_, '_> {
             _ => return None,
         };
         let id = StructId(self.program.structs.len());
-        let numbers = self.program.in_struct(&made);
+        let forms = self.program.in_struct(&made);
         self.program.structs.push(ir::Struct {
             name,
             fields: made,
-            numbers,
+            forms,
             span,
         });
         self.structs.insert(t, Some(id));
@@ -77,7 +77,7 @@ impl Builder<'_, '_> {
     /// `gpuCode` describes the structs that the marked function `d` takes as bytes a library copies:
     /// an error for one with a `bool`, which is a byte here and has no place in a block there.
     pub(super) fn no_bool_in_block(&mut self, d: DefId, func: FuncId) -> R<()> {
-        if !self.cx.gpu.calls.contains(&d) {
+        if !self.cx.gpu.calls.iter().any(|c| c.0 == d) {
             return Ok(());
         }
         let Some(Def::Fn(def)) = &self.cx.defs[d.0 as usize] else {
@@ -184,15 +184,14 @@ impl Builder<'_, '_> {
             // The language evaluates what is made of constants while it makes the program, and
             // refuses an overflow there, which the check of a constant expression has to see.
             Expr::Make(_, mut xs) if !xs.iter().any(Expr::has_call) => {
-                match xs.swap_remove(index as usize) {
-                    Expr::Store(_, x) => *x,
-                    x => x,
-                }
+                xs.swap_remove(index as usize)
             }
-            base => {
-                let numbers = self.program.structs[s.0].numbers[index as usize];
-                loaded(ty, numbers, Expr::Field(Box::new(base), s, index))
+            // One field of what lies in memory: not all of it for this.
+            Expr::Load(of, form, base) => {
+                let form = self.program.field_form(of, index as usize, ty, form);
+                loaded(ty, form, Expr::Field(base, s, index))
             }
+            base => Expr::Field(Box::new(base), s, index),
         };
         let known = match &e {
             Expr::Lit(l) => Some(*l),

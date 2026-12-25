@@ -50,7 +50,7 @@ impl FnLower<'_, '_> {
     fn cycle_fields_body(&mut self, obj: vir::Local, ty: TyId) {
         let p = Place::local(obj);
         self.leave_views(Operand::Copy(p.clone()), ty);
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             self.drop_field(&p, ty, i as u32, t, None);
         }
@@ -98,6 +98,17 @@ impl FnLower<'_, '_> {
         hooks::cycle_safepoint(self, Construct::Cycles).emit(self);
     }
 
+    /// Before a call copies what its closure captured, for itself (an async closure's state) or for
+    /// a function in `shared(...)`: such a copy of a cycle is garbage when the call is over, and a
+    /// program that only calls the function makes no `new` a collection could run at. The callee's
+    /// own first statement might be one, so the same holds here as there.
+    pub(in crate::lower) fn cycle_safepoint_copying(&mut self) {
+        if self.dead() || !self.cx.collects_cycles() || !self.has_cycle_roots() || self.in_std() {
+            return;
+        }
+        hooks::cycle_safepoint(self, Construct::Cycles).emit(self);
+    }
+
     /// Emits `run`, which calls code of the program from a drop, between std's `cycleHold` and
     /// `cycleUnhold`: a collection it started would trace the object being dropped. A panic out of
     /// it lets go too (an unwind pad). In a program without tracked classes, `run` alone.
@@ -140,7 +151,7 @@ impl FnLower<'_, '_> {
 
     /// The class hierarchies the last pass closed as on a cycle the collector can walk (none where
     /// the set was not computed).
-    fn cycle_roots(&self) -> Vec<DefId> {
+    pub(in crate::lower) fn cycle_roots(&self) -> Vec<DefId> {
         record::answer("cycle_roots", (), || {
             let mut all = (self.cx.boxing.cycles.0.as_ref())
                 .map_or_else(Vec::new, |c| c.walked.iter().copied().collect());
@@ -149,7 +160,7 @@ impl FnLower<'_, '_> {
         })
     }
 
-    fn has_cycle_roots(&self) -> bool {
+    pub(in crate::lower) fn has_cycle_roots(&self) -> bool {
         record::answer("has_cycle_roots", (), || {
             (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
         })
@@ -257,6 +268,24 @@ impl super::super::Cx<'_> {
         id
     }
 
+    /// In `velt dev`, the word its host counts the swaps of functions in (async_fn/suspend.rs
+    /// `note_swaps`), memoized as [`Self::cycle_slots_word`].
+    pub(in crate::lower) fn swaps_word(&mut self) -> StaticId {
+        let key = (b"swaps".to_vec(), 0);
+        if let Some(&id) = self.static_map.get(&key) {
+            return id;
+        }
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            mutable: Some(crate::tls::stable_id(crate::tls::SWAPS_WORD)),
+            ..Default::default()
+        });
+        self.static_map.insert(key, id);
+        id
+    }
+
     /// The program's table for `cycleTableSet` (made once, by `main`, `entry.rs`): a count word,
     /// then a `(trace glue, descriptor)` pair per descriptor, filled in by [`Self::cycle_table_fill`]
     /// once every function is built, so every release site has made its type's descriptor.
@@ -275,7 +304,7 @@ impl super::super::Cx<'_> {
     }
 
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
-    /// made: in the order they were made, which the first collection sorts by address. Then the
+    /// made: in the order of their types' names, which the first collection sorts by address. Then the
     /// blocks to look through, each with the word 1 (std's `BLOCK`) for a descriptor.
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
@@ -283,7 +312,7 @@ impl super::super::Cx<'_> {
         };
         let mut descs: Vec<(TyId, StaticId)> =
             self.cycle_descs.iter().map(|(&t, &d)| (t, d)).collect();
-        descs.sort_by_key(|&(_, d)| d.0);
+        descs.sort_by_cached_key(|&(t, d)| (self.type_key(t), d.0));
         let mut relocs = vec![];
         for (i, (t, d)) in descs.iter().enumerate() {
             let trace = self.func(Work::Glue(Glue::Trace, *t));

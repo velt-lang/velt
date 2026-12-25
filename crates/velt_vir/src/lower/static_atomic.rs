@@ -76,11 +76,10 @@ impl FnLower<'_, '_> {
             let w = literal_word(&init, vt, half, bits);
             let bytes = w.to_le_bytes()[..(bits / 8) as usize].to_vec();
             // A process static's word is the program's under its symbol, which the objects of
-            // prebuilt hook modules import (velt_common `std_hooks/prebuilt.rs`, "State"); natively
-            // not the ones only the executor's object on WebAssembly reads (`shares_static`).
-            let wasm = super::c_call::wasm32(&self.cx.target);
+            // prebuilt hook modules import (velt_common `std_hooks/prebuilt.rs`, "State"); the ones
+            // only the executor's object reads, where the build may link it (`shares_static`).
             let symbol = (prebuilt::process_static(&name))
-                .filter(|h| prebuilt::shares_static(h, wasm))
+                .filter(|h| prebuilt::shares_static(h, self.cx.executor_object))
                 .map(prebuilt::static_symbol);
             let linkage = match symbol {
                 Some(_) => Linkage::Export,
@@ -212,7 +211,7 @@ impl super::Cx<'_> {
     }
 
     /// The module constant whose qualified name is `name` (a process static, `std_hooks.rs`).
-    fn global_def(&self, name: &str) -> Option<hir::DefId> {
+    pub(in crate::lower) fn global_def(&self, name: &str) -> Option<hir::DefId> {
         crate::lower::record::answer("global", name, || self.find_global_def(name))
     }
 

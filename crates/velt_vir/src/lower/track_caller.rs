@@ -71,7 +71,7 @@ impl Cx<'_> {
                     && !f.is_generator
                     && f.captures.is_empty()
                     && !untracked(&f.name)
-                    && !prebuilt_hook(&f.name, super::c_call::wasm32(&self.target)) =>
+                    && !prebuilt_hook(&f.name, self.executor_object) =>
             {
                 let mut exact = |t: hir::TyId| match self.kind(t) {
                     hir::TyKind::Adt(d, _) if self.adt_def(d).kind == hir::AdtKind::Class => {
@@ -138,7 +138,7 @@ const UNTRACKED: [&str; 14] = [
 /// where no call site of the program's is at hand, so their stops report none rather than a line
 /// of std's.
 const SITELESS: [&str; 2] = [
-    velt_common::std_hook!(record_view_try_set_one),
+    velt_common::std_hook!(record_view_set_rest),
     velt_common::std_hook!(record_view_delete_one),
 ];
 
@@ -153,22 +153,23 @@ fn untracked(name: &str) -> bool {
 /// one function from every site. So it does not track its caller, and its panics report where
 /// they are, whether the program links the object or loads the module (where its world calls
 /// it, `prebuilt_object.rs`, an instance per site would leave the entry point unlowered). The
-/// executor's hooks are entry points only on WebAssembly (`prebuilt::for_target`): natively, where
-/// no object serves them, they track their callers as other std functions do.
-fn prebuilt_hook(name: &str, wasm: bool) -> bool {
+/// executor's hooks are entry points only in a build that may link its object (`executor`,
+/// `Cx::executor_object`): in any other they track their callers as other std functions do.
+fn prebuilt_hook(name: &str, executor: bool) -> bool {
     type Names = std::sync::OnceLock<std::collections::HashSet<String>>;
-    static WASM: Names = std::sync::OnceLock::new();
-    static NATIVE: Names = std::sync::OnceLock::new();
+    static ALL: Names = std::sync::OnceLock::new();
+    static OTHERS: Names = std::sync::OnceLock::new();
     use velt_common::std_hooks::{prebuilt, Hook, HOOKS};
-    let names = match wasm {
-        true => &WASM,
-        false => &NATIVE,
+    let names = match executor {
+        true => &ALL,
+        false => &OTHERS,
     };
-    let executor = |h: &Hook| prebuilt::object_of(h.module_entry, true) == prebuilt::EXECUTOR;
+    // module_blocks.velt's among them: natively its own object's, whose hooks stop nowhere.
+    let its = |h: &Hook| prebuilt::object_of(h.module_entry, true) == prebuilt::EXECUTOR;
     names
         .get_or_init(|| {
             (HOOKS.iter())
-                .filter(|h| h.prebuilt && (wasm || !executor(h)))
+                .filter(|h| h.prebuilt && (executor || !its(h)))
                 .map(Hook::qualified)
                 .collect()
         })
@@ -342,7 +343,7 @@ mod tests {
     #[test]
     fn record_view_stops_report_no_site() {
         for hook in [
-            velt_common::std_hook!(record_view_try_set_one),
+            velt_common::std_hook!(record_view_set_rest),
             velt_common::std_hook!(record_view_delete_one),
         ] {
             assert!(

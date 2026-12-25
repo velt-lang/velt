@@ -40,11 +40,12 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
-mod asked_defaults;
+pub(crate) mod asked_defaults;
 mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod callable_later;
 mod cast_narrowed;
 mod checked_copies;
 pub(crate) mod closure_arrays;
@@ -53,6 +54,7 @@ pub(crate) mod closure_group;
 mod comma;
 mod const_borrow;
 mod consume;
+mod copied_locals;
 mod ctor;
 mod ctor_first_write;
 pub(crate) use ctor_first_write::first_writes as ctor_first_writes;
@@ -61,9 +63,11 @@ pub(crate) mod defaults;
 mod detached_closures;
 mod discriminant_facts;
 mod driver;
+pub(crate) mod element_movers;
 mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
+mod field_tokens;
 mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
@@ -80,6 +84,7 @@ mod for_start;
 mod for_tuple;
 mod forward_consts;
 mod forward_trials;
+mod fractions;
 mod frame;
 mod gated;
 mod generated_bodies;
@@ -88,6 +93,7 @@ mod global_narrow;
 mod guard_consts;
 mod index_keys;
 mod inline_markers;
+mod inside;
 pub(crate) mod iter_helpers;
 mod joined_literal;
 pub(crate) mod kept_literals;
@@ -118,6 +124,7 @@ pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
+mod meet_narrowing;
 pub(crate) mod moved_const;
 mod moved_elements;
 mod must_return;
@@ -137,6 +144,8 @@ pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
 mod predicates;
+mod primitive_tests;
+mod promise_state;
 mod property_pattern;
 pub(crate) mod pure_hooks;
 pub(crate) mod pure_identity;
@@ -150,9 +159,11 @@ mod redefined_inits;
 mod return_stmt;
 pub(crate) mod returns;
 mod scopes;
+mod shown_objects;
 mod stmt;
-mod stmt_shapes;
+pub(crate) mod stmt_shapes;
 mod stored_all;
+pub(crate) mod tag_tests;
 mod this_patterns;
 mod tuple_cast_reads;
 mod tuple_length;
@@ -165,6 +176,7 @@ pub(crate) use unsafe_code::unsafe_fn;
 mod untyped_let;
 pub(crate) mod using;
 mod void_local;
+mod want;
 mod written_type;
 mod yield_infer;
 
@@ -179,33 +191,17 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
-pub(crate) use defaults::param_defaults;
-pub(crate) use driver::{
-    check_bodies, ensure_body, ensure_global, finish_bodies, holds_promise_by_value, printable,
-    promise_in_state,
-};
+pub(crate) use defaults::{gives_nothing, param_defaults};
+pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
 pub(crate) use local_kind::LocalKind;
 pub(crate) use once_errors::{field_defaults, field_init_type};
-pub(crate) use pattern_defaults::UNDEFINED_OR;
+pub(crate) use pattern_defaults::{REST_SYMBOLS, UNDEFINED_OR};
+pub(crate) use promise_state::{holds_promise_by_value, promise_in_state};
 pub(crate) use scopes::{Adopted, CaptureCx, Excluded, Scope, ADOPT_LABEL};
-
-/// What the consumer of an expression's value does with it (only matters for non-Copy types).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Want {
-    Move,
-    Borrow,
-    BorrowMut,
-}
-
-/// What an `undefined` would be given for (`FnCx::optional_slots`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OptionalSlot {
-    Param,
-    Field,
-}
+pub(crate) use want::{OptionalSlot, Want};
 
 pub(crate) struct FnCx<'a, 'm> {
     pub cx: &'a mut Ctx<'m>,
@@ -230,6 +226,12 @@ pub(crate) struct FnCx<'a, 'm> {
     pub body_def: Option<DefId>,
     /// Does it move elements of an array (`moved_elements`)? Found when it is asked.
     pub moves: std::cell::OnceCell<bool>,
+    /// The variables and field paths it hands to code that may do so (`moved_elements`).
+    handed_over: std::cell::OnceCell<moved_elements::Handed>,
+    /// Its variables that may hold a fraction (`fractions`). Found when it is asked.
+    fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
+    /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
+    inside: std::cell::OnceCell<rustc_hash::FxHashSet<velt_common::Span>>,
     /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
     pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
@@ -271,6 +273,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The object-literal method written at `.0` takes the object it is called on, of type
     /// `.1`, as its `this` parameter (`expr/literal_this.rs`).
     pub method_this: Option<(Span, TyId)>,
+    /// In a member's copy for another `this` (`expr/literal_receiver.rs`).
+    pub receiver_copy: bool,
     /// Hidden temporaries of the call being checked, evaluated before it (`spread_args`): the
     /// call's expression is a block with these first (`FnCx::expr`).
     pub call_temps: Vec<hir::Stmt>,
@@ -344,9 +348,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub concat_trials: u32,
     pub concat_marks: expr::concat_hint::ConcatMarks,
     /// Whether a `catch` body (by span, with the enclosing locals it names as they read) takes
-    /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
+    /// Node's `TypeError` (`expr::catch_any`), by the type its variable would have: decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
-    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>, TyId), Option<TyId>>,
     /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
     /// the spans of those found.
     pub rethrow_types: FxHashMap<Span, TyId>,
@@ -387,6 +391,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The compound assignment or update being checked has an asserted target
     /// (`crate::asserted_targets`), until its read uses the mark (`expr/asserted_rmw.rs`).
     pub asserted_target: bool,
+    /// The keys `"k" in x` found in an `object` (`Fact::HasKey`).
+    pub known_keys: Vec<String>,
     /// The call about to be checked is of a host or C function: its buffer parameters take
     /// views too (`system_args.rs`).
     pub system_args: bool,
@@ -400,9 +406,17 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The `any` being converted is an object literal with accessors, which its object type views
+    /// (`object_view_cast.rs`): no copy of it is made, so a `Partial<I>` takes it too.
+    pub literal_view: bool,
     /// The keys the spread being checked leaves out, those an object pattern took before its
     /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
     pub rest_taken: Vec<String>,
+    /// The source of the spread just read, where its type has no field for the plan to name it by
+    /// but its objects may keep other keys (`FnCx::plan_sources`).
+    pub fieldless_source: Option<hir::Expr>,
+    /// The literal being checked is such a `...rest`: it leaves fields out on purpose.
+    pub making_rest: bool,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -507,6 +521,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A conditional in a branch of another, whose expected type is only what the other branch is:
     /// it may have another (`expr/ternary.rs`).
     pub soft_cond: Option<Span>,
+    /// A conditional returned from an async function, and the function's result: its branches are
+    /// returned too (`FnCx::async_returned`).
+    returned_cond: Option<(Span, TyId)>,
     /// Checking code under a condition that is `false` while compiling (`false && e`, `true ||
     /// e`, a branch of `false ? a : b` or `if (false)`; a package's `define`, `__DEV__: "false"`,
     /// makes one): it never runs, so what only its compiled code would refuse ("cannot tell")
@@ -616,6 +633,9 @@ impl<'a, 'm> FnCx<'a, 'm> {
             owner: None,
             body_def: None,
             moves: Default::default(),
+            handed_over: Default::default(),
+            fractions: Default::default(),
+            inside: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
@@ -632,6 +652,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             kept_arms: None,
             kept_plain_arms: false,
             soft_cond: None,
+            returned_cond: None,
             dead: 0,
             in_as_const: false,
             fresh_call: false,
@@ -651,6 +672,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             promise_callback: false,
             literal_slot: None,
             method_this: None,
+            receiver_copy: false,
             call_temps: vec![],
             array_form_trial: None,
             defining: false,
@@ -697,12 +719,16 @@ impl<'a, 'm> FnCx<'a, 'm> {
             weak_key_args: false,
             species_ctor: false,
             asserted_target: false,
+            known_keys: vec![],
             system_args: false,
             c_args: expr::CCall::No,
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            literal_view: false,
             rest_taken: vec![],
+            fieldless_source: None,
+            making_rest: false,
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,
@@ -758,18 +784,5 @@ impl<'a, 'm> FnCx<'a, 'm> {
             printed_arg: None,
             tested_nullish: None,
         }
-    }
-
-    pub fn mk(&self, kind: hir::ExprKind, ty: TyId, span: Span) -> hir::Expr {
-        hir::Expr { kind, ty, span }
-    }
-
-    /// Error-typed placeholder expression.
-    pub fn error_expr(&self, span: Span) -> hir::Expr {
-        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.error, span)
-    }
-
-    pub fn unit_expr(&self, span: Span) -> hir::Expr {
-        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.unit, span)
     }
 }

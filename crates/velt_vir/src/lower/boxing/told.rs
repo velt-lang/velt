@@ -58,6 +58,7 @@ impl Facts {
             weak_object
             dyn_types
             dyn_held
+            fns_asked
             object_types
             object_from_dyn
             dyn_to_any

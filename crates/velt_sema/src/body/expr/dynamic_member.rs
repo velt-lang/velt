@@ -23,8 +23,13 @@ impl FnCx<'_, '_> {
     /// (`lazy_std::called_by_name`: the `any` hooks, `Proxy` and `Reflect`, the prelude, ...)
     /// don't count, but their test files do: their dynamic operations run for an operation of
     /// the program's own code on an `any`, which counts there (`proxy.rs`, `any_text.rs`).
+    /// Nor does the module whose reads only a program with an own `toJSON` runs, which counts when
+    /// that is found (`lazy_std::OWN_JSON_MODULE`).
     pub(crate) fn note_dyn_members(&mut self) {
         let m = &self.cx.modules[self.module];
+        if m.path == crate::body::lazy_std::OWN_JSON_MODULE {
+            return;
+        }
         let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
         if !m.is_std || !by_name {
             self.cx.note_dyn_members(self.body_def);
@@ -375,8 +380,7 @@ impl FnCx<'_, '_> {
                         let sep = ty::Any::of(sep.clone());
                         hooks::any_join_method(ty::Any::of(v.clone()), sep, site)
                     }
-                    // No argument written is not `undefined` written: another value's own
-                    // `join` gets none (#3812).
+                    // None written is not `undefined`: another value's own `join` gets none (#3812).
                     None => hooks::any_join_none(ty::Any::of(v.clone()), site),
                 };
                 lw.text_helper_call(call, span)
@@ -393,14 +397,14 @@ impl FnCx<'_, '_> {
         if user && prop.name == "apply" && self.apply_reads_list(args) {
             return Ok(self.any_apply_method(recv, key, text, args, any, span));
         }
-        let outer = self.any_callback;
-        let was = std::mem::replace(&mut self.overload_any.callbacks, overloaded);
+        let (outer, was) = (self.any_callback, self.overload_any.callbacks);
+        self.overload_any.callbacks = overloaded;
         let boxed = self.dynamic_args(args, any, typed_callbacks);
-        self.overload_any.callbacks = was;
-        self.any_callback = outer;
+        (self.any_callback, self.overload_any.callbacks) = (outer, was);
         let Some(boxed) = boxed else {
             return Ok(self.error_expr(span));
         };
+        let (recv, boxed, stmts) = self.range_checked(recv, (&prop.name, args), boxed, span);
         self.note_any_call();
         let call = move |s: &mut Self, recv, boxed: Vec<hir::Expr>| {
             let mut all = vec![recv, key, text];
@@ -410,7 +414,8 @@ impl FnCx<'_, '_> {
         if promise_member {
             return Ok(self.promise_member_call(recv, &prop.name, boxed, any, span, call));
         }
-        Ok(call(self, recv, boxed))
+        let h = call(self, recv, boxed);
+        Ok(self.with_temps_value(stmts, h))
     }
 
     /// Is `recv` read out of a `catch` variable that calls through `any` may have made an `any`

@@ -1,0 +1,11 @@
+finally
+finally
+finally
+caught TypeError: the value is not a number (it is a string) caught TypeError: the value is not a number (it is a string) written [ 1, 2, 3 ]
+finally
+finally
+caught TypeError: the value is not a string (it is a number) written [ 'b' ]
+caught written caught { a: 1, b: 2 }
+the value is not a number (it is a string) { n: 1 }
+500 998
+caught TypeError: the value is not a number (it is a string) caught TypeError: the number written through `any` doesn't fit the type i32 written 7

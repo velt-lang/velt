@@ -9,18 +9,23 @@ import {
   hasSources,
   IndexEntry,
   Manifest,
+  NATIVE_LIBRARIES_FILE,
+  nativeLibrariesJson,
   normalizedName,
   PackageIndex,
+  publishPathProblem,
   sortedKeys,
   Version,
 } from "registry-core";
+import { utf8Encode } from "velt/encoding";
 import { join } from "velt/path";
 import { checksumOf, listFiles, pack, readFiles } from "../cache/contents";
 import { isFile } from "../files/kind";
 import { placeFiles } from "../files/place";
 import { isWorkspace, requirementOf } from "../manifest/dependencies";
-import { manifestAt } from "../manifest/manifest_at";
+import { ownManifestAt } from "../manifest/manifest_at";
 import { checkBundle, checkHasLibraries, metaOf, readBundle } from "../native/bundle";
+import { releaseLibraries } from "../native/release";
 import { VpmError } from "../vpm_error";
 import { Locations } from "./locations";
 import { readIndex, writeIndex } from "./client";
@@ -91,9 +96,14 @@ function checkComplete(manifest: Manifest, bundles: Bundles): void throws VpmErr
     return;
   }
   const name = manifest.name;
-  if (targets.length == 0) {
+  if (manifest.native?.prebuilt != null) {
+    // Its release has them; the ones given are compared with those (`releaseLibraries`).
+    return;
+  }
+  // Without targets the package goes out as sources, which whoever installs it builds.
+  if (targets.length == 0 && bundles.size > 0) {
     throw new VpmError(
-      `cannot publish \`${name}\`: \`native.targets\` is empty (list the targets to publish prebuilt libraries for)`,
+      `cannot publish \`${name}\` with native libraries: package.velt has no \`native.targets\` (list the targets they are for)`,
     );
   }
   const missing = targets.filter((t: string): bool => !bundles.has(t));
@@ -156,18 +166,22 @@ function checkNameIsFree(root: string, name: string): void throws VpmError {
   }
 }
 
-/** Publishes the package itself; its libraries are added afterwards. */
+/**
+ * Publishes the package itself. `built` are its libraries as they were built: the registry's are added
+ * afterwards, and a release's must be the same.
+ */
 async function publishFiles(
   root: string,
   loc: Locations,
   manifest: Manifest,
+  built: CheckedBundle[],
 ): Promise<IndexEntry> throws VpmError {
   if (loc.remote != null) {
-    return await publishUnlocked(root, loc, manifest);
+    return await publishUnlocked(root, loc, manifest, built);
   }
   const lock = await lockRegistry(loc.registry);
   try {
-    return await publishUnlocked(root, loc, manifest);
+    return await publishUnlocked(root, loc, manifest, built);
   } finally {
     lock.release();
   }
@@ -178,6 +192,7 @@ async function publishUnlocked(
   root: string,
   loc: Locations,
   manifest: Manifest,
+  built: CheckedBundle[],
 ): Promise<IndexEntry> throws VpmError {
   const name = manifest.name;
   const version = parsedVersion(manifest);
@@ -191,8 +206,30 @@ async function publishUnlocked(
       `\`${name}\` ${version.toString()} is already published (bump \`version\` in package.velt)`,
     );
   }
-  // Read once, so what is hashed is what is published.
-  const files = readFiles(root, listFiles(root));
+  // Read once, so what is hashed is what is published. The checksums are this publish's own.
+  const files = readFiles(
+    root,
+    listFiles(root).filter((path: string): bool => path != NATIVE_LIBRARIES_FILE),
+  );
+  const release = manifest.native?.prebuilt ?? null;
+  if (release != null) {
+    const libraries = await releaseLibraries(loc, manifest, version, release);
+    for (const { target, checksum } of built) {
+      const released = libraries.get(target)?.checksum;
+      if (released != checksum) {
+        throw new VpmError(
+          `cannot publish \`${name}\`: the release's library for ${target} is not the one built here (${released ?? "none"}, and ${checksum})`,
+        );
+      }
+    }
+    const text = nativeLibrariesJson(libraries);
+    files.push({ path: NATIVE_LIBRARIES_FILE, bytes: utf8Encode(text) });
+    files.sort((a: ArchiveEntry, b: ArchiveEntry): number => compareUtf8(a.path, b.path));
+  }
+  const refused = publishPathProblem(files);
+  if (refused != null) {
+    throw new VpmError(`cannot publish \`${name}\`: ${refused}`);
+  }
   const entry = new IndexEntry(version.toString(), checksumOf(files));
   entry.description = manifest.description;
   entry.keywords = [...manifest.keywords];
@@ -296,15 +333,25 @@ export async function publish(
   loc: Locations,
   bundles: Bundles = new Map(),
 ): Promise<IndexEntry> throws VpmError {
-  const manifest = manifestAt(root);
+  const manifest = ownManifestAt(root);
   checkPublic(manifest);
   checkRegistryName(manifest.name);
   const to = loc.forPackage(root, manifest).forName(manifest.name);
   const checked = checkBundles(manifest, bundles);
   checkComplete(manifest, bundles);
-  const entry = await publishFiles(root, to, manifest);
+  const entry = await publishFiles(root, to, manifest, checked);
+  if (manifest.native?.prebuilt != null) {
+    return entry;
+  }
   for (const bundle of checked) {
-    await addBundle(to, manifest.name, entry.version, bundle);
+    try {
+      await addBundle(to, manifest.name, entry.version, bundle);
+    } catch (e) {
+      // For good: only its libraries can still be added.
+      throw new VpmError(
+        `${e.message}\n\`${manifest.name}\` ${entry.version} is published, but not its native library for ${bundle.target}: add what is missing with \`velt publish --native-only\``,
+      );
+    }
     entry.native.set(bundle.target, bundle.checksum);
   }
   return entry;
@@ -319,12 +366,17 @@ export async function addNative(
   loc: Locations,
   bundles: Bundles,
 ): Promise<IndexEntry> throws VpmError {
-  const manifest = manifestAt(root);
+  const manifest = ownManifestAt(root);
   checkPublic(manifest);
   const to = loc.forPackage(root, manifest).forName(manifest.name);
   const name = manifest.name;
   if (promisedTargets(manifest) == null) {
     throw new VpmError(`package \`${name}\` has no \`native\` in package.velt`);
+  }
+  if (manifest.native?.prebuilt != null) {
+    throw new VpmError(
+      `\`${name}\` has its native libraries in its release, whose checksums are published with a version: another target needs a new version`,
+    );
   }
   const version = parsedVersion(manifest).toString();
   for (const bundle of checkBundles(manifest, bundles)) {

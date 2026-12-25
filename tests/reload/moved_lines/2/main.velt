@@ -1,0 +1,26 @@
+// An edit that moves the lines of `main` leaves it running: the places in the source its messages
+// name move with the edit, and the program keeps its state.
+import { serve } from "http-server";
+
+let mark = "new";
+
+function name(): string {
+  const n = "two";
+
+  // Lines more than the version before.
+
+  return n;
+}
+
+async function main() {
+  const xs: i32[] = [1, 2, 3];
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    if (new URL(req.url).pathname == "/mark") {
+      mark = "kept";
+    }
+    return new Response(`${name()} ${mark} ${xs[(mark.length % 3) as usize]}`);
+  });
+  console.log(`listening on ${server.port}`);
+  const first = xs[(server.port % 3) as usize];
+  await sleep(1000000000 / (first / first) as i64);
+}

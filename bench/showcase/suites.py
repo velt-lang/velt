@@ -146,7 +146,9 @@ GAME_THREADS = {
         ("js", "main"): MT if p in _JS_WORKERS else ST, ("js", "main_st"): ST}
     for p in _GAME_MT + ["n-body", "pidigits"]
 }
-GAME_THREADS["binary-trees"].update({("rust", "binary-trees_box"): ST, ("velt", "main_arena"): ST})
+GAME_THREADS["binary-trees"].update({("rust", "binary-trees_box"): ST, ("velt", "main_arena"): ST,
+                                    ("velt", "main_arena_mt"): MT})
+GAME_THREADS["mandelbrot"].update({("velt", "main_opt_mt"): MT})
 GAME_THREADS["pidigits"].update({("rust", "pidigits_limbs"): ST, ("velt", "main_limbs"): ST})
 
 
@@ -348,13 +350,13 @@ def json_benchmarks(ctx):
     return benches
 
 
-# ---- SQLite (bench/db sqlite, bench/sqlite) ----
+# ---- SQLite (velt-lang/db: bench/db sqlite, bench/sqlite) ----
 
 def sqlite_benchmarks(ctx):
     out = os.path.join(ctx.out, "sqlite")
     os.makedirs(out, exist_ok=True)
     benches = []
-    db = os.path.join(ctx.bench, "db")
+    db = os.path.join(ctx.db_bench, "db")
     target = os.path.join(out, "db-rust-target")
     rerr = cargo(ctx, "db rusqlite", os.path.join(db, "rust"), target)
     velt = os.path.join(out, "db-sqlite")
@@ -375,7 +377,7 @@ def sqlite_benchmarks(ctx):
                   impl("Bun bun:sqlite", "bun", [ctx.bun or "bun", bun_file, *quick],
                        None if ctx.bun else "bun not found", threads=ST)],
     })
-    rows = os.path.join(ctx.bench, "sqlite")
+    rows = os.path.join(ctx.db_bench, "sqlite")
     rtarget = os.path.join(out, "rows-rust-target")
     rrerr = cargo(ctx, "sqlite rows rusqlite + serde_json", os.path.join(rows, "rust"), rtarget)
     rvelt = os.path.join(out, "rows")

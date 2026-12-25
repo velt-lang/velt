@@ -13,7 +13,8 @@
 //! - no program code is in what it runs: no call through an interface, an override, a function
 //!   value or `any`, no iterator but an array's, a string's or a map's, no `await` of a value (a
 //!   closed function's); nothing a value of its parameters holds is code of the program, and it
-//!   starts no task (a skipping one's);
+//!   starts no task and calls no function generated for the types it is called with (a skipping
+//!   one's);
 //! - everything it calls is closed as well, and a class whose methods it calls is extended by no
 //!   class of the program (asked per program, [`apply`]);
 //! - what it calls is in modules its own module imports or every program loads, so a check that has
@@ -31,7 +32,9 @@
 //! changes nothing of std ([`apply::install`]), and only when every std module the check has is
 //! the one the table was made from, by the hash of its contents. The driver compares them, those
 //! demanded during the check too: one that differs is refused there, loaded up front, and the
-//! check starts again without the table. The modules beyond them are compared as files, only for a
+//! check starts again without the table. The hooks a construct needs are lowering's to call, so
+//! such a check demands none whose module, with all it imports, is the table's still
+//! ([`apply::unneeded`]). The modules beyond them are compared as files, only for a
 //! program with much of std (reading them costs a small one more than the bodies); one that
 //! differs leaves the rest of the table in use. Anything else (no table, a damaged one, another
 //! compiler's, an edited std) is a check that looks at every body, never an error. A build checks
@@ -43,7 +46,10 @@ mod make;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use apply::{install, leave_out, modes, plan, refuse_proxy, skips, Applied};
+pub(crate) use apply::{
+    gives_new, in_use, install, keeps_this, leave_out, modes, plan, refuse_proxy, skips, unneeded,
+    unseen, Applied,
+};
 pub use file::{Made, StdKnown};
 pub(crate) use make::make;
 pub use make::take_made;

@@ -15,10 +15,14 @@ pub(crate) fn analyze(
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return None;
     }
+    if cx.objects.endless {
+        return None;
+    }
     // A check that keeps itself keeps this point too, once the generated code is checked: a
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
     if cx.body_records.is_some() {
+        before_generated(cx);
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.
         cx.kept_demand = cx.gen.binding.last_found.clone();
@@ -73,7 +77,7 @@ pub(crate) fn error_count(cx: &ctx::Ctx) -> usize {
 /// throws inferred and moves checked ([`analyze_after_bodies`]).
 pub(crate) fn analyze_bodies(cx: &mut ctx::Ctx) {
     check_definitions(cx);
-    if crate::field_inference::starts_over(cx) || cx.load_refused() {
+    if crate::field_inference::starts_over(cx) || cx.load_refused() || cx.objects.endless {
         return;
     }
     analyze_after_bodies(cx);
@@ -102,15 +106,31 @@ fn check_definitions(cx: &mut ctx::Ctx) {
         return;
     }
     timings::pass("body::check_bodies", || body::check_bodies(cx));
+    crate::field_inference::converted_partials(cx);
 }
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
+    before_generated(cx);
+    generated_phase(cx);
+    analyze_after_phase(cx);
+}
+
+/// What the checked bodies make of the program that generated code reads: the implementations a
+/// wider bound implies, the entries of generic methods called through `any`, and the key orders.
+/// Kept with the check: a reload asks whether an edit changes the last two
+/// ([`before_generated_differs`]), and makes the first again (`analyze_after_phase`).
+fn before_generated(cx: &mut ctx::Ctx) {
+    cx.make_implied();
     crate::any_defaults::method_calls::generic_entries(cx);
     // Before generated code reads the key orders.
     key_order_writes::note_dynamic_writes(cx);
-    generated_phase(cx);
-    analyze_after_phase(cx);
+}
+
+/// Would [`before_generated`] make something else of the bodies as they are now?
+pub(crate) fn before_generated_differs(cx: &mut ctx::Ctx) -> bool {
+    crate::any_defaults::method_calls::called(cx) != cx.any_called_methods
+        || key_order_writes::dynamic_orders(cx) != cx.dynamic_orders
 }
 
 /// The generated code collected, checked and bound ([`generated::phase`]).
@@ -143,6 +163,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     timings::pass("make_dynamic_impls", || {
         body::expr::dynamic_fn_views::make_dynamic_impls(cx)
     });
+    cx.make_implied();
     // Every implementation exists now: those of interfaces whose methods are written get their
     // method setters (`iface_method_writes`).
     cx.finish_method_setters();
@@ -191,12 +212,13 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     generated::bind::fix_modes(cx);
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
-    timings::pass("ownership_passes", || ownership_passes(cx));
+    cx.body_errors = crate::rounds::plain_errors(&cx.diags);
+    let sites = timings::pass("ownership_passes", || ownership_passes(cx));
     if cx.fn_sites.again() {
         return;
     }
     ownership::sync_hidden_entries(cx);
-    cx.borrow_pass_errors = error_count(cx) > before;
+    cx.borrow_pass_errors = error_count(cx) > before + cx.throws_errors;
     kept_consts::keep_readers(cx);
     // After `ownership_passes`: the JSON pass records the types `JSON.stringify` writes.
     // Conversions are all made: a check below widens no layout (`collect::extended_layouts`).
@@ -204,7 +226,10 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     layout_merge::check_looks(cx);
     timings::pass("object_copies::check", || object_copies::check(cx));
     cx.copies_checked = true;
-    timings::pass("fn_hiding::check", || crate::fn_hiding::check(cx));
+    timings::pass("fn_hiding::check", || {
+        let sites = sites.map(|(uses, defs)| fn_hiding::Sites::found(cx, uses, defs));
+        fn_hiding::check(cx, sites.unwrap_or_default())
+    });
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
     timings::pass("gpu::check", || crate::gpu::check(cx));
     cx.module_slots = module_state::order(cx);
@@ -215,8 +240,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
 }
 
 /// The passes from `demote_local_closures` on: the ones whose errors may come from a held
-/// closure or `const me = this` borrowing ([`retry_sharing`]).
-fn ownership_passes(cx: &mut ctx::Ctx) {
+/// closure or `const me = this` borrowing ([`retry_sharing`]). The instantiation sites it found, and
+/// how many definitions there were then; `None` when the program is checked again anyway.
+fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::Uses)>, usize)> {
     timings::pass("ownership::demote_local_closures", || {
         ownership::demote_local_closures(cx)
     });
@@ -227,11 +253,15 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("ownership::check_crossing_changes", || {
         ownership::check_crossing_changes(cx)
     });
+    let before = error_count(cx);
     timings::pass("throws::infer_all", || throws::infer_all(cx));
+    // What throws doesn't depend on what a closure borrows: another check that shares reports
+    // the same.
+    cx.throws_errors = error_count(cx) - before;
     // The program is checked again with the error types of function types written without
     // `throws` that this check found (`throws::fn_types`): the rest would be redone.
     if cx.fn_sites.again() {
-        return;
+        return None;
     }
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
     crate::error_message::check_throws(cx);
@@ -239,6 +269,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     let uses = timings::pass("record_keys::check_instantiations", || {
         record_keys::check_instantiations(cx)
     });
+    let defs = cx.defs.len();
     timings::pass("json::check_json_types", || json::check_json_types(cx));
     timings::pass("struct_tuples::check_instantiations", || {
         struct_tuples::check_instantiations(cx);
@@ -269,6 +300,9 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("ownership::check_boundaries", || {
         ownership::check_boundaries(cx)
     });
+    timings::pass("ownership::check_spawned_changes", || {
+        ownership::check_spawned_changes(cx)
+    });
     let weak = timings::pass("ownership::check_locked", || ownership::check_locked(cx));
     timings::pass("ownership::record_changed_captures", || {
         ownership::record_changed_captures(cx)
@@ -279,4 +313,5 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("weak_threads::check", || {
         crate::body::lazy_std::program_walk(cx, |cx| weak_threads::check(cx, weak))
     });
+    Some((uses, defs))
 }

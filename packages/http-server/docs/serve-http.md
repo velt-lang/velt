@@ -106,6 +106,14 @@ serves each connection; requests on one connection are answered in order.
 - A handler that throws gets a 500 (the error is printed to stderr); one that returns without
   sending gets an empty 200. A handler that throws because the client went away while its
   response was being written (a streamed one) is not logged: nothing can be sent.
+- A write to a stream (`stream()`, `sse()`) whose client went away throws `ClientGoneError`
+  (velt/net/http): the loop that writes ends, its `finally` runs. So does a read of a request's body
+  whose client left before its end, did not send it in time, or sent what is no body. In a task the
+  handler spawned the error ends only that task, without a report, and so does `BodyTooLarge`; any
+  other one nobody catches there ends the program.
+- A stream may be written by a task the handler spawned (`spawn(work(await res.stream()))`), over
+  HTTP/1.1 and HTTP/2, until the handler returns, which ends the body: await the task, or
+  `res.signal()`. A write after that throws, wherever it is.
 - A handler that panics gets a 500 as well (its message was printed when it panicked), or, when
   its response is already streaming, a closed connection (HTTP/2: a reset stream); the server
   keeps serving. See `serve` in the README for what a panic leaves behind.
@@ -128,7 +136,8 @@ the middle of a request answers it first).
 
 ## `HttpRequest`
 
-Valid while the handler runs: the server reads the next request into the same buffer. The body
+Valid while the handler runs. One that a program keeps longer stays its own request's: its head can
+still be read, its body is over. The body
 is framed by `Content-Length` or `Transfer-Encoding: chunked` (decoded; extensions and trailers
 are skipped); an HTTP/1.1 client that sent `Expect: 100-continue` and waits with its body gets
 `100 Continue` when the handler first reads it, ahead of a response it wrote before reading. A
@@ -150,6 +159,9 @@ HTTP/1.0 request's expectation is ignored.
 - `body(): Promise<u8[]>`, `bodyText(): Promise<string>` (UTF-8, invalid bytes as U+FFFD): the
   whole body (what `read()` has not taken), up to `maxBodySize` (`BodyTooLarge` beyond it):
   `res.send(await req.bodyText())`.
+  A task the handler spawned may read the body as well (`spawn(save(req))`), until the handler
+  returns: a read after that fails with `ECANCELED`, and the connection closes after the response if
+  the task was in the middle of the body.
 - `bodyRead(): bool`: the body was read to its end, or there is none.
 - `keepAlive: bool`: the connection stays open after the response: HTTP/1.1 unless `close` is
   among the `Connection` tokens (`keep-alive, close` closes), HTTP/1.0 with `keep-alive` (the

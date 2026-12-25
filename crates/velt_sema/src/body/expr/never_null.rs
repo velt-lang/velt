@@ -60,6 +60,17 @@ impl FnCx<'_, '_> {
         let ty = s.ty;
         let tested = self.tested_nullish == Some(span);
         if let Some((stmts, cond, read)) = self.element_test(lhs) {
+            // `(xs[i] ?? xs[j]) || d` (`past_end`).
+            let ty = match self.value_asked(rhs)
+                && !self
+                    .cx
+                    .ty
+                    .nothing_of(ty)
+                    .is_some_and(hir::Nothing::has_undefined)
+            {
+                true => self.cx.ty.option_of(ty, hir::Nothing::Undefined),
+                false => ty,
+            };
             let ast = mk(
                 E::Cond {
                     cond: Box::new(cond),
@@ -347,6 +358,10 @@ impl FnCx<'_, '_> {
         if !self.cx.ty.is_numeric(key) || !self.reads_past_end(bounded) {
             return None;
         }
+        // The value tells of `s[1.5]`, not the bounds (`missing_untested`).
+        if bounded == self.cx.ty.str_ && self.may_be_fraction(index) {
+            return None;
+        }
         let mut stmts = vec![];
         let arr = if is_path(&base) {
             (**object).clone()
@@ -391,11 +406,12 @@ impl FnCx<'_, '_> {
             },
             sp,
         );
-        let mut cond = bin(
-            B::And,
-            bin(B::GtEq, k.clone(), zero),
-            bin(B::Lt, k.clone(), len),
-        );
+        let below = bin(B::Lt, k.clone(), len);
+        // A number written out has no sign, and a graphics card no `f64` to compare two of them in.
+        let mut cond = match &k.kind {
+            E::Lit(ast::Lit::Int { .. }) => below,
+            _ => bin(B::And, bin(B::GtEq, k.clone(), zero), below),
+        };
         // A match's group that did not take part reads `undefined` too (std's `RegExpMatch`,
         // whose `m[k]` is "" there): `… && a.group(k as usize) != null`.
         if self.is_regexp_match(base.ty) {
