@@ -121,22 +121,43 @@ fn a_literal_the_compiler_reads_is_no_literal_edit() {
     }
 }
 
-/// `gpuCode` gives a text made of the bodies of a `@gpu` function and of those it calls: a literal
-/// edited in either is in that text too.
-#[test]
-fn a_literal_in_gpu_code_is_no_literal_edit() {
-    let src = "import { gpu, gpuCode, index } from \"velt/gpu\";
+/// A program whose `@gpu` function calls one function by its name and one a constant holds.
+const SHADED: &str = "import { gpu, gpuCode, index } from \"velt/gpu\";
+const plus = (x: f32): f32 => less(x) + 1.25;
+function less(x: f32): f32 { return x - 0.25; }
 function twice(x: f32): f32 { return x * 1.5; }
 @gpu
-function shade(xs: f32[], @index i: u32): void { xs[i] = twice(xs[i]) + 2.5; }
-function main() { console.log(JSON.stringify(gpuCode(shade))); }
+function shade(xs: f32[], @index i: u32): void { xs[i] = twice(plus(xs[i])) + 2.5; }
+function title(): string { return \"dawn\"; }
+function code(): string { return JSON.stringify(gpuCode(shade)); }
+function main() { console.log(title(), 10, code()); }
 ";
-    // Of the same length, so that nothing after them moves; the last one is back at the start.
+
+/// `gpuCode` gives a text made of the bodies of a `@gpu` function and of those it calls: a literal
+/// edited in one of these is in that text too. Each edit has the same length, so that nothing
+/// after it moves.
+#[test]
+fn a_literal_in_a_gpu_function_is_no_literal_edit() {
+    let edits = [("+ 2.5", "+ 7.5"), ("+ 7.5", "+ 2.5")];
+    assert_eq!(taken(SHADED, &edits), vec![false; edits.len()]);
+}
+
+#[test]
+fn a_literal_in_what_a_gpu_function_calls_is_no_literal_edit() {
+    for (from, to) in [("* 1.5", "* 3.5"), ("- 0.25", "- 0.75")] {
+        assert_eq!(taken(SHADED, &[(from, to), (to, from)]), [false; 2], "{to}");
+    }
+}
+
+/// The rest of such a program is as any other: an edit there is one of literals alone, also after
+/// one in the `@gpu` function.
+#[test]
+fn a_literal_beside_gpu_code_is_a_literal_edit() {
     let edits = [
+        ("\"dawn\"", "\"dusk\""),
         ("+ 2.5", "+ 7.5"),
-        ("* 1.5", "* 3.5"),
-        ("+ 7.5", "+ 2.5"),
-        ("* 3.5", "* 1.5"),
+        ("\"dusk\"", "\"noon\""),
+        ("), 10,", "), 2000,"),
     ];
-    assert_eq!(taken(src, &edits), vec![false; edits.len()]);
+    assert_eq!(taken(SHADED, &edits), [true, false, true, true]);
 }
