@@ -1,0 +1,16 @@
+// velt/gpu (internal): the power that graphics cards have, without what `Math.pow` has beside it.
+
+/**
+ * `x` to the power of `y`, for an `x` above 0, or 0 with a `y` above 0: the card's own `pow`, where
+ * `Math.pow` has more to do for a base below 0 and an exponent of 0, unless the compiler sees that they
+ * don't occur (`Math.pow(Math.max(x, 0), 5)`).
+ *
+ * On the processor an `x` below 0 stops the program. On a graphics card the result is then any number,
+ * and so it is for 0 to the power of 0, which is 1 here.
+ */
+export function pow(x: f32, y: f32): f32 {
+  if (x < 0) {
+    panic(`RangeError: pow of ${x}, which is below 0`);
+  }
+  return Math.pow(x, y);
+}

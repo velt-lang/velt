@@ -1,0 +1,3 @@
+thrown_in_settled_sent.velt:17:5: error: this closure modifies captured `t`, so it must stay on the task that created it
+thrown_in_settled_sent.velt:8:10: but it is thrown, which the field `reason` of a `{ status: "rejected", reason: any }` may hold, and that is passed here to a function that runs it on other threads
+thrown_in_settled_sent.velt:21:5: thrown here, and caught as a dynamic value

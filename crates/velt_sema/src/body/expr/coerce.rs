@@ -256,10 +256,6 @@ impl FnCx<'_, '_> {
         {
             return Ok(h);
         }
-        let h = match self.adapt_never(h, exp) {
-            Ok(h) => return Ok(h),
-            Err(h) => h,
-        };
         // Types equal but for their error-set variables (`throws::vars`).
         if self.cx.fn_sites.use_vars
             && (self.cx.unify_err_vars(h.ty, exp) || self.cx.unify_ctor_vars(h.ty, exp))
@@ -313,8 +309,8 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         // A function with properties as one whose call can't be made: the same object
-        // (`never_call`).
-        let h = match self.never_call_upcast(h, exp) {
+        // (`never_call`). So is an object literal with accessors as data (`object_view_cast`).
+        let h = match (self.never_call_upcast(h, exp)).or_else(|h| self.literal_as_data(h, exp)) {
             Ok(v) => return Ok(v),
             Err(h) => h,
         };
@@ -335,15 +331,15 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
         }
+        // Types that name themselves, one but for their names: the same value.
+        if self.cx.one_recursive(h.ty, exp) {
+            let span = h.span;
+            return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
+        }
         // Two forms of one anonymous object type (a generic shape at concrete arguments and the
         // written shape, crate::anon): the same values, so only the type changes.
-        if self.cx.canon(h.ty) == self.cx.canon(exp) {
-            let mut h = h;
-            h.ty = exp;
-            return Ok(h);
-        }
-        // `T & object` and `T` at a `T extends object` (crate::intersections).
-        if self.same_under_bounds(h.ty, exp) {
+        // So are `T & object` and `T` at a `T extends object` (crate::intersections).
+        if self.cx.canon(h.ty) == self.cx.canon(exp) || self.same_under_bounds(h.ty, exp) {
             let mut h = h;
             h.ty = exp;
             return Ok(h);

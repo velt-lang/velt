@@ -1,0 +1,133 @@
+// A combinator that is an element of another settles at its own reaction, one microtask before the
+// outer one's, also a `Promise.all` that cannot reject (#6292): the order beside a counter of
+// microtasks, and the winner of a race of combinators.
+const out: string[] = [];
+const log = (s: string): void => {
+  out.push(s);
+};
+
+async function one(n: number): Promise<number> {
+  await null;
+  return n;
+}
+
+const later = (n: number): Promise<number> => new Promise((r) => {
+  setTimeout(
+    () => {
+      r(n);
+    },
+    2,
+  );
+});
+const add = (l: number[]): number => l.reduce((a, b) => a + b, 0);
+
+// What `p` settles with, logged beside the counter that starts now.
+async function show(name: string, make: () => Promise<unknown>): Promise<void> {
+  void make().then((v) => {
+    log(`[${String(v)}]`);
+  });
+  let count = Promise.resolve(0);
+  for (let i = 1; i < 7; i++) {
+    count = count.then(() => {
+      log(String(i));
+      return i;
+    });
+  }
+  await new Promise<void>((r) => {
+    setTimeout(r, 1);
+  });
+  console.log(name, out.splice(0).join(" "));
+}
+
+async function main(): Promise<void> {
+  await show("all", () => Promise.all([Promise.resolve(1)]));
+  await show("all of all", () => Promise.all([Promise.all([Promise.resolve(1)])]));
+  await show(
+    "two each",
+    () => Promise.all([
+      Promise.all([Promise.resolve(1), Promise.resolve(2)]),
+      Promise.all([one(3)]),
+    ]),
+  );
+  await show("async", () => Promise.all([Promise.all([one(1)])]));
+  await show("three deep", () => Promise.all([Promise.all([Promise.all([Promise.resolve(1)])])]));
+  await show("held", () => {
+    const p = Promise.all([Promise.resolve(1)]);
+    return Promise.all([p]);
+  });
+  await show("in any", () => Promise.any([Promise.all([Promise.resolve(1)])]));
+  await show("in race", () => Promise.race([Promise.all([Promise.resolve(1)])]));
+  await show(
+    "late first",
+    () => Promise.all([
+      Promise.all([one(3).then((x) => x + 1), Promise.resolve(0).then((x) => x)]),
+    ]),
+  );
+  await show(
+    "settled",
+    () => Promise.allSettled([Promise.all([Promise.resolve(1)])]).then((l) => l.length),
+  );
+  // The shorter way wins, whatever comes first in the array.
+  await show(
+    "race of all",
+    () => Promise.race([
+      Promise.all([Promise.all([Promise.resolve(3)])]).then(() => 3),
+      Promise.all([Promise.resolve(1)]).then(() => 1),
+    ]),
+  );
+  await show(
+    "race of race",
+    () => Promise.race([
+      Promise.race([Promise.race([Promise.resolve(3)])]),
+      Promise.any([Promise.resolve(1)]),
+    ]),
+  );
+  await show(
+    "sums",
+    () => Promise.any([
+      Promise.all([Promise.race([one(1)]), Promise.all([one(2)]).then(add)]).then(add),
+      Promise.all([one(4)]).then(add),
+    ]),
+  );
+  console.log(await Promise.all([Promise.all([one(1), one(2)]), Promise.all([one(3)])]));
+
+  // A join that is held settles for everyone who waits for it, beside a combinator over it that
+  // settles first, and joins settle in the order they were made.
+  const all = (n: number): Promise<number[]> => Promise.all([one(n)]);
+  for (const over of ["race", "any", "all", "allSettled"]) {
+    const slow = Promise.all([later(3)]);
+    const list = [slow, Promise.all([one(1)])];
+    const outer: Promise<unknown> =
+      over === "race"
+        ? Promise.race(list)
+        : over === "any"
+          ? Promise.any(list)
+          : over === "all" ? Promise.all(list) : Promise.allSettled(list).then((l) => l.length);
+    const seen = slow.then((v) => {
+      log(`held ${String(v)}`);
+    });
+    const first = outer.then((v) => {
+      log(`outer ${String(v)}`);
+    });
+    log(`awaited ${String(await slow)}`);
+    await seen;
+    await first;
+    console.log(over, out.splice(0).join(", "));
+  }
+  const p = Promise.all([one(1)]);
+  const q = Promise.all([one(2)]);
+  console.log("made first", await Promise.race([q, p]), await q, await all(5));
+  const mixed = Promise.race([
+    Promise.all([Promise.resolve(15)]),
+    Promise.all([Promise.resolve(16), Promise.resolve("t")]),
+  ]);
+  console.log("a list and a tuple", await mixed);
+
+  // Two timers due together: all that follows from the first one comes before the second's.
+  const race = Promise.race([Promise.race([Promise.race([later(1)])]), Promise.race([later(2)])]);
+  console.log("timers, race", await race);
+  const deep = Promise.all([Promise.all([Promise.all([later(1)])])]).then(() => 1);
+  console.log("timers, all", await Promise.race([deep, Promise.all([later(2)]).then(add)]));
+}
+
+main();

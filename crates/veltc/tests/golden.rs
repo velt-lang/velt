@@ -64,6 +64,8 @@
 //!   together), and must print the same: for programs whose paths an environment switch selects
 //!   (`VELT_SIMD_DISABLE=sha`: `velt/simd`'s emulation and std's portable code on a CPU that has
 //!   the instructions, #1330; `VELT_THREADS=1 VELT_RESCUE=1`: one worker with the stall rescue).
+//! - A `// check:` line that asks for something else, or stands after the first 10 lines, fails the
+//!   golden: nothing would read it (`golden_checks::unread_checks`).
 //!
 //! - `VELT_GOLDEN_PASSED=<file>` passes a run by identity: a run whose key (what it builds, links
 //!   and runs with, `golden_skip`) the file lists is not built or run again; `VELT_GOLDEN_RECORD=
@@ -103,7 +105,8 @@ mod golden_sample;
 mod golden_skip;
 mod rc_stats;
 use golden_checks::{
-    alloc_report, heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks,
+    alloc_report, heap_block_limit, leak_allowance, leaked_blocks, too_many_blocks, unread_checks,
+    FIRST_LINES,
 };
 use golden_sample::{hook_objects, path_hash, release_backend};
 use golden_skip::Checked;
@@ -183,10 +186,17 @@ fn golden() {
     let files = shard(files);
 
     let strict = std::env::var("VELT_GOLDEN_STRICT").is_ok();
+    let mut failures = vec![];
     let mut skipped: Vec<String> = vec![];
     let mut runnable = vec![];
     for f in &files {
         let rel = f.strip_prefix(&root).unwrap().display().to_string();
+        let src = std::fs::read_to_string(f).unwrap_or_default();
+        failures.extend(
+            unread_checks(&src)
+                .into_iter()
+                .map(|e| format!("{rel}: {e}")),
+        );
         match (missing_required_env(f), missing_capability(f, &work)) {
             (Some(missing), _) => skipped.push(format!("{rel} (needs ${missing})")),
             (None, Some(missing)) => skipped.push(format!("{rel} (needs {missing})")),
@@ -222,7 +232,6 @@ fn golden() {
     let mut passed_keys = std::collections::BTreeSet::new();
     let mut by_identity = vec![];
     let results = results.into_iter().map(|(checked, _)| checked);
-    let mut failures = vec![];
     let mut pending_failures = 0;
     let mut known_failures = 0;
     for ((f, rel), checked) in runnable.iter().zip(results) {
@@ -648,7 +657,7 @@ fn env_line(file: &Path, prefix: &str) -> Option<EnvVar> {
     let src = std::fs::read_to_string(file).ok()?;
     let rest = src
         .lines()
-        .take(10)
+        .take(FIRST_LINES)
         .find_map(|l| l.trim().strip_prefix(prefix))?;
     let vars: EnvVar = (rest.split_whitespace())
         .filter_map(|kv| kv.split_once('='))

@@ -1,3 +1,4 @@
+// check: no leaks
 // Array methods called on a proxy of an array: Node's generic algorithms run with the proxy as
 // `this`, so every read, write, `in` and delete goes through the traps, in the order logged.
 function logging(log: string[]): ProxyHandler<any> {
@@ -51,4 +52,3 @@ run("splice past end", [1, 2], (p) => p.splice(5, 1, 3));
 // A handler without traps calls the method on the target.
 const q: any = new Proxy([1, 2], {});
 console.log(`${q.push(3)} ${q.pop()} ${q.length}`);
-// check: no leaks

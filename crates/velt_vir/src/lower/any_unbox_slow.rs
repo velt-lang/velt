@@ -318,6 +318,29 @@ impl FnLower<'_, '_> {
         self.switch_to(ok);
     }
 
+    /// Where the conversion's site takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), and the `any` at `p` holds one: that object, into `out`, and on to
+    /// `done`. Any other value goes on in the current block.
+    pub(super) fn any_string_fill(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        ty: TyId,
+        out: &Place,
+        done: BlockId,
+    ) {
+        if !std::mem::take(&mut self.string_site) {
+            return;
+        }
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
+        self.string_fill = true;
+        self.any_object_fill(p, (from, None), ty, out, done);
+        self.string_fill = false;
+        self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
+    }
+
     /// The slow path written out here (module docs).
     fn any_unbox_rest_here(&mut self, p: &Place, from: TyId, ty: TyId, out: &Place, done: BlockId) {
         let outer = self.cast_fail.drop.replace((p.clone(), from));

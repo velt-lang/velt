@@ -14,7 +14,14 @@
 //! 4. for a value that reaches an error in a way the walk does not see: with every `f32` of the
 //!    program kept, and each one joined with a number read as one; then without the reads, which
 //!    is how a program was checked before there were any;
-//! 5. with the mixed array literals `as const` as tuples, and what the first asks for.
+//! 5. with the mixed array literals `as const` whose values reach an error as tuples, and what the
+//!    first asks for; again for the errors those leave, then along the names of members; with every
+//!    one of the program; and without those that errors are about still, which didn't help;
+//! 6. as the first, and with the literal types of the tags that a test could tell a union apart by
+//!    (`tag_tests`), then of every tag of those names, then also with the tuples. These come last: a
+//!    tag of a literal type may be what another line of the program can't take.
+//!
+//! The errors reported where all of them leave some are the first check's.
 
 use velt_common::Span;
 
@@ -36,7 +43,14 @@ enum Step {
     Flow(Reach),
     All,
     AllAlone,
-    Tuples,
+    /// Along `Reach`, after so many checks that did.
+    Tuples(Reach, u32),
+    AllTuples,
+    FewerTuples,
+    /// With the tags that are tested, then with every one of a name tested (0, 1).
+    Tags(usize),
+    /// With every one of a name tested, and the tuples.
+    TagsAndTuples,
     Done,
 }
 
@@ -45,35 +59,50 @@ pub(crate) struct Retries {
     step: Step,
     /// What the first check's errors ask for.
     asked: Kept,
+    /// That and the tags tested; that and every tag of a name tested (`tag_tests`).
+    tags: [Kept; 2],
+    /// The `f32`s the first check's errors ask to read as numbers, or come from.
+    asked_numbers: Vec<Span>,
     numbers: Vec<Span>,
     /// The `f32`s joined with numbers that no error comes from.
     joined: Vec<Span>,
     /// The places that keep their `f32`s.
     places: Vec<Span>,
-    /// The program has a mixed array literal `as const`.
-    mixed: bool,
+    /// The mixed array literals `as const` that are tuples.
+    tuples: Vec<Span>,
+    /// With those that errors are still about (`Step::FewerTuples`), if there are any.
+    all_tuples: Vec<Span>,
+    /// A check with tags has been made.
+    tagged: bool,
 }
 
 /// Did the check that ended in `cx` note anything that a check after it could read otherwise?
 pub(crate) fn may_ask(cx: &Ctx) -> bool {
-    cx.objects.kept_literals.may_ask() || number_reads::noted(cx)
+    // Tags are asked for only among literals that could keep their types.
+    let tags = !cx.tag_tests.found().is_empty() && cx.objects.kept_literals.has_candidates();
+    tags || cx.objects.kept_literals.may_ask() || number_reads::noted(cx)
 }
+
+/// How many checks look for the array literals `as const` that are tuples along variables: an error
+/// may hide another behind it.
+const TUPLE_CHECKS: u32 = 4;
 
 impl Retries {
     /// The check to make after the one that ended in `cx`, with errors: its name, and what it
     /// assumes.
     pub(crate) fn next(&mut self, cx: &mut Ctx) -> Option<(&'static str, Kept)> {
-        self.mixed |= cx.objects.kept_literals.mixed;
+        let mixed = std::mem::take(&mut cx.objects.kept_literals.mixed);
         loop {
             match self.step {
                 Step::Asked => {
                     self.step = Step::OneMember;
-                    self.asked = super::asked(cx);
+                    (self.asked, self.tags) = super::asked(cx);
                     self.numbers = number_reads::found(cx);
                     self.joined = number_reads::joined(cx);
                     let more = sources(cx, &errors(cx), &self.joined, Reach::Members);
                     self.joined.retain(|s| !more.contains(s));
                     self.numbers.extend(more);
+                    self.asked_numbers = self.numbers.clone();
                     let asked = !self.asked.literals.is_empty()
                         || !self.asked.guards.is_empty()
                         || !self.asked.left_out.is_empty();
@@ -102,7 +131,7 @@ impl Retries {
                     }
                 }
                 Step::All => {
-                    self.step = Step::Tuples;
+                    self.step = Step::Tuples(Reach::Variables, 0);
                     let joined = !self.joined.is_empty();
                     self.numbers.append(&mut self.joined);
                     if self.places.is_empty() && number_reads::places(cx).is_empty() {
@@ -117,21 +146,87 @@ impl Retries {
                     return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
                 }
                 Step::AllAlone => {
-                    self.step = Step::Tuples;
+                    self.step = Step::Tuples(Reach::Variables, 0);
                     self.numbers.clear();
                     return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
                 }
-                Step::Tuples => {
+                Step::Tags(i) => {
+                    self.step = match i {
+                        0 => Step::Tags(1),
+                        _ => Step::TagsAndTuples,
+                    };
+                    let tags = std::mem::take(&mut self.tags[i]);
+                    if tags.literals.len() > self.asked.literals.len() {
+                        // The guards that the last check read, maybe not the first's (`one_member`).
+                        let guards = std::mem::take(&mut self.asked.guards);
+                        self.asked = Kept { guards, ..tags };
+                        self.numbers = self.asked_numbers.clone();
+                        self.tagged = true;
+                        return Some(("round: tags", self.kept(&[])));
+                    }
+                }
+                Step::TagsAndTuples => {
                     self.step = Step::Done;
-                    if self.mixed {
-                        let mut kept = self.kept(&[]);
-                        kept.tuples = true;
-                        return Some(("round: tuples as const", kept));
+                    // An error that a tag causes may be about a tuple too, which was left out for it.
+                    if !self.all_tuples.is_empty() {
+                        self.tuples = std::mem::take(&mut self.all_tuples);
+                    }
+                    if self.tagged && !self.tuples.is_empty() {
+                        return Some(self.with_tuples());
+                    }
+                }
+                Step::Tuples(reach, checks) => {
+                    let left = self.no_tuples_yet(&mixed);
+                    let more = sources(cx, &errors(cx), &left, reach);
+                    self.step = match reach {
+                        Reach::Variables if !more.is_empty() && checks < TUPLE_CHECKS => {
+                            Step::Tuples(reach, checks + 1)
+                        }
+                        Reach::Variables => Step::Tuples(Reach::Members, 0),
+                        Reach::Members => Step::AllTuples,
+                    };
+                    if !more.is_empty() {
+                        self.tuples.extend(more);
+                        return Some(self.with_tuples());
+                    }
+                }
+                Step::AllTuples => {
+                    self.step = Step::FewerTuples;
+                    let left = self.no_tuples_yet(&mixed);
+                    if !left.is_empty() {
+                        self.tuples.extend(left);
+                        return Some(self.with_tuples());
+                    }
+                }
+                Step::FewerTuples => {
+                    self.step = Step::Tags(0);
+                    let not = sources(cx, &errors(cx), &self.tuples, Reach::Variables);
+                    if !not.is_empty() {
+                        self.all_tuples = self.tuples.clone();
+                        self.tuples.retain(|s| !not.contains(s));
+                        return Some(self.with_tuples());
                     }
                 }
                 Step::Done => return None,
             }
         }
+    }
+
+    /// Those of the array literals `mixed` that are no tuples yet.
+    fn no_tuples_yet(&self, mixed: &[Span]) -> Vec<Span> {
+        let mut left: Vec<Span> = vec![];
+        for s in mixed {
+            if !self.tuples.contains(s) && !left.contains(s) {
+                left.push(*s);
+            }
+        }
+        left
+    }
+
+    fn with_tuples(&self) -> (&'static str, Kept) {
+        let mut kept = self.kept(&[]);
+        kept.tuples = self.tuples.clone();
+        ("round: tuples as const", kept)
     }
 
     fn kept(&self, places: &[Span]) -> Kept {
