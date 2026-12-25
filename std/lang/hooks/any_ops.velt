@@ -79,19 +79,10 @@ function anyApplyOther(f: any, list: any): any {
  * `"string"`, `"default"` or `"number"`; a primitive is its own, which the callers keep, so
  * this only borrows `v`): an object's `[Symbol.toPrimitive](hint)`, else its
  * `valueOf()` and `toString()` (`toString()` first for `"string"`), the first primitive one
- * returns kept as it is (a number stays a number). A `Date` takes `"default"` as `"string"`. Sema
- * writes the dispatch over the program's classes into this body (any_prim.rs); other values go
- * to `anyPrimitivePlain`.
+ * returns kept as it is (a number stays a number). Sema writes the dispatch over the program's
+ * classes into this body (any_prim.rs); other values go to `anyPrimitivePlain`.
  */
 export function anyPrimitive(v: any, hint: string, at: string): any {
-  // Only a program that makes a `Date` (its constructor notes the use) can hold one: this block
-  // is compiled, and live, only there, so `Date`'s zone names stay out of the others (#4204).
-  if (stdUsed("Date") && v instanceof Date) {
-    if (hint === "number") {
-      return (v as Date).getTime();
-    }
-    return (v as Date).toString();
-  }
   return anyToPrimitive(v, hint, at);
 }
 
@@ -111,13 +102,22 @@ export function anyPropertyKey(k: any, at: string): any {
 
 /**
  * `ToPrimitive(v, hint)` of an object that is no class instance with a `[Symbol.toPrimitive]`,
- * `valueOf()` or `toString()`: an array as its `join`, an object literal by its own `valueOf` /
- * `toString` in the hint's order, another object as `Object.prototype.toString` writes it. A
- * function's `ToPrimitive` is its source text, which a compiled function doesn't keep: `NaN`
- * stands for it where only its number counts (`"number"`, and `==`, which `"default"` is for
- * here, because the text is never a number or a boolean).
+ * `valueOf()` or `toString()`: a `Date` by its `valueOf()` for `"number"` and by its `toString()`
+ * otherwise, `"default"` too (a subclass may override both), an array as its `join`, an object
+ * literal by its own `valueOf` / `toString` in the hint's order, another object as
+ * `Object.prototype.toString` writes it. A function's `ToPrimitive` is its source text, which a
+ * compiled function doesn't keep: `NaN` stands for it where only its number counts (`"number"`,
+ * and `==`, which `"default"` is for here, because the text is never a number or a boolean).
  */
 export function anyPrimitivePlain(v: any, hint: string, at: string): any {
+  // Only a program that makes a `Date` (its constructor notes the use) can hold one: this block
+  // is compiled, and live, only there, so `Date`'s zone names stay out of the others (#4204).
+  if (stdUsed("Date") && v instanceof Date) {
+    if (hint === "number") {
+      return (v as Date).valueOf();
+    }
+    return (v as Date).toString();
+  }
   if (typeof v === "function") {
     if (hint === "string") {
       return anyText(v, at);

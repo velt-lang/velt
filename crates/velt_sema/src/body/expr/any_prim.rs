@@ -92,23 +92,24 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// The conversion of class `c`'s instances, if it has a method for it (a `Date` is the
-    /// prelude's own).
+    /// The conversion of class `c`'s instances, if it has a method for it (a `Date` without a
+    /// `[Symbol.toPrimitive]` of its class's is the prelude's, which calls its `valueOf()` or
+    /// `toString()`).
     fn prim_method(&mut self, c: DefId) -> Option<PrimMethod> {
         if self.cx.prelude_adt("Proxy") == Some(c) {
             // Only where the program has `Proxy` (`uses_proxy`: by units, a std body that asked
             // is checked again for a program whose answer differs, as std's unit has `Proxy`).
             return self.uses_proxy().then_some(PrimMethod::Proxy);
         }
-        let date = self.cx.prelude_adt("Date");
-        if date.is_some_and(|d| self.cx.class_extends(c, d)) {
-            return None;
-        }
         let n = self.cx.adt(c).map_or(0, |a| a.generics.len());
         let params: Vec<_> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();
         let to_primitive = self.callable_method(c, &params, "[Symbol.toPrimitive]");
         if let Some((_, arity)) = to_primitive.filter(|&(_, arity)| arity <= 1) {
             return Some(PrimMethod::ToPrimitive(arity == 1));
+        }
+        let date = self.cx.prelude_adt("Date");
+        if date.is_some_and(|d| self.cx.class_extends(c, d)) {
+            return None;
         }
         let mut method = |name: &str| {
             let (ret, arity) = self.callable_method(c, &params, name)?;

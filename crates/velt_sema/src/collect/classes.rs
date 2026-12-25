@@ -12,10 +12,10 @@ use velt_common::Diagnostic;
 use velt_syntax::ast;
 
 use super::abstracts::{self, implements_abstract};
+use super::default_forwarders::default_forwarder;
 use super::fill_defaults::{
     fill_key, fill_method, fill_positions, trailing_counts, Overrides, FILL,
 };
-use super::forwarders::{synth_method, Host, Target};
 use super::lookup::{lookup_method, Found};
 use super::short_overrides::{may_widen, plain, Takes};
 use crate::ctx::Ctx;
@@ -283,6 +283,8 @@ fn layout_vtable(
             vt.push(name, fwd);
         }
     }
+    let table = (&mut vt.entries[..], &vt.slots);
+    super::default_forwarders::conversions(cx, d, &self_args, table);
     fill_slots(cx, d, base_vt, overrides, &mut vt);
     mark_dispatched(cx, &vt.entries);
     let a = cx.adt_mut(d);
@@ -525,57 +527,6 @@ fn mark_dispatched(cx: &mut Ctx, entries: &[DefId]) {
     for def in own {
         cx.fix_modes(def);
     }
-}
-
-/// A class method of `d` forwarding to the interface default `name` it inherits (so the class
-/// vtable holds a class method), registered as `d`'s own method.
-fn default_forwarder(cx: &mut Ctx, d: DefId, self_args: &[TyId], name: &str) -> Option<DefId> {
-    let Some(Found::Default {
-        def,
-        iface,
-        iface_args,
-        implementor,
-    }) = lookup_method(cx, d, self_args, name)
-    else {
-        return None;
-    };
-    let m = cx
-        .iface(iface)?
-        .methods
-        .iter()
-        .find(|m| m.name == name)?
-        .clone();
-    let params = m
-        .params
-        .iter()
-        .map(|p| {
-            let mut p = p.clone();
-            p.ty = cx.subst(p.ty, &iface_args);
-            p
-        })
-        .collect();
-    let ret = cx.subst(m.ret, &iface_args);
-    let mut targs = iface_args;
-    targs.push(implementor);
-    let qual = cx.adt(d)?.qual_name.clone();
-    let host = Host::adt(cx, d);
-    let mut_this = m.mut_this;
-    let fwd = synth_method(
-        cx,
-        &host,
-        implementor,
-        format!("{qual}.{name}"),
-        params,
-        ret,
-        mut_this,
-        Target::Default(def, targs),
-    );
-    let r = MethodRef {
-        def: fwd,
-        is_static: false,
-    };
-    cx.adt_mut(d).methods.insert(name.to_string(), r);
-    Some(fwd)
 }
 
 /// May an override returning `this` (the class `own`) give the base method's result `base`:

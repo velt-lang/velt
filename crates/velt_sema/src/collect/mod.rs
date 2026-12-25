@@ -33,6 +33,7 @@ pub(crate) use constants::stored_from_start;
 pub(crate) mod covariant;
 mod ctor_defaults;
 mod declare;
+mod default_forwarders;
 mod default_snapshots;
 pub(crate) mod enum_values;
 mod export_walk;

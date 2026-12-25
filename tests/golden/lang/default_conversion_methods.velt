@@ -1,0 +1,106 @@
+// A class that takes its `toString()`, `toJSON()`, `valueOf()` or `[Symbol.toPrimitive]()` over from
+// an interface's default method converts by it, as by a method of its own: in a template, `String()`,
+// `join`, `JSON.stringify`, and arithmetic and comparisons through `any` (#6782).
+interface Texts {
+  toString(): string {
+    return `<${this.name()}>`;
+  }
+  toJSON(): string {
+    return `json ${this.name()}`;
+  }
+  name(): string;
+}
+
+class A implements Texts {
+  name(): string {
+    return "a";
+  }
+}
+
+class B extends A {
+  override name(): string {
+    return "b";
+  }
+}
+
+class Own extends A {
+  override toString(): string {
+    return "own";
+  }
+}
+
+class G<T> implements Texts {
+  constructor(public v: T) {}
+  name(): string {
+    return `g ${this.v}`;
+  }
+}
+
+const a = new A();
+console.log(a.toString(), `${a}`, String(a), "" + a, JSON.stringify(a), JSON.stringify({ a: [a] }));
+console.log(`${new B()}`, `${new Own()}`, `${new G(3)}`, [a, new B()].join());
+const held: any[] = [a, new B(), new Own(), new G("x")];
+for (const h of held) {
+  console.log(`${h}`, h + "!", JSON.stringify(h));
+}
+
+// Also where a base class has a `toString()`, which another class overrides or none does.
+class Word {
+  toString(): string {
+    return "word";
+  }
+}
+
+class Loud extends Word {
+  override toString(): string {
+    return "loud";
+  }
+}
+
+class Quiet extends Word implements Texts {
+  name(): string {
+    return "quiet";
+  }
+}
+
+class Plain {
+  toString(): string {
+    return "plain";
+  }
+}
+
+class Rich extends Plain implements Texts {
+  name(): string {
+    return "rich";
+  }
+}
+
+const words: Word[] = [new Word(), new Loud(), new Quiet()];
+console.log(words.join(), `${words[2]}`, words[2].toString());
+const rich = new Rich();
+console.log(`${rich}`, rich.toString(), JSON.stringify(rich));
+
+interface Counts {
+  n: number;
+  valueOf(): number {
+    return this.n;
+  }
+}
+
+class C implements Counts {
+  n = 4;
+}
+
+const c: any = new C();
+console.log(+c, c * 2, c > 3, c == 4, c + 1);
+
+interface Prims {
+  [Symbol.toPrimitive](hint: string): string | number {
+    return hint === "number" ? 7 : hint;
+  }
+}
+
+class P implements Prims {}
+
+const p: any = new P();
+console.log(+p, `${p}`, p + "", p - 1);
