@@ -74,7 +74,12 @@ impl FnCx<'_, '_> {
     }
 
     /// Notes the write of `value`, checked as `v`, to the member `target` names of an `any`.
-    pub(crate) fn note_loose_write(&mut self, target: &ast::Expr, value: &ast::Expr, v: &hir::Expr) {
+    pub(crate) fn note_loose_write(
+        &mut self,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        v: &hir::Expr,
+    ) {
         if self.cx.scopes[self.module].is_std {
             return;
         }
@@ -130,12 +135,18 @@ impl Ctx<'_> {
         self.loose_through_types(&named, &mut new);
         new.retain(|s| !assumed.loose.contains(s));
         assumed.loose.extend(&new);
-        assumed.loose.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
+        assumed
+            .loose
+            .sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
         !new.is_empty()
     }
 
     /// The properties written through a type their object is converted to (module docs).
-    fn loose_through_types(&mut self, named: &FxHashMap<&str, Vec<&Property>>, new: &mut Vec<Span>) {
+    fn loose_through_types(
+        &mut self,
+        named: &FxHashMap<&str, Vec<&Property>>,
+        new: &mut Vec<Span>,
+    ) {
         let writes = &self.object_impls.views.writes;
         let typed = (writes.iter()).any(|w| !w.2 && named.contains_key(w.1.as_str()));
         if !typed || !self.object_impls.views.asked() {
@@ -148,7 +159,13 @@ impl Ctx<'_> {
             told: Holders::default(),
         };
         let mut reached: FxHashMap<TyId, bool> = FxHashMap::default();
-        for Write { at, name, value, delete } in &uses.writes {
+        for Write {
+            at,
+            name,
+            value,
+            delete,
+        } in &uses.writes
+        {
             let (Some(at), Some(value), false) = (*at, *value, *delete) else {
                 continue;
             };
@@ -179,8 +196,7 @@ impl Ctx<'_> {
         let mut holders = Holders::default();
         let mut is = |cx: &mut Ctx, x: TyId| x == t || cx.one_type(x, t);
         let views = &self.object_impls.views;
-        views.generic
-            || (views.converted().into_iter()).any(|x| holders.holds(self, x, &mut is))
+        views.generic || (views.converted().into_iter()).any(|x| holders.holds(self, x, &mut is))
     }
 
     /// Does a property of type `have` hold a value of type `v` (`None`: `null` or `undefined`) as it

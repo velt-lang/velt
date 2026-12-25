@@ -200,7 +200,13 @@ fn run_from<'m>(
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
             } else if deleted || loose {
                 let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: properties deleted or given another type", held, &seeds, last, &views);
+                (cx, entry) = new_cx(
+                    "round: properties deleted or given another type",
+                    held,
+                    &seeds,
+                    last,
+                    &views,
+                );
             } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
                 // A conversion of an object with more fields, which can't be a view and would lose
                 // a write as a copy: it stops, without the member slots only it needed.

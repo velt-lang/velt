@@ -17,6 +17,7 @@
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
+use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::object_copies::{holders::Holders, holds_by, Seen};
@@ -145,7 +146,7 @@ impl Ctx<'_> {
 
     /// The pairs of `sources` and the types dynamic values are given to without a cast
     /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
-    /// none at a type with functions in it, and none where the program deletes a key, or writes one
+    /// none at a type with an instance of the program's classes in it, and none where the program deletes a key, or writes one
     /// the object lacks, through an `any` that may hold it (#5791). `held`: may a value of a type
     /// have become an `any`? The other types' places become places of a view (`Views::casts`).
     pub(crate) fn given_pairs(
@@ -214,11 +215,19 @@ impl Ctx<'_> {
         holds_by(self, t, &mut has, &mut FxHashSet::default())
     }
 
-    /// Has an object of type `t`, or one within it, code of its own: a class instance's methods and
-    /// accessors, a literal's accessors, an interface's, a function in a field? What it writes through `this`, and
-    /// what an accessor answers, a copy doesn't show. `own`: what is known of others.
+    /// Has an object of type `t`, or one within it, code of its own that a copy doesn't show: a class
+    /// instance's methods and accessors, a literal's accessors, an interface's, which write through
+    /// `this`? Not a function in a field, nor an object of std's (a `Map`, a `Date`): a copy holds
+    /// the same one. `own`: what is known of others.
     fn runs_own_code(&mut self, t: TyId, own: &mut Holders) -> bool {
-        own.holds(self, t, &mut |cx, x| cx.has_own_code(x))
+        own.holds(self, t, &mut |cx, x| {
+            let kept = match *cx.ty.kind(x) {
+                TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
+                TyKind::Adt(d, _) => std_def(cx, d),
+                _ => false,
+            };
+            !kept && cx.has_own_code(x)
+        })
     }
 
     /// [`Self::runs_own_code`] of an object of type `x` itself.
