@@ -74,12 +74,15 @@ impl<'h> Cx<'h> {
             let mut now = self.ask_again(what, of);
             if now.as_ref().is_some_and(|now| now != is) {
                 // One of a function lowered again in the pass (late_answers.rs).
-                if let Some(mut late) = self.late.answers.take() {
-                    std::mem::swap(&mut self.boxing, &mut late);
-                    now = self.ask_again(what, of);
-                    std::mem::swap(&mut self.boxing, &mut late);
-                    self.late.answers = Some(late);
+                let mut late = std::mem::take(&mut self.late.answers);
+                for then in &mut late {
+                    if now.as_ref() != Some(is) {
+                        std::mem::swap(&mut self.boxing, then);
+                        now = self.ask_again(what, of);
+                        std::mem::swap(&mut self.boxing, then);
+                    }
                 }
+                self.late.answers = late;
             }
             let n = out.kinds.entry(what).or_default();
             n[0] += 1;

@@ -63,8 +63,9 @@ pub(super) struct Late {
     pub not_kept: Option<String>,
     /// The functions lowered again (`VELT_LOWER_PROFILE`).
     pub again: usize,
-    /// The answers these got, where what functions ask is recorded (`Cx::check_again`).
-    pub answers: Option<Box<Boxing>>,
+    /// The answers these got, each time the pass went over them, where what functions ask is
+    /// recorded (`Cx::check_again`).
+    pub answers: Vec<Boxing>,
 }
 
 impl Late {
@@ -162,6 +163,9 @@ impl Cx<'_> {
                 break;
             }
             self.late.again += stale.len();
+            if record::recording() {
+                self.late.answers.push(self.boxing.clone());
+            }
             for (f, work) in stale {
                 self.lower_again(f, &work);
             }
@@ -170,10 +174,7 @@ impl Cx<'_> {
             self.build_fn_tables();
             next = self.close_boxing();
         }
-        let turned = std::mem::replace(&mut self.boxing, started);
-        if record::recording() {
-            self.late.answers = Some(Box::new(turned));
-        }
+        self.boxing = started;
         next
     }
 
