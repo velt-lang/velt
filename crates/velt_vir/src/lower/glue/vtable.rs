@@ -417,12 +417,9 @@ impl Cx<'_> {
         if !tracked && (self.weak_graph() || self.collects_cycles()) && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
-        // Read by the report of an uncaught error alone, whose type is `Error` for every one: a std
-        // class is named as the error Node throws there.
-        let name = match self.json_error_def() == Some(d) {
-            true => "SyntaxError".to_string(),
-            false => (self.std_error_class(d)).unwrap_or_else(|| self.type_name(cls)),
-        };
+        // What the report of an uncaught error shows (entry.rs): a standard library class stands for
+        // the error Node throws.
+        let name = (self.std_error_class(d)).unwrap_or_else(|| self.type_name(cls));
         let mut entries: Vec<(i128, Const)> = entries
             .into_iter()
             .map(|(slot, f)| (slot, Const::Func(f)))
