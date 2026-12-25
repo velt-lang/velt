@@ -1,0 +1,84 @@
+// check: no leaks
+// A property of an object literal held as `any` takes a value of another type, written through the
+// `any` or through a type the object is cast to (#6632). What Node prints.
+const o: any = { v: 1, w: "s", x: { a: 1 }, list: { v: 2 } };
+o.v = "s";
+o.w = null;
+o.x = { b: 2 };
+o["list"] = [1, "two"];
+console.log(o, JSON.stringify(o));
+
+// The links of a list and a tree, written through their type.
+interface Item {
+  v: number;
+  next: Item | null;
+}
+const items: any = { v: 1, e: 0, next: { v: 2, e: 0, next: null } };
+const first = items as Item;
+first.v = 5;
+const second = first.next;
+first.next = null;
+console.log(JSON.stringify(items), second?.v);
+first.next = { v: 7, next: second };
+items.next.v = 8;
+console.log(JSON.stringify(items), first.next.v);
+
+interface Tree {
+  v: number;
+  l: Tree | null;
+  r: Tree | null;
+}
+const root: any = { v: 1, l: null, r: { v: 2, l: null, r: null } };
+const tree: Tree = root;
+tree.l = tree.r;
+tree.r = null;
+tree.v = 4;
+console.log(JSON.stringify(root));
+
+// A field that may hold more than the object was made with, changed from both sides.
+interface Wide {
+  v: number | string;
+  tags: string[] | string | null;
+}
+const source: any = { v: 1, tags: ["old"] };
+const wide: Wide = source;
+wide.v = "x";
+source.tags = null;
+console.log(source, wide.v, wide.tags);
+source.v = 3;
+wide.tags = "none";
+console.log(source, wide.v, wide.tags);
+
+// In an array, a class's field and a function's result.
+const rows: any[] = [];
+for (let i = 0; i < 3; i++) rows.push(make());
+function make(): any {
+  return { on: false, at: { z: 1 } };
+}
+function set(row: any): void {
+  row.on = "yes";
+  row.at = undefined;
+}
+set(rows[1]);
+console.log(rows);
+class Holder {
+  held: any = { v: 1 };
+  put(): void {
+    this.held.v = ["a"];
+    this.held.v.push("b");
+  }
+}
+const h = new Holder();
+h.put();
+console.log(h.held);
+
+// Another object with a property of that name keeps what it had.
+interface Named {
+  name: string;
+}
+const names: any = [{ name: "a" }, { name: "b" }];
+const other: any = { name: "x" };
+other.name = 4;
+let text = "";
+for (const n of names as Named[]) text += n.name;
+console.log(text, other);

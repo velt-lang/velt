@@ -1,0 +1,13 @@
+{ v: 's', w: null, x: { b: 2 }, list: [ 1, 'two' ] } {"v":"s","w":null,"x":{"b":2},"list":[1,"two"]}
+{"v":5,"e":0,"next":null} 2
+{"v":5,"e":0,"next":{"v":8,"next":{"v":2,"e":0,"next":null}}} 8
+{"v":4,"l":{"v":2,"l":null,"r":null},"r":null}
+{ v: 'x', tags: null } x null
+{ v: 3, tags: 'none' } 3 none
+[
+  { on: false, at: { z: 1 } },
+  { on: 'yes', at: undefined },
+  { on: false, at: { z: 1 } }
+]
+{ v: [ 'a', 'b' ] }
+ab { name: 4 }
