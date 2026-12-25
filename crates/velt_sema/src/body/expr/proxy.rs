@@ -417,7 +417,9 @@ impl FnCx<'_, '_> {
                     }
                     _ => "",
                 };
+                let unknown = key.is_empty() && !self.cx.scopes[self.module].is_std;
                 self.note_dynamic_write(key, span);
+                self.cx.object_impls.views.unknown_keys |= unknown;
             }
         }
     }
