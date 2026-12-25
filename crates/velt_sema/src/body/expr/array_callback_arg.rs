@@ -202,7 +202,7 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Ident(o) => !names(&o.name),
             _ => false,
         };
-        let plain = params.iter().all(|p| p.pattern.is_none() && !p.rest);
+        let plain = (params.iter()).all(|p| p.pattern.is_none() && p.default.is_none() && !p.rest);
         let elem = self.cx.ty.array_elem(t);
         root && plain
             && elem.is_some_and(|e| self.is_primitive(e))
