@@ -322,6 +322,15 @@ impl Ctx<'_> {
         SYNC_RESULTS.iter().any(named) || ASYNC_RESULTS.iter().any(named)
     }
 
+    /// The types [`Self::is_iteration`] and [`Self::is_generator_class`] name.
+    pub(crate) fn iterator_defs(&self) -> Vec<DefId> {
+        (SYNC_RESULTS.iter().chain(&ASYNC_RESULTS))
+            .filter_map(|n| self.prelude_iface(n))
+            .chain(self.generator_class())
+            .chain(self.async_generator_class())
+            .collect()
+    }
+
     /// `(def, [T, E])` when `t` is a type a generator may be declared to return:
     /// `Generator<T, E>` or one of the interfaces it implements ([`SYNC_RESULTS`]), or for an
     /// async generator `AsyncGenerator<T, E>` or one of [`ASYNC_RESULTS`].

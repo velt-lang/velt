@@ -151,7 +151,7 @@ pub(super) fn error_only(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
 }
 
 /// Whether type parameter `k` occurs in `t` other than as an error type.
-pub(super) fn occurs_plain(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
+pub(crate) fn occurs_plain(cx: &mut crate::ctx::Ctx, t: TyId, k: u32) -> bool {
     param_uses(cx, t, k).1
 }
 

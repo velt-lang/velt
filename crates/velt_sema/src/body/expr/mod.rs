@@ -174,7 +174,7 @@ mod delete_optional;
 mod dynamic_fn_throws;
 mod dynamic_generator;
 mod error_message;
-mod error_slots;
+pub(crate) mod error_slots;
 mod error_view;
 mod errors;
 mod eval_effects;

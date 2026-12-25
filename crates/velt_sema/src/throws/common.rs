@@ -24,6 +24,8 @@ pub(crate) struct Common {
     /// What a type written without errors throws is nothing or the common type, solved after the
     /// bodies (`throws::vars`): no body reads which, a `catch` takes the common type.
     pub sets: bool,
+    /// Every function type is given the common type as its errors, whatever is written.
+    pub types: bool,
     unknown: bool,
     /// The common type is the class `Error`.
     error: bool,
@@ -51,6 +53,7 @@ pub(crate) fn common() -> Common {
             nonparam: has("nonparam"),
             by_value: has("byvalue"),
             sets: has("sets"),
+            types: has("types"),
         }
     })
 }
@@ -134,6 +137,45 @@ impl Ctx<'_> {
             && !known.is_empty()
             && (self.error_members(have).into_iter())
                 .all(|m| m == common || self.is_err_var(m) || known.contains(&m))
+    }
+
+    /// With `types`: what a type parameter `k` is that none of the types `tys` of the parameters
+    /// has but as an error, the common type.
+    pub(crate) fn common_error_param(&mut self, tys: &[TyId], k: u32) -> Option<TyId> {
+        let plain = |cx: &mut Self, t: TyId| crate::body::expr::error_slots::occurs_plain(cx, t, k);
+        match common().types && !tys.iter().any(|t| plain(self, *t)) {
+            true => self.common_error(),
+            false => None,
+        }
+    }
+
+    /// With `types`: the type `expected` of an argument for a parameter of type `param`, as far as the
+    /// expected result (`context`) alone gives it: its errors are left open, as an error type the
+    /// result never gives is, so the argument decides the rest.
+    pub(crate) fn open_to_context(
+        &mut self,
+        param: TyId,
+        expected: TyId,
+        (slots, context): (&[Option<TyId>], &[Option<TyId>]),
+    ) -> TyId {
+        if !common().types {
+            return expected;
+        }
+        let mut names = vec![];
+        crate::types::collect_params(&self.ty, param, &mut names);
+        let given = |s: &[Option<TyId>], n: u32| s.get(n as usize).is_some_and(|t| t.is_some());
+        match (names.iter()).any(|&n| !given(slots, n) && given(context, n)) {
+            true => self.ty.without_error_types(expected),
+            false => expected,
+        }
+    }
+
+    /// With `types`: a written clause takes what calls through values throw too, the common type.
+    pub(crate) fn open_clause(&mut self, t: Option<TyId>) -> Option<TyId> {
+        match common().types && t.is_some_and(|t| !self.ty.is_bottom(t)) {
+            true => self.common_error(),
+            false => t,
+        }
     }
 
     /// With `sets`: what stands for `members` when they reach the site at `s`.

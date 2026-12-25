@@ -433,10 +433,13 @@ fn declared_c(cx: &Ctx, name: &str) -> Option<Span> {
 /// After throws inference: an exported function that may throw is an error, since C has no
 /// exceptions to receive one.
 pub(crate) fn throws(cx: &mut Ctx) {
+    let any = cx.common_error();
     let found: Vec<(Span, String, hir::TyId)> = (cx.c_exports.iter())
         .filter_map(|e| {
             let t = cx.fn_info(e.def).throws?;
-            (t != cx.ty.never).then(|| (e.span, e.name.clone(), t))
+            // With no type that says what it throws, std's own exports are taken at their word.
+            let common = crate::throws::common::common().types && Some(t) == any;
+            (t != cx.ty.never && !common).then(|| (e.span, e.name.clone(), t))
         })
         .collect();
     for (span, name, t) in found {

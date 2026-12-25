@@ -173,6 +173,9 @@ fn home(root: &Path, src: &str) -> Option<std::path::PathBuf> {
         &crate::build_cache::compiler_identity().0,
         root.as_os_str().as_encoded_bytes(),
         src.as_bytes(),
+        std::env::var("VELT_COMMON_ERRORS")
+            .unwrap_or_default()
+            .as_bytes(),
     ]);
     Some(dir.join("generate-host").join(&key.hex()[..32]))
 }
