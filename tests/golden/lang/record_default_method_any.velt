@@ -1,0 +1,57 @@
+// A default method of a generic interface gives an `any` as the interface's type parameter, and the
+// parameter is a record: an object of a class is read as a record, whichever way the method is
+// called: through the interface, a bound, an array of them, on the class, and from a class whose base
+// implements it (#7134).
+type R = Record<string, string>;
+
+class Boxed {
+  name = "b";
+}
+
+interface Store<T> {
+  raw(): any;
+  get(): T {
+    return this.raw() as T;
+  }
+}
+
+class S implements Store<R> {
+  constructor(public v: any) {}
+  raw(): any {
+    return this.v;
+  }
+}
+
+function pick(s: Store<R>): R {
+  return s.get();
+}
+const boxed = new Boxed();
+const r = pick(new S(boxed));
+console.log(r["name"], Object.keys(r));
+r["name"] = "c";
+console.log(boxed.name);
+
+function bound<Q extends Store<R>>(s: Q): string {
+  return s.get()["name"];
+}
+console.log(bound(new S(new Boxed())));
+
+class G<T> implements Store<Record<string, T>> {
+  raw(): any {
+    return new Boxed();
+  }
+}
+class Leaf extends G<string> {}
+const all: Store<R>[] = [new Leaf(), new S({ name: "plain" })];
+for (const s of all) {
+  console.log(s.get()["name"]);
+}
+
+type Page = { rows: R };
+class P implements Store<Page> {
+  raw(): any {
+    return { rows: new Boxed() };
+  }
+}
+const page: Store<Page> = new P();
+console.log(page.get().rows["name"]);
