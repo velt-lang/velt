@@ -316,6 +316,21 @@ fn another_signature_is_refused() {
     );
 }
 
+/// Two functions that differ only in what their last pointer is for are called differently: a
+/// caller shares the slot it hands to an out-pointer.
+#[test]
+fn an_out_pointer_is_part_of_the_shape() {
+    let program = Program::default();
+    let shape = |name: Option<&str>, ret| {
+        let mut f = Function::new("f".into(), vec![Ty::I64, Ty::Ptr], ret, Linkage::Internal);
+        f.locals[1].name = name.map(str::to_string);
+        crate::call_shape(&program, &f)
+    };
+    assert_eq!(shape(None, Ty::Unit), shape(Some("p"), Ty::Unit));
+    assert_ne!(shape(None, Ty::Unit), shape(Some("ret.out"), Ty::Unit));
+    assert_eq!(shape(None, Ty::Bool), shape(Some("ret.out"), Ty::Bool));
+}
+
 /// A symbol with a number that only this program gave it names nothing elsewhere: neither that
 /// function is kept nor one that calls it.
 #[test]

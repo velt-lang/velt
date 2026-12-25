@@ -248,11 +248,7 @@ impl Ctx<'_> {
         let Some(f) = self.program.funcs.get(id.0 as usize) else {
             return false;
         };
-        nargs > 0
-            && nargs == f.params.len()
-            && f.ret == Ty::Unit
-            && f.params[nargs - 1] == Ty::Ptr
-            && f.locals.get(nargs - 1).and_then(|l| l.name.as_deref()) == Some("ret.out")
+        nargs == f.params.len() && crate::kept::has_out_pointer(f)
     }
 
     /// Whether a register local of this type can carry a pointer.
