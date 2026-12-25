@@ -3,6 +3,7 @@
 // latch the awaiter waits on, and what happens when nothing settles it.
 
 import { anyIsPromise, holdsDynamic, inline, needsTransfer, transfer } from "velt/lang/intrinsics";
+import { thrownError } from "velt/lang/hooks/thrown";
 import {
   ABANDONED,
   BlockRef,
@@ -33,20 +34,20 @@ declare function velt_sched_task_id(): u64;
  * made just for the call moves (#263). A value that cannot reach a counted object (a number, a
  * string) has nothing to transfer and settles at once, so the reply costs no extra step.
  */
-export type Settlers<T, E> = { resolve: (value: T) => void; reject: (reason: E) => void };
+export type Settlers<T> = { resolve: (value: T) => void; reject: (reason: any) => void };
 
-export function settlers<T, E>(b: usize): Settlers<T, E> {
+export function settlers<T>(b: usize): Settlers<T> {
   const home = velt_sched_task_id();
-  const ref = shared(new BlockRef<T, E>(b, true));
+  const ref = shared(new BlockRef<T>(b, true));
   // Kept in locals first: a helper's result stored straight into the record would be taken as
   // stored for every caller of the helper, `runExecutor` included.
-  const resolve = resolver<T, E>(ref.clone(), home);
-  const reject = rejecter<T, E>(ref.clone(), home);
+  const resolve = resolver<T>(ref.clone(), home);
+  const reject = rejecter<T>(ref.clone(), home);
   return { resolve: resolve, reject: reject };
 }
 
 // The promise's `resolve`, made on task `home`.
-function resolver<T, E>(ref: shared<BlockRef<T, E>>, home: u64): (value: T) => void {
+function resolver<T>(ref: shared<BlockRef<T>>, home: u64): (value: T) => void {
   return (value: T) => {
     // JavaScript adopts a promise passed to `resolve`, which Velt does with a typed one; one
     // held in an `any` or `unknown` is not adopted yet (#3425). Compiled only where `T` is.
@@ -60,20 +61,22 @@ function resolver<T, E>(ref: shared<BlockRef<T, E>>, home: u64): (value: T) => v
       const v = here == home ? value : transfer(value);
       openLatch(fulfill<T>(ref.b, v));
     } else {
-      const later = fulfillLater<T, E>(ref.clone(), value);
+      const later = fulfillLater<T>(ref.clone(), value);
     }
   };
 }
 
-// The promise's `reject`, made on task `home`.
-function rejecter<T, E>(ref: shared<BlockRef<T, E>>, home: u64): (reason: E) => void {
-  return (reason: E) => {
+// The promise's `reject`, made on task `home`: a program may reject with any value, which travels
+// as an `Error` (std/lang/hooks/thrown.velt).
+function rejecter<T>(ref: shared<BlockRef<T>>, home: u64): (reason: any) => void {
+  return (thrown: any) => {
+    const reason = thrownError(thrown);
     const here = velt_sched_task_id();
     if (here == home || here == 0 || !needsTransfer(reason)) {
       const r = here == home ? reason : transfer(reason);
-      openLatch(rejectWith<E>(ref.b, r));
+      openLatch(rejectWith(ref.b, r));
     } else {
-      const later = rejectLater<T, E>(ref.clone(), reason);
+      const later = rejectLater<T>(ref.clone(), reason);
     }
   };
 }
@@ -82,9 +85,9 @@ function rejecter<T, E>(ref: shared<BlockRef<T, E>>, home: u64): (reason: E) => 
 // the current step: a promise this task drives (kept unawaited, it still runs to completion)
 // that resumes at the task's next poll, when the caller has released its own reference to a
 // value made for the call. The transfer then moves what nothing else references.
-async function fulfillLater<T, E>(ref: shared<BlockRef<T, E>>, value: T): Promise<void> {
+async function fulfillLater<T>(ref: shared<BlockRef<T>>, value: T): Promise<void> {
   await yieldNow();
-  openLatch(fulfillFrom<T, E>(ref, value));
+  openLatch(fulfillFrom<T>(ref, value));
 }
 
 // Settles the block with `value`, transferred, from a task other than the promise's own: the latch
@@ -93,7 +96,7 @@ async function fulfillLater<T, E>(ref: shared<BlockRef<T, E>>, value: T): Promis
 // and a value this side still referenced then would be copied by that take and shared on the
 // awaiter's task, with this side's reference dropped here afterwards, on the wrong task for a
 // promise the value holds (#3360).
-function fulfillFrom<T, E>(ref: shared<BlockRef<T, E>>, value: T): u64 {
+function fulfillFrom<T>(ref: shared<BlockRef<T>>, value: T): u64 {
   // Moved into the slot, never copied after `transfer`: a copy of a promise handed over here
   // would share it on this task again (sched_share.velt `schedShare`), and the copy is what the
   // awaiter gets (#3389).
@@ -101,15 +104,15 @@ function fulfillFrom<T, E>(ref: shared<BlockRef<T, E>>, value: T): u64 {
 }
 
 // `fulfillFrom` for a rejection.
-function rejectFrom<T, E>(ref: shared<BlockRef<T, E>>, reason: E): u64 {
+function rejectFrom<T>(ref: shared<BlockRef<T>>, reason: Error): u64 {
   // Moved into the slot, as `fulfillFrom` does.
-  return rejectWith<E>(ref.b, transfer(reason));
+  return rejectWith(ref.b, transfer(reason));
 }
 
 // `fulfillLater` for a rejection.
-async function rejectLater<T, E>(ref: shared<BlockRef<T, E>>, reason: E): Promise<void> {
+async function rejectLater<T>(ref: shared<BlockRef<T>>, reason: Error): Promise<void> {
   await yieldNow();
-  openLatch(rejectFrom<T, E>(ref, reason));
+  openLatch(rejectFrom<T>(ref, reason));
 }
 
 /**
@@ -119,30 +122,30 @@ async function rejectLater<T, E>(ref: shared<BlockRef<T, E>>, reason: E): Promis
  * frame a panic unwinds there keeps what it owns). A function of its own, so that once it returns
  * only what the executor kept still references the settlers' reference.
  */
-export function runExecutor<T, E>(
-  executor: (resolve: (value: T) => void, reject: (reason: E) => void) => void throws E,
+export function runExecutor<T>(
+  executor: (resolve: (value: T) => void, reject: (reason: any) => void) => void,
   b: usize,
 ) {
   const home = velt_sched_task_id();
-  const ref = shared(new BlockRef<T, E>(b, true));
-  const resolve = resolver<T, E>(ref.clone(), home);
-  const reject = rejecter<T, E>(ref.clone(), home);
+  const ref = shared(new BlockRef<T>(b, true));
+  const resolve = resolver<T>(ref.clone(), home);
+  const reject = rejecter<T>(ref.clone(), home);
   try {
     executor(resolve, reject);
   } catch (e) {
-    openLatch(rejectWith<E>(b, e));
+    openLatch(rejectWith(b, e));
   }
   retain(ref.b);
 }
 
 /** The promise of block `b`, whose reference it takes. */
 @inline("always")
-export function settlement<T, E>(b: usize): Promise<T, E> {
-  return settled<T, E>(new BlockRef<T, E>(b, false));
+export function settlement<T>(b: usize): Promise<T> {
+  return settled<T>(new BlockRef<T>(b, false));
 }
 
 // Waits for the block of `ref` to be settled (holding only its reference, not the executor).
-async function settled<T, E>(ref: BlockRef<T, E>): Promise<T> throws E {
+async function settled<T>(ref: BlockRef<T>): Promise<T> {
   const b = ref.b;
   await velt_sched_latch_wait(latchOf(b));
   const s = takeState(b);
@@ -150,12 +153,12 @@ async function settled<T, E>(ref: BlockRef<T, E>): Promise<T> throws E {
     return taken<T>(b);
   }
   if (s == REJECTED) {
-    throw taken<E>(b);
+    throw taken<Error>(b);
   }
   if (s != ABANDONED) {
     panic("internal error: a settled promise lost its outcome");
   }
   // Never settles, like a JS promise nobody resolves.
-  const never: Promise<T, E>[] = [];
+  const never: Promise<T>[] = [];
   return await Promise.race(never);
 }

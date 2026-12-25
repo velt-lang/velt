@@ -2,7 +2,8 @@
 // `Promise.allSettled(ps)` to a call of `promiseAllSettled`, and `Promise.any(ps)` to one of
 // `promiseAny` (velt/lang/promise/any).
 
-import { Settled, adopted, notAdopted, settledOf } from "velt/lang/promise/steps";
+import { thrownError, thrownInside } from "velt/lang/hooks/thrown";
+import { adopted, notAdopted, settledOf } from "velt/lang/promise/steps";
 import {
   newBlock,
   runExecutor,
@@ -11,18 +12,29 @@ import {
   settlers,
 } from "velt/lang/promise/settle";
 
-/** How `Promise.allSettled` reports one promise (`E`: what the promise rejects with). */
-export type PromiseSettledResult<T, E> = Settled<T, E>;
+/** How `Promise.allSettled` reports one promise: `reason` is the value it was rejected with. */
+export type PromiseSettledResult<T> =
+  | { status: "fulfilled"; value: T }
+  | { status: "rejected"; reason: any };
+
+/** How `p` settled, as `Promise.allSettled` reports it. */
+async function reported<T>(p: Promise<T>): Promise<PromiseSettledResult<T>> {
+  try {
+    return { status: "fulfilled", value: await p };
+  } catch (e) {
+    return { status: "rejected", reason: thrownInside(e) };
+  }
+}
 
 /**
  * `Promise.allSettled(ps)`: waits for every promise and reports each outcome, in order. The
  * promises already run concurrently (they started when created), so awaiting them one by one
  * settles when the last one does.
  */
-export async function promiseAllSettled<T, E>(
-  ps: readonly Promise<T, E>[],
-): Promise<PromiseSettledResult<T, E>[]> {
-  const out: PromiseSettledResult<T, E>[] = [];
+export async function promiseAllSettled<T>(
+  ps: readonly Promise<T>[],
+): Promise<PromiseSettledResult<T>[]> {
+  const out: PromiseSettledResult<T>[] = [];
   if (ps.length == 0) {
     return out;
   }
@@ -32,9 +44,9 @@ export async function promiseAllSettled<T, E>(
   if (!settledAtCall()) {
     // The runtime's executor (a JS host): every input awaited from the call on, as JS handles
     // each at once (#3195); taken in order, then Node's step after the last one's callback.
-    const each: Promise<PromiseSettledResult<T, E>>[] = [];
+    const each: Promise<PromiseSettledResult<T>>[] = [];
     for (let i = 0; i < snap.length; i++) {
-      each.push(settledOf<T, E>(snap[i]));
+      each.push(reported<T>(snap[i]));
     }
     for (let i = 0; i < each.length; i++) {
       out.push(await each[i]);
@@ -42,9 +54,9 @@ export async function promiseAllSettled<T, E>(
     await velt_sched_microtask();
     return out;
   }
-  const each: Promise<PromiseSettledResult<T, E>>[] = [];
+  const each: Promise<PromiseSettledResult<T>>[] = [];
   for (let i = 0; i < snap.length; i++) {
-    each.push(settledOf<T, E>(snap[i]));
+    each.push(reported<T>(snap[i]));
   }
   const all = await Promise.all(each);
   for (const r of all) {
@@ -54,7 +66,7 @@ export async function promiseAllSettled<T, E>(
 }
 
 /**
- * `new Promise<T, E>((resolve, reject) => ...)`: the compiler compiles the constructor to a call
+ * `new Promise<T>((resolve, reject) => ...)`: the compiler compiles the constructor to a call
  * of `promiseNew`. The executor runs at once and is released before anything waits, so
  * it can't keep the promise pending through a cycle; `resolve` and `reject` may be stored and
  * called later, from any task, and the first settlement wins. An error the executor throws
@@ -62,34 +74,34 @@ export async function promiseAllSettled<T, E>(
  * never settles, like in JS: what awaits it waits until nothing else can happen, and the program
  * ends then.
  */
-export function promiseNew<T, E>(
-  executor: (resolve: (value: T) => void, reject: (reason: E) => void) => void throws E,
-): Promise<T, E> {
-  const b = newBlock<T, E>(1);
-  runExecutor<T, E>(executor, b);
-  return settlement<T, E>(b);
+export function promiseNew<T>(
+  executor: (resolve: (value: T) => void, reject: (reason: any) => void) => void,
+): Promise<T> {
+  const b = newBlock<T>(1);
+  runExecutor<T>(executor, b);
+  return settlement<T>(b);
 }
 
 /**
- * What `Promise.withResolvers<T, E>()` returns (ES2024): a pending promise and the functions
+ * What `Promise.withResolvers<T>()` returns (ES2024): a pending promise and the functions
  * that settle it.
  */
-export type PromiseWithResolvers<T, E> = {
-  promise: Promise<T, E>;
+export type PromiseWithResolvers<T> = {
+  promise: Promise<T>;
   resolve: (value: T) => void;
-  reject: (reason: E) => void;
+  reject: (reason: any) => void;
 };
 
 /**
- * `Promise.withResolvers<T, E>()`: the compiler compiles it to a call of `promiseWithResolvers`.
+ * `Promise.withResolvers<T>()`: the compiler compiles it to a call of `promiseWithResolvers`.
  * `resolve` and `reject` behave like a `new Promise` executor's: they may be stored, sent over
  * a channel or moved into a spawned task and called there, and the first settlement wins. A
  * promise whose `resolve` and `reject` are all dropped without settling never settles.
  */
-export function promiseWithResolvers<T, E>(): PromiseWithResolvers<T, E> {
-  const b = newBlock<T, E>(2);
-  const s = settlers<T, E>(b);
-  return { promise: settlement<T, E>(b), resolve: s.resolve, reject: s.reject };
+export function promiseWithResolvers<T>(): PromiseWithResolvers<T> {
+  const b = newBlock<T>(2);
+  const s = settlers<T>(b);
+  return { promise: settlement<T>(b), resolve: s.resolve, reject: s.reject };
 }
 
 /**
@@ -109,8 +121,8 @@ export async function promiseResolveVoid(): Promise<void> {}
  * of `promiseReject`; `T` is the value type the promise would have had (the type argument of
  * `Promise.reject<T>(e)`, else the expected type, else `never`).
  */
-export async function promiseReject<T, E>(reason: E): Promise<T> throws E {
-  throw reason;
+export async function promiseReject<T>(reason: any): Promise<T> {
+  throw thrownError(reason);
 }
 
 // `then`, `catch` and `finally` (https://veltlang.com/docs/reference/async/ "Callbacks"). The compiler compiles
@@ -125,12 +137,12 @@ declare async function velt_sched_microtask(): Promise<void>;
  * `queueMicrotask(f)`: runs `f` after the code that is running now and the callbacks queued
  * before it, before timers and I/O.
  */
-export function queueMicrotask<E>(f: () => void throws E) {
+export function queueMicrotask(f: () => void) {
   const p = runMicrotask(f);
 }
 
 // An error `f` throws is uncaught, as in Node: it ends the process at the throw.
-async function runMicrotask<E>(f: () => void throws E): Promise<void> {
+async function runMicrotask(f: () => void): Promise<void> {
   await velt_sched_microtask();
   try {
     f();
@@ -143,7 +155,7 @@ declare function velt_sched_uncaught_now();
 
 // Reports `e` as uncaught and exits 1 at once, as Node does for an error a callback throws: the
 // rejection of a promise nothing awaits, reported when it is dropped (velt_sched_uncaught_now).
-function uncaught<E>(e: E) {
+function uncaught(e: Error) {
   velt_sched_uncaught_now();
   const p = rethrow(e);
 }
@@ -151,13 +163,13 @@ function uncaught<E>(e: E) {
 // Reports `e` as uncaught and exits: the error of a typed proxy's trap where the function reading
 // the field is used as a function type that allows no throw (a `sort` comparator; velt_sema
 // `proxy_trap_adapt.rs` wraps it so).
-function trapUncaught<E>(e: E): never {
+function trapUncaught(e: Error): never {
   uncaught(e);
   panic("ICE: an uncaught trap error did not end the process");
 }
 
 // Rejects with `e`.
-async function rethrow<E>(e: E): Promise<void, E> {
+async function rethrow(e: Error): Promise<void> {
   throw e;
 }
 
@@ -168,17 +180,12 @@ async function finallySteps(): Promise<void> {
   await velt_sched_microtask();
 }
 
-// What the new promise rejects with is a single type parameter in each function: the source's
-// error type, a callback's (the compiler converts the source to it), or both when they are the
-// same. Which function a call compiles to depends on whether the callback returns a promise
-// and whether it can fail.
+// Which function a call compiles to depends on whether the callback returns a promise. What a
+// callback throws, or its promise rejects with, rejects the new promise.
 
-/** `p.then(f)`: `f` returns a value and does not throw. */
-export async function promiseThen<T, E, U>(
-  p: Promise<T, E>,
-  f: (value: T) => U,
-): Promise<U> throws E {
-  const r = await settledOf<T, E>(p);
+/** `p.then(f)`: `f` returns a value. */
+export async function promiseThen<T, U>(p: Promise<T>, f: (value: T) => U): Promise<U> {
+  const r = await settledOf<T>(p);
   await velt_sched_microtask();
   if (r.status == "rejected") {
     throw r.reason;
@@ -186,52 +193,26 @@ export async function promiseThen<T, E, U>(
   return notAdopted(f(r.value));
 }
 
-/** `p.then(f)`: `f` returns a value and throws what `p` rejects with. */
-export async function promiseThenThrows<T, E, U>(
-  p: Promise<T, E>,
-  f: (value: T) => U throws E,
-): Promise<U> throws E {
-  const r = await settledOf<T, E>(p);
-  await velt_sched_microtask();
-  if (r.status == "rejected") {
-    throw r.reason;
-  }
-  return notAdopted(f(r.value));
-}
-
-/** `p.then(f)`: `f` returns a promise that does not reject. */
-export async function promiseThenAsync<T, E, U>(
-  p: Promise<T, E>,
+/** `p.then(f)`: `f` returns a promise. */
+export async function promiseThenAsync<T, U>(
+  p: Promise<T>,
   f: (value: T) => Promise<U>,
-): Promise<U> throws E {
-  const r = await settledOf<T, E>(p);
+): Promise<U> {
+  const r = await settledOf<T>(p);
   await velt_sched_microtask();
   if (r.status == "rejected") {
     throw r.reason;
   }
-  return await adopted<U, never>(f(r.value));
+  return await adopted<U>(f(r.value));
 }
 
-/** `p.then(f)`: `f` returns a promise that rejects with what `p` rejects with. */
-export async function promiseThenAsyncThrows<T, E, U>(
-  p: Promise<T, E>,
-  f: (value: T) => Promise<U, E>,
-): Promise<U> throws E {
-  const r = await settledOf<T, E>(p);
-  await velt_sched_microtask();
-  if (r.status == "rejected") {
-    throw r.reason;
-  }
-  return await adopted<U, E>(f(r.value));
-}
-
-/** `p.then(f, g)` where `f` and `g` return values (`F`: what they throw). */
-export async function promiseThenElse<T, E, U, F>(
-  p: Promise<T, E>,
-  f: (value: T) => U throws F,
-  g: (reason: E) => U throws F,
-): Promise<U> throws F {
-  const r = await settledOf<T, E>(p);
+/** `p.then(f, g)` where `f` and `g` return values. */
+export async function promiseThenElse<T, U>(
+  p: Promise<T>,
+  f: (value: T) => U,
+  g: (reason: Error) => U,
+): Promise<U> {
+  const r = await settledOf<T>(p);
   await velt_sched_microtask();
   if (r.status == "rejected") {
     return notAdopted(g(r.reason));
@@ -240,57 +221,27 @@ export async function promiseThenElse<T, E, U, F>(
 }
 
 /** `p.then(f, g)` where `f` and `g` return promises. */
-export async function promiseThenElseAsync<T, E, U, F>(
-  p: Promise<T, E>,
-  f: (value: T) => Promise<U, F>,
-  g: (reason: E) => Promise<U, F>,
-): Promise<U> throws F {
-  const r = await settledOf<T, E>(p);
+export async function promiseThenElseAsync<T, U>(
+  p: Promise<T>,
+  f: (value: T) => Promise<U>,
+  g: (reason: Error) => Promise<U>,
+): Promise<U> {
+  const r = await settledOf<T>(p);
   await velt_sched_microtask();
   if (r.status == "rejected") {
-    return await adopted<U, F>(g(r.reason));
+    return await adopted<U>(g(r.reason));
   }
-  return await adopted<U, F>(f(r.value));
+  return await adopted<U>(f(r.value));
 }
 
 /**
  * `p.finally(h)`: the value or reason passes through two microtasks after `h` returned, as in
- * Node (`h` does not throw).
+ * Node. An error `h` throws replaces the outcome.
  */
-export async function promiseFinally<T, E, R>(p: Promise<T, E>, h: () => R): Promise<T> throws E {
-  const r = await settledOf<T, E>(p);
+export async function promiseFinally<T, R>(p: Promise<T>, h: () => R): Promise<T> {
+  const r = await settledOf<T>(p);
   await velt_sched_microtask();
   const ignored = h();
-  await finallySteps();
-  if (r.status == "rejected") {
-    throw r.reason;
-  }
-  return r.value;
-}
-
-/** `p.finally(h)` where `h` throws what `p` rejects with. */
-export async function promiseFinallyThrows<T, E, R>(
-  p: Promise<T, E>,
-  h: () => R throws E,
-): Promise<T> throws E {
-  const r = await settledOf<T, E>(p);
-  await velt_sched_microtask();
-  const ignored = h();
-  await finallySteps();
-  if (r.status == "rejected") {
-    throw r.reason;
-  }
-  return r.value;
-}
-
-/** `p.finally(h)` where `h` returns a promise (that does not reject): it settles first. */
-export async function promiseFinallyAsync<T, E, R>(
-  p: Promise<T, E>,
-  h: () => Promise<R>,
-): Promise<T> throws E {
-  const r = await settledOf<T, E>(p);
-  await velt_sched_microtask();
-  const ignored = await h();
   await finallySteps();
   if (r.status == "rejected") {
     throw r.reason;
@@ -299,16 +250,13 @@ export async function promiseFinallyAsync<T, E, R>(
 }
 
 /**
- * `p.finally(h)` where `h` returns a promise rejecting with what `p` rejects with: a rejection
- * of `h`'s promise replaces the outcome, as in JS.
+ * `p.finally(h)` where `h` returns a promise, which settles first: its rejection replaces the
+ * outcome, as in JS.
  */
-export async function promiseFinallyAsyncThrows<T, E, R>(
-  p: Promise<T, E>,
-  h: () => Promise<R, E>,
-): Promise<T> throws E {
-  const r = await settledOf<T, E>(p);
+export async function promiseFinallyAsync<T, R>(p: Promise<T>, h: () => Promise<R>): Promise<T> {
+  const r = await settledOf<T>(p);
   await velt_sched_microtask();
-  const done = await settledOf<R, E>(h());
+  const done = await settledOf<R>(h());
   await finallySteps();
   if (done.status == "rejected") {
     throw done.reason;

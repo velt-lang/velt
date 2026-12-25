@@ -46,9 +46,9 @@ const B_BYTES: usize = 24;
 const B_SLOT: usize = 32;
 
 /** A pending block with `refs` references: 1, the settlers', or 2, the promise's too. */
-export function newBlock<T, E>(refs: u32): usize {
+export function newBlock<T>(refs: u32): usize {
   const t = slotSize<T>();
-  const e = slotSize<E>();
+  const e = slotSize<Error>();
   const bytes = B_SLOT + (t > e ? t : e);
   const b = rawAlloc(bytes);
   // SAFETY: the block just made, which nothing else knows yet.
@@ -110,13 +110,13 @@ export function fulfill<T>(b: usize, value: T): u64 {
 }
 
 /** `fulfill` for a rejection. */
-export function rejectWith<E>(b: usize, reason: E): u64 {
+export function rejectWith(b: usize, reason: Error): u64 {
   if (!claim(b)) {
     return 0;
   }
   // SAFETY: as in `fulfill`.
   unsafe {
-    slotStore<E>(b + B_SLOT, reason);
+    slotStore<Error>(b + B_SLOT, reason);
   }
   return settle(b, REJECTED);
 }
@@ -178,7 +178,7 @@ function stateOf(b: usize): u32 {
  * drop settles a pending block as abandoned instead of leaving its promise waiting; or the
  * promise's. The last one dropped drops an outcome nobody took and frees the block.
  */
-export class BlockRef<T, E> {
+export class BlockRef<T> {
   readonly b: usize;
   private readonly settles: bool;
 
@@ -201,7 +201,7 @@ export class BlockRef<T, E> {
     if (s == FULFILLED) {
       const left = taken<T>(b);
     } else if (s == REJECTED) {
-      const left = taken<E>(b);
+      const left = taken<Error>(b);
     }
     velt_sched_latch_free(latchOf(b));
     // SAFETY: the last reference; the size it was made with.
