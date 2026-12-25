@@ -1,0 +1,50 @@
+// check: no leaks
+// What a source's `cancel` is given: the reason of `cancel(reason)`, and `undefined` without one or
+// when a `for await` is left early (#6892). Expected output is Node 22's.
+function source(name: string): ReadableStream<string> {
+  return new ReadableStream<string>({
+    start(c) {
+      c.enqueue(`${name} one`);
+      c.enqueue(`${name} two`);
+    },
+    cancel(reason) {
+      console.log(name, reason === undefined, reason === null, reason);
+    },
+  });
+}
+
+async function first(stream: ReadableStream<string>): Promise<string> {
+  for await (const x of stream) {
+    return x;
+  }
+  return "none";
+}
+
+async function main() {
+  for await (const x of source("break")) {
+    console.log(x);
+    break;
+  }
+  console.log(await first(source("return")));
+  try {
+    for await (const x of source("throw")) {
+      throw new Error(x);
+    }
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  await source("stream").cancel();
+  await source("reader").getReader().cancel();
+  await source("undefined").cancel(undefined);
+  await source("null").cancel(null);
+  await source("text").cancel("a reason");
+  await source("reader text").getReader().cancel("a reason");
+  const e = new Error("why");
+  await new ReadableStream<string>({
+    cancel(reason) {
+      console.log("error", reason === e);
+    },
+  }).cancel(e);
+}
+
+await main();

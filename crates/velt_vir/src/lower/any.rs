@@ -18,6 +18,8 @@
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
 //! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
+//! | 21 | `AnyAccessor` (any_receiver.rs), when `Reflect` passes a receiver |
+//! | 22 | the lengths of the names slot 21 has, an integer (any_receiver.rs) |
 //!
 //! Tables are built per concrete type and memoized, so two values of one type have the same
 //! table: a checked conversion compares one pointer.
@@ -26,6 +28,7 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::glue::{Glue, VtableKey};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
+use super::operand::proj;
 use super::{cint, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -219,6 +222,7 @@ impl Cx<'_> {
             e.push((super::any_reflect::SLOT_REFLECT, f));
         }
         e.extend(self.any_await_entry(ty));
+        e.extend(self.accessor_entry(ty));
         e
     }
 }
@@ -348,8 +352,7 @@ impl FnLower<'_, '_> {
         };
         self.cx.note_dyn_to_any(iface);
         let p = self.place_of(v, cty);
-        // The object an adapter wraps, not the adapter (adapters.rs): `any` reads and writes
-        // its members and compares its identity, as Node sees the one object.
+        // The object an adapter wraps, not the adapter (adapters.rs): Node has only the one.
         let p = self.owned_unwrapped(p, cty);
         let data = Operand::Copy(proj(&p, Proj::Field(0)));
         let table = Operand::Copy(proj(&p, Proj::Field(1)));
@@ -757,7 +760,7 @@ impl FnLower<'_, '_> {
             // dropped on the `null` path too (where it was never written) and drop the value
             // a second time on this one.
             let some = match vt {
-                Ty::Ptr => v,
+                Ty::Ptr => self.unboxed_some(v, inner, ty),
                 Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
                 Ty::Agg(a) => self.rvalue_temp(
                     vt,
@@ -778,16 +781,12 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(bad_bb);
+        // A generator of another error type (any_generator.rs).
+        self.any_to_generator(p, ty, &out, done);
         self.any_string_fill(p, from, ty, &out, done);
         // Every other way the value converts, or the `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
         Operand::Copy(out)
     }
-}
-
-fn proj(p: &Place, pr: Proj) -> Place {
-    let mut p = p.clone();
-    p.proj.push(pr);
-    p
 }

@@ -11,8 +11,8 @@ use super::shapes::{resolve_bounds, self_type};
 use super::ItemDefs;
 use crate::ctx::Ctx;
 use crate::defs::{
-    is_setter_key, static_key, Bound, DeclaredThrows, DefInfo, FnKind, FnSource, Generics,
-    IfaceMethod, MethodRef, ParamSig, RetSource, ThisSig,
+    is_setter_key, member_key, static_key, Bound, DeclaredThrows, DefInfo, FnKind, FnSource,
+    Generics, IfaceMethod, MethodRef, ParamSig, RetSource, ThisSig,
 };
 use crate::hir::{DefId, PassMode, TyId, TyKind};
 use crate::resolve::TyEnv;
@@ -197,7 +197,7 @@ pub(crate) fn rest_param_type(cx: &mut Ctx, at: Span, ty: TyId) -> bool {
 pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generics, module: usize) {
     let mut generics = owner.clone();
     for g in &sig.generics {
-        generics.push(&g.name.name);
+        generics.push_param(g);
     }
     let mut env = TyEnv::new(module, &generics.names);
     env.this_ty = cx.fn_info(d).this_type();
@@ -445,10 +445,13 @@ fn adt_methods(cx: &mut Ctx, d: DefId) {
         // A static method is a property of the class, apart from the instances' field or method of
         // that name, as in JavaScript.
         let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name.name);
-        let beside_instance =
-            instance.contains(&name.name.as_str()) || cx.adt(d).is_some_and(field);
+        let beside_instance = match m.is_setter {
+            true => (decl.methods.iter())
+                .any(|x| x.is_setter && !x.is_static && x.decl.sig.name.name == name.name),
+            false => instance.contains(&name.name.as_str()) || cx.adt(d).is_some_and(field),
+        };
         let key = if m.is_static && beside_instance {
-            static_key(&name.name)
+            static_key(&member_key(&name.name, m.is_setter))
         } else {
             cx.check_method_key(module, name);
             cx.method_key(module, name, m.is_setter)
@@ -513,6 +516,9 @@ fn method_def<'m>(cx: &mut Ctx<'m>, o: &Owner, m: &'m ast::Method, key: &str) ->
     let mut info = fn_placeholder(full, name.span, m.decl.sig.span, o.module, kind, src);
     info.owner = Some(o.d);
     info.is_private = m.is_private;
+    if m.is_protected {
+        cx.protected_names.insert(name.name.clone());
+    }
     info.is_getter = m.is_getter;
     let resumable = m.decl.sig.is_async || m.decl.sig.is_generator;
     info.this = (!m.is_static).then(|| method_this(o.self_ty, always_mutates(m), resumable));
@@ -695,7 +701,7 @@ fn method_generics(
     let mut own = Generics::default();
     for g in gs {
         names.push(g.name.name.clone());
-        own.push(&g.name.name);
+        own.push_param(g);
     }
     let env = TyEnv::new(module, &names);
     let b = super::shapes::resolve_bounds(cx, gs, &env);

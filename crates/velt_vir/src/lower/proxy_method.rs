@@ -23,11 +23,10 @@
 
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
-use super::any_proxy::ProxyKey;
 use super::any_ready::Ready;
 use super::glue::VtableKey;
 use super::operand::proj;
-use super::{cfunc, cint, Cx, FnLower, ScopeKind, ThunkKind, Work};
+use super::{cfunc, cint, Cx, FnLower, Glue, ScopeKind, ThunkKind, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
@@ -286,6 +285,13 @@ impl FnLower<'_, '_> {
             return;
         }
         let recv = self.rvalue_temp(Ty::Ptr, Rvalue::Use(recv.clone()));
+        // A method only std can name (a loop's `[MAP_ADVANCE](c)`): no property a trap answers
+        // for, so none is asked. As a value its parameters would be converted (any_glue.rs
+        // `any_get_body`).
+        if (cands.first()).is_some_and(|(m, _)| self.cx.std_only_method(name, *m)) {
+            let nothing = |lw: &mut Self, u| lw.view_call_error(&u, name, false);
+            return self.proxy_split(&recv, nothing, |_| {});
+        }
         let entry = entry.map(|e| self.rvalue_temp(Ty::Ptr, Rvalue::Use(e.clone())));
         self.proxy_split(
             &recv,
@@ -321,21 +327,13 @@ impl FnLower<'_, '_> {
         self.push_scope(ScopeKind::Block);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
-        let data = self.copy_to_temp(u, Ty::Ptr);
-        let ka = self.proxy_key_addr(name);
-        let kl = self.copy_to_temp(ka, Ty::Ptr);
-        let k = self.proxy_key(ProxyKey::Str(kl));
-        let r = self.proxy_receiver(data, pty);
+        let key = self.proxy_key_addr(name);
         let res = Place::local(self.temp(avt));
-        if !self.proxy_invoke(
-            velt_common::std_key!(proxy_get),
-            data,
-            pty,
-            vec![(k, any), (r, any)],
-            &res,
-        ) {
-            super::ice("the `Proxy` class without `[PROXY_GET]`");
-        }
+        let out = self.addr(res.clone());
+        // By a call: written out, the read and the report of an error nothing takes are some 150
+        // lines at every method call on a class a proxy may stand for.
+        let get = self.cx.func(Work::Glue(Glue::ProxyGet, any));
+        self.call(Callee::Func(get), vec![u, key, out], None, false);
         let fd = self.copy_to_temp(Operand::Copy(proj(&res, Proj::Field(0))), Ty::Ptr);
         let fdesc = Operand::Copy(proj(&res, Proj::Field(1)));
         let ok = Place::local(self.temp(Ty::Bool));

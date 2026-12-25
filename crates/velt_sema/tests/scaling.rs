@@ -27,6 +27,8 @@ mod held_types;
 mod keyed_stores;
 #[path = "scaling/left_out_fields.rs"]
 mod left_out_fields;
+#[path = "scaling/literal_receivers.rs"]
+mod literal_receivers;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]
@@ -419,6 +421,37 @@ fn connected_classes_are_walked_once_per_walk() {
     assert!(large < small * 8, "{small} at 12 classes, {large} at 24");
 }
 
+/// `n` classes in a ring, each with a `WeakRef` and a `Cell` of others, and module state: what
+/// dropping a value runs is asked for every class, and a type argument leads to all the classes
+/// again.
+fn classes_as_arguments(n: usize) -> String {
+    let mut out = "class Cell<T> { v: T | null = null; }\nlet t = 0;\n".to_string();
+    for i in 0..n {
+        let (a, b, c) = ((i + 1) % n, i * 7 % n, (i + 5) % n);
+        out += &format!(
+            "class C{i} {{ n: C{a} | null = null; w: WeakRef<C{b}> | null = null; c = new Cell<C{c}>(); }}\n\
+             function f{i}() {{ const a = new C{i}(); a.w = new WeakRef(new C{b}()); t += a.n ? 1 : 2; }}\nf{i}();\n"
+        );
+    }
+    out
+}
+
+#[test]
+fn classes_that_are_type_arguments_are_walked_once_per_walk() {
+    let _serial = serial();
+    let work = |n: usize| {
+        let start = check_work().type_search;
+        let loaded = load_src(&classes_as_arguments(n));
+        let (program, diags) = loaded.check();
+        assert!(program.is_some(), "{}", loaded.render(&diags));
+        check_work().type_search - start
+    };
+    let (small, large) = (work(10), work(20));
+    eprintln!("type_search: {small} at 10 classes, {large} at 20");
+    // A walk over the classes for each of them: 4 times the work.
+    assert!(large < small * 6, "{small} at 10 classes, {large} at 20");
+}
+
 /// `n` interfaces `T{i}` and a type holding one of each, then `last`: a type far wider than a
 /// walk over the type graph visits in a real program.
 fn wide_holder(n: usize, generic: &str, last: &str) -> String {
@@ -761,6 +794,40 @@ fn nested_argument_trials_grow_linearly() {
             trials <= levels,
             "shape {shape}: {trials} trials run for {levels} more levels: an answer wasn't reused"
         );
+    }
+}
+
+/// `n` functions that each convert an object to a type of its own and that to another, and write
+/// the last, beside a `Proxy`, where such conversions may be views. `shared`: the objects are of
+/// one type.
+fn objects_converted_twice(n: usize, shared: bool) -> String {
+    let mut src = "const px: any = new Proxy({ q: 1 }, {});\nconsole.log(px.q);\n".to_string();
+    for i in 0..n {
+        let a = match shared {
+            true => "h".to_string(),
+            false => format!("a{i}"),
+        };
+        src.push_str(&format!(
+            "type A{i} = {{ {a}: number; b{i}?: number }};\n\
+             type B{i} = {{ b{i}?: number; {a}?: number }};\n\
+             function f{i}(k: number): number {{\n  const s = {{ {a}: k }};\n  \
+             const m: A{i} = s;\n  const t: B{i} = m;\n  t.{a} = k + 1;\n  \
+             return s.{a};\n}}\nconsole.log(f{i}(1));\n"
+        ));
+    }
+    src
+}
+
+/// Which conversions a view sees is told by the types they join, not by comparing each with all
+/// the others: 300 such functions took two thirds more work than without that, and a fifth more
+/// where the objects are of one type (#6612). Checking them isn't linear by itself, so the test
+/// counts the types compared for this alone.
+#[test]
+fn objects_converted_twice_grow_linearly() {
+    for shared in [false, true] {
+        let load = |n| load_src(&objects_converted_twice(n, shared));
+        let steps = || [check_work().view_copy_steps];
+        assert_linear_counted(&[50, 200], load, ["view_copies"], steps, 1.2);
     }
 }
 

@@ -1,0 +1,122 @@
+// check: no leaks
+// A wrapper cast to the type parameter of the function it wraps throws errors of its own, which that
+// function's type says nothing of: a `catch` takes them, as in Node (#6528).
+function limited<T extends (...a: any[]) => any>(f: T, most = 1): T {
+  let n = 0;
+  return ((...a: any[]) => {
+    if (++n > most) {
+      throw new RangeError("limit");
+    }
+    return f(...a);
+  }) as T;
+}
+
+function plus(s: string, t = "d"): string {
+  return s + t;
+}
+
+const g = limited(plus);
+try {
+  console.log(g("a"));
+  console.log(g("b"));
+} catch (e) {
+  console.log("caught", String(e));
+}
+type Fn = (n: number) => number;
+const h: Fn = limited((n) => n * 2, 2);
+
+function run(f: Fn): string {
+  try {
+    return String(f(1)) + f(2) + f(3);
+  } catch (e) {
+    return "run " + (e as Error).message;
+  }
+}
+
+console.log(run(h));
+const as = limited(async (n: number) => n + 1);
+try {
+  console.log(await as(1));
+  await as(2);
+} catch (e) {
+  console.log("async", String(e));
+}
+
+class Box<T extends (...a: any[]) => any> {
+  constructor(readonly f: T) {}
+}
+
+const b = new Box(limited((s: string) => s.length, 0));
+try {
+  b.f("x");
+} catch (e) {
+  console.log("box", (e as Error).name);
+}
+const list = [1, 2, 3];
+try {
+  console.log(list.map(limited((n: number) => n + 1, 2)).join());
+} catch (e) {
+  console.log("map", String(e));
+}
+
+function same<T extends (...a: any[]) => any>(f: T, w: boolean): T {
+  return w ? (((...a: any[]) => f(...a)) as T) : f;
+}
+
+const p = (n: number) => n;
+console.log(same(p, false) === p, same(p, true) === p, same(p, false)(4));
+
+function thrower(n: number): number {
+  if (n > 1) {
+    throw new TypeError("own");
+  }
+  return n;
+}
+
+const t = limited(thrower, 5);
+try {
+  t(2);
+} catch (e) {
+  console.log(e instanceof TypeError, (e as Error).message);
+}
+
+function outer(): number {
+  const q = limited((n: number) => n, 0);
+  return q(1);
+}
+
+try {
+  outer();
+} catch (e) {
+  console.log("outer", String(e));
+}
+const arrow = <T extends (...a: any[]) => any>(f: T): T =>
+  ((...a: any[]) => {
+    if (a.length > 0) {
+      throw new Error("arrow");
+    }
+    return f(...a);
+  }) as T;
+try {
+  arrow((n: number) => n)(1);
+} catch (e) {
+  console.log(String(e));
+}
+
+function exact<T extends (n: number) => string>(f: T): T {
+  let n = 0;
+  return ((k: number) => {
+    if (++n > 1) {
+      throw new RangeError("exact");
+    }
+    return f(k);
+  }) as T;
+}
+
+const c = exact((n) => "n" + n);
+try {
+  console.log(c(1));
+  console.log(c(2));
+} catch (e) {
+  console.log(String(e));
+}

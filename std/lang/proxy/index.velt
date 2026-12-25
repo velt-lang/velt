@@ -32,7 +32,6 @@ import {
   PROXY_DELETE_PROPERTY,
   PROXY_FN_METHOD,
   PROXY_GET,
-  PROXY_GET_GETTER,
   PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
   PROXY_HAS,
   PROXY_HAS_GET,
@@ -44,7 +43,6 @@ import {
   PROXY_KEYS,
   PROXY_OWN_KEYS,
   PROXY_PLAIN,
-  PROXY_READS_GETTER,
   PROXY_RECEIVE,
   PROXY_SELF,
   PROXY_SET,
@@ -83,10 +81,7 @@ export class Proxy {
   // Does a view stop where a read reaches a number the field's integer type can't hold (one a
   // write through `any` made, velt_vir lower/any_kept.rs), where a cast's truncates it?
   #kept: boolean;
-  // Whether the `get` trap is answering a brand's getter read (`[PROXY_GET_GETTER]`), and its key.
-  #getterMarked: boolean;
   #wroteFrozen: boolean; // `[PROXY_SET]` refused a `true` of the trap for a frozen key.
-  #getterKey: string;
 
   /**
    * A proxy of `target` whose operations run the traps of `handler`; no object is a `TypeError`.
@@ -102,38 +97,7 @@ export class Proxy {
     this.#handler = handler;
     this.#view = false;
     this.#kept = false;
-    this.#getterMarked = false;
     this.#wroteFrozen = false;
-    this.#getterKey = "";
-  }
-
-  /**
-   * `p.twice` of a class getter on a class instance brand that is this proxy (velt_sema
-   * `proxy_getters.rs`): the `get` trap's answer, or without a trap the target's. The read is
-   * marked while the trap runs, so that one forwarding it with its receiver stops with a
-   * `TypeError` (#1732): Node runs the getter with `this` the proxy, Velt on the target.
-   */
-  [PROXY_GET_GETTER](key: string): any {
-    const me: any = this;
-    const trap = this.#handler.get;
-    if (trap == null) {
-      return Reflect.get(this.#target, key, me);
-    }
-    const outerMarked = this.#getterMarked;
-    const outerKey = this.#getterKey;
-    this.#getterMarked = true;
-    this.#getterKey = key;
-    try {
-      return trap(this.#target, key, me);
-    } finally {
-      this.#getterMarked = outerMarked;
-      this.#getterKey = outerKey;
-    }
-  }
-
-  /** Whether this proxy's `get` trap is answering a brand's class getter read of `key`. */
-  [PROXY_READS_GETTER](key: any): boolean {
-    return this.#getterMarked && this.#getterKey === key;
   }
 
   /**
@@ -293,31 +257,20 @@ export class Proxy {
     return viewGet(this.#target, key as string);
   }
 
+  // A view needs no receiver: an accessor of its target runs on the target, the one object there is
+  // in Node (only that one has the private fields its class declares).
   #trapGet(key: any, receiver: any): any {
     const trap = this.#handler.get;
     if (trap == null) {
+      if (this.#view) {
+        return viewGet(this.#target, key as string);
+      }
       return Reflect.get(this.#target, key, receiver);
-    }
-    if (stdUsed("brandGetter") && this.#getterMarked) {
-      return this.#getWhileMarked(key, receiver);
     }
     if (typeof key === "string") {
       return trap(this.#target, key, receiver);
     }
     return trap(this.#target, proxyKey(key), receiver);
-  }
-
-  // `[PROXY_GET]` while a brand's getter read is marked: off while the trap of this one runs.
-  #getWhileMarked(key: any, receiver: any): any {
-    const trap = this.#handler.get!;
-    const outerKey = this.#getterKey;
-    this.#getterMarked = false;
-    try {
-      return trap(this.#target, proxyKey(key), receiver);
-    } finally {
-      this.#getterMarked = true;
-      this.#getterKey = outerKey;
-    }
   }
 
   // Read by `proxySetRefused`.
@@ -336,6 +289,9 @@ export class Proxy {
   #trapSet(key: any, value: any, receiver: any): boolean {
     const trap = this.#handler.set;
     if (trap == null) {
+      if (this.#view) {
+        return viewSet(this.#target, key as string, value);
+      }
       return Reflect.set(this.#target, key, value, receiver);
     }
     if (stdUsed("frozenTarget")) {

@@ -16,7 +16,8 @@ use super::{
 /// rule: the TLS client and server, docs/internals/design/lazy-std.md "Loading on demand") is
 /// refused there; the check is then thrown away and the program loaded again with that module up
 /// front ([`CheckScope::preload`]) and checked again, once per such demand. So a module that is
-/// not served in place still loads only in the programs whose live code reaches it.
+/// not served in place still loads only in the programs whose live code reaches it. The same for
+/// a global only generated code uses ([`Session::globals_wanted`]).
 pub(super) fn sema_stage(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -43,7 +44,8 @@ pub(super) fn sema_stage(
                 (hir, refused, scope.units && velt_sema::take_stubs_refused())
             }
         };
-        let fresh: Vec<String> = (refused.into_iter())
+        let globals = std::mem::take(&mut sess.globals_wanted);
+        let fresh: Vec<String> = (refused.into_iter().chain(globals))
             .filter(|p| !scope.preload.contains(p))
             .collect();
         if fresh.is_empty() && !unserved {
@@ -90,6 +92,7 @@ fn sema_once(
     // (`StdLoad::serve`); `velt check --std` loads everything up front.
     let demands = !scope.eager_std;
     let generator_build = sess.generator_build;
+    sess.later_globals = loaded.later.clone();
     let finder = prebuilt_finder(sess, opts, scope);
     let known = super::std_known::open(sess, scope, (&loaded.state, &loaded.modules));
     let mut more = demands.then(|| {
