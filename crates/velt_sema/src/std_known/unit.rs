@@ -111,6 +111,13 @@ pub(crate) fn plan_unit(cx: &mut Ctx) {
     cx.std_known = known;
 }
 
+/// Is what the unit's function `d` throws the same in every program, so that nobody has to look
+/// through what it calls? A whole-program check has such a function's errors as declared
+/// (`apply::function`).
+pub(crate) fn settled(cx: &Ctx, d: DefId) -> bool {
+    left_out(cx, d)
+}
+
 /// Can a check over the unit do without the body of its function `d`?
 pub(super) fn left_out(cx: &Ctx, d: DefId) -> bool {
     let known = &cx.std_known;

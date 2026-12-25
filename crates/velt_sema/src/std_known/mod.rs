@@ -64,7 +64,7 @@ pub(crate) use apply::{
 pub use file::{Made, StdKnown};
 pub use make::take_made;
 pub(crate) use make::{make, make_unit};
-pub(crate) use unit::{plan_unit, UnitKnown};
+pub(crate) use unit::{plan_unit, settled, UnitKnown};
 
 /// The key the tests write tables under.
 #[cfg(test)]
