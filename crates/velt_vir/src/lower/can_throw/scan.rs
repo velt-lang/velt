@@ -47,6 +47,11 @@ impl<'p> Scan<'p> {
         }
     }
 
+    /// Is `d` an async function (no generator)?
+    fn promises(&self, d: DefId) -> bool {
+        matches!(self.p.def(d), Def::Fn(f) if f.is_async && !f.is_generator)
+    }
+
     fn never(&self, t: TyId) -> bool {
         matches!(self.p.types.kind(t), TyKind::Never)
     }
@@ -149,8 +154,13 @@ impl<'p> Scan<'p> {
             E::Throw(x) if !self.never(x.ty) => self.source(Source::Always),
             E::Await(x) => {
                 if let TyKind::Promise(_, err) = self.p.types.kind(x.ty) {
-                    if !self.never(*err) {
-                        self.source(Source::Always);
+                    match x.kind {
+                        _ if self.never(*err) => {}
+                        E::Call {
+                            callee: Callee::Def(d, _),
+                            ..
+                        } if self.promises(d) => self.source(Source::Body(d)),
+                        _ => self.source(Source::Always),
                     }
                 }
             }
@@ -198,7 +208,8 @@ impl<'p> Scan<'p> {
     fn call(&mut self, callee: &Callee, args: &[Expr], ret: TyId) {
         match callee {
             Callee::Def(d, targs) => {
-                if matches!(self.p.def(*d), Def::Fn(_)) {
+                // The call of an async function throws nothing: what it throws is its promise's.
+                if matches!(self.p.def(*d), Def::Fn(_)) && !self.promises(*d) {
                     self.source(Source::Fn(*d, targs.clone()));
                 }
             }

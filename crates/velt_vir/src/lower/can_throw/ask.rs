@@ -86,6 +86,12 @@ impl Cx<'_> {
         yes
     }
 
+    /// May the body of the async function `d` throw? Its promise's type says so of every one's in
+    /// a program with one error type for all (promise_payloads.rs), and its layout goes by that.
+    pub(in crate::lower) fn body_throws(&mut self, d: DefId) -> bool {
+        off() || record::answer("body_throws", d, || self.can_throw().bodies.contains(&d))
+    }
+
     fn find_instance_throws(&mut self, d: DefId, targs: &[TyId]) -> bool {
         let c = self.can_throw();
         if let Some(&t) = c.closures.get(&d) {
@@ -174,6 +180,23 @@ impl Cx<'_> {
         let iargs = self.impl_iface_args(index, ty);
         let iface = self.hir.imp(index).iface;
         self.entry_meets(&(iface, iargs, slot), m);
+    }
+
+    /// What slot `slot` of implementation `index` for `ty` throws where its method `m` is a
+    /// generator, whose call throws nothing (solve.rs leaves it out of the slot's answer).
+    pub(in crate::lower) fn slot_adds_errors(
+        &mut self,
+        index: u32,
+        slot: u32,
+        m: DefId,
+        ty: TyId,
+    ) -> Option<TyId> {
+        if !self.fn_def(m).is_generator {
+            return None;
+        }
+        let iargs = self.impl_iface_args(index, ty);
+        let iface = self.hir.imp(index).iface;
+        self.slot_throws(iface, slot, &iargs)
     }
 
     /// [`meets`](Self::meets) of the code `d<targs>` in a table's slot.

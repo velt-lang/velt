@@ -18,7 +18,7 @@ use super::{
 };
 use crate::lower::record::{self, Say as _};
 use crate::lower::weak_object::WeakSlot;
-use crate::lower::{cint, ice, Cx, FnLower, Work};
+use crate::lower::{cint, ice, Cx, FnLower, ThunkKind, Work};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty};
 
 /// Number of negative slots in front of slot 0 (std/lang/hooks/fn_props_core.velt counts them too).
@@ -557,6 +557,11 @@ impl Cx<'_> {
                 if self.generic_called(index, slot as u32) {
                     tables.push((slot, m, targs));
                 }
+                continue;
+            }
+            if let Some(e) = self.slot_adds_errors(index, slot as u32, m, ty) {
+                let f = self.func(Work::Thunk(ThunkKind::SelfThrows(e), m, targs));
+                entries.push((slot as i128, f));
                 continue;
             }
             self.slot_meets(index, slot as u32, (m, &targs), ty);
