@@ -218,15 +218,6 @@ const KNOWN: &[(&str, Kind)] = &[
     // closure throws is solved in one more check (#2602). One round however many such callbacks
     // there are (4 against 3 with 1, 5, 20 and 40 of them). The VIR is the same.
     ("golden/lang/any_callback_params.velt", Kind::Rounds),
-    // An `async` closure held as `any` becomes an overload set of signatures that return promises:
-    // with variables these may reject with anything, without them with nothing (#2602, as
-    // `any_method_named_record.velt`; the output is the same).
-    (
-        "golden/lang/overload_set_casts_async.velt",
-        Kind::Vir(
-            "Result<Promise<f64, dyn std/prelude/dynamic::any>, dyn std/prelude/dynamic::any>::Ok",
-        ),
-    ),
     // Promises held as `any` that a program stores as a `Promise<number>` where no site is known
     // (#5489): without variables a promise that rejects with `unknown` is made too, so there are
     // more layouts (#2602; every rejection is caught, the output is the same).
