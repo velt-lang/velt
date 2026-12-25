@@ -22,7 +22,7 @@ function main() {
   try { console.log(b([1, 2, 3, 4])); } catch (e) { console.log(String(e)); }
 }
 ";
-    let longer = src.replace("return \"x\";", "const pad = \"y\";\n\n  return pad;");
+    let longer = src.replace("return \"x\";", "// A line more.\n\n  return \"longer\";");
     let shorter = src.replace("\n  return \"x\";\n", "return \"\";");
     let as_written = |before: &str, edits: &[String]| {
         let mut d = Differential::start(&[("main.velt", before)]).expect("the program builds");
@@ -30,6 +30,7 @@ function main() {
         for e in edits {
             let out = d.reload(&[("main.velt", e)]);
             assert!(matches!(out, Reload::Warm), "{out:?}");
+            assert_eq!(d.whole, None, "lowered whole");
         }
     };
     as_written(src, &[longer.clone(), shorter, longer, src.to_string()]);
@@ -112,11 +113,13 @@ export function last(xs: number[]): number { return xs[7]; }
         assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
         // (One more function passed to `map` is one more its parameter may be: lowered whole.)
         let whole = d.whole.clone().unwrap_or_default();
-        assert_eq!(
-            whole.contains("may reach a function value"),
-            to.contains("map"),
-            "{from}: {whole}"
-        );
+        match to.contains("map") {
+            true => assert!(
+                whole.contains("may reach a function value"),
+                "{from}: {whole}"
+            ),
+            false => assert_eq!(whole, "", "{from}: lowered whole"),
+        }
     }
     assert!(matches!(d.reload(&[("app.velt", app)]), Reload::Warm));
 }
@@ -203,6 +206,7 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
         now = now.replacen(from, to, 1);
         let out = d.reload(&[("buttons.velt", &now)]);
         assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
+        assert_eq!(d.whole, None, "{from}: lowered whole");
     }
 }
 
