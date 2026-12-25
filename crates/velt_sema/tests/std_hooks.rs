@@ -60,8 +60,7 @@ const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/hooks/range_iter\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
     import \"velt/lang/hooks/any_generators\";\nimport \"velt/lang/hooks/any_elements\";\n\
-    import \"velt/lang/hooks/any_generator_view\";\n\
-    import \"velt/lang/hooks/any_generator_plain\";\n";
+    import \"velt/lang/hooks/any_generator_view\";\n";
 
 /// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
 /// of `JSON.stringify`, a `BigInt`) and this test's loader does not.
@@ -420,10 +419,17 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
         .filter(|t| !matches!(p.types.kind(*t), TyKind::Never));
     let throws = match p.types.one_error {
         // The table says "whatever its caller's code throws": only that it may throw is known.
-        Some(_) if matches!(s.throws, Some(T::Param(_) | T::Named("any", _))) => match throws {
-            Some(_) => return modes_differ(f, s),
-            None => None,
-        },
+        Some(_)
+            if matches!(
+                s.throws,
+                Some(T::Param(_) | T::Named("any" | "unknown" | "Error", _))
+            ) =>
+        {
+            match throws {
+                Some(_) => return modes_differ(f, s),
+                None => None,
+            }
+        }
         // Every function that calls one through a value says the one error type: what it throws by
         // name is compared. What a hook that throws nothing by the table lets through from a value
         // ends the program at its call (velt_vir `Call::ends_by_throwing`).
