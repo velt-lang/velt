@@ -1,0 +1,17 @@
+// As hook_set, the package keeping the function in a `Map` (#5423).
+import { installOnWorkers } from "velt/task";
+import { setNamed, runNamed } from "hooks";
+
+async function main() {
+  let count = 0;
+  setNamed("n", () => {
+    count++;
+  });
+  const inst = installOnWorkers((): void => {
+    runNamed("n");
+  });
+  await inst.spawnOn(0, async (f: () => void): Promise<void> => f());
+  console.log(count);
+}
+
+await main();

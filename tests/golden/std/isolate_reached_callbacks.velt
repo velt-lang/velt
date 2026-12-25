@@ -1,0 +1,39 @@
+// Functions installed code reaches through what another function captured (#5423): the variable a
+// kept closure captured is on the workers with it. Each that changes `main`'s state is an error.
+import { installOnWorkers } from "velt/task";
+
+class Inner {
+  cb: (n: number) => void = (n) => {};
+}
+
+const hooks: ((s: string) => void)[] = [];
+
+function wrap(f: (b: boolean) => void): (n: number) => string {
+  return (n: number): string => {
+    f(n > 0);
+    return "ran";
+  };
+}
+
+async function main() {
+  let count = 0;
+  const inner = new Inner();
+  inner.cb = (n) => {
+    count += n;
+  };
+  // Held by module state: it calls what it captured.
+  hooks.push((s) => inner.cb(s.length));
+  let flags = 0;
+  // Installed: a function made around another.
+  const handler = wrap((b) => {
+    flags++;
+  });
+  const inst = installOnWorkers((n: number): string => {
+    hooks[0]("abc");
+    return handler(n);
+  });
+  console.log(await inst.spawnOn(0, async (f: (n: number) => string) => f(1)));
+  console.log(count, flags);
+}
+
+await main();
