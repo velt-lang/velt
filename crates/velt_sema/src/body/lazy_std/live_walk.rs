@@ -231,6 +231,13 @@ fn note_ty(ty: &crate::types::Types, t: TyId, w: &mut Walk) {
     }
 }
 
+/// The program's code gives `to` (`Walk::given`) the type arguments `targs`.
+fn note_given(w: &mut Walk, to: Option<DefId>, targs: &[TyId]) {
+    if w.program {
+        w.given.extend(targs.iter().map(|&t| (to, t)));
+    }
+}
+
 pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
     // The function named in `fnAddress(f)` (the call's first argument, visited right after it) is
     // live, but no function value is made: its type would make std's `Function` methods live,
@@ -244,6 +251,15 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             callee: Callee::Intrinsic(I::FnAddress),
             ..
         } => w.fn_address = true,
+        // `exportedAddress`: the index of the C function in `Ctx::c_exports`.
+        E::Call {
+            callee: Callee::Intrinsic(I::ExportedAddress),
+            args,
+        } => {
+            if let Some(E::Lit(hir::Lit::Int(index))) = args.first().map(|a| &a.kind) {
+                w.exports.push(*index as usize);
+            }
+        }
         E::Call {
             callee: Callee::Def(d, targs),
             ..
@@ -252,6 +268,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.refs.push(*d);
             w.types.extend(targs);
             w.targs.extend(targs);
+            note_given(w, Some(*d), targs);
         }
         E::Global(d) | E::Closure(d) => w.refs.push(*d),
         E::Call {
@@ -267,6 +284,11 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::AdtLit { type_args, .. } | E::Variant { type_args, .. } | E::New { type_args, .. } => {
             w.types.extend(type_args);
             w.targs.extend(type_args);
+            let of = match ty.kind(e.ty) {
+                TyKind::Adt(d, _) => Some(*d),
+                _ => None,
+            };
+            note_given(w, of, type_args);
         }
         E::ToDyn { expr, .. } => {
             w.formats.push(expr.ty);
@@ -401,6 +423,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         } => {
             w.types.extend(method_type_args);
             w.targs.extend(method_type_args);
+            note_given(w, None, method_type_args);
         }
         E::Call {
             callee:
@@ -415,6 +438,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.ifaces.push(*iface);
             w.types.extend(method_type_args.iter().chain(iface_args));
             w.targs.extend(method_type_args);
+            note_given(w, None, method_type_args);
         }
         // A write through `any` (also `o[k] = v` where `o` may be one once instantiated) and a
         // record view: function values may get properties there (velt_vir `any_fn_props.rs`,

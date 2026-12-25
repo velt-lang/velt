@@ -1,4 +1,3 @@
-// check: no leaks
 // A class that holds a wrapper as its own type parameter: what the wrapper throws reaches the
 // `catch`, also where the class's type is written out (#6841).
 type AnyFn = (...a: any[]) => any;

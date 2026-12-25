@@ -72,6 +72,21 @@ impl Cx<'_> {
         !(b.proxy_roots.is_empty() && b.proxy_types.is_empty())
     }
 
+    /// May reading an element of a value of type `t` run a trap: is it an array, a tuple or a record
+    /// that may be a view of an `any`, in a program that makes proxies? `has_proxies` knows only of
+    /// proxies of classes and object types.
+    pub(super) fn trapped_elements(&self, t: TyId) -> bool {
+        self.boxing.proxies_anywhere.get()
+            && (self.array_view(t) || self.tuple_view(t) || self.record_view(t))
+    }
+
+    /// May any read of a field or an element run a trap?
+    pub(super) fn traps_reads(&self) -> bool {
+        let b = &self.boxing;
+        let views = [&b.array_views, &b.tuple_views, &b.record_views];
+        self.has_proxies() || b.proxies_anywhere.get() && views.iter().any(|v| !v.is_empty())
+    }
+
     /// The prelude's `Proxy` class type (only asked for in a program with proxiable types).
     pub(super) fn proxy_class_ty(&mut self) -> TyId {
         let d = self

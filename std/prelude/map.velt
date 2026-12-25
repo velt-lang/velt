@@ -13,6 +13,7 @@ import {
   needsDrop,
   nullAs,
   share,
+  slotSize,
 } from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
@@ -58,7 +59,7 @@ import { AnyEntries } from "velt/lang/map/any_entries";
 import { cursorStep, iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
-import { mapReleaseMarked } from "velt/lang/map/gone";
+import { mapReleaseMarked, STRING_BYTES } from "velt/lang/map/gone";
 import { SPREAD, textBySecret } from "velt/lang/map/spread";
 import { COMPACT_MIN_DEAD, FIB, POS_MASK } from "velt/lang/map/layout";
 
@@ -129,7 +130,13 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * Inserts or replaces (a replaced entry keeps its key and position, as in JS); returns the map.
    */
   set(key: K, value: V): this {
-    this[MAP_ADDED](key, value);
+    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
+    const e = this.lookup(key, p);
+    if (e >= 0) {
+      this.entryValues[e as usize] = value;
+      return this;
+    }
+    mapAppend(this, key, value, p, e);
     return this;
   }
 
@@ -263,7 +270,10 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     }
     this.dead++;
     if (
-      holdsNull(nullAs<V>()) && holdsString(this.entryKeys[e]) && !holdsDynamic(this.entryKeys[e])
+      holdsNull(nullAs<V>()) &&
+      holdsString(this.entryKeys[e]) &&
+      !holdsDynamic(this.entryKeys[e]) &&
+      slotSize<K>() == STRING_BYTES
     ) {
       mapReleaseMarked(this, e);
       return true;
