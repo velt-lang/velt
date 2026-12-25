@@ -58,7 +58,9 @@ export function strAmong(key: string, rows: usize, n: usize): u64 {
     // SAFETY: `row` is one of the `n` rows, static data the compiler wrote.
     const sizes = unsafe { addressLoad<u64>(row + 8) };
     // SAFETY: as many bytes at both as the lengths, which are the same, say.
-    if ((sizes & 0xffffffff) as usize == length && unsafe { sameBytes(bytes, addressLoad<usize>(row), length) }) {
+    if ((sizes & 0xffffffff) as usize == length && unsafe {
+      sameBytes(bytes, addressLoad<usize>(row), length)
+    }) {
       return sizes >> 32;
     }
   }
