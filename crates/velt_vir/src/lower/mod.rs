@@ -738,6 +738,9 @@ struct FnLower<'c, 'h> {
     carrying_exits: u32,
     /// The `finally` block being lowered runs on the way of an error (drops.rs `run_finally`).
     leaving_by_error: bool,
+    /// The scopes are left for an error that `throw()` gave a generator, which its caller throws
+    /// (async_fn/gen_send.rs `thrown_here`): no exit carries it.
+    thrown_in: bool,
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,

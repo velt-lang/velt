@@ -337,7 +337,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Some(Place::local(d)),
                 false,
             );
-            lw.drop_close_error(def, st, d);
+            lw.report_dropped(def, st, d);
         }
         lw.terminate(Terminator::Return(unit()));
         let sym = format!("{}${what}", lw.cx.instance_symbol(&name, targs));

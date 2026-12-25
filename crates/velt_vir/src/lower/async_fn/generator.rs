@@ -518,6 +518,7 @@ impl FnLower<'_, '_> {
             }
         };
         let r = Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)));
+        // (Its return function reports what a drop's throws.)
         if explicit {
             let gty = self.sub(g.ty);
             let te = self.cx.gen_value_args(gty);
