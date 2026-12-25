@@ -20,6 +20,18 @@ pub(super) fn units_std_key(
     if let Some(key) = sess.units_key {
         return Some(key);
     }
+    let key = std_sources(sess, loaded)?.0;
+    let key = u64::from_le_bytes(key[..8].try_into().ok()?);
+    sess.units_key = Some(key);
+    Some(key)
+}
+
+/// This compiler, the build's conditions and every file of std, its import map too, as one key
+/// ([`units_std_key`]).
+pub(super) fn std_sources(
+    sess: &mut Session,
+    loaded: &loader::Loaded,
+) -> Option<velt_build_cache::Key> {
     let std = loader::std_root()?;
     let files = super::all_std::std_files_once(sess, &std).ok()?;
     // `VELT_UNITS_KEY_TRACE`: each file the key is of, with its hash, and how many were read.
@@ -58,14 +70,14 @@ pub(super) fn units_std_key(
             eprintln!("velt-units: key part {rel} {hash}");
         }
     }
+    // The map says which file each `#name` is under these conditions; it is no module of `files`.
+    let map = std::fs::read(std.join(vpm::imports::STD_IMPORTS_FILE)).ok()?;
+    h.part(&map);
     if trace {
         eprintln!("velt-units: key read {} std files", memo.read);
     }
     memo.save();
-    let key = h.finish().0;
-    let key = u64::from_le_bytes(key[..8].try_into().ok()?);
-    sess.units_key = Some(key);
-    Some(key)
+    Some(h.finish())
 }
 
 /// The hashes of std's files that std's snapshot does not hold (those no load served, about two
