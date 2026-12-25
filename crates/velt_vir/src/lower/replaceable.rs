@@ -23,7 +23,6 @@ use super::ctor_writes::LateWrites;
 use super::frame_envs::children;
 use super::known_calls::{Held, KnownCalls};
 use super::quiet::pure_intrinsic;
-use super::record::Say;
 use super::Cx;
 
 /// The fields some code writes outside constructors.
@@ -151,7 +150,7 @@ impl<'h> Cx<'h> {
         self.field_written_as(base, index, false)
     }
 
-    fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+    pub(super) fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
         super::record::answer("field_written", (base, index, moves), || {
             self.find_field_written(base, index, moves)
         })
@@ -163,7 +162,7 @@ impl<'h> Cx<'h> {
 
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
-    fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
+    pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
         super::record::answer("loose_may_write", (base, index), || {
             self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
         })
@@ -258,18 +257,18 @@ impl<'h> Cx<'h> {
     /// Of a call of `callee` with `args` arguments, those that may reach a function value
     /// (`velt_sema::value_params`).
     pub(super) fn value_param_bits(&mut self, callee: CalleeId, args: usize) -> u64 {
-        if self.value_params.is_none() {
-            self.value_params = Some(Rc::new(velt_sema::value_params::of_program(
-                self.hir.program(),
-            )));
-        }
         let def = self.callees[callee.0 as usize].0;
-        let bits = self
-            .value_params
-            .as_ref()
-            .map_or(0, |v| v.of_args(def, args));
-        super::record::asked("value_params", || (def, args).say(), || bits.say());
-        bits
+        self.value_param_bits_of(def, args)
+    }
+
+    /// [`Self::value_param_bits`] of a call of `def`.
+    pub(super) fn value_param_bits_of(&mut self, def: DefId, args: usize) -> u64 {
+        super::record::answer("value_params", (def, args), || {
+            let hir = self.hir;
+            let of = || Rc::new(velt_sema::value_params::of_program(hir.program()));
+            let params = self.value_params.get_or_insert_with(of);
+            params.of_args(def, args)
+        })
     }
 
     /// The id of direct callee `def` with type arguments `targs`.
@@ -410,6 +409,14 @@ impl<'h> Cx<'h> {
                 .any(|&p| self.drops_dispose_in(p, true, seen)),
             _ => true,
         }
+    }
+
+    /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
+    pub(super) fn held_fn_at(&mut self, at: velt_common::Span) -> Option<Held> {
+        let hir = self.hir;
+        self.known_calls
+            .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
+            .at(at)
     }
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.

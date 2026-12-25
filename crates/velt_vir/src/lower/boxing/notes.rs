@@ -242,9 +242,7 @@ impl Cx<'_> {
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
-                    || record::answer("narrow_identity", (), || {
-                        (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
-                    })
+                    || self.narrow_identity()
                     || record::answer("written_as_any", t, || self.written_as_any(t))));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
@@ -254,7 +252,7 @@ impl Cx<'_> {
 
     /// May a write through `any` (`Boxing::any_write_keys`) change a value of the object type `t`
     /// itself? (An object in it is written through an `any` made of that one, which is counted.)
-    fn written_as_any(&mut self, t: TyId) -> bool {
+    pub(in crate::lower) fn written_as_any(&mut self, t: TyId) -> bool {
         if self.boxing.any_write_keys.is_empty() {
             return false;
         }
@@ -277,6 +275,13 @@ impl Cx<'_> {
             }
             _ => false,
         }
+    }
+
+    /// Do values convert to `object` or `Function`?
+    pub(in crate::lower) fn narrow_identity(&self) -> bool {
+        record::answer("narrow_identity", (), || {
+            (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+        })
     }
 
     /// Is what is being built thrown away? The pass met a shared type that isn't counted yet, so
