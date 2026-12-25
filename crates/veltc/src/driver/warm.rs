@@ -500,8 +500,9 @@ fn reparsed(
         replaced.push((m, ast));
     }
     match kept.reload_reparsed(replaced, root, &named, sema_opts, literals) {
-        Ok(velt_sema::Reloaded::Literals(edit)) => {
+        Ok(velt_sema::Reloaded::Literals(edit, diags)) => {
             sess.diagnostics.extend(said);
+            sess.diagnostics.extend(diags);
             Fast::Literals(edit, edited_files)
         }
         Ok(velt_sema::Reloaded::Program(checked, diags)) => {

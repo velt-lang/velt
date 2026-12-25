@@ -78,6 +78,31 @@ function main() { console.log(a(), b()); }
     assert_eq!(taken(two, &edits), vec![true; 4]);
 }
 
+/// A warning elsewhere in the program is given again with the new values (`Differential` compares
+/// what each version says too), and one that an edit ended is not.
+#[test]
+fn a_program_that_warns_takes_literal_edits() {
+    let src = "function main() { console.log(f(), g()); }
+function f(x?: number): number {
+  if (x === null) return 1;
+  return x ?? 0;
+}
+function g(): number { return 2; }
+";
+    let edits = [
+        ("return 2", "return 30"),
+        ("return 30", "return 3 + 4"),
+        ("3 + 4", "3 + 5"),
+        (
+            "if (x === null) return 1;",
+            "if (x === undefined) return 1;",
+        ),
+        ("3 + 5", "2 + 5"),
+        ("x ?? 0", "x ?? 9"),
+    ];
+    assert_eq!(taken(src, &edits), [true, false, true, false, true, true]);
+}
+
 /// A literal the check or a pass reads: a key, an index, a pattern, a format, a literal type, an
 /// argument of std's. The program is made again.
 #[test]
