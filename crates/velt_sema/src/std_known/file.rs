@@ -21,7 +21,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-const MAGIC: &[u8; 8] = b"VELTKNW4";
+const MAGIC: &[u8; 8] = b"VELTKNW5";
 const HEAD: usize = 8 + 32 + 4;
 const COUNTS: usize = 7 * 4;
 const MODULE: usize = 4 + 32 + 4 + 4 + 4 + 4 + 4;
@@ -44,6 +44,11 @@ pub(super) const SKIPS_BEYOND: u16 = 16;
 pub(super) const NEW: u16 = 32;
 /// The method keeps its `this` to itself (`fresh_returns::keeps_this`).
 pub(super) const KEEPS_THIS: u16 = 64;
+/// The function takes only texts, numbers and booleans, and nothing it runs has a value whose type
+/// says too little of it, or is a generator (`super::make`, `Seen::wide`): a program with a
+/// `Proxy`, accessors in its objects or objects without a prototype can't change what it is,
+/// whatever it hands std elsewhere, nor can one that calls a generator's `throw`.
+pub(super) const PLAIN: u16 = 128;
 /// The record is of an interface's slot: `tag` is the slot, `position` the interface's.
 pub(super) const SLOT: u16 = 4;
 
