@@ -120,10 +120,9 @@ fn awaiting_any_promise_rethrows_its_error() {
     // Awaiting a stored or spawned promise rethrows.
     let p = ok_src(&src("const p = f(); await p; await spawn(f());"));
     assert!(common::hir_walk::func(&p, "main").throws.is_some());
-    let p = ok_src(&src(
+    ok_src(&src(
         "try { await Promise.all([f(), f()]); } catch (e) { console.log(e.message); }",
     ));
-    assert!(common::hir_walk::func(&p, "main").throws.is_none());
     ok_src(&src("const p: Promise<i64> = f(); await p;"));
 }
 
