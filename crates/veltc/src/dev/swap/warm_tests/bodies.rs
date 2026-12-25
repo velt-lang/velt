@@ -500,3 +500,28 @@ function main() {
         assert!(matches!(out, Reload::Warm), "{out:?}");
     }
 }
+
+/// An edited body that calls functions nothing called before: they get numbers of their own, and
+/// not those of the functions the optimizer added after the lowering's (the allocator's wrappers),
+/// which the kept functions call by number.
+#[test]
+fn a_function_first_called_by_an_edit_gets_a_number_of_its_own() {
+    let main = "function id<T>(x: T): T { return x; }
+function yes(): boolean { return true; }
+function a(): { n: number; s: string; b: boolean } { return { n: id(1), s: \"a\", b: true }; }
+function main() { const l = a(); console.log(l.n, l.s, l.b); }
+";
+    let mut d = Differential::start(&[("main.velt", main)]).expect("the program builds");
+    let mut now = main.to_string();
+    for (from, to) in [
+        ("s: \"a\"", "s: id(\"b\")"),
+        ("b: true", "b: yes()"),
+        ("b: yes()", "b: false"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("main.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(d.whole, None, "{to}: only what changed is lowered again");
+    }
+}
