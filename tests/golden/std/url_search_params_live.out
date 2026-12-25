@@ -1,0 +1,49 @@
+set https://api.example/items?page=2&q=a+b#top [?page=2&q=a+b] [page=2&q=a+b]
+true 2
+append https://api.example/items?page=2&q=a+b&q=%C3%A9%26%3D#top [?page=2&q=a+b&q=%C3%A9%26%3D] [page=2&q=a+b&q=%C3%A9%26%3D]
+delete https://api.example/items?page=2&q=%C3%A9%26%3D#top [?page=2&q=%C3%A9%26%3D] [page=2&q=%C3%A9%26%3D]
+search https://api.example/items?b=2&a=%20x%20y#top [?b=2&a=%20x%20y] [b=2&a=+x+y]
+b=2|a= x y
+sort https://api.example/items?a=+x+y&b=2#top [?a=+x+y&b=2] [a=+x+y&b=2]
+href http://other/x?z=1 [?z=1] [z=1]
+1 true
+after href http://other/x?z=1&w=1 [?z=1&w=1] [z=1&w=1]
+0
+cleared http://other/x [] []
+none http://other/x [] []
+read http://h/?x [?x] [x=]
+bare http://h/?x= [?x=] [x=]
+http://h/?a=2 http://h/?a=1
+k=v&l=m
+a=3
+http://any/?a=9 true
+mailto:a@b.c?subject=hi+you
+URL {
+  href: 'http://other/x',
+  origin: 'http://other',
+  protocol: 'http:',
+  username: '',
+  password: '',
+  host: 'other',
+  hostname: 'other',
+  port: '',
+  pathname: '/x',
+  search: '',
+  searchParams: URLSearchParams {},
+  hash: ''
+} URLSearchParams {}
+http://l/1?i=%2F1 http://l/2?i=%2F2
+2 http://s/?t=2
+55 55,2,/p
+a 1
+b 1
+2 55
+2
+http://r/?k=1&n=1%3Fk%3D1&m=1%3Fk%3D1%26n%3D1%253Fk%253D1
+http://m/?x=2
+x=1&y=2
+3 55
+http://w/x?k=1&l=a%2Fb
+1
+http://t/?n=6
+http://other/x?async=1 1

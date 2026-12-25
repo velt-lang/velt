@@ -5,6 +5,7 @@ import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { NamedInspect } from "velt/lang/typed_array/named_inspect";
 import { paramsText } from "velt/net/url/inspect";
+import { UrlRecord } from "velt/net/url/record";
 
 /**
  * An ordered list of name/value pairs in `application/x-www-form-urlencoded` form (JS
@@ -13,11 +14,18 @@ import { paramsText } from "velt/net/url/inspect";
 export class URLSearchParams {
   private names: string[] = [];
   private vals: string[] = [];
+  // The URL whose `searchParams` this is: a change of the pairs is its new query. Its record and
+  // not the `URL`, which holds this object: neither keeps the other alive.
+  private url: UrlRecord | null = null;
 
   /**
    * Parses a query string (a leading `?` is skipped; `+` means space; bad escapes stay literal).
    */
   constructor(init: string = "") {
+    this.parse(init);
+  }
+
+  private parse(init: string) {
     const start: i64 = init.startsWith("?") ? 1 : 0;
     for (const part of init.slice(start).split("&")) {
       if (part.length == 0) {
@@ -76,6 +84,7 @@ export class URLSearchParams {
   append(name: string, value: string) {
     this.names.push(name);
     this.vals.push(value);
+    this.changed();
   }
 
   /** Sets the first pair named `name` to `value` and removes the others (appends if none). */
@@ -100,6 +109,7 @@ export class URLSearchParams {
       this.names.push(name);
       this.vals.push(value);
     }
+    this.changed();
   }
 
   /** Removes every pair named `name` (with value `value`, if given). */
@@ -115,6 +125,7 @@ export class URLSearchParams {
     }
     arrayTruncate(this.names, w);
     arrayTruncate(this.vals, w);
+    this.changed();
   }
 
   /** Stable sort by name, in UTF-16 code-unit order as in JS. */
@@ -123,6 +134,7 @@ export class URLSearchParams {
     pairs.sort((a, b) => a[0].compareTo(b[0]) as number);
     this.names = pairs.map((p) => p[0].clone());
     this.vals = pairs.map((p) => p[1].clone());
+    this.changed();
   }
 
   /** The names, in order (repeats included). */
@@ -142,11 +154,7 @@ export class URLSearchParams {
 
   /** `a=1&b=x+y` (form encoding: space as `+`, everything but `*-._` and alphanumerics escaped). */
   toString(): string {
-    const parts: string[] = [];
-    for (let i: usize = 0; i < this.names.length; i++) {
-      parts.push(`${encodeSet(this.names[i], FORM)}=${encodeSet(this.vals[i], FORM)}`);
-    }
-    return parts.join("&");
+    return formText(this.names, this.vals);
   }
 
   /**
@@ -161,6 +169,32 @@ export class URLSearchParams {
   private pairsText(): string {
     return paramsText(this.names, this.vals);
   }
+
+  // Std only: the pairs are those of `url`'s query from here on, and a change of them its query's.
+  private follow(url: UrlRecord) {
+    this.names = [];
+    this.vals = [];
+    this.parse(url.query);
+    this.url = url;
+  }
+
+  // The pairs changed, or could have: as in JS, the URL's query is written anew either way.
+  private changed() {
+    const url = this.url;
+    if (url != null) {
+      url.query = formText(this.names, this.vals);
+      url.hasQuery = url.query.length > 0;
+    }
+  }
+}
+
+// The pairs in form encoding (the list, not a subclass's `toString`).
+function formText(names: string[], vals: string[]): string {
+  const parts: string[] = [];
+  for (let i: usize = 0; i < names.length; i++) {
+    parts.push(`${encodeSet(names[i], FORM)}=${encodeSet(vals[i], FORM)}`);
+  }
+  return parts.join("&");
 }
 
 // The list's `[name, value]` pairs, in order: what `entries` returns, and what `sort` orders (the

@@ -18,6 +18,8 @@ import { NamedInspect } from "velt/lang/typed_array/named_inspect";
 /** A parsed absolute URL (JS `URL`). */
 export class URL {
   private rec: UrlRecord;
+  // What `searchParams` gave, once asked for: it writes to `rec`, and follows it.
+  private params: URLSearchParams | null = null;
 
   /** Parses `input`, resolved against `base` when it is relative; throws `UrlError`. */
   constructor(input: string, base: string | null = null) {
@@ -45,6 +47,7 @@ export class URL {
 
   set href(v: string) {
     this.rec = parseOrThrow(v, null);
+    this.queryChanged();
   }
 
   /** The scheme with its colon, e.g. `https:`. */
@@ -177,6 +180,7 @@ export class URL {
     this.rec.hasQuery = v.length > 0;
     const set = isSpecial(this.rec.scheme) ? SPECIAL_QUERY : QUERY;
     this.rec.query = encodeSet(removeTabNewline(v.startsWith("?") ? v.slice(1) : v.clone()), set);
+    this.queryChanged();
   }
 
   /** `#` + the fragment, or "" when it is absent or empty. */
@@ -203,15 +207,34 @@ export class URL {
     return `${this.rec.scheme}://${this.host}`;
   }
 
-  /** A copy of the parsed query (see the header for how to write it back). */
+  /**
+   * The query's pairs, the same object each time: a change of them is a change of the URL, and a
+   * new `search` or `href` shows in it.
+   */
   get searchParams(): URLSearchParams {
-    return new URLSearchParams(this.rec.query);
+    const held = this.params;
+    if (held != null) {
+      return held;
+    }
+    const made = new URLSearchParams(this.rec.query);
+    made.url = this.rec;
+    this.params = made;
+    return made;
   }
 
   /** Replaces the query with `p` serialized (no query if `p` is empty). */
   set searchParams(p: URLSearchParams) {
     this.rec.query = p.toString();
     this.rec.hasQuery = this.rec.query.length > 0;
+    this.queryChanged();
+  }
+
+  // The query was replaced: what `searchParams` gave shows the new one.
+  private queryChanged() {
+    const held = this.params;
+    if (held != null) {
+      held.follow(this.rec);
+    }
   }
 
   /** The whole URL, as `href` gives it (a subclass's `href` getter is not read, as in JS). */
