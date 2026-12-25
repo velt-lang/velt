@@ -371,3 +371,61 @@ function main() { console.log(f(), W, N); }
 ";
     refused(&edit(src, "id(W)", "id(N)"), "it reports something");
 }
+
+/// A package the app uses by path, outside the app's directory (a UI library worked on with the
+/// app that shows it): an edit of its bodies reloads warm as one of the app's does.
+#[test]
+fn an_edit_in_a_package_used_by_path_reloads_warm() {
+    let lib = "export { label } from \"./label\";
+export function twice(n: number): number {
+  return n * 2;
+}
+export const card = (title: string) => `<b>${title}</b>`;
+export function last(xs: number[]): number { return xs[3]; }
+";
+    let label = "export function label(n: number): string { return `n${n}`; }\n";
+    let files = [
+        (
+            "app/main.velt",
+            "import { twice, card, last, label } from \"kit\";
+function main() { console.log(twice(4), card(\"a\"), last([1, 2, 3, 4]), label(5)); }
+",
+        ),
+        (
+            "app/package.velt",
+            "import type { Package } from \"velt/package\";
+export const pkg: Package = {
+  name: \"app\",
+  version: \"0.1.0\",
+  dependencies: { kit: { path: \"../kit\" } },
+};
+",
+        ),
+        (
+            "kit/package.velt",
+            "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
+",
+        ),
+        ("kit/src/lib.velt", lib),
+        ("kit/src/label.velt", label),
+    ];
+    let mut d = Differential::start_at(&files, "app/main.velt").expect("the program builds");
+    let mut now = lib.to_string();
+    for (from, to) in [
+        ("return n * 2;", "const more = 1;\n  return n * 2 + more;"),
+        ("<b>${title}</b>", "<strong>${title}</strong>"),
+        ("return xs[3];", "return xs[0] + xs[3];"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("kit/src/lib.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
+        assert_eq!(d.whole, None, "{from}: lowered whole");
+    }
+    let out = d.reload(&[(
+        "kit/src/label.velt",
+        &label.replace("`n${n}`", "`no. ${n}`"),
+    )]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+}
