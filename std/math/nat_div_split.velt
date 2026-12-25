@@ -3,6 +3,7 @@
 // half as many, each corrected by a product, so dividing takes about as long as multiplying
 // (nat_mul.velt) and not the square of the length. `B` is 2^64.
 
+import "velt/prelude/bits";
 import { arrayTruncate, noInline } from "velt/lang/intrinsics";
 import {
   natAddAt,
