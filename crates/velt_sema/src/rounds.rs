@@ -65,6 +65,15 @@ pub(crate) fn run<'m>(
     run.expect("ICE: only a check with everything off ends early")
 }
 
+/// In a round that is followed by another once the sets are settled: the fills that stop
+/// (`Ctx::fills_stopped`) stop in that one, not in one more. They still would after it: more types
+/// that may be frozen make fewer views, and records' views are of no object types.
+fn stop_fills(cx: &Ctx, object_views: bool, assumed: &mut Assumed) {
+    if !object_views {
+        cx.fills_stopped(assumed);
+    }
+}
+
 /// The rounds of [`run`], or with `all_off` those of a check in which everything a check with
 /// errors is started over without is off from the first round: for the errors given, which may
 /// last ([`lasting_errors`]). `None` when none does: it ends there, and says nothing about the
@@ -182,6 +191,7 @@ fn run_from<'m>(
             } else if crate::freezable::grown(&mut cx, &mut assumed.borrow_mut().frozen) {
                 // Types whose values may be frozen at run time, known once every body was
                 // checked (`crate::freezable`): their writes are checked against the mark.
+                stop_fills(&cx, object_views, &mut assumed.borrow_mut());
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
             } else if crate::object_copies::record_views::grown(
@@ -190,6 +200,7 @@ fn run_from<'m>(
             ) {
                 // Records passed as records of a wider value type, whose copy a write or an
                 // identity test may tell from them: views of them from the next round on.
+                stop_fills(&cx, object_views, &mut assumed.borrow_mut());
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: record views", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
