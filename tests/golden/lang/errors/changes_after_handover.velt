@@ -1,0 +1,78 @@
+// Changes the program makes to a value after a task got a copy of it, or to a copy it got, are lost
+// where Node has the one object: errors where that is plain (#6552, #6554).
+class C {
+  n = 0;
+  xs: number[] = [];
+  add(k: number): void {
+    this.n += k;
+  }
+  async later(): Promise<number> {
+    await sleep(1);
+    return this.n;
+  }
+}
+
+class State {
+  stop = false;
+}
+
+async function read(c: C): Promise<number> {
+  await sleep(1);
+  return c.n;
+}
+
+async function count(xs: number[]): Promise<number> {
+  await sleep(1);
+  return xs.length;
+}
+
+async function poll(s: State): Promise<void> {
+  while (!s.stop) {
+    await sleep(1);
+  }
+}
+
+async function main(): Promise<void> {
+  // After a `spawn`, before the task read it.
+  const field = new C();
+  const a = spawn(read(field));
+  field.n = 9;
+  console.log(await a);
+
+  const method = new C();
+  const b = spawn(read(method));
+  method.add(4);
+  console.log(await b);
+
+  const receiver = new C();
+  const d = spawn(receiver.later());
+  receiver.n = 2;
+  console.log(await d);
+
+  const list = [1];
+  const e = spawn(count(list));
+  list.push(2);
+  console.log(await e);
+
+  // The task asks for it in each turn.
+  const state = new State();
+  const f = spawn(poll(state));
+  await sleep(5);
+  state.stop = true;
+  await f;
+
+  // Of what the lock gave back.
+  const m = shared(new Mutex(new C()));
+  const copy = m.with((v) => v);
+  copy.n = 4;
+  const part = m.with((v) => v.xs);
+  part.push(1);
+  console.log(m.with((v) => v.n + v.xs.length));
+  const held = shared(new Mutex([3, 1]));
+  const sorted = held.with((v) => v);
+  sorted.push(4);
+  sorted.sort();
+  console.log(held.with((v) => v.length));
+}
+
+main();

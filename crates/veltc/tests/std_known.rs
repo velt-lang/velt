@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime};
 /// The tests' module of std: `careful` throws what `inner` does, which nothing says.
 const PROBE: &str = "\
 export class ProbeError extends Error {}
+export interface Extra { n: number }
 export function careful(n: number): number { return inner(n) + 1; }
 function inner(n: number): number { return deep(n); }
 function deep(n: number): number { if (n > 3) { throw new ProbeError(\"n\"); } return n; }
@@ -301,6 +302,39 @@ fn json_of_plain_data_is_checked_without_its_code() {
         assert!(generated, "{why}: {said}");
         t.same(&main);
     }
+    // Objects that do more than hold their fields: the code that reads them is looked at.
+    let accessor = "function made(): Record<string, number> {\n  const o: Record<string, number> = {};\n  Object.defineProperty(o, \"n\", { get: () => 1, configurable: true });\n  return o;\n}";
+    let own = "function made(): any { return new Proxy({ n: 1 }, { get: () => 2 }); }";
+    for more in [accessor, own] {
+        let item = plain.replace("id: i64", &format!("id: i64; of{}: string", more.len()));
+        t.write("main.velt", &program(&format!("{item}\n{more}")));
+        let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
+        assert!(generated, "{more}: {said}");
+        assert!(t.same(&main).0.ends_with("used"), "{more}");
+    }
+    // An interface with members added from another module: std's turns the table off, with one of
+    // the program's all of it is in use.
+    t.write(
+        "own.velt",
+        "export interface Own { n: number }\nexport type { Extra } from \"velt/probe\";\n",
+    );
+    for (module, name, looked_at) in [
+        ("./own", "Own", false),
+        ("velt/probe", "Extra", true),
+        ("./own", "Extra", true),
+    ] {
+        let more = format!(
+            "import type {{ {name} }} from \"{module}\";\n\
+             declare module \"{module}\" {{ interface {name} {{ more?: number }} }}\n\
+             function held(x: {name}): number {{ return x.more ?? x.n; }}\nconsole.log(held({{ n: 1 }}));"
+        );
+        // A type of its own, whose code no earlier check has kept.
+        let item = plain.replace("id: i64", &format!("id: i64; of{}: string", more.len()));
+        t.write("main.velt", &program(&format!("{more}\n{item}")));
+        let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
+        assert_eq!(generated, looked_at, "{more}: {said}");
+        assert_eq!(t.same(&main).1 .0, Some(0), "{more}: {said}");
+    }
     // A package, whose check and build are of the same modules. A type of each sort: the check
     // keeps the class's code, which is not all a build needs.
     t.write(
@@ -485,9 +519,9 @@ fn diagnostics(t: &Toolchain, files: &[(&Path, &str)], of: &Path) -> String {
 }
 
 /// The goldens a check with the table got wrong, while it was made (what a callback of the program
-/// throws, a class it extends, a promise it settles, C code that calls back, a proxy) or since (a
-/// std class's `clone()`, a new value a method gives, a copy std makes with the program's
-/// constructor), and every so many others.
+/// throws, a class it extends, a promise it settles, C code that calls back, a proxy, an
+/// accessor) or since (a std class's `clone()`, a new value a method gives, a copy std makes with
+/// the program's constructor), and every so many others.
 fn sample(all: &[PathBuf]) -> Vec<PathBuf> {
     let every = |p: &PathBuf| {
         let rel = p.to_string_lossy().replace('\\', "/");
@@ -500,6 +534,13 @@ fn sample(all: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 const KNOWN_HARD: &[&str] = &[
+    // Objects that do more than hold their fields.
+    "lang/any_literal_this_proxy_reads.velt",
+    "lang/copy_proxy_only_printed.velt",
+    "lang/define_property_record_hidden.velt",
+    "lang/iface_accessor_throws.velt",
+    "lang/proxy_throws_generators_plain.velt",
+    "std/define_property_brand_params.velt",
     "lang/errors/async_closure_crosses_generic.velt",
     "lang/errors/async_closure_generic_std_result.velt",
     "lang/errors/async_closure_settled_by_spawned_resolve.velt",

@@ -1,0 +1,4 @@
+// A type whose fields never end is refused where it is written as JSON.
+type Grown<T> = { v: T; next: Grown<{ k: T }> | null; other: Grown<{ j: T }> | null };
+const g: Grown<number> = { v: 1, next: null, other: null };
+console.log(JSON.stringify(g));

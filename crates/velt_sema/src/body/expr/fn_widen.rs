@@ -135,9 +135,10 @@ impl FnCx<'_, '_> {
     /// for `(x: number) => void`). Such a parameter takes the passed type and converts to the
     /// declared one where the arrow starts (`widened_param`), as `(n: number) => { let v: any =
     /// n; … }` would: the closure is of the expected type, so no wrapper calls it. `None` for a
-    /// parameter taken as it is (no annotation, the same type, a rest parameter, a pattern, an
-    /// optional one or one with a default: those keep their own rules, and one the passed type
-    /// doesn't convert to, which the arrow's type then reports as the mismatch it is).
+    /// parameter taken as it is (no annotation, the same type, a rest parameter, an optional one or
+    /// one with a default: those keep their own rules, and one the passed type doesn't convert to,
+    /// which the arrow's type then reports as the mismatch it is). A pattern too, but in a module
+    /// constant or a field initializer, where no wrapper can convert what is passed (`frameless`).
     /// `std_ints`: which parameters take an index of a standard callback, a number in the body.
     pub(super) fn entry_widened(
         &mut self,
@@ -151,6 +152,8 @@ impl FnCx<'_, '_> {
         let Some(exp) = exp else {
             return out;
         };
+        // The arrow's own frame is open.
+        let frameless = self.detached && self.outer.len() == 1;
         for (k, p) in params.iter().enumerate().take(n_params) {
             let (Some(&o), Some(&e)) = (own.get(k), exp.get(k)) else {
                 break;
@@ -158,7 +161,7 @@ impl FnCx<'_, '_> {
             let plain = p.ty.is_some()
                 && !p.rest
                 && !p.optional
-                && p.pattern.is_none()
+                && (p.pattern.is_none() || frameless)
                 && p.default.is_none();
             // A `never` is never passed (the reason of a promise that can't reject): the
             // arrow is called by no one, and keeps its own type.

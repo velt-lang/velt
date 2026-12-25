@@ -131,6 +131,8 @@ pub(crate) struct Finder {
     heap: ObjectHeap,
     /// A release build.
     release: bool,
+    /// The entries of the executor's object beside its hooks ([`Finder::entry`]).
+    entries: std::sync::OnceLock<std::collections::HashSet<String>>,
 }
 
 impl Finder {
@@ -208,6 +210,7 @@ impl Finder {
             debug_runtime,
             heap,
             release: opts.release,
+            entries: Default::default(),
         })
     }
 
@@ -616,6 +619,10 @@ pub(crate) fn linked_objects(
 ) -> Result<Linked, String> {
     let mut linked = Linked::default();
     let calls = |object: &str| {
+        let entry = |f: &vir::Function| f.symbol.starts_with(entries::PREFIX);
+        if object == prebuilt::EXECUTOR && program.funcs.iter().any(entry) {
+            return true;
+        }
         (prebuilt::of_object(object, wasm, true)).any(|(_, h)| {
             let symbol = prebuilt::symbol(h);
             program.externs.iter().any(|e| e.symbol == symbol)
@@ -628,7 +635,7 @@ pub(crate) fn linked_objects(
         .copied()
         .collect();
     for (module_entry, f) in found {
-        let mut called = theirs.contains(module_entry);
+        let mut called = theirs.contains(module_entry) || calls(module_entry);
         // A JS host's turns too: a program calls them only on one (`prebuilt::HOST_MODULES`).
         for (_, h) in prebuilt::of_object(module_entry, wasm, true) {
             let symbol = prebuilt::symbol(h);
@@ -694,6 +701,15 @@ pub(in crate::driver) fn link(
     {
         return Err(BuildError::Ice(format!(
             "ICE: the prebuilt objects call `{missing}`, which the program does not export"
+        )));
+    }
+    // The start-up check runs before anything knows the CPU, which the object needs.
+    if let Some(f) =
+        (program.funcs.iter()).find(|f| f.baseline && f.symbol.starts_with(entries::PREFIX))
+    {
+        return Err(BuildError::Ice(format!(
+            "ICE: the start-up check of the CPU calls `{}` of a prebuilt object",
+            f.symbol
         )));
     }
     define_statics(program, &linked.statics);
@@ -763,6 +779,9 @@ pub(crate) use jit::{library_files, link_library, say_link, SAY};
 #[path = "prebuilt_defines.rs"]
 mod defines;
 use defines::{define_statics, define_tls, shares_thread_locals};
+
+#[path = "prebuilt_entries.rs"]
+pub(super) mod entries;
 
 #[path = "prebuilt_manifest.rs"]
 mod manifest;

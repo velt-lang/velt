@@ -59,6 +59,8 @@ pub mod ty {
         AsyncGenerator,
         BigInt,
         AnyWalk,
+        AsyncIterable,
+        AsyncIterator,
         AnyTake,
         ArrayView,
         RecordViewSource,
@@ -80,6 +82,7 @@ pub mod ty {
         IoResult,
         IoStatus,
         Iterable,
+        Iterator,
         IteratorHelper,
         NativeCallback,
         GpuCode,
@@ -94,7 +97,11 @@ pub mod ty {
         StringBuilder,
         Set,
         SetIterator,
-        ThisFn
+        ThisFn,
+        WidenedAsyncIterable,
+        WidenedAsyncIterator,
+        WidenedIterable,
+        WidenedIterator
     );
     pub struct Array<E>(PhantomData<E>);
     pub struct OrNull<E>(PhantomData<E>);

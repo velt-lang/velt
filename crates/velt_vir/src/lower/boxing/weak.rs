@@ -203,12 +203,18 @@ impl Cx<'_> {
             next.env_traced.set(self.closures_by_key());
             let envs = !next.env_traced.whole().is_empty();
             next.weak_envs.set(envs);
+        }
+        // What the trace glue asks of an object whose static type doesn't say its class, also in a
+        // program with the cycle collector.
+        if next.weak_graph.get() || self.collects_cycles() {
             let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
                 .filter(|&t| self.is_class(t))
                 .collect();
             classes.sort_by_key(|t| t.0);
             next.built_classes.set(classes);
             next.iface_traced.set(self.iface_tables());
+        }
+        if next.weak_graph.get() {
             next.gen_types.set(self.gen_frame_types());
         }
         let mut seeds: Vec<TyId> = self.facts.weak_seeds.iter().copied().collect();

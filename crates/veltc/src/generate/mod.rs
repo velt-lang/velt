@@ -142,6 +142,10 @@ fn check_without_generators(
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.and_then(|f| f.entry(name));
+    let entries = finder.map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let shared = std::sync::Mutex::new((&mut *sess, more));
     let serve = |demanded: &[String]| {
         let mut guard = shared.lock().ok()?;
@@ -156,6 +160,8 @@ fn check_without_generators(
         run: &serve,
         kept,
         prebuilt,
+        entries,
+        entry_facts,
         known,
         same: Some(&same),
     });
@@ -234,6 +240,10 @@ fn check_offered(
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.and_then(|f| f.entry(name));
+    let entries = finder.map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let shared = std::sync::Mutex::new((&mut *sess, more));
     let serve = |demanded: &[String]| {
         let mut guard = shared.lock().ok()?;
@@ -248,6 +258,8 @@ fn check_offered(
         run: &serve,
         kept,
         prebuilt,
+        entries,
+        entry_facts,
         known,
         same: Some(&same),
     });
@@ -317,6 +329,10 @@ fn rounds(
     let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.and_then(|f| f.entry(name));
+    let entries = finder.map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let keep = sess.keep_check;
     let mut owned: Option<Vec<SourceModule>> = None;
     for round in 1..=MAX_ROUNDS + 1 {
@@ -349,6 +365,8 @@ fn rounds(
             run: &serve,
             kept,
             prebuilt,
+            entries,
+            entry_facts,
             known,
             same: Some(&same),
         });

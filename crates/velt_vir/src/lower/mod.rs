@@ -31,6 +31,7 @@ mod any_builtin;
 mod any_call_field;
 mod any_cast_lacks;
 mod any_checks;
+mod any_collection_methods;
 mod any_delete;
 mod any_enum;
 mod any_eq;
@@ -84,6 +85,7 @@ mod any_unbox_slow;
 mod any_unbox_union;
 mod any_union_object;
 mod any_view;
+mod apart_returns;
 mod app_fn_values;
 mod append;
 mod array;
@@ -161,6 +163,7 @@ mod dispatch;
 mod disposes;
 mod drops;
 mod drops_dispose;
+pub(crate) mod entries;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
@@ -226,6 +229,7 @@ mod index_order;
 mod instance_unions;
 mod intrinsic_parts;
 mod intrinsics;
+mod item_views;
 mod job;
 mod js_string;
 mod json;
@@ -550,6 +554,10 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The function called next for a tuple that is taken apart at once, and what the instance being
+    /// lowered returns when it is one of those (apart_returns.rs).
+    apart_callee: Option<DefId>,
+    apart_ret: Option<TyId>,
     /// The next call of the executor's own promises leaves its plain result (`awaited_leaf`).
     raw_leaf: bool,
     /// The error routed is what an awaited promise rejected with (any_promise_cast.rs

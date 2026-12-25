@@ -1,0 +1,43 @@
+// A map keyed by interface values, with a deleted entry, in a program that holds an object of a
+// generic interface at `unknown`: the deleted entry has no key to look through (#6614).
+interface Named {
+  hi(): string;
+}
+class N implements Named {
+  constructor(readonly name: string) {}
+  hi(): string {
+    return "hi " + this.name;
+  }
+}
+class M implements Named {
+  constructor(readonly name: string) {}
+  hi(): string {
+    return "ho " + this.name;
+  }
+}
+
+interface Box<T> {
+  get(): T;
+}
+class One implements Box<number> {
+  get(): number {
+    return 1;
+  }
+}
+function open(b: Box<unknown>): unknown {
+  return b.get();
+}
+const one: Box<number> = new One();
+console.log(open(one));
+
+const keys: Named[] = [new N("0"), new M("1"), new N("2"), new M("3")];
+const m = new Map<Named, number | null>();
+for (const k of keys) m.set(k, null);
+m.delete(keys[1]);
+m.delete(keys[2]);
+for (const [k, v] of m) console.log(k.hi(), v);
+m.set(keys[1], 5);
+console.log([...m.keys()].map((k) => k.hi()).join(), m.has(keys[2]), new Map(m).size);
+const s = new Set<Named>(keys);
+s.delete(keys[0]);
+console.log([...s].map((k) => k.hi()).join(), s.has(keys[0]), s.has(keys[3]));

@@ -86,6 +86,13 @@ export function recordInMaybeNullProto<V>(key: string, r: Record<string, V>): bo
 }
 
 /**
+ * Before a name every object inherits (`toString`) in a key asked of a record held as `any` with
+ * `in`: is it one of the record's own that `defineProperty` made not enumerable (`Object.hasOwn`)? No
+ * key a program writes starts so.
+ */
+export const OWN_ASKED = "\uFFFFown:";
+
+/**
  * Is `key`, one of `objectPrototypeKey`'s names, a member `r` inherits: no own key of `r`, which
  * `Object.create(null)` didn't make (velt_vir any_record.rs)?
  */
@@ -118,6 +125,33 @@ export function arrayIndex(s: string): i64 {
     v = v * 10 + (c - 48);
   }
   return v <= 4294967294 ? v : -1;
+}
+
+/**
+ * Whether `s` names an array index (`arrayIndex`). Its first byte is tested by itself: most keys
+ * end there, and of a constant key that test is no code.
+ */
+export function isArrayIndex(s: string): bool {
+  if (strByteLen(s) == 0) {
+    return false;
+  }
+  const c = strByteAt(s, 0);
+  return c >= 48 && c <= 57 && arrayIndex(s) >= 0;
+}
+
+/**
+ * `xs` in the order of the positions `at` (a `Record`'s readers put its keys, values or entries in
+ * JavaScript's order with it, std/prelude/record_order.velt), or `xs` itself when `at` is empty.
+ */
+export function inOrder<T>(xs: T[], at: usize[]): T[] {
+  if (at.length == 0) {
+    return xs;
+  }
+  const out: T[] = [];
+  for (const i of at) {
+    out.push(xs[i]);
+  }
+  return out;
 }
 
 /**

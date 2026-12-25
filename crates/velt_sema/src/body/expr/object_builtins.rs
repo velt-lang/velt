@@ -646,7 +646,10 @@ impl FnCx<'_, '_> {
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
         let temps = self.call_temps.len();
+        // The type a wrapped arrow is checked as is for the check after this one too.
+        let hint = self.immediate_hint;
         let ty = check(self);
+        self.immediate_hint = hint;
         // Only its own: an error of a body it checked on demand is that body's (#4945).
         let failed = mark.own_failed(self.cx);
         undo(&mark, self.cx);

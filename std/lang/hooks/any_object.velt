@@ -4,8 +4,9 @@
 // program that loads `Proxy` calls the versions in proxy_ops.velt instead, which ask a proxy's
 // traps (velt_sema `body/expr/proxy.rs`).
 
-import { anyDelete, anyIsPromise, anyReflectInfo, share } from "velt/lang/intrinsics";
-import { arrayIndex } from "./record";
+import { anyDelete, anyIsPromise, anyReflectInfo, share, stdUsed } from "velt/lang/intrinsics";
+import { arrayIndex, objectPrototypeKey, OWN_ASKED } from "./record";
+import { cold } from "velt/lang/intrinsics/decorators";
 import { RECORD_SET } from "velt/lang/hooks/keys";
 
 /**
@@ -86,8 +87,19 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
     return false;
   }
   const k = key as string;
-  if ((Array.isArray(o) || typeof o === "string") && k === "length") {
-    return true;
+  // An array, a string and a record are asked for the key, without a list of their keys: a loop over
+  // the keys that tests each one would make one for each.
+  if (Array.isArray(o) || typeof o === "string") {
+    return indexOwn(share(o), k);
+  }
+  if (o instanceof Record) {
+    if (!objectPrototypeKey(k)) {
+      return hasKey(share(o), k);
+    }
+    // `defineProperty` made such a name the record's own, not enumerable.
+    if (stdUsed("recordAccessors") && hasKey(share(o), OWN_ASKED + k)) {
+      return true;
+    }
   }
   // An error's own `stack` and `message`, which are not enumerable. (One made without a message has
   // none in Node; `new Error("")` is taken for one.)
@@ -105,7 +117,49 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
       panic("Object.hasOwn(f, \"prototype\") of a function is not supported yet");
     }
   }
+  if (stdUsed("extraSource") && typeof o === "object" && o !== null && !(o instanceof Record)) {
+    const src = o[EXTRA_SOURCE];
+    if (src instanceof Record) {
+      const own = keptOwn(share(o), src, k);
+      if (own >= 0) {
+        return own === 1;
+      }
+    }
+  }
   return Object.keys(o).includes(k);
+}
+
+// Apart from `anyHasOwn`, each called with a copy (`share`) and none listing the keys: so the
+// compiler still knows what the value of a caller's constant is, and inlines the one search of the
+// list, which an object of a few members is asked with.
+
+/** Does the string or array `o` have the index `k`, or is `k` its `length`? */
+@cold
+function indexOwn(o: any, k: string): boolean {
+  const i = arrayIndex(k);
+  return i >= 0 ? i < (o.length as number) : k === "length";
+}
+
+/**
+ * `k in r` of a record `r`: looked up. For a key not every object has, that is whether it is the
+ * record's own.
+ */
+@cold
+function hasKey(r: any, k: string): boolean {
+  return k in r;
+}
+
+/**
+ * Whether an object converted from the record `src`, in a program where such an object keeps the
+ * keys its type lacks (extra_keys.velt), has its own key `k` (1) or not (0), without a list of its
+ * keys, as many as `src` has; -1: only the list tells.
+ */
+@cold
+function keptOwn(o: any, src: any, k: string): i32 {
+  if (objectPrototypeKey(k)) {
+    return -1;
+  }
+  return !(k in o) ? 0 : k in src ? 1 : -1;
 }
 
 /** Is `k` (`"stack"` or `"message"`) an own property of the error `o` holds, if it holds one? */
