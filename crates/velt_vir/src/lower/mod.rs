@@ -48,6 +48,7 @@ mod any_has_builtin;
 mod any_iface;
 mod any_index_key;
 mod any_index_match;
+mod any_json_value;
 mod any_kept;
 mod any_keys;
 mod any_known_source;
@@ -66,6 +67,7 @@ mod any_record;
 mod any_record_misfit;
 mod any_reflect;
 mod any_rest;
+mod any_same_fn;
 mod any_set;
 mod any_set_site;
 mod any_subclass;
@@ -129,6 +131,7 @@ mod callers_own;
 mod cell_fields;
 mod cells;
 mod cfg;
+mod checked_place;
 mod class_ids;
 mod class_order;
 mod class_test;
@@ -169,6 +172,7 @@ mod lent_read;
 mod lent_variant;
 mod loop_cells;
 mod loop_element;
+mod loose;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
@@ -236,6 +240,7 @@ mod param_any;
 mod param_attrs;
 mod pattern;
 mod place;
+mod primitive_guard;
 mod program;
 mod promise_payloads;
 mod proxy_apply;
@@ -331,6 +336,7 @@ mod weak_view;
 mod whole;
 mod widen;
 mod work;
+mod work_defs;
 mod write_effects;
 mod zero;
 
@@ -691,6 +697,11 @@ struct FnLower<'c, 'h> {
     /// Converting the members of an object copied into another layout (`any_object_fill`): no
     /// value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
+    /// The conversion being made takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    string_site: bool,
+    /// The object `any_object_fill` makes is of a string.
+    string_fill: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,

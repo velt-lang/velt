@@ -100,7 +100,8 @@ function nativeJson(native: NativeConfig): string {
     libraries.push(`${quote(name)}:{${fields.join(",")}}`);
   }
   const targets = native.targets.length > 0 ? `"targets":${strings(native.targets)},` : "";
-  return `{${targets}"c":{${libraries.join(",")}}}`;
+  const prebuilt = native.prebuilt == null ? "" : `"prebuilt":{"url":${quote(native.prebuilt)}},`;
+  return `{${targets}${prebuilt}"c":{${libraries.join(",")}}}`;
 }
 
 function allowNativeJson(a: AllowNative): string {

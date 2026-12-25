@@ -5,6 +5,7 @@ import { Model, Output, Type } from "velt/generate";
 import { hiddenKey, isDynamic, isIdentifier } from "velt/encoding/json/generate/facts";
 import { choices, messageQuote, recordKeys } from "velt/encoding/json/generate/choice";
 import {
+  isJsonValue,
   nullableExpr,
   readExpr,
   readInto,
@@ -223,12 +224,12 @@ export function readObject(out: Output, model: Model, t: Type): void {
     const read =
       ft.kind == "option"
         ? nullableExpr(out, model, ft.args[0], ft.literal == "undefined")
-        : f.optional && !isDynamic(ft)
+        : f.optional && !holdsNull(ft)
           ? nullableExpr(out, model, f.type, true)
           : readExpr(out, model, f.type);
     if (read.length > 0) {
       out.line(`f${i} = ${read};`);
-    } else if (f.optional && ft.kind != "option" && !isDynamic(ft)) {
+    } else if (f.optional && ft.kind != "option" && !holdsNull(ft)) {
       readNullable(out, model, f.type, true, `${out.typeName(f.type)} | undefined`, "v");
       out.line(`f${i} = v;`);
     } else {
@@ -341,4 +342,9 @@ function checkMissing(out: Output, tests: string[], names: string[]): void {
     const all = tests.join(", ");
     out.line(`if (${tests.join(" || ")}) { throw jsonMissing([${all}], [${names.join(", ")}]); }`);
   }
+}
+
+/** Does a value of `t` hold a JSON `null` itself: an `any`, a `JsonValue`? */
+function holdsNull(t: Type): bool {
+  return isDynamic(t) || isJsonValue(t);
 }
