@@ -105,6 +105,13 @@ pub(super) fn held_parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
         return vec![];
     }
     let mut parts = crate::types::contents(&kind);
+    // A function or a promise that says nothing of errors names the one type they all have: that
+    // it holds such an error, and what is in it, isn't said (#7066).
+    if let TyKind::FnPtr { throws: e, .. } | TyKind::Promise(_, e) = &kind {
+        if cx.ty.table.one_error == Some(*e) {
+            parts.pop();
+        }
+    }
     if let Some(members) = cx.union_members(t) {
         parts.extend(members);
     }
