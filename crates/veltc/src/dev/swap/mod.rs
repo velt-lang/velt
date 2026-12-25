@@ -327,7 +327,7 @@ fn attempt(
         };
         let interfaces = sess.interfaces.take();
         if let Some(before) = &carried.own {
-            edited = super::edits::functions(before, &own);
+            edited = super::edits::functions(before, &own, &opts.input);
         }
         if let (true, Some(before)) = (verbose, &carried.own) {
             let edit = super::edits::classify(before, &own);

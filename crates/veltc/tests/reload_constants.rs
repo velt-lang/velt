@@ -151,6 +151,55 @@ fn edited_initializers_give_what_a_fresh_run_gives_in_another_order() {
     chain(0x1234_5678_9abc_def1);
 }
 
+/// Two files saved at once, each with a `K.size`: the one whose text stays the same, changed only by
+/// the constant in it, isn't the other, and what an initializer made with it is made again.
+#[test]
+fn an_edited_function_is_not_one_of_the_same_name_elsewhere() {
+    let values = |n: usize| {
+        format!(
+            "import {{ K as O }} from \"./lib/b\";
+const N = {n};
+class K {{ size(): number {{ return N * 2; }} }}
+const k = new K();
+export const d = {{ n: k.size(), o: new O().size() }};
+"
+        )
+    };
+    let b = |n: usize| format!("export class K {{ size(): number {{ return {n}; }} }}\n");
+    let main = "import { d } from \"./values\";
+let ticks = 0;
+let shown = \"\";
+function main() {
+  setInterval(() => {
+    ticks++;
+    const now = `shows ${d.n}`;
+    if (now !== shown) {
+      shown = now;
+      console.log(now + (ticks > 1 ? \" kept\" : \" started\"));
+    }
+  }, 5);
+}
+";
+    let dir = TestDir::new();
+    let write = |name: &str, text: &str| {
+        std::fs::write(dir.path().join(name), text).expect("written");
+    };
+    std::fs::create_dir(dir.path().join("lib")).expect("a directory");
+    write("values.velt", &values(5));
+    write("lib/b.velt", &b(1));
+    write("main.velt", main);
+    let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
+    let start = dev.mark();
+    dev.wait_stdout(start, "shows 10 started").expect("starts");
+    for n in [8, 9, 11] {
+        let mark = dev.mark();
+        write("lib/b.velt", &b(n));
+        write("values.velt", &values(n));
+        dev.wait_stdout(mark, &format!("shows {} kept", n * 2))
+            .unwrap_or_else(|e| panic!("{n}: {e}"));
+    }
+}
+
 /// Twelve more chains, one after the other.
 #[test]
 #[ignore = "long: four minutes in a debug build"]

@@ -40,8 +40,8 @@ impl DevSession {
         self.memory = Some(bytes);
     }
 
-    /// The functions whose own text the next version changes (`greet`, `User.greet`), said before
-    /// its reload. An initializer that ran one keeps its value; one that ran a function changed in
+    /// The functions whose own text the next version changes (`greet`, `ui/user::User.greet`), said
+    /// before its reload. An initializer that ran one keeps its value; one that ran a function changed in
     /// any other way, by a constant it uses, runs again.
     pub fn edited_are(&mut self, functions: Vec<String>) {
         self.edited = functions;
@@ -126,14 +126,12 @@ impl DevSession {
     }
 }
 
-/// Is the function with this key one of `functions` (`greet`, `User.greet`), or in one?
+/// Is the function with this key one of `functions` (`greet`, `ui/user::User.greet`), or in one?
 pub(crate) fn is_of(key: &str, functions: &[String]) -> bool {
     let name = super::roles::display(key);
     let name = name.split("::{closure#").next().unwrap_or(&name);
     let name = name.split('<').next().unwrap_or(name);
-    (functions.iter()).any(|f| {
-        (name.strip_suffix(f.as_str())).is_some_and(|rest| rest.is_empty() || rest.ends_with("::"))
-    })
+    functions.iter().any(|f| f == name)
 }
 
 /// The slot whose initializer the function with this key is.
