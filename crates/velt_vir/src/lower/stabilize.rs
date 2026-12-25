@@ -18,7 +18,6 @@ use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
 use super::call::Stabilize;
-use super::cint;
 use super::lent_read::Writes;
 use super::operand::proj;
 use super::sequence::root_local;
