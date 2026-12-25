@@ -42,39 +42,9 @@ import { Proxy } from "velt/lang/proxy";
 export class Reflect {
   /** `target[key]`, with `receiver` (default: `target`) as a getter's `this` and the receiver a proxy sees. */
   static get(target: any, key: any, receiver?: any): any {
-    if (receiver != null) {
-      if (target instanceof Proxy) {
-        return target[PROXY_GET](key, receiver);
-      }
-      // A getter runs with `this` = the receiver; any other property is the target's.
-      if (mayHaveAccessor(target, key, false) && receiver !== target) {
-        const getter = accessorOf(target, key, false);
-        if (typeof getter === "function") {
-          // (Shared here: given away, it would be shared for every read.)
-          return getter(share(receiver));
-        }
-      }
-    }
-    // An array element named by its string (`"1"`), as a trap passes it on.
-    if (Array.isArray(target) && arrayElement(key) >= 0) {
-      const i = arrayElement(key);
-      return arrayHole(target, i) ? undefined : target[i];
-    }
-    if (typeof key === "string" && Array.isArray(target)) {
-      // `toJSON` (what `JSON.stringify` asks for): an array has none.
-      if (key === "toJSON") {
-        return undefined;
-      }
-      // A method that a call on a proxy runs through the proxy (`[PROXY_ARRAY_CALL]`).
-      if (proxyArrayMethod(key)) {
-        return new ArrayMethod(key);
-      }
-      // What `splice`, `map`, `filter` and `slice` read to make their result: Node's `Array`.
-      if (key === "constructor") {
-        return new ArrayMethod("Array");
-      }
-    }
-    if (typeof key === "symbol") {
+    // (Asked once, and one call for both: a second one would compile the traps' read once more.)
+    const symbol = typeof key === "symbol";
+    if (target instanceof Proxy && (receiver != null || symbol)) {
       const self: any = target;
       return target[PROXY_GET](key, receiver != null ? receiver : self);
     }
