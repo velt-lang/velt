@@ -1,0 +1,10 @@
+1 crash	tests/golden/lang/any_identity.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/async_override_abstract_promise.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/enum_thrown.velt	leak check: no `rc stats` report on stderr
+1 crash	tests/golden/lang/proxy_array_reads_bracket.velt	exit 139 (want 0)
+1 crash	tests/golden/lang/proxy_array_reads_table.velt	exit 139 (want 0)
+1 crash	tests/golden/lang/throw_object_uncaught.velt	leak check: no `rc stats` report on stderr
+1 lost catch	tests/golden/lang/json_parse_uncaught_syntax.velt	Uncaught SyntaxError: Expected ',' or ']' after array element in JSON at position 5 (line 1 column 6) at `
+3 refused	tests/golden/lang/any_call_missed_catch_warns.velt	error: only an `Error` can be thrown, not a `Failure`
+3 refused	tests/golden/lang/errors/async_iface_sync_impl.velt	error: `Sync.load` must be `async`: it implements an interface method whose promise rejects with `E``
+3 refused	tests/golden/lang/errors/promise_any_errors_by_key_sent.velt	error: this closure modifies captured `t`, so it must stay on the task that created it`
