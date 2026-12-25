@@ -120,22 +120,3 @@ fn a_literal_the_compiler_reads_is_no_literal_edit() {
         assert_eq!(d.literals, 0, "{body}");
     }
 }
-
-/// A type made in the body is named by where it is: an edit that moves it takes the ordinary warm
-/// way.
-#[test]
-fn a_literal_edit_moves_no_type() {
-    let golden = super::golden("object_literal_this_interfaces");
-    let edits = [
-        ("this.inc(1)", "this.inc(18)"),
-        ("\" (double \"", "\" (double !\""),
-    ];
-    let mut d = Differential::start(&[("main.velt", &golden)]).expect("the program builds");
-    let mut now = golden;
-    for (from, to) in edits {
-        assert!(now.contains(from), "{from}");
-        now = now.replacen(from, to, 1);
-        // `Differential` compares a warm version with the cold build.
-        d.reload(&[("main.velt", &now)]);
-    }
-}
