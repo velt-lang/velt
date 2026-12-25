@@ -318,6 +318,11 @@ fn is_extended(cx: &mut Ctx, table: &StdKnown, id: u16) -> bool {
     })
 }
 
+/// Does the check rely on what the table says?
+pub(crate) fn in_use(cx: &Ctx) -> bool {
+    cx.std_known.on
+}
+
 /// Can the check do without hook `h`, which only lowering calls? When the check takes the table's
 /// answers and the hook's module, with all it imports, is still the one std's own check passed:
 /// it has no error to report, and what the hook throws is no program's to know.
