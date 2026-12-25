@@ -16,6 +16,7 @@
 //! | ObjDropDisposed | `(obj: ptr)`                 | the same without its `[Symbol.dispose]()` hook, which ran already (`using`) |
 //! | CycleDispose | `(obj: ptr)`                    | a cycle-capable class object's `[Symbol.dispose]()` hook, alone (a collection's second pass, cycle_desc.rs) |
 //! | CycleFields | `(obj: ptr)`                     | its fields dropped, the block kept (the third pass) |
+//! | CycleGone | `(obj: ptr)`                       | the weak references to it cleared, for a class they may refer to |
 //! | CycleFree | `(obj: ptr)`                       | its block freed, the fields gone |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
@@ -34,6 +35,7 @@
 //! | WeakRetain / WeakRelease | `(word: u64)`       | retain / release a weak map value word   |
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
 //! | ProxyGet / ProxySet | `(proxy: ptr, key: ptr, v: ptr)` | a field of type `ty` through a typed proxy's `get` / `set` trap (proxy_typed.rs) |
+//! | ProxyGetTry | `(proxy: ptr, key: ptr, v: ptr, err: ptr) -> bool` | ProxyGet, or `false` with what the trap threw at `err` (proxy_routed.rs) |
 //! | SpreadCopy | `(fields: ptr, uses: ptr, order: ptr, lacks: ptr, kept: bool) -> ptr` | the object of type `ty` a spread of a typed proxy reads (spread_source.rs) |
 //! | KeptCopy | `(obj: ptr) -> ptr` | another object with its fields and the keys it keeps that its type lacks (held_order.rs) |
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
@@ -140,6 +142,8 @@ pub(crate) enum Glue {
     CycleFields,
     /// `(obj)`: its block freed, for its descriptor.
     CycleFree,
+    /// `(obj)`: the weak references to it cleared, for its descriptor.
+    CycleGone,
     QueuedDrop,
     /// `(b)`: the `any[]` box `b`, its last reference, dropped in a loop (any_array_drop.rs).
     AnyArrayLoop,
@@ -183,6 +187,9 @@ pub(crate) enum Glue {
     AnyNumber,
     AnyHash,
     AnyGet,
+    /// `AnyGet` of a record with string keys, the key one of `Object.prototype`'s names: out of line,
+    /// so a read of any other key saves nothing around it (any_record.rs).
+    AnyGetNamed,
     AnyIndex,
     AnyCall,
     AnyApply,
@@ -194,10 +201,6 @@ pub(crate) enum Glue {
     /// `(data, key: *string, v: *any) -> u8`: `AnySet` of a value the member takes as it is, or
     /// a status with `*v` left to the caller (any_set.rs `any_try_set_body`).
     AnyTrySet,
-    /// `(record, source, key: *string, v: *any, status: i32)`: the rest of a write through a
-    /// view of the record type, where the source's own write didn't take it (record_view.rs
-    /// `view_set_slow_body`), out of line so the write itself stays small.
-    ViewSetSlow,
     AnyHas,
     AnyDelete,
     /// `(data, key: *string) -> u8`: what a key of the type is (extra_members.rs).
@@ -208,6 +211,8 @@ pub(crate) enum Glue {
     /// `(data, op, index, text, value) -> u64`: reflection (any_reflect.rs).
     AnyReflect,
     ProxyGet,
+    /// `ProxyGet` that gives back what the trap throws (proxy_routed.rs).
+    ProxyGetTry,
     /// The object a spread of a proxy reads (spread_source.rs `spread_copy_glue`).
     SpreadCopy,
     ProxySet,
@@ -216,6 +221,9 @@ pub(crate) enum Glue {
     /// [`Glue::AnyIface`] as a member of a union told apart by literals: not from an object whose
     /// own field of such a name may hold another value later (any_iface.rs `union_iface`).
     AnyIfaceMember,
+    /// `(code) -> bool`: does the function with that code take a value where the function type
+    /// takes `never` (never_seen.rs)?
+    FnTakesValue,
     /// `(data, desc, out) -> bool`: a number of another numeric type in an `any`, converted
     /// (any_number.rs).
     AnyNumeric,
@@ -235,6 +243,9 @@ pub(crate) enum Glue {
     /// `(data, desc, out) -> bool`: as `AnyNumericExact`, giving `false`, the `any` kept, where
     /// that stops: the key of a lookup (any_number.rs).
     AnyNumericFits,
+    /// `(data, desc, out) -> bool`: a function with properties held as another type of the same
+    /// ones, as the one whose call can't be made (any_unbox_slow/never_call.rs).
+    AnyNeverCall,
     /// `(data, desc, out, memo)`: the slow path of an `any` converted to the type, taking the
     /// `any` and writing the value or stopping with the `TypeError` (any_unbox_slow.rs); `memo`
     /// is the word of the calling conversion's memo (any_memo.velt), or null in the outermost.
@@ -309,6 +320,7 @@ impl Glue {
             Glue::CycleDispose => "cycledispose",
             Glue::CycleFields => "cyclefields",
             Glue::CycleFree => "cyclefree",
+            Glue::CycleGone => "cyclegone",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
             Glue::ExtrasDrop => "extrasdrop",
@@ -339,6 +351,7 @@ impl Glue {
             Glue::AnyNumber => "anynumber",
             Glue::AnyHash => "anyhash",
             Glue::AnyGet => "anyget",
+            Glue::AnyGetNamed => "anygetnamed",
             Glue::AnyIndex => "anyindex",
             Glue::AnyCall => "anycall",
             Glue::AnyApply => "anyapply",
@@ -346,7 +359,6 @@ impl Glue {
             Glue::AnySet => "anyset",
             Glue::AnySetIndex => "anysetindex",
             Glue::AnyTrySet => "anytryset",
-            Glue::ViewSetSlow => "viewsetslow",
             Glue::AnyHas => "anyhas",
             Glue::AnyDelete => "anydelete",
             Glue::AnyMember => "anymember",
@@ -354,10 +366,12 @@ impl Glue {
             Glue::AnyKeys => "anykeys",
             Glue::AnyReflect => "anyreflect",
             Glue::ProxyGet => "proxyget",
+            Glue::ProxyGetTry => "proxygettry",
             Glue::SpreadCopy => "spreadcopy",
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
             Glue::AnyIfaceMember => "anyifacemember",
+            Glue::FnTakesValue => "fntakesvalue",
             Glue::FnLength => "fnlength",
             Glue::FnName => "fnname",
             Glue::FnKind => "fnkind",
@@ -369,6 +383,7 @@ impl Glue {
             Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyNumericFits => "anynumericfits",
+            Glue::AnyNeverCall => "anynevercall",
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
             Glue::AnyUnboxKept => "anyunboxkept",
@@ -436,19 +451,20 @@ impl Glue {
             }
             // Called at their address by std with the object as one 64-bit word on every target
             // (cycles_collect.velt), as wasm32 checks an indirect call's signature.
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => (vec![U64], Unit),
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree | Glue::CycleGone => {
+                (vec![U64], Unit)
+            }
             Glue::WeakRetain | Glue::WeakRelease => (vec![U64], Unit),
             Glue::AnyTruthy => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
             Glue::AnyNumber => (vec![Ptr], F64),
             Glue::AnyHash => (vec![Ptr], U64),
-            Glue::AnyGet => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnyGet | Glue::AnyGetNamed => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnyIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApplyThis => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
-            Glue::ViewSetSlow => (vec![Ptr, Ptr, Ptr, Ptr, I32], Unit),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyHas => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnyDelete | Glue::AnyMember | Glue::AnyKeys | Glue::AnyAwait => {
@@ -456,10 +472,14 @@ impl Glue {
             }
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
+            Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool], Ptr),
-            Glue::AnyIface | Glue::AnyIfaceMember | Glue::AnyNumeric | Glue::AnyNumericFits => {
-                (vec![Ptr, Ptr, Ptr], Bool)
-            }
+            Glue::AnyIface
+            | Glue::AnyIfaceMember
+            | Glue::AnyNumeric
+            | Glue::AnyNumericFits
+            | Glue::AnyNeverCall => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::FnTakesValue => (vec![Ptr], Bool),
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
@@ -502,7 +522,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::DataBitsHash => lw.data_bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => {
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree | Glue::CycleGone => {
                 lw.cycle_part_body(g, args[0], ty);
             }
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
@@ -543,13 +563,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyGet | Glue::AnyIndex | Glue::AnyCall | Glue::AnyApply => {
                 lw.any_member_glue(g, &args, ty)
             }
+            Glue::AnyGetNamed => lw.any_get_named_body(args[0], args[1], args[2], ty),
             Glue::AnyApplyThis => {
                 lw.push_scope(super::ScopeKind::Block);
                 lw.any_apply_this_body(&args, ty);
                 lw.scopes.pop();
             }
             Glue::AnySet | Glue::AnySetIndex | Glue::AnyTrySet => lw.any_set_glue(g, &args, ty),
-            Glue::ViewSetSlow => lw.view_set_slow_body(&args, ty),
             Glue::AnyHas => lw.any_has_glue((args[0], args[1], args[2]), ty),
             Glue::AnyDelete => lw.any_delete_glue(args[0], args[1], ty),
             Glue::AnyMember => lw.any_kept_member_glue(args[0], args[1], ty),
@@ -557,12 +577,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyKeys => lw.any_keys_glue(args[0], args[1], ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
+            Glue::ProxyGetTry => lw.proxy_get_try_glue([args[0], args[1], args[2], args[3]], ty),
             Glue::SpreadCopy => {
                 lw.spread_copy_glue([args[0], args[1], args[2], args[3], args[4]], ty)
             }
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
             Glue::AnyIfaceMember => lw.any_iface_body(args[0], args[1], args[2], ty, true),
+            Glue::FnTakesValue => lw.fn_takes_value_body(args[0], ty),
+            Glue::AnyNeverCall => lw.any_never_call_body(args[0], args[1], args[2], ty),
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),
@@ -628,9 +651,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if matches!(g, Glue::AnyUnboxTry | Glue::AnyUnboxTryKept) {
             f.inline = vir::Inline::Never;
         }
-        // Run for a proxy alone, out of the code that spreads a plain object (#5711), and for an
-        // object with kept keys alone (#5360).
-        if matches!(g, Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy) {
+        // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object
+        // with kept keys alone (#5360), and for a key named as an inherited member (#6516).
+        if matches!(
+            g,
+            Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy | Glue::AnyGetNamed
+        ) {
             f.inline = vir::Inline::Never;
             f.rare = true;
         }
@@ -655,7 +681,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return;
         }
         let (s, d) = (self.addr(src), self.addr(dst));
-        match self.cx.kind(ty) {
+        // In an instance shared by shape, a placeholder is a string when its representative is
+        // (they share alike, shape/key.rs); anything else is copied by each type's own glue.
+        match self.cx.kind(self.cx.ph_rep(ty)) {
             TyKind::Str => self.str_clone_at(s, d),
             _ => {
                 let f = self.cx.func_direct(Work::Glue(Glue::Clone, ty), self.mode);

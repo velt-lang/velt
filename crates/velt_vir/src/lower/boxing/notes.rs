@@ -188,6 +188,18 @@ impl Cx<'_> {
         next.class_instances.extend(built);
     }
 
+    /// Record that function type `t` is looked for in values held as `any` (any_same_fn.rs).
+    pub(in crate::lower) fn note_fn_asked(&mut self, t: TyId) {
+        self.facts.fns_asked.insert(t);
+    }
+
+    /// Fill `Boxing::direct_fns` from the tables this pass built.
+    pub(super) fn close_direct_fns(&self, next: &mut super::Boxing) {
+        let held = &self.facts.dyn_types;
+        let asked = self.facts.fns_asked.iter().copied();
+        next.direct_fns.extend(asked.filter(|t| held.contains(t)));
+    }
+
     /// Record that the function of overload set type `t` is held as `any`.
     pub(in crate::lower) fn note_set_fn(&mut self, t: TyId) {
         self.facts.set_fns.insert(t);
@@ -230,9 +242,7 @@ impl Cx<'_> {
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
-                    || record::answer("narrow_identity", (), || {
-                        (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
-                    })
+                    || self.narrow_identity()
                     || record::answer("written_as_any", t, || self.written_as_any(t))));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
@@ -242,7 +252,7 @@ impl Cx<'_> {
 
     /// May a write through `any` (`Boxing::any_write_keys`) change a value of the object type `t`
     /// itself? (An object in it is written through an `any` made of that one, which is counted.)
-    fn written_as_any(&mut self, t: TyId) -> bool {
+    pub(in crate::lower) fn written_as_any(&mut self, t: TyId) -> bool {
         if self.boxing.any_write_keys.is_empty() {
             return false;
         }
@@ -265,6 +275,13 @@ impl Cx<'_> {
             }
             _ => false,
         }
+    }
+
+    /// Do values convert to `object` or `Function`?
+    pub(in crate::lower) fn narrow_identity(&self) -> bool {
+        record::answer("narrow_identity", (), || {
+            (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+        })
     }
 
     /// Is what is being built thrown away? The pass met a shared type that isn't counted yet, so
@@ -375,12 +392,29 @@ impl Cx<'_> {
 
     /// Display names of the counted types (`VELT_DEBUG_COUNTED=1`, bench/rc_stats.ps1).
     pub(in crate::lower) fn counted_names(&self) -> Vec<String> {
-        let roots = self.boxing.roots.all().map(|d| match self.hir.def(*d) {
+        self.names_of(&self.boxing)
+    }
+
+    /// The names of the types counted in `next` and not in `before` (`VELT_LOWER_PROFILE`).
+    pub(in crate::lower) fn found_names(
+        &self,
+        before: &super::Boxing,
+        next: &super::Boxing,
+    ) -> Vec<String> {
+        let before = self.names_of(before);
+        let mut found = self.names_of(next);
+        found.retain(|n| !before.contains(n));
+        found
+    }
+
+    /// The counted types of `boxing`, by name.
+    fn names_of(&self, boxing: &super::Boxing) -> Vec<String> {
+        let roots = boxing.roots.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
             _ => "?".into(),
         });
-        let boxes = self.boxing.boxes.all().map(|&t| self.type_name(t));
-        let recursive = self.boxing.recursive.all().map(|d| match self.hir.def(*d) {
+        let boxes = boxing.boxes.all().map(|&t| self.type_name(t));
+        let recursive = boxing.recursive.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
             _ => "?".into(),
         });

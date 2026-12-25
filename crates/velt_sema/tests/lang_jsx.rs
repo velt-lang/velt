@@ -257,6 +257,27 @@ fn template_without_slots_uses_jsx_template_string() {
     assert_eq!(runtime_calls(&p, "view", "jsxTemplate").len(), 1);
 }
 
+/// A conditional child of two texts is one, whether its condition narrows a value it reads (a
+/// parameter, a field) or not (a call): `Element` nodes were made of the first kind.
+#[test]
+fn a_conditional_of_two_texts_is_text() {
+    let p = ok(&format!(
+        "{ESCAPE_STRING}class Item {{ constructor(public done: boolean, public s: string) {{}} }}
+        function odd(n: number): boolean {{ return n % 2 == 1; }}
+        function view(it: Item, d: boolean, m: string | null) {{
+            const a = <p>{{it.done ? \"yes\" : \"no\"}}</p>;
+            const b = <p>{{d ? it.s : \"none\"}}</p>;
+            const c = <p>{{odd(3) ? \"odd\" : it.s}}</p>;
+            const e = <p>{{m !== null ? m : \"none\"}}</p>;
+            const f = <p>{{d ? (it.done ? \"a\" : \"b\") : it.s}}</p>;
+            const g = <p>{{d ? 1 : 2}}</p>;
+        }}
+        function main() {{ view(new Item(true, \"s\"), true, null); }}"
+    ));
+    assert!(runtime_calls(&p, "view", "Fragment").is_empty());
+    assert_eq!(runtime_calls(&p, "view", "jsxEscapeString").len(), 5);
+}
+
 /// #77: with `jsxEscapeString`, a `string` child (and static text with a `'`) is escaped by it,
 /// without the `Text` union; other text still goes through `jsxEscape`, and so does every
 /// string without the export.

@@ -61,6 +61,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::range_faults::Faults;
 use crate::body::locals::NarrowState;
 use crate::body::{FnCx, Frame, LocalKind};
 use crate::defs::ThrowSrc;
@@ -167,49 +168,67 @@ impl FnCx<'_, '_> {
     /// module docs' rule; a typed one widens by `TypeError` where the `try` calls through `any`
     /// or faults (`widens`, #4690). Where the `try` calls `JSON.stringify` (`json`, #4372), whose errors
     /// are whatever the program's own code throws, it is an `any` in place of that `TypeError`,
-    /// and in place of a type that leaves out a `TypeError` when the body checks the same.
+    /// and in place of a type that leaves out a `TypeError` when the body checks the same. A `try`
+    /// that calls a std method that may raise a `RangeError` (range_faults.rs) has that class in
+    /// place of, or beside, the `TypeError`.
     pub(crate) fn not_fn_catch_type(
         &mut self,
         ety: TyId,
-        (calls_any, widens, json): (AnyTry, bool, bool),
+        faults: Faults,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
         srcs: &[ThrowSrc],
         span: Span,
     ) -> TyId {
+        let Faults {
+            calls_any,
+            widens,
+            json,
+            ..
+        } = faults;
         if calls_any == AnyTry::No {
             return ety;
         }
         let typed = ety != self.cx.ty.never;
         if typed && !json {
             return match widens {
-                true => self.widened_catch_type(ety, pat, blk, srcs, span),
+                true => self.widened_catch_type(ety, pat, blk, (srcs, faults), span),
                 false => ety,
             };
         }
-        let name = match pat.map(|p| &p.kind) {
-            None => None,
-            Some(ast::PatternKind::Ident(n)) => Some(n.name.as_str()),
-            // `catch ({ message })` reads it.
-            Some(_) if typed || !self.reads_as_written() => return ety,
-            Some(_) => Some(""),
+        let classes = match self.cx.any_type().filter(|_| json) {
+            Some(any) => vec![any],
+            None => self.fault_classes(faults),
         };
-        let Some(d) = self.cx.prelude_adt("TypeError") else {
+        let Some(&te) = classes.first() else {
             return ety;
-        };
-        let te = self.cx.ty.intern(crate::hir::TyKind::Adt(d, vec![]));
-        let te = match self.cx.any_type().filter(|_| json) {
-            Some(any) => any,
-            None => te,
         };
         if typed && self.cx.dynamic(ety).is_some() {
             return ety;
         }
-        if name.is_none_or(|n| !n.is_empty() && !used(blk, n)) {
+        if !reads_caught(pat, blk) {
             return te;
         }
-        let key = (blk.span, self.named_local_types(&wrap(blk)));
-        let taken = match self.catch_choices.get(&key) {
+        let taken = (classes.into_iter())
+            .find_map(|te| self.takes_fault((ety, te), (calls_any, widens), pat, blk, srcs, span));
+        taken.unwrap_or(ety)
+    }
+
+    /// The type the variable of the `catch` body `blk` takes in place of `ety`, what the `try` throws,
+    /// if it checks with one of type `te` (module docs): `te`, or with the classes it is tested for
+    /// (`catch_as_written`).
+    fn takes_fault(
+        &mut self,
+        (ety, te): (TyId, TyId),
+        (calls_any, widens): (AnyTry, bool),
+        pat: Option<&ast::Pattern>,
+        blk: &ast::Block,
+        srcs: &[ThrowSrc],
+        span: Span,
+    ) -> Option<TyId> {
+        let typed = ety != self.cx.ty.never;
+        let key = (blk.span, self.named_local_types(&wrap(blk)), te);
+        match self.catch_choices.get(&key) {
             Some(&taken) => taken,
             None => {
                 let taken = match typed {
@@ -225,8 +244,7 @@ impl FnCx<'_, '_> {
                 self.catch_choices.insert(key, taken);
                 taken
             }
-        };
-        taken.unwrap_or(ety)
+        }
     }
 
     /// The type of a `catch` whose `try` throws `ety` (not `never`) and calls through `any`, reads
@@ -239,28 +257,34 @@ impl FnCx<'_, '_> {
         ety: TyId,
         pat: Option<&ast::Pattern>,
         blk: &ast::Block,
+        (srcs, faults): (&[ThrowSrc], Faults),
+        span: Span,
+    ) -> TyId {
+        (self.fault_classes(faults).into_iter())
+            .map(|te| self.widened_by((ety, te), pat, blk, srcs, span))
+            .find(|&t| t != ety)
+            .unwrap_or(ety)
+    }
+
+    /// [`Self::widened_catch_type`] by the error `te`.
+    fn widened_by(
+        &mut self,
+        (ety, te): (TyId, TyId),
+        pat: Option<&ast::Pattern>,
+        blk: &ast::Block,
         srcs: &[ThrowSrc],
         span: Span,
     ) -> TyId {
-        let name = match pat.map(|p| &p.kind) {
-            None => None,
-            Some(ast::PatternKind::Ident(n)) => Some(n.name.as_str()),
-            Some(_) => return ety,
-        };
-        let Some(d) = self.cx.prelude_adt("TypeError") else {
-            return ety;
-        };
-        let te = self.cx.ty.intern(crate::hir::TyKind::Adt(d, vec![]));
         if self.cx.error_outside(Some(ety), Some(te)).is_none() {
             return ety;
         }
         let Some(wide) = self.cx.join_errors(Some(ety), Some(te)) else {
             return ety;
         };
-        if name.is_none_or(|n| !used(blk, n)) {
+        if !reads_caught(pat, blk) {
             return wide;
         }
-        let key = (blk.span, self.named_local_types(&wrap(blk)));
+        let key = (blk.span, self.named_local_types(&wrap(blk)), wide);
         let taken = match self.catch_choices.get(&key) {
             Some(&taken) => taken,
             None => {
@@ -680,6 +704,16 @@ pub(super) fn root(e: &hir::Expr) -> Root {
         | H::UnwrapVariant { expr: base, .. }
         | H::Downcast(base) => root(base),
         _ => Root::Other,
+    }
+}
+
+/// Does `catch (<pat>) <blk>` read the error it catches? A destructured one does
+/// (`catch ({ message })`).
+fn reads_caught(pat: Option<&ast::Pattern>, blk: &ast::Block) -> bool {
+    match pat.map(|p| &p.kind) {
+        None => false,
+        Some(ast::PatternKind::Ident(n)) => used(blk, &n.name),
+        Some(_) => true,
     }
 }
 

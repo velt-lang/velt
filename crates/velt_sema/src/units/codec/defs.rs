@@ -13,7 +13,7 @@ use crate::defs::*;
 use crate::intrinsic_decls::DeclaredIntrinsic;
 
 structs! {
-    Generics { names, bounds, defaults, constraints }
+    Generics { names, bounds, defaults, constraints, consts }
     Bound { iface, args }
     ParamSig { name, span, ty, mode, default }
     ThisSig { ty, mode }

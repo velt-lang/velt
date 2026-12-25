@@ -238,7 +238,9 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(e.ty).is_some() && self.cx.class_of(target).is_none() {
             // `typeof x === "number"` on an `any`: the value it holds, checked (crate::any).
             let share = self.share_if_place(e);
-            return self.intrinsic(hir::Intrinsic::AnyTo, vec![share], target, span);
+            let h = self.intrinsic(hir::Intrinsic::AnyTo, vec![share], target, span);
+            self.note_list_view(&h);
+            return h;
         }
         self.mk(H::Downcast(Box::new(e)), target, span)
     }
@@ -331,6 +333,12 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         want: Want,
     ) -> hir::Expr {
+        if crate::enum_keys::objects::names_of(&id.name).is_some() {
+            return match self.enum_names(id) {
+                Ok(d) => self.def_value(d, id, exp, want),
+                Err(plain) => self.ident_expr(&plain, exp, want),
+            };
+        }
         if self.untyped_use(id, false) {
             return self.error_expr(id.span);
         }
@@ -519,6 +527,10 @@ impl FnCx<'_, '_> {
                 }
                 self.class_value(d, id, exp, want)
                     .unwrap_or_else(|| self.error_expr(span))
+            }
+            DefInfo::Enum(_) if self.cx.enum_object(d).is_some() => {
+                let object = self.cx.enum_object(d).expect("ICE: checked above");
+                self.def_value(object, id, exp, want)
             }
             _ => {
                 self.cx

@@ -14,6 +14,8 @@ import { abandonReads } from "./rw_self";
 import * as m from "./sched_mem";
 import * as aw from "./sched_node_await";
 import * as nd from "./sched_node";
+import * as lost from "./sched_node_lost";
+import * as lt from "./sched_task_lost";
 import * as t from "./sched_task";
 
 /**
@@ -170,10 +172,21 @@ export function adoptCaught(e: usize, task: usize, n: usize, cx: usize, claim: b
   m.st(e + t.E_ADOPTING, 1);
   const r = nodePollCaught(e, n, cx);
   m.st(e + t.E_ADOPTING, 0);
-  m.and32(n + nd.N_FLAGS, ~nd.RUNNING);
   if (r === 0) {
+    const fl = m.load32(n + nd.N_FLAGS);
+    if ((fl & LENDS) === 0 && m.load(n + nd.N_REFS) === 2) {
+      // Only its owner's poll can run it again, as after an adoption under no catch (sched_node.velt
+      // `pollNode`). Not the promise `catchPanic` guards, which its own run may drive.
+      m.and32(n + nd.N_FLAGS, ~(nd.RUNNING | nd.ADOPTED));
+      if ((fl & lt.LISTED) === 0 && !t.has(task, t.ROOT)) {
+        nd.setFlags(n, lt.LISTED);
+      }
+      return lost.ownerOnly(task, n, fl);
+    }
+    m.and32(n + nd.N_FLAGS, ~nd.RUNNING);
     return aw.awaitNode(n, cx);
   }
+  m.and32(n + nd.N_FLAGS, ~nd.RUNNING);
   if (r === 1) {
     nd.adoptedDone(task, n, claim ? nd.FINISHED | nd.DELIVERED : nd.FINISHED);
     return 1;

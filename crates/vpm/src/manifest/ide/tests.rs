@@ -27,6 +27,7 @@ fn top_level_keys_not_yet_written() {
             "description",
             "keywords",
             "entry",
+            "private",
             "registry",
             "registries",
             "dependencies",
@@ -73,7 +74,8 @@ fn a_key_completion_inserts_a_value_placeholder() {
 #[test]
 fn nested_objects_complete_their_own_fields() {
     assert_eq!(labels("{ jsx: { | } }"), ["importSource"]);
-    assert_eq!(labels("{ native: { targets: [], | } }"), ["c"]);
+    assert_eq!(labels("{ native: { prebuilt: { | } } }"), ["url"]);
+    assert_eq!(labels("{ native: { targets: [], | } }"), ["prebuilt", "c"]);
     assert_eq!(
         labels("{ dependencies: { util: { path: \"../u\", | } } }"),
         ["version", "git", "branch", "tag", "rev", "url", "sha256", "strip"]
