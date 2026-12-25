@@ -34,6 +34,7 @@
 
 import {
   addressAtomicCas,
+  addressCall,
   addressAtomicStore,
   fnAddress,
   futDrop,
@@ -286,12 +287,28 @@ function deliver(h: usize, f: usize): u32 {
     m.copy(f + 16, m.ld(h + O_RESULT), m.ld(h + O_SIZE));
   }
   if (glue !== 0) {
+    // A promise in the result is held by the other holders' shares too: its copy is another holder
+    // of this hub's kind, not one of this thread's task (sched_isolate_pin.velt `copying`).
+    const armed = SHARE_OFF_LINK.load("acquire") as usize;
+    const copying = armed === 0 ? 0 : m.ld(armed + link.L_COPYING);
+    if (copying !== 0) {
+      // SAFETY: `copying`, which takes a word.
+      unsafe {
+        addressCall(copying, 1);
+      }
+    }
     // Holders may be on other threads: the share becomes this holder's own (a counted object is
     // copied, the share given back), with the lock held, so no other holder counts references to
     // the hub's result at the same time.
     // SAFETY: the result type's transfer glue (`(slot) -> void`), on the share in the slot.
     unsafe {
       stateDrop(glue, f + 16);
+    }
+    if (copying !== 0) {
+      // SAFETY: as above.
+      unsafe {
+        addressCall(copying, 0);
+      }
     }
     unlock(h);
   }

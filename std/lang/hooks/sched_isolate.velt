@@ -35,11 +35,14 @@ import { addressCall3 } from "velt/lang/intrinsics/future";
 import { processIdsField, propsField } from "./fn_props_core";
 import * as fi from "./fn_props_isolate";
 import * as ib from "./sched_isolate_blocks";
-import { copying, isolated } from "./sched_isolate_pin";
+import { copying, copyingAt, isolated } from "./sched_isolate_pin";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
+import { SHARE_OFF_LINK } from "./process_statics";
+import { shareOffArm } from "./share_off";
+import { L_COPYING } from "./share_off_link";
 
 /** One copy at a time is made from a snapshot: 0 free, 1 held. */
 const MAKING = new Atomic<u32>(0);
@@ -216,6 +219,10 @@ function snapshot(desc: usize, copy: usize, p: usize): void {
     gen = ib.snapNew();
     s = ib.snapAt(gen);
   }
+  // The workers' copies of a promise are holders of the off-task hub, which is behind a lock
+  // (sched_share.velt `schedShare`): the promise itself stays on its own task, handed over here.
+  shareOffArm();
+  m.st((SHARE_OFF_LINK.load("relaxed") as usize) + L_COPYING, fnAddress(copyingAt));
   ib.RELEASE_IDS.store(fnAddress(fi.releaseIsolate) as u64, "relaxed");
   const n = mod.readyOf(desc);
   const b = ib.newBlock(desc);

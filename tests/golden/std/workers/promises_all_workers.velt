@@ -1,0 +1,88 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=8
+// An installed function awaits promises it captured while they were pending, on every worker at
+// once (#5224): a worker's copy of a promise is a holder of its own, whose result is the worker's
+// own copy, the same object for every task there. A promise in a result, a rejection the function
+// catches and a promise nobody awaits too.
+import { installOnWorkers, workerCount } from "velt/task";
+import { delay } from "velt/time";
+
+class Box {
+  constructor(public n: number, public tags: string[]) {}
+}
+
+type Deep = { box: Box; next: Promise<Box>; f: () => number };
+
+async function later(n: number): Promise<Box> {
+  await delay(1);
+  return new Box(n, ["later", `${n}`]);
+}
+
+async function message(p: Promise<Box>): Promise<string> {
+  try {
+    await p;
+  } catch (x) {
+    return (x as Error).message;
+  }
+  return "none";
+}
+
+async function run(f: (k: number) => Promise<string>, k: number): Promise<string> {
+  try {
+    return await f(k);
+  } catch (e) {
+    return `threw ${e}`;
+  }
+}
+
+async function round(r: number): Promise<string> {
+  const deep = Promise.withResolvers<Deep>();
+  const bad = Promise.withResolvers<Box>();
+  const never = Promise.withResolvers<Box>();
+  const call = later(r);
+  const inst = installOnWorkers(async (k: number): Promise<string> => {
+    const failed = message(bad.promise);
+    const seen = new Set<Promise<Box>>([call]);
+    const d = await deep.promise;
+    const d2 = await deep.promise;
+    const b = await d.next;
+    const all = await Promise.all([call, d.next, call]);
+    const c = await call;
+    const e = await failed;
+    const same = [
+      d === d2,
+      (await d.next) === b,
+      all[0] === all[2],
+      all[0] === c,
+      all[1] === b,
+      seen.has(call),
+      never.promise === never.promise,
+    ];
+    return `${same.map((x) => x ? 1 : 0).join("")} ${d.box.n} ${d.f()} ${b.n} ${c.n} ${c.tags} ${e}`;
+  });
+  const asked: Promise<string>[] = [];
+  for (let i = 0; i < 32; i++) {
+    asked.push(inst.spawnOn((i as i64) % workerCount(), async (f) => await run(f, i)));
+  }
+  await delay(5);
+  const own = new Box(r, ["a"]);
+  deep.resolve({ box: own, next: later(r), f: () => own.n + 1 });
+  bad.reject(new Error("no"));
+  const got = new Set(await Promise.all(asked));
+  await inst.release();
+  return [...got].join("|");
+}
+
+async function main() {
+  for (let r = 0; r < 60; r++) {
+    const got = await round(r);
+    const want = `1111111 ${r} ${r + 1} ${r} ${r} later,${r} no`;
+    if (got !== want) {
+      console.log(r, got);
+    }
+  }
+  console.log("done");
+}
+
+main();

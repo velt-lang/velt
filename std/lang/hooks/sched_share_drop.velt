@@ -68,12 +68,15 @@ export function handledHolder(f: usize, qdrop: usize): usize {
   return g;
 }
 
+/** Is task `cur`, the current one, in the isolate hub `h` was made in (`H_ISO`)? */
+function inItsIsolate(h: usize, cur: usize): bool {
+  return t.has(cur, isoF.ISOLATED) && m.ld(h + sh.H_ISO) === m.ld(t.exec() + t.E_INDEX) + 1;
+}
+
 /** Holder `f` of the promise of hub `h` gives up its role (dropped, or handed over). */
 export function release(h: usize, f: usize): void {
   const cur = m.ld(t.exec() + t.E_CURRENT);
-  if (
-    cur !== 0 && cur !== m.ld(h + sh.H_TASK) && !t.has(cur, t.TOUCHED) && !t.has(cur, isoF.ISOLATED)
-  ) {
+  if (cur !== 0 && cur !== m.ld(h + sh.H_TASK) && !t.has(cur, t.TOUCHED) && !inItsIsolate(h, cur)) {
     // A holder reaches another task handed over (sched_share_hand.velt), which forwards it, or
     // through module state, whose tasks hold the module lock in every poll and so run one at a
     // time (rt_abi_async.md §1.2, sched_module.velt), or are pinned to the worker whose copy of

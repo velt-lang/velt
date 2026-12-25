@@ -43,6 +43,12 @@ export function copying(on: bool): void {
   COPYING.set(on ? 1 : 0);
 }
 
+/** `copying` as the off-task hub calls it (share_off.velt `deliver`), with 1 or 0; returns 0. */
+export function copyingAt(on: usize): usize {
+  copying(on !== 0);
+  return 0;
+}
+
 /** Is this thread making a worker's copy of module state (`copying`)? */
 export function isCopying(): bool {
   return COPYING.get() !== 0;
