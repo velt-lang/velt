@@ -448,9 +448,11 @@ export function ownNode(task: usize, w: usize): bool {
 /**
  * Gives back one reference to node `n`: the last frees it, and gives back its reference to its
  * task (sched_node_lost.velt `taskRef`: with a wake when that is not on the task's thread).
+ * A count of 1 is the caller's own reference: no other thread has one to copy or to give back, so
+ * it needs no atomic decrement (each promise awaited where it is made ends here).
  */
 export function release(n: usize): void {
-  if (m.dec(n + N_REFS) === 1) {
+  if (m.load(n + N_REFS) === 1 || m.dec(n + N_REFS) === 1) {
     const task = m.ld(n + N_TASK);
     x.free(n);
     m.release(n, m.ld32(n + N_BYTES) as usize);
