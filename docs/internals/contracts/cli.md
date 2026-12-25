@@ -979,6 +979,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   install the C libraries packages build from `sources` or a `crate` for the target (prebuilt and
   verified, or built for path packages, and for missing targets as `$VELT_NATIVE_FROM_SOURCE` says:
   C sources with zig, a crate with cargo, which runs the crate's build scripts);
+  the first build for a target with zig's cache prints
+  `Building the C runtime for <triple>, kept for later builds (this can take a few minutes)`;
   `add`/`install`/`update` print one
   `Native: `<pkg>` <ver> runs native code (prebuilt, checksum verified, <triple>)` line per package
   with a prebuilt bundle. `native build` writes the current package's bundle

@@ -24,6 +24,7 @@ fn the_key_covers_what_a_library_is_built_from() {
             origin: NativeOrigin::BuiltFromSource,
             velt_h: None,
             compiling: &|| {},
+            first_for_target: &|| {},
         })
         .unwrap()
     };
@@ -109,6 +110,7 @@ fn the_key_covers_the_target_s_platforms() {
             origin: NativeOrigin::BuiltFromSource,
             velt_h: None,
             compiling: &|| {},
+            first_for_target: &|| {},
         };
         key(&req).unwrap()
     };
@@ -361,6 +363,7 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
             origin: NativeOrigin::BuiltFromSource,
             velt_h,
             compiling: &|| {},
+            first_for_target: &|| {},
         })
         .unwrap()
     };
