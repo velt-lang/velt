@@ -30,6 +30,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use crate::WorkerClass;
 
 use super::changes::{changes, in_library, Memo};
+use super::confined::Confined;
 use super::gives::{gives, Given, To};
 use super::holds::{library_fn, Holds};
 use super::module_installs::initializer;
@@ -68,6 +69,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         return;
     };
     let lits = std::rc::Rc::new(Literals::scan(cx));
+    let of_types: FxHashSet<DefId> = installed.iter().map(|x| x.closure).collect();
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     // A library's own calls run what it installed: the methods of an object it was given.
     roots.extend(spawn_on_runs(cx, values.iter().any(|x| x.object)));
@@ -81,7 +83,8 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         None => FxHashSet::default(),
     };
     let fns = traced.as_deref().unwrap_or_default();
-    let mut holds = Holds::new(cx, &lits, (&at, fns));
+    let confined = Confined::new(cx, lits.clone(), &spans);
+    let mut holds = Holds::new(cx, &lits, (&at, fns), confined);
     for x in values {
         if traced.is_some() && x.package.is_none() {
             continue;
@@ -96,10 +99,13 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     for t in traced.into_iter().flatten() {
         holds.add_traced(cx, t);
     }
+    // What the flow finds by a function's type alone may never get there.
+    roots.retain(|f| !of_types.contains(f) || holds.may_get_there(cx, *f));
     roots.iter().for_each(|&f| holds.add_root(cx, f));
     let from = roots.iter().copied();
-    let isolate = isolate_from(cx, &lits, &uses, from, &FxHashSet::default(), Some(holds));
-    super::worker_held::check_held(cx, list, (&isolate, roots), (&lits, &uses));
+    let none = FxHashSet::default();
+    let isolate = isolate_from(cx, &lits, &uses, from, &none, Some(&mut holds));
+    super::worker_held::check_held(cx, list, (&isolate, roots), &holds, (&lits, &uses));
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
@@ -178,7 +184,7 @@ pub(super) fn isolate_from(
     uses: &Uses,
     roots: impl Iterator<Item = DefId>,
     stop: &FxHashSet<DefId>,
-    mut holds: Option<Holds>,
+    mut holds: Option<&mut Holds>,
 ) -> Isolate {
     let is_std = |cx: &Ctx, m: usize| cx.modules[m].is_std;
     let mut seen: FxHashSet<DefId> = stop.clone();
@@ -189,6 +195,12 @@ pub(super) fn isolate_from(
     };
     let mut todo: Vec<DefId> = roots.collect();
     todo.reverse();
+    // A function value of the program, no method: it runs where what the workers hold may hold it.
+    let kept = |cx: &Ctx, g: DefId| match &cx.defs[g.0 as usize] {
+        Some(Def::Fn(f)) => (f.self_ty.is_none() || !f.captures.is_empty()) && !library_fn(cx, g),
+        _ => false,
+    };
+    let known = holds.is_some();
     // Function values a call may run if they get to the workers, and whether a library calls.
     let mut waiting: Vec<(DefId, bool)> = vec![];
     loop {
@@ -242,7 +254,11 @@ pub(super) fn isolate_from(
                 next.extend(targets::class_methods(cx, &callee, recv));
             }
             let t = t.or_else(|| targets::targets_by_name(cx, lits, &callee, recv));
-            next.extend(t.into_iter().flatten().map(|(g, _)| g));
+            // A function value an object keeps in a field of that name gets there with the object.
+            let t = t.into_iter().flatten().map(|(g, _)| g);
+            let (values, methods): (Vec<_>, Vec<_>) = t.partition(|&g| known && kept(cx, g));
+            next.extend(methods);
+            waiting.extend(values.into_iter().map(|g| (g, library)));
         }
         for (fv, args) in calls.values {
             let (want, read) = match cx.ty.kind(fv) {
@@ -258,7 +274,10 @@ pub(super) fn isolate_from(
             waiting.extend(ours.into_iter().map(|g| (g, library)));
         }
         for member in calls.members {
-            next.extend(any_targets(cx, lits, &member));
+            let t = any_targets(cx, lits, &member).into_iter();
+            let (values, methods): (Vec<_>, Vec<_>) = t.partition(|&g| known && kept(cx, g));
+            next.extend(methods);
+            waiting.extend(values.into_iter().map(|g| (g, library)));
         }
         // std's own code is generic: its caller names the types of the values it gets.
         if cx.try_fn(d).is_some_and(|i| !is_std(cx, i.module)) {
@@ -306,7 +325,7 @@ fn held_by(
         };
         let app = cx.modules[module].worker_class == WorkerClass::App;
         match cx.scopes[module].is_library && !app {
-            true => holds.add_global(cx, ty, cx.scopes[module].is_std),
+            true => holds.add_library_variable(cx, ty, cx.scopes[module].is_std),
             false => holds.add_variable(cx, ty),
         }
     }

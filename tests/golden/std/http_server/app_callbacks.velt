@@ -7,10 +7,7 @@ import { serve } from "http-server";
 class Context {
   status = 200;
   vars = new Map<string, string>();
-  constructor(
-    public req: Request,
-    public app: App,
-  ) {}
+  constructor(public req: Request, public app: App) {}
   set(k: string, v: string): void {
     this.vars.set(k, v);
   }

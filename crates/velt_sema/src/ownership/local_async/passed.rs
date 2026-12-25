@@ -73,7 +73,15 @@ fn dynamic_data(cx: &mut Ctx, out: bool, memo: &mut Memo) -> Vec<TyId> {
     }
     all.sort_unstable_by_key(|t| t.0);
     all.dedup();
-    all.retain(|&t| (known.extracted.iter()).any(|&e| related(cx, t, e, 0)));
+    // Of a base class, only the class it is taken out as: an `IoError` of the `Error`s.
+    let mut out: Vec<TyId> = vec![];
+    for t in all {
+        let of = (known.extracted.iter()).filter(|&&e| related(cx, t, e, 0));
+        out.extend(of.map(|&e| if below(cx, e, t) { e } else { t }));
+    }
+    let mut all = out;
+    all.sort_unstable_by_key(|t| t.0);
+    all.dedup();
     let _ = known.taken.set(all.clone());
     all
 }
@@ -134,7 +142,7 @@ fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId
         }
     }
     let mut types: Vec<TyId> = seen.into_iter().collect();
-    types.retain(|&x| !plain(cx, x) && cx.dynamic(x).is_none());
+    types.retain(|&x| !plain(cx, x) && !open(cx, values::strip(cx, x)));
     types.sort_unstable_by_key(|x| x.0);
     let types = Some(Rc::new(types));
     memo.data.insert((t, out), types.clone());
@@ -185,6 +193,14 @@ pub(super) fn related(cx: &Ctx, a: TyId, b: TyId, depth: u32) -> bool {
             xs.len() != ys.len()
                 || (xs.iter().zip(&ys)).all(|(&p, &q)| related(cx, p, q, depth + 1))
         }
+        _ => false,
+    }
+}
+
+/// Is `t` a class that extends class `base`?
+fn below(cx: &Ctx, t: TyId, base: TyId) -> bool {
+    match (cx.ty.kind(t), cx.ty.kind(base)) {
+        (TyKind::Adt(d, _), TyKind::Adt(b, _)) => d != b && extends(cx, *d, *b),
         _ => false,
     }
 }

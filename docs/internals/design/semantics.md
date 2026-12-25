@@ -398,10 +398,17 @@ reaches it through one of the places above, never through a runtime hook of its 
   spawns keep the program's own block, behind the lock. Module code runs once, before the
   snapshot, as in one Node process; the debug cell check counts a worker's isolate as one owner.
   Each install has its own snapshot once a worker copied the one before it, and a task carries
-  the index of its install's (`T_GEN`), so a server started after another one served sees the
-  state as it is at its own start while the first one's tasks keep theirs; installs before any
-  copy share the last snapshot. `Installed.release` drops the value from the program's block,
-  every snapshot and every worker's copy; the copies of module state stay. http-server's `serve`
+  its install's (`T_GEN`), so a server started after another one served sees the state as it is at
+  its own start while the first one's tasks keep theirs; installs before any copy share the last
+  snapshot. An install by a task in an isolate (a request handler that starts a server) takes its
+  snapshot from that worker's copy, and always a new one. `Installed.release` drops the value from
+  the program's block, its snapshot and every worker's copy. A snapshot is counted by its installs
+  and by the tasks in its isolates (`std/lang/hooks/sched_isolate_blocks.velt`): once its installs
+  are released, each worker drops its copy with its last task, and the last of them the snapshot.
+  A task std starts for itself (the timer of an `AbortSignal.timeout`) is in no isolate, so it
+  keeps no copy. A variable of the root file that is declared after the install has no value in the
+  snapshot: code on the workers that reads it is an error (`local_async/worker_unready.rs`), or
+  stops there when the check doesn't see the order. http-server's `serve`
   installs its handler, each connection is a task of the install pinned to its worker
   (`Installed.spawnWith`), which gets the connection's arguments as a spawn does, and the server's
   end releases the handler.

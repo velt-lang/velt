@@ -11,6 +11,8 @@ const s = await serve({ port: 0 }, async (r) => {
   await inner.shutdown();
   return new Response(text);
 });
-for (let i = 0; i < 8; i++) console.log(await (await fetch(`http://127.0.0.1:${s.port}/n${i}`)).text());
+for (let i = 0; i < 8; i++) {
+  console.log(await (await fetch(`http://127.0.0.1:${s.port}/n${i}`)).text());
+}
 await s.shutdown();
 console.log("closed");

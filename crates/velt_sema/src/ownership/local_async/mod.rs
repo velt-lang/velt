@@ -46,11 +46,14 @@
 //! glue/transfer_env.rs), and a local closure that becomes callable from several threads at
 //! once panics in the many-threads check (glue/many.rs).
 
+mod body_parts;
 mod call_sites;
 mod callbacks;
 mod change_messages;
 mod changes;
+mod confined;
 mod containers;
+mod converts;
 mod dyn_fields;
 mod fed;
 mod generic_closures;
@@ -340,6 +343,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let (installs, values) = module_installs::named_installs(cx, &g, &p);
     cx.crossing_callbacks.extend(installs);
     cx.value_installs = values;
+    module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
 }

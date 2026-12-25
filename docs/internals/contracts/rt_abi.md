@@ -986,8 +986,10 @@ every other access is the one above, and the first one after an install's ask ta
 Within one call the block stays valid as above: a task in an isolate never leaves its worker.
 Function properties held as `any` are the isolate's too (its own table, reached without the
 table's lock: "Function properties" below), so `schedModuleTouch` and `schedModuleWith` take no
-module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
-snapshot and their identities are dropped with the shared block.
+module lock in an isolate. A task in an isolate that installs takes its snapshot from its worker's
+copy. The copies and the snapshot of a released install go with its last task (`copy` with `src` 0
+drops the slots below `n`); what is left at a normal end with the debug counters on is dropped with
+the shared block, identities too.
 
 ## Process statics
 

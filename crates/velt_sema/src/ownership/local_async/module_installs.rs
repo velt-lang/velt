@@ -15,7 +15,8 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::gives::parts;
 use super::graph::{Boundary, Graph, Node, To};
-use super::holds::captured;
+use super::holds::{captured, library_fn};
+use super::reach::constructor;
 use super::why::Why;
 use super::{Crossing, Propagation, ValueInstall, CROSSES};
 
@@ -104,6 +105,26 @@ pub(super) fn named_installs(
         }
     }
     (out, calls)
+}
+
+/// An error names an install of the program's: one inside std (`installOnWorkers`'s own body), what
+/// is known of a value of any type, says nothing to the reader.
+pub(super) fn labels_in_program(cx: &mut Ctx) {
+    let in_std = |cx: &Ctx, s: Span| (cx.modules.iter()).any(|m| m.is_std && m.file == s.file);
+    let installs = (cx.crossing_callbacks.iter())
+        .filter(|x| x.installed)
+        .map(|x| x.at);
+    let first = (cx.value_installs.iter().map(|x| x.at).chain(installs))
+        .filter(|&s| !in_std(cx, s))
+        .min_by_key(|s| (s.file.0, s.lo));
+    let Some(first) = first else { return };
+    let mut list = std::mem::take(&mut cx.crossing_callbacks);
+    for x in list.iter_mut().filter(|x| x.installed) {
+        if in_std(cx, x.at) {
+            x.at = first;
+        }
+    }
+    cx.crossing_callbacks = list;
 }
 
 /// Adds the functions given to the installing calls that `code` walks over, in function body `body`
@@ -326,6 +347,63 @@ impl Visit for Lets {
             if let E::Local(l, _) = place.kind {
                 self.assigned.push(l);
             }
+        }
+    }
+}
+
+/// The functions of packages that may install a value on the workers: those that call
+/// `installOnWorkers`, and those that name one of these.
+pub(super) fn installers(cx: &Ctx) -> FxHashSet<DefId> {
+    let mut out: FxHashSet<DefId> = FxHashSet::default();
+    let mut uses: Vec<(DefId, Vec<DefId>)> = vec![];
+    for d in cx.unit_fns() {
+        let info = cx.fn_info(d);
+        if !library_fn(cx, d) || cx.modules[info.module].is_std {
+            continue;
+        }
+        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+            let mut named = Named { cx, out: vec![] };
+            walk::block(&f.body.block, &mut named);
+            let installs = |&g: &DefId| {
+                cx.try_fn(g)
+                    .is_some_and(|i| i.name == "std/task/install::installOnWorkers")
+            };
+            if named.out.iter().any(installs) {
+                out.insert(d);
+            }
+            uses.push((d, named.out));
+        }
+    }
+    loop {
+        let before = out.len();
+        for (d, named) in &uses {
+            if named.iter().any(|g| out.contains(g)) {
+                out.insert(*d);
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// The functions a body names or makes.
+struct Named<'a, 'm> {
+    cx: &'a Ctx<'m>,
+    out: Vec<DefId>,
+}
+
+impl Visit for Named<'_, '_> {
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            E::Call {
+                callee: Callee::Def(d, _),
+                ..
+            }
+            | E::Closure(d)
+            | E::FnRef(d, _) => self.out.push(*d),
+            E::New { def, .. } => self.out.extend(constructor(self.cx, *def)),
+            _ => {}
         }
     }
 }

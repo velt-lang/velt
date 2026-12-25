@@ -9,5 +9,5 @@ function greet(k: string): string {
 }
 
 const inst = installOnWorkers((k: string): string => `${early} ${greet(k)} ${typeof inst}`);
-const greeting = "hello";
+const greeting = ["hel", "lo"].join("");
 console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
