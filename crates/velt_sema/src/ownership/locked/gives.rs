@@ -11,7 +11,7 @@
 
 use rustc_hash::FxHashMap;
 
-use super::regions::Facts;
+use super::facts::Facts;
 use super::summary::{bit, bits_of, Summary};
 use crate::ctx::Ctx;
 use crate::hir::{

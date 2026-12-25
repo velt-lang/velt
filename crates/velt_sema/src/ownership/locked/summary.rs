@@ -20,10 +20,11 @@ use std::rc::Rc;
 use velt_common::Span;
 
 use super::dispatch::{dispatched, Dispatch};
+use super::facts::{Facts, Remembered, TypeFacts};
 use super::gives::{thrown, Sums};
 use super::links::{given, link_of, sources, Link, Links};
 use super::of_unit::Holding;
-use super::regions::{pat_locals, reach, Facts, Remembered, TypeFacts};
+use super::regions::{pat_locals, reach};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, FnKind};
