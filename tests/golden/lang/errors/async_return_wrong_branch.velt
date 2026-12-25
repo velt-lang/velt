@@ -1,0 +1,33 @@
+// What an async function returns is a value of its result or a promise of one, in each branch.
+async function g(x: number): Promise<string> {
+  return "s" + x;
+}
+
+async function a(c: boolean): Promise<number> {
+  return c ? 1 : g(1);
+}
+
+async function b(c: boolean): Promise<number> {
+  return c ? "no" : Promise.resolve(1);
+}
+
+async function d(): Promise<number> {
+  return new Promise((r) => {
+    r("x");
+  });
+}
+
+async function e(): Promise<number> {
+  return Promise.resolve("x");
+}
+
+const f = [1].map(async (x): Promise<number> => g(x));
+const h: number | Promise<number> = new Promise((r) => {
+  r(true);
+});
+await a(true);
+await b(true);
+await d();
+await e();
+await f[0];
+await h;
