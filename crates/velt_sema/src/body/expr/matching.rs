@@ -59,6 +59,10 @@ impl FnCx<'_, '_> {
             s = *base;
         }
         self.array_used_in_place(&s);
+        let s = match self.json_null_compare(s, word, strict, is_eq, span) {
+            Ok(h) => return h,
+            Err(s) => *s,
+        };
         if self.cx.dynamic(s.ty).is_some() {
             return self.dynamic_null_compare(s, word, strict, is_eq, span);
         }
@@ -231,7 +235,7 @@ impl FnCx<'_, '_> {
         );
         let Some(any) = self
             .any_ty()
-            .filter(|_| intersect || self.instance_valued(core))
+            .filter(|_| intersect || self.instance_valued(core) || self.json_valued(core))
         else {
             return s;
         };
@@ -521,6 +525,7 @@ impl FnCx<'_, '_> {
             self.expr(rhs, exp, Want::Move);
             return s;
         }
+        let s = self.json_value_or_null(s);
         // A `void` result is `undefined`: the left side runs, the value is the right side's. A
         // `push` that gives nothing here (`push_rule.rs`) is a number in TypeScript: the left.
         if s.ty == self.cx.ty.unit && !self.array_push(lhs) {

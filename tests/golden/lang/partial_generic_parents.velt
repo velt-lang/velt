@@ -1,0 +1,40 @@
+// Fields and methods inherited from generic interfaces, at the arguments they are extended with: in
+// a `Partial` of a local and of a signature, and read by name. The output is Node's.
+interface Pp<T> {
+  p: T;
+  q?: T[];
+  m(): void;
+}
+
+interface C1 extends Pp<number> {
+  n(): void;
+}
+
+interface C2 extends C1 {
+  r: string;
+}
+
+interface C3<U> extends Pp<U[]> {
+  s: U;
+}
+
+const a: Partial<C1> = { p: 3 };
+const b: Partial<C2> = { p: 4, r: "r", q: [1] };
+const c: Partial<C3<string>> = { p: ["x"], s: "s" };
+console.log((a.p ?? 0) + 1, (b.p ?? 0) + 1, b.q?.length, c.p?.join(), c.s);
+
+function f(x: Partial<C1>, y: Partial<C3<string>>): number {
+  x.p = (x.p ?? 0) + 1;
+  return x.p + (y.p?.length ?? 0);
+}
+
+console.log(f(a, c), a.p, f({}, {}));
+type P = C1["p"];
+const p: P = 5;
+const full: Required<Partial<C2>>["p"] = 6;
+
+function g<T>(x: Partial<C3<T>>, v: T): T {
+  return x.s ?? v;
+}
+
+console.log(p, full, g(c, "z"), g<number>({}, 8));

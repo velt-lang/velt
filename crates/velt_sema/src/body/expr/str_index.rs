@@ -14,6 +14,7 @@ use rustc_hash::FxHashSet;
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::index_locals::Held;
 use crate::body::places::set_place_mode;
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, LocalId, Nothing, TyId};
@@ -62,7 +63,12 @@ impl FnCx<'_, '_> {
     /// that the text isn't empty.
     pub(super) fn known_inside(&self, h: &hir::Expr) -> bool {
         match &h.kind {
-            H::Local(l, _) => self.f.inside_locals.contains(l),
+            H::Local(l, _) => {
+                let at = h.span.lo;
+                let held = self.f.index_reads.get(l).into_iter().flatten();
+                // The last one before it is what it holds.
+                (held.filter(|x| x.lo <= at).max_by_key(|x| x.lo)).is_some_and(|x| at < x.inside)
+            }
             _ => self.index_reads.inside.contains(&h.span),
         }
     }
@@ -72,45 +78,9 @@ impl FnCx<'_, '_> {
         !self.index_reads.reads.is_empty()
     }
 
-    /// Notes a variable `local` declared as `v` from `init` whose every value is an `s[i]`, or is one
-    /// until the function assigns it something else (`Assigns::first_other`).
-    pub(crate) fn note_index_local(
-        &mut self,
-        local: LocalId,
-        v: &ast::VarDecl,
-        init: Option<&hir::Expr>,
-    ) {
-        let str_ = self.cx.ty.str_;
-        let Some(read) = init.filter(|h| self.only_missing(h)) else {
-            return;
-        };
-        if self.f.locals[local.0 as usize].ty != str_ {
-            return;
-        }
-        let (ast::PatternKind::Ident(name), Some(e)) = (&v.pattern.kind, &v.init) else {
-            return;
-        };
-        let until = match v.kind {
-            ast::VarKind::Const => u32::MAX,
-            ast::VarKind::Let if self.f.closure_assigned.contains_key(&name.name) => 0,
-            ast::VarKind::Let => {
-                let path = indexed_path(e).filter(|_| self.reads_plain_string(read));
-                let assigns = self.f.assign_ends.get(&name.name);
-                assigns.map_or(u32::MAX, |a| a.first_other(name.span.lo, path.as_deref()))
-            }
-            _ => 0,
-        };
-        if until > 0 {
-            if self.known_inside(read) {
-                self.f.inside_locals.insert(local);
-            }
-            self.f.index_reads.insert(local, until);
-        }
-    }
-
     /// Is the `s[i]` `read` one of a string whose declaration says `string`? Every other `s[k]`
     /// of it is one then; a union narrowed to a string may be an array at another.
-    fn reads_plain_string(&self, read: &hir::Expr) -> bool {
+    pub(super) fn reads_plain_string(&self, read: &hir::Expr) -> bool {
         let H::Call { args, .. } = &read.kind else {
             return false;
         };
@@ -175,7 +145,8 @@ impl FnCx<'_, '_> {
             H::Local(l, _) => {
                 let at = h.span;
                 (self.index_reads.reads.contains(&at)
-                    || (self.f.index_reads.get(l)).is_some_and(|&until| at.lo < until))
+                    || (self.f.index_reads.get(l).into_iter().flatten())
+                        .any(|held| held.lo <= at.lo && at.lo < held.hi))
                     && !(self.index_reads.there.iter())
                         .any(|(s, x)| x == l && s.file == at.file && s.lo <= at.lo && at.hi <= s.hi)
             }
@@ -475,7 +446,7 @@ impl FnCx<'_, '_> {
             let unassigned = !self.f.assign_ends.contains_key(&name.name)
                 && !self.f.closure_assigned.contains_key(&name.name);
             if let Some(l) = self.declared_local(&name.name).filter(|_| unassigned) {
-                self.f.index_reads.insert(l, u32::MAX);
+                self.f.index_reads.insert(l, vec![Held::ALWAYS]);
             }
         }
         Ok(())

@@ -400,7 +400,7 @@ impl Ctx<'_> {
                 .fold(true, |ok, (x, y)| self.same_ty(*x, *y) && ok)
     }
 
-    fn unify_parts(&mut self, a: TyId, b: TyId, depth: u32) {
+    pub(super) fn unify_parts(&mut self, a: TyId, b: TyId, depth: u32) {
         if a == b || depth > 32 {
             return;
         }
@@ -426,7 +426,7 @@ impl Ctx<'_> {
             let va: Vec<u32> = self.vars_of(a);
             let vb: Vec<u32> = self.vars_of(b);
             if va.is_empty() && vb.is_empty() {
-                return;
+                return self.unify_members(a, b, depth);
             }
             if self.plain_type(a) != self.plain_type(b) {
                 self.fn_sites.var_sets.unsupported = true;
