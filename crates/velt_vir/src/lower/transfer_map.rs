@@ -230,6 +230,52 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, took, zero))
     }
 
+    /// The word `slot` of std's on this thread becomes `set`, in line.
+    fn xfer_word(&mut self, slot: &str, bits: u32, set: Operand) {
+        let id = crate::tls::stable_id(slot);
+        let call = TlsCall::Set { id, bits, init: 0 };
+        self.tls_call(call, vec![set]);
+    }
+
+    /// Between the transfer under way and the call of the function with environment `env` it made
+    /// for a task (`park`), or in that call: the transfer is parked, or goes on.
+    pub(in crate::lower) fn park_transfer(&mut self, env: Operand, park: bool) {
+        let (parked, depth) = match park {
+            true => (self.as_usize(env), 0),
+            false => (cint(0, Ty::U64), 1),
+        };
+        self.xfer_word(crate::tls::XFER_PARKED_SLOT, 64, parked);
+        self.xfer_word(crate::tls::XFER_DEPTH_SLOT, 32, cint(depth, Ty::U32));
+    }
+
+    /// Is a transfer parked for the call of the function with environment `env`?
+    pub(in crate::lower) fn xfer_parked_for(&mut self, env: Operand) -> Operand {
+        let get = TlsCall::Get {
+            id: crate::tls::stable_id(crate::tls::XFER_PARKED_SLOT),
+            bits: 64,
+            init: 0,
+        };
+        let of = self.tls_call(get, vec![]);
+        let env = self.as_usize(env);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, of, env))
+    }
+
+    /// The end of the transfer parked for the call of the function with environment `env`.
+    pub(in crate::lower) fn end_parked(&mut self, env: Operand) {
+        let still = self.xfer_parked_for(env.clone());
+        let (here, aside, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(still, here, aside);
+        self.switch_to(here);
+        self.xfer_word(crate::tls::XFER_PARKED_SLOT, 64, cint(0, Ty::U64));
+        self.xfer_end();
+        self.goto(done);
+        self.switch_to(aside);
+        let env = ty::USize::arg(self.as_usize(env));
+        _ = hooks::xfer_unpark(self, Construct::Transfer, env).emit(self);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// Into `dest` (a `u32`): the transfer under way set aside while user code runs, its depth
     /// (0: none).
     pub(in crate::lower) fn xfer_suspend(&mut self, dest: Place) {
