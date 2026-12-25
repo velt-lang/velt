@@ -33,6 +33,9 @@
 //!   `velt_main`), `facts`, `boxing` (kept.rs `relower`): whether a task is started, whether the
 //!   program runs on the executor, what lowering learned of the program, the counted types.
 //!
+//! **Taken out** and found again in the new program when asked: `known_calls`, by the address and
+//! the place of each call (known_calls.rs).
+//!
 //! `velt_main` (entry.rs) is the one function a splice never builds again, so its inputs are
 //! named here: `reaches_tasks` (compared), `no_await_steps` (refused when
 //! it would change), the module state's slots (declarations), and `main`'s
