@@ -54,12 +54,13 @@ impl Ctx<'_> {
         self.object_twins(from, to, &mut pairs, 0);
         let before = self.fn_sites.added;
         for (a, b) in pairs {
+            let ys = self.places_of(b);
             for x in self.places_of(a) {
-                for y in self.places_of(b) {
+                for y in &ys {
                     if x.len() != y.len() {
                         continue;
                     }
-                    for (&s, &t) in x.iter().zip(&y) {
+                    for (&s, &t) in x.iter().zip(y) {
                         self.site_flow(s, t);
                         self.site_flow(t, s);
                     }
@@ -73,13 +74,21 @@ impl Ctx<'_> {
     }
 
     /// The promises' sites at each place object type `t` is written, in order.
-    fn places_of(&self, t: TyId) -> Vec<Vec<Span>> {
-        let promises = |sites: &[Span]| -> Vec<Span> {
-            let of = |s: &&Span| self.is_promise_site(**s);
-            sites.iter().filter(of).copied().collect()
+    fn places_of(&mut self, t: TyId) -> Vec<Vec<Span>> {
+        let mut places = self.fn_sites.object_places.get(&t).cloned();
+        for g in self.generic_places(t) {
+            let more = self.fn_sites.object_places.get(&g).cloned();
+            places
+                .get_or_insert_default()
+                .extend(more.into_iter().flatten());
+        }
+        let promises = |sites: Vec<Span>| -> Vec<Span> {
+            (sites.into_iter())
+                .filter(|s| self.is_promise_site(*s))
+                .collect()
         };
-        if let Some(places) = self.fn_sites.object_places.get(&t) {
-            return places.iter().map(|p| promises(p)).collect();
+        if let Some(places) = places {
+            return places.into_iter().map(promises).collect();
         }
         // An interface of fields only: where it declares them.
         let TyKind::Adt(d, _) = self.ty.kind(t) else {
@@ -90,7 +99,27 @@ impl Ctx<'_> {
         };
         let ranges = a.fields.iter().filter_map(|f| self.written_range(f.span));
         let sites: Vec<Span> = ranges.flat_map(|r| self.sites_within(r, 0)).collect();
-        vec![promises(&sites)]
+        vec![promises(sites)]
+    }
+
+    /// The object types written with type parameters (`type Slot<T> = { value?: Promise<T> }`) that
+    /// `t` is an instance of, in what its promises reject with too.
+    fn generic_places(&mut self, t: TyId) -> Vec<TyId> {
+        let mut generic: Vec<TyId> = (self.fn_sites.object_places.keys().copied())
+            .filter(|&g| g != t && self.has_type_params(g) && self.site_matches(g, t, 0))
+            .collect();
+        generic.sort_by_key(|g| g.0);
+        let want = self.canon(t);
+        generic.retain(|&g| {
+            let mut params = vec![];
+            crate::types::collect_params(&self.ty, g, &mut params);
+            let n = params.iter().max().map_or(0, |p| *p as usize + 1);
+            let mut slots = vec![None; n];
+            self.match_ty(g, t, &mut slots);
+            let of = self.subst_known(g, &slots);
+            self.canon(of) == want
+        });
+        generic
     }
 
     /// The object types at the same places of `a` and `b` that are one but for their promises'
