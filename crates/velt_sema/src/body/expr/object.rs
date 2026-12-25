@@ -329,6 +329,9 @@ impl FnCx<'_, '_> {
             Err(()) => return self.error_expr(span),
         };
         if let Some(target) = self.literal_iface(exp) {
+            if let Some(h) = self.partial_literal(props, &target, span) {
+                return h;
+            }
             if let Some(h) = self.plain_literal_as_iface(props, &target, span) {
                 return h;
             }
