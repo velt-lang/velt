@@ -62,6 +62,11 @@ pub(crate) enum Question {
     Facts(u32),
     /// Does the program freeze objects (`FnCx::may_refuse_writes`)?
     Freezes,
+    /// Which symbols does the program define a property with that isn't enumerable
+    /// (`Ctx::hidden_keys`)?
+    HiddenKeys,
+    /// Which string keys does the program give `Object.defineProperty` (`Ctx::adds_props`)?
+    AddedKeys,
     /// Asked by a pass over the program after the bodies: such an answer is no part of a body, and
     /// each check runs its passes itself.
     Pass,
@@ -82,6 +87,8 @@ crate::units::codec::enums! {
         16 => Interfaces,
         17 => Facts(all),
         18 => Freezes,
+        7 => HiddenKeys,
+        8 => AddedKeys,
     }
 }
 
@@ -105,6 +112,12 @@ impl Question {
             Question::Facts(asked) => {
                 let now = cx.object_copies.trap_proxies.unwrap_or(u16::MAX);
                 facts(asked as u16, now) != asked
+            }
+            Question::HiddenKeys => {
+                (cx.objects.brands.sites.iter()).any(|b| !cx.in_first_unit(b.module))
+            }
+            Question::AddedKeys => {
+                (cx.objects.brands.added.iter()).any(|(m, _)| !cx.in_first_unit(*m))
             }
             Question::Pass => false,
         }
