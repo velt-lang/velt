@@ -49,6 +49,11 @@ impl FnLower<'_, '_> {
         let TyKind::Array(e) = self.cx.kind(ty) else {
             return;
         };
+        if self.cx.tracked_class(ty) {
+            return self.release_box(place, ty, |lw, b| {
+                lw.call_glue(Glue::AnyArrayLoop, ty, vec![b]);
+            });
+        }
         let own = cfunc(self.cx.func(Work::Glue(Glue::DynDrop, ty)));
         self.drop_boxed(place, ty, |lw, v| {
             let arr = v.clone();
