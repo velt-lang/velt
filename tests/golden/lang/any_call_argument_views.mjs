@@ -100,6 +100,13 @@ function containers() {
         }
     };
     entries(m);
+    const named = (ps, k)=>{
+        ps.a.id += 10;
+        ps["a"].id += 100;
+        const p = ps[k];
+        p.id += 1000;
+    };
+    named(m, "a");
     const pair = ([p, n])=>{
         p.id += n;
     };

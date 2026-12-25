@@ -79,6 +79,14 @@ function containers(): void {
   };
   const m: any = { a: { id: 1, x: 1 } };
   entries(m);
+  // Read by a key the record may lack, which is the object where it has one.
+  const named: any = (ps: Record<string, P>, k: string) => {
+    ps.a.id += 10;
+    ps["a"].id += 100;
+    const p = ps[k];
+    p.id += 1000;
+  };
+  named(m, "a");
   const pair: any = ([p, n]: [P, number]) => {
     p.id += n;
   };
