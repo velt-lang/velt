@@ -81,6 +81,8 @@ pub(super) struct Mentions {
     pub(super) fns: Vec<DefId>,
     /// The functions called, with the types of the results; `None`: not known which.
     pub(super) calls: Vec<(Option<DefId>, TyId)>,
+    /// The module variables called, with the types of the results.
+    pub(super) called: Vec<(DefId, TyId)>,
 }
 
 impl Visit for Mentions {
@@ -93,6 +95,11 @@ impl Visit for Mentions {
             E::Call { callee, .. } => match callee {
                 Callee::Def(d, _) => self.calls.push((Some(*d), e.ty)),
                 Callee::Intrinsic(i) if of_args(i) => {}
+                Callee::Indirect(f) if matches!(f.kind, E::Global(_)) => {
+                    if let E::Global(g) = f.kind {
+                        self.called.push((g, e.ty));
+                    }
+                }
                 _ => self.calls.push((None, e.ty)),
             },
             _ => {}

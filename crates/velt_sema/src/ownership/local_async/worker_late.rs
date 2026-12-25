@@ -623,7 +623,12 @@ impl Before {
         let others = spans.iter().filter(|&&i| i != s);
         let within =
             |x: Span| (others.clone()).any(|i| i.file == x.file && i.lo <= x.lo && x.hi <= i.hi);
-        let mut work: Vec<Code> = installs(cx, &[s]).into_iter().map(|i| i.0).collect();
+        // A package's install is known by the closure it installs.
+        let fns = cx.unit_fns().into_iter();
+        let mut work: Vec<Code> = fns
+            .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.span == s))
+            .map(Code::Fn)
+            .collect();
         if work.is_empty() {
             return false;
         }
