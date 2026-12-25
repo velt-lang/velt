@@ -30,7 +30,7 @@ pub(super) struct Rejecting {
 
 impl Rejecting {
     pub(super) fn is_empty(&self) -> bool {
-        self.types.is_empty()
+        !self.all && self.types.is_empty()
     }
 }
 
@@ -39,6 +39,11 @@ impl Cx<'_> {
     /// depend on which they are.
     pub(super) fn find_rejecting(&mut self) {
         let hir = self.hir;
+        if hir.types().one_error.is_some() {
+            // Every promise's type says it may reject: so are those std and C code make.
+            self.rejecting.all = true;
+            return;
+        }
         if hir.any_rejecting().all().is_empty() {
             return;
         }

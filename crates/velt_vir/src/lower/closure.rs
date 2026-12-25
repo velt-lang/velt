@@ -179,6 +179,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.closure_value(def, ty, false)
     }
 
+    /// The error type the value of closure `def` returns its result by where its code throws
+    /// nothing and its type `ty` does (`ThunkKind::Closure`). Code that throws in a type that
+    /// doesn't stops the compiler.
+    fn closure_adapter(&mut self, def: DefId, ty: TyId) -> Option<TyId> {
+        let fty = self.sub(ty);
+        let TyKind::FnPtr { throws, .. } = self.cx.kind(fty) else {
+            return None;
+        };
+        let says = self.cx.error_ty(Some(throws));
+        let f = self.cx.fn_def(def);
+        if f.is_async || f.is_generator {
+            return says;
+        }
+        let targs = self.targs.clone();
+        self.cx.meets(def, &targs, says, "its function type");
+        None
+    }
+
     /// `{ code, env }` of closure `def`; `borrowed`: only borrowed by a call (see
     /// [`borrowed_arg`](Self::borrowed_arg)), so value captures may stay in a frame env too.
     fn closure_value(&mut self, def: DefId, ty: TyId, borrowed: bool) -> Operand {
@@ -188,8 +206,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             super::record::named("rest_closure", || def.say());
             self.cx.rest_closures.insert(def);
         }
-        let own = self.targs.clone();
-        self.cx.closure_meets(def, &own, ty);
+        let adapt = self.closure_adapter(def, ty);
         self.note_closure_made(def);
         self.note_wrapper_made(def);
         self.note_closure_env(def, ty);
@@ -264,7 +281,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let code = match generic {
                 true => cint(0, Ty::Ptr),
                 false => {
-                    let thunk = Work::Thunk(ThunkKind::Env(None), def, targs);
+                    let thunk = Work::Thunk(ThunkKind::Env(adapt), def, targs);
                     cfunc(self.cx.func_direct(thunk, mode))
                 }
             };
@@ -278,23 +295,34 @@ impl<'c, 'h> FnLower<'c, 'h> {
             );
         }
         let frozen = self.frozen_captures(def);
-        let code = match frozen {
+        let code = match (frozen, adapt) {
             _ if generic => cint(0, Ty::Ptr),
-            0 if own || inner => cfunc(self.cx.func_read_own(Work::Fn(def, targs.clone()), deep)),
+            // The closure's own code is what every mode runs: an async one's makes its promise.
+            (_, Some(e)) => {
+                let thunk = Work::Thunk(ThunkKind::Closure(e), def, targs.clone());
+                cfunc(self.cx.func_direct(thunk, mode))
+            }
+            (0, None) if own || inner => {
+                cfunc(self.cx.func_read_own(Work::Fn(def, targs.clone()), deep))
+            }
             // Code whose mode is asked: the thread's mode picks the callback's instance.
-            0 if read_callback && self.mode == LkMode::Checked => self.read_callback_code(def),
+            (0, None) if read_callback && self.mode == LkMode::Checked => {
+                self.read_callback_code(def)
+            }
             // One that may run after the callback that made it (stored, `fs.push(take)`):
             // each call asks the thread's mode, and in read mode runs as a `ReadOwn`, which knows
             // what it captured from the callback is the caller's (`Work::ByMode`).
-            0 if escapes_own => cfunc(
+            (0, None) if escapes_own => cfunc(
                 self.cx
                     .func(Work::ByMode(Box::new(Work::Fn(def, targs.clone())))),
             ),
-            0 => cfunc(self.cx.func_direct(Work::Fn(def, targs.clone()), mode)),
-            mask => cfunc(
-                self.cx
-                    .func(Work::Frozen(def, targs.clone(), mask, None, vec![])),
-            ),
+            (0, None) => cfunc(self.cx.func_direct(Work::Fn(def, targs.clone()), mode)),
+            (mask, None) => {
+                cfunc(
+                    self.cx
+                        .func(Work::Frozen(def, targs.clone(), mask, None, vec![])),
+                )
+            }
         };
         let ea = self.cx.env_agg(def, &targs);
         // A closure holding shared cells owns references too: a frame env of one would have a
