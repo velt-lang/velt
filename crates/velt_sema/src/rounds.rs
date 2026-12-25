@@ -158,7 +158,7 @@ fn run_from<'m>(
             let early = early.get_or_insert_with(|| cx.body_errors.clone());
             let settled = grown_views.is_none() && grown_seeds.is_none() && !object_views;
             match all_off {
-                None if settled && !early.is_empty() => {
+                None if settled && !early.is_empty() && !cx.only_settled_errors() => {
                     let lasting = lasting_errors(&cx, std::mem::take(early));
                     if !lasting.is_empty() {
                         let kept = assumed.replace(start.clone());
