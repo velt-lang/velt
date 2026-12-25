@@ -351,13 +351,86 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
     assert!(spliced > 0, "{warm} warm, none spliced");
 }
 
+/// `edits` random body edits of the golden `name`, one after the other, by the generator `seed`
+/// gives; without `guard`, also those the interface guard would send to the cold front end. How
+/// many reloaded warm, were refused, and were spliced; `None` when no check of it is kept.
+fn random_edits(
+    name: &str,
+    seed: usize,
+    edits: usize,
+    guard: bool,
+) -> Option<((usize, usize), usize)> {
+    let src = golden(name);
+    let mut d = Differential::start(&[("main.velt", &src)])?;
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64 + 1) * 0x1234_5678));
+    let (mut now, mut done) = (src.clone(), (0, 0));
+    for _ in 0..edits {
+        let Some(next) = mutate(&now, &mut rng) else {
+            continue;
+        };
+        now = next;
+        d.interfaces = d.interfaces.take().filter(|_| guard);
+        match d.reload(&[("main.velt", &now)]) {
+            Reload::Warm => done.0 += 1,
+            Reload::Refused(_) => done.1 += 1,
+        }
+    }
+    Some((done, d.spliced))
+}
+
+/// What a check asks once its bodies are checked (`rounds::unfinished`): an edit after which a cold
+/// check would start another round refuses.
+#[test]
+fn an_edit_that_needs_another_round_refuses() {
+    for (from, to, why) in [
+        (
+            "console.log(o.a);",
+            "const p = o as { a: number; b?: string }; p.a = 2; console.log(o.a, p.b);",
+            "other views of objects",
+        ),
+        (
+            "console.log(xs.length);",
+            "const f = Object.freeze(xs[0]); console.log(f.a, Object.isFrozen(f));",
+            "freezable types",
+        ),
+    ] {
+        let src = "function main() {
+  const o: any = { a: 1 };
+  const xs = [{ a: 1 }];
+  console.log(o.a);
+  console.log(xs.length);
+}
+";
+        // (Not undone: the check kept then allows for a freeze or a view the program no longer has.)
+        refused(&reloads(src, &[src.replacen(from, to, 1)]), why);
+    }
+}
+
+/// Random edits that once gave another program than a cold build: by a kept check that made fewer
+/// steps than another, or a std class that was a case of a dispatch or not by which body was
+/// checked first.
+#[test]
+fn random_edits_that_once_gave_another_program_give_the_cold_one() {
+    let mut warm = 0;
+    for (name, seed) in [
+        ("any_cast_failed_caught_members", 130),
+        ("any_function_properties_lock_sites", 191),
+        ("any_union_cast_own_code", 576),
+        ("class_ctor_name_compare", 1154),
+    ] {
+        let ((w, _), _) = random_edits(name, seed, 6, false).expect("it keeps its check");
+        warm += w;
+    }
+    assert!(warm > 0, "every edit was refused");
+}
+
 /// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
 /// place in the sorted list is `VELT_WARM_SHARD` (`<k>/<n>`, all without it), `VELT_WARM_EDITS`
 /// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
 /// `VELT_WARM_GUARD=off` leaves out the interface summaries, which send a warm check that is wrong
 /// about the whole program to the cold one: what the check itself misses shows then.
 #[test]
-#[ignore = "long: the nightly runs a shard of it"]
+#[ignore = "long: hours on one core, run by shards"]
 fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
     let var = |name: &str| std::env::var(name).ok();
     let shard = var("VELT_WARM_SHARD").and_then(|s| {
@@ -376,24 +449,7 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
     names.sort();
     let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
     for (at, name) in names.iter().enumerate().filter(|(i, _)| i % n == k) {
-        let run = std::panic::AssertUnwindSafe(|| {
-            let src = golden(name);
-            let mut d = Differential::start(&[("main.velt", &src)])?;
-            let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((at as u64 + 1) * 0x1234_5678));
-            let (mut now, mut done) = (src.clone(), (0, 0));
-            for _ in 0..edits {
-                let Some(next) = mutate(&now, &mut rng) else {
-                    continue;
-                };
-                now = next;
-                d.interfaces = d.interfaces.take().filter(|_| guard);
-                match d.reload(&[("main.velt", &now)]) {
-                    Reload::Warm => done.0 += 1,
-                    Reload::Refused(_) => done.1 += 1,
-                }
-            }
-            Some((done, d.spliced))
-        });
+        let run = std::panic::AssertUnwindSafe(|| random_edits(name, at, edits, guard));
         match std::panic::catch_unwind(run) {
             Ok(Some(((w, r), s))) => {
                 (warm, refused, spliced) = (warm + w, refused + r, spliced + s)

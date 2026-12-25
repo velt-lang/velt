@@ -73,7 +73,9 @@ pub(super) fn mutate(src: &str, rng: &mut Rng) -> Option<String> {
             while i < b.len() && b[i] != b'"' && b[i] != b'\\' && b[i] != b'\n' {
                 i += 1;
             }
-            if i < b.len() && b[i] == b'"' && i - start > 1 {
+            // The program's last `%o` gone, a kept check still allows for one (`compare.rs`).
+            let shows_hidden = text.get(start..i).is_some_and(|s| s.contains("%o"));
+            if i < b.len() && b[i] == b'"' && i - start > 1 && !shows_hidden {
                 strings.push((start + 1, i));
             }
         }

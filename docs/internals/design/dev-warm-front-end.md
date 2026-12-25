@@ -201,7 +201,14 @@ lowering for the next save.
 
 `VELT_DEV_VERIFY=1` also builds every warm version cold in the host and compares the two, with their
 diagnostics (`crates/veltc/src/dev/swap/compare.rs`). Where they differ `velt dev` says so and goes
-on with the cold one. The reload goldens run in this mode and fail on such a line.
+on with the cold one. The reload goldens run in this mode and fail on such a line. One difference is
+no fault: what a check found the whole program to need only grows in a kept check (std's `Construct`s,
+such as a `%o`; the types frozen or read through views), so after an edit takes the last use away the
+code still allows for it, as in a program that has the use elsewhere.
+
+The random edits also run without the interface guard (`VELT_WARM_GUARD=off`), which is stricter than
+`velt dev`. One edit is known to need the guard: a body with an object literal that has methods makes
+the literal's type again, and the tables of its keys then differ from a cold build's.
 
 `crates/veltc/src/dev/swap/warm_tests.rs` runs the whole warm path version after version, as the
 dev loop carries it, and compares each program and its diagnostics with a cold build of the same
