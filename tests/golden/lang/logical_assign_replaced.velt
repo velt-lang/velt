@@ -1,0 +1,90 @@
+// check: no leaks
+// After `??=` on a field of a record's entry, something else puts another entry in its place, or
+// clears the field through another name: a read that takes any value gives what is there (#6740).
+type Entry = { a?: number[]; s?: string };
+
+function fresh(): Record<string, Entry> {
+  const r: Record<string, Entry> = {};
+  r.k ??= {};
+  r.k.a ??= [1];
+  r.k.s ??= "q";
+  return r;
+}
+
+function reset(r: Record<string, Entry>): void {
+  for (const k in r) {
+    r[k] = {};
+  }
+}
+
+function id<T>(x: T): T {
+  return x;
+}
+
+function byKey(key: string): void {
+  const r: Record<string, Entry> = {};
+  r.k ??= {};
+  r.k.a ??= [1];
+  r[key] = {};
+  const a = r.k.a;
+  console.log("by key", a === undefined);
+}
+
+function byCall(): void {
+  const r: Record<string, Entry> = {};
+  r.k ??= {};
+  r.k.s ??= "q";
+  reset(r);
+  const b = r.k.s;
+  console.log("by a call", b === undefined);
+}
+
+function byName(): void {
+  const r: Record<string, Entry> = {};
+  r.k ??= {};
+  r.k.a ??= [1];
+  r.k.s ??= "q";
+  const e = r.k;
+  e.s = undefined;
+  const d = r.k.s;
+  const q = r;
+  q.k = {};
+  const o = { a: r.k.a };
+  const l = [r.k.a];
+  const { a: u } = r.k;
+  console.log(
+    "by name",
+    d === undefined,
+    o.a === undefined,
+    l.length,
+    u === undefined,
+    id(r.k.a) === undefined,
+  );
+}
+
+class Kept {
+  private r: Record<string, Entry> = {};
+
+  async run(): Promise<void> {
+    this.r.k ??= {};
+    this.r.k.a ??= [1, 2];
+    const later = async () => {
+      this.r.k = { s: "later" };
+    };
+    await later();
+    const a = this.r.k.a;
+    console.log("in a field", a === undefined, this.r.k.s);
+  }
+}
+
+byKey("k");
+byKey("other");
+byCall();
+byName();
+await new Kept().run();
+const r = fresh();
+r.k.a ??= (reset(r), [2]);
+console.log("kept", r.k.a?.length);
+const t: Record<string, Entry> = { k: {} };
+t.k.a ??= (reset(t), [1]);
+console.log("value", t.k.a === undefined);

@@ -191,7 +191,7 @@ impl Cx<'_> {
         };
         let mut s = ask(targs.to_vec());
         scan(self, &mut s);
-        if s.opaque || s.params != 0 {
+        if s.opaque || s.unknown || s.params != 0 {
             return true;
         }
         let mut seen = FxHashSet::default();
@@ -206,7 +206,7 @@ impl Cx<'_> {
                     continue;
                 }
                 // What a known callee runs is known in full (callee_stores.rs).
-                if self.stores_of(id).is_none() {
+                if self.stores_of(id).is_none_or(|s| s.unknown()) {
                     return true;
                 }
                 if let hir::Def::Fn(f) = self.hir.def(call.def) {

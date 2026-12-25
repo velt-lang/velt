@@ -1,0 +1,2 @@
+fetch_json_no_form.velt:11:19: error: cannot convert to or from JSON: `Secret` has a private field `a`, which decoding cannot set
+fetch_json_no_form.velt:17:20: error: cannot convert to or from JSON: `Held` contains `Promise<f64>`, which has no JSON form

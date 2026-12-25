@@ -20,12 +20,35 @@ pub(in crate::ownership::local_async) fn with_why(
         Some((at, None)) => d.with_label(at, "thrown here, and caught as a dynamic value"),
         None => d,
     };
+    let d = match given(cx, w) {
+        Some(note) => d.with_note(note),
+        None => d,
+    };
     match w.field.and_then(|f| field_of(cx, f)) {
         Some((owner, field, ty)) => d.with_note(format!(
             "the field `{field}` of `{owner}` (`{ty}`) may hold any dynamic value: give it a type that says what it holds, or keep what the closure changes out of it, in a `shared(...)`"
         )),
         None => d,
     }
+}
+
+/// The note for a function that crosses only because std gave the program a value of a dynamic type
+/// (`Why::given`): the variable that has it, and what helps.
+pub(super) fn given(cx: &Ctx, w: &Why) -> Option<String> {
+    let (d, l) = w.given?;
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    let local = f.body.locals.get(l.0 as usize)?;
+    // One of the compiler's isn't written.
+    if local.name.starts_with('<') || local.name.starts_with('#') {
+        return None;
+    }
+    let name = &local.name;
+    Some(format!(
+        "`{name}` (`{}`) comes from std, and may hold any function the program made dynamic: if it holds no such function, give it a type that says what it holds (`number` or an interface in place of `any`)",
+        cx.display(local.ty)
+    ))
 }
 
 /// The type closure `c` captured the variable `name` with.
