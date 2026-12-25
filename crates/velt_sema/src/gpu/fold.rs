@@ -180,6 +180,10 @@ pub(crate) fn builtin(f: Builtin, args: &[f32]) -> Option<Folded> {
         Builtin::Min => x.min(y?),
         Builtin::Pow => x.powf(y?),
         Builtin::Fract => x - x.floor(),
+        Builtin::Step => f64::from(x <= y?),
+        Builtin::Exp2 => x.exp2(),
+        Builtin::InverseSqrt => 1.0 / x.sqrt(),
+        Builtin::RoundEven => x.round_ties_even(),
         // As velt/gpu's functions, which count in `f32`.
         Builtin::Clamp => x.max(y?).min(args.get(2).copied()?.into()),
         Builtin::Mix => {
@@ -201,7 +205,9 @@ pub(crate) fn builtin(f: Builtin, args: &[f32]) -> Option<Folded> {
         | Builtin::Length
         | Builtin::Normalize
         | Builtin::Reflect
-        | Builtin::Step
+        | Builtin::ReverseBits
+        | Builtin::Pack(_)
+        | Builtin::Unpack(_)
         | Builtin::Transpose => return None,
     } as f32;
     Some(Folded {
