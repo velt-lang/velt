@@ -39,7 +39,7 @@ macro_rules! with_object_hooks {
             /// `Object.prototype.toString.call(v)` of an `any` holding no class instance (`object_own.rs`).
             any_object_tag => lang_hooks_any_object, "anyObjectTag", sig((&any) -> string);
             /// `Object.prototype.toString.call(v)` of an instance whose tag Velt doesn't know: an error.
-            any_tag_unsupported => lang_hooks_any_object, "anyTagUnsupported", sig((&string) -> string);
+            any_tag_unsupported => lang_hooks_any_object, "anyTagUnsupported", sig((&string) -> string throws TypeError);
             /// `v.constructor.name` of an `any` holding no class instance (`velt_sema` `ctor_name.rs`).
             any_ctor_name => lang_hooks_any_object, "anyCtorName", sig((&any) -> string);
             /// `v.constructor.name` of an instance whose constructor Velt doesn't name: an error.

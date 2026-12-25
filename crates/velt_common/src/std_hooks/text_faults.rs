@@ -26,6 +26,8 @@ pub const TEXT_FAULTS: &[&str] = &[
     "std/lang/hooks/any_text::anyJoinMethod",
     "std/lang/hooks/any_text::anyJoinNone",
     "std/lang/hooks/any_text::anyJoinSeen",
+    // The text of a thrown value, which catches the error: a value without one is thrown too.
+    "std/lang/hooks/thrown::thrownText",
     "std/lang/hooks/any_ops::anyPrimitive",
     "std/lang/hooks/any_ops::anyPrimitivePlain",
     "std/lang/hooks/any_ops::anyPropertyKey",
@@ -73,6 +75,7 @@ pub fn is_json_fault(name: &str) -> bool {
 pub fn is_text_fault(name: &str) -> bool {
     // Every name is in one of a few modules: most calls are of none of them.
     (name.starts_with("std/lang/hooks/any_")
+        || name.starts_with("std/lang/hooks/thrown::")
         || name.starts_with("std/lang/proxy/traps::proxy")
         || name.starts_with("std/prelude/string::")
         || name.starts_with("std/prelude/json/")

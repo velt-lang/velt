@@ -113,7 +113,7 @@ impl FnCx<'_, '_> {
         &mut self,
         slots: &mut [Option<TyId>],
         own: usize,
-        type_args: &[ast::TypeExpr],
+        mut type_args: &[ast::TypeExpr],
         (defaults, params): (&[Option<TyId>], &[crate::defs::ParamSig]),
         span: Span,
     ) {
@@ -139,14 +139,19 @@ impl FnCx<'_, '_> {
                 ),
                 span,
             );
-            if type_args.len() == own + 1 && type_args.last().is_some_and(|t| self.names_errors(t))
-            {
+            let errors = type_args.len() == own + 1
+                && type_args.last().is_some_and(|t| self.names_errors(t));
+            if errors {
                 d = d.with_note(
                     "no type argument names what is thrown: leave the last one out, and test the error where it is caught (`if (e instanceof MyError)`)",
                 );
             }
             self.cx.error(d);
-            return;
+            if !errors {
+                return;
+            }
+            // The others are what the call is checked with.
+            type_args = &type_args[..own];
         }
         for (i, t) in type_args.iter().enumerate() {
             slots[start + i] = Some(self.resolve(t));
