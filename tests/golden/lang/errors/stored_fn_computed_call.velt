@@ -17,7 +17,7 @@ function make(g: () => string): Made {
 
 function main(k: string): void {
   console.log(new Label().text());
-  const { custom } = make(() => "x");
+  const { custom } = make(new Label().text);
   console.log(custom());
   const g = (): string => "r";
   const r: Record<string, () => string> = { [k]: g };
