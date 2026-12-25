@@ -54,6 +54,7 @@ mod containers;
 mod dyn_fields;
 mod events;
 mod fed;
+mod from_std;
 mod generic_closures;
 mod gives;
 mod graph;
@@ -117,6 +118,8 @@ pub(crate) struct Crossing {
     pub label: String,
     /// Where the closure was made a dynamic value, when that is why it crosses (`Why::made_dyn`).
     pub made_dyn: Option<velt_common::Span>,
+    /// What to say of the value std gave that may hold it ([`labels::given`]).
+    pub given: Option<String>,
     /// It is installed on the workers (`Boundary::Install`, #5224): each worker runs its own copy.
     pub installed: bool,
     /// A closure the program keeps, which the code on the workers may find (`worker_held`): the
@@ -302,6 +305,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
                     at: w.span,
                     label,
                     made_dyn: w.made_dyn.map(|(s, _)| s),
+                    given: labels::given(cx, &w),
                     installed: false,
                     held: None,
                 });
@@ -331,6 +335,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
                     at: w.span,
                     label,
                     made_dyn: w.made_dyn.map(|(s, _)| s),
+                    given: labels::given(cx, &w),
                     installed: w.boundary == Boundary::Install,
                     held: None,
                 });
@@ -545,6 +550,8 @@ struct Propagation {
     sent: Vec<(usize, Why)>,
     /// Crossing nodes that get an element of a container (`Graph::reads`).
     reads: Vec<(usize, Why)>,
+    /// The arguments std passes to crossing parameters, by both nodes (`from_std`).
+    passed: rustc_hash::FxHashSet<(usize, usize)>,
 }
 
 impl Propagation {
@@ -581,6 +588,7 @@ impl Propagation {
             containers: None,
             sent: vec![],
             reads: vec![],
+            passed: Default::default(),
         }
     }
 
