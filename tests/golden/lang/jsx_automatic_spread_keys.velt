@@ -35,7 +35,8 @@ console.log(render(<Keys {...hidden({ title: "once" })}>child</Keys>));
 console.log(render(<Wrap {...at} />));
 console.log(render(<Keys key="k" {...hidden({})} />));
 // A source that may be missing.
-const sources = [hidden({ title: "there" }), undefined];
+type Tone = { tone?: string };
+const sources = [{ title: "there" } as any as Tone, undefined];
 for (const source of sources) {
   console.log(render(<Keys label="before" {...source} />));
 }
