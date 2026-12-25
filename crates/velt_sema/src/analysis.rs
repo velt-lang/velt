@@ -106,6 +106,9 @@ fn check_definitions(cx: &mut ctx::Ctx) {
         return;
     }
     timings::pass("body::check_bodies", || body::check_bodies(cx));
+    if std::env::var_os("VELT_AGAIN").is_some() {
+        timings::pass("stale_reads", || throws::stale_reads::check_again(cx));
+    }
     crate::field_inference::converted_partials(cx);
 }
 

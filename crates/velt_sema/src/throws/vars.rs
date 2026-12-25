@@ -58,7 +58,7 @@ pub(crate) struct VarSets {
     pub(super) closures: Vec<(Vec<TyId>, Vec<u32>)>,
     /// The sets a check assumed variables have (a `catch` variable's type): empty, or what was
     /// known when it was checked (`var_known`).
-    pub(super) assumed: Vec<(u32, TyId)>,
+    pub(super) assumed: Vec<(u32, TyId, Option<DefId>)>,
     /// A function value of a known error type stored as a site's, or a promise or a rejected
     /// value retyped as one with a variable (`promise_vars`): the set must be that type.
     pub(super) exact: Vec<(u32, TyId)>,
@@ -523,7 +523,7 @@ impl Ctx<'_> {
             return;
         }
         if let Some(v) = self.err_var(t) {
-            self.fn_sites.var_sets.assumed.push((v, self.ty.never));
+            self.assume_var(v, self.ty.never);
             return;
         }
         let mut parts = crate::types::children(self.ty.kind(t));
@@ -580,7 +580,7 @@ impl Ctx<'_> {
         for m in self.error_members(t) {
             match self.err_var(m) {
                 Some(v) if self.fn_sites.trap_vars.contains(&v) => {
-                    self.fn_sites.var_sets.assumed.push((v, self.ty.never))
+                    self.assume_var(v, self.ty.never)
                 }
                 _ => keep.push(m),
             }
@@ -597,7 +597,7 @@ impl Ctx<'_> {
         let mut keep = vec![];
         for m in self.error_members(t) {
             match self.err_var(m) {
-                Some(v) => self.fn_sites.var_sets.assumed.push((v, self.ty.never)),
+                Some(v) => self.assume_var(v, self.ty.never),
                 None => keep.push(m),
             }
         }
@@ -657,10 +657,22 @@ impl Ctx<'_> {
         ok
     }
 
+    /// The body being checked takes variable `v` to be `set`.
+    pub(super) fn assume_var(&mut self, v: u32, set: TyId) {
+        let by = self.checking.last().copied();
+        self.fn_sites.var_sets.assumed.push((v, set, by));
+    }
+
+    /// The bodies `defs` are checked again: what they took variables to be goes.
+    pub(super) fn forget_assumed(&mut self, defs: &[DefId]) {
+        let of = |by: &Option<DefId>| by.is_some_and(|d| defs.contains(&d));
+        self.fn_sites.var_sets.assumed.retain(|(_, _, by)| !of(by));
+    }
+
     /// Do the variables have the sets a check assumed (empty, or what was known then)?
     pub(crate) fn assumptions_hold(&mut self) -> bool {
         let assumed = std::mem::take(&mut self.fn_sites.var_sets.assumed);
-        assumed.into_iter().all(|(v, t)| {
+        assumed.into_iter().all(|(v, t, _)| {
             let var = self.ty.intern(TyKind::Op(TyOp::ErrSite(v), vec![]));
             let s = self.fn_sites.solved.get(&var).copied();
             s.unwrap_or(self.ty.never) == t

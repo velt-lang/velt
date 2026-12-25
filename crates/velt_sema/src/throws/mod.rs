@@ -47,6 +47,7 @@ mod site_twins;
 pub(crate) mod slot_generators;
 mod slot_reads;
 mod source_sites;
+pub(crate) mod stale_reads;
 mod std_callers;
 mod std_values;
 mod store_origins;

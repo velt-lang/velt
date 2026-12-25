@@ -80,6 +80,16 @@ type Own = (usize, usize, Vec<(usize, usize)>);
 
 /// Drops `v`'s elements that lie in any of `own` (indices of `v` as it is) and returns them, in
 /// order; later elements move down. One pass, so every range is read against the same list.
+fn dropped_at(own: &[Own], len: usize) -> Vec<usize> {
+    let from = own.iter().map(|(s, _, _)| *s).min().unwrap_or(len);
+    let mine = |i: usize, (s, e, keep): &Own| {
+        (*s..*e).contains(&i) && !keep.iter().any(|&(a, b)| (a..b).contains(&i))
+    };
+    (from..len)
+        .filter(|&i| own.iter().any(|o| mine(i, o)))
+        .collect()
+}
+
 fn drop_own<T>(v: &mut Vec<T>, own: &[Own]) -> Vec<T> {
     let Some(from) = own.iter().map(|(s, _, _)| *s).min() else {
         return vec![];
@@ -125,6 +135,28 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             })
             .collect()
     };
+    // Where the other records' additions are once these are gone.
+    let lens = Lens::now(cx);
+    let gone = Lens::each(&|f| {
+        let mut at = dropped_at(&own(f), f(&lens));
+        if f(&Lens::COMPLETED) == 1 {
+            let of = cx.rec.completed.iter().enumerate();
+            at.extend(of.filter(|(_, (d, _))| defs.contains(d)).map(|(i, _)| i));
+            at.sort_unstable();
+            at.dedup();
+        }
+        at
+    });
+    if let Some(all) = cx.body_records.as_mut() {
+        all.retain(|d, _| !defs.contains(d));
+        for r in all.values_mut() {
+            r.start = r.start.after(&gone);
+            r.end = r.end.after(&gone);
+            for (a, b) in &mut r.segments {
+                (*a, *b) = (a.after(&gone), b.after(&gone));
+            }
+        }
+    }
     drop_own(&mut cx.diags, &own(&|l| l.diags));
     drop_own(&mut cx.throw_checks, &own(&|l| l.throw_checks));
     drop_own(&mut cx.fn_sites.value_stores, &own(&|l| l.value_stores));
@@ -235,4 +267,14 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
 pub(crate) fn recorded_at(cx: &Ctx, def: DefId) -> Option<usize> {
     let r = cx.body_records.as_ref()?.get(&def)?;
     Some(r.start.completed)
+}
+
+/// The body whose own check noted the `i`th of `throw_checks`, if it was recorded.
+pub(crate) fn reader_of(cx: &Ctx, i: usize) -> Option<DefId> {
+    let records = cx.body_records.as_ref()?;
+    let own = |r: &BodyRecord| {
+        (r.start.throw_checks..r.end.throw_checks).contains(&i)
+            && !(r.segments.iter()).any(|(a, b)| (a.throw_checks..b.throw_checks).contains(&i))
+    };
+    records.iter().find(|(_, r)| own(r)).map(|(d, _)| *d)
 }

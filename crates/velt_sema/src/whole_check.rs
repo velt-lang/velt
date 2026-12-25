@@ -229,7 +229,8 @@ fn check_renaming(
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;
         // A check that keeps itself records its bodies, for the kept check to check them again.
-        cx.body_records = kept::wanted(input).then(Default::default);
+        let again = std::env::var_os("VELT_AGAIN").is_some() && !opts.units;
+        cx.body_records = (kept::wanted(input) || again).then(Default::default);
         cx.source_facts = facts.clone();
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();

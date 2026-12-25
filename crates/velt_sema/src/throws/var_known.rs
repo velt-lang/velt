@@ -72,7 +72,7 @@ impl Ctx<'_> {
             };
             let known = self.var_known(v);
             let set = self.error_union(&known).unwrap_or(self.ty.never);
-            self.fn_sites.var_sets.assumed.push((v, set));
+            self.assume_var(v, set);
             for k in known {
                 if !keep.contains(&k) {
                     keep.push(k);
@@ -86,6 +86,9 @@ impl Ctx<'_> {
     /// the variables it reaches). Costs what those variables hold: what the closures throw is
     /// kept with each variable as they are found ([`Ctx::closures_now`]).
     fn var_known(&mut self, v: u32) -> Vec<TyId> {
+        if let Some(m) = &self.fn_sites.known_now {
+            return m.get(&v).cloned().unwrap_or_default();
+        }
         self.closures_now();
         let mut sets: FxHashMap<u32, Vec<TyId>> = FxHashMap::default();
         let mut edges: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
@@ -135,6 +138,23 @@ impl Ctx<'_> {
             }
         }
         sets.remove(&root).unwrap_or_default()
+    }
+
+    /// What each variable is known to hold now, which bodies checked again take it to be, also
+    /// where the closure that gives it is their own and isn't made again yet.
+    pub(super) fn hold_known(&mut self) {
+        self.fn_sites.known_now = None;
+        let n = self.fn_sites.vars.len() as u32;
+        let known = (0..n).map(|v| (v, self.var_known(v))).collect();
+        self.fn_sites.known_now = Some(known);
+    }
+
+    /// Looks at every closure again: bodies were checked again since (`stale_reads`).
+    pub(super) fn closures_again(&mut self) {
+        self.fn_sites.site_closures = Default::default();
+        for c in &mut self.fn_sites.var_sets.closures {
+            *c = Default::default();
+        }
     }
 
     /// Records each closure created for a site's type allocated since last called, whose body
@@ -224,7 +244,7 @@ impl Ctx<'_> {
         }
         for v in vars {
             if self.var_known(v).is_empty() {
-                self.fn_sites.var_sets.assumed.push((v, self.ty.never));
+                self.assume_var(v, self.ty.never);
             } else {
                 self.fn_sites.var_sets.unsupported = true;
             }

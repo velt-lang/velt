@@ -91,6 +91,82 @@ impl Lens {
         }
     }
 
+    /// Nothing but one for `completed`, to ask which list a reader is of.
+    pub(super) const COMPLETED: Lens = Lens {
+        diags: 0,
+        throw_checks: 0,
+        value_stores: 0,
+        thread_local_uses: 0,
+        fresh_checks: 0,
+        fn_hiding: 0,
+        fn_values: 0,
+        part_sites: 0,
+        write_sites: 0,
+        setterless: 0,
+        fn_defs: 0,
+        closures: 0,
+        reported: 0,
+        completed: 1,
+        globals_done: 0,
+        kept: 0,
+        class_values: 0,
+        object_copies: [0; 10],
+        defs: 0,
+        ide: None,
+    };
+
+    /// What `f` gives of each list but the definitions', which are never dropped.
+    pub(super) fn each(f: &dyn Fn(&dyn Fn(&Lens) -> usize) -> Vec<usize>) -> Vec<Vec<usize>> {
+        let mut out = vec![
+            f(&|l| l.diags),
+            f(&|l| l.throw_checks),
+            f(&|l| l.value_stores),
+            f(&|l| l.thread_local_uses),
+            f(&|l| l.fresh_checks),
+            f(&|l| l.fn_hiding),
+            f(&|l| l.fn_values),
+            f(&|l| l.part_sites),
+            f(&|l| l.write_sites),
+            f(&|l| l.setterless),
+            f(&|l| l.fn_defs),
+            f(&|l| l.closures),
+            f(&|l| l.reported),
+            f(&|l| l.completed),
+            f(&|l| l.globals_done),
+            f(&|l| l.kept),
+            f(&|l| l.class_values),
+        ];
+        out.extend((0..10).map(|i| f(&|l| l.object_copies[i])));
+        out
+    }
+
+    /// These lengths once the elements at `gone` of each list ([`Self::each`]) are dropped.
+    pub(super) fn after(&self, gone: &[Vec<usize>]) -> Lens {
+        let to = |k: usize, at: usize| at - gone[k].partition_point(|&g| g < at);
+        Lens {
+            diags: to(0, self.diags),
+            throw_checks: to(1, self.throw_checks),
+            value_stores: to(2, self.value_stores),
+            thread_local_uses: to(3, self.thread_local_uses),
+            fresh_checks: to(4, self.fresh_checks),
+            fn_hiding: to(5, self.fn_hiding),
+            fn_values: to(6, self.fn_values),
+            part_sites: to(7, self.part_sites),
+            write_sites: to(8, self.write_sites),
+            setterless: to(9, self.setterless),
+            fn_defs: to(10, self.fn_defs),
+            closures: to(11, self.closures),
+            reported: to(12, self.reported),
+            completed: to(13, self.completed),
+            globals_done: to(14, self.globals_done),
+            kept: to(15, self.kept),
+            class_values: to(16, self.class_values),
+            object_copies: std::array::from_fn(|i| to(17 + i, self.object_copies[i])),
+            defs: self.defs,
+            ide: self.ide,
+        }
+    }
+
     /// The diagnostics' length.
     pub(crate) fn diags(&self) -> usize {
         self.diags

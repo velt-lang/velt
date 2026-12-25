@@ -354,6 +354,8 @@ pub(crate) struct FnSites {
     pub(crate) reject_values: usize,
     /// Whether every variable's solved set is empty (`None` before they are solved).
     pub(crate) sets_empty: Option<bool>,
+    /// What bodies checked again take the variables to be (`Ctx::hold_known`).
+    pub(super) known_now: Option<FxHashMap<u32, Vec<TyId>>>,
     /// The closures created for sites' types found so far (`var_known`).
     pub(crate) site_closures: super::var_known::SiteClosures,
 }
