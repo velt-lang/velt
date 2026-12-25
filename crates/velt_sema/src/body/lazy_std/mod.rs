@@ -54,7 +54,7 @@ mod units_defs;
 
 pub(crate) use record_conversions::record_args;
 pub(crate) use record_conversions::{
-    converts_to_record, holds_string_record_once, params_reach_record,
+    holds_string_record_once, may_view_record,
 };
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};

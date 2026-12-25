@@ -50,9 +50,9 @@ try {
 }
 "#;
 
-/// How many rounds the check of [`PROGRAM`] takes, whole or by units with std's unit in `disk`.
-fn rounds(dir: &Path, disk: Option<&Path>) -> usize {
-    std::fs::write(dir.join("main.velt"), PROGRAM).unwrap();
+/// How many rounds the check of `program` takes (those named `of`, all with ""), whole or by units with std's unit in `disk`.
+fn rounds(program: &str, of: &str, dir: &Path, disk: Option<&Path>) -> usize {
+    std::fs::write(dir.join("main.velt"), program).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["check", "main.velt"])
         .current_dir(dir)
@@ -67,17 +67,57 @@ fn rounds(dir: &Path, disk: Option<&Path>) -> usize {
     assert!(out.status.success(), "{said}");
     // The totals: `round: <why> <ms> ms  x<count>`.
     let totals = said.rsplit("velt-sema: totals").next().unwrap_or("");
-    (totals.lines().filter(|l| l.contains("  round: ")))
+    (totals.lines().filter(|l| l.contains(&format!("  round: {of}"))))
         .filter_map(|l| l.rsplit_once(" x")?.1.trim().parse::<usize>().ok())
         .sum()
 }
 
-#[test]
-fn traps_that_throw_cost_a_check_by_units_no_round_more() {
+/// [`rounds`] of `program`, whole and by units.
+fn both(program: &str, of: &str) -> (usize, usize) {
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
     // Makes the unit, which takes rounds of its own.
-    rounds(dir.path(), Some(&disk));
-    let (whole, units) = (rounds(dir.path(), None), rounds(dir.path(), Some(&disk)));
-    assert!(whole > 3 && units <= whole, "{units} rounds, {whole} whole");
+    rounds(program, of, dir.path(), Some(&disk));
+    let whole = rounds(program, of, dir.path(), None);
+    (whole, rounds(program, of, dir.path(), Some(&disk)))
+}
+
+#[test]
+fn traps_that_throw_cost_a_check_by_units_no_round_more() {
+    let (whole, units) = both(PROGRAM, "");
+    assert!(whole > 2 && units <= whole, "{units} rounds, {whole} whole");
+}
+
+/// A program that writes to records and puts a type parameter's value into an `any`.
+const RECORDS: &str = r#"function write(r: Record<string, number>): void {
+  r["a"] = 1;
+}
+function boxed<T>(v: T): any {
+  return v;
+}
+class Shape {
+  n = 1;
+}
+write({});
+"#;
+
+/// The round that counts the writes a record that is a view of an object refuses.
+const REFUSALS: &str = "record refusals";
+
+/// Whether a record may be a view of an object is asked of what the program gives its type
+/// parameters, and of the classes that extend the ones it puts into an `any`: by units its walk
+/// tells both (`throws::record_views`).
+#[test]
+fn a_view_of_an_object_as_a_record_is_told_as_in_a_whole_check() {
+    // None, so no round for one.
+    let none = format!("{RECORDS}console.log(boxed(1), boxed(new Shape()).n);\n");
+    assert_eq!(both(&none, REFUSALS), (0, 0));
+    for made in [
+        "const rows: Record<string, number> = {};\nconsole.log(boxed(rows).a);\n",
+        "class Taker extends Shape {\n  put(r: Record<string, number>): void {\n    write(r);\n  }\n}\n\
+         const s: Shape = new Taker();\nconst a: any = s;\na.put({ a: 2 });\n",
+    ] {
+        let (whole, units) = both(&format!("{RECORDS}{made}"), REFUSALS);
+        assert_eq!((whole, units), (1, 1), "{made}");
+    }
 }
