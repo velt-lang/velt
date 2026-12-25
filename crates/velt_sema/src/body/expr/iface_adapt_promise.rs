@@ -10,7 +10,7 @@ use super::iface_adapt::{value_ok, Mode};
 use super::iface_adapt_slots::fields_ok;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::Ctx;
-use crate::hir::{self, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 
 /// Does a result of union type `from` convert to union `to` inside an adapter (`value_ok`)?
 /// Member by member, each with one of the other's that takes it: a union holding another
@@ -142,5 +142,24 @@ impl FnCx<'_, '_> {
             span,
         };
         Ok(self.mk(H::Block(block), exp, span))
+    }
+
+    /// The result type of the function value of type `fn_ty` filling slot `slot` of `iface`,
+    /// and what its promise rejects with, when the slot's method returns a promise (it is
+    /// implemented by async methods, `throws/groups.rs` `Group::promise`, whose promises reject
+    /// with what the group's members throw) and the value returns one.
+    pub(super) fn async_slot_rejection(
+        &mut self,
+        iface: DefId,
+        slot: usize,
+        fn_ty: TyId,
+    ) -> Option<(TyId, TyId)> {
+        let declared = self.cx.iface(iface)?.methods.get(slot)?.ret;
+        self.cx.ty.promise_payload(declared)?;
+        let ret = self.fn_ret(fn_ty)?;
+        match self.cx.ty.kind(ret) {
+            TyKind::Promise(_, e) => Some((ret, *e)),
+            _ => None,
+        }
     }
 }

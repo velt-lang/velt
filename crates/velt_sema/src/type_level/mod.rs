@@ -128,6 +128,9 @@ pub(crate) struct State {
     /// Each conversion's requirement (`TyOp::Convert`) by (from, to, where it is)
     /// (`crate::generic_spread`).
     pub(crate) converts: rustc_hash::FxHashMap<(TyId, TyId, Span), TyId>,
+    /// How many requirements got a number of their own. (More than `converts` holds: an expression
+    /// tried and then checked has two.)
+    pub(crate) converts_made: u32,
     /// The conversions (`TyOp::Convert` numbers) of a spread built as its target type.
     pub(crate) spread_into: rustc_hash::FxHashSet<u32>,
     /// Each deferred type with concrete arguments, reduced (`hir::Program::type_ops`).

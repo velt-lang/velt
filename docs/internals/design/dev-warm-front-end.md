@@ -216,6 +216,16 @@ compares. The code is compiled from the part of the program it names (`dev/part.
 A save that does not compile leaves all of this as it was, so the save that mends it lowers only
 its own functions again.
 
+What was lowered names types and definitions by their numbers, so a reload has to give each the
+number it had. The bodies' check makes some and the passes after it make more, in the order they
+meet things: one made too many by a body, or two in another order, gives all that follow another
+number, and nothing can be spliced. So a body that is checked again makes what is its own in the
+numbers it had (`crates/velt_sema/src/body/made_again.rs`: the class of an object literal used as an
+interface, the interface of a literal with accessors, the adapters and deferred conversions), and
+what it adds to the lists the passes walk stands where it stood (`body/recheck_places.rs`).
+`unedited_bodies_of_a_program_come_to_the_same_types` (`warm_tests/same_types.rs`) checks this for any
+program, one function at a time, and a refusal names the first type that differs.
+
 The splice is refused, and the program lowered whole (still from the warm check), when the type
 table differs; an interface other than that of a closure of an edited file changes; lowering
 learns a new fact (`boxing::Facts` only grow, so equal facts mean no other function lowers

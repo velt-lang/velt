@@ -113,7 +113,7 @@ mod frozen_mark;
 mod kept;
 mod passes;
 pub use boxing::CountedSeed;
-pub use kept::{Delta, KeptLowering, Refused};
+pub use kept::{other_types, Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
