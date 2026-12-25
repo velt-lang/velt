@@ -87,7 +87,7 @@ class Runs {
   /** For each member, the selected ones it waits for. */
   #needs: usize[][];
   /** Wakes the workers that found nothing to start. */
-  #ended: PromiseWithResolvers<void, never> = Promise.withResolvers<void, never>();
+  #ended: PromiseWithResolvers<void> = Promise.withResolvers<void>();
 
   constructor(workspace: Workspace, members: Member[]) {
     this.#workspace = workspace;
@@ -131,7 +131,7 @@ class Runs {
       }
       this.#report(next, outcome);
       const ended = this.#ended;
-      this.#ended = Promise.withResolvers<void, never>();
+      this.#ended = Promise.withResolvers<void>();
       ended.resolve();
     }
   }

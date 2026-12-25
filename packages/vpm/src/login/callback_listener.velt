@@ -96,10 +96,10 @@ export class CallbackListener {
   #open: i64 = 0;
   /** Whether the callback has come: later ones get a 404. */
   #came: bool = false;
-  #arrived: PromiseWithResolvers<Callback, never> = Promise.withResolvers<Callback, never>();
+  #arrived: PromiseWithResolvers<Callback> = Promise.withResolvers<Callback>();
   /** Who signed in; null when it failed. */
-  #outcome: PromiseWithResolvers<string | null, never> = Promise.withResolvers<string | null, never>();
-  #written: PromiseWithResolvers<void, never> = Promise.withResolvers<void, never>();
+  #outcome: PromiseWithResolvers<string | null> = Promise.withResolvers<string | null>();
+  #written: PromiseWithResolvers<void> = Promise.withResolvers<void>();
 
   private constructor(listener: TcpListener, state: string, registry: string) {
     this.#listener = listener;

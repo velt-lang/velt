@@ -19,9 +19,9 @@ import { HttpResponse } from "./response";
  * finished. Only stopping ends the loop: another failure (out of file descriptors, a connection
  * reset before it was accepted) is waited out, 5 ms doubling up to 1 s, as Go's net/http does.
  */
-export async function acceptAll<E>(
+export async function acceptAll(
   listener: TcpListener,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   maxHead: i64,
   maxBody: i64,
   idle: i64,
@@ -32,7 +32,7 @@ export async function acceptAll<E>(
   secure: bool,
 ): Promise<void> {
   await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
+    async (scope: TaskScope): Promise<void> => {
       let backoff: i64 = 0;
       while (!stopped.aborted) {
         try {
@@ -88,11 +88,11 @@ export async function acceptAll<E>(
  * (std/lang/hooks/sched_io_table.velt `follow`). Settles once every worker's loop and connections
  * finished.
  */
-export async function acceptEach<E>(
+export async function acceptEach(
   listener: TcpListener,
   later: string,
   own: shared<Mutex<OwnListeners>>,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   maxHead: i64,
   maxBody: i64,
   idle: i64,
@@ -104,7 +104,7 @@ export async function acceptEach<E>(
   workers: i64,
 ): Promise<void> {
   await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
+    async (scope: TaskScope): Promise<void> => {
       // Aborted at worker 0's first connection (with `later`): the others start then. Until
       // each has its listener (`bound`), worker 0 hands what it accepts to the workers in turn,
       // so a burst at the start doesn't stay on it.
@@ -223,11 +223,11 @@ export class OwnListeners {
  * workers. Spawned unpinned, connections would all start on this worker and wait for the runtime
  * to move them: a third less throughput on four workers.)
  */
-export async function acceptOn<E>(
+export async function acceptOn(
   listener: TcpListener,
   worker: i64,
   workers: i64,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   maxHead: i64,
   maxBody: i64,
   idle: i64,
@@ -240,7 +240,7 @@ export async function acceptOn<E>(
   bound: shared<i64>,
 ): Promise<void> {
   await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
+    async (scope: TaskScope): Promise<void> => {
       let backoff: i64 = 0;
       let next: i64 = 0;
       while (!stopped.aborted) {

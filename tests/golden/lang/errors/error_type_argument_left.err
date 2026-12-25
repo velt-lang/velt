@@ -1,0 +1,7 @@
+error_type_argument_left.velt:7:37: error: type `PromiseSettledResult` takes 1 type argument(s) but 2 were supplied
+write `PromiseSettledResult<T>`, and test the error where it is caught
+error_type_argument_left.velt:12:16: error: type `PromiseWithResolvers` takes 1 type argument(s) but 2 were supplied
+error_type_argument_left.velt:14:9: error: expected 1 type argument(s), found 2
+no type argument names what is thrown: leave the last one out
+error_type_argument_left.velt:14:49: error: type `TaskScope` takes 0 type argument(s) but 1 were supplied
+write `TaskScope`, and test the error where it is caught

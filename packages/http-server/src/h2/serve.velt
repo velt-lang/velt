@@ -19,12 +19,12 @@ import { closeFailedSocket } from "../websocket/failed";
  * the client reset its stream or the body was cut short; one that returns without sending gets
  * an empty 200. Resolves once every handler has returned and the connection is closed.
  */
-export async function serveH2<E>(
+export async function serveH2(
   conn: TcpStream,
   initial: u8[],
   opts: H2Options,
   stopped: AbortSignal,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
 ): Promise<void> {
   const c = new H2Connection(conn, opts, stopped, async (req: H2Request, res: H2Response) => {
     try {
