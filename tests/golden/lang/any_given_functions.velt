@@ -70,3 +70,14 @@ console.log(store.n, store.twice);
 store.onClick!();
 view.made.setTime(77);
 console.log(store.made.getTime());
+
+// A handler that takes the target away, which the type says nothing of.
+type Event = { target: unknown; on: (n: number) => number };
+
+function handle(e: Event): number {
+  e.target = null;
+  return e.on(2);
+}
+
+const event: any = { target: { a: 1 }, on: (n: number) => n + 1 };
+console.log(handle(event), event.target, Object.keys(event).join());

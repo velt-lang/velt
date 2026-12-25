@@ -1,0 +1,4 @@
+{ name: 'w', n: 3 }
+a
+Cannot assign to read only property 'name' of object '#<Object>'
+{ name: 'a', n: 1 }
