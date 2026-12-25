@@ -339,7 +339,7 @@ fn objects_describe_variables() {
 
 /// A build that is done with its program lets the backend free each function's code once it is
 /// compiled, before the object and its debug information are written: the object is the same, line
-/// tables and variables included, and the program keeps only its declarations.
+/// tables and variables included, and the program keeps only its functions' declarations.
 #[test]
 fn freeing_the_code_after_compiling_writes_the_same_object() {
     for program in [fib_with_variables(), located_fib()] {
@@ -359,13 +359,12 @@ fn freeing_the_code_after_compiling_writes_the_same_object() {
                 .iter()
                 .all(|f| f.blocks.is_empty() && f.locs.is_empty()));
             assert_eq!(freed.funcs.len(), program.funcs.len());
-            let locals = |p: &Program| {
-                format!(
-                    "{:?}",
-                    p.funcs.iter().map(|f| &f.locals).collect::<Vec<_>>()
-                )
+            // The callers' translation reads the parameters' declarations (`out_call`).
+            let params = |p: &Program| {
+                let of = |f: &vir::Function| format!("{:?}", &f.locals[..f.params.len()]);
+                p.funcs.iter().map(of).collect::<Vec<_>>()
             };
-            assert_eq!(locals(&freed), locals(&program));
+            assert_eq!(params(&freed), params(&program));
         }
     }
 }

@@ -541,6 +541,7 @@ fn lower_checked(
     sess.kept_lowering = kept;
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
     drop(hir);
+    memory::give_back();
     if !line_info && !opts.report_numbers {
         // Panic messages already carry their locations; only debug info needs these.
         program.files.clear();
