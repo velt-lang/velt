@@ -44,7 +44,7 @@ pub(super) struct Mark {
     pub of: Said,
     /// The answer; of a fact, [`Said::Unsaid`].
     pub is: Said,
-    /// It got another answer later (found with debug assertions).
+    /// It got another answer later: who asked it is not kept.
     pub varies: bool,
 }
 
@@ -154,11 +154,67 @@ impl Marks {
         (n, new)
     }
 
+    /// [`Self::mark`] of a question whose answer changes within the pass: one that got another
+    /// answer is a mark of its own, so each function has the one it got.
+    pub(super) fn mark_now(&mut self, serial: u32, kind: u32, of: Said, is: Said) {
+        self.asked += 1;
+        let next = self.all.len() as u32;
+        let key = (kind, Said::List(vec![of, is]));
+        let n = match self.others.get(&key) {
+            Some(&n) => n - 1,
+            None => {
+                let Said::List(both) = &key.1 else {
+                    unreachable!("ICE: a question and its answer")
+                };
+                self.last.push(0);
+                self.all.push(Mark {
+                    what: self.kinds[kind as usize].what,
+                    of: both[0].clone(),
+                    is: both[1].clone(),
+                    varies: false,
+                });
+                self.others.insert(key, next + 1);
+                next
+            }
+        };
+        let last = &mut self.last[n as usize];
+        if *last != serial {
+            *last = serial;
+            self.open.push(n);
+        }
+    }
+
     /// The marks of the innermost function, from `start` on, are done: where.
     pub(super) fn close(&mut self, start: usize) -> (u32, u32) {
         let from = self.done.len() as u32;
         self.done.extend_from_slice(&self.open[start..]);
         self.open.truncate(start);
         (from, self.done.len() as u32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two functions of a pass that got different answers to one question have each its own.
+    #[test]
+    fn a_function_has_the_answer_it_got() {
+        let mut marks = Marks::default();
+        let kind = marks.kind_at(8, || "made yet");
+        let mut asks = |serial, is| {
+            let start = marks.open.len();
+            marks.mark_now(serial, kind, Said::Num(7), Said::Num(is));
+            marks.mark_now(serial, kind, Said::Num(7), Said::Num(is));
+            marks.close(start)
+        };
+        let lists = [asks(1, 0), asks(2, 1), asks(3, 0)];
+        let answers = lists.map(|(from, to)| {
+            let of = &marks.done[from as usize..to as usize];
+            assert_eq!(of.len(), 1, "asked twice, noted once");
+            marks.all[of[0] as usize].is.clone()
+        });
+        assert_eq!(answers, [0, 1, 0].map(Said::Num));
+        assert_eq!(marks.all.len(), 2);
     }
 }

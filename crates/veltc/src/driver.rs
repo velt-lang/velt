@@ -137,6 +137,8 @@ pub struct Session {
     pub kept_scope: Option<(&'static velt_build_cache::Cache, velt_build_cache::Key)>,
     /// Why a build can't go on with what it took of them ([`build`] starts over).
     pub kept_failed: Option<String>,
+    /// Lowering found errors in a program that took some of them ([`build`] looks again).
+    pub kept_errors: bool,
     /// This build neither takes nor leaves any.
     pub kept_off: bool,
     /// The thread that leaves this build's for the next ones.
@@ -527,6 +529,7 @@ fn lower_checked(
         Ok(p) => p,
         Err(diags) => {
             sess.diagnostics.extend(diags);
+            sess.kept_errors = kept_fns::took(sess);
             all_std::settled(sess)?;
             return Err(BuildError::Ice("lowering reported no errors".into()));
         }
@@ -611,6 +614,8 @@ pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildE
         kept_fns::finish(sess);
         if let (Err(_), Some(why)) = (&built, sess.kept_failed.take()) {
             built = kept_fns::start_over(sess, opts, before, &why);
+        } else if std::mem::take(&mut sess.kept_errors) {
+            built = kept_fns::errors_again(sess, opts, before);
         }
         // `velt run` goes on to the program, which holds up no build.
         sess.turn = None;

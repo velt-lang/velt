@@ -211,6 +211,28 @@ pub(super) fn start_over(
     if let Some((cache, scope)) = sess.kept_scope.take() {
         cache.drop_versions(&scope);
     }
+    again(sess, opts, before)
+}
+
+/// The errors lowering found where functions were taken are found again by lowering all of them: a
+/// kept one doesn't say where in the user's code it does what an error is about.
+pub(super) fn errors_again(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    before: (usize, usize),
+) -> Result<Artifact, BuildError> {
+    if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+        eprintln!("velt: errors looked for again without kept functions");
+    }
+    again(sess, opts, before)
+}
+
+/// The build of `opts` once more, without the store.
+fn again(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    before: (usize, usize),
+) -> Result<Artifact, BuildError> {
     sess.kept_off = true;
     sess.sm.truncate(before.0);
     sess.diagnostics.truncate(before.1);
@@ -231,6 +253,12 @@ fn wanted() -> bool {
 /// Whether the program just lowered takes or leaves functions.
 pub(super) fn keeps(sess: &Session) -> bool {
     (sess.kept_fns.as_ref()).is_some_and(|b| b.lowered.is_some())
+}
+
+/// Whether the program just lowered took functions.
+pub(super) fn took(sess: &Session) -> bool {
+    let lowered = sess.kept_fns.as_ref().and_then(|b| b.lowered.as_ref());
+    lowered.is_some_and(|l| !l.out.taken.is_empty())
 }
 
 /// Note what the build's scope is of, where it may take and leave functions.

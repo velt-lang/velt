@@ -262,7 +262,7 @@ impl Cx<'_> {
         };
         // Whoever creates it goes by this. The state of a body thrown away is another.
         let sketches = self.sketches();
-        record::asked("sketches", || ().say(), || sketches.say());
+        record::asked_now("sketches", || ().say(), || sketches.say());
         record::named("frame_is", || (def, targs, &info).say());
         self.asyncs.insert((def, targs.to_vec()), info);
         func

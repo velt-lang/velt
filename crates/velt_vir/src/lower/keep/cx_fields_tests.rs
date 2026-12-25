@@ -125,7 +125,7 @@ fields! {
     statics_table: Pass("of `velt_main` and the release of the statics, which are not kept"),
     cycle_descs: Told("cycle_desc"),
     cycle_table: Pass("filled in from `cycle_descs`"),
-    value_ids: Pass("read by nobody"),
+    value_ids: Asked("class_id_word"),
     funcs: Pass("the functions: what one reads of another is a question or keeps it from being kept"),
     work_map: Pass("the functions: what one reads of another is a question or keeps it from being kept"),
     queue: Pass("the work left"),
@@ -197,7 +197,7 @@ fields! {
     user_site: Pass("where an error is shown: a function with one is not kept"),
     fn_sites: Pass("where an error is shown: a function with one is not kept"),
     inst: Refused,
-    share_sites: Pass("where an error about a shared lock or atomic is shown"),
+    share_sites: Pass("where an error is shown, which a build without the store looks for again"),
     shared_locks: Pass("found when the counted types are closed, from facts told"),
     share_from: Pass("found when the counted types are closed, from facts told"),
     map_fields: Pass("of the type being laid out"),
@@ -230,4 +230,28 @@ fn the_fields_are_asked_or_told_as_they_say() {
         };
         assert!(missing.is_empty(), "`{field}`: no {missing:?}");
     }
+}
+
+/// The questions whose answer may change within a pass are those noted with the answer each
+/// function got (`record::asked_now`); any other has one for the whole pass.
+#[test]
+fn what_changes_within_a_pass_is_noted_for_each() {
+    fn asked(dir: &std::path::Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+            if e.is_dir() {
+                asked(&e, out);
+            } else if e.extension().is_some_and(|x| x == "rs") && !e.ends_with("cx_fields_tests.rs")
+            {
+                let text = std::fs::read_to_string(&e).unwrap();
+                let names = text.split("asked_now(\"").skip(1);
+                out.extend(names.map(|n| n.split('"').next().unwrap().to_string()));
+            }
+        }
+    }
+    let mut found = vec![];
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lower");
+    asked(&dir, &mut found);
+    found.sort();
+    found.dedup();
+    assert_eq!(found, super::again::CHANGING);
 }

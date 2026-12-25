@@ -755,14 +755,14 @@ impl super::super::Cx<'_> {
             return false;
         }
         let on = self.by_ref_params.contains(&(def, targs.to_vec()));
-        record::asked("by_ref_param", || (def, targs).say(), || on.say());
+        record::asked_now("by_ref_param", || (def, targs).say(), || on.say());
         on
     }
 
     /// Where closure `def` is made (`Cx::closure_parents`).
     pub(in crate::lower) fn closure_parent(&self, def: DefId) -> Option<(Option<DefId>, bool)> {
         let parent = self.closure_parents.get(&def).copied();
-        record::asked("closure_parent", || def.say(), || parent.say());
+        record::asked_now("closure_parent", || def.say(), || parent.say());
         parent
     }
 
@@ -772,7 +772,7 @@ impl super::super::Cx<'_> {
             return false;
         }
         let on = self.rest_closures.contains(&def);
-        record::asked("rest_closure", || def.say(), || on.say());
+        record::asked_now("rest_closure", || def.say(), || on.say());
         on
     }
 

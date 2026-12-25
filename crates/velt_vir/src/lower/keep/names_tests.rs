@@ -192,7 +192,7 @@ fn a_type_of_a_name_that_is_something_else_is_none() {
     };
     let written = with(&class, |cx, names| {
         let defs = cx.hir.all_defs(crate::lower::record::between());
-        let d = DefId(defs.iter().position(|d| dog(d)).unwrap() as u32);
+        let d = DefId(defs.iter().position(dog).unwrap() as u32);
         let t = cx.types.intern(velt_sema::hir::TyKind::Adt(d, vec![]));
         name(cx, names, &Said::Ty(t)).unwrap()
     });

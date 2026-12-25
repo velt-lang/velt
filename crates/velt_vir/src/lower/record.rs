@@ -137,7 +137,7 @@ impl Records {
     /// The same as one [`Asked`] per function.
     pub(super) fn by_function(&self) -> FxHashMap<FuncId, Asked> {
         let all = self.functions().into_iter();
-        all.map(|(f, _, questions, facts)| {
+        all.map(|(f, why, questions, facts)| {
             let questions = questions.iter().map(|&q| {
                 let q = &self.questions[q as usize];
                 (q.what, q.of.clone(), q.is.clone())
@@ -149,7 +149,8 @@ impl Records {
             let asked = Asked {
                 questions: questions.collect(),
                 told: facts.collect(),
-                own: self.functions[&f].own,
+                own: (self.functions[&f].own)
+                    .or_else(|| Some((why?, std::panic::Location::caller()))),
             };
             (f, asked)
         })
@@ -411,15 +412,17 @@ fn note_mark(kind: impl FnOnce(&mut Recorder) -> u32, of: Said, is: impl FnOnce(
             let is = is();
             RECORDER.with_borrow_mut(|r| r.questions.all[n as usize].is = is);
         }
-        // An answer is noted once: it has to be the same all through the pass.
-        Some((n, false)) if cfg!(debug_assertions) => {
+        // An answer is noted once, and has to be the same all through the pass: who asked for one
+        // that isn't is not kept (`Mark::varies`). In a release compiler each function's first
+        // time is looked at (`noted`), with debug assertions every time.
+        Some((n, false)) => {
             let is = is();
             RECORDER.with_borrow_mut(|r| {
                 let known = &mut r.questions.all[n as usize];
                 known.varies |= known.is != is;
             });
         }
-        _ => {}
+        None => {}
     }
 }
 
@@ -462,6 +465,25 @@ pub(super) fn asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOn
 fn note_asked(what: &'static str, of: Said, is: impl FnOnce() -> Said) {
     let kind = |r: &mut Recorder| r.questions.kind_at(what.as_ptr() as usize, || what);
     note_mark(kind, of, is);
+}
+
+/// [`asked`] of what the pass may still answer otherwise (keep/again.rs `CHANGING`): whether a
+/// closure was made so far, and how.
+#[inline(always)]
+pub(super) fn asked_now(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
+    if on() {
+        note_now(what, of(), is());
+    }
+}
+
+#[inline(never)]
+fn note_now(what: &'static str, of: Said, is: Said) {
+    RECORDER.with_borrow_mut(|r| {
+        let kind = r.questions.kind_at(what.as_ptr() as usize, || what);
+        if let Some(serial) = r.open.last().map(|o| o.serial) {
+            r.questions.mark_now(serial, kind, of, is);
+        }
+    });
 }
 
 /// [`asked`] of the field of the counted types at `field`.

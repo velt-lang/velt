@@ -30,6 +30,8 @@ fn build_env(dir: &Path, src: &str, env: &[(&str, &str)]) -> String {
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "{err}");
+    // Only a build with errors is made twice.
+    assert!(!err.contains("looked for again"), "{err}");
     err
 }
 
@@ -464,18 +466,30 @@ const c = new C();
         assert_eq!(run(dir, &program(cast)).0, "1 g1\n");
         assert_eq!(run(dir, &program(uses)).0, printed);
         std::fs::write(dir.join("main.velt"), program(&format!("{uses} {cast}"))).unwrap();
-        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .arg("build")
-            .arg(dir.join("main.velt"))
-            .arg("-o")
-            .arg(dir.join("program.exe"))
-            .env("VELT_BUILD_CACHE", dir.join("cache"))
-            .env("VELT_KEPT_FUNCTIONS", "1")
-            .env("VELT_KEPT_FROM_FIRST", "1")
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success() && said.contains(why), "{said}");
+        let of = |kept: &str, cache: &str| {
+            let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .arg("build")
+                .arg(dir.join("main.velt"))
+                .arg("-o")
+                .arg(dir.join("program.exe"))
+                .env("VELT_BUILD_CACHE", dir.join(cache))
+                .env("VELT_KEPT_FUNCTIONS", kept)
+                .env("VELT_KEPT_FROM_FIRST", "1")
+                .env("VELT_LOWER_PROFILE", "1")
+                .output()
+                .unwrap();
+            assert!(!out.status.success());
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let (said, plain) = (of("1", "cache"), of("0", "plain"));
+        assert!(said.contains(why), "{said}");
+        // The errors are a plain build's, looked for again with every function lowered.
+        assert!(
+            said.contains("errors looked for again without kept functions"),
+            "{said}"
+        );
+        let errors = |said: &str| said[said.find("main.velt:").unwrap()..].to_string();
+        assert_eq!(errors(&said), errors(&plain));
     }
 }
 
@@ -556,11 +570,10 @@ function main() { console.log(isFlat<number>()); }
 /// interface's value: kept functions are of the one way or the other, there and back.
 #[test]
 fn a_method_that_starts_to_use_this() {
-    const SRC: &str = "interface Counter { n?: number; label: string; next(): number }
-function use(c: Counter): string { return c.label + c.next() + (c.n ?? 0); }
+    const SRC: &str = "interface Counter { n: number; label: string; next(): number }
+function use(c: Counter): string { return c.label + c.next() + c.n; }
 function make(k: number): Counter {
-  const o = { n: k, label: \"c\" + k, next(): number { return 7; } };
-  return o;
+  return { n: k, label: \"c\" + k, next(): number { return 7; } };
 }
 function main() {
   const all: Counter[] = [];
