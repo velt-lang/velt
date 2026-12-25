@@ -246,8 +246,12 @@ impl FnCx<'_, '_> {
             let Some(have) = self.remembered_type(value) else {
                 continue;
             };
-            // `init: 1` gives a `number`, `mode: "a"` a `string`, as an argument does.
-            let have = self.cx.widened(have);
+            // `init: 1` gives a `number`, `mode: "a"` a `string`, as an argument does; a value of a
+            // declared `Mode` gives that.
+            let have = match super::ops::untyped(value) || self.widening_arm(value) {
+                true => self.cx.widened(have),
+                false => have,
+            };
             self.cx.match_ty(want, have, &mut found);
             self.match_fields(want, have, &mut found);
         }

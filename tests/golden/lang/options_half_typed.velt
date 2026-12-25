@@ -61,3 +61,23 @@ function load<I, R>(o: Load<I, R>): R {
   return o.run(o.input, 2);
 }
 console.log(load({ input: "ab", run: (i, k) => i.repeat(k) }).length, load({ input: 3, run: (i, k) => i * k }) + 1);
+
+// A value of a declared literal union gives that union, not `string` or `number`.
+type Mode = "on" | "off";
+const flip = (m: Mode): Mode => (m === "on" ? "off" : "on");
+const start: Mode = "on" as Mode;
+const names: Record<Mode, number> = { on: 1, off: 0 };
+const mode = store({ init: start, reduce: (s, a: number) => (names[s] === a ? flip(s) : s) });
+console.log(mode.send(1), mode.send(1));
+type Step = 1 | 2;
+const step = store({ init: 2 as Step, reduce: (s, a: number) => (a > 1 ? 1 : s) });
+const half: number = step.send(0) / 4;
+console.log(half, step.send(2) / 4);
+interface Cell<S> {
+  v: S;
+  f(s: S, n: number): S;
+}
+function cell<S>(o: Cell<S>): S {
+  return o.f(o.v, 1);
+}
+console.log(cell({ v: start, f: (s, n) => (n > 0 ? flip(s) : s) }));
