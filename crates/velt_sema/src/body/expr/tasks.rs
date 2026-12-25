@@ -451,6 +451,7 @@ impl FnCx<'_, '_> {
     /// `Promise<T, E>`, built from what `d` was known to throw; checked after inference).
     pub(crate) fn call_throws(&mut self, d: DefId, targs: &[TyId], ret: TyId, span: Span) {
         self.note_effect();
+        self.note_called(d);
         let f = self.cx.fn_info(d);
         if f.kind == FnKind::Extern || f.is_generator {
             // A generator's errors come out of `next()`, not out of the call creating it.

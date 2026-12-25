@@ -259,6 +259,7 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Assign { .. } | ast::ExprKind::Update { .. }
         ) {
             self.note_effect();
+            self.note_assigning(e);
         }
         match &e.kind {
             ast::ExprKind::Update { .. } | ast::ExprKind::Assign { op: Some(_), .. }

@@ -26,7 +26,7 @@ pub(crate) struct Tested {
     /// The calls, assignments and `await`s checked so far.
     effects: u32,
     /// `effects`, and how many loops were open, when a place was last tested or assigned.
-    at: FxHashMap<LocalId, At>,
+    at: FxHashMap<LocalId, (u32, usize)>,
     /// Places that may have changed in a branch whose facts hold after it.
     stale: FxHashSet<LocalId>,
     /// The `await` that an untyped `const` or `let` is initialized with, and whether it gave a
@@ -35,10 +35,6 @@ pub(crate) struct Tested {
     /// The variables that hold such a value, and copies of them.
     copies: FxHashSet<LocalId>,
 }
-
-/// How much code that can change a tested place was checked, and how many loops were open, at some
-/// point of a body.
-pub(crate) type At = (u32, usize);
 
 /// Finds code that may change a tested place.
 struct Effects(bool);
@@ -59,13 +55,9 @@ impl FnCx<'_, '_> {
         self.f.tested.effects += 1;
     }
 
-    pub(crate) fn effects_now(&self) -> At {
-        (self.f.tested.effects, self.f.loops.len())
-    }
-
     /// `l` was tested or assigned here.
     pub(crate) fn note_tested(&mut self, l: LocalId) {
-        let now = self.effects_now();
+        let now = (self.f.tested.effects, self.f.loops.len());
         self.f.tested.at.insert(l, now);
     }
 
@@ -74,6 +66,7 @@ impl FnCx<'_, '_> {
         if self.may_have_changed(l) {
             self.f.tested.stale.insert(l);
         }
+        self.note_write_passed_on(l);
     }
 
     /// `b` runs after the tests that gave `facts` (`this.q && this.clear()`).
@@ -93,13 +86,6 @@ impl FnCx<'_, '_> {
     fn may_have_changed(&self, l: LocalId) -> bool {
         let t = &self.f.tested;
         t.stale.contains(&l) || t.at.get(&l) != Some(&(t.effects, self.f.loops.len()))
-    }
-
-    /// May `l`, a path that a write through a temporary narrowed (`Frame::written_paths`), have
-    /// changed since that write, whatever was tested since?
-    pub(in crate::body) fn changed_since_write(&self, l: LocalId) -> bool {
-        let at = self.f.written_paths.get(&l);
-        at.is_some_and(|at| self.f.tested.stale.contains(&l) || *at != self.effects_now())
     }
 
     /// The operand `e` of an `await` or of a `return` without parentheses, and without a `!` on

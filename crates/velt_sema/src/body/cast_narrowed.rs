@@ -111,7 +111,7 @@ impl FnCx<'_, '_> {
             true => self.narrow(&Fact::NonNull(local)),
             false => self.narrow(&Fact::Excludes(local, Nothing::Both)),
         }
-        let now = self.effects_now();
+        let now = self.clears_now();
         self.f.written_paths.insert(local, now);
     }
 
