@@ -1,0 +1,48 @@
+array 3
+set 7
+map values 5
+closed 3
+generator 6
+closed 3
+throwing caught RangeError at 2
+closed 2
+spread caught RangeError at 2
+closed 4
+from caught RangeError at 3
+distinct 3
+closed 2
+destructured 1
+closed 2
+destructured first caught RangeError at 1
+closed 3
+left early 1
+closed 2
+mapped m1,m2
+closed 3
+mapped twice caught RangeError at 3
+element 1
+closed 2
+element caught RangeError at 2
+element 2
+no rows 0
+closed 1
+rows 2
+closed 2
+more caught RangeError at 2
+bag 2
+closed 3
+bag caught RangeError at 3
+bag 5
+next 1
+next undefined
+next 1
+closed 2
+next caught RangeError at 2
+take 9
+take -1
+closed 1
+take caught RangeError at 1
+literal 1
+literal caught TypeError n is 2
+step 0
+step caught Error step 1

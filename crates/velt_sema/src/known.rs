@@ -315,7 +315,6 @@ impl Ctx<'_> {
         Some(d) == self.generator_class() || Some(d) == self.async_generator_class()
     }
 
-    /// `(def, [T, E])` when `t` is a type a generator may be declared to return:
     /// Is `d` one of the interfaces that generators implement (`Iterable<T, E>`,
     /// `AsyncIterator<T, E>`)?
     pub(crate) fn is_iteration(&self, d: DefId) -> bool {
@@ -323,6 +322,7 @@ impl Ctx<'_> {
         SYNC_RESULTS.iter().any(|n| named(&n)) || ASYNC_RESULTS.iter().any(|n| named(&n))
     }
 
+    /// `(def, [T, E])` when `t` is a type a generator may be declared to return:
     /// `Generator<T, E>` or one of the interfaces it implements ([`SYNC_RESULTS`]), or for an
     /// async generator `AsyncGenerator<T, E>` or one of [`ASYNC_RESULTS`].
     pub fn generator_result(&self, t: TyId) -> Option<(DefId, Vec<TyId>)> {

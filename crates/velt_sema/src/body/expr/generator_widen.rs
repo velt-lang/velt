@@ -139,7 +139,8 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let from = match self.cx.ty.kind(h.ty).clone() {
-            TyKind::Dyn(d, args) if d == via => args,
+            // `IterableIterator<T, E>` extends `Iterator<T, E>`.
+            TyKind::Dyn(d, args) if self.cx.is_iteration(d) => args,
             _ => match self.cx.find_impl(h.ty, via) {
                 Some((_, args, _)) => args,
                 None => return Err(h),

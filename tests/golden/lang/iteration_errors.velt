@@ -1,0 +1,148 @@
+// A type that names an iteration interface without an error type (`Iterable<T>`, `Iterator<T>`,
+// `IterableIterator<T>`) takes the errors of what the program stores in it, so a generator that
+// throws is one, as in TypeScript (#6614). Arrays, sets and maps stay values of the same type.
+function* upTo(n: number, bad: number): Generator<number> {
+  try {
+    for (let i = 1; i <= n; i++) {
+      if (i === bad) throw new RangeError("at " + i);
+      yield i;
+    }
+  } finally {
+    console.log("closed", n);
+  }
+}
+
+function attempt(name: string, f: () => unknown): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, "caught", (e as Error).name, (e as Error).message);
+  }
+}
+
+// A parameter, read by a loop, a spread, a destructuring and a constructor.
+function sum(xs: Iterable<number>): number {
+  let t = 0;
+  for (const x of xs) t += x;
+  return t;
+}
+function first(xs: Iterable<number>): number | undefined {
+  const [a] = xs;
+  return a;
+}
+function firstOf(xs: Iterable<number>): number {
+  for (const x of xs) return x;
+  return -1;
+}
+attempt("array", () => sum([1, 2]));
+attempt("set", () => sum(new Set([3, 4])));
+attempt("map values", () => sum(new Map([["a", 5]]).values()));
+attempt("generator", () => sum(upTo(3, 0)));
+attempt("throwing", () => sum(upTo(3, 2)));
+attempt("spread", () => [...both([7], upTo(2, 2))]);
+attempt("from", () => distinct(upTo(4, 3)));
+attempt("distinct", () => distinct([1, 1]));
+attempt("destructured", () => first(upTo(2, 2)));
+attempt("destructured first", () => first(upTo(2, 1)));
+attempt("left early", () => firstOf(upTo(3, 2)));
+
+function distinct(xs: Iterable<number>): number {
+  return new Set(xs).size + Array.from(xs).length;
+}
+
+// A generator over what it is given throws what that throws.
+function* both(a: Iterable<number>, b: Iterable<number>): Generator<number> {
+  yield* a;
+  yield* b;
+}
+function* mapped<T, U>(xs: Iterable<T>, f: (x: T) => U): Generator<U> {
+  for (const x of xs) yield f(x);
+}
+attempt("mapped", () => [...mapped(upTo(2, 0), (x) => "m" + x)].join());
+attempt("mapped twice", () => [...mapped(mapped(upTo(3, 3), (x) => x * 2), String)].join());
+
+// An element, a field, an optional one, a union written as an alias.
+const list: Iterable<number>[] = [[1], upTo(2, 2), new Set([2])];
+for (const l of list) attempt("element", () => sum(l));
+type Rows = Iterable<number> | null;
+interface Page {
+  rows?: Iterable<number>;
+  more: Rows;
+}
+function count(p: Page): number {
+  let n = 0;
+  for (const x of p.rows ?? []) n += x;
+  if (p.more) for (const x of p.more) n += x;
+  return n;
+}
+attempt("no rows", () => count({ more: null }));
+attempt("rows", () => count({ rows: [1], more: upTo(1, 0) }));
+attempt("more", () => count({ rows: [1], more: upTo(2, 2) }));
+
+// An interface's method, implemented by a class that reads what it is given.
+interface Bag<T> {
+  add(xs: Iterable<T>): number;
+}
+class List<T> implements Bag<T> {
+  #xs: T[] = [];
+  add(xs: Iterable<T>): number {
+    for (const x of xs) this.#xs.push(x);
+    return this.#xs.length;
+  }
+}
+const bag: Bag<number> = new List<number>();
+attempt("bag", () => bag.add([1, 2]));
+attempt("bag", () => bag.add(upTo(3, 3)));
+attempt("bag", () => bag.add([9]));
+
+// An iterator kept and stepped by hand, and one held as `IterableIterator`.
+let cur: Iterator<number> | undefined;
+function open(xs: Iterable<number>): void {
+  cur = xs[Symbol.iterator]();
+}
+function next(): number | undefined {
+  const r = cur?.next();
+  return r && !r.done ? r.value : undefined;
+}
+open([1]);
+attempt("next", next);
+attempt("next", next);
+open(upTo(2, 2));
+attempt("next", next);
+attempt("next", next);
+class Source {
+  constructor(readonly it: IterableIterator<number>) {}
+  take(): number {
+    const r = this.it.next();
+    return r.done ? -1 : r.value;
+  }
+}
+const kept = new Source([9].values());
+attempt("take", () => kept.take());
+attempt("take", () => kept.take());
+const failing = new Source(upTo(1, 1));
+attempt("take", () => failing.take());
+
+// Object literals whose own method throws, or gives a generator that does.
+function numbers(n: number): Iterable<number> {
+  return {
+    *[Symbol.iterator](): Generator<number> {
+      yield n;
+      if (n > 1) throw new TypeError("n is " + n);
+    },
+  };
+}
+attempt("literal", () => sum(numbers(1)));
+attempt("literal", () => sum(numbers(2)));
+function steps(n: number): Iterator<number> {
+  let i = 0;
+  return {
+    next(): IteratorResult<number> {
+      if (i >= n) throw new Error("step " + i);
+      return { value: i++, done: false };
+    },
+  };
+}
+const s = steps(1);
+attempt("step", () => s.next().value);
+attempt("step", () => s.next().value);
