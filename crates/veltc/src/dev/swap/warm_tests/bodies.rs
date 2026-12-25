@@ -670,3 +670,23 @@ function main() { console.log(show()); }
     let out = d.reload(&[("main.velt", &src.replace("\"a\"", "\"b\""))]);
     assert!(matches!(out, Reload::Refused(_)), "{out:?}");
 }
+
+/// What a round before the last decided of an expression (a variable with room for what its literal
+/// spreads) holds for that expression alone: an edit of it is checked cold.
+#[test]
+fn an_edit_of_what_an_earlier_round_decided_of_is_checked_cold() {
+    let main = "function main(): void {
+  type A = { a: number };
+  const n = { b: 3 };
+  const passed: A = { a: 2, ...n };
+  console.log(passed);
+  const all: A[] = [];
+  const pushed: A = { a: 3, ...n };
+  all.push(pushed);
+  console.log(all.length, all[0].a);
+}
+";
+    refused(&edit(main, "a: 3", "a: 37"), "an earlier round");
+    let out = edit(main, "all.length, ", "");
+    assert!(out.iter().all(|r| matches!(r, Reload::Warm)), "{out:?}");
+}
