@@ -71,8 +71,6 @@ pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
         "whether records have accessors": objects.record_accessors,
         "whether constructors are read": objects.ctor_reads,
         "whether records are filled": objects.record_fills,
-        "the writes that reach key orders": dynamic_orders,
-        "the methods called through any": any_called_methods,
         "whether any is iterated": method_facts.any_iterated,
         "whether a proxy's reads throw": fn_sites.proxy_fields,
     };
