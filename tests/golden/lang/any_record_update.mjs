@@ -63,4 +63,26 @@ const held = byId;
 held[7] = "seven";
 held[7] += "!";
 console.log(held[7], held[8], byId);
+// The record is the one the variable held before the key and the value ran.
+let now = { a: 1 };
+const old = now;
+now.a += (now = { a: 100 }, 2);
+console.log(old, now);
+const swap = () => {
+    now = { a: 7 };
+    return 2;
+};
+const before = now;
+now.a += swap();
+console.log(before, now);
+class Holder {
+    r = { a: 1 };
+}
+const holder = new Holder();
+const kept = holder.r;
+holder.r["a"] += (holder.r = { a: 9 }, 1);
+console.log(kept, holder.r);
+const first = now;
+now[(now = { a: 50 }, "a")]++;
+console.log(first, now);
 export {};

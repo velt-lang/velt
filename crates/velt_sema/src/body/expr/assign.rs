@@ -61,6 +61,7 @@ impl FnCx<'_, '_> {
                     // A class instance brand's fields are its class's (`crate::brands`).
                     Err(obj) => self.unbrand_instance(obj),
                 };
+                let obj = self.record_in_record(obj, &prop.name);
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
@@ -114,10 +115,10 @@ impl FnCx<'_, '_> {
                     }
                     Err(obj) => self.unbrand_instance(obj),
                 };
+                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
-                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.indexes_through(obj.ty, index) {
                     return Some(AssignTarget::Indexer(obj));
                 }

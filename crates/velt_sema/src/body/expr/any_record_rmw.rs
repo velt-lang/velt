@@ -4,7 +4,9 @@
 //! evaluated once, before the right-hand side:
 //!
 //! ```text
-//! { let <object> = …; let <key> = …;   // an object that is not a place, a key that is no literal
+//! { let <object> = …; let <key> = …;   // an object that is not a place, or one the key or the
+//!                                      // value may put another in the place of; a key that is
+//!                                      // no literal
 //!   let <new> = r[<key>] op v;
 //!   r[<key>] = <new>;
 //!   <new> }                            // the value, where one is wanted; of `r[k]++` the old one
@@ -13,7 +15,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::assign_paths::is_literal;
+use super::assign_paths::{is_literal, is_pure_value};
 use super::dynamic_arith::DynRmw;
 use super::record::{record_parts, RecordKey};
 use super::setters::synth;
@@ -56,7 +58,15 @@ impl FnCx<'_, '_> {
         let mut stmts = vec![];
         self.push_scope();
         let mut obj = obj;
-        self.hoist_object(&mut obj, &mut stmts);
+        let fixed = match (&key, &rmw) {
+            (RecordKey::Index(e) | RecordKey::Computed(e), _) if !is_pure_value(e) => false,
+            (_, DynRmw::Assign(_, value)) => is_pure_value(value),
+            _ => true,
+        };
+        match fixed {
+            true => self.hoist_object(&mut obj, &mut stmts),
+            false => self.hoist_held_object(&mut obj, &mut stmts),
+        }
         let ident = |name: &str| {
             let name = name.to_string();
             synth(ast::ExprKind::Ident(ast::Ident { name, span }), span)
