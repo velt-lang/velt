@@ -668,7 +668,8 @@ enums! {
         276 => WorkerInstall,
         277 => Uncaught,
         278 => ArrayTake,
-        // The next new one is 279 (a tag is a `u16`, #4702).
+        279 => PromisesHandled,
+        // The next new one is 280 (a tag is a `u16`, #4702).
     }
 }
 
