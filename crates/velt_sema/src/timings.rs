@@ -70,6 +70,21 @@ pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
         for l in d.labels.iter().skip(1) {
             eprintln!("velt-sema:   {}", l.message);
         }
+        for n in &d.notes {
+            eprintln!("velt-sema:   = {n}");
+        }
+    }
+}
+
+/// Is timing on (what [`say`] prints is worth finding out)?
+pub(crate) fn on() -> bool {
+    PASSES.with(|p| p.borrow().is_some())
+}
+
+/// Print `line` now, when timing is on.
+pub(crate) fn say(line: &str) {
+    if on() {
+        eprintln!("velt-sema: {line}");
     }
 }
 
