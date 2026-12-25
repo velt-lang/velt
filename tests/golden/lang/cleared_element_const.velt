@@ -92,8 +92,53 @@ function kept(q: Q): string {
   return `${v} ${v.length} ${n}`;
 }
 
+// The caller runs between a `yield` and what comes after it.
+function* halves(q: Q): Generator<string> {
+  if (q[0] === null) return;
+  const n = looks(q);
+  yield `a${n}`;
+  const v = q[0];
+  yield `${v}`;
+}
+
+// Nothing is replaced, but the getter answers anew.
+class Turns {
+  n = 0;
+  get u(): string | null {
+    this.n++;
+    return this.n % 2 === 1 ? "x" : null;
+  }
+  look(): number {
+    return 1;
+  }
+  read(): string {
+    if (this.u === null) return "none";
+    this.look();
+    const w = this.u;
+    return `${w}`;
+  }
+}
+function literal(): string {
+  let n = 0;
+  const o = {
+    get user(): string | null {
+      n++;
+      return n % 2 === 1 ? "x" : null;
+    },
+  };
+  if (o.user === null) return "none";
+  looks([]);
+  const w = o.user;
+  return `${w}`;
+}
+
 const box = new Box();
 console.log(box.quiet(), box.seen, box.loud(), box.alias());
 console.log(new Box().getter());
 const mine: Q = ["m"];
 console.log(deep(["a"]), given(mine, () => clear(mine)), each(["b"]), again(["c"]), kept(["dd", null]));
+const half: Q = ["h"];
+const it = halves(half);
+const first = it.next().value;
+half[0] = null;
+console.log(first, it.next().value, new Turns().read(), literal());

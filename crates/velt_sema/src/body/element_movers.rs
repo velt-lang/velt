@@ -90,6 +90,11 @@ pub(crate) struct Movers {
     other: FxHashSet<String>,
     /// Code that no name shows may run anywhere: a proxy, a conversion that moves elements.
     any: bool,
+    /// The program's getters and setters, by name, each of which may answer anew.
+    accessors: FxHashSet<String>,
+    /// It also makes them for a key no declaration shows: in an object literal, by
+    /// `defineProperty`.
+    made_accessors: bool,
 }
 
 impl Movers {
@@ -110,6 +115,11 @@ impl Movers {
         self.any || self.fns.get(name).copied().unwrap_or(true)
     }
 
+    /// May a member called `name` be a getter of the program?
+    pub(crate) fn may_be_accessor(&self, name: &str) -> bool {
+        self.made_accessors || self.accessors.contains(name)
+    }
+
     fn of(cx: &Ctx) -> Self {
         let mut names = Names::default();
         for (m, scope) in cx.modules.iter().zip(&cx.scopes) {
@@ -123,6 +133,7 @@ impl Movers {
             accessors,
             walked,
             proxy,
+            made_accessors,
         } = names;
         let mut may: FxHashSet<&str> = FxHashSet::default();
         let mut users: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
@@ -162,6 +173,8 @@ impl Movers {
                 .collect(),
             other: other.into_iter().map(str::to_string).collect(),
             any,
+            accessors: accessors.into_iter().map(str::to_string).collect(),
+            made_accessors,
         }
     }
 }
@@ -197,6 +210,7 @@ struct Names<'a> {
     accessors: FxHashSet<&'a str>,
     walked: FxHashSet<&'a str>,
     proxy: bool,
+    made_accessors: bool,
 }
 
 impl<'a> Names<'a> {
@@ -333,7 +347,13 @@ impl<'a> Visit<'a> for Names<'a> {
 
     fn expr(&mut self, e: &'a ast::Expr) {
         match &e.kind {
-            E::Ident(id) => self.proxy |= id.name == "Proxy",
+            E::Ident(id) => {
+                self.proxy |= id.name == "Proxy";
+                self.made_accessors |= id.name == ast::OBJECT_GET_FN;
+            }
+            E::Member { prop, .. } => {
+                self.made_accessors |= prop.name.starts_with("defineProp");
+            }
             E::New { class, .. } => {
                 self.proxy |= matches!(&class.kind, ast::TypeExprKind::Named { path, .. }
                     if path.last().is_some_and(|n| n.name == "Proxy"));
@@ -363,7 +383,7 @@ impl<'a> Visit<'a> for Code<'a> {
             E::Index { index, .. } if !matches!(index.kind, E::Lit(ast::Lit::Int { .. })) => {
                 self.named.insert(ACCESSORS);
             }
-            E::Spread(_) | E::Yield { delegate: true, .. } => {
+            E::Spread(_) => {
                 self.named.insert(WALKED);
             }
             E::Object(props) | E::StructLit { props, .. } => {
@@ -400,7 +420,9 @@ impl<'a> Visit<'a> for Code<'a> {
             E::Update { target, .. } => {
                 self.moves |= super::moved_elements::writes_element(target);
             }
-            E::Await(_)
+            // The caller runs on until it asks for the next value.
+            E::Yield { .. }
+            | E::Await(_)
             | E::Jsx(_)
             | E::Unsafe(_)
             | E::Unary {
