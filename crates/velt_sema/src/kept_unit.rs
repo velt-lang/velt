@@ -238,8 +238,15 @@ pub(crate) fn replace(
         DefInfo::Global(_) => i < kept,
         _ => false,
     };
-    if !ids.iter().all(|&i| code(i)) {
-        return Err("the edit makes a type".into());
+    if let Some(&i) = ids.iter().find(|&&i| !code(i)) {
+        let name = match &cx.info[i] {
+            DefInfo::Fn(f) => &f.name,
+            DefInfo::Global(g) => &g.name,
+            DefInfo::Adt(a) => &a.name,
+            DefInfo::Enum(e) => &e.name,
+            DefInfo::Iface(f) => &f.name,
+        };
+        return Err(format!("the edit makes `{name}`"));
     }
     cx.thaw_defs();
     crate::union_views::finish_in(cx, Some(ids.clone()));
