@@ -2,7 +2,6 @@
 //! functions to build ([`Work`] → [`FuncId`], each built exactly once, in request order).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::VecDeque;
 
 use velt_sema::hir::{self, DefId};
 
@@ -13,8 +12,7 @@ use super::rt::Rt;
 use super::whole::Whole;
 use super::work_defs::work_def;
 use super::{ice, Cx, Work};
-use crate::vir::Ty;
-use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
+use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId, Ty};
 
 /// Before a position's text in `Cx::str_objects`, apart from an ordinary string of that text.
 const POSITION: char = '\u{0}';
@@ -111,10 +109,11 @@ impl<'h> Cx<'h> {
             prelude_type_error: None,
             tla_mark: None,
             static_map: FxHashMap::default(),
+            undefined_unions: None,
             tables: FxHashMap::default(),
             funcs: vec![],
             work_map: FxHashMap::default(),
-            queue: VecDeque::new(),
+            queue: Default::default(),
             iface_glues: vec![],
             fn_tables: vec![],
             unique_params: vec![],
