@@ -186,10 +186,14 @@ impl FnCx<'_, '_> {
             ast::PatternKind::Ident(n) => !only_rethrown(blk, &n.name),
             _ => true,
         });
-        let common = crate::throws::common::common().catch && read;
+        // (With one error type for all also one without a variable: what it catches isn't known.)
+        let common = crate::throws::common::common();
+        let common = common.catch && (read || common.types);
         let common = common
             && self.cx.common_module(self.module)
-            && (calls.widens && crate::throws::common::common().types
+            // With one error type for all, velt_vir finds what throws (lower/can_throw/): a getter
+            // read through `any`, a `toString`. What this sees in the body doesn't say.
+            && (crate::throws::common::common().types
                 || !self.catches_nothing(&srcs)
                     && (!crate::throws::common::common().by_value
                         || self.cx.calls_by_value(&srcs)));
