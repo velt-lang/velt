@@ -320,7 +320,7 @@ pub fn optimize_served(
 fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings, served: Served) {
     match level {
         OptLevel::None => {
-            debug::optimize_debug(program, t);
+            debug::optimize_debug(program, &KeptCalls::default(), t);
         }
         OptLevel::Speed => {
             t.time("dead_funcs", || dead_funcs::run(program));
