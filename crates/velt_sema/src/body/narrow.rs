@@ -64,6 +64,7 @@ impl Fact {
             Fact::NotBool(_, b) => Fact::NotBool(l, b),
             Fact::Members(_, vs) => Fact::Members(l, vs),
             Fact::Class(_, t) => Fact::Class(l, t),
+            Fact::HasKey(_, k) => Fact::HasKey(l, k),
             Fact::Literals(_, xs) => Fact::Literals(l, xs),
         }
     }
