@@ -1,0 +1,12 @@
+before undefined true
+one text false
+text! none 0 0
+before undefined true
+one Box { v: 5 } false
+5 5 5 5
+sub undefined
+sub s
+sub undefined
+sub Box { v: 1 }
+6 undefined a undefined Box { v: 2 } 3
+no 2

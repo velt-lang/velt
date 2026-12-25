@@ -1,6 +1,7 @@
 //! Makes the graph of a body ([`super`]) in the order its parts run.
 
 use rustc_hash::FxHashMap;
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -11,9 +12,11 @@ use crate::hir::{
 use super::super::super::reach::bindings;
 use super::super::body::locals_of;
 use super::super::touched::{
-    changes_it, container, element, element_params, given, is_method, object, Given, Into, ELEMENT,
+    changes_it, changes_length, container, element, element_params, given, is_method, object,
+    Given, Into, ELEMENT,
 };
 use super::super::{unshared, Whose};
+use super::same::Literals;
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
 
 /// The graph of `body`, and with `places` the places it reads and the calls it makes.
@@ -31,12 +34,15 @@ pub(super) fn build(
         closures: FxHashMap::default(),
         within: vec![],
         given: vec![],
+        span: Span::DUMMY,
+        literals: Literals::default(),
     };
     b.node();
     let start = b.node();
     b.cur = Some(start);
     b.block(body);
     b.to(END);
+    b.same();
     (b.flow, b.places)
 }
 
@@ -72,9 +78,17 @@ struct Build<'a, 'c> {
     /// The `await`s and the locals of [`Call`], where the walk is.
     within: Vec<usize>,
     given: Vec<LocalId>,
+    /// The expression the walk is in.
+    span: Span,
+    /// The literals assigned to fields, and those among what a new object is made of.
+    literals: Literals,
 }
 
 impl Build<'_, '_> {
+    fn same(&mut self) {
+        self.flow.same = self.literals.same();
+    }
+
     /// A new node nothing leads to yet.
     fn node(&mut self) -> Node {
         self.flow.next.push(vec![]);
@@ -179,6 +193,7 @@ impl Build<'_, '_> {
                 fields,
                 into,
                 method,
+                span: self.span,
             },
             declared,
         );
@@ -186,14 +201,15 @@ impl Build<'_, '_> {
     }
 
     /// A change of `fields` of `v`.
-    fn store(&mut self, v: Whose, fields: Vec<String>, adds: bool) {
+    fn store(&mut self, v: Whose, fields: Vec<String>, adds: bool, method: bool) {
         let at = self.step();
-        let (into, method) = (None, false);
+        let into = None;
         let a = Access {
             at,
             fields,
             into,
             method,
+            span: self.span,
         };
         self.flow.stores.push((v, a, adds));
     }
@@ -210,6 +226,7 @@ impl Build<'_, '_> {
             fields,
             into,
             method,
+            span: self.span,
         });
     }
 
@@ -227,6 +244,7 @@ impl Build<'_, '_> {
                 fields: vec![],
                 into: Some((k, inner)),
                 method: false,
+                span: self.span,
             });
         }
     }
@@ -235,6 +253,7 @@ impl Build<'_, '_> {
         match &s.kind {
             S::Let { local, init } => {
                 if let Some(e) = init {
+                    self.literals.made(*local, e);
                     self.given_to(Some(*local), |b| b.value(e));
                     if let E::Closure(k) = unshared(e).kind {
                         self.closures.insert(*local, k);
@@ -255,7 +274,10 @@ impl Build<'_, '_> {
                 }
                 self.declare(bindings(pat));
             }
-            S::Expr(e) => self.value(e),
+            S::Expr(e) => {
+                self.flow.dropped.insert(unshared(e).span);
+                self.value(e);
+            }
             S::Return(e) => {
                 if let Some(e) = e {
                     self.expr(e);
@@ -481,6 +503,12 @@ impl Build<'_, '_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        let outer = std::mem::replace(&mut self.span, e.span);
+        self.parts_of(e);
+        self.span = outer;
+    }
+
+    fn parts_of(&mut self, e: &Expr) {
         match &e.kind {
             E::Local(..) | E::Global(_) | E::Field { .. } | E::Index { .. } => {
                 match place(self.cx, e) {
@@ -514,6 +542,10 @@ impl Build<'_, '_> {
                     _ => None,
                 };
                 self.given_to(whole, |b| b.expr(value));
+                if let Some((v, fields)) = at.as_ref().filter(|(_, f)| !f.is_empty()) {
+                    let dest = (*v, fields.clone(), &**to);
+                    self.literals.assigned(self.cx, dest, value, e.span);
+                }
                 self.assigned(at, false);
             }
             E::CompoundAssign {
@@ -641,7 +673,7 @@ impl Build<'_, '_> {
     fn assigned(&mut self, at: Option<(Whose, Vec<String>)>, adds: bool) {
         let Some((v, fields)) = at else { return };
         if !fields.is_empty() {
-            self.store(v, fields.clone(), adds);
+            self.store(v, fields.clone(), adds, false);
         }
         // One element isn't all of them.
         if !fields.iter().any(|f| f == ELEMENT) {
@@ -655,7 +687,10 @@ impl Build<'_, '_> {
             return;
         };
         if let Some(adds) = changes_it(self.cx, callee).filter(|_| i == 0) {
-            self.store(v, fields.clone(), adds);
+            if changes_length(self.cx, callee, args) {
+                self.flow.lengths.insert(self.span);
+            }
+            self.store(v, fields.clone(), adds, true);
         }
         let (more, into) = match given(self.cx, callee, args, i) {
             Given::Read(more) => (more, None),
@@ -682,6 +717,7 @@ impl Build<'_, '_> {
                     fields,
                     into,
                     method,
+                    span: self.span,
                 });
             }
         };

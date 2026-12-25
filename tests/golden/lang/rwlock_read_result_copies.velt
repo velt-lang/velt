@@ -1,0 +1,91 @@
+// A copy a method or a function makes of a part of an `RwLock`'s value holds nothing of it, so the
+// `read` callback may build its result from such copies.
+class Part {
+  constructor(public n: number, public tag: string) {}
+  copy(): Part {
+    const p = new Part(0, this.tag);
+    p.n = this.n;
+    return p;
+  }
+}
+
+class Store {
+  parts: Part[] = [new Part(1, "a"), new Part(2, "b"), new Part(3, "a")];
+}
+
+class Report {
+  copies: Part[] = [];
+  #rows: { n: number }[] = [];
+  get rows(): { n: number }[] {
+    return this.#rows;
+  }
+}
+
+function row(p: Part): { n: number } {
+  return { n: p.n };
+}
+
+// Only the text goes into what may throw, so the error holds nothing of the part.
+function checked(p: Part): { n: number; error: Error | null } {
+  try {
+    if (p.tag.at(0) === "b") {
+      throw new Error("tag " + p.tag);
+    }
+    return { n: p.n, error: null };
+  } catch (e) {
+    return { n: 0, error: e as Error };
+  }
+}
+
+function main() {
+  const lk = new RwLock(new Store());
+  const report = lk.read((s) => {
+    const r = new Report();
+    for (const p of s.parts) {
+      r.copies.push(p.copy());
+      const c = p.copy();
+      r.copies.push(c);
+      r.rows.push(row(p));
+    }
+    r.copies.push(...s.parts.map((p) => p.copy()));
+    for (const c of s.parts.map((p) => p.copy())) {
+      r.copies.push(c);
+    }
+    s.parts.map((p) => p.copy()).forEach((c) => {
+      r.copies.push(c);
+    });
+    r.rows.push(...s.parts.map(row));
+    return r;
+  });
+  const groups = lk.read((s) => {
+    const m = new Map<string, { n: number }[]>();
+    for (const p of s.parts) {
+      if (!m.has(p.tag)) {
+        m.set(p.tag, []);
+      }
+      m.get(p.tag)!.push(row(p));
+    }
+    return m;
+  });
+  const results = lk.read((s) => {
+    const r: { n: number; error: Error | null }[] = [];
+    for (const p of s.parts) {
+      r.push(checked(p));
+    }
+    return r;
+  });
+  lk.write((s) => {
+    for (const p of s.parts) {
+      p.n = 9;
+    }
+  });
+  console.log(report.copies.map((c) => c.n).join());
+  console.log(report.rows.map((r) => r.n).join());
+  for (const [tag, rows] of groups) {
+    console.log(tag, rows.map((r) => r.n).join());
+  }
+  console.log(results.map((r) => r.error?.message ?? r.n).join());
+  console.log(lk.read((s) => s.parts.map((p) => p.n).join()));
+}
+
+main();

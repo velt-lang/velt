@@ -490,8 +490,18 @@ fn run_command(root: &Path, target: &Target, dir: &Path) -> Command {
     for var in ["TMPDIR", "TMP", "TEMP"] {
         cmd.env(var, &tmp);
     }
+    // No compiler wrapper for the cargo builds a run starts (a test's crate library): an sccache
+    // server a run starts, when the job's has stopped, keeps that run's temporary directory as
+    // its own, and `run_one` deletes it after the run, so every later run's build fails ("Failed
+    // to create temp dir"). Those crates are small; their builds don't need the cache.
+    for var in WRAPPERS {
+        cmd.env_remove(var);
+    }
     cmd
 }
+
+/// The variables that give cargo a compiler wrapper, which runs don't inherit ([`run_command`]).
+const WRAPPERS: [&str; 2] = ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"];
 
 /// Tells run `cmd` that it runs under load ([`UNDER_LOAD`]) and, unless the environment sets it
 /// (`generator_timeout_set`), gives the generator host the run's own limit: 30 s was too little

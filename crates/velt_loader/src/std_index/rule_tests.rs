@@ -197,6 +197,56 @@ fn every_module_a_reach_time_hook_demands_may_be_served_in_place() {
     }
 }
 
+/// With std up front (`VELT_EAGER_STD`), the module of every hook of the compiler is loaded, or a
+/// check may still demand it (`crate::loaded_up_front`) and gets it, or is told to start again with
+/// it: no hook is left that such a check can't have.
+#[test]
+fn every_hook_s_module_is_loaded_up_front_or_may_be_demanded() {
+    let mut sm = SourceMap::default();
+    let tmp = tempfile::tempdir().unwrap();
+    let opts = |src: Option<&str>| LoadOptions {
+        std_root: Some(real_std()),
+        root_source: src.map(str::to_string),
+        demand_std: false,
+        refuse_out_of_rule: true,
+        ..Default::default()
+    };
+    let mut diags = vec![];
+    let hello = opts(Some("console.log(\"hello\");\n"));
+    let mut l = load_program(&mut sm, &tmp.path().join("main.velt"), hello, &mut diags).unwrap();
+    assert!(diags.is_empty(), "{diags:?}");
+    let mut have: BTreeSet<String> = l.modules.iter().map(|m| m.path.clone()).collect();
+    let hooks: BTreeSet<String> = (velt_common::std_hooks::HOOKS.iter())
+        .map(|h| h.module())
+        .collect();
+    let mut demanded = 0;
+    for path in hooks {
+        if have.contains(&path) {
+            continue;
+        }
+        assert!(
+            !crate::loaded_up_front(&path),
+            "{path} is to be loaded up front, and isn't"
+        );
+        demanded += 1;
+        let batch = crate::load_more(
+            &mut sm,
+            &mut l.state,
+            &l.modules,
+            std::slice::from_ref(&path),
+            &opts(None),
+            &mut diags,
+        );
+        assert!(diags.is_empty(), "{path}: {diags:?}");
+        have.extend(batch.modules.into_iter().map(|m| m.path));
+        assert!(
+            have.contains(&path) || !batch.refused.is_empty(),
+            "{path} is demanded, and neither served nor refused"
+        );
+    }
+    assert!(demanded > 20, "{demanded} hooks' modules to demand");
+}
+
 /// The modules the rule sends through a new round ((a2)), with the reasons: printed for the
 /// record (`cargo test -p velt_loader std_index::rule -- --nocapture`), and checked for the kinds
 /// of module the design names.

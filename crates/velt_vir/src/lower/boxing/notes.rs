@@ -139,6 +139,11 @@ impl Cx<'_> {
         self.facts.any_keys.set();
     }
 
+    /// A record is read by a key through `any` (`Boxing::any_named_reads`).
+    pub(in crate::lower) fn note_any_named_read(&mut self) {
+        self.facts.any_named_reads.set();
+    }
+
     /// Record that an `any` is reflected on (velt/reflect).
     pub(in crate::lower) fn note_any_reflect(&mut self) {
         self.facts.any_reflect.set();
@@ -413,7 +418,7 @@ impl Cx<'_> {
         found
     }
 
-    /// The counted types of `boxing`, by name.
+    /// The counted types of `boxing`, those borrowed inside one and those a transfer copies, by name.
     fn names_of(&self, boxing: &super::Boxing) -> Vec<String> {
         let roots = boxing.roots.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
@@ -424,7 +429,10 @@ impl Cx<'_> {
             velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
             _ => "?".into(),
         });
-        let mut out: Vec<String> = roots.chain(boxes).chain(recursive).collect();
+        let interior = (boxing.interior.all()).map(|&t| format!("inside {}", self.type_name(t)));
+        let moved = (boxing.transferred.all()).map(|&t| format!("moved {}", self.type_name(t)));
+        let counted = roots.chain(boxes).chain(recursive);
+        let mut out: Vec<String> = counted.chain(interior).chain(moved).collect();
         out.sort();
         out
     }

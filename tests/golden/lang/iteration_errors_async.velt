@@ -1,0 +1,63 @@
+// `AsyncIterable<T>` and its iterators written without an error type take the errors of the async
+// generators stored in them, through function types and results too (#6614).
+async function* pump(n: number): AsyncGenerator<number> {
+  if (n > 2) throw "big";
+  yield n;
+  if (n > 1) throw new Error("after " + n);
+}
+
+async function show(name: string, xs: AsyncIterable<number>): Promise<void> {
+  try {
+    for await (const x of xs) console.log(name, x);
+    console.log(name, "end");
+  } catch (e) {
+    console.log(name, "caught", e instanceof Error ? e.message : e);
+  }
+}
+
+function plain(n: number): AsyncIterable<number> {
+  return pump(n);
+}
+const arrow = (n: number): AsyncIterable<number> => pump(n);
+function make(): (n: number) => AsyncIterable<number> {
+  const callWith = () => (n: number): AsyncIterable<number> => {
+    return pump(n);
+  };
+  return callWith();
+}
+async function* passed(from: AsyncIterable<number>): AsyncGenerator<number> {
+  for await (const x of from) yield x * 10;
+}
+function literal(n: number): AsyncIterable<number> {
+  return { [Symbol.asyncIterator]: () => pump(n) };
+}
+function typed(n: number): AsyncIterable<number> {
+  return pump(n) as AsyncGenerator<number> as AsyncIterable<number>;
+}
+class Feed {
+  constructor(readonly source: AsyncIterable<number>) {}
+}
+
+async function main(): Promise<void> {
+  for (const n of [1, 2, 3]) {
+    await show("plain " + n, plain(n));
+    await show("arrow " + n, arrow(n));
+    await show("made " + n, make()(n));
+    await show("passed " + n, passed(pump(n)));
+    await show("literal " + n, literal(n));
+    await show("typed " + n, typed(n));
+    await show("feed " + n, new Feed(pump(n)).source);
+  }
+  const it: AsyncIterator<number> = pump(2);
+  console.log((await it.next()).value);
+  try {
+    await it.next();
+  } catch (e) {
+    console.log("next", (e as Error).message);
+  }
+  for await (const x of plain(2)) {
+    console.log("left at", x);
+    break;
+  }
+}
+main();

@@ -43,3 +43,36 @@ export function pair(x: number): [number, number] {
         assert!(matches!(d.reload(&[("lib.velt", from)]), Reload::Warm));
     }
 }
+
+/// A caller in another file that takes a returned pair apart runs an instance that returns the pair's
+/// elements (velt_vir `apart_returns.rs`), whatever the function returns: an edit that has it return
+/// a literal no more, or again, is spliced, and leaves the caller as it is.
+#[test]
+fn an_edit_of_what_a_function_returns_leaves_a_caller_that_takes_it_apart() {
+    let main = "import { pair } from \"./lib\";
+type Box = { at: [number, number]; name?: string };
+function main() {
+  const held: any = { at: [1, 2], z: 1 };
+  const box = held as Box;
+  const [a, b] = pair(5);
+  console.log(a, b, box.at[0]);
+}
+";
+    let literal = "export function pair(x: number): [number, number] {
+  return [x, x + 1];
+}
+";
+    let held = literal.replace(
+        "return [x, x + 1];",
+        "const p: [number, number] = [x, 1]; return p;",
+    );
+    for (from, to) in [(literal, held.as_str()), (held.as_str(), literal)] {
+        let mut d = Differential::start(&[("main.velt", main), ("lib.velt", from)])
+            .expect("the program builds");
+        for text in [to, from] {
+            let out = d.reload(&[("lib.velt", text)]);
+            assert!(matches!(out, Reload::Warm), "{out:?}");
+            assert_eq!(d.whole, None);
+        }
+    }
+}
