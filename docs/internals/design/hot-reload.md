@@ -172,6 +172,14 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    that a constant it uses changed. Not those that only made a closure that will read it (a
    component stays the one it is when a style changes), and not those that ran a function the save
    edited: that value was made by the old one, as every other object in the program.
+   - Which values an initializer read and which functions it ran, the program notes itself while
+     the initializer runs (`crates/velt_codegen_cl/src/dev/notes.rs`): every function a session
+     compiles asks one word when it starts, which is 0 when no initializer runs. Only the
+     session's code has this; `velt run` and `velt build` compile without it. Nothing else could
+     say: a search from the initializer through everything it may call reaches, through its calls
+     of function values, most of a large program. An initializer that has not come to its end, and
+     one that started a promise or a task, which may read more later, counts as having read
+     everything, and so do all once the list is full (1.5 million notes).
    - What an initializer did outside its value, it does again (a second registration in another
      module's list, a second connection), when it runs again; the others do nothing. An imported
      module's top-level statements that would run again restart the program (`top-level statements
