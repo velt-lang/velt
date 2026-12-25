@@ -182,17 +182,38 @@ impl FnCx<'_, '_> {
             );
             return None;
         }
-        let ret = match &sig.ret {
-            Some(t) => self.resolve(t),
-            None => self.cx.ty.unit,
+        let (t, e, written) = match &sig.ret {
+            Some(t) => {
+                let ret = self.resolve(t);
+                crate::collect::expr_result_args(self.cx, ret, sig)?
+            }
+            None => (self.yielded(d, span)?, self.cx.ty.never, false),
         };
-        let (t, e, written) = crate::collect::expr_result_args(self.cx, ret, sig)?;
         let mut declared = sig.throws.as_ref().map(|t| self.resolve_error(t));
         if written {
             declared = self.cx.join_errors(declared, Some(e));
         }
         let iface = self.iterator_iface(t, e, is_async)?;
         Some(self.gen_closure(d, (iface, t), declared, false, span))
+    }
+
+    /// The type of the values generator `d`, written without a result type, yields: found by a
+    /// check of its body that is undone (`body::yield_infer`). `None`: the body has errors,
+    /// which are reported.
+    fn yielded(&mut self, d: &ast::FnDecl, span: Span) -> Option<TyId> {
+        let unit = self.cx.ty.unit;
+        let mark = crate::body::recheck::Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let f = self.gen_closure(d, (unit, unit), None, true, span).ty;
+        if mark.own_errors(self.cx) {
+            return None;
+        }
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        let TyKind::FnPtr { ret, .. } = *self.cx.ty.kind(f) else {
+            return None;
+        };
+        self.cx.generator_result(ret)?.1.first().copied()
     }
 
     /// `[Symbol.iterator](): Iterator<T> { ... }` as an arrow function.

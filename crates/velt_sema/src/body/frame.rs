@@ -74,9 +74,9 @@ pub(crate) struct Frame {
     pub top_level_outer: Vec<Span>,
     /// Body of a generator: the type of the values it yields (`yield` is allowed).
     pub yield_ty: Option<TyId>,
-    /// Body of a generator function expression whose yield type is inferred: the types of the
-    /// values its `yield`s give so far (`yield_infer`).
-    pub infer_yields: Option<Vec<(TyId, Span)>>,
+    /// Body of a generator whose yield type is inferred: what its `yield`s give so far
+    /// (`yield_infer`).
+    pub infer_yields: Option<super::yield_infer::Yields>,
     /// Body of a `Generator<T, E, N>`: `N`, the type of a `yield`'s value (`None`: it has
     /// none).
     pub next_ty: Option<TyId>,

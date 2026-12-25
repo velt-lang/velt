@@ -780,7 +780,7 @@ impl VisitMut for BareReturns<'_, '_, '_> {
 
 /// `null` (possibly parenthesized).
 /// `null` / `undefined` (possibly parenthesized): which nothing it is.
-fn nothing_of_lit(e: &ast::Expr) -> Option<Nothing> {
+pub(super) fn nothing_of_lit(e: &ast::Expr) -> Option<Nothing> {
     match &e.kind {
         ast::ExprKind::Lit(ast::Lit::Null) => Some(Nothing::Null),
         ast::ExprKind::Lit(ast::Lit::Undefined) => Some(Nothing::Undefined),
