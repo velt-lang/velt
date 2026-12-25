@@ -60,7 +60,7 @@ impl FnCx<'_, '_> {
             // `twice(f, (f, n) => f(n))`, `on(f, { call: (f) => f(1) })`: the arrow's `f` has the
             // wrapper's errors too.
             if takes_wrapped(&args[i]) {
-                self.wrapper_slots(c, &mut known);
+                self.wrapper_errors(c, &mut known);
             }
             // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
             // already fixed by an earlier key: this one adds to it (`"x" | "y"`), as in TS.
