@@ -2,6 +2,7 @@
 //! variant, so a new one fails to build.
 
 use super::*;
+use crate::throws::record_views::RecordViews;
 
 crate::units::codec::structs! {
     FnSites {
@@ -12,7 +13,7 @@ crate::units::codec::structs! {
         closure_sites, rest_closures, flows, added, last, use_vars, user_vars, var_of, trap_vars,
         vars, solved_anons, solved, var_sets, stored, thrown, reject_values, sets_empty,
         site_closures, closure_defs, target_defs, shared_closures, structural, var_values, any_calls,
-        any_promises, any_loose, any_bound, proxy_fields, view_refusals, proxy_refused,
+        any_promises, any_loose, any_bound, proxy_fields, view_refusals, record_views, proxy_refused,
         proxy_refused_unknown, sort_cmps,
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
         value_stores, context_params, cast_sites, let_sets, closure_rets, closure_returns,
@@ -24,6 +25,9 @@ crate::units::codec::structs! {
         any_calls_only, any_calls_from, any_calls_tried, proxy_fields_off,
         proxy_fields_off_in, no_early, any_loose, any_loose_off, tdz_stops, any_generators, any_rejects, origins,
         program_from,
+    }
+    RecordViews {
+        expected, made, held, written,
     }
     AnyNow {
         live, dead, held, tried, flagged, deciding, unclear,

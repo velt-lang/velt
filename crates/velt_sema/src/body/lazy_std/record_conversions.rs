@@ -36,6 +36,15 @@ pub(super) fn note_user_conversions(
     }
 }
 
+/// May a use of a value of type `t` held in an `any` convert what it is given to a record with string
+/// keys: a member or an element written, a method called, or the value itself, a function? `asked`:
+/// as for [`reaches_record`].
+pub(crate) fn converts_to_record(cx: &mut Ctx, t: TyId, asked: &mut FxHashSet<TyId>) -> bool {
+    cx.ty.mentions_param(t)
+        || matches!(cx.ty.kind(t), TyKind::Closure(d) if takes_record(cx, *d))
+        || holds_record_inside(cx, t, asked)
+}
+
 /// May a type parameter of the program's own code be a type whose values reach a record with
 /// string keys ([`reaches_record`]): does this code give one as a type argument (`targs`), or have
 /// a value of a class that extends one given it (`class Rows extends Table<Record<string,
@@ -151,7 +160,7 @@ pub(crate) fn record_args(cx: &Ctx, t: TyId) -> Option<(TyId, TyId)> {
 
 /// [`holds_string_record`] of `t`, keeping the types a "no" looked at: none of them holds one
 /// either, and the walk asks again about the same types for every definition that has them.
-pub(super) fn holds_string_record_once(cx: &mut Ctx, t: TyId) -> bool {
+pub(crate) fn holds_string_record_once(cx: &mut Ctx, t: TyId) -> bool {
     let mut seen = FxHashSet::default();
     let holds = holds_string_record(cx, t, &mut seen);
     if !holds {
