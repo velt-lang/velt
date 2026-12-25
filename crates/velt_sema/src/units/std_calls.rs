@@ -1,5 +1,5 @@
-//! Std's calls of the methods a program's overrides gave a slot (#3684). Std's bodies are checked
-//! before the program exists (`crate::units`), so where std calls a method that had no slot then
+//! Std's calls of the methods a program's overrides gave a slot (#3684), and those of the packages
+//! checked with it. Std's bodies are checked before the program exists (`crate::units`), so where std calls a method that had no slot then
 //! (`new Map(entries)` calling `this.set`, `Error`'s `toString` reading `this.name`), the call is
 //! direct. Once the program adds the slot (`collect::program_slots`) and the freeze lifts
 //! (`raised::apply`), such a call dispatches through it, as a whole-program check had made it:
@@ -32,7 +32,7 @@ pub(crate) fn redispatch(
     let std_fns: Vec<DefId> = (0..cx.defs.len() as u32)
         .map(DefId)
         .filter(|&d| matches!(cx.defs[d.0 as usize], Some(Def::Fn(_))))
-        .filter(|&d| cx.try_fn(d).is_some_and(|f| cx.scopes[f.module].is_std))
+        .filter(|&d| cx.try_fn(d).is_some_and(|f| cx.in_first_unit(f.module)))
         // A class's default-filling entry calls its own class's method, the entry's (#3684).
         .filter(|d| !cx.fills.contains_key(d))
         .collect();
@@ -80,7 +80,7 @@ fn targets(cx: &Ctx, added: &[(DefId, String)]) -> FxHashMap<(DefId, DefId), u32
         let p = DefId(p);
         let Some(a) = cx
             .adt(p)
-            .filter(|a| a.decl.is_some() && !cx.scopes[a.module].is_std)
+            .filter(|a| a.decl.is_some() && !cx.in_first_unit(a.module))
         else {
             continue;
         };
@@ -94,7 +94,7 @@ fn targets(cx: &Ctx, added: &[(DefId, String)]) -> FxHashMap<(DefId, DefId), u32
         let mut at = crate::collect::base_class(cx, p);
         let mut seen = 0;
         while let (Some(c), true) = (at, seen < 64) {
-            if cx.declared_in_std(c) {
+            if cx.adt(c).is_some_and(|a| cx.in_first_unit(a.module)) {
                 for k in &own {
                     let Some(slot) = cx.vslot(c, k) else { continue };
                     if let Some(&m) = cx.vtable_of(c).and_then(|v| v.get(slot as usize)) {

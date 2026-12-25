@@ -1,0 +1,8 @@
+export class Plugin {
+  run(x: number): number {
+    return 0;
+  }
+  twice(x: number): number {
+    return this.run(this.run(x));
+  }
+}

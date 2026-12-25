@@ -1,0 +1,23 @@
+import { Base, laterAll, runs } from "lib";
+
+class Picky extends Base {
+  override step(n: number, by: number = 3): number {
+    if (n > 5) {
+      throw new RangeError("step " + n);
+    }
+    return n * by;
+  }
+}
+
+console.log(runs(new Picky(), 2), await laterAll(new Picky()));
+try {
+  runs(new Picky(), 6);
+} catch (e) {
+  console.log(e instanceof RangeError, String(e));
+}
+try {
+  await new Picky().later(7);
+} catch (e) {
+  console.log(String(e));
+}
+runs(new Picky(), 8);

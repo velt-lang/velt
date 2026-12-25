@@ -1,0 +1,7 @@
+export interface C {
+  port: number;
+}
+
+export function port(c: C): number {
+  return c.port;
+}

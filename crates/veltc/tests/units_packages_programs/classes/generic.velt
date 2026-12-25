@@ -1,0 +1,19 @@
+import { Cell, showAll } from "lib";
+
+class Twice extends Cell<number> {
+  reads = 0;
+  override read(): number {
+    this.reads++;
+    return this.value * 2;
+  }
+}
+
+class Loud<T> extends Cell<T> {
+  override show(): string {
+    return super.show() + "!";
+  }
+}
+
+const t = new Twice(4);
+console.log(showAll([t, new Cell(1), new Loud(3)]), t.reads);
+console.log(showAll([new Loud("a"), new Cell("b")]));
