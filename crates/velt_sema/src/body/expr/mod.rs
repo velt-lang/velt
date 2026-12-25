@@ -192,6 +192,7 @@ mod gen_closure;
 mod gen_value;
 mod generator_widen;
 pub(crate) use dynamic_fn_throws::DynFnState;
+mod generic_closure_type;
 mod generic_conversions;
 pub(crate) mod generic_instance;
 mod generic_member;
