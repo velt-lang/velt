@@ -29,13 +29,23 @@ impl FnCx<'_, '_> {
             self.cx.err("cannot throw a `void` value", h.span);
         }
         // Rethrowing a `catch` variable whose `try` cannot throw throws nothing.
-        if h.ty != self.cx.ty.never {
+        if h.ty != self.cx.ty.never && !self.keeps_set(&h) {
             if let Some(t) = self.beyond_faults(e, h.ty, span) {
                 self.throw_src(ThrowSrc::Direct(t, span));
             }
         }
         self.rethrown_srcs(&h);
         self.mk(H::Throw(Box::new(h)), self.cx.ty.never, span)
+    }
+
+    /// Is `h` a `catch` variable that reads as the common error type, whose set is kept beside it?
+    fn keeps_set(&mut self, h: &hir::Expr) -> bool {
+        let H::Local(l, _) = &h.kind else {
+            return false;
+        };
+        crate::throws::common::common().keep
+            && self.cx.is_common_error(h.ty)
+            && self.f.caught.iter().any(|(c, _, only)| c == l && *only)
     }
 
     pub(crate) fn try_stmt(
@@ -172,6 +182,20 @@ impl FnCx<'_, '_> {
             self.cx.catch_spans.insert(span);
             self.cx.fn_sites.takes_errors = true;
         }
+        let read = pat.is_some_and(|p| match &p.kind {
+            ast::PatternKind::Ident(n) => !only_rethrown(blk, &n.name),
+            _ => true,
+        });
+        let common = crate::throws::common::common().catch && read;
+        let common = common
+            && self.cx.common_module(self.module)
+            && !self.catches_nothing(&srcs)
+            && (!crate::throws::common::common().by_value || self.cx.calls_by_value(&srcs));
+        if common {
+            if let Some(t) = self.cx.common_error() {
+                return self.handler(srcs, pat, blk, (t, false), span);
+            }
+        }
         let thrown = self.catch_type(srcs.clone(), span);
         let ety = self.not_fn_catch_type(thrown, calls, pat, blk, &srcs, span);
         let fault = ety != thrown;
@@ -212,7 +236,9 @@ impl FnCx<'_, '_> {
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
                 let l = self.declare_local(n, ety, LocalKind::Const);
-                let rethrown = only_rethrown(blk, &n.name);
+                let c = crate::throws::common::common();
+                let rethrown = only_rethrown(blk, &n.name)
+                    || c.catch && c.keep && !fault && self.cx.is_common_error(ety);
                 let std = self.cx.scopes[self.module].is_std;
                 if rethrown || !std && !self.cx.fn_sites.user_vars {
                     self.f.caught.push((l, srcs, rethrown));

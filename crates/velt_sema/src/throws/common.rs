@@ -1,0 +1,89 @@
+//! Experiment (not for main): one common error type in place of inferred sets, by `VELT_COMMON_ERRORS`, a
+//! list of `fns` (function types written without `throws`), `promises` (promise types written without an
+//! error type), `catch` (a `catch` variable that is read) and `unknown` (`unknown` instead of `any`).
+
+use std::sync::OnceLock;
+
+use crate::ctx::Ctx;
+use crate::hir::{TyId, TyKind};
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Common {
+    pub fns: bool,
+    pub promises: bool,
+    pub catch: bool,
+    /// With `catch`: `throw e` throws what the `try` body does, though `e` reads as the common type.
+    pub keep: bool,
+    /// Calls through `any` throw it by rule, not by whether the program holds a throwing function as `any`.
+    pub anycalls: bool,
+    /// Function types that are a parameter's type keep their inferred sets.
+    pub nonparam: bool,
+    /// With `catch`: only where the `try` calls through a value (rule 1 of #7066); what functions called
+    /// by name throw is exact, but for one still being checked.
+    pub by_value: bool,
+    unknown: bool,
+    /// The common type is the class `Error`.
+    error: bool,
+}
+
+pub(crate) fn common() -> Common {
+    static C: OnceLock<Common> = OnceLock::new();
+    *C.get_or_init(|| {
+        let v = std::env::var("VELT_COMMON_ERRORS").unwrap_or_default();
+        let has = |n: &str| v.split(',').any(|x| x == n);
+        Common {
+            fns: has("fns"),
+            promises: has("promises"),
+            catch: has("catch"),
+            keep: has("keep"),
+            unknown: has("unknown"),
+            error: has("error"),
+            anycalls: has("anycalls"),
+            nonparam: has("nonparam"),
+            by_value: has("byvalue"),
+        }
+    })
+}
+
+impl Ctx<'_> {
+    /// The common error type.
+    pub(crate) fn common_error(&mut self) -> Option<TyId> {
+        if common().error {
+            let d = self.prelude_adt("Error")?;
+            return Some(self.ty.intern(TyKind::Adt(d, vec![])));
+        }
+        match common().unknown {
+            true => {
+                let d = self.any?.unknown;
+                Some(self.ty.intern(TyKind::Dyn(d, vec![])))
+            }
+            false => self.any_type(),
+        }
+    }
+
+    /// Does one of `srcs` call through a function value, an interface or an `any`, or a function whose
+    /// body is being checked (its errors aren't known yet)?
+    pub(crate) fn calls_by_value(&mut self, srcs: &[crate::defs::ThrowSrc]) -> bool {
+        use crate::defs::{BodyState, ThrowSrc};
+        let open = |cx: &Ctx, d| (cx.try_fn(d)).is_some_and(|f| f.state == BodyState::InProgress);
+        let Some(common) = self.common_error() else {
+            return false;
+        };
+        srcs.iter().any(|s| match s {
+            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => true,
+            ThrowSrc::Slot { iface, slot, .. } => super::slot_clause(self, *iface, *slot).is_none(),
+            ThrowSrc::Call(d, ..) => open(self, *d) && self.fn_info(*d).declared_throws.is_none(),
+            _ => false,
+        }) || super::srcs_now(self, srcs)
+            .is_some_and(|t| t == common || self.error_members(t).contains(&common))
+    }
+
+    pub(crate) fn is_common_error(&mut self, t: TyId) -> bool {
+        self.common_error() == Some(t)
+    }
+
+    /// Is `module` one the program's author wrote?
+    pub(crate) fn common_module(&self, module: usize) -> bool {
+        !self.is_generated_module(module) && self.scopes.get(module).is_some_and(|s| !s.is_std)
+    }
+}
