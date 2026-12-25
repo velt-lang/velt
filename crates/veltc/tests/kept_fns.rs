@@ -318,11 +318,8 @@ fn an_answer_without_a_name_is_another_one() {
     const SRC: &str = include_str!("../../../tests/golden/lang/partial_interface_inherited.velt");
     const PRINTED: &str =
         include_str!("../../../tests/golden/lang/partial_interface_inherited.out");
-    let main = "function main() {\n";
-    assert!(SRC.contains(main));
-    let edited = SRC.replace(main, &format!("{main}  turned();\n"));
     let edited = format!(
-        "{edited}
+        "{SRC}
 function turned(): number {{
   const seen: any = new Proxy({{ a: 1 }}, {{}});
   let n = 0;
@@ -330,6 +327,7 @@ function turned(): number {{
   add(seen.a);
   return n;
 }}
+turned();
 "
     );
     kept((SRC, PRINTED), (&edited, PRINTED));

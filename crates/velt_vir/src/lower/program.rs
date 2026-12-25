@@ -31,6 +31,7 @@ impl<'h> Cx<'h> {
             not_kept: None,
             works: None,
             built_last: Default::default(),
+            unnoted: Default::default(),
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
@@ -444,7 +445,7 @@ impl<'h> Cx<'h> {
         }
         self.glue_slots.enter(fid);
         let outer_noes = self.late.enter();
-        super::record::enter();
+        super::record::enter(!self.unnoted.contains(&fid));
         let errors = self.errors_found();
         if let Some(d) = work_def(work) {
             // One of the program makes the function the program's own.

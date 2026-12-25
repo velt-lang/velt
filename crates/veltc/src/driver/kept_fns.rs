@@ -13,7 +13,9 @@ use velt_build_cache::versions::{Answers, Kept, Numbered, Pair, Step, Text, Vers
 use velt_build_cache::{Cache, Key};
 use velt_codegen_cl::{CacheStats, Code, CodegenOptions, Extent, KeptCode};
 use velt_vir::vir::{self, FuncId, StaticId};
-use velt_vir::{KeptAndMade, KeptFunctions, KeptVersion, LowerOptions, MadeFunction, PassEnd};
+use velt_vir::{
+    Found, KeptAndMade, KeptFunctions, KeptVersion, LowerOptions, MadeFunction, PassEnd,
+};
 
 use super::kept_passed::{self, PASSED};
 use super::{kept_check, kept_scope, units_key, Artifact, BuildError, BuildOptions, Session};
@@ -90,25 +92,15 @@ impl Store {
             }
         }
     }
-}
 
-impl KeptFunctions for Store {
-    fn start_pass(&self) {
-        *lock(&self.answers) = Answers::new(&self.kept);
-        lock(&self.found).clear();
-        self.check.iter().for_each(|c| lock(c).clear());
+    /// Is `id` the mark of a function that can't be kept (`velt_vir::NeverKept`)? It has no code and
+    /// no signature.
+    pub(super) fn is_mark(&self, id: VersionId) -> bool {
+        (self.kept.outside(id)).is_none_or(|of| of.signature.is_empty())
     }
 
-    fn find<'k>(
-        &'k self,
-        function: &[u8],
-        ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
-    ) -> Option<KeptVersion<'k>> {
-        let id = (self.kept.versions(function)).find(|id| self.fits(*id, ask))?;
-        if let Some(check) = &self.check {
-            lock(check).insert(function.to_vec(), id);
-            return None;
-        }
+    /// `id` as lowering takes it.
+    fn version(&self, id: VersionId) -> Option<KeptVersion<'_>> {
         let of = self.kept.outside(id)?;
         let extra = list(of.frame.unwrap_or_default())?;
         let [frame, externs, _trivial, _passes, _passed, statics @ ..] = extra.as_slice() else {
@@ -124,6 +116,40 @@ impl KeptFunctions for Store {
             statics: statics.to_vec(),
             externs: velt_codegen_cl::externs_from_bytes(externs)?,
         })
+    }
+}
+
+impl KeptFunctions for Store {
+    fn start_pass(&self) {
+        *lock(&self.answers) = Answers::new(&self.kept);
+        lock(&self.found).clear();
+        self.check.iter().for_each(|c| lock(c).clear());
+    }
+
+    fn find<'k>(
+        &'k self,
+        function: &[u8],
+        ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
+    ) -> Found<'k> {
+        let mut never = false;
+        for id in self.kept.versions(function) {
+            if !self.fits(id, ask) {
+                continue;
+            }
+            if self.is_mark(id) {
+                never = true;
+                continue;
+            }
+            if let Some(check) = &self.check {
+                lock(check).insert(function.to_vec(), id);
+                return Found::Nothing;
+            }
+            return self.version(id).map_or(Found::Nothing, Found::Version);
+        }
+        match never {
+            true => Found::Never,
+            false => Found::Nothing,
+        }
     }
 
     fn unfit(&self, pass: &PassEnd) -> Vec<FuncId> {
@@ -497,7 +523,7 @@ impl Lowered {
             .collect();
         if let Some(fits) = &self.store.check {
             self.check(made, fits);
-        } else if !made.is_empty() {
+        } else if !(made.is_empty() && self.out.never.is_empty()) {
             // Beside the link (`finish`): the next build needs them, this one doesn't.
             *writing = Some(std::thread::spawn(move || self.write(made)));
         }
@@ -663,6 +689,19 @@ impl Lowered {
                 code: &bytes,
             };
             writer.add_numbered(&version);
+        }
+        for mark in &self.out.never {
+            let asked: Vec<Pair> = mark.asked.iter().map(|p| pairs[*p as usize]).collect();
+            let (function, signature) = (writer.text(&mark.function), writer.text(&[]));
+            writer.add_numbered(&Numbered {
+                function,
+                asked: &asked,
+                told: &[],
+                calls: &[],
+                signature,
+                frame: None,
+                code: &[],
+            });
         }
         self.cache.keep_versions(&self.scope, &writer);
         start.elapsed()

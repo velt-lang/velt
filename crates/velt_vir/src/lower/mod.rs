@@ -113,7 +113,7 @@ mod frozen_mark;
 mod kept;
 mod passes;
 pub use boxing::CountedSeed;
-pub use keep::{KeptAndMade, KeptFunctions, KeptVersion, MadeFunction, PassEnd};
+pub use keep::{Found, KeptAndMade, KeptFunctions, KeptVersion, MadeFunction, NeverKept, PassEnd};
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
 pub(crate) use passes::{

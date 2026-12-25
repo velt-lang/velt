@@ -24,4 +24,6 @@ pub(super) use again::report;
 pub(super) use beside::Beside;
 pub(super) use unsay::Unsay;
 pub(super) use versions::Keeper;
-pub use versions::{KeptAndMade, KeptFunctions, KeptVersion, MadeFunction, PassEnd};
+pub use versions::{
+    Found, KeptAndMade, KeptFunctions, KeptVersion, MadeFunction, NeverKept, PassEnd,
+};

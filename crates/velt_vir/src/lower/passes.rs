@@ -275,6 +275,7 @@ fn lower_passes<'h>(
         next_pass += 1;
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
+        let mut parts = lower_profile::Parts::start();
         let locs = std::mem::take(&mut handed);
         let common = beside.then(|| types.clone());
         let of_pass = PassOptions {
@@ -312,7 +313,9 @@ fn lower_passes<'h>(
             cx.works = Some(Default::default());
             cx.keeper = Some(std::rc::Rc::new(keep::Keeper::new(&cx, kept.from.clone())));
         }
+        parts.done("start");
         cx.lower_all();
+        parts.done("functions");
         let keeper = cx.keeper.take();
         if let Some(k) = keeper.as_ref().filter(|_| !cx.sketches()) {
             k.lower_unfit(&mut cx);
@@ -346,7 +349,9 @@ fn lower_passes<'h>(
             types = cx.types;
             continue;
         }
+        parts.done("functions taken wrongly");
         let mut next = cx.close_boxing();
+        parts.done("closing the counted types");
         if cx.late.on && next != counted {
             next = cx.again_late(next);
             if profile {
@@ -447,9 +452,12 @@ fn lower_passes<'h>(
                 if profile {
                     eprintln!("velt-lower: pass {pass} recorded: {}", records.sizes());
                 }
+                parts.done("versions of loops");
                 keeper.name_calls(&mut cx);
+                parts.done("what stand-ins call");
                 *kept.out.borrow_mut() = keeper.finish(&mut cx, &records);
             }
+            parts.done("names for the store");
             let mut diags = cx.nothing_clash_diagnostics();
             diags.extend(cx.too_large_diagnostics());
             diags.extend(cx.fresh_fn_diagnostics());
@@ -495,6 +503,10 @@ fn lower_passes<'h>(
                 true => (cx.finish_copy(), Some(cx)),
                 false => (cx.finish(), None),
             };
+            parts.done("diagnostics, seed, program");
+            if profile {
+                parts.print(pass);
+            }
             if wrong_guess {
                 again(pass, "something observes the await steps left out");
                 (no_await_steps, steps_guessed, may_guess_steps) = (false, false, false);

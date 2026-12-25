@@ -72,6 +72,12 @@ impl<'h> super::Cx<'h> {
         })
     }
 
+    /// The file `d` is in.
+    pub(super) fn def_file(&self, d: DefId) -> Option<FileId> {
+        let near = self.names().digests.borrow_mut().place(d)?;
+        Some(near.start.file)
+    }
+
     /// Where `span` starts, and whether that is one place of the program.
     pub(super) fn place(&self, span: Span) -> (String, bool) {
         let at = (self.locs.as_deref()).and_then(|l| place(l, &self.names().modules, span));

@@ -38,7 +38,7 @@ pub trait KeptFunctions {
         &'k self,
         function: &[u8],
         ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
-    ) -> Option<KeptVersion<'k>>;
+    ) -> Found<'k>;
     /// The functions of `pass` whose version, by the number [`Self::find`] gave it, isn't right for
     /// what the whole program says of them, which is known now that every function is there: they are
     /// lowered.
@@ -51,6 +51,14 @@ pub struct PassEnd<'a> {
     pub statics: &'a [StaticData],
     /// The functions taken, with the store's number of their version.
     pub taken: Vec<(FuncId, u32)>,
+}
+
+/// What [`KeptFunctions::find`] has for a function.
+pub enum Found<'k> {
+    Version(KeptVersion<'k>),
+    /// It could not be kept as it is now ([`NeverKept`]).
+    Never,
+    Nothing,
 }
 
 /// A version of a function, found.
@@ -79,12 +87,22 @@ pub struct KeptAndMade {
     pub made: Vec<MadeFunction>,
     /// What [`MadeFunction`]s name by number.
     pub texts: Vec<Vec<u8>>,
+    /// Those that no build can take as they are now.
+    pub never: Vec<NeverKept>,
     /// The questions with their answers, by the numbers of their texts.
     pub pairs: Vec<(u32, u32)>,
     /// The statics that code names by number, by a name that means the same in every program.
     pub statics: Vec<(StaticId, Vec<u8>)>,
     /// Why the others can't be, with how many.
     pub refused: BTreeMap<String, usize>,
+}
+
+/// A function that can't be kept, for the store: later builds lower it without recording it while
+/// these answers are the same (what its definition says).
+pub struct NeverKept {
+    pub function: Vec<u8>,
+    /// As [`MadeFunction::asked`].
+    pub asked: Vec<u32>,
 }
 
 /// A function that was lowered, for the store.
@@ -214,7 +232,15 @@ impl Keeper {
     fn take_it(&self, cx: &mut Cx, fid: FuncId, work: &Work, written: bool) -> Option<Function> {
         let mut function = vec![];
         (self.names.borrow()).write(cx, &Said::Func(fid), &mut function)?;
-        let found = (self.from).find(&function, &mut |question| self.answer(cx, question))?;
+        let found = (self.from).find(&function, &mut |question| self.answer(cx, question));
+        let found = match found {
+            Found::Version(v) => v,
+            Found::Never => {
+                cx.unnoted.insert(fid);
+                return None;
+            }
+            Found::Nothing => return None,
+        };
         let start = Instant::now();
         // Read whole before the first is told: a function that is lowered tells it itself.
         let mut told = Vec::with_capacity(found.told.len());
@@ -508,7 +534,13 @@ impl Keeper {
             };
             match made {
                 Ok(made) => out.made.push(made),
-                Err(why) => *out.refused.entry(why).or_default() += 1,
+                Err(why) => {
+                    // Another definition of its name may be gone in the next build.
+                    if !why.contains("several have") {
+                        out.never.extend(self.never(cx, f, &mut texts));
+                    }
+                    *out.refused.entry(why).or_default() += 1;
+                }
             }
         }
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
@@ -537,6 +569,35 @@ impl Keeper {
         out.statics.sort_unstable();
         out.statics.dedup();
         out
+    }
+
+    /// The mark of `f`, which can't be kept: it is one until its definition says something else.
+    fn never(&self, cx: &Cx, f: FuncId, texts: &mut Texts) -> Option<NeverKept> {
+        let names = self.names.borrow();
+        let mut function = vec![];
+        names.write(cx, &Said::Func(f), &mut function)?;
+        let mut pair = |what: &str, of: Said, is: Said| {
+            let (mut question, mut answer) = (vec![], vec![]);
+            put_bytes(what.as_bytes(), &mut question);
+            names.write(cx, &of, &mut question)?;
+            names.write(cx, &is, &mut answer)?;
+            let pair = (texts.add(question), texts.add(answer));
+            texts.pairs.push(pair);
+            Some(texts.pairs.len() as u32 - 1)
+        };
+        let def = cx.works.as_ref().and_then(|w| work_def(w.get(&f)?));
+        let asked = def.and_then(|d| {
+            // Without a digest, the file's text says it.
+            pair("def", Said::Def(d), Said::Content(d)).or_else(|| {
+                let file = cx.def_file(d)?;
+                let at = Said::At(Span::new(file, 0, 0));
+                pair("file_text", at, cx.file_text(file))
+            })
+        });
+        Some(NeverKept {
+            function,
+            asked: asked.into_iter().collect(),
+        })
     }
 
     fn made(

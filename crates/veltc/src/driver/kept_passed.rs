@@ -26,7 +26,7 @@ impl Store {
     pub(super) fn passed_that(&self, id: VersionId, passed: &[u8]) -> Option<VersionId> {
         let function = self.kept.version(id)?.function;
         (self.kept.versions(function))
-            .filter(|other| self.passes(*other)[1] == passed)
+            .filter(|other| !self.is_mark(*other) && self.passes(*other)[1] == passed)
             // All it can have in common with `id` was asked.
             .find(|other| self.fits(*other, &mut |_| None))
     }

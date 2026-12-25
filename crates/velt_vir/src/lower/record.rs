@@ -194,6 +194,7 @@ struct Open {
     own: Option<(&'static str, &'static std::panic::Location<'static>)>,
     /// What was noted around it.
     outer: State,
+    noted: bool,
 }
 
 /// What is noted right now.
@@ -295,13 +296,14 @@ fn recording() -> bool {
     RECORDS && RECORDING.get()
 }
 
-pub(super) fn enter() {
+/// A function is built from now on; `noted`: what it asks and tells is noted.
+pub(super) fn enter(noted: bool) {
     if recording() {
         // Also in the middle of an answer (`pause`): a poll function is built where its frame
         // is asked for.
         let outer = STATE.replace(State {
-            asked: true,
-            told: true,
+            asked: noted,
+            told: noted,
             answer: false,
         });
         RECORDER.with_borrow_mut(|r| {
@@ -313,6 +315,7 @@ pub(super) fn enter() {
                 facts: r.facts.open.len(),
                 own: None,
                 outer,
+                noted,
             });
         });
     }
@@ -324,6 +327,9 @@ pub(super) fn leave(f: FuncId) {
             let Some(open) = r.open.pop() else { return };
             STATE.set(open.outer);
             SERIAL.set(r.open.last().map_or(0, |o| o.serial));
+            if !open.noted {
+                return;
+            }
             // A function whose view loops are versioned later asks in two goes.
             let before = r.done.get(&f).copied();
             let again = |marks: &mut Marks, start: usize, before: Option<(u32, u32)>| {

@@ -20,6 +20,8 @@ pub(super) struct Cx<'h> {
     /// Of those, the glues that wait until everything else is built: with the types that `any`
     /// values hold (any_iface.rs `late_glue`), else with the functions there are (`fn_table_of`).
     pub(super) built_last: FxHashMap<FuncId, bool>,
+    /// The functions that an earlier build found can't be kept: what they ask is not recorded.
+    pub(super) unnoted: FxHashSet<FuncId>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
