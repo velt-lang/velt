@@ -95,6 +95,9 @@ fn run_from<'m>(
     // Unions of interfaces made views of (`union_views`): their uses are checked again with
     // arms for the view.
     let mut views = first_views(off);
+    if let Some((_, s, v)) = (!off).then(crate::start_facts::load).flatten() {
+        (seeds, views) = (s, v);
+    }
     // What was given up last, which a check with strict `catch`es starts from: each step only ever
     // gives up more, so the rounds end.
     let mut given_up = (seeds.clone(), views.clone());

@@ -193,7 +193,7 @@ fn check_renaming(
         return ((None, vec![]), Default::default());
     }
     // What a round found it needed once it was too late to demand or check it.
-    let assumed = std::cell::RefCell::new(body::lazy_std::Assumed::default());
+    let assumed = std::cell::RefCell::new(start_facts::load().map(|f| f.0).unwrap_or_default());
     // A check by units with std as a check of its own (`units::stage2`): the stage the next
     // round checks, and std's frozen unit the app's rounds start from.
     let stage = std::cell::Cell::new(units::Stage::Both);
@@ -313,6 +313,9 @@ fn check_renaming(
                   seeds: &throws::FnTypeSeeds,
                   last: bool,
                   views: &union_views::Families| {
+        if stage.get() != units::Stage::Std {
+            start_facts::note(&assumed.borrow(), seeds, views);
+        }
         rounds.start(round);
         let from_std = match stage.get() {
             units::Stage::App => timings::pass("units: copy std", || {
@@ -442,8 +445,12 @@ fn check_renaming(
         generator.as_ref(),
     ) {
         Ok(done) => done,
-        Err(stopped) => return *stopped,
+        Err(stopped) => {
+            start_facts::save();
+            return *stopped;
+        }
     };
+    start_facts::save();
     // Not with std as a unit of its own: a kept check reloads over the load's module order.
     let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());
