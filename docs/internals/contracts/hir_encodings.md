@@ -2475,7 +2475,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
   closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
   (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
-  type. Empty in a program without such conversions.
+  type. `F` may be a `Generator<T, E>` or an `AsyncGenerator<T, E>` itself (#5864): a cast of an
+  `any` to it, or to a type holding it, passes a generator of another type through the same
+  function, or through `anyGeneratorPlain` or `anyAsyncGeneratorPlain`
+  (any_generator_plain.velt) where `E` is `never`; a value that is no generator is the cast's
+  `TypeError`. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 

@@ -123,6 +123,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        any_generator_casts,
         closes_delegates,
         gives_cause,
         upcasts,
@@ -193,6 +194,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
             one((any_calls_throw, proxy_field_errors)),
         ),
         ("any_generators", one(any_generators)),
+        ("any_generator_casts", one(any_generator_casts)),
         ("closes_delegates", one(closes_delegates)),
         ("gives_cause", one(gives_cause)),
         ("upcasts", set(upcasts)),
@@ -269,6 +271,7 @@ fn build(
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
+    let any_generator_casts = cx.any_generator_casts;
     let any_rejecting = (std::mem::take(&mut cx.fn_sites.rejecting).into_iter())
         .map(|t| cx.erase_type(t))
         .collect();
@@ -362,6 +365,7 @@ fn build(
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        any_generator_casts,
         closes_delegates,
         gives_cause,
         super_calls: super_calls.into_iter().collect(),
