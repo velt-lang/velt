@@ -15,6 +15,15 @@ use velt_sema::hir::{self, DecoratorTarget, Def, DefId};
 use super::replaceable::Scan;
 use super::whole::Whole;
 
+/// May `f` be a function that is only ever called by name (module docs)?
+pub(super) fn may_be_named(f: &hir::FnDef) -> bool {
+    !f.is_async
+        && !f.is_generator
+        && f.self_ty.is_none()
+        && f.captures.is_empty()
+        && !f.name.starts_with("std/")
+}
+
 /// Per definition, whether it is loose; `scans` says what each calls by name and uses as a value.
 pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan]) -> Vec<bool> {
     let defs = hir.all_defs();
@@ -30,21 +39,13 @@ pub(super) fn of_program(hir: Whole<'_>, scans: &[Scan]) -> Vec<bool> {
         DecoratorTarget::Def(d) | DecoratorTarget::Param(d, _) => Some(*d),
         DecoratorTarget::Field(..) => None,
     }));
-    let by_name = |d: DefId, f: &hir::FnDef| {
-        !f.is_async
-            && !f.is_generator
-            && f.self_ty.is_none()
-            && f.captures.is_empty()
-            && !f.name.starts_with("std/")
-            && called.contains(&d)
-            && !used.contains(&d)
-    };
+    let by_name = |d: DefId| scans[d.0 as usize].named && called.contains(&d) && !used.contains(&d);
     let mut loose = vec![false; defs.len()];
     let mut work = vec![];
     for (i, def) in defs.iter().enumerate() {
         let d = DefId(i as u32);
         let once = entry == Some(d) && !used.contains(&d);
-        if !matches!(def, Def::Fn(f) if once || by_name(d, f)) {
+        if !matches!(def, Def::Fn(_) if once || by_name(d)) {
             loose[i] = true;
             work.push(i);
         }
