@@ -1,0 +1,70 @@
+// velt/lang/hooks (internal): the scanner's looks at a value's text that are no container of its own
+// (inspect_layout_parse.velt): a byte, a quoted string or a bracketed atom skipped, and whether a
+// container is a custom inspect's object.
+
+import { Layout } from "velt/lang/hooks/inspect_layout_container";
+import { plainRun } from "velt/lang/hooks/inspect_layout_width";
+import { addressLoad } from "velt/lang/intrinsics";
+
+/** Byte `k` of the text (below `end`). */
+export function byte(l: Layout, k: u64): u8 {
+  // SAFETY: `data` is the address of the text's bytes, alive and unchanged while the scanner
+  // runs (`parseLayout`), and `k` is below its end.
+  return unsafe { addressLoad<u8>(l.data + (k as usize)) };
+}
+
+/**
+ * Is the container a custom inspect's object, its `Name ` before the brace (`Headers {`)? Node
+ * formats the object after the name by itself, where only the brace counts. A typed array's
+ * `Name(n) ` before the bracket is the text Node starts the array with.
+ */
+export function isOwnFormat(l: Layout, open: u64, openEnd: u64): bool {
+  const braceAt = openEnd - 1;
+  const words = byte(l, braceAt) == 0x5b ? 0 : (l.atoms.length as u64);
+  for (let j: u64 = 0; j + 1 < words; j += 2) {
+    if (l.atoms[j + 1] == braceAt && l.atoms[j] >= open) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Skips the quoted string at `l.i` (a backslash escapes the next byte); false if open. */
+export function skipQuoted(l: Layout): bool {
+  const quote = byte(l, l.i);
+  let j = l.i + 1;
+  while (true) {
+    j = plainRun(l.data as u64, j, l.end, quote);
+    if (j >= l.end) {
+      return false;
+    }
+    const c = byte(l, j);
+    if (c == 0x5c) {
+      j += 2;
+    } else if (c == quote) {
+      break;
+    } else {
+      j += 1;
+    }
+  }
+  l.i = j + 1;
+  return true;
+}
+
+/** Skips the bracketed atom at `l.i` (`[Circular *1]`), nested brackets included. */
+export function skipBracketed(l: Layout): bool {
+  let depth: u64 = 0;
+  for (let j = l.i; j < l.end; j++) {
+    const c = byte(l, j);
+    if (c == 0x5b) {
+      depth += 1;
+    } else if (c == 0x5d) {
+      depth -= 1;
+      if (depth == 0) {
+        l.i = j + 1;
+        return true;
+      }
+    }
+  }
+  return false;
+}

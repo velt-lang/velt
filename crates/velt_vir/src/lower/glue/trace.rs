@@ -106,7 +106,7 @@ impl FnLower<'_, '_> {
     /// The fields of the object at `o`, of exactly the class `ty` (its trace glue, or its
     /// table's `Glue::ObjTrace`).
     pub(super) fn trace_class_fields(&mut self, o: &Place, ty: TyId, tv: (vir::Local, vir::Local)) {
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             // A weak field is no edge (weak_fields.rs).
             if self.refers(t) && self.cx.weak_field(ty, i as u32).is_none() {
@@ -153,8 +153,11 @@ impl FnLower<'_, '_> {
                 self.switch_to(done);
             }
             TyKind::Adt(..) if self.cx.is_class(ty) => self.trace_uncounted(place, ty, tv),
-            // A dynamic value when `object` is weakly held (issue #926): its descriptor says.
-            TyKind::Dyn(..) if self.cx.is_dynamic(ty) && self.cx.weak_object() => {
+            // A dynamic value when `object` is weakly held (issue #926) or may be on a cycle a
+            // collection walks: its descriptor says.
+            TyKind::Dyn(..)
+                if self.cx.is_dynamic(ty) && (self.cx.weak_object() || self.cx.traces_any()) =>
+            {
                 self.trace_dyn(place, tv, false);
             }
             // An interface value whose tables keep `any` tables (weak_object.rs).
@@ -202,7 +205,7 @@ impl FnLower<'_, '_> {
         self.when(nn, done);
         let o = Place::local(obj);
         if self.cx.traceable(ty) {
-            let tys = self.cx.adt_field_tys(ty);
+            let tys = self.cx.part_types(ty);
             for (i, t) in tys.into_iter().enumerate() {
                 if self.refers(t) {
                     let fp = self.field_place(&o, ty, i as u32);
@@ -251,7 +254,10 @@ impl FnLower<'_, '_> {
             }
             let (p, tf) = match self.cx.proxiable(c) {
                 true => self.trace_proxiable(p, c),
-                false => (p, self.trace_fn(c)),
+                false => {
+                    let tf = self.visit_glue(p.clone(), c);
+                    (p, tf)
+                }
             };
             self.call_visit(tv, p, tf);
             self.goto(done);
@@ -344,7 +350,7 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);
-            let tf = self.trace_fn(c);
+            let tf = self.visit_glue(data.clone(), c);
             self.call_visit(tv, data.clone(), tf);
             self.goto(done);
             self.switch_to(no);
@@ -368,8 +374,8 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(tf), Rvalue::Use(pf));
         self.goto(join);
         self.switch_to(hot);
-        self.assign(Place::local(obj), Rvalue::Use(p));
-        let f = self.trace_fn(c);
+        self.assign(Place::local(obj), Rvalue::Use(p.clone()));
+        let f = self.visit_glue(p, c);
         self.assign(Place::local(tf), Rvalue::Use(f));
         self.goto(join);
         self.switch_to(join);

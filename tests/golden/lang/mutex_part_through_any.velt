@@ -1,0 +1,36 @@
+// A part of the value a `Mutex` holds, written into a member of an `any` from outside, by the
+// callback itself or by a function it calls, is a copy: a later change under the lock doesn't show
+// (#6833). Numbers and texts taken out are what they were.
+class Part {
+  n = 1;
+  name = "a part";
+}
+
+class Store {
+  part = new Part();
+}
+
+function byKey(e: any, k: string, v: any): void {
+  e[k] = v;
+}
+function byName(e: any, v: Part): void {
+  e.b = v;
+}
+
+function main() {
+  const lk = new Mutex(new Store());
+  const held: any = { a: null, b: null, c: null, count: 0, name: "" };
+  lk.with((s) => {
+    byKey(held, ["", "a"].join(""), s.part);
+    byName(held, s.part);
+    held.c = s.part;
+    byKey(held, "count", s.part.n);
+    held.name = s.part.name;
+  });
+  lk.with((s) => {
+    s.part.n = 9;
+    s.part.name = "changed";
+  });
+  console.log(held.a.n, held.b.n, held.c.n, held.count, held.name);
+}
+main();

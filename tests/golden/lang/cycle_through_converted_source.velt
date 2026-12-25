@@ -1,0 +1,44 @@
+// check: no leaks
+// An object converted from `any` keeps the object it was converted from (#5360), so a source that
+// leads to what holds the converted object is on a cycle with it: the collector frees it (#3119).
+// A cast may also make a view of the source, which holds it as an `any`. (A source that is a class
+// instance: cycle_dispose_through_any.)
+// The count of disposes shows it on targets without a leak check too. Node runs no dispose at a
+// collection: there is no Node twin.
+type Part = { a: number };
+type Source = { a: number; owner: Owner };
+
+let gone = 0;
+
+class Owner {
+  part: Part | null = null;
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+function pass(v: any): any {
+  return v;
+}
+
+function ring(i: number): number {
+  const o = new Owner();
+  const s: Source = { a: i % 2, owner: o };
+  o.part = pass(s) as Part;
+  return o.part!.a;
+}
+
+function main() {
+  // One that is held keeps its source and all it leads to.
+  const held = new Owner();
+  const s: Source = { a: 7, owner: new Owner() };
+  held.part = pass(s) as Part;
+  let sum = 0;
+  for (let i = 0; i < 20_000; i++) {
+    sum += ring(i);
+  }
+  console.log(sum, gone >= 8000, gone <= 20_000);
+  console.log(JSON.stringify(Object.keys(held.part as any)), (held.part as any).owner.part);
+}
+
+main();

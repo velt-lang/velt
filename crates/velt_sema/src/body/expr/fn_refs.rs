@@ -118,10 +118,12 @@ impl FnCx<'_, '_> {
         }
         // One that gives back a wrapper of what it is given (`p.then(limited)`, #6841).
         let functions = |t: &TyId| matches!(self.cx.ty.kind(*t), TyKind::FnPtr { .. });
-        let args = match args.iter().any(functions) {
+        let args: Vec<TyId> = match args.iter().any(functions) {
             true => {
                 let c = self.fn_callable(d, name.to_string(), span);
-                self.wrapper_errors(&c, args, span)
+                let mut wrapped: Vec<Option<TyId>> = args.into_iter().map(Some).collect();
+                self.wrapper_errors(&c, &mut wrapped, span);
+                wrapped.into_iter().flatten().collect()
             }
             false => args,
         };

@@ -13,17 +13,22 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::handles::is_handle;
+use super::links::{link_of, Link};
 use super::read_parts::read_part;
-use super::regions::{crosses, holds_shared, pat_locals, Regions, IN, OUT};
+use super::regions::{crosses, holds_shared, Regions, IN, OUT};
 use super::stored_parts::stored_parts;
 use super::summary::{call_flows, outer_mode, Summaries};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
+use crate::fresh_returns::fresh_value;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, Stmt, StmtKind as S,
     TyKind, UseMode,
 };
 use crate::visit::{self, VisitMut};
+
+mod into;
+pub(super) use into::grow;
 
 /// One pass over body `f` (of `def`): grow the regions (`rewrite: false`, repeated to a
 /// fixpoint), or insert the transfers (`rewrite: true`, once, with the final regions).
@@ -118,15 +123,6 @@ impl Stores<'_, '_, '_, '_> {
         self.r.mentions(self.cx, self.def, e)
     }
 
-    /// Bind the locals of `p` to what `b` reaches.
-    fn bind(&mut self, p: &Pat, b: u8) {
-        let mut ls = vec![];
-        pat_locals(p, &mut ls);
-        for l in ls {
-            self.r.add(self.def, l, b);
-        }
-    }
-
     /// What a store into `place` reaches: its root local's regions, or (a place in a call's
     /// result) what the place expression mentions.
     fn dest(&mut self, place: &Expr) -> (Option<LocalId>, u8) {
@@ -153,6 +149,21 @@ impl Stores<'_, '_, '_, '_> {
         if rebind || dest == 0 || !crosses(dest, b) {
             if let (false, Some(root)) = (self.rewrite, root) {
                 self.r.add(self.def, root, b);
+            }
+            if !self.rewrite {
+                match (&place.kind, rebind) {
+                    (E::Local(l, _), true) => {
+                        let to = self.sources(value);
+                        self.r.relate(self.def, *l, link_of(value), self.def, &to);
+                    }
+                    // Into the object the place is a field or an element of.
+                    (E::Field { base, .. } | E::Index { base, .. }, _) => {
+                        let base = (**base).clone();
+                        let value = value.clone();
+                        self.stored(&base, true, &value, b);
+                    }
+                    _ => {}
+                }
             }
         } else if self.rewrite {
             let span = value.span;
@@ -181,8 +192,16 @@ impl Stores<'_, '_, '_, '_> {
                 if let E::Closure(n) = a.kind {
                     let others = bits.iter().enumerate().filter(|(j, _)| *j != i);
                     let b = others.fold(0, |b, (_, x)| b | x);
-                    for p in self.r.params.get(&n).cloned().unwrap_or_default() {
+                    let params = self.r.params.get(&n).cloned().unwrap_or_default();
+                    let mut to = vec![];
+                    for (j, x) in args.iter().enumerate() {
+                        if j != i && !matches!(x.kind, E::Closure(_)) {
+                            to.extend(self.sources(x));
+                        }
+                    }
+                    for p in params {
                         self.r.add(n, p, b);
+                        self.r.relate(n, p, Link::Part, self.def, &to);
                     }
                 }
             }
@@ -232,6 +251,9 @@ impl Stores<'_, '_, '_, '_> {
                 // given both sides.
                 let dest = b.map_or(fn_bits, |b| self.mentions(&args[b]));
                 let cross = crosses(dest, bits[a]) && !self.r.resolved.contains(&at);
+                if !self.rewrite && !cross {
+                    self.kept_by(b.map(|b| &args[b]), callee, (&args[a], bits[a]));
+                }
                 if cross && self.rewrite && done.insert(a) {
                     let kind = Cross::Opaque;
                     self.unfixable.push(Unfixable { span, kind });
@@ -245,6 +267,16 @@ impl Stores<'_, '_, '_, '_> {
                 Some(b) => self.dest(&args[b]),
                 None => continue,
             };
+            if let (false, Some(b), false) = (self.rewrite, b, crosses(dest, bits[a])) {
+                // A builtin or std's method keeps what it is given in the object itself.
+                let own = match callee {
+                    Callee::Def(g, _) => self.cx.scopes[self.cx.fn_info(*g).module].is_std,
+                    Callee::Intrinsic(_) => true,
+                    _ => false,
+                };
+                let (place, value) = (args[b].clone(), args[a].clone());
+                self.stored(&place, own, &value, bits[a]);
+            }
             if dest == 0 {
                 if let (false, Some(root)) = (self.rewrite, root) {
                     self.r.add(self.def, root, bits[a]);
@@ -658,16 +690,22 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
                 if is_call_result(x) {
                     self.r.call_locals.insert((self.def, *local));
                 }
+                let link = match link_of(x) {
+                    Link::Part if !is_place(x) && fresh_value(self.cx, x) => Link::Holds,
+                    link => link,
+                };
+                let to = self.sources(x);
+                self.r.relate(self.def, *local, link, self.def, &to);
                 let b = self.mentions(init);
                 self.r.add(self.def, *local, b);
             }
             S::LetPat { pat, init } => {
                 let b = self.mentions(init);
-                self.bind(pat, b);
+                self.bind(pat, b, init);
             }
             S::ForOf { binding, iter, .. } => {
                 let b = self.mentions(iter);
-                self.bind(binding, b);
+                self.bind(binding, b, iter);
             }
             S::Try {
                 body,
@@ -709,9 +747,10 @@ impl VisitMut for Stores<'_, '_, '_, '_> {
             }
             E::Match { scrutinee, arms } if !self.rewrite => {
                 let b = self.mentions(scrutinee);
+                let of = (**scrutinee).clone();
                 let pats: Vec<Pat> = arms.iter().map(|a| a.pat.clone()).collect();
                 for p in &pats {
-                    self.bind(p, b);
+                    self.bind(p, b, &of);
                 }
             }
             _ => {}

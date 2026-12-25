@@ -1,0 +1,88 @@
+// What an async wrapper throws of its own is caught where its promise is awaited, as what the
+// wrapped function throws is (#6916).
+const fetchIt = async (n: number): Promise<number> => {
+  await null;
+  if (n === 3) {
+    throw new TypeError("three");
+  }
+  return n + 1;
+};
+
+function check(n: number): number {
+  if (n > 5) {
+    throw new RangeError("big " + n);
+  }
+  return n;
+}
+
+function limited<T extends (...a: any[]) => any>(f: T): T {
+  return (async (...a: any[]) => check(await f(...a))) as T;
+}
+
+function chained<T extends (...a: any[]) => any>(f: T): T {
+  return ((...a: any[]) => f(...a).then(check)) as T;
+}
+
+function retried<T extends (...a: any[]) => Promise<any>>(f: T, times: number): T {
+  return (async (...a: any[]) => {
+    for (let i = 1;; i++) {
+      try {
+        return await f(...a);
+      } catch (e) {
+        if (i === times) {
+          throw new RangeError("gave up: " + String(e));
+        }
+      }
+    }
+  }) as T;
+}
+
+function handed<T>(f: T, call: (f: T, n: number) => Promise<number>): T {
+  return (async (n: number) => check(await call(f, n))) as T;
+}
+
+async function show(name: string, g: (n: number) => Promise<number>): Promise<void> {
+  for (const n of [1, 3, 9]) {
+    try {
+      console.log(name, await g(n));
+    } catch (e) {
+      console.log(name, e instanceof RangeError, String(e));
+    }
+  }
+}
+
+await show("limited", limited(fetchIt));
+await show("twice", limited(limited(fetchIt)));
+await show("chained", chained(fetchIt));
+await show("retried", retried(fetchIt, 2));
+await show("handed", handed(fetchIt, (f, n) => f(n)));
+
+const direct = limited(fetchIt);
+for (const n of [3, 9]) {
+  try {
+    console.log(await direct(n));
+  } catch (e) {
+    console.log("direct", String(e));
+  }
+}
+const settled = await Promise.allSettled([direct(1), direct(9)]);
+console.log(settled.map((x) => x.status).join());
+await direct(9).catch((e) => console.log("later", String(e)));
+
+// A callback that is one of two arrows takes the wrapped function too.
+function inc(n: number): number {
+  return n + 1;
+}
+
+function after<T>(f: T, call: (f: T, n: number) => number): T {
+  return ((n: number) => check(call(f, n))) as T;
+}
+
+const either = after(inc, inc(0) > 0 ? (f, n) => f(n) : (f, n) => f(n) + 100);
+for (const n of [1, 9]) {
+  try {
+    console.log("either", either(n));
+  } catch (e) {
+    console.log("either", String(e));
+  }
+}

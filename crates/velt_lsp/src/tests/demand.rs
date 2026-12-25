@@ -177,7 +177,10 @@ fn command_line_linking(
             run: &serve,
             kept: &kept,
             prebuilt: linked.then_some(&prebuilt_shortest as &(dyn Fn(usize) -> bool + Sync)),
+            entries: None,
+            entry_facts: None,
             known: None,
+            same: None,
         }),
     );
     let (_, _, _, served) = shared.into_inner().unwrap();

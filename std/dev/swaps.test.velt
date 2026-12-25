@@ -1,0 +1,24 @@
+// velt/dev (tests): the word of hot swaps in a program that `velt dev` doesn't run. What a swap does
+// is tests/reload/told_of_swaps.
+import { describe, expect, it } from "velt/test";
+import { onSwap, swaps } from "velt/dev";
+
+const CALLS = new Atomic<u32>(0);
+
+function called(): void {
+  CALLS.add(1);
+}
+
+describe("velt/dev swaps", () => {
+  it("counts none and calls nothing without velt dev", () => {
+    expect(swaps()).toBe(0);
+    const off = onSwap(called);
+    onSwap(() => {
+      CALLS.add(1);
+    });
+    off();
+    off();
+    expect(swaps()).toBe(0);
+    expect(CALLS.load()).toBe(0);
+  });
+});

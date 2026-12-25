@@ -2,7 +2,6 @@
 //! functions to build ([`Work`] → [`FuncId`], each built exactly once, in request order).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::VecDeque;
 
 use velt_sema::hir::{self, DefId};
 
@@ -13,8 +12,10 @@ use super::rt::Rt;
 use super::whole::Whole;
 use super::work_defs::work_def;
 use super::{ice, Cx, Work};
-use crate::vir::Ty;
-use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
+use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId, Ty};
+
+/// Before a position's text in `Cx::str_objects`, apart from an ordinary string of that text.
+const POSITION: char = '\u{0}';
 
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
@@ -38,6 +39,8 @@ impl<'h> Cx<'h> {
             any_call_unions: std::cell::OnceCell::new(),
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
+            executor_object: false,
+            entries: false,
             heap_hooks: false,
             heap_checks: false,
             target: String::new(),
@@ -61,6 +64,7 @@ impl<'h> Cx<'h> {
             may_sketch: false,
             sketched: 0,
             cycle_facts: false,
+            proxy_loaded: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],
             versioned: 0,
@@ -106,10 +110,11 @@ impl<'h> Cx<'h> {
             prelude_type_error: None,
             tla_mark: None,
             static_map: FxHashMap::default(),
+            undefined_unions: None,
             tables: FxHashMap::default(),
             funcs: vec![],
             work_map: FxHashMap::default(),
-            queue: VecDeque::new(),
+            queue: Default::default(),
             iface_glues: vec![],
             fn_tables: vec![],
             unique_params: vec![],
@@ -131,6 +136,8 @@ impl<'h> Cx<'h> {
             dispose_types: FxHashMap::default(),
             known_calls: None,
             callee_stores: FxHashMap::default(),
+            plain_returns: FxHashMap::default(),
+            literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
@@ -180,12 +187,18 @@ impl<'h> Cx<'h> {
     /// `lower_program`). Everything else (callees, generic instances, glue, thunks, vtables) is
     /// queued on demand by `func`, so unused functions are never lowered.
     pub(super) fn seed_functions(&mut self) {
+        for fact in self.hir.entry_facts() {
+            self.note_std_use(fact);
+        }
         // An async main is reached through its poll function (entry.rs), not its constructor.
         match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
             Some(e) => self.func(Work::Fn(e, vec![])),
             None => return,
         };
+        if self.entries {
+            self.seed_entries();
+        }
     }
 
     pub(super) fn finish(mut self) -> vir::Program {
@@ -233,8 +246,7 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// The function built for `work`; queued for building on first request.
-    /// The function for `work`, whose address may be taken: it may run in any mode.
+    /// The function for `work` (queued for building on first request), whose address may be taken: it may run in any mode.
     pub(super) fn func(&mut self, work: Work) -> FuncId {
         self.func_in(work, super::LkMode::Checked)
     }
@@ -246,8 +258,7 @@ impl<'h> Cx<'h> {
     }
 
     /// The function for `read` callback literal `work` that code outside read mode calls
-    /// (`Work::ReadOwn`).
-    /// With `deep`, the literal is in a `Work::Deferred` instance (`FnLower::own_deep`).
+    /// (`Work::ReadOwn`). With `deep`, the literal is in a `Work::Deferred` instance (`FnLower::own_deep`).
     pub(super) fn func_read_own(&mut self, work: Work, deep: bool) -> FuncId {
         let work = match deep {
             true => Work::Deferred(Box::new(work)),
@@ -272,6 +283,7 @@ impl<'h> Cx<'h> {
 
     fn find_func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         use super::LkMode as M;
+        let work = self.one_for_functions(work);
         // At a placeholder type inside a shared instance: a dictionary entry (shape/).
         if let Some(id) = self.shape_work(&work, mode) {
             return id;
@@ -668,6 +680,29 @@ impl<'h> Cx<'h> {
             ..Default::default()
         });
         self.str_objects.insert(s.to_string(), id);
+        id
+    }
+
+    /// The string object of `s`, a text that says where in the source something is
+    /// (`StaticData::position`). Memoized apart from other strings of that text.
+    pub(super) fn position_object(&mut self, s: &str) -> StaticId {
+        let key = format!("{POSITION}{s}");
+        if let Some(&id) = self.str_objects.get(&key) {
+            return id;
+        }
+        let text = self.static_bytes(s.as_bytes().to_vec(), 1);
+        let mut object = vec![0u8; 24];
+        object[8..16].copy_from_slice(&super::strings::str_w1(s).to_le_bytes());
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes: object,
+            align: 8,
+            relocs: vec![(0, vir::Const::Static(text))],
+            address_free: true,
+            position: true,
+            ..Default::default()
+        });
+        self.str_objects.insert(key, id);
         id
     }
 }

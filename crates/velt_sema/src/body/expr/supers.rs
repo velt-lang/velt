@@ -219,6 +219,9 @@ impl FnCx<'_, '_> {
     /// `super.prop` of an accessor: the base class's getter, called directly. `None` where the
     /// base class has no getter of the name.
     pub(super) fn super_property(&mut self, prop: &ast::Ident, span: Span) -> Option<hir::Expr> {
+        if self.static_this.is_some() {
+            return self.super_static_read(prop, span);
+        }
         self.base_getter(&prop.name)?;
         Some(self.super_method_call(prop, &[], None, span))
     }
@@ -242,9 +245,20 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        let Some(f) = self.super_property(prop, span) else {
-            return self.super_method_call(prop, args, exp, span);
-        };
+        match self.super_property(prop, span) {
+            Some(f) => self.getter_called(f, prop, args, span),
+            None => self.super_method_call(prop, args, exp, span),
+        }
+    }
+
+    /// A call of `f`, the value of the getter `prop`.
+    pub(super) fn getter_called(
+        &mut self,
+        f: hir::Expr,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> hir::Expr {
         if self.callable_value(f.ty) || self.cx.ty.is_bottom(f.ty) {
             return self.call_value(f, args, span);
         }

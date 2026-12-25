@@ -1,0 +1,7 @@
+caught the number written through `any` doesn't fit the type i32 ok 3 caught the value is not an U (it is a boolean) [ 'a', 3, 'b' ]
+caught the value is not a number (it is a string) ok 3 caught the value is not a number (it is undefined) [ 1, null, 4 ]
+caught the value is not a "l" | "r" (it is a string) ok 2 [ 'l', 'r' ]
+caught the value is not a P (it is a number) ok 2 1 2 5
+caught the value is not a number[] (it is a string) ok 2 [ [ 1 ], [ 3 ] ]
+caught the number written through `any` doesn't fit the type i32 caught the value is not a number (it is a string) ok 2 [ 1, 7 ]
+caught the value is not a (arg0: number) => number (it is a number) ok 2 2

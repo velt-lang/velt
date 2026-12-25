@@ -1,5 +1,7 @@
-//! The functions in object literals whose callers leave out a parameter written with only a default
-//! (`const tools = { tag(x: number, s = "z") { … } }; tools.tag(1)`). TypeScript types that
+//! The functions whose callers leave out a parameter written with only a default, where no type says
+//! what the parameters are: in an object literal (`const tools = { tag(x: number, s = "z") { … } };
+//! tools.tag(1)`), a class's field, an array, or given for a type parameter (`wrap((s: string, t =
+//! "d") => …)("a")`). TypeScript types that
 //! parameter `s?: string`; with it a `string | undefined`, the function no longer is a `(x: number,
 //! s: string) => …`, which the program may use it as. So it is a `string` until the program needs the
 //! other: each such function is noted ([`Ctx::defaults_left_out`]), and so is each call and each
@@ -18,14 +20,14 @@ use crate::hir::{TyId, TyKind};
 pub(crate) struct LeftOut {
     /// The functions whose defaulted parameters may be left out.
     pub(super) taken: Vec<Span>,
-    candidates: Vec<Candidate>,
+    pub(crate) candidates: Vec<Candidate>,
     asked: Vec<Ask>,
 }
 
 /// A function whose parameters from `first` on may all be left out.
 #[derive(Clone)]
-struct Candidate {
-    at: Span,
+pub(crate) struct Candidate {
+    pub(crate) at: Span,
     params: usize,
     first: usize,
 }

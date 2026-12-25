@@ -153,7 +153,10 @@ pub(crate) fn load(
     scope: &CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
     let before = (sess.diagnostics.len(), sess.sm.files().count());
-    let load = super::load_options(sess.generator_build, opts, scope);
+    let mut load = super::load_options(sess.generator_build, opts, scope);
+    // `velt dev`: a check kept for the next save leaves room for its edits; a warm reload that
+    // loads the program again fits its files into the room the kept check has.
+    load.edit_room = (sess.edit_room.take()).or_else(|| sess.keep_check.then(Default::default));
     let diags = &mut sess.diagnostics;
     let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
         .map_err(BuildError::Failed)?;
@@ -184,8 +187,11 @@ pub(crate) fn load(
     sess.sm.truncate(before.1);
     let all = with_all_std(scope.clone(), opts)?;
     let load = super::load_options(sess.generator_build, opts, &all);
-    velt_loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
-        .map_err(BuildError::Failed)
+    let all = velt_loader::load_program(&mut sess.sm, &opts.input, load, &mut sess.diagnostics)
+        .map_err(BuildError::Failed)?;
+    // What the program's own load left out, its generated code doesn't see here either.
+    let later = loaded.later;
+    Ok(velt_loader::Loaded { later, ..all })
 }
 
 /// With [`CheckScope::std_stubs`], a stub for every module of std's unit on disk for this

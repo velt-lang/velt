@@ -1,0 +1,10 @@
+null_element_views.velt:5:44: error: mismatched types
+null_element_views.velt:7:53: error: mismatched types
+null_element_views.velt:12:44: error: mismatched types
+null_element_views.velt:9:10: error: mismatched types
+  = note: an element may be `null`, where only `undefined` is expected: add `| null` to the element type, or copy it with `[...(…)].map((x) => x ?? undefined)`
+  = note: an element may be `undefined`, where only `null` is expected: add `| undefined` to the element type, or copy it with `[...x].map((x) => x ?? null)`
+  = note: expected readonly (f64 | null)[], found [f64 | undefined]
+  = note: expected readonly (f64 | undefined)[], found [string | null, f64]
+  = note: expected readonly (string | f64 | undefined)[], found [string | null, f64]
+  = note: expected readonly (string | undefined)[], found (string | null)[]

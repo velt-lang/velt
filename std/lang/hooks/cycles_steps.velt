@@ -13,7 +13,7 @@
 // slots move only in the first pass):
 // - COMPACT moves the objects down over emptied slots and notes each one's count;
 // - SUBTRACT takes off the references from other objects of the set (an object in no set that one
-//   reaches joins it, as in cycles_collect.velt);
+//   reaches joins it, as in cycles_collect.velt), also through blocks (cycles_blocks.velt);
 // - MARK marks what still has references, and what that reaches, as live;
 // - PICK makes a list of the rest, the candidates;
 // - LINK joins the candidates that refer to each other into groups;
@@ -23,10 +23,15 @@
 // object that joined since (it takes no part), `ONE` plus the references left, `GROUPED` plus the
 // candidate's index, or `REFS_LIVE`. A collection of the whole set, or its end, gives the search up
 // (cycles_roots.velt `dropRun`).
+//
+// The program may free a block between two steps, and another may take its address, so the
+// search never reads a block from its table of them: each is traced in the step that met it at an
+// object. A wrong entry only makes a wrong guess.
 
 import { addressCall3, fnAddress } from "velt/lang/intrinsics";
 import { alloc, ld, ld64, st, vat, vecPop, vlen, vpush, vset } from "./weak_mem";
-import { D_TRACE, descOf } from "./cycles_table";
+import { BLOCK, D_TRACE, descOf, sortTable } from "./cycles_table";
+import { blockGroup, blockHeld, blockLess, dropBlocks, traceBlocks } from "./cycles_blocks";
 import { group, visitMark } from "./cycles_group";
 import { noteCollection } from "./cycles_stats";
 import { CH_BIAS, CH_END } from "./cycles_slots";
@@ -35,6 +40,7 @@ import {
   NEW,
   ONE,
   R_AT,
+  R_BLOCKS,
   R_CANDIDATES,
   R_CHUNK,
   R_FREED,
@@ -91,6 +97,7 @@ export function step(set: usize, always: bool): bool {
 }
 
 function begin(set: usize): usize {
+  sortTable();
   const r = alloc(RUN);
   st(r + R_SET, set);
   st(r + R_JOINS, ts.joins(set));
@@ -121,7 +128,7 @@ function advance(set: usize, r: usize): bool {
   }
   for (let k: usize = 0; k < BATCH; k++) {
     if (phase === MARK && vlen(ld(r + R_STACK)) !== 0) {
-      trace(r, vecPop(r + R_STACK), fnAddress(visitMark));
+      trace(r, vecPop(r + R_STACK), fnAddress(visitMark), fnAddress(visitMark));
       continue;
     }
     const s = next(set, r);
@@ -163,11 +170,14 @@ function look(r: usize, s: usize, phase: usize): void {
     return;
   }
   if (phase === SUBTRACT) {
-    trace(r, s, fnAddress(visitSubtract));
+    trace(r, s, fnAddress(visitSubtract), fnAddress(visitSubtract));
   } else if (phase === MARK) {
     if (v !== ONE) {
       ts.setSlotRefs(s, ts.REFS_LIVE);
       st(r + R_STACK, vpush(ld(r + R_STACK), s));
+    } else if (ld(r + R_BLOCKS) !== 0) {
+      // A block it holds that is referenced from outside: what that leads to is live.
+      trace(r, s, fnAddress(visitHeld), fnAddress(visitMark));
     }
   } else {
     const i = vlen(ld(r + R_CANDIDATES));
@@ -208,8 +218,11 @@ function endPass(set: usize, r: usize, phase: usize): void {
   }
 }
 
-/** Runs the trace glue of slot `s`'s object, if it still has one, with `visit` and the search. */
-function trace(r: usize, s: usize, visit: usize): void {
+/**
+ * Runs the trace glue of slot `s`'s object, if it still has one, with `visit` and the search, and
+ * then that of the blocks this met, with `inner`.
+ */
+function trace(r: usize, s: usize, visit: usize, inner: usize): void {
   if (ts.slotObject(s) === 0) {
     return;
   }
@@ -219,6 +232,14 @@ function trace(r: usize, s: usize, visit: usize): void {
     unsafe {
       addressCall3(t, ts.slotObject(s), visit, r);
     }
+    traceBlocks(r + R_BLOCKS, inner, r);
+  }
+}
+
+/** MARK: is `child`, which an object without references left refers to, a block that has some? */
+function visitHeld(ctx: u64, child: u64, t: u64): void {
+  if (child !== 0 && descOf(t as usize) === BLOCK) {
+    blockHeld((ctx as usize) + R_BLOCKS, child as usize);
   }
 }
 
@@ -233,6 +254,10 @@ function visitSubtract(ctx: u64, child: u64, t: u64): void {
   }
   const r = ctx as usize;
   const o = child as usize;
+  if (d === BLOCK) {
+    blockLess(r + R_BLOCKS, o, t as usize);
+    return;
+  }
   const set = ld(r + R_SET);
   if (ts.numberOf(o) === 0) {
     const s = ts.add(set, o, d);
@@ -275,20 +300,26 @@ function link(r: usize): void {
   for (let k: usize = 0; k < BATCH; k++) {
     const i = ld(r + R_AT);
     if (i === n) {
+      dropBlocks(r + R_BLOCKS);
       st(r + R_AT, 0);
       st(r + R_PHASE, GROUPS);
       return;
     }
-    trace(r, vat(all, i), fnAddress(visitLink));
+    trace(r, vat(all, i), fnAddress(visitLink), fnAddress(visitLink));
     st(r + R_AT, i + 1);
   }
 }
 
 function visitLink(ctx: u64, child: u64, t: u64): void {
-  if (child === 0 || descOf(t as usize) === 0) {
+  const d = child === 0 ? 0 : descOf(t as usize);
+  if (d === 0) {
     return;
   }
   const r = ctx as usize;
+  if (d === BLOCK) {
+    join(r, blockGroup(r + R_BLOCKS, child as usize, ld(r + R_AT)));
+    return;
+  }
   const n = ts.numberOf(child as usize);
   if (n === 0) {
     return;
@@ -301,9 +332,14 @@ function visitLink(ctx: u64, child: u64, t: u64): void {
   if (v < GROUPED || v >= ts.REFS_DEAD) {
     return;
   }
+  join(r, v - GROUPED);
+}
+
+/** The groups of the candidate at the cursor and of candidate `i` are one. */
+function join(r: usize, i: usize): void {
   const links = ld(r + R_LINKS);
   const a = rootOf(links, ld(r + R_AT));
-  const b = rootOf(links, v - GROUPED);
+  const b = rootOf(links, i);
   if (a !== b) {
     // Two rings with their first members' next ones exchanged are one ring.
     const after = vat(links, a * 2 + 1);

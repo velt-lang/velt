@@ -1,0 +1,34 @@
+// A function type within a written type (`() => () => number`) takes the errors of a wrapper that a
+// call gives back, also where no function holds a converting one: a module's constant, a field, a
+// static field, beside a field without a written type.
+import { constant, lift } from "./_wrapper_written/wrap";
+
+function named(): number {
+  return 2;
+}
+
+class Kept {
+  written: () => () => number = lift(() => 3);
+  inferred = lift(() => 4);
+  byName: () => () => number = lift(named);
+  explicit: () => () => number = lift<() => number>(() => 5);
+  static shared: () => () => number = lift(() => 6);
+}
+
+function show(name: string, f: () => () => number): void {
+  for (let i = 0; i < 2; i++) {
+    try {
+      console.log(name, f()());
+    } catch (e) {
+      console.log(name, e instanceof RangeError, String(e));
+    }
+  }
+}
+
+const k = new Kept();
+show("constant", constant);
+show("written", k.written);
+show("inferred", k.inferred);
+show("byName", k.byName);
+show("explicit", k.explicit);
+show("shared", Kept.shared);

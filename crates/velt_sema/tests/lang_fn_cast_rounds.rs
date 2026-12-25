@@ -13,5 +13,5 @@ fn a_cast_function_that_throws_starts_nothing_over() {
     let src = include_str!("../../../tests/golden/lang/fn_cast_proxy_throws.velt");
     let before = velt_sema::check_rounds();
     ok_src(src);
-    assert_eq!(velt_sema::check_rounds() - before, 4);
+    assert_eq!(velt_sema::check_rounds() - before, 3);
 }

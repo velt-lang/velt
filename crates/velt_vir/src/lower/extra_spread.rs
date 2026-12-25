@@ -11,7 +11,9 @@
 use velt_sema::hir::{self, spread_lit::SpreadLit, TyId, TyKind};
 use velt_sema::key_order::{claimable, plan_parts, PlanPart, STEP_INDEX, STEP_SOME};
 
+use super::any::{TAG_NULL, TAG_UNDEFINED};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
+use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
@@ -289,6 +291,66 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// `SpreadExtra(r, x)`: the record `r` gets the keys of the object `x`, whose fields it is given
+    /// next, where `x` has some its type lacks. No code for a type whose objects never do.
+    pub(super) fn spread_into_record(&mut self, r: &hir::Expr, x: &hir::Expr) -> Operand {
+        let t = self.sub(x.ty);
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return super::unit();
+        };
+        if self.cx.extras_slot(t).is_none() {
+            return super::unit();
+        }
+        let record = self.expr(r);
+        let at = self.place_expr(x);
+        if self.dead() {
+            return super::unit();
+        }
+        let done = self.new_block();
+        // A proxy or a view has no hidden field.
+        if let Some(tagged) = self.stands_for(&at, t) {
+            let plain = self.new_block();
+            self.branch(tagged, done, plain);
+            self.switch_to(plain);
+        }
+        if let Some(slot) = self.extras_place(&at, t) {
+            self.extras_boxed(&slot);
+            let from = Operand::Copy(Place::local(
+                self.copy_to_temp(Operand::Copy(slot), Ty::Ptr),
+            ));
+            let some = Rvalue::Binary(BinOp::Ne, from.clone(), cint(0, Ty::Ptr));
+            let some = self.rvalue_temp(Ty::Bool, some);
+            let take = self.new_block();
+            self.branch(some, take, done);
+            self.switch_to(take);
+            // As in glue: what is made here is dropped here.
+            self.push_scope(ScopeKind::Block);
+            let str_ = self.cx.str_ty();
+            let sa = self.cx.intern(TyKind::Array(str_));
+            let have = self.field_keys(None, &at, t, d, 0);
+            let own = self.own_names(t);
+            let [o, h] = [&own, &have].map(|p| self.array_arg(p, sa));
+            self.push_scope(ScopeKind::Block);
+            hooks::extra_into(
+                self,
+                Construct::ExtraKeys,
+                ty::Record::arg(record),
+                ty::ExtraKeys::arg(from),
+                ty::Array::<ty::Str>::arg(o),
+                ty::Array::<ty::Str>::arg(h),
+            )
+            .emit(self);
+            self.pop_scope();
+            for p in [own, have] {
+                self.drop_glue(p, sa);
+            }
+            self.scopes.pop();
+        }
+        self.goto(done);
+        self.switch_to(done);
+        super::unit()
+    }
+
     /// `SpreadClaims(x, fields...)`.
     pub(super) fn spread_claims_after(&mut self, x: &hir::Expr, fields: &[hir::Expr]) -> Operand {
         let ty = self.sub(x.ty);
@@ -366,15 +428,19 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         let held = Place::local(self.copy_to_temp(v, avt));
         let field = self.cx.member_ty(ty, i);
+        self.claim_is_nothing(&held, any, field);
         let new = self.any_unbox(&held, any, field);
         if self.dead() {
             return;
         }
         let vt = self.cx.ty(field);
-        let new = Operand::Copy(Place::local(self.copy_to_temp(new, vt)));
         let p = self.field_place(at, ty, i);
-        self.drop_glue(p.clone(), field);
-        self.store(p.clone(), new);
+        // A type of one value (`"button"`) has nothing to store: it is that one, or refused above.
+        if vt != Ty::Unit {
+            let new = Operand::Copy(Place::local(self.copy_to_temp(new, vt)));
+            self.drop_glue(p.clone(), field);
+            self.store(p.clone(), new);
+        }
         if let Some(flag) = self.cx.presence_slot(ty, i) {
             let mut present = p;
             if let Some(Proj::Field(f)) = present.proj.last_mut() {
@@ -383,6 +449,41 @@ impl FnLower<'_, '_> {
             let yes = Operand::Const(Const::Bool(true), Ty::Bool);
             self.assign(present, Rvalue::Use(yes));
         }
+    }
+
+    /// A `TypeError` for the value at `p`, an `any`, that a field of type `null`, `undefined` or both
+    /// gets and that is another: the conversion to such a type tests nothing.
+    fn claim_is_nothing(&mut self, p: &Place, any: TyId, field: TyId) {
+        let (mut null, mut undefined, mut t) = (false, false, field);
+        loop {
+            match self.cx.kind(t) {
+                TyKind::Option(p, n) => {
+                    null |= n.has_null();
+                    undefined |= n.has_undefined();
+                    t = p;
+                }
+                TyKind::Unit => {
+                    undefined = true;
+                    break;
+                }
+                TyKind::Never if null || undefined => break,
+                _ => return,
+            }
+        }
+        let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
+        // `undefined` is the tag below that of `null`.
+        let (op, last) = match (null, undefined) {
+            (true, true) => (BinOp::Le, TAG_NULL),
+            (true, false) => (BinOp::Eq, TAG_NULL),
+            _ => (BinOp::Eq, TAG_UNDEFINED),
+        };
+        let ok = Rvalue::Binary(op, tag, cint(last as i128, Ty::U64));
+        let ok = self.rvalue_temp(Ty::Bool, ok);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(ok, yes, no);
+        self.switch_to(no);
+        self.any_type_error_owning(p, any, field);
+        self.switch_to(yes);
     }
 
     /// The fields `keys` of the new object's type `ty`, given values next.

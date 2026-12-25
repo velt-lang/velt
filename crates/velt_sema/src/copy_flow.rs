@@ -35,30 +35,43 @@ pub(crate) enum Store {
 /// The function a constant's initializer is evaluated in, for [`Store::Local`].
 pub(crate) const GLOBAL: DefId = DefId(u32::MAX);
 
-/// Which copy the converted object literal `e` builds, by its span and type.
-fn copy_index(e: &Expr, copies: &[(Span, TyId)]) -> Option<u32> {
-    copies
-        .iter()
-        .position(|&(s, t)| s == e.span && t == e.ty)
-        .map(|i| i as u32)
+/// The copies of a program (`Copies::copies`): the index of each, by the span of the object literal
+/// that builds it and the converted-to type.
+#[derive(Default)]
+pub(crate) struct CopyIndex(FxHashMap<(Span, TyId), u32>);
+
+impl CopyIndex {
+    pub(crate) fn new(copies: impl Iterator<Item = (Span, TyId)>) -> CopyIndex {
+        let mut at = FxHashMap::default();
+        for (i, c) in copies.enumerate() {
+            at.entry(c).or_insert(i as u32);
+        }
+        CopyIndex(at)
+    }
+
+    /// Which copy the object literal `e` builds: a conversion's, or a literal that loses a field of
+    /// its spread (`Copy::literal`).
+    fn of(&self, e: &Expr) -> Option<u32> {
+        self.0.get(&(e.span, e.ty)).copied()
+    }
 }
 
 /// Where the value of `e` (in function `f`) may come from.
-pub(crate) fn sources(f: DefId, e: &Expr, copies: &[(Span, TyId)]) -> Vec<Store> {
+pub(crate) fn sources(f: DefId, e: &Expr, copies: &CopyIndex) -> Vec<Store> {
     let mut out = vec![];
     collect_sources(f, e, copies, &mut out);
     out
 }
 
-fn collect_sources(f: DefId, e: &Expr, copies: &[(Span, TyId)], out: &mut Vec<Store>) {
+fn collect_sources(f: DefId, e: &Expr, copies: &CopyIndex, out: &mut Vec<Store>) {
     let add = |s: Store, out: &mut Vec<Store>| {
         if !out.contains(&s) {
             out.push(s);
         }
     };
     match &e.kind {
-        E::AdtLit { converted, .. } if *converted != Conversion::No => {
-            if let Some(i) = copy_index(e, copies) {
+        E::AdtLit { .. } => {
+            if let Some(i) = copies.of(e) {
                 add(Store::Copy(i), out);
             }
         }
@@ -154,6 +167,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::AnyTruthy
             | Intrinsic::AnyTag
             | Intrinsic::AnyUnboundMethod
+            | Intrinsic::AnyHasAccessor
             | Intrinsic::AnyToNumber
             | Intrinsic::Identity
             | Intrinsic::ToAny
@@ -162,6 +176,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::KeepsKeys
             | Intrinsic::KeptKey
             | Intrinsic::SpreadClaims
+            | Intrinsic::SpreadExtra
             | Intrinsic::IsExactClass
             | Intrinsic::AnyReflectInfo
             | Intrinsic::AnyReflectCount
@@ -177,6 +192,7 @@ fn reads_receiver(i: Intrinsic) -> bool {
     matches!(
         i,
         Intrinsic::AnyGet
+            | Intrinsic::AnyAccessor
             | Intrinsic::AnyIndex
             | Intrinsic::AnyHas
             | Intrinsic::AnyKeys
@@ -248,7 +264,7 @@ fn proxy_readers(cx: &Ctx) -> Vec<DefId> {
 /// The flow edges of a program: each store's possible destinations.
 struct Edges<'a> {
     f: DefId,
-    copies: &'a [(Span, TyId)],
+    copies: &'a CopyIndex,
     /// The parameters (locals) of each function.
     params: &'a FxHashMap<DefId, Vec<LocalId>>,
     /// [`key_readers`]: a call keeps only its arguments after the key (`Reflect.get`'s
@@ -403,9 +419,10 @@ impl CopyFlow {
         }
         let key_readers = key_readers(cx);
         let proxy_readers = proxy_readers(cx);
+        let index = CopyIndex::new(copies.iter().copied());
         let mut edges = Edges {
             f: GLOBAL,
-            copies,
+            copies: &index,
             params: &params,
             key_readers: &key_readers,
             proxy_readers: &proxy_readers,

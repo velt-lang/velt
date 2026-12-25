@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime};
 /// The tests' module of std: `careful` throws what `inner` does, which nothing says.
 const PROBE: &str = "\
 export class ProbeError extends Error {}
+export interface Extra { n: number }
 export function careful(n: number): number { return inner(n) + 1; }
 function inner(n: number): number { return deep(n); }
 function deep(n: number): number { if (n > 3) { throw new ProbeError(\"n\"); } return n; }
@@ -245,6 +246,120 @@ fn a_hook_of_another_std_that_isnt_loaded_is_noticed() {
     assert!(!t.check(&main).0.contains(beyond));
 }
 
+/// A check that takes the table asks the JSON generators only about types that aren't plain data:
+/// those they may refuse, and those whose readers and writers run code of the program's. A build
+/// needs the code of every type, so the two keep what was generated apart: each checks once.
+#[test]
+fn json_of_plain_data_is_checked_without_its_code() {
+    let t = Toolchain::new();
+    let program = |decl: &str| {
+        format!(
+            "{decl}\nfunction main() {{\n  const it = JSON.parse<Item>(process.argv[2] ?? \"\");\n  \
+             console.log(JSON.stringify(it));\n}}\n"
+        )
+    };
+    let main = t.dir.path().join("main.velt");
+    let run = |c: &mut Command| {
+        let said = text(&c.output().unwrap().stderr);
+        let lines = |start: &str| said.lines().filter(|l| l.starts_with(start)).count();
+        (lines("velt: generate") > 0, lines("velt: sema"), said)
+    };
+    let plain = "enum Kind { A, B }\ninterface Part { n: number; next: Part[]; }\n\
+                 type Item = { id: i64; kind: Kind; tags: string[]; part?: Part; at: Record<string, [bool, f64 | null]> };";
+    t.write("main.velt", &program(plain));
+    let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
+    assert!(!generated, "{said}");
+    let (generated, _, said) = run(t
+        .velt(&["check", "-v"])
+        .arg(&main)
+        .env("VELT_STD_KNOWN", "off"));
+    assert!(generated, "{said}");
+    for (why, decl) in [
+        (
+            "a class",
+            "class Item { id = 0; toJSON(): string { return \"x\"; } }",
+        ),
+        (
+            "a union",
+            "type Item = { a: number } | { b: string } | null;",
+        ),
+        (
+            "a value that may be undefined",
+            "type Item = { a: number | undefined };",
+        ),
+        ("a number that can't be read", "type Item = { a: f16 };"),
+        (
+            "an enum without members",
+            "enum None {}\ntype Item = { a: None };",
+        ),
+        (
+            "a class in a field",
+            "class Part { n = 0; }\ntype Item = { parts: Part[] };",
+        ),
+    ] {
+        t.write("main.velt", &program(decl));
+        let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
+        assert!(generated, "{why}: {said}");
+        t.same(&main);
+    }
+    // Objects that do more than hold their fields: the code that reads them is looked at.
+    let accessor = "function made(): Record<string, number> {\n  const o: Record<string, number> = {};\n  Object.defineProperty(o, \"n\", { get: () => 1, configurable: true });\n  return o;\n}";
+    let own = "function made(): any { return new Proxy({ n: 1 }, { get: () => 2 }); }";
+    for more in [accessor, own] {
+        let item = plain.replace("id: i64", &format!("id: i64; of{}: string", more.len()));
+        t.write("main.velt", &program(&format!("{item}\n{more}")));
+        let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
+        assert!(generated, "{more}: {said}");
+        assert!(t.same(&main).0.ends_with("used"), "{more}");
+    }
+    // An interface with members added from another module: std's turns the table off, with one of
+    // the program's all of it is in use.
+    t.write(
+        "own.velt",
+        "export interface Own { n: number }\nexport type { Extra } from \"velt/probe\";\n",
+    );
+    for (module, name, looked_at) in [
+        ("./own", "Own", false),
+        ("velt/probe", "Extra", true),
+        ("./own", "Extra", true),
+    ] {
+        let more = format!(
+            "import type {{ {name} }} from \"{module}\";\n\
+             declare module \"{module}\" {{ interface {name} {{ more?: number }} }}\n\
+             function held(x: {name}): number {{ return x.more ?? x.n; }}\nconsole.log(held({{ n: 1 }}));"
+        );
+        // A type of its own, whose code no earlier check has kept.
+        let item = plain.replace("id: i64", &format!("id: i64; of{}: string", more.len()));
+        t.write("main.velt", &program(&format!("{more}\n{item}")));
+        let (generated, _, said) = run(t.velt(&["check", "-v"]).arg(&main));
+        assert_eq!(generated, looked_at, "{more}: {said}");
+        assert_eq!(t.same(&main).1 .0, Some(0), "{more}: {said}");
+    }
+    // A package, whose check and build are of the same modules. A type of each sort: the check
+    // keeps the class's code, which is not all a build needs.
+    t.write(
+        "package.velt",
+        "import type { Package } from \"velt/package\";\n\
+         export const pkg: Package = { name: \"app\", version: \"0.1.0\" };\n",
+    );
+    std::fs::create_dir(t.dir.path().join("src")).unwrap();
+    let both = format!(
+        "class Own {{ id = 0; }}\n{}const own = JSON.parse<Own>('{{\"id\":1}}');\n",
+        program(plain)
+    );
+    for (edit, args) in [["check", "-v"], ["build", "-v"]]
+        .iter()
+        .cycle()
+        .take(4)
+        .enumerate()
+    {
+        // An edit, so that a build doesn't find its own output.
+        t.write("src/main.velt", &format!("{both}// {edit}\n"));
+        let (_, checks, said) = run(t.velt(args).current_dir(t.dir.path()));
+        assert!(checks == 1 && !said.contains("error"), "{args:?}: {said}");
+    }
+}
+
 /// `velt cache warm` makes the build cache's table for a std without one beside it, and again
 /// once that std is edited.
 #[test]
@@ -280,6 +395,48 @@ fn a_warm_cache_has_the_table_of_an_edited_std() {
     t.same(&main);
     assert!(time() > week_ago);
     assert!(!warm().contains(made), "it is there");
+}
+
+/// A hook's module, which a check that takes the table does without, is still looked at once it, or
+/// a module it imports, is another than the table's: a mistake there is the program's check's to
+/// report, as with the bodies.
+#[test]
+fn a_mistake_in_a_hook_s_module_is_reported() {
+    let t = Toolchain::new();
+    let main = t.write(
+        "main.velt",
+        "function main() { const o: any = { n: 1, m() { return this.n; } };\n  \
+         const f = o.m; console.log(f === o.m); }\n",
+    );
+    let (trace, right) = t.same(&main);
+    assert!(trace.ends_with("used") && right.0 == Some(0), "{trace}");
+    let hook = t.std.join("lang/this_fn/literal_method.velt");
+    let text = std::fs::read_to_string(&hook).unwrap();
+    let wrong = "export function wrong(x: NoSuchType): void {}\n";
+    std::fs::write(&hook, format!("{text}{wrong}")).unwrap();
+    let (_, (code, _, said)) = t.same(&main);
+    assert!(code == Some(1) && said.contains("NoSuchType"), "{said}");
+
+    // In a module it alone brings in.
+    let more = t.std.join("lang/this_fn/more_probe.velt");
+    std::fs::write(&more, "export function fine(): void {}\n").unwrap();
+    std::fs::write(
+        &hook,
+        format!("import {{ fine }} from \"./more_probe\";\n{text}"),
+    )
+    .unwrap();
+    let made = t
+        .velt(&["cache", "std-snapshot", "--out"])
+        .arg(t.table().parent().unwrap())
+        .output()
+        .unwrap();
+    let said = self::text(&made.stderr);
+    assert!(made.status.success(), "{said}");
+    let (trace, right) = t.same(&main);
+    assert!(trace.ends_with("used") && right.0 == Some(0), "{trace}");
+    std::fs::write(&more, format!("export function fine(): void {{}}\n{wrong}")).unwrap();
+    let (_, (code, _, said)) = t.same(&main);
+    assert!(code == Some(1) && said.contains("NoSuchType"), "{said}");
 }
 
 /// The language server looks at every body: beside a table of the std on disk, a program is
@@ -362,9 +519,9 @@ fn diagnostics(t: &Toolchain, files: &[(&Path, &str)], of: &Path) -> String {
 }
 
 /// The goldens a check with the table got wrong, while it was made (what a callback of the program
-/// throws, a class it extends, a promise it settles, C code that calls back, a proxy) or since (a
-/// std class's `clone()`, a new value a method gives, a copy std makes with the program's
-/// constructor), and every so many others.
+/// throws, a class it extends, a promise it settles, C code that calls back, a proxy, an
+/// accessor) or since (a std class's `clone()`, a new value a method gives, a copy std makes with
+/// the program's constructor), and every so many others.
 fn sample(all: &[PathBuf]) -> Vec<PathBuf> {
     let every = |p: &PathBuf| {
         let rel = p.to_string_lossy().replace('\\', "/");
@@ -377,6 +534,13 @@ fn sample(all: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 const KNOWN_HARD: &[&str] = &[
+    // Objects that do more than hold their fields.
+    "lang/any_literal_this_proxy_reads.velt",
+    "lang/copy_proxy_only_printed.velt",
+    "lang/define_property_record_hidden.velt",
+    "lang/iface_accessor_throws.velt",
+    "lang/proxy_throws_generators_plain.velt",
+    "std/define_property_brand_params.velt",
     "lang/errors/async_closure_crosses_generic.velt",
     "lang/errors/async_closure_generic_std_result.velt",
     "lang/errors/async_closure_settled_by_spawned_resolve.velt",
@@ -388,8 +552,14 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/async_closure_settles_through_reached_calls.velt",
     "lang/errors/c_function_rules/main.velt",
     "lang/errors/error_message_getter_throws.velt",
+    "lang/errors/extended_layouts_keys_parse_base.velt",
+    "lang/errors/fetch_json_no_form.velt",
     "lang/errors/http_server/handler_writes_subarray.velt",
     "lang/errors/http_server/http_handler_callback_reach.velt",
+    "lang/errors/json_parse_no_form.velt",
+    "lang/errors/json_private_fields.velt",
+    "lang/errors/json_to_json_member.velt",
+    "lang/errors/json_union_errors.velt",
     "lang/errors/object_copies_dynamic_keys.velt",
     "lang/errors/object_copies_keys.velt",
     "lang/errors/rwlock_read_probe_m10.velt",

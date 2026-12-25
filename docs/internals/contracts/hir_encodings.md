@@ -167,6 +167,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Await` takes it: a call of an async function or of a function value yields its boxed promise
   not started, and the intrinsic's result is not started when it is kept as a value either. Any
   other operand is passed through. Additive (#4535).
+- `Intrinsic::PromisesHandled` (`promisesHandled(ps)`, standard library only, `ps` borrowed) marks
+  the promises of an array as a combinator's inputs, as `PromiseRace` does with its own: a
+  rejection nobody takes is dropped quietly. Additive (#6410).
 - Error and value text (standard library only; `velt/test` and `assertEq` use them):
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
@@ -935,6 +938,7 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   answer> : <the fold>`. Lowering compares the array's data pointer with the box's mark where its
   type may hold the box, and elsewhere makes it `false` and lowers only the fold of such an `If`:
   a program without an unset array field lowers as it did without it.
+  `xs` may also be a union's path (#4191): whether it has the tag of `undefined` below.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -998,8 +1002,8 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   base constructor that does so while a subclass's own fields are unassigned. Only fields of a
   class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
   interface, `object` or `Function`; #4273), `any` or `unknown` (#4285), array, tuple,
-  promise, `symbol` or shared cell (#4298) or type parameter; each subclass's entry is listed
-  too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
+  promise, `symbol` or shared cell (#4298), union (#4191) or type parameter; each subclass's
+  entry is listed too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
   there: a boxed array, tuple or object type by its box pointer; an inline tuple or object type
   by its first part (at any position or depth) of a type tested so; elsewhere its zero is a
   value and the field reads it. A closure a constructor makes lets `this` escape only when it
@@ -1007,6 +1011,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   (#4320): its reads aren't tested, and every use of an array that may be that box (its length,
   an element, `push`, iteration, element destructuring, a std method, printing, `any`) tests
   the array.
+  A union field (#4191) with a member of a type tested so, `Box` of `string | Box`, starts with a
+  tag of its own after the members' (velt_vir undefined_union.rs), which no value has: its reads
+  aren't tested, a test of a member is false for it, `MayBeUndefined` asks for it, and a use that
+  needs a member stops. An array member counts only where it is boxed. A union without such a
+  member (`string | number`) reads its zero.
   A constructor's `this.f ??= v` / `||=` on a field of any other type, which code before it may
   have left unassigned, tests a flag (velt_sema `set_flags`): a private `boolean` field named `#f is
   set` that sema gives the class beside `f`. No store of it is in the HIR: lowering sets it wherever
@@ -1039,10 +1048,18 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   `false` there instead. A key with only a getter refuses a write the same way (#6177). Of type `string`
   it is the message. The test before a typed write is
   `IsFrozen(o, true)`: `false` for a proxy with a `set` trap, which the write then runs. A trap may not
-  answer `true` for another value of a key a frozen target has: Node's `TypeError` too. The code for
-  refusals is in a program whose own code freezes objects or has a key with only a getter
-  (`Construct::Refusals`). A write through a proxy that such a target refuses, or a `set` trap, throws
-  the message std's `proxySetRefused` gives.
+  answer `true` for another value of a key a frozen target has: Node's `TypeError` too. So does a
+  write through `any` of a value that is not one of the member's type, and a call through `any` with
+  an argument that is not one of its parameter's (Velt's own check: Node has no such types). The slot
+  gives back `ST_REFUSED` with the message in the place of the value (of a call: of its result),
+  having dropped the arguments and changed nothing, and the site throws it as a runtime fault of
+  its function (`any_set.rs`, `any_errors.rs` `refusing_args`). An array, a tuple or a record of other
+  element types is still taken as a view, whose values are checked when they are read. The code
+  that gives a wrong value or argument back is only in a program that writes or calls through `any`
+  in a `try` with a `catch` (`Program::refusals_caught`); in another the slot stops the program with
+  the `TypeError`. Such a program, one whose own code freezes objects and one that has a key with
+  only a getter have std's code for refused writes (`Construct::Refusals`). A write through a proxy that such a target refuses, or a `set`
+  trap, throws the message std's `proxySetRefused` gives.
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.
   `Intrinsic::IsFrozen(value)` (additive, tag 231; `(borrow T) -> bool`, `T` an object type):
@@ -1433,6 +1450,17 @@ constant or module slot that isn't in it is an `ICE: … built by lowering but n
 doesn't depend on it. The one thing a release compiler's walk doesn't see is the forwarders
 `Ctx::upcast_tables` makes after ownership: each reads a field or getter of a live implementation
 and calls what it holds, so it has no construct, and the check asserts that they demand nothing.
+
+### Entries of std's prebuilt object (#5249; additive)
+
+`Program::entries` lists the plain functions of std the build calls in std's prebuilt object
+(docs/internals/design/std-object.md "Entries"), with whether each takes its caller's call site as
+its last parameter. Each has the definition of an unchecked function above, but live code refers to
+it as to any other: lowering declares it (`Linkage::Import`) under `velt_obj_<its symbol>` in place
+of building it, and never reads its empty body. Its strings are borrowed (`PassMode::Borrow`), and
+it throws nothing. `Program::entry_facts` lists the facts (`Intrinsic::NoteStdUse`) that object's
+code notes: `Intrinsic::StdUsed` of one is true in the program. Both are empty in a build that
+links no such object.
 
 ## Symbols
 
@@ -2107,7 +2135,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   uncaught. A class object called through `any` (`AnyApply` of a `classObject` closure, also
   through a proxy) answers status 3 with Node's message in `*out`, which the call site throws
   as a `TypeError` where a `catch` of the function takes one (std's `classCallError`; velt_vir
-  `any_not_fn.rs`), else stops with it. `delete o.k` / `delete o[k]` of an `any` or `object` is a
+  `any_not_fn.rs`), else stops with it. The object of a class with static members of its own or
+  of a base class (`classObjectStatics`, `classObjectMethods`) keeps a function sema writes for
+  them as its capture `ask`, `(key: string, op: number, v: any) => any`: `op` 0 gives the member's
+  value, 1 whether there is one, 2 writes it (false for one that isn't a field `any` can write), 3
+  gives the names of its own static fields, each ended by a NUL. The member slots of those two function types ask it
+  (std/lang/hooks/class_statics.velt; sema `body/expr/class_statics.rs`, velt_vir
+  `lower/class_statics.rs`, #5478). `delete o.k` / `delete o[k]` of an `any` or `object` is a
   call of the hook `anyDeleteMember(o, k)` (`anyDeleteProxy` once `Proxy` is loaded: a proxy's
   `deleteProperty` trap; another value's `Intrinsic::AnyDelete`, std only, through slot 15
   `AnyDelete (data, key: *string) -> u8` of its table, velt_vir `lower/any_delete.rs`), and the
@@ -2214,6 +2248,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   conversions keep a proxy's identity: `AdtLit` has `converted` ("Object conversions" below),
   and a converted literal whose source has a proxiable type gives the source's proxy when it
   holds one (and makes the target type proxiable, as `Upcast` does).
+  Accessors (velt_vir `lower/proxy_getter.rs`): a class's getter read, or setter written, on a
+  receiver that holds a proxy is `[PROXY_GET]` or `[PROXY_SET]` of its name, as a field's is.
+  `Reflect.get` and `Reflect.set` with a receiver run the target's accessor with `this` the
+  receiver (velt_vir `lower/any_receiver.rs`, std/lang/proxy/receiver.velt): `Intrinsic::AnyAccessor`,
+  `(x: borrow any, key: borrow any, setter: bool) -> any`, gives it from slot 21 of the `any`
+  table as a function that takes its `this` first (`Intrinsic::AnyHasAccessor`: whether there may be one). For
+  another `this` than the literal, a literal stores each member that uses `this` a second time, in a
+  hidden field (`#get k`, `#set k`, `#call k`) with `this` an `any` (velt_sema `literal_receiver.rs`).
 - Views (#1485, velt_vir `lower/any_view.rs`): in a program with typed proxies, `AnyTo` to a
   proxiable object type (not a class) of an `any` holding an object or function of another type
   (and not a proxy) is the tagged result of the prelude's `Proxy[PROXY_VIEW](x)`, a `Proxy`
@@ -2453,7 +2495,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
-  slot, every conversion to a proxiable type makes a view instead (typed proxies).
+  slot, every conversion to a proxiable type makes a view instead (typed proxies). At a type of
+  `uncopied` an object that becomes no view is not copied either: the conversion fails, as a write
+  to the copy would be lost.
+  An object literal with accessors where an object type or a fields-only interface is expected is
+  such a pair too, of the literal's struct and that type, accepted without `view_refusal.rs`
+  (velt_sema `object_view_cast.rs`): the check counts its program as one that makes proxies
+  (`Assumed::literal_views`), lowering tests only the types of the pairs. `anywhere`: the type is
+  known only per instantiation, so every conversion may make a view.
 - `Program::any_fn_views` (additive, #1935) lists functions `(f: any) => F` (one `Owned`
   parameter), one per function type `F`, their result type, with no other function of that
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`
@@ -2467,7 +2516,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
   closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
   (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
-  type. Empty in a program without such conversions.
+  type. `F` may be a `Generator<T, E>` or an `AsyncGenerator<T, E>` itself (#5864): a cast of an
+  `any` to it, or to a type holding it, passes a generator of another type through the same
+  function, or through `anyGeneratorPlain` or `anyAsyncGeneratorPlain`
+  (any_generator_plain.velt) where `E` is `never`; a value that is no generator is the cast's
+  `TypeError`. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 

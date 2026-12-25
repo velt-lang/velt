@@ -29,6 +29,12 @@ impl FnLower<'_, '_> {
         // Reads of fields a constructor may leave unset, which print `undefined` then.
         let soft: Vec<bool> = args.iter().map(|a| self.unset_soft_read(a)).collect();
         for ((a, later), &soft) in args.iter().zip(self.later_each(args)).zip(&soft) {
+            // A member of a union that may be `undefined`: the union, which the glue tests.
+            if let Some((union, t)) = self.undefined_union_of(a) {
+                let p = self.place_expr(union);
+                vals.push((Operand::Copy(p), t));
+                continue;
+            }
             if soft && self.narrowed_path_name(a).is_none() {
                 // Through a call's result the glue reads the value: tested (unset_reads.rs).
                 self.note_unset_deref(a);

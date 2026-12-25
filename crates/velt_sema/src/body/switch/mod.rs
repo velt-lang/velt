@@ -24,7 +24,7 @@ mod undefined_box;
 use velt_common::Span;
 use velt_syntax::ast;
 
-use self::cases::{Scrut, ScrutKind};
+use self::cases::{Scrut, ScrutKind, Slot};
 use self::select::Sel;
 use super::narrow::Fact;
 use super::{FnCx, LocalKind};
@@ -52,6 +52,11 @@ impl FnCx<'_, '_> {
         let disc = plain.as_ref().unwrap_or(disc);
         let mut stmts = vec![];
         let has_default = cases.iter().any(|c| c.test.is_none());
+        // `switch (xs[i]?.k)`: a missing element goes to `default`.
+        let chain = crate::body::expr::in_optional_chain(disc);
+        if chain && has_default {
+            self.asks_for_element(disc);
+        }
         self.index_reads.switch = (cases.iter().filter_map(|c| c.test.as_ref()))
             .any(super::expr::str_index_uses::tells_missing);
         let mut s = self.scrutinee_as_is(disc, has_default, &mut stmts);
@@ -297,6 +302,14 @@ impl FnCx<'_, '_> {
         let inner = self.cx.ty.core(local_ty).unwrap_or(local_ty);
         if inner != local_ty && reach.iter().all(|&k| s.slots[k].member.is_some()) {
             facts.push(Fact::NonNull(l));
+        } else {
+            // `case null:` of a `T | null | undefined`, or `case "object":` of its `typeof`.
+            for nothing in [hir::Nothing::Undefined, hir::Nothing::Null] {
+                let is = |x: &Slot| x.nothing == Some(nothing);
+                if s.slots.iter().any(is) && !reach.iter().any(|&k| is(&s.slots[k])) {
+                    facts.push(Fact::Excludes(l, nothing));
+                }
+            }
         }
         if self.cx.union_def(inner).is_some() {
             if self.cx.union_def(s.of).is_some() {

@@ -1,11 +1,13 @@
 // velt/math (internal): magnitude division (nat_add.velt says what a magnitude is). A limb
 // quotient divides 128 bits by a normalized 64-bit divisor (top bit set) with its reciprocal and
 // two multiplications (Möller and Granlund, "Improved division by invariant integers", 2011),
-// so no loop runs a hardware divide. Long divisors use Knuth's algorithm D (TAOCP 4.3.1).
+// so no loop runs a hardware divide. Longer divisors use Knuth's algorithm D (TAOCP 4.3.1), and a
+// long quotient by a long divisor is found by halves (nat_div_split.velt).
 
 import "velt/prelude/bits";
 import { arraySetLen, arrayTruncate, inline } from "velt/lang/intrinsics";
 import { natAssign, natCmp, natTrim, natUnfilled } from "velt/math/nat_add";
+import { natDivRemSplit } from "velt/math/nat_div_split";
 import {
   addWithin,
   limbOf,
@@ -17,6 +19,12 @@ import {
 } from "#nat-rows";
 
 const MAX: u64 = 0xffffffffffffffff;
+
+/**
+ * Past how many limbs both divisor and quotient are found by halves (nat_div_split.velt): up to it,
+ * the steps are faster.
+ */
+const DIV_LONG_LIMBS: usize = 480;
 
 /**
  * The reciprocal of the normalized `d`: `floor((2^128 - 1) / d) - 2^64`. Found once per divisor
@@ -157,6 +165,9 @@ export function natDivRem(a: u64[], b: u64[], rem: u64[], quotient: bool): u64[]
   }
   const len = a.length;
   const m = len - n;
+  if (n > DIV_LONG_LIMBS && m > DIV_LONG_LIMBS) {
+    return natDivRemSplit(a, b, rem);
+  }
   const s = b[n - 1].leadingZeros() as u64;
   // The shift the copies get: all of `s` when the steps' shifted reads would cost more than
   // shifting `b` and the remainder (about 20 instructions a step against 4 a limb, measured).

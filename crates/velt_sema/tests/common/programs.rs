@@ -212,8 +212,11 @@ impl Loader {
                     .lines()
                     .find_map(|l| l.split_once(" uses: ").map(|(_, w)| w))
                     .is_some_and(|words| words.split_whitespace().any(|w| src.contains(w)));
+            // `Promise.any` needs `AggregateError`'s global, as the driver's loader sees it.
+            let any = name == "promise_any" && src.contains("Promise.any");
             if float_text
                 || tuple_method
+                || any
                 || reexports(&text)
                     .iter()
                     .any(|n| !own.contains(n) && mentions(&src, n))
@@ -391,7 +394,7 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
     // This check's loader serves nothing, where a build's serves on demand what the walks
     // through `any` in std's own code need (a missing walk is an internal error).
     let walks = "import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
-        import \"velt/lang/hooks/any_generators\";\n";
+        import \"velt/lang/hooks/any_generators\";\nimport \"velt/lang/hooks/any_elements\";\n";
     let mut l = load_src(&format!("{walks}{src}"));
     // Their modules are not loaded: the build links the objects instead (std's float printing,
     // and `console.log`'s line breaking with its private state).
@@ -412,7 +415,10 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
         run: &none,
         kept: &kept,
         prebuilt: Some(&linked),
+        entries: None,
+        entry_facts: None,
         known: None,
+        same: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();

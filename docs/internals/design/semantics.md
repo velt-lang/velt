@@ -55,10 +55,11 @@ an object still held lives on, and its last drop doesn't run the hook again.
   `[Symbol.dispose]` and no `Name { … }` literal (an object literal where the type is known, or
   `{ … } as Name`). A struct has no identity: `==`, `===`, `includes` and `Map`/`Set` keys
   compare its content (numbers by their bits, so a `NaN` equals itself when the bits match and
-  `-0` is not `0`; strings by text; objects inside by identity), and the hash agrees. A struct
-  whose fields are all Copy is Copy. The prelude's `Mutex`, `RwLock`, `Atomic` and `ThreadLocal`
-  are declared with `struct` to be stored inline but are places, not values: none of this
-  applies to them.
+  `-0` is not `0`; strings by text; objects inside by identity), and the hash agrees. An optional
+  field that is there and holds `undefined` differs from one left out, as `in` and `Object.keys`
+  tell them apart; so it is for a struct held as `any`. A struct whose fields are all Copy is Copy.
+  The prelude's `Mutex`, `RwLock`, `Atomic` and `ThreadLocal` are declared with `struct` to be
+  stored inline but are places, not values: none of this applies to them.
 
 ### Strings
 
@@ -508,7 +509,10 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
 - `struct` values have no identity;
 - `using x` of a value that is also shared elsewhere disposes at the last reference, not at the
   block end (unless the program also disposes of its class explicitly);
-- deep copies at `spawn` and handler boundaries do not preserve aliasing inside the copied graph;
+- a value a task gets is a copy while the program still holds it. What one spawned call gives its
+  task, its arguments, the receiver and the captures, is copied as one, so an object reached twice
+  is one object there too (`lower/spawn_args.rs`); a function value or a resource with a `clone()`
+  of its own reached twice is two;
 - `Map` and `Set` keys of tuple type compare part by part (JavaScript compares arrays by
   identity).
 

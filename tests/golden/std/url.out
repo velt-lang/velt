@@ -96,7 +96,7 @@ b=two+words&a=1&c=x+y+z&novalue=&%E2%82%AC=%25zz&a=4
 ]
 ["��","�x","�","���z","��"]
 k=a%26b%3Dc%2Fd%7E*%27%28%29%21%C3%A9 1
-?x=1&y=2 x=9&y=2&z=a+b
+?x=9&y=2&z=a+b x=9&y=2&z=a+b
 https://h/p?x=9&y=2&z=a+b#f
 https://h/p#f
 https%3A%2F%2Fh%2F%C3%A4%20%C3%B6%3Fa%3D1%26b%3Dx%20y%23%E2%82%AC%3B%2C%2F%3F%3A%40%26%3D%2B%24

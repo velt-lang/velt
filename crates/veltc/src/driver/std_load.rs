@@ -44,6 +44,7 @@ pub(super) fn load_options<'a>(
         // A check by units keeps std's declarations, bodies included, in std's unit, which a
         // later check by units checks again (its glue): they must be whole there.
         full_std_bodies: scope.units,
+        edit_room: None,
     }
 }
 
@@ -68,6 +69,8 @@ pub(crate) struct StdLoad<'a> {
     pub(crate) prebuilt: Option<&'a super::std_cache::Finder>,
     /// What the check knows of std's functions without their bodies (`std_known`).
     pub(crate) known: Option<&'a velt_sema::std_known::StdKnown>,
+    /// The std modules found to be `known`'s: the load's, and those [`StdLoad::is_same`] asked of.
+    compared: std::collections::HashSet<String>,
     /// The build's recording of what it looks at (`vpm::probe`, for the stamp), which the type
     /// checker's thread, where demanded modules load, does not have: the loads record with it
     /// here, and what they noted joins the recording when this is dropped.
@@ -96,6 +99,7 @@ impl<'a> StdLoad<'a> {
             refused: vec![],
             prebuilt,
             known,
+            compared: Default::default(),
             carried: vpm::probe::carry(),
             seen: Default::default(),
         }
@@ -116,6 +120,26 @@ impl<'a> StdLoad<'a> {
         let served = more.map_or(vec![], |mut m| std::mem::take(&mut m.files));
         let std = modules.iter().filter(|m| m.is_std).map(|m| m.file);
         std.chain(served).collect()
+    }
+
+    /// Is std module `path`, which the check has not loaded, with all it imports, the one `known`
+    /// was made from (`velt_sema::Loads::same`)?
+    pub(crate) fn is_same(&mut self, path: &str) -> bool {
+        let Some(modules) = self.known.and_then(|k| k.reached(path)) else {
+            return false;
+        };
+        if self.compared.is_empty() {
+            let std = self.base.iter().filter(|m| m.is_std);
+            self.compared.extend(std.map(|m| m.path.clone()));
+        }
+        modules.into_iter().all(|m| {
+            let had = self.compared.contains(m) || self.served.iter().any(|s| s.path == m);
+            had || {
+                let same =
+                    (self.known).is_some_and(|k| super::std_known::is_same_file(k, self.state, m));
+                same && self.compared.insert(m.to_string())
+            }
+        })
     }
 
     pub(crate) fn serve(&mut self, sess: &mut Session, demanded: &[String]) -> velt_sema::StdBatch {

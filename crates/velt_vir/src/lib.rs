@@ -327,6 +327,16 @@ pub struct LowerOptions<'a> {
     /// `VELT_DEBUG_PROXY` set, it prints its counted, weak-capable, cycle-capable and proxiable
     /// types. Off, nothing is printed, so those lines are always the program's own (#3633).
     pub debug_report: bool,
+    /// A native build that may link the executor's prebuilt object (velt_common
+    /// `prebuilt::executor_object`), or the object's own world: the executor's hooks are entry
+    /// points, which track no caller (lower/track_caller.rs), and the process statics it shares
+    /// go by their symbols (lower/static_atomic.rs), whether or not the build finds the object.
+    /// WebAssembly's programs always are.
+    pub executor_object: bool,
+    /// The program is the world of std's prebuilt object: the functions that can be its entries
+    /// (`velt_sema::entries::is_entry`) are lowered whether or not anything calls them, one that
+    /// tracks its caller also as the instance that takes the call site as its last argument.
+    pub entries: bool,
     /// What each function asked about the whole program (lower/record.rs), given here.
     pub asked: Option<&'a std::cell::RefCell<AskedProgram>>,
 }
@@ -413,6 +423,7 @@ pub fn lower_with_cycle_sites(
     }
 }
 
+pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED};
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted

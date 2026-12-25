@@ -108,8 +108,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_class_throws",
         "object_view_refused_delete",
         "object_view_refused_fn",
-        "object_view_refused_frozen",
-        "object_view_refused_frozen_part",
         "object_view_refused_getter",
         "object_view_refused_key",
         "object_view_refused_param",
@@ -129,9 +127,16 @@ fn a_refused_program_is_the_program_without_views() {
 /// The functions called by the glue converting an `any` to the type `R` of the other conversions,
 /// in a program that makes a view elsewhere, are those without views; the glue of the view's own
 /// type calls one more. The quick tests of the source's type may differ: beside a view more types
-/// are held as `any` (`"x" in e`), and an object of one keeps its other keys (#5360).
+/// are held as `any` (`"x" in e`), and an object of one keeps its other keys (#5360). So may
+/// its key order: std's code for views lists an object's keys, and an object of `R` keeps the order
+/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them.
 #[test]
 fn other_conversions_are_those_of_a_program_without_views() {
+    let ordered = |f: &str| {
+        f.contains("arrayViewSync")
+            || f.starts_with("_Gdrop_12string_5b_5d")
+            || f.ends_with("strEquals")
+    };
     let glue = |vir: &str, of: fn(&str) -> bool| -> Vec<BTreeSet<String>> {
         vir.split("\nfn#")
             .filter(|f| {
@@ -141,6 +146,7 @@ fn other_conversions_are_those_of_a_program_without_views() {
             .map(|f| {
                 (f.lines().filter(|l| l.contains("call fn#")))
                     .filter_map(|l| l.split("call fn#").nth(1)?.split([' ', '(']).nth(1))
+                    .filter(|f| !ordered(f))
                     .map(str::to_owned)
                     .collect()
             })

@@ -59,14 +59,21 @@ impl Ctx<'_> {
         }
     }
 
-    /// May the call of a function with the parameter whose name is at `param` give back a wrapper?
-    pub(super) fn may_wrap(&mut self, param: Span) -> bool {
+    /// May the call of a function with the parameter whose name is at `param` give back a wrapper, as
+    /// far as this check knows?
+    pub(super) fn wraps_so_far(&mut self, param: Span) -> bool {
         let key = self.wrapper_key(param);
-        if self.wrapped_params().may(param) || self.fn_sites.found.wrappers.contains(&key) {
-            return true;
+        self.wrapped_params().may(param) || self.fn_sites.found.wrappers.contains(&key)
+    }
+
+    /// The same, where the call's type depends on it: found out later, the program is checked again.
+    pub(super) fn may_wrap(&mut self, param: Span) -> bool {
+        let may = self.wraps_so_far(param);
+        if !may {
+            let key = self.wrapper_key(param);
+            self.fn_sites.wraps.asked.insert(key);
         }
-        self.fn_sites.wraps.asked.insert(key);
-        false
+        may
     }
 
     /// The parameters `to` may be given back as wrappers, if a call of the function with

@@ -8,6 +8,7 @@ use velt_syntax::ast;
 use super::iface_call::IfaceSlot;
 use super::method::Resolved;
 use super::setters::synth;
+use super::to_string_calls::radix_literal;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, DefId, ExprKind as H, PassMode, TyId, TyKind, UseMode};
@@ -116,11 +117,22 @@ impl FnCx<'_, '_> {
         }
         // `x.toFixed(2)`: a number's method (`literal_locals`).
         self.literal_use_number(&recv);
+        // `s.lastIndexOf(t, p)` with a `p` that may be NaN, which is the end of the string.
+        let recv = match self.last_index_from(recv, prop, args, exp, span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
         // `s.replace(/a/g, "b")`: std/regex's method for a regex argument (`regex_args`).
         if recv.ty == self.cx.ty.str_ {
             // `s.replace(p, …)` with a `p` that may be a string or a `RegExp` at run time.
             if self.any_pattern(prop, args) {
                 return self.any_pattern_call(recv, prop, args, span);
+            }
+            // `s.replace(re, wrap(f))`: the function a call gives, made once, then as a variable's.
+            if let Some(at) = self.made_replacer(prop, args) {
+                return self.with_temp("<string>", recv, span, span, |lw, s| {
+                    lw.with_made_replacer(s, prop, args, at, exp, span)
+                });
             }
             // `s.replace("a", (m, offset) => …)`: a function as the replacement of a string
             // pattern is std's hook too, called with the same arguments.
@@ -375,7 +387,11 @@ impl FnCx<'_, '_> {
         }
         self.check_extension_ambiguity(&r, &prop.name, prop.span);
         self.check_private(self.method_private_to(&r), &prop.name, prop.span);
+        self.check_method_protected(recv.ty, &r, prop);
         self.rec_method(prop.span, &r);
+        if getter {
+            self.proxy_field_src(recv.ty, false, span);
+        }
         if self.is_getter(&r) && !getter {
             // `o.g(args)` with `g` a getter: TypeScript reads the getter and calls what it returns
             // (#2762). A getter returning no function is an error naming the fix.
@@ -390,6 +406,9 @@ impl FnCx<'_, '_> {
                 )
                 .with_note(format!("read it as a property: `.{}`", prop.name)),
             );
+        }
+        if let Some(f) = self.field_called_as_typed(&recv, &r, prop, args, span) {
+            return self.call_value(f, args, span);
         }
         match r {
             Resolved::Def {
@@ -684,6 +703,7 @@ impl FnCx<'_, '_> {
                 prop.name
             ));
         }
+        self.cx.settle_member(recv.ty, &d);
         self.cx.error(d);
         self.check_args_loose(args);
         self.error_expr(span)
@@ -750,28 +770,6 @@ impl FnCx<'_, '_> {
 }
 
 impl FnCx<'_, '_> {
-    /// `x.toString()` on a union (#1275): every member has it, and on each of them it gives
-    /// what `String(x)` does (a class's own `toString`, a primitive's text), so it is written
-    /// as `String(x)`. `Err` gives `recv` back for a type that is not such a union (an array
-    /// member is written as `String(x)` writes an array only outside a union).
-    fn union_to_string(&mut self, recv: hir::Expr, span: Span) -> Result<hir::Expr, hir::Expr> {
-        let Some(members) = self.cx.union_members(recv.ty) else {
-            return Err(recv);
-        };
-        let plain = members.iter().all(|&m| {
-            !matches!(self.cx.ty.kind(m), TyKind::Array(_))
-                && self.cx.ty.nothing_of(m).is_none()
-                && self.cx.dynamic(m).is_none()
-        });
-        if !plain {
-            return Err(recv);
-        }
-        let part = self.js_text(recv, "`x.toString()`");
-        Ok(self.concat_parts(vec![part], span))
-    }
-}
-
-impl FnCx<'_, '_> {
     /// Can a value of type `t` be called (`v(args)`)? A function value, a generic function, a
     /// callable object, or a `Function` / `any`.
     pub(super) fn callable_value(&self, t: TyId) -> bool {
@@ -784,14 +782,5 @@ impl FnCx<'_, '_> {
                 self.cx.dynamic(t),
                 Some(crate::any::Dynamic::Function | crate::any::Dynamic::Any)
             )
-    }
-}
-
-/** Is `e` an integer literal of 2 to 36, a radix `toString` always takes? */
-fn radix_literal(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => radix_literal(inner),
-        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => (2..=36).contains(value),
-        _ => false,
     }
 }

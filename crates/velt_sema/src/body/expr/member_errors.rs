@@ -60,6 +60,7 @@ impl FnCx<'_, '_> {
                 ),
             });
         }
+        self.cx.settle_member(t, &d);
         self.cx.error(d);
     }
 }

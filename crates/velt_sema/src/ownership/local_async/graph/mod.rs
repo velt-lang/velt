@@ -66,6 +66,8 @@ pub(super) enum Node {
     AnyStore(u32),
     /// The module constant or variable `def`, of a dynamic type.
     Global(DefId),
+    /// Local `1` of a block in the initializer of module constant `0`.
+    ConstLocal(DefId, LocalId),
     /// Argument `1` of the dispatched call numbered `0` (`Graph::dispatched_calls`).
     DArg(u32, u32),
     /// The function value called by the call through a function value numbered `0`.
@@ -91,6 +93,8 @@ pub(super) struct Settle {
     pub node: usize,
     pub owner: DefId,
     pub why: Why,
+    /// The promise is rejected with it.
+    pub rejects: bool,
 }
 
 /// A dispatched call: the methods it may reach, the argument node at each position after the
@@ -146,6 +150,17 @@ pub(super) struct Graph {
     pub dyn_fields: FxHashMap<FieldKey, usize>,
     /// The fields of a function type ([`Node::FnField`]).
     pub fn_fields: FnFields,
+    /// Nodes that a value of a dynamic type flows into from std's generic code, which has it from
+    /// where the graph shows no path (`super::from_std`).
+    pub std_given: FxHashSet<usize>,
+    /// The results of callbacks, each with the node std gives it to (`xs.map((x) => x.a)`).
+    pub returned_to: FxHashMap<usize, usize>,
+    /// Parameters of callbacks that get a part of a container's elements (`[k, x]` of
+    /// `Object.entries(o).map(…)`), with an edge from the container.
+    pub parts: FxHashSet<usize>,
+    /// The fields of a dynamic type that std's generic code fills in the objects it gives
+    /// (`super::from_std`), each with whether it is an error a promise rejected with.
+    pub std_fields: FxHashMap<(DefId, u32), bool>,
     /// The stores in a member of an `any` (`x.key = v`).
     pub any_stores: Vec<AnyStore>,
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
@@ -306,6 +321,9 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         if f.is_async {
             w.g.seeds.push((ret, STORED, None));
         }
+        if std && crate::names_cause::is_setter(cx, d) {
+            w.cause_set();
+        }
         w.block(&f.body.block, To::Node(ret, None));
     }
     super::unknown_callees::mark(cx, &mut g);
@@ -328,9 +346,17 @@ struct Walk<'a, 'm> {
 }
 
 impl Walk<'_, '_> {
-    fn local(&mut self, l: LocalId) -> usize {
-        let ty = self.f.body.locals[l.0 as usize].ty;
-        self.g.node(Node::Local(self.d, l), ty)
+    /// Local `l`, of type `ty`: of this function's body, or of the initializer of the constant that
+    /// is being followed ([`Self::global`]). Its blocks (a `Record` made inside a literal) number
+    /// their locals on their own: they are neither this function's nor in its table.
+    fn local(&mut self, l: LocalId, ty: TyId) -> usize {
+        match self.g.consts.last() {
+            Some(&c) => self.g.node(Node::ConstLocal(c, l), ty),
+            None => {
+                let ty = self.f.body.locals[l.0 as usize].ty;
+                self.g.node(Node::Local(self.d, l), ty)
+            }
+        }
     }
 
     fn ret_node(&mut self, d: DefId) -> usize {
@@ -352,6 +378,8 @@ impl Walk<'_, '_> {
             in_value: false,
             made_dyn: None,
             field: None,
+            given: None,
+            error: false,
         })
     }
 
@@ -412,7 +440,7 @@ impl Walk<'_, '_> {
         match &s.kind {
             S::Let { local, init } => {
                 if let Some(init) = init {
-                    let n = self.local(*local);
+                    let n = self.local(*local, init.ty);
                     self.value(init, To::Node(n, None));
                 }
             }
@@ -461,7 +489,8 @@ impl Walk<'_, '_> {
                 self.block(body, To::Drop);
                 if let Some((l, b)) = catch {
                     if let Some(l) = l {
-                        let n = self.local(*l);
+                        let unit = self.cx.ty.unit;
+                        let n = self.local(*l, unit);
                         self.g.unknown[n] = true;
                         self.g.fn_fields.loosen(n);
                         self.g.opaque[n] = true;
@@ -482,7 +511,7 @@ impl Walk<'_, '_> {
     fn value(&mut self, e: &Expr, to: To) {
         match &e.kind {
             E::Local(l, _) => {
-                let n = self.local(*l);
+                let n = self.local(*l, e.ty);
                 self.connect(n, to);
             }
             E::Closure(c) => self.closure(*c, e.ty, to),
@@ -582,7 +611,7 @@ impl Walk<'_, '_> {
             E::Assign { place, value } => {
                 match &place.kind {
                     E::Local(l, _) => {
-                        let n = self.local(*l);
+                        let n = self.local(*l, place.ty);
                         self.value(value, To::Node(n, None));
                     }
                     _ => {
@@ -617,6 +646,7 @@ impl Walk<'_, '_> {
             }
             // A thrown value may be caught as an `unknown` anywhere up the calls (`catch (e)`, a
             // rejected promise's `catch`): made a dynamic value (#2865).
+            E::Throw(x) if dynamic::uncaught(self.cx, self.d) => self.value(x, To::Drop),
             E::Throw(x) => self.made_dynamic(x, e.span, None, STORE),
             // A `ConstArray`'s elements are literals, which flow nowhere (as an `ArrayLit`'s).
             E::FnRef(d, targs) => {
@@ -647,7 +677,7 @@ impl Walk<'_, '_> {
                 for cap in &cf.captures {
                     let cty = cf.body.locals[cap.inner.0 as usize].ty;
                     let i = self.g.node(Node::Local(c, cap.inner), cty);
-                    let o = self.local(cap.outer);
+                    let o = self.local(cap.outer, cty);
                     self.g.srcs[i].push((o, None));
                     // And back: what the closure assigns to the captured variable is the
                     // outer variable's value too (`set = () => { u = job; }`, #2893).

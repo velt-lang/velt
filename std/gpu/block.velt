@@ -130,14 +130,10 @@ function partsIn(made: Made, type: GpuType, as: string): string {
   if (as.startsWith("vec") && as.endsWith(">") && type.stored == as) {
     return memberIn(made, as, next());
   }
-  // A matrix, `mat3x3<f32>`, is made of vectors; in a struct each field is what it is in memory.
-  const ofVectors = as.startsWith("mat") && as.endsWith(">");
   const values: string[] = [];
   for (const { type: part } of type.fields) {
     values.push(
-      part.fields.length == 0
-        ? numberIn(made, part, next())
-        : partsIn(made, part, ofVectors ? part.name : part.stored),
+      part.fields.length == 0 ? numberIn(made, part, next()) : partsIn(made, part, part.name),
     );
   }
   return `${as}(${values.join(", ")})`;

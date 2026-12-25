@@ -53,12 +53,14 @@
 mod ambient;
 mod case;
 mod conditional;
+mod edit_room;
 mod globals;
 mod import_meta;
 mod jsx;
 mod locate;
 mod more;
 mod old_extension;
+mod once;
 mod options;
 mod packages;
 mod paths;
@@ -82,6 +84,8 @@ use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span}
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
+pub use edit_room::EditRoom;
+pub use globals::LaterGlobals;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{
@@ -103,6 +107,8 @@ pub struct Loaded {
     pub root: usize,
     /// What [`load_more`] goes on from.
     pub state: LoadState,
+    /// The globals left out that generated code may need.
+    pub later: LaterGlobals,
 }
 
 /// Read and parse the root file, the extra roots ([`LoadOptions::extra_roots`]) and everything
@@ -193,9 +199,15 @@ pub fn load_program(
     loader.check_ambients();
     loader.declare_global_types();
     let modules = std::mem::take(&mut loader.modules);
+    let canonical = |file: &Path| {
+        let std = opts.std_root.clone().unwrap_or_default();
+        Origin::Std(std).canonical(file)
+    };
+    let later = LaterGlobals::of(std::mem::take(&mut loader.globals), &modules, canonical);
     Ok(Loaded {
         modules,
         root: root_index,
+        later,
         state: loader.into_state(),
     })
 }
@@ -262,7 +274,9 @@ struct Loader<'a, 'o> {
     conditions: Vec<String>,
     /// std's conditional imports (`std/imports.velt`), read when a std module first imports a
     /// `#name`.
-    std_imports: Option<vpm::imports::ImportMap>,
+    std_imports: Option<std::sync::Arc<vpm::imports::ImportMap>>,
+    /// What std's modules imported so far ([`once`]).
+    std_imports_done: once::StdImports,
     /// The `#name` imports resolved, once each, whose variants [`variants`] compares.
     variant_checks: Vec<conditional::Resolved>,
     /// Each file's exports as written, for [`variants`], by [`file_key`].
@@ -307,17 +321,8 @@ impl Loader<'_, '_> {
         let own = globals::bound_names(ast);
         let words = globals::Words::of(src);
         let mut stripped = None;
-        let (wanted, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.globals)
-            .into_iter()
-            .partition(|g| {
-                g.names.iter().any(|n| {
-                    ((!own.contains(n.as_str()) || globals::through_global_this(src, n))
-                        && globals::names_global(&words, ast, n, || {
-                            globals::in_code(src, ast, n, &mut stripped)
-                        }))
-                        || globals::compiler_needs_global(&words, ast, n)
-                })
-            });
+        let (wanted, rest): (Vec<_>, Vec<_>) = (std::mem::take(&mut self.globals).into_iter())
+            .partition(|g| globals::names_any(&g.names, (&words, ast), &own, &mut stripped));
         self.globals = rest;
         let Some(std) = self.opts.std_root.clone() else {
             return;
@@ -338,7 +343,11 @@ impl Loader<'_, '_> {
         canonical: String,
         origin: Origin,
     ) -> usize {
-        let file = self.sm.add(path, src);
+        let own = matches!(origin, Origin::Root(_)) && !self.overlay.contains_key(&key);
+        let file = match self.opts.edit_room.as_ref().filter(|_| own) {
+            Some(room) => room.add(self.sm, path, src),
+            None => self.sm.add(path, src),
+        };
         let is_std = matches!(origin, Origin::Std(_));
         self.warn_old_extension(file, path, &origin);
         let plain_ts = vpm::sources::is_plain_ts(path);
@@ -593,7 +602,7 @@ impl Loader<'_, '_> {
 
     /// Locate (and load if new) the module `spec` imported by module `index`; `written`: the
     /// import is the source's, so std's visibility rule applies ([`visibility`]).
-    fn import(
+    fn import_anew(
         &mut self,
         index: usize,
         spec: &str,

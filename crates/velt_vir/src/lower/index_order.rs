@@ -230,7 +230,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Can code in `index` reach the container `c` to store into it? A counted container has
-    /// other owners anywhere; a module slot, and a variable a closure assigns, any function
+    /// other owners anywhere; a module slot, and a variable a closure changes, any function
     /// reaches; a variable of this function only a callee it is passed to as changeable
     /// (`BorrowMut`: a method that assigns a field of `this`, a getter that does), or a callee
     /// whose parameters are not known here.
@@ -243,7 +243,7 @@ impl FnLower<'_, '_> {
         match &c.kind {
             K::Local(l, _) => {
                 self.info[l.0 as usize].in_cell
-                    || self.closure_assigns(*l)
+                    || self.closure_changes(*l)
                     || self.passes_changeable(index, base)
             }
             K::Global(d) => self.slot_of(*d).is_some(),

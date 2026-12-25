@@ -22,7 +22,6 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::frame::Frame;
 use super::narrow::Fact;
 use super::switch::cases::strip_parens;
 use super::{FnCx, Want};
@@ -292,7 +291,12 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
         );
         match as_is {
-            true if path || matches!(inner.kind, ast::ExprKind::NonNull(_)) => {
+            true if path
+                || matches!(
+                    inner.kind,
+                    ast::ExprKind::NonNull(_) | ast::ExprKind::Await(_)
+                ) =>
+            {
                 self.as_is_spans.push(inner.span)
             }
             false if path => self.payload_spans.push(inner.span),
@@ -359,6 +363,7 @@ impl FnCx<'_, '_> {
                 lhs,
                 rhs,
             } => self.value_may_read_cleared(lhs) || self.value_may_read_cleared(rhs),
+            ast::ExprKind::Await(p) => self.cleared_operand(p, false).is_some(),
             _ => self.may_read_cleared(inner),
         }
     }
@@ -470,12 +475,32 @@ impl FnCx<'_, '_> {
                     ..
                 }
         );
-        // A field path of a local stays its payload, as before (`as_is_source`).
+        if let Some(h) = self.awaited_copy(e, want) {
+            return h;
+        }
+        // A field path of a local stays its payload (`as_is_source`).
         let moves = (path.then(|| self.existing_field_token(inner)).flatten())
             .is_some_and(|t| self.element_may_move(t, inner.span));
         let narrowed =
             self.narrowed_source(inner).is_some() || moves && self.member_source(inner).is_some();
-        if !path || !narrowed || !(moves || self.as_is_source(inner)) {
+        // One that a test narrowed further (`instanceof`, a literal, a kind) stays that.
+        let token = (self.existing_field_token(inner)).or_else(|| self.named_local(inner));
+        let further = token.is_some_and(|t| {
+            super::narrow::literal_facts::scope_known(&self.f.scopes, t).is_some()
+                || self.allowed_members(t).is_some()
+        });
+        let copy = self.is_awaited_copy(inner);
+        let whole = moves || copy && !further || self.as_is_source(inner);
+        // But where something ran since the test that may have cleared it (`this.user = "ann";
+        // this.logout(); const u = this.user`, #6847).
+        let cleared = !whole
+            && !copy
+            && !further
+            && path
+            && narrowed
+            && self.cleared_operand(inner, false).is_some()
+            && !self.loses_facts(&name.name);
+        if !path || !narrowed || !(whole || cleared) {
             if !path && self.only_shown(inner, name) {
                 let mark = self.as_is_spans.len();
                 self.mark_shown(inner);
@@ -501,6 +526,9 @@ impl FnCx<'_, '_> {
         let outer = self.raw_read.replace(inner.span);
         let h = self.expr(e, None, want);
         self.raw_read = outer;
+        if cleared && self.cx.ty.opt_payload(h.ty).is_some() {
+            self.note_cleared_copy(inner.span);
+        }
         h
     }
 
@@ -518,6 +546,11 @@ impl FnCx<'_, '_> {
         let mut inner = init;
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
+        }
+        // `const r = await this.q`, or `const r = this.q`, where `q` was cleared after its test.
+        if self.note_awaited_copy(local, inner) {
+            self.f.checked_copies.insert(local);
+            return self.narrow(&Fact::NonNull(local));
         }
         // `const c = xs[0]!` after a test of `xs[0]!.kind`.
         if let ast::ExprKind::NonNull(x) = &inner.kind {
@@ -556,7 +589,7 @@ impl FnCx<'_, '_> {
 
     /// The token of `inner` (a name or a field path) when a null test narrowed it and a call
     /// may have changed it since: a module variable, a variable a closure assigns, a field path.
-    fn narrowed_source(&mut self, inner: &ast::Expr) -> Option<LocalId> {
+    pub(crate) fn narrowed_source(&mut self, inner: &ast::Expr) -> Option<LocalId> {
         let token = match &inner.kind {
             // A variable a closure assigns is checked the same way (`closure_assigned`).
             ast::ExprKind::Ident(_) => match self.named_local(inner) {
@@ -625,72 +658,6 @@ impl FnCx<'_, '_> {
             }
         }
         self.narrowed_source(inner).is_some() || self.member_source(inner).is_some()
-    }
-
-    /// Is `e` a narrowed value read as it is where no type is expected (a module variable, a
-    /// field path of one, an `r[k]`, a checked copy, a variable a closure assigns; not a field
-    /// path of a local, which an untyped element reads as its payload)?
-    pub(crate) fn as_is_source(&mut self, e: &ast::Expr) -> bool {
-        let mut inner = e;
-        while let ast::ExprKind::Paren(x) = &inner.kind {
-            inner = x;
-        }
-        if !self.may_read_cleared(inner) {
-            return false;
-        }
-        let Some(token) = self.existing_field_token(inner) else {
-            return true;
-        };
-        if self.cast_narrowed(token) {
-            return true;
-        }
-        match self.token_path(token) {
-            Some((root, path)) => {
-                path.iter().any(|p| p.starts_with('\0')) || self.token_global_ty(root).is_some()
-            }
-            None => true,
-        }
-    }
-
-    /// Is `value` a checked copy that a null test narrowed (`const b = st.b` after `if
-    /// (st.b)`)? Its reads where the payload is needed are checked.
-    pub(crate) fn narrowed_copy(&mut self, value: &ast::Expr) -> bool {
-        let mut inner = value;
-        while let ast::ExprKind::Paren(x) = &inner.kind {
-            inner = x;
-        }
-        if !matches!(inner.kind, ast::ExprKind::Ident(_)) {
-            return false;
-        }
-        match self.named_local(inner) {
-            Some(l) => self.is_checked_copy(l) && self.is_narrowed(l),
-            None => false,
-        }
-    }
-
-    /// Is local `l` (of this frame, or the variable it captures) a checked copy?
-    pub(crate) fn is_checked_copy(&self, l: LocalId) -> bool {
-        self.captured_from(l, |f, l| f.checked_copies.contains(&l))
-    }
-
-    /// Is it a copy of an element (`moved_elements`)?
-    fn is_element_copy(&self, l: LocalId) -> bool {
-        self.captured_from(l, |f, l| f.element_copies.contains(&l))
-    }
-
-    /// Does `is` hold for local `l` of this frame, or for a variable it captures, in its frame?
-    fn captured_from(&self, l: LocalId, is: impl Fn(&Frame, LocalId) -> bool) -> bool {
-        let mut l = l;
-        for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
-            if is(f, l) {
-                return true;
-            }
-            match f.captures.iter().find(|c| c.inner == l) {
-                Some(c) => l = c.outer,
-                None => return false,
-            }
-        }
-        false
     }
 
     /// The member `m` (variant `variant`) of checked copy `l` that a `typeof` test narrowed it
@@ -765,7 +732,7 @@ impl FnCx<'_, '_> {
         }
         // A variable a closure assigns is its payload where no type is expected, as a field path; so is
         // a copy of an element (`moved_elements`).
-        let element = self.is_element_copy(l);
+        let element = self.is_element_copy(l) || self.is_awaited_local(l);
         let generic = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
         let as_is = self.raw_read == Some(span) || self.as_is_spans.contains(&span);
         // The receiver of a shared read is taken as it is (`global_narrow::member_receiver`).

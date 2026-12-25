@@ -177,6 +177,9 @@ impl FnCx<'_, '_> {
             Some(Item::Def(d)) if d == prelude => {}
             _ => return None,
         }
+        if let Some(h) = self.union_listed(callee, arg, span) {
+            return Some(h);
+        }
         if !keys {
             let h = (self.any_values(&prop.name, arg, span))
                 .or_else(|| self.object_values(callee, &prop.name, arg, span));
@@ -280,8 +283,9 @@ impl FnCx<'_, '_> {
         // A value of a class that only declares an optional field (`declare x?: T`, a bodyless
         // `m?(): T`), or that may hold an instance of such a subclass: the dynamic class lists
         // that key while present, as the keys of an `any` do. So for an error, whose class says
-        // which keys it has (velt_vir `error_keys.rs`).
-        if self.keyed_by_instance(obj.ty) {
+        // which keys it has (velt_vir `error_keys.rs`), and for an object of an interface a view
+        // may have added a field to (#5791).
+        if self.keyed_by_instance(obj.ty) || self.may_gain_keys(obj.ty) {
             if let Some(any) = self.any_ty() {
                 let h = self.share_if_place(obj);
                 match self.box_dynamic(h, any) {
@@ -438,6 +442,9 @@ impl FnCx<'_, '_> {
     /// whose keys are only known at run time: of one with a field it only declares
     /// (`FieldInfo::declared_only`), or of an error?
     fn keyed_by_instance(&mut self, t: TyId) -> bool {
+        if self.partial_object_ty(t).is_some() {
+            return true;
+        }
         let error = self.cx.prelude_adt("Error");
         let declares = |cx: &crate::ctx::Ctx, d: DefId| {
             error.is_some_and(|e| d == e || cx.class_extends(d, e))

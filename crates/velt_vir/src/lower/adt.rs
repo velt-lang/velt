@@ -32,6 +32,10 @@ impl FnLower<'_, '_> {
                     None => self.store(p, v),
                 }
             }
+            // An object literal whose methods use `this`: no key its type lacks yet.
+            if let Some(slot) = self.extras_place(&obj, ty) {
+                self.store(slot, cint(0, Ty::Ptr));
+            }
             return Operand::Copy(obj);
         }
         // `new Atomic<string>(s)`: the box holding `s` (atomic_str.rs).
@@ -60,6 +64,14 @@ impl FnLower<'_, '_> {
             Some(s) if late => (None, self.spread_kept_word(s, ty)),
             _ => (self.spread_extras(kept, ty), None),
         };
+        // The new object's from here on: a throw in a field's value drops them.
+        let owned = match (&extras, self.cx.extras_ty()) {
+            (Some(Operand::Copy(p)), Some(t)) => {
+                self.own_place(p.clone(), t);
+                Some(p.clone())
+            }
+            _ => None,
+        };
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = match self.unread_set_fn(ty) {
@@ -70,6 +82,9 @@ impl FnLower<'_, '_> {
             }
             false => self.consume_each(fields),
         };
+        if let Some(p) = owned {
+            self.take_temp(&p);
+        }
         for (i, f) in fields.iter().enumerate() {
             if self.cx.presence_slot(ty, i as u32).is_some() {
                 let absent = matches!(
@@ -227,8 +242,9 @@ impl FnLower<'_, '_> {
 
     /// An `any` or `unknown` field a constructor may leave unset (`Program::unset_fields`, #4285)
     /// starts as `undefined`, as in JavaScript: its zero isn't a value (the descriptor is null).
-    /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. Nothing is emitted for
-    /// any other field, or where no constructor lets `this` escape.
+    /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. An array and a union
+    /// have a start of their own. Nothing is emitted for any other field, or where no
+    /// constructor lets `this` escape.
     fn unset_dynamic_fields(&mut self, obj: &Place, ty: TyId, d: hir::DefId) {
         if self.cx.hir.unset_fields().is_empty() {
             return;
@@ -244,6 +260,12 @@ impl FnLower<'_, '_> {
                 let fp = self.field_place(obj, ty, i);
                 let u = self.undefined_array();
                 self.assign(fp, Rvalue::Use(u));
+                continue;
+            }
+            // A union: the tag of `undefined` (undefined_union.rs, #4191).
+            if let Some(tag) = self.undefined_tag(fty) {
+                let fp = self.field_place(obj, ty, i);
+                self.assign(proj(&fp, Proj::Field(0)), Rvalue::Use(tag));
                 continue;
             }
             if !self.cx.is_dynamic(fty) || self.cx.is_narrow_dynamic(fty) {
@@ -327,6 +349,19 @@ impl FnLower<'_, '_> {
 
     /// Variant `variant` of the enum or union `ty` holding `args`, in an owned temporary.
     fn build_variant(&mut self, ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
+        let kept = match args {
+            [a] if self.cx.is_union(ty) => {
+                self.undefined_kept(a, ty, |lw| lw.build_member(ty, variant, args))
+            }
+            _ => None,
+        };
+        match kept {
+            Some(v) => v,
+            None => self.build_member(ty, variant, args),
+        }
+    }
+
+    fn build_member(&mut self, ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let tag_ty = match self.cx.kind(ty) {
             TyKind::Adt(d, _) if self.cx.is_c_like_enum(d) => {
                 let disc = self.cx.enum_def(d).variants[variant as usize].discriminant;
@@ -373,6 +408,21 @@ impl FnLower<'_, '_> {
 
     pub(super) fn wrap_some(&mut self, inner: &hir::Expr, ty: TyId) -> Operand {
         let ty = self.sub(ty);
+        // A union as the payload keeps it. An object's option can't: the variable it is assigned
+        // to is read as the object, without a test.
+        let kept = match self.cx.kind(ty) {
+            TyKind::Option(u, _) if self.cx.is_union(u) => {
+                self.undefined_kept(inner, ty, |lw| lw.wrap_present(inner, ty))
+            }
+            _ => None,
+        };
+        match kept {
+            Some(v) => v,
+            None => self.wrap_present(inner, ty),
+        }
+    }
+
+    fn wrap_present(&mut self, inner: &hir::Expr, ty: TyId) -> Operand {
         let v = self.consume(inner);
         // A generic `U` into `U | null` at a nullable `U`: the value already is the option. It
         // is owned here (consumed above), so it goes into an owned temporary, which a consumer
@@ -406,8 +456,16 @@ impl FnLower<'_, '_> {
     /// Concrete value → interface value `{ data, vtable }`. Class objects and boxed values are
     /// their own data pointer; other values are moved into a heap box.
     pub(super) fn make_dyn(&mut self, e: &hir::Expr, impl_index: u32, ty: TyId) -> Operand {
-        let cty = self.sub(e.ty);
         let ty = self.sub(ty);
+        match self.undefined_to_dyn(e, impl_index, ty) {
+            Some(v) => v,
+            None => self.member_to_dyn(e, impl_index, ty),
+        }
+    }
+
+    /// [`Self::make_dyn`] of a value that isn't `undefined` (undefined_union.rs).
+    pub(super) fn member_to_dyn(&mut self, e: &hir::Expr, impl_index: u32, ty: TyId) -> Operand {
+        let cty = self.sub(e.ty);
         if self.cx.mentions_ph(cty) {
             return self.shape_to_dyn(e, impl_index, cty, ty);
         }

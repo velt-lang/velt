@@ -3,7 +3,9 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::implicit::{Implicit, Reach};
-use super::{adt_kind, field_types, has_params, Effects, Frame, Layer, MAX_NESTING, MAX_VISITS};
+use super::{
+    adt_kind, field_types, has_params, Effects, Frame, Layer, May, MAX_NESTING, MAX_VISITS,
+};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
@@ -149,26 +151,25 @@ impl Program {
 
     /// May running the right-hand side `rhs` (its direct effects) replace one of `path`'s
     /// objects, directly or in what it calls?
-    pub(super) fn may_assign(&self, cx: &mut Ctx, rhs: &Effects, tys: &[Layer]) -> bool {
+    pub(super) fn may_assign(&self, cx: &mut Ctx, rhs: &Effects, tys: &[Layer]) -> May {
         // A variable no other function can reach: only the right-hand side itself assigns it.
         if tys
             .iter()
             .any(|l| l.local.is_some_and(|x| rhs.locals.contains(&x)))
         {
-            return true;
+            return May::Yes;
         }
         let tys: Vec<Layer> = tys.iter().filter(|l| l.local.is_none()).copied().collect();
         let tys = &tys[..];
         if tys.is_empty() {
-            return false;
+            return May::No;
         }
         if rhs.anything {
-            return self.hits(cx, rhs, &None, tys)
-                || self
-                    .fns
-                    .iter()
-                    .flatten()
-                    .any(|fx| self.hits(cx, fx, &None, tys));
+            let mut all = std::iter::once(rhs).chain(self.fns.iter().flatten());
+            return match all.any(|fx| self.hits(cx, fx, &None, tys)) {
+                true => May::Yes,
+                false => May::No,
+            };
         }
         let mut seen: FxHashSet<(DefId, Option<Vec<TyId>>)> = FxHashSet::default();
         let mut work: Vec<(&Effects, Option<Vec<TyId>>)> = vec![(rhs, None)];
@@ -177,7 +178,7 @@ impl Program {
         let (mut resumed, mut open): (bool, Option<Reach>) = (false, None);
         while let Some((fx, frame)) = work.pop() {
             if self.hits(cx, fx, &frame, tys) {
-                return true;
+                return May::Yes;
             }
             let mut next: Vec<(DefId, Option<Vec<TyId>>)> = Vec::new();
             // The hooks glue and drops call, and the generator bodies a resume runs.
@@ -222,7 +223,7 @@ impl Program {
             }
             for (d, f) in next {
                 if seen.len() >= MAX_VISITS {
-                    return true;
+                    return May::Unknown;
                 }
                 if let Some(Some(callee)) = self.fns.get(d.0 as usize) {
                     if seen.insert((d, f.clone())) {
@@ -231,7 +232,7 @@ impl Program {
                 }
             }
         }
-        false
+        May::No
     }
 
     /// Every type the program passes as a type argument ([`type_args_closure`]).
