@@ -459,20 +459,12 @@ fn warm_reload(
         input: dir.path().join("main.velt"),
         ..BuildOptions::default()
     };
-    // A check in which a generator ran is not kept: the next build uses its code from the cache.
-    let cold_build = || {
-        let mut sess = Session::new();
-        sess.keep_check = true;
-        sess.keep_lowering = true;
-        sess.counted_seed = Some(velt_vir::CountedSeed::default());
-        let program = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
-        sess.dev_program = Some(program);
-        sess
-    };
-    let mut sess = cold_build();
-    if sess.kept.is_none() {
-        sess = cold_build();
-    }
+    let mut sess = Session::new();
+    sess.keep_check = true;
+    sess.keep_lowering = true;
+    sess.counted_seed = Some(velt_vir::CountedSeed::default());
+    let program = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+    sess.dev_program = Some(program);
     assert!(sess.kept.is_some(), "a dev build keeps its check");
     assert!(
         sess.kept_lowering.is_some(),
