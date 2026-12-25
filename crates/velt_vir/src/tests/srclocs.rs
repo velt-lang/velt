@@ -50,6 +50,7 @@ fn lower_located(p: &Program, sm: &SourceMap) -> crate::vir::Program {
         cycle_sites: false,
         debug_report: false,
         executor_object: false,
+        entries: false,
         asked: None,
     };
     let v = crate::lower_with(p, &opts);

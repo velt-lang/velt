@@ -291,6 +291,66 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// `SpreadExtra(r, x)`: the record `r` gets the keys of the object `x`, whose fields it is given
+    /// next, where `x` has some its type lacks. No code for a type whose objects never do.
+    pub(super) fn spread_into_record(&mut self, r: &hir::Expr, x: &hir::Expr) -> Operand {
+        let t = self.sub(x.ty);
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return super::unit();
+        };
+        if self.cx.extras_slot(t).is_none() {
+            return super::unit();
+        }
+        let record = self.expr(r);
+        let at = self.place_expr(x);
+        if self.dead() {
+            return super::unit();
+        }
+        let done = self.new_block();
+        // A proxy or a view has no hidden field.
+        if let Some(tagged) = self.stands_for(&at, t) {
+            let plain = self.new_block();
+            self.branch(tagged, done, plain);
+            self.switch_to(plain);
+        }
+        if let Some(slot) = self.extras_place(&at, t) {
+            self.extras_boxed(&slot);
+            let from = Operand::Copy(Place::local(
+                self.copy_to_temp(Operand::Copy(slot), Ty::Ptr),
+            ));
+            let some = Rvalue::Binary(BinOp::Ne, from.clone(), cint(0, Ty::Ptr));
+            let some = self.rvalue_temp(Ty::Bool, some);
+            let take = self.new_block();
+            self.branch(some, take, done);
+            self.switch_to(take);
+            // As in glue: what is made here is dropped here.
+            self.push_scope(ScopeKind::Block);
+            let str_ = self.cx.str_ty();
+            let sa = self.cx.intern(TyKind::Array(str_));
+            let have = self.field_keys(None, &at, t, d, 0);
+            let own = self.own_names(t);
+            let [o, h] = [&own, &have].map(|p| self.array_arg(p, sa));
+            self.push_scope(ScopeKind::Block);
+            hooks::extra_into(
+                self,
+                Construct::ExtraKeys,
+                ty::Record::arg(record),
+                ty::ExtraKeys::arg(from),
+                ty::Array::<ty::Str>::arg(o),
+                ty::Array::<ty::Str>::arg(h),
+            )
+            .emit(self);
+            self.pop_scope();
+            for p in [own, have] {
+                self.drop_glue(p, sa);
+            }
+            self.scopes.pop();
+        }
+        self.goto(done);
+        self.switch_to(done);
+        super::unit()
+    }
+
     /// `SpreadClaims(x, fields...)`.
     pub(super) fn spread_claims_after(&mut self, x: &hir::Expr, fields: &[hir::Expr]) -> Operand {
         let ty = self.sub(x.ty);
