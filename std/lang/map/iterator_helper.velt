@@ -101,9 +101,7 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
 
   /** A cursor for the walk (unused: the helper keeps its place). */
   [MAP_CURSOR](): IteratorCursor {
-    return {
-      place: { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0, found: false },
-    };
+    return { place: { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0, found: false } };
   }
 
   /** Moves to the next value for `[MAP_KEY_AT]`; false once done. */

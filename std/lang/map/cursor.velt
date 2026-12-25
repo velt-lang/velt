@@ -26,9 +26,7 @@ export type MapCursor = {
  * from `MapCursor`, since an iterator lives on the heap and may be held as an `any`, which would
  * put the cursor of every loop over a map in the program there too.
  */
-export type IteratorCursor = {
-  place: MapPlace;
-};
+export type IteratorCursor = { place: MapPlace };
 
 /** An iterator's cursor before the first entry of `m`. */
 export function iteratorCursor<K, V>(m: Map<K, V>): IteratorCursor {
