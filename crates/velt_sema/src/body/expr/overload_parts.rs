@@ -58,6 +58,29 @@ impl FnCx<'_, '_> {
         Ok(self.as_overload_part(h, part))
     }
 
+    /// The `any` element `k` of a value of type `t` is, read at `span`, where `t` is that of an
+    /// overloaded function's result ([`Self::overload_part`]).
+    pub(crate) fn overload_elem(&mut self, t: TyId, k: usize, span: Span) -> Option<TyId> {
+        self.cx.ty.overload_first(t)?;
+        let index = synth(
+            ast::ExprKind::Lit(ast::Lit::Int {
+                value: k as u128,
+                suffix: None,
+            }),
+            span,
+        );
+        let mut whole = self.error_expr(span);
+        whole.ty = t;
+        let part = self.overload_part(&whole, span, |v| ast::ExprKind::Index {
+            object: Box::new(v),
+            index: Box::new(index),
+            more: vec![],
+            optional: false,
+        })?;
+        let any = self.any_ty()?;
+        Some(self.any_or_first(any, part))
+    }
+
     /// `recv.name(args)` on an `any`: `Err(recv)` when `recv` is not dynamic.
     pub(crate) fn dynamic_method_call(
         &mut self,
