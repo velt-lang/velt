@@ -3,6 +3,8 @@
 // `o.toJSON = …`), which JavaScript finds first (#5873). A member `toJSON` holding anything else is
 // a member like any other.
 
+// `THIS_FN_APPLY in f` calls a hook of its module.
+import "velt/lang/hooks/any_sym";
 import { jsonFaulted, jsonThrew } from "velt/lang/hooks/json_fault";
 import { THIS_FN_APPLY } from "velt/lang/hooks/keys";
 import { share, stdUsed } from "velt/lang/intrinsics";

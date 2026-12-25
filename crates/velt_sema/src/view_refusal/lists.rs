@@ -19,7 +19,7 @@ use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
-use crate::object_copies::holds_by;
+use crate::object_copies::{holders::Holders, holds_by};
 use crate::visit_ref as visit;
 
 /// The one member of an array that a view of it reads and writes.
@@ -69,7 +69,10 @@ impl Ctx<'_> {
             return false;
         }
         let mut is = |cx: &mut Ctx, t: TyId| cx.list_view_type(t).is_some();
-        holds_by(self, t, &mut is, &mut FxHashSet::default())
+        let mut known = std::mem::take(&mut self.list_view_holders);
+        let holds = known.holds(self, t, &mut is);
+        self.list_view_holders = known;
+        holds
     }
 
     /// Does the program hold an array or a tuple as `any`, by itself or within another value?
@@ -121,7 +124,8 @@ impl Ctx<'_> {
         }
         let mut is = |cx: &mut Ctx, t: TyId| cx.list_view_type(t).is_some();
         let mut with: Vec<TyId> = targets.to_vec();
-        with.retain(|&t| holds_by(self, t, &mut is, &mut FxHashSet::default()));
+        let mut known = Holders::default();
+        with.retain(|&t| known.holds(self, t, &mut is));
         let with = &with[..];
         for (i, d) in self.defs.iter().enumerate() {
             match d {
