@@ -59,6 +59,11 @@ pub fn serve_reloads(
                 if reply_reload(&channel, &reply).is_err() {
                     break;
                 }
+                // The new code runs; what the next save's comparison needs is made while the
+                // user edits.
+                if let Some((running, _)) = &carried.dev_program {
+                    session.keep_running(running);
+                }
             }
         });
     if let Err(e) = spawned {
