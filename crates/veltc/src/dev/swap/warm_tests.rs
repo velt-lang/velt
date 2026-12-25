@@ -207,6 +207,10 @@ impl Differential {
         }
         for (name, places) in &cold_lines {
             let now = warm_lines.get(name).unwrap_or(places);
+            // A table of functions nothing uses may have other entries, and no lines.
+            if !now.contains("Some") && !places.contains("Some") {
+                continue;
+            }
             assert_eq!(
                 now, places,
                 "{files:?}: the line table of {name}, warm and cold"

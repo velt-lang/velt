@@ -62,6 +62,12 @@ pub(crate) fn check<'m>(
     cx.arrow_defaults.retain(|(s, ..)| !inside(s));
     cx.literal_orders.retain(|(s, _)| !inside(s));
     (edited.iter()).for_each(|&(d, _)| crate::body::recheck::forget_notes(cx, d));
+    // Walked from the functions as they were: a walk begun at some functions finds a little more
+    // than the kept one did from the program's roots, which is not the edit's doing.
+    let ids: Vec<DefId> = edited.iter().map(|e| e.0).collect();
+    crate::timings::pass("unit: live code before", || {
+        crate::body::lazy_std::reach_edited(cx, &ids)
+    });
     let from = cx.diags.len();
     crate::timings::pass("unit: bodies", || {
         for &(d, decl) in edited {
