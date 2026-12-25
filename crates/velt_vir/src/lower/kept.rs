@@ -210,13 +210,34 @@ impl KeptLowering {
     }
 }
 
+/// The first type whose number stands for another type in `new` than in `old`, or that only one of
+/// them has, if there is one.
+pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
+    let (a, b) = (&old.types, &new.types);
+    let kind = |t: &hir::TyTable, i: usize| {
+        let all = (i < t.len()).then(|| format!("{:?}", t.kind(hir::TyId(i as u32))));
+        all.map_or("none".into(), |k| k.chars().take(200).collect::<String>())
+    };
+    let differs = |&i: &usize| {
+        i >= a.len() || i >= b.len() || {
+            let i = hir::TyId(i as u32);
+            a.kind(i) != b.kind(i)
+        }
+    };
+    let i = (0..a.len().max(b.len())).find(differs)?;
+    Some(format!(
+        "type {i} of {} was {} and is {} (of {})",
+        a.len(),
+        kind(a, i),
+        kind(b, i),
+        b.len()
+    ))
+}
+
 /// Why `new` cannot be spliced into the lowering of `old`, if it cannot.
 fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<String> {
-    let same_types = old.types.len() == new.types.len()
-        && (0..old.types.len() as u32)
-            .all(|i| old.types.kind(hir::TyId(i)) == new.types.kind(hir::TyId(i)));
-    if !same_types {
-        return Some("the edit makes other types".into());
+    if let Some(which) = other_types(old, new) {
+        return Some(format!("the edit makes other types: {which}"));
     }
     if new.defs.len() < old.defs.len() {
         return Some("the edit has fewer definitions".into());

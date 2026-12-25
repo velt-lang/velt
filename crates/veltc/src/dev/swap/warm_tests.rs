@@ -15,6 +15,7 @@ mod differential;
 mod found;
 mod lazy_return;
 mod literals;
+mod same_types;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 
