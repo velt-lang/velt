@@ -208,3 +208,30 @@ fn what_closures_call_is_walked_once() {
         "no function is walked"
     );
 }
+
+/// [`closures_into_one_graph`] with each closure put in `shared(...)` itself.
+fn crossing_into_one_graph(n: usize) -> String {
+    let program = closures_into_one_graph(n);
+    let (functions, _) = program.split_once("function main()").unwrap();
+    let closures: String = (0..n)
+        .map(|i| {
+            format!(
+                "  const s{i} = s.clone();\n  const k{i} = shared((k: number) => walk{}(s{i}, k) + {i});\n  \
+                 sum += k{i}(8);\n",
+                i % 5
+            )
+        })
+        .collect();
+    format!(
+        "{functions}function main() {{\n  const s: State = {{ names: [\"a\"], seen: new Map() }};\n  \
+         let sum = 0;\n{closures}  console.log(sum);\n}}\n"
+    )
+}
+
+/// Each callback that runs on other threads was walked with all it calls for what it changes.
+#[test]
+fn what_crossing_callbacks_call_is_walked_once() {
+    let walks = || [check_work().change_walks];
+    let load = |n| load_src(&crossing_into_one_graph(n));
+    assert_linear_counted(&[20, 80], load, ["walks"], walks, 1.5);
+}

@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, FnDef, TyId};
 
-use super::changes::Memo;
+use super::changes::{changes, Memo, Roots};
 
 /// The function, the parameter, whether the argument may be the captured value itself, and that
 /// value's type.
@@ -107,6 +107,26 @@ impl Settled {
             }
         }
     }
+}
+
+/// What the checks that report an error ask with first, one for all the bodies they look at
+/// ([`any_change`]).
+pub(super) fn asking(lits: &std::rc::Rc<super::targets::Literals>) -> Memo {
+    Memo {
+        lits: lits.clone(),
+        held: true,
+        settled: Some(Default::default()),
+        ..Memo::default()
+    }
+}
+
+/// Do the locals `roots` of body `f` reach a value that is changed? The walks of `ask`, whose
+/// answers are kept, find every change that one with a memory of its own does
+/// ([`super::changes::changes`]): where they find none, that one needn't look.
+pub(super) fn any_change(cx: &mut Ctx, f: &FnDef, roots: &Roots, ask: &mut Memo) -> bool {
+    let mut found = vec![];
+    changes(cx, f, roots, &FxHashMap::default(), 0, ask, &mut found);
+    !found.is_empty()
 }
 
 /// The body of `d` to walk while the context is asked. Taken out of it, so that the walk of one
