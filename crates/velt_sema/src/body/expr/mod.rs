@@ -440,6 +440,7 @@ pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
+pub(crate) mod wrapped_args;
 pub(crate) mod written_literals;
 mod written_order;
 
