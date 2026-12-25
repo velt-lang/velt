@@ -110,7 +110,7 @@ impl Translator<'_, '_> {
             BinOp::Mul => self.builder.ins().fmul(x, y),
             BinOp::Div => self.builder.ins().fdiv(x, y),
             BinOp::Rem => {
-                let fmod = self.fmod_ref(ty);
+                let fmod = self.fmod_ref(ty)?;
                 let call = self.builder.ins().call(fmod, &[x, y]);
                 self.builder.inst_results(call)[0]
             }
@@ -167,12 +167,12 @@ impl Translator<'_, '_> {
     }
 
     /// `fmod`/`fmodf` from the C library (Cranelift has no float remainder instruction).
-    fn fmod_ref(&mut self, ty: Ty) -> ir::FuncRef {
+    fn fmod_ref(&mut self, ty: Ty) -> CodegenResult<ir::FuncRef> {
         let lib = if ty == Ty::F32 {
             LibFunction::Fmodf
         } else {
             LibFunction::Fmod
         };
-        self.func_ref(Func::Lib(lib).id())
+        self.func_ref(Func::Lib(lib))
     }
 }

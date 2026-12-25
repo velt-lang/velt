@@ -10,7 +10,7 @@ use velt_vir::vir;
 /// The program a module is built from, and whether its functions' code may be freed on the way.
 pub(crate) enum Program<'a> {
     Borrowed(&'a vir::Program),
-    /// Its statics are freed once the module has them (not with kept code, which goes by them), and
+    /// Its statics' contents are freed once the module has them (not with kept code, which goes by them), and
     /// each function's code once it is
     /// compiled, by the worker that compiled it: what is left is what others read of the function
     /// ([`take_body`]).
@@ -40,7 +40,10 @@ impl<'a> Program<'a> {
         let taken = p.funcs.iter_mut().zip(defined).filter(|(_, d)| d.is_some());
         let bodies = taken.map(|(f, _)| Mutex::new(Some(take_body(f)))).collect();
         if !statics {
-            p.statics = vec![];
+            // What the code that uses them reads stays: their symbols and linkage.
+            for s in &mut p.statics {
+                (s.bytes, s.relocs) = (vec![], vec![]);
+            }
         }
         (p, Bodies(bodies))
     }

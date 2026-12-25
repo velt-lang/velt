@@ -52,12 +52,11 @@ use cranelift_codegen::entity::EntityRef;
 use cranelift_codegen::ir::{self, InstBuilder, StackSlotData, StackSlotKey, StackSlotKind};
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_module::{DataId, FuncId};
 use target_lexicon::{Architecture, BinaryFormat};
 use velt_vir::vir::{self, BlockId, Place, Proj, Rvalue, SrcLoc, Stmt, Terminator, Ty};
 
 use crate::abi::{scalar_type, size_align};
-use crate::module::Declarations;
+use crate::ids::{Data, Func};
 use crate::CodegenResult;
 
 pub(crate) use target::{LibFunction, Target};
@@ -120,7 +119,6 @@ enum Val {
 struct Translator<'a, 'b> {
     module: &'a Target<'a>,
     program: &'a vir::Program,
-    decls: &'a Declarations,
     function: &'a vir::Function,
     builder: FunctionBuilder<'b>,
     frontend_config: TargetFrontendConfig,
@@ -134,10 +132,10 @@ struct Translator<'a, 'b> {
     /// `Storage::Value` locals read before their assignment, or assigned twice, in translation
     /// order: translated again as variables.
     demote: Vec<u32>,
-    func_refs: FxHashMap<FuncId, ir::FuncRef>,
+    func_refs: FxHashMap<Func, ir::FuncRef>,
     /// Function refs used only to take addresses (see `far_addresses`).
-    addr_refs: FxHashMap<FuncId, ir::FuncRef>,
-    data_refs: FxHashMap<DataId, ir::GlobalValue>,
+    addr_refs: FxHashMap<Func, ir::FuncRef>,
+    data_refs: FxHashMap<Data, ir::GlobalValue>,
     /// Materialize symbol addresses with absolute relocations instead of PC-relative page
     /// addressing: cranelift-object cannot emit ADRP relocations for aarch64 COFF.
     far_addresses: bool,
@@ -157,7 +155,7 @@ struct Translator<'a, 'b> {
     /// The landing block of each pad a `try_call` unwinds to, by VIR block.
     landings: FxHashMap<u32, ir::Block>,
     /// References with the SystemV convention to functions a `try_call` calls (terminator.rs).
-    try_refs: FxHashMap<FuncId, ir::FuncRef>,
+    try_refs: FxHashMap<Func, ir::FuncRef>,
 }
 
 /// The shadow stack slots that debug info reads described scalar locals from, and the fields of
@@ -177,7 +175,6 @@ struct Shadows {
 pub(crate) fn translate_function(
     module: &Target,
     program: &vir::Program,
-    decls: &Declarations,
     function: &vir::Function,
     func: &mut ir::Function,
     builder_ctx: &mut FunctionBuilderContext,
@@ -198,7 +195,6 @@ pub(crate) fn translate_function(
                 translate_once(
                     module,
                     program,
-                    decls,
                     function,
                     func,
                     builder_ctx,
@@ -236,7 +232,6 @@ type Attempt = (Vec<u32>, Vec<SrcLoc>);
 fn translate_once(
     module: &Target,
     program: &vir::Program,
-    decls: &Declarations,
     function: &vir::Function,
     func: &mut ir::Function,
     builder_ctx: &mut FunctionBuilderContext,
@@ -264,7 +259,6 @@ fn translate_once(
     let mut translator = Translator {
         module,
         program,
-        decls,
         function,
         builder,
         frontend_config,

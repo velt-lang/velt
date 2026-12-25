@@ -13,7 +13,7 @@ use crate::debug_info::{finished, frame_of, FunctionLines, Types};
 use crate::function::{translate_function, Target};
 use crate::ids::Func;
 use crate::kept::{Code, CodeLines, Extent};
-use crate::module::{Declarations, Naming};
+use crate::module::Naming;
 use crate::unwind::FunctionUnwind;
 use crate::CodegenResult;
 
@@ -89,8 +89,6 @@ pub(crate) enum Outcome<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct Compiling<'a> {
     pub program: &'a vir::Program,
-    /// With the ids code is translated with (ids.rs).
-    pub decls: &'a Declarations,
     pub cache: Option<&'a dyn CodeCache>,
     pub types: &'a Types<'a>,
 }
@@ -114,15 +112,14 @@ pub(crate) fn compile_function(
 ) -> CodegenResult<Compiled> {
     let Compiling {
         program,
-        decls,
         cache,
         types,
     } = *of;
     let id = Func::Vir(at.0).id();
     let mut ctx = Context::new();
-    ctx.func.signature = crate::abi::func_signature(decls.call_conv, program, func)?;
+    ctx.func.signature = crate::abi::func_signature(target.call_conv, program, func)?;
     ctx.func.name = UserFuncName::user(0, id.as_u32());
-    let srclocs = translate_function(target, program, decls, func, &mut ctx.func, builder_ctx)
+    let srclocs = translate_function(target, program, func, &mut ctx.func, builder_ctx)
         .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
     let (code, hit) = match cache {
         Some(cache) => crate::cache::compile_cached(target.isa(), &mut ctx, &func.symbol, cache)?,
@@ -152,13 +149,13 @@ pub(crate) fn compile_function(
         (rows.iter().flat_map(FunctionLines::locs)).all(|at| extent.is_some_and(|e| e.has(at)));
     let frame = frame_of(target.isa().triple());
     let lines = rows.map(|l| finished(&l, &program.files, start, types, frame));
-    let sites = match decls.unwinds {
+    let sites = match target.unwinds {
         true => crate::eh::sites(&code, false),
         false => vec![],
     };
-    let seh_rets = match decls.seh_pads {
-        Some(_) => crate::eh_pads::return_offsets(&code),
-        None => vec![],
+    let seh_rets = match target.seh_pads {
+        true => crate::eh_pads::return_offsets(&code),
+        false => vec![],
     };
     Ok(Compiled {
         code: Machine::new(id, &code, &ctx.func),

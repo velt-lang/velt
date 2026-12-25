@@ -7,10 +7,24 @@
 //! translated (dev/).
 //!
 //! Code is translated against names of its own and gets the module's ids when it is defined
-//! (ids.rs), so translating a function needs nothing of the module.
+//! (ids.rs). What it reads of the declarations is worked out from the program (function/target.rs),
+//! so translating a function needs nothing of the module.
+//!
+//! On the way to compiling functions while others are still lowered (#7066):
+//! - Code names functions, externs, library functions, statics, thread-local storage and what
+//!   cleanup pads use by `ids::Func` and `ids::Data`; `Ids::resolve` puts the module's ids in a
+//!   function's relocations right before `define_code` (and before kept/out.rs reads them).
+//! - `Target` reads the program's headers, externs and the statics' linkage only: neither the
+//!   module nor another function's code.
+//! - Left: the module is still declared first (`declare_all`), as `defs` picks the functions to
+//!   compile, `Giving` and `Names` (kept/) go by its ids, and `externs::used` walks the code (it
+//!   can read `velt_vir::notes`). Then the debug passes and the compilation of a function in one
+//!   go, declaring once all are compiled, without those nothing reaches.
 
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
+use cranelift_codegen::ir::Signature;
 use cranelift_codegen::isa::{CallConv, TargetIsa};
 use cranelift_frontend::FunctionBuilderContext;
 use cranelift_module::{DataId, FuncId, Linkage, Module};
@@ -25,6 +39,7 @@ use crate::compile::{baseline_isa, compile_function, define_code, Compiling, Out
 use crate::debug_info::unit::{Described, Unit};
 use crate::debug_info::Types;
 use crate::eh_pads;
+use crate::externs::Kind;
 use crate::function::Target;
 use crate::ids::Ids;
 use crate::kept::{into::Giving, out::Names, Code, KeptCode};
@@ -68,10 +83,8 @@ pub(crate) struct Declarations {
     /// has thread-local storage (tls.rs).
     pub tls: FxHashMap<u64, DataId>,
     pub call_conv: CallConv,
-    /// Calls with an unwind edge are `try_call`s (vir.rs invariant 14): an object for a target
-    /// with the Itanium unwinder (eh.rs `catches`). Then `_Unwind_Resume`, which
-    /// `velt_eh_resume` calls, if the program has cleanup pads.
-    pub unwinds: bool,
+    /// `_Unwind_Resume`, which `velt_eh_resume` calls, if the program has cleanup pads and calls
+    /// unwind (function/target.rs `unwinds`).
     pub unwind_resume: Option<FuncId>,
     /// Calls with an unwind edge are plain calls and a check (Windows x64, eh_pads.rs).
     pub seh_pads: Option<crate::eh_pads::SehPads>,
@@ -148,13 +161,15 @@ pub(crate) fn build_module_cached<M: Module>(
     // What is kept, taken or given, reads the statics to the end.
     let (program, bodies) = program.split(&defs, kept.is_some());
     // Code is translated with ids of its own (ids.rs), which `ids` resolves when it is defined.
-    let ids = Ids::new(program, &decls);
-    let named = ids.provisional(program);
-    let target = Target::of(isa, module, &ids);
+    let ids = Ids {
+        program,
+        decls: &decls,
+    };
+    let target = Target::of(isa, program, naming);
     // The code that runs before std's start-up check of the CPU (`vir::Function::baseline`):
     // translated and compiled for the baseline CPU, whatever `--cpu` says.
     let base_isa = baseline_isa(isa, program, naming)?;
-    let base_target = base_isa.as_deref().map(|i| Target::of(i, module, &ids));
+    let base_target = base_isa.as_deref().map(|i| Target::of(i, program, naming));
     let target_of = |func: &vir::Function| match (func.baseline, &base_target) {
         (true, Some(base)) => base,
         _ => &target,
@@ -167,7 +182,7 @@ pub(crate) fn build_module_cached<M: Module>(
     let start = Instant::now();
     let mut defining = Duration::ZERO;
     let mut stats = CacheStats::default();
-    let seh = crate::eh_seh::applies(module);
+    let seh = crate::eh_seh::applies(isa);
     let mut stopper = None;
     let mut described = Unit::of(program);
     let types = Types::new(program);
@@ -178,7 +193,6 @@ pub(crate) fn build_module_cached<M: Module>(
         .collect();
     let with = Compiling {
         program,
-        decls: &named,
         cache,
         types: &types,
     };
@@ -348,7 +362,6 @@ pub(crate) fn declare_all<M: Module>(
     let (mut eh, mut eh_try, mut eh_unwind) = (None, None, vec![]);
     let mut eh_catches = None;
     let (mut unwind_resume, mut has_pads) = (None, false);
-    // `velt_simd_cpuid` and `velt_simd_xgetbv` on x86-64: functions this module defines (cpuid.rs).
     let mut asks: [Option<FuncId>; 2] = [None, None];
     let used = crate::externs::used(program).into_iter();
     let used = used.chain(std::iter::repeat_n(true, more.len()));
@@ -358,169 +371,96 @@ pub(crate) fn declare_all<M: Module>(
             externs.push(None);
             continue;
         }
-        let asked = velt_vir::simd::SimdCall::of_symbol(&e.symbol)
-            .and_then(|call| crate::cpuid::kind(module, &call).map(|k| (k, call)));
-        if let Some((is_cpuid, call)) = asked {
-            let (params, ret) = call.signature();
+        let kind = Kind::of(module.isa(), naming, e);
+        if let Kind::Cpu(_) | Kind::Storage(_) | Kind::Keys(_) = kind {
+            let (params, ret) = match kind {
+                Kind::Cpu(call) => call.signature(),
+                Kind::Storage(call) | Kind::Keys(call) => call.signature(),
+                _ => unreachable!("ICE: checked above"),
+            };
             if e.params != params || e.ret != ret {
                 bail!("ICE: `{}` declared with another signature", e.symbol);
             }
-            let slot = &mut asks[usize::from(is_cpuid)];
-            let id = match *slot {
-                Some(id) => id,
-                None => {
-                    let link = crate::cpuid::LINKAGE;
-                    let id = declare_function(module, call_conv, &e.symbol, &params, ret, link)?;
+        }
+        let declare = |module: &mut M, linkage: Linkage| {
+            let sig = kind.signature(call_conv, program, e)?;
+            module
+                .declare_function(&e.symbol, linkage, &sig)
+                .map_err(|err| format!("codegen: declaring function `{}`: {err}", e.symbol))
+        };
+        externs.push(match kind {
+            Kind::Cpu(call) => {
+                let is_cpuid = call == velt_vir::simd::SimdCall::Cpuid;
+                let slot = &mut asks[usize::from(is_cpuid)];
+                if slot.is_none() {
+                    let id = declare(module, crate::cpuid::LINKAGE)?;
                     crate::cpuid::define(module, call_conv, id, is_cpuid)?;
                     *slot = Some(id);
-                    id
                 }
-            };
-            externs.push(Some(id));
-            continue;
-        }
-        // Catching a Velt panic: a function this module defines (eh.rs).
-        if velt_vir::eh::is_try(&e.symbol) {
-            let id = match eh_try {
-                Some(id) => id,
-                None => {
-                    let (p, r) = velt_vir::eh::try_signature();
-                    let id = declare_function(module, call_conv, &e.symbol, &p, r, Linkage::Local)?;
+                *slot
+            }
+            Kind::Try => {
+                if eh_try.is_none() {
+                    let id = declare(module, Linkage::Local)?;
                     crate::eh::define(module, call_conv, id, &mut eh, &mut eh_unwind)?;
                     eh_try = Some(id);
-                    id
                 }
-            };
-            externs.push(Some(id));
-            continue;
-        }
-        // Continuing an unwind from a cleanup pad: emitted in place (function/terminator.rs),
-        // as a call of `_Unwind_Resume` where calls unwind (of `RaiseException` on Windows x64,
-        // declared after the externs: eh_pads.rs).
-        if velt_vir::eh::is_resume(&e.symbol) {
-            has_pads = true;
-            if unwind_resume.is_none() && crate::eh::catches(module) {
-                let sig = make_signature(call_conv, &[vir::Ty::Ptr], vir::Ty::Unit)?;
-                let id = module
-                    .declare_function("_Unwind_Resume", Linkage::Import, &sig)
-                    .map_err(|e| format!("codegen: declaring `_Unwind_Resume`: {e}"))?;
-                unwind_resume = Some(id);
+                eh_try
             }
-            externs.push(None);
-            continue;
-        }
-        // Whether `velt_eh_try` catches: a constant this module defines (eh.rs).
-        if velt_vir::eh::is_catches(&e.symbol) {
-            let id = match eh_catches {
-                Some(id) => id,
-                None => {
-                    let (p, r) = velt_vir::eh::catches_signature();
-                    let id = declare_function(module, call_conv, &e.symbol, &p, r, Linkage::Local)?;
+            Kind::Catches => {
+                if eh_catches.is_none() {
+                    let id = declare(module, Linkage::Local)?;
                     crate::eh::define_catches(module, call_conv, id, &mut eh_unwind)?;
                     eh_catches = Some(id);
-                    id
                 }
-            };
-            externs.push(Some(id));
-            continue;
-        }
-        // A thread-local value: inline on thread-local storage, or a function this module
-        // defines on the operating system's thread keys (tls.rs).
-        if let Some(call) = velt_vir::tls::TlsCall::of_symbol(&e.symbol) {
-            let (params, ret) = call.signature();
-            if e.params != params || e.ret != ret {
-                bail!("ICE: `{}` declared with another signature", e.symbol);
+                eh_catches
             }
-            if crate::tls::native(module) {
+            // On Windows x64 `RaiseException` is declared after the externs (eh_pads.rs).
+            Kind::Resume => {
+                has_pads = true;
+                if unwind_resume.is_none() && crate::eh::catches(module.isa()) {
+                    let sig = resume_signature(call_conv)?;
+                    let id = module
+                        .declare_function("_Unwind_Resume", Linkage::Import, &sig)
+                        .map_err(|e| format!("codegen: declaring `_Unwind_Resume`: {e}"))?;
+                    unwind_resume = Some(id);
+                }
+                None
+            }
+            Kind::Storage(call) => {
                 crate::tls::data(module, &mut tls, call)?;
-                externs.push(None);
-                continue;
+                None
             }
-            // One the loaded hook library defines (its objects' values): the program calls its
-            // accessor there, so both use the library's value on each thread.
-            let library = matches!(naming, Naming::Dev(..))
-                && crate::hook_libraries::lookup(&e.symbol).is_some();
-            let linkage = if library {
-                Linkage::Import
-            } else {
-                Linkage::Local
-            };
-            let id = declare_function(module, call_conv, &e.symbol, &e.params, e.ret, linkage)?;
-            if library {
-                externs.push(Some(id));
-                continue;
+            Kind::Keys(call) => {
+                let id = declare(module, Linkage::Local)?;
+                let sig = make_signature(call_conv, &e.params, e.ret)?;
+                // A `velt dev` version imports the session's key slot (dev/mod.rs), so every
+                // version of the program uses one key per constant.
+                let shared = matches!(naming, Naming::Dev(..));
+                crate::tls::define_on_keys(
+                    module,
+                    call_conv,
+                    &mut tls_keys,
+                    call,
+                    id,
+                    sig,
+                    shared,
+                )?;
+                Some(id)
             }
-            let sig = make_signature(call_conv, &e.params, e.ret)?;
-            // A `velt dev` version imports the session's key slot (dev/mod.rs), so every
-            // version of the program uses one key per constant.
-            let shared = matches!(naming, Naming::Dev(..));
-            crate::tls::define_on_keys(module, call_conv, &mut tls_keys, call, id, sig, shared)?;
-            externs.push(Some(id));
-            continue;
-        }
-        // Operations emitted inline (function/simd.rs, function/atomic.rs, and the math
-        // operations: `math_value`): nothing to link, so no undefined
-        // symbol in the object either.
-        let inline_math = velt_vir::math::MathOp::of_extern(e).is_some();
-        if velt_vir::simd::SimdCall::of_symbol(&e.symbol).is_some()
-            || velt_vir::atomic::AtomicCall::of_symbol(&e.symbol).is_some()
-            || velt_vir::field::FieldOp::of_symbol(&e.symbol).is_some()
-            || inline_math
-        {
-            externs.push(None);
-            continue;
-        }
-        // An import nothing uses would be an undefined symbol, which link.exe refuses.
-        if !used {
-            externs.push(None);
-            continue;
-        }
-        if e.c_abi.is_some() {
-            // C structs by value (#2187 layer 3): abi.rs `c_signature`.
-            let sig = crate::abi::c_signature(call_conv, program, e)?;
-            let id = module
-                .declare_function(&e.symbol, Linkage::Import, &sig)
-                .map_err(|err| format!("codegen: declaring function `{}`: {err}", e.symbol))?;
-            externs.push(Some(id));
-            continue;
-        }
-        externs.push(Some(declare_function(
-            module,
-            call_conv,
-            &e.symbol,
-            &e.params,
-            e.ret,
-            Linkage::Import,
-        )?));
+            Kind::Inline => None,
+            // An import nothing uses would be an undefined symbol, which link.exe refuses.
+            Kind::Import if !used => None,
+            Kind::Import => Some(declare(module, Linkage::Import)?),
+        });
     }
     let seh_pads = crate::eh_pads::declare(module, call_conv, has_pads, &mut eh_unwind)?;
     let mut statics = Vec::with_capacity(program.statics.len());
     for (i, s) in program.statics.iter().enumerate() {
-        // A static atomic's word, in a `velt dev` version: the session's (dev/mod.rs), so
-        // every version changes the same one.
-        let declared = match (s.mutable, naming, &s.symbol) {
-            // An earlier version's copy, which this one uses instead of its own.
-            (_, Naming::Dev(_, shared), _) if shared.contains_key(&i) => {
-                module.declare_data(&shared[&i], Linkage::Import, false, false)
-            }
-            (Some(id), Naming::Dev(..), _) => {
-                let sym = velt_vir::atomic::static_symbol(id);
-                module.declare_data(&sym, Linkage::Import, true, false)
-            }
-            // A named static (vir invariant 13): the link's one copy, under its symbol.
-            (mutable, _, Some(sym)) => {
-                let linkage = match s.linkage {
-                    vir::Linkage::Import => Linkage::Import,
-                    _ => Linkage::Hidden,
-                };
-                // A C variable (vir `StaticData::c_global`): the program writes it too.
-                module.declare_data(sym, linkage, mutable.is_some() || s.c_global, false)
-            }
-            (mutable, _, None) => {
-                // A position in a `velt dev` version: an edit that moves it writes the new text.
-                let written = s.position && matches!(naming, Naming::Dev(..));
-                module.declare_anonymous_data(mutable.is_some() || written, false)
-            }
+        let (symbol, linkage, writable) = static_declaration(naming, i, s);
+        let declared = match symbol {
+            Some(symbol) => module.declare_data(&symbol, linkage, writable, false),
+            None => module.declare_anonymous_data(writable, false),
         };
         statics.push(declared.map_err(|e| format!("codegen: declaring static #{i}: {e}"))?);
     }
@@ -535,9 +475,7 @@ pub(crate) fn declare_all<M: Module>(
     };
     // Defined after all declarations: relocations may point at any function, extern or static.
     for (i, s) in program.statics.iter().enumerate() {
-        let dev_word = s.mutable.is_some() && matches!(naming, Naming::Dev(..));
-        let shared = matches!(naming, Naming::Dev(_, shared) if shared.contains_key(&i));
-        if !dev_word && !shared && s.linkage != vir::Linkage::Import {
+        if naming.defines_static(i, s) {
             define_static(module, &targets, i, s, roomy.remove(&i))?;
         }
     }
@@ -547,7 +485,6 @@ pub(crate) fn declare_all<M: Module>(
         statics,
         tls,
         call_conv,
-        unwinds: crate::eh::catches(module),
         unwind_resume,
         seh_pads,
     };
@@ -557,6 +494,64 @@ pub(crate) fn declare_all<M: Module>(
         eh,
         eh_unwind,
     })
+}
+
+/// The symbol static `i`, `s`, has in the module (`None`: anonymous), its linkage and whether it is
+/// writable.
+fn static_declaration<'a>(
+    naming: &'a Naming,
+    i: usize,
+    s: &'a vir::StaticData,
+) -> (Option<Cow<'a, str>>, Linkage, bool) {
+    match (s.mutable, naming, &s.symbol) {
+        // An earlier version's copy, which this one uses instead of its own.
+        (_, Naming::Dev(_, shared), _) if shared.contains_key(&i) => {
+            (Some(Cow::from(&shared[&i])), Linkage::Import, false)
+        }
+        // A static atomic's word, in a `velt dev` version: the session's (dev/mod.rs), so
+        // every version changes the same one.
+        (Some(id), Naming::Dev(..), _) => {
+            let symbol = velt_vir::atomic::static_symbol(id);
+            (Some(Cow::from(symbol)), Linkage::Import, true)
+        }
+        // A named static (vir invariant 13): the link's one copy, under its symbol.
+        (mutable, _, Some(symbol)) => {
+            let linkage = match s.linkage {
+                vir::Linkage::Import => Linkage::Import,
+                _ => Linkage::Hidden,
+            };
+            // A C variable (vir `StaticData::c_global`): the program writes it too.
+            let writable = mutable.is_some() || s.c_global;
+            (Some(Cow::from(symbol)), linkage, writable)
+        }
+        (mutable, _, None) => {
+            // A position in a `velt dev` version: an edit that moves it writes the new text.
+            let written = s.position && matches!(naming, Naming::Dev(..));
+            (None, Linkage::Local, mutable.is_some() || written)
+        }
+    }
+}
+
+/// `_Unwind_Resume`'s signature.
+pub(crate) fn resume_signature(call_conv: CallConv) -> CodegenResult<Signature> {
+    make_signature(call_conv, &[vir::Ty::Ptr], vir::Ty::Unit)
+}
+
+impl Naming<'_> {
+    /// Whether the module defines what calls and addresses of function `i`, `f`, refer to.
+    pub(crate) fn defines(&self, i: usize, f: &vir::Function) -> bool {
+        match self {
+            // An imported function's code is in another object (vir.rs invariant 11).
+            Naming::Program => f.linkage != vir::Linkage::Import,
+            Naming::Dev(names, _) => (names.get(i))
+                .is_some_and(|n| n.trampoline.is_some() || n.code.as_ref() == Some(&n.reference)),
+        }
+    }
+
+    /// Whether it defines static `i`, `s`.
+    pub(crate) fn defines_static(&self, i: usize, s: &vir::StaticData) -> bool {
+        static_declaration(self, i, s).1 != Linkage::Import
+    }
 }
 
 /// Every function under its symbol, with its VIR linkage (an imported one as an import).
@@ -643,19 +638,4 @@ fn internal_linkage<M: Module>(module: &M, program: &vir::Program) -> Linkage {
     } else {
         Linkage::Local
     }
-}
-
-fn declare_function<M: Module>(
-    module: &mut M,
-    call_conv: CallConv,
-    symbol: &str,
-    params: &[vir::Ty],
-    ret: vir::Ty,
-    linkage: Linkage,
-) -> CodegenResult<FuncId> {
-    let sig = make_signature(call_conv, params, ret)
-        .map_err(|e| format!("codegen: function `{symbol}`: {e}"))?;
-    module
-        .declare_function(symbol, linkage, &sig)
-        .map_err(|e| format!("codegen: declaring function `{symbol}`: {e}"))
 }

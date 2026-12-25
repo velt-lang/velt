@@ -7,27 +7,20 @@ use cranelift_codegen::ir::{self, condcodes::IntCC, types, DebugTag, InstBuilder
 use velt_vir::vir::{BlockId, Callee};
 
 use super::Translator;
-use crate::eh_pads::{SehPads, PAD_TAG};
+use crate::eh_pads::PAD_TAG;
+use crate::ids::{Data, Func};
 use crate::CodegenResult;
 
 /// `EXCEPTION_NONCONTINUABLE`, as std raises it.
 const NONCONTINUABLE: i64 = 1;
 
 impl Translator<'_, '_> {
-    /// The module's cleanup pads and the pad of a call with the unwind edge `unwind`, if the call
+    /// The pad of a call with the unwind edge `unwind`, if the call
     /// is a plain call and a check: one of a Velt function or a function value, in an object for
     /// Windows x64, not in a function C calls (an unwind stops before it).
-    pub(super) fn checked_pad(
-        &self,
-        callee: &Callee,
-        unwind: Option<BlockId>,
-    ) -> Option<(SehPads, BlockId)> {
-        let pads = self
-            .decls
-            .seh_pads
-            .filter(|_| !self.function.stops_unwind)?;
-        let pad = unwind?;
-        velt_vir::eh::may_unwind(callee).then_some((pads, pad))
+    pub(super) fn checked_pad(&self, callee: &Callee, unwind: Option<BlockId>) -> Option<BlockId> {
+        let pads = self.module.seh_pads && !self.function.stops_unwind;
+        unwind.filter(|_| pads && velt_vir::eh::may_unwind(callee))
     }
 
     /// `callee(args)` and the check after it, which goes to `pad`'s landing block when the
@@ -37,17 +30,16 @@ impl Translator<'_, '_> {
         callee: &Callee,
         args: &[ir::Value],
         pad: BlockId,
-        pads: SehPads,
     ) -> CodegenResult<Option<ir::Value>> {
         let inst = self.emit_call(callee, args)?;
         (self.builder.func.debug_tags).set(inst, [DebugTag::User(PAD_TAG)]);
         let result = self.builder.inst_results(inst).first().copied();
         let flags = MemFlags::trusted();
-        let slot = self.slot_address(pads);
+        let slot = self.slot_address();
         let frame = self.builder.ins().load(types::I64, flags, slot, 0);
         let (ok, unwound) = (self.builder.create_block(), self.builder.create_block());
         self.builder.ins().brif(frame, unwound, &[], ok, &[]);
-        let landing = self.landing(pad, pads)?;
+        let landing = self.landing(pad)?;
         self.builder.set_cold_block(unwound);
         self.builder.switch_to_block(unwound);
         let rbp = self.builder.ins().get_frame_pointer(types::I64);
@@ -59,7 +51,7 @@ impl Translator<'_, '_> {
 
     /// The block a check goes to for `pad`: it takes the object from the slot, clears the slot
     /// and goes to the pad. One per pad; the current block must be filled.
-    fn landing(&mut self, pad: BlockId, pads: SehPads) -> CodegenResult<ir::Block> {
+    fn landing(&mut self, pad: BlockId) -> CodegenResult<ir::Block> {
         if let Some(&b) = self.landings.get(&pad.0) {
             return Ok(b);
         }
@@ -68,7 +60,7 @@ impl Translator<'_, '_> {
         self.builder.set_cold_block(b);
         self.builder.switch_to_block(b);
         let flags = MemFlags::trusted();
-        let slot = self.slot_address(pads);
+        let slot = self.slot_address();
         let object = self.builder.ins().load(types::I64, flags, slot, 8);
         let zero = self.builder.ins().iconst(types::I64, 0);
         self.builder.ins().store(flags, zero, slot, 0);
@@ -82,7 +74,7 @@ impl Translator<'_, '_> {
     /// `velt_eh_resume` here: `RaiseException(SEH_CODE, EXCEPTION_NONCONTINUABLE, 1, &object)`
     /// of the object the landing block took (the object's own address is its word at 8,
     /// unwind_seh.velt), which doesn't return.
-    pub(super) fn checked_resume(&mut self, pads: SehPads) {
+    pub(super) fn checked_resume(&mut self) -> CodegenResult<()> {
         let exn = self.exn_var();
         let object = self.builder.use_var(exn);
         let param = self.builder.ins().iadd_imm(object, 8);
@@ -92,20 +84,21 @@ impl Translator<'_, '_> {
             .iconst(types::I32, i64::from(velt_vir::eh::SEH_CODE));
         let flags = self.builder.ins().iconst(types::I32, NONCONTINUABLE);
         let count = self.builder.ins().iconst(types::I32, 1);
-        let raise = self.func_ref(pads.raise);
+        let raise = self.func_ref(Func::Raise)?;
         self.builder.ins().call(raise, &[code, flags, count, param]);
         self.builder.ins().trap(ir::TrapCode::unwrap_user(1));
+        Ok(())
     }
 
     /// The address of the slot on this thread.
-    fn slot_address(&mut self, pads: SehPads) -> ir::Value {
-        let gv = match self.data_refs.get(&pads.slot) {
+    fn slot_address(&mut self) -> ir::Value {
+        let gv = match self.data_refs.get(&Data::Slot) {
             Some(g) => *g,
             None => {
                 let g = self
                     .module
-                    .declare_data_in_func(pads.slot, self.builder.func);
-                self.data_refs.insert(pads.slot, g);
+                    .declare_data_in_func(Data::Slot, self.builder.func);
+                self.data_refs.insert(Data::Slot, g);
                 g
             }
         };
