@@ -34,6 +34,7 @@ pub(super) fn check_classes(cx: &mut Ctx, from: u32) -> Vec<super::covariant::Pe
     for &d in &adts {
         base_first(cx, d, &mut seen, &mut order);
     }
+    super::member_halves::check(cx, &adts);
     let (overridden, overrides) = overridden_methods(cx, &adts);
     // The slots the program's overrides add to a finished unit's classes, kept beside them.
     super::program_slots::add(cx, &overridden, &overrides);
@@ -204,9 +205,9 @@ pub(super) fn has_default(cx: &Ctx, c: DefId, name: &str) -> bool {
     cx.adt(c).is_some_and(|a| {
         a.implements.iter().any(|b| {
             cx.iface(b.iface).is_some_and(|i| {
-                i.methods
-                    .iter()
-                    .any(|m| m.name == name && m.default.is_some())
+                (i.methods.iter()).any(|m| {
+                    m.name == name && m.default.is_some() && !super::member_halves::field_wins(a, m)
+                })
             })
         })
     })

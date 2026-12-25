@@ -85,6 +85,8 @@ pub(super) fn default_forwarder(
         mut_this,
         Target::Default(def, targs),
     );
+    // `y` of a default `get y()` is still read as a property, and may be overridden as one.
+    cx.fn_info_mut(fwd).is_getter = m.is_getter;
     let r = MethodRef {
         def: fwd,
         is_static: false,
