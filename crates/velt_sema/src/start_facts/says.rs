@@ -174,6 +174,8 @@ struct Part {
     ty: Option<u32>,
     /// Of a direct call, whom it calls.
     callee: Option<DefId>,
+    /// Of a call, whether it only joins texts.
+    joins: bool,
     /// All in it so far says nothing.
     quiet: bool,
     /// The kind of the first expression in it, and whether all of them are plain.
@@ -241,18 +243,20 @@ fn is_value(cx: &Ctx, tree: &Tree, parts: &[Part]) -> bool {
     else {
         return false;
     };
+    let mut calls = (parts.iter().rev()).filter(|p| p.kind.as_deref() == Some("Call"));
     for w in around.iter().rev() {
         match (w.0, w.1) {
             ("" | "Expr" | "Some" | "Block" | "ToDyn" | "WrapSome" | "Upcast", _) => {}
-            ("If", "then" | "els") => {}
-            ("AdtLit", "fields") | ("ArrayLit", _) => return true,
+            // As a member of a union, which its type chose.
+            ("If", "then" | "els") | ("Variant", "args") => {}
+            ("AdtLit", "fields") | ("ArrayLit" | "Tuple", _) | ("Assign", "value") => return true,
             ("Call", "args") => {
-                let call = parts
-                    .iter()
-                    .rev()
-                    .find(|p| p.kind.as_deref() == Some("Call"));
                 let own = |d: DefId| cx.try_fn(d).is_some_and(|f| !cx.scopes[f.module].is_std);
-                return call.and_then(|c| c.callee).is_some_and(own);
+                match calls.next() {
+                    // Joined with others: what the whole is used for says it.
+                    Some(c) if c.joins => {}
+                    c => return c.and_then(|c| c.callee).is_some_and(own),
+                }
             }
             _ => return false,
         }
@@ -351,6 +355,7 @@ impl Names<'_> {
             kind: None,
             ty: None,
             callee: None,
+            joins: false,
             quiet: false,
             first: None,
             bare: true,
@@ -390,6 +395,7 @@ impl Names<'_> {
                             kind: None,
                             ty: None,
                             callee: None,
+                            joins: false,
                             quiet: true,
                             first: None,
                             bare: true,
@@ -458,6 +464,8 @@ impl Names<'_> {
                     if field == "kind" && top.depth == depth && top.kind.is_none() {
                         top.kind = Some(x.to_string());
                     }
+                    top.joins |= x == "StrConcat"
+                        && matches!(tree.within[..], [.., (_, "callee", _), ("Intrinsic", ..)]);
                     // A test for a class, or for a member of a union.
                     top.quiet &= !matches!(x, "InstanceOf" | "Variant");
                     // The name of a part that begins is said by its end.
