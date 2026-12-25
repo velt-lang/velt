@@ -1,0 +1,67 @@
+// Loops over the characters of a text that is part of a nullable: short and long, ASCII and not,
+// also where the loop gives the variable another text, and with two texts in one object.
+type Q = (string | null)[];
+
+function moves(q: Q): number {
+  if (q.length > 9) {
+    q[0] = q[1];
+  }
+  return 1;
+}
+
+function sum(q: Q): number {
+  let t = 0;
+  if (q[0] !== null) {
+    t += moves(q);
+    const v = q[0];
+    for (let i = 0; i < v.length; i++) {
+      t += v.charCodeAt(i);
+    }
+  }
+  return t;
+}
+
+function backwards(v: string | null): number {
+  if (v === null) {
+    return -1;
+  }
+  let t = 0;
+  for (let i = v.length - 1; i >= 0; i--) {
+    t = (t * 31 + v.charCodeAt(i)) % 1000003;
+  }
+  return t;
+}
+
+function changing(first: string | null, then: string): number {
+  let v = first;
+  let t = 0;
+  for (let i = 0; v !== null && i < v.length; i++) {
+    t = (t * 31 + v.charCodeAt(i)) % 1000003;
+    if (i === 2) {
+      v = then;
+    }
+  }
+  return t;
+}
+
+type Two = { a: string | null; b: string | null };
+
+function both(o: Two): number {
+  const { a, b } = o;
+  if (a === null || b === null) {
+    return -1;
+  }
+  let t = 0;
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    t = (t * 31 + a.charCodeAt(i) * 7 + b.charCodeAt(i)) % 1000003;
+  }
+  return t;
+}
+
+const long = "a text of some length, read by its characters one after another";
+const texts = ["", "abc", "é", "aé€😀z", long, long + " é€😀 " + long];
+for (const s of texts) {
+  console.log(sum([s, null]), backwards(s), changing(s, long + "é"), changing(long, s));
+  console.log(texts.map((x) => both({ a: s, b: x })).join());
+}
+console.log(sum([null, "x"]), backwards(null), changing(null, "x"), both({ a: "x", b: null }));
