@@ -20,6 +20,9 @@ class Svc {
   static get(a: { x: number }): string {
     return `static ${a.x}`;
   }
+  static held = (a: { x: number }): string => `held ${a.x}`;
+  static own: Options = { handler: Svc.held };
+  kept: Options = { handler: Svc.held };
 }
 
 const all: Options[] = [
@@ -28,6 +31,9 @@ const all: Options[] = [
   { handler: lone },
   { handler: declared },
   { handler: Svc.get },
+  { handler: Svc.held },
+  Svc.own,
+  new Svc().kept,
   { handler: () => "arrow" },
 ];
 const named: Named = { text: api.deep.text };

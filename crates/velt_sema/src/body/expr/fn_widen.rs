@@ -481,11 +481,22 @@ impl FnCx<'_, '_> {
         });
         let made = self.converted_in_body(arg, to)?;
         // Only the constant itself is read again: a getter on the way to the member runs once.
-        let mut constant = arg;
-        while let ast::ExprKind::Member { object, .. } = &constant.kind {
-            constant = object;
+        // Not a class (`{ f: A.s }`) or a namespace, which are no values and are there before any.
+        let mut root = arg;
+        while let ast::ExprKind::Member { object, .. } = &root.kind {
+            root = object;
         }
-        Some(self.after_reading(constant, made))
+        let value = match &root.kind {
+            ast::ExprKind::Ident(id) => {
+                let item = self.cx.lookup_item_at(self.module, &id.name, id.span);
+                matches!(item, Some(crate::ctx::Item::Def(d)) if self.cx.global(d).is_some())
+            }
+            _ => true,
+        };
+        Some(match value {
+            true => self.after_reading(root, made),
+            false => made,
+        })
     }
 
     /// Does `arg` name a module-level value that is no function declaration (a `const`)?
