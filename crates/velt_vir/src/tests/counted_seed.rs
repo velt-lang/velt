@@ -113,10 +113,14 @@ fn a_seeded_program_holds_what_it_read_before_a_collection() {
     assert!(warm == cold, "the same program with and without the seed");
 }
 
-/// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
+/// [`V1`] after an edit that stops sharing `Node`: one binding, no closure (and a function
+/// value: `main` calls one in every version, which may throw, and its signature says so).
 const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
+function hello(): void { console.log(\"hello\"); }
 function main() {
   const a = new Node();
+  const say: () => void = hello;
+  say();
   a.v += 1;
   console.log(a.v);
 }

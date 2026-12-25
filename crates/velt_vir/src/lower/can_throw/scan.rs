@@ -77,6 +77,14 @@ pub(in crate::lower) fn finally_may_throw(p: &Program, b: &Block) -> bool {
     w.finally_throws
 }
 
+/// The classes of std no proxy stands in for, whose methods lowering calls where an expression has
+/// no call: a bigint is a value (compared, tested, a key of a `Map`), and what C is given is asked
+/// to be no proxy (c_call.rs).
+const NO_PROXY: [&str; 2] = [
+    velt_common::std_item!(math_bigint, "BigInt"),
+    velt_common::std_item!(ffi_c_string, "CString"),
+];
+
 impl<'p> Scan<'p, '_> {
     pub(super) fn new(p: &'p Program) -> Self {
         Scan {
@@ -277,9 +285,8 @@ impl<'p> Scan<'p, '_> {
     fn viewed(&mut self, t: Option<TyId>) {
         // (A `struct` is a value of its own, never a proxy.)
         let object = |t| match self.p.types.kind(t) {
-            TyKind::Adt(d, _) => {
-                !matches!(self.p.def(*d), Def::Adt(a) if a.kind == AdtKind::Struct)
-            }
+            TyKind::Adt(d, _) => !matches!(self.p.def(*d), Def::Adt(a) if a.kind == AdtKind::Struct
+                    || NO_PROXY.contains(&a.name.as_str())),
             TyKind::Dyn(..) => true,
             _ => false,
         };
@@ -336,6 +343,9 @@ impl<'p> Scan<'p, '_> {
             {
                 self.source(Source::Text);
             }
+            // Of a type parameter's object, which may be a record or an `any`, whose own access may
+            // run an accessor or refuse.
+            Callee::Intrinsic(I::KeyRead | I::KeyWrite) => self.source(Source::Always),
             Callee::Intrinsic(I::RecordViewGet) => self.source(Source::Getter),
             Callee::Intrinsic(I::RecordViewSet | I::RecordViewDelete) => {
                 self.source(Source::Always);

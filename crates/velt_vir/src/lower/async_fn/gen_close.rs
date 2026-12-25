@@ -65,7 +65,7 @@ impl FnLower<'_, '_> {
 
     fn close_of_loop(&mut self, cond: &hir::Expr) -> Option<hir::Block> {
         let hir::ExprKind::Call {
-            callee: hir::Callee::Intrinsic(Intrinsic::GeneratorResume),
+            callee: hir::Callee::Intrinsic(Intrinsic::GeneratorResume | Intrinsic::YieldDelegate),
             args,
         } = &cond.kind
         else {
