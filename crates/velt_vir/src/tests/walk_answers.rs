@@ -152,7 +152,7 @@ fn any_interfaces(n: usize) -> String {
              class Part{i} implements Shown{i} {{ held: any = null; show{i}(): any {{ return this.held; }} }}\n\
              class Keeps{i} {{ part: Shown{i}; constructor(part: Shown{i}) {{ this.part = part; }} }}\n\
              function keep{i}(): void {{\n  const k = new Keeps{i}(new Part{i}());\n  \
-             const same: any = k.part;\n  keys.set(k, same);\n}}\nkeep{i}();\n"
+             const same: any = k.part;\n  keys.set(same, k);\n}}\nkeep{i}();\n"
         );
     }
     s
