@@ -138,7 +138,8 @@ fn workers_unknown_keys_and_types_are_errors() {
 
 #[test]
 fn workers_are_written_back() {
-    let lists = r#"workers: { process: ["src/a.ts"], perWorker: ["src/b.ts"], checked: ["ui"] }"#;
+    let lists = r#"dependencies: { ui: { path: "../ui" } },
+        workers: { process: ["src/a.ts"], perWorker: ["src/b.ts"], checked: ["ui"] }"#;
     for (text, json) in [
         (
             lists,
