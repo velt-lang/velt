@@ -1,0 +1,20 @@
+[ 1, 2 ] [ 0, 1, 2 ] [ 'a' ] [ { n: 1, s: 'x' }, { n: 0, s: 'x' } ]
+a
+p
+[ 1, 'a', null ] [ 1, undefined, undefined ] [] [ undefined ] [ { a: 1 }, { a: 3 }, { a: 2, b: 'x' }, { a: 3 } ]
+[ [ 1 ], [], 1 ]
+[ [ 'k', 1 ] ] [ 1, 2, 9 ] [
+  0, 1, 1,  2,
+  3, 5, 8, 13
+]
+6 [ 0, 1, 2 ] Set(3) { 0, 1, 2 } 4 1 2 []
+[ 0, 2 ]
+1
+closed
+{ value: 1, done: false } { value: 2, done: false } { value: undefined, done: true }
+5
+RangeError: big
+[ 'one' ] [ 'one' ] [ '!', 'R', 'A', 'B' ]
+[ 3, 2, 4, 6, 0, 1 ] [ 0, 3, 6 ]
+2
+[ 4 ] [ 0, 3, 6 ]

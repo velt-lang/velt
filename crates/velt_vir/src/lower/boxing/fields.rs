@@ -54,6 +54,7 @@ fields! {
     array_owners
     any_keys
     any_reflect
+    any_named_reads
     any_number
     contexts
     any_applies
@@ -71,6 +72,7 @@ fields! {
     weak_object
     weak_graph
     dyn_types
+    any_held
     direct_fns
     env_traced
     built_classes
@@ -89,6 +91,7 @@ fields! {
     record_shaped
     tuple_views
     frozen_arrays
+    never_fns
     lock_values
     lock_roots
     lock_boxes

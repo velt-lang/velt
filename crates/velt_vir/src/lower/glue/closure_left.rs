@@ -167,7 +167,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// async closure that changes something through it crosses ([`Self::watch_captured`]): by
     /// itself it runs on a copy.
     fn when_watching(&mut self, def: DefId, f: impl FnOnce(&mut Self)) {
-        if self.cx.fn_def(def).is_async {
+        // An arrow in a field of its object: the two hold each other (#7219).
+        let own = self.cx.hir.closure_changes().get(&def);
+        let this = own.is_some_and(|(_, c)| !c.is_empty() && c.iter().all(|(n, _)| n == "this"));
+        if self.cx.fn_def(def).is_async && !this {
             return f(self);
         }
         let alone = self.cx.hir.closure_changes().get(&def);

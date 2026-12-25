@@ -82,14 +82,17 @@ impl FnLower<'_, '_> {
     }
 
     /// [`Self::wrap_some_view`] for an option with a flag: of an interface or a union, whose value
-    /// `v` may hold a view of a nothing (a class's `null!` given as either).
+    /// `v` may hold a view of a nothing (a class's `null!` given as either), or the `undefined` of
+    /// an unset field (undefined_union.rs) where the option has one.
     pub(super) fn wrap_some_nothing(
         &mut self,
         v: Operand,
         inner: TyId,
         ty: TyId,
     ) -> Option<Operand> {
-        if self.dead() || !self.parts_hold_view(inner) {
+        let undefined = matches!(self.cx.kind(ty), TyKind::Option(_, n) if n.has_undefined());
+        let undefined = undefined && self.may_be_undefined(inner);
+        if self.dead() || !(undefined || self.parts_hold_view(inner)) {
             return None;
         }
         let vt = self.cx.ty(inner);
@@ -102,7 +105,7 @@ impl FnLower<'_, '_> {
         self.branch(Operand::Copy(nil), yes, no);
         self.switch_to(yes);
         self.drop_glue(vp.clone(), inner);
-        let none = self.none_value(ty);
+        let none = self.undefined_nothing(ty);
         self.assign(out.clone(), Rvalue::Use(none));
         self.goto(join);
         self.switch_to(no);

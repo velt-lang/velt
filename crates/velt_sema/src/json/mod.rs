@@ -342,12 +342,8 @@ fn collect(cx: &mut Ctx) -> (Vec<(DefId, Uses)>, Converted) {
     let looks = crate::object_copies::units_reached::copies_or_freezes(cx)
         || !cx.told_targets().is_empty()
         || !cx.objects.frozen_defs.is_empty();
-    let copies: Vec<(Span, TyId)> = cx
-        .object_copies
-        .copies
-        .iter()
-        .map(|c| (c.span, c.to))
-        .collect();
+    let copies = cx.object_copies.copies.iter().map(|c| (c.span, c.to));
+    let copies = crate::copy_flow::CopyIndex::new(copies);
     let record = cx.prelude_adt("Record");
     let ids = identity::Looks {
         any_impl: cx.any.and_then(|a| a.imp),

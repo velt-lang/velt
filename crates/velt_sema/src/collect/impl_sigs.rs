@@ -53,8 +53,8 @@ pub(super) fn check_method_sig(
     let mut later = false;
     let ret_ok = if is_generator {
         // A generator's signature keeps its result with `E = never` and a written `E` as its
-        // `throws` (collect/generator_sig.rs): compare the result as written. A generator's
-        // result is always written, never inferred.
+        // `throws` (collect/generator_sig.rs): compare the result as written.
+        super::ret_infer::generator_ret(cx, (def, owner_args), want_ret);
         let declared = cx.fn_info(def).declared_throws;
         if declared.is_none() {
             cx.iface_generators

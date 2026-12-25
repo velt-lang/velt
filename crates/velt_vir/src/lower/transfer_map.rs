@@ -105,15 +105,14 @@ impl FnLower<'_, '_> {
 
     /// `f` transfers a value of type `ty` that the program gives its own `spawn`. The task works on
     /// a copy of it, as documented, and so do the plain functions in it: a change one makes is
-    /// the copy's. Not where the type holds an `any` or `unknown`: that hides the function, from
-    /// the reader too, and a change lost that way is reported (glue/closure_left.rs).
+    /// the copy's. So is what an arrow in a class field changes of its own object.
     pub(in crate::lower) fn xfer_given(
         &mut self,
         ty: velt_sema::hir::TyId,
         f: impl FnOnce(&mut Self),
     ) {
         let ty = self.sub(ty);
-        if self.in_std() || !self.has_xfer() || !self.cx.reaches_fn(ty) || self.cx.holds_any(ty) {
+        if self.in_std() || !self.has_xfer() || !self.cx.reaches_fn(ty) {
             return f(self);
         }
         _ = hooks::xfer_spawned(self, Construct::Transfer, ty::U8::arg(cint(1, Ty::U8))).emit(self);
