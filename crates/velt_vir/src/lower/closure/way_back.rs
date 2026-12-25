@@ -11,6 +11,9 @@ pub(in crate::lower) enum WayBack {
     /// Where one of these fields, dynamic values, holds an object.
     Objects(Vec<u32>),
     Maybe,
+    /// Only through its properties (any_fn_props.rs), when it has some: std's entries stand in its
+    /// header then, before its own (std/lang/hooks/fn_props_env.velt).
+    Props,
 }
 
 impl FnLower<'_, '_> {
@@ -50,6 +53,7 @@ impl FnLower<'_, '_> {
             }
         }
         match dynamic.is_empty() {
+            true if props => WayBack::Props,
             true => WayBack::Never,
             false => WayBack::Objects(dynamic),
         }

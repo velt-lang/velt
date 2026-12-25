@@ -690,9 +690,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // An environment reached twice in one copy is copied once, and one that holds itself
         // ends (std's transfer map): an arrow in a class field captures the object whose field
         // it is.
+        let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
         let way = lw.env_way_back(def);
-        let ring = !matches!(way, WayBack::Never);
-        let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way);
+        let ring = !matches!(way, WayBack::Never | WayBack::Props);
+        let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way, drop.clone());
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
             lw.record_copy(found, Operand::Copy(Place::local(env)), new.clone());
@@ -701,7 +702,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let dst = proj(&newp, Proj::Deref(Ty::Agg(ea)));
         lw.assign(dst.clone(), Rvalue::Use(Operand::Copy(src.clone())));
         // The source may be a frame env (null drop): the copy is a heap env.
-        let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
         let clone = cfunc(lw.cx.func(Work::EnvClone(def, targs.to_vec())));
         lw.assign(proj(&dst, Proj::Field(0)), Rvalue::Use(drop));
         lw.assign(proj(&dst, Proj::Field(1)), Rvalue::Use(clone));

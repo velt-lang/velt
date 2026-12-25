@@ -372,7 +372,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let ev = Operand::Copy(Place::local(env));
         let give = ev.clone();
         let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
-        lw.return_env_copy_then(ev, &base, way, |lw| lw.release_count(give));
+        let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
+        lw.return_env_copy_then(ev, &base, way, drop, |lw| lw.release_count(give));
         let clone = cfunc(lw.cx.func(Work::EnvClone(def, targs.to_vec())));
         let ev = Operand::Copy(Place::local(env));
         let new = lw.call_entry(clone, vec![ev.clone()], vec![Ty::Ptr], Ty::Ptr);
@@ -426,14 +427,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Prologue of an environment's clone entry: returns the copy of `env` (its fields at `base`)
     /// made in this transfer, if there is one, where it may lead back to itself (`way`). What
-    /// `find_copy` answered, for `record_copy`; `None` where nothing was asked.
+    /// `find_copy` answered, for `record_copy`; `None` where nothing was asked. `drop`: the
+    /// closure's own drop entry.
     pub(in crate::lower) fn return_env_copy(
         &mut self,
         env: Operand,
         base: &Place,
         way: WayBack,
+        drop: Operand,
     ) -> Option<Operand> {
-        self.return_env_copy_then(env, base, way, |_| {})
+        self.return_env_copy_then(env, base, way, drop, |_| {})
     }
 
     /// `return_env_copy`, running `give_up` before it returns one.
@@ -442,11 +445,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         env: Operand,
         base: &Place,
         way: WayBack,
+        drop: Operand,
         give_up: impl FnOnce(&mut Self),
     ) -> Option<Operand> {
+        let props = matches!(way, WayBack::Props);
         let fields = match way {
             WayBack::Never => return None,
-            WayBack::Maybe => vec![],
+            WayBack::Maybe | WayBack::Props => vec![],
             WayBack::Objects(fields) => fields,
         };
         let found = self.temp(Ty::Ptr);
@@ -465,6 +470,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.switch_to(next);
             }
             self.goto(go);
+            self.switch_to(look);
+        }
+        if props {
+            self.assign(Place::local(found), Rvalue::Use(cint(NO_TRANSFER, Ty::Ptr)));
+            let now = Operand::Copy(proj(base, Proj::Field(0)));
+            let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, now, drop));
+            let look = self.new_block();
+            self.branch(own, go, look);
             self.switch_to(look);
         }
         self.xfer_find(env, Place::local(found));
