@@ -57,7 +57,7 @@ fn a_callback_that_took_variables_along_is_released_before_the_unlock_on_an_unwi
     let pad = (put.blocks.iter())
         .find_map(|b| match &b.term {
             vir::Terminator::Call {
-                callee: vir::Callee::Ptr { .. },
+                callee: vir::Callee::Ptr(_),
                 unwind,
                 ..
             } => *unwind,

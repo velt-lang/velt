@@ -284,11 +284,7 @@ impl FnLower<'_, '_> {
         let r = {
             let target = self.dispatch(xa.clone(), SLOT_SAME);
             let out = Place::local(self.temp(Ty::Bool));
-            let callee = vir::Callee::Ptr {
-                target,
-                params: vec![Ty::Ptr, Ty::Ptr, Ty::U8],
-                ret: Ty::Bool,
-            };
+            let callee = vir::Callee::ptr(target, vec![Ty::Ptr, Ty::Ptr, Ty::U8], Ty::Bool);
             let args = vec![da.clone(), db.clone(), cint(mode, Ty::U8)];
             self.call(callee, args, Some(out.clone()), false);
             Operand::Copy(out)

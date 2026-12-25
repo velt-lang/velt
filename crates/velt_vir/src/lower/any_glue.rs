@@ -204,11 +204,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             pt.push(Ty::Ptr);
         }
-        let callee = Callee::Ptr {
-            target: code,
-            params: pt,
-            ret: abi.ret,
-        };
+        let callee = Callee::ptr(code, pt, abi.ret);
         let v = match self.slot_catches(throws) {
             Some(e) => {
                 let mut borrowed = slots;

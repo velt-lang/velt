@@ -474,7 +474,7 @@ impl FnLower<'_, '_> {
         self.goto(other);
         self.switch_to(made);
         let vp = proj(out, vir::Proj::Cast(self.cx.view(ty, v)));
-        let tag = Operand::Const(Const::Int(v as i128), Ty::U32);
+        let tag = Operand::Const(Const::int(v as i128), Ty::U32);
         self.assign(proj(&vp, vir::Proj::Field(0)), Rvalue::Use(tag));
         self.assign(
             proj(&vp, vir::Proj::Field(1)),

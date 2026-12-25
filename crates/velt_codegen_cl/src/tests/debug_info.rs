@@ -215,7 +215,7 @@ fn fib_with_variables() -> Program {
     for (local, name, line) in [(0, "n", 1), (6, "s", 5)] {
         let l = &mut fib.locals[local];
         l.name = Some(name.into());
-        l.debug = Some(vir::LocalDebug {
+        l.debug = Some(Box::new(vir::LocalDebug {
             decl: SrcLoc {
                 file: 0,
                 line,
@@ -225,7 +225,7 @@ fn fib_with_variables() -> Program {
             ty: vir::DebugTyId(0),
             by_ref: false,
             param: local == 0,
-        });
+        }));
     }
     program
 }

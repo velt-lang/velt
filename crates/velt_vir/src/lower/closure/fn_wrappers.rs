@@ -477,11 +477,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let w = |p: &Place, k: u32| Operand::Copy(proj(p, Proj::Field(k)));
         let pa = self.addr(a.clone());
         let args = vec![pa, w(b, 0), w(b, 1)];
-        let callee = Callee::Ptr {
-            target: f,
-            params: vec![Ty::Ptr; 3],
-            ret: Ty::Bool,
-        };
+        let callee = Callee::ptr(f, vec![Ty::Ptr; 3], Ty::Bool);
         self.call(callee, args, Some(out.clone()), false);
         self.goto(done);
         self.switch_to(done);
@@ -501,11 +497,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let f = cfunc(self.cx.func(Work::FnRoot));
         let w = |k: u32| Operand::Copy(proj(place, Proj::Field(k)));
         let dst = self.addr(out.clone());
-        let callee = Callee::Ptr {
-            target: f,
-            params: vec![Ty::Ptr, Ty::Ptr, Ty::Ptr],
-            ret: Ty::Unit,
-        };
+        let callee = Callee::ptr(f, vec![Ty::Ptr, Ty::Ptr, Ty::Ptr], Ty::Unit);
         self.call(callee, vec![w(0), w(1), dst], None, false);
         out
     }

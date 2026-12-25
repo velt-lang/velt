@@ -17,7 +17,7 @@ fn sample(ops: &[&str]) -> Program {
     let lane = pb.ext("velt_simd_u64x2_lane", &[V128, U64], U64, false);
     let mut fb = FuncBuilder::export("velt_main", &[], I32);
     let (v, r, w) = (fb.local(V128), fb.local(U64), fb.local(I32));
-    let zero = Operand::Const(Const::Int(0), V128);
+    let zero = Operand::Const(Const::int(0), V128);
     let mut b = fb.block();
     fb.assign(b, v, Rvalue::Use(zero.clone()));
     for op in ops {

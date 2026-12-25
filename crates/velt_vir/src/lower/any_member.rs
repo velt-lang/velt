@@ -487,11 +487,7 @@ impl FnLower<'_, '_> {
         }
         let f = self.dispatch(desc, slot);
         let out = Place::local(self.temp(Ty::U8));
-        let callee = Callee::Ptr {
-            target: f,
-            params,
-            ret: Ty::U8,
-        };
+        let callee = Callee::ptr(f, params, Ty::U8);
         self.call(callee, args, Some(out.clone()), false);
         Operand::Copy(out)
     }
@@ -587,11 +583,7 @@ impl FnLower<'_, '_> {
         let kdesc = Operand::Copy(proj(kp, Proj::Field(1)));
         let f = self.dispatch(kdesc, SLOT_NUMBER);
         let out = Place::local(self.temp(Ty::F64));
-        let callee = Callee::Ptr {
-            target: f,
-            params: vec![Ty::Ptr],
-            ret: Ty::F64,
-        };
+        let callee = Callee::ptr(f, vec![Ty::Ptr], Ty::F64);
         self.call(callee, vec![kdata], Some(out.clone()), false);
         Operand::Copy(out)
     }
