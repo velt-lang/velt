@@ -382,6 +382,9 @@ fn mark_slots(cx: &mut Ctx, of: &[bool]) {
 /// What lazy std would have checked of std's unit for this program
 /// ([`walk_units_program`]), for the analyses whose answer depends on the std code a program
 /// has (lazy std's: the code it checked), leaving the check's state as it was.
+///
+/// None in a program with a type without end (`expansive_types::check_early`), which is refused
+/// for it: the walk would follow the type.
 pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     // The passes that ask (generated code's demand, local async, `any`'s members) ask after the
     // bodies are checked: the walk's answer changes only with definitions added since
@@ -392,7 +395,10 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
             return set.clone();
         }
     }
-    let set = walk_units_live_set(cx);
+    let set = match cx.objects.endless {
+        true => FxHashSet::default(),
+        false => walk_units_live_set(cx),
+    };
     let base = program_base(cx);
     let mut std_defs: Vec<usize> = (set.iter())
         .filter(|d| d.0 < base)
