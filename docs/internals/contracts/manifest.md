@@ -28,6 +28,7 @@ export const pkg: Package = {
   native: {                     // optional: the C libraries of `declare c` functions
     c: { tiny: { sources: ["native/tiny.c"], headers: ["native/tiny.h"] } },
     targets: ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"],  // `sources` published prebuilt
+    prebuilt: { url: "https://example.com/v{version}/hello-{triple}.bundle" }, // optional: in the release
   },
   tsCompat: ["src/models"],     // optional: folders kept TypeScript-compatible
   lint: { perf: "warn" },       // optional: how loud the lint rules are
@@ -729,7 +730,7 @@ registry: "https://registry.example.com",
   `"checksum"` (omitted when absent), taken from the published `package.velt`, also by the server
   from the uploaded archive (never from request headers).
 - Archives (`packages/registry-core/src/archive.velt`) carry `package.velt` + `src/**` (+ `c-headers.json`, + for C
-  `sources` or a Rust `crate`, `native/`), without `.git/` and build output: any `target/` under
+  `sources` or a Rust `crate`, `native/` and `native-libraries.json`), without `.git/` and build output: any `target/` under
   `src/`, and under `native/` the top one and one beside a `Cargo.toml` (a crate's
   `src/target/` is a module, and ships); an archive with
   any other path, such as a `velt.toml`, is rejected. Their checksum is the same content hash
@@ -796,7 +797,8 @@ lint: { perf: "warn", rules: { "perf/number-double": "off", "ts-compat/default-s
 
 ## Native libraries
 Contract: [native_abi.md](native_abi.md).
-- `native`: `c` (required) and `targets` (triples from `vpm::manifest::NATIVE_TARGETS`:
+- `native`: `c` (required) and `targets` (triples from `vpm::manifest::NATIVE_TARGETS`, in a package
+  that is only read any triple:
   x86_64/aarch64 Linux GNU, macOS and Windows MSVC; only with `sources` or `crate`, which is
   what `velt publish` builds, with the pinned zig or cargo). `path` and `wasm`, and a `native` without `c`, were a
   Rust crate's library (the old native ABI, removed in #2563): an error saying to use `declare c`.
@@ -814,7 +816,9 @@ Contract: [native_abi.md](native_abi.md).
   0 was a Rust crate's library, refused before download). A published
   target is never replaced; a target may be **added** to a published version
   (`velt publish --native-only`). `velt publish` requires a bundle for every listed target; a
-  package that lists none is published as sources, which are built with `VELT_NATIVE_FROM_SOURCE=1`.
+  package that lists none is published as sources, which whoever installs it builds. With
+  `native.prebuilt` the package's release has them, and `native-libraries.json` in the package their
+  checksums (native_abi.md "In the author's release").
 - Local registry: `<registry>/<name>/<version>.native/<triple>/`. Remote:
   `GET`/`PUT <url>/api/v1/<name>/<version>/native/<triple>` (bundle archive, same checksum header
   and token); `PUT` answers 409 for a target already published, 404 for an unpublished version.

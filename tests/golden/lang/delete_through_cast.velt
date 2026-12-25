@@ -1,0 +1,49 @@
+// check: no leaks
+// `delete` of a field of an object that is no variable (a cast to another type, a call, an
+// element): the key goes from the object itself, as through a variable of that type, and what
+// gives the object runs once.
+type Item = { id: number; tag?: string; note?: string };
+type Tagged = { tag?: string };
+type Holder = { inner?: Tagged; list: Item[] };
+
+function show(label: string, o: Item): void {
+  console.log(label, "tag" in o, Object.keys(o).join(), o);
+}
+
+const one: Item = { id: 1, tag: "a", note: "n" };
+console.log(delete (one as unknown as Tagged).tag);
+show("cast", one);
+console.log(delete (one as unknown as Tagged)["tag"], delete (one as Item).note);
+show("again", one);
+
+const list: Item[] = [{ id: 2, tag: "b" }, { id: 3, tag: "c" }];
+delete (list[0] as unknown as Tagged).tag;
+delete list[1].tag;
+for (const o of list) show("element", o);
+
+let calls = 0;
+function next(): Item {
+  calls += 1;
+  return one;
+}
+
+one.tag = "d";
+delete (next() as unknown as Tagged).tag;
+show("call", one);
+one.tag = "e";
+delete next().tag;
+show("call, own type", one);
+console.log(calls);
+
+const holder: Holder = { inner: { tag: "f" }, list: [{ id: 4, tag: "g", note: "m" }] };
+delete (holder.list[0] as unknown as Tagged).tag;
+delete (holder as unknown as { inner?: Tagged }).inner;
+console.log(JSON.stringify(holder), "inner" in holder);
+
+function strip(o: Item): Item {
+  if (o.id > 0) delete (o as unknown as Tagged).tag;
+  return o;
+}
+
+const more: Item[] = [{ id: 5, tag: "h" }, { id: 6 }];
+console.log(more.map(strip));

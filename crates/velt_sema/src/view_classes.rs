@@ -7,13 +7,14 @@ use rustc_hash::FxHashSet;
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::{is_setter_key, key_member_name};
-use crate::hir::{DefId, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 impl Ctx<'_> {
     /// The types of the objects converted to `any`: those noted, with the classes that inherit
     /// from a class noted (its object may be of one, #5492), a literal with accessors as the
     /// type of its object ([`Self::literal_object`]), also where its function is instantiated.
     pub(crate) fn view_sources(&mut self) -> Vec<TyId> {
+        crate::check_work::add_source_list();
         let mut sources = self.object_impls.sources.clone();
         sources.extend(self.object_impls.views.classes.iter().copied());
         sources.extend(self.noted_subclasses());
@@ -32,6 +33,17 @@ impl Ctx<'_> {
                 false => Some(t),
             })
             .collect()
+    }
+
+    /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
+    /// anonymous one isn't: its definition is the first of its shape, std's or the program's.
+    pub(crate) fn declared_by_std(&self, t: TyId) -> bool {
+        match self.ty.kind(self.ty.opt_payload(t).unwrap_or(t)) {
+            TyKind::Adt(d, _) => {
+                std_def(self, *d) && self.adt(*d).is_some_and(|a| a.kind != AdtKind::Anon)
+            }
+            _ => false,
+        }
     }
 
     /// The program's classes that inherit from one converted to `any`: a generic one as each

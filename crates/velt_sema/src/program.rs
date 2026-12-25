@@ -265,6 +265,7 @@ fn build(
         .map(|t| cx.erase_type(t))
         .collect();
     let c_callbacks = c_callbacks(&cx);
+    let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
     let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
@@ -312,7 +313,7 @@ fn build(
         ..
     } = cx;
     let any_fn_views = fn_views.into_program();
-    let object_views = object_impls.views.into_program();
+    let object_views = object_impls.views.into_program(string_sites);
     let mut program = hir::Program {
         types: ty.table,
         defs: (defs.into_vec().into_iter())
@@ -405,7 +406,70 @@ fn build(
         },
     };
     crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
+    sort_c_exports(&mut program);
     (program, diags)
+}
+
+/// The program's `@export` functions in a fixed order, whatever order they were checked in: std's
+/// are checked when a module is added, which is earlier when a signature's `typeof f` checks
+/// `f`'s body early (#6407), and the program's code is the same either way. The program's own
+/// come first, in the order they are declared; then std's, by their functions' names, which start
+/// with their modules' paths (a std module's file number depends on when it was loaded). The
+/// index an `exportedAddress(f)` holds (`Intrinsic::ExportedAddress`) follows.
+fn sort_c_exports(p: &mut hir::Program) {
+    let keys: Vec<_> = (p.c_exports.iter())
+        .map(|e| {
+            let name = match p.def(e.def) {
+                hir::Def::Fn(f) => f.name.clone(),
+                _ => String::new(),
+            };
+            match name.starts_with("std/") {
+                false => (false, e.span.file, e.span.lo, String::new()),
+                true => (true, Default::default(), 0, name),
+            }
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..p.c_exports.len()).collect();
+    order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+    if order.iter().enumerate().all(|(i, &o)| i == o) {
+        return;
+    }
+    let mut new_index = vec![0u128; order.len()];
+    for (n, &o) in order.iter().enumerate() {
+        new_index[o] = n as u128;
+    }
+    let mut old: Vec<Option<hir::CExport>> = std::mem::take(&mut p.c_exports)
+        .into_iter()
+        .map(Some)
+        .collect();
+    p.c_exports = (order.iter())
+        .map(|&o| {
+            old[o]
+                .take()
+                .expect("ICE: sort_c_exports: an export taken twice")
+        })
+        .collect();
+    for d in p.defs.iter_mut() {
+        let hir::Def::Fn(f) = d else {
+            continue;
+        };
+        crate::visit::exprs_mut(&mut f.body.block, &mut |e| {
+            let hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::ExportedAddress),
+                args,
+            } = &mut e.kind
+            else {
+                return;
+            };
+            if let [hir::Expr {
+                kind: hir::ExprKind::Lit(hir::Lit::Int(i)),
+                ..
+            }] = &mut args[..]
+            {
+                *i = new_index[*i as usize];
+            }
+        });
+    }
 }
 
 /// Does the program hand C Velt code to call: an `@export`, a `CFunction` conversion or a

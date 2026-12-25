@@ -84,14 +84,21 @@ impl FnCx<'_, '_> {
     /// `h`, a function, in an arrow of the function type `exp` that calls it, converting each
     /// argument and the result; `Err` gives `h` back when one doesn't convert.
     pub(super) fn wrapped_as(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        // Its result or a parameter holding the same two types converts only as it is.
+        if !self.cx.wraps_fn(h.ty, exp) {
+            return Err(h);
+        }
         // Checked as a trial: what doesn't convert is reported by the wrapper's check, rolled
         // back to the mismatch the caller reports.
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
         let keep = h.clone();
         let (from, span, exact) = (h.ty, h.span, self.exact_fn(&h));
-        match self.adapt_fn(h, exp) {
-            Ok(w) if !mark.own_failed(self.cx) && w.ty == exp => {
+        let made = self.adapt_fn(h, exp);
+        let fits = matches!(&made, Ok(w) if !mark.own_failed(self.cx) && w.ty == exp);
+        self.cx.wrapped_fn(fits);
+        match made {
+            Ok(w) if fits => {
                 // A rest parameter taking only `exp`'s arguments hides the others; a function
                 // taking fewer parameters is widened (`crate::fn_hiding`).
                 if matches!(self.cx.ty.kind(from), TyKind::FnPtr { rest: true, .. })

@@ -151,6 +151,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
             copied_members: false,
+            string_site: false,
+            string_fill: false,
             element: None,
             any_memo: None,
             items_up: None,
@@ -359,11 +361,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         match caller {
             // `_L` never follows a mangled name or `_T` list, so instances stay distinct.
             Some(super::srcloc::ARG_LOC) => symbol.push_str("_LA"),
-            // The file by the order lowering meets it, not its `FileId`: what else is loaded, and
-            // when (lazy-std.md "Loading on demand"), does not change the symbol.
             Some(at) => {
-                let file = lw.cx.number_of(super::program::Numbered::File, at.file);
-                symbol.push_str(&format!("_L{}_{}_{}", file, at.line, at.col))
+                let file = lw.cx.file_tag(at.file);
+                symbol.push_str(&format!("_L{file:x}_{}_{}", at.line, at.col))
             }
             None => {}
         }
@@ -648,8 +648,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lazy_return {
                 self.lazy_call = true;
             }
-            self.note_spread_reads(s, (&block.stmts[i + 1..], block.value.as_deref()));
+            let rest = (&block.stmts[i + 1..], block.value.as_deref());
+            self.note_spread_reads(s, rest);
+            self.note_awaited_join(s, rest);
             self.stmt(s);
+            self.lazy_call = false;
             if unit_super == Some(i) {
                 self.unit_super_inits();
             }
