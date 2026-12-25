@@ -31,7 +31,7 @@ use std::mem::ManuallyDrop;
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
-use crate::kept_literals::{self, Bodies, LiteralEdit};
+use crate::kept_literals::{self, LiteralEdit, Versions};
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
     decl_at, decl_path, find_decl, hash_of_module, others_stay, same_nested_items, signature,
@@ -688,46 +688,6 @@ pub enum Reloaded {
     Program(Box<crate::hir::Program>, velt_common::Diagnostics),
     /// The edit changes literals alone: what it changes of the last version's finished program.
     Literals(LiteralEdit),
-}
-
-/// The bodies that differ from the kept check's in the versions made since, as checked.
-struct Versions {
-    /// Those of the version the finished program at hand is of; `None` when that isn't known.
-    last: Option<Bodies>,
-    /// Those of the last reload, until its version is taken in ([`KeptCheck::taken`]).
-    next: Option<Bodies>,
-}
-
-impl Default for Versions {
-    fn default() -> Self {
-        Versions {
-            last: Some(Bodies::default()),
-            next: None,
-        }
-    }
-}
-
-impl Versions {
-    /// The edit from the version with the bodies `last` to the one with `next`, checked in `cx`, a
-    /// copy of `kept`, if it is one of literals alone.
-    fn edit(
-        kept: &Ctx<'static>,
-        cx: &Ctx<'static>,
-        last: &Bodies,
-        next: &Bodies,
-    ) -> Option<LiteralEdit> {
-        // A function edited in one of the two versions alone is the kept check's in the other.
-        let with_kept = |of: &Bodies, other: &Bodies| {
-            let missing: Vec<DefId> = (other.keys().copied())
-                .filter(|d| !of.contains_key(d) && kept.defs.get(d.0 as usize).is_some())
-                .collect();
-            let mut all = kept_literals::bodies(kept, missing)?;
-            all.extend(of.iter().map(|(d, f)| (*d, f.clone())));
-            Some(all)
-        };
-        let (old, new) = (with_kept(last, next)?, with_kept(next, last)?);
-        kept_literals::between(cx, &old, &new, kept.ty.table.len())
-    }
 }
 
 /// The function named `name` among `cx`'s definitions.

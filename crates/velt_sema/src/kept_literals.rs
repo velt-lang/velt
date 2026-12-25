@@ -32,6 +32,41 @@ use crate::visit::VisitMut;
 /// passes that follow.
 pub(crate) type Bodies = FxHashMap<DefId, FnDef>;
 
+/// The bodies that differ from the kept check's in the versions made since, as checked.
+pub(crate) struct Versions {
+    /// Those of the version the finished program at hand is of; `None` when that isn't known.
+    pub last: Option<Bodies>,
+    /// Those of the last reload, until its version is taken in ([`KeptCheck::taken`]).
+    pub next: Option<Bodies>,
+}
+
+impl Default for Versions {
+    fn default() -> Self {
+        Versions {
+            last: Some(Bodies::default()),
+            next: None,
+        }
+    }
+}
+
+impl Versions {
+    /// The edit from the version with the bodies `last` to the one with `next`, checked in `cx`, a
+    /// copy of `kept`, if it is one of literals alone.
+    pub(crate) fn edit(kept: &Ctx, cx: &Ctx, last: &Bodies, next: &Bodies) -> Option<LiteralEdit> {
+        // A function edited in one of the two versions alone is the kept check's in the other.
+        let with_kept = |of: &Bodies, other: &Bodies| {
+            let missing: Vec<DefId> = (other.keys().copied())
+                .filter(|d| !of.contains_key(d) && kept.defs.get(d.0 as usize).is_some())
+                .collect();
+            let mut all = bodies(kept, missing)?;
+            all.extend(of.iter().map(|(d, f)| (*d, f.clone())));
+            Some(all)
+        };
+        let (old, new) = (with_kept(last, next)?, with_kept(next, last)?);
+        between(cx, &old, &new, kept.ty.table.len())
+    }
+}
+
 /// What a save that changes literals alone changes of the finished program.
 pub struct LiteralEdit {
     /// The edited functions and the closures in them.
