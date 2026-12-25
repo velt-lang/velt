@@ -153,7 +153,10 @@ fn iface_generator(cx: &mut Ctx, d: DefId, what: &str) {
     // A call through a function type that is a site throws its error-set variable, which holds
     // nothing where nothing that throws is stored there.
     let own = own_final(cx, d);
-    let own = solved(cx, own);
+    let own = match super::common::common().types {
+        true => None,
+        false => solved(cx, own),
+    };
     let Some(m) = cx.error_outside(None, own) else {
         return;
     };
