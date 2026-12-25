@@ -630,7 +630,8 @@ impl FnLower<'_, '_> {
         if !self.cx.root_holds_counted(ty) {
             return self.clone_value(v, ty);
         }
-        self.xfer_begin();
+        let fns = self.cx.reaches_fn(ty);
+        self.xfer_begin_here(fns);
         let copy = self.clone_value(v, ty);
         self.xfer_end();
         copy
