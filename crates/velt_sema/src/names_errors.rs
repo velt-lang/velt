@@ -52,7 +52,7 @@ pub(crate) fn errors_field<'c>(cx: &'c Ctx, f: &FieldInfo) -> Option<&'c Vec<TyI
 
 /// The types of what the program's `Promise.any` calls may be rejected with; `None` when an
 /// `errors` may hold anything else.
-fn reasons<'c>(cx: &'c Ctx) -> Option<&'c Vec<TyId>> {
+pub(crate) fn reasons<'c>(cx: &'c Ctx) -> Option<&'c Vec<TyId>> {
     (cx.any_reasons.get_or_init(|| find_reasons(cx))).as_ref()
 }
 

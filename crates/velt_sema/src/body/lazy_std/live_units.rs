@@ -480,6 +480,26 @@ pub(crate) struct UnitsWalked {
     seen: usize,
 }
 
+/// The live state of a whole-program check that is finished as a unit (`crate::kept_unit`) as
+/// the state its walk ended in: a walk for the unit after it goes on from there.
+pub(crate) fn adopt_walk(cx: &mut Ctx) {
+    let mut lazy = cx.lazy.clone();
+    lazy.live.units = true;
+    lazy.live.finishing = false;
+    lazy.live.units_loaded = vec![true; cx.modules.len()];
+    cx.units_walk.state = Some(UnitsWalked {
+        lazy: Box::new(lazy),
+        seen: cx.info.len(),
+    });
+    forget_memo(cx);
+}
+
+/// The next question about live code asks the walk again.
+fn forget_memo(cx: &mut Ctx) {
+    cx.lazy.units_live_memo = None;
+    cx.units_walk.defs = None;
+}
+
 /// [`units_live_set`]'s walk: from the roots the first time in a context, after that going on
 /// from where the last one ended ([`walk_units_more`]).
 fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {

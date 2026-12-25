@@ -526,6 +526,11 @@ impl Ctx<'_> {
 /// each narrowed read of one member (`UnwrapVariant`), which would read a view as another
 /// member (only a round that did not assume the family has them: one checked again).
 pub(crate) fn finish(cx: &mut Ctx) {
+    finish_in(cx, None)
+}
+
+/// [`finish`] of the definitions `only` (by index), or of the whole program.
+pub(crate) fn finish_in(cx: &mut Ctx, only: Option<Vec<usize>>) {
     if !cx.union_views.made.is_empty() {
         // Every union definition of a family made views of holds the `<view>` variant
         // (lowering canonicalizes a union to any definition of the same members).
@@ -546,7 +551,7 @@ pub(crate) fn finish(cx: &mut Ctx) {
             views.insert(d, (v.variant, cx.view_made(d).is_some()));
         }
     }
-    let some = read_or_viewed(cx, &views);
+    let some = only.unwrap_or_else(|| read_or_viewed(cx, &views));
     let mut pass = Arms {
         views: &views,
         safe: &cx.union_views.safe,

@@ -21,6 +21,7 @@ mod literals;
 mod plain_tuples;
 mod readers;
 mod same_types;
+mod two;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

@@ -267,7 +267,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
         w: Watched,
     ) -> Function {
         let mut lw = FnLower::bare(cx, targs.to_vec());
+        let (kind, field) = match w {
+            Watched::Env => ("env", 0),
+            Watched::Cell(f) => ("cell", f),
+            Watched::Object(f) => ("object", f),
+        };
+        let sym = format!(
+            "_Genv_left_{kind}{field}_{}",
+            lw.cx.instance_symbol(&closure_name(lw.cx.hir, def), targs)
+        );
         let slot = lw.new_local(Ty::Ptr, Some("slot".into()));
+        // A closure that an edit removed captures nothing any more, and no code makes one.
+        let captures = lw.cx.fn_def(def).captures.len() as u32 + lw.cx.env_header(def);
+        if !matches!(w, Watched::Env) && field >= captures {
+            lw.terminate(Terminator::Return(unit()));
+            return lw.finish(sym, vec![Ty::Ptr], Ty::Unit);
+        }
         let place = proj(&Place::local(slot), Proj::Deref(Ty::Ptr));
         let word = lw.rvalue_temp(Ty::U64, Rvalue::Cast(Operand::Copy(place.clone()), Ty::U64));
         let mark = Rvalue::Binary(BinOp::BitAnd, word.clone(), cint(WATCHED, Ty::U64));
@@ -306,15 +321,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.goto(done);
         lw.switch_to(done);
         lw.terminate(Terminator::Return(unit()));
-        let (kind, field) = match w {
-            Watched::Env => ("env", 0),
-            Watched::Cell(f) => ("cell", f),
-            Watched::Object(f) => ("object", f),
-        };
-        let sym = format!(
-            "_Genv_left_{kind}{field}_{}",
-            lw.cx.instance_symbol(&closure_name(lw.cx.hir, def), targs)
-        );
         lw.finish(sym, vec![Ty::Ptr], Ty::Unit)
     }
 

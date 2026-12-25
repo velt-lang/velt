@@ -156,6 +156,7 @@ mod kept_copies;
 mod kept_literals;
 mod kept_reload;
 mod kept_scans;
+mod kept_unit;
 mod key_groups;
 mod known;
 mod known_locks;
