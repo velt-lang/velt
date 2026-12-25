@@ -11,7 +11,7 @@ use super::any_reflect::{OP_COUNT, OP_NAME, OP_VALUE};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
     /// Has the object at `vp` of type `ty` keys its type lacks (Bool operand)? `None` for a type
@@ -106,6 +106,39 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(done);
         Operand::Copy(out)
+    }
+
+    /// After `delete` of the optional field `index` of the object at `vp` of type `ty`: where it
+    /// keeps keys its type lacks, the place this one had among them goes (`extraDelete`).
+    pub(super) fn extras_forget(&mut self, vp: &Place, ty: TyId, index: u32) {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return;
+        };
+        let Some(ep) = self.extras_place(vp, ty) else {
+            return;
+        };
+        let name = self.cx.adt_def(d).fields[index as usize].name.clone();
+        self.extras_boxed(&ep);
+        self.extras_own(&ep);
+        let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
+        let some = Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr));
+        let some = self.rvalue_temp(Ty::Bool, some);
+        let (has, done) = (self.new_block(), self.new_block());
+        self.branch(some, has, done);
+        self.switch_to(has);
+        self.push_scope(ScopeKind::Block);
+        let name = self.str_lit(&name);
+        let name = Place::local(self.copy_to_temp(name, Ty::Agg(STR_AGG)));
+        hooks::extra_delete(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(e),
+            ty::Str::shared(name),
+        )
+        .emit(self);
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// The object at `vp` of type `ty` as an `any` of its own, which the caller drops.

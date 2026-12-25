@@ -158,6 +158,105 @@ impl FnLower<'_, '_> {
 
     /// The `ExtraKeys` of the new object of type `ty` made of `parts`.
     fn spread_made(&mut self, s: &SpreadLit, parts: &[Part], ty: TyId) -> Place {
+        let out = Place::local(self.temp(Ty::Ptr));
+        let same = self.spread_same(s, parts, &out, ty);
+        let e = self.spread_new(s, parts, ty);
+        let Some(done) = same else {
+            return e;
+        };
+        self.assign(out.clone(), Rvalue::Use(Operand::Copy(e)));
+        self.goto(done);
+        self.switch_to(done);
+        out
+    }
+
+    /// `{ ...x, k: v }` of an `x` of the type `ty` the literal makes, whose keys `k` are always there:
+    /// the `ExtraKeys` of `x` shared into `out`, where std says it may be (`extraSpreads`), on to the
+    /// block returned; else on in the current one. `None` (nothing done) for any other literal.
+    fn spread_same(
+        &mut self,
+        s: &SpreadLit,
+        parts: &[Part],
+        out: &Place,
+        ty: TyId,
+    ) -> Option<vir::BlockId> {
+        let ((PlanPart::Source { local, path, .. }, Some((x, t))), rest) = parts.split_first()?
+        else {
+            return None;
+        };
+        let plain = path.is_empty() && self.cx.canon(*t) == self.cx.canon(ty);
+        let always = plain
+            && rest.iter().all(|k| match k.0 {
+                PlanPart::Key(i) => self.cx.presence_slot(ty, i).is_none(),
+                _ => false,
+            });
+        if !always {
+            return None;
+        }
+        // The keys as they were where the spread stands, in a copy (the only source has some).
+        let copy = self.kept_now(&s.sources, *local);
+        let at = match &copy {
+            Some(copy) => copy.clone(),
+            None => self.place_expr(x),
+        };
+        let (no, done) = (self.new_block(), self.new_block());
+        // A view of another object has that one's keys (any_view.rs).
+        if let Some(view) = self.stands_for(&at, *t) {
+            let plain = self.new_block();
+            self.branch(view, no, plain);
+            self.switch_to(plain);
+        }
+        self.share_extras(&at, *t, out, no)?;
+        if let Some(copy) = copy {
+            // The other way drops it too, once it took its keys (`spread_new`).
+            self.drop_glue(copy, *t);
+        }
+        self.goto(done);
+        self.switch_to(no);
+        Some(done)
+    }
+
+    /// The `ExtraKeys` of the object of type `t` at `at`, which has some, shared into `out` where a
+    /// spread of the object may keep it as it is (`extraSpreads`); else on to `no`. `None` (nothing
+    /// done) for a type that keeps no keys.
+    pub(super) fn share_extras(
+        &mut self,
+        at: &Place,
+        t: TyId,
+        out: &Place,
+        no: vir::BlockId,
+    ) -> Option<()> {
+        let cls = self.cx.extras_class()?;
+        let slot = self.extras_place(at, t)?;
+        let from = Operand::Copy(Place::local(
+            self.copy_to_temp(Operand::Copy(slot), Ty::Ptr),
+        ));
+        let (keys, yes) = (self.new_block(), self.new_block());
+        // A source object converted from `any` stands there itself (extra_tags.rs).
+        let word = self.rvalue_temp(Ty::U64, Rvalue::Cast(from.clone(), Ty::U64));
+        let tag = Rvalue::Binary(BinOp::BitAnd, word, cint(7, Ty::U64));
+        let tag = self.rvalue_temp(Ty::U64, tag);
+        let tagged = Rvalue::Binary(BinOp::Ne, tag, cint(0, Ty::U64));
+        let tagged = self.rvalue_temp(Ty::Bool, tagged);
+        self.branch(tagged, no, keys);
+        self.switch_to(keys);
+        let e = ty::ExtraKeys::arg(from.clone());
+        let have = match self.cx.kind(t) {
+            TyKind::Adt(d, _) => self.field_key_count(at, t, d),
+            _ => cint(0, Ty::U64),
+        };
+        let may = hooks::extra_spreads(self, Construct::ExtraKeys, e, ty::U64::arg(have))
+            .emit(self)
+            .op();
+        self.branch(may, yes, no);
+        self.switch_to(yes);
+        let shared = self.share_value(from, cls);
+        self.assign(out.clone(), Rvalue::Use(shared));
+        Some(())
+    }
+
+    /// [`Self::spread_made`] made anew, key by key.
+    fn spread_new(&mut self, s: &SpreadLit, parts: &[Part], ty: TyId) -> Place {
         // As in glue: what is made here is dropped here.
         self.push_scope(ScopeKind::Block);
         let e = hooks::extra_spread(self, Construct::ExtraKeys)

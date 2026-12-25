@@ -14,6 +14,7 @@
 import {
   hookCall,
   inspectNested,
+  isUnique,
   share,
   strBorrowedWords,
   strByteAt,
@@ -49,7 +50,7 @@ export class ExtraKeys {
   /** The keys written and their values, in the order they were first written. */
   names: string[] = [];
   values: any[] = [];
-  /** The source's own keys that were deleted. */
+  /** The source's own keys that were deleted, of the type's too: one written again is listed last. */
   gone: string[] = [];
   /**
    * The keys of an object a spread made, its type's too, in the order the spread added them; `null`
@@ -128,8 +129,26 @@ export function extraNew(key: string, value: any): ExtraKeys {
   return e;
 }
 
-/** `delete x.k` through `any` of key `key` of `e`, which has it. */
+/**
+ * `delete x.k` of key `key` of the object that has `e`: one its type lacks, or an optional one of
+ * its type. Given a value again, it is the object's last, as in Node: its old place goes.
+ */
 export function extraDelete(e: ExtraKeys, key: string) {
+  removed(e, key);
+  const order = e.order;
+  if (order !== null && indexIn(order, key) >= 0) {
+    const others: string[] = [];
+    for (const k of order) {
+      if (k !== key) {
+        others.push(k);
+      }
+    }
+    e.order = others;
+  }
+}
+
+/** The key `key` is none of `e`'s any more, nor one the source tells of. */
+function removed(e: ExtraKeys, key: string) {
   if (indexIn(e.names, key) >= 0) {
     const names: string[] = [];
     const values: any[] = [];
@@ -159,8 +178,7 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
   const out: string[] = [];
   if (e.src !== undefined) {
     for (const k of Object.keys(e.src)) {
-      const kept = indexIn(own, k) >= 0 ? indexIn(have, k) >= 0 : indexIn(e.gone, k) < 0;
-      if (kept) {
+      if (indexIn(e.gone, k) < 0 && (indexIn(own, k) < 0 || indexIn(have, k) >= 0)) {
         out.push(k);
       }
     }
@@ -224,6 +242,40 @@ function arrayIndex(key: string): f64 {
   return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
 }
 
+/**
+ * May the object `{ ...x, k: v }` makes of an `x` that has `e` keep `e` itself, where `k` is always
+ * there in objects of their type? `have`: how many of its type's keys `x` has. Yes once `e` is a
+ * spread's, with no source object that may change after, and `order` names just the keys `x` has:
+ * a deleted one is not in it, one added since makes the numbers differ. Both objects then have `e`
+ * until one is written to (`extraShared`), so a state replaced by a spread of itself over and over
+ * copies no key.
+ */
+export function extraSpreads(e: ExtraKeys, have: u64): bool {
+  const order = e.order;
+  return e.src === undefined &&
+    order !== null &&
+    order.length as u64 === have + (e.names.length as u64);
+}
+
+/** Does more than one object have `e`? One is given a copy before it is written to. */
+export function extraShared(e: ExtraKeys): bool {
+  return !isUnique(e);
+}
+
+/** A copy of `e`, for the one object written to. */
+@cold
+export function extraCopy(e: ExtraKeys): ExtraKeys {
+  const own = new ExtraKeys(share(e.src));
+  own.names = e.names.slice();
+  own.values = e.values.slice();
+  own.gone = e.gone.slice();
+  const order = e.order;
+  if (order !== null) {
+    own.order = order.slice();
+  }
+  return own;
+}
+
 /** Adds the key `k` to those the spread that made the object of `e` added, once. */
 @cold
 function ordered(e: ExtraKeys, k: string) {
@@ -267,7 +319,8 @@ export function extraEntries(list: any[], from: u64, own: string[]): ExtraKeys {
 @cold
 export function extraPlaced(e: ExtraKeys, keys: string[]) {
   for (const k of keys) {
-    extraDelete(e, k);
+    // Its place, if it has one, stays.
+    removed(e, k);
     const i = indexIn(e.gone, k);
     if (i >= 0) {
       e.gone[i as usize] = e.gone[e.gone.length - 1];

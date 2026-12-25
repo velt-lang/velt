@@ -453,28 +453,7 @@ impl FnLower<'_, '_> {
     ) {
         {
             let skip = optional.then(|| {
-                let fp = self.field_place(vp, ty, index);
-                let class = self.class_present(&fp, ty, index);
-                let present = match self.cx.presence_slot(ty, index) {
-                    // A class's declared field: by its rank (class_order.rs).
-                    _ if class.is_some() => class.unwrap_or_else(FnLower::ctrue),
-                    Some(slot) => {
-                        let mut f = fp.clone();
-                        if let Some(vir::Proj::Field(x)) = f.proj.last_mut() {
-                            *x = slot;
-                        }
-                        Operand::Copy(f)
-                    }
-                    None => {
-                        let fty = self.cx.member_ty(ty, index);
-                        // An optional `any` field holds its own `undefined` when absent.
-                        if self.cx.is_dynamic(fty) {
-                            self.any_defined(&fp)
-                        } else {
-                            self.option_is_some(&fp, fty)
-                        }
-                    }
-                };
+                let present = self.key_there(vp, ty, index);
                 let (yes, no) = (self.new_block(), self.new_block());
                 self.branch(present, yes, no);
                 self.switch_to(yes);
@@ -487,6 +466,42 @@ impl FnLower<'_, '_> {
                 self.switch_to(no);
             }
         }
+    }
+
+    /// Is the key of the optional field `index` of the value at `vp` (of `ty`) there?
+    fn key_there(&mut self, vp: &Place, ty: TyId, index: u32) -> Operand {
+        let fp = self.field_place(vp, ty, index);
+        // A class's declared field: by its rank (class_order.rs).
+        if let Some(present) = self.class_present(&fp, ty, index) {
+            return present;
+        }
+        if let Some(slot) = self.cx.presence_slot(ty, index) {
+            let mut f = fp;
+            if let Some(vir::Proj::Field(x)) = f.proj.last_mut() {
+                *x = slot;
+            }
+            return Operand::Copy(f);
+        }
+        let fty = self.cx.member_ty(ty, index);
+        // An optional `any` field holds its own `undefined` when absent.
+        if self.cx.is_dynamic(fty) {
+            self.any_defined(&fp)
+        } else {
+            self.option_is_some(&fp, fty)
+        }
+    }
+
+    /// How many keys [`Self::field_keys`] lists of the object at `vp` of the object type `ty`.
+    pub(super) fn field_key_count(&mut self, vp: &Place, ty: TyId, d: hir::DefId) -> Operand {
+        let keys = self.listed_keys(d, 0);
+        let always = keys.iter().filter(|k| !k.2).count();
+        let mut n = cint(always as i128, Ty::U64);
+        for (_, i, _) in keys.into_iter().filter(|k| k.2) {
+            let there = self.key_there(vp, ty, i as u32);
+            let there = self.rvalue_temp(Ty::U64, Rvalue::Cast(there, Ty::U64));
+            n = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, n, there));
+        }
+        n
     }
 
     /// The number of fields of class `d` that its nearest standard library base class
