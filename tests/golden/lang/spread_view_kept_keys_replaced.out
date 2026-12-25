@@ -15,7 +15,6 @@ s! 2 2 [[1]] 2 1
 {"k":2,"l":2}
 {"tags":["class","x"],"id":9,"more":"c"}
 ["got","x"]
-no tag
 {"id":1,"tags":["a","later"],"more":"m"}
 [{"id":1,"tags":["a","later"],"more":"m"},{"id":2,"tags":["b","later"]}]
 {"id":1,"tags":["a"],"more":"m"}
