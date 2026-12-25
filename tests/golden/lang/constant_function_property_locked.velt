@@ -1,0 +1,38 @@
+// A property of a function held in a module constant of type `any`, given back by a closure or passed
+// on, leaves the constant as it is: it is one function at every use, so code run with a lock held may
+// read it (#6832 keeps a constant whose own function is used as a value).
+function decl(): number {
+  return 1;
+}
+
+const d: any = decl;
+d.k = 1;
+d.run = (): number => 7;
+
+class Count {
+  n: number = 0;
+}
+
+const seen: any[] = [];
+
+function note(f: any): void {
+  seen.push(f);
+}
+
+const read = (): any => d.k;
+
+async function locked(m: shared<Mutex<Count>>): Promise<number> {
+  return m.with((c) => {
+    c.n += d.k;
+    return c.n;
+  });
+}
+
+async function main(): Promise<void> {
+  note(d.run);
+  note(d.run);
+  console.log(seen[0] === seen[1], seen[0](), read());
+  const m = shared(new Mutex<Count>(new Count()));
+  console.log(await spawn(locked(m)), await spawn(locked(m)));
+}
+main();
