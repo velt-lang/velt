@@ -91,6 +91,23 @@ function main() { console.log(count(1)); }
     }
 }
 
+/// A type that depends on a type parameter is reduced for each call's type arguments: those the edit
+/// is the first to use are added to the program's.
+#[test]
+fn an_edit_that_reduces_another_type_is_checked_alone() {
+    alone(
+        "type Elem<T> = T extends readonly (infer U)[] ? U : T;
+function pick<T>(xs: T, e: Elem<T>): Elem<T> { return e; }
+function shown(): string { return `${pick([1], 2)}`; }
+function main() { console.log(shown(), pick(\"a\", \"b\"), pick([1] as readonly number[], 3)); }
+",
+        &[
+            ("pick([1], 2)", "pick([1], 2 + 3)"),
+            ("pick([1], 2 + 3)", "pick([\"x\"], \"y\" + 1)"),
+        ],
+    );
+}
+
 /// An edit that concerns more than its function goes through the whole program, and says so.
 #[test]
 fn an_edit_that_changes_what_others_see_is_checked_in_the_whole_program() {

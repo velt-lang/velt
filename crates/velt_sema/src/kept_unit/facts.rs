@@ -10,7 +10,7 @@ use velt_common::Span;
 use crate::body::recheck::Bodies;
 use crate::ctx::Ctx;
 use crate::defs::FnInfo;
-use crate::hir::{DefId, PassMode, Program};
+use crate::hir::{DefId, PassMode, Program, TyId};
 
 /// The facts of the program that the edit changed and other definitions read, if any. `done` is
 /// the kept program's context as it was finished; both were cloned from one, and the sets and
@@ -233,21 +233,27 @@ fn into<K: Hash + Eq + Clone, V: Clone>(
     to.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
 }
 
-/// The first deferred type the unit reduced that the finished `program` has not, or has reduced to
-/// another type, as text. (Asked once `cx` erases types as that program was, which has its
-/// reductions erased.)
-pub(super) fn other_reduction(cx: &mut Ctx, program: &Program) -> Option<String> {
+/// Gives the finished program `out` the deferred types the unit reduced, those not in `before`. The
+/// first that `out` has reduced to another type, as text. (Asked once `cx` erases types as that
+/// program was, which has its reductions erased: several of a check's may be one there.)
+pub(super) fn reduce(
+    cx: &mut Ctx,
+    before: &rustc_hash::FxHashSet<TyId>,
+    out: &mut Program,
+) -> Option<String> {
     let reduced: Vec<_> = (cx.type_level.reduced.iter())
+        .filter(|(t, _)| !before.contains(t))
         .map(|(t, r)| (*t, *r))
         .collect();
-    (reduced.into_iter()).find_map(|(t, r)| {
+    for (t, r) in reduced {
         let (t, r) = (cx.erase_type(t), cx.erase_type(r));
-        let was = program.type_ops.get(&t).copied();
-        (was != Some(r)).then(|| {
-            let was = was.map_or("nothing".into(), |w| cx.display(w));
-            format!("`{}`: {was}, now {}", cx.display(t), cx.display(r))
-        })
-    })
+        let was = *out.type_ops.entry(t).or_insert(r);
+        if was != r {
+            let [t, was, r] = [t, was, r].map(|t| cx.display(t));
+            return Some(format!("`{t}`: {was}, now {r}"));
+        }
+    }
+    None
 }
 
 /// Are the object types widened (`crate::layout_merge`) those of the kept program?

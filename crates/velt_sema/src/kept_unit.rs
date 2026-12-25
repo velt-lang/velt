@@ -51,6 +51,8 @@ pub(crate) struct Was {
     bodies: Bodies,
     /// The closures the new bodies have no longer.
     closures: Vec<DefId>,
+    /// The deferred types reduced before it.
+    reduced: rustc_hash::FxHashSet<crate::hir::TyId>,
 }
 
 /// The bodies of `edited` (each function with its new declaration) checked again in `cx`
@@ -83,6 +85,7 @@ pub(crate) fn check<'m>(
         !at.is_some_and(|s| bodies.holds(&s))
     });
     facts::forget_answers(cx);
+    let reduced = cx.type_level.reduced.keys().copied().collect();
     crate::body::recheck::forget_places(cx, &bodies);
     let inside = |s: &velt_common::Span| bodies.holds(s);
     cx.arrow_defaults.retain(|(s, ..)| !inside(s));
@@ -159,7 +162,11 @@ pub(crate) fn check<'m>(
             ));
         }
     }
-    Ok(Was { bodies, closures })
+    Ok(Was {
+        bodies,
+        closures,
+        reduced,
+    })
 }
 
 /// What other definitions' passes read of function `d`: its signature as the passes finished it.
@@ -251,10 +258,10 @@ pub(crate) fn replace(
     cx.thaw_defs();
     crate::union_views::finish_in(cx, Some(ids.clone()));
     cx.erasure = done.erasure.clone();
-    if let Some(which) = facts::other_reduction(cx, program) {
+    let mut out = program.clone();
+    if let Some(which) = facts::reduce(cx, &was.reduced, &mut out) {
         return Err(format!("the edit changes the types reduced: {which}"));
     }
-    let mut out = program.clone();
     for i in ids {
         if let Some(g) = cx.global(DefId(i as u32)) {
             let mut init = g.init.clone();
