@@ -226,6 +226,7 @@ impl<'m> Ctx<'m> {
             decorator_uses: FxHashMap::default(),
             gpu: Default::default(),
             c_exports: vec![],
+            decorated_checked: Default::default(),
             c_thunks: vec![],
             any_thread_callbacks: vec![],
             native_callbacks: vec![],
