@@ -124,8 +124,7 @@ export function inspectStr(buf: string, s: string): void {
 /**
  * An object key as `util.inspect` writes it: bare when it is an identifier of ASCII letters,
  * digits and `_` that doesn't start with a digit (`a`, `_x1`), else quoted as `inspectStr`
- * quotes a string (`'a b'`, `'1'`, `'$'`, `'é'`, `''`), as Node does; `__proto__` is
- * `['__proto__']`, the key and not the prototype.
+ * quotes a string (`'a b'`, `'1'`, `'$'`, `'é'`, `''`), as Node does.
  */
 export function inspectKey(buf: string, s: string): void {
   const n = strByteLen(s) as u64;
@@ -134,9 +133,7 @@ export function inspectKey(buf: string, s: string): void {
     const c = strByteAt(s, i);
     bare = isDigit(c) || c == 0x5f || ((c | 0x20) >= 0x61 && (c | 0x20) <= 0x7a);
   }
-  if (bare && n == 9 && s == "__proto__") {
-    hookCall("str_append", buf, "['__proto__']");
-  } else if (bare) {
+  if (bare) {
     hookCall("str_append", buf, s);
   } else {
     inspectStr(buf, s);
