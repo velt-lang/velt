@@ -516,8 +516,10 @@ pub(super) fn fresh(cx: &mut Ctx, e: &Expr, memo: &mut Memo) -> bool {
             callee:
                 callee @ (Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. }),
             args,
-        } => Some(super::unknown_callees::dispatch_targets(cx, callee, args))
-            .filter(|t| !t.is_empty()),
+        } => Some(super::cost::timed(4, || {
+            super::unknown_callees::dispatch_targets(cx, callee, args)
+        }))
+        .filter(|t| !t.is_empty()),
         _ => None,
     };
     let Some(ds) = dispatched.or_else(|| crate::fresh_returns::fresh_callees(e)) else {
@@ -527,7 +529,9 @@ pub(super) fn fresh(cx: &mut Ctx, e: &Expr, memo: &mut Memo) -> bool {
         if let Some(&b) = memo.fresh.get(&d) {
             return b;
         }
-        let set = crate::fresh_returns::fresh_functions(cx, std::iter::once(d));
+        let set = super::cost::timed(3, || {
+            crate::fresh_returns::fresh_functions(cx, std::iter::once(d))
+        });
         for &x in &set {
             memo.fresh.insert(x, true);
         }

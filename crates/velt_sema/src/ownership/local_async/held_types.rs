@@ -52,7 +52,7 @@ pub(super) fn can_hold(cx: &mut Ctx, part: TyId, root: TyId, memo: &Memo) -> boo
     if let Some(&b) = memo.types.can_hold.borrow().get(&key) {
         return b;
     }
-    let b = holds_part(cx, part, root, memo);
+    let b = super::cost::timed(5, || holds_part(cx, part, root, memo));
     memo.types.can_hold.borrow_mut().insert(key, b);
     b
 }
@@ -111,6 +111,10 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &Memo) -> Rc<Held> {
 }
 
 impl HeldTypes {
+    pub(super) fn counts(&self) -> (usize, usize) {
+        (self.held.borrow().len(), self.can_hold.borrow().len())
+    }
+
     /// The types a value of `t` is made of: one step.
     fn parts(&self, cx: &mut Ctx, t: TyId) -> Vec<TyId> {
         match cx.ty.kind(t).clone() {

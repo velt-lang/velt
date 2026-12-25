@@ -58,6 +58,7 @@ mod callbacks;
 mod change_messages;
 mod changes;
 mod containers;
+mod cost;
 mod dyn_fields;
 mod events;
 mod fed;

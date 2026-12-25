@@ -60,10 +60,24 @@ const MAX_DEPTH: u32 = 48;
 /// Report the changes the recorded crossing callbacks make to what they captured (module
 /// docs). Runs after `infer_modes`.
 pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
+    let t0 = std::time::Instant::now();
     crate::body::lazy_std::prepare_walk(cx);
     let mut list = std::mem::take(&mut cx.crossing_callbacks);
+    let t1 = std::time::Instant::now();
+    let installs = (
+        list.iter().filter(|x| x.installed).count(),
+        cx.value_installs.len(),
+    );
     super::worker_writes::check_worker_writes(cx, &mut list);
+    let t2 = std::time::Instant::now();
     if list.is_empty() {
+        if std::env::var_os("VELT_SEMA_TIMINGS").is_some() {
+            eprintln!(
+                "velt-crossing: none; std {:?}, workers {:?}",
+                t1 - t0,
+                t2 - t1
+            );
+        }
         return;
     }
     // A callback that captures nothing of the program's (`async () => new Response(…)`) has
@@ -89,8 +103,21 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     // message.
     let mut ask = asking(&lits);
     (ask.fed, ask.fed_sites) = (fed.clone(), fed_sites.clone());
+    let t3 = std::time::Instant::now();
+    let (all, mut asked, mut captured, mut changed) = (list.len(), 0, 0, 0);
+    let (mut asking_for, mut walking) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+    let mut labels: FxHashMap<String, usize> = FxHashMap::default();
+    let mut types: FxHashSet<TyId> = FxHashSet::default();
     for x in list {
-        let Some(f) = body(cx, x.closure, &ask) else {
+        let label = format!(
+            "{} (dynamic: {}, held: {})",
+            x.label,
+            x.made_dyn.is_some(),
+            x.held.is_some()
+        );
+        *labels.entry(label).or_default() += 1;
+        super::cost::phase(0);
+        let Some(f) = super::cost::timed(2, || body(cx, x.closure, &ask)) else {
             continue;
         };
         let span = f.span;
@@ -111,9 +138,19 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
                 (c.inner, (Root { local: c.inner, ty }, true))
             })
             .collect();
-        if !any_change(cx, &f, &roots, &mut ask) {
+        asked += 1;
+        captured += usize::from(!roots.is_empty());
+        types.extend(roots.values().map(|r| r.0.ty));
+        let at = std::time::Instant::now();
+        super::cost::phase(0);
+        let any = any_change(cx, &f, &roots, &mut ask);
+        asking_for += at.elapsed();
+        if !any {
             continue;
         }
+        changed += 1;
+        super::cost::phase(1);
+        let at = std::time::Instant::now();
         cx.defs[x.closure.0 as usize] = None;
         // One per callback: an answer found while another body was being walked (a recursive
         // call) is not reused for the next callback. What the question settled is: that a function
@@ -138,6 +175,7 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
             &mut found,
         );
         ask.settled = memo.before.take();
+        walking += at.elapsed();
         let what = if f.is_async {
             "async closure"
         } else {
@@ -160,6 +198,17 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
             );
         }
         cx.defs[x.closure.0 as usize] = Some(Def::Fn(f));
+    }
+    if std::env::var_os("VELT_SEMA_TIMINGS").is_some() {
+        let mut labels: Vec<(String, usize)> = labels.into_iter().collect();
+        labels.sort_by_key(|l| std::cmp::Reverse(l.1));
+        labels.truncate(6);
+        eprintln!(
+            "velt-crossing: {all} callbacks ({installs:?} installed), {asked} asked, {captured} capture \
+             something of {} types, {changed} change it; std {:?}, workers {:?}, scans {:?}, asking \
+             {asking_for:?}, walks for messages {walking:?}; types held {}, pairs {}; by: {labels:?}\n{}",
+            types.len(), t1 - t0, t2 - t1, t3 - t2, ask.types.counts().0, ask.types.counts().1, super::cost::take()
+        );
     }
 }
 
@@ -241,8 +290,10 @@ pub(super) fn changes(
     if roots.is_empty() {
         return;
     }
-    let taint = reached_locals(cx, f, roots, memo);
-    super::views::held_views(cx, f, &taint, depth == 0, memo, out);
+    let taint = super::cost::timed(0, || reached_locals(cx, f, roots, memo));
+    super::cost::timed(1, || {
+        super::views::held_views(cx, f, &taint, depth == 0, memo, out)
+    });
     let mut events = vec![];
     walk::block(&f.body.block, &mut Events(&mut events));
     let names: Vec<String> = f.body.locals.iter().map(|l| l.name.clone()).collect();
@@ -396,7 +447,7 @@ pub(super) fn changes(
                     }
                     continue;
                 }
-                let Some(kf) = body(cx, k, memo) else {
+                let Some(kf) = super::cost::timed(2, || body(cx, k, memo)) else {
                     continue;
                 };
                 let mut kroots: Roots = (kf.captures.iter())
@@ -532,7 +583,9 @@ fn call_changes(
                 _ => (args.iter().map(|a| a.ty).collect(), Read::Untyped),
             };
             let lits = memo.lits.clone();
-            match super::targets::value_targets(cx, &lits, &want, read, 0) {
+            match super::cost::timed(6, || {
+                super::targets::value_targets(cx, &lits, &want, read, 0)
+            }) {
                 None => (!memo.exact).then(|| (base.to_string(), via)),
                 Some(t) => follow(cx, &t, (i, direct, root_ty), (base, via), depth, memo),
             }
@@ -544,7 +597,9 @@ fn call_changes(
             let via = format!("…({base})");
             let want: Vec<TyId> = args[skip..].iter().map(|a| unconverted(a).ty).collect();
             let lits = memo.lits.clone();
-            match super::targets::value_targets(cx, &lits, &want, Read::FromAny, skip) {
+            match super::cost::timed(6, || {
+                super::targets::value_targets(cx, &lits, &want, Read::FromAny, skip)
+            }) {
                 None => (!memo.exact).then(|| (base.to_string(), via)),
                 Some(t) => follow(cx, &t, (i, direct, root_ty), (base, via), depth, memo),
             }
@@ -575,7 +630,11 @@ fn call_changes(
             // A receiver computed from the value has no mode to go by: followed too.
             let computed = direct && !mutable;
             let all = (!direct || computed)
-                .then(|| super::targets::method_targets(cx, &lits, callee, args))
+                .then(|| {
+                    super::cost::timed(6, || {
+                        super::targets::method_targets(cx, &lits, callee, args)
+                    })
+                })
                 .flatten();
             // A new value changed only by the library's methods is the request's, as with a
             // direct call into the library: only what it holds may be captured (an encoder that
@@ -729,7 +788,7 @@ fn param_changes(
     crate::check_work::add_change_walk();
     // A body being walked further up (a recursive call) finds no change here; the walk up
     // there finds it.
-    let f = body(cx, d, memo)?;
+    let f = super::cost::timed(2, || body(cx, d, memo))?;
     let mut found = vec![];
     // A closure's leading params are its captures.
     if let Some(p) = f.params.get(f.captures.len() + i) {
