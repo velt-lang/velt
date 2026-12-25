@@ -49,7 +49,7 @@ function* yieldInFinally(): Generator<i64> {
   }
 }
 
-function* throwInFinally(): Generator<i64> {
+async function* throwInFinally(): AsyncGenerator<i64> {
   try {
     yield 1;
   } finally {

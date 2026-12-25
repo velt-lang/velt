@@ -50,47 +50,145 @@ pub(super) fn whole_again(
 }
 
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
-/// build goes by units (`all_std::by_units`), and with `VELT_UNITS=auto` and a unit of std on
-/// disk where that pays ([`runs_tasks`]). Only the program's own load tells whether it pays, so
-/// such a program is loaded a second time, and one that would lose by the unit pays nothing for
-/// the question.
+/// build goes by units (`all_std::by_units`), and a debug build (`all_std::by_default`; every
+/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays
+/// ([`load_where_it_pays`]).
 ///
-/// A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects are
-/// built from the whole-program check's std, so such a build compiles std with the program. A
-/// source generator's host is built apart, as a check by units builds it.
+/// A build by units lowers what a check by units checks (`all_std`). With a unit on disk a debug
+/// build calls what std's prebuilt objects define (`velt_sema::entries`); one that every build is
+/// asked for compiles std with the program. A source generator's host is built apart, as a check by
+/// units builds it.
 pub(super) fn load(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || !(all_std::by_units() || all_std::auto()) {
+    let where_it_pays = all_std::auto() || all_std::by_default(opts, scope);
+    if sess.generator_build || !(all_std::by_units() || where_it_pays) {
         return super::load_stage(sess, opts, scope);
     }
     if all_std::by_units() {
         *scope = all_std::for_units(scope.clone(), opts)?;
-    } else {
-        let before = (sess.sm.files().count(), sess.diagnostics.len());
-        let loaded = super::load_stage(sess, opts, scope)?;
-        if !runs_tasks(&loaded) {
-            return Ok(loaded);
-        }
-        let by_units = all_std::auto_units(scope.clone());
-        if !by_units.units {
-            return Ok(loaded);
-        }
+        scope.prebuilt = false;
+        return super::load_stage(sess, opts, scope);
+    }
+    let mut by_units = all_std::auto_units(scope.clone());
+    // A debug build calls what std's prebuilt objects define, as a whole-program build does.
+    by_units.prebuilt = scope.prebuilt && !scope.jit && !opts.release;
+    load_where_it_pays(sess, opts, scope, by_units, super::load_stage)
+}
+
+/// Load the program of a `velt check` in `scope`, which becomes the scope of a check by units with
+/// `VELT_UNITS=auto` and a unit of std on disk where that pays ([`load_where_it_pays`]).
+pub(super) fn load_check(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &mut CheckScope,
+) -> Result<velt_loader::Loaded, BuildError> {
+    if sess.generator_build || scope.units || !all_std::auto() || all_std::wanted() {
+        return super::load_modules(sess, opts, scope);
+    }
+    let by_units = all_std::auto_units(scope.clone());
+    load_where_it_pays(sess, opts, scope, by_units, super::load_modules)
+}
+
+/// Load the program with `load`, in the scope `by_units` where std's unit on disk pays ([`pays`]),
+/// which `scope` then is. Only the program's own load tells; its root file's text tells it of most
+/// programs before ([`names_tasks`]), and only one guessed wrong is loaded twice.
+fn load_where_it_pays(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &mut CheckScope,
+    by_units: CheckScope,
+    load: impl Fn(&mut Session, &BuildOptions, &CheckScope) -> Result<velt_loader::Loaded, BuildError>,
+) -> Result<velt_loader::Loaded, BuildError> {
+    // None is on disk.
+    if !by_units.units {
+        return load(sess, opts, scope);
+    }
+    let before = (sess.sm.files().count(), sess.diagnostics.len());
+    let again = |sess: &mut Session| {
         sess.sm.truncate(before.0);
         sess.diagnostics.truncate(before.1);
-        *scope = by_units;
+        sess.stubbed = false;
+        sess.units_unserved = None;
+    };
+    if names_tasks(opts) {
+        // Loaded for the unit at once. What it reports it reports again below, as the load of a
+        // whole-program check does.
+        let loaded = load(sess, opts, &by_units);
+        if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
+            if pays(&loaded, scope) {
+                *scope = by_units;
+                return Ok(loaded);
+            }
+        }
+        again(sess);
+        return load(sess, opts, scope);
     }
-    scope.prebuilt = false;
-    super::load_stage(sess, opts, scope)
+    let loaded = load(sess, opts, scope)?;
+    if !pays(&loaded, scope) || !served(sess, &by_units, &loaded) {
+        return Ok(loaded);
+    }
+    again(sess);
+    *scope = by_units;
+    load(sess, opts, scope)
+}
+
+/// With `VELT_UNITS=auto`, does `loaded`, the program's load in `scope`, take less to check from
+/// std's unit than whole? The one place that decides it, from the program's modules alone, before
+/// anything is checked.
+///
+/// Reading the unit costs the same whatever the program is, about 80 M instructions, and what it
+/// saves is the check of the std the program reaches. A program with `async` code reaches the
+/// executor at the least ([`runs_tasks`]). One without is checked sooner from the unit only when it
+/// loads much of std ([`LOADS_MUCH`]), and is built sooner whole however large it is (#5249).
+fn pays(loaded: &velt_loader::Loaded, scope: &CheckScope) -> bool {
+    let much = || {
+        let std = loaded
+            .modules
+            .iter()
+            .filter(|m| m.is_std && !m.ast.items.is_empty());
+        std.count() >= LOADS_MUCH
+    };
+    if !(runs_tasks(loaded) || (scope.check_only && much())) {
+        return false;
+    }
+    // The unit can't serve it: checked by units first, it would be checked again.
+    let refused = velt_sema::may_have_error_message_getters(&loaded.modules);
+    if refused {
+        velt_sema::units_say(format_args!(
+            "built whole-program: `get message()` on a class extending `Error`"
+        ));
+    }
+    !refused
+}
+
+/// How many modules of std a program without `async` code loads from which on its check costs less
+/// from std's unit (#7066): of fifteen programs with 183 (what every one loads) to 716, those with
+/// up to 299 cost up to 1.9 times as much from it, and those with 331 and more the same or less.
+const LOADS_MUCH: usize = 320;
+
+/// Is a unit on disk for the std that `loaded` has, a load of a whole-program build?
+fn served(sess: &mut Session, by_units: &CheckScope, loaded: &velt_loader::Loaded) -> bool {
+    let key = super::units_key::units_std_key(sess, by_units, loaded);
+    key.is_some_and(|k| velt_sema::units_std_modules(k).is_some())
+}
+
+/// Does the text of the program's root file have the word `async` or `await`, and no `get
+/// message()`? A guess at [`pays`] before the program is loaded, which tells whether to load it for std's unit or
+/// for a whole-program build: the two load std differently, and a wrong guess costs a second
+/// load. A server's root file starts it, so it has one.
+fn names_tasks(opts: &BuildOptions) -> bool {
+    let read = || std::fs::read_to_string(&opts.input).ok();
+    let text = opts.root_source.clone().or_else(read).unwrap_or_default();
+    (text.contains("async") || text.contains("await")) && !text.contains("get message(")
 }
 
 /// Does code outside std have an `async` function? (An `await` is in one: a module with a
 /// top-level `await` is parsed into an `async` main.) Such a program runs on the
-/// executor, whose part of std costs a build more to check than reading std's unit does, however
-/// small the program is. One without is built sooner with only the std it reaches checked, however
-/// large it is (measured on #5249).
+/// executor, whose part of std costs more to check than reading std's unit does, however small the
+/// program is (measured on #5249).
 fn runs_tasks(loaded: &velt_loader::Loaded) -> bool {
     use velt_syntax::ast;
     struct Tasks(bool);

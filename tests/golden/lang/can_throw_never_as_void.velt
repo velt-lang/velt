@@ -1,0 +1,33 @@
+// A function that never returns, stored where the type says it returns nothing.
+const boom = () => {
+  throw new Error("boom");
+};
+
+class K {
+  h: () => void = boom;
+}
+
+const hs: (() => void)[] = [boom];
+
+type Get = () => number;
+const g: Get = boom;
+const m = new Map<string, Get>([["a", boom]]);
+
+function tell(name: string, f: () => void): void {
+  try {
+    f();
+    console.log(name, "fine");
+  } catch (e) {
+    console.log(name, (e as Error).message);
+  }
+}
+
+tell("field", () => new K().h());
+tell("array", () => hs[0]());
+tell("const", () => {
+  console.log(g());
+});
+tell("map", () => {
+  console.log(m.get("a")!());
+});
+tell("arg", boom);

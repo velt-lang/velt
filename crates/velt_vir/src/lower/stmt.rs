@@ -73,7 +73,9 @@ impl FnLower<'_, '_> {
                 step,
             } => {
                 let cells = self.head_cells(s.span);
-                self.while_stmt(label, cond, (body, step.as_ref()), cells)
+                self.closing_loop(cond, |lw| {
+                    lw.while_stmt(label, cond, (body, step.as_ref()), cells)
+                })
             }
             S::ForOf {
                 label,
@@ -336,6 +338,7 @@ impl FnLower<'_, '_> {
                         place: self.out_place(),
                         ty,
                         tag,
+                        error: false,
                     });
                 }
                 unit()
@@ -354,6 +357,7 @@ impl FnLower<'_, '_> {
                     place: place.clone(),
                     ty,
                     tag: None,
+                    error: false,
                 });
                 Operand::Copy(place)
             }

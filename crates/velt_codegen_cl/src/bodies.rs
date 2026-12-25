@@ -4,13 +4,12 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use cranelift_module::FuncId;
 use velt_vir::vir;
 
 /// The program a module is built from, and whether its functions' code may be freed on the way.
 pub(crate) enum Program<'a> {
     Borrowed(&'a vir::Program),
-    /// Its statics are freed once the module has them (not with kept code, which goes by them), and
+    /// Its statics' contents are freed once the module has them (not with kept code, which goes by them), and
     /// each function's code once it is
     /// compiled, by the worker that compiled it: what is left is what others read of the function
     /// ([`take_body`]).
@@ -30,17 +29,20 @@ impl<'a> Program<'a> {
     /// here unless something reads them yet (`statics`).
     pub(crate) fn split(
         self,
-        defined: &[Option<FuncId>],
+        defined: impl IntoIterator<Item = bool>,
         statics: bool,
     ) -> (&'a vir::Program, Bodies) {
         let p = match self {
             Program::Borrowed(p) => return (p, Bodies(vec![])),
             Program::Freeing(p) => p,
         };
-        let taken = p.funcs.iter_mut().zip(defined).filter(|(_, d)| d.is_some());
+        let taken = p.funcs.iter_mut().zip(defined).filter(|(_, d)| *d);
         let bodies = taken.map(|(f, _)| Mutex::new(Some(take_body(f)))).collect();
         if !statics {
-            p.statics = vec![];
+            // What the code that uses them reads stays: their symbols and linkage.
+            for s in &mut p.statics {
+                (s.bytes, s.relocs) = (vec![], vec![]);
+            }
         }
         (p, Bodies(bodies))
     }
@@ -62,13 +64,6 @@ impl Bodies {
     pub(crate) fn take(&self, i: usize) -> Option<vir::Function> {
         let slot = self.0.get(i)?;
         slot.lock().unwrap_or_else(PoisonError::into_inner).take()
-    }
-
-    /// Give back the body of function `i`, which has to be compiled again.
-    pub(crate) fn put_back(&self, i: usize, body: Option<vir::Function>) {
-        if let Some(slot) = self.0.get(i) {
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = body;
-        }
     }
 }
 

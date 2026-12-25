@@ -630,6 +630,7 @@ impl FnLower<'_, '_> {
             place: slot.clone(),
             ty: self.cx.any_ty(),
             tag: None,
+            error: true,
         };
         self.emit_exit(depth + 1, Some(carried));
         let known = (self.cast_fail.throws.iter()).find(|t| t.0 == depth && t.1 == handler);

@@ -42,8 +42,7 @@ impl Cx<'_> {
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
             return None;
         }
-        let (ret, _) = self.call_sig(f);
-        let ret = self.subst(ret, targs);
+        let (ret, _) = self.call_sig(def, targs);
         if !self.any_boxable(ret) {
             return None;
         }

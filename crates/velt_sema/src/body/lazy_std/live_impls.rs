@@ -48,3 +48,21 @@ pub(super) fn live_impls(cx: &mut Ctx) {
         }
     }
 }
+
+/// Before a walk goes on from an earlier one, as a walk from the roots has them: the
+/// implementations made since, also where no type or interface came with them (`super::open`), and
+/// the methods the live ones were given since (the setters of an interface's fields, once it is
+/// written through, `crate::iface_writes`).
+pub(super) fn impls_again(cx: &mut Ctx) {
+    cx.lazy.live.opened = None;
+    let live = &cx.lazy.live;
+    let mut added: Vec<_> = (live.impls.iter())
+        .filter_map(|&k| cx.impls.get(k))
+        .flat_map(|i| i.methods.iter().copied())
+        .filter(|m| !live.live.contains(m))
+        .collect();
+    added.sort_unstable();
+    for m in added {
+        mark(cx, m);
+    }
+}

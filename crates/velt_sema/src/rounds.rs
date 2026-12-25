@@ -144,6 +144,7 @@ fn run_from<'m>(
             // the throws sets, in one round.
             let grown_views = cx.union_views_grown().filter(|_| view_rounds < VIEW_ROUNDS);
             let grown_seeds = cx.fn_sites.grown();
+            cx.note_early_views(&mut assumed.borrow_mut());
             // Views of objects turned on once the bodies were checked: assumed from the next
             // round on, whatever starts it (`Ctx::views_changed`). Refused by a
             // round that expected them: the check starts over, with nothing those rounds
@@ -659,6 +660,7 @@ fn give_up(
 fn first_seeds(all_off: bool) -> throws::FnTypeSeeds {
     match all_off {
         true => throws::FnTypeSeeds::all_off(),
+        false if throws::common::common().anycalls => throws::FnTypeSeeds::any_by_rule(),
         false => Default::default(),
     }
 }

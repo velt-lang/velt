@@ -196,6 +196,7 @@ pub(crate) use added_bodies::check_added;
 pub(crate) use defaults::{gives_nothing, param_defaults};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
 pub(crate) use expr::arrays_written_again;
+pub(crate) use expr::proxy_field_errors::settle_program_facts;
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
@@ -235,8 +236,6 @@ pub(crate) struct FnCx<'a, 'm> {
     fractions: std::cell::OnceCell<rustc_hash::FxHashSet<String>>,
     /// Its `s[i]` known to be inside the string (`inside`). Found when it is asked.
     inside: std::cell::OnceCell<rustc_hash::FxHashSet<velt_common::Span>>,
-    /// What the body is checked as depended on the program having `Proxy` ([`Self::uses_proxy`]).
-    pub asked_proxy: std::cell::Cell<bool>,
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
@@ -645,7 +644,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             handed_over: Default::default(),
             fractions: Default::default(),
             inside: Default::default(),
-            asked_proxy: Default::default(),
             static_this: None,
             this_primitive: None,
             enclosing_locals: vec![],

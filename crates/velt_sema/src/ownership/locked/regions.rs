@@ -459,6 +459,8 @@ impl TypeFacts {
                 }
                 E::New { args: xs, .. } => {
                     if let Some((unit, made)) = dispatch.ctor_call_types(e.span) {
+                        // They are of the call and its first argument, which no node here has.
+                        all.extend([unit, made]);
                         calls.push(unit);
                         args.push(made);
                         args.extend(xs.iter().map(|x| x.ty));
@@ -480,6 +482,38 @@ impl TypeFacts {
                 .entry(t)
                 .or_insert_with(|| Facts::holds_shared(cx, t));
         }
+    }
+}
+
+/// `Ctx`'s answers, each asked for once: a body asks about the types of its expressions again and
+/// again, and the bodies of a program about the same ones.
+pub(super) struct Remembered<'a, 'c, 'm> {
+    pub(super) cx: &'a mut Ctx<'c>,
+    pub(super) facts: &'m mut TypeFacts,
+}
+
+impl Facts for Remembered<'_, '_, '_> {
+    fn inert(&mut self, t: TyId) -> bool {
+        let cx = &mut *self.cx;
+        *(self.facts.inert.entry(t)).or_insert_with(|| Facts::inert(cx, t))
+    }
+
+    fn holds_promise(&mut self, t: TyId) -> bool {
+        let cx = &mut *self.cx;
+        *(self.facts.promise.entry(t)).or_insert_with(|| Facts::holds_promise(cx, t))
+    }
+
+    fn holds_shared(&mut self, t: TyId) -> bool {
+        let cx = &mut *self.cx;
+        *(self.facts.shared.entry(t)).or_insert_with(|| Facts::holds_shared(cx, t))
+    }
+
+    fn structured_clone(&self) -> Option<DefId> {
+        self.facts.structured_clone
+    }
+
+    fn results(&mut self, g: DefId) -> Results {
+        results(self.cx, g)
     }
 }
 
@@ -593,10 +627,17 @@ pub(super) fn lock_types(cx: &mut Ctx, t: TyId, out: &mut FxHashSet<TyId>) -> bo
 /// Can a value of `t` hold a shared (non-Copy, non-string) value somewhere inside it? Only a
 /// store into such a place can make a part of one side reachable from the other.
 pub(super) fn holds_shared(cx: &mut Ctx, t: TyId) -> bool {
-    holds_shared_in(cx, t, 0)
+    holds_shared_by(cx, t, &mut subclasses)
 }
 
-fn holds_shared_in(cx: &mut Ctx, t: TyId, depth: u32) -> bool {
+/// [`holds_shared`], with the classes `below` gives as those extending a class.
+pub(super) fn holds_shared_by<'m>(cx: &mut Ctx<'m>, t: TyId, below: &mut Below<'_, 'm>) -> bool {
+    holds_shared_in(cx, t, 0, below)
+}
+
+type Below<'a, 'm> = dyn FnMut(&mut Ctx<'m>, DefId) -> Vec<DefId> + 'a;
+
+fn holds_shared_in<'m>(cx: &mut Ctx<'m>, t: TyId, depth: u32, below: &mut Below<'_, 'm>) -> bool {
     if depth > 8 || cx.is_copy(t) || cx.is_string_value(t) {
         return false;
     }
@@ -618,23 +659,26 @@ fn holds_shared_in(cx: &mut Ctx, t: TyId, depth: u32) -> bool {
         // Type parameters, interface and function values may hold anything.
         _ => return true,
     };
-    let held = parts.into_iter().any(|p| part_holds_shared(cx, p, depth));
+    let held = parts
+        .into_iter()
+        .any(|p| part_holds_shared(cx, p, depth, below));
     // A value of a class may be one of its subclasses: the fields they add count too.
     held || class.is_some_and(|d| {
-        subclasses(cx, d).into_iter().any(|s| {
+        below(cx, d).into_iter().any(|s| {
             let own: Vec<TyId> = cx.adt(s).map_or(vec![], |a| {
                 a.fields[a.own_fields_start..]
                     .iter()
                     .map(|f| f.ty)
                     .collect()
             });
-            own.into_iter().any(|p| part_holds_shared(cx, p, depth))
+            own.into_iter()
+                .any(|p| part_holds_shared(cx, p, depth, below))
         })
     })
 }
 
-fn part_holds_shared(cx: &mut Ctx, p: TyId, depth: u32) -> bool {
-    (cx.is_shared_value(p) && !cx.is_string_value(p)) || holds_shared_in(cx, p, depth + 1)
+fn part_holds_shared<'m>(cx: &mut Ctx<'m>, p: TyId, depth: u32, below: &mut Below<'_, 'm>) -> bool {
+    (cx.is_shared_value(p) && !cx.is_string_value(p)) || holds_shared_in(cx, p, depth + 1, below)
 }
 
 /// The classes extending class `d`, directly or not.

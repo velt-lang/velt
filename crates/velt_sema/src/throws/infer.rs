@@ -79,6 +79,9 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
     if cx.make_std_known {
         crate::std_known::make(cx, fns);
     }
+    if cx.units_stage == crate::units::Stage::Std {
+        crate::std_known::make_unit(cx, fns);
+    }
 }
 
 /// The error types of `fns` as a fixpoint; the dispatch groups they were found with.
@@ -210,7 +213,10 @@ impl Worklist {
                         }
                     }
                     ThrowSrc::Defaults(..) | ThrowSrc::Slot { .. } => reads_more = true,
-                    ThrowSrc::Direct(..) | ThrowSrc::Indirect(..) | ThrowSrc::AnyCall(_) => {}
+                    ThrowSrc::Direct(..)
+                    | ThrowSrc::Indirect(..)
+                    | ThrowSrc::Through(..)
+                    | ThrowSrc::AnyCall(_) => {}
                 }
             }
             if reads_more {
@@ -486,6 +492,7 @@ pub(super) fn src_final(cx: &mut Ctx, s: &ThrowSrc) -> Option<TyId> {
 /// `src_final`, where the field defaults of the classes in `visited` are already counted.
 fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<TyId> {
     let (t, args) = match s {
+        ThrowSrc::Through(..) => return None,
         ThrowSrc::AnyCall(_) => {
             return cx.any_type().filter(|_| cx.any_calls_flagged());
         }

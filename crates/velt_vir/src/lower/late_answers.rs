@@ -38,6 +38,9 @@ pub(super) enum No {
     Name(String),
     /// Has this record type shapes?
     Shaped(TyId),
+    /// Is a value of this type borrowed inside a counted object (`Boxing::interior`)? Asked by
+    /// `Cx::unique_refs` alone.
+    Interior(TyId),
 }
 
 /// Who got a "no" in this pass.
@@ -51,8 +54,13 @@ pub(super) struct Late {
     /// The object types converted to a dynamic type that had no identity by then, with that type
     /// (`Cx::note_dyn_identity`): one that gets it has them counted, whoever converts them.
     identities: RefCell<BTreeSet<(TyId, TyId)>>,
+    /// The types whose shared bodies were told apart by that they are not borrowed inside a counted
+    /// object (shape/key.rs): who calls one was given it, and the key isn't asked again.
+    keyed: RefCell<BTreeSet<TyId>>,
     /// Whether the maker of views was asked for (`Cx::late_view_maker`).
     views: bool,
+    /// Why a pass that only learned of borrowed types was not kept (`VELT_LOWER_PROFILE`).
+    pub not_kept: Option<String>,
     /// The functions lowered again (`VELT_LOWER_PROFILE`).
     pub again: usize,
 }
@@ -72,6 +80,13 @@ impl Late {
     pub(super) fn note_identity(&self, dyn_ty: TyId, t: TyId) {
         if self.on {
             self.identities.borrow_mut().insert((dyn_ty, t));
+        }
+    }
+
+    /// A key of a shared body holds the answer about `t`.
+    pub(super) fn note_key(&self, t: TyId) {
+        if self.on {
+            self.keyed.borrow_mut().insert(t);
         }
     }
 
@@ -108,6 +123,8 @@ impl Cx<'_> {
             No::Name(n) if n.starts_with('\u{1}') => self.boxing.any_call_keys.contains(n),
             No::Name(n) => self.any_called(n),
             No::Shaped(t) => self.record_shaped(*t),
+            // The next pass has them: how values are held stays.
+            No::Interior(_) => false,
         }
     }
 
@@ -209,5 +226,59 @@ impl Cx<'_> {
             self.any_entries(t);
         }
         true
+    }
+
+    /// Is this pass, which closed with `next`, the program's but for values of some types that are
+    /// borrowed inside a counted object, which it learned as it went (`Boxing::interior`)? Then the
+    /// functions that asked about one of them are lowered again, and the pass is complete: gives what
+    /// it closes with. `None`: another pass has to be made, as when these functions bring anything
+    /// else that is new.
+    ///
+    /// The set says only whether two references may be to one value (`Cx::unique_refs`): the marks of
+    /// params, a constant of std's array methods, and the key of a shared body. Not how a value is
+    /// held, so a function that didn't ask is the same with it.
+    pub(super) fn kept_but_interior(&mut self, next: &Boxing) -> Option<Boxing> {
+        if !self.late.on || self.sketches() || !self.boxing.same_but_interior(next) {
+            return None;
+        }
+        let new = self.boxing.new_interior(next);
+        if let Some(t) = (new.iter()).find(|t| self.late.keyed.borrow().contains(t)) {
+            self.late.not_kept = Some(format!(
+                "a shared body's key holds `{}`",
+                self.type_name(*t)
+            ));
+            return None;
+        }
+        let asked =
+            |noes: &[No]| (noes.iter()).any(|no| matches!(no, No::Interior(t) if new.contains(t)));
+        let (stale, rest): (Vec<_>, Vec<_>) =
+            (std::mem::take(&mut self.late.askers).into_iter()).partition(|(.., noes)| asked(noes));
+        let left = |(f, work, _): &(FuncId, Work, Vec<No>)| {
+            polls(work) || self.shapes.insts.contains_key(f)
+        };
+        if let Some((_, work, _)) = stale.iter().find(|a| left(a)) {
+            self.late.not_kept = Some(format!("a function of its own kind asked: {work:?}"));
+            self.late.askers = rest;
+            self.late.askers.extend(stale);
+            return None;
+        }
+        self.late.askers = rest;
+        self.boxing.interior.clone_from(&next.interior);
+        self.late.again += stale.len();
+        for (f, work, _) in stale {
+            self.funcs[f.0 as usize] = None;
+            self.build_now(f, &work);
+        }
+        self.drain(true);
+        self.build_iface_glues();
+        self.build_fn_tables();
+        self.shapes_close();
+        let now = self.close_boxing();
+        if now != self.boxing || self.sketches() {
+            let found = self.boxing.changes(&now);
+            self.late.not_kept = Some(format!("the functions lowered again found more: {found}"));
+            return None;
+        }
+        Some(now)
     }
 }

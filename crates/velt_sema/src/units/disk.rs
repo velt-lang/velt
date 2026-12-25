@@ -14,32 +14,73 @@ use crate::units::codec;
 use crate::{CheckOptions, SourceModule};
 
 /// Where std's unit for this check is kept: `None` when the driver gave no key or
-/// units are not kept (`super::at`). `found` is what the source scans found that std's stage reads.
-pub(crate) fn path(opts: CheckOptions, found: [bool; 5]) -> Option<PathBuf> {
+/// units are not kept (`super::at`). `voids`: the program keeps the `void` members of its unions
+/// (`Ctx::void_members_kept`), which a type of a package in the unit may have, and none of std's.
+/// `modules` are the check's, after the source rewrites.
+pub(crate) fn path(opts: CheckOptions, voids: bool, modules: &[SourceModule]) -> Option<PathBuf> {
     let std_key = opts.std_key?;
+    let voids = voids && super::at::packages();
     let mut h = rustc_hash::FxHasher::default();
-    std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, found), &mut h);
+    std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, voids), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
-    super::at::path(&format!("{key:016x}.unit"))
+    let packages = packages_key(modules).map_or(String::new(), |k| format!("-{k:032x}"));
+    super::at::path(&format!("{key:016x}{packages}.unit"))
 }
 
-/// Can the program change what std's stage makes of std's modules? Then its check neither loads
-/// std's unit from disk nor keeps the one it makes: the key ([`path`]) is of std's sources, not
-/// of what a program adds to them. A program does when it
-/// - augments a module (`declare module "…" { interface … }`: `interface_merge` adds the
-///   members, and imports of the program's types, to the module's own interface, std's too);
-/// - has a class of a name std's overload rewrite looks up
-///   (`overloads::reaches_std`);
-/// - defines a symbol brand or a global namespace (`brands`, `global_namespaces`: facts of the
-///   whole program that std's check reads, a hidden key in a spread, a path no module resolves).
+/// What the unit with the program's packages in it ([`super::at::packages`]) is kept under besides
+/// std's key: each module of them as the check reads it, with its place in its package, what its
+/// imports resolved to and where its state lives. The syntax is taken after the source rewrites
+/// and the program's `define`s, so what the program changes in a package's code changes the key.
+/// `None` for a check whose unit is std's alone.
+fn packages_key(modules: &[SourceModule]) -> Option<u128> {
+    use std::hash::{Hash, Hasher};
+    if !super::at::packages() {
+        return None;
+    }
+    let first = super::at::first_unit(modules);
+    let mut packages: Vec<&SourceModule> = (modules.iter().zip(first))
+        .filter(|(m, first)| *first && !m.is_std)
+        .map(|(m, _)| m)
+        .collect();
+    if packages.is_empty() {
+        return None;
+    }
+    packages.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut halves = [0u8, 1].map(|half| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        h.write_u8(half);
+        h
+    });
+    for m in packages {
+        let code = velt_syntax::encode_module(&m.ast, m.file);
+        for h in &mut halves {
+            (&m.path, &m.package, &m.imports, &m.jsx_runtime).hash(h);
+            (m.worker_class as u8, code.as_slice()).hash(h);
+        }
+    }
+    let [a, b] = halves.map(|h| u128::from(h.finish()));
+    Some(a << 64 | b)
+}
+
+/// Can the program change what is made of the modules of the unit checked before it? Then its check
+/// neither loads that unit from disk nor keeps the one it makes: the key ([`path`]) is of the
+/// unit's sources, not of what a program adds to them. A program does when it
+/// - adds to an interface of a module of the unit (`declare module "…" { interface … }`:
+///   `interface_merge` adds the members, and imports of the program's types, to that module);
+/// - has a class of a name std's overload rewrite looks up (`overloads::reaches_std`);
+/// - with packages in the unit, defines a symbol brand or a global namespace: a package's type may
+///   have the brand's key, and a package may name the namespace, where std has and names neither.
+///
+/// What else a body of the unit reads of the program is noted with it (`super::asked`): the keys
+/// `Object.defineProperty` is given, the brands' keys a spread leaves out.
 ///
 /// The keys a program writes directly (`Brands::direct`, every `o[k] = v`) are read only by the
 /// check of a `defineProperty` call: a unit whose check read them says so
 /// (`Summaries::reads_direct_writes`), and such a unit is neither served to nor kept by a program
 /// with any ([`direct_writes_differ`]).
 ///
-/// The other source rewrites make a module's code from that module alone, or leave std's
+/// The other source rewrites make a module's code from that module alone, or leave the unit's
 /// modules as they are. `modules` are the load's, before the rewrites. With `VELT_UNITS_DISK`
 /// set, a program that does says which of these it is.
 pub(crate) fn shaped_by_program(
@@ -48,12 +89,17 @@ pub(crate) fn shaped_by_program(
     global_namespaces: &crate::namespaces::GlobalNamespaces,
     facts: Option<&super::std_facts::StdFacts>,
 ) -> bool {
-    use velt_syntax::ast::ItemKind;
-    let block =
-        |i: &velt_syntax::ast::Item| matches!(&i.kind, ItemKind::Augment(a) if a.module.is_some());
-    let augments =
-        |ms: &[SourceModule]| (ms.iter()).any(|m| !m.is_std && m.ast.items.iter().any(block));
-    let why = shaped_why(modules, (brands, global_namespaces), facts, augments);
+    let unit = super::at::first_unit(modules);
+    let packages = super::at::packages();
+    // A module a rewrite added (`module_chunks`) is the program's.
+    let outside = |m: usize| packages && !unit.get(m).copied().unwrap_or(false);
+    let why = match () {
+        _ if brands.sites.iter().any(|b| outside(b.module)) => Some("defines a symbol brand"),
+        _ if (global_namespaces.values().flatten()).any(|&m| outside(m)) => {
+            Some("defines a global namespace")
+        }
+        _ => shaped_why(modules, &unit, facts),
+    };
     if let Some(why) = why {
         if super::at::dir().is_some() {
             units_say(format_args!(
@@ -64,15 +110,23 @@ pub(crate) fn shaped_by_program(
     why.is_some()
 }
 
-/// [`shaped_by_program`], for what else holds of std's own check alone (`crate::std_known`). A
-/// `declare module` block counts when it adds to an interface of std.
-pub(crate) fn shapes_std(
+/// [`shaped_by_program`], for what else holds of std's own check alone (`crate::std_known`).
+pub(crate) fn shapes_std(modules: &[SourceModule]) -> bool {
+    let std: Vec<bool> = modules.iter().map(|m| m.is_std).collect();
+    shaped_why(modules, &std, None).is_some()
+}
+
+/// Which of [`shaped_by_program`]'s reasons that a rewrite gives the program has.
+fn shaped_why(
     modules: &[SourceModule],
-    brands: &crate::defined_props::Brands,
-    global_namespaces: &crate::namespaces::GlobalNamespaces,
-) -> bool {
-    let augments = crate::interface_merge::augments_std;
-    shaped_why(modules, (brands, global_namespaces), None, augments).is_some()
+    unit: &[bool],
+    facts: Option<&super::std_facts::StdFacts>,
+) -> Option<&'static str> {
+    if crate::interface_merge::augments(modules, unit) {
+        return Some("adds to an interface of the unit's");
+    }
+    let class = crate::overloads::reaches_std(modules, facts.map(|f| &f.lookups));
+    class.then_some("has a class named as one std's overloads look up")
 }
 
 /// Does std's unit `cx` depend on the program's direct writes, which `brands` has? Then it is
@@ -85,28 +139,6 @@ pub(crate) fn direct_writes_differ(cx: &Ctx, brands: &crate::defined_props::Bran
         ));
     }
     differ
-}
-
-/// Which of [`shaped_by_program`]'s reasons the program has, the first one.
-fn shaped_why(
-    modules: &[SourceModule],
-    (brands, global_namespaces): (
-        &crate::defined_props::Brands,
-        &crate::namespaces::GlobalNamespaces,
-    ),
-    facts: Option<&super::std_facts::StdFacts>,
-    augments: impl Fn(&[SourceModule]) -> bool,
-) -> Option<&'static str> {
-    match () {
-        _ if !brands.sites.is_empty() => Some("defines a symbol brand"),
-        _ if !brands.added.is_empty() => Some("adds a property with `Object.defineProperty`"),
-        _ if !global_namespaces.is_empty() => Some("defines a global namespace"),
-        _ if augments(modules) => Some("augments a module"),
-        _ if crate::overloads::reaches_std(modules, facts.map(|f| &f.lookups)) => {
-            Some("has a class named as one std's overloads look up")
-        }
-        _ => None,
-    }
 }
 
 /// std's unit from `path`, over std's `modules` (a load's, in any order), its AST in `arena`,

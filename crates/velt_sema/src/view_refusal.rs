@@ -57,6 +57,7 @@
 //! instance or an object of a generic type is frozen, so no pair holding one the program freezes is
 //! a view ([`Ctx::may_hold_frozen`]).
 
+use crate::units::asked::Question;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::std_def;
@@ -70,6 +71,7 @@ use crate::object_copies::holders::{Held, Holders};
 use crate::visit_ref as visit;
 
 mod added;
+pub(crate) mod early;
 mod frozen;
 mod known;
 mod lists;
@@ -626,7 +628,7 @@ impl Ctx<'_> {
             None => {}
         };
         // None of std's unit: reading a definition of it decodes it.
-        for d in self.defs_past_std_unit() {
+        for d in self.defs_past_std_unit(Question::Pass) {
             if std_def(self, d) {
                 continue;
             }
@@ -636,7 +638,7 @@ impl Ctx<'_> {
                 _ => {}
             }
         }
-        for d in self.defs_past_std_unit() {
+        for d in self.defs_past_std_unit(Question::Pass) {
             if std_def(self, d) {
                 continue;
             }

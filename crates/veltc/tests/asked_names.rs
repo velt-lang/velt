@@ -15,7 +15,7 @@ mod test_dir;
 
 use std::collections::BTreeSet;
 
-use asked_codes::{add, wrong, Codes};
+use asked_codes::{add, add_from, wrong, Codes};
 
 const SHAPES: &str = "\
 export class Circle {
@@ -25,14 +25,16 @@ export class Circle {
 }
 export type Size = { w: number; h: number };
 export function grow(s: Size, by: number): Size { return { w: s.w * by, h: s.h * by }; }
+export function nth(xs: Circle[], i: number): Circle { return xs[i]; }
 export function each(xs: Circle[], f: (c: Circle) => void): void { for (const x of xs) f(x); }
 ";
 
 const MAIN: &str = "\
-import { Circle, each, grow } from \"./shapes\";
+import { Circle, each, grow, nth } from \"./shapes\";
 function count(xs: Circle[]): number { let n = 0; each(xs, (c) => { n += c.area(); }); return n; }
 const all = [new Circle(1, \"a\"), new Circle(2, \"b\")];
-console.log(count(all), all.map((c) => c.name()).join(), grow({ w: 1, h: 2 }, 3).h);
+function second(xs: Circle[], i: number): number { return nth(xs, i).area() + xs[i].r; }
+console.log(second(all, 1), count(all), all.map((c) => c.name()).join(), grow({ w: 1, h: 2 }, 3).h);
 ";
 
 /// The programs `files` (each a list of paths and contents, `main.velt` among them), lowered in a
@@ -161,7 +163,7 @@ fn another_file_of_the_name_gets_other_answers() {
 fn a_type_behind_an_import_counts() {
     let uses = "import { Item } from \"./item\";\n\
         export function first(xs: Item[]): Item { return xs[0]; }\n\
-        export function copy(x: Item): Item { return { ...x }; }\n\
+        export function copy(x: Item): Item { const y = { ...x }; return y.id ? x : first([x]); }\n\
         export function text(x: Item): string { return JSON.stringify(x); }\n";
     let main =
         "import { copy, first, text } from \"./shapes\";\nimport { make } from \"./item\";\n\
@@ -204,20 +206,54 @@ console.log(all(1, \"b\"));
     no_wrong(&codes);
 }
 
-/// Where the program is shows in its debug information and its panics: it is asked for, so a copy
-/// built by another path has versions of its own, and std's functions are the same.
+/// Where a file is, seen from the folder the build runs in, shows in the text of a panic and in debug
+/// information: a program built from the folder above it has another answer, and other code, in the
+/// functions that show it.
 #[test]
 fn the_path_of_a_file_is_an_answer() {
     let dir = test_dir::TestDir::new();
     let mut codes = Codes::new();
-    for at in ["one", "one/two"] {
-        let root = dir.path().join(at);
-        std::fs::create_dir_all(root.join("lib")).unwrap();
-        std::fs::write(root.join("lib/shapes.velt"), SHAPES).unwrap();
-        let up = if at == "one" { "./lib" } else { "../lib" };
-        let main = MAIN.replace("\"./shapes\"", &format!("\"{up}/shapes\""));
-        std::fs::write(root.join("main.velt"), main).unwrap();
-        add(&root.join("main.velt"), &root, None, &mut codes).expect("it builds");
+    for folder in ["one", "two"] {
+        let root = dir.path().join(folder);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("shapes.velt"), SHAPES).unwrap();
+        std::fs::write(root.join("main.velt"), MAIN).unwrap();
+        let file = root.join("main.velt");
+        add_from(dir.path(), &file, &root, None, &mut codes).expect("it builds");
     }
     no_wrong(&codes);
+    let nth = versions(&codes, "3nth");
+    assert!(
+        !nth.is_empty() && nth.iter().all(|(_, n)| *n == 2),
+        "{nth:?}"
+    );
+}
+
+/// The line a C function is declared at is in the error for one that isn't there: who calls it asks.
+#[test]
+fn a_line_before_a_c_declaration_is_an_answer() {
+    let main = "import { size } from \"sizes\";\nconsole.log(size(-3));\n";
+    let manifest = "export const pkg: Package = {\n  name: \"app\", version: \"1.0.0\",\n  \
+        dependencies: { sizes: { path: \"./sizes\" } }, allowNative: [\"sizes\"],\n};\n";
+    let sizes =
+        "export const pkg: Package = { name: \"sizes\", version: \"1.0.0\", native: { c: { c: { unchecked: true } } } };\n";
+    // The function stays where it is.
+    let code = "export function size(n: i32): i32 {\n  // SAFETY: it reads its argument alone.\n  \
+        return unsafe { abs(n) };\n}\ndeclare c(\"c\") function abs(n: i32): i32;\n";
+    let program = |code: String| {
+        [
+            ("main.velt", main.to_string()),
+            ("package.velt", manifest.to_string()),
+            ("sizes/package.velt", sizes.to_string()),
+            ("sizes/src/lib.velt", code),
+        ]
+    };
+    let moved = code.replace("declare c", "// A comment.\ndeclare c");
+    let codes = lower(&[&program(code.into()), &program(moved)]);
+    no_wrong(&codes);
+    let size = versions(&codes, "4size");
+    assert!(
+        !size.is_empty() && size.iter().all(|(_, n)| *n == 2),
+        "{size:?}"
+    );
 }

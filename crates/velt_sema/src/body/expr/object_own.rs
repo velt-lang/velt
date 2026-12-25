@@ -10,6 +10,7 @@ use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, Call, HookTy};
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// `Object.prototype.m` (the prelude's `Object`), as the callee of `.call`: `m`.
@@ -252,7 +253,7 @@ impl FnCx<'_, '_> {
                         })
                     });
                 }
-                let keyed = (symbolic || self.cx.objects.record_accessors)
+                let keyed = (symbolic || self.cx.defines_accessors())
                     && self.has_record_method(velt_common::std_key!(record_has_keyed));
                 let method = if keyed {
                     velt_common::std_key!(record_has_keyed)
@@ -400,7 +401,7 @@ impl FnCx<'_, '_> {
                 _ => None,
             })
             .collect();
-        let adts = self.cx.adt_defs().clone();
+        let adts = self.cx.classes_asked(Question::Classes).clone();
         let mut classes: Vec<(usize, DefId)> = (adts.into_iter())
             .filter(|&d| {
                 // By units, std's classes of modules the program doesn't load have no values.

@@ -130,8 +130,12 @@ pub(super) fn run_keeping(
         &*isa,
         crate::bodies::Program::Borrowed(program),
         &naming,
-        (None, kept),
-        1,
+        crate::module::How {
+            cache: None,
+            kept,
+            ready: None,
+            jobs: 1,
+        },
     )?;
     module.finalize_definitions().map_err(|e| e.to_string())?;
     let main_idx = program

@@ -17,6 +17,7 @@ use crate::body::FnCx;
 use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::hir::{DefId, TyId, TyKind};
+use crate::units::asked::Question;
 
 /// The note of a replacer function refused for a class's own `[Symbol.replace]`.
 const OWN_REPLACE_NOTE: &str = "JavaScript passes the function to the class's `[Symbol.replace]`; Velt has no overloads, so it takes a string replacement: pass a string, or call the method yourself (velt-lang/velt#3823)";
@@ -67,15 +68,13 @@ impl FnCx<'_, '_> {
         let TyKind::Adt(sup, _) = *self.cx.ty.kind(held) else {
             return None;
         };
-        let below = (self.cx.unit_base..self.cx.info.len() as u32)
-            .map(DefId)
-            .find(|&c| {
-                c != sup
-                    && self.cx.adt(c).is_some()
-                    && !self.cx.declared_in_std(c)
-                    && self.cx.class_extends(c, sup)
-                    && self.declares_own(c, &key)
-            })?;
+        let below = (self.cx.types_asked(Question::Subclasses(sup)).into_iter()).find(|&c| {
+            c != sup
+                && self.cx.adt(c).is_some()
+                && !self.cx.declared_in_std(c)
+                && self.cx.class_extends(c, sup)
+                && self.declares_own(c, &key)
+        })?;
         Some(OwnMethod::Below {
             held: self.cx.display(held),
             class: self
@@ -216,26 +215,24 @@ impl FnCx<'_, '_> {
     /// Does a program class below class `sup` declare the instance field `name`, or assign it
     /// in its constructor?
     fn field_redeclared_below(&self, sup: DefId, name: &str) -> bool {
-        (self.cx.unit_base..self.cx.info.len() as u32)
-            .map(DefId)
-            .any(|c| {
-                c != sup
-                    && !self.cx.declared_in_std(c)
-                    && self.cx.class_extends(c, sup)
-                    && self
-                        .cx
-                        .adt(c)
-                        .and_then(|a| a.decl.get())
-                        .is_some_and(|decl| {
-                            decl.fields
-                                .iter()
-                                .any(|f| !f.is_static && f.name.name == name)
-                                || decl.constructor.as_ref().is_some_and(|k| {
-                                    crate::body::assigned::this_fields_assigned(&k.body.stmts)
-                                        .contains_key(name)
-                                })
-                        })
-            })
+        (self.cx.types_asked(Question::Subclasses(sup)).into_iter()).any(|c| {
+            c != sup
+                && !self.cx.declared_in_std(c)
+                && self.cx.class_extends(c, sup)
+                && self
+                    .cx
+                    .adt(c)
+                    .and_then(|a| a.decl.get())
+                    .is_some_and(|decl| {
+                        decl.fields
+                            .iter()
+                            .any(|f| !f.is_static && f.name.name == name)
+                            || decl.constructor.as_ref().is_some_and(|k| {
+                                crate::body::assigned::this_fields_assigned(&k.body.stmts)
+                                    .contains_key(name)
+                            })
+                    })
+        })
     }
 
     /// Does class `d` declare its own instance method under `key`?

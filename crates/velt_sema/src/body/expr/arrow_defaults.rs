@@ -13,7 +13,9 @@
 use velt_syntax::ast;
 
 use super::args::{as_arrow, Callable};
-use super::error_slots::{error_only, nested_member_only, occurs_plain, union_member_only};
+use super::error_slots::{
+    error_only, member_only, nested_member_only, occurs_plain, union_member_only,
+};
 use super::method_value::strip_parens;
 use super::ops::untyped;
 use super::setters::synth;
@@ -53,31 +55,23 @@ impl FnCx<'_, '_> {
             c.constraints.get(k).copied().flatten().is_some()
                 || c.bounds.get(k).is_some_and(|b| !b.is_empty())
         };
+        let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
         for (k, slot) in slots.iter_mut().enumerate() {
-            if slot.is_some() || c.defaults.get(k).is_some_and(|d| d.is_some()) {
+            if slot.is_some()
+                || c.defaults.get(k).is_some_and(|d| d.is_some())
+                || !constrained(k) && self.cx.give_common_error(slot, &tys, k as u32)
+            {
                 continue;
             }
-            let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
             let unconstrained_error = tys.iter().any(|t| error_only(self.cx, *t, k as u32))
                 && !tys.iter().any(|t| occurs_plain(self.cx, *t, k as u32));
-            // A type parameter only ever a member of a parameter's union (`x: T | string`)
-            // that the arguments left open (`f("s")`, which the `string` member takes) holds
-            // nothing here: TypeScript infers `unknown`, under which `T | string` is `unknown`;
-            // `never` keeps it `string`.
-            let mut member_only = || {
-                let mut any_member = false;
-                for t in &tys {
-                    match union_member_only(self.cx, *t, k as u32) {
-                        Some(m) => any_member |= m,
-                        None => return false,
-                    }
-                }
-                any_member
-            };
-            let member = !unconstrained_error && member_only();
-            // Not where the function makes values of it: by a default of the parameter (`k: K |
-            // undefined = n as unknown as K`), or in its body where every such parameter is left
-            // out (`k ?? (n as unknown as K)`). It is `unknown` then (below).
+            // One only ever a member of a parameter's union (`x: T | string`) that the arguments left
+            // open (`f("s")`) holds nothing here: TypeScript infers `unknown`, under which
+            // `T | string` is `unknown`; `never` keeps it `string`.
+            let member = !unconstrained_error && member_only(self.cx, &tys, k as u32);
+            // Not where the function makes values of it, by a parameter's default (`k: K | undefined =
+            // n as unknown as K`) or in its body where every such parameter is left out (`k ?? (n as
+            // unknown as K)`): `unknown` then (below).
             let made = member
                 && !in_signature
                 && !constrained(k)

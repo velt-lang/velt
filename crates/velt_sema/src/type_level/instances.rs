@@ -181,7 +181,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
 /// a call of that method on an interface value may run for each of their instances.
 fn generic_impl_classes(cx: &Ctx) -> FxHashSet<DefId> {
     let mut out = FxHashSet::default();
-    for imp in &cx.impls {
+    for imp in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         let generic_method = (cx.iface(imp.iface))
             .is_some_and(|i| i.methods.iter().any(|m| !m.generics.names.is_empty()));
         if let (true, true, TyKind::Adt(d, _)) =

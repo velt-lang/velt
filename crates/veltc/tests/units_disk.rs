@@ -72,18 +72,69 @@ function main() {
 /// A program that does change std's check still says why it neither loads nor keeps std's unit.
 #[test]
 fn a_program_that_shapes_std_says_why_it_keeps_no_unit() {
-    let src = "declare global {\n  namespace Shapes {\n    interface Box { n: number; }\n  }\n}\n\
-               function main() {\n  const b: Shapes.Box = { n: 1 };\n  console.log(b.n);\n}\n\
-               export {};\n";
+    let src = "import type { Cookie } from \"velt/net/http\";\n\
+               declare module \"velt/net/http\" {\n  interface Cookie { mine?: number; }\n}\n\
+               function main() {\n  const c = { name: \"a\", value: \"b\", mine: 1 } as Cookie;\n  \
+               console.log(c.mine);\n}\n";
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
     let (ok, said) = check_on_disk(&disk, src, None);
     assert!(ok, "{said}");
-    assert!(
-        said.contains("std's unit not kept on disk: the program defines a global namespace"),
-        "{said}"
-    );
+    let why = "std's unit not kept on disk: the program adds to an interface of the unit's";
+    assert!(said.contains(why), "{said}");
     assert_eq!(units_in(&disk), 0, "{said}");
+}
+
+/// What a program defines for itself alone leaves std's unit as it is: a symbol brand, a property
+/// `Object.defineProperty` adds, a global namespace and what it adds to a module of its own. Such a
+/// program keeps the unit one without them keeps, and loads it.
+#[test]
+fn a_program_with_brands_and_namespaces_of_its_own_shares_std_s_unit() {
+    let own = r#"import type { Extra } from "./extra";
+declare module "./extra" {
+  interface Extra { more: number }
+}
+declare global {
+  namespace Shapes {
+    interface Box { n: number }
+  }
+}
+const CELL = Symbol("cell");
+interface Cell { value: number }
+const cell: Cell = { value: 1 };
+Object.defineProperty(cell, CELL, { value: true });
+const fn = function named(): number { return 1; };
+Object.defineProperty(fn, "label", { value: "x" });
+const b: Shapes.Box = { n: 1 };
+const e: Extra = { less: 1, more: 2 };
+console.log(CELL in cell, cell, { ...cell }, (fn as any).label, b.n, e.more + e.less);
+"#;
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, said) = check_on_disk(&disk, "console.log(1);\n", None);
+    assert!(ok, "{said}");
+    std::fs::write(
+        dir.path().join("extra.velt"),
+        "export interface Extra { less: number }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("main.velt"), own).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["run", "main.velt"])
+        .current_dir(dir.path())
+        .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", &disk)
+        .env("VELT_UNITS_SAY", "1")
+        .env("VELT_BUILD_CACHE", "off")
+        .env_remove("VELT_UNITS_MAKE")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(printed, "true { value: 1 } { value: 1 } x 1 3\n", "{said}");
+    assert!(said.contains("std's unit loaded from disk"), "{said}");
+    assert!(!said.contains("whole-program"), "{said}");
+    assert_eq!(units_in(&disk), 1, "{said}");
 }
 
 /// A program with overloads keeps std's unit, the one a program without keeps, and loads it:
@@ -287,6 +338,36 @@ fn decoded_by_a_build(src: &str) -> (usize, usize, String) {
 /// with one of those passes reading every definition's record again.
 const BUILD_DECODES_AT_MOST_PERCENT: usize = 28;
 
+/// A program that views, casts or proxies objects held as `any` asks about the object literals, the
+/// interfaces and the writes it has, not all of std's: each of these read every definition, in every
+/// round of the check.
+#[test]
+fn a_program_with_dynamic_objects_reads_no_more_of_std_than_it_has() {
+    for (name, src) in [
+        (
+            "void_field_any_read",
+            "type Named<R> = { name: string } & { ref: R };\n\
+             function make<R = void>(name: string): Named<R> { return { name, ref: null as any }; }\n\
+             const a: any = make(\"card\");\n\
+             console.log(a.name);\n",
+        ),
+        (
+            "record_shaped_in_keyed",
+            include_str!("../../../tests/golden/lang/record_shaped_in_keyed.velt"),
+        ),
+    ] {
+        let (decoded, held, said) = decoded_by_a_build(src);
+        assert!(
+            decoded * 100 <= held * DYNAMIC_DECODES_AT_MOST_PERCENT,
+            "{name}: {decoded} of {held}\n{said}"
+        );
+    }
+}
+
+/// The bound for the test above: the programs decode 13% and 10%, and 25% or more with one of those
+/// passes reading every definition.
+const DYNAMIC_DECODES_AT_MOST_PERCENT: usize = 18;
+
 /// How many of the entries std's unit holds a check decoded, and how many there are, as
 /// `VELT_UNITS_DECODE_TRACE=count` says.
 fn decoded_of(said: &str) -> (usize, usize) {
@@ -332,7 +413,8 @@ fn the_checks_of_locks_tasks_and_classes_read_only_the_std_code_the_program_has(
     );
 }
 
-/// The bound for the test above.
+/// The bound for the test above: the programs decode 13% and 10%, and 25% or more with one of those
+/// passes reading every definition.
 const MORE_FOR_THE_CHECKS: usize = 3_000;
 
 /// The bound for the first test above, in eighths of the entries the unit's tables hold: this program
@@ -476,7 +558,7 @@ console.log(1);
                 .env("VELT_UNITS", "2")
                 .env("VELT_UNITS_DISK", &disk)
                 .env("VELT_UNITS_MAKE", "1"),
-            false => cmd.env_remove("VELT_UNITS"),
+            false => cmd.env("VELT_UNITS", "off"),
         };
         let said = String::from_utf8_lossy(&cmd.output().unwrap().stderr).into_owned();
         let loaded = said.contains("std's unit loaded from disk");
@@ -605,4 +687,34 @@ console.log("a" in p);
     let (ok, loaded, again) = glue_checked_again(&disk, proxy);
     assert!(ok && loaded, "std's unit was not loaded");
     assert!(!again.is_empty(), "nothing checked again");
+}
+
+/// A check says which it is: no unit is on disk for it, or the one there doesn't load.
+#[test]
+fn a_check_the_unit_does_not_serve_says_why() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let hello = "console.log(1);\n";
+    let (ok, said) = check_on_disk(&disk, hello, None);
+    assert!(ok, "{said}");
+    let units = || {
+        (std::fs::read_dir(&disk).unwrap().flatten())
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == "unit"))
+            .expect("a unit")
+    };
+    // The unit is made again after each.
+    std::fs::write(units(), "no unit").unwrap();
+    let (ok, said) = check_on_disk(&disk, hello, None);
+    assert!(ok, "{said}");
+    let why = "std's unit can't serve this check: ";
+    let damaged = format!("{why}std's unit on disk does not load");
+    assert!(said.contains(&damaged), "{said}");
+    std::fs::remove_file(units()).unwrap();
+    let (ok, said) = check_on_disk(&disk, hello, None);
+    assert!(ok, "{said}");
+    let none = format!("{why}std's unit for this check is not on disk");
+    assert!(said.contains(&none), "{said}");
+    let (ok, said) = check_on_disk(&disk, hello, None);
+    assert!(ok && !said.contains(why), "{said}");
 }

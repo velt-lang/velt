@@ -311,6 +311,13 @@ impl<T: Clone + Eq + std::hash::Hash> Interned<T> {
 }
 
 impl Made {
+    /// The names of set `id`.
+    pub(super) fn names_of(&self, id: u16) -> Vec<String> {
+        let ids = self.sets.list.get(id as usize).into_iter().flatten();
+        ids.filter_map(|&n| self.names.list.get(n as usize).cloned())
+            .collect()
+    }
+
     /// The set of `names`, whatever their order; `None` when there are more sets than a record
     /// can name.
     pub(super) fn set(&mut self, mut names: Vec<String>) -> Option<u16> {

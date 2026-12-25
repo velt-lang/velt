@@ -159,12 +159,30 @@ impl<'h> Cx<'h> {
                 ret,
                 throws,
                 rest,
-            } => TyKind::FnPtr {
-                params: params.iter().map(|&a| c(self, a)).collect(),
-                ret: c(self, ret),
-                throws: c(self, throws),
-                rest,
-            },
+            } => {
+                let of = |cx: &mut Self, throws| TyKind::FnPtr {
+                    params: params.iter().map(|&a| c(cx, a)).collect(),
+                    ret: c(cx, ret),
+                    throws,
+                    rest,
+                };
+                let throws = c(self, throws);
+                let k = of(self, throws);
+                // One type for the values that throw nothing, whatever theirs says (can_throw/).
+                match self.is_never(throws) || self.mentions_params(t) {
+                    true => k,
+                    false => {
+                        let typed = self.intern(k.clone());
+                        match self.value_throws(typed) {
+                            true => k,
+                            false => {
+                                let never = self.intern(TyKind::Never);
+                                of(self, never)
+                            }
+                        }
+                    }
+                }
+            }
             _ => {
                 self.anon.memo.insert(t, t);
                 return t;
@@ -257,11 +275,6 @@ impl<'h> Cx<'h> {
         found
     }
 
-    /// Sema's anonymous def with exactly these (concrete) fields, if lowering sees one.
-    pub(super) fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
-        self.hir.anon_shapes().get(key).copied()
-    }
-
     /// The type deferred type `op` (concrete arguments) reduces to: sema's entry for it
     /// (`hir::Program::type_ops`), looked up as written or with canonical arguments. Sema
     /// reduces every one an instantiation reaches, except for a generic function value at other
@@ -299,6 +312,20 @@ impl<'h> Cx<'h> {
                 self.intern(TyKind::Unit)
             }
         }
+    }
+
+    /// `look`, which only asks: for a whole table of the program, not for code. A type it can't
+    /// reduce is no error (`Cx::unreduced`), and [`Self::canon`] forgets what it made of it and the
+    /// shapes with it, so that code which has the type gets its error, and no other code does.
+    pub(super) fn asking<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
+        let (mark, known) = (self.unreduced.len(), self.anon.without_ops());
+        let out = look(self);
+        if self.unreduced.len() > mark {
+            self.unreduced.truncate(mark);
+            let ops = self.anon.ops.take();
+            self.anon = AnonShapes { ops, ..known };
+        }
+        out
     }
 
     /// VIR type of a concrete HIR type. `Unit` and `Never` map to `Ty::Unit` (no value), and
@@ -636,5 +663,23 @@ pub(super) struct AnonShapes {
     ops: Option<FxHashMap<TyId, TyId>>,
 }
 
+impl AnonShapes {
+    /// A copy, but of `ops`: sema's types, which no question changes.
+    fn without_ops(&self) -> AnonShapes {
+        AnonShapes {
+            memo: self.memo.clone(),
+            reps: self.reps.clone(),
+            union_reps: self.union_reps.clone(),
+            recursive: self.recursive.clone(),
+            recursive_shapes: self.recursive_shapes.clone(),
+            ops: None,
+        }
+    }
+}
+
 /// The name of a union view's variant (velt_sema `union_views.rs`).
 pub(super) const UNION_VIEW_VARIANT: &str = "<view>";
+
+#[cfg(test)]
+#[path = "types_tests.rs"]
+mod tests;

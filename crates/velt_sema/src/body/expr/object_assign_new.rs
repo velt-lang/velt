@@ -19,6 +19,7 @@ use crate::body::recheck::Mark;
 use crate::body::{FnCx, Want};
 use crate::ctx::Ctx;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, TyKind};
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// `Object.assign(...)`, where a value of type `exp` is expected and used as `want` says.
@@ -174,7 +175,12 @@ impl Ctx<'_> {
         };
         let class = |s: DefId| self.adt(s).filter(|a| a.kind == AdtKind::Class);
         let subclass = |&s: &DefId| s != d && class(s).is_some() && self.class_extends(s, d);
-        if !exact && self.adt_defs().iter().any(subclass) {
+        if !exact
+            && self
+                .classes_asked(Question::Subclasses(d))
+                .iter()
+                .any(subclass)
+        {
             self.other_class_source(core, span);
             return false;
         }

@@ -18,6 +18,7 @@ use crate::body::{FnCx, LocalKind};
 use crate::ctx::{Ctx, Item};
 use crate::hir::{self, DefId, ExprKind as H, StmtKind as S, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::units::asked::Question;
 
 /// The computed keys (`[KEY]`) of the members a module declares.
 #[derive(Default)]
@@ -66,6 +67,7 @@ impl Ctx<'_> {
     /// The symbol constants that name a member some type or literal of the program's own modules
     /// has, each with that name, in the order they are declared.
     pub(crate) fn symbol_members(&mut self) -> Rc<Vec<(String, DefId)>> {
+        self.ask(Question::Symbols);
         if let Some(known) = &self.symbol_members {
             return known.clone();
         }

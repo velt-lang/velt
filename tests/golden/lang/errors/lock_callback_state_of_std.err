@@ -1,0 +1,2 @@
+lock_callback_state_of_std.velt:4:25: error: the function passed to `with` may use module state: it calls a function value
+lock_callback_state_of_std.velt:5:26: error: the function passed to `read` may use module state: it calls a function value

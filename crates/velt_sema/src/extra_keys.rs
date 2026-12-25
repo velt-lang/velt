@@ -10,6 +10,7 @@
 //! of the objects a view adds a field to (`crate::view_refusal`, #5791). A program with none has
 //! the slot nowhere.
 
+use crate::units::asked::Question;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::taken::Targets;
@@ -22,7 +23,7 @@ use crate::hir::{
 use crate::key_order::{plan_parts, PlanPart};
 use crate::visit_ref;
 
-mod alike;
+pub(crate) mod alike;
 
 /// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
 const FILL_DEPTH: u32 = 4;
@@ -133,14 +134,7 @@ fn with_spreads(cx: &mut Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId>
 
 /// The object types of the program that can keep extra keys ([`keeps`]).
 fn program_objects(cx: &Ctx) -> Vec<DefId> {
-    // Of a finished unit, std's (`crate::units`), only the shapes the program has too: reading
-    // each of its definitions to be told it is std's would decode it.
-    let base = cx.unit_base;
-    let mut defs: Vec<DefId> = (cx.shared_shapes.iter().copied())
-        .filter(|d| d.0 < base)
-        .collect();
-    defs.sort_unstable();
-    defs.extend((base..cx.info.len() as u32).map(DefId));
+    let mut defs = cx.types_asked(Question::Pass);
     defs.retain(|&d| keeps(cx, d));
     defs
 }

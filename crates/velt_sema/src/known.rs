@@ -30,10 +30,10 @@ pub(crate) enum PreludeClass {
 pub(crate) struct PreludeClasses([std::cell::OnceCell<DefId>; 4]);
 
 /// The interfaces a generator may be declared to return (`Generator<T, E>` implements them).
-const SYNC_RESULTS: [&str; 4] = ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
+pub const SYNC_RESULTS: [&str; 4] = ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
 
-/// The interfaces an async generator may be declared to return.
-const ASYNC_RESULTS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncIterableIterator"];
+/// Those of an async generator.
+pub const ASYNC_RESULTS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncIterableIterator"];
 
 /// How many levels of fields, elements and payloads the searches for a resource look through: a
 /// generic type that grows as it recurses (`class A<T> { next: A<T[]> }`) has no end.
@@ -148,7 +148,7 @@ impl Ctx<'_> {
             return true;
         }
         match self.unit_sums.places.get(d.0 as usize) {
-            Some(&(_, m)) if m != crate::units::NO_MODULE => {
+            Some((_, m)) if m != crate::units::NO_MODULE => {
                 let module = &self.modules[m as usize];
                 !module.extra
                     || (crate::object_view_demand::proxy_module(&module.path)
@@ -425,8 +425,8 @@ impl Ctx<'_> {
     /// class with no subclass went through every def at each question.
     pub(crate) fn has_subclass(&self, d: DefId) -> bool {
         let is_class = |s: DefId| self.adt(s).is_some_and(|a| a.kind == AdtKind::Class);
-        is_class(d)
-            && (self.adt_defs().iter()).any(|&s| s != d && is_class(s) && self.class_extends(s, d))
+        let of = || self.classes_asked(crate::units::asked::Question::Subclasses(d));
+        is_class(d) && (of().iter()).any(|&s| s != d && is_class(s) && self.class_extends(s, d))
     }
 
     /// Does a value of type `t` hold a function value (in a field, element or payload)?

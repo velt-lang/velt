@@ -110,7 +110,10 @@ impl Grown {
             ThrowSrc::Call(g, ..) => function(cx, *g) || in_group(groups.group_of(*g)),
             ThrowSrc::Slot { iface, slot, .. } => in_group(groups.slot_group(*iface, *slot)),
             ThrowSrc::AnyCall(_) => self.any_calls,
-            ThrowSrc::Direct(..) | ThrowSrc::Indirect(..) | ThrowSrc::Defaults(..) => false,
+            ThrowSrc::Direct(..)
+            | ThrowSrc::Through(..)
+            | ThrowSrc::Indirect(..)
+            | ThrowSrc::Defaults(..) => false,
         }
     }
 }
@@ -125,10 +128,12 @@ fn function(cx: &Ctx, d: DefId) -> bool {
             || (raised.contains_key(&d) && raised[&d] != cx.fn_info(d).throws))
 }
 
-/// What std's unit has its function `d` throw; `None` where its stub isn't kept.
+/// What std's unit has its function `d` throw; `None` where its stub isn't kept, as for a closure
+/// that checking a body of the unit again made for the program.
 fn unit_throws(cx: &Ctx, d: DefId) -> Option<Option<TyId>> {
     let i = d.0 as usize;
-    match cx.std_stubs.holds(i).then(|| &cx.std_stubs[i]) {
+    let kept = i < cx.std_stubs.len() && cx.std_stubs.holds(i);
+    match kept.then(|| &cx.std_stubs[i]) {
         Some(Some(crate::hir::Def::Fn(f))) => Some(f.throws),
         _ => None,
     }
