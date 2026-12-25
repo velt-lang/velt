@@ -3,3 +3,5 @@ empty true false RangeError ERR_ENCODING_NOT_SUPPORTED The "" encoding is not su
 fatal false true TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-8
 lossy "h�"
 RangeError [ERR_ENCODING_NOT_SUPPORTED]: The "nope" encoding is not supported
+TypeError: The encoded data was not valid for encoding utf-8 TypeError: The encoded data was not valid for encoding utf-8
+TypeError [ERR_PERFORMANCE_INVALID_TIMESTAMP]: -1 is not a valid timestamp

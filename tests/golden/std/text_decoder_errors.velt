@@ -26,3 +26,13 @@ try {
 } catch (e) {
   console.log(String(e));
 }
+try {
+  new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array([255]));
+} catch (e) {
+  console.log(String(e), `${e}`);
+}
+try {
+  performance.mark("y", { startTime: -1 });
+} catch (e) {
+  console.log(String(e));
+}

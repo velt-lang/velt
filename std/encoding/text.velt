@@ -6,7 +6,7 @@
 import { ArrayBuffer } from "velt/lang/typed_array/core";
 import { BufferView } from "velt/lang/typed_array/buffer_view";
 import { CodedRangeError } from "velt/encoding/coded_range_error";
-import { CodedTypeError } from "velt/lang/performance/errors";
+import { InvalidInputError } from "velt/encoding/invalid_input_error";
 import { TextDecoderOptions } from "velt/encoding/text_decoder_options";
 import { firstInvalid, utf8DecodeLossy, validToString } from "velt/encoding/utf8";
 import { VIEW_SIZE } from "velt/lang/hooks/keys";
@@ -89,10 +89,7 @@ export class TextDecoder {
       return utf8DecodeLossy(data);
     }
     if (firstInvalid(data) >= 0) {
-      throw new CodedTypeError(
-        "ERR_ENCODING_INVALID_ENCODED_DATA",
-        "The encoded data was not valid for encoding utf-8",
-      );
+      throw new InvalidInputError("The encoded data was not valid for encoding utf-8");
     }
     return validToString(data);
   }
