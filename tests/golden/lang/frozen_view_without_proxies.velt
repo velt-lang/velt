@@ -1,11 +1,12 @@
 // An `any` holding a frozen object converted to another object type, in a program without typed
-// proxies: the conversion makes no view, so a write through it would not test the frozen mark,
-// and Node throws there. Refused (#2623).
+// proxies: a view of the object, whose frozen mark refuses the write with Node's `TypeError`,
+// uncaught here (#2623, #6737).
 interface Named { name: string; }
 const frozen = Object.freeze({ name: "a", n: 1 });
 const held: any = frozen;
 function rename(x: Named): void { x.name = "b"; }
 rename({ name: "c" });
 const v = held as Named;
+console.log(v.name, held.n);
 v.name = "z";
 console.log(held.n, frozen.name, v.name);
