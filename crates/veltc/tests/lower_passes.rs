@@ -517,3 +517,42 @@ g().then((r) => console.log(r === null));
         lower(&src, &[]);
     }
 }
+
+/// An error passing on into a union of more classes changes its tag, in as much code for forty
+/// classes as for eight: member by member, a program whose functions throw many classes grew with
+/// the square of their number.
+#[test]
+fn an_error_of_many_classes_passes_on_in_code_of_one_size() {
+    let blocks = |classes: usize| {
+        let mut src = "class Last extends Error {}\n".to_string();
+        for i in 0..classes {
+            src += &format!("class E{i} extends Error {{}}\n");
+        }
+        src += "function first(n: number): number {\n";
+        for i in 0..classes {
+            src += &format!("  if (n === {i}) {{\n    throw new E{i}(\"e\");\n  }}\n");
+        }
+        src += "  return n;
+}
+function passesOn(n: number): number {
+  if (n < 0) {
+    throw new Last(\"last\");
+  }
+  return first(n) + first(n + 1) + first(n + 2);
+}
+try {
+  console.log(passesOn(process.argv.length));
+} catch (e) {
+  console.log(e.message);
+}
+";
+        let (vir, _) = lower(&src, &[]);
+        let body = (vir.split("\nfn#").skip(1))
+            .find(|f| (f.lines().next()).is_some_and(|l| l.contains("8passesOn(")))
+            .unwrap_or_else(|| panic!("no `passesOn` in\n{vir}"));
+        body.matches("\n  bb").count()
+    };
+    let (few, many) = (blocks(8), blocks(40));
+    assert!(few > 5, "{few} blocks");
+    assert_eq!(few, many);
+}
