@@ -747,11 +747,9 @@ pub(crate) struct Ctx<'m> {
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.
     pub decorator_scopes: std::cell::RefCell<FxHashMap<usize, crate::decorators::Scopes>>,
-    /// Integer types decided for locals declared from literals, by function and declaration
-    /// span (`body::literal_locals`).
+    /// Integer types of locals declared from literals, by function and span (`literal_locals`).
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
-    /// The unions of the object literals a function of the program returns, in which a field one of
-    /// them leaves out reads as `undefined`.
+    /// The unions of returned object literals, where a field left out reads as `undefined`.
     pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
     /// The `catch`es that take a check's error as the program is written.
     pub(crate) catches_as_written: crate::body::expr::catch_as_written::AsWritten,

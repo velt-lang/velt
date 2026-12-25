@@ -17,8 +17,7 @@
 //!   receiver uses the `this` pass mode (`Borrow`/`BorrowMut`, also for Copy types; `Owned` →
 //!   `Move`/`Copy`). `type_args` = the owner's generics (class / extend block / interface +
 //!   implementor) followed by the method's own.
-//! - **Closures** capture into leading params (see `expr/closure.rs`); function values are
-//!   `TyKind::FnPtr` and not Copy (they may own their captured state).
+//! - **Closures** capture into leading params (`expr/closure.rs`); a `TyKind::FnPtr` is not Copy.
 //! - **Ownership / mutation inference** runs after all bodies (`crate::ownership`): params start
 //!   `Copy` / `Borrow` and may become `BorrowMut` or `Owned`; call sites are patched.
 //! - **Strings**: `a + b` → `Call(Intrinsic::StrConcat, [a, b])`; `s += e` →
