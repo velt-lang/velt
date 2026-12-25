@@ -173,7 +173,14 @@ pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> 
         }
     }
     let mut out = vec![];
-    carry(cx, &callers, start, &mut |_, t, _, _| out.push(t));
+    // A call through an interface doesn't tell every type argument of the class it reaches
+    // (`iface_sites`: the `K` of a map's walk over its values, which is a `MapWalk<V>`). What such a
+    // one is held as is known where the class's instance is made.
+    carry(cx, &callers, start, &mut |cx, t, _, _| {
+        if !cx.ty.has_error(t) {
+            out.push(t);
+        }
+    });
     out.sort_unstable_by_key(|t| t.0);
     out.dedup();
     out
