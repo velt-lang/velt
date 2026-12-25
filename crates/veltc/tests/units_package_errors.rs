@@ -2,6 +2,7 @@
 //! std's unit from disk: the same as in a whole-program check. What a generator refuses for a type
 //! (`JSON.parse<{ a: number | undefined }>`) went through std's functions, which the walk of the
 //! program's std code left out where no code it reaches calls them (velt_sema `generated::demand`).
+//! So did the default of a field of a class nothing makes, the program's own too.
 
 mod no_window;
 mod test_dir;
@@ -38,6 +39,18 @@ const UNCALLED: &[(&str, Option<&str>)] = &[
     ),
     (
         "export async function j(r: Response) {\n  return await r.json<{ a: number | undefined }>();\n}",
+        Some("`JSON.parse` into a type that may hold `undefined`"),
+    ),
+    (
+        "export class K {\n  v = JSON.parse<{ a: number | undefined }>(\"{}\");\n}",
+        Some("`JSON.parse` into a type that may hold `undefined`"),
+    ),
+    (
+        "export class K<T> {\n  t: T | null = null;\n  v = JSON.parse<{ a: number | undefined }>(\"{}\");\n}",
+        Some("`JSON.parse` into a type that may hold `undefined`"),
+    ),
+    (
+        "export class K {\n  v = () => JSON.parse<{ a: number | undefined }>(\"{}\");\n}",
         Some("`JSON.parse` into a type that may hold `undefined`"),
     ),
     (
@@ -98,8 +111,18 @@ fn an_uncalled_function_of_a_package_is_refused_as_in_a_whole_check() {
     // Makes std's unit.
     write("");
     assert!(run(dir, "check", "2").1);
+    // The package's, and the classes the program's own too.
+    let mut programs: Vec<(&str, bool, Option<&str>)> = vec![];
     for (rest, why) in UNCALLED {
-        write(rest);
+        programs.push((rest, false, *why));
+        if rest.starts_with("export class") {
+            programs.push((rest, true, *why));
+        }
+    }
+    for (rest, own, why) in programs {
+        write(if own { "" } else { rest });
+        let app = format!("{APP}{}\n", if own { rest } else { "" });
+        put(&dir.join("app/main.velt"), &app);
         for command in ["check", "run"] {
             let (whole, ok, _) = run(dir, command, "off");
             assert_eq!(ok, why.is_none(), "{rest}\n{whole}");
