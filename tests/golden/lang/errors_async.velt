@@ -1,6 +1,6 @@
-// Async errors are typed: a promise's type carries what it can reject with
-// (`Promise<T, E>`), so awaiting a direct call, a stored promise, a spawned task, or
-// `Promise.all` rethrows the error with its type.
+// Async errors: a promise's type says nothing about what it can reject with (`Promise<T>`), and
+// awaiting a direct call, a stored promise, a spawned task, or
+// `Promise.all` rethrows the error, which a `catch` tests.
 import { channel, Channel } from "velt/sync";
 
 class Timeout extends Error {

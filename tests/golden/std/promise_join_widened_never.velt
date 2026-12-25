@@ -1,6 +1,6 @@
 // check: no leaks
 // Joins over promises of different error types that nobody can settle, in tasks that are then
-// found parked for ever and freed (#3126). In an array of `Promise<number, Error>`s a
+// found parked for ever and freed (#3126). In an array of `Promise<number>`s a
 // `Promise<number>` is boxed in a lazy wrapper the join polls, which awaits the started promise
 // inside it: the join's record holds a reference to that promise, so it can see it
 // (std/lang/hooks/sched_join_dead.velt `hide`). `Promise.any` with children that rejected and

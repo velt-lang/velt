@@ -1,10 +1,13 @@
-// A promise that only rejects converts to a promise of another value type (#3644), but its
-// error type still has to fit: an `A` rejection is no `B` one.
+// A promise that only rejects converts to a promise of another value type (#3644), whatever it
+// rejects with: the `catch` around the `await` gets the error itself.
 class A extends Error {}
-class B extends Error {}
 async function main(): Promise<void> {
   const a: Promise<never> = Promise.reject(new A("a"));
   const b: Promise<void> = a;
-  await b;
+  try {
+    await b;
+  } catch (e) {
+    console.log(e instanceof A, e.message);
+  }
 }
 main();

@@ -1,4 +1,4 @@
-// A rejecting promise converted twice into a `Set<Promise<unknown, Error>>` and awaited through
+// A rejecting promise converted twice into a `Set<Promise<unknown>>` and awaited through
 // the set's element (#1682): handled once there, and not reported through the other conversion.
 async function bad(m: string): Promise<string> {
   await Promise.resolve();

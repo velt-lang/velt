@@ -1,4 +1,4 @@
-// A callback whose result is `T | Promise<T, E>` and whose parameter is a recursive union
+// A callback whose result is `T | Promise<T>` and whose parameter is a recursive union
 // (#1397): finding which type parameters only stand for errors walks the parameter's type,
 // whose members hold the union itself. Each type is looked at once.
 type Tree = string | Tree[];
@@ -14,7 +14,7 @@ function count(t: Tree): number {
   return n;
 }
 
-function run<T, E>(t: Tree, f: (t: Tree) => T | Promise<T>): T | Promise<T> {
+function run<T>(t: Tree, f: (t: Tree) => T | Promise<T>): T | Promise<T> {
   return f(t);
 }
 

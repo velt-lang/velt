@@ -1,6 +1,6 @@
 // A callback typed `(tx) => Promise<T> throws E`: after a `Promise` result, `throws E` is what
-// the promise rejects with, so `E` is inferred from what the async argument rejects with, as
-// for `Promise<T, E>` (it was "cannot infer type parameter `E`" outside std).
+// the promise rejects with, so `E` is inferred from what the async argument rejects with
+// (it was "cannot infer type parameter `E`" outside std).
 class Rollback extends Error {}
 
 async function transaction<T, E>(fn: (tx: i64) => Promise<T> throws E): Promise<T> throws E {
