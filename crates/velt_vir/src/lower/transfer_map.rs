@@ -14,6 +14,7 @@
 //! front (`VELT_EAGER_STD`) the map's module is in the program though nothing demanded it.
 
 use velt_common::std_hooks::hook_index;
+use velt_sema::hir::TyId;
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, FnLower};
@@ -53,6 +54,29 @@ impl FnLower<'_, '_> {
         if self.has_xfer() {
             _ = hooks::xfer_share_begin(self, Construct::Transfer).emit(self);
         }
+    }
+
+    /// `f` transfers a value of type `ty` that the program gives its own `spawn`. The task works on a
+    /// copy of it: what an arrow in it changes of its own object is the copy's
+    /// (glue/closure_left.rs).
+    pub(in crate::lower) fn xfer_given(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
+        let ty = self.sub(ty);
+        if self.in_std() || !self.has_xfer() || !self.cx.reaches_fn(ty) {
+            return f(self);
+        }
+        let on = |v| ty::U8::arg(cint(v, Ty::U8));
+        _ = hooks::xfer_spawned(self, Construct::Transfer, on(1)).emit(self);
+        f(self);
+        _ = hooks::xfer_spawned(self, Construct::Transfer, on(0)).emit(self);
+    }
+
+    /// Is a value given to the program's own `spawn` transferred now ([`Self::xfer_given`])? Asked
+    /// in a program that can start a transfer.
+    pub(in crate::lower) fn xfer_is_given(&mut self) -> Operand {
+        let v = hooks::xfer_is_spawned(self, Construct::Transfer)
+            .emit(self)
+            .op();
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, v, cint(0, Ty::U8)))
     }
 
     /// The end of a transfer: the outermost forgets the copies and releases what it deferred.

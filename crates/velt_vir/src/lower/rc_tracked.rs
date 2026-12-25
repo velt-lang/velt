@@ -12,7 +12,7 @@ use crate::vir::{BinOp, Const, Operand, Proj, Rvalue, Ty};
 /// slot in its owner's tracked set, 0 in none (std's cycles_slots.velt), 28 bits. One mark may be
 /// above those: `RC_WEAK`, the sign bit, of an object `WeakRef`s or `weak` references refer to.
 const SLOT_SHIFT: u32 = 34;
-const TRACKED_COUNT: i128 = (1 << SLOT_SHIFT) - 1;
+pub(super) const TRACKED_COUNT: i128 = (1 << SLOT_SHIFT) - 1;
 /// `RC_WEAK` (std's weak_mem.velt).
 const WEAK: i128 = 1 << 63;
 /// A slot's bytes, as a shift.
