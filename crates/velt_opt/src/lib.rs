@@ -399,6 +399,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("dead_funcs", || dead_funcs::run(program));
             // The loops around appends, once inlining has put them there, copied (module doc).
             let appends = append_versions::appends(&program.funcs);
+            // The functions whose arrays are split again below: also one whose every append the next
+            // pass finds unneeded, as its arrays' addresses are gone only then.
+            let calling = append_versions::callers(&appends, &program.funcs, served);
             // First the element writes whose index is proven below the length, in the functions
             // that append: they keep no append path, so no loop is copied for them.
             let aggs = &program.aggs;
@@ -424,7 +427,6 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             // Then the appends to an array held in a local, now on the copies' paths only, inlined
             // as the push they are, so that the array is split into locals again (`sroa`) for
             // `numrep` and the rest. An array behind a pointer keeps the call.
-            let calling = append_versions::callers(&appends, &program.funcs, served);
             if calling.contains(&true) {
                 let bodies = append_versions::bodies(&appends, &program.funcs);
                 for (fi, _) in calling.iter().enumerate().filter(|(_, c)| **c) {
