@@ -626,23 +626,6 @@ impl KeptCheck {
                 }
             }
             let decided = assumed.places();
-            if std::env::var_os("VELT_DECIDED").is_some() {
-                let own = |p: &&velt_common::Span| {
-                    cx.modules
-                        .iter()
-                        .any(|m| m.file == p.file && !m.is_std && m.package.is_none())
-                };
-                let std = |p: &&velt_common::Span| {
-                    cx.modules.iter().any(|m| m.file == p.file && m.is_std)
-                };
-                eprintln!(
-                    "DECIDED {} places, {} of the program's own, {} of std's: {}",
-                    decided.len(),
-                    decided.iter().filter(own).count(),
-                    decided.iter().filter(std).count(),
-                    assumed.kinds()
-                );
-            }
             let mut defs: Vec<(DefId, Code)> = vec![];
             // Where the edited code was, and where it is.
             let (mut were, mut are) = (vec![], vec![]);

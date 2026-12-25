@@ -186,17 +186,6 @@ impl Assumed {
         }
     }
 
-    /// (A count for one measurement.)
-    pub(crate) fn kinds(&self) -> String {
-        let bodies = self.places().len();
-        format!(
-            "record views {}, left out {}, kept literals {}, of {bodies}",
-            self.record_views.len(),
-            self.left_out.places().count(),
-            self.kept_literals.places().count()
-        )
-    }
-
     /// The places in the program's text that the rounds before decided something of: a reload whose
     /// edit changes what stands at one can't tell what they would decide now.
     pub(crate) fn places(&self) -> Vec<velt_common::Span> {
