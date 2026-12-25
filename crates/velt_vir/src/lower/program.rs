@@ -391,9 +391,8 @@ impl<'h> Cx<'h> {
                 eprintln!("velt-lower: recorded in vain: {}", vain.sizes());
             }
         }
-        if let Some(mut keeper) = self.keeper.take() {
+        if let Some(keeper) = self.keeper.clone() {
             let code = keeper.take(self, fid, work);
-            self.keeper = Some(keeper);
             // Asking may have built it (its own frame).
             if self.funcs[fid.0 as usize].is_none() {
                 self.funcs[fid.0 as usize] = code;

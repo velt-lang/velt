@@ -11,7 +11,7 @@ pub(super) struct Cx<'h> {
     pub(super) beside: Option<Box<super::keep::Beside<'h>>>,
     /// The functions kept from earlier builds, taken in place of lowering them
     /// (keep/versions.rs, `LowerOptions::kept`).
-    pub(super) keeper: Option<Box<super::keep::Keeper>>,
+    pub(super) keeper: Option<std::rc::Rc<super::keep::Keeper>>,
     /// With it: what each function is built for.
     pub(super) works: Option<FxHashMap<FuncId, Work>>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).

@@ -2,13 +2,14 @@
 //! (#5249): the store's versions (`velt_build_cache::versions`) as lowering looks them up
 //! (`velt_vir::KeptFunctions`) and as code generation takes them (`velt_codegen_cl::KeptCode`).
 //!
-//! Off without `VELT_KEPT_FUNCTIONS=1`.
+//! Off without `VELT_KEPT_FUNCTIONS=1`. `VELT_KEPT_FROM_FIRST=1`: a program's first build leaves its
+//! functions too, which its second one does otherwise.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use velt_build_cache::versions::{Answers, Kept, Pass, Version, VersionId, Writer};
+use velt_build_cache::versions::{Answers, Kept, Pass, Step, Version, VersionId, Writer};
 use velt_build_cache::{Cache, Key, KeyHasher};
 use velt_codegen_cl::{CacheStats, Code, CodegenOptions, KeptCode};
 use velt_vir::vir::{self, FuncId, StaticId};
@@ -50,23 +51,40 @@ impl KeptFunctions for Store {
         function: &[u8],
         ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
     ) -> Option<KeptVersion<'k>> {
-        let versions: Vec<_> = self.kept.versions(function).collect();
-        let mut answers = lock(&self.answers);
-        let id = (versions.into_iter()).find(|id| answers.fits(&self.kept, *id, 0, &mut *ask))?;
-        let (head, statics, _) = self.kept.outside(id)?;
+        let fits = |id: &VersionId| {
+            let mut at = 0;
+            loop {
+                // Not locked while a question is answered: that may look for other functions.
+                let step = lock(&self.answers).step(&self.kept, *id, 0, &mut at);
+                match step {
+                    Step::Same => return true,
+                    Step::Other => return false,
+                    Step::Ask(number, question) => match ask(question) {
+                        Some(answer) => lock(&self.answers).answered(number, answer),
+                        None => return false,
+                    },
+                }
+            }
+        };
+        let id = self.kept.versions(function).find(fits)?;
+        let (head, extra, _) = self.kept.outside(id)?;
+        let (frame, statics) = list(extra.unwrap_or_default())?
+            .split_first()
+            .map(|(f, s)| (*f, s.to_vec()))?;
         let mut found = lock(&self.found);
         found.push(id);
         Some(KeptVersion {
             id: found.len() as u32 - 1,
             told: self.kept.told(id, 0)?,
             head,
-            statics: list(statics.unwrap_or_default())?,
+            frame: (!frame.is_empty()).then_some(frame),
+            statics,
         })
     }
 }
 
 /// `names` as one text: each after its length.
-fn joined(names: &[Vec<u8>]) -> Vec<u8> {
+fn joined<'a>(names: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
     let mut out = vec![];
     for name in names {
         out.extend((name.len() as u32).to_le_bytes());
@@ -126,6 +144,12 @@ pub(super) fn open(
             kept.len(),
             t.elapsed()
         );
+    }
+    // The first build of a program pays nothing: the next one, which starts from the counted types
+    // it leaves (`last_counted`) and lowers the program once, records what functions ask.
+    let first = kept.is_empty() && lower.counted_seed.is_none();
+    if first && std::env::var_os("VELT_KEPT_FROM_FIRST").is_none() {
+        return None;
     }
     let answers = Mutex::new(Answers::new(&kept));
     let store = Store {
@@ -411,7 +435,7 @@ impl Lowered {
                 }],
                 calls: code.callees().map(|(s, _)| s.as_bytes()).collect(),
                 signature: &made.head,
-                frame: Some(&joined(&code.tables)),
+                frame: Some(&joined(std::iter::once(&made.frame).chain(&code.tables))),
                 code: &bytes,
             });
             count += 1;

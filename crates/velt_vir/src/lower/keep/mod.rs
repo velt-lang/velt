@@ -8,6 +8,7 @@
 
 mod again;
 mod beside;
+mod frame;
 mod names;
 #[cfg(test)]
 mod names_tests;

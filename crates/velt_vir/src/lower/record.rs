@@ -178,7 +178,7 @@ struct Recorder {
     early: FxHashSet<&'static std::panic::Location<'static>>,
     /// The functions being built, innermost last.
     open: Vec<Open>,
-    /// How many functions were begun: the innermost one's number is its `serial`.
+    /// How many functions were begun, in all passes: the innermost one's number is its `serial`.
     begun: u32,
     questions: Marks,
     facts: Marks,
@@ -221,7 +221,32 @@ thread_local! {
             answer: false,
         })
     };
+    /// The innermost function's `Open::serial`.
+    static SERIAL: Cell<u32> = const { Cell::new(0) };
+    /// Questions the function of a serial noted already: the kind's address, and the serial with
+    /// what it is about. Most are asked again and again, so this is looked at first.
+    static NOTED: [Cell<(usize, u64)>; NOTED_LEN] =
+        const { [const { Cell::new((0, 0)) }; NOTED_LEN] };
     static RECORDER: RefCell<Recorder> = RefCell::default();
+}
+
+const NOTED_LEN: usize = 4096;
+
+/// Whether the innermost function has noted the question of `kind` about `of` already, as far as
+/// [`NOTED`] knows; it does from now on.
+#[inline(always)]
+fn noted(kind: usize, of: &Said) -> bool {
+    let id = match of {
+        Said::Ty(t) => u64::from(t.0),
+        Said::Def(d) => 1 << 32 | u64::from(d.0),
+        Said::Imp(i) => 2 << 32 | u64::from(*i),
+        Said::Func(f) => 3 << 32 | u64::from(f.0),
+        Said::List(l) if l.is_empty() => 4 << 32,
+        _ => return false,
+    };
+    let entry = (kind, u64::from(SERIAL.get()) << 35 | id);
+    let at = (kind >> 3 ^ kind >> 15 ^ id as usize) % NOTED_LEN;
+    NOTED.with(|n| n[at].replace(entry) == entry)
 }
 
 /// Note what is asked from now on; `fields` are the places of the counted types' fields.
@@ -232,6 +257,7 @@ pub(super) fn start(fields: impl Iterator<Item = (usize, &'static str)>) {
     RECORDER.with_borrow_mut(|r| {
         *r = Recorder {
             fields: fields.collect(),
+            begun: r.begun,
             ..Recorder::default()
         }
     });
@@ -253,7 +279,7 @@ pub(super) fn stop() -> Records {
         // What `early_answers` tells stays until the next pass.
         let early = std::mem::take(&mut r.early);
         let all = std::mem::take(r);
-        r.early = early;
+        (r.early, r.begun) = (early, all.begun);
         Records {
             times: all.questions.asked,
             questions: all.questions.all,
@@ -282,6 +308,7 @@ pub(super) fn enter() {
         });
         RECORDER.with_borrow_mut(|r| {
             r.begun += 1;
+            SERIAL.set(r.begun);
             r.open.push(Open {
                 serial: r.begun,
                 questions: r.questions.open.len(),
@@ -298,6 +325,7 @@ pub(super) fn leave(f: FuncId) {
         RECORDER.with_borrow_mut(|r| {
             let Some(open) = r.open.pop() else { return };
             STATE.set(open.outer);
+            SERIAL.set(r.open.last().map_or(0, |o| o.serial));
             // A function whose view loops are versioned later asks in two goes.
             let before = r.done.get(&f).copied();
             let again = |marks: &mut Marks, start: usize, before: Option<(u32, u32)>| {
@@ -410,32 +438,39 @@ fn note_own(why: &'static str, at: &'static std::panic::Location<'static>) {
 #[inline(always)]
 pub(super) fn asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
     if on() {
-        note_asked(what, of, is);
+        let of = of();
+        // With debug assertions each answer is compared with the first (`note_mark`).
+        if cfg!(debug_assertions) || !noted(what.as_ptr() as usize, &of) {
+            note_asked(what, of, is);
+        }
     }
 }
 
 #[inline(never)]
-fn note_asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
+fn note_asked(what: &'static str, of: Said, is: impl FnOnce() -> Said) {
     let kind = |r: &mut Recorder| r.questions.kind_at(what.as_ptr() as usize, || what);
-    note_mark(kind, of(), is);
+    note_mark(kind, of, is);
 }
 
 /// [`asked`] of the field of the counted types at `field`.
 #[inline(always)]
 pub(super) fn asked_field<T>(field: &T, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
     if on() {
-        note_field(field as *const T as usize, of, is);
+        let (at, of) = (field as *const T as usize, of());
+        if cfg!(debug_assertions) || !noted(at, &of) {
+            note_field(at, of, is);
+        }
     }
 }
 
 #[inline(never)]
-fn note_field(at: usize, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
+fn note_field(at: usize, of: Said, is: impl FnOnce() -> Said) {
     let kind = |r: &mut Recorder| {
         let fields = &r.fields;
         let name = || fields.get(&at).copied().unwrap_or(NO_NAME);
         r.questions.kind_at(at, name)
     };
-    note_mark(kind, of(), is);
+    note_mark(kind, of, is);
 }
 
 /// A field that `Boxing::fields` lacks: no build can ask it again (keep/again.rs).

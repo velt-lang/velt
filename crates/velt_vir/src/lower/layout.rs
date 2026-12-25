@@ -44,6 +44,16 @@ pub(super) enum OneAgg {
     RegSlot,
 }
 
+impl OneAgg {
+    /// The one whose number (`as u64`) is `n`.
+    pub(super) fn numbered(n: u64) -> Option<OneAgg> {
+        use OneAgg::*;
+        [Array, Text, Closure, PollCx, Dyn, RegSlot]
+            .into_iter()
+            .find(|one| *one as u64 == n)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Layouts {
     /// The aggregates of the words a C struct crosses in (c_struct_call.rs), by their types.

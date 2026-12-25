@@ -6,6 +6,7 @@
 //! signature, and one block that names what its code does, never run and never compiled, so that
 //! whatever walks the program finds what the function reaches.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,8 @@ pub struct KeptVersion<'k> {
     pub told: Vec<&'k [u8]>,
     /// [`MadeFunction::head`].
     pub head: &'k [u8],
+    /// [`MadeFunction::frame`], where it has one.
+    pub frame: Option<&'k [u8]>,
     /// The statics its code names, by [`KeptAndMade::statics`]' names.
     pub statics: Vec<&'k [u8]>,
 }
@@ -70,101 +73,112 @@ pub struct MadeFunction {
     pub told: Vec<u32>,
     /// Its symbol and signature.
     pub head: Vec<u8>,
+    /// Of the poll function of an `async` function: its state, which whoever makes one asks for.
+    /// Empty for any other.
+    pub frame: Vec<u8>,
 }
 
-/// The kept functions, as a pass takes them.
+/// The kept functions, as a pass takes them. An answer may need another function (the state of an
+/// `async` function is known once its poll function is built), which is taken while the first is
+/// still asked about: so nothing here is borrowed while a question is answered.
 pub(in crate::lower) struct Keeper {
     from: std::sync::Arc<dyn KeptFunctions>,
-    names: Names,
+    names: RefCell<Names>,
     /// What was read of what versions told, by where the store has it (a text is there once).
-    told: FxHashMap<(usize, usize), Option<Said>>,
-    taken: FxHashMap<FuncId, u32>,
-    statics: FxHashMap<Vec<u8>, StaticId>,
-    /// How it went (`VELT_LOWER_PROFILE`).
-    names_time: Duration,
-    questions: usize,
-    asking: Duration,
+    told: RefCell<FxHashMap<(usize, usize), Option<Said>>>,
+    taken: RefCell<FxHashMap<FuncId, u32>>,
+    statics: RefCell<FxHashMap<Vec<u8>, StaticId>>,
+    times: RefCell<Times>,
+}
+
+/// How a pass went (`VELT_LOWER_PROFILE`).
+#[derive(Default)]
+struct Times {
+    names: Duration,
+    /// By kind of question: how many, and the time to read, answer and write. An answer that takes
+    /// other functions has their time too.
+    kinds: BTreeMap<String, (usize, [Duration; 3])>,
     telling: Duration,
     all: Duration,
+    /// How many functions are being asked about, one in the other.
+    deep: usize,
 }
 
 impl Keeper {
     pub(in crate::lower) fn new(cx: &Cx, from: std::sync::Arc<dyn KeptFunctions>) -> Keeper {
         let start = Instant::now();
         from.start_pass();
+        let names = RefCell::new(Names::of(cx));
+        let times = Times {
+            names: start.elapsed(),
+            ..Times::default()
+        };
         Keeper {
             from,
-            names: Names::of(cx),
-            told: FxHashMap::default(),
-            taken: FxHashMap::default(),
-            statics: FxHashMap::default(),
-            names_time: start.elapsed(),
-            questions: 0,
-            asking: Duration::ZERO,
-            telling: Duration::ZERO,
-            all: Duration::ZERO,
+            names,
+            told: RefCell::default(),
+            taken: RefCell::default(),
+            statics: RefCell::default(),
+            times: RefCell::new(times),
         }
     }
 
     /// The stand-in for `fid`, built for `work`, when a kept version of it fits; `None`: it is to
     /// be lowered.
-    pub(in crate::lower) fn take(
-        &mut self,
-        cx: &mut Cx,
-        fid: FuncId,
-        work: &Work,
-    ) -> Option<Function> {
+    pub(in crate::lower) fn take(&self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
         // What is asked here is no function's that happens to be built around this one.
         let _apart = record::apart();
-        let _quiet = record::pause();
         let start = Instant::now();
+        self.times.borrow_mut().deep += 1;
         let taken = self.take_it(cx, fid, work);
-        self.all += start.elapsed();
+        let times = &mut *self.times.borrow_mut();
+        times.deep -= 1;
+        if times.deep == 0 {
+            times.all += start.elapsed();
+        }
         taken
     }
 
-    fn take_it(&mut self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
+    fn take_it(&self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
         let mut function = vec![];
-        self.names.write_work(cx, work, &mut function)?;
-        let from = self.from.clone();
-        let (names, questions, asking) = (&mut self.names, &mut self.questions, &mut self.asking);
-        let found = from.find(&function, &mut |question| {
-            let start = Instant::now();
-            *questions += 1;
-            let answer = answer(cx, names, question);
-            *asking += start.elapsed();
-            answer
-        })?;
+        self.names.borrow().write_work(cx, work, &mut function)?;
+        let found = (self.from).find(&function, &mut |question| self.answer(cx, question))?;
         let start = Instant::now();
         // Read whole before the first is told: a function that is lowered tells it itself.
         let mut told = Vec::with_capacity(found.told.len());
         for &text in &found.told {
             let at = (text.as_ptr() as usize, text.len());
-            let said = match self.told.get(&at) {
-                Some(said) => said.clone(),
-                None => {
-                    let said = self.names.read(cx, &mut &text[..]);
-                    self.told.insert(at, said.clone());
-                    said
-                }
-            };
+            let known = self.told.borrow().get(&at).cloned();
+            let said = known.unwrap_or_else(|| {
+                let said = self.names.borrow_mut().read(cx, &mut &text[..]);
+                self.told.borrow_mut().insert(at, said.clone());
+                said
+            });
             let Said::List(of) = said? else { return None };
             told.push(of);
         }
         let mut statics = Vec::with_capacity(found.statics.len());
         for &name in &found.statics {
-            let known = self.statics.get(name).copied();
+            let known = self.statics.borrow().get(name).copied();
             let id = match known {
                 Some(id) => id,
                 None => {
-                    let id = static_named(cx, &mut self.names, name)?;
-                    self.statics.insert(name.to_vec(), id);
+                    let id = self.static_named(cx, name)?;
+                    self.statics.borrow_mut().insert(name.to_vec(), id);
                     id
                 }
             };
             statics.push(id);
         }
         let mut code = read_head(found.head)?;
+        let state = match (found.frame, work) {
+            (Some(frame), Work::Poll(def, targs)) => {
+                let frame = self.names.borrow_mut().read(cx, &mut &frame[..])?;
+                Some(((*def, targs.clone()), super::frame::made(cx, fid, &frame)?))
+            }
+            (None, w) if !matches!(w, Work::Poll(..)) => None,
+            _ => return None,
+        };
         let mut names = vec![];
         for of in &told {
             let [Said::Text(what), of] = of.as_slice() else {
@@ -175,34 +189,78 @@ impl Keeper {
                 names.push(Const::Func(*f));
             }
         }
+        if let Some((key, info)) = state {
+            cx.asyncs.insert(key, info);
+        }
         names.extend(statics.into_iter().map(Const::Static));
         stand_in(&mut code, names);
         if let Some(d) = work_def(work) {
             cx.note_isolates(d);
         }
-        self.taken.insert(fid, found.id);
-        self.telling += start.elapsed();
+        self.taken.borrow_mut().insert(fid, found.id);
+        self.times.borrow_mut().telling += start.elapsed();
         Some(code)
+    }
+
+    /// The answer to `question` (what it asks, then about what) in this program.
+    fn answer(&self, cx: &mut Cx, mut question: &[u8]) -> Option<Vec<u8>> {
+        let what = get_text(&mut question)?;
+        let start = Instant::now();
+        let of = self.names.borrow_mut().read(cx, &mut question)?;
+        let read = Instant::now();
+        let is = cx.ask_again(what, &of)?;
+        let asked = Instant::now();
+        let mut out = vec![];
+        let named = self.names.borrow().write(cx, &is, &mut out);
+        let kinds = &mut self.times.borrow_mut().kinds;
+        if !kinds.contains_key(what) {
+            kinds.insert(what.to_string(), Default::default());
+        }
+        if let Some((n, times)) = kinds.get_mut(what) {
+            *n += 1;
+            times[0] += read - start;
+            times[1] += asked - read;
+            times[2] += asked.elapsed();
+        }
+        named.map(|()| out)
+    }
+
+    /// The static of `name`, made here where nobody asked for it yet.
+    fn static_named(&self, cx: &mut Cx, mut name: &[u8]) -> Option<StaticId> {
+        let kind = get_text(&mut name)?;
+        let key = self.names.borrow_mut().read(cx, &mut name)?;
+        cx.static_of(kind, &key)
     }
 
     /// How the pass went (`VELT_LOWER_PROFILE`).
     pub(in crate::lower) fn report(&self, pass: usize, of: usize) {
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
+        let times = self.times.borrow();
+        let sum = |i: usize| times.kinds.values().map(|(_, t)| t[i]).sum::<Duration>();
         eprintln!(
-            "velt-lower: pass {pass} kept: {} of {of} functions taken, {} questions; {:.1} ms in all: {:.1} ms asking, {:.1} ms telling; {:.1} ms names before",
-            self.taken.len(),
-            self.questions,
-            ms(self.all),
-            ms(self.asking),
-            ms(self.telling),
-            ms(self.names_time),
+            "velt-lower: pass {pass} kept: {} of {of} functions taken, {} questions; {:.1} ms in all: {:.1} ms names read, {:.1} ms answers, {:.1} ms written, {:.1} ms telling; {:.1} ms names before",
+            self.taken.borrow().len(),
+            times.kinds.values().map(|(n, _)| n).sum::<usize>(),
+            ms(times.all),
+            ms(sum(0)),
+            ms(sum(1)),
+            ms(sum(2)),
+            ms(times.telling),
+            ms(times.names),
         );
+        let mut kinds: Vec<_> = times.kinds.iter().collect();
+        kinds.sort_by_key(|(_, (_, t))| std::cmp::Reverse(t.iter().sum::<Duration>()));
+        for (what, (n, [read, ask, write])) in kinds.into_iter().take(16) {
+            let (read, ask, write) = (ms(*read), ms(*ask), ms(*write));
+            eprintln!("velt-lower:   {n:>6} {what}: {read:.1} ms read, {ask:.1} ms answered, {write:.1} ms written");
+        }
     }
 
     /// What the last pass leaves, whose functions asked and told `records`.
-    pub(in crate::lower) fn finish(self, cx: &mut Cx, records: &Records) -> KeptAndMade {
+    pub(in crate::lower) fn finish(&self, cx: &mut Cx, records: &Records) -> KeptAndMade {
         let mut out = KeptAndMade::default();
-        let mut taken: Vec<_> = self.taken.iter().map(|(f, id)| (*f, *id)).collect();
+        let is_taken = self.taken.borrow();
+        let mut taken: Vec<_> = is_taken.iter().map(|(f, id)| (*f, *id)).collect();
         taken.sort_unstable_by_key(|(f, _)| f.0);
         for (f, id) in taken {
             let func = cx.funcs[f.0 as usize].as_ref();
@@ -210,12 +268,14 @@ impl Keeper {
         }
         let start = Instant::now();
         let mut texts = Texts::default();
+        let frames = super::frame::Frames::of(cx, records);
         let mut names = MarkNames {
+            frames,
             questions: vec![None; records.questions.len()],
             facts: vec![None; records.facts.len()],
         };
         for (f, own, questions, facts) in records.functions() {
-            if self.taken.contains_key(&f) {
+            if is_taken.contains_key(&f) {
                 continue;
             }
             let made = match own {
@@ -237,14 +297,14 @@ impl Keeper {
             );
         }
         out.texts = texts.all;
-        out.statics = (self.statics.iter())
+        out.statics = (self.statics.borrow().iter())
             .map(|(name, id)| (*id, name.clone()))
             .collect();
         if !out.made.is_empty() {
             for (id, (kind, key)) in cx.static_keys() {
                 let mut name = vec![];
                 put_bytes(kind.as_bytes(), &mut name);
-                if self.names.write(cx, &key, &mut name).is_some() {
+                if self.names.borrow().write(cx, &key, &mut name).is_some() {
                     out.statics.push((id, name));
                 }
             }
@@ -263,8 +323,15 @@ impl Keeper {
         names: &mut MarkNames,
     ) -> Result<MadeFunction, String> {
         let code = cx.funcs[f.0 as usize].as_ref().ok_or("not built")?;
+        let own_names = self.names.borrow();
+        let mut frame = vec![];
+        if let Some(said) = names.frames.said(cx, f) {
+            let said =
+                said.ok_or_else(|| format!("a state that holds {}", names.frames.unsaid(cx, f)))?;
+            (own_names.write(cx, &said, &mut frame)).ok_or("a state without a name")?;
+        }
         let mut function = vec![];
-        let named = self.names.write(cx, &Said::Func(f), &mut function);
+        let named = own_names.write(cx, &Said::Func(f), &mut function);
         named.ok_or("the function has no name")?;
         let mut asked = Vec::with_capacity(questions.len());
         for &q in questions {
@@ -272,9 +339,9 @@ impl Keeper {
                 let Mark { what, of, is, .. } = &records.questions[q as usize];
                 let mut question = vec![];
                 put_bytes(what.as_bytes(), &mut question);
-                self.names.write(cx, of, &mut question)?;
+                own_names.write(cx, of, &mut question)?;
                 let mut answer = vec![];
-                self.names.write(cx, is, &mut answer)?;
+                own_names.write(cx, is, &mut answer)?;
                 Some((texts.add(question), texts.add(answer)))
             });
             asked.push(pair.ok_or_else(|| {
@@ -284,11 +351,15 @@ impl Keeper {
         }
         let mut told = Vec::with_capacity(facts.len());
         for &t in facts {
+            // Its frame says it.
+            if records.facts[t as usize].what == "frame_is" {
+                continue;
+            }
             let text = names.facts[t as usize].get_or_insert_with(|| {
                 let Mark { what, of, .. } = &records.facts[t as usize];
                 let mut fact = vec![];
                 let said = Said::List(vec![what.say(), of.clone()]);
-                self.names.write(cx, &said, &mut fact)?;
+                own_names.write(cx, &said, &mut fact)?;
                 Some(texts.add(fact))
             });
             told.push(text.ok_or_else(|| {
@@ -302,6 +373,7 @@ impl Keeper {
             asked,
             told,
             head: write_head(code).ok_or("a signature of its own kind")?,
+            frame,
         })
     }
 }
@@ -309,25 +381,9 @@ impl Keeper {
 /// The names of a pass's marks, once a function that has them needs them; `Some(None)`: it has
 /// none.
 struct MarkNames {
+    frames: super::frame::Frames,
     questions: Vec<Option<Option<(u32, u32)>>>,
     facts: Vec<Option<Option<u32>>>,
-}
-
-/// The answer to `question` (what it asks, then about what) in this program.
-fn answer(cx: &mut Cx, names: &mut Names, mut question: &[u8]) -> Option<Vec<u8>> {
-    let what = get_text(&mut question)?;
-    let of = names.read(cx, &mut question)?;
-    let is = cx.ask_again(what, &of)?;
-    let mut out = vec![];
-    names.write(cx, &is, &mut out)?;
-    Some(out)
-}
-
-/// The static of `name`, made here where nobody asked for it yet.
-fn static_named(cx: &mut Cx, names: &mut Names, mut name: &[u8]) -> Option<StaticId> {
-    let kind = get_text(&mut name)?;
-    let key = names.read(cx, &mut name)?;
-    cx.static_of(kind, &key)
 }
 
 /// The questions, answers and facts of a lowering as bytes, each once.

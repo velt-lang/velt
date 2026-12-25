@@ -308,7 +308,7 @@ fn lower_passes<'h>(
         }
         if let Some(kept) = opts.kept {
             cx.works = Some(Default::default());
-            cx.keeper = Some(Box::new(keep::Keeper::new(&cx, kept.from.clone())));
+            cx.keeper = Some(std::rc::Rc::new(keep::Keeper::new(&cx, kept.from.clone())));
         }
         cx.lower_all();
         let keeper = cx.keeper.take();

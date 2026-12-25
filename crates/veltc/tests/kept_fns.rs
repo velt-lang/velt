@@ -1,0 +1,148 @@
+//! A debug build takes the functions earlier builds compiled (`VELT_KEPT_FUNCTIONS=1`,
+//! crates/veltc/src/driver/kept_fns.rs), and is the program a build without them makes.
+
+use std::path::Path;
+
+mod no_window;
+mod test_dir;
+
+/// Builds `src` as `dir`'s program and runs it: what it printed, how many functions were taken.
+fn run(dir: &Path, src: &str) -> (String, usize) {
+    let (file, exe) = (dir.join("main.velt"), dir.join("program.exe"));
+    std::fs::write(&file, src).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .arg("build")
+        .arg(&file)
+        .arg("-o")
+        .arg(&exe)
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_KEPT_FUNCTIONS", "1")
+        .env("VELT_KEPT_FROM_FIRST", "1")
+        .env("VELT_LOWER_PROFILE", "1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    let taken = err.lines().find_map(|l| {
+        let (_, rest) = l.strip_prefix("velt: ")?.split_once(" functions: ")?;
+        rest.split_once(" taken")?.0.parse().ok()
+    });
+    let ran = no_window::command(&exe).output().unwrap();
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{:?} {said}", ran.status);
+    let printed = String::from_utf8_lossy(&ran.stdout).into_owned();
+    (printed, taken.expect("how many functions were taken"))
+}
+
+/// Builds `first`, then `second` twice: what each printed. The last build finds nearly all of it.
+fn kept(first: (&str, &str), second: (&str, &str)) {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    assert_eq!(run(dir, first.0), (first.1.into(), 0));
+    let (printed, taken) = run(dir, second.0);
+    assert_eq!(printed, second.1);
+    assert!(taken > 100, "{taken} taken after the edit");
+    let (printed, again) = run(dir, second.0);
+    assert_eq!(printed, second.1);
+    assert!(again >= taken, "{again} taken of the same program");
+}
+
+/// An allocation of a size known when the program runs calls a wrapper that has std's hook inline:
+/// the hook is needed whole.
+#[test]
+fn the_allocators_hooks_are_not_taken() {
+    const SRC: &str = "function fill(n: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) { out.push(i * 2); }
+  return out.map((x) => x + 1);
+}
+function main() { console.log(fill(5), `${fill(300).length}`); }
+";
+    let printed = "[ 1, 3, 5, 7, 9 ] 300\n";
+    kept((SRC, printed), (SRC, printed));
+}
+
+/// A caller passes a function that isn't edited another number, too large for 32 bits.
+#[test]
+fn a_function_is_right_for_another_constant() {
+    const SRC: &str = "function twice(n: number): number { return n * 2 + 1; }
+function main() { console.log(twice(3), Math.max(4, 5)); }
+";
+    let edited = SRC.replace("twice(3)", "twice(10000000000)");
+    kept((SRC, "7 5\n"), (&edited, "20000000001 5\n"));
+}
+
+/// Types, methods and subclasses change under functions that ask about them.
+#[test]
+fn an_edit_of_a_type_reaches_what_asked_about_it() {
+    const SRC: &str = "class Shape {
+  constructor(public w: number) {}
+  area(): number { return this.w; }
+}
+function total(all: Shape[]): number { return all.reduce((s, x) => s + x.area(), 0); }
+function main() { const s = new Shape(3); console.log(total([s, new Shape(4)]), s); }
+";
+    let field = SRC.replace("public w: number", "public w: number, public h: number = 2");
+    kept(
+        (SRC, "7 Shape { w: 3 }\n"),
+        (&field, "7 Shape { w: 3, h: 2 }\n"),
+    );
+    let below = format!(
+        "{}class Big extends Shape {{ override area(): number {{ return this.w * 10; }} }}\n",
+        SRC.replace("new Shape(4)", "new Big(4)")
+    );
+    kept((SRC, "7 Shape { w: 3 }\n"), (&below, "43 Shape { w: 3 }\n"));
+}
+
+const ASYNC: &str = "class Job { constructor(public id: number) {} }
+async function step(j: Job, by: number): Promise<number> {
+  await sleep(1);
+  return j.id * by;
+}
+async function run(all: Job[]): Promise<number> {
+  let sum = 0;
+  for (const j of all) { sum += await step(j, 2); }
+  return sum;
+}
+async function main() { console.log(await run([new Job(1), new Job(2)])); }
+";
+
+/// The state of a kept `async` function is the one its poll function was compiled for.
+#[test]
+fn a_kept_async_function_has_its_state() {
+    let src = ASYNC;
+    kept((src, "6\n"), (src, "6\n"));
+    // Its caller is another, it isn't.
+    let caller = src.replace("sum += await", "sum += 1 + await");
+    kept((src, "6\n"), (&caller, "8\n"));
+    // What its state holds is laid out otherwise.
+    let field = src.replace(
+        "public id: number",
+        "public name: string, public id: number",
+    );
+    let field = field.replace("new Job(", "new Job(\"job\", ");
+    kept((src, "6\n"), (&field, "6\n"));
+    // It awaits in a loop, with more to keep over it.
+    let looped = src.replace(
+        "  await sleep(1);\n",
+        "  let n = 0;\n  for (const x of [1, 2, 3]) { await sleep(1); n += x; }\n  if (n !== 6) { return n; }\n",
+    );
+    kept((src, "6\n"), (&looped, "6\n"));
+}
+
+/// Two `async` functions that await each other: asking about one comes to the other and back.
+#[test]
+fn async_functions_that_await_each_other() {
+    const SRC: &str = "async function even(n: number): Promise<boolean> {
+  return n === 0 ? true : await odd(n - 1);
+}
+async function odd(n: number): Promise<boolean> {
+  return n === 0 ? false : await even(n - 1);
+}
+async function main() { console.log(await even(10), await odd(4)); }
+";
+    kept((SRC, "true false\n"), (SRC, "true false\n"));
+    let edited = SRC.replace("await odd(4)", "await odd(5), await even(3)");
+    kept((SRC, "true false\n"), (&edited, "true true false\n"));
+}

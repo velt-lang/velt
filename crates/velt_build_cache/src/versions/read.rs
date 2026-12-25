@@ -567,38 +567,83 @@ impl Answers {
         pass: usize,
         mut ask: impl FnMut(&[u8]) -> Option<Vec<u8>>,
     ) -> bool {
-        let Some(file) = kept.files.get(id.file as usize) else {
-            return false;
-        };
-        let Some((mut asked, _)) = file.pass(id.version, pass) else {
-            return false;
-        };
-        asked.all(|pair| {
-            let at = file.first_pair + pair as usize;
-            if pair >= file.counts.pairs {
-                return false;
+        let mut at = 0;
+        loop {
+            match self.step(kept, id, pass, &mut at) {
+                Step::Same => return true,
+                Step::Other => return false,
+                Step::Ask(number, question) => match ask(question) {
+                    Some(answer) => self.answered(number, answer),
+                    None => return false,
+                },
             }
-            if let Some(same) = self.same[at] {
-                return same;
-            }
-            let same = self.compare(file, pair, &mut ask);
-            self.same[at] = same;
-            same == Some(true)
-        })
+        }
     }
 
-    fn compare(
+    /// [`Self::fits`] a question at a time, for one whose answer takes looking for other versions:
+    /// goes on from the `at`-th question (0 at first) to the next that has no answer yet.
+    pub fn step<'k>(
         &mut self,
-        file: &Opened,
-        pair: u32,
-        ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
-    ) -> Option<bool> {
-        let (question, answer) = file.pair(pair)?;
-        let number = *file.question.get(pair as usize)? as usize;
-        let known = self.answers.get_mut(number)?;
-        if known.is_none() {
-            *known = ask(file.text(question)?).map(Vec::into_boxed_slice);
+        kept: &'k Kept,
+        id: VersionId,
+        pass: usize,
+        at: &mut usize,
+    ) -> Step<'k> {
+        let Some(file) = kept.files.get(id.file as usize) else {
+            return Step::Other;
+        };
+        let Some((asked, _)) = file.pass(id.version, pass) else {
+            return Step::Other;
+        };
+        for pair in asked.skip(*at) {
+            let place = file.first_pair + pair as usize;
+            if pair >= file.counts.pairs {
+                return Step::Other;
+            }
+            let same = match self.same[place] {
+                Some(same) => same,
+                None => {
+                    let Some((question, answer)) = file.pair(pair) else {
+                        return Step::Other;
+                    };
+                    let number = file.question[pair as usize];
+                    let (Some(question), Some(answer)) = (file.text(question), file.text(answer))
+                    else {
+                        return Step::Other;
+                    };
+                    match self.answers.get(number as usize) {
+                        Some(Some(known)) => {
+                            let same = **known == *answer;
+                            self.same[place] = Some(same);
+                            same
+                        }
+                        Some(None) => return Step::Ask(number, question),
+                        None => return Step::Other,
+                    }
+                }
+            };
+            if !same {
+                return Step::Other;
+            }
+            *at += 1;
         }
-        Some(known.as_deref()? == file.text(answer)?)
+        Step::Same
     }
+
+    /// The answer to the question that [`Self::step`] gave `number` for.
+    pub fn answered(&mut self, number: u32, answer: Vec<u8>) {
+        if let Some(place) = self.answers.get_mut(number as usize) {
+            *place = Some(answer.into_boxed_slice());
+        }
+    }
+}
+
+/// What [`Answers::step`] came to.
+pub enum Step<'k> {
+    /// All the answers are this program's.
+    Same,
+    /// One isn't, or the version is no whole one.
+    Other,
+    /// This question has to be answered first, under this number.
+    Ask(u32, &'k [u8]),
 }
