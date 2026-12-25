@@ -397,7 +397,6 @@ pub(crate) fn std_files(std: &Path) -> Result<Vec<PathBuf>, BuildError> {
     // std's conditional imports are data the loader reads, as a manifest is, not a module.
     let imports = std.join(vpm::imports::STD_IMPORTS_FILE);
     files.retain(|f| *f != imports);
-    files.sort();
     Ok(files)
 }
 
