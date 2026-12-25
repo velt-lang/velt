@@ -34,7 +34,7 @@ crate::units::codec::structs! {
         expected, made, held, written,
     }
     AnyNow {
-        live, dead, held, tried, flagged, deciding, unclear,
+        live, dead, held, tried, flagged, deciding, unclear, made_fns, caught_fns,
     }
 }
 crate::units::codec::enums! {

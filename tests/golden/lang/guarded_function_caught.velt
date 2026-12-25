@@ -1,0 +1,26 @@
+// `typeof x === "function"` is all a type guard can test of a function. One of other parameter
+// types is called with the arguments converted, and where one doesn't convert the `TypeError`
+// reaches the `catch` around the call, as after `as`. (Node converts nothing: `ok undefined`.)
+type Handler = (n: number) => number;
+const isHandler = (x: unknown): x is Handler => typeof x === "function";
+
+const handlers: unknown[] = [
+  (n: number) => n + 1,
+  (n: string) => n.length,
+  7,
+  (n: number) => {
+    throw new RangeError("own " + n);
+  },
+];
+for (const h of handlers) {
+  if (!isHandler(h)) {
+    console.log("no handler");
+    continue;
+  }
+  try {
+    console.log("ok", h(1));
+  } catch (e) {
+    console.log("caught", e instanceof TypeError, e instanceof RangeError ? e.message : "");
+  }
+}
+console.log("after");

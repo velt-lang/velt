@@ -159,6 +159,11 @@ pub(crate) struct AnyNow {
     /// With the flag `live`, the check without it reported an `any`, or found a method glue
     /// calls throwing one: base's own, or the types committed with it (`any_calls::note`).
     pub(crate) unclear: bool,
+    /// The function types a value held as `any` was converted to while the calls through `any`
+    /// threw nothing, and those of the function values called in a `try` with a `catch`
+    /// (`Ctx::fault_caught`), in user modules.
+    pub(crate) made_fns: Vec<TyId>,
+    pub(crate) caught_fns: Vec<TyId>,
 }
 
 /// The sites of one check: the sets it applies and what it found.

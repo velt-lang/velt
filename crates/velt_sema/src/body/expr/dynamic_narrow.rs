@@ -304,10 +304,9 @@ impl FnCx<'_, '_> {
     /// object, a record, an interface, an array, a generator or a union with one?
     pub(crate) fn converts_as_cast(&mut self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
-            // In a `try`, one of other parameter types is refused where it is read, for the `catch`
-            // to take the `TypeError`, which the closure calling it would not give it.
-            hir::TyKind::FnPtr { .. } => return self.f.catch_depth == 0,
-            hir::TyKind::Array(_) | hir::TyKind::Tuple(_) => return true,
+            hir::TyKind::FnPtr { .. } | hir::TyKind::Array(_) | hir::TyKind::Tuple(_) => {
+                return true
+            }
             hir::TyKind::Adt(..) if self.cx.is_object_type(t) => return true,
             hir::TyKind::Adt(..) if self.record_args(t).is_some() => return true,
             // An interface with methods, which an object literal may be too.

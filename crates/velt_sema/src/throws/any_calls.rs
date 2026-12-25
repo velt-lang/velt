@@ -23,6 +23,9 @@
 //! (`FnTypeSeeds::no_early`). A program that converts no throwing function to `any`, or calls
 //! nothing through `any` in its own code, is checked and compiled as before.
 //!
+//! So is one that calls a function value held as `any` before in a `try` with a `catch`: the closure
+//! calling it throws the `TypeError` of an argument that doesn't convert ([`Ctx::fault_caught`]).
+//!
 //! The errors that calls through `any` add are never a compile error, and never change where an
 //! error goes that a program without them catches. A report of the `any` is dropped
 //! ([`Ctx::any_call_report`]) where lowering can send what the `any` holds on as the allowed
@@ -366,7 +369,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     let throwing = sites.throws_from_fn_methods()
         || sites.uses_any() && {
             let held = crate::any_iface_sites::held_types(cx);
-            holds_throwing(cx, &held, false)
+            holds_throwing(cx, &held, false) || cx.fault_caught()
         };
     if !throwing {
         if cx.fn_sites.any_now.live {

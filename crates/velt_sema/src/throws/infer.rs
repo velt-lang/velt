@@ -51,7 +51,7 @@ fn one_context_std_end(cx: &Ctx) -> Option<u32> {
 fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
     // Whether a type committed while bodies were checked counted the calls through `any` as
     // nothing; what inference and its checks ask later counts as the result does.
-    let dead = cx.fn_sites.any_now.dead;
+    let dead = cx.fn_sites.any_now.dead || cx.fault_caught();
     loop {
         // A program found to convert a throwing function to `any` goes on with the flag when
         // no committed type counted the calls through `any` as nothing (`any_calls::note`):

@@ -1,0 +1,7 @@
+finally
+gives 8
+finally
+caught TypeError
+finally
+caught TypeError
+caught through the guard
