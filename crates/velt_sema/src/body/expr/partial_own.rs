@@ -7,10 +7,11 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::iface_object::Slot;
 use super::setters::synth;
+use crate::body::consume::Synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, Nothing, TyId, TyKind};
-use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
     /// The object type of `t`, a `Partial` that is an interface.
@@ -65,52 +66,46 @@ impl FnCx<'_, '_> {
         let exact = self.cx.ty.option_of(object, Nothing::Undefined);
         let exact = self.intrinsic(Intrinsic::AnyToExact, vec![held], exact, span);
         self.named_temp("<exact>", exact, &mut stmts);
-        // `const built = {}; if (<has f>) built.f = <partial>.f;` per field.
+        // `const built = {}; for (const k in <held>) { if (k === "f") built.f = <partial>.f; … }`:
+        // its keys in the object's own order.
         let empty = synth(ast::ExprKind::Object(vec![]), span);
         let empty = self.expr_coerce(&empty, object, Want::Move);
-        let built = self.named_temp("#built", empty, &mut stmts);
+        let built = self.named_temp("<built>", empty, &mut stmts);
         if let H::Local(l, _) = built.kind {
             self.f.locals[l.0 as usize].mutable = true;
         }
-        let unit = self.cx.ty.unit;
-        for name in names {
-            let key = synth(ast::ExprKind::Lit(ast::Lit::Str(name.clone())), span);
-            let (o, k) = (ty::Any::of(read("<held>")), ty::Union::of(key));
-            let has = match self.uses_proxy() {
-                true => hooks::any_has_own_proxy(o, k),
-                false => hooks::any_has_own(o, k),
-            };
-            let has = has.check(self, span);
-            let member = |object: &str| ast::ExprKind::Member {
-                object: Box::new(read(object)),
-                prop: ident(&name),
-                optional: false,
-            };
-            let write = ast::ExprKind::Assign {
+        let syn = Synth::new(span, self.f.locals.len());
+        let copies = names.iter().map(|name| {
+            let key = syn.expr(ast::ExprKind::Lit(ast::Lit::Str(name.clone())));
+            let cond = syn.binary(ast::BinaryOp::StrictEq, syn.name("<key>"), key);
+            let write = syn.expr(ast::ExprKind::Assign {
                 op: None,
-                target: Box::new(synth(member("#built"), span)),
-                value: Box::new(synth(member("<partial>"), span)),
-            };
-            let write = hir::Stmt {
-                kind: hir::StmtKind::Expr(self.expr(&synth(write, span), None, Want::Borrow)),
-                span,
-            };
-            let then = super::accessor_rmw::block(vec![write], None, span);
-            let els = super::accessor_rmw::block(vec![], None, span);
-            let test = H::If {
-                cond: Box::new(has),
-                then: Box::new(self.mk(H::Block(then), unit, span)),
-                els: Box::new(self.mk(H::Block(els), unit, span)),
-            };
-            stmts.push(hir::Stmt {
-                kind: hir::StmtKind::Expr(self.mk(test, unit, span)),
-                span,
+                target: Box::new(syn.member(syn.name("<built>"), name)),
+                value: Box::new(syn.member(syn.name("<partial>"), name)),
             });
-        }
+            syn.stmt(ast::StmtKind::If {
+                cond,
+                then: syn.block(vec![syn.expr_stmt(write)]),
+                els: None,
+            })
+        });
+        // As the parser makes a `for...in` (`loop_source::for_in_object`).
+        let keys = syn.call(
+            syn.member(syn.name("Object"), "keys"),
+            vec![syn.name("<held>")],
+        );
+        let each = syn.stmt(ast::StmtKind::ForOf {
+            kind: ast::VarKind::Const,
+            pattern: syn.ident_pat("<key>"),
+            iter: keys,
+            body: syn.block(copies.collect()),
+            is_await: false,
+        });
+        self.stmt(&each, &mut stmts);
         let own = ast::ExprKind::Binary {
             op: ast::BinaryOp::Nullish,
             lhs: Box::new(read("<exact>")),
-            rhs: Box::new(read("#built")),
+            rhs: Box::new(read("<built>")),
         };
         let value = self.expr_coerce(&synth(own, span), object, Want::Move);
         self.pop_scope();
@@ -120,6 +115,36 @@ impl FnCx<'_, '_> {
             span,
         };
         self.mk(H::Block(block), object, span)
+    }
+
+    /// The struct `d` of an object literal of `iface` keeps an optional field left out apart from
+    /// one that holds `undefined`, in a program where that shows
+    /// (`field_inference::any_partial_converted`). Its slots are those of the interface's
+    /// `n_methods` methods, then its fields.
+    pub(super) fn absent_apart(
+        &mut self,
+        (iface, d): (DefId, DefId),
+        slots: &[Option<Slot>],
+        n_methods: usize,
+    ) {
+        if !crate::field_inference::any_partial_converted(self.cx) {
+            return;
+        }
+        let optional = (self.cx.iface(iface).into_iter())
+            .flat_map(|i| &i.fields)
+            .map(|f| f.optional);
+        let held: Vec<u32> = (slots[n_methods..].iter().zip(optional))
+            .filter_map(|(s, optional)| match s {
+                Some(Slot::Value(j)) if optional => Some(*j),
+                _ => None,
+            })
+            .collect();
+        let a = self.cx.adt_mut(d);
+        let class = a.kind == hir::AdtKind::Class;
+        for j in held {
+            let f = &mut a.fields[j as usize];
+            (f.optional, f.declared_only) = (true, class);
+        }
     }
 
     /// A value of the `Partial` `t` is copied at `span`, its methods with it

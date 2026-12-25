@@ -171,6 +171,14 @@ pub(crate) fn partial_converted(cx: &Ctx, iface: Span) -> bool {
     cx.field_inference.found.partials.contains(&iface)
 }
 
+/// Does the program convert values of any interface to its `Partial`? A `Partial` shows which of its
+/// object's keys are there, so in such a program an object literal of an interface keeps an
+/// optional member left out or deleted apart from one that holds `undefined`, and `in` and
+/// `delete` through an interface ask the object.
+pub(crate) fn any_partial_converted(cx: &Ctx) -> bool {
+    !cx.field_inference.found.partials.is_empty()
+}
+
 /// A value of the interface at `iface` is converted to its `Partial` at `at`, an error unless the
 /// check starts over ([`converted_partials`]).
 pub(crate) fn note_partial(cx: &mut Ctx, iface: Span, at: Span) {

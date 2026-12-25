@@ -119,7 +119,8 @@ pub(crate) fn getter_through(
 }
 
 /// The setter of field `name` (of type `want`, `T | undefined`) as [`getter_through`]'s getter
-/// reads it: a `T` is written to the object's member, and `undefined` stops with a `TypeError`.
+/// reads it: a `T` is written to the object's member, and `undefined` stops with a `TypeError`
+/// where the interface's member holds none.
 pub(crate) fn setter_through(
     cx: &mut Ctx,
     (d, self_ty): (DefId, TyId),
@@ -131,6 +132,12 @@ pub(crate) fn setter_through(
     let msg = format!(
         "TypeError: Cannot set property {name} to undefined: the object's `{name}` holds no `undefined`"
     );
+    let takes = match cx.ty.kind(via.0) {
+        TyKind::Dyn(i, _) => (cx.iface(*i).into_iter().flat_map(|i| &i.fields)).any(|f| {
+            f.name == name && (f.optional || crate::any_defaults::takes_undefined(cx, f.ty))
+        }),
+        _ => false,
+    };
     build_member(cx, setter, d, at, None, |g, at, stmts| {
         let node = |kind| ast::Expr {
             id: ast::NodeId(u32::MAX),
@@ -147,6 +154,19 @@ pub(crate) fn setter_through(
             args: vec![node(ast::ExprKind::Lit(ast::Lit::Str(msg)))],
             optional: false,
         });
+        let v = || Box::new(node(ast::ExprKind::Ident(ident("v"))));
+        let value = match takes {
+            true => *v(),
+            false => node(ast::ExprKind::Cond {
+                cond: Box::new(node(ast::ExprKind::Binary {
+                    op: ast::BinaryOp::StrictNotEq,
+                    lhs: v(),
+                    rhs: Box::new(node(ast::ExprKind::Lit(ast::Lit::Undefined))),
+                })),
+                then: v(),
+                els: Box::new(stop),
+            }),
+        };
         let object = object_of(g, self_ty, via, at, stmts);
         let write = node(ast::ExprKind::Assign {
             op: None,
@@ -155,11 +175,7 @@ pub(crate) fn setter_through(
                 prop: ident(name),
                 optional: false,
             })),
-            value: Box::new(node(ast::ExprKind::Binary {
-                op: ast::BinaryOp::Nullish,
-                lhs: Box::new(node(ast::ExprKind::Ident(ident("v")))),
-                rhs: Box::new(stop),
-            })),
+            value: Box::new(value),
         });
         stmts.push(hir::Stmt {
             kind: StmtKind::Expr(g.expr(&write, None, Want::Borrow)),

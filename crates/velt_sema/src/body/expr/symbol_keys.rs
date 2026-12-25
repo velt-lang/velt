@@ -292,7 +292,8 @@ impl FnCx<'_, '_> {
                         _ if by_value => self.added_in(obj, key.name(), span),
                         Presence::No if added => self.added_in(obj, key.name(), span),
                         Presence::Optional(flag) => self.present_test(obj, key.name(), *flag, span),
-                        Presence::Entry if self.is_function_value(m) => {
+                        // A function, or an interface whose object is asked.
+                        Presence::Entry if self.record_args(m).is_none() => {
                             self.added_in(obj, key.name(), span)
                         }
                         Presence::Entry => {

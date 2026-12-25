@@ -72,6 +72,17 @@ impl FnCx<'_, '_> {
                 );
             }
         }
+        if self.keys_of_object(t) {
+            self.note_dyn_members();
+            self.note_dynamic_write(&name, span);
+            let key = synth(ast::ExprKind::Lit(ast::Lit::Str(name)), span);
+            let (o, k) = (ty::Any::of(object.clone()), ty::Any::of(key));
+            let gone = match self.uses_proxy() {
+                true => hooks::any_delete_proxy(o, k),
+                false => hooks::any_delete_fault(o, k),
+            };
+            return Some(gone.check(self, span));
+        }
         let undefined = synth(ast::ExprKind::Lit(ast::Lit::Undefined), span);
         let assign = synth(
             ast::ExprKind::Assign {
