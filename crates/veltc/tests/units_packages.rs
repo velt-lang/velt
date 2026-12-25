@@ -281,7 +281,7 @@ fn a_package_s_bodies_know_the_methods_the_program_s_subclasses_declare() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
-/// A package's functions change the arrays they are given, or keep them: whether an array may be
+/// A package's functions change the arrays and objects they are given, or keep them: whether one may be
 /// frozen is for the program that gives it to say.
 const ARRAYS: &str = r#"export function pushed(xs: number[]): string {
   try {
@@ -326,6 +326,30 @@ export class Kept {
     return "done";
   }
 }
+export interface Row {
+  n: number;
+}
+export function put(o: Row, k: string): string {
+  const c: any = o;
+  try {
+    c[k] = 7;
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
+export function kept(o: Row): string {
+  const c = o;
+  const all: Row[] = [];
+  try {
+    all.push(c);
+    const first = all[0];
+    first.n = 8;
+  } catch (e) {
+    return "caught " + (e instanceof TypeError);
+  }
+  return "done";
+}
 export function held(o: { xs: number[] }): string {
   try {
     o.xs.push(5);
@@ -337,26 +361,48 @@ export function held(o: { xs: number[] }): string {
 "#;
 
 #[test]
-fn a_package_s_bodies_test_the_arrays_the_program_freezes() {
+fn a_package_s_bodies_test_what_the_program_freezes() {
     let dir = test_dir::TestDir::new();
     let uses = "console.log(pushed(xs), xs.length);\nconsole.log(set(xs), xs[0]);\n\
                 console.log(sorted(xs), xs[0]);\nconsole.log(added(xs, 4), xs.length);\n\
-                console.log(new Kept(xs).add(), xs.length);\nconsole.log(held({ xs }), xs.length);\n";
+                console.log(new Kept(xs).add(), xs.length);\nconsole.log(held({ xs }), xs.length);\n\
+                console.log(put(row, \"n\"), row.n);\nconsole.log(kept(row), row.n);\n";
     let app = |freeze: &str| {
-        format!("import {{ added, held, Kept, pushed, set, sorted }} from \"lib\";\nconst xs: number[] = [1, 2];\n{freeze}{uses}")
+        format!("import {{ added, held, Kept, kept, pushed, put, set, sorted }} from \"lib\";\nconst xs: number[] = [1, 2];\nconst row = {{ n: 1 }};\n{freeze}{uses}")
     };
     write(dir.path(), "a", "n", &app(""));
     std::fs::write(dir.path().join("lib/src/lib.velt"), ARRAYS).unwrap();
     // The unit is made for a program that freezes nothing, and serves the one that does.
     let free = same(dir.path());
-    assert_eq!(free.out, "done 3\ndone 9\ndone 9\ndone 4\ndone 5\ndone 6\n");
+    assert_eq!(
+        free.out,
+        "done 3\ndone 9\ndone 9\ndone 4\ndone 5\ndone 6\ndone 7\ndone 8\n"
+    );
     std::fs::write(
         dir.path().join("app/main.velt"),
-        app("Object.freeze(xs);\n"),
+        app("Object.freeze(xs);\nObject.freeze(row);\n"),
     )
     .unwrap();
     let frozen = same(dir.path());
-    let caught = "caught true 2\ncaught true 1\ncaught true 1\ncaught true 2\ncaught true 2\ncaught true 2\n";
+    let caught = "caught true 2\ncaught true 1\ncaught true 1\ncaught true 2\ncaught true 2\ncaught true 2\n\
+                  caught true 1\ncaught true 1\n";
     assert_eq!(frozen.out, caught, "{}", frozen.said);
     assert!(frozen.loaded, "{}", frozen.said);
+}
+
+/// An error the program's own code causes in a package's body, which more than one pass asks for
+/// again, is told once.
+#[test]
+fn an_error_in_a_package_s_body_is_told_once() {
+    let dir = test_dir::TestDir::new();
+    let app = "import { put } from \"lib\";\nconst row = { n: 1 };\nObject.freeze(row);\n\
+               console.log(put(row), row.n);\n";
+    write(dir.path(), "a", "n", app);
+    let lib = "export interface Row {\n  n: number;\n}\nexport function put(o: Row): string {\n  \
+               const all: Row[] = [];\n  try {\n    all.push(o);\n    all[0].n = 8;\n  } catch (e) {\n    \
+               return \"caught\";\n  }\n  return \"done\";\n}\n";
+    std::fs::write(dir.path().join("lib/src/lib.velt"), lib).unwrap();
+    let ran = same(dir.path());
+    assert!(!ran.ok, "{}", ran.said);
+    assert_eq!(ran.err.matches("error:").count(), 1, "{}", ran.said);
 }

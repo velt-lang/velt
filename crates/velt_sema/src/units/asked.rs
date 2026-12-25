@@ -60,10 +60,11 @@ pub(crate) enum Question {
     /// proxies, getters and `toJSON` methods that throw, methods taken with their receiver)? The
     /// bits asked for, and the answer the body had shifted over them ([`Ctx::ask_facts`]).
     Facts(u32),
-    /// Does the program freeze objects (`FnCx::may_refuse_writes`)?
+    /// Which types of objects and arrays does the program freeze ([`Ctx::freezes_objects`],
+    /// `crate::freezable`)?
     Freezes,
-    /// Which symbols does the program define a property with that isn't enumerable
-    /// (`Ctx::hidden_keys`)?
+    /// Which symbols does the program define a property with, and is it enumerable
+    /// (`Ctx::hidden_keys`, `Ctx::brand_attrs`)?
     HiddenKeys,
     /// Which string keys does the program give `Object.defineProperty` (`Ctx::adds_props`)?
     AddedKeys,
@@ -323,6 +324,12 @@ impl Ctx<'_> {
     pub(crate) fn defines_accessors(&self) -> bool {
         self.ask(Question::RecordAccessors);
         self.objects.record_accessors
+    }
+
+    /// Does the program freeze objects or arrays, a write of which throws?
+    pub(crate) fn freezes_objects(&self) -> bool {
+        self.ask(Question::Freezes);
+        !self.objects.frozen_keys.is_empty()
     }
 
     /// Does the program read a `constructor`?

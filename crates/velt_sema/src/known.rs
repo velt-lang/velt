@@ -160,6 +160,10 @@ impl Ctx<'_> {
 
     /// Does the program load std's class `name` ([`Self::prelude_adt`], [`Self::loads_def`])?
     pub(crate) fn loads_adt(&self, name: &str) -> bool {
+        #[cfg(test)]
+        if name == "Proxy" && crate::units::codec::hook::proxies(self) {
+            return false;
+        }
         self.prelude_adt(name).is_some_and(|d| self.loads_def(d))
     }
 
