@@ -157,7 +157,11 @@ impl FnSites {
     /// this check finds.
     pub fn new(seeds: FnTypeSeeds, last: bool) -> Self {
         let allowed = std::env::var_os("VELT_NO_SITE_VARS").is_none_or(|v| v.is_empty());
-        let user_vars = seeds.sites.is_empty() && !seeds.no_vars && allowed;
+        let c = crate::throws::common::common();
+        let user_vars = seeds.sites.is_empty()
+            && !seeds.no_vars
+            && allowed
+            && (c.nonparam || !(c.fns || c.promises));
         let trap_vars = allowed && !seeds.exact && !seeds.proxy_sites.is_empty();
         let mut found = seeds.clone();
         found.origins.for_new_check();

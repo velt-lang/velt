@@ -99,7 +99,13 @@ impl<'a, 'm> FnCx<'a, 'm> {
 
     /// Record something that may throw at this point (caught by the innermost `try`, else
     /// propagated by the function).
-    pub fn throw_src(&mut self, s: ThrowSrc) {
+    pub fn throw_src(&mut self, mut s: ThrowSrc) {
+        if let (true, ThrowSrc::AnyCall(at)) = (crate::throws::common::common().anycalls, &s) {
+            let at = *at;
+            if let Some(t) = self.cx.common_error() {
+                s = ThrowSrc::Direct(t, at);
+            }
+        }
         if self.any_calls_only_in(&s) {
             self.note_any_off();
             return;
