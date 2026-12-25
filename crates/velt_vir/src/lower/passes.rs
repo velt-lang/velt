@@ -253,10 +253,12 @@ pub(super) fn lower_program_kept<'h>(
             counted.record_shaped.extend(shaped.iter().copied());
             cx.boxing = counted.clone();
         }
-        match opts.asked.is_some() || beside {
-            true => record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields())),
+        let fields = || (cx.boxing.fields().into_iter()).chain(cx.facts.fields());
+        match (opts.asked.is_some(), beside) {
+            (true, _) => record::start(fields()),
+            (_, true) => record::start_beside(fields()),
             // One before this that was given up in the middle (`crate::refusing`) may still note.
-            false => record::off(),
+            _ => record::off(),
         }
         cx.lower_all();
         lower_profile::end_pass(pass, pass_start.elapsed());

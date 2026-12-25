@@ -15,6 +15,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{Def, DefId, TyId};
 
+use super::record_order::InOrder;
 use super::FuncId;
 use crate::vir::{AggId, Ty};
 
@@ -41,6 +42,15 @@ pub(super) enum Said {
 }
 
 impl Said {
+    /// Does it name something by a number of the context it is said in?
+    fn numbered(&self) -> bool {
+        match self {
+            Said::Agg(_) | Said::Func(_) => true,
+            Said::List(l) => l.iter().any(Said::numbered),
+            _ => false,
+        }
+    }
+
     /// Calls `f` with it and with every part of it.
     fn each<'a>(&'a self, f: &mut dyn FnMut(&'a Said)) {
         f(self);
@@ -83,38 +93,6 @@ pub(super) type Questions = InOrder<Question>;
 
 pub(super) type Question = (&'static str, Said, Said);
 
-/// What was noted, in the order it was, each once.
-#[derive(Clone, Debug)]
-pub(super) struct InOrder<T> {
-    list: Vec<T>,
-    seen: FxHashSet<T>,
-}
-
-impl<T> Default for InOrder<T> {
-    fn default() -> Self {
-        InOrder {
-            list: vec![],
-            seen: FxHashSet::default(),
-        }
-    }
-}
-
-impl<T: Clone + Eq + std::hash::Hash> InOrder<T> {
-    fn insert(&mut self, x: T) {
-        if self.seen.insert(x.clone()) {
-            self.list.push(x);
-        }
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.list.len()
-    }
-
-    pub(super) fn iter(&self) -> std::slice::Iter<'_, T> {
-        self.list.iter()
-    }
-}
-
 /// The digests of the definitions functions asked about.
 pub(super) struct DefDigests<'h> {
     known: FxHashMap<DefId, Option<velt_sema::Digest>>,
@@ -141,11 +119,31 @@ thread_local! {
     /// Whether a lowering is recorded, and whether questions are noted right now.
     static RECORDING: Cell<bool> = const { Cell::new(false) };
     static ON: Cell<bool> = const { Cell::new(false) };
+    /// Whether only what another context of this very pass needs is noted ([`start_beside`]).
+    static BESIDE: Cell<bool> = const { Cell::new(false) };
     static RECORDER: RefCell<Recorder> = RefCell::default();
+}
+
+/// [`start`] for another context of the same pass (keep/beside.rs): it knows the same of the
+/// program, so of the questions only those are noted whose answers are numbers of a context, or
+/// whose asking has an effect.
+pub(super) fn start_beside(fields: impl Iterator<Item = (usize, &'static str)>) {
+    start(fields);
+    BESIDE.set(true);
+}
+
+/// The questions that number what they are asked about, in the order it is asked: asking is what
+/// puts it there.
+const COUNTED: &[&str] = &["generic_slot", "number"];
+
+/// Has another context of the pass to ask `what` too, whose answer is `is`?
+pub(super) fn asks_beside(what: &str, is: &Said) -> bool {
+    is.numbered() || COUNTED.contains(&what)
 }
 
 /// Note what is asked from now on; `fields` are the places of the counted types' fields.
 pub(super) fn start(fields: impl Iterator<Item = (usize, &'static str)>) {
+    BESIDE.set(false);
     RECORDING.set(true);
     ON.set(true);
     RECORDER.with_borrow_mut(|r| {
@@ -196,12 +194,8 @@ pub(super) fn leave(f: FuncId) {
             ON.set(outer);
             // A function whose view loops are versioned later asks in two goes.
             let all = r.done.entry(f).or_default();
-            asked
-                .questions
-                .list
-                .into_iter()
-                .for_each(|q| all.questions.insert(q));
-            asked.told.list.into_iter().for_each(|t| all.told.insert(t));
+            all.questions.append(asked.questions);
+            all.told.append(asked.told);
             all.own = all.own.or(asked.own);
         });
     }
@@ -256,7 +250,11 @@ pub(super) fn asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOn
 #[cold]
 #[inline(never)]
 fn note_asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
-    let q = (what, of(), is());
+    let is = is();
+    if BESIDE.get() && !asks_beside(what, &is) {
+        return;
+    }
+    let q = (what, of(), is);
     note(|a| a.questions.insert(q));
 }
 
@@ -295,7 +293,9 @@ fn note_told(at: usize, of: Said) {
             .get(&at)
             .copied()
             .unwrap_or("a fact without a name");
-        r.open.last_mut().map(|(a, ..)| a.told.insert((what, of)));
+        if let Some((asked, ..)) = r.open.last_mut() {
+            asked.told.insert((what, of));
+        }
     });
 }
 

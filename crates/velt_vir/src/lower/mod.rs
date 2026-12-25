@@ -281,6 +281,7 @@ mod rc;
 mod rc_tracked;
 mod receiver;
 mod record;
+mod record_order;
 mod record_routed;
 mod record_shaped;
 mod record_view;

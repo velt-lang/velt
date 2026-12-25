@@ -7,7 +7,7 @@
 use velt_sema::hir::{DefId, TyId};
 
 use super::Unsay;
-use crate::lower::record::{Asked, Said};
+use crate::lower::record::{asks_beside, Asked, Said};
 use crate::lower::{Cx, FuncId, VtableKey};
 
 /// What a record names things by, as this pass does.
@@ -36,19 +36,6 @@ pub(in crate::lower) enum Why {
     Code(String),
 }
 
-/// The questions that number what they are asked about, in the order it is asked: asking is what
-/// puts it there.
-const COUNTED: &[&str] = &["generic_slot", "number"];
-
-/// Does an answer name something by a number of the context it was given in?
-fn numbered(is: &Said) -> bool {
-    match is {
-        Said::Agg(_) | Said::Func(_) => true,
-        Said::List(l) => l.iter().any(numbered),
-        _ => false,
-    }
-}
-
 impl Cx<'_> {
     /// Takes over the function `fid` from its record: asks what it asked, in its order, up to the
     /// first answer that differs, then tells the pass what it told. With an error it has to be lowered:
@@ -67,7 +54,7 @@ impl Cx<'_> {
         for (what, of, is) in asked.questions.iter() {
             // Two contexts of one pass know the same of the program, so another answer than there is
             // none; what the layouts and functions it names are here is asked.
-            if one_program && !numbered(is) && !COUNTED.contains(what) {
+            if one_program && !asks_beside(what, is) {
                 continue;
             }
             let of = ids.here(self, of).ok_or(Why::Asks(what))?;
