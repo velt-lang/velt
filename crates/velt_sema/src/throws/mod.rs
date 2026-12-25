@@ -20,6 +20,7 @@ pub(crate) mod any_endings;
 mod any_generators;
 pub(crate) mod any_missed;
 mod checks;
+pub(crate) mod common;
 mod conventions;
 mod fn_flows;
 pub use fn_flows::closure_site_defs;

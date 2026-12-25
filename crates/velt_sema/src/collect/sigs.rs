@@ -129,7 +129,12 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
         }
         let mut ty = match cx.sigq.param_props.contains(&p.span) {
             true => cx.resolve_type(&crate::weak_types::without_weak(&p.ty), env),
-            false => cx.resolve_type(&p.ty, env),
+            false => {
+                let outer = cx.fn_sites.common_param.replace(p.ty.span);
+                let t = cx.resolve_type(&p.ty, env);
+                cx.fn_sites.common_param = outer;
+                t
+            }
         };
         // A rest parameter typed by a type parameter (`...xs: S` with `S extends unknown[]`):
         // the tuple of the arguments a call passes (`body::expr::args`).
