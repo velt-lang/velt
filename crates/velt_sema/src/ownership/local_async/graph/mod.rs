@@ -645,6 +645,7 @@ impl Walk<'_, '_> {
             }
             // A thrown value may be caught as an `unknown` anywhere up the calls (`catch (e)`, a
             // rejected promise's `catch`): made a dynamic value (#2865).
+            E::Throw(x) if dynamic::uncaught(self.cx, self.d) => self.value(x, To::Drop),
             E::Throw(x) => self.made_dynamic(x, e.span, None, STORE),
             // A `ConstArray`'s elements are literals, which flow nowhere (as an `ArrayLit`'s).
             E::FnRef(d, targs) => {
