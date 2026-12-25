@@ -171,6 +171,7 @@ mod lent_read;
 mod lent_variant;
 mod loop_cells;
 mod loop_element;
+mod loose;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
