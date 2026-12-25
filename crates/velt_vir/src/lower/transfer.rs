@@ -539,24 +539,23 @@ impl Cx<'_> {
         false
     }
 
-    fn find_own_clones(&self) -> FxHashMap<DefId, DefId> {
+    fn find_own_clones(&mut self) -> FxHashMap<DefId, DefId> {
         let mut out = FxHashMap::default();
-        for (i, def) in self.hir.all_defs().iter().enumerate() {
+        let hir = self.hir;
+        for (i, def) in hir.all_defs().iter().enumerate() {
             let hir::Def::Fn(f) = def else { continue };
-            let Some(TyKind::Adt(owner, _)) = f.self_ty.map(|t| self.raw_kind(t).clone()) else {
+            let Some(TyKind::Adt(owner, args)) = f.self_ty.map(|t| self.raw_kind(t).clone()) else {
                 continue;
             };
             let returns_self = matches!(self.raw_kind(f.ret), TyKind::Adt(r, _) if *r == owner);
-            let throws = f
-                .throws
-                .is_some_and(|e| !matches!(self.raw_kind(e), TyKind::Never));
-            if f.name.ends_with(".clone")
-                && f.params.len() == 1
-                && !f.is_async
-                && !throws
-                && returns_self
-            {
-                out.insert(owner, DefId(i as u32));
+            if !f.name.ends_with(".clone") || f.params.len() != 1 || f.is_async || !returns_self {
+                continue;
+            }
+            // Its type may say that it throws where it doesn't (`throws never` too): can_throw/.
+            let m = DefId(i as u32);
+            let says = (f.throws).is_some_and(|e| !matches!(self.raw_kind(e), TyKind::Never));
+            if !says || !self.instance_throws(m, &args) {
+                out.insert(owner, m);
             }
         }
         out
