@@ -10,7 +10,8 @@
 //! `numberWrite` holds no integer writer (a printed float would make sema check the integer
 //! printing). Its whole numbers have a writer of their own, `wholeNumberWrite`, which it calls:
 //! `console.log` of a whole `number` takes `intWrite` where something else in the program, such
-//! as printing an integer type, has it, and `wholeNumberWrite` otherwise. The
+//! as printing an integer type, has it, and `wholeNumberWrite` otherwise (always in a debug build,
+//! whose code of a function doesn't depend on what else the program has: [`own_pairs`]). The
 //! runtime's float printers have no integer twin left: the runtime prints no integer (#2197).
 
 use velt_vir::vir::Place;
@@ -36,7 +37,8 @@ pub(super) struct Formatter {
 
 /// The float formatters' hooks and their twins, which take `x as i64`: (float one, twin, whether
 /// the float one prints `-0` as `-0`, the index of the number among the arguments), each taking
-/// the number at the same place. A float formatter takes its first twin the program has.
+/// the number at the same place. A float formatter takes its first twin the program has. The first
+/// pair is the one [`own_pairs`] leaves out.
 const HOOK_PAIRS: [(&str, &str, bool, usize); 6] = [
     (
         velt_common::std_hook!(number_write),
@@ -78,10 +80,20 @@ const HOOK_PAIRS: [(&str, &str, bool, usize); 6] = [
 
 /// The formatters of `funcs`, each float one with the first twin of it that `funcs` has.
 pub(super) fn pairs(funcs: &[Function]) -> Vec<Formatter> {
+    pairs_of(funcs, &HOOK_PAIRS)
+}
+
+/// [`pairs`] with only the twins a float formatter calls itself, which are in every program that
+/// has it: all but `intWrite`, whose place [`HOOK_PAIRS`] gives `wholeNumberWrite` then.
+pub(super) fn own_pairs(funcs: &[Function]) -> Vec<Formatter> {
+    pairs_of(funcs, &HOOK_PAIRS[1..])
+}
+
+fn pairs_of(funcs: &[Function], hooks: &[(&str, &str, bool, usize)]) -> Vec<Formatter> {
     let mut out: Vec<Formatter> = vec![];
     // A hook has one function per lock mode (`_L…` after its symbol); each pairs with the
     // twin of its mode.
-    for (float, twin, neg_zero, at) in HOOK_PAIRS {
+    for (float, twin, neg_zero, at) in hooks.iter().copied() {
         let (fb, tb) = (
             velt_vir::mangle::mangle(float),
             velt_vir::mangle::mangle(twin),

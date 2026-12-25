@@ -78,8 +78,9 @@ pub(crate) fn run_helpers_where(
     }
 }
 
-pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> bool {
-    let mut changed = false;
+/// [`run_helpers_into`] for every function that is no helper: which were inlined into which.
+pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> Inlined {
+    let mut inlined = Inlined::default();
     for fi in 0..program.funcs.len() {
         if helpers[fi] {
             continue;
@@ -105,10 +106,35 @@ pub(crate) fn run_helpers(program: &mut Program, helpers: &[bool]) -> bool {
             let body = program.funcs[ci].clone();
             let resume = splice::resume_extern(&program.externs);
             splice::inline_call(&program.aggs, &mut program.funcs[fi], bi, &body, resume);
-            changed = true;
+            inlined.note(fi, ci);
         }
     }
-    changed
+    inlined
+}
+
+/// Which functions a debug build inlined into which, by index, in the order it did, each pair once.
+#[derive(Debug, Default)]
+pub(crate) struct Inlined(Vec<(usize, Vec<usize>)>);
+
+impl Inlined {
+    pub(crate) fn note(&mut self, caller: usize, callee: usize) {
+        if self.0.last().is_none_or(|(c, _)| *c != caller) {
+            self.0.push((caller, vec![]));
+        }
+        if let Some((_, callees)) = self.0.last_mut() {
+            if !callees.contains(&callee) {
+                callees.push(callee);
+            }
+        }
+    }
+
+    /// By symbol: a caller comes twice where two passes inlined into it.
+    pub(crate) fn named(&self, funcs: &[Function]) -> Vec<(String, Vec<String>)> {
+        let name = |i: usize| funcs[i].symbol.clone();
+        (self.0.iter())
+            .map(|(f, callees)| (name(*f), callees.iter().map(|&c| name(c)).collect()))
+            .collect()
+    }
 }
 
 /// Add to `helpers` (debug builds, [`run_helpers`]) the standard library's trivial functions

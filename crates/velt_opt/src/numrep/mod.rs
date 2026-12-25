@@ -124,15 +124,30 @@ impl<'p> Env<'p> {
         aggs: &[AggLayout],
         statics: &[StaticData],
     ) -> Env<'p> {
-        Env::with_params(externs, funcs, aggs, params::of(funcs, statics))
+        let params = params::of(funcs, statics);
+        Env::with(externs, funcs, aggs, params, print::pairs(funcs))
     }
 
-    /// [`Env::of`] with the parameter facts given (`params::merge`).
-    pub fn with_params(
+    /// [`Env::of`] for debug builds, without what depends on the program's other functions: no
+    /// facts about parameters, which are its callers', and a formatter's twin only where every
+    /// program with the formatter has it.
+    pub fn alone(externs: &'p [ExternFn], funcs: &[Function], aggs: &[AggLayout]) -> Env<'p> {
+        let formatters = print::own_pairs(funcs);
+        Env::with(
+            externs,
+            funcs,
+            aggs,
+            params::ParamFacts::default(),
+            formatters,
+        )
+    }
+
+    fn with(
         externs: &'p [ExternFn],
         funcs: &[Function],
         aggs: &[AggLayout],
         params: params::ParamFacts,
+        formatters: Vec<print::Formatter>,
     ) -> Env<'p> {
         let float_index = instances_of(funcs, &FLOAT_INDEX);
         let char_code_at = instances_of(funcs, &[flow::CHAR_CODE_AT]);
@@ -151,7 +166,7 @@ impl<'p> Env<'p> {
             array,
             field_tys,
             params,
-            formatters: print::pairs(funcs),
+            formatters,
         }
     }
 
