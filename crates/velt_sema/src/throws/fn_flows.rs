@@ -550,6 +550,9 @@ impl Ctx<'_> {
     }
 
     pub(super) fn add_to_site(&mut self, s: Span, members: &[Portable]) {
+        if super::common::common().types {
+            return;
+        }
         let common = self.common_member(s, members);
         let members = common.as_ref().map_or(members, std::slice::from_ref);
         let mut work = vec![s];
