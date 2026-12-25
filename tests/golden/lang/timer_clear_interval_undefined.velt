@@ -1,0 +1,4 @@
+// `clearInterval` of an interval that was never set, in a program that sets none.
+let timer: ReturnType<typeof setInterval> | undefined;
+clearInterval(timer);
+console.log("done");

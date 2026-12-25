@@ -317,12 +317,16 @@ impl Builder<'_, '_> {
                 vector,
             ),
             ("clamp", [low, high]) => {
-                // The language's own may give the one in the middle where `low` is above `high`.
-                let from = Expr::Builtin(Builtin::Max, vec![first.e, self.splatted(low, vector)]);
-                value(
-                    Expr::Builtin(Builtin::Min, vec![from, self.splatted(high, vector)]),
-                    vector,
-                )
+                let low = value(self.splatted(low, vector), vector);
+                let high = value(self.splatted(high, vector), vector);
+                let e = match self.crossed(&low, &high, n) {
+                    true => {
+                        let from = Expr::Builtin(Builtin::Max, vec![first.e, low.e]);
+                        Expr::Builtin(Builtin::Min, vec![from, high.e])
+                    }
+                    false => Expr::Builtin(Builtin::Clamp, vec![first.e, low.e, high.e]),
+                };
+                value(e, vector)
             }
             ("step", [edge]) => value(
                 Expr::Builtin(Builtin::Step, vec![self.splatted(edge, vector), first.e]),

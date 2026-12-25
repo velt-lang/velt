@@ -252,6 +252,62 @@ fn headers_and_unchecked_are_read_checked_and_written_back() {
 }
 
 #[test]
+fn prebuilt_says_where_the_release_has_the_libraries() {
+    let native = |fields: &str| {
+        with(&format!(
+            "native: {{ {fields}c: {{ x: {{ sources: [\"native/x.c\"], unchecked: true }} }} }}"
+        ))
+    };
+    let targets = "targets: [\"aarch64-apple-darwin\"], ";
+    let at = |url: &str| native(&format!("{targets}prebuilt: {{ url: \"{url}\" }}, "));
+    let url = "https://example.com/v{version}/x-{triple}.bundle";
+    let m = read(&at(url));
+    assert_eq!(m.c_prebuilt.as_deref(), Some(url));
+    assert_eq!(
+        Manifest::parse(&m.to_velt()).unwrap().c_prebuilt,
+        m.c_prebuilt
+    );
+    assert_eq!(m.to_json()["native"]["prebuilt"]["url"], url);
+    for (url, why) in [
+        ("https://example.com/{triple}", "must have `{version}` once"),
+        (
+            "https://example.com/{version}/{triple}/{triple}",
+            "must have `{triple}` once",
+        ),
+        ("https://example.com/{triple}/{version}", "in its file name"),
+        (
+            "https://example.com/{version}/{name}-{triple}",
+            "a placeholder",
+        ),
+        (
+            "https://example.com/{version}/{triple}?a",
+            "a query or a fragment",
+        ),
+        ("http://example.com/{version}/{triple}", "plain http://"),
+    ] {
+        let (message, covered) = error(&at(url));
+        assert!(message.contains(why), "{url}: {message}");
+        assert!(covered.contains(url), "{covered}");
+    }
+    let (message, _) = error(&native(&format!("prebuilt: {{ url: \"{url}\" }}, ")));
+    assert!(message.contains("`prebuilt` needs `targets`"), "{message}");
+    // What a newer velt may have published is a mistake only in one's own package.
+    let newer = at(url)
+        .replace("url:", "sums: \"x\", url:")
+        .replace("aarch64-apple-darwin", "x86_64-unknown-linux-musl");
+    assert!(Manifest::parse(&newer).is_err());
+    let installed = Manifest::parse_installed(&newer).unwrap();
+    assert_eq!(installed.c_prebuilt.as_deref(), Some(url));
+    assert_eq!(installed.c_targets, ["x86_64-unknown-linux-musl"]);
+    for bad in ["a-b", "a-b-c-d-e", "A-b-c", "a-../b-c", "a-.b-c", "a--c"] {
+        let text = newer.replace("x86_64-unknown-linux-musl", bad);
+        assert!(Manifest::parse_installed(&text).is_err(), "{bad}");
+    }
+    let (message, _) = error(&native(&format!("{targets}prebuilt: {{}}, ")));
+    assert!(message.contains("`prebuilt` needs `url`"), "{message}");
+}
+
+#[test]
 fn c_sources_are_decoded() {
     let m = read(&with(
         "native: { targets: [\"aarch64-apple-darwin\"], c: { tiny: { sources: [\"native/a.c\", \"native/sub/b.c\"], headers: [\"native/a.h\", \"<stddef.h>\"], defines: { TINY_X: \"2\", _Y: \"\" } } } }",
@@ -337,7 +393,7 @@ fn c_sources_that_are_not_are_errors() {
         );
     }
     // Under `native/` whichever field comes first, and an unknown key is only that: not called a
-    // crate's. `prebuilt` and `fetch` (#2367) are keys to come.
+    // crate's. `fetch` (#2367) is a key to come.
     let (message, _) = error(&with(
         "native: { c: { x: { headers: [\"<a.h>\"], sources: [\"src/a.c\"] } } }",
     ));
@@ -345,10 +401,6 @@ fn c_sources_that_are_not_are_errors() {
         message.contains("is not a source of the package"),
         "{message}"
     );
-    let (message, _) = error(&with(
-        "native: { prebuilt: {}, c: { x: { sources: [\"native/a.c\"] } } }",
-    ));
-    assert!(!message.contains("Rust crate"), "{message}");
     let (message, _) = error(&with(
         "native: { c: { x: { fetch: {}, sources: [\"native/a.c\"] } } }",
     ));
