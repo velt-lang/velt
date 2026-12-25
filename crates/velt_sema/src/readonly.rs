@@ -42,6 +42,8 @@ pub(crate) fn erase(
         && cx.brands.is_empty()
         && cx.fn_sites.vars.is_empty()
         && !cx.any_unknown_views
+        && cx.recursive.same.is_empty()
+        && cx.fn_sites.rejecting.is_empty()
     {
         return unique_names(named);
     }
@@ -65,6 +67,7 @@ pub(crate) fn erase(
             twins.insert(d, (twin, None));
         }
     }
+    cx.unify_promise_objects(&mut twins);
     follow_chains(&mut twins);
     follow_twins(cx, &twins);
     let mut cache: FxHashMap<TyId, TyId> = FxHashMap::default();
@@ -86,6 +89,7 @@ pub(crate) fn erase(
     // A type with error-set variables is its solved type (`throws::vars`), erased; unions of
     // one erased member list are one def, of one erased member that member.
     let solved = cx.solved_types();
+    cx.unify_promises(&twins, &mut cache);
     let var_union_matches = cx.var_union_matches;
     // The unions of types with error-set variables: a `match` over one that solving left one
     // type is collapsed below (`crate::solved_matches`).
@@ -106,8 +110,10 @@ pub(crate) fn erase(
     let mut cands = crate::body::lazy_std::defs_of(cx, crate::units::kind::ENUM);
     cands.extend(crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT));
     cands.sort_unstable();
-    let mut plan =
-        crate::union_layouts::plan(&mut cx.ty, &twins, &mut cache, &cx.defs, &cands, &solved);
+    let same = std::mem::take(&mut cx.recursive.same);
+    let mut plan = crate::union_layouts::plan(
+        &mut cx.ty, &twins, &mut cache, &cx.defs, &cands, &solved, &same,
+    );
     let merged = std::mem::take(&mut plan.merged);
     // So are the orders noted for an object type merged into another.
     let objects: FxHashMap<DefId, DefId> = plan.objects.iter().copied().collect();

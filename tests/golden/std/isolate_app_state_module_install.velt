@@ -1,0 +1,18 @@
+// error: E1 and E2 (#5224) for a handler held by a `const` and installed by the initializer of a
+// module constant that a function reads.
+import { installOnWorkers } from "velt/task";
+
+let config = "a";
+let count = 0;
+
+const handler = (k: string): string => {
+  count++;
+  return `${config} ${k}`;
+};
+const inst = installOnWorkers(handler);
+config = "b";
+
+async function ask(k: string): Promise<string> {
+  return await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f(k));
+}
+console.log(await ask("k"), config, count);

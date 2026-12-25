@@ -1,11 +1,19 @@
 // velt/lang/map (internal): the prelude `Map`'s live entries (std/prelude/map.velt): which entries
 // are live when a value may be null, its keys, values and entries in order, and deep equality.
 
-import { arrayWithCapacity, hash, holdsNull, nullAs, share } from "velt/lang/intrinsics";
+import {
+  holdsString,
+  arrayWithCapacity,
+  hash,
+  holdsNull,
+  nullAs,
+  share,
+} from "velt/lang/intrinsics";
 import { MAP_LIVE_AT, MAP_LIVE_POSITIONS } from "velt/lang/hooks/keys";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { bitAt, pushEntry, pushNullEntry, pushShared } from "velt/lang/map/slots";
 import { FIB, POS_MASK } from "velt/lang/map/layout";
+import { mapPlaceOf } from "velt/lang/map/spread";
 
 /**
  * Which entry positions are live, as a bitset read from the slot words in one pass: every live
@@ -87,7 +95,10 @@ export function mapLiveDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bo
   const live = mapLiveBits(m);
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     if (m.entryValues[e] != null || bitAt(live, e)) {
-      const o = other.lookup(m.entryKeys[e], hash(m.entryKeys[e]) * FIB);
+      const o = other.lookup(
+        m.entryKeys[e],
+        hash(m.entryKeys[e]) * (holdsString(m.entryKeys[e]) ? FIB : other.secret),
+      );
       if (o < 0) {
         return mapDeepEqualsByContent(m, other, deep);
       }
@@ -102,10 +113,11 @@ export function mapLiveDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bo
 /**
  * Whether entry `e`, whose value is null and whose `V` includes null, is live (holds a null
  * value) rather than deleted: true when the map has no tombstones, else when a slot of the
- * index still points at it (a delete removes the entry's slot at once but leaves its key). It
- * probes from the home of the entry's key's current hash, so while the map has tombstones it
- * misses an entry whose tuple key changed since it was set (`forEach`, `for...of` and the
- * formatting and JSON glue then skip it; the bulk readers use `liveBits`).
+ * index still points at it (a delete removes the entry's slot at once, and leaves zeros for a key
+ * that needs dropping, which every `hash` takes). It probes from the home of the entry's key's
+ * current hash, so while the map has tombstones it misses an entry whose tuple key changed since
+ * it was set (`forEach`, `for...of` and the formatting and JSON glue then skip it; the bulk
+ * readers use `liveBits`).
  */
 export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
   if (m.dead == 0) {
@@ -113,7 +125,7 @@ export function mapLiveNull<K, V>(m: Map<K, V>, e: usize): bool {
   }
   const mask = m.slots.length - 1;
   const want = e as u64 + 1;
-  const p = hash(m.entryKeys[e]) * FIB;
+  const p = mapPlaceOf(m, e);
   let s = (p >> m.shift) as usize;
   let dist: usize = 0;
   while (true) {
@@ -145,7 +157,10 @@ export function mapDeepEqualsByContent<K, V>(m: Map<K, V>, other: Map<K, V>, dee
   const misses: usize[] = [];
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     if (m[MAP_LIVE_AT](e)) {
-      const o = other.lookup(m.entryKeys[e], hash(m.entryKeys[e]) * FIB);
+      const o = other.lookup(
+        m.entryKeys[e],
+        hash(m.entryKeys[e]) * (holdsString(m.entryKeys[e]) ? FIB : other.secret),
+      );
       if (o < 0) {
         misses.push(e);
       } else if (valuesEqual<V>(m.entryValues[e], other.entryValues[o as usize], deep)) {
@@ -245,7 +260,8 @@ export function mapEntries<K, V>(m: Map<K, V>): [K, V][] {
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     if (holdsNull(nullAs<V>()) && m.entryValues[e] == null) {
       pushNullEntry(out, m.entryKeys[e]);
-    } else {
+    } else if (m.entryValues[e] != null) {
+      // Tested here: passing a deleted entry's key would read it.
       pushEntry(out, m.entryKeys[e], m.entryValues[e]);
     }
   }
@@ -276,7 +292,7 @@ export function mapDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bool):
   }
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     if (holdsNull(nullAs<V>()) || m.entryValues[e] != null) {
-      const p = hash(m.entryKeys[e]) * FIB;
+      const p = hash(m.entryKeys[e]) * (holdsString(m.entryKeys[e]) ? FIB : other.secret);
       const o = other.lookup(m.entryKeys[e], p);
       if (o < 0) {
         return mapDeepEqualsByContent(m, other, deep);

@@ -58,18 +58,18 @@ pub(crate) use crate::fresh_returns::Holder;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_views::Why;
 
+mod built;
 mod call_local;
 mod call_results;
 mod sees;
 mod verdict;
 mod view_spreads;
-use built::built_types;
+use built::Built;
 use sees::sees;
 use verdict::Verdict;
 pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
 mod alike;
-mod built;
 mod derived;
 pub(crate) mod holders;
 pub(crate) mod left_out;
@@ -324,10 +324,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             .filter(|w| !std.contains(&w.span.file))
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
-        let mut looked = cx.object_impls.views.members.clone();
-        looked.retain(|&t| cx.looked_at(t, &seen));
-        cx.object_impls.views.looked = looked;
-        if !cx.object_impls.views.elements.is_empty() {
+        cx.note_looked(&seen);
+        if !cx.object_impls.views.elements.is_empty()
+            || !crate::element_flow::rows_targets(cx).is_empty()
+        {
             cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
         }
     }
@@ -396,8 +396,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         proxies && !c.generic && !c.record && c.span != Span::DUMMY && cx.class_of(c.to).is_none()
     };
     let built = match proxies {
-        true => built_types(cx),
-        false => vec![],
+        true => Built::of(cx),
+        false => Built::default(),
     };
     let mut viewed: Vec<(&Copy, Why)> = vec![];
     // The copies the loop below found a write or a look for.
@@ -433,7 +433,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
             continue;
         }
-        let proxy_only = proxies && !c.record && !built.iter().any(|&t| related(cx, t, c.from));
+        let proxy_only = proxies && !c.record && !built.all.iter().any(|&t| related(cx, t, c.from));
         match found {
             None => {}
             Some(Verdict::RecordWrite(at)) => record_widen::report_write(cx, c, at),
@@ -469,6 +469,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         generic: &generic,
         writes: &writes,
         looks: &looks,
+        built: &built.written,
         views: &views,
     };
     view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses);

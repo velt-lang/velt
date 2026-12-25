@@ -14,4 +14,8 @@ pub struct ObjectViews {
     /// By the span of the value converted.
     pub casts: Vec<Span>,
     pub getters: Vec<DefId>,
+    /// The conversions to a type with a `length` that take a string too, by the span of the value
+    /// converted: only members of the result are read, so a new object with the string's `length`
+    /// is as good as the string. Any other such conversion of a string is a `TypeError`.
+    pub strings: Vec<Span>,
 }

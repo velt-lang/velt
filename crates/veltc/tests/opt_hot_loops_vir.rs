@@ -1,7 +1,9 @@
 //! Calls a release build keeps out of hot loops, checked on the optimized VIR: `Math.min` /
 //! `Math.max` with plain arguments build no rest array (#1570), and module-level `let`s ask the
-//! runtime for the module state once per function call (#1571). The goldens
-//! `std/math_min_max_args.velt` and `lang/module_let_loops.velt` check the results.
+//! runtime for the module state once per function call (#1571). A tuple a function returns and its
+//! caller takes apart is no object, whatever else the program does with its type (#5970). The
+//! goldens `std/math_min_max_args.velt`, `lang/module_let_loops.velt` and
+//! `lang/tuple_returned_parts.velt` check the results.
 
 use std::path::PathBuf;
 
@@ -99,4 +101,41 @@ fn module_lets_in_loops_ask_for_the_module_state_once_per_call() {
             "{f} asks at every access\n{vir}"
         );
     }
+}
+
+#[test]
+fn a_returned_tuple_that_is_taken_apart_is_no_object() {
+    let vir = release_vir(
+        "import { noInline } from \"velt/compiler\";
+         @noInline
+         function both(x: number): [number, number] { return [x, x + 1]; }
+         function sum(n: number): number {
+           let s = 0;
+           for (let i = 0; i < n; i++) {
+             const [a, b] = both(i);
+             s += b - a;
+           }
+           return s;
+         }
+         function main() {
+           const other: [number, number] = [1, 2];
+           const same = other;
+           other[0] = 5;
+           console.log(sum(same[0] * 200), same[0]);
+         }",
+    );
+    let calls: Vec<&str> = vir.lines().filter(|l| l.contains("V4both")).collect();
+    assert!(
+        calls
+            .iter()
+            .any(|l| l.contains("call") && l.contains("$parts")),
+        "{vir}"
+    );
+    // The copy makes no object either, and nothing calls the function itself any more.
+    for (header, body) in functions(&vir) {
+        if header.contains("$parts") {
+            assert!(!body.iter().any(|l| l.contains("heapAlloc")), "{vir}");
+        }
+    }
+    assert!(calls.iter().all(|l| l.contains("$parts")), "{vir}");
 }
