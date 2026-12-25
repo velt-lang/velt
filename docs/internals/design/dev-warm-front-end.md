@@ -136,15 +136,16 @@ text again, but the running version has the edit. `velt dev -v` reports what a s
 other definition where it was. A build that keeps its check therefore gives the program's own files
 room (`velt_common::Room`, made by velt_loader's `EditRoom`): 4,096 blanks at the end of each body,
 before the closing brace, or after an arrow's expression. The source map holds the text with the
-blanks, which is what is parsed. A reload fits the new text into the kept build's room: each
-body's blanks shrink or grow by the edit's change in length, so what follows keeps its offset, and
-no kept position is ever changed. Lines and columns leave the blanks out (`SourceMap::line_col`,
-lowering's `LocMap`): there is no line break in them, and they count for nothing on their line, so
-panics, line tables and diagnostics show the text as written. Lines are resolved from the new text
-when the edited file's functions are lowered again, so those after the edit get the lines they have
-now. The expressions' numbers (`ast::NodeId`), which an added expression shifts, are left out when
-definitions are compared. A body that outgrows its room takes the cold front end, which makes new
-room.
+blanks, which is what is parsed. A reload fits the new text into the kept build's room: each body's
+blanks shrink or grow by the edit's change in length, so what follows keeps its offset, and no kept
+position is ever changed. Lines and columns leave the blanks out (`SourceMap::line_col`, lowering's
+`LocMap`): there is no line break in them, and they count for nothing on their line, so panics, line
+tables and diagnostics show the text as written. Lines are resolved from the new text when the
+edited file's functions are lowered again, so those after the edit get the lines they have now, and
+so are the functions of other files whose code has places of the edited one (a constant evaluated
+where it is used). The expressions' numbers (`ast::NodeId`), which an added expression shifts, are
+left out when definitions are compared. A body that outgrows its room takes the cold front end,
+which makes new room.
 
 **B. Interface summaries** (`crates/velt_sema/src/interface/`). A hash per function of what other
 code observes, and one per kind of program-wide fact a body can change, computed from the checked

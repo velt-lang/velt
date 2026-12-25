@@ -87,6 +87,9 @@ impl Differential {
             sess.keep_lowering = true;
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
             let built = driver::compile_for_jit(&mut sess, &opts).ok();
+            if built.is_none() {
+                eprintln!("{}", sess.render_diagnostics());
+            }
             (sess, built)
         };
         let (mut sess, built) = cold_build();

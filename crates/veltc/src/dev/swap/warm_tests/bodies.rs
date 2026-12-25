@@ -93,6 +93,11 @@ export function last(xs: number[]): number { return xs[7]; }
             "  return `<p>",
             "  const more = [1, 2].map((x) => x + n);\n  return `<b>${more[1]}</b><p>",
         ),
+        // `main`'s code has the values of `on` and `add`, and with them their lines and columns.
+        (
+            "return this.f(n);",
+            "\n    // a line\n    return this.f(n);",
+        ),
         ("n + 1,", "(n + 10) * 2,"),
         ("return n + 2;", "const k = 4; return n + k;"),
         ("return n * 3;", "return n * 30;"),
@@ -180,10 +185,10 @@ export const pkg: Package = {
 export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
 ",
         ),
-        ("_kit/index.velt", kit),
-        ("_kit/jsx-runtime.velt", &jsx),
-        ("_kit/render.velt", &render),
-        ("_kit/types.velt", &types),
+        ("_kit/src/lib.velt", kit),
+        ("_kit/src/jsx-runtime.velt", &jsx),
+        ("_kit/src/render.velt", &render),
+        ("_kit/src/types.velt", &types),
     ];
     let mut d = Differential::start(&files).expect("the program builds");
     let mut now = app.to_string();
@@ -298,4 +303,21 @@ function main() {
         let out = d.reload(&[("main.velt", &now)]);
         assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
     }
+}
+
+/// A type declared in an edited body is the first check's definition: an edit that leaves it as and
+/// where it was reloads warm, one of its own code or place refuses.
+#[test]
+fn an_edit_of_a_type_declared_in_a_body_refuses() {
+    let src = "function f(): number {
+  class Local { n = 1; }
+  return new Local().n;
+}
+const g = () => { class Inner { n = 5; } return new Inner().n; };
+function main() { console.log(f(), g()); }
+";
+    let out = edit(src, "return new Local().n;", "return new Local().n + 2;");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+    refused(&edit(src, "n = 1;", "n = 7;"), "a type declared");
+    refused(&edit(src, "n = 5;", "n = 7;"), "a type declared");
 }

@@ -32,7 +32,7 @@ use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource};
 use crate::hir::DefId;
 pub(crate) use crate::kept_reload::Facts;
-use crate::kept_reload::{code_at, find_code, others_stay, signature, Code};
+use crate::kept_reload::{code_at, find_code, others_stay, same_local_types, signature, Code};
 use crate::std_load::StdLoads;
 use crate::SourceModule;
 
@@ -526,7 +526,12 @@ impl KeptCheck {
             for (def, m, at) in found {
                 let new = probed.modules.iter().find(|(i, _)| *i == m);
                 let code = new.and_then(|(_, new)| code_at(&new.ast, at));
-                defs.push((def, code.ok_or("not found in the edited module")?));
+                let code = code.ok_or("not found in the edited module")?;
+                let old = code_at(&cx.modules[m].ast, at);
+                if !old.is_some_and(|old| same_local_types(old, code)) {
+                    return Err("the edit changes a type declared in the body".into());
+                }
+                defs.push((def, code));
             }
             for (m, new) in &probed.modules {
                 // The module is the edited one from here on: what a body's check reads of its
@@ -537,6 +542,8 @@ impl KeptCheck {
                 // until this closure returns, and is dropped before `probed`, which is not
                 // changed from here on.
                 cx.modules[*m] = unsafe { &*(new as *const SourceModule) };
+                // Found by place in the module's text.
+                cx.decorator_scopes.borrow_mut().remove(m);
             }
             let places: Vec<velt_common::Span> = (defs.iter())
                 .map(|(_, code)| match code {

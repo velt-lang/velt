@@ -310,6 +310,29 @@ pub(crate) struct Signature {
     closures: Vec<(DefId, Vec<TyId>, TyId, Option<TyId>)>,
 }
 
+/// Are the types declared in the code of `old` (classes, enums, interfaces) the same in `new`'s,
+/// where they were? Each is a definition the first check of the code made, which a second check
+/// finds again and uses as it is, its initializers with it.
+pub(crate) fn same_local_types(old: Code, new: Code) -> bool {
+    struct Types(Vec<u64>);
+    impl<'a> velt_syntax::visit::Visit<'a> for Types {
+        fn item(&mut self, item: &'a ast::Item) {
+            if !matches!(item.kind, ItemKind::Function(_)) {
+                self.0.push(hash_of(item));
+            }
+        }
+    }
+    let of = |code: Code| {
+        let mut found = Types(vec![]);
+        match code {
+            Code::Fn(f) => velt_syntax::visit::walk_fn(f, &mut found),
+            Code::Init(e) => velt_syntax::visit::walk_expr(e, &mut found),
+        }
+        found.0
+    };
+    of(old) == of(new)
+}
+
 /// The hash of a variable's value, without where its expressions end: a function literal in it is a
 /// function of its own (its closure's), whose length moves the end of what it is in.
 fn value_of(init: Option<&crate::hir::Expr>) -> u64 {
