@@ -113,6 +113,7 @@ mod differing_objects;
 mod discriminated;
 mod discriminated_cast;
 mod dispose_call;
+mod dispose_iface;
 mod division;
 mod dom_globals;
 mod dom_values;
