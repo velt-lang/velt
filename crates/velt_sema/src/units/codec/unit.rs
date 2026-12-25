@@ -148,6 +148,9 @@ unit_fields! {
         slot_errors,
         // Found again over every function by each check's `ownership::exclusive` pass.
         runs_code, reaches_writes, hooked_classes,
+        // Addresses of this process's syntax; a later unit's `decorators::check` starts after a
+        // decoded unit's definitions, never at them.
+        decorated_checked,
     ],
     memo: [
         throwing_to_json, marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
