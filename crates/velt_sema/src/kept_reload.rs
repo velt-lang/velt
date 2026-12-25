@@ -224,6 +224,31 @@ fn put_code(kind: &mut ItemKind, member: Member, code: Code) -> bool {
     }
 }
 
+/// Gives the declaration at `member` of `kind` the places that go with its initializer's end from
+/// `old`: its own end (an arrow's expression may be the last of it), and those of the type the
+/// parser gives a static field without one, which is where its initializer is.
+fn same_end(kind: &mut ItemKind, old: &ItemKind, member: Member) {
+    match (kind, old, member) {
+        (ItemKind::Var(v), ItemKind::Var(old), Member::Item) => v.span = old.span,
+        (
+            ItemKind::Class(t) | ItemKind::Struct(t),
+            ItemKind::Class(old) | ItemKind::Struct(old),
+            Member::Static(k),
+        ) => {
+            let (Some(f), Some(old)) = (t.fields.get_mut(k), old.fields.get(k)) else {
+                return;
+            };
+            f.span = old.span;
+            // (`f` has the old initializer by now, and still the type of the new one.)
+            let made = old.default.as_ref().is_some_and(|e| old.ty.span == e.span);
+            if made && f.ty.span.lo == old.ty.span.lo {
+                f.ty.clone_from(&old.ty);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Does the edit from `old` to `new` (the same module before and after, the code at
 /// `edited` changed) leave every other definition where it was? The kept context holds the
 /// other definitions' checked code with their old positions, which lowering resolves against
@@ -255,7 +280,9 @@ pub(crate) fn others_stay(
             let mut b = b.clone();
             for m in here {
                 match code_in(&a.kind, m) {
-                    Some(code) if put_code(&mut b.kind, m, code) => {}
+                    Some(code) if put_code(&mut b.kind, m, code) => {
+                        same_end(&mut b.kind, &a.kind, m)
+                    }
                     _ => return false,
                 }
             }

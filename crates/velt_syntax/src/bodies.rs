@@ -147,7 +147,7 @@ let c = function* () { yield 1; };
             "{ return 2; }",
             "e + 1",
             "{ const g = () => { }; g(); }",
-            "2",
+            "(2)",
             "{ yield 1; }",
         ];
         assert_eq!(found, all);

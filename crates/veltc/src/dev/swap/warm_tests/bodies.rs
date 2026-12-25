@@ -262,3 +262,40 @@ function main() {
     );
     refused(&reloads(src, &[thrown]), "sees of");
 }
+
+/// Expressions as bodies, whose end is their declaration's: without a semicolon, in a static field
+/// whose type the parser takes from its initializer, one arrow giving another. After an edit
+/// that moved lines, and then once more.
+#[test]
+fn an_arrow_that_ends_its_declaration_reloads_warm() {
+    let src = "const add = (a: number) => a + 1
+const curried = (a: number) => (b: number) => a + b
+class T {
+  static readonly label = (n: number) => `n${n}`;
+  static twice = (n: number) => n * 2
+  static of = [(n: number) => n + 3]
+}
+function first(): string {
+  return \"x\";
+}
+function main() {
+  console.log(first(), add(1), curried(1)(2), T.label(3), T.twice(4), T.of[0](5));
+}
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let mut now = src.to_string();
+    for (from, to) in [
+        ("return \"x\";", "// a line\n\n  return \"longer\";"),
+        ("`n${n}`", "`number ${n}`"),
+        ("a + 1", "a + 1 + 100"),
+        ("=> a + b", "=> a * b + 10"),
+        ("n * 2", "n"),
+        ("n + 3", "n + 30"),
+        ("`number ${n}`", "`${n}`"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("main.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
+    }
+}
