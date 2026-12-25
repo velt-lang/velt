@@ -121,7 +121,7 @@ impl FnCx<'_, '_> {
                 Some(_) => None,
             };
             // A closure created for the parameter throws into its site (`throws::fn_flows`).
-            let site = self.param_site(p);
+            let site = self.checked_arg_site(p, args[i].span);
             let outer_target = self.set_target(site);
             let want = want_of(p.mode);
             // An object or array literal holding a tuple for a spread still being inferred

@@ -11,7 +11,7 @@ use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 
 use crate::lower::operand::proj;
 use crate::lower::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// Node's default `maxArrayLength` (std's `inspectArray` stops at it too): an array, `Map` or
 /// `Set` shows this many entries.
@@ -24,6 +24,58 @@ fn more_items(remaining: usize) -> String {
 }
 
 impl FnLower<'_, '_> {
+    /// The array at `place` (of type `ty`, elements `e`): `[Circular *N]` where it is being printed
+    /// already.
+    pub(super) fn format_array_once(
+        &mut self,
+        buf: &Operand,
+        place: &Place,
+        ty: TyId,
+        e: TyId,
+        depth: &Operand,
+    ) {
+        let print = |lw: &mut Self| {
+            let a = lw.value_arg(place, ty);
+            let args = (ty::Str::arg(buf.clone()), ty::Array::<ty::Gen>::arg(a));
+            match hooks::inspect_array(lw, [e], args.0, args.1, ty::U32::arg(depth.clone())) {
+                Some(call) => _ = call.emit(lw),
+                None => {
+                    let arr = lw.content(place, ty);
+                    lw.format_array(buf, &arr, e, depth)
+                }
+            }
+        };
+        let Some(p) = self.cycle_identity(place, ty) else {
+            return print(self);
+        };
+        let cut = self.str_lit("[Array]");
+        let cut = self.operand_addr(cut, Ty::Agg(STR_AGG));
+        let id = self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64));
+        let (b, c) = (ty::Str::arg(buf.clone()), ty::Str::arg(cut));
+        let open = hooks::open_object(self, b, c, ty::U64::arg(id), ty::U32::arg(depth.clone()));
+        let Some(open) = open else {
+            return print(self);
+        };
+        // An empty array holds nothing, and prints as `[]` past the depth limit too.
+        let arr = self.content(place, ty);
+        let len = Operand::Copy(proj(&arr, Proj::Field(1)));
+        let empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, len, cint(0, Ty::U64)));
+        let (empty_bb, full_bb) = (self.new_block(), self.new_block());
+        let (open_bb, done) = (self.new_block(), self.new_block());
+        self.branch(empty, empty_bb, full_bb);
+        self.switch_to(empty_bb);
+        print(self);
+        self.goto(done);
+        self.switch_to(full_bb);
+        let open = open.emit(self).op();
+        self.branch(open, open_bb, done);
+        self.switch_to(open_bb);
+        print(self);
+        self.inspect_leave(buf);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// The array whose content (data pointer, length) is at `arr`, of elements of type `e`, at
     /// node's depth `depth`.
     pub(super) fn format_array(&mut self, buf: &Operand, arr: &Place, e: TyId, depth: &Operand) {

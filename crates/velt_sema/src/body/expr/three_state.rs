@@ -438,7 +438,12 @@ impl FnCx<'_, '_> {
         let members = self.cx.union_members(core)?;
         let held = members
             .iter()
-            .position(|m| self.cx.ty.nothing_of(*m).is_some_and(allows));
+            .position(|m| self.cx.ty.nothing_of(*m).is_some_and(allows))
+            // Or a `void` member, whose one value is `undefined`.
+            .or_else(|| {
+                let void = allows(Nothing::Undefined).then_some(self.cx.ty.unit);
+                members.iter().position(|m| Some(*m) == void)
+            });
         // Else an `any` / `unknown` member holds it (`T | Mod<T>` at `T = any`).
         let dynamic = || {
             members
@@ -446,6 +451,7 @@ impl FnCx<'_, '_> {
                 .position(|m| matches!(self.cx.dynamic(*m), Some(Dynamic::Any | Dynamic::Unknown)))
         };
         let (v, inner) = match held {
+            Some(v) if members[v] == self.cx.ty.unit => (v, self.unit_expr(span)),
             Some(v) => (v, self.nothing_value(which, members[v], span)),
             None => {
                 let v = dynamic()?;
