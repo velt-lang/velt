@@ -767,9 +767,9 @@ mod units_walk;
 mod walk;
 pub(in crate::body::lazy_std) use units_walk::ByKind;
 pub(crate) use units_walk::{
-    first_loaded, forget_walk, hold_bodies, note_replaced, prepare_walk, program_walk,
-    std_then_program, types_erased, units_live_set, walk_base, walk_bodies_again, walk_check,
-    walk_throws, walks, UnitsWalk,
+    first_loaded, forget_walk, hold_bodies, leave_out_code, note_replaced, prepare_walk,
+    program_walk, std_then_program, types_erased, units_live_set, walk_base, walk_bodies_again,
+    walk_check, walk_throws, walks, UnitsWalk,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]
