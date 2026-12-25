@@ -11,8 +11,8 @@ import { utf8DecodeLossy } from "velt/encoding";
 import { IoError } from "velt/io";
 import { BodyTooLarge } from "./errors";
 
-/// A request: its head and its body, read on demand. Valid while the handler runs: the server
-/// reads the next request into the same buffer.
+/// A request: its head and its body, read on demand. Valid while the handler runs; one that a
+/// program keeps longer stays its own request's, whose body is over.
 export abstract class HttpRequest {
   /// The connection stays open after the response (HTTP/1.1 unless `Connection: close`;
   /// always over HTTP/2).
@@ -73,7 +73,7 @@ export abstract class HttpRequest {
   abstract body(): Promise<u8[], IoError | BodyTooLarge | RangeError>;
 
   /// The whole body as text (UTF-8; invalid bytes become U+FFFD).
-  async bodyText(): Promise<string, IoError | BodyTooLarge | RangeError> {
+  async bodyText(): Promise<string> throws IoError | BodyTooLarge | RangeError {
     return utf8DecodeLossy(await this.body());
   }
 

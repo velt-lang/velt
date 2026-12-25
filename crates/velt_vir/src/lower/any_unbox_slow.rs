@@ -318,6 +318,29 @@ impl FnLower<'_, '_> {
         self.switch_to(ok);
     }
 
+    /// Where the conversion's site takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), and the `any` at `p` holds one: that object, into `out`, and on to
+    /// `done`. Any other value goes on in the current block.
+    pub(super) fn any_string_fill(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        ty: TyId,
+        out: &Place,
+        done: BlockId,
+    ) {
+        if !std::mem::take(&mut self.string_site) {
+            return;
+        }
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
+        self.string_fill = true;
+        self.any_object_fill(p, (from, None), ty, out, done);
+        self.string_fill = false;
+        self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
+    }
+
     /// The slow path written out here (module docs).
     fn any_unbox_rest_here(&mut self, p: &Place, from: TyId, ty: TyId, out: &Place, done: BlockId) {
         let outer = self.cast_fail.drop.replace((p.clone(), from));
@@ -376,6 +399,8 @@ impl FnLower<'_, '_> {
         }
         // A function with properties as one whose call can't be made (never_call.rs).
         self.any_to_never_call(p, ty, out, done);
+        // A primitive as the `JsonValue` that holds it (any_json_value.rs).
+        self.any_to_json_value(p, from, ty, out, done);
         // A promise of another type, converted when it settles (any_promise_cast.rs).
         self.any_to_promise(p, from, ty, out, done);
         // A record built by `{} as D` (sema's `empty_as_deferred`) where `D` is an object type.

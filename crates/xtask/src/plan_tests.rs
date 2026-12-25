@@ -244,15 +244,15 @@ fn the_formatter_reaches_its_dependents_and_the_velt_format_check() {
     assert!(binaries.contains("packages") && binaries.contains("package_builds"));
 }
 
-/// A change in packages/ runs `velt test` in the packages, the registry flow of packages/sqlite,
-/// the example apps (which depend on packages by path) and the benchmarks using the package; the
-/// goldens only when some depend on the package.
+/// A change in packages/ runs `velt test` in the packages, the example apps (which depend on
+/// packages by path) and the documentation using the package; the goldens only when some depend on
+/// the package.
 #[test]
 fn a_changed_package_runs_the_package_tests() {
-    let p = plan(&["packages/redis/src/client.velt"]);
+    let p = plan(&["packages/registry-core/src/names.velt"]);
     assert_eq!(
         p.veltc,
-        Veltc::Some(set(&["packages", "example_apps", "bench_programs", "docs"]))
+        Veltc::Some(set(&["packages", "example_apps", "docs"]))
     );
     assert_eq!(p.goldens, Goldens::None);
     assert!(p.filterset().unwrap().contains("binary(packages)"));
@@ -375,7 +375,7 @@ fn internals_docs_run_only_the_tests_that_read_them() {
 /// The benchmarks compile whenever they, the compiler or the standard library change (#429).
 #[test]
 fn benchmarks_are_compiled_when_they_the_compiler_or_std_change() {
-    let p = plan(&["bench/db/velt/postgres.velt"]);
+    let p = plan(&["bench/web/velt/worlds.ts"]);
     assert_eq!(p.packages, set(&["velt_common", "velt_sema"]));
     assert_eq!(p.veltc, Veltc::Some(set(&["bench_programs"])));
     assert_eq!(p.goldens, Goldens::None);
@@ -686,14 +686,11 @@ mod os;
 #[test]
 fn zig_is_selected_for_the_tests_that_build_c_sources() {
     for path in [
-        "packages/sqlite/src/connection.velt",
-        "packages/sqlite/native/sqlite3.c",
-        "packages/sqlite/tests/driver.test.velt",
-        "examples/apps/todo-api/src/sqlite_store.velt",
-        "bench/sqlite/engine.velt",
-        "bench/chat/velt/server.velt",
-        // Every package's tests run, sqlite's among them.
-        "packages/redis/src/client.velt",
+        "packages/gui/src/window.velt",
+        "packages/gui/native/glfw/src/init.c",
+        "examples/apps/counter-window/src/main.velt",
+        // Every package's tests run, gui's among them.
+        "packages/web/src/lib.velt",
         // The tests whose C helpers call into Velt.
         "crates/veltc/tests/c_callbacks.rs",
         "crates/veltc/tests/c_export_async.rs",
@@ -704,17 +701,6 @@ fn zig_is_selected_for_the_tests_that_build_c_sources() {
         assert!(crate::zig::tests(&plan(&[path])), "{path}");
     }
     assert!(crate::zig::tests(&Plan::everything("--full")));
-    for path in [
-        "examples/apps/todo-api/demo.velt",
-        "examples/apps/todo-api/demo_sqlite.out",
-        "examples/apps/todo-api/src/server.velt",
-    ] {
-        assert!(crate::zig::goldens(&plan(&[path])), "{path}");
-    }
-    // A change to any example app runs every example app's goldens.
-    assert!(crate::zig::goldens(&plan(&[
-        "examples/apps/chat/demo.velt"
-    ])));
     assert!(crate::zig::goldens(&Plan::everything("--full")));
 }
 
@@ -726,52 +712,19 @@ fn zig_is_not_selected_for_unrelated_changes() {
         "docs/internals/design/c-ffi.md",
         "editors/vscode/package.json",
         "tests/difftest/src/main.rs",
+        // It fetches the packages it depends on, which only the nightly does.
+        "bench/chat/velt/server.velt",
     ] {
         assert!(!crate::zig::tests(&plan(&[path])), "{path}");
     }
     for path in [
-        "packages/sqlite/src/connection.velt",
-        "bench/sqlite/engine.velt",
+        "packages/gui/src/window.velt",
+        "examples/apps/todo-api/demo.velt",
         "examples/wordfreq.velt",
         "examples/wordfreq.out",
         "tests/golden/lang/errors/removed_syntax.velt",
     ] {
         assert!(!crate::zig::goldens(&plan(&[path])), "{path}");
-    }
-}
-
-/// The goldens that build C `sources` find each bundle built by a step before them, in the
-/// package's directory, where their builds look; other goldens build none.
-#[test]
-fn the_c_bundles_are_built_before_the_goldens_that_link_them() {
-    let root = std::path::Path::new("/repo");
-    let velt = crate::check::target_dir(root)
-        .join("debug")
-        .join(crate::check::exe("velt"));
-    for plan in [
-        Plan::everything("--full"),
-        plan(&["examples/apps/todo-api/demo_sqlite.velt"]),
-    ] {
-        let builds = crate::zig::bundle_builds(root, &plan);
-        // Those that build on this host (packages/gui's only on Linux).
-        let bundled = crate::zig::bundled_on(std::env::consts::OS);
-        assert_eq!(builds.len(), bundled.len());
-        for ((_, build), p) in builds.iter().zip(&bundled) {
-            assert_eq!(build.get_program(), velt.as_os_str());
-            let args: Vec<_> = build.get_args().collect();
-            assert_eq!(args, ["native", "build"]);
-            let dir = root.join("packages").join(p);
-            assert_eq!(build.get_current_dir(), Some(dir.as_path()));
-        }
-    }
-    for path in [
-        "tests/golden/lang/errors/removed_syntax.velt",
-        "bench/sqlite/engine.velt",
-    ] {
-        assert!(
-            crate::zig::bundle_builds(root, &plan(&[path])).is_empty(),
-            "{path}"
-        );
     }
 }
 

@@ -1,0 +1,57 @@
+// check: no leaks
+// `(u as M)["f"]`, and `(u as M)[KEY]` with a constant key, read what the value holds where the
+// read is only tested, as `(u as M).f` does and as in Node: in a condition, with `!`, `??`, `?.`,
+// `typeof`, a comparison with `undefined` and an ordering. They stopped with a `TypeError` for a
+// value of another member.
+interface Flags {
+  flag?: boolean;
+  name?: string;
+  n: number;
+  kind: "flags";
+}
+interface Other {
+  other: string;
+}
+type Any = Flags | Other | string | number[];
+
+const KEY = "flag";
+const NAME = "name";
+
+function tests(x: Any): void {
+  const out: unknown[] = [];
+  out.push((x as Flags)["flag"] ? "yes" : "no");
+  out.push(!(x as Flags)["flag"]);
+  out.push((x as Flags)["name"] ?? "none");
+  out.push(typeof (x as Flags)["n"]);
+  out.push((x as Flags)["name"] === undefined);
+  out.push((x as Flags)["n"] > 1);
+  out.push((x as Flags)?.["name"] ?? "none");
+  out.push((x as Flags)["kind"] === "flags");
+  if ((x as Flags)[KEY]) {
+    out.push("key");
+  }
+  out.push(typeof (x as Flags)[NAME], (x as Flags)[NAME] ?? "?");
+  out.push((x as Flags)[`flag`] && (x as Flags)["n"] < 3 ? "both" : "not both");
+  console.log(out.join(" "));
+}
+
+tests({ flag: true, name: "a", n: 2, kind: "flags" });
+tests({ n: 0, kind: "flags" });
+tests({ other: "o" });
+tests("text");
+tests([1, 2]);
+
+// Beside a class that has the property.
+class Held {
+  name = "held";
+}
+function name(x: Flags | Held | Other): string {
+  return `${(x as Flags)["name"] ?? "none"} ${typeof (x as Flags)[NAME]} ${(x as Flags)["name"] ? 1 : 0}`;
+}
+console.log(name(new Held()), name({ other: "o" }), name({ n: 1, kind: "flags", name: "f" }));
+
+// The brackets of an array and a tuple read an element, as before.
+function element(x: number[] | string, i: number): string {
+  return typeof (x as number[])[i];
+}
+console.log(element([1], 0), typeof ([1, "a"] as [number, string])[1]);

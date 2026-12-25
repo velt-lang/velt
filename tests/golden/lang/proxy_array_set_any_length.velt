@@ -1,3 +1,4 @@
+// check: no leaks
 // `pop` on a proxy whose `set` trap writes through `any` (`t[k] = v`): the shorter `length`
 // cuts off the hole the delete left, by default or through a `deleteProperty` trap that
 // forwards with `Reflect.deleteProperty`, as in Node.
@@ -24,4 +25,3 @@ console.log(a.pop(), JSON.stringify(a), a.length);
 const b: any = mk(true);
 console.log(b.pop(), JSON.stringify(b), b.length);
 console.log(b.pop(), b.pop(), JSON.stringify(b), b.length);
-// check: no leaks

@@ -1,3 +1,4 @@
+// check: no leaks
 // `for (const k in o)` of an `any` `o`: a proxy's `ownKeys` runs once and its
 // `getOwnPropertyDescriptor` just before each key's turn, so a key deleted during the loop is
 // skipped, as in Node; a plain value's keys are listed as before.
@@ -41,4 +42,3 @@ const arr: any = [5, 6];
 for (const k in arr) {
   console.log("index", k, typeof k);
 }
-// check: no leaks

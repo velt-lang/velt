@@ -59,6 +59,10 @@ impl FnCx<'_, '_> {
             s = *base;
         }
         self.array_used_in_place(&s);
+        let s = match self.json_null_compare(s, word, strict, is_eq, span) {
+            Ok(h) => return h,
+            Err(s) => *s,
+        };
         if self.cx.dynamic(s.ty).is_some() {
             return self.dynamic_null_compare(s, word, strict, is_eq, span);
         }
@@ -220,10 +224,10 @@ impl FnCx<'_, '_> {
 
     /// A value whose type is a type parameter (or a deferred `T[K]` or `T & {…}`) as an `any`
     /// (a share of a variable), so `typeof` tells the instantiation's value at run time (#1036);
-    /// also a `T | undefined` / `T | null` (its nothing, or the payload's tag); other values as
-    /// they are.
-    pub(super) fn param_as_any(&mut self, s: hir::Expr) -> hir::Expr {
-        let core = self.cx.ty.opt_payload(s.ty).unwrap_or(s.ty);
+    /// also a `T | undefined`, `T | null` or `T | null | undefined` (its nothing, or the payload's
+    /// tag); other values as they are.
+    pub(crate) fn param_as_any(&mut self, s: hir::Expr) -> hir::Expr {
+        let core = self.cx.ty.core(s.ty).unwrap_or(s.ty);
         // `T & { n?: number }` too: a branded primitive at `T = number` (#1313).
         let intersect = matches!(
             self.cx.ty.kind(core),
@@ -231,7 +235,7 @@ impl FnCx<'_, '_> {
         );
         let Some(any) = self
             .any_ty()
-            .filter(|_| intersect || self.instance_valued(core))
+            .filter(|_| intersect || self.instance_valued(core) || self.json_valued(core))
         else {
             return s;
         };
@@ -510,6 +514,16 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.asserted_dynamic_nullish(lhs, rhs, exp, span) {
             return h;
         }
+        if let Some((a, right)) = self.regrouped(lhs, rhs) {
+            return self.nullish(a, &right, exp, want, span);
+        }
+        // `(a && xs[i]) ?? d`; `xs[i] ?? d` itself is `never_null_nullish`'s.
+        if matches!(
+            super::object_builtins::strip_parens(lhs).kind,
+            ast::ExprKind::Binary { .. } | ast::ExprKind::Cond { .. }
+        ) {
+            self.asks_for_element(lhs);
+        }
         let s = self.only_tested(lhs, |s| {
             s.chain_operand(lhs, |s| s.test_operand(lhs, None, Want::Borrow))
         });
@@ -521,6 +535,7 @@ impl FnCx<'_, '_> {
             self.expr(rhs, exp, Want::Move);
             return s;
         }
+        let s = self.json_value_or_null(s);
         // A `void` result is `undefined`: the left side runs, the value is the right side's. A
         // `push` that gives nothing here (`push_rule.rs`) is a number in TypeScript: the left.
         if s.ty == self.cx.ty.unit && !self.array_push(lhs) {
@@ -593,6 +608,7 @@ impl FnCx<'_, '_> {
             return self.always_nullish(s, rhs, exp, span);
         }
         let (l, mode) = self.option_binding(&s, payload, "<nullish>", !keep);
+        self.note_std_ints(l, &s);
         if mode == UseMode::Move {
             self.force_move(&mut s);
         }
@@ -614,6 +630,8 @@ impl FnCx<'_, '_> {
                 payload
             }
             (_, Some(e)) if !super::ops::untyped(rhs) => e,
+            // `(a ?? xs[i]) || b`: `undefined` past the end (`past_end`).
+            _ if self.value_asked(rhs) => self.cx.ty.option_of(payload, Nothing::Undefined),
             // `x ?? (c ? y : null)`: a default that may be nothing makes the result an option
             // too, as in TypeScript.
             _ => match nothing_branch(rhs) {

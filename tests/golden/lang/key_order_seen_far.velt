@@ -1,0 +1,59 @@
+// An object lists its keys in the order they were added also where the code that lists them only
+// sees something made of it: a spread of a spread, a spread as another type, a generic function's parameter,
+// a field of a class, a read-only name of the type. (A type whose keys no code lists carries no
+// order.)
+type Style = { fill?: string; pad?: number; font?: string };
+type Wide = { fill?: string; pad?: number; font?: string; id: number };
+
+const base: Style = { pad: 4, font: "sans" };
+
+function merged(s: Style): Style {
+  return { ...base, ...s };
+}
+
+// Used, never listed.
+type Quiet = { a?: number; b?: number; c?: number };
+function quiet(i: number): number {
+  const x: Quiet = i % 2 === 0 ? { a: 1, b: i } : { c: i, a: 2 };
+  const y = { ...x, ...(i % 3 === 0 ? { b: 5 } : { c: 7 }) };
+  return (y.a ?? 0) + (y.b ?? 0) + (y.c ?? 0);
+}
+
+// Listed only through what is made of it.
+function widened(s: Style, id: number): Wide {
+  const once = merged(s);
+  const twice = { ...once, pad: 9 };
+  return { id, ...twice };
+}
+
+function keysOf<T extends object>(x: T): string {
+  return Object.keys(x).join();
+}
+
+function wrap<T extends object>(x: T): { value: T; tag?: string } {
+  return { tag: "w", value: x };
+}
+
+class Holder {
+  constructor(readonly style: Readonly<Style>) {}
+}
+
+type Pair = { left: number; right: number };
+type Turned = { right: number; left: number };
+function turned(p: Pair): Turned {
+  return { ...p };
+}
+
+let n = 0;
+for (let i = 0; i < 6; i++) n += quiet(i);
+console.log(n);
+console.log(widened({ font: "mono", fill: "red" }, 1));
+console.log(widened({ fill: "blue" }, 2));
+console.log(keysOf(merged({ fill: "x" })), keysOf(merged({ font: "y", fill: "z" })));
+console.log(new Holder(merged({ fill: "in a class" })));
+console.log(wrap(merged({ fill: "in a generic" })));
+const p: Pair = { right: 1, left: 2 };
+const q: Pair = { left: 1, right: 2 };
+for (const k in turned(p)) console.log("p", k);
+for (const k in turned(q)) console.log("q", k);
+console.log([merged({}), merged({ fill: "a" })].map((s) => JSON.stringify(s)).join(" "));

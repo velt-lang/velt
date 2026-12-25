@@ -28,6 +28,8 @@ velt() { [ "$1" = base ] && echo "$BV" || echo "$HV"; }
 for side in base head; do
   R=$(tree $side) V=$(velt $side)
   export VELT_STD=$R/std
+  # The web server's postgres package is fetched.
+  . "$(dirname "$0")/velt_cli.sh" "$V"
   for p in hello todo actors web; do
     case $p in
       hello) dir=$R/bench/build/programs f=hello.velt ;;

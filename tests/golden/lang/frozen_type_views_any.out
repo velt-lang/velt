@@ -1,0 +1,5 @@
+Cannot assign to read only property 'n' of object '#<Object>'
+{ n: 1, tag: 'r', more: 0 }
+Cannot add property tag, object is not extensible
+{ n: 4 } false
+Cannot add property tag, object is not extensible
