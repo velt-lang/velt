@@ -157,8 +157,8 @@ impl Ctx<'_> {
                     && a.fields.len() == 1
                     && a.fields[0].name == "inner"
                     && matches!(self.ty.kind(a.fields[0].ty), crate::hir::TyKind::Dyn(..));
-                made || (crate::iteration_wrappers::ITERATION_WRAPPERS.iter())
-                    .any(|(n, _)| *n == a.qual_name)
+                made || crate::iteration_wrappers::ITERATION_WRAPPERS
+                    .contains(&a.qual_name.as_str())
             }),
             _ => false,
         }

@@ -151,6 +151,10 @@ impl FnCx<'_, '_> {
         self.force_move(&mut h);
         let made = self.cx.fn_info(f).ret;
         let t = self.cx.subst(made, &targs);
+        // An adapter around the value, as `iface_adapt`'s are: the program has some.
+        if !self.cx.counted_objects.contains(&t) {
+            self.cx.counted_objects.push(t);
+        }
         let call = H::Call {
             callee: hir::Callee::Def(f, targs),
             args: vec![h],
