@@ -130,8 +130,8 @@ fetch("a").then((r) => console.log(r.status));
 "#;
 
 /// Std's unit is one for every program: checked as for a program that calls a generator's `throw`
-/// and `Object.create(null)`, reads a `constructor`, defines accessors and keeps the `void`
-/// members of its unions, only the bodies that asked for one of these come out otherwise, and a
+/// and `Object.create(null)`, reads a `constructor`, defines accessors, keeps the `void` members of
+/// its unions, freezes, hides and adds properties and may have a proxy anywhere, only the bodies that asked for one of these come out otherwise, and a
 /// program with one has those checked again.
 #[test]
 fn what_a_program_does_changes_only_the_bodies_that_asked() {
