@@ -392,6 +392,18 @@ fn a_method_through_a_package_s_interface_may_change_its_object() {
     }
 }
 
+/// Object types that a package and the program both have, where the program's objects have more
+/// properties: none is lost, and what is refused whole is refused by units.
+#[test]
+fn objects_of_a_type_a_package_has_too_keep_their_properties() {
+    let programs = [
+        ("any", Some("it sees objects as other types")),
+        ("generic", Some("it leaves out a spread's field")),
+        ("refused", Some("it has errors")),
+    ];
+    check_programs("shapes", &programs);
+}
+
 /// Small programs with a package each, by what was wrong of it by units once.
 #[test]
 fn programs_that_differed_by_units_do_what_they_do_whole() {
