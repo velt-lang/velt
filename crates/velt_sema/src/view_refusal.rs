@@ -64,6 +64,7 @@ use crate::visit_ref as visit;
 
 mod lists;
 mod only_read;
+mod strings;
 mod wide;
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
