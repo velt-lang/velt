@@ -44,9 +44,11 @@ impl Boxing {
             recursive
             transferred
             weak_roots
+            weak_graph_roots
             weak
             cycles
             weak_object
+            weak_graph
             dyn_types
             direct_fns
             env_traced
