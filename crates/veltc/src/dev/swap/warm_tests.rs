@@ -376,6 +376,7 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
         .collect();
     names.sort();
     let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
+    let mut literals = 0;
     for (at, name) in names.iter().enumerate().filter(|(i, _)| i % n == k) {
         let run = std::panic::AssertUnwindSafe(|| {
             let src = golden(name);
@@ -393,17 +394,20 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
                     Reload::Refused(_) => done.1 += 1,
                 }
             }
-            Some((done, d.spliced))
+            Some((done, d.spliced, d.literals))
         });
         match std::panic::catch_unwind(run) {
-            Ok(Some(((w, r), s))) => {
-                (warm, refused, spliced) = (warm + w, refused + r, spliced + s)
+            Ok(Some(((w, r), s, l))) => {
+                (warm, refused, spliced) = (warm + w, refused + r, spliced + s);
+                literals += l;
             }
             Ok(None) => {}
             Err(_) => bad.push(name.clone()),
         }
     }
-    println!("{warm} warm reloads ({spliced} spliced), {refused} refused; wrong: {bad:?}");
+    println!(
+        "{warm} warm reloads ({spliced} spliced, {literals} of literals alone), {refused} refused; wrong: {bad:?}"
+    );
     assert!(bad.is_empty(), "{bad:?}");
 }
 

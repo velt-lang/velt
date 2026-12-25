@@ -112,6 +112,9 @@ impl LiteralEdit {
             };
             done.push((d, f.clone()));
         }
+        if done.iter().any(|(_, f)| self.moves_a_type(p, f.span)) {
+            return Err("the edit moves a type declared in the body".into());
+        }
         let mut put = Put {
             edit: self,
             found: vec![0; self.lits.len()],
@@ -151,6 +154,32 @@ impl LiteralEdit {
             *s = moved(s);
         }
         Ok(())
+    }
+}
+
+impl LiteralEdit {
+    /// Does the edit move a definition of `p` other than a function, declared in the function at
+    /// `body`? The type of an object literal, say, is named by where it is, and code elsewhere has
+    /// that name in it.
+    fn moves_a_type(&self, p: &Program, body: Span) -> bool {
+        let inside = |s: &Span| s.file == body.file && body.lo <= s.lo && s.lo < body.hi;
+        let first = (self.spans.iter())
+            .filter(|(old, new)| old != new && inside(old))
+            .map(|(old, new)| if old.lo == new.lo { old.hi } else { old.lo })
+            .min();
+        let Some(first) = first else {
+            return false;
+        };
+        (p.defs.iter())
+            .filter_map(|d| match d {
+                Def::Fn(_) | Def::Absent => None,
+                Def::ExternFn(e) => Some(e.span),
+                Def::Adt(a) => Some(a.span),
+                Def::Enum(e) => Some(e.span),
+                Def::Interface(i) => Some(i.span),
+                Def::Global(g) => Some(g.span),
+            })
+            .any(|s| inside(&s) && s.hi >= first)
     }
 }
 
