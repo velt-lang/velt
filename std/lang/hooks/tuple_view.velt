@@ -24,6 +24,11 @@ export class TupleView {
    * lower/any_kept.rs, which reads and sets this second field), where a cast's view truncates it?
    */
   kept: bool = false;
+  /**
+   * Which elements the mirror holds, by bit (velt_vir lower/lazy_parts.rs, which reads and sets this
+   * third field): any other is converted where a read reaches it.
+   */
+  read: u64 = 0;
 
   constructor(target: any) {
     this.target = target;

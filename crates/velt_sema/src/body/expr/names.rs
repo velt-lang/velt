@@ -18,6 +18,7 @@ impl FnCx<'_, '_> {
             self.note_trusted_read(l, span);
         }
         let ty = self.local_ty(l);
+        self.note_pair_read(l);
         if let Some(h) = self.cast_null_read(l, want, span) {
             return h;
         }

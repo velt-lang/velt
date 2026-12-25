@@ -197,7 +197,12 @@ impl FnLower<'_, '_> {
         for (i, e) in self.tuple_elems(t).into_iter().enumerate() {
             if self.holds_container(e) {
                 let at = proj(&hdr, Proj::Field(self.cx.vir_field(t, i as u32)));
+                let next = self.new_block();
+                let read = self.part_read(&view, i);
+                self.when(read, next);
                 self.numbers_kept_call(&at, e);
+                self.goto(next);
+                self.switch_to(next);
             }
         }
         self.goto(done);
