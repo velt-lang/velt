@@ -148,7 +148,7 @@ impl FnLower<'_, '_> {
 
     /// The class hierarchies the last pass closed as on a cycle the collector can walk (none where
     /// the set was not computed).
-    fn cycle_roots(&self) -> Vec<DefId> {
+    pub(in crate::lower) fn cycle_roots(&self) -> Vec<DefId> {
         record::answer("cycle_roots", (), || {
             let mut all = (self.cx.boxing.cycles.0.as_ref())
                 .map_or_else(Vec::new, |c| c.walked.iter().copied().collect());
@@ -157,7 +157,7 @@ impl FnLower<'_, '_> {
         })
     }
 
-    fn has_cycle_roots(&self) -> bool {
+    pub(in crate::lower) fn has_cycle_roots(&self) -> bool {
         record::answer("has_cycle_roots", (), || {
             (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
         })
@@ -283,14 +283,14 @@ impl super::super::Cx<'_> {
     }
 
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
-    /// made: in the order they were made, which std's `cycleTableSet` sorts by address.
+    /// made: in the order of their types' names, which std's `cycleTableSet` sorts by address.
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
             return;
         };
         let mut descs: Vec<(TyId, StaticId)> =
             self.cycle_descs.iter().map(|(&t, &d)| (t, d)).collect();
-        descs.sort_by_key(|&(_, d)| d.0);
+        descs.sort_by_cached_key(|&(t, d)| (self.type_key(t), d.0));
         let mut relocs = vec![];
         for (i, (t, d)) in descs.iter().enumerate() {
             let trace = self.func(Work::Glue(Glue::Trace, *t));

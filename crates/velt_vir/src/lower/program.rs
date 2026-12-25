@@ -11,7 +11,7 @@ pub(super) use super::numbering::Numbered;
 use super::record::{self, Said, Say};
 use super::rt::Rt;
 use super::whole::Whole;
-use super::work_defs::{canonical_generated, work_def, work_target};
+use super::work_defs::work_def;
 use super::{ice, Cx, Work};
 use crate::vir::Ty;
 use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
@@ -266,8 +266,7 @@ impl<'h> Cx<'h> {
 
     fn func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         let id = self.find_func_in(work, mode);
-        // Its symbol is in the code, and may say more than what it is called with here.
-        record::asked("callee", || Said::Func(id), || ().say());
+        record::called(id);
         id
     }
 
@@ -329,39 +328,6 @@ impl<'h> Cx<'h> {
             self.register_inst(id, &w);
         }
         id
-    }
-
-    /// `work` for an instance of a generated function built from its generated definition
-    /// instead (`hir::Program::generated`; docs/internals/design/source-generators.md).
-    fn generated_instance(&mut self, mut work: Work) -> Work {
-        if self.hir.generated().is_empty() {
-            return work;
-        }
-        if self.generated_canon.is_none() {
-            // Work items carry canonical type arguments (one type per anonymous shape), which
-            // the instances' own may not be (a generic object type at its arguments).
-            let hir = self.hir;
-            let entries: Vec<_> = (hir.generated().all())
-                .map(|((g, targs), body)| {
-                    let targs = targs.iter().map(|t| self.canon(*t)).collect();
-                    ((*g, targs), *body)
-                })
-                .collect();
-            self.generated_canon = Some(canonical_generated(entries));
-        }
-        let map = self.generated_canon.as_ref().expect("ICE: made above");
-        if let Some((d, targs)) = work_target(&mut work) {
-            if let Some(&body) = map.get(&(*d, targs.clone())) {
-                *d = body;
-                targs.clear();
-            } else if map.keys().any(|(g, _)| g == d) {
-                let name = &self.fn_def(*d).name;
-                ice(format_args!(
-                    "no generated code for an instance of `{name}`"
-                ));
-            }
-        }
-        work
     }
 
     /// Build the function for `work` now unless it is already built or being built (in which
