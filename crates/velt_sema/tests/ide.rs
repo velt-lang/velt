@@ -173,8 +173,7 @@ fn members_of_values_and_types() {
     assert!(
         arr_members
             .iter()
-            .any(|(n, _, t)| n == "map"
-                && t.starts_with("(f: (arg0: f64, arg1: i64) => U throws E)")),
+            .any(|(n, _, t)| n == "map" && t.starts_with("(f: (arg0: f64, arg1: i64) => U)")),
         "{arr_members:?}"
     );
 }
@@ -450,9 +449,8 @@ fn def_at_resolves_intersection_fields_to_their_operand() {
 }
 
 #[test]
-fn extension_methods_on_function_types_hover_without_the_hidden_error_parameter() {
-    // The error type of `() => R` is a parameter the compiler adds (#1878): the hover lists
-    // only the block's own, and names it apart from the class `E` in scope.
+fn extension_methods_on_function_types_hover_with_their_own_parameters() {
+    // `() => R` says nothing of what it throws, so neither does the hover but for `Error`.
     let src = "class E { name: string = \"e\"; }
 extend<R> (() => R) {
   run(e: E): R { console.log(e.name); return this(); }
@@ -461,26 +459,25 @@ extend<R> (() => R) {
 function main() { const f = () => 1; console.log(f.run(new E()), f.map((x: number) => x)); }";
     let (a, file) = analyze(src);
     let run = a.def_at(file, at(src, "run(e", 0, 0)).expect("run");
-    assert_eq!(run.detail, "(method) run<R>(e: E): R throws E1");
+    assert_eq!(run.detail, "(method) run<R>(e: E): R throws Error");
     let map = a.def_at(file, at(src, "map<U>", 0, 0)).expect("map");
     assert!(
-        map.detail.starts_with("(method) map<R, U>(g: ") && map.detail.ends_with("): U throws E1"),
+        map.detail.starts_with("(method) map<R, U>(g: ")
+            && map.detail.ends_with("): U throws Error"),
         "{}",
         map.detail
     );
 }
 
 #[test]
-fn extension_methods_on_function_types_name_the_hidden_error_apart_from_method_generics() {
-    // A method's own type parameter `E` keeps its name in the hover; the error type the block
-    // adds for `() => R` (#1878) shows as `E1`.
+fn an_extension_methods_own_parameter_on_a_function_type_keeps_its_name() {
     let src = "extend<R> (() => R) {
   run<E>(x: E): R { return this(); }
 }
 function main() { const f = () => 1; console.log(f.run(2)); }";
     let (a, file) = analyze(src);
     let run = a.def_at(file, at(src, "run<E>", 0, 0)).expect("run");
-    assert_eq!(run.detail, "(method) run<R, E>(x: E): R throws E1");
+    assert_eq!(run.detail, "(method) run<R, E>(x: E): R throws Error");
 }
 
 /// An array literal of `as const` elements is a `string[]`, and keeps their literal types where

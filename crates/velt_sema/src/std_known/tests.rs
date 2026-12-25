@@ -287,7 +287,7 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         ("callsOne", both, &["ProbeError"]),
         ("callsOther", both, &["OtherError"]),
         ("recursive", both, &["ProbeError"]),
-        ("usesBase", both, &["ProbeError"]),
+        ("usesBase", both, &["Error"]),
         ("changes", both, &[]),
         ("awaitsOwn", both, &[]),
         // It runs a hook (of `[...s]`), whose module nothing imports.

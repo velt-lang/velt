@@ -44,6 +44,6 @@ try { h("long one"); } catch (e) { console.log("caught", (e as Error).message); 
 fn checks_after_the_settled_one_start_from_its_sets() {
     let before = velt_sema::check_rounds();
     ok_src(PROGRAM);
-    // 15 when each of them starts from nothing.
-    assert_eq!(velt_sema::check_rounds() - before, 9);
+    // No type says what is thrown, so nothing found in a check changes the next one.
+    assert_eq!(velt_sema::check_rounds() - before, 1);
 }

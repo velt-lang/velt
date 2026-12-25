@@ -48,7 +48,7 @@ fn what_a_promise_is_rejected_with_crosses() {
         r#"let no: (e: Error) => void = (_) => {}; const promise = new Promise<i64>((_, reject) => { no = reject; }); no(new Stop(up)); const t = spawn(async () => { try { console.log(await promise); } catch (e) { await (e as any).undo(); } }, { worker: 1 }); await t;"#,
         r#"let no: (e: Error) => void = (_) => {}; const promise = new Promise<i64>((_, reject) => { no = reject; }); const s: any = new Stop(up); no(s as Error); const t = spawn(async () => { try { console.log(await promise); } catch (e) { await (e as any).undo(); } }, { worker: 1 }); await t;"#,
         r#"const nos: ((e: Error) => void)[] = []; const promise = new Promise<i64>((_, reject) => { nos.push(reject); }); all<Error>(new Stop(up), nos); const t = spawn(async () => { try { console.log(await promise); } catch (e) { await (e as any).undo(); } }, { worker: 1 }); await t;"#,
-        r#"const { promise, reject } = Promise.withResolvers<i64, Panel>(); reject(new Panel(up)); const t = spawn(async () => { try { console.log(await promise); } catch (e) { await e.undo(); } }, { worker: 1 }); await t;"#,
+        r#"const { promise, reject } = Promise.withResolvers<i64>(); reject(new Stop(up)); const t = spawn(async () => { try { console.log(await promise); } catch (e) { if (e instanceof Stop) { await e.undo(); } } }, { worker: 1 }); await t;"#,
         r#"const { promise, resolve } = Promise.withResolvers<Panel>(); const rs = [resolve]; all(new Panel(up), rs); const t = spawn(async () => { const q = await promise; await q.undo(); }, { worker: 1 }); await t;"#,
     ] {
         let mut src = PROGRAM.replace("BODY", given);
@@ -66,8 +66,8 @@ fn what_a_promise_is_rejected_with_crosses() {
 #[test]
 fn what_is_rejected_with_as_an_any_is_left_to_the_run_time() {
     for given in [
-        r#"const { promise, reject } = Promise.withResolvers<i64, any>(); reject(p); const t = spawn(async () => { try { console.log(await promise); } catch (e) { await (e as any).undo(); } }, { worker: 1 }); await t;"#,
-        r#"const { promise, reject } = Promise.withResolvers<i64, any>(); all(p, [reject]); const t = spawn(async () => { try { console.log(await promise); } catch (e) { await (e as any).undo(); } }, { worker: 1 }); await t;"#,
+        r#"const { promise, reject } = Promise.withResolvers<i64>(); reject(p); const t = spawn(async () => { try { console.log(await promise); } catch (e) { await (e as any).undo(); } }, { worker: 1 }); await t;"#,
+        r#"const { promise, reject } = Promise.withResolvers<i64>(); all(p, [reject]); const t = spawn(async () => { try { console.log(await promise); } catch (e) { await (e as any).undo(); } }, { worker: 1 }); await t;"#,
         r#"let no: (e: any) => void = (_) => {}; const promise = new Promise<i64>((_, reject) => { no = reject; }); no(p); const t = spawn(async () => { try { console.log(await promise); } catch (e) { await (e as any).undo(); } }, { worker: 1 }); await t;"#,
     ] {
         let p = ok_src(&PROGRAM.replace("BODY", given));
