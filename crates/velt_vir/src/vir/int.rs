@@ -2,17 +2,19 @@
 
 use std::fmt;
 
-/// An integer constant of any type.
+/// An `i128` in 8-byte aligned words. An `i128` itself has to stand at a multiple of 16 bytes,
+/// which made every operand, and so every statement and terminator of a program, larger than what
+/// is in it: a lowered program is mostly these.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Int(i128);
+pub struct Int([u64; 2]);
 
 impl Int {
     pub const fn new(v: i128) -> Int {
-        Int(v)
+        Int([v as u64, (v >> 64) as u64])
     }
 
     pub const fn get(self) -> i128 {
-        self.0
+        (self.0[1] as i128) << 64 | self.0[0] as i128
     }
 }
 
@@ -59,5 +61,17 @@ mod tests {
                 format!("{v} {v}")
             );
         }
+    }
+
+    /// What a program's memory is made of (a debug build of a large program holds hundreds of
+    /// thousands of each).
+    #[test]
+    fn the_parts_of_a_program_stay_small() {
+        use crate::vir::{BasicBlock, LocalDecl, Operand, Stmt};
+        use std::mem::size_of;
+        assert!(size_of::<Operand>() <= 40);
+        assert!(size_of::<Stmt>() <= 128);
+        assert!(size_of::<BasicBlock>() <= 112);
+        assert!(size_of::<LocalDecl>() <= 48);
     }
 }
