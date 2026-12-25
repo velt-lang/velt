@@ -467,6 +467,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.terminate(Terminator::Return(cint(ready, Ty::U32)));
     }
 
+    /// End of a generator's close path that no `return` of its own ended (`closing`).
+    pub(in crate::lower) fn finish_close(&mut self) {
+        let closing = std::mem::replace(&mut self.actx().closing, false);
+        self.finish_poll();
+        self.actx().closing = closing;
+    }
+
     /// Terminator of a body that threw (`Err` stored): READY, or a generator's THREW.
     pub(in crate::lower) fn finish_poll_err(&mut self) {
         if !self.in_generator() {
@@ -489,7 +496,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// End of a cancel block: in an async generator, which may be polled again (`next()` after
     /// a closing `return()`), it is DONE.
-    fn finish_cancel(&mut self) {
+    pub(in crate::lower) fn finish_cancel(&mut self) {
         self.context_release();
         if !self.actx().async_gen {
             return self.terminate(Terminator::Return(cint(0, Ty::U32)));

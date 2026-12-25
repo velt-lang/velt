@@ -134,8 +134,7 @@ impl FnLower<'_, '_> {
         self.live[d.0 as usize] = true;
         self.switch_to(d);
         drop_child(self);
-        self.emit_cancel_drops();
-        self.finish_cancel();
+        self.cancel_exit();
         self.switch_to(saved);
         self.cancel_cases(k, d);
         self.poll_started_first(k, drop_child);
