@@ -3,6 +3,7 @@
 // Functions started or spawned under `catchPanic`, as a server's handlers start them, that wait for
 // promises nobody can settle are given up as anywhere else, waiting directly, through each other, or
 // in a combinator. Ones that can go on do, and a panic in them is caught as before.
+// timing: a timer is what lets some of them go on; nothing here depends on how long it takes.
 import { catchPanic } from "velt/task";
 
 function never(): Promise<number> {

@@ -46,6 +46,7 @@ mod lit_members;
 mod literal_canon;
 mod never_call;
 mod never_write;
+mod range_faults;
 mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
@@ -342,6 +343,7 @@ mod regex_args;
 mod regex_overrides;
 mod regexp_match_reads;
 mod rejecting_objects;
+mod replacer_rest;
 mod rest_forms;
 mod rest_param_tuple;
 mod rest_shapes;
@@ -711,7 +713,7 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => match self
                     .ctor_name_read(object, prop, span)
-                    .or_else(|| self.ctor_value_read(object, prop, span))
+                    .or_else(|| self.ctor_value_read(object, prop, *optional, span))
                 {
                     Some(h) => h,
                     None if prop.name.starts_with("[Symbol.") => {

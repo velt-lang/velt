@@ -3,9 +3,11 @@
 // `o.toJSON = …`), which JavaScript finds first (#5873). A member `toJSON` holding anything else is
 // a member like any other.
 
+// `THIS_FN_APPLY in f` calls a hook of its module.
+import "velt/lang/hooks/any_sym";
 import { jsonFaulted, jsonThrew } from "velt/lang/hooks/json_fault";
+import { THIS_FN_APPLY } from "velt/lang/hooks/keys";
 import { share, stdUsed } from "velt/lang/intrinsics";
-import { callOn } from "velt/lang/this_fn";
 import { entryCount, entryName } from "velt/reflect";
 import { jsonMemberValue } from "velt/encoding/json/any";
 import { RuntimeType } from "velt/reflect/runtime_type";
@@ -42,7 +44,7 @@ export function ownToJSON(v: any, t: RuntimeType, key: string): OwnResult | null
   try {
     if (t.hasHook("getToJSON")) {
       const f = getterValue(v);
-      return typeof f === "function" ? new OwnResult(callOn(f, share(v), [key])) : null;
+      return typeof f === "function" ? new OwnResult(callWith(f, share(v), key)) : null;
     }
     // Called as a member: an object literal's method takes its `this` there alone.
     return typeof v.toJSON === "function" ? new OwnResult(v.toJSON(key)) : null;
@@ -50,6 +52,15 @@ export function ownToJSON(v: any, t: RuntimeType, key: string): OwnResult | null
     jsonThrew(e);
   }
   return new OwnResult(undefined);
+}
+
+/**
+ * `f(key)` with `this` as `self`. Not `callOn` (velt/lang/this_fn): this module is part of every
+ * program, and with it the class `ThisFn` was, whose functions the check of hidden arguments
+ * (velt_sema `fn_hiding`) then took for ones any function value may be.
+ */
+function callWith(f: any, self: any, key: string): any {
+  return stdUsed("ThisFn") && THIS_FN_APPLY in f ? f[THIS_FN_APPLY](self, [key]) : f(key);
 }
 
 /** What the getter `toJSON` of `v` gives; what it throws is kept (`jsonMemberValue`). */
