@@ -279,8 +279,10 @@ a full `T` by a larger copy (the old one stays allocated).
 While a collection in steps is under way (cycles.md "A collection in steps"), that count is a note of
 the search, and slots move only in its first pass; compiled code reads neither.
 The collector finds a child's descriptor by its trace glue in the program's table
-(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
-program's word for `T`). A descriptor is six
+(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)`, which the first collection copies
+and sorts by trace; `slots`: the program's word for `T`); the word 1 for a descriptor is a counted
+block of no class (a shared array, an object of an object type), which has no slot and which a
+collection looks through. A descriptor is six
 words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
 glue (the last three take the object as one 64-bit word), and 1 where an object may hold
 references its trace glue does not report (a function's captures, an `any`), else 0, and the glue that clears the weak references to the
