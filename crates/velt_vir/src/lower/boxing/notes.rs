@@ -255,10 +255,42 @@ impl Cx<'_> {
                 && (self.boxing.any_identity.get()
                     || self.narrow_identity()
                     || record::answer("written_as_any", t, || self.written_as_any(t))));
-        if identity && self.copied_object(t) {
-            self.facts.identity.insert(t);
-            self.facts.shares.insert(t);
+        if !self.copied_object(t) {
+            return;
         }
+        match identity {
+            true => {
+                self.facts.identity.insert(t);
+                self.facts.shares.insert(t);
+            }
+            false => self.late.note_identity(dyn_ty, t),
+        }
+    }
+
+    /// Notes the conversions again that found no identity ([`Self::note_dyn_identity`]) and find
+    /// one by `next`, what the pass closed with (late_answers.rs). Were there any?
+    pub(in crate::lower) fn late_identities(
+        &mut self,
+        asked: &std::collections::BTreeSet<(TyId, TyId)>,
+        next: &super::Boxing,
+    ) -> bool {
+        // The answers it asks for, of this question alone: how values are held stays.
+        let swap = |now: &mut super::Boxing, then: &mut super::Boxing| {
+            std::mem::swap(&mut now.identity_dyns, &mut then.identity_dyns);
+            std::mem::swap(&mut now.any_identity, &mut then.any_identity);
+            std::mem::swap(&mut now.any_write_keys, &mut then.any_write_keys);
+        };
+        let mut then = next.clone();
+        swap(&mut self.boxing, &mut then);
+        let mut turned = false;
+        for &(dyn_ty, t) in asked {
+            if !self.facts.identity.contains(&t) {
+                self.note_dyn_identity(dyn_ty, t);
+                turned |= self.facts.identity.contains(&t);
+            }
+        }
+        swap(&mut self.boxing, &mut then);
+        turned
     }
 
     /// May a write through `any` (`Boxing::any_write_keys`) change a value of the object type `t`

@@ -11,10 +11,12 @@
 //! these again once it knows better ([`Cx::again_late`]), for their facts alone. The slots of the
 //! `any` tables are such answers too: whether a table has one that writes a member, or lists the
 //! keys, depends on whether some code asks for it, and what the slot reaches is all of std's code
-//! for it ([`Cx::late_any_slots`]). Nothing depends on
+//! for it ([`Cx::late_any_slots`]). And so is whether a dynamic type has an identity, which counts
+//! the object types converted to it: these are kept beside the functions (`Late::identities`). Nothing depends on
 //! it being complete: the last pass is still the one that finds nothing new.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use velt_sema::hir::TyId;
 
@@ -43,6 +45,9 @@ pub(super) struct Late {
     /// Those of the function being built.
     noes: RefCell<Vec<No>>,
     askers: Vec<(FuncId, Work, Vec<No>)>,
+    /// The object types converted to a dynamic type that had no identity by then, with that type
+    /// (`Cx::note_dyn_identity`): one that gets it has them counted, whoever converts them.
+    identities: RefCell<BTreeSet<(TyId, TyId)>>,
     /// The functions lowered again (`VELT_LOWER_PROFILE`).
     pub again: usize,
 }
@@ -55,6 +60,13 @@ impl Late {
             if !noes.contains(&no) {
                 noes.push(no);
             }
+        }
+    }
+
+    /// `t` was converted to `dyn_ty`, which had no identity.
+    pub(super) fn note_identity(&self, dyn_ty: TyId, t: TyId) {
+        if self.on {
+            self.identities.borrow_mut().insert((dyn_ty, t));
         }
     }
 
@@ -116,7 +128,10 @@ impl Cx<'_> {
             }
             self.late.on = true;
             let slots = self.late_any_slots(&next);
-            if stale.is_empty() && !slots {
+            let asked = self.late.identities.take();
+            let identities = self.late_identities(&asked, &next);
+            self.late.identities.borrow_mut().extend(asked);
+            if stale.is_empty() && !slots && !identities {
                 break;
             }
             self.late.again += stale.len();
