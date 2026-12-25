@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use velt_vir::tls::TlsCall;
 use velt_vir::vir::{self, ExternFn, StaticId};
 
-use super::{Code, CodeData, CodeLines, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target};
+use super::{Code, CodeData, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target};
 use crate::debug_info::FunctionLines;
 use crate::function::LibFunction;
 use crate::module::Declarations;
@@ -83,7 +83,7 @@ pub(crate) fn take(
             unwind: unwind.map(|(_, _, u)| encode_unwind(u)).transpose()?,
             sites: pads.0,
             pad_returns: pads.1,
-            lines: lines.map(|l| take_lines(l, &names.program.files)),
+            lines: lines.map(|l| crate::debug_info::kept::finished(l, &names.program.files)),
             ..Code::default()
         },
         symbols: FxHashMap::default(),
@@ -274,29 +274,5 @@ fn encode_unwind(unwind: &Unwind) -> Result<CodeUnwind, String> {
             .map_err(|e| format!("its unwind information: {e}")),
         Unwind::WindowsX64(record) => Ok(CodeUnwind::WindowsX64(record.clone())),
         Unwind::WindowsX64Handler(..) => Err("it has a handler of its own".into()),
-    }
-}
-
-/// `lines` with the paths of the files they name among `files`.
-fn take_lines(lines: &FunctionLines, files: &[String]) -> CodeLines {
-    let mut used: Vec<u32> = vec![];
-    let mut own = |loc: vir::SrcLoc| {
-        let at = used.iter().position(|&f| f == loc.file);
-        let file = at.unwrap_or_else(|| {
-            used.push(loc.file);
-            used.len() - 1
-        }) as u32;
-        vir::SrcLoc { file, ..loc }
-    };
-    let decl = lines.decl.map(&mut own);
-    let rows = (lines.rows.iter())
-        .map(|&(at, loc)| (at, loc.map(&mut own)))
-        .collect();
-    let path = |&f: &u32| files.get(f as usize).cloned().unwrap_or_default();
-    CodeLines {
-        decl,
-        rows,
-        body: lines.body,
-        files: used.iter().map(path).collect(),
     }
 }
