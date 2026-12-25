@@ -1,0 +1,53 @@
+// A handler passed down through six generic functions to the one that installs it (#5224): what
+// the function given to `spawnOn` takes is known from all of them, so a closure `main` keeps that
+// changes what it captured isn't taken for one that runs on a worker.
+import { installOnWorkers } from "velt/task";
+
+type Handler<E> = (a: number) => Promise<number, E> throws E;
+
+async function one<E>(h: Handler<E>): Promise<number> {
+  try {
+    return await h(3);
+  } catch (e) {
+    return -1;
+  }
+}
+
+async function f1<E>(h: Handler<E>): Promise<number> {
+  const inst = installOnWorkers(h);
+  return await inst.spawnOn(0, one);
+}
+
+async function f2<E>(h: Handler<E>): Promise<number> {
+  return await f1(h);
+}
+
+async function f3<E>(h: Handler<E>): Promise<number> {
+  return await f2(h);
+}
+
+async function f4<E>(h: Handler<E>): Promise<number> {
+  return await f3(h);
+}
+
+async function f5<E>(h: Handler<E>): Promise<number> {
+  return await f4(h);
+}
+
+async function f6<E>(h: Handler<E>): Promise<number> {
+  return await f5(h);
+}
+
+async function main() {
+  let port = 0;
+  const steps: (() => Promise<void>)[] = [];
+  steps.push(async () => {
+    port = await f6(async (a: number) => a + 1);
+  });
+  for (const step of steps) {
+    await step();
+  }
+  console.log(port);
+}
+
+main();

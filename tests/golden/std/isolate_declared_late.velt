@@ -1,0 +1,13 @@
+// error: a variable of the entry's file declared after the install that the workers' code reads
+// (#5224): their copy of module state is made before it has a value.
+import { installOnWorkers } from "velt/task";
+
+const early = "early";
+
+function greet(k: string): string {
+  return `${greeting} ${k}`;
+}
+
+const inst = installOnWorkers((k: string): string => `${early} ${greet(k)} ${typeof inst}`);
+const greeting = ["hel", "lo"].join("");
+console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));

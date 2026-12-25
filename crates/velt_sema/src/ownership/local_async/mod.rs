@@ -47,11 +47,14 @@
 //! once panics in the many-threads check (glue/many.rs).
 
 mod as_error;
+mod body_parts;
 mod call_sites;
 mod callbacks;
 mod change_messages;
 mod changes;
+mod confined;
 mod containers;
+mod converts;
 mod dyn_fields;
 mod events;
 mod fed;
@@ -65,6 +68,7 @@ mod keyed;
 mod labels;
 mod leftovers;
 mod module_installs;
+mod passed;
 mod reach;
 mod readers;
 mod record;
@@ -73,6 +77,7 @@ mod rest_branches;
 mod settles;
 mod spawned;
 pub(in crate::ownership) mod targets;
+mod traced;
 mod types;
 mod unknown_callees;
 mod untyped_calls;
@@ -85,8 +90,10 @@ mod worker_caught;
 mod worker_held;
 mod worker_implicit;
 mod worker_late;
+mod worker_nested;
 mod worker_places;
 mod worker_roots;
+mod worker_unready;
 mod worker_uses;
 mod worker_writes;
 
@@ -347,6 +354,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let (installs, values) = module_installs::named_installs(cx, &g, &p);
     cx.crossing_callbacks.extend(installs);
     cx.value_installs = values;
+    module_installs::labels_in_program(cx);
     let held = worker_held::held(cx, &g, &p.flags, &reported);
     cx.crossing_callbacks.extend(held);
 }

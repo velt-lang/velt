@@ -21,6 +21,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::callbacks::assigned_captures;
 use super::graph::{Graph, CROSSES, STORED};
+use super::holds::Holds;
 use super::labels::share_fix;
 use super::targets::Literals;
 use super::worker_roots::app_props;
@@ -62,7 +63,14 @@ pub(super) fn held(
         };
         // One of a `workers.perWorker` module, or of a package, may differ by worker, as its
         // module's variables may.
-        if !seen[n] || flags[n] & CROSSES != 0 || !app_props(cx, c) || reported.contains(&c) {
+        if !app_props(cx, c) || reported.contains(&c) {
+            continue;
+        }
+        // What crosses is checked as a crossing, but not what a generator assigns: nothing lists
+        // it but its body, which `check_held` reads.
+        let crosses = flags[n] & CROSSES != 0;
+        let generator = matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if f.is_generator);
+        if crosses && !generator || !crosses && !seen[n] {
             continue;
         }
         out.push(Crossing {
@@ -85,6 +93,7 @@ pub(super) fn check_held(
     cx: &mut Ctx,
     list: &mut Vec<Crossing>,
     (isolate, roots): (&Isolate, Vec<DefId>),
+    holds: &Holds,
     (lits, uses): (&Literals, &Uses),
 ) {
     let ran: FxHashSet<DefId> = isolate.fns.iter().copied().collect();
@@ -103,14 +112,40 @@ pub(super) fn check_held(
         .fns
         .into_iter()
         .collect();
+    // The closures made outside the workers' code that they may find.
+    let mut elsewhere: FxHashSet<DefId> = FxHashSet::default();
+    for x in list.iter().filter(|x| x.held.is_some()) {
+        let mut k = Some(x.closure);
+        while let Some(d) = k.filter(|d| parents.contains_key(d)) {
+            if holds.on_worker(cx, d) {
+                elsewhere.insert(d);
+            }
+            k = parents.get(&d).copied();
+        }
+    }
     let mut assigned = vec![];
     for x in list.iter_mut() {
         let (Some(own), Some(Def::Fn(f))) = (&mut x.held, &cx.defs[x.closure.0 as usize]) else {
             continue;
         };
+        let mut known: FxHashSet<LocalId> = FxHashSet::default();
         for c in &f.captures {
-            let made_in = declared_in(cx, &parents, x.closure, c.inner);
-            if made_in.is_some_and(|d| ran.contains(&d) && !app.contains(&d)) {
+            let Some((made_in, through)) = declared_in(cx, &parents, x.closure, c.inner) else {
+                continue;
+            };
+            // A function both run has a variable for each call: the workers have one of `main`'s
+            // only when a closure that captured it gets to them.
+            let theirs = |k: &DefId| elsewhere.contains(k);
+            // An error names the change where a closure around this one captures the variable.
+            let name = &f.body.locals[c.inner.0 as usize].name;
+            let named = |k: &DefId| match cx.def_spans.get(k.0 as usize) {
+                Some(&at) => cx.reported_captures.contains(&(name.clone(), at)),
+                None => false,
+            };
+            if through.iter().any(named) {
+                known.insert(c.inner);
+            }
+            if ran.contains(&made_in) && (!app.contains(&made_in) || !through.iter().any(theirs)) {
                 own.push(c.inner);
             }
         }
@@ -125,7 +160,7 @@ pub(super) fn check_held(
             let cap = (f.captures.iter())
                 .map(|c| (c.inner, &f.body.locals[c.inner.0 as usize]))
                 .find(|(_, l)| &l.name == name);
-            if let Some((_, l)) = cap.filter(|(i, _)| !own.contains(i)) {
+            if let Some((_, l)) = cap.filter(|(i, _)| !own.contains(i) && !known.contains(i)) {
                 let what = if f.is_async {
                     "async closure"
                 } else {
@@ -157,7 +192,7 @@ pub(super) fn check_held(
 }
 
 /// The function whose body makes each closure.
-fn parents(cx: &Ctx) -> FxHashMap<DefId, DefId> {
+pub(super) fn parents(cx: &Ctx) -> FxHashMap<DefId, DefId> {
     struct Made(Vec<DefId>);
     impl Visit for Made {
         fn expr(&mut self, e: &Expr) {
@@ -177,20 +212,25 @@ fn parents(cx: &Ctx) -> FxHashMap<DefId, DefId> {
     out
 }
 
-/// The function that declares the variable capture `l` of closure `c` stands for.
+/// The function that declares the variable capture `l` of closure `c` stands for, and the closures
+/// that capture it down to `c`.
 fn declared_in(
     cx: &Ctx,
     parents: &FxHashMap<DefId, DefId>,
     mut c: DefId,
     mut l: LocalId,
-) -> Option<DefId> {
+) -> Option<(DefId, Vec<DefId>)> {
+    let mut through = vec![];
     for _ in 0..64 {
         let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
             return None;
         };
         match f.captures.iter().find(|k| k.inner == l) {
-            Some(k) => (c, l) = (*parents.get(&c)?, k.outer),
-            None => return Some(c),
+            Some(k) => {
+                through.push(c);
+                (c, l) = (*parents.get(&c)?, k.outer);
+            }
+            None => return Some((c, through)),
         }
     }
     None
