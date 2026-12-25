@@ -6,7 +6,7 @@ Each golden is built three times from one cache: recording its functions, plain,
 recorded and edited in each of the ways of EDITS, and built plain and from the store, each from a copy of the recorded
 cache, so that both start from the same counted types. Of each pair these must be the same: output and exit
 code; what the program reaches outside itself; its functions, and its statics whose address counts, by symbol and contents
-(VELT_PROGRAM_PARTS); undefined symbols and linked libraries. The report has a line per golden: path, (functions taken, of),
+(VELT_PROGRAM_PARTS); the source lines in its debug information; undefined symbols and linked libraries. The report has a line per golden: path, (functions taken, of),
 outcome. A build that can't go on with what it took stops (VELT_KEPT_STRICT)."""
 import collections, concurrent.futures as cf, os, re, shutil, subprocess, sys, tempfile, threading
 
@@ -16,7 +16,8 @@ work = os.environ.get('KEPT_GOLDENS_WORK', tempfile.gettempdir())
 extra = dict(kv.split('=') for kv in os.environ.get('KEPT_GOLDENS_ENV', '').split())
 out, lock = open(report, 'a'), threading.Lock()
 # The edits: what is called, and what is added for it. The first adds functions, a class and an override; the second turns
-# answers about the whole program: its first proxy, a closure that changes what it captured and is held as an `any`.
+# answers about the whole program: its first proxy, a closure that changes what it captured and is held as an `any`. The third
+# moves every line of the file.
 EDITS = [('zzAdded(new ZzBelow(1));', '''
 class ZzBase { constructor(public n: number) {} twice(): number { return this.n * 2; } }
 class ZzBelow extends ZzBase { override twice(): number { return this.n * 3; } }
@@ -29,7 +30,7 @@ function zzTurned(): number {
   add(seen.a);
   return n;
 }
-''')]
+'''), (None, '// One line more.\n')]
 
 def run(exe, cwd):
     try:
@@ -65,6 +66,9 @@ class Built:
         # arrays of `any`, which a kept build has at least where a plain one does (`Cx::held_as_any`).
         own = re.sub(r'_L(A|\d+_\d+_\d+)\b', '', own)
         own = {l for l in own.split('\n') if not l.startswith('fn _Ganyarrayloop')}
+        # The lines the debug information has.
+        table = subprocess.run(['readelf', '--debug-dump=decodedline', self.exe], capture_output=True, text=True, errors='replace').stdout
+        own |= {' '.join(['line'] + f[:2]) for f in map(str.split, table.split('\n')) if len(f) > 2 and f[1].isdigit()}
         return own | tool(['nm', '-D', '--undefined-only'], ' U ') | tool(['readelf', '-d'], 'NEEDED')
 
 def differ(plain, kept, cwd):
@@ -81,6 +85,8 @@ def differ(plain, kept, cwd):
         return f'PARTS -{len(gone)} +{len(new)} {[g[:300] for g in gone[:6]]} {[n[:300] for n in new[:6]]}'
 
 def edited(text, call, added):
+    if call is None:
+        return added + text
     m = re.search(r'^(async )?function main\(\)[^\n]*\{[ \t]*\n', text, re.M)
     if m:
         return text[:m.end()] + f'  {call}\n' + text[m.end():] + added

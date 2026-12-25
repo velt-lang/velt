@@ -1,7 +1,7 @@
 //! The files a kept function's version depends on as a whole: those it has places in that don't move
 //! with its definition.
 
-use velt_common::{FileId, Span};
+use velt_common::FileId;
 
 use crate::lower::record::{Records, Said, Say as _};
 use crate::lower::{work_defs::work_def, Cx, FuncId, Work};
@@ -30,7 +30,7 @@ pub(super) fn files_named(
     };
     let mut files: Vec<FileId> = vec![];
     let mut add = |file: FileId| {
-        if !files.contains(&file) && !locs.is_std(Span::new(file, 0, 0)) {
+        if !files.contains(&file) && locs.text_of(file).is_some() {
             files.push(file);
         }
     };

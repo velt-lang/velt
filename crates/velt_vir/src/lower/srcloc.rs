@@ -53,7 +53,10 @@ pub(super) struct LocMap {
     rooms: Vec<Room>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
-    /// The fingerprint of the text of each file that isn't std's, where questions are recorded.
+    /// Those under the std root ([`Self::fixed`]).
+    fixed: Vec<bool>,
+    /// The fingerprint of the text of each file but those under the std root, where questions are
+    /// recorded.
     texts: Vec<Option<crate::fingerprint::Fingerprint>>,
 }
 
@@ -79,6 +82,7 @@ impl LocMap {
         let mut std_files = vec![];
         let mut shown = vec![];
         let mut texts = vec![];
+        let mut fixed = vec![];
         // The loader names a file a conditional import picks (`#name`, std/imports.velt) by its
         // canonical path, which a std root spelled another way (`crates/x/../../std`, a symlink,
         // another drive-letter case) doesn't prefix, and a file it reaches by a plain import by
@@ -120,9 +124,9 @@ impl LocMap {
             // Code a std generator wrote for a std module (`<generated>/std/…`, veltc's
             // generated modules) is std's too: an error it throws is reported at the user's
             // call, as one thrown in std is.
-            let std = in_std.is_some() || generated_std;
-            std_files.push(std);
-            let own = super::record::RECORDS && !std && !f.is_unread();
+            std_files.push(in_std.is_some() || generated_std);
+            let own = super::record::RECORDS && in_std.is_none();
+            fixed.push(in_std.is_some());
             texts.push(own.then(|| crate::fingerprint::fingerprint(f.text())));
         }
         LocMap {
@@ -132,6 +136,7 @@ impl LocMap {
             unread,
             rooms,
             std_files,
+            fixed,
             texts,
         }
     }
@@ -166,8 +171,15 @@ impl LocMap {
             .unwrap_or(false)
     }
 
-    /// The fingerprint of the text of `file`, which isn't std's: the files of std are the same in
-    /// every program one compiler builds.
+    /// Is `file` under the std root: the same in every program one compiler builds with it? Code
+    /// generated for a std module isn't.
+    pub(super) fn fixed(&self, file: velt_common::FileId) -> bool {
+        self.fixed.get(file.0 as usize) == Some(&true)
+    }
+
+    /// The fingerprint of the text of `file`; `None` for a file under the std root, which is the
+    /// same in every program one compiler builds with it. Code generated for a std module is the
+    /// program's.
     pub(super) fn text_of(
         &self,
         file: velt_common::FileId,
@@ -227,7 +239,7 @@ pub(super) struct DigestFiles(pub(super) Option<Rc<LocMap>>);
 impl velt_sema::Files for DigestFiles {
     fn lines(&self, file: FileId) -> &[u32] {
         // (Std's needn't be found.)
-        let own = self.0.as_ref().filter(|m| !m.is_std(Span::new(file, 0, 0)));
+        let own = self.0.as_ref().filter(|m| !m.fixed(file));
         let lines = own.and_then(|m| m.starts(file.0 as usize));
         lines.unwrap_or_default()
     }
