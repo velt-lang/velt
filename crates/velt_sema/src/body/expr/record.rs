@@ -226,7 +226,7 @@ impl FnCx<'_, '_> {
             return set;
         }
         // A promise stored as the value of a `Record` of promises (`throws::promise_sites`).
-        let pushed = self.site_of_value(&obj).map(|s| (value.span, s));
+        let pushed = self.place_site(&obj).map(|s| (value.span, s));
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, pushed);
         let set = self.record_call_keyed(
             obj,

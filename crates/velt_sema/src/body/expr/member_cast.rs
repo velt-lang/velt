@@ -264,7 +264,17 @@ impl FnCx<'_, '_> {
         // field's type, as TypeScript compares the literal's type with `Product` (TS2352).
         let lit = matches!(arrow.kind, ast::ExprKind::Object(..)).then_some(arrow.span);
         let outer_lit = std::mem::replace(&mut self.asserted_lit, lit);
+        // A literal of functions (`[async () => …] as Load[]`): what they throw goes into the
+        // function types written there, as for a variable of that type (`throws::fn_flows`).
+        let container = matches!(
+            arrow.kind,
+            ast::ExprKind::Object(..) | ast::ExprKind::Array(..)
+        );
+        let target_site = container.then(|| self.set_target(Some(written.span)));
         let inner = self.asserted_operand(expr, hint, want);
+        if let Some(outer) = target_site {
+            self.set_target(outer);
+        }
         // `(o as any).k = v` in a `try` with a `catch`: the variable shared, not moved, as one
         // already dynamic is (`shares_in_catch`): a `try` that moves a variable declared outside
         // it keeps its `catch` from the `TypeError` the write may raise (a frozen object's

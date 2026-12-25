@@ -27,6 +27,10 @@
 // records is listed (`heldIn`): each may have taken away the last thing that could wake it. The
 // end of a run of a shared promise lists its hub, as a wait of its holders would (`after`): its
 // holders, a join's children say, may have waited before it had no waker left.
+//
+// A child that is another task's promise (handed to this one) holds no clone once it can't settle:
+// the poll that finds it so takes the record back (sched_node_await.velt `awaitedIdle`, `idleAway`
+// here), and the join is looked at as that poll ends, the other children as above (#4163).
 
 import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
 import * as all from "./sched_all";
@@ -92,6 +96,17 @@ export function awaits(n: usize, cw: usize): void {
     hide(cw, n);
     m.st(m.ld(cw + all.C_JOIN) + all.J_MAYBE, MAYBE);
   }
+}
+
+/**
+ * The promise that child `c` (record) waits on is another task's and can't settle any more, so the
+ * child's record was taken back from it (sched_node_await.velt `awaitedIdle`, #4163): the child
+ * holds no clone, and its join may be one nothing can wake (marked: `quiet` looks at its poll's
+ * end, `check` finds the child without a clone).
+ */
+@inline("always")
+export function idleAway(c: usize): void {
+  m.st(m.ld(c + all.C_JOIN) + all.J_MAYBE, MAYBE);
 }
 
 /** A started node's flags while it may wake by itself, or is gone or given up. */
@@ -263,6 +278,8 @@ export function check(j: usize, polled: bool): void {
   if (liveClones(j) !== dying) {
     return;
   }
+  // With children on other tasks only (`idleAway`), no promise of the task is listed for its park.
+  const away = dying === 0;
   for (let i: usize = 0; i < n && dying !== 0; i++) {
     const c = all.kid(j, i);
     const n = holderOf(c, m.ld(c + all.C_FUT));
@@ -289,10 +306,14 @@ export function check(j: usize, polled: bool): void {
   all.dropAwaiter(j, a);
   if (outer) {
     after(a);
-  } else if (joined !== 0 && !polled) {
+  } else if (joined !== 0) {
     // A join waits for this one, and lost what could wake it here. (In the middle of its poll its
     // other children may not have been polled yet: its own end looks, `quiet`.)
-    look(joined);
+    if (!polled) {
+      look(joined);
+    }
+  } else if (away && a !== 0) {
+    aw.awaitsAwayIfOwn(a);
   }
 }
 
