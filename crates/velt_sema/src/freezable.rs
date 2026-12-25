@@ -46,8 +46,10 @@ const PEER: &str = "~";
 
 impl Ctx<'_> {
     /// The key of object type `d` that stays the same from round to round (a `DefId` of an
-    /// anonymous type may not): the type as shown, over its type parameters. Two types shown
-    /// the same way share a key, so both are freezable: that only tests more writes.
+    /// anonymous type may not): the type as shown, over its type parameters. What its functions
+    /// throw is left out: it is known only once the throws sets are settled, and a type found
+    /// before would be found again under another key. Two types shown the same way share a key, so
+    /// both are freezable: that only tests more writes.
     pub(crate) fn frozen_key(&mut self, d: DefId) -> Option<String> {
         let n = self.adt(d)?.generics.names.len();
         let args: Vec<TyId> = (0..n as u32).map(|i| self.ty.param(i)).collect();
@@ -55,7 +57,9 @@ impl Ctx<'_> {
         // Over the def's own parameters, shown without the names a function being checked gives
         // its own (`display_params`): the same key in a generic body and after it.
         let names = std::mem::take(&mut self.display_params);
+        self.throws_hidden.set(true);
         let key = self.display(t);
+        self.throws_hidden.set(false);
         self.display_params = names;
         Some(key)
     }
@@ -348,5 +352,40 @@ pub(crate) fn assume(cx: &mut Ctx, assumed: &[String]) {
             }
             cx.objects.frozen_keys.insert(key.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::anon::ShapeField;
+
+    /// The key of `{ load: () => Promise<number, <throws>> }`, a function that throws `throws`.
+    fn key(cx: &mut Ctx, throws: TyId) -> Option<String> {
+        let (f64_, never) = (cx.ty.f64, cx.ty.never);
+        let ret = cx.ty.intern(TyKind::Promise(f64_, throws));
+        let load = cx.ty.intern(TyKind::FnPtr {
+            params: vec![],
+            ret,
+            throws,
+            rest: false,
+        });
+        let t = cx.anon_type_with(&[ShapeField::plain("load", load)], 0);
+        let shown = cx.display(t);
+        assert_eq!(shown.contains("throws"), throws != never, "{shown}");
+        match *cx.ty.kind(t) {
+            TyKind::Adt(d, _) => cx.frozen_key(d),
+            _ => None,
+        }
+    }
+
+    /// A round finds a type again under the same key once it knows what the functions in it throw.
+    #[test]
+    fn a_key_names_nothing_thrown() {
+        let mut cx = Ctx::new(&[], 0);
+        let (never, str_) = (cx.ty.never, cx.ty.str_);
+        let (settled, before) = (key(&mut cx, str_), key(&mut cx, never));
+        assert!(before.is_some());
+        assert_eq!(settled, before);
     }
 }

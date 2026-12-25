@@ -453,6 +453,8 @@ pub(crate) struct Ctx<'m> {
     pub(crate) written_literals: FxHashMap<usize, crate::body::expr::written_literals::Written>,
     /// How many types the message being written shows so far (`display.rs`).
     pub types_shown: std::cell::Cell<u32>,
+    /// Leave out what functions throw where a type is written (`Ctx::frozen_key`).
+    pub throws_hidden: std::cell::Cell<bool>,
     /// The adapters converting generic interface values to `unknown` type arguments
     /// (`body/expr/iface_adapt.rs`), made on first use.
     pub iface_adapters: FxHashMap<

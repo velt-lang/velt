@@ -186,7 +186,9 @@ impl Ctx<'_> {
             TyKind::Option(t, n) => format!("{}{}", self.display_in(*t, names), n.suffix()),
             TyKind::Result(a, b) => with_args(self, "Result", &[*a, *b]),
             // A variable is shown as written: nothing (`throws::vars`).
-            TyKind::Promise(t, e) if *e == self.ty.never || self.only_err_vars(*e) => {
+            TyKind::Promise(t, e)
+                if *e == self.ty.never || self.throws_hidden.get() || self.only_err_vars(*e) =>
+            {
                 with_args(self, "Promise", &[*t])
             }
             TyKind::Promise(t, e) => with_args(self, "Promise", &[*t, *e]),
@@ -218,7 +220,7 @@ impl Ctx<'_> {
                     };
                     return format!("({}) => {ret}", ps.join(", "));
                 }
-                let th = if *throws == self.ty.never {
+                let th = if *throws == self.ty.never || self.throws_hidden.get() {
                     String::new()
                 } else {
                     format!(" throws {}", self.display_in(*throws, names))

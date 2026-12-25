@@ -210,6 +210,10 @@ fn run_from<'m>(
                 // Types whose values may be frozen at run time, known once every body was
                 // checked (`crate::freezable`): their writes are checked against the mark.
                 stop_fills(&cx, object_views, &mut assumed.borrow_mut());
+                // So is what only the passes after the bodies' check reached.
+                if error_count(&cx) == 0 {
+                    body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut());
+                }
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
             } else if crate::object_copies::record_views::grown(
