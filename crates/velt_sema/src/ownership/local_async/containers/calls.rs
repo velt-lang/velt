@@ -349,7 +349,10 @@ fn shaped_literal(cx: &Ctx, f: DefId) -> bool {
 }
 
 /// The type and the name of std's method `f`.
-fn std_method<'a>(cx: &'a Ctx<'_>, f: DefId) -> Option<(&'a str, &'a str)> {
+pub(in crate::ownership::local_async) fn std_method<'a>(
+    cx: &'a Ctx<'_>,
+    f: DefId,
+) -> Option<(&'a str, &'a str)> {
     let info = cx.try_fn(f)?;
     if !cx.scopes[info.module].is_std {
         return None;

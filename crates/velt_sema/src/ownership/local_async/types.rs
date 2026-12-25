@@ -563,7 +563,8 @@ pub(super) fn may_be(cx: &Ctx, lit: TyId, f: TyId) -> bool {
     }
 }
 
-fn same_shape(cx: &Ctx, a: TyId, b: TyId, depth: u32) -> bool {
+/// Are `a` and `b` one type, a type parameter standing for any?
+pub(super) fn same_shape(cx: &Ctx, a: TyId, b: TyId, depth: u32) -> bool {
     if a == b || depth > 16 {
         return true;
     }

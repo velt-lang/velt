@@ -33,6 +33,7 @@ mod fn_fields;
 mod intrinsic;
 mod spawned;
 mod untyped;
+mod viewed;
 mod wire;
 
 use super::call_sites::{Held, Indirect};
@@ -42,6 +43,7 @@ pub(super) use dynamic::{inspects_only, DynConv};
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
 pub(super) use fn_fields::{finish as finish_fn_fields, fn_field_key, FnFields};
 pub(super) use untyped::UntypedCall;
+pub(super) use viewed::finish as finish_viewed;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Node {
@@ -64,6 +66,8 @@ pub(super) enum Node {
     FnField(u32),
     /// The value stored in a member of an `any`, entry `0` of `Graph::any_stores`.
     AnyStore(u32),
+    /// The value stored in a member of a value of a record or object type, numbered `0` (`viewed`).
+    TypedStore(u32),
     /// The module constant or variable `def`, of a dynamic type.
     Global(DefId),
     /// Local `1` of a block in the initializer of module constant `0`.
@@ -163,6 +167,8 @@ pub(super) struct Graph {
     pub std_fields: FxHashMap<(DefId, u32), bool>,
     /// The stores in a member of an `any` (`x.key = v`).
     pub any_stores: Vec<AnyStore>,
+    /// Those in a member of a value of a record or object type, until the walk is done (`viewed`).
+    pub typed_stores: Vec<viewed::TypedStore>,
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
     /// the graph can't trace flow in (`fields::Walk::trace`)?
     pub opaque: Vec<bool>,

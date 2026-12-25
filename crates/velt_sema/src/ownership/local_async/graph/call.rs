@@ -38,7 +38,8 @@ impl Walk<'_, '_> {
                 }
                 self.callbacks(*g, args);
                 let direct = matches!(&self.cx.defs[g.0 as usize], Some(Def::Fn(gf)) if gf.params.len() >= args.len());
-                self.pass_to_params(Some(*g), args, e.span);
+                let stored = self.record_store(*g, args);
+                self.pass_args(Some(*g), args, e.span, stored);
                 *self.g.held.direct.entry(*g).or_insert(true) &= direct;
                 if direct {
                     let n = self.ret_node(*g);
@@ -134,6 +135,18 @@ impl Walk<'_, '_> {
     /// parameter is `this`) flow into its parameters; anything else they are passed to is
     /// treated as storing them.
     pub(super) fn pass_to_params(&mut self, callee: Option<DefId>, args: &[Expr], span: Span) {
+        self.pass_args(callee, args, span, None);
+    }
+
+    /// [`Self::pass_to_params`], with an argument that has a node of its own on the way
+    /// (`through`: its number and the node).
+    fn pass_args(
+        &mut self,
+        callee: Option<DefId>,
+        args: &[Expr],
+        span: Span,
+        through: Option<(usize, usize)>,
+    ) {
         let params: Option<Vec<LocalId>> = callee.and_then(|g| match &self.cx.defs[g.0 as usize] {
             Some(Def::Fn(gf)) if gf.params.len() >= args.len() => {
                 let skip = gf.params.len() - args.len();
@@ -150,10 +163,17 @@ impl Walk<'_, '_> {
         let Some(Def::Fn(gf)) = &self.cx.defs[g.0 as usize] else {
             return;
         };
-        for (a, l) in args.iter().zip(params) {
+        for (i, (a, l)) in args.iter().zip(params).enumerate() {
             let ty = gf.body.locals[l.0 as usize].ty;
             let n = self.g.node(Node::Local(g, l), ty);
-            self.value(a, To::Node(n, Some((span, self.library))));
+            let to = To::Node(n, Some((span, self.library)));
+            match through {
+                Some((k, own)) if k == i => {
+                    self.value(a, To::Node(own, None));
+                    self.connect(own, to);
+                }
+                _ => self.value(a, to),
+            }
         }
     }
 }

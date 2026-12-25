@@ -403,6 +403,11 @@ impl Walk<'_, '_> {
             }
             _ => None,
         };
+        let dynamic = types::is_dynamic(self.cx, place.ty);
+        let node = match dynamic {
+            true => node,
+            false => self.field_store(place, value, node),
+        };
         self.store_in(node, value);
     }
 

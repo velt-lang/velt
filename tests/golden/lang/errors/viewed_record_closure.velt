@@ -1,0 +1,47 @@
+// A closure that changes what it captured stays on its task. One stored through a record or an object
+// type that an object is seen as may be in a field of type `unknown` of that object, and crosses with
+// it: as a member written by its name or by a key made at run time, through a variable, a parameter
+// or a generic function, or by `Object.assign`.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+class Tool {
+  n = 0;
+}
+
+type Undo = { undo: () => number };
+type Seen = { data: Undo };
+
+class Held {
+  data: unknown = null;
+}
+
+function put(r: Record<string, Undo>, u: Undo): void {
+  r["data"] = u;
+}
+
+function store<V>(x: unknown, v: V): void {
+  (x as Record<string, V>)["data"] = v;
+}
+
+async function written(t: Tool, key: string): Promise<Held> {
+  await null;
+  const e = new Held();
+  (e as unknown as { [k: string]: Undo })["data"] = { undo: () => (t.n += 1) };
+  const r = e as unknown as Record<string, Undo>;
+  r[key] = { undo: () => (t.n += 2) };
+  put(r, { undo: () => (t.n += 3) });
+  store<Undo>(e, { undo: () => (t.n += 4) });
+  (e as unknown as Seen).data = { undo: () => (t.n += 5) };
+  Object.assign(r, { data: { undo: () => (t.n += 6) } });
+  return e;
+}
+
+const tool = new Tool();
+const pending = written(tool, "da" + "ta");
+const got = await workers.spawnOn(0, async (x) => {
+  const e = await pending;
+  return (e.data as Undo).undo();
+});
+console.log(got, tool.n);

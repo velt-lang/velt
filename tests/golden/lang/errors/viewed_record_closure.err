@@ -1,0 +1,6 @@
+viewed_record_closure.velt:31:68: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_record_closure.velt:33:27: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_record_closure.velt:34:25: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_record_closure.velt:35:33: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_record_closure.velt:36:48: error: this closure modifies captured `t`, so it must stay on the task that created it
+viewed_record_closure.velt:37:43: error: this closure modifies captured `t`, so it must stay on the task that created it

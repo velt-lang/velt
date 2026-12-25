@@ -162,6 +162,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let mut g = graph::build(cx);
     // The classes below each class, for the heap rule's walk of crossing types.
     let below = types::subclass_map(cx);
+    graph::finish_viewed(cx, &mut g);
     graph::finish_fn_fields(cx, &mut g, &below);
     let g = g;
     let mut p = Propagation::new(cx, &g);
