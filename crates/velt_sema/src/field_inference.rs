@@ -174,7 +174,7 @@ pub(crate) fn field_type<'m>(
         .and_then(|k| cx.read_kept(k, module))
     {
         // A function field may be assigned a closure that throws, as a `let` without a type.
-        return cx.untyped_let_site(t, f.ty.span, module);
+        return cx.untyped_field_site(t, f.ty.span, module);
     }
     cx.field_inference.pending.push(Pending { class, field: f });
     cx.ty.error

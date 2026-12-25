@@ -561,6 +561,44 @@ impl Ctx<'_> {
         s
     }
 
+    /// The type of a field at `span` in module `module` without a type of its own, whose initializer
+    /// is a function of type `t`: where that throws already, [`Ctx::untyped_let_site`] keeps it as
+    /// it is. The initializer was checked before anything was known of calls through `any`: in a
+    /// program where they throw the type is a site, which takes their `any` too (`readonly get =
+    /// retry(load)`, where `retry` gives back a wrapper of `load`, #6841).
+    pub(crate) fn untyped_field_site(&mut self, t: TyId, span: Span, module: usize) -> TyId {
+        let s = self.untyped_let_site(t, span, module);
+        let TyKind::FnPtr {
+            params,
+            mut ret,
+            mut throws,
+            rest,
+        } = self.ty.kind(s).clone()
+        else {
+            return s;
+        };
+        let rejects = self.rejection_error(ret);
+        let own = rejects.unwrap_or(throws);
+        if s != t || own == self.ty.never || !self.any_calls_flagged() {
+            return s;
+        }
+        if let Some(err) = self.site_error(span, module) {
+            let all = self.join_errors(Some(own), Some(err)).unwrap_or(err);
+            match rejects {
+                Some(_) => ret = self.with_rejection_error(ret, all),
+                None => throws = all,
+            }
+        }
+        let s = self.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        });
+        self.record_fn_site(span, module, s);
+        s
+    }
+
     /// The error-set variable of the site at `span` in module `module` (`None` outside user
     /// modules).
     pub(super) fn site_var(&mut self, span: Span, module: usize) -> Option<TyId> {
