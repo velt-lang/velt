@@ -353,6 +353,7 @@ mod undefined_array;
 mod undefined_union;
 mod unset_reads;
 mod upcast;
+mod view_fields;
 mod view_options;
 mod view_table;
 mod view_unswitch;

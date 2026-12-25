@@ -1,0 +1,15 @@
+one012 3 a -1 1
+one012 1
+two012 6 b/c 22 2
+two012 2
+three012 9  -1 3
+three012 3
+four012 12 d -1 4
+four012 4
+five012 15 e -1 5
+five012 5
+six012 18 f -1 6
+six012 6
+2 two012 new renamed 40
+1 four012 new renamed 40
+point012 21 p -1 7 point012

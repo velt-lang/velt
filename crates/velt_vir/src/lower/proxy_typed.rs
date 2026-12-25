@@ -380,7 +380,9 @@ impl FnLower<'_, '_> {
                 if name.starts_with('#') {
                     return lw.proxy_private(&name);
                 }
-                let read = lw.view_length_read(&u, bty, (&name, fty), &Place::local(val));
+                let (field, out) = ((&*name, fty), Place::local(val));
+                let read = (lw.view_length_read(&u, bty, field, &out))
+                    .or_else(|| lw.view_field_read(&u, bty, field, &out));
                 lw.view_member_error(&u, &name, false);
                 // The trap's error routed as a call's (proxy_routed.rs), or ending the process.
                 let dest = Place::local(slot.unwrap_or(val));
