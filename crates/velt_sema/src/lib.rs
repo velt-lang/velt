@@ -152,6 +152,7 @@ mod kept;
 mod kept_const_reads;
 mod kept_consts;
 mod kept_reload;
+mod kept_scans;
 mod key_groups;
 mod known;
 mod known_locks;
