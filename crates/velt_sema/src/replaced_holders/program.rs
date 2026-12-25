@@ -84,6 +84,68 @@ fn inner(cx: &Ctx, t: TyId) -> Vec<TyId> {
     out
 }
 
+/// A function that may run, with the type arguments it runs with (`None`: not known).
+type Run = (DefId, Option<Vec<TyId>>);
+
+/// What a search has come to beside the functions it ran.
+#[derive(Default)]
+struct Come {
+    /// It called a function value: any function used as one may run.
+    values: bool,
+    /// The methods it called by name (`None`: any).
+    names: FxHashSet<Option<String>>,
+    /// It resumed a generator.
+    resumed: bool,
+    /// The types it asked for their hooks.
+    hooks: Hooks,
+}
+
+/// Several functions as one: whether running them may replace an object is whether what they do
+/// together may ([`Program::hits`] asks each effect by itself).
+#[derive(Default)]
+struct Together {
+    /// Their effects, those of a type the function gets as an argument with that type.
+    fx: Effects,
+    ran: FxHashSet<Run>,
+    /// More than [`MAX_VISITS`]: not all of them.
+    cut: bool,
+}
+
+impl Together {
+    fn add(&mut self, cx: &mut Ctx, fx: &Effects, frame: &Option<Vec<TyId>>) {
+        self.fx.assigns.extend(&fx.assigns);
+        self.fx.fields.extend(&fx.fields);
+        self.fx.loose.extend(&fx.loose);
+        for (from, to) in [
+            (&fx.moved, &mut self.fx.moved),
+            (&fx.generic, &mut self.fx.generic),
+        ] {
+            to.extend(from.iter().map(|&t| match frame {
+                Some(args) => cx.subst(t, args),
+                None => t,
+            }));
+        }
+    }
+
+    /// The same without what it holds twice.
+    fn done(mut self) -> Together {
+        for ts in [&mut self.fx.moved, &mut self.fx.generic] {
+            ts.sort_unstable_by_key(|t| t.0);
+            ts.dedup();
+        }
+        self
+    }
+}
+
+/// What [`Program::may_assign`] works out once for all it is asked about.
+#[derive(Default)]
+pub(super) struct Shared {
+    /// What the functions used as values run, and all they call.
+    values: std::cell::OnceCell<Together>,
+    /// Every function.
+    all: std::cell::OnceCell<Together>,
+}
+
 /// Every function's effects, and the functions that may run through a function value or a
 /// method call.
 pub(super) struct Program {
@@ -99,8 +161,21 @@ pub(super) struct Program {
     pub(super) shared: FxHashSet<TyId>,
     /// The code that runs without a call ([`Implicit`]).
     pub(super) im: Implicit,
+    /// What a type parameter or a function value may reach ([`Implicit::open`]), once asked for.
+    pub(super) open: std::cell::OnceCell<Reach>,
+    /// What it works out once for all searches ([`Program::may_assign`]).
+    pub(super) once: Shared,
     /// How deep each type asked about is nested ([`Program::nesting`]).
     pub(super) nesting: std::cell::RefCell<FxHashMap<TyId, u32>>,
+}
+
+/// What one search ([`Program::may_assign`]) asked for the hooks of ([`Program::hooks_of`]): the
+/// types, with whether of a drop, and whether of all that a type parameter may be (of glue, of a
+/// drop).
+#[derive(Default)]
+struct Hooks {
+    types: FxHashSet<(TyId, bool)>,
+    open: [bool; 2],
 }
 
 impl Program {
@@ -165,74 +240,164 @@ impl Program {
             return May::No;
         }
         if rhs.anything {
-            let mut all = std::iter::once(rhs).chain(self.fns.iter().flatten());
-            return match all.any(|fx| self.hits(cx, fx, &None, tys)) {
+            let all = self.once.all.get_or_init(|| {
+                let mut all = Together::default();
+                (self.fns.iter().flatten()).for_each(|fx| all.add(cx, fx, &None));
+                all.done()
+            });
+            return match self.hits(cx, rhs, &None, tys) || self.hits(cx, &all.fx, &None, tys) {
                 true => May::Yes,
                 false => May::No,
             };
         }
-        let mut seen: FxHashSet<(DefId, Option<Vec<TyId>>)> = FxHashSet::default();
+        // Where the limit is reached, what is found depends on the order: one search, on its own.
+        (self.search(cx, rhs, tys, true))
+            .or_else(|| self.search(cx, rhs, tys, false))
+            .unwrap_or(May::Unknown)
+    }
+
+    /// [`Program::may_assign`] in what the right-hand side runs; `None` past [`MAX_VISITS`].
+    /// `share`: what any function value runs is searched once for all right-hand sides.
+    fn search(&self, cx: &mut Ctx, rhs: &Effects, tys: &[Layer], share: bool) -> Option<May> {
+        let mut seen: FxHashSet<Run> = FxHashSet::default();
         let mut work: Vec<(&Effects, Option<Vec<TyId>>)> = vec![(rhs, None)];
-        let mut values = false;
-        let mut names: FxHashSet<Option<String>> = FxHashSet::default();
-        let (mut resumed, mut open): (bool, Option<Reach>) = (false, None);
+        let mut come = Come::default();
+        let mut known: Option<&Together> = None;
         while let Some((fx, frame)) = work.pop() {
+            crate::check_work::add_replacing_visits(1);
             if self.hits(cx, fx, &frame, tys) {
-                return May::Yes;
+                return Some(May::Yes);
             }
-            let mut next: Vec<(DefId, Option<Vec<TyId>>)> = Vec::new();
-            // The hooks glue and drops call, and the generator bodies a resume runs.
-            for (set, dispose) in [(&fx.drops, true), (&fx.glue, false)] {
-                for &t in set {
-                    let args = self.type_args_all(cx);
-                    let r = self.im.resolve(cx, t, &frame, args, &mut open);
-                    next.extend(self.im.hooks_of(&r, dispose).into_iter().map(|d| (d, None)));
+            let calls_values = fx.indirect && !come.values;
+            let mut next = self.next(cx, fx, &frame, &mut come);
+            if calls_values && share {
+                let values = self.once.values.get_or_init(|| self.run_by_values(cx));
+                if values.cut {
+                    return None;
                 }
-            }
-            if fx.resumes && !resumed {
-                resumed = true;
-                next.extend(self.im.generators.iter().map(|d| (*d, None)));
-            }
-            for (d, f) in &fx.calls {
-                let f = match f {
-                    Frame::Inherit => frame.clone(),
-                    Frame::Known(args) => {
-                        let args = match &frame {
-                            Some(outer) => args.iter().map(|a| cx.subst(*a, outer)).collect(),
-                            None => args.clone(),
-                        };
-                        Some(self.bounded(cx, args))
-                    }
-                    Frame::Unknown => None,
-                };
-                next.push((*d, f));
-            }
-            if fx.indirect && !values {
-                values = true;
+                if self.hits(cx, &values.fx, &None, tys) {
+                    return Some(May::Yes);
+                }
+                seen.retain(|run| !values.ran.contains(run));
+                known = Some(values);
+            } else if calls_values {
                 next.extend(self.values.iter().map(|d| (*d, None)));
             }
-            for m in &fx.methods {
-                if names.contains(&None) || !names.insert(m.clone()) {
+            for run in next {
+                if seen.len() + known.map_or(0, |k| k.ran.len()) >= MAX_VISITS {
+                    return None;
+                }
+                if known.is_some_and(|k| k.ran.contains(&run)) {
                     continue;
                 }
-                let of = self
-                    .methods
-                    .iter()
-                    .filter(|(n, _)| m.as_ref().is_none_or(|m| m == n));
-                next.extend(of.map(|(_, d)| (*d, None)));
-            }
-            for (d, f) in next {
-                if seen.len() >= MAX_VISITS {
-                    return May::Unknown;
-                }
-                if let Some(Some(callee)) = self.fns.get(d.0 as usize) {
-                    if seen.insert((d, f.clone())) {
-                        work.push((callee, f));
+                if let Some(Some(callee)) = self.fns.get(run.0 .0 as usize) {
+                    if seen.insert(run.clone()) {
+                        work.push((callee, run.1));
                     }
                 }
             }
         }
-        May::No
+        Some(May::No)
+    }
+
+    /// What may run once a function value is called: every function used as one, and all they
+    /// call.
+    fn run_by_values(&self, cx: &mut Ctx) -> Together {
+        let mut all = Together::default();
+        let mut come = Come {
+            values: true,
+            ..Come::default()
+        };
+        let mut next: Vec<Run> = self.values.iter().map(|d| (*d, None)).collect();
+        while let Some(run) = next.pop() {
+            let Some(Some(fx)) = self.fns.get(run.0 .0 as usize) else {
+                continue;
+            };
+            if all.ran.contains(&run) {
+                continue;
+            }
+            if all.ran.len() >= MAX_VISITS {
+                all.cut = true;
+                break;
+            }
+            crate::check_work::add_replacing_visits(1);
+            all.add(cx, fx, &run.1);
+            next.extend(self.next(cx, fx, &run.1, &mut come));
+            all.ran.insert(run);
+        }
+        all.done()
+    }
+
+    /// The functions that running `fx` with type arguments `frame` runs, but for those used as
+    /// values ([`Program::run_by_values`]) and those `come` had already.
+    fn next(
+        &self,
+        cx: &mut Ctx,
+        fx: &Effects,
+        frame: &Option<Vec<TyId>>,
+        come: &mut Come,
+    ) -> Vec<Run> {
+        let mut next: Vec<Run> = Vec::new();
+        // The hooks glue and drops call, and the generator bodies a resume runs.
+        for (set, dispose) in [(&fx.drops, true), (&fx.glue, false)] {
+            for &t in set {
+                let found = self.hooks_of(cx, (t, dispose), frame, &mut come.hooks);
+                next.extend(found.into_iter().map(|d| (d, None)));
+            }
+        }
+        if fx.resumes && !come.resumed {
+            come.resumed = true;
+            next.extend(self.im.generators.iter().map(|d| (*d, None)));
+        }
+        for (d, f) in &fx.calls {
+            let f = match f {
+                Frame::Inherit => frame.clone(),
+                Frame::Known(args) => {
+                    let args = match frame {
+                        Some(outer) => args.iter().map(|a| cx.subst(*a, outer)).collect(),
+                        None => args.clone(),
+                    };
+                    Some(self.bounded(cx, args))
+                }
+                Frame::Unknown => None,
+            };
+            next.push((*d, f));
+        }
+        come.values |= fx.indirect;
+        for m in &fx.methods {
+            if come.names.contains(&None) || !come.names.insert(m.clone()) {
+                continue;
+            }
+            let of = (self.methods.iter()).filter(|(n, _)| m.as_ref().is_none_or(|m| m == n));
+            next.extend(of.map(|(_, d)| (*d, None)));
+        }
+        next
+    }
+
+    /// The hooks a value of type `t` may run in a function run with type arguments `frame`, but
+    /// for those `asked` gave already: each runs whatever it may run once per search.
+    fn hooks_of(
+        &self,
+        cx: &mut Ctx,
+        (t, dispose): (TyId, bool),
+        frame: &Option<Vec<TyId>>,
+        asked: &mut Hooks,
+    ) -> Vec<DefId> {
+        let t = match frame {
+            Some(f) if !f.is_empty() => cx.subst(t, f),
+            _ => t,
+        };
+        if !asked.types.insert((t, dispose)) {
+            return vec![];
+        }
+        let r = self.im.reach(cx, t);
+        let mut out = self.im.hooks_of(&r, dispose);
+        // A type parameter or a function value: of every type it may stand for or capture.
+        if self.im.is_open(&r) && !std::mem::replace(&mut asked.open[dispose as usize], true) {
+            let all = (self.open).get_or_init(|| self.im.open(cx, self.type_args_all(cx)));
+            out.extend(self.im.hooks_of(all, dispose));
+        }
+        out
     }
 
     /// Every type the program passes as a type argument ([`type_args_closure`]).

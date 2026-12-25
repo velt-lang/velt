@@ -128,6 +128,12 @@ impl LibFunction {
         }
     }
 
+    pub(crate) fn of_name(name: &str) -> Option<LibFunction> {
+        [LibFunction::Fmod, LibFunction::Fmodf]
+            .into_iter()
+            .find(|lib| lib.name() == name)
+    }
+
     /// Its parameters' and result's type.
     pub(crate) fn ty(self) -> velt_vir::vir::Ty {
         match self {

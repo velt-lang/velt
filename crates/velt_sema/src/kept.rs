@@ -36,7 +36,8 @@ use crate::generated::Slots;
 use crate::hir::DefId;
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
-    code_at, find_code, others_stay, same_nested_items, same_source, signature, Code,
+    code_at, find_code, others_stay, same_nested_items, same_signature, same_source, signature,
+    Code,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -311,6 +312,7 @@ impl PendingKept {
             owned: self.owned,
             checked: self.checked,
             load_said: vec![],
+            std_files: vec![],
             c: CRead::default(),
         })
     }
@@ -332,6 +334,10 @@ pub struct KeptCheck {
     /// What the load of the program's files reported (warnings), before the check: the driver's to
     /// set, for a reload that reads only the edited files.
     pub load_said: velt_common::Diagnostics,
+    /// Every file of std's that was read for the check, also for a round before the last, which may
+    /// use modules the last one doesn't (they are in no module of the context's): the driver's to
+    /// set, for a reload to tell them from the program's own.
+    pub std_files: Vec<velt_common::FileId>,
     c: CRead,
 }
 
@@ -730,8 +736,12 @@ fn check_again(
             false => crate::body::ensure_body(cx, d),
         }
     }
+    crate::body::recheck::put_back(cx);
+    if let Some(why) = crate::body::recheck::made_otherwise(cx) {
+        return Err(why);
+    }
     for (d, sig) in before {
-        if signature(cx, d) != sig {
+        if !same_signature(cx, d, &sig) {
             return Err(format!(
                 "the edit changes what other code sees of `{}`: its type, what it returns or throws",
                 name(cx, d)

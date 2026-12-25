@@ -242,7 +242,7 @@ fn large_constant(term: &Terminator) -> bool {
     matches!(
         term,
         Terminator::Call { args, .. }
-            if matches!(args.first(), Some(Operand::Const(Const::Int(n), _)) if *n > LARGE)
+            if matches!(args.first(), Some(Operand::Const(Const::Int(n), _)) if n.get() > LARGE)
     )
 }
 

@@ -8,6 +8,7 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower, ScopeKind};
+use crate::lower::record::Overview;
 use crate::vir::{self, BinOp, Local, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 const STR: Ty = Ty::Agg(STR_AGG);
@@ -23,13 +24,13 @@ impl Cx<'_> {
     /// built without the real prelude, as in unit tests) the first type named `JsonError`. A
     /// user's own class of that name is never it.
     pub(super) fn json_error_def(&self) -> Option<hir::DefId> {
-        crate::lower::record::answer("json_error", (), || self.find_json_error_def())
+        crate::lower::record::answer("json_error", (), |o| self.find_json_error_def(o))
     }
 
-    fn find_json_error_def(&self) -> Option<hir::DefId> {
+    fn find_json_error_def(&self, o: Overview<'_>) -> Option<hir::DefId> {
         let named = |f: &dyn Fn(&str) -> bool| {
             self.hir
-                .all_defs()
+                .all_defs(o)
                 .iter()
                 .position(|d| matches!(d, hir::Def::Adt(a) if f(&a.name)))
         };
@@ -37,7 +38,7 @@ impl Cx<'_> {
             .or_else(|| {
                 if self
                     .hir
-                    .all_defs()
+                    .all_defs(o)
                     .iter()
                     .any(|d| matches!(d, hir::Def::Adt(a) if a.name.starts_with(velt_common::std_dir!(prelude))))
                 {
@@ -65,14 +66,14 @@ impl Cx<'_> {
 
     /// The std function with the qualified name `full` (velt/encoding/json's Velt code).
     pub(in crate::lower) fn json_std_fn(&self, full: &str) -> DefId {
-        crate::lower::record::answer("std_fn", full, || self.find_json_std_fn(full))
+        crate::lower::record::answer("std_fn", full, |o| self.find_json_std_fn(full, o))
     }
 
-    fn find_json_std_fn(&self, full: &str) -> DefId {
+    fn find_json_std_fn(&self, full: &str, o: Overview<'_>) -> DefId {
         let hir = self.hir;
         let fns = self.std_fns.get_or_init(|| {
             let mut fns = FxHashMap::default();
-            for (i, d) in hir.all_defs().iter().enumerate() {
+            for (i, d) in hir.all_defs(o).iter().enumerate() {
                 if let hir::Def::Fn(f) = d {
                     if f.name
                         .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
@@ -135,12 +136,7 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn class_method(&mut self, class: DefId, name: &str) -> DefId {
         let owner = self.cx.adt_def(class).name.clone();
         let full = format!("{owner}.{name}");
-        let found = self.cx.hir.all_defs().iter().position(|d| match d {
-            hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-            _ => false,
-        });
-        let i = found.unwrap_or_else(|| ice(format_args!("no method `{full}`")));
-        DefId(i as u32)
+        (self.cx.method_named(&full)).unwrap_or_else(|| ice(format_args!("no method `{full}`")))
     }
 
     /// The order in which to walk the entries of the record at `place` (of the prelude `Record`

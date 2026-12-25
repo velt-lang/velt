@@ -284,6 +284,8 @@ pub(crate) struct Node {
     pub(super) id: u32,
     /// How long the lists of the check around it were.
     pub(super) at: Lens,
+    /// How many definitions there were when its check started, and when it ended.
+    pub(super) defs: (usize, usize),
     /// It read something whose type was not known yet (`recheck::read_open`).
     pub(super) open: bool,
     pub(super) lists: Lists,
@@ -322,6 +324,7 @@ impl Node {
             of: self.of.clone(),
             id: self.id,
             at: self.at,
+            defs: self.defs,
             open: self.open,
             lists: Lists::default(),
             children: self.children.iter().map(Node::bare).collect(),

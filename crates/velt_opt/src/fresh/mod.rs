@@ -138,7 +138,7 @@ struct Walk<'a, O> {
 
 fn constant(op: &Operand) -> Option<i128> {
     match op {
-        Operand::Const(Const::Int(v), _) => Some(*v),
+        Operand::Const(Const::Int(v), _) => Some(v.get()),
         _ => None,
     }
 }
@@ -191,7 +191,7 @@ impl<O: Observer> Walk<'_, O> {
             return None;
         };
         let tracked = |x: &Operand| matches!(x, Operand::Copy(p) if p.proj.is_empty() && self.offset(p.local).is_some());
-        let null = |x: &Operand| matches!(x, Operand::Const(Const::Int(0), Ty::Ptr));
+        let null = |x: &Operand| matches!(x, Operand::Const(Const::ZERO, Ty::Ptr));
         ((tracked(a) && null(b)) || (null(a) && tracked(b))).then_some(*op == BinOp::Ne)
     }
 

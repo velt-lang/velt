@@ -36,6 +36,10 @@ pub(crate) struct RecState {
     pub(super) frames: u32,
     /// How many tries are being checked whose bodies are kept (`Mark::rollback_keeping_bodies`).
     pub keeping_tries: u32,
+    /// The definitions literals of bodies checked again are made in (`made_again.rs`).
+    pub(super) again: super::made_again::MadeAgain,
+    /// Where their additions stood (`recheck_places.rs`).
+    pub(super) places: super::recheck::ListPlaces,
 }
 
 /// The first use of a function before its return type is known (preferring one in a `return`

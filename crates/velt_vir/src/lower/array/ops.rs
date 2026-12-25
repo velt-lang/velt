@@ -463,7 +463,7 @@ impl FnLower<'_, '_> {
         let (is, ts) = (self.expr(s), self.vty(s.ty));
         let is = self.freeze(is, s.ty);
         let (nv, nt) = (self.expr(n), self.vty(n.ty));
-        if !bytes && matches!(nv, Operand::Const(vir::Const::Int(1), _)) {
+        if !bytes && matches!(nv, Operand::Const(vir::Const::ONE, _)) {
             let pd = self.elem_place_checked(&darr, dty, id, td);
             let ps = self.elem_place_checked(&sarr, sty, is, ts);
             self.assign(pd, Rvalue::Use(Operand::Copy(ps)));

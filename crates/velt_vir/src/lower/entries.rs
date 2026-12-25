@@ -11,7 +11,7 @@ pub const PREFIX: &str = "velt_obj_";
 impl Cx<'_> {
     /// Queues every function that can be an entry (`LowerOptions::entries`).
     pub(super) fn seed_entries(&mut self) {
-        let entries: Vec<DefId> = (0..self.hir.all_defs().len() as u32)
+        let entries: Vec<DefId> = (0..self.hir.all_defs(super::record::between()).len() as u32)
             .map(DefId)
             .filter(|&d| self.hir.is_object_entry(d))
             .collect();

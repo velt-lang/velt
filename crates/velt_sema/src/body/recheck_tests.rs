@@ -38,6 +38,7 @@ fn node(d: u32, from: usize, own: &[u32], children: Vec<Node>) -> Node {
         of: Of::Body(DefId(d), Checked::default()),
         id: d,
         at: at(from),
+        defs: (0, 0),
         open: false,
         lists: closures(own),
         children,

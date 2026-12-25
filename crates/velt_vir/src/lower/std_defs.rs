@@ -27,6 +27,7 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::whole::Whole;
 use super::{ice, Cx};
+use crate::lower::record::Overview;
 
 /// std's definitions by qualified name, and the modules they come from.
 #[derive(Default)]
@@ -89,11 +90,11 @@ fn cause_holders(hir: Whole<'_>, defs: &StdDefs<'_>) -> Option<(DefId, Option<De
 }
 
 impl<'h> Cx<'h> {
-    fn std_defs(&self) -> &StdDefs<'h> {
+    fn std_defs(&self, o: Overview<'_>) -> &StdDefs<'h> {
         let hir: Whole<'h> = self.hir;
         self.prelude_defs.get_or_init(|| {
             let mut defs = StdDefs::default();
-            for (i, d) in hir.all_defs().iter().enumerate() {
+            for (i, d) in hir.all_defs(o).iter().enumerate() {
                 let name = match d {
                     hir::Def::Fn(f) => f.name.as_str(),
                     hir::Def::Adt(a) if !a.absent => a.name.as_str(),
@@ -126,8 +127,8 @@ impl<'h> Cx<'h> {
     /// an error keeps of it, or the options its constructor takes? Nothing the program makes is in
     /// a value of it, so it refers to no object and runs no code when it goes.
     pub(super) fn no_cause(&self, d: DefId) -> bool {
-        crate::lower::record::answer("no_cause", d, || {
-            let holders = self.std_defs().no_cause;
+        crate::lower::record::answer("no_cause", d, |o| {
+            let holders = self.std_defs(o).no_cause;
             holders.is_some_and(|(extras, options)| extras == d || options == Some(d))
         })
     }
@@ -138,9 +139,13 @@ impl<'h> Cx<'h> {
         let TyKind::Adt(d, _) = self.raw_kind(t) else {
             return false;
         };
-        let d = *d;
-        crate::lower::record::answer("never_made", d, || {
-            let holders = self.std_defs().no_cause;
+        self.never_made_def(*d)
+    }
+
+    /// [`Self::never_made`] of the type `d` defines.
+    pub(super) fn never_made_def(&self, d: DefId) -> bool {
+        crate::lower::record::answer("never_made", d, |o| {
+            let holders = self.std_defs(o).no_cause;
             holders.is_some_and(|(_, options)| options == Some(d))
         })
     }
@@ -149,21 +154,61 @@ impl<'h> Cx<'h> {
     /// if the program has one. Lowering asks for a hook through [`Self::std_hook`],
     /// [`Self::std_hook_if_loaded`] or [`Self::std_hook_live`], which say what its absence means.
     pub(in crate::lower) fn prelude_def(&self, name: &str) -> Option<DefId> {
-        crate::lower::record::answer("std_def", name, || self.find_prelude_def(name))
+        crate::lower::record::answer("std_def", name, |o| self.find_prelude_def(name, o))
     }
 
-    fn find_prelude_def(&self, name: &str) -> Option<DefId> {
-        self.std_defs().by_name.get(name).copied()
+    fn find_prelude_def(&self, name: &str, o: Overview<'_>) -> Option<DefId> {
+        self.std_defs(o).by_name.get(name).copied()
+    }
+
+    /// The method with the qualified name `name` (`Map.set`).
+    pub(in crate::lower) fn method_named(&self, name: &str) -> Option<DefId> {
+        super::record::answer("method_named", name, |o| {
+            self.def_where(
+                o,
+                |d| matches!(d, hir::Def::Fn(f) if f.name == name && f.self_ty.is_some()),
+            )
+        })
+    }
+
+    /// The function with the qualified name `name`, a closure in one too.
+    pub(in crate::lower) fn fn_named(&self, name: &str) -> Option<DefId> {
+        super::record::answer("fn_named", name, |o| {
+            self.def_where(o, |d| matches!(d, hir::Def::Fn(f) if f.name == name))
+        })
+    }
+
+    /// The type with fields and the qualified name `name`, loaded or not.
+    pub(in crate::lower) fn class_named(&self, name: &str) -> Option<DefId> {
+        super::record::answer("class_named", name, |o| {
+            self.def_where(o, |d| matches!(d, hir::Def::Adt(a) if a.name == name))
+        })
+    }
+
+    /// [`Self::class_named`] whose module the program loads.
+    pub(in crate::lower) fn class_loaded(&self, name: &str) -> Option<DefId> {
+        super::record::answer("class_loaded", name, |o| {
+            self.def_where(
+                o,
+                |d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == name),
+            )
+        })
+    }
+
+    /// The first definition that `is` it.
+    fn def_where(&self, o: Overview<'_>, is: impl Fn(&hir::Def) -> bool) -> Option<DefId> {
+        let i = self.hir.all_defs(o).iter().position(is)?;
+        Some(DefId(i as u32))
     }
 
     /// Does the program load the module of the qualified name `name`?
     pub(in crate::lower) fn std_module_loaded(&self, name: &str) -> bool {
-        crate::lower::record::answer("std_module", name, || self.find_std_module_loaded(name))
+        crate::lower::record::answer("std_module", name, |o| self.find_std_module_loaded(name, o))
     }
 
-    fn find_std_module_loaded(&self, name: &str) -> bool {
+    fn find_std_module_loaded(&self, name: &str, o: Overview<'_>) -> bool {
         let module = name.split_once("::").map_or(name, |(m, _)| m);
-        self.std_defs().modules.contains(module)
+        self.std_defs(o).modules.contains(module)
     }
 
     /// Hook `name`, missing under its canonical name, found under a second name of its module:
@@ -172,7 +217,7 @@ impl<'h> Cx<'h> {
         let Some((module, item)) = name.split_once("::") else {
             return;
         };
-        let defs = self.std_defs();
+        let defs = super::record::table(|o| self.std_defs(o));
         let Some(second) = defs.second_names.get(module) else {
             return;
         };

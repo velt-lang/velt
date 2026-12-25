@@ -99,11 +99,7 @@ impl Env {
         fb.assign(b, v, Rvalue::Use(copy_place(field(p, self.shape, 0))));
         fb.assign(b, s, bin(BinOp::PtrAdd, copy_local(v), int(8, I64)));
         fb.assign(b, m, Rvalue::Use(copy_place(deref(s, Ptr))));
-        let callee = Callee::Ptr {
-            target: copy_local(m),
-            params: vec![Ptr],
-            ret: I64,
-        };
+        let callee = Callee::ptr(copy_local(m), vec![Ptr], I64);
         let b = fb.call(b, callee, vec![copy_local(p)], Some(r));
         (b, r)
     }
@@ -193,11 +189,7 @@ fn a_known_static_slot_is_folded_without_an_allocation() {
     let vt = Operand::Const(Const::Static(env.vtable), Ptr);
     fb.assign(b, s, bin(BinOp::PtrAdd, vt, int(8, I64)));
     fb.assign(b, m, Rvalue::Use(copy_place(deref(s, Ptr))));
-    let callee = Callee::Ptr {
-        target: copy_local(m),
-        params: vec![Ptr],
-        ret: I64,
-    };
+    let callee = Callee::ptr(copy_local(m), vec![Ptr], I64);
     let b = fb.call(b, callee, vec![copy_local(p)], Some(r));
     fb.ret(b, copy_local(r));
     env.pb.add(fb.finish());

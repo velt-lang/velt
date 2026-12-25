@@ -391,7 +391,7 @@ pub(crate) fn zero(ty: Ty) -> Operand {
     let c = match ty {
         Ty::F32 | Ty::F64 => Const::Float(0.0),
         Ty::Bool => Const::Bool(false),
-        _ => Const::Int(0),
+        _ => Const::int(0),
     };
     Operand::Const(c, ty)
 }

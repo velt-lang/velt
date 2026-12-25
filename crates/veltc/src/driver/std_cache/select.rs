@@ -444,7 +444,7 @@ fn calls_through_pointer(f: &vir::Function) -> bool {
         matches!(
             &b.term,
             Terminator::Call {
-                callee: Callee::Ptr { .. },
+                callee: Callee::Ptr(_),
                 ..
             }
         )
@@ -509,8 +509,8 @@ pub(super) fn visit(f: &vir::Function, each: &mut dyn FnMut(&Operand)) {
             Terminator::Switch { value, .. } => each(value),
             Terminator::Return(op) => each(op),
             Terminator::Call { callee, args, .. } => {
-                if let Callee::Ptr { target, .. } = callee {
-                    each(target);
+                if let Callee::Ptr(through) = callee {
+                    each(&through.target);
                 }
                 args.iter().for_each(&mut *each);
             }

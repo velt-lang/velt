@@ -12,7 +12,9 @@ impl Cx<'_> {
     /// `work` for an instance of a generated function built from its generated definition
     /// instead (`hir::Program::generated`; docs/internals/design/source-generators.md).
     pub(super) fn generated_instance(&mut self, mut work: Work) -> Work {
-        if self.hir.generated().is_empty() {
+        // Whether it has any at all is no question: an instance of a generated function asks for its
+        // own below, and nothing else depends on it.
+        if record::table(|o| self.hir.generated().all(o).next().is_none()) {
             return work;
         }
         if let Some((d, targs)) = work_target(&mut work) {
@@ -41,14 +43,15 @@ impl Cx<'_> {
         if self.generated_canon.is_none() {
             // Work items carry canonical type arguments (one type per anonymous shape), which
             // the instances' own may not be (a generic object type at its arguments).
-            let _table = record::apart();
             let hir = self.hir;
-            let entries: Vec<_> = (hir.generated().all())
-                .map(|((g, targs), body)| {
-                    let targs = targs.iter().map(|t| self.canon(*t)).collect();
-                    ((*g, targs), *body)
-                })
-                .collect();
+            let entries: Vec<_> = record::table(|o| {
+                (hir.generated().all(o))
+                    .map(|((g, targs), body)| {
+                        let targs = targs.iter().map(|t| self.canon(*t)).collect();
+                        ((*g, targs), *body)
+                    })
+                    .collect()
+            });
             self.generated_canon = Some(canonical_generated(entries));
         }
         self.generated_canon.get_or_insert_default()

@@ -323,13 +323,13 @@ mod tests {
             line: 1,
             col: 1,
         };
-        f.locals[l.0 as usize].debug = Some(LocalDebug {
+        f.locals[l.0 as usize].debug = Some(Box::new(LocalDebug {
             decl,
             end: None,
             ty: DebugTyId(0),
             by_ref: false,
             param: false,
-        });
+        }));
         f
     }
 

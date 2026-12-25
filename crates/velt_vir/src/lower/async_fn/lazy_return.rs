@@ -28,7 +28,11 @@ impl Cx<'_> {
     /// Whether some return of function `d` leaves its promise unstarted (module docs). Memoized;
     /// a function asked while its own answer is being found (recursion) answers no.
     pub(in crate::lower) fn returns_lazy(&mut self, d: DefId) -> bool {
-        crate::lower::record::answer("returns_lazy", d, || self.find_returns_lazy(d))
+        // What the definition alone rules out is no question of its own.
+        let hir = self.hir;
+        let may = matches!(hir.def(d), hir::Def::Fn(f)
+            if !f.is_async && !f.is_generator && self.raw_promise(f.ret));
+        may && crate::lower::record::answer("returns_lazy", d, |_| self.find_returns_lazy(d))
     }
 
     fn find_returns_lazy(&mut self, d: DefId) -> bool {
@@ -39,7 +43,7 @@ impl Cx<'_> {
         let hir::Def::Fn(f) = hir.def(d) else {
             return false;
         };
-        if f.is_async || f.is_generator || hir.is_entry(d) || !self.raw_promise(f.ret) {
+        if hir.is_entry(d) {
             return false;
         }
         self.lazy_returns.insert(d, false);

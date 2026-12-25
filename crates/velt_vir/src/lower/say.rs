@@ -30,6 +30,12 @@ impl Say for Ty {
     }
 }
 
+impl Say for velt_sema::hir::ThisUse {
+    fn say(&self) -> Said {
+        Said::Num(*self as u64)
+    }
+}
+
 impl Say for velt_sema::hir::PassMode {
     fn say(&self) -> Said {
         format!("{self:?}").say()

@@ -71,11 +71,14 @@ use crate::visit_ref as visit;
 
 mod added;
 mod frozen;
+mod known;
 mod lists;
 mod only_read;
 mod same_type;
 mod strings;
 mod wide;
+
+use known::Known;
 
 /// A write to a field of an object type, or to an interface's member of that name (no type).
 struct Write {
@@ -97,22 +100,6 @@ struct Uses {
     dynamic: Vec<String>,
     /// The types converted to `any`.
     to_any: Vec<TyId>,
-}
-
-/// What the pass found out about types, each looked at once however many pairs it is in.
-struct Known {
-    /// The types whose values may hold a frozen one ([`Ctx::may_hold_frozen`]).
-    frozen: Holders,
-    /// What a value that became an `any` (`Uses::to_any`) may be or hold.
-    dynamic: Held,
-    /// The types whose objects a program could tell from a copy ([`Ctx::cast_told`]).
-    told: Holders,
-    /// [`Ctx::view_sources`], once a field that holds anything asked for them: the list may take a
-    /// walk over the whole program.
-    sources: Option<Vec<TyId>>,
-    /// The arrays and tuples the program holds as `any` ([`Ctx::held_lists`]), once such a field
-    /// asked for them.
-    lists: Option<Vec<TyId>>,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -174,11 +161,16 @@ impl Ctx<'_> {
     }
 
     /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
-    /// the member slots only [`Views::fills`] gave it?
+    /// the member slots only [`Views::fills`] gave it? Not where anything else gives them
+    /// ([`Ctx::members_asked`]): the next round would be this one again. What std's code asks for
+    /// doesn't count, as the slots themselves make more of it live.
+    /// Skipping it assumes nothing (`no_fills` stays off), so every later round asks again: one that
+    /// something else starts, in which nothing else gives the slots any more, is followed by the
+    /// round without them.
     ///
     /// [`Views::fills`]: crate::object_view_demand::Views::fills
     pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
-        let stopped = self.object_impls.views.stopped && !assumed.no_fills;
+        let stopped = self.object_impls.views.stopped && !assumed.no_fills && !self.members_asked;
         assumed.no_fills |= stopped;
         stopped
     }
@@ -244,6 +236,7 @@ impl Ctx<'_> {
             told: Holders::default(),
             sources: None,
             lists: None,
+            fields: FxHashMap::default(),
         };
         sources.retain(|&s| !self.declared_by_std(s));
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
@@ -308,7 +301,7 @@ impl Ctx<'_> {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
-        let held = self.view_fields(from).unwrap_or_default();
+        let held = known.fields_of(self, from).unwrap_or_default();
         if fits.iter().all(|f| matches!(f.2, Fit::Missing))
             && !self.writes_one(to, &names, uses, false)
         {
@@ -354,7 +347,7 @@ impl Ctx<'_> {
                 let here = match w.at {
                     None => true,
                     Some(t) if t == to => true,
-                    Some(t) => (self.view_fields(t))
+                    Some(t) => (known.fields_of(self, t))
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
                 // The object may have the field always, which can't be deleted then.
@@ -407,9 +400,9 @@ impl Ctx<'_> {
         to: TyId,
         (known, wide): (&mut Known, bool),
     ) -> Option<Vec<(String, TyId, Fit)>> {
-        let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
+        let (have, want) = (known.fields_of(self, from)?, known.fields_of(self, to)?);
         let (mut out, mut shared) = (vec![], false);
-        for (name, w, optional) in want {
+        for (name, w, optional) in want.iter().cloned() {
             let (h, fit) = match have.iter().find(|h| h.0 == name) {
                 Some(&(_, h, o)) => {
                     shared = true;
@@ -632,21 +625,22 @@ impl Ctx<'_> {
             }
             None => {}
         };
-        for (i, d) in self.defs.iter().enumerate() {
-            if std_def(self, DefId(i as u32)) {
+        // None of std's unit: reading a definition of it decodes it.
+        for d in self.defs_past_std_unit() {
+            if std_def(self, d) {
                 continue;
             }
-            match d {
+            match self.defs.get(d.0 as usize).and_then(|d| d.as_ref()) {
                 Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(e, &f.body.locals)),
                 Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(e, &[])),
                 _ => {}
             }
         }
-        for (i, info) in self.info.iter().enumerate() {
-            if std_def(self, DefId(i as u32)) {
+        for d in self.defs_past_std_unit() {
+            if std_def(self, d) {
                 continue;
             }
-            match info {
+            match &self.info[d.0 as usize] {
                 DefInfo::Global(g) => {
                     if let Some(init) = &g.init {
                         visit::exprs_in(init, &mut |e| scan(e, &[]));

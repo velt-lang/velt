@@ -254,7 +254,7 @@ impl Cx<'_> {
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
                     || self.narrow_identity()
-                    || record::answer("written_as_any", t, || self.written_as_any(t))));
+                    || record::answer("written_as_any", t, |_| self.written_as_any(t))));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
             self.facts.shares.insert(t);
@@ -290,8 +290,8 @@ impl Cx<'_> {
 
     /// Do values convert to `object` or `Function`?
     pub(in crate::lower) fn narrow_identity(&self) -> bool {
-        record::answer("narrow_identity", (), || {
-            (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+        record::answer("narrow_identity", (), |o| {
+            (self.boxing.identity_dyns.all(o)).any(|d| self.is_narrow_dynamic(*d))
         })
     }
 
@@ -334,7 +334,7 @@ impl Cx<'_> {
     /// the user code that first shared it, or the value holding it (`note_share_site`): the
     /// call of the generic code, never the standard library's code itself.
     pub(in crate::lower) fn counted_atomic_diagnostics(&self) -> Vec<velt_common::Diagnostic> {
-        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.all())
+        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.all(record::between()))
             .filter(|&&t| matches!(self.kind(t), TyKind::Adt(d, _) if crate::lower::atomic::is_atomic(self, d)))
             .map(|&t| {
                 let from = self.share_from.get(&t).copied().unwrap_or(t);
@@ -403,37 +403,76 @@ impl Cx<'_> {
 
     /// Display names of the counted types (`VELT_DEBUG_COUNTED=1`, bench/rc_stats.ps1).
     pub(in crate::lower) fn counted_names(&self) -> Vec<String> {
-        self.names_of(&self.boxing)
+        let mut out: Vec<String> = (self.names_of(&self.boxing).into_iter())
+            .flat_map(|(kind, names)| {
+                names.into_iter().filter_map(move |n| match kind {
+                    "classes" => Some(format!("class {n}")),
+                    "types" => Some(n),
+                    "recursive" => Some(format!("{n} (recursive)")),
+                    "inside" | "moved" => Some(format!("{kind} {n}")),
+                    _ => None,
+                })
+            })
+            .collect();
+        out.sort();
+        out
     }
 
-    /// The names of the types counted in `next` and not in `before` (`VELT_LOWER_PROFILE`).
+    /// What `next` has that `before` lacks, by kind: how many, and the first [`SHOWN`] by name
+    /// (`VELT_LOWER_PROFILE`).
     pub(in crate::lower) fn found_names(
         &self,
         before: &super::Boxing,
         next: &super::Boxing,
     ) -> Vec<String> {
+        const SHOWN: usize = 20;
         let before = self.names_of(before);
-        let mut found = self.names_of(next);
-        found.retain(|n| !before.contains(n));
-        found
+        let mut out = vec![];
+        for ((kind, names), (_, had)) in self.names_of(next).into_iter().zip(before) {
+            let mut found: Vec<_> = names.into_iter().filter(|n| !had.contains(n)).collect();
+            if found.is_empty() {
+                continue;
+            }
+            found.sort();
+            let n = found.len();
+            found.truncate(SHOWN);
+            let more = if n > SHOWN { ", ..." } else { "" };
+            out.push(format!("{n} {kind}: {}{more}", found.join(", ")));
+        }
+        out
     }
 
-    /// The counted types of `boxing`, those borrowed inside one and those a transfer copies, by name.
-    fn names_of(&self, boxing: &super::Boxing) -> Vec<String> {
-        let roots = boxing.roots.all().map(|d| match self.hir.def(*d) {
-            velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
+    /// The counted types of `boxing`, those borrowed inside one, those a transfer copies and the
+    /// members' names called and written through `any`, by name.
+    fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 7] {
+        let o = record::between();
+        let class = |d: &DefId| match self.hir.def(*d) {
+            velt_sema::hir::Def::Adt(a) => a.name.to_string(),
             _ => "?".into(),
-        });
-        let boxes = boxing.boxes.all().map(|&t| self.type_name(t));
-        let recursive = boxing.recursive.all().map(|d| match self.hir.def(*d) {
-            velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
-            _ => "?".into(),
-        });
-        let interior = (boxing.interior.all()).map(|&t| format!("inside {}", self.type_name(t)));
-        let moved = (boxing.transferred.all()).map(|&t| format!("moved {}", self.type_name(t)));
-        let counted = roots.chain(boxes).chain(recursive);
-        let mut out: Vec<String> = counted.chain(interior).chain(moved).collect();
-        out.sort();
-        out
+        };
+        // With U+0001 in front: used in std (`Cx::std_used`).
+        let name = |n: &String| n.replace('\u{1}', "std ");
+        [
+            ("classes", boxing.roots.all(o).map(class).collect()),
+            (
+                "types",
+                (boxing.boxes.all(o)).map(|&t| self.type_name(t)).collect(),
+            ),
+            ("recursive", boxing.recursive.all(o).map(class).collect()),
+            (
+                "inside",
+                (boxing.interior.all(o))
+                    .map(|&t| self.type_name(t))
+                    .collect(),
+            ),
+            (
+                "moved",
+                (boxing.transferred.all(o))
+                    .map(|&t| self.type_name(t))
+                    .collect(),
+            ),
+            ("called", boxing.any_call_keys.all(o).map(name).collect()),
+            ("written", boxing.any_write_keys.all(o).map(name).collect()),
+        ]
     }
 }

@@ -118,7 +118,7 @@ impl super::Cx<'_> {
         iargs: Option<&[TyId]>,
         ty: TyId,
     ) -> Option<Fit> {
-        crate::lower::record::answer("ext_impl", (iface, iargs, ty), || {
+        crate::lower::record::answer("ext_impl", (iface, iargs, ty), |_| {
             self.find_ext_impl_for(iface, iargs, ty)
         })
     }

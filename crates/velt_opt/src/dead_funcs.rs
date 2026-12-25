@@ -3,11 +3,10 @@
 //! conservatively even if the static is unused) are deleted, and `FuncId`s renumbered.
 //! Inlining leaves many of these behind (called-once helpers, fully inlined getters).
 
-use velt_vir::vir::{
-    Callee, Const, ExternId, FuncId, Function, Linkage, Operand, Program, Terminator,
-};
+use velt_vir::notes::Noted;
+use velt_vir::vir::{Callee, Const, FuncId, Linkage, Operand, Program, Terminator};
 
-use crate::callgraph::{address_refs, direct_calls, static_refs};
+use crate::callgraph::static_refs;
 use crate::visit::{stmt_operands_mut, term_operands_mut};
 
 /// Remove unreachable internal functions; returns whether any were removed.
@@ -89,19 +88,15 @@ pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
         live[i] = true;
     }
     while let Some(i) = work.pop() {
-        let f = &program.funcs[i];
+        let notes = program.funcs[..].notes(FuncId(i as u32));
         let hooks = heap
             .iter()
-            .filter(|(e, _)| calls_extern(f, *e))
+            .filter(|(e, _)| notes.extern_calls.contains(e))
             .map(|&(_, h)| h);
         let check = exit
-            .filter(|&(x, _)| direct_calls(f).any(|c| c == x))
+            .filter(|(x, _)| notes.calls.contains(x))
             .map(|(_, c)| c);
-        for id in direct_calls(f)
-            .chain(address_refs(f))
-            .chain(hooks)
-            .chain(check)
-        {
+        for id in notes.functions().chain(hooks).chain(check) {
             let j = id.0 as usize;
             if j < n && !live[j] {
                 live[j] = true;
@@ -110,13 +105,6 @@ pub(crate) fn live_functions(program: &Program) -> Vec<bool> {
         }
     }
     live
-}
-
-/// Whether `f` calls the extern `e`.
-fn calls_extern(f: &Function, e: ExternId) -> bool {
-    f.blocks
-        .iter()
-        .any(|b| matches!(b.term, Terminator::Call { callee: Callee::Extern(x), .. } if x == e))
 }
 
 #[cfg(test)]

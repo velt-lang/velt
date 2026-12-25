@@ -13,6 +13,7 @@ use velt_sema::hir::{self, DefId, LocalId, TyId, TyKind};
 
 use super::cycles::Node;
 use super::cycles_scc::cycle_through;
+use crate::lower::record;
 use crate::lower::Cx;
 use crate::{CycleEdge, CycleSite, NoWeak};
 
@@ -23,7 +24,7 @@ impl Cx<'_> {
     /// Every cycle-capable entry of the program with a shortest cycle through it, as the counted
     /// types and this pass's facts stand (call it once they have settled), sorted by entry.
     pub(in crate::lower) fn cycle_sites(&mut self) -> Vec<CycleSite> {
-        let (g, comps, edges) = self.cycle_graph();
+        let (g, comps, edges) = self.cycle_graph(true);
         // What the program does with the fields `weak` may go on: read when one may.
         let mut uses: Option<FxHashMap<FieldKey, FieldUse>> = None;
         // Where each closure is made and which locals hold it: read when a capture closes a cycle.
@@ -66,7 +67,9 @@ impl Cx<'_> {
                             if *weak_fix && self.held_back(&g, &members, &edges, *a, *t) {
                                 let hir = self.hir;
                                 let uses = uses.get_or_insert_with(|| {
-                                    velt_sema::back_links::field_uses(hir.program())
+                                    velt_sema::back_links::field_uses(
+                                        hir.program(record::between()),
+                                    )
                                 });
                                 let u = uses.get(&key).cloned().unwrap_or_default();
                                 *no_fix = match (u.narrowed, u.destructured) {
@@ -249,7 +252,7 @@ impl Cx<'_> {
     /// the closures between), and the variable there.
     fn declaring(&self, sites: &Sites, mut f: DefId, mut l: LocalId) -> (DefId, LocalId) {
         // Each step goes to an enclosing function: as deep as closures nest.
-        for _ in 0..self.hir.all_defs().len() {
+        for _ in 0..self.hir.all_defs(record::between()).len() {
             let Some(site) = sites.closures.get(&f) else {
                 break;
             };
@@ -275,7 +278,10 @@ impl Cx<'_> {
         let mut chain = vec![def];
         while let Some(&last) = chain.last() {
             match sites.closures.get(&last) {
-                Some(s) if s.parent != p && chain.len() <= self.hir.all_defs().len() => {
+                Some(s)
+                    if s.parent != p
+                        && chain.len() <= self.hir.all_defs(record::between()).len() =>
+                {
                     chain.push(s.parent)
                 }
                 _ => break,
@@ -301,8 +307,9 @@ impl Cx<'_> {
         function: bool,
     ) -> bool {
         let hir = self.hir;
-        let sites =
-            sites.get_or_insert_with(|| velt_sema::closure_sites::closure_sites(hir.program()));
+        let sites = sites.get_or_insert_with(|| {
+            velt_sema::closure_sites::closure_sites(hir.program(record::between()))
+        });
         let Some((p, var, chain)) = self.declared(sites, def, cap) else {
             return false;
         };

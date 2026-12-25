@@ -91,6 +91,7 @@ pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
         backend: _,
         report_numbers,
         debug_vars,
+        debug_std,
         no_generators: _, // A build with it is never stamped.
         check_variants,
         std_c_headers: _, // `velt native headers --std` checks only: never stamped.
@@ -99,7 +100,7 @@ pub(super) fn options_key(opts: &BuildOptions, backend: Backend) -> Key {
     h.part(format!("{root_source:?} {test_harness}").as_bytes());
     let settings = format!(
         "{output:?} {release} {debug_info} {} {host:?} {cpu:?} {emit:?} {backend:?} \
-         {report_numbers} {debug_vars} {check_variants} {}",
+         {report_numbers} {debug_vars} {debug_std} {check_variants} {}",
         opts.target(),
         opts.has_line_info()
     );

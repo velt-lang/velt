@@ -105,7 +105,7 @@ fn remainders_as_integers(func: &mut Function, bi: usize, at: &[usize]) {
             return;
         };
         let as_int = |op: Operand, t: Local, out: &mut Vec<Stmt>| match op {
-            Operand::Const(Const::Float(x), _) => Operand::Const(Const::Int(x as i128), Ty::I64),
+            Operand::Const(Const::Float(x), _) => Operand::Const(Const::int(x as i128), Ty::I64),
             op => {
                 out.push(Stmt::Assign(Place::local(t), Rvalue::Cast(op, Ty::I64)));
                 Operand::Copy(Place::local(t))
@@ -165,7 +165,7 @@ fn constant(f: Fact, ty: Ty) -> Option<Operand> {
     }
     match ty {
         Ty::F64 => Some(Operand::Const(Const::Float(f.lo), Ty::F64)),
-        t if t.is_int() => Some(Operand::Const(Const::Int(f.lo as i128), t)),
+        t if t.is_int() => Some(Operand::Const(Const::int(f.lo as i128), t)),
         _ => None,
     }
 }
@@ -314,7 +314,7 @@ fn folded_math(op: MathOp, a: &Operand, f: Fact) -> Option<Rvalue> {
         // which converts exactly.
         MathOp::ToInt32 if !f.nan && f.lo == f.hi => {
             let v = js_to_int32(f.lo);
-            Some(Rvalue::Use(Operand::Const(Const::Int(v.into()), Ty::I32)))
+            Some(Rvalue::Use(Operand::Const(Const::int(v.into()), Ty::I32)))
         }
         MathOp::ToInt32
             if f.integral && !f.nan && f.lo >= -2_147_483_648.0 && f.hi <= 2_147_483_647.0 =>

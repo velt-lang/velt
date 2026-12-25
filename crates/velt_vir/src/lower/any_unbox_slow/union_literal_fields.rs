@@ -310,7 +310,8 @@ impl FnLower<'_, '_> {
         let tys = self.cx.adt_field_tys(t);
         let mut own: Vec<(String, TyId)> = names.into_iter().zip(tys).collect();
         // A getter's, as the interface the literal was made with has it.
-        for imp in self.cx.hir.all_impls() {
+        let o = crate::lower::record::never_kept("the interfaces of a literal");
+        for imp in self.cx.hir.all_impls(o) {
             if self.cx.kind(imp.ty) != self.cx.kind(t) {
                 continue;
             }

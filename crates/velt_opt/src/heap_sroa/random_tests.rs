@@ -232,11 +232,7 @@ impl Gen {
                     .assign(last, slot, bin(BinOp::PtrAdd, copy_local(t), int(64, I64)));
                 self.fb
                     .assign(last, f, Rvalue::Use(copy_place(deref(slot, Ptr))));
-                let callee = Callee::Ptr {
-                    target: copy_local(f),
-                    params: vec![Ptr],
-                    ret: Unit,
-                };
+                let callee = Callee::ptr(copy_local(f), vec![Ptr], Unit);
                 self.fb.call(last, callee, vec![copy_local(w)], None)
             }
             None => {
