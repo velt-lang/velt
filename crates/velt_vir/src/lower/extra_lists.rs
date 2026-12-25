@@ -183,7 +183,14 @@ impl FnLower<'_, '_> {
         self.switch_to(all);
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
-        let names = self.field_keys(Some(data), &vp, ty, d, 0);
+        // As `Object.keys` lists them: of an error, its own properties only.
+        let names = match self.cx.error_keys(d) {
+            Some(keys) => self.error_field_keys(&vp, ty, d, &keys),
+            None => {
+                let of_std = self.std_base_fields(d);
+                self.field_keys(Some(data), &vp, ty, d, of_std)
+            }
+        };
         self.extras_list(&vp, ty, &names, false);
         let arr = self.content(&names, sa);
         let len = Operand::Copy(proj(&arr, Proj::Field(1)));

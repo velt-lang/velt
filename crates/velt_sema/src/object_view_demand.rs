@@ -394,16 +394,12 @@ impl Ctx<'_> {
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
-        let mut uncopied = self.replaced_methods(&writes);
         let sources = match holders.is_empty() || writes.is_empty() {
-            true => vec![],
+            true => return,
             false => self.view_sources(),
         };
-        let holders = match writes.is_empty() {
-            true => vec![],
-            false => holders,
-        };
         let mut told = Holders::default();
+        let mut uncopied = vec![];
         for t in holders {
             let sources = sources.iter().copied();
             let mut from: Vec<TyId> = sources.filter(|&s| self.may_be(s, t)).collect();
@@ -416,39 +412,6 @@ impl Ctx<'_> {
             }
         }
         self.object_impls.views.uncopied = uncopied;
-    }
-
-    /// The object types dynamic values are cast to a field of which `writes` names that a class
-    /// whose instances the program holds as `any` has as a method (`(x as unknown as { m: () =>
-    /// void }).m = f`): the instance can't have it replaced yet, and a copy would lose the write
-    /// (#7208).
-    fn replaced_methods(&mut self, writes: &[(Option<TyId>, String)]) -> Vec<TyId> {
-        let views = &self.object_impls.views;
-        if views.classes.is_empty() || writes.is_empty() {
-            return vec![];
-        }
-        let targets = [&views.targets, &views.members].map(|t| t.iter().copied());
-        let mut targets: Vec<TyId> = targets.into_iter().flatten().collect();
-        targets.sort_unstable();
-        targets.dedup();
-        let classes = views.classes.clone();
-        let mut methods: FxHashSet<String> = FxHashSet::default();
-        for c in classes {
-            let members = self.class_members(c).into_iter();
-            methods.extend(
-                members
-                    .filter(|m| m.1.is_none() && m.2.is_none())
-                    .map(|m| m.0),
-            );
-        }
-        let replaced = |cx: &mut Ctx, t: TyId| {
-            let t = cx.ty.opt_payload(t).unwrap_or(t);
-            (writes.iter()).any(|(at, n)| {
-                methods.contains(n) && at.is_some_and(|a| a == t || cx.one_type(a, t))
-            })
-        };
-        targets.retain(|&t| replaced(self, t));
-        targets
     }
 
     /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
