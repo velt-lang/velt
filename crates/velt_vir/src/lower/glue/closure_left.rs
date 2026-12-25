@@ -167,9 +167,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// async closure that changes something through it crosses ([`Self::watch_captured`]): by
     /// itself it runs on a copy.
     fn when_watching(&mut self, def: DefId, f: impl FnOnce(&mut Self)) {
+        if self.cx.fn_def(def).is_async {
+            return f(self);
+        }
         let alone = self.cx.hir.closure_changes().get(&def);
         if alone.is_some_and(|(alone, _)| *alone) {
-            return f(self);
+            // As the function value the program gave its `spawn`, a plain one is a copy by design.
+            let given = self.xfer_is_given();
+            let (ask, yes, done) = (self.new_block(), self.new_block(), self.new_block());
+            self.branch(given, ask, yes);
+            self.switch_to(ask);
+            let marked = self.recorded(cint(WATCHING, Ty::Ptr));
+            self.branch(marked, yes, done);
+            self.switch_to(yes);
+            f(self);
+            self.goto(done);
+            self.switch_to(done);
+            return;
         }
         let marked = self.recorded(cint(WATCHING, Ty::Ptr));
         let (yes, done) = (self.new_block(), self.new_block());

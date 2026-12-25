@@ -169,8 +169,46 @@ pub(super) fn record_closure_changes(
     }
 }
 
+/// The async closure literal a `spawn` of `p` runs itself (velt_vir async_fn/spawn.rs
+/// `async_closure_literal`), in either branch of a conditional.
+fn spawned_literal(p: &Expr) -> Vec<DefId> {
+    match &p.kind {
+        E::Closure(d) => vec![*d],
+        E::Block(b) if b.stmts.is_empty() => b.value.as_deref().map_or(vec![], spawned_literal),
+        E::If { then, els, .. } => [then, els]
+            .iter()
+            .flat_map(|x| spawned_literal(x))
+            .collect(),
+        E::Call {
+            callee: crate::hir::Callee::Indirect(f),
+            args,
+        } if args.is_empty() => match &f.kind {
+            E::Closure(_) | E::Block(_) => spawned_literal(f),
+            _ => vec![],
+        },
+        _ => vec![],
+    }
+}
+
 /// A trial: what [`super::infer_local_async`] leaves for a program it looks at no graph of.
 pub(super) fn without_graph(cx: &mut Ctx, plain: bool) {
+    // The literal a `spawn` runs has one call, whose state takes its captures from where they are.
+    let mut spawned = FxHashSet::default();
+    for def in cx.defs.iter() {
+        let Some(Def::Fn(f)) = def else {
+            continue;
+        };
+        visit::exprs(&f.body.block, &mut |e: &Expr| {
+            use crate::hir::{Callee, Intrinsic};
+            if let E::Call {
+                callee: Callee::Intrinsic(Intrinsic::Spawn | Intrinsic::SpawnHandled),
+                args,
+            } = &e.kind
+            {
+                spawned.extend(spawned_literal(&args[0]));
+            }
+        });
+    }
     for i in 0..cx.defs.len() {
         let c = DefId(i as u32);
         let Some(Def::Fn(f)) = &mut cx.defs[i] else {
@@ -180,7 +218,7 @@ pub(super) fn without_graph(cx: &mut Ctx, plain: bool) {
             continue;
         }
         let is_async = f.is_async;
-        f.shares_captures |= is_async;
+        f.shares_captures |= is_async && !spawned.contains(&c);
         if is_async || (plain && !in_library(cx, c)) {
             if let Some(own) = cx.try_fn(c).map(|i| i.mutated_captures.clone()) {
                 cx.closure_changes.insert(c, (true, own));

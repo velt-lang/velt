@@ -325,6 +325,25 @@ export function xferShareBegin(): void {
   }
 }
 
+/** Is a function value the program gives its own `spawn` transferred (`xferSpawned`)? */
+const SPAWNED = new ThreadLocal<u32>(0);
+
+/**
+ * A function value the program gives its own `spawn` is transferred next (1), or no more (0): the
+ * task runs a copy of it, as documented, so a plain closure that changes a variable isn't
+ * reported (velt_vir glue/closure_left.rs).
+ */
+@noInline
+export function xferSpawned(on: u8): void {
+  SPAWNED.set(on as u32);
+}
+
+/** 1 between `xferSpawned(1)` and `xferSpawned(0)`. */
+@noInline
+export function xferIsSpawned(): u8 {
+  return SPAWNED.get() as u8;
+}
+
 /** 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0. */
 @noInline
 export function xferKeeps(): u8 {

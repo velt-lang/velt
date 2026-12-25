@@ -61,7 +61,10 @@ impl FnLower<'_, '_> {
             }
         }
         if let [(i, v, ty)] = given.as_slice() {
-            vals[*i] = Some(self.transfer_value(v.clone(), *ty));
+            let (i, v, ty) = (*i, v.clone(), *ty);
+            let mut out = None;
+            self.xfer_given(ty, |lw| out = Some(lw.transfer_value(v, ty)));
+            vals[i] = out;
             return;
         }
         // Owned by these temporaries while the transfers run, as in `transfer_value`.
@@ -77,7 +80,7 @@ impl FnLower<'_, '_> {
         }
         self.xfer_begin();
         for (_, t, ty) in &temps {
-            self.transfer_root_in_place(t.clone(), *ty);
+            self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty));
         }
         self.xfer_end();
         for (i, t, _) in temps {
@@ -118,12 +121,14 @@ impl FnLower<'_, '_> {
             // copy.
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
                 let at = self.place_of(on.value.clone(), on.ty);
-                self.transfer_root_in_place(at, on.ty);
+                let ty = on.ty;
+                self.xfer_given(ty, |lw| lw.transfer_root_in_place(at, ty));
             }
             _ => on.value = self.transfer_copy(on.value.clone(), on.ty),
         }
         for (v, ty) in args {
-            *v = self.transfer_copy(v.clone(), *ty);
+            let (from, ty) = (v.clone(), *ty);
+            self.xfer_given(ty, |lw| *v = lw.transfer_copy(from, ty));
         }
         if let Some(one) = &one {
             self.when_one(one, |lw| lw.xfer_end());

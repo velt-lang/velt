@@ -103,6 +103,41 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// `f` transfers a value of type `ty` that the program gives its own `spawn`: a function value
+    /// is a copy there by design.
+    pub(in crate::lower) fn xfer_given(
+        &mut self,
+        ty: velt_sema::hir::TyId,
+        f: impl FnOnce(&mut Self),
+    ) {
+        use velt_sema::hir::TyKind;
+        let mut inner = ty;
+        while let TyKind::Option(x, _) = self.cx.kind(inner) {
+            inner = x;
+        }
+        let function = matches!(
+            self.cx.kind(inner),
+            TyKind::FnPtr { .. } | TyKind::Closure(_)
+        );
+        if !function || self.in_std() || !self.has_xfer() {
+            return f(self);
+        }
+        _ = hooks::xfer_spawned(self, Construct::Transfer, ty::U8::arg(cint(1, Ty::U8))).emit(self);
+        f(self);
+        _ = hooks::xfer_spawned(self, Construct::Transfer, ty::U8::arg(cint(0, Ty::U8))).emit(self);
+    }
+
+    /// Is a function value given to the program's own `spawn` transferred now ([`Self::xfer_given`])?
+    pub(in crate::lower) fn xfer_is_given(&mut self) -> Operand {
+        if !self.has_xfer() {
+            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        }
+        let v = hooks::xfer_is_spawned(self, Construct::Transfer)
+            .emit(self)
+            .op();
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, v, cint(0, Ty::U8)))
+    }
+
     /// The end of a transfer: the outermost forgets the copies and releases what it deferred.
     pub(in crate::lower) fn xfer_end(&mut self) {
         if self.has_xfer() {
