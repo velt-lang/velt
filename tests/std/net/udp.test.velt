@@ -5,6 +5,7 @@
 // a send to a port no one listens on (Windows reports its ICMP error to the next receive, which
 // skips it, as Node does), and the errors of a port in use, a closed socket and a datagram over
 // 64 KiB.
+import { IoError } from "velt/io";
 import { bindUdp } from "velt/net/udp";
 import { describe, expect, it } from "velt/test";
 
@@ -55,7 +56,7 @@ describe("UDP sockets", () => {
     try {
       a.setBroadcast(true);
     } catch (e) {
-      code = e.code;
+      code = e instanceof IoError ? e.code : e.name;
     }
     expect(code).toBe("EBADF");
   });
@@ -68,7 +69,7 @@ describe("UDP sockets", () => {
     try {
       await pending;
     } catch (e) {
-      code = e.code;
+      code = e instanceof IoError ? e.code : e.name;
     }
     expect(code).toBe("EBADF");
     // Closing again is a no-op.
@@ -98,7 +99,7 @@ describe("UDP sockets", () => {
       const b = await bindUdp(`127.0.0.1:${a.port}`);
       b.close();
     } catch (e) {
-      taken = e.code;
+      taken = e instanceof IoError ? e.code : e.name;
     }
     expect(taken).toBe("EADDRINUSE");
     const big: u8[] = Buffer.alloc(70000);
@@ -114,7 +115,7 @@ describe("UDP sockets", () => {
     try {
       await a.sendTextTo("x", "127.0.0.1:9");
     } catch (e) {
-      closed = e.code;
+      closed = e instanceof IoError ? e.code : e.name;
     }
     expect(closed).toBe("EBADF");
   });

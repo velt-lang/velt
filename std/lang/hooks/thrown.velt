@@ -45,6 +45,10 @@ export class ThrownValue extends Error {
 
 /** `String(value)`; a value that has no text of its own keeps its error from hiding the thrown one. */
 function thrownText(value: unknown): string {
+  if (typeof value === "function") {
+    // Its source text isn't kept, and `String` of it would end the program.
+    return "a function";
+  }
   try {
     return anyString(value, "");
   } catch {

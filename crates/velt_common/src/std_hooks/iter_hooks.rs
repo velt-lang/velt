@@ -68,16 +68,12 @@ macro_rules! with_iter_hooks {
             any_elements => lang_hooks_any_elements, "anyElements", sig((move any, usize, bool) -> any throws TypeError);
             /// The same where its `TypeError` has nowhere to go.
             any_elements_uncaught => lang_hooks_any_elements, "anyElementsUncaught", sig((move any, usize, bool) -> any);
-            // any_generator_view.velt: a generator held as `any` where one that may throw anything
-            // is expected (`velt_sema` `body/expr/dynamic_generator.rs`).
-            /// What a function held as `any` returns as a `Generator<T, E>`, `E` being `any`.
-            any_generator => lang_hooks_any_generator_view, "anyGenerator", sig(<A, B>(move any) -> Generator(A, B, never) throws B);
-            /// The same as an `AsyncGenerator<T, E>`.
-            any_async_generator => lang_hooks_any_generator_view, "anyAsyncGenerator", sig(async <A, B>(move any) -> AsyncGenerator(A, B) throws B);
-            /// The same as a `Generator<T>` that throws nothing (any_generator_plain.velt).
-            any_generator_plain => lang_hooks_any_generator_plain, "anyGeneratorPlain", sig(<A>(move any) -> Generator(A, never, never));
-            /// As an `AsyncGenerator<T>` that throws nothing.
-            any_async_generator_plain => lang_hooks_any_generator_plain, "anyAsyncGeneratorPlain", sig(async <A>(move any) -> AsyncGenerator(A, never));
+            // any_generator_view.velt: a generator held as `any` where one of a generator type is
+            // expected (`velt_sema` `body/expr/dynamic_generator.rs`).
+            /// What a function held as `any` returns as a `Generator<T>`.
+            any_generator => lang_hooks_any_generator_view, "anyGenerator", sig(<A>(move any) -> Generator(A, never, never) throws any);
+            /// The same as an `AsyncGenerator<T>`.
+            any_async_generator => lang_hooks_any_generator_view, "anyAsyncGenerator", sig(async <A>(move any) -> AsyncGenerator(A, never) throws any);
         }
     };
 }
