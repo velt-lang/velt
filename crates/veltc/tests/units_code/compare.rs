@@ -2,7 +2,8 @@
 //! (`velt build --emit vir`), function by function. What std's unit settled before the program
 //! existed may leave a function open where the whole build knows more: a call through a table
 //! instead of a direct one. The other way round is a fault: a direct call where the program has
-//! an override, a promise about a parameter that the program's code breaks.
+//! an override, a promise about a parameter that the program's code breaks, a default argument
+//! placed at a call though the program's override has another.
 //!
 //! A few differences look like one and are none; each is allowed by its own cause only
 //! ([`Vir::excuse_promise`], [`Vir::excuse_calls`]).
@@ -30,6 +31,9 @@ pub struct Func {
     direct: BTreeSet<String>,
     /// How many calls it makes through a value: a table's entry, a closure.
     pub indirect: usize,
+    /// Its calls in order: what is called (`*` through a value), and the arguments, a constant as
+    /// what it is and anything else as `_`.
+    calls: Vec<(String, Vec<String>)>,
     body: Vec<String>,
 }
 
@@ -41,14 +45,57 @@ fn header(line: &str) -> Option<(&str, &str)> {
     Some((number, rest.split_once('(')?.0))
 }
 
-/// `param _0: ptr [readonly nonnull] // value`: the parameter and its promises.
+/// `param _0: ptr [readonly nonnull] // value`: the parameter and its promises. None of the place for
+/// the result (`ret.out`), the caller's own fresh memory: a function has one where it may throw,
+/// which units assume of more functions.
 fn param(line: &str) -> Option<(String, BTreeSet<&'static str>)> {
     let rest = line.trim_start().strip_prefix("param ")?;
     let (name, rest) = rest.split_once(':')?;
+    if line.ends_with("// ret.out") {
+        return Some((name.to_string(), BTreeSet::new()));
+    }
     let attrs = rest.split_once('[').and_then(|(_, r)| r.split_once(']'));
     let attrs: Vec<&str> = attrs.map_or(vec![], |(a, _)| a.split(' ').collect());
     let has = PROMISES.into_iter().filter(|p| attrs.contains(p)).collect();
     Some((name.to_string(), has))
+}
+
+/// `static#12 align=1 "text"`: the number and the text.
+fn static_text(line: &str) -> Option<(&str, &str)> {
+    let (number, rest) = line.strip_prefix("static#")?.split_once(' ')?;
+    Some((number, rest.split_once('"')?.1.rsplit_once('"')?.0))
+}
+
+/// The parts of `list` between its commas, but for those in brackets.
+fn parts(list: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut from) = (vec![], 0, 0);
+    for (at, c) in list.char_indices() {
+        match c {
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(list[from..at].trim());
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = list[from..].trim();
+    out.extend(Some(last).filter(|l| !l.is_empty()));
+    out
+}
+
+/// Where the bracket that `text` starts with closes.
+fn closes(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    text.char_indices().find_map(|(at, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        (depth == 0).then_some(at)
+    })
 }
 
 /// `agg#50 ns::C object size=8 align=8 { ptr@0 }`: the class and its layout.
@@ -69,6 +116,7 @@ fn names(line: &str, name: &str) -> bool {
 impl Vir {
     pub fn of(text: &str) -> Vir {
         let symbols: BTreeMap<&str, &str> = text.lines().filter_map(header).collect();
+        let texts: BTreeMap<&str, &str> = text.lines().filter_map(static_text).collect();
         let mut out = Vir::default();
         let mut now: Option<(String, Func)> = None;
         for line in text.lines() {
@@ -81,7 +129,8 @@ impl Vir {
                 continue;
             };
             if line == "}" {
-                let (symbol, f) = now.take().expect("a function is open");
+                let (symbol, mut f) = now.take().expect("a function is open");
+                f.calls = f.calls_in_order(&symbols, &texts);
                 if symbol == "_Gmodule_drop" {
                     out.module_slots = f.slots();
                 }
@@ -117,6 +166,11 @@ impl Vir {
                 out.push(format!(
                     "{symbol}: {} calls through a value, {} in the whole build",
                     f.indirect, w.indirect
+                ));
+            }
+            for (callee, at, here, there) in f.other_arguments(w) {
+                out.push(format!(
+                    "{symbol}: gives {callee} `{here}` as argument {at}, the whole build `{there}`"
                 ));
             }
             for (name, has) in &f.promises {
@@ -198,6 +252,82 @@ impl Vir {
 }
 
 impl Func {
+    /// [`Func::calls`], from the body.
+    fn calls_in_order(
+        &self,
+        symbols: &BTreeMap<&str, &str>,
+        texts: &BTreeMap<&str, &str>,
+    ) -> Vec<(String, Vec<String>)> {
+        let mut values: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (to, value) in self.body.iter().filter_map(|l| l.split_once(" = ")) {
+            values.entry(to).or_default().push(value);
+        }
+        let only = |of: &str| match values.get(of).map(Vec::as_slice) {
+            Some([one]) => Some(*one),
+            _ => None,
+        };
+        // A constant, or a variable that is only ever that one; a text also by its address.
+        let constant = |arg: &str| {
+            let value = only(arg).unwrap_or(arg);
+            let value = value.strip_prefix('&').and_then(only).unwrap_or(value);
+            // A text is `agg#0 { _3, 4_u64, 0_u64 }` of `_3 = static#3`.
+            let first = value.split_once("{ ").map_or(value, |(_, r)| r);
+            let first = first.split(',').next().unwrap_or(first);
+            let first = only(first).unwrap_or(first);
+            if let Some(number) = first.strip_prefix("static#") {
+                return format!("\"{}\"", texts.get(number).unwrap_or(&""));
+            }
+            let is = value.starts_with(|c: char| c.is_ascii_digit() || c == '-')
+                || matches!(value, "true" | "false" | "inf_f64" | "-inf_f64" | "nan_f64");
+            if is {
+                value.to_string()
+            } else {
+                "_".to_string()
+            }
+        };
+        let call = |line: &String| {
+            let (_, call) = line.split_once("call ")?;
+            let (callee, args) = if call.starts_with('(') {
+                ("*".to_string(), &call[closes(call)? + 1..])
+            } else {
+                let (callee, _) = call.split_once('(')?;
+                let args = &call[callee.len()..];
+                let number = callee.split(' ').next()?.strip_prefix("fn#");
+                let known = number.and_then(|n| symbols.get(n)).copied();
+                (
+                    known.unwrap_or(callee.split(' ').next_back()?).to_string(),
+                    args,
+                )
+            };
+            let args = parts(&args[1..closes(args)?]);
+            Some((callee, args.into_iter().map(constant).collect()))
+        };
+        self.body.iter().filter_map(call).collect()
+    }
+
+    /// The constant arguments that differ from those of `whole`, where both make the same calls:
+    /// what is called, the argument, and both constants. Not the sizes a heap function is given,
+    /// which follow the layout, nor numbers of the program's own tables given to glue (`_G…`).
+    fn other_arguments<'a>(&'a self, whole: &'a Func) -> Vec<(&'a str, usize, &'a str, &'a str)> {
+        let same = self.calls.len() == whole.calls.len()
+            && (self.calls.iter().zip(&whole.calls)).all(|(a, b)| a.0 == b.0);
+        if !same {
+            return vec![];
+        }
+        let mut out = vec![];
+        for ((callee, here), (_, there)) in self.calls.iter().zip(&whole.calls) {
+            if callee.contains("P4heapN") || callee.starts_with("_G") {
+                continue;
+            }
+            for (at, (a, b)) in here.iter().zip(there).enumerate() {
+                if a != b && a != "_" && b != "_" {
+                    out.push((callee.as_str(), at, a.as_str(), b.as_str()));
+                }
+            }
+        }
+        out
+    }
+
     /// Of `_Gmodule_drop`: the variables of module state it drops, by their place in the state.
     fn slots(&self) -> usize {
         let state = |l: &String| {
@@ -276,6 +406,44 @@ mod tests {
     }
 
     #[test]
+    fn a_constant_argument_that_differs_is_a_fault() {
+        let callee = "fn#2 internal _step(ptr, f64) -> unit {\n  bb0:\n    return ()\n}\n";
+        let direct = |n: &str| one("", &format!("    call fn#2 _step(_0, {n}) -> bb1\n")) + callee;
+        assert_eq!(faults(&direct("2.0_f64"), &direct("3.0_f64")), 1);
+        assert_eq!(faults(&direct("2.0_f64"), &direct("2.0_f64")), 0);
+        // In a variable of its own, and through a value.
+        let held = "    _5 = 3.0_f64\n    call (_2: fn(ptr, f64) -> unit)(_0, _5) -> bb1\n";
+        let through = |n: &str| {
+            one(
+                "",
+                &format!("    call (_2: fn(ptr, f64) -> unit)(_0, {n}) -> bb1\n"),
+            )
+        };
+        assert_eq!(faults(&through("2.0_f64"), &one("", held)), 1);
+        assert_eq!(faults(&through("3.0_f64"), &one("", held)), 0);
+        // A text, by what it says and not by its number.
+        let text = |at: u32, t: &str| {
+            format!("static#{at} align=1 \"{t}\"\n") + &direct(&format!("static#{at}"))
+        };
+        assert_eq!(faults(&text(3, "a"), &text(8, "a")), 0);
+        assert_eq!(faults(&text(3, "a"), &text(3, "b")), 1);
+        let built = |t: &str| {
+            let body = "    _5 = static#3\n    _6 = agg#0 { _5, 1_u64, 0_u64 }\n    _7 = &_6\n    call fn#2 _step(_0, _7) -> bb1\n";
+            format!("static#3 align=1 \"{t}\"\n") + &one("", body) + callee
+        };
+        assert_eq!(faults(&built("a"), &built("b")), 1);
+        assert_eq!(faults(&built("a"), &built("a")), 0);
+        // A size follows the layout.
+        let heap = |n: &str| {
+            one(
+                "",
+                &format!("    call fn#7 _V4langP4heapN8heapFree(_0, {n}) -> bb1\n"),
+            )
+        };
+        assert_eq!(faults(&heap("72_u64"), &heap("80_u64")), 0);
+    }
+
+    #[test]
     fn a_proxy_s_trace_leaves_out_only_classes_that_have_a_table() {
         let trace = |calls: usize| {
             let call = "    call (_1: fn(ptr) -> unit)(_0) -> bb1\n".repeat(calls);
@@ -327,5 +495,8 @@ mod tests {
     fn a_parameter_units_take_as_changed_is_lent_out_alone() {
         assert_eq!(faults(&one("noalias", ""), &one("readonly frozen", "")), 0);
         assert_eq!(faults(&one("noalias", ""), &one("", "")), 1);
+        // The place for the result is the caller's own.
+        let out = one("noalias", "").replace("// v", "// ret.out");
+        assert_eq!(faults(&out, &one("", "")), 0);
     }
 }
