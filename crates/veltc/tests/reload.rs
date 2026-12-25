@@ -245,15 +245,18 @@ fn a_body_edit_reloads_warm_when_turned_on() {
     );
 }
 
-/// The save after one that failed lowers every function again, and `-v` says why.
+/// A save that does not compile leaves the running version's code kept: the one that mends it
+/// lowers its own functions again, not every one.
 #[test]
-fn the_save_after_a_failed_one_says_why_it_lowers_everything() {
+fn the_save_after_a_failed_one_lowers_only_what_changed() {
     let case = root().join("tests/reload/compile_error");
     let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "1")])
         .unwrap_or_else(|e| panic!("{e}"));
     let last = (log.lines()).rfind(|l| l.starts_with("velt dev: lowered "));
-    let why = "functions again: the save before failed";
-    assert!(last.is_some_and(|l| l.contains(why)), "{last:?}:\n{log}");
+    assert!(
+        last.is_some_and(|l| l.contains(" functions again: ") && !l.contains("lowered all")),
+        "{last:?}:\n{log}"
+    );
 }
 
 /// With warm reloads off every function is lowered again, and `-v` says why.
@@ -445,6 +448,7 @@ reload_goldens! {
     kept_keys_across_swap
     logging_server
     module_state_kept
+    moved_lines
     mutex_module_state
     new_function
     new_module
