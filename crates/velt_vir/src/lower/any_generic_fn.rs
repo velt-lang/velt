@@ -13,7 +13,7 @@ use super::any::TAG_FUNCTION;
 use super::glue::{SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
-use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
     /// The conversion function giving the function type `ty` (`Program::any_fn_views`), looked
@@ -126,9 +126,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let arg = self.addr(p.clone());
-        let f = self.cx.calm_fn(view, vec![], self.mode);
-        let v = self.finish_call(Callee::Func(f), vec![arg], ty, None);
-        let v = self.take_owned(v);
+        let v = self.call_std_hook(view, vec![], vec![arg]);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);

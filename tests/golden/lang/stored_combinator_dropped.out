@@ -3,9 +3,9 @@ all fulfilled
   freed all.b
   caught true
 allSettled fulfilled
+  caught true
   freed set.a
   freed set.b
-  caught true
 race fulfilled
   freed race.b
   freed race.a
@@ -19,9 +19,9 @@ all rejected
   freed all.b
   caught true
 allSettled rejected
+  caught true
   freed set.a
   freed set.b
-  caught true
 race rejected
   freed race.b
   freed race.a

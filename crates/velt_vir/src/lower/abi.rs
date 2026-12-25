@@ -632,17 +632,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     pub(super) fn lower_body(&mut self, f: &FnDef) {
         self.user_body = !(f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
-        let in_module = |ms: &[&str]| {
-            ms.iter().any(|m| {
-                f.name
-                    .strip_prefix(m)
-                    .is_some_and(|rest| rest.starts_with("::"))
-            })
-        };
-        self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
-        self.any_call_routes =
-            self.user_body || velt_common::std_modules::calls_any_for_caller(&f.name);
-        self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+        self.set_routes(f);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {
             self.cancel_before_start(f);
@@ -658,7 +648,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.register_local_drop(p.local);
             }
         }
-        self.push_scope(ScopeKind::Block);
+        // One called as a function that throws nothing has no one to hand an error to.
+        let plain = self.cx.cur_def.is_some_and(|d| self.cx.plain_fn(d));
+        self.push_scope(match plain {
+            true => ScopeKind::Uncaught,
+            false => ScopeKind::Block,
+        });
         self.enter_span(f.span);
         self.note_scope_ends(&f.body.block, true);
         let block = &f.body.block;

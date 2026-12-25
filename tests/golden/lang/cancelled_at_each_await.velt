@@ -1,7 +1,8 @@
 // check: no leaks
 // requires: unwinding
 // A task cancelled at each of its awaits in turn, by a sibling that panics, drops what is alive
-// there once, innermost first.
+// there once, innermost first. One whose sibling panics before there is a join (at 0) runs on to
+// its end.
 import { catchPanic } from "velt/task";
 
 const out: string[] = [];
@@ -113,6 +114,10 @@ for (const m of [0, 1, 2, 3]) {
       );
     } catch (e) {
       r = "stopped";
+      // What runs on ends by itself.
+      for (let i = 0; i < 40; i++) {
+        await yieldNow();
+      }
     }
     console.log(m, at, r, out.join(" "));
   }

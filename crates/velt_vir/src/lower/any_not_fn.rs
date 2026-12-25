@@ -133,7 +133,8 @@ impl FnLower<'_, '_> {
             let str_ty = self.cx.intern(TyKind::Str);
             self.own_place(Place::local(made), str_ty);
         }
-        self.finish_call(Callee::Func(fid), args, any, Some(te));
+        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
+        self.finish_call(Callee::Func(fid), args, any, throws);
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }
@@ -165,7 +166,8 @@ impl FnLower<'_, '_> {
         let fid = self.cx.func_for(h, vec![]);
         let unit = self.cx.intern(TyKind::Unit);
         let ba = self.addr(msg);
-        self.finish_call(Callee::Func(fid), vec![ba], unit, Some(te));
+        let throws = self.cx.call_sig(h, &[]).1.or(Some(te));
+        self.finish_call(Callee::Func(fid), vec![ba], unit, throws);
         self.pop_scope();
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
@@ -206,8 +208,11 @@ impl FnLower<'_, '_> {
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
         });
-        let leaves = || self.leaves_with_faults().filter(|_| self.refusing);
-        let to = to.unwrap_or_else(leaves)?;
+        let to = match to {
+            Some(to) => to,
+            None if self.refusing => self.leaves_with_faults(),
+            None => None,
+        }?;
         let (d, te) = self.type_error_def()?;
         self.takes_error(to, te).then_some((d, te))
     }
@@ -216,8 +221,9 @@ impl FnLower<'_, '_> {
     /// trap refuses may leave it when no `catch` in it takes it: in a program that counts what the
     /// traps throw, where it is part of what a function throws (velt_sema `proxy_refusals.rs`,
     /// #5474). No other fault is.
-    pub(super) fn leaves_with_faults(&self) -> Option<TyId> {
-        self.throws.filter(|_| self.cx.hir.proxy_field_errors())
+    pub(super) fn leaves_with_faults(&mut self) -> Option<TyId> {
+        let throws = self.throws?;
+        self.cx.trap_errors().then_some(throws)
     }
 
     /// The prelude's `TypeError` class and its type (looked up once per program).

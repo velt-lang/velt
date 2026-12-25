@@ -12,7 +12,7 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 use super::super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::super::FnLower;
 use super::Entries;
-use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty};
 
 /// The std classes whose state is no own properties, which JSON writes as `{}`
 /// (std/encoding/json/generate/facts.velt `writesEmpty`).
@@ -299,11 +299,10 @@ impl FnLower<'_, '_> {
     /// The call of the (non-generic, non-throwing) method `m` on `this` with `args`, its
     /// result of VIR type `ret`.
     fn reflect_call(&mut self, m: DefId, this: Operand, args: Vec<Operand>, ret: Ty) -> Operand {
-        let f = self.cx.calm_fn(m, vec![], self.mode);
         let out = Place::local(self.temp(ret));
         let mut argv = vec![this];
         argv.extend(args);
-        self.call(Callee::Func(f), argv, Some(out.clone()), false);
+        self.call_plain(m, vec![], argv, Some(out.clone()));
         Operand::Copy(out)
     }
 }

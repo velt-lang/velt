@@ -11,7 +11,7 @@ use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::glue::VtableKey;
 use super::FnLower;
-use crate::vir::{Callee, Operand, Place, Rvalue, Terminator, Ty};
+use crate::vir::{Operand, Place, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// `Intrinsic::HoldsNull` of `t`: is `t` a `T | null`, or a type whose values may be a view
@@ -380,10 +380,9 @@ impl FnLower<'_, '_> {
         let Some(view) = self.cx.view_fn() else {
             super::ice("a view of null without `Proxy`")
         };
-        let f = self.cx.calm_fn(view, vec![], self.mode);
         let arg = self.addr(p);
         let r = self.temp(Ty::Ptr);
-        self.call(Callee::Func(f), vec![arg], Some(Place::local(r)), false);
+        self.call_plain(view, vec![], vec![arg], Some(Place::local(r)));
         self.proxy_tag(Operand::Copy(Place::local(r)))
     }
 }

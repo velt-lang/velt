@@ -355,7 +355,7 @@ impl FnLower<'_, '_> {
                 match (m.kind, self.ready_with(ty, &m, throwing)) {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
-                        self.any_invoke(&r, this, vec![], &outp);
+                        self.any_invoke_handing(&r, this, vec![], &outp, &outp);
                         self.ret_status(ST_OK);
                     }
                     // A method read as a value: in a program with proxies, the unbound method
