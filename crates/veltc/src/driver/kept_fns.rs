@@ -13,8 +13,9 @@ use velt_build_cache::versions::{Answers, Kept, Numbered, Pair, Step, Text, Vers
 use velt_build_cache::{Cache, Key};
 use velt_codegen_cl::{CacheStats, Code, CodegenOptions, Extent, KeptCode};
 use velt_vir::vir::{self, FuncId, StaticId};
-use velt_vir::{KeptAndMade, KeptFunctions, KeptVersion, LowerOptions, MadeFunction};
+use velt_vir::{KeptAndMade, KeptFunctions, KeptVersion, LowerOptions, MadeFunction, PassEnd};
 
+use super::kept_passed::{self, PASSED};
 use super::{kept_check, kept_scope, units_key, Artifact, BuildError, BuildOptions, Session};
 
 /// Of one build: from its load to its object.
@@ -33,14 +34,19 @@ pub(super) struct Lowered {
     /// Those the optimizer finds trivial, which their callers' code depends on
     /// (`velt_opt::trivial_std`).
     trivial: HashSet<String>,
+    /// What each function made passes others, and what its callers pass it, by symbol.
+    pub(super) passes: HashMap<String, [Vec<u8>; 2]>,
 }
+
+/// What [`Lowered::extra`] has before the names of the statics.
+pub(super) const EXTRA: usize = 5;
 
 /// The versions of the build's scope.
 pub(super) struct Store {
     pub(super) kept: Kept,
     answers: Mutex<Answers>,
     /// The versions found, by the number lowering has for each.
-    found: Mutex<Vec<VersionId>>,
+    pub(super) found: Mutex<Vec<VersionId>>,
     /// Which question had another answer than a version not taken, by its kind, and how often
     /// (`VELT_LOWER_PROFILE`).
     others: Option<Mutex<BTreeMap<String, usize>>>,
@@ -57,6 +63,33 @@ impl Store {
         let kind = String::from_utf8_lossy(kind.unwrap_or(b"damaged")).into_owned();
         *lock(others).entry(kind).or_default() += 1;
     }
+
+    /// Does `id` get the answers it has, `ask`ed in its order up to the first that differs? What its
+    /// callers pass it is known later ([`KeptFunctions::unfit`]).
+    pub(super) fn fits(
+        &self,
+        id: VersionId,
+        ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
+    ) -> bool {
+        let mut at = 0;
+        loop {
+            // Not locked while a question is answered: that may look for other functions.
+            let step = lock(&self.answers).step(&self.kept, id, 0, &mut at);
+            match step {
+                Step::Same => return true,
+                Step::Other => {
+                    self.other(id, at);
+                    return false;
+                }
+                // The last one.
+                Step::Ask(_, question) if question == PASSED => return true,
+                Step::Ask(number, question) => match ask(question) {
+                    Some(answer) => lock(&self.answers).answered(number, answer),
+                    None => return false,
+                },
+            }
+        }
+    }
 }
 
 impl KeptFunctions for Store {
@@ -71,32 +104,14 @@ impl KeptFunctions for Store {
         function: &[u8],
         ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
     ) -> Option<KeptVersion<'k>> {
-        let fits = |id: &VersionId| {
-            let mut at = 0;
-            loop {
-                // Not locked while a question is answered: that may look for other functions.
-                let step = lock(&self.answers).step(&self.kept, *id, 0, &mut at);
-                match step {
-                    Step::Same => return true,
-                    Step::Other => {
-                        self.other(*id, at);
-                        return false;
-                    }
-                    Step::Ask(number, question) => match ask(question) {
-                        Some(answer) => lock(&self.answers).answered(number, answer),
-                        None => return false,
-                    },
-                }
-            }
-        };
-        let id = self.kept.versions(function).find(fits)?;
+        let id = (self.kept.versions(function)).find(|id| self.fits(*id, ask))?;
         if let Some(check) = &self.check {
             lock(check).insert(function.to_vec(), id);
             return None;
         }
         let (head, extra, _) = self.kept.outside(id)?;
         let extra = list(extra.unwrap_or_default())?;
-        let [frame, externs, _trivial, statics @ ..] = extra.as_slice() else {
+        let [frame, externs, _trivial, _passes, _passed, statics @ ..] = extra.as_slice() else {
             return None;
         };
         let mut found = lock(&self.found);
@@ -109,6 +124,10 @@ impl KeptFunctions for Store {
             statics: statics.to_vec(),
             externs: velt_codegen_cl::externs_from_bytes(externs)?,
         })
+    }
+
+    fn unfit(&self, pass: &PassEnd) -> Vec<FuncId> {
+        self.passed_others(pass)
     }
 }
 
@@ -238,6 +257,7 @@ pub(super) fn lowered(
             out,
             inlined: HashSet::new(),
             trivial: HashSet::new(),
+            passes: HashMap::new(),
         });
     }
 }
@@ -260,6 +280,8 @@ pub(super) fn optimize(
         if extra.get(2).is_some_and(|t| !t.is_empty()) {
             calls.trivial.insert(symbol.clone());
         }
+        let passes = extra.get(3).map_or(vec![], |p| p.to_vec());
+        calls.passes.insert(symbol.clone(), passes);
         let of = of
             .into_iter()
             .map(|c| String::from_utf8_lossy(c).into_owned());
@@ -285,7 +307,7 @@ pub(super) fn optimize(
             .kept
             .outside(*id)
             .and_then(|(_, extra, _)| list(extra?));
-        let statics = extra.unwrap_or_default().into_iter().skip(3);
+        let statics = extra.unwrap_or_default().into_iter().skip(EXTRA);
         let to = vir::Local(f.locals.len() as u32 - 1);
         for b in &mut f.blocks {
             b.stmts.retain(|s| !told_only(s));
@@ -297,6 +319,7 @@ pub(super) fn optimize(
         }
     }
     drop((found, taken, named));
+    l.passes = kept_passed::before_optimizing(l, program, &calls)?;
     let inlined = velt_opt::debug_inlined(&program.funcs, &calls);
     l.trivial = (program.funcs.iter())
         .filter(|f| velt_opt::trivial_std(f))
@@ -594,12 +617,13 @@ impl Lowered {
     }
 
     /// What is kept of the function `made` beside its signature and code: its state, the externs
-    /// it names, whether it is trivial, and the names of its statics. `None`: an extern of a kind no
+    /// it names, whether it is trivial, what it passes, what it is passed, and the names of its statics. `None`: an extern of a kind no
     /// native program has.
     pub(super) fn extra(&self, made: &MadeFunction, symbol: &str, code: &Code) -> Option<Vec<u8>> {
         let externs = velt_codegen_cl::externs_to_bytes(&made.externs)?;
         let trivial = vec![1; usize::from(self.trivial.contains(symbol))];
-        let own = [&made.frame, &externs, &trivial];
+        let [passes, passed] = self.passes.get(symbol)?;
+        let own = [&made.frame, &externs, &trivial, passes, passed];
         Some(joined(own.into_iter().chain(&code.tables)))
     }
 
@@ -619,7 +643,12 @@ impl Lowered {
             let (Some(made), Some(bytes)) = (of.get(symbol.as_str()), code.to_bytes()) else {
                 continue;
             };
-            let asked: Vec<Pair> = made.asked.iter().map(|p| pairs[*p as usize]).collect();
+            let mut asked: Vec<Pair> = made.asked.iter().map(|p| pairs[*p as usize]).collect();
+            // Two versions may differ in this alone.
+            if let Some([_, passed]) = self.passes.get(symbol).filter(|p| !p[1].is_empty()) {
+                let passed = (writer.text(PASSED), writer.text(passed));
+                asked.push(writer.pair(passed.0, passed.1));
+            }
             let told: Vec<Text> = made.told.iter().map(text).collect();
             let calls: Vec<Text> = (code.callees())
                 .map(|(s, _)| writer.text(s.as_bytes()))

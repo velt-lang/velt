@@ -314,6 +314,9 @@ fn lower_passes<'h>(
         }
         cx.lower_all();
         let keeper = cx.keeper.take();
+        if let Some(k) = keeper.as_ref().filter(|_| !cx.sketches()) {
+            k.lower_unfit(&mut cx);
+        }
         if let (Some(k), true) = (&keeper, profile) {
             k.report(pass, cx.funcs.len());
         }

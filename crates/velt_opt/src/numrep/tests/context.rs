@@ -80,17 +80,17 @@ fn constant_arguments_bound_a_parameter() {
     );
 }
 
-/// In a debug build a function's code doesn't depend on what its callers pass: it is kept for later
-/// builds, in which a caller may pass `1e10`.
+/// A debug build narrows by it too: what the callers pass is part of what kept code is found by
+/// (`crate::Passed`).
 #[test]
-fn a_debug_build_reads_nothing_of_a_parameter_in_the_calls() {
+fn a_debug_build_reads_a_parameters_constants_in_the_calls() {
     let debug = |other| {
         let (mut p, _) = param_program(other);
         crate::optimize(&mut p, crate::OptLevel::None);
         let g = p.funcs.iter().find(|f| f.symbol == "g").unwrap();
         format!("{g:?}")
     };
-    assert_eq!(debug(false), debug(true));
+    assert_ne!(debug(false), debug(true));
 }
 
 #[test]

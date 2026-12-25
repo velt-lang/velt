@@ -23,7 +23,7 @@ use crate::lower::{work_defs::work_def, Cx, FuncId, Work};
 use crate::notes::FnNotes;
 use crate::vir::{
     BasicBlock, Const, Extent, ExternFn, ExternId, Function, Local, LocalDecl, Operand, Place,
-    Rvalue, StaticId, Stmt, Terminator, Ty,
+    Rvalue, StaticData, StaticId, Stmt, Terminator, Ty,
 };
 
 /// The functions kept from earlier builds. Names, questions and answers are bytes
@@ -38,6 +38,18 @@ pub trait KeptFunctions {
         function: &[u8],
         ask: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>,
     ) -> Option<KeptVersion<'k>>;
+    /// The functions of `pass` whose version, by the number [`Self::find`] gave it, isn't right for
+    /// what the whole program says of them, which is known now that every function is there: they are
+    /// lowered.
+    fn unfit(&self, pass: &PassEnd) -> Vec<FuncId>;
+}
+
+/// A pass whose functions are all there, the kept ones as stand-ins.
+pub struct PassEnd<'a> {
+    pub funcs: Vec<&'a Function>,
+    pub statics: &'a [StaticData],
+    /// The functions taken, with the store's number of their version.
+    pub taken: Vec<(FuncId, u32)>,
 }
 
 /// A version of a function, found.
@@ -144,6 +156,8 @@ struct Times {
     all: Duration,
     /// How many functions are being asked about, one in the other.
     deep: usize,
+    /// How many were lowered after all ([`Keeper::lower_unfit`]).
+    unfit: usize,
 }
 
 impl Keeper {
@@ -335,6 +349,41 @@ impl Keeper {
         cx.static_of(kind, &key)
     }
 
+    /// Every function of the pass is there: those whose kept version isn't right after all are
+    /// lowered. What they asked and told is what the version did, so nothing else changes.
+    pub(in crate::lower) fn lower_unfit(&self, cx: &mut Cx) {
+        let funcs: Option<Vec<&Function>> = cx.funcs.iter().map(Option::as_ref).collect();
+        let Some(funcs) = funcs else { return };
+        let mut taken: Vec<_> = self
+            .taken
+            .borrow()
+            .iter()
+            .map(|(f, t)| (*f, t.id))
+            .collect();
+        if taken.is_empty() {
+            return;
+        }
+        taken.sort_unstable_by_key(|(f, _)| f.0);
+        let unfit = self.from.unfit(&PassEnd {
+            funcs,
+            statics: &cx.statics,
+            taken,
+        });
+        for f in unfit {
+            let work = cx.works.as_ref().and_then(|w| w.get(&f)).cloned();
+            // The state of a poll function is what others were lowered with. It is called through its
+            // address, with nothing that is known.
+            let Some(work) = work.filter(|w| !crate::lower::late_answers::polls(w)) else {
+                continue;
+            };
+            self.taken.borrow_mut().remove(&f);
+            self.times.borrow_mut().unfit += 1;
+            cx.funcs[f.0 as usize] = None;
+            cx.build_now(f, &work);
+        }
+        cx.build_asked_for();
+    }
+
     /// The stand-ins name what the functions called when they were lowered, now that every function
     /// is there.
     pub(in crate::lower) fn name_calls(&self, cx: &mut Cx) {
@@ -397,7 +446,10 @@ impl Keeper {
             ms(times.telling),
             ms(times.names),
         );
-        eprintln!("velt-lower: pass {pass} not taken: {:?}", times.not_taken);
+        eprintln!(
+            "velt-lower: pass {pass} not taken: {:?}, {} lowered after all",
+            times.not_taken, times.unfit
+        );
         let mut kinds: Vec<_> = times.kinds.iter().collect();
         kinds.sort_by_key(|(_, (_, t))| std::cmp::Reverse(t.iter().sum::<Duration>()));
         for (what, (n, [read, ask, write])) in kinds.into_iter().take(16) {

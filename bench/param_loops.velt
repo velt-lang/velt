@@ -1,0 +1,36 @@
+// Loops bounded by a parameter that every caller passes a whole constant: a sieve, a dot product and
+// an array filled. In a debug build too they count in integers (velt_opt `numrep::params`), which a
+// kept function's code rests on (`velt_opt::Passed`): without it `sieve` takes twice the instructions.
+function sieve(n: number): number {
+  const flags: boolean[] = [];
+  for (let i = 0; i <= n; i++) flags.push(true);
+  let count = 0;
+  for (let i = 2; i <= n; i++) {
+    if (flags[i]) {
+      count++;
+      for (let j = i * 2; j <= n; j += i) flags[j] = false;
+    }
+  }
+  return count;
+}
+
+function dot(a: number[], b: number[], n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) s += a[i] * b[i];
+  return s;
+}
+
+function fill(n: number, k: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(i * k);
+  return out;
+}
+
+function main() {
+  let primes = 0;
+  for (let r = 0; r < 20; r++) primes += sieve(1000000);
+  const a = fill(1000, 1);
+  let sum = 0;
+  for (let r = 0; r < 20000; r++) sum += dot(a, a, 1000);
+  console.log(primes, sum, a.length);
+}

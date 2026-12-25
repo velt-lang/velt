@@ -1,7 +1,8 @@
 //! The debug pipeline ([`crate::OptLevel::None`]).
 //!
 //! What it makes of a function is kept for later builds (#5249), so it may depend only on the
-//! function, on what lowering answered about it, and on the functions inlined into it, which it
+//! function, on what lowering answered about it, on the constants its callers pass it
+//! ([`crate::Passed`]), which are asked for again, and on the functions inlined into it, which it
 //! names ([`optimize_debug_noting`]). One thing it doesn't name: that a callee was *not* inlined,
 //! as it was too large. In a program where that callee is small, the kept caller calls it all the
 //! same: right, but not what building the caller anew would give.
@@ -9,7 +10,8 @@
 use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
-use crate::{inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings};
+use crate::numrep::params::ParamFacts;
+use crate::{inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings, Passed};
 
 /// Per function of `funcs`: is it one a debug build inlines into its callers ([`crate::OptLevel::None`]):
 /// the compiler's small helpers and std's trivial functions, whose calls never reach the backend.
@@ -25,16 +27,24 @@ pub fn debug_inlined(funcs: &[vir::Function], kept: &KeptCalls) -> Vec<bool> {
 
 /// The debug pipeline's per-function passes over the functions `which`.
 ///
-/// What they make of a function comes from the function alone (and what it says of others: their
-/// symbols and signatures), not from who calls it or what else the program has: its code is kept
-/// for later builds, whose other functions may be others (`numrep::Env::alone`).
+/// What they make of a function comes from the function (and what it says of others: their
+/// symbols and signatures) and from `params`, what its callers pass it, not from what else the
+/// program has: its code is kept for later builds, whose other functions may be others
+/// (`numrep::Env::debug`).
 pub(crate) fn debug_passes(
     program: &mut vir::Program,
     kept: &KeptCalls,
+    params: ParamFacts,
     which: Vec<usize>,
     t: &mut PassTimings,
 ) {
-    let env = numrep::Env::alone(&program.externs, &program.funcs, &program.aggs, kept);
+    let env = numrep::Env::debug(
+        &program.externs,
+        &program.funcs,
+        &program.aggs,
+        params,
+        kept,
+    );
     let mut wanted = vec![false; program.funcs.len()];
     which.iter().for_each(|&i| wanted[i] = true);
     // Each function on its own, on every core: the passes read only `env` and the aggregates.
@@ -63,6 +73,8 @@ pub struct KeptCalls {
     pub calls: FxHashMap<String, Vec<String>>,
     /// Those that [`trivial_std`](crate::trivial_std) was true of.
     pub trivial: rustc_hash::FxHashSet<String>,
+    /// What they pass the functions they call ([`crate::passes`]).
+    pub passes: FxHashMap<String, Vec<u8>>,
 }
 
 impl KeptCalls {
@@ -115,11 +127,18 @@ pub(crate) fn optimize_debug(
     kept: &KeptCalls,
     t: &mut PassTimings,
 ) -> inline::Inlined {
+    // Before inlining, which leaves a caller's constants as they are: known then of the functions
+    // of a build that takes some and must know which it can (`Passed`).
+    let funcs: Vec<&vir::Function> = program.funcs.iter().collect();
+    let passed = t.time("numrep", || {
+        Passed::of(&funcs, &program.statics, &kept.passes)
+    });
     let helpers = debug_inlined(&program.funcs, kept);
     let mut inlined = inline::Inlined::default();
     if helpers.contains(&true) {
         inlined = t.time("inline", || inline::run_helpers(program, &helpers));
     }
-    debug_passes(program, kept, (0..program.funcs.len()).collect(), t);
+    let all = (0..program.funcs.len()).collect();
+    debug_passes(program, kept, passed.facts, all, t);
     inlined
 }

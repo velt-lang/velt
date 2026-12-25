@@ -35,7 +35,7 @@
 
 mod arrays;
 mod counter;
-mod fact;
+pub(crate) mod fact;
 mod flow;
 mod int32;
 mod int_compare;
@@ -128,23 +128,17 @@ impl<'p> Env<'p> {
         Env::with(externs, funcs, aggs, params, print::pairs(funcs))
     }
 
-    /// [`Env::of`] for debug builds, without what depends on the program's other functions: no
-    /// facts about parameters, which are its callers', and a formatter's twin only where
-    /// the formatter calls it itself.
-    pub fn alone(
+    /// [`Env::of`] for debug builds, with the facts about parameters given: a formatter's twin only
+    /// where the formatter calls it itself, whatever else the program has.
+    pub fn debug(
         externs: &'p [ExternFn],
         funcs: &[Function],
         aggs: &[AggLayout],
+        params: params::ParamFacts,
         kept: &crate::KeptCalls,
     ) -> Env<'p> {
         let formatters = print::own_pairs(funcs, kept);
-        Env::with(
-            externs,
-            funcs,
-            aggs,
-            params::ParamFacts::default(),
-            formatters,
-        )
+        Env::with(externs, funcs, aggs, params, formatters)
     }
 
     fn with(
