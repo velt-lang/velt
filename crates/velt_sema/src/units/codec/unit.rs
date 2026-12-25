@@ -92,7 +92,7 @@ unit_fields! {
         array_twins, any_fields, any_generic_entries,
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
-        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, weak_crossed,
+        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, closure_changes, weak_crossed,
         lock_free_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
@@ -120,7 +120,7 @@ unit_fields! {
         entries_off, executor_hooks, unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,

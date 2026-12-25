@@ -37,7 +37,8 @@ pub(super) fn on_pipeline_thread<T: Send>(
 /// `stage` of `sess`: when it stops with an internal error, the panic's message is followed by the
 /// part of the program it was at ([`whereabouts`]).
 fn located<T>(sess: &mut Session, stage: impl FnOnce(&mut Session) -> T) -> T {
-    match catch_unwind(AssertUnwindSafe(|| stage(sess))) {
+    let stage = || vpm::steady::while_files_stay(|| stage(sess));
+    match catch_unwind(AssertUnwindSafe(stage)) {
         Ok(done) => done,
         Err(panic) => {
             print_whereabouts(&sess.sm);

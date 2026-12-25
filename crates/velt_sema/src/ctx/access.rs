@@ -153,6 +153,16 @@ impl Ctx<'_> {
         self.def_spans.freeze();
     }
 
+    /// Is module `m` of the unit checked before the program's (`crate::units`): std's, and the
+    /// packages' where they are checked with it (`units::at::first_unit`)?
+    pub(crate) fn in_first_unit(&self, m: usize) -> bool {
+        match self.units_stage {
+            crate::units::Stage::Both => self.modules[m].is_std,
+            crate::units::Stage::Std => true,
+            crate::units::Stage::App => m < self.app_modules,
+        }
+    }
+
     /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
     pub(crate) fn is_frozen(&self, d: DefId) -> bool {
         self.info.is_frozen(d.0 as usize)

@@ -244,7 +244,7 @@ pub(crate) fn app_reads_shared(cx: &mut Ctx) {
 /// the app.
 pub(crate) fn check_definitions(cx: &mut Ctx) {
     let app: Vec<usize> = (0..cx.modules.len())
-        .filter(|&m| !cx.modules[m].is_std && !cx.is_generated_module(m))
+        .filter(|&m| !cx.in_first_unit(m) && !cx.is_generated_module(m))
         .collect();
     if cx.units_stage != Stage::App {
         crate::timings::pass("units: std", || {
@@ -534,9 +534,12 @@ impl Order {
     /// unit numbers its definitions and types in its modules' order, so std's unit on disk
     /// (`disk`) would depend on the program that saved it (#3907).
     pub(crate) fn of(modules: &[crate::SourceModule], root: usize) -> Order {
-        let (mut std, app): (Vec<usize>, Vec<usize>) =
-            (0..modules.len()).partition(|&m| modules[m].is_std);
-        std.sort_by(|&a, &b| modules[a].path.cmp(&modules[b].path));
+        let first = at::first_unit(modules);
+        let (mut std, app): (Vec<usize>, Vec<usize>) = (0..modules.len()).partition(|&m| first[m]);
+        std.sort_by(|&a, &b| {
+            let key = |m: usize| (!modules[m].is_std, &modules[m].path);
+            key(a).cmp(&key(b))
+        });
         Order { std, app, root }
     }
 
@@ -551,6 +554,7 @@ impl Order {
     /// Add the app's modules to `cx`, a copy of std's unit; the load's root becomes its root.
     pub(crate) fn add_app<'m>(&self, cx: &mut Ctx<'m>, modules: &'m [crate::SourceModule]) {
         let base = cx.modules.len();
+        cx.app_modules = base;
         for &m in &self.app {
             let module = &modules[m];
             cx.modules.push(module);
