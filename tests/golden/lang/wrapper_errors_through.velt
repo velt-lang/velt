@@ -106,3 +106,39 @@ function same<T extends AnyFn>(f: T): T {
 }
 
 console.log(same(inc) === inc, same(inc)(4));
+
+// A cast to the type of a function in an object.
+function like<T>(sample: { f: T }, x: any): T {
+  return x as T;
+}
+
+const raw: any = (n: number) => {
+  if (n > 1) {
+    throw new RangeError("raw");
+  }
+  return n;
+};
+twice("in an object", like({ f: inc }, raw));
+
+// std's own functions and constructors give back no wrapper: a set stored by the call that makes it.
+const listeners = new Map<string, Set<(on: boolean) => void>>();
+
+function listen(key: string, run: (on: boolean) => void): void {
+  let set = listeners.get(key);
+  if (!set) {
+    listeners.set(key, (set = new Set()));
+  }
+  set.add(run);
+}
+
+listen("a", (on) => console.log("first", on));
+listen("a", (on) => console.log("second", on));
+for (const set of listeners.values()) {
+  for (const run of set) {
+    run(true);
+  }
+}
+const pairs = new Map([["inc", inc]]);
+const typed: Map<string, (n: number) => number> = pairs;
+const lists: ((n: number) => number)[][] = [Array.of(inc), Array.from([inc]), [inc].concat([inc])];
+console.log(typed.get("inc")?.(1), lists.map((l) => l.length).join());
