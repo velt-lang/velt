@@ -73,12 +73,14 @@ pub(super) fn before_optimizing(
             return Err(format!("`{symbol}` is called with other constants"));
         }
     }
+    let named: HashSet<_> = l.out.statics.iter().map(|(s, _)| *s).collect();
     let made = l.out.made.iter().map(|m| m.symbol.as_str());
     let made: HashSet<&str> = made.collect();
     Ok((program.funcs.iter())
         .filter(|f| made.contains(f.symbol.as_str()))
         .map(|f| {
-            let passes = velt_opt::passes(f, &program.funcs, &program.statics);
+            let passes =
+                velt_opt::passes(f, &program.funcs, &program.statics, |s| named.contains(&s));
             (f.symbol.clone(), [passes, all.said(&f.symbol)])
         })
         .collect())

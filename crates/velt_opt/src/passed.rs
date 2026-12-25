@@ -55,8 +55,14 @@ impl Passed {
 }
 
 /// What `f` passes the functions it calls, and whose address it takes, also through the `statics`
-/// it names: a build that takes `f` makes none of those that are its own.
-pub fn passes(f: &Function, funcs: &[Function], statics: &[StaticData]) -> Vec<u8> {
+/// that are its own: a build that takes `f` makes none of those. The others, for which `made` holds,
+/// it makes, with what they hold in its program.
+pub fn passes(
+    f: &Function,
+    funcs: &[Function],
+    statics: &[StaticData],
+    made: impl Fn(StaticId) -> bool,
+) -> Vec<u8> {
     let mut calls = params::calls_of(f);
     let mut work: Vec<StaticId> = vec![];
     let mut visit = |op: &Operand| {
@@ -72,7 +78,7 @@ pub fn passes(f: &Function, funcs: &[Function], statics: &[StaticData]) -> Vec<u
     }
     let mut seen = FxHashSet::default();
     while let Some(s) = work.pop() {
-        if !seen.insert(s.0) {
+        if made(s) || !seen.insert(s.0) {
             continue;
         }
         for (_, c) in statics.get(s.0 as usize).iter().flat_map(|s| &s.relocs) {

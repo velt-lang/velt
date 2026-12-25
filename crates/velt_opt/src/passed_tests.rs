@@ -57,7 +57,7 @@ fn in_every_build(p: &Program) -> Vec<u8> {
     for (i, f) in p.funcs.iter().enumerate().skip(1) {
         let mut funcs = p.funcs.clone();
         funcs[i].blocks.clear();
-        let kept = [(f.symbol.clone(), passes(f, &p.funcs, &p.statics))];
+        let kept = [(f.symbol.clone(), passes(f, &p.funcs, &p.statics, |_| false))];
         let statics = match f.symbol.as_str() {
             "address" => &[],
             _ => p.statics.as_slice(),
@@ -110,6 +110,16 @@ fn a_function_whose_address_is_taken_is_passed_anything() {
     assert!(in_every_build(&program(calls(), true)).is_empty());
 }
 
+/// A table the program makes whoever is kept says itself what is in it.
+#[test]
+fn what_is_in_a_table_of_the_program_is_not_the_functions() {
+    let p = program([[num(3.0), boolean(true)], [num(3.0), boolean(true)]], true);
+    let f = p.funcs.last().expect("a function");
+    let own = |made: u32| passes(f, &p.funcs, &p.statics, |s| s.0 == made);
+    assert_eq!(own(0), own(1));
+    assert_ne!(own(0), own(2));
+}
+
 /// Two functions of one symbol: a kept caller can't say which it calls.
 #[test]
 fn a_symbol_two_functions_have_says_nothing() {
@@ -120,6 +130,9 @@ fn a_symbol_two_functions_have_says_nothing() {
     p.funcs.push(p.funcs[0].clone());
     let one = &p.funcs[1];
     assert_eq!(one.symbol, "one");
-    let kept = [(one.symbol.clone(), passes(one, &p.funcs, &p.statics))];
+    let kept = [(
+        one.symbol.clone(),
+        passes(one, &p.funcs, &p.statics, |_| false),
+    )];
     assert!(said(&p.funcs, &p.statics, &kept.into_iter().collect()).is_empty());
 }

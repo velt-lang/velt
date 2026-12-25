@@ -101,20 +101,58 @@ function main() { console.log(sum(10), other(), twice((n) => n + 1, 1)); }
     let unknown = edit("sum(10), other()", "sum(10), sum(other() + 3)");
     // Its address.
     let address = edit("twice((n) => n + 1, 1)", "twice(sum, 10)");
+    after_edits(
+        (SRC, "24 1 4\n"),
+        &[
+            (&constant, "63 1 4\n"),
+            (&second, "24 21 4\n"),
+            (&known, "24 6 4\n"),
+            (&unknown, "24 6 4\n"),
+            (&address, "24 1 48\n"),
+            (&SRC.to_string(), "24 1 4\n"),
+            (&constant, "63 1 4\n"),
+        ],
+    );
+}
+
+/// A constant goes through two functions, and a second caller comes and goes: the last one is passed
+/// a parameter of the other's, which nobody knows, until it is passed a constant too.
+#[test]
+fn a_constant_passed_on_through_a_function() {
+    const SRC: &str = "function last(n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) { s += i % 7; }
+  return s;
+}
+function middle(n: number): number { let s = 1; for (let i = 0; i < n; i++) { s += last(n); } return s; }
+function first(): number { return middle(3); }
+function main() { console.log(first()); }
+";
+    let both = SRC.replace("log(first())", "log(first(), middle(2.5))");
+    let direct = SRC.replace("log(first())", "log(first(), last(20.5))");
+    let known = SRC.replace("last(n)", "last(9)");
+    after_edits(
+        (SRC, "10\n"),
+        &[
+            (&both, "10 10\n"),
+            (&SRC.to_string(), "10\n"),
+            (&direct, "10 63\n"),
+            (&known, "67\n"),
+            (&both, "10 10\n"),
+            (&SRC.to_string(), "10\n"),
+        ],
+    );
+}
+
+/// Builds `first`, then each of `then` from what the builds before it left: what each prints, and
+/// that each function kept is what compiling it anew gives.
+fn after_edits(first: (&str, &str), then: &[(&String, &str)]) {
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
-    assert_eq!(run(dir, SRC).0, "24 1 4\n");
-    for (src, printed) in [
-        (&constant, "63 1 4\n"),
-        (&second, "24 21 4\n"),
-        (&known, "24 6 4\n"),
-        (&unknown, "24 6 4\n"),
-        (&address, "24 1 48\n"),
-        (&SRC.to_string(), "24 1 4\n"),
-        (&constant, "63 1 4\n"),
-    ] {
+    assert_eq!(run(dir, first.0).0, first.1);
+    for (src, printed) in then {
         let (out, taken) = run(dir, src);
-        assert_eq!(out, printed, "{src}");
+        assert_eq!(&out, printed, "{src}");
         assert!(taken > 100, "{taken} taken: {src}");
         // Compiled anew, each function is what is kept of it.
         let said = build_with(dir, &[("VELT_KEPT_CHECK", "1")]);
