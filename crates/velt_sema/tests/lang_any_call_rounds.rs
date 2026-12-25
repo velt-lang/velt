@@ -100,11 +100,12 @@ fn flagged_in_one_round_when_converted_first() {
     // An `async` closure whose promise's errors are written, stored where the function type's
     // own site has the `any`: its report is dropped, and no call through `any` is turned off.
     assert_eq!(rounds(&golden("any_call_async_handler")), (3, true));
-    // A program with an error of its own is not checked more often.
+    // A program with an error of its own is checked once: no round changes it
+    // (`settled_errors`).
     let wrong = "const f: any = check;\nf(1);\nconst n: number = \"a\";\n";
     let before = velt_sema::check_rounds();
     common::programs::err_src(&format!("{THROWER}{wrong}"));
-    assert_eq!(velt_sema::check_rounds() - before, 2);
+    assert_eq!(velt_sema::check_rounds() - before, 1);
     // Generic methods called through `any`, one that throws next to one that takes an `async`
     // callback: the callback types whose throws aren't known yet are one type, whose one
     // conversion settles all of them at once, not one in each round.
