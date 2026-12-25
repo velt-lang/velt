@@ -75,7 +75,10 @@ pub(super) fn crossing_fns(
                         continue;
                     }
                 }
-                TyKind::Promise(_, e) if is_dynamic(cx, e) => dynamic.thrown.push(w),
+                // One error type for all says nothing of what crosses: it is looked at then.
+                TyKind::Promise(_, e) if is_dynamic(cx, e) && !cx.no_errors(e) => {
+                    dynamic.thrown.push(w)
+                }
                 _ => {}
             }
             work.extend(crossing_parts(cx, t, below));

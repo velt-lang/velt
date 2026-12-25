@@ -270,6 +270,23 @@ impl Ctx<'_> {
         }
     }
 
+    /// With `types`: is all that is known of what `d` throws that a call through a value may?
+    pub(crate) fn throws_unsaid(&self, d: DefId) -> bool {
+        common().types && !self.says_error(d, &mut FxHashSet::default())
+    }
+
+    /// Does `d` throw an error that its body, or one of a function it calls by name, shows?
+    fn says_error(&self, d: DefId, seen: &mut FxHashSet<DefId>) -> bool {
+        let Some(f) = self.try_fn(d).filter(|_| seen.insert(d)) else {
+            return false;
+        };
+        f.throw_srcs.iter().any(|s| match s {
+            ThrowSrc::Direct(t, _) => !self.no_errors(*t),
+            ThrowSrc::Call(g, ..) => self.says_error(*g, seen),
+            _ => false,
+        })
+    }
+
     /// With `types`: does one of `srcs` call a function value whose body isn't known there, itself or
     /// through the functions it calls by name (up to their written clauses)?
     fn calls_unknown(&mut self, srcs: &[ThrowSrc], seen: &mut FxHashSet<DefId>) -> bool {
