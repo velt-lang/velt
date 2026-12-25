@@ -337,6 +337,7 @@ mod special {
                 op_modules,
                 intersection_parts,
                 converts,
+                converts_made,
                 spread_into,
                 reduced,
                 kept,
@@ -350,6 +351,7 @@ mod special {
             op_modules.enc(w);
             intersection_parts.enc(w);
             converts.enc(w);
+            converts_made.enc(w);
             spread_into.enc(w);
             reduced.enc(w);
             // Where each kept error was placed is this check's: not saved.
@@ -368,6 +370,7 @@ mod special {
             self.op_modules = Codec::dec(r);
             self.intersection_parts = Codec::dec(r);
             self.converts = Codec::dec(r);
+            self.converts_made = Codec::dec(r);
             self.spread_into = Codec::dec(r);
             self.reduced = Codec::dec(r);
             let of = Codec::dec(r);

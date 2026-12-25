@@ -10,7 +10,7 @@ use velt_syntax::ast::{self, ItemKind};
 use velt_syntax::bodies::Owner;
 
 use crate::ctx::Ctx;
-use crate::defs::{DefInfo, FnSource};
+use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::SourceModule;
 
@@ -333,7 +333,7 @@ pub(crate) struct Signature {
     /// Its type, or a function's result type (either may be inferred).
     ty: TyId,
     /// What a function throws, and whether it takes its `this` from around it.
-    thrown: Option<TyId>,
+    thrown: Thrown,
     inherits_this: bool,
     /// What tells whether a function may give back a wrapper as the type of a function it is given,
     /// which decides what the function it gives back throws (`throws::wrappers`).
@@ -346,7 +346,44 @@ pub(crate) struct Signature {
     widening: Option<u8>,
     /// The closures named in the type (a closure's type is itself, whatever it takes and gives):
     /// the parameters, the result and the errors of each.
-    closures: Vec<(DefId, Vec<TyId>, TyId, Option<TyId>)>,
+    closures: Vec<(DefId, Vec<TyId>, TyId, Thrown)>,
+}
+
+/// What a function throws, as its throw sources: two are the same when the sources are, wherever
+/// they stand.
+///
+/// What they throw (`throws::srcs_now`) is asked only where they differ ([`same_signature`]): the
+/// answer may be an error union no code has yet, which would then come before those the passes
+/// after the bodies' check make, and take the first one's number.
+#[derive(Clone, Default)]
+pub(crate) struct Thrown(Vec<ThrowSrc>);
+
+impl PartialEq for Thrown {
+    fn eq(&self, other: &Thrown) -> bool {
+        let anywhere = |t: &Thrown| -> Vec<String> {
+            let at = |s: &ThrowSrc| s.used_at(velt_common::Span::DUMMY, |t| t);
+            t.0.iter().map(|s| format!("{:?}", at(s))).collect()
+        };
+        anywhere(self) == anywhere(other)
+    }
+}
+
+impl Eq for Thrown {}
+
+/// Do other bodies' checks read the same of `def`, checked again, as before (`old`)?
+pub(crate) fn same_signature(cx: &mut Ctx, def: DefId, old: &Signature) -> bool {
+    let mut now = signature(cx, def);
+    let mut throws = |now: &mut Thrown, old: &Thrown| {
+        if now != old && crate::throws::srcs_now(cx, &now.0) == crate::throws::srcs_now(cx, &old.0)
+        {
+            now.clone_from(old);
+        }
+    };
+    throws(&mut now.thrown, &old.thrown);
+    for (a, b) in now.closures.iter_mut().zip(&old.closures) {
+        throws(&mut a.3, &b.3);
+    }
+    now == *old
 }
 
 /// Are the declarations in the code of `old` (functions, classes, enums, interfaces) the same in
@@ -407,19 +444,19 @@ fn value_of(init: Option<&crate::hir::Expr>) -> u64 {
 }
 
 /// What other bodies' checks read of the function or variable `def`: a function's result type when
-/// inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which decides
+/// inferred, and what it throws, which decides
 /// whether a caller's `catch` can be reached; a variable's type and how it is kept. (A function's
 /// parameters' modes and the rest come from the passes, which a reload runs again over the whole
 /// program.)
-pub(crate) fn signature(cx: &mut Ctx, def: DefId) -> Signature {
-    let thrown = |cx: &mut Ctx, d: DefId| {
+pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
+    let thrown = |cx: &Ctx, d: DefId| {
         let srcs = cx.try_fn(d).map(|f| f.throw_srcs.clone());
-        srcs.and_then(|s| crate::throws::srcs_now(cx, &s))
+        Thrown(srcs.unwrap_or_default())
     };
     let mut sig = match &cx.info[def.0 as usize] {
         DefInfo::Global(g) => Signature {
             ty: g.ty,
-            thrown: None,
+            thrown: Thrown::default(),
             inherits_this: false,
             wraps: Default::default(),
             stored: g.stored,

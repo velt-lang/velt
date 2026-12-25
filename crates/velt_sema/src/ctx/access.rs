@@ -41,6 +41,15 @@ impl<'m> Ctx<'m> {
     }
 
     pub fn alloc_def(&mut self, span: Span, info: DefInfo<'m>) -> DefId {
+        if let Some(id) = self.taken_again(&info) {
+            if matches!(info, DefInfo::Fn(_)) && !self.fn_defs.contains(&id) {
+                self.fn_defs.push(id);
+            }
+            self.defs[id.0 as usize] = None;
+            self.info[id.0 as usize] = info;
+            self.def_spans[id.0 as usize] = span;
+            return id;
+        }
         let id = DefId(self.defs.len() as u32);
         if matches!(info, DefInfo::Fn(_)) {
             self.fn_defs.push(id);
