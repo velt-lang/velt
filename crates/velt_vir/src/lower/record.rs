@@ -140,6 +140,13 @@ pub(super) fn start(fields: impl Iterator<Item = (usize, &'static str)>) {
     });
 }
 
+/// Notes nothing from now on.
+pub(super) fn off() {
+    if recording() {
+        stop();
+    }
+}
+
 /// Stop, with what each function asked.
 pub(super) fn stop() -> FxHashMap<FuncId, Asked> {
     RECORDING.set(false);
@@ -507,6 +514,9 @@ impl super::Cx<'_> {
         let mut all: Vec<_> = asked.into_iter().collect();
         all.sort_by_key(|(f, _)| f.0);
         let twice = self.spelled_twice(all.iter().map(|(_, a)| a));
+        // Of a question by its text, the answers it got: about two types of one spelling it may
+        // have two, and which is another build's doesn't show.
+        let mut answers: FxHashMap<String, Option<String>> = FxHashMap::default();
         let mut out = vec![];
         for (f, asked) in all {
             let Some(func) = &self.funcs[f.0 as usize] else {
@@ -516,24 +526,28 @@ impl super::Cx<'_> {
             let mut own = asked
                 .own
                 .map(|(why, at)| format!("{why} at {}:{}", at.file(), at.line()));
-            let questions: Vec<String> = (asked.questions.iter())
-                .filter(|(what, ..)| Some(*what) != dropped.as_deref())
-                .map(|(what, of, is)| {
-                    let mut text = format!("{what} ");
-                    let known = self.spell_said(of, &mut text);
-                    text.push_str(": ");
-                    if !(self.spell_said(is, &mut text) && known) {
-                        own.get_or_insert_with(|| text.clone());
-                    }
-                    text
-                })
-                .collect();
-            let parts = asked.questions.iter().flat_map(|(_, of, is)| [of, is]);
-            let parts = parts.chain(asked.told.iter().map(|(_, of)| of));
-            for p in parts {
-                p.each(&mut |s| {
+            let mut questions = vec![];
+            for (what, of, is) in asked.questions.iter() {
+                if Some(*what) == dropped.as_deref() {
+                    continue;
+                }
+                let (mut text, mut answer) = (format!("{what} "), String::new());
+                let known = self.spell_said(of, &mut text);
+                if !(self.spell_said(is, &mut answer) && known) {
+                    own.get_or_insert_with(|| format!("{text}: {answer}"));
+                }
+                let first = answers
+                    .entry(text.clone())
+                    .or_insert_with(|| Some(answer.clone()));
+                if first.as_ref().is_some_and(|a| *a != answer) {
+                    *first = None;
+                }
+                questions.push((text, answer));
+            }
+            for of in asked.told.iter().map(|(_, of)| of) {
+                of.each(&mut |s| {
                     if let (None, Some(text)) = (&own, twice.get(s)) {
-                        own = Some(format!("another is spelled {text}"));
+                        own = Some(format!("tells of one of two spelled {text}"));
                     }
                 });
             }
@@ -547,13 +561,24 @@ impl super::Cx<'_> {
                 })
                 .collect();
             told.sort();
-            out.push(FnAsked {
-                symbol,
-                own,
-                questions,
-                told,
-            });
+            out.push((symbol, own, questions, told));
         }
+        let mut out: Vec<FnAsked> = (out.into_iter())
+            .map(|(symbol, mut own, questions, told)| {
+                let two = |(q, _): &&(String, String)| answers.get(q) == Some(&None);
+                if let (None, Some((q, _))) = (&own, questions.iter().find(two)) {
+                    own = Some(format!("two answers to {q}"));
+                }
+                FnAsked {
+                    symbol,
+                    own,
+                    questions: (questions.into_iter())
+                        .map(|(q, a)| format!("{q}: {a}"))
+                        .collect(),
+                    told,
+                }
+            })
+            .collect();
         // Two functions of one symbol are told apart by a number later, in the order they were
         // made.
         let mut seen: FxHashMap<String, usize> = FxHashMap::default();
@@ -567,8 +592,8 @@ impl super::Cx<'_> {
         out
     }
 
-    /// The types and definitions functions said whose spelling another one of them has: a
-    /// question about one could get the other's answer.
+    /// The types and definitions functions said whose spelling another one of them has: told
+    /// again by its name, a fact could be about the other.
     fn spelled_twice<'a>(&self, asked: impl Iterator<Item = &'a Asked>) -> FxHashMap<Said, String> {
         let mut seen: FxHashSet<&Said> = FxHashSet::default();
         for a in asked {

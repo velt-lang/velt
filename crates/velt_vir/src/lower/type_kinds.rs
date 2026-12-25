@@ -158,6 +158,7 @@ fn classes_by_root(hir: Whole<'_>, o: Overview<'_>) -> rustc_hash::FxHashMap<Def
 pub(crate) fn keeps_queries(hir: &hir::Program, queries: &[(DefId, usize)]) -> Vec<bool> {
     let mut k = Keeps {
         hir: Whole::new(hir),
+        all: super::record::between(),
         memo: rustc_hash::FxHashMap::default(),
         visited: rustc_hash::FxHashSet::default(),
         cut: false,

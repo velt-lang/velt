@@ -199,8 +199,10 @@ pub(super) fn lower_program_kept<'h>(
             counted.record_shaped.extend(shaped.iter().copied());
             cx.boxing = counted.clone();
         }
-        if opts.asked.is_some() {
-            record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields()));
+        match opts.asked {
+            Some(_) => record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields())),
+            // One before this that was given up in the middle (`crate::refusing`) may still note.
+            None => record::off(),
         }
         cx.seed_functions();
         cx.drain(false);

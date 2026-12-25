@@ -63,6 +63,14 @@ fn named(p: &Program) -> FxHashMap<&str, DefId> {
         .collect()
 }
 
+/// The sets of the program that have `d`.
+fn sets(p: &Program, d: DefId) -> Vec<&'static str> {
+    (sets_of_defs(p).into_iter())
+        .filter(|(_, s)| s.contains(&d))
+        .map(|(name, _)| name)
+        .collect()
+}
+
 #[test]
 fn a_definition_has_one_digest_in_two_programs() {
     let (a, b) = (
@@ -76,6 +84,11 @@ fn a_definition_has_one_digest_in_two_programs() {
         for (n, d) in named(&a) {
             let Some(&e) = there.get(n) else { continue };
             let (x, y) = (of_a.of(d), of_b.of(e));
+            // One program leaves functions unchecked that the other reaches: they say so.
+            if sets(&a, d) != sets(&b, e) {
+                assert!(x.is_none() || x != y, "`{n}` is in other sets");
+                continue;
+            }
             match x.is_some() && x == y {
                 true => same += 1,
                 false => other.push(n),
