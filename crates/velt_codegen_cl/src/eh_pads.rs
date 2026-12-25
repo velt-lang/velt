@@ -69,6 +69,13 @@ const DISPATCH_HISTORY: i32 = 64;
 /// `ExceptionContinueSearch`.
 const CONTINUE_SEARCH: i64 = 1;
 
+/// `RaiseException`'s signature.
+pub(crate) fn raise_signature(call_conv: CallConv) -> ir::Signature {
+    let mut sig = ir::Signature::new(call_conv);
+    (sig.params).extend([types::I32, types::I32, types::I32, types::I64].map(AbiParam::new));
+    sig
+}
+
 /// Declare what calls with cleanup pads use in `module`, after the program's externs (std
 /// declares `RaiseException` itself: that declaration is used then): where the program has pads
 /// (`has_pads`, it declares `velt_eh_resume`) and the object is for Windows x64. The handler is
@@ -80,7 +87,7 @@ pub(crate) fn declare<M: Module>(
     has_pads: bool,
     unwind: &mut Vec<FunctionUnwind>,
 ) -> CodegenResult<Option<SehPads>> {
-    if !has_pads || !crate::eh_seh::applies(module) {
+    if !has_pads || !crate::eh_seh::applies(module.isa()) {
         return Ok(None);
     }
     let slot = module
@@ -95,9 +102,7 @@ pub(crate) fn declare<M: Module>(
     let raise = match module.get_name("RaiseException") {
         Some(FuncOrDataId::Func(id)) => id,
         _ => {
-            let mut sig = ir::Signature::new(call_conv);
-            sig.params
-                .extend([types::I32, types::I32, types::I32, types::I64].map(AbiParam::new));
+            let sig = raise_signature(call_conv);
             module
                 .declare_function("RaiseException", Linkage::Import, &sig)
                 .map_err(|e| format!("codegen: declaring `RaiseException`: {e}"))?

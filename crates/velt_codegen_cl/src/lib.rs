@@ -51,6 +51,7 @@ mod entry;
 mod externs;
 mod function;
 mod hook_libraries;
+mod ids;
 mod isa;
 mod jit_memory;
 mod keep_exports;
@@ -59,6 +60,7 @@ mod module;
 mod parallel;
 #[cfg(any(windows, test))]
 mod pe_imports;
+mod ready;
 mod statics;
 mod tls;
 mod unwind;
@@ -85,6 +87,7 @@ pub use kept::{
     call_shape, Code, CodeData, CodeLines, CodePosition, CodeReloc, CodeUnwind, Extent, Hole,
     KeptCode, Placed, SharedStatic, Target as CodeTarget, TypeName,
 };
+pub use ready::{compile_functions, emit_ready, Prepare, Ready};
 
 /// Internal result type: errors are human-readable messages.
 pub(crate) type CodegenResult<T> = Result<T, String>;
@@ -146,9 +149,13 @@ pub fn emit_object_freeing(
     emit_object_from(
         Program::Freeing(program),
         opts,
-        (cache, None),
+        module::How {
+            cache,
+            kept: None,
+            ready: None,
+            jobs,
+        },
         timings,
-        jobs,
     )
 }
 
@@ -165,9 +172,13 @@ pub fn emit_object_keeping(
     emit_object_from(
         Program::Freeing(program),
         opts,
-        (cache, Some(kept)),
+        module::How {
+            cache,
+            kept: Some(kept),
+            ready: None,
+            jobs,
+        },
         timings,
-        jobs,
     )
 }
 
@@ -182,9 +193,13 @@ fn emit_object_on(
     emit_object_from(
         Program::Borrowed(program),
         opts,
-        (cache, None),
+        module::How {
+            cache,
+            kept: None,
+            ready: None,
+            jobs,
+        },
         timings,
-        jobs,
     )
 }
 
@@ -192,9 +207,8 @@ fn emit_object_on(
 fn emit_object_from(
     mut program: Program<'_>,
     opts: &CodegenOptions,
-    cache: (Option<&dyn CodeCache>, Option<&dyn KeptCode>),
+    how: module::How,
     timings: &mut Vec<(&'static str, Duration)>,
-    jobs: usize,
 ) -> Result<(Vec<u8>, CacheStats), String> {
     let isa = isa::make_isa(&opts.target, opts.cpu.as_deref(), opts.optimize, false)?;
     let builder = ObjectBuilder::new(
@@ -209,8 +223,7 @@ fn emit_object_from(
         &*isa,
         program.reborrow(),
         &module::Naming::Program,
-        cache,
-        jobs,
+        how,
     )?;
     timings.extend_from_slice(&built.timings);
     let start = Instant::now();

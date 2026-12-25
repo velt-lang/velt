@@ -489,6 +489,16 @@ pub fn verify_changed(program: &vir::Program, changed: &[usize]) -> Result<(), V
     verify::verify_changed(program, changed)
 }
 
+/// [`verify`]'s checks of `func`, function `id` of `program`, of whose other functions they read the
+/// declarations: a function that is optimized and compiled by itself (`velt_opt::DebugPlan`).
+pub fn verify_function(
+    program: &vir::Program,
+    id: vir::FuncId,
+    func: &vir::Function,
+) -> Result<(), Vec<String>> {
+    verify::verify_function(program, id.0 as usize, func)
+}
+
 /// CONTRACT: check VIR invariants (see vir.rs header). Returns human-readable errors.
 pub fn verify(program: &vir::Program) -> Result<(), Vec<String>> {
     verify::verify_program(program)
