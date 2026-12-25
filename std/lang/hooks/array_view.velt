@@ -30,6 +30,7 @@ import {
   needsDrop,
   noInline,
 } from "velt/lang/intrinsics";
+import { stableSort } from "velt/lang/sort/stable";
 
 /** The state of one view: the original array and the mirror of its elements as `T`. */
 export class ArrayView<T> {
@@ -473,7 +474,8 @@ function sameElement(had: any, cur: any): bool {
 export function arrayViewSort<T, C>(v: ArrayView<T>, cmp: (x: T, y: T) => C, neg: (c: C) => bool) {
   arrayViewSync(v);
   const copy = v.seen.slice();
-  copy.sort((a, b) => (neg(cmp(a, b)) ? -1 : 0));
+  // With the comparator as it is: what it throws is what this throws.
+  stableSort(copy, cmp, neg);
   v.seen = copy;
   arrayViewFlush(v);
 }
