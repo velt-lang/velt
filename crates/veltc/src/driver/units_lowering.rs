@@ -53,7 +53,7 @@ pub(super) fn whole_again(
 /// build goes by units (`all_std::by_units`), and a debug build (`all_std::by_default`; every
 /// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays ([`units_pay::pays`]).
 /// Only the program's own load tells whether it pays; its root file's text tells it of most
-/// programs before ([`names_tasks`]), and only one guessed wrong is loaded twice.
+/// programs before ([`names_much`]), and only one guessed wrong is loaded twice.
 ///
 /// A build by units lowers what a check by units checks (`all_std`). With a unit on disk a debug
 /// build calls what std's prebuilt objects define (`velt_sema::entries`); one that every build is
@@ -86,7 +86,7 @@ pub(super) fn load(
         sess.stubbed = false;
         sess.units_unserved = None;
     };
-    if names_tasks(opts) {
+    if !units_pay::known_not(opts) && names_much(opts) {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program build does.
         let loaded = super::load_stage(sess, opts, &by_units);
@@ -114,12 +114,18 @@ fn served(sess: &mut Session, by_units: &CheckScope, loaded: &velt_loader::Loade
     key.is_some_and(|k| velt_sema::units_std_modules(k).is_some())
 }
 
-/// Does the text of the program's root file have the word `async` or `await`, and no `get
-/// message()`? A guess at [`units_pay::pays`] before the program is loaded, which tells whether to
-/// load it for std's unit or for a whole-program build: the two load std differently, and a wrong
-/// guess costs a second load. A server's root file starts it, so it has one.
-fn names_tasks(opts: &BuildOptions) -> bool {
+/// Does the text of the program's root file have the word `async` or `await`, and something that
+/// brings more of std than every program has: an import, a request, JSON or a `catch`, and no `get
+/// message()`, which std's unit can't serve? A guess at
+/// [`units_pay::pays`] before the program is loaded, which tells whether to load it for std's unit
+/// or for a whole-program build: the two load std differently, and a wrong guess costs a second
+/// load, a seventh of the build of the smallest programs. A server's root file starts it, so it has
+/// them.
+fn names_much(opts: &BuildOptions) -> bool {
     let read = || std::fs::read_to_string(&opts.input).ok();
     let text = opts.root_source.clone().or_else(read).unwrap_or_default();
-    (text.contains("async") || text.contains("await")) && !text.contains("get message(")
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    has(&["async", "await"])
+        && has(&["import", "fetch(", "JSON", "catch"])
+        && !has(&["get message("])
 }
