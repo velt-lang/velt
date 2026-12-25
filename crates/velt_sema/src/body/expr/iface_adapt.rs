@@ -543,12 +543,13 @@ impl FnCx<'_, '_> {
     ) -> Adapter {
         let key = (iface, from.to_vec(), to.to_vec());
         if let Some(&a) = self.cx.iface_adapters.get(&key) {
-            if intact(self.cx, a) {
+            if intact(self.cx, a) && self.cx.adapter_stays(a.def) {
                 let parts = self.adapter_parts(a.def, (iface, from, to), generics, span);
                 self.note_adapter_use(&parts);
                 return a;
             }
         }
+        let around = self.cx.make_adapter_again(&key);
         let inner = self.cx.ty.intern(TyKind::Dyn(iface, from.to_vec()));
         let iname = (self.cx.iface(iface)).map_or(String::new(), |i| i.name.clone());
         let d = self.cx.hidden_struct_def(
@@ -565,17 +566,15 @@ impl FnCx<'_, '_> {
         if !self.cx.counted_objects.contains(&self_ty) {
             self.cx.counted_objects.push(self_ty);
         }
-        self.cx.impls.push(ImplDef {
+        let impl_index = self.cx.literal_impl();
+        self.cx.push_literal_impl(ImplDef {
             ty: self_ty,
             generics,
             iface,
             iface_args: to.to_vec(),
             methods: vec![],
         });
-        let a = Adapter {
-            def: d,
-            impl_index: self.cx.impls.len() as u32 - 1,
-        };
+        let a = Adapter { def: d, impl_index };
         self.cx.iface_adapters.insert(key, a);
         let sigs = slot_sigs(self.cx, iface).unwrap_or_default();
         let methods = sigs
@@ -603,6 +602,7 @@ impl FnCx<'_, '_> {
         self.cx.note_method_adapter(a.impl_index, parts.clone());
         // The dispatch groups gain the new methods (`throws/groups.rs`): built again on next use.
         self.cx.groups = None;
+        self.cx.made_again(around);
         self.note_adapter_use(&parts);
         a
     }
