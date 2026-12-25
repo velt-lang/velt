@@ -177,7 +177,7 @@ impl super::Cx<'_> {
     pub(super) fn impl_binds(&self, binds: &[Option<TyId>]) -> Vec<TyId> {
         (binds.iter())
             .map(|b| {
-                b.or(self.types.one_error)
+                b.or(self.hir.types().one_error)
                     .unwrap_or_else(|| ice("impl type parameter left unbound"))
             })
             .collect()

@@ -66,7 +66,8 @@ impl super::Cx<'_> {
                 a == b
                     && self.match_all(p, q, binds)
                     && self.match_ty(*r, *s, binds)
-                    && self.match_ty(*t, *u, binds)
+                    // Where types say nothing of errors, `u` is lowering's own answer (can_throw/).
+                    && (self.hir.types().one_error.is_some() || self.match_ty(*t, *u, binds))
             }
             _ => pat == ty,
         }
