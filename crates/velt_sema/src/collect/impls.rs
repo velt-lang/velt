@@ -376,7 +376,7 @@ pub(super) fn accessor_slot(
 }
 
 /// The implementation of interface method `m`: the class's own / inherited method (virtual
-/// through a trampoline when it has a vtable slot), else the interface default.
+/// through a trampoline when it has a vtable slot), else the interface default (#7173).
 fn impl_method(
     cx: &mut Ctx,
     p: &Pair,
@@ -385,7 +385,21 @@ fn impl_method(
 ) -> Option<DefId> {
     let n = cx.adt(p.d).map_or(0, |a| a.generics.len());
     let self_args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
-    let found = lookup_method(cx, p.d, &self_args, &m.name).filter(|f| !f.is_static());
+    let mut found = lookup_method(cx, p.d, &self_args, &m.name).filter(|f| !f.is_static());
+    // A default another interface gives a base class is the method of the class, which `p.bound`'s
+    // doesn't change.
+    if let Some(Found::Default {
+        iface, implementor, ..
+    }) = &found
+    {
+        let base = cx.class_of(*implementor).filter(|(b, _)| *b != p.d);
+        if let Some((b, _)) = base.filter(|_| *iface != p.bound.iface) {
+            let n = cx.adt(b).map_or(0, |a| a.generics.len());
+            let args: Vec<TyId> = (0..n as u32).map(|i| cx.ty.param(i)).collect();
+            super::default_forwarders::default_forwarder(cx, b, &args, &m.name);
+            found = lookup_method(cx, p.d, &self_args, &m.name);
+        }
+    }
     match found {
         Some(Found::Default { def, iface, .. }) if iface == p.bound.iface => Some(def),
         Some(f @ Found::Class { .. }) => {
