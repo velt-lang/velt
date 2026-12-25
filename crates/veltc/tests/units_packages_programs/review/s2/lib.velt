@@ -1,0 +1,24 @@
+export interface Conf {
+  port: number;
+  name: string;
+}
+
+export function port(c: Conf): string {
+  try {
+    return "p" + c.port;
+  } catch (e) {
+    return "lib " + String(e);
+  }
+}
+
+export function raw(c: Conf): number {
+  return c.port;
+}
+
+export function set(c: Conf, n: number): void {
+  c.port = n;
+}
+
+export function has(c: any): boolean {
+  return "port" in c;
+}

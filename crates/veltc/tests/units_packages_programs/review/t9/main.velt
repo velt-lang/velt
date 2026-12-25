@@ -1,0 +1,7 @@
+import { port, C } from "lib";
+const c = new Proxy({ port: 1 } as C, {
+  get(t: any, k: any): any {
+    throw new RangeError("trap");
+  },
+});
+console.log(port(c));

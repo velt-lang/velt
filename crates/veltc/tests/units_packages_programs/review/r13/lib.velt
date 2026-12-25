@@ -1,0 +1,4 @@
+export async function later<T>(f: () => Promise<T>): Promise<T> {
+  await sleep(1);
+  return await f();
+}

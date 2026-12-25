@@ -116,8 +116,13 @@ struct Ran {
 
 /// `velt run` of the program, whole or with its packages in std's unit.
 fn run(dir: &Path, how: How) -> Ran {
+    run_as(dir, how, &["run", "main.velt"])
+}
+
+/// [`run`] with the command `args`.
+fn run_as(dir: &Path, how: How, args: &[&str]) -> Ran {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.args(["run", "main.velt"])
+    cmd.args(args)
         .current_dir(dir.join("app"))
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env_remove("VELT_UNITS")
@@ -290,18 +295,18 @@ fn a_check_without_the_packages_unit_on_disk_goes_on_with_std_s() {
     assert_eq!(units(dir), made);
 }
 
-/// The programs of `units_packages_programs/` over the package `lib.velt` there, each asking the
+/// The programs of `units_packages_programs/kinds` over the package `lib.velt` there, each asking the
 /// package's code for something only the whole program knows, with why its packages are checked
 /// with it instead of in std's unit (`units::fit`). Those without a reason change nothing there.
 const PROGRAMS: &[(&str, Option<&str>)] = &[
-    ("anyf", Some("makes an `any` of a function that throws")),
-    ("del", Some("deletes a property")),
+    ("anyf", Some("it makes an `any` of a function that throws")),
+    ("del", Some("it deletes a property")),
     ("ext", None),
-    ("freeze", Some("freezes a type")),
+    ("freeze", Some("it freezes a type")),
     ("genthrow", None),
-    ("getset", Some("has a literal with accessors as data")),
-    ("overrides", Some("overrides a method of one")),
-    ("proxies", Some("makes proxies")),
+    ("getset", Some("it has a literal with accessors as data")),
+    ("overrides", None),
+    ("proxies", Some("it makes proxies")),
     ("shape", None),
     ("sink", None),
     ("stores_async", STORES),
@@ -319,12 +324,14 @@ const PROGRAMS: &[(&str, Option<&str>)] = &[
     ("task", None),
 ];
 
-const STORES: Option<&str> = Some("stores what throws in a function type of one");
+const STORES: Option<&str> = Some("it stores what throws in a function type of one");
 
 /// Runs the programs of `folder` whole and by units: the same output, errors and exit, and the
 /// packages left out of the unit for the reason expected alone.
 fn check_programs(folder: &str, programs: &[(&str, Option<&str>)]) {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/units_packages_programs")
+        .join(folder);
     let files = (std::fs::read_dir(&from).unwrap())
         .filter(|e| e.as_ref().unwrap().path().is_file())
         .count();
@@ -339,7 +346,7 @@ fn check_programs(folder: &str, programs: &[(&str, Option<&str>)]) {
         let ran = same(dir, ALL);
         assert!(!ran.out.is_empty() || !ran.ok, "{name}: {}", ran.said);
         let left_out: Vec<&str> = (ran.said.lines())
-            .filter_map(|l| l.split_once("are checked with the program: it "))
+            .filter_map(|l| l.split_once("are checked with the program: "))
             .map(|(_, why)| why)
             .collect();
         assert_eq!(left_out, Vec::from_iter(*why), "{name}: {}", ran.said);
@@ -348,12 +355,70 @@ fn check_programs(folder: &str, programs: &[(&str, Option<&str>)]) {
 
 #[test]
 fn what_a_program_changes_for_a_package_is_as_in_a_whole_check() {
-    check_programs("tests/units_packages_programs", PROGRAMS);
+    check_programs("kinds", PROGRAMS);
 }
 
 /// A package that writes to a record, which an object of the program refuses.
 #[test]
 fn an_object_that_refuses_a_package_s_write_does_by_units_too() {
-    let why = Some("has records that refuse a write");
-    check_programs("tests/units_packages_programs/records", &[("rec", why)]);
+    let why = Some("it has records that refuse a write");
+    check_programs("records", &[("rec", why)]);
+}
+
+/// Subclasses of a package's classes: the package's code calls the program's methods, setters and
+/// defaults, what they throw leaves it, and what they change of its arguments it sees changed. The
+/// packages stay in the unit.
+#[test]
+fn a_package_s_code_calls_what_a_program_s_subclasses_override() {
+    let names = ["defaults", "generic", "throws", "writes"];
+    check_programs("classes", &names.map(|n| (n, None)));
+}
+
+/// A package's function reads a field on both sides of a call through an interface, which the
+/// program's method changes it in: the function doesn't promise that its parameter stays as it is,
+/// and an optimized build reads the field again.
+#[test]
+fn a_method_through_a_package_s_interface_may_change_its_object() {
+    check_programs("meter", &[("main", None)]);
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/units_packages_programs/meter");
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let app = std::fs::read_to_string(from.join("main.velt")).unwrap();
+    write(dir, "a", "n", &app);
+    std::fs::copy(from.join("lib.velt"), dir.join("lib/src/lib.velt")).unwrap();
+    for how in [How::Whole, ALL] {
+        let ran = run_as(dir, how, &["run", "--release", "main.velt"]);
+        assert_eq!(ran.out, "0,2,4 4 4,7,10;10 10\n", "{}", ran.said);
+    }
+}
+
+/// Small programs with a package each, by what was wrong of it by units once.
+#[test]
+fn programs_that_differed_by_units_do_what_they_do_whole() {
+    let proxies = Some("it makes proxies");
+    for (folder, why) in [
+        ("e3", STORES),
+        ("r10", STORES),
+        ("r11", STORES),
+        ("r12", STORES),
+        ("r13", STORES),
+        ("r8", STORES),
+        ("r9", STORES),
+        ("s2", proxies),
+        ("s4", None),
+        ("t1", None),
+        ("t10", proxies),
+        ("t11", None),
+        ("t12", None),
+        ("t2", None),
+        ("t3", None),
+        ("t4", None),
+        ("t5", None),
+        ("t6", None),
+        ("t7", None),
+        ("t8", None),
+        ("t9", proxies),
+    ] {
+        check_programs(&format!("review/{folder}"), &[("main", why)]);
+    }
 }

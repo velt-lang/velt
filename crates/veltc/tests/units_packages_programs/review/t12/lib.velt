@@ -1,0 +1,12 @@
+export class Box<T> {
+  constructor(public v: T) {}
+  toString(): string {
+    return `B${this.v}`;
+  }
+  eq(o: Box<T>): boolean {
+    return this.v === o.v;
+  }
+  json(): string {
+    return JSON.stringify(this);
+  }
+}
