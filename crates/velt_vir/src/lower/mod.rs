@@ -171,6 +171,7 @@ mod keep_pretest;
 mod known_branch;
 mod known_calls;
 mod lent_read;
+mod lent_text;
 mod lent_variant;
 mod loop_cells;
 mod loop_element;
@@ -183,6 +184,7 @@ mod never_operand;
 mod never_receiver;
 mod ptr_memory;
 mod raw_memory;
+mod scan_intrinsics;
 mod sched;
 mod scope_stores;
 mod slot;
@@ -441,6 +443,8 @@ struct FnLower<'c, 'h> {
     changed: Option<FxHashSet<LocalId>>,
     /// What the scopes of the variables that read a field write (scope_stores.rs), once asked.
     scope_stores: Option<scope_stores::ScopeStores>,
+    /// What names bound by reference refer to (lent_text.rs).
+    refers: FxHashMap<hir::LocalId, lent_text::Refers>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
     /// (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,

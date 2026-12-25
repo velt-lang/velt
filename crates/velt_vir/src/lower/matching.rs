@@ -350,6 +350,9 @@ impl FnLower<'_, '_> {
                     }
                     false => self.place_of(v, ty),
                 };
+                if !frozen {
+                    self.refers_to_place(pat, (!shared).then_some(init));
+                }
                 self.bind_frozen(frozen, pat, &p, ty);
             }
             return;
