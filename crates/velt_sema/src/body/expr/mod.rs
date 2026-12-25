@@ -321,6 +321,7 @@ mod overload_parts;
 mod param_member;
 mod param_present;
 mod param_promise;
+mod past_end;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -774,7 +775,10 @@ impl FnCx<'_, '_> {
             }
             A::StructLit { name, props } => self.struct_lit(name, props, exp, span),
             A::Spread(_) => self.unsupported_expr("spread arguments (`f(...xs)`)", span),
-            A::Await(inner) => self.await_expr(inner, exp, span),
+            A::Await(inner) => {
+                self.await_asks(inner, exp, span);
+                self.await_expr(inner, exp, span)
+            }
             A::Yield { arg, delegate } => self.yield_expr(arg.as_deref(), *delegate, span),
             // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
             // same (`readonly_arrays::as_const`).
@@ -786,7 +790,10 @@ impl FnCx<'_, '_> {
                 self.this_cast_spans.insert(h.span);
                 h
             }
-            A::Cast { expr, ty } => self.cast(expr, ty, want, span),
+            A::Cast { expr, ty } => {
+                self.cast_asks(expr, ty);
+                self.cast(expr, ty, want, span)
+            }
             A::InstanceOf { expr, ty } => self.instanceof(expr, ty, span),
             A::Paren(inner) => self.expr(inner, exp, want),
             A::Unsafe(inner) => self.unsafe_expr(inner, exp, want),

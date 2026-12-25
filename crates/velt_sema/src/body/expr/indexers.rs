@@ -210,29 +210,6 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// The type the element read at `span` of an `obj` is expected to have: `exp`, or with
-    /// `undefined` where the read ends an optional chain that may give it (`IndexReads::open`).
-    pub(super) fn open_read_type(
-        &mut self,
-        obj: TyId,
-        index: &ast::Expr,
-        exp: Option<TyId>,
-        span: Span,
-    ) -> Option<TyId> {
-        if self.index_reads.open != Some(span) {
-            return exp;
-        }
-        self.index_reads.open = None;
-        let elem = match self.array_rest_position(obj, index) {
-            Some((at, _)) => at,
-            None => self.cx.ty.array_elem(obj)?,
-        };
-        match self.cx.ty.nothing_of(elem) {
-            Some(Nothing::Undefined | Nothing::Both) => exp,
-            _ => Some(self.cx.ty.option_of(elem, Nothing::Undefined)),
-        }
-    }
-
     /// `obj.<method>(keys…)`, each key evaluated once, after the object.
     fn read_through(
         &mut self,
