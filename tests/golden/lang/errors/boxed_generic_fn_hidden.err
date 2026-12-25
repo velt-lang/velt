@@ -1,0 +1,2 @@
+boxed_generic_fn_hidden.velt:16:34: error: a `() => f64` converts to `(f64) => f64` by passing it only the first arguments, and this program makes a `() => f64` from a function taking parameters `() => f64` doesn't list
+boxed_generic_fn_hidden.velt:21:34: error: a `() => string` converts to `(string) => string` by passing it only the first arguments, and this program makes a `() => string` from a function taking parameters `() => string` doesn't list
