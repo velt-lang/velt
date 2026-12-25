@@ -57,7 +57,7 @@ pub(crate) fn keepers(
     targets.any |= targets.types.iter().any(|&t| cx.has_type_params(t));
     let all = targets_of(cx, targets).into_iter();
     let all = all.filter(|&d| sources.may_exceed(cx, d)).collect();
-    with_spreads(cx, all)
+    with_spreads(cx, all).0
 }
 
 /// The twin `readonly::erase` gives `d`, also one holding read-only arrays.
@@ -88,10 +88,14 @@ fn with_never(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
 
 /// The types `keepers`, and those of the objects the program spreads one of them into (`{ ...t }`,
 /// `const { a, ...rest } = t`), which take its keys (`SpreadLit::kept`); with each, those that are
-/// one with it once lowered ([`alike`]).
-fn with_spreads(cx: &mut Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
+/// one with it once lowered ([`alike`]). And those among them that are such a result or a source of
+/// one.
+fn with_spreads(
+    cx: &mut Ctx,
+    mut keepers: FxHashSet<DefId>,
+) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
     if keepers.is_empty() {
-        return keepers;
+        return Default::default();
     }
     // Each spread's result, and its sources.
     let mut spreads: Vec<(DefId, Vec<DefId>)> = vec![];
@@ -125,9 +129,19 @@ fn with_spreads(cx: &mut Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId>
                 todo.push(*d);
             }
         }
-        if todo.is_empty() {
-            return keepers;
+        if !todo.is_empty() {
+            continue;
         }
+        let ends = (spreads.into_iter()).flat_map(|(d, from)| {
+            let twins: Vec<DefId> = from.iter().filter_map(|&s| twin_of(cx, s)).collect();
+            from.into_iter().chain(twins).chain([d])
+        });
+        let mut spread: FxHashSet<DefId> = ends.filter(|d| keepers.contains(d)).collect();
+        let mut alike = alike::Alike::new(cx);
+        for d in spread.iter().copied().collect::<Vec<_>>() {
+            spread.extend(alike.of(cx, d));
+        }
+        return (keepers, spread);
     }
 }
 
@@ -267,11 +281,12 @@ fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
 /// The object types whose objects keep the keys their type lacks (module docs), sorted, and the
 /// object types held as `any` they may be converted from. Nothing in a program whose own code
 /// converts no `any` to an object type, or holds no value as `any` that has a key such a type
-/// lacks.
+/// lacks. Into `extended`, those whose objects keep them in a program with proxies too, where an
+/// object a conversion gives is a view of the source.
 pub(crate) fn program_types(
     cx: &mut Ctx,
     demanded: &velt_common::hook_demand::HookSet,
-    extended: &[DefId],
+    extended: &mut Vec<DefId>,
 ) -> (Vec<DefId>, Vec<TyId>) {
     let from = velt_common::std_hooks::hook_index::extra_from;
     if !demanded.contains(from) || cx.any.is_none() {
@@ -281,13 +296,17 @@ pub(crate) fn program_types(
     let (targets, sources) = crate::any_iface_sites::conversions_and_keys(cx, &mut keep);
     let mut out = targets_of(cx, targets);
     out.retain(|&d| sources.may_exceed(cx, d));
-    out.extend(extended);
+    out.extend(&*extended);
     if out.is_empty() {
         return Default::default();
     }
-    out = with_spreads(cx, with_never(cx, out.into_iter().collect()))
-        .into_iter()
-        .collect();
+    let all = with_never(cx, out.into_iter().collect());
+    let (all, spread) = with_spreads(cx, all);
+    out = all.into_iter().collect();
+    // A spread reads a view's keys (velt_vir `spread_source.rs`) into an object of its own.
+    extended.extend(spread);
+    extended.sort_unstable();
+    extended.dedup();
     out.sort_unstable();
     out.dedup();
     (out, sources.objects)

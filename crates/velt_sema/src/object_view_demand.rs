@@ -170,6 +170,7 @@ impl Views {
         if self.accepted.is_empty() && self.literal_casts.is_empty() {
             return hir::ObjectViews {
                 uncopied,
+                extended,
                 strings,
                 ..hir::ObjectViews::default()
             };
