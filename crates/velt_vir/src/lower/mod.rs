@@ -394,7 +394,7 @@ pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
 #[cfg(test)]
-pub(crate) use lower_profile::WALK_ANSWERS;
+pub(crate) use lower_profile::{CYCLE_EDGES, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
