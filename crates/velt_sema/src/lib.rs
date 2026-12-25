@@ -146,6 +146,7 @@ mod intrinsic_decls;
 mod js_api;
 mod json;
 mod kept;
+mod kept_const_reads;
 mod kept_consts;
 mod kept_reload;
 mod key_groups;

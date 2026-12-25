@@ -40,8 +40,8 @@ pub(crate) fn keep(cx: &mut Ctx, d: DefId) -> bool {
 pub(crate) struct ForFns {
     /// The check keeps none.
     off: bool,
-    /// It kept one, which nothing else had.
-    kept: bool,
+    /// Those it kept, which nothing else had by then.
+    pub kept: Vec<DefId>,
 }
 
 /// [`keep`] for a use of a function that is a part of `d` as a value (`body/expr/per_use.rs`): the
@@ -50,7 +50,7 @@ pub(crate) struct ForFns {
 /// say, which may read another part of `d`.
 pub(crate) fn keep_for_fn(cx: &mut Ctx, d: DefId) {
     if !cx.for_fns.off && !changes(cx, d) && keep(cx, d) {
-        cx.for_fns.kept = true;
+        cx.for_fns.kept.push(d);
     }
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn assume(cx: &mut Ctx, off: bool) {
 
 /// Is the check that ended in `cx` to start over without the constants kept for a function?
 pub(crate) fn retry(cx: &Ctx, off: &mut bool) -> bool {
-    if *off || !cx.for_fns.kept || crate::error_count(cx) == 0 {
+    if *off || cx.for_fns.kept.is_empty() || crate::error_count(cx) == 0 {
         return false;
     }
     *off = true;
