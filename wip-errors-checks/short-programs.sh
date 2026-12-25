@@ -5,6 +5,6 @@ export -f one; export R H W N V
 G=$N/tests/golden
 for g in proxy_array_alias_table array_trap_replaces_field proxy_reflect proxy_array_read_methods overload_any_fields generic_union_written_flat any_generator_return_delegate proxy_text_subclass; do echo "$g $G/lang/$g.velt $G/lang/$g.out"; done > $W/list
 for g in console_format_throws console_format_value hook_writes_borrowed_param_noinline; do echo "$g $G/std/$g.velt $G/std/$g.out"; done >> $W/list
-for p in u1 u5 u6 u7 y1 y4 y7; do cp $R/er/sm/$p.velt $W/$p.mts; node --no-warnings --experimental-transform-types $W/$p.mts > $W/$p.node; echo "$p $R/er/sm/$p.velt $W/$p.node"; done >> $W/list
+for p in u1 u5 u6 u7 y1 y4 y7 w1; do cp $R/er/sm/$p.velt $W/$p.mts; node --no-warnings --experimental-transform-types $W/$p.mts > $W/$p.node; echo "$p $R/er/sm/$p.velt $W/$p.node"; done >> $W/list
 sed 's/$/ fill/' $W/list | xargs -P3 -L1 bash -c 'one "$@"' _ > $W/res; sed 's/$/ 1/' $W/list | xargs -P3 -L1 bash -c 'one "$@"' _ >> $W/res
 echo "ERRS $H short programs: $(grep -c ' ok$' $W/res) ok, $(grep -c BAD $W/res) bad: $(grep BAD $W/res | cut -c1-130 | tr '\n' ';')"

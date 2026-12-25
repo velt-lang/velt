@@ -88,3 +88,7 @@ async function main() {
   console.log(await catchPanic(async () => { await null; return "x"; }, () => console.log("first")));
 }
 await main();
+=== w1.velt
+function reactive<T extends object>(t: T): T { return new Proxy(t, { get(o: any, k: string | symbol, r: any): any { return Reflect.get(o, k, r); } }); }
+const p = reactive({ count: 1 }); console.log(p.count);
+try { await fetch("http://127.0.0.1:1/"); } catch (e) { console.log("refused"); }
