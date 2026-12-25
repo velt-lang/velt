@@ -11,7 +11,6 @@ use velt_syntax::ast::{TypeExprKind as T, VarDecl};
 use velt_syntax::visit::{walk_module, Visit};
 
 use crate::any_iface_sites::std_def;
-use crate::body::lazy_std::walked;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FieldInfo};
 use crate::hir::{self, Callee, Def, DefId, TyId};
@@ -81,12 +80,11 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
             _ => known = false,
         }
     };
-    // Of std's unit, only the code the program has: reading another definition decodes it.
-    for i in walked(cx, cx.defs.len()) {
+    for (i, d) in cx.defs.iter().enumerate() {
         if std_def(cx, DefId(i as u32)) {
             continue;
         }
-        match &cx.defs[i] {
+        match d {
             Some(Def::Fn(f)) => crate::visit::exprs(&f.body.block, &mut look),
             Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut look),
             Some(Def::Adt(a)) => {
@@ -100,11 +98,11 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
         }
     }
     // Initializers as they were checked, which are no definition's body.
-    for i in walked(cx, cx.info.len()) {
+    for (i, info) in cx.info.iter().enumerate() {
         if std_def(cx, DefId(i as u32)) {
             continue;
         }
-        let exprs: Vec<&hir::Expr> = match &cx.info[i] {
+        let exprs: Vec<&hir::Expr> = match info {
             DefInfo::Global(g) => g.init.iter().collect(),
             DefInfo::Adt(a) => (a.fields.iter().filter_map(|f| f.default.as_ref()))
                 .chain(a.redefined.iter().filter_map(|r| r.init.as_ref()))
