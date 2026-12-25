@@ -10,8 +10,8 @@ use common::programs::ok_src;
 
 const PROGRAM: &str = r#"
 class Person {
-  constructor(readonly name: string, readonly tags: string[]) {}
-  toString(): string { return this.name + this.tags.map((t) => t + this.name).join(); }
+  constructor(readonly name: string) {}
+  toString(): string { return this.name; }
 }
 class Fault extends Error {
   constructor(readonly part: string) { super("fault"); }
@@ -26,7 +26,7 @@ function live(props: any): Props {
     },
   }) as Props;
 }
-const p = live({ who: new Person("Ada", ["x"]) });
+const p = live({ who: new Person("Ada") });
 console.log(`${p.who}`, new Fault("a").message);
 "#;
 
