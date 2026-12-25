@@ -1388,6 +1388,9 @@ Where no value of the literal runs code of the program (`SpreadLit::quiet`), the
 without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
 that gets none costs that test. In a literal whose optional fields are set after it
 (`SpreadLit::finished_later`), `Intrinsic::SpreadClaims(x, fields...)` is the end of the object.
+An element of an automatic JSX runtime has a record for its props: `Intrinsic::SpreadExtra(r, x)`, before
+the fields of a spread `x` are set in `r`, gives it the keys of an `x` that keeps some, in their order
+(`extraInto(r, e, own, have)`), where the type's fields then have their places.
 The drop of the hidden field is out of line (`Glue::ExtrasDrop`) and counts its own depth, so the drop
 of an object without kept keys is that of a type that keeps none, and a test.
 
