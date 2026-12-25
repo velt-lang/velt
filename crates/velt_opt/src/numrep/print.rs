@@ -6,11 +6,14 @@
 //! formatter.
 //! `console.log` prints `-0` as `-0`, so for `numberWrite` `x` must not be `-0` either
 //! (`` `${-0}` `` is `0`, which the integer prints). A call switches only to a twin the program
-//! has ([`pairs`]): the text hooks call theirs, so a program that calls one has both, but
+//! has ([`pairs`]). `floatText` and `floatPush` call theirs, so a program that has one has both.
+//! `numberText` and `numberPush` don't (they go to std's float printing by role), and
 //! `numberWrite` holds no integer writer (a printed float would make sema check the integer
 //! printing). Its whole numbers have a writer of their own, `wholeNumberWrite`, which it calls:
 //! `console.log` of a whole `number` takes `intWrite` where something else in the program, such
-//! as printing an integer type, has it, and `wholeNumberWrite` otherwise. The
+//! as printing an integer type, has it, and `wholeNumberWrite` otherwise. A debug build takes only
+//! the twins that a formatter calls itself ([`own_pairs`]), which are there wherever it is: its
+//! code of a function is kept for programs that have other functions. The
 //! runtime's float printers have no integer twin left: the runtime prints no integer (#2197).
 
 use velt_vir::vir::Place;
@@ -19,7 +22,9 @@ use velt_vir::vir::{Rvalue, Stmt, Terminator, Ty};
 
 use super::fact::{Fact, TWO_53};
 use super::Env;
+use crate::callgraph::direct_calls;
 use crate::srclocs::push_stmt;
+use crate::KeptCalls;
 
 /// A float formatter and the twin a call of a whole number turns into.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +37,18 @@ pub(super) struct Formatter {
     neg_zero: bool,
     /// The index of the number among the arguments.
     at: usize,
+}
+
+#[cfg(test)]
+impl Formatter {
+    /// The float formatter and its twin, by symbol.
+    pub(super) fn names(&self, funcs: &[Function]) -> (String, String) {
+        let name = |c: &Callee| match c {
+            Callee::Func(f) => funcs[f.0 as usize].symbol.clone(),
+            _ => String::new(),
+        };
+        (name(&self.float), name(&self.twin))
+    }
 }
 
 /// The float formatters' hooks and their twins, which take `x as i64`: (float one, twin, whether
@@ -78,6 +95,21 @@ const HOOK_PAIRS: [(&str, &str, bool, usize); 6] = [
 
 /// The formatters of `funcs`, each float one with the first twin of it that `funcs` has.
 pub(super) fn pairs(funcs: &[Function]) -> Vec<Formatter> {
+    pairs_where(funcs, |_, _| true)
+}
+
+/// [`pairs`] with only the twins a float formatter calls itself (`kept` says what one without a
+/// body here calls): what a call becomes doesn't depend on what else the program has.
+pub(super) fn own_pairs(funcs: &[Function], kept: &KeptCalls) -> Vec<Formatter> {
+    pairs_where(funcs, |float, twin| {
+        let calls = kept.0.get(&funcs[float].symbol).into_iter().flatten();
+        direct_calls(&funcs[float]).any(|c| c.0 as usize == twin)
+            || calls.into_iter().any(|c| *c == funcs[twin].symbol)
+    })
+}
+
+/// [`pairs`] of the functions `takes` accepts, by index: the float formatter and its twin.
+fn pairs_where(funcs: &[Function], takes: impl Fn(usize, usize) -> bool) -> Vec<Formatter> {
     let mut out: Vec<Formatter> = vec![];
     // A hook has one function per lock mode (`_L…` after its symbol); each pairs with the
     // twin of its mode.
@@ -98,7 +130,8 @@ pub(super) fn pairs(funcs: &[Function]) -> Vec<Formatter> {
                 continue;
             }
             let twin = format!("{tb}{rest}");
-            if let Some(ti) = funcs.iter().position(|g| g.symbol == twin) {
+            let ti = funcs.iter().position(|g| g.symbol == twin);
+            if let Some(ti) = ti.filter(|&ti| takes(fi, ti)) {
                 out.push(Formatter {
                     float,
                     twin: Callee::Func(FuncId(ti as u32)),
