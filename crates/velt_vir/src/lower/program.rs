@@ -30,6 +30,7 @@ impl<'h> Cx<'h> {
             anew: Default::default(),
             not_kept: None,
             works: None,
+            built_last: Default::default(),
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
@@ -284,6 +285,18 @@ impl<'h> Cx<'h> {
     /// `func_in` for shape/: the function for `work` in mode `mode`.
     pub(super) fn func_in_mode(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         self.func_in(work, mode)
+    }
+
+    /// A new function for the glue `work`, which is built last ([`Cx::built_last`]).
+    pub(super) fn new_built_last(&mut self, work: &Work, late: bool) -> FuncId {
+        let f = FuncId(self.funcs.len() as u32);
+        self.funcs.push(None);
+        self.work_map.insert(work.clone(), f);
+        if let Some(works) = &mut self.works {
+            works.insert(f, work.clone());
+        }
+        self.built_last.insert(f, late);
+        f
     }
 
     fn func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {

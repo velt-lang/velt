@@ -162,6 +162,10 @@ impl Cx<'_> {
     /// that no value has, tells it from a tuple type of the program with the same elements, which
     /// may be a counted object or have a view's word (#7028).
     pub(super) fn module_state_ty(&mut self) -> Option<hir::TyId> {
+        record::answer("module_state_ty", (), |_| self.find_module_state_ty())
+    }
+
+    fn find_module_state_ty(&mut self) -> Option<hir::TyId> {
         let ty = self.hir.module_state()?.ty;
         let ty = self.canon(ty);
         let hir::TyKind::Tuple(mut slots) = self.kind(ty) else {
@@ -539,7 +543,7 @@ impl FnLower<'_, '_> {
     /// Initialize the module state before `main` runs, as Node evaluates the modules first
     /// (the root file's slots excepted: its `main` initializes them, `init_slots`).
     pub(super) fn init_module_state(&mut self) {
-        if self.cx.hir.module_state().is_some() {
+        if self.cx.hir.has_module_state() {
             self.whole_block();
         }
     }
@@ -566,7 +570,7 @@ fn ready_count(n: usize, len: usize) -> i128 {
 /// program, only for a program with module state).
 pub(super) fn reassigned_slots(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<hir::DefId> {
     let mut out = FxHashSet::default();
-    if hir.module_state().is_none() {
+    if !hir.has_module_state() {
         return out;
     }
     walk_writes(hir, o, &mut |_, e| {

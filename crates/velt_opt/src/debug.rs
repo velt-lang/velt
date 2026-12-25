@@ -13,13 +13,13 @@ use crate::{inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings}
 
 /// Per function of `funcs`: is it one a debug build inlines into its callers ([`crate::OptLevel::None`]):
 /// the compiler's small helpers and std's trivial functions, whose calls never reach the backend.
-pub fn debug_inlined(funcs: &[vir::Function]) -> Vec<bool> {
+pub fn debug_inlined(funcs: &[vir::Function], kept: &KeptCalls) -> Vec<bool> {
     let mut helpers = numrep::int32_helpers(funcs);
     // The push at an array's length (`append_versions`): inline, as lowering once wrote it.
     for (h, f) in helpers.iter_mut().zip(funcs) {
         *h |= inline::is_append(f);
     }
-    inline::std_forwarders(funcs, &mut helpers);
+    inline::std_forwarders(funcs, kept, &mut helpers);
     helpers
 }
 
@@ -59,12 +59,16 @@ pub(crate) fn debug_passes(
 /// What functions without a body here call or take the address of: functions kept from an earlier
 /// build, whose code is there already. By symbol, as functions are renumbered.
 #[derive(Clone, Debug, Default)]
-pub struct KeptCalls(pub FxHashMap<String, Vec<String>>);
+pub struct KeptCalls {
+    pub calls: FxHashMap<String, Vec<String>>,
+    /// Those that [`trivial_std`](crate::trivial_std) was true of.
+    pub trivial: rustc_hash::FxHashSet<String>,
+}
 
 impl KeptCalls {
     /// The callees of each function of `program`, by index; empty for one that isn't kept.
     pub(crate) fn by_index(&self, program: &vir::Program) -> Vec<Vec<usize>> {
-        if self.0.is_empty() {
+        if self.calls.is_empty() {
             return vec![];
         }
         let at: FxHashMap<&str, usize> = (program.funcs.iter().enumerate())
@@ -72,7 +76,7 @@ impl KeptCalls {
             .collect();
         (program.funcs.iter())
             .map(|f| {
-                let calls = self.0.get(&f.symbol).into_iter().flatten();
+                let calls = self.calls.get(&f.symbol).into_iter().flatten();
                 calls.filter_map(|c| at.get(c.as_str()).copied()).collect()
             })
             .collect()
@@ -80,9 +84,9 @@ impl KeptCalls {
 
     /// Does a kept function that `program` has call `symbol`?
     pub(crate) fn call(&self, program: &vir::Program, symbol: &str) -> bool {
-        !self.0.is_empty()
+        !self.calls.is_empty()
             && (program.funcs.iter())
-                .filter_map(|f| self.0.get(&f.symbol))
+                .filter_map(|f| self.calls.get(&f.symbol))
                 .any(|calls| calls.iter().any(|c| c == symbol))
     }
 }
@@ -111,7 +115,7 @@ pub(crate) fn optimize_debug(
     kept: &KeptCalls,
     t: &mut PassTimings,
 ) -> inline::Inlined {
-    let helpers = debug_inlined(&program.funcs);
+    let helpers = debug_inlined(&program.funcs, kept);
     let mut inlined = inline::Inlined::default();
     if helpers.contains(&true) {
         inlined = t.time("inline", || inline::run_helpers(program, &helpers));

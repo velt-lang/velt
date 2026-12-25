@@ -6,6 +6,7 @@
 use velt_sema::hir;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
+use super::record::{self, Say as _};
 use super::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Rvalue, Ty};
 
@@ -62,8 +63,8 @@ impl FnLower<'_, '_> {
 impl Cx<'_> {
     /// The program takes the value of declared function `d`, whose code is `f`.
     pub(super) fn note_fn_value(&mut self, d: hir::DefId, f: vir::FuncId) {
-        let state = self.hir.module_state();
-        if state.is_some_and(|m| m.fns.binary_search(&d).is_ok()) {
+        if self.hir.module_state_fn(d) {
+            record::named("app_fn_value", || f.say());
             self.app_fn_values.insert(f.0);
         }
     }

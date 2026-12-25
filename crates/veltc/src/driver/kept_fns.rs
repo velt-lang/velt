@@ -30,6 +30,9 @@ struct Lowered {
     out: KeptAndMade,
     /// The functions this build inlines, which every build lowers.
     inlined: HashSet<String>,
+    /// Those the optimizer finds trivial, which their callers' code depends on
+    /// (`velt_opt::trivial_std`).
+    trivial: HashSet<String>,
 }
 
 /// The versions of the build's scope.
@@ -38,6 +41,20 @@ pub(super) struct Store {
     answers: Mutex<Answers>,
     /// The versions found, by the number lowering has for each.
     found: Mutex<Vec<VersionId>>,
+    /// Which question had another answer than a version not taken, by its kind, and how often
+    /// (`VELT_LOWER_PROFILE`).
+    others: Option<Mutex<BTreeMap<String, usize>>>,
+}
+
+impl Store {
+    fn other(&self, id: VersionId, at: usize) {
+        let Some(others) = &self.others else { return };
+        let version = self.kept.version(id);
+        let question = version.and_then(|v| Some(v.passes.first()?.asked.get(at)?.0));
+        let kind = question.and_then(|q| q.get(1..=usize::from(*q.first()?)));
+        let kind = String::from_utf8_lossy(kind.unwrap_or(b"damaged")).into_owned();
+        *lock(others).entry(kind).or_default() += 1;
+    }
 }
 
 impl KeptFunctions for Store {
@@ -58,7 +75,10 @@ impl KeptFunctions for Store {
                 let step = lock(&self.answers).step(&self.kept, *id, 0, &mut at);
                 match step {
                     Step::Same => return true,
-                    Step::Other => return false,
+                    Step::Other => {
+                        self.other(*id, at);
+                        return false;
+                    }
                     Step::Ask(number, question) => match ask(question) {
                         Some(answer) => lock(&self.answers).answered(number, answer),
                         None => return false,
@@ -69,7 +89,7 @@ impl KeptFunctions for Store {
         let id = self.kept.versions(function).find(fits)?;
         let (head, extra, _) = self.kept.outside(id)?;
         let extra = list(extra.unwrap_or_default())?;
-        let [frame, externs, statics @ ..] = extra.as_slice() else {
+        let [frame, externs, _trivial, statics @ ..] = extra.as_slice() else {
             return None;
         };
         let mut found = lock(&self.found);
@@ -190,6 +210,7 @@ pub(super) fn open(
         kept,
         answers,
         found: Mutex::default(),
+        others: std::env::var_os("VELT_LOWER_PROFILE").map(|_| Mutex::default()),
     };
     sess.kept_scope = Some((cache, scope));
     Some((Arc::new(store), scope, cache))
@@ -208,6 +229,7 @@ pub(super) fn lowered(
             store,
             out,
             inlined: HashSet::new(),
+            trivial: HashSet::new(),
         });
     }
 }
@@ -225,12 +247,15 @@ pub(super) fn optimize(
     let mut calls = velt_opt::KeptCalls::default();
     let found = lock(&l.store.found);
     for (symbol, n) in &l.out.taken {
-        let of = l.store.kept.outside(found[*n as usize]);
-        let of = of.map(|(.., calls)| calls).unwrap_or_default();
+        let (_, extra, of) = (l.store.kept.outside(found[*n as usize])).unwrap_or_default();
+        let extra = extra.and_then(list).unwrap_or_default();
+        if extra.get(2).is_some_and(|t| !t.is_empty()) {
+            calls.trivial.insert(symbol.clone());
+        }
         let of = of
             .into_iter()
             .map(|c| String::from_utf8_lossy(c).into_owned());
-        calls.0.insert(symbol.clone(), of.collect());
+        calls.calls.insert(symbol.clone(), of.collect());
     }
     drop(found);
     // What the program does outside itself was asked of the stand-ins (`outside::reaches`); the
@@ -252,7 +277,7 @@ pub(super) fn optimize(
             .kept
             .outside(*id)
             .and_then(|(_, extra, _)| list(extra?));
-        let statics = extra.unwrap_or_default().into_iter().skip(2);
+        let statics = extra.unwrap_or_default().into_iter().skip(3);
         let to = vir::Local(f.locals.len() as u32 - 1);
         for b in &mut f.blocks {
             b.stmts.retain(|s| !told_only(s));
@@ -264,7 +289,11 @@ pub(super) fn optimize(
         }
     }
     drop((found, taken, named));
-    let inlined = velt_opt::debug_inlined(&program.funcs);
+    let inlined = velt_opt::debug_inlined(&program.funcs, &calls);
+    l.trivial = (program.funcs.iter())
+        .filter(|f| velt_opt::trivial_std(f))
+        .map(|f| f.symbol.clone())
+        .collect();
     l.inlined = (program.funcs.iter().zip(inlined))
         .filter(|(_, inlined)| *inlined)
         .map(|(f, _)| f.symbol.clone())
@@ -426,6 +455,9 @@ impl Lowered {
                 lock(&codes.refused),
             );
         }
+        if let Some(others) = &self.store.others {
+            eprintln!("velt: versions with another answer to: {:?}", lock(others));
+        }
         let made = std::mem::take(&mut *lock(&codes.made));
         let made: Vec<_> = (made.into_iter())
             .map(|(f, code)| (program.funcs[f.0 as usize].symbol.clone(), code))
@@ -560,7 +592,9 @@ impl Lowered {
             let Some(externs) = velt_codegen_cl::externs_to_bytes(&made.externs) else {
                 continue;
             };
-            let frame = joined([&made.frame, &externs].into_iter().chain(&code.tables));
+            let trivial = vec![1; usize::from(self.trivial.contains(symbol))];
+            let own = [&made.frame, &externs, &trivial];
+            let frame = joined(own.into_iter().chain(&code.tables));
             let version = Numbered {
                 function: writer.text(&made.function),
                 asked: &asked,

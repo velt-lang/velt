@@ -677,8 +677,12 @@ fn a_debug_build_switches_only_to_twins_the_formatter_calls() {
     // A formatter kept from an earlier build has no body here, but says what it calls.
     let p = program(false);
     assert_eq!(twins(&p, &Default::default()), []);
-    let kept = own.iter().map(|(f, t)| (f.clone(), vec![t.clone()]));
-    assert_eq!(twins(&p, &crate::KeptCalls(kept.collect())), own);
+    let calls = own.iter().map(|(f, t)| (f.clone(), vec![t.clone()]));
+    let kept = crate::KeptCalls {
+        calls: calls.collect(),
+        ..Default::default()
+    };
+    assert_eq!(twins(&p, &kept), own);
 }
 
 /// `f(p: f64, n: u32 or u64)`: `k = 0; while (p < 1e18) { i = k as u64; t = i; if (!(t < n))

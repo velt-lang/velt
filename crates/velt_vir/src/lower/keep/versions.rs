@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -93,16 +94,35 @@ pub(in crate::lower) struct Keeper {
     from: std::sync::Arc<dyn KeptFunctions>,
     names: RefCell<Names>,
     /// What was read of what versions told, by where the store has it (a text is there once).
-    told: RefCell<FxHashMap<(usize, usize), Option<Said>>>,
+    told: RefCell<FxHashMap<(usize, usize), Option<Told>>>,
+    /// The symbols that [`Told::Call`] numbers.
+    symbols: RefCell<Vec<String>>,
     taken: RefCell<FxHashMap<FuncId, Taken>>,
     statics: RefCell<FxHashMap<Vec<u8>, StaticId>>,
     times: RefCell<Times>,
 }
 
-/// A function taken: the store's number of its version, and what its code calls.
+/// A fact that versions told, as read.
+#[derive(Clone)]
+enum Told {
+    /// `calls`: the symbol's number.
+    Call(u32),
+    /// `names`: the static's kind and key.
+    Name(Rc<(String, Said)>),
+    /// The static of such a one, once it is there.
+    Static(StaticId),
+    Fact(Rc<(String, Said)>),
+    /// One that says the same whoever tells it, and that this pass was told.
+    Known,
+}
+
+/// The facts whose teller counts, or that a later one may overwrite: each function tells them.
+const EACH: [&str; 3] = ["class_glue", "unique_param", "closure_parent"];
+
+/// A function taken: the store's number of its version, and what its code calls (by number).
 struct Taken {
     id: u32,
-    calls: Vec<String>,
+    calls: Vec<u32>,
     externs: Vec<ExternFn>,
 }
 
@@ -132,6 +152,7 @@ impl Keeper {
             from,
             names,
             told: RefCell::default(),
+            symbols: RefCell::default(),
             taken: RefCell::default(),
             statics: RefCell::default(),
             times: RefCell::new(times),
@@ -156,7 +177,7 @@ impl Keeper {
 
     fn take_it(&self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
         let mut function = vec![];
-        self.names.borrow().write_work(cx, work, &mut function)?;
+        (self.names.borrow()).write(cx, &Said::Func(fid), &mut function)?;
         let found = (self.from).find(&function, &mut |question| self.answer(cx, question))?;
         let start = Instant::now();
         // Read whole before the first is told: a function that is lowered tells it itself.
@@ -164,13 +185,12 @@ impl Keeper {
         for &text in &found.told {
             let at = (text.as_ptr() as usize, text.len());
             let known = self.told.borrow().get(&at).cloned();
-            let said = known.unwrap_or_else(|| {
-                let said = self.names.borrow_mut().read(cx, &mut &text[..]);
-                self.told.borrow_mut().insert(at, said.clone());
-                said
+            let fact = known.unwrap_or_else(|| {
+                let fact = self.read_told(cx, text);
+                self.told.borrow_mut().insert(at, fact.clone());
+                fact
             });
-            let Said::List(of) = said? else { return None };
-            told.push(of);
+            told.push((at, fact?));
         }
         let mut statics = Vec::with_capacity(found.statics.len());
         for &name in &found.statics {
@@ -195,20 +215,31 @@ impl Keeper {
             _ => return None,
         };
         let (mut calls, mut lowered) = (vec![], vec![]);
-        for of in &told {
-            let [Said::Text(what), of] = of.as_slice() else {
-                return None;
-            };
-            match of {
-                Said::Text(symbol) if **what == *CALLS => calls.push(symbol.to_string()),
-                Said::List(of) if **what == *NAMES => {
-                    let [Said::Text(kind), key] = of.as_slice() else {
-                        return None;
-                    };
-                    lowered.push(cx.static_of(kind, key)?);
+        for (at, fact) in told {
+            let known = match fact {
+                Told::Call(symbol) => {
+                    calls.push(symbol);
+                    continue;
                 }
-                of => cx.tell_again(fid, what, of)?,
-            }
+                Told::Static(id) => {
+                    lowered.push(id);
+                    continue;
+                }
+                Told::Known => continue,
+                Told::Name(of) => {
+                    let id = cx.static_of(&of.0, &of.1)?;
+                    lowered.push(id);
+                    Told::Static(id)
+                }
+                Told::Fact(of) => {
+                    cx.tell_again(fid, &of.0, &of.1)?;
+                    if EACH.contains(&of.0.as_str()) {
+                        continue;
+                    }
+                    Told::Known
+                }
+            };
+            self.told.borrow_mut().insert(at, Some(known));
         }
         if let Some((key, info)) = state {
             cx.asyncs.insert(key, info);
@@ -228,6 +259,30 @@ impl Keeper {
         self.taken.borrow_mut().insert(fid, taken);
         self.times.borrow_mut().telling += start.elapsed();
         Some(code)
+    }
+
+    /// What a version told, `text`.
+    fn read_told(&self, cx: &mut Cx, text: &[u8]) -> Option<Told> {
+        let Said::List(of) = self.names.borrow_mut().read(cx, &mut &text[..])? else {
+            return None;
+        };
+        let [Said::Text(what), of] = of.as_slice() else {
+            return None;
+        };
+        Some(match of {
+            Said::Text(symbol) if **what == *CALLS => {
+                let symbols = &mut *self.symbols.borrow_mut();
+                symbols.push(symbol.to_string());
+                Told::Call(symbols.len() as u32 - 1)
+            }
+            Said::List(of) if **what == *NAMES => {
+                let [Said::Text(kind), key] = of.as_slice() else {
+                    return None;
+                };
+                Told::Name(Rc::new((kind.to_string(), key.clone())))
+            }
+            of => Told::Fact(Rc::new((what.to_string(), of.clone()))),
+        })
     }
 
     /// The answer to `question` (what it asks, then about what) in this program.
@@ -267,8 +322,13 @@ impl Keeper {
         if taken.is_empty() {
             return;
         }
-        let at: FxHashMap<&str, u32> = (cx.funcs.iter().enumerate())
-            .filter_map(|(i, f)| Some((f.as_ref()?.symbol.as_str(), i as u32)))
+        let at: FxHashMap<&str, FuncId> = (cx.funcs.iter().enumerate())
+            .filter_map(|(i, f)| Some((f.as_ref()?.symbol.as_str(), FuncId(i as u32))))
+            .collect();
+        // One the program doesn't have is found by whoever takes the code.
+        let symbols = self.symbols.borrow();
+        let at: Vec<Option<FuncId>> = (symbols.iter())
+            .map(|s| at.get(s.as_str()).copied())
             .collect();
         let mut externs: Vec<(FuncId, ExternId)> = vec![];
         for (f, t) in taken.iter() {
@@ -283,13 +343,6 @@ impl Keeper {
                 externs.push((*f, id));
             }
         }
-        let named: Vec<(FuncId, Vec<FuncId>)> = (taken.iter())
-            .map(|(f, t)| {
-                // One the program doesn't have is found by whoever takes the code.
-                let calls = t.calls.iter().filter_map(|c| at.get(c.as_str()));
-                (*f, calls.map(|i| FuncId(*i)).collect())
-            })
-            .collect();
         for (f, e) in externs {
             if let Some(func) = &mut cx.funcs[f.0 as usize] {
                 let to = Local(func.locals.len() as u32 - 1);
@@ -297,13 +350,13 @@ impl Keeper {
                 first.map(|b| b.stmts.push(names(to, Const::Extern(e))));
             }
         }
-        for (f, calls) in named {
+        for (f, t) in taken.iter() {
             if let Some(func) = &mut cx.funcs[f.0 as usize] {
                 let to = Local(func.locals.len() as u32 - 1);
-                let calls = calls.into_iter().map(|f| names(to, Const::Func(f)));
-                func.blocks
-                    .iter_mut()
-                    .for_each(|b| b.stmts.extend(calls.clone()));
+                let calls = t.calls.iter().filter_map(|c| at[*c as usize]);
+                let calls = calls.map(|f| names(to, Const::Func(f)));
+                let first = func.blocks.first_mut();
+                first.map(|b| b.stmts.extend(calls)).unwrap_or_default();
             }
         }
     }
@@ -347,6 +400,7 @@ impl Keeper {
         let frames = super::frame::Frames::of(cx, records);
         let mut names = MarkNames {
             kinds: cx.static_keys(),
+            used: FxHashSet::default(),
             frames,
             questions: vec![None; records.questions.len()],
             facts: vec![None; records.facts.len()],
@@ -377,17 +431,18 @@ impl Keeper {
         out.statics = (self.statics.borrow().iter())
             .map(|(name, id)| (*id, name.clone()))
             .collect();
-        if !out.made.is_empty() {
-            for (id, (kind, key)) in cx.static_keys() {
-                let mut name = vec![];
-                put_bytes(kind.as_bytes(), &mut name);
-                if self.names.borrow().write(cx, &key, &mut name).is_some() {
-                    out.statics.push((id, name));
-                }
+        for id in names.used {
+            let Some((kind, key)) = names.kinds.get(&id) else {
+                continue;
+            };
+            let mut name = vec![];
+            put_bytes(kind.as_bytes(), &mut name);
+            if self.names.borrow().write(cx, key, &mut name).is_some() {
+                out.statics.push((id, name));
             }
-            out.statics.sort_unstable();
-            out.statics.dedup();
         }
+        out.statics.sort_unstable();
+        out.statics.dedup();
         out
     }
 
@@ -447,6 +502,7 @@ impl Keeper {
             })?);
         }
         let (calls, externs, statics) = as_lowered(cx, code, &names.kinds);
+        names.used.extend(statics.iter().copied());
         for s in statics {
             let (kind, key) = &names.kinds[&s];
             let said = Said::List(vec![NAMES.say(), Said::List(vec![kind.say(), key.clone()])]);
@@ -479,6 +535,8 @@ impl Keeper {
 /// none.
 struct MarkNames {
     kinds: FxHashMap<StaticId, (&'static str, Said)>,
+    /// Those of `kinds` that the functions made name.
+    used: FxHashSet<StaticId>,
     frames: super::frame::Frames,
     questions: Vec<Option<Option<u32>>>,
     facts: Vec<Option<Option<u32>>>,
@@ -636,6 +694,8 @@ fn as_lowered<'c>(
         let new = match &c {
             Const::Func(f) => seen.insert((0, f.0)),
             Const::Extern(e) => seen.insert((1, e.0)),
+            // A word there is one of leads nowhere, and kept code brings it.
+            Const::Static(s) if cx.statics[s.0 as usize].mutable.is_some() => false,
             Const::Static(s) => seen.insert((2, s.0)),
             _ => false,
         };

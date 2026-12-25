@@ -294,6 +294,29 @@ impl<'h> Whole<'h> {
         Hooks(&self.0.hooks_demanded)
     }
 
+    /// Whether the program has module state.
+    pub(super) fn has_module_state(self) -> bool {
+        let some = self.0.module_state.is_some();
+        record::asked("module_state", || ().say(), || some.say());
+        some
+    }
+
+    /// Does the module state name declared function `d` (`ModuleState::fns`)?
+    pub(super) fn module_state_fn(self, d: DefId) -> bool {
+        let named = (self.0.module_state.as_ref()).is_some_and(|m| m.fns.binary_search(&d).is_ok());
+        record::asked("module_state_fn", || d.say(), || named.say());
+        named
+    }
+
+    /// Is slot `slot` one of a `workers.process` module's (`ModuleState::process`)?
+    pub(super) fn process_slot(self, slot: u32) -> bool {
+        let state = self.0.module_state.as_ref();
+        let process = state.is_some_and(|m| m.process.binary_search(&slot).is_ok());
+        record::asked("process_slot", || slot.say(), || process.say());
+        process
+    }
+
+    /// All of it, for what is made of the whole of it: every build makes that.
     #[track_caller]
     pub(super) fn module_state(self) -> Option<&'h ModuleState> {
         match self.0.module_state {

@@ -101,7 +101,7 @@
 
 mod budget;
 mod consts;
-mod helpers;
+pub(crate) mod helpers;
 pub(crate) mod hints;
 mod splice;
 mod statics;

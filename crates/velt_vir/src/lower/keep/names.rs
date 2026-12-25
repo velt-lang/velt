@@ -36,6 +36,9 @@ const CONTENT: u8 = 6;
 const FUNC: u8 = 7;
 const IMP: u8 = 8;
 const AT: u8 = 9;
+/// Functions that are built last (`Cx::built_last`).
+const TABLE: u8 = 10;
+const LATE: u8 = 11;
 
 /// The names of a program.
 #[derive(Default)]
@@ -72,12 +75,6 @@ impl Names {
     /// Append `said` by name; `None`: it has none, and `out` is of no use.
     pub(in crate::lower) fn write(&self, cx: &Cx, said: &Said, out: &mut Vec<u8>) -> Option<()> {
         self.write_in(cx, said, out, 0)
-    }
-
-    /// [`Self::write`] of the function built for `work`.
-    pub(super) fn write_work(&self, cx: &Cx, work: &Work, out: &mut Vec<u8>) -> Option<()> {
-        out.push(FUNC);
-        self.write_in(cx, &work.say(), out, 1)
     }
 
     fn write_in(&self, cx: &Cx, said: &Said, out: &mut Vec<u8>, depth: u32) -> Option<()> {
@@ -120,7 +117,11 @@ impl Names {
                 out.extend_from_slice(&cx.digest(*d)?.to_le_bytes());
             }
             Said::Func(f) => {
-                out.push(FUNC);
+                out.push(match cx.built_last.get(f) {
+                    None => FUNC,
+                    Some(false) => TABLE,
+                    Some(true) => LATE,
+                });
                 self.write_in(cx, &cx.works.as_ref()?.get(f)?.say(), out, depth + 1)?;
             }
             Said::Imp(i) => {
@@ -216,6 +217,11 @@ impl Names {
                 let work = Work::unsay(&self.read_in(cx, from, depth + 1)?)?;
                 Said::Func(cx.func_in_mode(work, LkMode::Plain))
             }
+            TABLE | LATE => match Work::unsay(&self.read_in(cx, from, depth + 1)?)? {
+                Work::Glue(g, t) if tag == LATE => Said::Func(cx.late_glue(g, t)),
+                Work::Glue(g, t) => Said::Func(cx.fn_table_of(g, t)),
+                _ => return None,
+            },
             IMP => {
                 let start = *from;
                 self.read_in(cx, from, depth + 1)?;

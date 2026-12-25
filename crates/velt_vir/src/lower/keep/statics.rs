@@ -65,8 +65,17 @@ impl Cx<'_> {
         // Without an alignment: one made for its address.
         for ((bytes, align), id) in &self.static_map {
             if *align == 0 {
-                let name = std::str::from_utf8(bytes).unwrap_or_default();
-                let known = ["undefined box", "null box", "undefined array"].contains(&name);
+                let name = match std::str::from_utf8(bytes).unwrap_or_default() {
+                    env if env.ends_with("unbound\0") => "unbound env",
+                    name => name,
+                };
+                let known = [
+                    "undefined box",
+                    "null box",
+                    "undefined array",
+                    "unbound env",
+                ];
+                let known = known.contains(&name);
                 let key = if known { name.say() } else { Said::Unsaid };
                 out.insert(*id, ("made once", key));
             }
@@ -103,6 +112,7 @@ impl Cx<'_> {
                 "undefined array" => self.undefined_array_word(),
                 "undefined box" => self.undefined_box(),
                 "null box" => self.null_box(),
+                "unbound env" => self.unbound_env(),
                 _ => return None,
             },
             _ => return None,

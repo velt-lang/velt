@@ -58,7 +58,7 @@ pub(in crate::driver) fn serve(
     if !(fill || cache.has_files(KIND)) || !default_cpu_runs(opts, &cg.target) {
         return vec![];
     }
-    let helpers = velt_opt::debug_inlined(&program.funcs);
+    let helpers = velt_opt::debug_inlined(&program.funcs, &Default::default());
     let user_sites = select::user_sites(program);
     let rule = select::Rule::Debug {
         helpers: &helpers,

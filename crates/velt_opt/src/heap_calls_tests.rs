@@ -340,7 +340,13 @@ fn with_a_kept_function() -> (Program, KeptCalls) {
     pb.add(fb.finish());
     let calls = [ALLOC_WRAPPER, REALLOC_WRAPPER, "helper"].map(str::to_string);
     let kept = [("kept".to_string(), calls.to_vec())];
-    (pb.finish(), KeptCalls(kept.into_iter().collect()))
+    (
+        pb.finish(),
+        KeptCalls {
+            calls: kept.into_iter().collect(),
+            ..Default::default()
+        },
+    )
 }
 
 /// What a kept function calls stays, with what that calls in turn, and the wrappers it calls are

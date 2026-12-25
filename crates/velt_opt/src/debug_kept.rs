@@ -19,7 +19,7 @@ pub struct DebugKept {
 /// The debug pipeline ([`OptLevel::None`]) over `program`, keeping what
 /// [`optimize_debug_delta`] needs.
 pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> DebugKept {
-    let helpers = debug_inlined(&program.funcs);
+    let helpers = debug_inlined(&program.funcs, &KeptCalls::default());
     let helper_bodies = (helpers.iter().enumerate())
         .filter(|(_, h)| **h)
         .map(|(i, _)| (i, program.funcs[i].clone()))
@@ -91,7 +91,7 @@ fn debug_inlined_at(funcs: &[vir::Function], helpers: &[bool], changed: &[usize]
         mask[i] = int32[i] || inline::is_append(&funcs[i]);
     }
     let before = mask.clone();
-    inline::std_forwarders(funcs, &mut mask);
+    inline::std_forwarders(funcs, &KeptCalls::default(), &mut mask);
     (changed.iter().copied())
         .filter(|&i| (mask[i] && !before[i]) || int32[i] || inline::is_append(&funcs[i]))
         .collect()

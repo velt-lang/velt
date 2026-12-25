@@ -397,7 +397,7 @@ struct Own {
 pub(super) fn fn_writes(hir: Whole<'_>, o: Overview<'_>) -> FnWrites {
     let mut found: Vec<Own> = vec![];
     let mut fixed = Fixed::default();
-    let slots = hir.module_state().is_some();
+    let slots = hir.has_module_state();
     walk_writes(hir, o, &mut |d, e| {
         // The expressions of a function come one after the other.
         if found.last().is_none_or(|o| o.def != d) {

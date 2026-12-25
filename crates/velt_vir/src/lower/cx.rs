@@ -17,6 +17,9 @@ pub(super) struct Cx<'h> {
     pub(super) not_kept: Option<FuncId>,
     /// With it: what each function is built for.
     pub(super) works: Option<FxHashMap<FuncId, Work>>,
+    /// Of those, the glues that wait until everything else is built: with the types that `any`
+    /// values hold (any_iface.rs `late_glue`), else with the functions there are (`fn_table_of`).
+    pub(super) built_last: FxHashMap<FuncId, bool>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.

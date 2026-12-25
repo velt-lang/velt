@@ -106,7 +106,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
         } else {
             let code = lw.call_main(def, None);
-            if lw.cx.hir.module_state().is_some() && lw.module_exit_live() {
+            if lw.cx.hir.has_module_state() && lw.module_exit_live() {
                 // Garbage of now first: its disposes may read module state.
                 lw.cycles_exit();
                 // The blocks go at a normal end with the debug counters on (module_blocks.velt),

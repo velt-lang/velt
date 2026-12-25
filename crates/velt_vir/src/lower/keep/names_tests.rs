@@ -123,7 +123,7 @@ fn damaged_names_are_no_names() {
                 assert!(names.read(cx, &mut from).is_none(), "cut at {cut}");
             }
             // Not of functions: one that is read is made, whatever it is of.
-            if w[0] == 7 {
+            if matches!(w[0], 7 | 10 | 11) {
                 continue;
             }
             for at in 0..w.len() {
@@ -149,5 +149,34 @@ fn a_function_is_made_when_its_name_is_read() {
             panic!("no function");
         };
         assert_eq!(cx.func_in_mode(work, LkMode::Plain), f);
+    });
+}
+
+/// Read by its name, a glue that is built last waits there too: built with the others, it would
+/// know of the functions so far alone.
+#[test]
+fn a_glue_that_is_built_last_is_read_as_one() {
+    let written = with(PROGRAM, |cx, names| {
+        let unit = cx.types.intern(velt_sema::hir::TyKind::Unit);
+        let number = cx
+            .types
+            .intern(velt_sema::hir::TyKind::Float(velt_sema::hir::FloatTy::F64));
+        let last = [
+            cx.fn_table_of(crate::lower::Glue::FnTakesValue, unit),
+            cx.late_glue(crate::lower::Glue::AnyNumbersKept, number),
+        ];
+        last.map(|f| name(cx, names, &Said::Func(f)).expect("a name"))
+    });
+    with(PROGRAM, |cx, names| {
+        let (queue, late, tables) = (cx.queue.len(), cx.iface_glues.len(), cx.fn_tables.len());
+        for w in &written {
+            let said = names.read(cx, &mut &w[..]).expect("read");
+            assert_eq!(name(cx, names, &said).as_ref(), Some(w));
+        }
+        assert_eq!(cx.queue.len(), queue);
+        assert_eq!(
+            (cx.iface_glues.len(), cx.fn_tables.len()),
+            (late + 1, tables + 1)
+        );
     });
 }

@@ -106,6 +106,6 @@ impl FnLower<'_, '_> {
 impl Cx<'_> {
     /// Is slot `slot` one of a `workers.process` module's (`hir::ModuleState::process`)?
     pub(super) fn process_slot(&self, slot: u32) -> bool {
-        (self.hir.module_state()).is_some_and(|m| m.process.binary_search(&slot).is_ok())
+        self.hir.process_slot(slot)
     }
 }

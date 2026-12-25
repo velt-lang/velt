@@ -133,6 +133,9 @@ impl Cx<'_> {
             "by_ref_param" => {
                 self.by_ref_params.insert(Unsay::unsay(of)?);
             }
+            "app_fn_value" => {
+                self.app_fn_values.insert(FuncId::unsay(of)?.0);
+            }
             "rest_closure" => {
                 self.rest_closures.insert(DefId::unsay(of)?);
             }

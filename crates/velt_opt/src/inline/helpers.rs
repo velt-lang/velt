@@ -5,6 +5,7 @@ use velt_vir::vir::{Callee, Function, Inline, Program, Terminator};
 
 use super::{cost, never_returns, splice, TRIVIAL_COST};
 use crate::callgraph::direct_calls;
+use crate::KeptCalls;
 
 /// Inline every direct call to a function marked in `helpers` (debug builds: the compiler's
 /// small helpers only, so user code keeps its calls and stays debuggable). Helpers must not
@@ -143,34 +144,45 @@ impl Inlined {
 /// backend would compile, for a call that stepping through user code never enters. Those that
 /// call a helper stay functions (helpers do not call each other), and so do std/lang's (the
 /// compiler's hooks and the language's runtime code).
-pub(crate) fn std_forwarders(funcs: &[Function], helpers: &mut [bool]) {
+///
+/// Of a function kept from an earlier build only its stand-in is here: whether it is trivial is
+/// what `kept` says. One that is stays a function, or it would not have been kept.
+pub(crate) fn std_forwarders(funcs: &[Function], kept: &KeptCalls, helpers: &mut [bool]) {
+    let is_kept = |f: &Function| !kept.calls.is_empty() && kept.calls.contains_key(&f.symbol);
     let candidate: Vec<bool> = (funcs.iter().enumerate())
-        .map(|(i, f)| {
-            // Not std/lang: the compiler's hooks and the language's runtime code, whose calls
-            // stay visible in a debug build's code. Except the helpers of the code generated
-            // for `deepEqual` and `toEqual` (std/lang/equal), which only that code calls.
-            let lang = f.symbol.starts_with("_V3stdP4lang") && !f.symbol.starts_with(STD_EQUAL);
-            let std =
-                (f.symbol.starts_with("_V3std") && !lang) || f.symbol.starts_with(GENERATED_STD);
-            std && !helpers[i]
-                && !f.blocks.is_empty()
-                // Exported too: the std cache's objects may call it (its body stays).
-                && f.linkage != velt_vir::vir::Linkage::Import
-                && !never_returns(f)
-                && f.target.is_empty()
-                && f.inline != Inline::Never
-                && cost(f) <= TRIVIAL_COST
-        })
+        .map(|(i, f)| !helpers[i] && !is_kept(f) && trivial_std(f))
         .collect();
     for (i, f) in funcs.iter().enumerate() {
         let calls_helper = direct_calls(f).any(|c| {
             let c = c.0 as usize;
-            c == i || candidate.get(c) == Some(&true) || helpers.get(c) == Some(&true)
+            c == i
+                || candidate.get(c) == Some(&true)
+                || helpers.get(c) == Some(&true)
+                || (!kept.trivial.is_empty()
+                    && funcs
+                        .get(c)
+                        .is_some_and(|f| kept.trivial.contains(&f.symbol)))
         });
         if candidate[i] && !calls_helper {
             helpers[i] = true;
         }
     }
+}
+
+/// Is `f` one of the standard library's trivial functions ([`std_forwarders`])?
+pub fn trivial_std(f: &Function) -> bool {
+    // Not std/lang: the compiler's hooks and the language's runtime code, whose calls stay visible
+    // in a debug build's code. Except the helpers of the code generated for `deepEqual` and
+    // `toEqual` (std/lang/equal), which only that code calls.
+    let lang = f.symbol.starts_with("_V3stdP4lang") && !f.symbol.starts_with(STD_EQUAL);
+    let std = (f.symbol.starts_with("_V3std") && !lang) || f.symbol.starts_with(GENERATED_STD);
+    std && !f.blocks.is_empty()
+        // Exported too: the std cache's objects may call it (its body stays).
+        && f.linkage != velt_vir::vir::Linkage::Import
+        && !never_returns(f)
+        && f.target.is_empty()
+        && f.inline != Inline::Never
+        && cost(f) <= TRIVIAL_COST
 }
 
 /// The symbol prefix of std/lang/equal: `generated.velt`'s helpers (`identity`, `beginPair`, …).

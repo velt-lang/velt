@@ -101,7 +101,8 @@ impl<'h> Cx<'h> {
             // That it is here is the answer.
             ("imp", _) => return Some(().say()),
             ("dyn_members_known", _) => return Some(self.hir.dyn_members().is_some().say()),
-            ("module_state", _) => return Some(self.hir.module_state().is_some().say()),
+            ("module_state", _) => return Some(self.hir.has_module_state().say()),
+            ("process_slot", _) => return Some(self.hir.process_slot(u32::unsay(of)?).say()),
             ("hooks_demanded", _) => {
                 return Some(self.hir.hooks_demanded().contains(usize::unsay(of)?).say())
             }
@@ -168,6 +169,8 @@ impl<'h> Cx<'h> {
             holds_values: |t| TyId => cx.holds_values(t);
             iface_slots: |()| () => cx.iface_slots();
             implements: |t| TyId => cx.implements(t);
+            module_state_fn: |d| DefId => cx.hir.module_state_fn(d);
+            module_state_ty: |()| () => cx.module_state_ty();
             method_named: |n| String => cx.method_named(&n);
             nothing_carrier: |()| () => cx.nothing_carrier();
             proxy_traced_as: |t| TyId => cx.proxy_traced_as(None, t);

@@ -102,7 +102,7 @@ pub(super) fn pairs(funcs: &[Function]) -> Vec<Formatter> {
 /// body here calls): what a call becomes doesn't depend on what else the program has.
 pub(super) fn own_pairs(funcs: &[Function], kept: &KeptCalls) -> Vec<Formatter> {
     pairs_where(funcs, |float, twin| {
-        let calls = kept.0.get(&funcs[float].symbol).into_iter().flatten();
+        let calls = kept.calls.get(&funcs[float].symbol).into_iter().flatten();
         direct_calls(&funcs[float]).any(|c| c.0 as usize == twin)
             || calls.into_iter().any(|c| *c == funcs[twin].symbol)
     })
