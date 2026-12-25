@@ -391,7 +391,8 @@ impl<'h> Cx<'h> {
         id
     }
 
-    /// How many errors the functions built so far have, of those only lowering finds. Nothing a
+    /// How many errors the functions built so far have, of those only lowering finds, and casts that
+    /// may turn out to be one. Nothing a
     /// function told says them, so one with an error is lowered wherever it is needed.
     fn errors_found(&self) -> usize {
         self.atomic_copies.len()
@@ -401,6 +402,7 @@ impl<'h> Cx<'h> {
             + self.too_large.len()
             + self.unavailable.len()
             + self.unreduced.len()
+            + self.inst.copies()
     }
 
     /// Puts the stand-in of a kept version there for `fid`, built for `work`, when one fits: is it

@@ -8,6 +8,8 @@
 
 mod again;
 mod beside;
+#[cfg(test)]
+mod cx_fields_tests;
 mod frame;
 mod heads;
 mod names;

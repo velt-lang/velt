@@ -35,6 +35,8 @@ fields! {
     any_identity
     upcasts
     identity_borrows
+    object_writes
+    object_compares
     tuple_writes
     tuple_copies
     fn_tuple_writes

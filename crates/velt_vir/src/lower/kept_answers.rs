@@ -93,7 +93,7 @@
 //! And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
 //! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `too_large`, `atomic_copies`, `share_sites`,
-//! `shared_locks`, `share_from`, `inst`'s filled and written object types.
+//! `shared_locks`, `share_from`, `inst`'s casts built by copy.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};

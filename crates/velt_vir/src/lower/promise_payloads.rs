@@ -73,8 +73,7 @@ impl Cx<'_> {
     pub(super) fn rejects_any(&self, value: TyId) -> bool {
         self.has_rejecting()
             && record::answer("rejects_any", value, |_| {
-                self.rejecting.all
-                    || (self.rejecting.types).contains(&self.held_in_the_end(value))
+                self.rejecting.all || (self.rejecting.types).contains(&self.held_in_the_end(value))
             })
     }
 

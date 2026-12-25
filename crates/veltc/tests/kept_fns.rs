@@ -443,6 +443,71 @@ async function main() {
     kept((&with, &more), (SRC, printed));
 }
 
+/// A cast built by copy is an error in a program that writes to the value or compares it by
+/// identity: also where a function kept from before the cast does.
+#[test]
+fn a_kept_function_writes_what_a_cast_copies() {
+    const SRC: &str = "class C { n = 1; get tag(): string { return \"g\" + this.n; } }
+function mark(c: C): number { c.n = 7; return c.n; }
+function same(a: C, b: C): boolean { return a === b; }
+function view<T extends object>(v: T): { n: number; tag?: string } { return v as { n: number; tag?: string }; }
+const c = new C();
+";
+    let program = |rest: &str| format!("{SRC}{rest}\n");
+    let cast = "const w = view(c); console.log(w.n, w.tag);";
+    for (uses, printed, why) in [
+        ("console.log(mark(c), c.n);", "7 7\n", "writes to objects"),
+        ("console.log(same(c, c));", "true\n", "compares objects"),
+    ] {
+        let dir = test_dir::TestDir::new();
+        let dir = dir.path();
+        assert_eq!(run(dir, &program(uses)).0, printed);
+        // The class is held as an `any` in the versions there are of the functions.
+        assert_eq!(run(dir, &program(cast)).0, "1 g1\n");
+        assert_eq!(run(dir, &program(uses)).0, printed);
+        std::fs::write(dir.join("main.velt"), program(&format!("{uses} {cast}"))).unwrap();
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("build")
+            .arg(dir.join("main.velt"))
+            .arg("-o")
+            .arg(dir.join("program.exe"))
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env("VELT_KEPT_FUNCTIONS", "1")
+            .env("VELT_KEPT_FROM_FIRST", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && said.contains(why), "{said}");
+    }
+}
+
+/// A build a day later says which versions it took, once: a full store leaves out the others.
+#[test]
+fn a_build_notes_what_it_took() {
+    const SRC: &str = "function main() { console.log([3, 1, 2].join()); }\n";
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    run(dir, SRC);
+    let files = || {
+        fn count(at: &Path) -> usize {
+            let each = std::fs::read_dir(at).unwrap().map(|e| e.unwrap().path());
+            each.map(|p| if p.is_dir() { count(&p) } else { 1 }).sum()
+        }
+        count(&dir.join("cache"))
+    };
+    // What it makes in every build is left once more.
+    build(dir, SRC);
+    build(dir, SRC);
+    let before = files();
+    build(dir, SRC);
+    assert_eq!(files(), before, "nothing to note yet");
+    let later = [("VELT_KEPT_LATER", "3000")];
+    build_env(dir, SRC, &later);
+    assert_eq!(files(), before + 1);
+    build_env(dir, SRC, &later);
+    assert_eq!(files(), before + 1, "noted already");
+}
+
 /// The drop of an `async` function's state and the program's entry know a poll function from the
 /// answer that gives them its state: what only that function reaches stays in the program (here
 /// the transfer of the error it rejects with, an entry of the class's table).

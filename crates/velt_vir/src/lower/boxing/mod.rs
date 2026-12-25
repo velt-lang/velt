@@ -415,6 +415,11 @@ pub(super) struct Facts {
     /// Value types a callee may change in place while it borrows them out of an array other
     /// references reach (stabilize.rs): counted, so the borrow can share the value itself.
     identity_borrows: Notes<TyId>,
+    /// Object types whose fields the program assigns, and those it compares by identity, one
+    /// without an identity too (a C struct): what tells a cast built by copy from its value
+    /// (any_cast_lacks.rs). The counted types don't go by them.
+    pub(in crate::lower) object_writes: Notes<TyId>,
+    pub(in crate::lower) object_compares: Notes<TyId>,
     /// Tuple types written in place (`t[0] = v`; tuples.rs).
     tuple_writes: Notes<TyId>,
     /// Types of values copied out of a place that keeps its own (tuples.rs).
