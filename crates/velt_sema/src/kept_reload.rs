@@ -13,6 +13,7 @@ use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::SourceModule;
+use velt_common::Span;
 
 /// What the source rewrites and scans found of a program (`check_timed`), as hashes: of each
 /// rewritten module's syntax tree, and of everything else they hand the check (the scans'
@@ -103,7 +104,9 @@ pub(crate) struct ForReload {
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
         Facts {
-            modules: modules.iter().map(hash_of_module).collect(),
+            modules: (crate::kept_scans::each("hash", modules, |_, m| hash_of_module(m)).iter())
+                .map(|h| **h)
+                .collect(),
             rest: hash_of(&rest),
         }
     }
@@ -338,8 +341,11 @@ pub(crate) struct Signature {
     /// What tells whether a function may give back a wrapper as the type of a function it is given,
     /// which decides what the function it gives back throws (`throws::wrappers`).
     wraps: (bool, Vec<String>),
+    /// The same as the types tell it ([`Ctx::wrappers_by`]).
+    wrappers: Vec<(Span, Option<Span>)>,
     /// Of a variable: kept in the module state, or evaluated where it is used, and then its
-    /// value, which the code that uses it holds a copy of.
+    /// value, which the code that uses it holds a copy of. (But for one that is made: that code
+    /// calls the function that makes it, `hir::is_made`.)
     stored: bool,
     value: Option<u64>,
     /// Whether a variable's value is of a widening literal type (`Ctx::widening_values`).
@@ -408,6 +414,29 @@ pub(crate) fn same_nested_items(old: Code, new: Code) -> bool {
     of(old) == of(new)
 }
 
+/// Does `new` have the same expression as `old` at `place`, a place in `old`'s text? (One that is no
+/// expression's isn't found.)
+pub(crate) fn same_at(old: Code, new: Code, place: Span) -> bool {
+    struct At(Span, Vec<u64>);
+    impl<'a> velt_syntax::visit::Visit<'a> for At {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if e.span == self.0 {
+                self.1.push(hash_of(e));
+            }
+        }
+    }
+    let of = |code: Code| {
+        let mut found = At(place, vec![]);
+        match code {
+            Code::Fn(f) => velt_syntax::visit::walk_fn(f, &mut found),
+            Code::Init(e) => velt_syntax::visit::walk_expr(e, &mut found),
+        }
+        found.1
+    };
+    let was = of(old);
+    !was.is_empty() && was == of(new)
+}
+
 /// The definitions made of the declaration `decl`; `None` for one made of a copy of it, which the
 /// edited text does not reach.
 pub(crate) fn same_source<'c>(
@@ -425,6 +454,12 @@ pub(crate) fn same_source<'c>(
         let same = (a.file, a.lo, a.hi) == (b.file, b.lo, b.hi);
         same.then(|| std::ptr::eq(of, decl).then_some(d))
     })
+}
+
+/// Is this variable's value made by a function of its own (`hir::is_made`; a static atomic is a
+/// word of the program's data)?
+fn made(cx: &Ctx, init: Option<&crate::hir::Expr>) -> bool {
+    init.is_some_and(|e| crate::hir::is_made(e) && !crate::body::expr::static_atomic_init(cx, e))
 }
 
 /// The hash of a variable's value, without where its expressions end: a function literal in it is a
@@ -459,8 +494,9 @@ pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
             thrown: Thrown::default(),
             inherits_this: false,
             wraps: Default::default(),
+            wrappers: vec![],
             stored: g.stored,
-            value: (!g.stored).then(|| value_of(g.init.as_ref())),
+            value: (!g.stored && !made(cx, g.init.as_ref())).then(|| value_of(g.init.as_ref())),
             widening: (g.src.init).and_then(|e| cx.widening_values.get(&e.span).copied()),
             closures: vec![],
         },
@@ -476,6 +512,7 @@ pub(crate) fn signature(cx: &Ctx, def: DefId) -> Signature {
                 thrown: thrown(cx, def),
                 inherits_this,
                 wraps,
+                wrappers: cx.wrappers_by(def),
                 stored: false,
                 value: None,
                 widening: None,
@@ -582,8 +619,8 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file,
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         })

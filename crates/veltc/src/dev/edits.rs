@@ -18,7 +18,7 @@ use velt_syntax::ast;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     files: HashMap<PathBuf, File>,
-    /// Every other file of the build but std's (a path dependency's), by a hash of its text:
+    /// Every other file of the build but std's (a fetched package's), by a hash of its text:
     /// any change to one is a change the body-edit fast path does not take.
     others: Vec<(PathBuf, u64)>,
 }
@@ -68,7 +68,7 @@ impl std::fmt::Display for Edit {
 
 impl Snapshot {
     /// The program's own files of a build: those under the root module's directory that are not
-    /// std's (a path dependency's files outside it are a package's).
+    /// std's, and those of the packages it uses by path (`velt_loader::is_edited_here`).
     pub fn of_build(sess: &crate::driver::Session, root: &Path) -> Snapshot {
         Snapshot::of_build_after(sess, root, None)
     }
@@ -88,7 +88,7 @@ impl Snapshot {
             .filter(|(id, f)| !std.contains(id) && !f.is_deferred())
             .partition(|(_, f)| {
                 let path = std::fs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
-                path.starts_with(&dir)
+                path.starts_with(&dir) || velt_loader::is_edited_here(&path)
             });
         let own: Vec<_> = (own.iter())
             .map(|(_, f)| (f.path.as_path(), f.written()))
@@ -232,7 +232,7 @@ pub fn classify(old: &Snapshot, new: &Snapshot) -> Edit {
 /// when something else changed.
 pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>, String> {
     if old.others != new.others {
-        return Err("a file outside the program's directory changed".into());
+        return Err("a file of a fetched package changed".into());
     }
     let mut paths: Vec<&PathBuf> = old.files.keys().chain(new.files.keys()).collect();
     paths.sort();
@@ -265,6 +265,44 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         }
     }
     Ok(changed)
+}
+
+/// The functions and methods whose text differs from `old` to `new`, in the files of the program
+/// whose root module is `root`, whatever else changed: other functions differ only by what they
+/// use. By the names the compiler gives them, with their module (`greet` in the root module,
+/// `ui/user::User.greet`).
+pub fn functions(old: &Snapshot, new: &Snapshot, root: &Path) -> Vec<String> {
+    let mut out = vec![];
+    let dir = own_dir(root);
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let main = canonical(root);
+    for (path, file) in &new.files {
+        let path_now = canonical(path);
+        let below = path_now.strip_prefix(&dir).unwrap_or(&path_now);
+        let below = below.to_string_lossy().replace('\\', "/");
+        let module = velt_loader::module_path(&below);
+        let named = |name: &String| match path_now == main {
+            true => name.clone(),
+            false => format!("{module}::{name}"),
+        };
+        let Some(before) = old.files.get(path) else {
+            continue;
+        };
+        let defs: HashMap<&str, &Def> = before.defs.iter().map(|d| (&*d.name, d)).collect();
+        for def in &file.defs {
+            let Some(was) = defs.get(&*def.name) else {
+                continue;
+            };
+            let bodies: HashMap<&str, &str> = (was.bodies.iter())
+                .map(|(name, text)| (&**name, &**text))
+                .collect();
+            let other = def.shape != was.shape;
+            let changed = (def.bodies.iter())
+                .filter(|(name, text)| other || bodies.get(&**name) != Some(&&**text));
+            out.extend(changed.map(|(name, _)| named(name)));
+        }
+    }
+    out
 }
 
 /// The function bodies a warm reload checks and lowers again: those changed from `base` (the kept
@@ -359,7 +397,7 @@ function main() {
     #[test]
     fn a_function_literal_in_an_initializer_is_a_body() {
         let v = "const App = component((n: number) => {\n  return n;\n}, 1);
-const on = { a: () => 1, b: () => 2 };
+const on = [() => 1, () => 2];
 class T { static f = () => { return 3; }; }
 const SPEED = 5;
 ";
@@ -375,8 +413,10 @@ const SPEED = 5;
             bodies(&["const on"])
         );
         assert_eq!(to("return 3;", "return 4;"), bodies(&["const T.f"]));
+        // One that makes its value is a body as a whole.
+        assert_eq!(to("}, 1);", "}, 2);"), bodies(&["const App"]));
         for (a, b) in [
-            ("}, 1);", "}, 2);"),
+            ("App = component(", "App: Part = component("),
             ("SPEED = 5", "SPEED = 6"),
             ("() => 1", "(x) => 1"),
         ] {

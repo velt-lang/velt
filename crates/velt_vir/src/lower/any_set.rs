@@ -220,7 +220,6 @@ impl FnLower<'_, '_> {
         if self.is_proxy(ty) {
             return self.proxy_set_body(data, ProxyKey::Str(key), v, ty);
         }
-        self.class_static_set(data, key, v, ty);
         if self.fn_props(ty) {
             return self.fn_prop_set(data, key, v, ty);
         }
@@ -271,6 +270,7 @@ impl FnLower<'_, '_> {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
                 self.refuse_kept_nothing(v, fty, false);
+                self.refuse_tested(v, ty, (name, fty));
                 let val = self.any_set_value(v, fty);
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
@@ -581,7 +581,7 @@ impl FnLower<'_, '_> {
         let TyKind::Array(elem) = self.cx.kind(ty) else {
             // A number key names a field or a kept key of an object (any_index_key.rs), or none of
             // a fixed shape; other values come later.
-            let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
+            let st = if self.plain_adt(ty).is_some() {
                 self.any_index_as_key(Glue::AnySet, (data, i, v), ty);
                 let vp = self.any_value_place(data, ty);
                 let frozen = self.frozen_test(&vp, ty);

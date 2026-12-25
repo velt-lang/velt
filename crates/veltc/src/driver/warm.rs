@@ -90,12 +90,16 @@ fn warm_inner(
             sess.warm_refused = Some("a C header changed".into());
             return Ok(None);
         }
+        if super::std_cache::library_waits() && is_small(kept, cold_files) {
+            sess.warm_refused = Some("std's prebuilt hook library is there now".into());
+            return Ok(None);
+        }
         let t = Instant::now();
         // The finished program is the last version's where its lowering is kept to splice into.
         let literals =
             sess.kept_lowering.is_some() && sess.dev_program.is_some() && sess.debug_kept.is_some();
         let said = sess.diagnostics.len();
-        let mut found = reparsed(sess, kept, cold_files, &edited, sema_opts, literals);
+        let mut found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, literals);
         if let Fast::Literals(edit, files) = &found {
             let program = (sess.kept_lowering.as_mut())
                 .ok_or_else(|| "no lowering kept".to_string())
@@ -111,7 +115,7 @@ fn warm_inner(
             }
             // The finished program holds a literal otherwise: made again.
             sess.diagnostics.truncate(said);
-            found = reparsed(sess, kept, cold_files, &edited, sema_opts, false);
+            found = reparsed(sess, opts, kept, cold_files, &edited, sema_opts, false);
         }
         match found {
             Fast::Checked(checked, edited_files, edited) => {
@@ -149,10 +153,7 @@ fn warm_inner(
         for (_, f) in cold_files.files().skip(loaded_files) {
             sess.sm.add_file(f);
         }
-        sess.std_files = (files.iter())
-            .filter(|(_, std)| *std)
-            .map(|(f, _)| *f)
-            .collect();
+        sess.std_files.clone_from(&kept.std_files);
         let t = Instant::now();
         // The edited functions, each named by its module's path.
         let edited = match edited(sess) {
@@ -182,6 +183,14 @@ fn warm_inner(
             }
         }
         let edited = named;
+        let again: Vec<_> = (loaded.modules.iter().enumerate())
+            .filter(|(_, m)| edited_files.contains(&m.file))
+            .map(|(i, m)| (i, &*m.ast))
+            .collect();
+        if !crate::native::trust_holds(&again, &loaded.modules, &sess.sm, opts.packages.as_ref()) {
+            sess.warm_refused = Some(UNSAFE_CODE.into());
+            return Ok(None);
+        }
         let checked = match kept.reload(&loaded.modules, loaded.root, &edited, sema_opts) {
             Ok((p, diags)) => {
                 // What the cold front end would report: the warnings of the code the edit left
@@ -279,6 +288,15 @@ fn warm_lowered(
     sess.dev_program = None;
     sess.debug_kept = None;
     Ok(None)
+}
+
+/// Is the program's own code (std's files left out) so little that a cold check is quick? One is made
+/// of an edit that could be checked warm, once, for what only a cold check looks for
+/// (`std_cache/prebuilt_jit.rs` "Warm reloads").
+fn is_small(kept: &velt_sema::KeptCheck, files: &velt_common::SourceMap) -> bool {
+    const SMALL: usize = 100_000;
+    let own = files.files().filter(|(id, _)| !kept.std_files.contains(id));
+    own.map(|(_, f)| f.text().len()).sum::<usize>() < SMALL
 }
 
 /// A copy of a build's source files, under the same ids (`compile_for_jit_warm`'s `cold_files`).
@@ -391,6 +409,9 @@ pub(super) fn optimize_kept(
     })
 }
 
+/// The edit breaks a rule of unsafe code (`native::check_trust`): the cold front end reports it.
+const UNSAFE_CODE: &str = "the edit has unsafe code that needs a look";
+
 /// What [`reparsed`] made of a reload.
 enum Fast {
     /// The program checked, the files of its edited functions, and those by module and name.
@@ -413,6 +434,7 @@ enum Fast {
 /// of literals alone gives what it changes.
 fn reparsed(
     sess: &mut Session,
+    opts: &BuildOptions,
     kept: &velt_sema::KeptCheck,
     cold_files: &velt_common::SourceMap,
     edited: &Located<'_>,
@@ -452,10 +474,7 @@ fn reparsed(
         room.add(&mut sm, &f.path, now);
     }
     sess.sm = sm;
-    sess.std_files = (files.iter())
-        .filter(|(_, std)| *std)
-        .map(|(f, _)| *f)
-        .collect();
+    sess.std_files.clone_from(&kept.std_files);
     let located = match edited(sess) {
         Ok(found) => found,
         Err(why) => return Fast::Refused(why),
@@ -498,6 +517,13 @@ fn reparsed(
         let at = (said.iter().position(|d| file(d) > Some(id))).unwrap_or(said.len());
         said.splice(at..at, now);
         replaced.push((m, ast));
+    }
+    let again: Vec<_> = replaced.iter().map(|(m, ast)| (*m, ast)).collect();
+    let Some(modules) = kept.parsed_modules() else {
+        return Fast::Load;
+    };
+    if !crate::native::trust_holds(&again, modules, &sess.sm, opts.packages.as_ref()) {
+        return Fast::Refused(UNSAFE_CODE.into());
     }
     match kept.reload_reparsed(replaced, root, &named, sema_opts, literals) {
         Ok(velt_sema::Reloaded::Literals(edit, diags)) => {

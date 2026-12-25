@@ -45,7 +45,6 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
     import \"velt/lang/hooks/timer_callback\";\n\
-    import \"velt/lang/hooks/class_statics\";\n\
     import \"velt/lang/hooks/proxy_literal\";\n\
     import \"velt/lang/hooks/json_revive\";\n\
     function main() {\n  const p = new Proxy({}, {});\n  const s = new Set<number>();\n  \
@@ -54,7 +53,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     const f = (x: number) => x;\n}\n";
 
 /// The modules of the iterator helpers and of loops and spreads through `any`, which a check
-/// serves on demand (`velt_sema::iteration_module`) and this test's loader does not: imported
+/// serves on demand and this test's loader does not: imported
 /// for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
@@ -104,7 +103,7 @@ fn edit_module(l: &mut Loaded, module: &str, edit: impl FnOnce(&str) -> String) 
     let (ast, diags) = velt_syntax::parse_file(id, &src);
     assert!(diags.is_empty(), "the edit of `{module}` does not parse");
     l.modules[m].file = id;
-    l.modules[m].ast = ast;
+    l.modules[m].ast = ast.into();
 }
 
 /// The type arguments a generic union's payloads are read under: its payload `Param(i)` is

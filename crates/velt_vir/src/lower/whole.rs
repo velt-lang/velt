@@ -147,6 +147,7 @@ questions! {
         type_ops: TyId => TyId,
         upcasts: DefId => Vec<DefId>,
         cpu_targets: DefId => CpuTargets,
+        closure_changes: DefId => (bool, Vec<(String, Span)>),
         type_names: TyId => String,
         fresh_closures: DefId => FreshClosure,
         fn_wrappers: DefId => FnWrapped,
@@ -282,6 +283,11 @@ impl<'h> Whole<'h> {
     /// Can definition `d` be an entry of std's prebuilt object (`velt_sema::entries`)?
     pub(super) fn is_object_entry(self, d: DefId) -> bool {
         velt_sema::entries::is_entry(self.0, d)
+    }
+
+    /// Does the program call functions of std's prebuilt object (`Program::entries`)?
+    pub(super) fn calls_object(self) -> bool {
+        !self.0.entries.is_empty()
     }
 
     /// The facts of a program std's prebuilt object notes, where the program calls it.

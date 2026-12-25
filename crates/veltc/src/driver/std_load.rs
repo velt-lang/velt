@@ -143,39 +143,19 @@ impl<'a> StdLoad<'a> {
     }
 
     pub(crate) fn serve(&mut self, sess: &mut Session, demanded: &[String]) -> velt_sema::StdBatch {
-        // With std up front (`VELT_EAGER_STD`), only the executor's modules, the TLS client's
-        // and server's, `JSON.stringify`'s replacer function's, and a run-time format line's
-        // (its formatter's and `%j`'s of an `any`) are left to demand (the TLS ones are refused,
-        // so the program is checked again with them up front, as without it), the iterator
-        // helpers' and the walks through `any`'s, the hook of an object literal's method read
-        // as a value (velt_sema `lazy_std/literal_method.rs`), `Proxy`'s, which views of
-        // objects demand, and the conversions `BigInt(x)` calls (velt_sema
-        // `body/expr/bigint_call.rs`) of velt/math's `BigInt`, whose module doesn't name them,
-        // and `{ ...r }`'s variant for a program that can define properties on records
-        // (velt_sema `record_literal.rs`), which only the programs that load `Record`'s
-        // defined properties demand, so it is no module loaded up front (`ON_DEMAND_MODULES`),
-        // nor is that of a literal with an accessor whose key is known at run time (velt_sema
-        // `body/expr/run_time_accessors.rs`), as it would load `Proxy` for every program;
-        // anything else demanded is not served, as without a loader.
-        let executor_only: Vec<String>;
+        // With std up front (`VELT_EAGER_STD`) a check may still demand each module that isn't
+        // loaded up front (`loader::loaded_up_front`), as without it: some only certain programs
+        // need, and some no program loads that doesn't use them. One that is, and is demanded all
+        // the same, is missing from the std root.
+        let rest: Vec<String>;
         let demanded = match loader::demand_std_on() {
             true => demanded,
             false => {
-                executor_only = (demanded.iter())
-                    .filter(|p| {
-                        loader::executor_module(p)
-                            || loader::tls_module(p)
-                            || loader::json_replace_module(p)
-                            || velt_sema::iteration_module(p)
-                            || velt_sema::object_views_module(p)
-                            || p.as_str() == velt_common::std_module!(lang_this_fn_literal_method)
-                            || p.as_str() == velt_common::std_module!(prelude_bigint_convert)
-                            || p.as_str() == velt_common::std_module!(lang_record_spread_defined)
-                            || p.as_str() == velt_common::std_module!(lang_hooks_proxy_literal)
-                    })
+                rest = (demanded.iter())
+                    .filter(|p| !loader::loaded_up_front(p))
                     .cloned()
                     .collect();
-                &executor_only[..]
+                &rest[..]
             }
         };
         // After a refusal this check is thrown away: what it demands next is not served (the
@@ -227,7 +207,7 @@ impl<'a> StdLoad<'a> {
         self.served.extend(batch.modules.iter().map(|m| Served {
             path: m.path.clone(),
             file: m.file,
-            imports: m.imports.clone(),
+            imports: m.imports.to_vec(),
         }));
         batch
     }

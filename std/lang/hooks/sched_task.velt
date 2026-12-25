@@ -397,13 +397,18 @@ export const E_YTICK: usize = 1160;
  */
 export const E_CLOCK: usize = 1168;
 /**
- * Output this worker's thread holds back (sched_output.velt): 0 none; else the polls left until
- * the end of one looks at how long (1: the next), set to 1 by the thread's first write after a
- * publish (process.velt `firstWrite`).
+ * Output this worker's thread holds back (sched_output.velt): 0 none; else the count of its polls
+ * (`E_POLLS`) at whose end it looks at how long, set to 1 (the poll that runs) by the thread's
+ * first write after a publish (process.velt `firstWrite`).
  */
 export const E_HELD: usize = 1216;
-/** The size of a worker block: the fields above, then its isolate's (sched_isolate_fields.velt). */
-export const E_SIZE: usize = 1264;
+/**
+ * The polls left until the I/O tick when `E_TICK` counts down to an earlier look at the output held
+ * back (`E_HELD`, sched_tick.velt `countOn`): those after that look. 0: `E_TICK` counts to the I/O.
+ */
+export const E_HELD_REST: usize = 1264;
+/** The size of a worker block: the fields above then its isolates' (sched_isolate_fields.velt). */
+export const E_SIZE: usize = 1280;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -508,9 +513,16 @@ export const T_PARKED: usize = 208;
 export const T_NAMED: usize = 216;
 // 224 and 232: `T_CYCLES` and `T_CYCLES_END` (worker_here.velt).
 
+/**
+ * Which install's copy of module state a task in an isolate reaches (sched_isolate_fields.velt
+ * `ISOLATED`): that install's snapshot (sched_isolate_blocks.velt `joins`), set when the task is
+ * made (sched_make.velt `pinned`) and never changed; not read, nor written, without the flag.
+ * (The word after it keeps the result slot 16-aligned.)
+ */
+export const T_GEN: usize = 240;
 /** The join handle (a heap future: its header, then its result slot at `T_SLOT`). */
-export const T_JOIN: usize = 240;
-export const T_SLOT: usize = 256;
+export const T_JOIN: usize = 256;
+export const T_SLOT: usize = 272;
 
 /** A task's states. */
 export const IDLE: u32 = 0;

@@ -3,16 +3,17 @@
 //! for the dev host to keep between saves and check edited bodies again in.
 //!
 //! A `Ctx<'m>` borrows the modules it checks for `'m`: the driver's parsed modules, or the
-//! source rewrites' copy of them (`check_timed`), and the std modules loaded on demand, which
-//! the driver's `StdLoads` holds. A kept check owns all of them. The check hands over the clone
-//! and the rewritten modules it borrows as a [`PendingKept`]; the driver then gives it its parsed
+//! source rewrites' copy of them (`check_timed`), the modules generators made during the check, and
+//! the std modules loaded on demand, which the driver's `StdLoads` holds. A kept check owns all of
+//! them. The check hands over the clone, the rewritten modules it borrows and the generated ones
+//! (`Generator::into_modules`) as a [`PendingKept`]; the driver then gives it its parsed
 //! modules and its `StdLoads` ([`PendingKept::adopt`]), which checks, by their heap addresses,
 //! that they are the very ones the clone borrows, and only then is there a [`KeptCheck`].
 //!
 //! The clone shares no generator and loads no std module (`gen.generate` and `loads` are taken
 //! out): a body checked again that would generate code or load std falls back to the cold
-//! check. A check that added generated modules, or that checked another copy of the modules than
-//! the driver's (a script whose variables `script_locals` moved into `main`), keeps nothing.
+//! check. A check that checked another copy of the modules than the driver's (a script whose
+//! variables `script_locals` moved into `main`) keeps nothing.
 //!
 //! Safety, in one place: the clone's `'m` is erased to `'static`. That is sound because
 //! everything it borrows is owned by the same value and kept at the same heap address (the
@@ -31,14 +32,15 @@ use std::mem::ManuallyDrop;
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource};
+use crate::generated::Slots;
 use crate::hir::DefId;
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, Reloaded, Version, Versions};
-pub(crate) use crate::kept_reload::Facts;
+use crate::kept_probe::probe;
 use crate::kept_reload::{
-    code_at, find_code, others_stay, same_nested_items, same_signature, same_source, signature,
-    Code,
+    code_at, find_code, others_stay, same_at, same_nested_items, same_signature, same_source,
+    signature, Code,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -56,75 +58,12 @@ fn place(modules: &[SourceModule]) -> Place {
 }
 
 thread_local! {
-    /// A reload's question for `check_timed` (`probe`): the modules it wants as the source
-    /// rewrites leave them.
-    static PROBE: RefCell<Option<Vec<usize>>> = const { RefCell::new(None) };
-    /// The answer.
-    static PROBED: RefCell<Option<Probed>> = const { RefCell::new(None) };
     /// The check's context after its bodies were checked (`crate::analyze`), the last round's.
     static STASH: RefCell<Option<Detached>> = const { RefCell::new(None) };
     /// Set on sema's thread for one check: keep the check of exactly these modules.
     static REQUEST: Cell<Option<Place>> = const { Cell::new(None) };
     /// What the check kept, for [`take`].
     static OFFER: RefCell<Option<PendingKept>> = const { RefCell::new(None) };
-}
-
-/// Does `check_timed` need what the source rewrites and scans find (`Facts`): for a check that
-/// keeps itself, or a reload's probe?
-pub(crate) fn wants_facts(input: &[SourceModule]) -> bool {
-    wanted(input) || PROBE.with(|p| p.borrow().is_some())
-}
-
-/// What the source rewrites and scans find of an edited program.
-struct Probed {
-    facts: Facts,
-    /// The modules asked for, rewritten.
-    modules: Vec<(usize, SourceModule)>,
-}
-
-/// Called by `check_timed` once the source rewrites and scans of `modules` are done: when a
-/// reload probes (`probe`), records what they found and stops the check.
-pub(crate) fn probed(facts: Option<&Facts>, modules: &[SourceModule]) -> bool {
-    let Some(wanted) = PROBE.with(|p| p.borrow().clone()) else {
-        return false;
-    };
-    let rewritten = |i: usize| modules.get(i).map(|m| (i, m.with_ast(m.ast.clone())));
-    let found = facts.map(|facts| Probed {
-        facts: facts.clone(),
-        modules: wanted.into_iter().filter_map(rewritten).collect(),
-    });
-    PROBED.with(|p| *p.borrow_mut() = found);
-    true
-}
-
-/// What the source rewrites and scans find of `modules`, asked of the very rewrites a check
-/// runs (`check_timed`, stopped after them), with the modules `wanted` as they leave them.
-fn probe(
-    modules: &[SourceModule],
-    root: usize,
-    opts: crate::CheckOptions,
-    wanted: &[usize],
-) -> Option<Probed> {
-    /// Clears the question also when a rewrite panics.
-    struct Asked;
-    impl Drop for Asked {
-        fn drop(&mut self) {
-            PROBE.with(|p| *p.borrow_mut() = None);
-        }
-    }
-    PROBE.with(|p| *p.borrow_mut() = Some(wanted.to_vec()));
-    let asked = Asked;
-    let _ = crate::check_timed(
-        modules,
-        root,
-        opts,
-        &[],
-        None,
-        None,
-        crate::SEMA_STACK_BUDGET,
-    );
-    drop(asked);
-    PROBED.with(|p| p.borrow_mut().take())
 }
 
 /// Keep a clone of `cx`, whose bodies are checked and whose later passes are yet to run, for a
@@ -178,14 +117,16 @@ pub(crate) fn detach(cx: Ctx<'_>) -> Detached {
 /// owner, boxed.
 pub(crate) type Stage = (Option<*const SourceModule>, Box<dyn Any>);
 
-/// Offer the clone `cx` of the check of `input` and the generated `sources` given with it, whose
-/// final modules are at `checked`, and whose last round began with `assumed`: of the rewrite `stages`, the one holding them is kept (none
+/// Offer the clone `cx` of the check of `input` and the generated `sources` given with it (and those
+/// a generator `made` during it, which the kept check takes over), whose final modules are at
+/// `checked`, and whose last round began with `assumed`: of the rewrite `stages`, the one holding
+/// them is kept (none
 /// when `checked` is `input`). `loads`: the id of the driver's `StdLoads` the check borrowed
 /// from, if any.
 pub(crate) fn offer(
     Detached(mut cx): Detached,
     input: &[SourceModule],
-    sources: &[SourceModule],
+    (sources, made): (&[SourceModule], Slots),
     checked: (*const SourceModule, usize),
     stages: Vec<Stage>,
     loads: Option<usize>,
@@ -215,6 +156,7 @@ pub(crate) fn offer(
             ctx: ManuallyDrop::new(Box::new(ctx)),
             before,
             stage,
+            made,
             input: None,
             sources: None,
             loads: None,
@@ -235,6 +177,8 @@ struct Owned {
     before: Option<ManuallyDrop<Box<Ctx<'static>>>>,
     /// Held for the modules the context borrows from it.
     stage: Option<Box<dyn Any>>,
+    /// The modules a generator made during the check.
+    made: Slots,
     input: Option<Vec<SourceModule>>,
     sources: Option<Vec<SourceModule>>,
     loads: Option<StdLoads>,
@@ -310,7 +254,9 @@ impl PendingKept {
             versions: RefCell::default(),
             checked: self.checked,
             load_said: vec![],
+            std_files: vec![],
             c: CRead::default(),
+            scans: Default::default(),
         })
     }
 }
@@ -334,7 +280,13 @@ pub struct KeptCheck {
     /// What the load of the program's files reported (warnings), before the check: the driver's to
     /// set, for a reload that reads only the edited files.
     pub load_said: velt_common::Diagnostics,
+    /// Every file of std's that was read for the check, also for a round before the last, which may
+    /// use modules the last one doesn't (they are in no module of the context's): the driver's to
+    /// set, for a reload to tell them from the program's own.
+    pub std_files: Vec<velt_common::FileId>,
     c: CRead,
+    /// What the source rewrites and scans of its last reload found in each module.
+    scans: std::sync::Mutex<crate::kept_scans::Scans>,
 }
 
 // SAFETY: as for `PendingKept`.
@@ -408,6 +360,8 @@ impl KeptCheck {
         owned.extend(self.owned.input.as_deref().map(place));
         owned.extend(self.owned.sources.as_deref().map(place));
         owned.extend(self.owned.stage.is_some().then_some(self.checked));
+        let made = self.owned.made.iter().filter_map(|m| m.get());
+        owned.extend(made.map(|m| place(std::slice::from_ref(m))));
         owned.extend(
             self.owned
                 .loads
@@ -472,6 +426,11 @@ impl KeptCheck {
     /// The parsed module `index` the check was given, if it is kept.
     pub fn parsed_module(&self, index: usize) -> Option<&SourceModule> {
         self.owned.input.as_deref()?.get(index)
+    }
+
+    /// The parsed modules the check was given, if they are kept.
+    pub fn parsed_modules(&self) -> Option<&[SourceModule]> {
+        self.owned.input.as_deref()
     }
 
     /// [`Self::reload`] of the modules the check was given, those of `replaced` with their new
@@ -543,13 +502,15 @@ impl KeptCheck {
             &'a [SourceModule],
             &'a Assumed,
             &'a Copies,
+            &'a std::sync::Mutex<crate::kept_scans::Scans>,
         );
         // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
         // only taken and put on sema's thread, while this thread waits for it.
         unsafe impl Sync for Shared<'_> {}
         impl<'a> Shared<'a> {
-            fn get(&self) -> (&Ctx<'static>, &'a [SourceModule], &Assumed, &Copies) {
-                (self.0, self.1, self.2, self.3)
+            // A method, so that the closure captures the wrapper, not its fields.
+            fn get(&self) -> &Self {
+                self
             }
         }
         let Some(before) = self.owned.before.as_deref() else {
@@ -559,11 +520,17 @@ impl KeptCheck {
             return Err("a warning of the whole check".into());
         }
         let kept_said = &self.owned.ctx.diags;
-        let shared = Shared(before, modules, &self.owned.assumed, &self.copies);
+        let shared = Shared(
+            before,
+            modules,
+            &self.owned.assumed,
+            &self.copies,
+            &self.scans,
+        );
         let last = self.versions.borrow().last.clone();
         self.versions.borrow_mut().next = None;
         let (mut out, next) = crate::generating::on_sema_thread(|_| {
-            let (kept, modules, assumed, copies) = shared.get();
+            let &Shared(kept, modules, assumed, copies, scans) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             // Declared before the clone, which borrows the modules in it: dropped after it.
@@ -587,7 +554,7 @@ impl KeptCheck {
             let (Some(kept_facts), Some(answer)) = (
                 &cx.for_reload.source_facts,
                 crate::timings::pass("kept: probe", || {
-                    probe(modules, root, opts, &edited_modules)
+                    probe(modules, root, opts, &edited_modules, scans)
                 }),
             ) else {
                 return Err("the source rewrites and scans were not kept".into());
@@ -611,6 +578,7 @@ impl KeptCheck {
                     return Err(format!("the edit moves other definitions in `{path}`"));
                 }
             }
+            let decided = assumed.places();
             let mut defs: Vec<(DefId, Code)> = vec![];
             // Where the edited code was, and where it is.
             let (mut were, mut are) = (vec![], vec![]);
@@ -622,7 +590,13 @@ impl KeptCheck {
                 if !same_nested_items(old, code) {
                     return Err("the edit changes or moves a declaration in the body".into());
                 }
-                were.push(old.span());
+                let at = old.span();
+                let inside =
+                    |p: &&velt_common::Span| p.file == at.file && at.lo <= p.lo && p.hi <= at.hi;
+                if (decided.iter().filter(inside)).any(|p| !same_at(old, code, *p)) {
+                    return Err("the edit changes what an earlier round decided of".into());
+                }
+                were.push(at);
                 are.push(code.span());
                 defs.push((def, code));
                 // A static method is one more definition in each class that inherits it.

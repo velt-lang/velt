@@ -45,7 +45,7 @@ impl FnCx<'_, '_> {
         // (An earlier check of the function may have had another variable here.)
         self.f.index_reads.remove(&local);
         let str_ = self.cx.ty.str_;
-        let Some(read) = init.filter(|h| self.only_missing(h)) else {
+        let Some(read) = init.filter(|h| self.only_missing(h) && !self.holds_group(h)) else {
             return;
         };
         if self.f.locals[local.0 as usize].ty != str_ {
@@ -89,7 +89,7 @@ impl FnCx<'_, '_> {
         v: &hir::Expr,
         end: u32,
     ) {
-        if !self.only_missing(v) {
+        if !self.only_missing(v) || self.holds_group(v) || self.f.group_flags.contains_key(&local) {
             return;
         }
         let def = &self.f.locals[local.0 as usize];

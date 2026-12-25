@@ -10,11 +10,14 @@
 //! (`"0"`: Node lists those first), `__proto__` or written twice, when it has a spread, an
 //! accessor or a method, fewer than [`SHAPE_MIN`] or more than [`SHAPE_MAX`] keys, and when it
 //! initializes a variable whose object the function gives another key or deletes from
-//! (`body/record_writes.rs`).
+//! (`body/record_writes.rs`). The props of a JSX element are such a literal too
+//! (`jsx/automatic_props.rs`).
 
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::record_call::RecordKey;
+use super::setters::synth;
 use crate::body::FnCx;
 use crate::ctx::Item;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, Lit, StmtKind as S, TyId, TyKind};
@@ -51,23 +54,15 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
-        let mut keys: Vec<String> = vec![];
-        for p in props {
-            let name = match p {
-                ast::ObjectProp::KeyValue(name, _) | ast::ObjectProp::Shorthand(name) => name,
-                ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => return None,
-            };
-            // `[k]` and `[Symbol.iterator]` (a well-known symbol, which isn't "computed") both
-            // start with `[`; so does a quoted key like `"[x]"`, which keeps its map too.
-            let plain = !name.name.starts_with('[')
-                && name.name != "__proto__"
-                && crate::property_order::array_index(&name.name).is_none()
-                && !keys.contains(&name.name);
-            if !plain {
-                return None;
-            }
-            keys.push(name.name.clone());
-        }
+        let names: Option<Vec<String>> = (props.iter())
+            .map(|p| match p {
+                ast::ObjectProp::KeyValue(name, _) | ast::ObjectProp::Shorthand(name) => {
+                    Some(name.name.clone())
+                }
+                ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => None,
+            })
+            .collect();
+        let keys = names.filter(|n| shapeable(n))?;
         // A variable it initializes that the function gives a key outside the literal (or
         // deletes from): a map from the start (`record_writes`).
         if let Some((var, at)) = &self.f.literal_binding {
@@ -78,36 +73,43 @@ impl FnCx<'_, '_> {
                 return None;
             }
         }
+        // Each statement after the `let` is a key's `[RECORD_SET]`.
+        let sets = (stmts[1..].iter()).all(|s| matches!(&s.kind, S::Expr(e) if is_set(e)));
+        if !sets {
+            return None;
+        }
+        let new = self.shaped_new()?;
+        let values = (stmts.drain(..).skip(1))
+            .filter_map(|s| match s.kind {
+                S::Expr(set) => set_value(set),
+                _ => None,
+            })
+            .collect();
+        self.shaped_record(new, ty, (keys, values), span)
+    }
+
+    /// Std's function that makes a shaped record.
+    pub(super) fn shaped_new(&mut self) -> Option<hir::DefId> {
+        match self.cx.std_def(velt_common::std_hook!(record_shaped_new)) {
+            Some(Item::Def(new)) => Some(new),
+            _ => None,
+        }
+    }
+
+    /// The shaped record of type `ty` with `keys` ([`shapeable`]) and their `values`; `new`:
+    /// [`Self::shaped_new`].
+    pub(super) fn shaped_record(
+        &mut self,
+        new: hir::DefId,
+        ty: TyId,
+        (keys, values): (Vec<String>, Vec<hir::Expr>),
+        span: Span,
+    ) -> Option<hir::Expr> {
         let TyKind::Adt(_, args) = self.cx.ty.kind(ty).clone() else {
             return None;
         };
         let v = *args.get(1)?;
-        // Each statement after the `let` is a key's `[RECORD_SET]`: receiver, key, value.
-        let sets = stmts[1..].iter().all(|s| {
-            matches!(&s.kind, S::Expr(e) if matches!(&e.kind, H::Call { callee: Callee::Def(..), args } if args.len() == 3))
-        });
-        if !sets {
-            return None;
-        }
-        let Some(Item::Def(new)) = self.cx.std_def(velt_common::std_hook!(record_shaped_new))
-        else {
-            return None;
-        };
-        let mut values = Vec::with_capacity(keys.len());
-        for s in stmts.drain(..).skip(1) {
-            if let S::Expr(hir::Expr {
-                kind: H::Call { mut args, .. },
-                ..
-            }) = s.kind
-            {
-                values.extend(args.pop());
-            }
-        }
-        let str_ = self.cx.ty.str_;
-        let lits = (keys.into_iter())
-            .map(|key| self.mk(H::Lit(Lit::Str(key)), str_, span))
-            .collect();
-        let shape = self.intrinsic(Intrinsic::RecordShapeOf, lits, self.cx.ty.u64, span);
+        let shape = self.shape_of(keys, span);
         let array = self.cx.ty.intern(TyKind::Array(v));
         let slots = self.mk(H::ArrayLit(values), array, span);
         let call = H::Call {
@@ -115,5 +117,62 @@ impl FnCx<'_, '_> {
             args: vec![shape, slots],
         };
         Some(self.mk(call, ty, span))
+    }
+
+    /// The static shape of `keys` (`recordShapeOf`).
+    fn shape_of(&mut self, keys: Vec<String>, span: Span) -> hir::Expr {
+        let str_ = self.cx.ty.str_;
+        let lits = (keys.into_iter())
+            .map(|key| self.mk(H::Lit(Lit::Str(key)), str_, span))
+            .collect();
+        self.intrinsic(Intrinsic::RecordShapeOf, lits, self.cx.ty.u64, span)
+    }
+
+    /// `rec[RECORD_TAKE_FRESH](keys[0], shape)`: the keys a rest pattern names (at least one)
+    /// taken out of its copy `rec`, `shape` the static shape of all of them.
+    pub(in crate::body) fn record_take_keys(
+        &mut self,
+        rec: hir::Expr,
+        keys: &[String],
+        span: Span,
+    ) -> hir::Expr {
+        let shape = self.shape_of(keys.to_vec(), span);
+        let first = keys.first().cloned().unwrap_or_default();
+        let first = synth(ast::ExprKind::Lit(ast::Lit::Str(first)), span);
+        let method = velt_common::std_key!(record_take_fresh);
+        self.record_call_at(
+            rec,
+            method,
+            RecordKey::Index(&first),
+            &[],
+            Some(shape),
+            span,
+        )
+    }
+}
+
+/// Can `names`, in this order, be the keys of a literal's shape (the module docs say which can't)?
+pub(super) fn shapeable(names: &[String]) -> bool {
+    (SHAPE_MIN..=SHAPE_MAX).contains(&names.len())
+        && names.iter().enumerate().all(|(i, name)| {
+            // `[k]` and `[Symbol.iterator]` (a well-known symbol, which isn't "computed") both
+            // start with `[`; so does a quoted key like `"[x]"`, which keeps its map too.
+            !name.starts_with('[')
+                && name != "__proto__"
+                && crate::property_order::array_index(name).is_none()
+                && !names[..i].contains(name)
+        })
+}
+
+/// Is `e` a `[RECORD_SET]` call: receiver, key, value?
+pub(super) fn is_set(e: &hir::Expr) -> bool {
+    matches!(&e.kind, H::Call { callee: Callee::Def(..), args } if args.len() == 3)
+}
+
+/// The value the call `set` ([`is_set`]) sets.
+pub(super) fn set_value(set: hir::Expr) -> Option<hir::Expr> {
+    match set.kind {
+        H::Call { mut args, .. } => args.pop(),
+        _ => None,
     }
 }

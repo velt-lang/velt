@@ -84,13 +84,11 @@ use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span}
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
-pub use edit_room::EditRoom;
+pub use edit_room::{is_edited_here, EditRoom};
 pub use globals::LaterGlobals;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
-pub use more::{
-    demand_std_on, executor_module, json_replace_module, load_more, tls_module, LoadState,
-};
+pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
 pub use options::{lazy_std_bodies, LoadOptions};
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;
@@ -349,8 +347,15 @@ impl Loader<'_, '_> {
         canonical: String,
         origin: Origin,
     ) -> usize {
-        let own = matches!(origin, Origin::Root(_)) && !self.overlay.contains_key(&key);
-        let file = match self.opts.edit_room.as_ref().filter(|_| own) {
+        let edited = || {
+            !self.overlay.contains_key(&key)
+                && match &origin {
+                    Origin::Std(_) => false,
+                    Origin::Root(_) => true,
+                    Origin::Package { .. } => is_edited_here(path),
+                }
+        };
+        let file = match self.opts.edit_room.as_ref().filter(|_| edited()) {
             Some(room) => room.add(self.sm, path, src),
             None => self.sm.add(path, src),
         };
@@ -399,8 +404,8 @@ impl Loader<'_, '_> {
             worker_class: locate::workers::class(self.opts.packages, path, &origin),
             extra: is_std && self.std_extras,
             file,
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies,
         });
@@ -506,7 +511,8 @@ impl Loader<'_, '_> {
             return;
         }
         for (i, vars) in vars {
-            ambient::declare_global_types(&mut self.modules[i].ast, &vars);
+            let ast = std::sync::Arc::make_mut(&mut self.modules[i].ast);
+            ambient::declare_global_types(ast, &vars);
         }
     }
 

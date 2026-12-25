@@ -1,0 +1,43 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// Tasks on several workers release one install at once (#5224): one of them takes the value out
+// and the others find it released, whoever is first, and none reads the module variables' copies
+// after they were given back.
+import { Installed, installOnWorkers, workerCount } from "velt/task";
+
+async function call(f: () => number): Promise<number> {
+  return f();
+}
+
+async function release(inst: Installed<() => number>, gate: shared<i64>, n: i64): Promise<number> {
+  // They start together.
+  gate.add(1);
+  while (gate.get() < n) {
+    await yieldNow();
+  }
+  await inst.release();
+  return 1;
+}
+
+async function main() {
+  const text = "text";
+  let done = 0;
+  let said = 0;
+  for (let round = 0; round < 300; round++) {
+    const inst = installOnWorkers((): number => text.length);
+    if (round % 3 === 0) {
+      said += await inst.spawnOn(round % workerCount(), call);
+    }
+    const gate = shared<i64>(0);
+    const all: Promise<number>[] = [];
+    for (let i: i64 = 0; i < 4; i++) {
+      all.push(spawn(release(inst, gate.clone(), 4), { worker: i % workerCount() }));
+    }
+    for (const n of await Promise.all(all)) {
+      done += n;
+    }
+  }
+  console.log(done, said);
+}
+
+await main();

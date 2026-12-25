@@ -237,6 +237,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     for (def, r) in &records {
         cx.literal_types.remove(def);
         cx.any_uses.remove(def);
+        cx.fn_sites.wraps.by.remove(def);
         cx.late_returns.forget(*def);
         cx.flat_bodies.forget(*def);
         cx.key_bodies.forget(*def);
@@ -249,7 +250,8 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         cx.defs[def.0 as usize] = None;
         if let Some(stored) = cx
             .global(*def)
-            .map(|g| crate::collect::stored_from_start(cx, g))
+            // Or by a use of it whose check stays.
+            .map(|g| crate::collect::stored_from_start(cx, g) || cx.kept_consts.contains(def))
         {
             let error = cx.ty.error;
             if let crate::defs::DefInfo::Global(g) = &mut cx.info[def.0 as usize] {

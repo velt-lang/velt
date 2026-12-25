@@ -99,6 +99,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         freezable,
         disposed_explicitly,
         changes_held,
+        closure_changes,
         runs_code,
         code_written,
         code_writes_values,
@@ -176,6 +177,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("freezable", set(freezable)),
         ("disposed_explicitly", set(disposed_explicitly)),
         ("changes_held", set(changes_held)),
+        ("closure_changes", set(closure_changes)),
         ("runs_code", set(runs_code)),
         ("code_written", set(code_written)),
         ("code_writes_values", one(code_writes_values)),
@@ -281,7 +283,7 @@ fn build(
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
     let mut any_call_names = any_call_names;
-    any_call_names.extend(body::lazy_std::own_json_used(&cx));
+    any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
@@ -292,9 +294,9 @@ fn build(
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
-    let extended = crate::extra_keys::extended(&mut cx);
+    let mut extended = crate::extra_keys::extended(&mut cx);
     let (extra_keys, extra_sources) =
-        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &extended);
+        crate::extra_keys::program_types(&mut cx, &hooks_demanded, &mut extended);
     let source_members = match (&dyn_members, extra_keys.is_empty()) {
         (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
         _ => vec![],
@@ -322,6 +324,7 @@ fn build(
         disposed_explicitly,
         unset_fields,
         changes_held,
+        closure_changes,
         reaches_writes,
         weak_crossed,
         glue_bodies,
@@ -358,6 +361,7 @@ fn build(
         freezable: objects.freezable.iter().copied().collect(),
         disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),
+        closure_changes: closure_changes.into_iter().collect(),
         runs_code: reaches_writes.into_iter().collect(),
         code_written: code_written.classes.into_iter().collect(),
         code_writes_values: code_written.values,

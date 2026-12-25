@@ -26,6 +26,7 @@ mod notes;
 pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
+mod set_kinds;
 mod shapes;
 mod told;
 mod transfers;
@@ -188,6 +189,10 @@ pub(super) struct Boxing {
     /// The program has weak maps (or a weak `object`): the weak core walks trace glue.
     pub(super) weak_graph: Known<bool>,
     pub(super) dyn_types: Set<TyId>,
+    /// The class hierarchies (by root class) with an object some dynamic value holds, in a program
+    /// that writes fields by names its run knows: such a write can reach no other class's
+    /// (replaceable.rs `written_by_name`). Empty in every other program.
+    pub(super) any_held: Set<DefId>,
     /// The function types values held as `any` have, of those a closure calling one of them looks
     /// for (any_same_fn.rs). Empty in a program where none is held.
     pub(super) direct_fns: Set<TyId>,
@@ -511,6 +516,9 @@ pub(super) struct Facts {
     pub(super) proxy_reads: Notes<(TyId, TyId)>,
     /// Array types an `any` is converted to in the program's own code (array_view.rs).
     pub(super) array_view_targets: Notes<TyId>,
+    /// Array and tuple types of the items passed to `push` and the like of an array held as `any`
+    /// (item_views.rs).
+    pub(super) item_views: Notes<TyId>,
     /// Record types an `any` is converted to with `any` values in the program's own code
     /// (record_view.rs).
     pub(super) record_view_targets: Notes<TyId>,
@@ -568,6 +576,7 @@ impl Cx<'_> {
         next.any_identity |= self.facts.any_identity.get();
         next.any_writes |= self.facts.any_set.get();
         next.any_try_writes |= self.facts.any_try_set.get();
+        self.close_any_held(&mut next);
         next.any_members |= self.facts.any_member_call.get();
         next.any_has |= self.facts.any_has.get();
         next.shared_fns |= self.facts.shared_fns.get();
@@ -619,6 +628,7 @@ impl Cx<'_> {
         next.boxes
             .extend(self.facts.identity_borrows.iter().copied());
         self.close_tuples(&mut next);
+        self.close_item_views();
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
         self.close_record_views(&mut next);
         self.close_record_shaped(&mut next);

@@ -20,24 +20,34 @@ import {
   freeEntry,
   itemAt,
   itemCount,
+  itemIs,
   itemName,
+  itemValue,
   lock,
   newEntry,
   newItem,
   processIdsField,
   pushItem,
   releaseItem,
+  swapValue,
   unlock,
 } from "./fn_props_core";
-import { identityEnv, isIdentity, isOwned, setOwned } from "./fn_props_env";
+import { identityEnv, isIdentity, ownedFrom, setOwned } from "./fn_props_env";
 import { idsHere } from "./fn_props_here";
 import { mapAnyKey, mapGet, mapKeys, mapRemove, mapSet } from "./fn_props_map";
 
-/** 1 once the program's module state was copied for the workers. */
-const COPIED = new Atomic<u32>(0);
+/**
+ * How many snapshots of module state were taken for the workers: the last one's number. Each
+ * install takes one, and a worker's copy comes from the one its task's install took.
+ */
+const TAKEN = new Atomic<u64>(0);
+/** The number of the snapshot the worker's copy made now comes from (`ownFrom`). */
+const FROM = new Atomic<u64>(0);
 /**
  * A map field (fn_props_map.velt), changed with the table's lock held: by the process's identity of
- * a function, an entry whose items name the properties the program changed after that copy.
+ * a function, an entry whose items name the properties the program changed after a snapshot, each
+ * with the last one's number at its last change. A copy from that one or an older one doesn't have
+ * the change.
  */
 const CHANGED = new Atomic<u64>(0);
 
@@ -53,27 +63,32 @@ export function ownHere(code: u64): void {
     env = identityEnv();
     mapSet(ids, code as usize, env);
   }
-  setOwned(env);
+  setOwned(env, FROM.load("relaxed"));
 }
 
 /** Is `env` a worker's identity of a function whose properties are the app's? */
 @inline("always")
 export function appCopy(env: usize): bool {
-  return stdUsed("isolates") && idsHere() !== 0 && isIdentity(env) && isOwned(env);
+  return stdUsed("isolates") && idsHere() !== 0 && isIdentity(env) && ownedFrom(env) !== 0;
 }
 
-/** The program's module state was copied: changes made before are in the copy. */
-export function copied(): void {
-  releaseChanged();
-  COPIED.store(1, "release");
+/** The number of a snapshot of module state, taken now: changes made before are in it. */
+export function taken(): u64 {
+  return TAKEN.add(1, "acqrel") + 1;
+}
+
+/** The worker's copy made next, one at a time, comes from snapshot number `n`. */
+export function ownFrom(n: u64): void {
+  FROM.store(n, "relaxed");
 }
 
 /** Property `key` of `env` was set, defined or deleted: noted when no worker will see it. */
 export function changed(env: usize, key: string): void {
-  if (!stdUsed("isolates") || COPIED.load("acquire") === 0) {
+  if (!stdUsed("isolates")) {
     return;
   }
-  if (idsHere() !== 0 || !isIdentity(env)) {
+  const last = TAKEN.load("acquire");
+  if (last === 0 || idsHere() !== 0 || !isIdentity(env)) {
     return;
   }
   lock();
@@ -82,15 +97,19 @@ export function changed(env: usize, key: string): void {
     e = newEntry(0, 0, 0);
     mapSet(atomicAddress(CHANGED), env, e);
   }
-  if (findItem(e, key) < 0) {
-    pushItem(e, newItem(share(key), undefined, F_PLAIN));
+  const i = findItem(e, key);
+  if (i < 0) {
+    pushItem(e, newItem(share(key), last as number, F_PLAIN));
+  } else {
+    const _old = swapValue(itemAt(e, i as usize), last as number);
   }
   unlock();
 }
 
 /**
  * The name of property `key` of `env`, a worker's identity of one of the app's functions
- * (`appCopy`), when the program changed it after the install; with no `key`, of any it changed.
+ * (`appCopy`), when the program changed it after the install its copy comes from; with no `key`,
+ * of any it changed.
  */
 export function changedSince(env: usize, key: string | null): string | null {
   if (CHANGED.load("acquire") === 0) {
@@ -104,10 +123,13 @@ export function changedSince(env: usize, key: string | null): string | null {
     }
     const process = mapGet(processIdsField(), code);
     const e = process === 0 ? 0 : mapGet(atomicAddress(CHANGED), process);
-    if (e !== 0) {
-      const i = key === null ? 0 : findItem(e, key);
-      if (i >= 0) {
-        name = itemName(itemAt(e, i as usize));
+    const from = ownedFrom(env) as number;
+    const n = e === 0 ? 0 : itemCount(e);
+    for (let i: usize = 0; i < n; i++) {
+      const item = itemAt(e, i);
+      if ((key === null || itemIs(item, key)) && (itemValue(item) as number) >= from) {
+        name = itemName(item);
+        break;
       }
     }
     break;

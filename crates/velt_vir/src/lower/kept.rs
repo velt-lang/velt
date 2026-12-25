@@ -23,6 +23,7 @@ use crate::LowerOptions;
 
 #[path = "kept_answers.rs"]
 mod answers;
+pub(super) use answers::About;
 
 /// The final pass's context of a cold lowering and the checked program it lowered, which it
 /// borrows.
@@ -145,6 +146,23 @@ impl KeptLowering {
         &self.seed
     }
 
+    /// Leaves their numbers to the functions `program`, the last version optimized, has after the
+    /// lowering's own: the optimizer added them (the allocator's wrappers), and the functions it
+    /// kept call them by number. A function a later splice adds comes after them.
+    pub fn leave_numbers(&mut self, program: &vir::Program) {
+        let Some(cx) = self.cx.as_mut() else {
+            return;
+        };
+        for f in program.funcs.iter().skip(cx.funcs.len()) {
+            cx.funcs.push(Some(vir::Function::new(
+                f.symbol.clone(),
+                f.params.clone(),
+                f.ret,
+                f.linkage,
+            )));
+        }
+    }
+
     /// The checked program lowered last, the context dropped.
     pub fn into_hir(mut self) -> Box<hir::Program> {
         self.cx = None;
@@ -211,6 +229,7 @@ impl KeptLowering {
         cx.prelude_defs = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
+        cx.known_calls = None;
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
@@ -327,6 +346,10 @@ impl Cx<'_> {
             hir::Def::Fn(f) => files.contains(&f.span.file),
             _ => false,
         };
+        let edited_constant = |d: DefId| match hir.def(d) {
+            hir::Def::Global(g) => files.contains(&g.span.file),
+            _ => false,
+        };
         // Built from everything else: the function tables and the function releasing the
         // static atomics. (`velt_main` is not built again: what it depends on, whether a task
         // is pinned, is checked to stay as it was.)
@@ -346,7 +369,8 @@ impl Cx<'_> {
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
                 work_def(w).is_some_and(|d| edited(d) || holds.contains(&id.0))
-                    || matches!(w, Work::ModuleInit(..))
+                    || matches!(w, Work::ModuleInit(..) | Work::ModuleSlot(_))
+                    || matches!(w, Work::Constant(d) if edited_constant(*d))
             })
             .map(|(w, &id)| (id, w.clone()))
             .collect();
@@ -393,7 +417,8 @@ impl Cx<'_> {
         if self.statics_used() != statics {
             return Err("the edit uses a static atomic holding a reference".into());
         }
-        self.same_answers(asked)?;
+        let readers = self.same_answers(asked)?;
+        self.build_readers_again(readers)?;
         self.build_fn_tables();
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
@@ -432,6 +457,37 @@ impl Cx<'_> {
         }
         let built = self.built_log.take().unwrap_or_default();
         Ok(built.into_iter().map(|f| f.0 as usize).collect())
+    }
+
+    /// Lowers the functions `readers`, whose bodies the edit left alone, again with the answers as they
+    /// are now. Not one with a state of its own (async, a generator), which others have too.
+    fn build_readers_again(&mut self, readers: Vec<vir::FuncId>) -> Result<(), String> {
+        if readers.is_empty() {
+            return Ok(());
+        }
+        let wanted: FxHashSet<vir::FuncId> = readers.into_iter().collect();
+        let mut again = vec![];
+        for (work, &id) in self.work_map.iter().filter(|(_, id)| wanted.contains(id)) {
+            let plain = |d: DefId| match self.hir.def(d) {
+                hir::Def::Fn(f) => !f.is_async && !f.is_generator,
+                _ => true,
+            };
+            if !work_def(work).is_some_and(plain) {
+                return Err("the edit changes what an async function's callee stores".into());
+            }
+            again.push((id, work.clone()));
+        }
+        again.sort_by_key(|(id, _)| id.0);
+        for (id, _) in &again {
+            self.funcs[id.0 as usize] = None;
+            self.building.remove(id);
+        }
+        for (id, work) in &again {
+            self.build_now(*id, work);
+        }
+        self.drain_splice();
+        self.build_iface_glues();
+        Ok(())
     }
 
     /// The functions `which` as a [`Delta`], with the program's tables.

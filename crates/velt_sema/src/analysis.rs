@@ -93,6 +93,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
     timings::pass("collect::collect", || collect::collect(cx));
     cx.collected_defs = cx.defs.len();
     cx.move_hints(0);
+    timings::pass("iface_defaults", || body::iface_defaults(cx, 0));
     timings::pass("decorators::check", || decorators::check(cx, 0));
     timings::pass("global_this::declare", || global_this::declare(cx));
     timings::pass("build_fill_bodies", || {
@@ -156,6 +157,10 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // from std's unit may carry its stage's.
     cx.copies_checked = false;
     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
+    // Before the passes that read conversions, and after every body is made.
+    timings::pass("fits_made::strip_unmade", || {
+        crate::fits_made::strip_unmade(cx)
+    });
     timings::pass("module_scripts::declare", || module_scripts::declare(cx));
     timings::pass("any_defaults::arrows", || {
         crate::any_defaults::arrows::default_fns(cx)
@@ -232,6 +237,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     });
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
     timings::pass("gpu::check", || crate::gpu::check(cx));
+    kept_const_reads::at_uses(cx);
     cx.module_slots = module_state::order(cx);
     // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {
@@ -250,9 +256,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         ownership::infer_local_async(cx)
     });
     timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
-    timings::pass("ownership::check_crossing_changes", || {
-        ownership::check_crossing_changes(cx)
-    });
+    let place = cx.diags.len();
     let before = error_count(cx);
     timings::pass("throws::infer_all", || throws::infer_all(cx));
     // What throws doesn't depend on what a closure borrows: another check that shares reports
@@ -263,6 +267,15 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     if cx.fn_sites.again() {
         return None;
     }
+    // Its answers are only messages, so it waits until this check isn't one of those: while the
+    // error types aren't known, a value sent to another thread may hold anything the program made
+    // dynamic, and thousands of closures are looked at that are none of its. Its messages stay in
+    // front of those of what is thrown.
+    let thrown = cx.diags.split_off(place);
+    timings::pass("ownership::check_crossing_changes", || {
+        ownership::check_crossing_changes(cx)
+    });
+    cx.diags.extend(thrown);
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
     crate::error_message::check_throws(cx);
     decorators::export_throws(cx);
@@ -302,6 +315,9 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     });
     timings::pass("ownership::check_spawned_changes", || {
         ownership::check_spawned_changes(cx)
+    });
+    timings::pass("ownership::check_changes_after_handover", || {
+        ownership::check_changes_after_handover(cx)
     });
     let weak = timings::pass("ownership::check_locked", || ownership::check_locked(cx));
     timings::pass("ownership::record_changed_captures", || {

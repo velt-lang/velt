@@ -266,8 +266,23 @@ async function main() {
 }
 "#;
 
+/// The size of the program [`velt`] built last: on Linux of its code, as the debug information and
+/// the symbols, which Windows keeps in a file of their own, outweigh it.
+fn size(dir: &Path) -> u64 {
+    let exe = dir.join(if cfg!(windows) { "a.exe" } else { "a" });
+    if !cfg!(target_os = "linux") {
+        return std::fs::metadata(exe).unwrap().len();
+    }
+    use object::{Object, ObjectSection};
+    let file = std::fs::read(exe).unwrap();
+    let file = object::File::parse(&file[..]).unwrap();
+    let code = |s: &object::Section| s.kind() == object::SectionKind::Text;
+    file.sections().filter(code).map(|s| s.size()).sum()
+}
+
 /// A program that loads the executor's internals calls the object for the functions it defines:
-/// it checks and compiles fewer, and prints the same.
+/// it checks and compiles a third of the functions at most (the executor's threads' own, which C
+/// calls, are only the object's), and prints the same. Of the object it keeps what it reaches.
 #[test]
 fn a_program_with_executor_internals_calls_the_object_too() {
     let tmp = test_dir::TestDir::new();
@@ -276,16 +291,42 @@ fn a_program_with_executor_internals_calls_the_object_too() {
     for (src, out) in [(SIGNAL, "true\n"), (SERVER, "[ 'ONE', 'THREE' ] 8\n")] {
         let (err, ran) = velt(dir, src, &[], &[OFF]);
         assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
-        let without = functions(&err);
+        let (without, size_without) = (functions(&err), size(dir));
         let (err, ran) = velt(dir, src, &[], &[]);
         assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
         assert_eq!(linked(&err), SHARES, "{err}");
         if SHARES {
             let with = functions(&err);
-            assert!(
-                with * 10 < without * 7,
-                "{with} functions, {without} without"
-            );
+            assert!(with * 3 < without, "{with} functions, {without} without");
+            // CI's Windows links the server 28 KB larger with the objects (781,312 bytes, 753,152
+            // without), and why isn't known: lld makes it smaller for Windows too (#7323).
+            let most = match cfg!(windows) && src == SERVER {
+                true => size_without + size_without / 20,
+                false => size_without,
+            };
+            let size = size(dir);
+            assert!(size < most, "{size} bytes, {size_without} without\n{src}");
+        }
+    }
+}
+
+/// With std's functions in the build cache as well, which `velt cache warm` stores (an install runs
+/// it), such a program links both: the cached functions, the object and the program's own code
+/// name the executor's words of state alike.
+#[test]
+fn a_program_links_cached_functions_and_the_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let out = "[ 'ONE', 'THREE' ] 8\n";
+    for hooks in [&[][..], &[OFF]] {
+        let stored = [hooks, &[("VELT_STD_OBJECT_FILL", "1")]].concat();
+        for env in [&stored, hooks] {
+            let (err, ran) = velt(dir, SERVER, &[], env);
+            assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
+            assert_eq!(linked(&err), SHARES && hooks.is_empty(), "{err}");
+            let served = err.lines().find(|l| l.starts_with("velt: std cache: "));
+            assert!(served.is_some(), "{err}");
         }
     }
 }
@@ -416,4 +457,32 @@ fn a_program_with_a_c_callback_links_the_object() {
         "{}",
         text(&ran.stderr)
     );
+}
+
+/// The tests of std's own modules that reach state the executor's object works on, which no other
+/// program can import, with the object in the cache: the buffers of std's writer, whose object comes
+/// with the executor's and would keep others; a kept object of a class, which the program lays out by
+/// itself; and pauses of the scheduler that only they ask for, which the object's code lacks.
+#[test]
+fn std_s_tests_of_the_object_s_state_pass_beside_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    for test in ["stdout_thread", "inspect_layout_text", "sched_order_grant"] {
+        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("test")
+            .arg(std.join(format!("lang/hooks/{test}.test.velt")))
+            .arg("--no-cache")
+            .current_dir(dir)
+            .env("VELT_STD", &std)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env_remove("VELT_STD_OBJECT_FILL")
+            .env_remove("VELT_PREBUILT_HOOKS")
+            .output()
+            .unwrap();
+        let out = text(&o.stdout);
+        assert!(o.status.success(), "{test}: {out}\n{}", text(&o.stderr));
+        assert!(out.contains(" passed; 0 failed"), "{test}: {out}");
+    }
 }

@@ -2135,13 +2135,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   uncaught. A class object called through `any` (`AnyApply` of a `classObject` closure, also
   through a proxy) answers status 3 with Node's message in `*out`, which the call site throws
   as a `TypeError` where a `catch` of the function takes one (std's `classCallError`; velt_vir
-  `any_not_fn.rs`), else stops with it. The object of a class with static members of its own or
-  of a base class (`classObjectStatics`, `classObjectMethods`) keeps a function sema writes for
-  them as its capture `ask`, `(key: string, op: number, v: any) => any`: `op` 0 gives the member's
-  value, 1 whether there is one, 2 writes it (false for one that isn't a field `any` can write), 3
-  gives the names of its own static fields, each ended by a NUL. The member slots of those two function types ask it
-  (std/lang/hooks/class_statics.velt; sema `body/expr/class_statics.rs`, velt_vir
-  `lower/class_statics.rs`, #5478). `delete o.k` / `delete o[k]` of an `any` or `object` is a
+  `any_not_fn.rs`), else stops with it. `delete o.k` / `delete o[k]` of an `any` or `object` is a
   call of the hook `anyDeleteMember(o, k)` (`anyDeleteProxy` once `Proxy` is loaded: a proxy's
   `deleteProperty` trap; another value's `Intrinsic::AnyDelete`, std only, through slot 15
   `AnyDelete (data, key: *string) -> u8` of its table, velt_vir `lower/any_delete.rs`), and the
@@ -2349,9 +2343,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `RecordViewSync(r)` (the mirror rebuilt from the source, before a read of the
   whole record) tests field 4 itself. In any other record type `RecordViewIs`, `RecordViewProxy`
   and `RecordViewHas` are `false`, `RecordViewGet` and `RecordViewKeys` a zero value (behind that
-  `false`) and the others no code at all. The glue that
-  reads field 0 directly (formatting, `AnyReflect`, deep copy) syncs a view first, and a deep copy
-  or a view sent to another task is a plain record (field 4 zero).
+  `false`) and the others no code at all. Field 0 is `Map<K, V> | null`: a record makes its
+  map at its first write (a shaped record, an empty one and a spread copy of a shaped one have
+  none). The glue that reads field 0 directly (formatting, `AnyReflect`, string conversion's
+  null-prototype test) syncs a view first and reads a null field 0 as no entries. It never makes
+  the map: the record may be a `readonly` or `frozen` parameter.
+  Only a write makes it, with `[RECORD_MAP]()` (a view's write through `recordViewTrySetOne`
+  included); a deep copy or a view sent to another task is a plain record (field 4 zero), its
+  field 0 copied as the `Map | null` it is.
   std's `Record` methods throw nothing, so in a program whose proxies may have the trap an
   operation runs, the program's own code runs it at the operation (#5424, velt_sema
   `body/expr/proxy_record_errors.rs`), and the body throws what the trap throws. A keyed read,
@@ -2491,7 +2490,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type of another layout (velt_vir `lower/any_view.rs`): an `AnyTo` of a value at one of `casts`
   (the value's span), or in one of the interface-field getters `getters`, and a field read through
   such a view. It makes one of an object of type `s` converted to `t` for a pair `(s, t)` of
-  `pairs`, which velt_sema `view_refusal.rs` accepts; an object of class `s` held as a base class
+  `pairs`, which velt_sema `view_refusal.rs` accepts (`s` may be a record with string keys,
+  whose entries the fields are, `record_cast_views.rs`); an object of class `s` held as a base class
   of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
@@ -2532,8 +2532,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Program::null_proto_records` (additive): the program calls `Object.create(null)` (sema's scan
   of the user modules, `null` in any parentheses; sema accepts the call only when the scan found
   it). Such a call is an empty `Record<string, V>` whose map is marked with the top bit of its
-  `edits` counter (`[RECORD_MARK_NULL_PROTO]`, std/prelude/record.velt, which calls the map's
-  `[MAP_MARK_NULL_PROTO]`, std/prelude/map.velt). Only when the flag is set does sema test the
+  `edits` counter (`[RECORD_MARK_NULL_PROTO]`, std/prelude/record.velt, which makes the map and
+  calls its `[MAP_MARK_NULL_PROTO]`, std/prelude/map.velt; a record with no map is not marked). Only when the flag is set does sema test the
   mark (`in` on a record with a key known only at run time or one `Object.prototype` has;
   `structuredClone` of a record is an error then) and lowering print a marked record as
   `[Object: null prototype] { … }`; other programs have neither.
@@ -2743,9 +2743,10 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   `Symbol("d")`, from 2^40 registry symbols of `Symbol.for("k")` (`desc` is the key;
   `SymbolRegistry`). With `described` false, no description (`desc` `""`).
 - `AddressArray`: std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number
-  type or `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
+  type, `bool` or `string`, of strings that own nothing (sema checks the type): an array over memory it does not own (`cap == 0`, velt_vir
   `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never written
-  or grown: std hands it out only as `shared<T[]>` (`MappedFile`). Additive.
+  or grown: std hands it out only as `shared<T[]>` (`MappedFile`), or to a `for...in` loop, which
+  borrows its list of keys (`recordLoopKeys`). Additive.
 - `StrbufPushAsciiWords`: std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`:
   appends the first `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the
   call writes): stored after its text when its plain heap buffer has room for 24 more bytes, shifted

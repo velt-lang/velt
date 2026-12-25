@@ -57,6 +57,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
             frozen_binds: false,
+            checked_lent: false,
             read_target: false,
             owner_write: false,
             outlives_drops: false,
@@ -93,7 +94,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             apart_ret: None,
             raw_leaf: false,
             awaited_error: false,
+            in_any_error_glue: false,
             lazy_returns: vec![],
+            own_params: vec![],
             awaited_call: false,
             awaited_result: None,
             view_widen: false,
@@ -119,7 +122,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             key_mode: false,
             bits_mode: false,
             init_locals: None,
+            in_module_slot: false,
             init_flagged: vec![],
+            init_lent: FxHashSet::default(),
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
@@ -212,6 +217,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::EnvClone(def, targs) => Self::build_env_clone(cx, *def, targs),
             Work::EnvTrace(def, targs) => Self::build_env_trace(cx, *def, targs),
             Work::EnvTransfer(def, targs) => Self::build_env_transfer(cx, *def, targs),
+            Work::EnvLeft(def, targs, w) => Self::build_env_left(cx, *def, targs, *w),
             Work::FnRoot => Self::build_fn_root(cx),
             Work::FnSame => Self::build_fn_same(cx),
             Work::Oob(signed) => Self::build_oob(cx, *signed),
@@ -228,6 +234,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::MainFailed => Self::build_main_failed(cx),
             Work::Poll(def, targs) => Self::build_poll(cx, *def, targs),
             Work::AsyncDrop(def, targs) => Self::build_async_drop(cx, *def, targs),
+            Work::AsyncHand(def, targs) => Self::build_async_hand(cx, *def, targs),
             Work::AsyncCloseStart(def, targs) => Self::build_close_start(cx, *def, targs),
             Work::GenThrow(def, targs) => Self::build_gen_throw(cx, *def, targs),
             Work::GenReturn(def, targs) => Self::build_gen_return(cx, *def, targs),
@@ -249,6 +256,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::GenFree(def, targs) => Self::build_gen_free(cx, *def, targs),
             Work::GenTrace(def, targs) => Self::build_gen_trace(cx, *def, targs),
             Work::ModuleInit(from, to) => Self::build_module_init(cx, *from, *to),
+            Work::ModuleSlot(slot) => Self::build_module_slot(cx, *slot),
+            Work::Constant(d) => Self::build_constant(cx, *d),
             Work::ModuleDrop => Self::build_module_drop(cx),
             Work::StaticsDrop => Self::build_statics_drop(cx),
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
@@ -375,6 +384,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
         lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
+        lw.own_params = super::async_fn::own_params(f);
         lw.call_same_fn(def, f);
         lw.lower_body(f);
         lw.by_mode_done();
@@ -583,7 +593,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     t => (t, false),
                 };
                 let vir = (vt != Ty::Unit).then(|| self.new_local(vt, Some(ld.name.clone())));
-                let cursor = ld.cursor.then(|| self.bare_cursor(t, cell));
+                let cursor = ld
+                    .cursor
+                    .then(|| self.bare_cursor(hir::LocalId(i as u32), t, cell));
                 let bare = cursor == Some(true);
                 let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.tracked(ty);
                 let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Uninit);
@@ -635,7 +647,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
-            self.user_body || in_module(velt_common::std_modules::ANY_CALL_MODULES);
+            self.user_body || velt_common::std_modules::calls_any_for_caller(&f.name);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Before a param moves into its cell: a state dropped unstarted still holds the value.
         if self.asyncx.is_some() {
@@ -699,6 +711,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.lazy_call |= self.lazy_return(v);
                 let op = self.returned_value(v);
                 self.lazy_call = false;
+                self.mark_returned(v, &op);
                 self.emit_return(Some(op));
             } else {
                 self.expr(v);

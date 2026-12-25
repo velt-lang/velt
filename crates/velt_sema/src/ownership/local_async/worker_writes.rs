@@ -34,6 +34,7 @@ use super::gives::{gives, Given, To};
 use super::holds::{library_fn, Holds};
 use super::module_installs::initializer;
 use super::reach::constructor;
+use super::settled::{any_change, asking};
 use super::targets::{self, Literals, Read};
 use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_fields, hook_methods, initializers, with_bases,
@@ -88,6 +89,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
+    let mut ask = asking(&lits);
     let fns = isolate.fns.iter().map(|&d| (d, false));
     for (d, fields) in fns.chain(isolate.classes.iter().map(|&c| (c, true))) {
         // Only the app's code names the app's variables; a library's may change one it is
@@ -104,10 +106,11 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         // One per body, as `check_crossing_changes` keeps one per callback.
         let mut memo = Memo {
             lits: lits.clone(),
+            types: ask.types.clone(),
             held: true,
             ..Memo::default()
         };
-        let sites = slot_changes(cx, &f, &mut rets, &mut memo);
+        let sites = slot_changes(cx, &f, &mut rets, (&mut memo, &mut ask));
         for (slot, site) in sites {
             let list = found.entry(slot).or_default();
             if list.is_empty() {
@@ -404,7 +407,7 @@ pub(super) fn slot_changes(
     cx: &mut Ctx,
     f: &FnDef,
     rets: &mut Returns,
-    memo: &mut Memo,
+    (memo, ask): (&mut Memo, &mut Memo),
 ) -> Vec<(DefId, Site)> {
     let mut assigned = Assigned { cx, out: vec![] };
     walk::block(&f.body.block, &mut assigned);
@@ -427,6 +430,11 @@ pub(super) fn slot_changes(
         None => Some((l, made(initializer(cx, d)?)?)),
     };
     memo.fns = r.slots.iter().filter_map(held).collect();
+    ask.modeless = memo.modeless.clone();
+    ask.fns = memo.fns.clone();
+    if !any_change(cx, &r.copy, &r.roots, ask) {
+        return out;
+    }
     let mut found = vec![];
     changes(
         cx,

@@ -1,0 +1,16 @@
+Cannot assign to 'n': the record cast to this type would not see it (not supported yet)
+2 2
+Cannot assign to 'n': the record cast to this type would not see it (not supported yet)
+1
+{ list: [ 1, 2 ], n: 5, tag: 't' }
+load written
+9 { other: 1 }
+stopped
+1
+stopped
+1
+stopped
+stopped
+1
+stopped
+{"list":[1],"n":1}

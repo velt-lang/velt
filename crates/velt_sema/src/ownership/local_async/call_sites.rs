@@ -11,7 +11,7 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::graph::{Graph, Node, CROSSES, STORED};
@@ -158,6 +158,16 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
     // the graph doesn't trace (a field, a module binding, the heap).
     for (ty, k, param, c, reached, unseen) in found {
         let why = p.why[param];
+        // What the parameter is where the function is made: a `reason: E` of std's `reject` is a
+        // `never` for a promise nothing rejects, which no call gives anything.
+        let to = match cx.ty.kind(ty) {
+            TyKind::FnPtr { params, .. } => params.get(k).copied(),
+            _ => None,
+        };
+        let to = to.unwrap_or(g.tys[param]);
+        if to == cx.ty.never || !carries_fn(cx, to) {
+            continue;
+        }
         // Calls are grouped by the type called through (`Graph::indirect_by_ty`): one type test
         // per group, not per call.
         let calls = (g.indirect_by_ty.iter())
@@ -192,7 +202,7 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                         },
                         None => None,
                     };
-                    changed |= p.flow_from(cx, g, a, param, arg_why);
+                    changed |= p.flow_into(cx, g, a, to, arg_why);
                 }
             }
         }

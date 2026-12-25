@@ -1,7 +1,8 @@
 // velt/lang/hooks (internal): what a `for...of` over an `any`, or a spread of one, walks where it
 // holds a proxy (velt_sema `for_any.rs`), in a program that has loaded `Proxy`. In JavaScript both
 // call the proxy's `[Symbol.iterator]()` with the proxy as `this`, which a `get` trap answers; a
-// `Map`'s, a `Set`'s and their iterators' own methods don't take a proxy: a `TypeError`.
+// `Map`'s, a `Set`'s and their iterators' own methods don't take a proxy: a `TypeError`. And the
+// target a proxy stands for, whose prototype is the proxy's (`Object.getPrototypeOf`).
 
 import { Proxy } from "velt/lang/proxy";
 import { Set } from "velt/collections/set";
@@ -38,6 +39,11 @@ export function proxyIterableUncaught(x: any): any {
   }
 }
 
+/** The target of the proxy `v` is, through proxies of proxies; `v` itself where it is none. */
+export function proxyTargetOf(v: any): any {
+  return v instanceof Proxy ? proxyTargetOf(v[PROXY_TARGET]()) : v;
+}
+
 function walked(x: any): any {
   let target: any = x;
   while (target instanceof Proxy) {
@@ -57,7 +63,7 @@ function walked(x: any): any {
 // called on the proxy the loop walks.
 function given(method: any, self: any): any {
   if (typeof method === "function") {
-    return stdUsed("ThisFn") && THIS_FN_APPLY in method
+    return (stdUsed("ThisFn") || stdUsed("fnMethods")) && THIS_FN_APPLY in method
       ? method[THIS_FN_APPLY](self, [])
       : method();
   }

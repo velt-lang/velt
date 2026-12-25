@@ -22,6 +22,7 @@
 extern crate self as velt_sema;
 pub mod console_format;
 pub mod hir;
+pub mod iteration_wrappers;
 pub mod js_protos;
 pub mod lazy_bodies;
 
@@ -84,6 +85,7 @@ mod ffi_ptr;
 mod field_inference;
 mod field_literals;
 mod finalize;
+mod fits_made;
 mod flow;
 mod fn_hiding;
 mod fn_types;
@@ -118,6 +120,7 @@ pub mod value_params;
 #[doc(hidden)]
 pub use hook_calls::hook_args;
 pub use hooks::NAMES as HOOK_NAMES;
+mod called_params;
 mod canon_key;
 mod detached_methods;
 pub mod entries;
@@ -147,10 +150,13 @@ mod js_api;
 mod json;
 mod kept;
 mod kept_c;
+mod kept_const_reads;
 mod kept_consts;
 mod kept_copies;
 mod kept_literals;
+mod kept_probe;
 mod kept_reload;
+mod kept_scans;
 mod key_groups;
 mod known;
 mod known_locks;
@@ -188,6 +194,7 @@ mod program;
 mod promise_copies;
 pub mod property_order;
 mod readonly;
+mod record_cast_views;
 mod record_interfaces;
 mod record_keys;
 pub mod record_traps;
@@ -244,7 +251,7 @@ mod weak_types;
 mod whole_check;
 mod written_types;
 
-pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
+pub use body::lazy_std::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 use velt_common::{Diagnostic, Diagnostics, Span};
 
 /// The names of Node's globals `globalThis.<name>` reads (for tests).
@@ -259,13 +266,10 @@ pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_literals::{LiteralEdit, Reloaded};
 pub use kept_reload::{body_name, member_name};
 pub use module_state::locked_access_work;
-pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
 pub(crate) use rounds::FN_SITE_ROUNDS;
-pub use source_module::{SourceModule, WorkerClass};
-pub use std_load::{
-    iteration_module, EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads,
-};
+pub use source_module::{Imports, SourceModule, WorkerClass};
+pub use std_load::{EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use type_walk::Walked;
