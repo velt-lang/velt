@@ -229,6 +229,7 @@ fn attempt(
     .to_string();
     // Only the version taken in last is what a splice changes; a cold build keeps none.
     let last_program = carried.dev_program.take();
+    let mut unused = None;
     let base = (carried.kept_own.clone()).zip(carried.kept_files.as_ref());
     let kept = carried.kept.take_if(|_| carried.warm);
     if let (Some(kept), Some((base, cold_files))) = (kept, base) {
@@ -254,6 +255,11 @@ fn attempt(
         snapshot = taken.lock().ok().and_then(|mut c| c.take());
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
+        // A save that fails before its lowering leaves the last version as it was: the next save
+        // still changes only some of its functions. (Lowering takes both.)
+        if !matches!(out, Ok(Some(_))) {
+            unused = sess.dev_program.take().zip(sess.debug_kept.take());
+        }
         if let Some(why) = sess.splice_refused.take() {
             whole = why;
         }
@@ -327,6 +333,7 @@ fn attempt(
         Ok(program) => program,
         Err(err) => {
             carried.seed = Some(running);
+            carried.dev_program = unused;
             if !last && settled::unsettled(&sess, began, &missing) {
                 return None;
             }

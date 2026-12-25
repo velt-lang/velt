@@ -185,6 +185,8 @@ statics and indexes over its facts (`dev/kept.rs`, made after a swap, when nobod
 the changed functions are fingerprinted and classified; where the program's tables did more than
 grow, the facts are gathered whole again (`Facts::update`). `VELT_DEV_VERIFY=1` does both and
 compares. The code is compiled from the part of the program it names (`dev/part.rs`).
+A save that does not compile leaves all of this as it was, so the save that mends it lowers only
+its own functions again.
 
 The splice is refused, and the program lowered whole (still from the warm check), when the type
 table differs; an interface other than that of a closure of an edited file changes; lowering
