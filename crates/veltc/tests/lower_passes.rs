@@ -634,7 +634,8 @@ const LEARNED_LATE: [&str; 4] = [
 
 /// With `VELT_LOWER_LATE_INTERIOR` every pass learns these types itself, so the last one lowers all
 /// that asked again: std's array methods, whose code asks whether two references may be to one
-/// array, and the functions whose params are marked by it. The program is the same.
+/// array, and the functions whose params are marked by it. The program is the same; the text of its
+/// VIR is only for programs like these: a function lowered again may list a layout twice.
 #[test]
 fn functions_lowered_again_for_borrowed_types_are_those_of_another_pass() {
     for name in LEARNED_LATE {
