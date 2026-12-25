@@ -1,0 +1,4 @@
+`Either<X>` refers to itself at a growing type argument
+`Node<X>` refers to itself at a growing type argument (`Node<{ x: X }>`)
+`Derived<X>` refers to itself at a growing type argument
+`Pair<X>` refers to itself at a growing type argument

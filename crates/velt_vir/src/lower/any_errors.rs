@@ -38,6 +38,17 @@ pub(super) struct CastFail {
     pub site: Option<(usize, Option<vir::BlockId>, Option<vir::BlockId>)>,
 }
 
+impl CastFail {
+    /// Is no conversion being lowered that owes something when it fails?
+    pub(super) fn idle(&self) -> bool {
+        self.drop.is_none()
+            && self.msg.is_none()
+            && self.args.is_none()
+            && self.miss.is_none()
+            && self.site.is_none()
+    }
+}
+
 /// The arguments of a call slot (any_ready.rs `any_method_params`) while one is converted.
 #[derive(Clone)]
 pub(super) struct ArgsLeft {
