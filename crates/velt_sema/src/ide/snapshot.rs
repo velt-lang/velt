@@ -55,7 +55,7 @@ pub(super) fn build(mut cx: Ctx) -> Analysis {
         })
         .collect();
     let module_items = (0..cx.modules.len())
-        .map(|m| sorted_items(cx.scopes[m].items.iter(), &mut resolve))
+        .map(|m| sorted_items(cx.scopes[m].items.all().iter(), &mut resolve))
         .collect();
     let prelude = sorted_items(cx.prelude.iter(), &mut resolve);
     let files = (0..cx.modules.len()).map(|m| (file_of(m), m)).collect();

@@ -16,9 +16,11 @@ mod classes;
 pub(crate) mod def_table;
 mod extension_lookup;
 mod new;
+mod scope_items;
 mod slots;
 
 pub(crate) use def_table::DefTable;
+pub(crate) use scope_items::ScopeItems;
 
 /// A name visible at module level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,8 +31,8 @@ pub(crate) enum Item {
 
 #[derive(Clone, Default)]
 pub(crate) struct ModuleScope {
-    /// Own items and imports.
-    pub items: FxHashMap<String, Item>,
+    /// Own items and imports, a namespace's members (`ns.x`) among them.
+    pub items: ScopeItems,
     /// Names declared with `export` (lists and re-exports: `crate::collect::exports`).
     pub exports: FxHashSet<String>,
     /// `import * as ns`: namespace name → module index (its exports are bound as `ns.x`).
