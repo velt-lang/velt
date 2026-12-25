@@ -37,6 +37,7 @@ static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
 static MATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static HELD_TYPES: AtomicU64 = AtomicU64::new(0);
+static REPLACING_VISITS: AtomicU64 = AtomicU64::new(0);
 static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
 static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -233,6 +234,11 @@ pub(crate) fn add_type_spelling(n: u64) {
     add(&TYPE_SPELLING, n);
 }
 
+/// A function was looked at for what it may replace.
+pub(crate) fn add_replacing_visits(n: usize) {
+    add(&REPLACING_VISITS, n as u64);
+}
+
 /// Two types compared as object types (`object_copies::related`).
 pub(crate) fn add_related() {
     add(&RELATED, 1);
@@ -277,6 +283,9 @@ pub struct CheckWork {
     pub slot_pairs: u64,
     /// Types looked into for what their values hold (`object_copies::holds_by`).
     pub held_types: u64,
+    /// Functions looked at for whether a right-hand side may replace the object its target lies in
+    /// (`replaced_holders`).
+    pub replacing_visits: u64,
     /// Types looked into, or carried to a caller of a generic body, for the functions held as `any`
     /// (`fn_hiding::boxed`).
     pub boxed_types: u64,
@@ -345,6 +354,7 @@ pub fn check_work() -> CheckWork {
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
         held_types: HELD_TYPES.load(Ordering::Relaxed),
+        replacing_visits: REPLACING_VISITS.load(Ordering::Relaxed),
         boxed_types: BOXED_TYPES.load(Ordering::Relaxed),
         source_lists: SOURCE_LISTS.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),

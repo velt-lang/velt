@@ -511,15 +511,17 @@ impl Cx<'_> {
 
     /// The most slots the table of an interface has: its methods, and the tables of the
     /// interfaces its values convert to.
-    fn iface_slots(&self) -> i128 {
-        let upcasts = self.hir.upcast_impls();
-        (self.hir.all_impls().iter().enumerate())
-            .map(|(i, imp)| {
-                let to = upcasts.get(&(i as u32)).map_or(0, |js| js.len());
-                (imp.methods.len() + to) as i128
-            })
-            .max()
-            .unwrap_or(0)
+    pub(in crate::lower) fn iface_slots(&self) -> i128 {
+        record::answer("iface_slots", (), |o| {
+            let upcasts = self.hir.upcast_impls();
+            (self.hir.all_impls(o).iter().enumerate())
+                .map(|(i, imp)| {
+                    let to = upcasts.get(&(i as u32)).map_or(0, |js| js.len());
+                    (imp.methods.len() + to) as i128
+                })
+                .max()
+                .unwrap_or(0)
+        })
     }
 
     /// The entries of `VtableKey::Nothing`: the glue of `ty`.

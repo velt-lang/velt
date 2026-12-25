@@ -12,6 +12,7 @@ use super::frame_envs::children;
 use super::module_state::reassigned_slots;
 use super::record::{Said, Say};
 use super::whole::Whole;
+use crate::lower::record::Overview;
 
 /// What a function value is known to be.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,11 @@ pub(super) struct KnownCalls {
     program: usize,
 }
 
+/// Which program `hir` is: nothing of it is read.
+fn address(hir: Whole<'_>) -> usize {
+    super::record::table(|o| std::ptr::from_ref(hir.program(o)) as usize)
+}
+
 impl KnownCalls {
     pub(super) fn get(&self, e: &hir::Expr) -> Option<Held> {
         self.by_expr.get(&key(e)).copied()
@@ -54,13 +60,13 @@ impl KnownCalls {
     /// Are these the calls of `hir`? A reload replaces the program, and the expressions of another
     /// may lie at the addresses of the old one's.
     pub(super) fn is_of(&self, hir: Whole<'_>) -> bool {
-        self.program == std::ptr::from_ref(hir.program()) as usize
+        self.program == address(hir)
     }
 
-    pub(super) fn of(hir: Whole<'_>) -> KnownCalls {
-        let reassigned = reassigned_slots(hir);
+    pub(super) fn of(hir: Whole<'_>, o: Overview<'_>) -> KnownCalls {
+        let reassigned = reassigned_slots(hir, o);
         let mut globals = FxHashMap::default();
-        for (i, def) in hir.all_defs().iter().enumerate() {
+        for (i, def) in hir.all_defs(o).iter().enumerate() {
             let d = DefId(i as u32);
             if let hir::Def::Global(g) = def {
                 if let (Some(c), false) = (literal(&g.init), reassigned.contains(&d)) {
@@ -72,11 +78,11 @@ impl KnownCalls {
             hir,
             globals,
             out: KnownCalls {
-                program: std::ptr::from_ref(hir.program()) as usize,
+                program: address(hir),
                 ..KnownCalls::default()
             },
         };
-        for def in hir.all_defs() {
+        for def in hir.all_defs(o) {
             if let hir::Def::Fn(f) = def {
                 w.block(&f.body.block, f, &mut params(f));
             }

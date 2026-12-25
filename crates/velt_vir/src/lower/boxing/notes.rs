@@ -255,7 +255,7 @@ impl Cx<'_> {
             || (self.is_dynamic(dyn_ty)
                 && (self.boxing.any_identity.get()
                     || self.narrow_identity()
-                    || record::answer("written_as_any", t, || self.written_as_any(t))));
+                    || record::answer("written_as_any", t, |_| self.written_as_any(t))));
         if !self.copied_object(t) {
             return;
         }
@@ -323,8 +323,8 @@ impl Cx<'_> {
 
     /// Do values convert to `object` or `Function`?
     pub(in crate::lower) fn narrow_identity(&self) -> bool {
-        record::answer("narrow_identity", (), || {
-            (self.boxing.identity_dyns.all()).any(|d| self.is_narrow_dynamic(*d))
+        record::answer("narrow_identity", (), |o| {
+            (self.boxing.identity_dyns.all(o)).any(|d| self.is_narrow_dynamic(*d))
         })
     }
 
@@ -371,7 +371,7 @@ impl Cx<'_> {
     /// the user code that first shared it, or the value holding it (`note_share_site`): the
     /// call of the generic code, never the standard library's code itself.
     pub(in crate::lower) fn counted_atomic_diagnostics(&self) -> Vec<velt_common::Diagnostic> {
-        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.all())
+        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.all(record::between()))
             .filter(|&&t| matches!(self.kind(t), TyKind::Adt(d, _) if crate::lower::atomic::is_atomic(self, d)))
             .map(|&t| {
                 let from = self.share_from.get(&t).copied().unwrap_or(t);
@@ -482,6 +482,7 @@ impl Cx<'_> {
     /// The counted types of `boxing`, those borrowed inside one, those a transfer copies and the
     /// members' names called and written through `any`, by name.
     fn names_of(&self, boxing: &super::Boxing) -> [(&'static str, Vec<String>); 7] {
+        let o = record::between();
         let class = |d: &DefId| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => a.name.to_string(),
             _ => "?".into(),
@@ -489,26 +490,26 @@ impl Cx<'_> {
         // With U+0001 in front: used in std (`Cx::std_used`).
         let name = |n: &String| n.replace('\u{1}', "std ");
         [
-            ("classes", boxing.roots.all().map(class).collect()),
+            ("classes", boxing.roots.all(o).map(class).collect()),
             (
                 "types",
-                (boxing.boxes.all()).map(|&t| self.type_name(t)).collect(),
+                (boxing.boxes.all(o)).map(|&t| self.type_name(t)).collect(),
             ),
-            ("recursive", boxing.recursive.all().map(class).collect()),
+            ("recursive", boxing.recursive.all(o).map(class).collect()),
             (
                 "inside",
-                (boxing.interior.all())
+                (boxing.interior.all(o))
                     .map(|&t| self.type_name(t))
                     .collect(),
             ),
             (
                 "moved",
-                (boxing.transferred.all())
+                (boxing.transferred.all(o))
                     .map(|&t| self.type_name(t))
                     .collect(),
             ),
-            ("called", boxing.any_call_keys.all().map(name).collect()),
-            ("written", boxing.any_write_keys.all().map(name).collect()),
+            ("called", boxing.any_call_keys.all(o).map(name).collect()),
+            ("written", boxing.any_write_keys.all(o).map(name).collect()),
         ]
     }
 }
