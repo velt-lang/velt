@@ -561,10 +561,19 @@ impl Ctx<'_> {
     }
 
     pub(crate) fn arity_error(&mut self, name: &str, want: usize, got: usize, t: &ast::TypeExpr) {
-        self.err(
+        let mut d = velt_common::Diagnostic::error(
             format!("type `{name}` takes {want} type argument(s) but {got} were supplied"),
             t.span,
         );
+        // The types of std whose last type argument named the errors.
+        let named_errors = ["PromiseSettledResult", "PromiseWithResolvers", "TaskScope"];
+        if got == want + 1 && named_errors.contains(&name) {
+            let left = if want == 0 { "" } else { "<T>" };
+            d = d.with_note(format!(
+                "no type names the errors a promise rejects with: write `{name}{left}`, and test the error where it is caught (`if (e instanceof MyError)`)"
+            ));
+        }
+        self.error(d);
     }
 
     /// Does `item` name a type (an alias, class, struct, enum or interface)?

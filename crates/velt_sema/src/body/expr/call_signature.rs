@@ -93,6 +93,18 @@ impl FnCx<'_, '_> {
         (!self.cx.ty.has_error(ret)).then_some(ret)
     }
 
+    /// Is `t`, a type argument too many, the errors a function of std was given until it took none
+    /// (`taskScope<i64, never>(…)`): `never`, or a class extending `Error`?
+    fn names_errors(&mut self, t: &ast::TypeExpr) -> bool {
+        if !crate::throws::common::common().types {
+            return false;
+        }
+        let t = self.resolve(t);
+        t == self.cx.ty.never
+            || crate::error_message::error_class(self.cx, t).is_some()
+            || self.is_error_union(t)
+    }
+
     /// Explicit `<T, U>` type args fill the trailing `own` slots. Slots they leave out take
     /// their `defaults` (`f<number>()` of `function f<A, B = A[]>()`), as in TypeScript: not
     /// inferred. They may also leave out a type parameter that only says what a callback throws
@@ -120,13 +132,20 @@ impl FnCx<'_, '_> {
                 true => format!("{own}"),
                 false => format!("{required} to {own}"),
             };
-            self.cx.err(
+            let mut d = velt_common::Diagnostic::error(
                 format!(
                     "expected {expected} type argument(s), found {}",
                     type_args.len()
                 ),
                 span,
             );
+            if type_args.len() == own + 1 && type_args.last().is_some_and(|t| self.names_errors(t))
+            {
+                d = d.with_note(
+                    "no type argument names what is thrown: leave the last one out, and test the error where it is caught (`if (e instanceof MyError)`)",
+                );
+            }
+            self.cx.error(d);
             return;
         }
         for (i, t) in type_args.iter().enumerate() {

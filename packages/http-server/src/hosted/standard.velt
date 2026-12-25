@@ -34,9 +34,9 @@ import { ServeInfo } from "../serve_info";
  * in flight finished, the program has nothing left to do and ends, and the host starts it again
  * for the next request.
  */
-export async function serve<E, F>(
+export async function serve(
   opts: HttpServeOptions,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ): Promise<HttpServer, IoError> {
   const stop = new AbortController();
   const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
@@ -49,14 +49,14 @@ export async function serve<E, F>(
  * scope, so this settles only once the last of them finished. Stopping wakes the loop: the
  * `accept` it drops gives its request back to the host's queue.
  */
-async function acceptAll<E, F>(
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+async function acceptAll(
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
   maxBody: i64,
   stopped: AbortSignal,
 ): Promise<void> {
   await taskScope(
     // `accept` rejects only when the host stops the program.
-    async (scope: TaskScope<IoError>): Promise<void, IoError> => {
+    async (scope: TaskScope): Promise<void, IoError> => {
       while (!stopped.aborted) {
         const req = await Promise.race([accepted(), whenStopped(stopped)]);
         if (req == null) {
@@ -82,9 +82,9 @@ async function whenStopped(stopped: AbortSignal): Promise<HostRef | null, IoErro
 }
 
 /** Runs `handler` for `req` and writes its response. */
-async function answer<E, F>(
+async function answer(
   req: HostRef,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
   maxBody: i64,
 ): Promise<void> {
   const queued = new QueuedRequest(req.clone(), maxBody);
