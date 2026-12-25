@@ -455,12 +455,12 @@ impl FnLower<'_, '_> {
     }
 
     /// May the part a binding by reference `id` refers to be replaced or released while it lives?
-    fn may_lose_part(&self, id: hir::LocalId) -> bool {
+    fn may_lose_part(&mut self, id: hir::LocalId) -> bool {
         // Nothing replaces what a cursor name refers to (sema `cursor_lets`); a module variable
         // outlives the block that says so.
         let stays = self.info[id.0 as usize].cursor.is_some()
             && !self.init_local(id)
-            && !self.cx.traps_reads();
+            && self.scope_runs_no_trap(id);
         match self.ref_binds {
             RefBinds::Stay => false,
             RefBinds::Share => true,
