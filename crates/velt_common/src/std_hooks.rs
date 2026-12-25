@@ -651,6 +651,10 @@ with_outside_hooks! {
     thrown_error => lang_hooks_thrown, "thrownError", sig((&any) -> Error);
     /// The thrown value an `Error` stands for, where it becomes an `any`.
     thrown_inside => lang_hooks_thrown, "thrownInside", sig((&Error) -> any);
+    /// `e.message` where `e` may stand for one.
+    thrown_message => lang_hooks_thrown, "thrownMessage", sig((&Error) -> string);
+    /// The reason of a rejection as the type of a handler's parameter.
+    reason_as => lang_hooks_thrown, "reasonAs", sig(<A>(&any) -> A throws any);
 
     // string.velt: the characters a `for...of` over a string iterates.
     /// The code points `for (const c of s)` iterates (`velt_sema` `loops.rs`).

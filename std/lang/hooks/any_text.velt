@@ -15,7 +15,8 @@ import { anyNullProto } from "./class_object";
  * `anyText`.
  *
  * `at` (and the `at` of the helpers below) is the `path:line:col` of the user's call site, which
- * these helpers' stops report (one instance each, velt_vir `track_caller.rs`).
+ * these helpers' stops report (one instance each, velt_vir `track_caller.rs`); it is empty for a
+ * thrown value's text, which must not stop the program.
  */
 export function anyString(v: any, at: string): string {
   return String(v);
@@ -123,6 +124,10 @@ export function anyText(v: any, at: string): string {
     return "undefined";
   }
   if (t === "function") {
+    if (at == "") {
+      // The text of a thrown value (thrown.velt), which reports no call site.
+      return "[Function]";
+    }
     // JavaScript writes the function's source text, which a compiled function doesn't keep.
     panic(
       `TypeError: \`String\` of a function through \`any\` is not supported yet (#924) at ${at}`,

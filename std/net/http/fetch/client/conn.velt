@@ -15,6 +15,7 @@ import { TcpStream } from "velt/net";
 import { AbortController, AbortError, AbortSignal } from "velt/task";
 import { Target, TlsOn } from "velt/net/http/fetch/client/target";
 import { setBytes } from "velt/lang/bytes/copy";
+import { thrownMessage } from "velt/lang/hooks/thrown";
 import { stdUsed } from "velt/lang/intrinsics";
 import { tunnel } from "velt/net/http/fetch/client/tunnel";
 import { Via } from "velt/net/http/fetch/client/proxy";
@@ -30,7 +31,7 @@ const MIN_READ: i64 = 4096;
 
 /** An error of a read or write as an `IoError` (a `RangeError` is a bug of the client's). */
 export function asIo(e: Error): IoError {
-  return e instanceof IoError ? e : new IoError("EINVAL", e.message);
+  return e instanceof IoError ? e : new IoError("EINVAL", thrownMessage(e));
 }
 
 /** `e` as `fetch` reports it: `fetch failed: …`, the same code. */
@@ -38,7 +39,10 @@ export function failed(e: Error): IoError {
   if (e instanceof IoError && e.message.startsWith("fetch failed")) {
     return e;
   }
-  return new IoError(e instanceof IoError ? e.code : "EIO", `fetch failed: ${e.message}`);
+  return new IoError(
+    e instanceof IoError ? e.code : "EIO",
+    `fetch failed: ${thrownMessage(e)}`,
+  );
 }
 
 /** A connection a request is using. */

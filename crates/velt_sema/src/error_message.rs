@@ -163,7 +163,13 @@ pub(crate) fn slot_read(
 ) -> Option<crate::hir::Expr> {
     use crate::hir::{Expr, ExprKind as H, TyKind};
     use crate::hook_calls::{self as hooks, ty, HookTy};
-    if fname != "message" || !on(cx) {
+    if fname != "message" {
+        return None;
+    }
+    // A thrown value that is no `Error` is asked for its message then, too (thrown.velt).
+    let thrown = (cx.class_of(self_ty).and_then(|(d, _)| cx.adt(d)))
+        .is_some_and(|a| a.name == "std/lang/hooks/thrown::ThrownValue");
+    if !thrown && !on(cx) {
         return None;
     }
     let error = error_class(cx, self_ty)?;
@@ -177,5 +183,9 @@ pub(crate) fn slot_read(
         },
     };
     let str_ = cx.ty.str_;
-    hooks::error_message(ty::Error::of(e)).plain(cx, str_, span)
+    let read = match thrown {
+        true => hooks::thrown_message(ty::Error::of(e)),
+        false => hooks::error_message(ty::Error::of(e)),
+    };
+    read.plain(cx, str_, span)
 }

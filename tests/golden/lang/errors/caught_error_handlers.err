@@ -1,0 +1,5 @@
+caught_error_handlers.velt:4:61: error: an `unknown` value must be narrowed before use
+  = note: test it with `typeof`, `instanceof` or `=== null` first, or convert it with `as T` (checked at run time)
+
+caught_error_handlers.velt:6:30: error: `typeof` compared with "string" tells nothing here: a caught error is always an `Error`
+  = note: to see a thrown value that is no `Error`, write `catch (e: unknown)`

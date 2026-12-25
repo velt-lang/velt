@@ -7,14 +7,16 @@
 import { anyString } from "velt/lang/hooks/any_text";
 import { ERROR_NAME } from "velt/lang/hooks/error";
 import { INSPECT } from "velt/lang/hooks/keys";
-import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import { anyProxyTarget, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 
 /** What everything that throws throws. */
 export type Thrown = Error;
 
 /**
  * What a plain `catch (e)` gets for a thrown value that is not an `Error`. Its text, its printed form
- * and its JSON are the value's; `message` and `name` are the value's own where it has them.
+ * and its JSON are the value's; `message` and `name` are the value's own where it has them. The value
+ * is asked for them when they are read, never when it is thrown: its getters and its `toString` are
+ * code of the program, and most values are caught as what they are.
  */
 export class ThrownValue extends Error {
   /** The value that was thrown. */
@@ -22,9 +24,15 @@ export class ThrownValue extends Error {
 
   /** The error that carries `value`. */
   constructor(value: unknown) {
-    super(ownText(value, "message") ?? thrownText(value));
+    super("");
     this.value = value;
-    this[ERROR_NAME](ownText(value, "name") ?? "ThrownValue");
+    this[ERROR_NAME]("");
+  }
+
+  /** The value's own `name`, else `"ThrownValue"`. */
+  override get name(): string {
+    const assigned = super.name;
+    return assigned == "" ? ownText(this.value, "name") ?? "ThrownValue" : assigned;
   }
 
   /** `String(value)`. */
@@ -43,7 +51,21 @@ export class ThrownValue extends Error {
   }
 }
 
-/** `String(value)`; a value that has no text of its own keeps its error from hiding the thrown one. */
+/**
+ * `message` of the error `e`, as code of a program reads it: that of a thrown value that is no
+ * `Error` is the value's own, else its text.
+ */
+export function thrownMessage(e: Thrown): string {
+  if (stdUsed("thrownValue") && e instanceof ThrownValue && e.message == "") {
+    return ownText(e.value, "message") ?? thrownText(e.value);
+  }
+  return e.message;
+}
+
+/**
+ * `String(value)`, which never fails: a text for a value whose conversion throws, and for a function
+ * (no call site: `anyText`).
+ */
 function thrownText(value: unknown): string {
   try {
     return anyString(value, "");
@@ -65,13 +87,30 @@ function ownText(value: any, key: string): string | null {
   }
 }
 
-/** The error that `throw value` throws: `value` when it is one. */
+/**
+ * The error that `throw value` throws: `value` when it is one. A `Proxy` around an error is carried
+ * as any other value: it has no class of its own for a `catch` to test, and its traps answer for it.
+ */
 export function thrownError(value: any): Thrown {
-  if (value instanceof Error) {
+  if (value instanceof Error && anyProxyTarget(value) === value) {
     return value;
   }
   noteStdUse("thrownValue");
   return new ThrownValue(value);
+}
+
+/**
+ * `reason` as the parameter type `T` of a handler of a rejection (`p.catch((e: MyError) => …)`): a
+ * `TypeError` with `reason` as its `cause` when it is no `T`, so the handler never runs with a value
+ * of another type.
+ */
+export function reasonAs<T>(reason: any): T {
+  try {
+    const typed: T = reason as T;
+    return typed;
+  } catch (e) {
+    throw new TypeError(e.message, { cause: reason });
+  }
 }
 
 /** The thrown value that `e` stands for, where it becomes an `any`. */

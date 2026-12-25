@@ -378,6 +378,13 @@ impl FnCx<'_, '_> {
         // solved sets.
         let reason = self.cx.assume_trap_vars_empty(Some(e));
         let reason = reason.unwrap_or(self.cx.ty.never);
+        let args: Vec<ast::Expr> = (args.iter().enumerate())
+            .map(|(i, a)| match method == "catch" || i == 1 {
+                true => self.typed_handler(a, reason).unwrap_or_else(|| a.clone()),
+                false => a.clone(),
+            })
+            .collect();
+        let args = args.as_slice();
         let mut callbacks = vec![];
         for (i, a) in args.iter().enumerate() {
             // What the callback gets: the value (`then`'s first), the reason (`then`'s second,

@@ -1,0 +1,8 @@
+// The clause of an override names no error its base's leaves out, whatever the body throws.
+class Other extends Error {}
+class Io extends Error {}
+class Base { run(): number throws Io { return 1; } stop(): number throws never { return 1; } }
+class D extends Base { override run(): number throws Io | Other { return 2; } override stop(): number throws Io { return 2; } }
+class F extends Base { override run(): number throws Io { return 3; } override stop(): number { return 3; } }
+class G extends Base { override run(): number throws never { return 4; } }
+function main() { console.log(new F().run(), new G().run()); }
