@@ -82,6 +82,8 @@ fn slash_after_not_that_starts_a_statement_is_a_regex() {
         "for (const c of !/b/.test(s) ? x : y) f();",
         "for (const c of /b/.exec(s) ?? []) f();",
         "for (const of of /b/.exec(s) ?? []) f();",
+        "for (const c\nof /b/.exec(s) ?? []) f();",
+        "for await (const { a = [1] } of /b/.exec(s) ?? []) f();",
         "for (const [a, b] of /b/.exec(s) ?? []) f();",
         "for (const { a } of !/b/.test(s) ? x : y) f();",
         "a in /b/;",
