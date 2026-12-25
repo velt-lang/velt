@@ -14,8 +14,7 @@
 //!   and lowering writes to the object the target named before the right-hand side ran. The
 //!   exemption is binding: such a type goes to `hir::Program::counted_objects`, which lowering
 //!   counts whether or not the code sharing it is lowered;
-//! - it isn't in a `readonly` field of a class, which keeps its object once it is made
-//!   (`targets::is_readonly`);
+//! - it isn't in a `readonly` field of a class: there its type is counted ([`Layer::readonly`]);
 //! - the right-hand side may replace the target's object or a holder above it (up to the
 //!   nearest class object or shared object, which lowering pins), directly or in a function it
 //!   calls (transitively): assign the field holding it (that field of that object type: of a
@@ -120,6 +119,10 @@ struct Layer {
     counted: bool,
     /// Only moving it in its array, or taking it out, matters (targets.rs `elements`).
     moved_only: bool,
+    /// Held in a `readonly` field of a class, seen from code that is not a constructor. The program
+    /// says that the object stays, so the line is no error: where something may replace it all the
+    /// same (a function given the class for a bound without the `readonly`), it is counted.
+    readonly: bool,
 }
 
 /// One assignment whose target lies in an inline object literal.
@@ -660,9 +663,17 @@ pub(crate) fn check(cx: &mut Ctx) {
             .iter()
             .take_while(|l| !program.pinned(cx, l.ty))
             .count();
-        match program.may_assign(cx, &c.value, &c.path[..open]) {
+        let writable = |l: &&Layer| !l.readonly;
+        let written: Vec<Layer> = c.path[..open].iter().filter(writable).copied().collect();
+        match program.may_assign(cx, &c.value, &written) {
             May::Yes => fix::report(cx, &c),
             May::Unknown => counted.push(c.path[0].ty),
+            May::No
+                if written.len() < open
+                    && program.may_assign(cx, &c.value, &c.path[..open]) != May::No =>
+            {
+                counted.push(c.path[0].ty)
+            }
             // Accepted because a holder is shared: lowering must count it.
             May::No
                 if open < c.path.len() && program.may_assign(cx, &c.value, &c.path) != May::No =>

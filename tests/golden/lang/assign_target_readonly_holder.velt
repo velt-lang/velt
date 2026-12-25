@@ -1,7 +1,7 @@
 // An assignment into an object literal in a `readonly` field of a class is valid whatever the
-// right-hand side runs, also where it makes other objects of the class: only a constructor gives
-// the field its object. `Object.defineProperty` can put another there; the value then goes into the
-// one of before, as in Node.
+// right-hand side runs, also where it makes other objects of the class. Something may put another
+// object there all the same: a function that takes the class for a bound without the `readonly`,
+// or `Object.defineProperty`. The value then goes into the one of before, as in Node.
 type Stats = { sent: number; more: { n: number } };
 
 class Renderer {
@@ -48,3 +48,48 @@ console.log(w.stats.sent, w.stats.more.n);
 const h = new Held();
 h.draw(3);
 console.log(h.stats.sent);
+
+// Through a bound: the object itself, one it lies in, and with a type parameter in it.
+class Bound {
+  readonly stats = { sent: 1 };
+  readonly outer = { inner: { sent: 1 } };
+  draw(): void {
+    this.stats.sent = swap(this) + 4;
+    this.stats.sent += swap(this);
+    this.outer.inner.sent = swapOuter(this) + 4;
+  }
+}
+
+function swap<T extends { stats: { sent: number } }>(m: T): number {
+  m.stats = { sent: 50 };
+  return 1;
+}
+
+function swapOuter<T extends { outer: { inner: { sent: number } } }>(m: T): number {
+  m.outer = { inner: { sent: 60 } };
+  return 1;
+}
+
+class Generic<T> {
+  readonly stats: { v: T; n: number };
+  constructor(v: T) {
+    this.stats = { v, n: 1 };
+  }
+  draw(v: T): void {
+    this.stats.n = swapGeneric(this, v) + 4;
+  }
+}
+
+function swapGeneric<V, T extends { stats: { v: V; n: number } }>(m: T, v: V): number {
+  m.stats = { v, n: 70 };
+  return 1;
+}
+
+const b = new Bound();
+b.draw();
+console.log(b.stats.sent, b.outer.inner.sent);
+const gn = new Generic(1);
+gn.draw(2);
+const gs = new Generic("a");
+gs.draw("b");
+console.log(gn.stats.v, gn.stats.n, gs.stats.v, gs.stats.n);

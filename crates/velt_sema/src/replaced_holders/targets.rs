@@ -41,23 +41,16 @@ pub(super) fn candidate(
     }
     let mut path = Vec::new();
     let h = peel(cx, base, &mut path);
-    let E::Field {
-        base: parent,
-        index: at,
-        ..
-    } = &h.kind
-    else {
+    let E::Field { base: parent, .. } = &h.kind else {
         return None;
     };
-    // Its object is there for good: nothing to search for, nor to count.
-    if !scan.ctor && is_readonly(cx, parent, *at) {
-        return None;
-    }
     let fx = effects_of(scan, value);
     if !fx.runs_code() || contains_itself(cx, d) {
         return None;
     }
     holders(scan, parent, &mut path, false);
+    // A constructor gives a `readonly` field its object.
+    path.iter_mut().for_each(|l| l.readonly &= !scan.ctor);
     let names = scan.names;
     Some(Candidate {
         span,
@@ -172,6 +165,7 @@ fn elements(cx: &Ctx, mut e: &Expr) -> Vec<Layer> {
                     local: None,
                     counted: false,
                     moved_only: true,
+                    readonly: false,
                 });
                 e = base;
             }
@@ -192,10 +186,6 @@ fn holders(scan: &Scan<'_, '_>, mut e: &Expr, path: &mut Vec<Layer>, arrays: boo
         let start = path.len();
         let inner = peel(cx, e, path);
         match &inner.kind {
-            E::Field { base, index, .. } if !scan.ctor && is_readonly(cx, base, *index) => {
-                path.truncate(start);
-                break;
-            }
             E::Field { base, .. } => e = base,
             E::Index { base, .. } if arrays => e = base,
             &E::Local(l, _) => {
@@ -214,10 +204,7 @@ fn holders(scan: &Scan<'_, '_>, mut e: &Expr, path: &mut Vec<Layer>, arrays: boo
     }
 }
 
-/// Is field `index` of `base` a `readonly` field of a class? Only a constructor of the class gives
-/// it a value: a subclass can't, and a write through `any` stops the program. `Object.defineProperty`
-/// of an `any` can, with a value that an `any` holds, whose type lowering counts for that. An object
-/// type's field may be written through another type that lacks the `readonly`.
+/// Is field `index` of `base` a `readonly` field of a class?
 fn is_readonly(cx: &Ctx, base: &Expr, index: u32) -> bool {
     let TyKind::Adt(d, _) = cx.ty.kind(base.ty) else {
         return false;
@@ -249,6 +236,7 @@ fn peel<'e>(cx: &Ctx, mut e: &'e Expr, path: &mut Vec<Layer>) -> &'e Expr {
             local: None,
             counted: false,
             moved_only: false,
+            readonly: false,
         });
         match &e.kind {
             E::UnwrapSome(x, _) | E::Downcast(x) | E::UnwrapVariant { expr: x, .. } => e = x,
@@ -259,8 +247,9 @@ fn peel<'e>(cx: &Ctx, mut e: &'e Expr, path: &mut Vec<Layer>) -> &'e Expr {
         let k = (!has_params(cx, base.ty))
             .then(|| field_keys(cx, base.ty, *index, e.ty))
             .flatten();
+        let readonly = is_readonly(cx, base, *index);
         for l in &mut path[start..] {
-            l.field = k;
+            (l.field, l.readonly) = (k, readonly);
         }
     }
     e
