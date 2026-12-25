@@ -244,9 +244,12 @@ impl Kept {
 /// The code of some versions ([`Kept::codes`]).
 pub struct Codes {
     read: Vec<Vec<u8>>,
-    /// By version: which of `read`, where in it, and the checksum it should have.
-    places: Vec<Option<(usize, std::ops::Range<usize>, [u8; 16])>>,
+    /// By version.
+    places: Vec<Option<Place>>,
 }
+
+/// Where a version's code is: which of `Codes::read`, where in it, and the checksum it should have.
+type Place = (usize, std::ops::Range<usize>, [u8; 16]);
 
 impl Codes {
     /// The code of the `i`-th version asked for, `None` when it isn't what was written. Checked at
