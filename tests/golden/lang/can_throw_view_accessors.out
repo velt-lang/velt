@@ -1,0 +1,8 @@
+4 4
+top set -1
+fn set -2
+top get
+fn get
+arrow get
+class
+class set
