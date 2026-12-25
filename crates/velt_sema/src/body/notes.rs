@@ -31,38 +31,30 @@ macro_rules! lists {
         /// How long each list is.
         #[derive(Clone, Copy, Default, PartialEq, Debug)]
         pub(crate) struct Lens {
-            $(pub(super) $name: usize,)*
+            $(pub(super) $name: u32,)*
             pub(super) made: MadeLens,
-            pub(super) ide: [usize; 3],
+            pub(super) ide: [u32; 3],
         }
 
         impl Lists {
-            /// The lists as they are in `cx`, which are empty then.
-            pub(super) fn take(cx: &mut Ctx) -> Lists {
-                Lists {
-                    $($name: std::mem::take(&mut cx.$($at).+),)*
-                    made: std::mem::take(&mut cx.made),
-                    ide: cx.ide.as_mut().map(|r| Ide {
-                        refs: std::mem::take(&mut r.refs),
-                        types: std::mem::take(&mut r.types),
-                        scopes: std::mem::take(&mut r.scopes),
-                    }),
-                }
-            }
-
-            /// Puts them back.
-            pub(super) fn put(self, cx: &mut Ctx) {
-                $(cx.$($at).+ = self.$name;)*
-                cx.made = self.made;
-                if let (Some(r), Some(ide)) = (cx.ide.as_mut(), self.ide) {
-                    (r.refs, r.types, r.scopes) = (ide.refs, ide.types, ide.scopes);
+            /// Exchanges these lists with those of `cx`; most are empty in both.
+            fn swap(&mut self, cx: &mut Ctx) {
+                $(if !(self.$name.is_empty() && cx.$($at).+.is_empty()) {
+                    std::mem::swap(&mut self.$name, &mut cx.$($at).+);
+                })*
+                std::mem::swap(&mut self.made, &mut cx.made);
+                if let Some(r) = cx.ide.as_mut() {
+                    let ide = self.ide.get_or_insert_default();
+                    std::mem::swap(&mut ide.refs, &mut r.refs);
+                    std::mem::swap(&mut ide.types, &mut r.types);
+                    std::mem::swap(&mut ide.scopes, &mut r.scopes);
                 }
             }
 
             /// Takes what was added to the lists of `cx` since they were `at` long.
             pub(super) fn since(cx: &mut Ctx, at: &Lens) -> Lists {
-                fn tail<T>(v: &mut Vec<T>, at: usize) -> Vec<T> {
-                    v.split_off(at.min(v.len()))
+                fn tail<T>(v: &mut Vec<T>, at: u32) -> Vec<T> {
+                    v.split_off((at as usize).min(v.len()))
                 }
                 Lists {
                     $($name: tail(&mut cx.$($at).+, at.$name),)*
@@ -73,10 +65,6 @@ macro_rules! lists {
                         scopes: tail(&mut r.scopes, at.ide[2]),
                     }),
                 }
-            }
-
-            fn is_empty(&self) -> bool {
-                $(self.$name.is_empty())&&* && self.made.lens() == MadeLens::default()
             }
 
             /// Adds these to the lists of `cx`, with what `children` noted at the places where they
@@ -100,11 +88,16 @@ macro_rules! lists {
                 };
                 let mut from = Lens::default();
                 for c in children {
-                    $(cx.$($at).+.extend(rest.$name.by_ref().take(c.at.$name - from.$name));)*
+                    $(if c.at.$name != from.$name {
+                        let n = (c.at.$name - from.$name) as usize;
+                        cx.$($at).+.extend(rest.$name.by_ref().take(n));
+                    })*
                     from = c.at;
                     c.write_out(cx);
                 }
-                $(cx.$($at).+.extend(rest.$name);)*
+                $(if rest.$name.len() > 0 {
+                    cx.$($at).+.extend(rest.$name);
+                })*
             }
         }
 
@@ -117,25 +110,26 @@ macro_rules! lists {
             /// How long the lists of `cx` are now.
             pub(crate) fn now(cx: &Ctx) -> Lens {
                 Lens {
-                    $($name: cx.$($at).+.len(),)*
+                    $($name: cx.$($at).+.len() as u32,)*
                     made: cx.made.lens(),
                     ide: cx.ide.as_ref().map_or([0; 3], |r| {
-                        [r.refs.len(), r.types.len(), r.scopes.len()]
+                        [r.refs.len(), r.types.len(), r.scopes.len()].map(|n| n as u32)
                     }),
                 }
             }
 
-            pub(super) fn of(l: &Lists) -> Lens {
+            fn of(l: &Lists) -> Lens {
                 Lens {
-                    $($name: l.$name.len(),)*
+                    $($name: l.$name.len() as u32,)*
                     made: l.made.lens(),
                     ide: l.ide.as_ref().map_or([0; 3], |r| {
-                        [r.refs.len(), r.types.len(), r.scopes.len()]
+                        [r.refs.len(), r.types.len(), r.scopes.len()].map(|n| n as u32)
                     }),
                 }
             }
 
-            fn each(self, o: Lens, f: fn(usize, usize) -> usize) -> Lens {
+            #[inline]
+            fn each(self, o: Lens, f: impl Fn(u32, u32) -> u32 + Copy) -> Lens {
                 Lens {
                     $($name: f(self.$name, o.$name),)*
                     made: self.made.each(o.made, f),
@@ -220,14 +214,15 @@ pub(crate) struct Made {
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub(super) struct MadeLens {
-    fns: usize,
-    consts: usize,
-    values: usize,
-    reported: usize,
+    fns: u32,
+    consts: u32,
+    values: u32,
+    reported: u32,
 }
 
 impl MadeLens {
-    fn each(self, o: MadeLens, f: fn(usize, usize) -> usize) -> MadeLens {
+    #[inline]
+    fn each(self, o: MadeLens, f: impl Fn(u32, u32) -> u32) -> MadeLens {
         MadeLens {
             fns: f(self.fns, o.fns),
             consts: f(self.consts, o.consts),
@@ -240,15 +235,15 @@ impl MadeLens {
 impl Made {
     fn lens(&self) -> MadeLens {
         MadeLens {
-            fns: self.fns.len(),
-            consts: self.consts.len(),
-            values: self.values.len(),
-            reported: self.reported.len(),
+            fns: self.fns.len() as u32,
+            consts: self.consts.len() as u32,
+            values: self.values.len() as u32,
+            reported: self.reported.len() as u32,
         }
     }
 
     fn since(&mut self, at: &MadeLens) -> Made {
-        let tail = |v: &mut Vec<DefId>, at: usize| v.split_off(at.min(v.len()));
+        let tail = |v: &mut Vec<DefId>, at: u32| v.split_off((at as usize).min(v.len()));
         Made {
             fns: tail(&mut self.fns, at.fns),
             consts: tail(&mut self.consts, at.consts),
@@ -268,11 +263,57 @@ impl Made {
 impl Lens {
     /// These lengths, where the list they are of was cut to `to`.
     pub(super) fn cut(self, to: Lens) -> Lens {
-        self.each(to, usize::min)
+        self.each(to, u32::min)
     }
 
     pub(super) fn plus(self, o: Lens) -> Lens {
         self.each(o, |a, b| a + b)
+    }
+}
+
+/// What a check noted: nothing, as most do, or its lists. It is moved at every check of a body and
+/// of what is made once per program, so it is a word.
+#[derive(Clone, Default)]
+pub(crate) struct Noted(Option<Box<Lists>>);
+
+impl Noted {
+    /// The lists as they are in `cx`, which are empty then.
+    pub(super) fn take(cx: &mut Ctx) -> Noted {
+        if Lens::now(cx) == Lens::default() {
+            return Noted(None);
+        }
+        let mut lists = Box::<Lists>::default();
+        lists.swap(cx);
+        Noted(Some(lists))
+    }
+
+    /// Puts them back, for those `cx` has.
+    pub(super) fn put(self, cx: &mut Ctx) {
+        match self.0 {
+            Some(mut lists) => lists.swap(cx),
+            None => drop(Noted::take(cx)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn of(lists: Lists) -> Noted {
+        Noted(Some(Box::new(lists)))
+    }
+
+    pub(super) fn diags(&self) -> &[velt_common::Diagnostic] {
+        self.0.as_ref().map_or(&[], |l| &l.diags)
+    }
+
+    pub(super) fn closures(&self) -> &[DefId] {
+        self.0.as_ref().map_or(&[], |l| &l.closures)
+    }
+
+    pub(super) fn made(&self) -> Option<&Made> {
+        self.0.as_ref().map(|l| &l.made)
+    }
+
+    pub(super) fn lens(&self) -> Lens {
+        self.0.as_ref().map_or_else(Lens::default, |l| Lens::of(l))
     }
 }
 
@@ -288,7 +329,7 @@ pub(crate) struct Node {
     pub(super) defs: (usize, usize),
     /// It read something whose type was not known yet (`recheck::read_open`).
     pub(super) open: bool,
-    pub(super) lists: Lists,
+    pub(super) noted: Noted,
     pub(super) children: Vec<Node>,
 }
 
@@ -315,7 +356,9 @@ pub(super) struct Checked {
 
 impl Node {
     pub(super) fn is_empty(&self) -> bool {
-        self.children.is_empty() && self.lists.is_empty()
+        let mut own = self.noted.lens();
+        own.ide = [0; 3]; // An editor's records don't count.
+        self.children.is_empty() && own == Lens::default()
     }
 
     /// What it is of, without its notes.
@@ -326,19 +369,22 @@ impl Node {
             at: self.at,
             defs: self.defs,
             open: self.open,
-            lists: Lists::default(),
+            noted: Noted::default(),
             children: self.children.iter().map(Node::bare).collect(),
         }
     }
 
     /// Adds what it noted to the lists of `cx`.
     pub(super) fn write_out(self, cx: &mut Ctx) {
-        self.lists.write_out(self.children, cx);
+        match self.noted.0 {
+            Some(lists) => lists.write_out(self.children, cx),
+            None => self.children.into_iter().for_each(|c| c.write_out(cx)),
+        }
     }
 
     /// How long the lists it is written out as are.
     pub(super) fn len(&self) -> Lens {
-        (self.children.iter()).fold(Lens::of(&self.lists), |n, c| n.plus(c.len()))
+        (self.children.iter()).fold(self.noted.lens(), |n, c| n.plus(c.len()))
     }
 
     /// `f` of it and all in it, in the order they were done.
@@ -356,8 +402,8 @@ impl Node {
     ) -> usize {
         let mut to = from;
         let mut children = self.children.iter().peekable();
-        for (i, d) in self.lists.diags.iter().enumerate() {
-            while let Some(c) = children.next_if(|c| c.at.diags <= i) {
+        for (i, d) in self.noted.diags().iter().enumerate() {
+            while let Some(c) = children.next_if(|c| c.at.diags as usize <= i) {
                 to = c.written_diags(to, f);
             }
             f((self.id, i), to, d);
@@ -369,7 +415,7 @@ impl Node {
     /// `f` of each body and constant in it (itself too), with where its notes start and end when
     /// the outermost node is written out from `at` on.
     pub(super) fn places(&self, at: Lens, f: &mut dyn FnMut(&Node, Lens, Lens)) {
-        let (mut before, own) = (Lens::default(), Lens::of(&self.lists));
+        let (mut before, own) = (Lens::default(), self.noted.lens());
         for c in &self.children {
             debug_assert!(c.at.cut(own) == c.at, "a check stands within the lists");
             c.places(at.plus(c.at).plus(before), f);
@@ -416,10 +462,10 @@ impl Ctx<'_> {
         }
         let (mut out, mut id) = (vec![], 0);
         for f in &self.rechecks {
-            add(&mut out, id, &f.saved.diags);
+            add(&mut out, id, f.saved.diags());
             id = f.id;
             for c in &f.children {
-                c.each(&mut |n| add(&mut out, n.id, &n.lists.diags));
+                c.each(&mut |n| add(&mut out, n.id, n.noted.diags()));
             }
         }
         add(&mut out, id, &self.diags);
