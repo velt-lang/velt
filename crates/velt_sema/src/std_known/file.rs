@@ -21,7 +21,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-const MAGIC: &[u8; 8] = b"VELTKNW3";
+const MAGIC: &[u8; 8] = b"VELTKNW4";
 const HEAD: usize = 8 + 32 + 4;
 const COUNTS: usize = 7 * 4;
 const MODULE: usize = 4 + 32 + 4 + 4 + 4 + 4 + 4;
@@ -39,6 +39,11 @@ pub(super) const SKIPS: u16 = 2;
 /// module as well ([`StdKnown::beyond`]).
 pub(super) const CLOSED_BEYOND: u16 = 8;
 pub(super) const SKIPS_BEYOND: u16 = 16;
+/// The function's result, or what its constructor makes, is a new value: nothing else has it
+/// (`fresh_returns`).
+pub(super) const NEW: u16 = 32;
+/// The method keeps its `this` to itself (`fresh_returns::keeps_this`).
+pub(super) const KEEPS_THIS: u16 = 64;
 /// The record is of an interface's slot: `tag` is the slot, `position` the interface's.
 pub(super) const SLOT: u16 = 4;
 

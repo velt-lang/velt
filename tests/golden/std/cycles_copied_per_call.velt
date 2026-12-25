@@ -1,0 +1,127 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A call of a function in `shared(...)`, and of an async closure that crosses tasks, runs on a copy of
+// what it captured. The copy of a cycle is garbage when the call is over; it is collected while the
+// calls go on, also when the program makes no such object itself any more.
+import { cycles } from "velt/mem";
+
+class App {
+  name = "app";
+  routes: Route[] = [];
+}
+
+class Route {
+  app: App;
+  path: string;
+  constructor(app: App, path: string) {
+    this.app = app;
+    this.path = path;
+  }
+}
+
+function made(): App {
+  const app = new App();
+  for (let i = 0; i < 4; i++) {
+    app.routes.push(new Route(app, `/r${i}`));
+  }
+  return app;
+}
+
+/** The objects collections freed since the last question. */
+let before = 0;
+
+function freed(): number {
+  const now = cycles.stats().freed;
+  const n = now - before;
+  before = now;
+  return n;
+}
+
+const disposed = new Atomic<i64>(0);
+const twice = new Atomic<i64>(0);
+
+class Conn {
+  peer: Conn | null = null;
+  open = true;
+  [Symbol.dispose](): void {
+    if (!this.open) {
+      twice.add(1);
+    }
+    this.open = false;
+    disposed.add(1);
+  }
+}
+
+function linked(): Conn {
+  const a = new Conn();
+  const b = new Conn();
+  a.peer = b;
+  b.peer = a;
+  return a;
+}
+
+const CALLS = 20000;
+// A collection is due once 4096 copies joined the task's set: no more than two rounds of them stay.
+const LEFT = 2 * 4096;
+
+async function main(): Promise<void> {
+  const app = made();
+  const paths = shared((i: number): number => app.routes.length + i);
+  let n = 0;
+  freed();
+  for (let i = 0; i < CALLS; i++) {
+    n += paths(1);
+  }
+  console.log("a function", n, freed() >= CALLS - LEFT);
+
+  // As a request's handler: called by a task that never makes such an object.
+  const other = made();
+  const handler = shared(async (i: number): Promise<number> => other.routes.length + i);
+  const [sum, gone] = await spawn(asks(handler));
+  console.log("an async function, in a task", sum, gone >= CALLS - LEFT);
+
+  const app2 = made();
+  // The program's own garbage goes at the same places, each object disposed once.
+  const names = shared((): number => app2.routes.length);
+  for (let i = 0; i < 3000; i++) {
+    linked();
+  }
+  for (let i = 0; i < CALLS; i++) {
+    names();
+  }
+  const early = disposed.load();
+  cycles.collect();
+  console.log("disposed", early, disposed.load(), twice.load());
+
+  // What a call gave out of its copy stays as it is while later calls collect.
+  const kept = made();
+  const route = shared((): Route => kept.routes[1]);
+  const got = route();
+  for (let i = 0; i < CALLS; i++) {
+    route();
+  }
+  console.log("kept", got.path, got.app.routes.length, got.app.routes[1] === got);
+  console.log("passed on", rounds(route(), route));
+}
+
+// What the task's calls gave, and what was freed before the task ended.
+async function asks(f: shared<(i: number) => Promise<number>>): Promise<[number, number]> {
+  const from = cycles.stats().freed;
+  let n = 0;
+  for (let i = 0; i < CALLS; i++) {
+    n += await f(1);
+  }
+  return [n, cycles.stats().freed - from];
+}
+
+// The caller holds `r`, which only a copy refers to otherwise, across the calls.
+function rounds(r: Route, next: shared<() => Route>): boolean {
+  let ok = true;
+  for (let i = 0; i < CALLS; i++) {
+    next();
+    ok = ok && r.path === "/r1" && r.app.routes[1] === r;
+  }
+  return ok;
+}
+
+await main();

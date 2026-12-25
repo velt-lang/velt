@@ -45,7 +45,10 @@ mod make;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use apply::{install, leave_out, modes, plan, refuse_proxy, skips, unneeded, Applied};
+pub(crate) use apply::{
+    gives_new, install, keeps_this, leave_out, modes, plan, refuse_proxy, skips, unneeded, unseen,
+    Applied,
+};
 pub use file::{Made, StdKnown};
 pub(crate) use make::make;
 pub use make::take_made;
