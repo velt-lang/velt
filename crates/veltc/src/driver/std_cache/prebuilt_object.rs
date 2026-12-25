@@ -143,6 +143,7 @@ fn world(
         debug_std: false,
         target: Some(target),
         shapes: false,
+        pads: false,
         no_cpu_extensions: false,
         native_threads: &[],
         counted_seed: None,

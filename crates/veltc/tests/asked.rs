@@ -3,9 +3,9 @@
 //! same code. Keeping compiled functions from one build for another rests on that.
 //!
 //! The small programs here differ in what the answers are about: views, proxies, locks, weak
-//! references, caught panics, names called through `any`. `every_golden` compares the goldens
-//! (`VELT_GOLDEN=<substring>` for some, `VELT_GOLDEN_SHARD=<i>/<n>` for every n-th); it takes
-//! minutes and is run by hand.
+//! references, caught panics, names called through `any`. `some_goldens` compares a few goldens,
+//! `every_golden` all of them (`VELT_GOLDEN=<substring>` for some, `VELT_GOLDEN_SHARD=<i>/<n>` for
+//! every n-th): that takes hours and is run by hand.
 //!
 //! For a compiler that records (`velt_vir::RECORDS_ASKED`).
 #![cfg(any(debug_assertions, feature = "asked"))]
@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use asked_codes::{add, wrong, Codes};
 
-const PROGRAMS: [(&str, &str); 14] = [
+const PROGRAMS: [(&str, &str); 15] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -47,6 +47,62 @@ const PROGRAMS: [(&str, &str); 14] = [
     (
         "names",
         "function f(x: any): any { return x.concat([1]).length; }\nconsole.log(f([\"a\"]), f([1, 2]), [\"b\", \"a\"].sort().join());\n",
+    ),
+    // Functions that call each other in circles, one of which changes module state after its calls
+    // (lower/cyclic.rs): the second group has them the other way round, for whoever is asked first.
+    (
+        "circles",
+        "class In { v = 1; }
+class Box { inner = new In(); w = 2; }
+let seen = 0;
+function a0(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = a2(b, i, n - 1) + a1(b, i, n - 1);
+  seen += 1;
+  return r;
+}
+function a1(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = a3(b, i, n - 1);
+  return r;
+}
+function a2(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = a0(b, i, n - 1) + a3(b, i, n - 1);
+  return r;
+}
+function a3(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = a2(b, i, n - 1);
+  return r;
+}
+function b0(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = b2(b, i, n - 1);
+  return r;
+}
+function b1(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = b3(b, i, n - 1) + b2(b, i, n - 1);
+  return r;
+}
+function b2(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = b1(b, i, n - 1);
+  return r;
+}
+function b3(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = b1(b, i, n - 1) + b0(b, i, n - 1);
+  seen += 1;
+  return r;
+}
+function all_a(b: Box, i: In): number { return a0(b, i, 3) + a1(b, i, 3) + a2(b, i, 3) + a3(b, i, 3); }
+function all_b(b: Box, i: In): number { return b0(b, i, 3) + b1(b, i, 3) + b2(b, i, 3) + b3(b, i, 3); }
+const b = new Box();
+const c = b;
+console.log(all_a(b, b.inner), all_b(b, b.inner), c.inner.v, seen);
+",
     ),
     // Two programs whose shared bodies (lower/shape/) ask their dictionaries for other entries.
     (
@@ -149,13 +205,26 @@ fn goldens(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-#[test]
-#[ignore = "lowers every golden: by hand, for a change of what lowering asks (lower/record.rs)"]
-fn every_golden() {
+/// The goldens, in one order.
+fn all_goldens() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
     let mut files = vec![];
     goldens(&root, &mut files);
     files.sort();
+    files
+}
+
+/// A few of the goldens, all over the list.
+#[test]
+fn some_goldens() {
+    let files: Vec<PathBuf> = all_goldens().into_iter().step_by(400).collect();
+    compare(files);
+}
+
+#[test]
+#[ignore = "lowers every golden: by hand, for a change of what lowering asks (lower/record.rs)"]
+fn every_golden() {
+    let mut files = all_goldens();
     if let Ok(part) = std::env::var("VELT_GOLDEN") {
         files.retain(|f| f.to_string_lossy().contains(&part));
     }
@@ -164,6 +233,11 @@ fn every_golden() {
         let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
         files = files.into_iter().skip(i - 1).step_by(n).collect();
     }
+    compare(files);
+}
+
+/// Lowers `files` and compares what their functions asked and the code they got.
+fn compare(files: Vec<PathBuf>) {
     let next = AtomicUsize::new(0);
     let dir = test_dir::TestDir::new();
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get());
@@ -212,7 +286,7 @@ const NOT_ASKED_AGAIN: [&str; 8] = [
     "wasm_twin",
 ];
 
-/// Asked again at the end of the pass, a question has the answer it had.
+/// Asked again at the end of the pass, a question has the answer it had, whichever is asked first.
 #[test]
 fn a_question_asked_again_has_its_answer() {
     let dir = test_dir::TestDir::new();

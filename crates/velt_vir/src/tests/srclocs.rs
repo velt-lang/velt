@@ -42,6 +42,7 @@ fn lower_located(p: &Program, sm: &SourceMap) -> crate::vir::Program {
         debug_std: false,
         target: None,
         shapes: false,
+        pads: false,
         no_cpu_extensions: false,
         native_threads: &[],
         counted_seed: None,
