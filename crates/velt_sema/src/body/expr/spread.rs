@@ -255,6 +255,16 @@ impl FnCx<'_, '_> {
         lets: &mut Vec<hir::Stmt>,
     ) -> Vec<(String, hir::Expr, bool)> {
         let fields = self.spread_fields(e, None, lets, true);
+        self.held_fields(fields, lets)
+    }
+
+    /// The `fields` of a spread source, whose variables are in `lets`, for a caller that reads them
+    /// later, each with whether it is optional.
+    pub(super) fn held_fields(
+        &mut self,
+        fields: Vec<(String, hir::Expr, Src)>,
+        lets: &mut [hir::Stmt],
+    ) -> Vec<(String, hir::Expr, bool)> {
         // What runs before the caller reads them is not known here.
         self.hold_sources(lets);
         (fields.into_iter())
