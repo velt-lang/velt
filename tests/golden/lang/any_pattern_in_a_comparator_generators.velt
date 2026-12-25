@@ -1,0 +1,35 @@
+// check: no leaks
+// As any_pattern_in_a_comparator.velt, in a program that holds a generator as `any`, whose patterns read
+// one element at a time.
+function* g(): Generator<any> {
+  yield 1;
+  yield 2;
+}
+
+const held: any = g();
+const [h] = held;
+console.log(h);
+const rows: any[] = [
+  [1, [2]],
+  [3, [4]],
+];
+console.log(rows.sort(([a]: any, [b]: any) => b - a));
+console.log(rows.sort(([, [a]]: any, [, [b]]: any) => a - b));
+const by = (x: any, y: any): number => {
+  const [a] = x;
+  const [b] = y;
+  return a - b;
+};
+console.log(rows.sort(by));
+try {
+  const [z] = 5 as any;
+  console.log(z);
+} catch (e) {
+  console.log((e as Error).name);
+}
+try {
+  const [, [z]] = [1, 5] as any;
+  console.log(z);
+} catch (e) {
+  console.log((e as Error).name);
+}
