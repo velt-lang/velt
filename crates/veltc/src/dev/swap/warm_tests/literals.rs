@@ -97,6 +97,10 @@ function main() { console.log(C.at(1), near(LIMIT), doubled()); }
         ("`at $", "`is at $"),
     ];
     assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+    // The value itself goes the longer way: warm or cold, but never as a changed literal.
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    d.reload(&[("main.velt", &src.replace("LIMIT = 10", "LIMIT = 12"))]);
+    assert_eq!(d.literals, 0);
 }
 
 /// A warning elsewhere in the program is given again with the new values (`Differential` compares
