@@ -169,6 +169,26 @@ pub(super) fn record_closure_changes(
     }
 }
 
+/// A trial: what [`super::infer_local_async`] leaves for a program it looks at no graph of.
+pub(super) fn without_graph(cx: &mut Ctx, plain: bool) {
+    for i in 0..cx.defs.len() {
+        let c = DefId(i as u32);
+        let Some(Def::Fn(f)) = &mut cx.defs[i] else {
+            continue;
+        };
+        if f.captures.is_empty() || f.is_generator {
+            continue;
+        }
+        let is_async = f.is_async;
+        f.shares_captures |= is_async;
+        if is_async || (plain && !in_library(cx, c)) {
+            if let Some(own) = cx.try_fn(c).map(|i| i.mutated_captures.clone()) {
+                cx.closure_changes.insert(c, (true, own));
+            }
+        }
+    }
+}
+
 /// Adds to what a closure of `Ctx::closure_changes` changes itself the objects it captured that it
 /// changes through a method or hands to a function that may (`FnInfo::modified_captures`, known
 /// once modes are inferred), and drops the closures that then change nothing.

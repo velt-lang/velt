@@ -159,6 +159,12 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     cx.crossing_callbacks.clear();
     cx.value_installs.clear();
     cx.in_shared.clear();
+    // A trial, for counting only: no graph. 1: every closure is reported at run time, 2: the
+    // plain ones run on a copy.
+    let trial = std::env::var("VELT_NO_GRAPH").unwrap_or_default();
+    if trial == "1" || trial == "2" {
+        return record::without_graph(cx, trial == "1");
+    }
     let mut g = graph::build(cx);
     // The classes below each class, for the heap rule's walk of crossing types.
     let below = types::subclass_map(cx);
