@@ -375,6 +375,10 @@ async function serve(c: H2Connection, s: H2Stream) {
   } catch (e) {
     // The stream was reset or the connection ended meanwhile.
   }
+  if (s.sink != null) {
+    s.sink.close(s.reset);
+    s.sink = null;
+  }
   // A tunnel's data is the tunnel's (h2/tunnel.velt), also after the handler returned.
   if (!s.reset && s.tunnel == null) {
     giveBack(c, s);

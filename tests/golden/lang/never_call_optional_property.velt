@@ -1,0 +1,31 @@
+// check: no leaks
+// A function with properties seen as one whose call can't be made is the one object also where a
+// property is optional and assigned later, through either type: each function lists its keys in the
+// order they came, at both types, by assignment and through a view (#5373). The output is Node's.
+interface Ref<A extends readonly unknown[], R = unknown> {
+  (...args: A): R;
+  __key: string;
+  note?: string;
+}
+
+type Any = Ref<never, unknown>;
+const r1 = ((id: number) => id * 2) as Ref<[number], number>;
+r1.__key = "one";
+const a: Any = r1;
+a.note = "n";
+console.log(r1.note, a.__key, r1(4));
+console.log(Object.keys(r1).join());
+const r2 = ((id: string) => id) as Ref<[string], string>;
+r2.note = "first";
+r2.__key = "two";
+console.log(Object.keys(r2).join());
+const b: Any = r2;
+console.log(b.note, b.__key);
+
+const t: [Ref<[number], number>, Ref<[string], string>] = [r1, r2];
+const v: readonly Any[] = t;
+delete r2.note;
+r2.note = "again";
+console.log(v.map((r) => r.__key + ":" + r.note).join(), Object.keys(r2).join());
+v[0].note = "through";
+console.log(r1.note, a.note, v[0] === a, v.indexOf(b));

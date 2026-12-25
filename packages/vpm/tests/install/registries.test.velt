@@ -139,9 +139,9 @@ describe("a root's registry", () => {
     const loc = Locations.fromValues(join(two.w.root, "home"), two.open.url);
     const app = makePackage("app", "0.1.0", two.fields);
     const named = loc.forDir(app);
-    expect(await latestVersion(named, "acme/auth")).toBe("1.0.0");
-    expect(await latestVersion(named, "lib")).toBe("1.0.0");
-    expect(await fails(() => latestVersion(named, "acme/none"))).toContain(two.own.url);
+    expect(await latestVersion(named, "acme/auth", PLAIN)).toBe("1.0.0");
+    expect(await latestVersion(named, "lib", PLAIN)).toBe("1.0.0");
+    expect(await fails(() => latestVersion(named, "acme/none", PLAIN))).toContain(two.own.url);
     expect(two.told).toBe(false);
     two.close();
   });

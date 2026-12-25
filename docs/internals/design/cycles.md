@@ -239,8 +239,9 @@ already (the compiler decides, `weak` opts a type out), and the 3% gate covers i
 
 **An incremental collector with bounded pauses.** It needs a write barrier on every pointer store
 of a cycle-capable type, a cost on the hot path of every such program instead of only at
-collections, and a far larger runtime. The synchronous collector with an adaptive threshold and
-the lint covers the programs that matter.
+collections, and a far larger runtime. A program that cannot wait for a whole collection asks for
+one in steps instead ("A collection in steps" below), which needs no barrier: its search only
+guesses, and each group it finds is checked in one go.
 
 **Keeping resurrected objects** (CPython's PEP 442: run the disposes, look again, keep the
 resurrected objects with a "disposed" mark). It costs a fourth count-word bit and a mark check on
@@ -391,6 +392,11 @@ or of a container's change (`Map.clear`, a replaced record), whose live owner st
 released: tracing either reads freed memory. The release only sets a bit, and the next `new` of a
 tracked class in the program's own code collects, before it allocates (`cycleSafepoint`, one
 compare of a thread-local word when nothing is due). There every object is whole or still zero.
+A call that copies what its closure captured asks as well, before it copies (an async closure's state,
+a function in `shared(...)`; `cycle_safepoint_copying`): the copy of a cycle is garbage when the call
+is over, and a program that only calls such a function, a server's request handler say, makes no
+`new` of a tracked class itself. It is as good a place as a `new`: the callee's first statement might
+be one, and sema takes the call for code that may be.
 While a drop runs code of the program (a dispose, the `finally` of a dropped generator), which may
 itself allocate, collections are held off (`cycleHold`; an unwind pad lets go after a panic).
 std's own `new`s are no safe points: its hooks allocate where the compiler takes them as running no
@@ -443,6 +449,44 @@ them all. A cycle across two owners' sets (an object that joined its thread's se
 first `await`, in a cycle with one of the task's) is kept until one owner gives its objects up
 (at its task's end), and freed by the other's next collection.
 
+**A collection in steps.** `cycles` of `velt/mem` (`std/mem/cycle_control.velt`) lets a program say when its
+task collects (#6206):
+
+- `cycles.hold({ maxGrowth })` holds off the collections that start by themselves until it is
+  disposed of. Each hold is a record of its own in a list of the task's set (`TS_HOLDS`,
+  `cycles_holds.velt`), and a collection is held off as long as one of them wants it. It runs in spite
+  of a hold once `maxGrowth` objects (1,000,000) joined since the last one, so a forgotten hold costs
+  a pause, not the memory. A hold may end on another task: that marks its record, and the owner takes
+  it out when it begins another hold or asks next.
+- `cycles.collect()` collects until nothing is freed; `cycles.collect({ maxMs })` runs steps until the
+  time is up, and the next call goes on. A search starts only once half the threshold joined, so
+  a call in every frame costs next to nothing.
+- `cycles.stats()` counts collections, freed objects, their time and the longest pause.
+
+The search (`cycles_steps.velt`) looks at 64 objects a step, with the passes of a whole collection:
+move the set's objects down and note their counts, subtract the references among them, mark what is
+left with references and all it reaches, list the rest, join those that refer to each other into
+groups. The notes are in the slots, where a whole collection keeps its counts. The program runs
+between two steps and may change any of this, so **the search decides nothing**: a reference it
+subtracted may be gone, an object it marked may be garbage by now, one it listed may be live. Each
+group is then counted again from the objects as they are (`cycles_group.velt`), less the references
+among its members, and what still has one, with what that reaches in the group, stays. The rest is freed
+before the program runs on, in the three passes above. This is sound whatever the search found:
+an object is freed only if every reference to it is from objects freed with it. It is also complete:
+garbage is not reached by the program, so nothing changes it while the search looks, and what became
+garbage later is found by the next search. An object that joins meanwhile takes no part.
+
+A search ends early when a collection of the whole set starts, or the set is given up at its task's
+end. The bound is on the search, not on a group: a dead ring of 100,000 objects is counted and freed in one
+step. Live objects never are in one, unless the program changed them between two steps, and then the check
+costs what the group holds.
+
+The collector has no clock, as it is compiled apart from the program: `velt/mem` reads the time between
+two steps, and gives the collector its clock (`cycleClock`) at its first use, which times the collections
+that start by themselves from then on. On a JS host there is no collector, and `cycles` does nothing.
+For sema, a call of `collect` is code it doesn't know, as a dispose may write any object
+(`std/mem/collector.velt`).
+
 **What a dispose sees.** Every dispose that can reach the garbage runs in the dispose pass, while all
 of it is whole. A member's own does. An object only one owner refers to is a part of that owner, freed
 as the owner's fields drop, so its dispose would run after some of them are gone. A class with a
@@ -472,13 +516,14 @@ These cycles are not freed yet (#3119 step D):
 | an interface value, `any` or `unknown` | its trace glue reports nothing here |
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
-| a weakly held, lock-set or freezable class | its count word carries other marks |
+| a lock-set or freezable class, a weakly held one (a `WeakRef` target, a weak map's key or value), and every class such a one refers to, through others too | its count word carries other marks |
 
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
 reaches the weak core (`crates/velt_common/src/std_hooks/weak_hooks.rs`): `cycleAdopt(obj, desc)`
-at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new`, `cycleHold()` and `cycleUnhold()` around code a drop runs,
-`cyclesExit()` at exit, and
+at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new` and at a call that copies its captures, `cycleHold()` and `cycleUnhold()` around code a drop runs,
+`cyclesExit()` at exit, `cycleStep()`, `cycleCollectAll()`, `cycleHoldBegins(growth)`, `cycleHoldEnds(hold)`,
+`cycleClock(f)`, `cyclePaused(ns)` and `cycleStat(which)` for `velt/mem`, and
 `cycleTableSet(at, n, slots)` with the program's descriptors; the executor calls the task's end through
 `T_CYCLES_END`. Like the weak core, it uses the std-only intrinsics for memory at an address
 (`addressLoad`, `addressStore`, `addressAtomic*`) and calls trace glue through `addressCall3`

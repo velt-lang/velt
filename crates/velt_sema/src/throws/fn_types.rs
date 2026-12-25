@@ -113,6 +113,9 @@ pub(crate) struct FnTypeSeeds {
     /// `AnyTake` (`body/any_take.rs`). Without it, one known only after inference, the pattern
     /// reads by index, as it reads an array, and a program found to hold one is checked again.
     pub(crate) any_generators: bool,
+    /// So may one hold a promise that rejects (`Ctx::note_held_promises`): the promises in the
+    /// types an `any` is converted to take `any`'s errors.
+    pub(super) any_rejects: bool,
     /// The late `const`s (by name span) whose reads before the assignment stop the program, as
     /// an uncaught error does, instead of throwing (`throws::tdz_stops`).
     pub(crate) tdz_stops: FxHashSet<Span>,
@@ -183,6 +186,8 @@ pub(crate) struct FnSites {
     pub(super) any_bound: FxHashSet<Span>,
     /// A user body counted a typed proxy's field read as throwing (`FnCx::proxy_field_src`).
     pub(crate) proxy_fields: bool,
+    /// A user body counted a write its object may refuse as throwing (`FnCx::view_refusal_src`).
+    pub(crate) view_refusals: bool,
     /// The functions (by declaration span) refused as values where a function type allows no
     /// throw (`FnCx::proxy_fn_refused`).
     pub(crate) proxy_refused: FxHashSet<Span>,
@@ -211,6 +216,12 @@ pub(crate) struct FnSites {
     /// An array pattern on an `any` read by index, this check not knowing of a generator held
     /// as `any` (`FnTypeSeeds::any_generators`).
     pub(crate) any_patterns: bool,
+    /// The promises in the types an `any` was converted to, this check not knowing of one held as
+    /// `any` that rejects (`FnTypeSeeds::any_rejects`): the sites known for it, else the closure
+    /// that returned it, and its type.
+    pub(super) held_promises: Vec<(Vec<Span>, Option<Span>, TyId)>,
+    /// The value types of those promises, once it knows of one (`hir::Program::any_rejecting`).
+    pub(crate) rejecting: Vec<TyId>,
     /// Structural matches of a converted value's errors (its type, the sites, the errors),
     /// added at the end of the check unless the value reached a site through its variable
     /// ([`Ctx::flush_structural`]).
@@ -391,7 +402,10 @@ impl Ctx<'_> {
         // A trap of std/proxy gets a variable in every check with variables, unless the previous
         // check seeded its set; the program's own sites only in a check without seeds.
         let gets_var = match self.scopes.get(env.module).is_some_and(|s| s.is_std) {
-            true => self.fn_sites.use_vars && !self.fn_sites.seeds.sites.contains_key(&span),
+            true => {
+                self.fn_sites.use_vars && !self.fn_sites.seeds.sites.contains_key(&span)
+                    || self.frozen_trap_var(span)
+            }
             false => self.fn_sites.user_vars,
         };
         // A `Promise<T>` result written without an error type has a variable of its own

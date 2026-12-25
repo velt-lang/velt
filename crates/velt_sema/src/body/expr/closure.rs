@@ -54,6 +54,7 @@ impl FnCx<'_, '_> {
         escaping: bool,
     ) -> hir::Expr {
         self.note_closure_shape(e);
+        self.note_key_uses(e, None);
         if self.memo_trials > 0 {
             return self.closure_in_trial(e, exp, escaping);
         }
@@ -393,6 +394,11 @@ impl FnCx<'_, '_> {
         // Throwing only a typed proxy's trap errors where the expected type allows none: typed
         // by its body, and converted through the adapter (`proxy_trap_adapt`).
         let adapts = throws.is_none() && !open && self.trap_only_closure(declared_err, exp, &frame);
+        if adapts {
+            if let Some(err) = self.body_error_now(&frame) {
+                self.sort_cmp_throws(span, err);
+            }
+        }
         let declared_err = declared_err.filter(|_| !adapts);
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
@@ -535,6 +541,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Block {
         match body {
             ast::ArrowBody::Expr(e) => {
+                let voided = self.f.ret == Some(self.cx.ty.unit) && void_op(e).is_some();
                 let h = match self.f.ret {
                     Some(_) if self.f.discards_value => {
                         let h = self.expr_stmt(e);
@@ -542,9 +549,7 @@ impl FnCx<'_, '_> {
                         h
                     }
                     // `(): void => void e` is `e;`, as in TypeScript.
-                    Some(r) if r == self.cx.ty.unit && void_op(e).is_some() => {
-                        self.expr_stmt(void_op(e).unwrap_or(e))
-                    }
+                    Some(_) if voided => self.expr_stmt(void_op(e).unwrap_or(e)),
                     Some(r) => {
                         // A result of `void | undefined` from context takes no length: the `push`
                         // calls in it give nothing, as in an inferred result. (A `void` result
@@ -564,6 +569,7 @@ impl FnCx<'_, '_> {
                         self.inferred_result(e);
                         let shape = self.result_shape(e);
                         let h = self.expr(e, shape, Want::Move);
+                        let h = self.void_read_result(h);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }
@@ -588,7 +594,7 @@ impl FnCx<'_, '_> {
                 }
                 let hs = h.span;
                 let adopt = std::mem::take(&mut self.f.adopt_stmt);
-                let kind = if h.ty == self.cx.ty.unit || self.f.discards_value || adopt {
+                let kind = if h.ty == self.cx.ty.unit || self.f.discards_value || adopt || voided {
                     S::Expr(h)
                 } else {
                     S::Return(Some(h))

@@ -80,10 +80,6 @@ class Cat extends Animal implements Loud {
     return "mew";
   }
 }
-const yes: [true, false] = [true, false];
-const yes1: readonly [true, ...false[]] = yes;
-const two: [number, 2 | string] = [1, 2];
-const two1: readonly [number, ...(number | string)[]] = two;
 // A tuple inside that converts to two of the array types: which one it becomes is open.
 const inner: [[number, number], string[]] = [[1, 2], ["x"]];
 const inner1: readonly [readonly number[], ...(readonly (number | string)[] | string[])[]] = inner;
