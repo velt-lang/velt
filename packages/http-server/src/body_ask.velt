@@ -1,0 +1,76 @@
+// http-server (internal): `BodyAsk`, a read of a request's body by another task than its connection's.
+// The connection's own task reads for it, as for the handler, so it always knows where the body ends.
+
+import { IoError } from "velt/io";
+import { clientGone } from "velt/net/http";
+import { Channel, channel } from "velt/sync";
+import { BodyTooLarge } from "./errors";
+import { HttpRequest } from "./request";
+
+/// What a read gave: a piece (null at the end), or what it threw.
+export type BodyReply = { piece: u8[] | null; fault: IoError | BodyTooLarge | RangeError | null };
+
+/// One read asked for: the next piece of the body of request `id`, or all of it (`whole`).
+export class BodyAsk {
+  id: i64;
+  whole: bool;
+  reply: Channel<BodyReply> = channel<BodyReply>(1);
+
+  constructor(id: i64, whole: bool) {
+    this.id = id;
+    this.whole = whole;
+  }
+
+  /// Reads from `req`, in the connection's task.
+  async answer(req: HttpRequest) {
+    try {
+      const piece = this.whole ? await req.body() : await req.read();
+      this.reply.trySend({ piece, fault: null });
+    } catch (e) {
+      this.reply.trySend({ piece: null, fault: e });
+    }
+  }
+
+  /// The request is over: nothing is read for it any more.
+  refuse() {
+    this.reply.trySend({ piece: null, fault: ended() });
+  }
+}
+
+/// What a read hears once the handler returned: how far it got is the client's doing, so it ends no
+/// more than the task that reads.
+export function ended(): IoError {
+  return clientGone("ECANCELED", "the request has ended");
+}
+
+/// The answer to an ask, by its `reply`, in the task that asked.
+export async function answered(
+  reply: Channel<BodyReply>,
+): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+  const r = await reply.receive();
+  if (r == null) {
+    throw ended();
+  }
+  const fault = r.fault;
+  if (fault != null) {
+    throw fault;
+  }
+  return r.piece;
+}
+
+/// What `read` gives of an answer: only `body` finds a body too large.
+export async function pieceOf(
+  p: Promise<u8[] | null, IoError | BodyTooLarge | RangeError>,
+): Promise<u8[] | null, IoError | RangeError> {
+  try {
+    return await p;
+  } catch (e) {
+    if (e instanceof IoError) {
+      throw e;
+    }
+    if (e instanceof RangeError) {
+      throw e;
+    }
+    throw new IoError("EMSGSIZE", e.message);
+  }
+}

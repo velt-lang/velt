@@ -136,7 +136,8 @@ pub(super) fn open_methods(cx: &mut Ctx) {
     let adts: Vec<DefId> = cx.lazy.live.adts.iter().copied().collect();
     for d in adts {
         for m in with_class(cx, d) {
-            if !cx.lazy.live.live.contains(&m) && loaded_for(cx, m, Some(d)) {
+            let unseen = crate::std_known::unseen(cx, m);
+            if !cx.lazy.live.live.contains(&m) && loaded_for(cx, m, Some(d)) && !unseen {
                 mark(cx, m);
             }
         }

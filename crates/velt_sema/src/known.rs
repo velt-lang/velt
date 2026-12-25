@@ -388,7 +388,7 @@ impl Ctx<'_> {
             }
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return true;
             }
@@ -409,12 +409,6 @@ impl Ctx<'_> {
         parts
             .into_iter()
             .all(|p| self.frozen_readable_in(p, frozen, seen))
-    }
-
-    /// Is `d` a generic type that refers to itself at a growing type argument? Asked only of a
-    /// type whose arguments nest deeper than `types::MAX_ARG_DEPTH`.
-    pub(crate) fn expansive(&self, d: DefId) -> bool {
-        crate::expansive_types::is_expansive(self, d)
     }
 
     /// Does some class extend class `d`? Looked for among the object type defs (`adt_defs`): a
@@ -440,7 +434,7 @@ impl Ctx<'_> {
             TyKind::Shared(_) | TyKind::Dyn(..) => return false,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -477,7 +471,7 @@ impl Ctx<'_> {
             TyKind::Shared(_) | TyKind::FnPtr { .. } | TyKind::Dyn(..) => return false,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }
@@ -609,7 +603,7 @@ impl Ctx<'_> {
             TyKind::Adt(d, _) if Some(d) == self.atomic_ty() => return true,
             // A growing type: the walk stops and `crate::expansive_types` reports it
             // (`ObjectState::expansive_cut`). A deep type that is not one is walked to its end.
-            TyKind::Adt(d, args) if self.ty.args_too_deep(&args) && self.expansive(d) => {
+            TyKind::Adt(d, args) if self.grows_without_end(d, &args) => {
                 self.objects.expansive_cut = Some(d);
                 return false;
             }

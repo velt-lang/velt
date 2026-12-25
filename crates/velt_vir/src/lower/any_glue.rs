@@ -75,43 +75,53 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` a call through `any` may reach: `dyn_members_of`, or, in a program
     /// that has no members by name (`Program::dyn_members` is `None`: only std's hook modules
-    /// use members of an `any`), std class `d`'s methods under std's own symbol keys that such a
-    /// call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a `Map`'s iterator). No
+    /// use members of an `any`), the methods of `d`, or of a base class, that std declares under its
+    /// own symbol keys and such a call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a
+    /// `Map`'s iterator, or of a class that extends `Set`). No
     /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
     fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
         if self.cx.hir.dyn_members().is_some() {
             return self.dyn_members_of(d);
         }
-        let (class, generics) = {
-            let a = self.cx.adt_def(d);
-            (a.name.clone(), a.generics)
-        };
-        if !velt_common::std_modules::is_std(&class) {
-            return vec![];
-        }
+        let generics = self.cx.adt_def(d).generics;
         let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
+        if keys.is_empty() {
+            return vec![];
+        }
         let args: Vec<TyId> = (0..generics)
             .map(|k| self.cx.intern(TyKind::Param(k)))
             .collect();
-        let owner = self.cx.intern(TyKind::Adt(d, args));
-        let mut out = vec![];
-        for key in keys {
-            let full = format!("{class}.{key}");
-            let found = self.cx.hir.all_defs().iter().position(|f| match f {
-                hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                _ => false,
-            });
-            if let Some(i) = found {
-                out.push(DynMember {
-                    name: key,
-                    kind: DynMemberKind::Method,
-                    def: DefId(i as u32),
-                    owner,
-                    rest: false,
+        let own = self.cx.intern(TyKind::Adt(d, args));
+        let mut out: Vec<DynMember> = vec![];
+        for owner in self.cx.self_and_bases(own) {
+            let TyKind::Adt(c, _) = self.cx.kind(owner) else {
+                continue;
+            };
+            let class = self.cx.adt_def(c).name.clone();
+            if !velt_common::std_modules::is_std(&class) {
+                continue;
+            }
+            for key in &keys {
+                if out.iter().any(|m| m.name == *key) {
+                    continue;
+                }
+                let full = format!("{class}.{key}");
+                let found = self.cx.hir.all_defs().iter().position(|f| match f {
+                    hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
+                    _ => false,
                 });
+                if let Some(i) = found {
+                    out.push(DynMember {
+                        name: key.clone(),
+                        kind: DynMemberKind::Method,
+                        def: DefId(i as u32),
+                        owner,
+                        rest: false,
+                    });
+                }
             }
         }
         out
@@ -652,6 +662,13 @@ impl FnLower<'_, '_> {
     ) {
         let outp = self.any_out(out);
         match self.cx.kind(ty) {
+            // A function whose call can't be made (`(...args: never) => R`), or one with properties
+            // seen as such: no value of that type is in an `any` a program calls but as the
+            // function it is (velt_sema `never_call.rs`), and nothing is its arguments' array.
+            _ if self.cx.rest_of_never(ty) => {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
             TyKind::FnPtr { .. } => {
                 let fp = self.any_value_place(data, ty);
                 self.any_apply_rest(&fp, ty, false, (argv, argc), &outp);
