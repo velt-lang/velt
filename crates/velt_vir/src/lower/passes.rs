@@ -153,6 +153,7 @@ pub(super) fn lower_program_kept<'h>(
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
+        cx.find_rejecting();
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;

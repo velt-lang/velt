@@ -1,0 +1,119 @@
+// The uses of a read by a text asserted to `keyof typeof o` that take the `undefined` of a text
+// that is no key, directly and through a variable declared from the read (#6231).
+const o = { a: "one", b: "two" };
+
+type Key = keyof typeof o;
+
+const n = { a: 1, b: 2 };
+const p = { x: { q: "s" }, y: { q: "t" } };
+
+// `?.` before a call, and a longer rest.
+const upper = (s: string): string | undefined => o[s as Key]?.toUpperCase();
+const orElse = (s: string): string => o[s as Key]?.toUpperCase() ?? "d";
+const fixed = (s: string): string | undefined => n[s as Key]?.toFixed(1);
+const rest = (s: string): string | undefined => p[s as ("x" | "y")]?.q.toUpperCase();
+console.log(
+  upper("a"),
+  upper("zz"),
+  orElse("b"),
+  orElse("zz"),
+  fixed("a"),
+  fixed("zz"),
+  rest("x"),
+  rest("zz"),
+);
+
+// A variable returned, passed on, tested by `typeof`, or given a default.
+function typed(s: string): string {
+  const v = o[s as Key];
+  if (typeof v !== "string") {
+    return "none";
+  }
+  return v;
+}
+
+function returned(s: string): string | undefined {
+  const v = o[s as Key];
+  return v;
+}
+
+const show = (x: string | undefined): string => `<${x}>`;
+
+function passed(s: string): string {
+  const v = o[s as Key];
+  return show(v);
+}
+
+function chosen(s: string): string | undefined {
+  const v = o[s as Key];
+  return v === undefined ? v : v + "!";
+}
+
+function defaulted(s: string): string {
+  let v = o[s as Key];
+  if (!v) {
+    v = "z";
+  }
+  return v;
+}
+
+for (const s of ["a", "zz"]) {
+  console.log(typed(s), returned(s), passed(s), chosen(s), defaulted(s));
+}
+
+// A `switch` with a `default`.
+function direct(s: string): number {
+  switch (o[s as Key]) {
+    case "one":
+      return 1;
+    default:
+      return 3;
+  }
+}
+
+function held(s: string): number {
+  const v = o[s as Key];
+  switch (v) {
+    case "one":
+      return 1;
+    default:
+      return 3;
+  }
+}
+
+console.log(direct("a"), direct("zz"), held("a"), held("zz"));
+
+// The known ones of a list.
+const names = ["a", "zz", "b"];
+const known: string[] = names.map((x) => o[x as Key]).filter((x) => x !== undefined);
+console.log(
+  known,
+  names
+    .map((x) => n[x as Key])
+    .filter((x) => x != null)
+    .map((x) => x + 1),
+);
+
+// Text and arithmetic, as JavaScript does them with `undefined`.
+function joined(s: string): string {
+  const k = s as Key;
+  return "D" + o[k] + " for " + k;
+}
+
+console.log(joined("a"), joined("zz"), "D" + o["zz" as string as Key]);
+const plus = (s: string): number => n[s as Key] + 1;
+
+function twice(s: string): number {
+  const v = n[s as Key];
+  return v * 2;
+}
+
+console.log(plus("a"), plus("zz"), twice("b"), twice("zz"), -n["zz" as string as Key]);
+
+// One lookup after another.
+function either(s: string, t: string): number {
+  const v = n[s as Key] ?? n[t as Key];
+  return v + 1;
+}
+
+console.log(either("a", "b"), either("z", "b"), either("z", "y"));

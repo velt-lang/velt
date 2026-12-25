@@ -1,0 +1,31 @@
+// A property a program gives a declared function (`(tag as any).hits = 1`) or `globalThis` is one
+// for the process in Node; each worker has its own copy (#5423). Code installed on the workers
+// that changes one is an error, as for a module variable (E1), and so is the program changing one
+// that code reads after the install (E2).
+import { installOnWorkers } from "velt/task";
+
+function tag() {}
+
+function mark() {}
+
+function named() {}
+
+function late() {}
+
+function put(o: any, k: string, v: unknown) {
+  o[k] = v;
+}
+
+async function main() {
+  const held: any = named;
+  const inst = installOnWorkers(async (): Promise<string> => {
+    (tag as any).hits = 1;
+    put(mark, "hits", 1);
+    held.hits = 1;
+    (globalThis as { requests?: number }).requests = 1;
+    return String((late as any).title);
+  });
+  (late as any).title = "after";
+  console.log(await inst.spawnOn(0, async (f: () => Promise<string>) => await f()));
+  console.log((globalThis as { requests?: number }).requests);
+}

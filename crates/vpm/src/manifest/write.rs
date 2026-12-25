@@ -26,8 +26,16 @@ pub(super) fn to_velt(m: &Manifest) -> String {
     if m.package.entry != DEFAULT_ENTRY {
         fields.push(format!("entry: {}", string_lit(&m.package.entry)));
     }
+    if m.private {
+        fields.push("private: true".into());
+    }
     if let Some(registry) = &m.registry {
         fields.push(format!("registry: {}", string_lit(registry)));
+    }
+    if !m.registries.is_empty() {
+        let roots =
+            (m.registries.iter()).map(|(root, url)| format!("{}: {}", key(root), string_lit(url)));
+        fields.push(format!("registries: {}", inline_object(roots)));
     }
     if !m.dependencies.is_empty() {
         let deps = m
@@ -178,8 +186,14 @@ pub(super) fn to_json(m: &Manifest) -> Value {
         out.insert("keywords".into(), json!(m.package.keywords));
     }
     out.insert("entry".into(), json!(m.package.entry));
+    if m.private {
+        out.insert("private".into(), json!(true));
+    }
     if let Some(registry) = &m.registry {
         out.insert("registry".into(), json!(registry));
+    }
+    if !m.registries.is_empty() {
+        out.insert("registries".into(), json!(m.registries));
     }
     let deps: Map<String, Value> = m
         .dependencies
