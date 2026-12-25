@@ -94,8 +94,14 @@ main();
 /// object of the type its constructor gives `this`, which no other expression read need have. A
 /// program each: one of them would tell the next.
 const ITERATES_UNDER_A_LOCK: [(&str, &str); 3] = [
-    ("Map<string, number>([[\"a\", 1]])", "find((x) => x > 0) ?? 0"),
-    ("Map<string, number>([[\"a\", 1]])", "reduce((a, x) => a + x, 0)"),
+    (
+        "Map<string, number>([[\"a\", 1]])",
+        "find((x) => x > 0) ?? 0",
+    ),
+    (
+        "Map<string, number>([[\"a\", 1]])",
+        "reduce((a, x) => a + x, 0)",
+    ),
     ("Set<number>([1])", "some((x) => x > 0) ? 1 : 0"),
 ];
 
