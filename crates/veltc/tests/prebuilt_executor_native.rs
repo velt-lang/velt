@@ -290,6 +290,27 @@ fn a_program_with_executor_internals_calls_the_object_too() {
     }
 }
 
+/// With std's functions in the build cache as well, which `velt cache warm` stores (an install runs
+/// it), such a program links both: the cached functions, the object and the program's own code
+/// name the executor's words of state alike.
+#[test]
+fn a_program_links_cached_functions_and_the_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let out = "[ 'ONE', 'THREE' ] 8\n";
+    for hooks in [&[][..], &[OFF]] {
+        let stored = [hooks, &[("VELT_STD_OBJECT_FILL", "1")]].concat();
+        for env in [&stored, hooks] {
+            let (err, ran) = velt(dir, SERVER, &[], env);
+            assert_eq!(text(&ran.stdout), out, "{}", text(&ran.stderr));
+            assert_eq!(linked(&err), SHARES && hooks.is_empty(), "{err}");
+            let served = err.lines().find(|l| l.starts_with("velt: std cache: "));
+            assert!(served.is_some(), "{err}");
+        }
+    }
+}
+
 /// A program without the executor links none of its object, though std's plain functions are in it:
 /// its executable stays as small.
 #[test]
