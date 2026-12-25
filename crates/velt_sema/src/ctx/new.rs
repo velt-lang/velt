@@ -91,6 +91,7 @@ impl<'m> Ctx<'m> {
             erase_twins: Default::default(),
             without_readonly: Default::default(),
             readonly_widening: vec![],
+            recursive: Default::default(),
             any_unknown_views: false,
             never_call_memo: FxHashMap::default(),
             throwing_to_json: Default::default(),
