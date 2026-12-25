@@ -63,6 +63,11 @@ const FROM_ANY: &str = "any:";
 /// ([`Ctx::without_views_from_any`]).
 const NOT_FROM_ANY: &str = "no any:";
 
+/// The families of a check in which no family's view is made from an `any`.
+pub(crate) fn none_from_any() -> Families {
+    Families::from_iter([NOT_FROM_ANY.to_string()])
+}
+
 /// The union views of a program.
 #[derive(Clone, Default)]
 pub(crate) struct UnionViews {
@@ -149,6 +154,7 @@ impl Ctx<'_> {
         if let Some((d, _, view)) = self.view_at(u) {
             let alike = self.union_view_of(d).is_some_and(|v| v.alike);
             if alike
+                && !self.union_views.assumed.contains(NOT_FROM_ANY)
                 && !self.family_marked(d, NOT_FROM_ANY)
                 && !self.union_views.from_any.contains(&(d, view))
             {

@@ -471,9 +471,17 @@ impl FnLower<'_, '_> {
     }
 
     /// Does the option at `p` (of type `ty`) hold a value, as a pattern and `=== null` see it.
-    /// An option never holds a view of a nothing (view_options.rs): it is the option's own test.
+    /// An option never holds a view of a nothing (view_options.rs): it is the option's own test,
+    /// but for a `void` in one with `undefined` (`T | undefined` at `T = void`), which is it.
     pub(super) fn option_present(&mut self, p: &Place, ty: TyId) -> Operand {
-        self.option_is_some(p, ty)
+        let some = self.option_is_some(p, ty);
+        match self.void_in(p, ty) {
+            Some(void) => {
+                let not = self.rvalue_temp(Ty::Bool, Rvalue::Unary(vir::UnOp::Not, void));
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, some, not))
+            }
+            None => some,
+        }
     }
 
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (owned) that holds none
@@ -526,7 +534,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The `Proxy` class and its type.
-    fn proxy_def(&mut self) -> (DefId, TyId) {
+    pub(super) fn proxy_def(&mut self) -> (DefId, TyId) {
         let pty = self.cx.proxy_class_ty();
         match self.cx.kind(pty) {
             TyKind::Adt(d, _) => (d, pty),
@@ -617,7 +625,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The index of the `Proxy` class's field `name`.
-    fn proxy_field_index(&self, pd: DefId, name: &str) -> u32 {
+    pub(super) fn proxy_field_index(&self, pd: DefId, name: &str) -> u32 {
         let fields = &self.cx.adt_def(pd).fields;
         match fields.iter().position(|f| f.name == name) {
             Some(i) => i as u32,

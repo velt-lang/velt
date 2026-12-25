@@ -293,14 +293,11 @@ impl FnLower<'_, '_> {
                 // A left-out optional field `q?: T` is JavaScript's `undefined` (its type's own
                 // nothing, whether absent or present).
                 let optional = f.optional;
-                let anon = self.cx.adt_def(d).kind == hir::AdtKind::Anon;
                 if let Some((cell, value)) = self.cx.cell_field(ty, i as u32) {
                     let fp = self.field_place(&vp, ty, i as u32);
                     self.any_get_cell(&fp, (fty, cell, value), &outp);
-                } else if anon && matches!(self.cx.kind(fty), TyKind::Unit) {
-                    self.void_field_panic(name);
-                    self.ret_status(ST_UNSUPPORTED);
                 } else if self.cx.any_boxable(fty) {
+                    self.check_void_field(name, fty);
                     let fp = self.field_place(&vp, ty, i as u32);
                     // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
                     self.when_unset(&fp, ty, i as u32, |lw| {
@@ -655,6 +652,13 @@ impl FnLower<'_, '_> {
     ) {
         let outp = self.any_out(out);
         match self.cx.kind(ty) {
+            // A function whose call can't be made (`(...args: never) => R`), or one with properties
+            // seen as such: no value of that type is in an `any` a program calls but as the
+            // function it is (velt_sema `never_call.rs`), and nothing is its arguments' array.
+            _ if self.cx.rest_of_never(ty) => {
+                self.any_drop_args(argv, 0, argc);
+                self.ret_status(ST_UNSUPPORTED);
+            }
             TyKind::FnPtr { .. } => {
                 let fp = self.any_value_place(data, ty);
                 self.any_apply_rest(&fp, ty, false, (argv, argc), &outp);

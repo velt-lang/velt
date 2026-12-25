@@ -8,6 +8,7 @@
 
 import { DATA, END_STREAM, HEADER_LENGTH } from "velt/net/http/h2";
 import { H2Connection } from "./connection";
+import { takeFar } from "./far_writer";
 import { CLOSED, H2Stream } from "./stream";
 import { writeUtf8 } from "../bytes";
 
@@ -186,6 +187,10 @@ export function pumpStream(c: H2Connection, s: H2Stream) {
   }
   // A writer waiting for the buffer to drain.
   s.wakeOut();
+  if (s.farHeld) {
+    s.farHeld = false;
+    takeFar(c, s, false);
+  }
 }
 
 /// After the connection window grew: the waiting streams send, in order, while it lasts.
