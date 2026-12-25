@@ -16,7 +16,8 @@
 //!   by the digest of its spelling, and statics deeper than 8 levels are named only, for speed.
 //!   The location an error records for an `Uncaught …` report (the argument of std's
 //!   `setThrownAt`) is left out: nearly every call into the standard library records one, so
-//!   counting it would make an edit that only moves lines change `main` and force a restart.
+//!   counting it would make an edit that only moves lines change `main` and force a restart. So
+//!   is every other text that says where in the source something is (`StaticData::position`).
 //! - [`Mode::Link`] (the cached std object, docs/internals/design/std-object.md): whether a
 //!   function's code compiled elsewhere is right for this program. Nothing recompiles a function
 //!   the other way, so every omission above is unsound there: state aggregates and every nesting
@@ -278,6 +279,10 @@ impl<'p> Canon<'p> {
         let Some(data) = self.program.statics.get(id.0 as usize) else {
             return 0;
         };
+        // Only shown: `velt dev` writes the text an edit moved into the running program.
+        if data.position && self.mode == Mode::HotReload {
+            return fingerprint("a position");
+        }
         let depth = path.len();
         path.push(id);
         let mut out = format!("{} {:?}", data.align, data.bytes);
@@ -588,6 +593,20 @@ pub fn attrs_hold(compiled: &Function, here: &Function) -> bool {
                 && (!a.nonnull || b.nonnull)
                 && a.dereferenceable <= b.dereferenceable
         })
+}
+
+/// The positions `func`'s code names (`StaticData::position`), in the order of its operands:
+/// functions with one hot-reload fingerprint name as many, each where the other does.
+pub fn positions(program: &Program, func: &Function) -> Vec<StaticId> {
+    let mut out = vec![];
+    for op in operands(func) {
+        if let Operand::Const(Const::Static(s), _) = op {
+            if (program.statics.get(s.0 as usize)).is_some_and(|d| d.position) {
+                out.push(*s);
+            }
+        }
+    }
+    out
 }
 
 /// Every operand of `func`'s code.
