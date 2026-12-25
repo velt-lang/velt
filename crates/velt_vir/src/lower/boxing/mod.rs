@@ -481,6 +481,8 @@ pub(super) struct Facts {
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
+    /// Those of them a value is held at, not only compared with (`Cx::vtable_compared`).
+    pub(super) dyn_held: Notes<TyId>,
     /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
     fns_asked: Notes<TyId>,
     /// Concrete types converted to `object` straight from a typed value.
