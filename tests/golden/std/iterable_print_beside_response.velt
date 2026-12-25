@@ -1,0 +1,68 @@
+// An iterable value prints as the object it is in a program that loads fetch's classes, whose
+// readers of a body hold a lock.
+class RangeUp implements Iterable<number> {
+  constructor(public n: number) {}
+  *[Symbol.iterator](): Generator<number> {
+    for (let i = 0; i < this.n; i++) {
+      yield i;
+    }
+  }
+}
+
+function* some(): Generator<number> {
+  yield 1;
+}
+
+async function* later(): AsyncGenerator<number> {
+  yield 1;
+}
+
+function* failing(n: number): Generator<number> {
+  if (n > 1) {
+    throw new RangeError("too many");
+  }
+  yield n;
+}
+
+async function* failingLater(n: number): AsyncGenerator<number> {
+  if (n > 1) {
+    throw new RangeError("too many");
+  }
+  yield n;
+}
+
+async function main(): Promise<void> {
+  const r = new Response("body");
+  console.log(r.status, await r.text());
+
+  const held: AsyncIterable<number> = later();
+  console.log(held);
+  console.log({ held }, [held]);
+  const any: any = held;
+  console.log(any);
+
+  const sync: Iterable<number> = some();
+  console.log(sync);
+  console.log({ sync }, [sync]);
+  const anySync: any = sync;
+  console.log(anySync);
+  const list: Iterable<number> = [1, 2];
+  console.log(list, { list });
+
+  // Ones that may throw, where the type written names no error.
+  const f: Iterable<number> = failing(1);
+  const g: AsyncIterable<number> = failingLater(1);
+  console.log(f, { g }, [g]);
+  const each: AsyncIterable<number>[] = [later(), failingLater(2)];
+  console.log(each);
+
+  const it: Iterator<number> = some();
+  console.log(it);
+  const own: Iterable<number> = new RangeUp(2);
+  console.log(own, [...own]);
+  for await (const x of held) {
+    console.log(x);
+  }
+}
+
+main();

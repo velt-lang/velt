@@ -244,6 +244,7 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
     cx.hook_fn(&HOOKS[hook_index::any_string], Span::default());
     cx.hook_fn(&HOOKS[hook_index::any_concat_text], Span::default());
     cx.note_dyn_members(None);
+    cx.members_asked = true;
 }
 
 impl Ctx<'_> {
