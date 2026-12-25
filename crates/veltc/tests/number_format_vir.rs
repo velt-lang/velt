@@ -9,8 +9,16 @@ use std::path::Path;
 use veltc::cli::Emit;
 use veltc::driver::{self, BuildOptions, Session};
 
+const LINUX: &str = "x86_64-unknown-linux-gnu";
+const WINDOWS: &str = "x86_64-pc-windows-msvc";
+
 /// The release VIR of a golden program.
 fn release_vir(golden: &str) -> String {
+    release_vir_for(golden, None)
+}
+
+/// [`release_vir`] for `target` (`None`: the host).
+fn release_vir_for(golden: &str, target: Option<&str>) -> String {
     let input = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/golden")
         .join(golden);
@@ -18,6 +26,7 @@ fn release_vir(golden: &str) -> String {
         input,
         release: true,
         emit: Emit::Vir,
+        target: target.map(str::to_string),
         ..Default::default()
     };
     let mut sess = Session::new();
@@ -121,20 +130,27 @@ fn a_short_append_stores_the_tag_word_whole() {
     // A short template (`${x},${y}`) is built inline, its tag in byte 23. The next append reads the
     // whole word the tag is in, so the append before it must have stored that word whole: a CPU
     // makes a read wait for a narrower store of a part of it.
-    let vir = release_vir("std/number_format.velt");
-    let body = |name: &str| -> Vec<&str> {
-        let mut lines = vir.lines();
-        let found = lines.find(|l| l.starts_with("fn#") && l.contains(name));
-        assert!(found.is_some(), "no {name}\n{vir}");
-        lines.take_while(|l| !l.starts_with('}')).collect()
-    };
-    // `pushByte`: one byte store into a heap buffer, one into the inline text, none of the tag.
-    let push = body("N8pushByte(");
-    let bytes = push.iter().filter(|l| l.contains(" as u8) = ")).count();
-    assert_eq!(bytes, 2, "{push:#?}");
-    // A number's word: the tag byte alone is stored only where the word reaches into word 2.
-    let push = body("N7pushI64(");
-    let tags = push.iter().filter(|l| l.contains("memset ")).count();
-    let whole = push.iter().filter(|l| l.contains(".2 = ")).count();
-    assert!(tags > 0 && whole == tags, "{tags} {whole} {push:#?}");
+    // The programs differ by system (their stdout's modules do), so each is looked at everywhere.
+    for target in [LINUX, WINDOWS] {
+        let vir = release_vir_for("std/number_format.velt", Some(target));
+        let body = |name: &str| -> Option<Vec<&str>> {
+            let mut lines = vir.lines();
+            lines.find(|l| l.starts_with("fn#") && l.contains(name))?;
+            Some(lines.take_while(|l| !l.starts_with('}')).collect())
+        };
+        // `pushByte`: one byte store into a heap buffer, one into the inline text, none of the tag.
+        // Where its hook is all that calls it (Windows), it is inlined there.
+        let push = body("N8pushByte(").or_else(|| body("N11strPushByte("));
+        let push = push.unwrap_or_else(|| panic!("{target}: no pushByte\n{vir}"));
+        let bytes = push.iter().filter(|l| l.contains(" as u8) = ")).count();
+        assert_eq!(bytes, 2, "{target}: {push:#?}");
+        // A number's word: the tag byte alone is stored only where the word reaches into word 2.
+        let push = body("N7pushI64(").unwrap_or_else(|| panic!("{target}: no pushI64\n{vir}"));
+        let tags = push.iter().filter(|l| l.contains("memset ")).count();
+        let whole = push.iter().filter(|l| l.contains(".2 = ")).count();
+        assert!(
+            tags > 0 && whole == tags,
+            "{target}: {tags} {whole} {push:#?}"
+        );
+    }
 }
