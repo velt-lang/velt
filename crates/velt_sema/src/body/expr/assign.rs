@@ -41,6 +41,13 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
+        if let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
+            &target.kind
+        {
+            let object = crate::body::switch::cases::strip_parens(object);
+            let cast = matches!(object.kind, ast::ExprKind::Cast { .. });
+            self.written_cast = cast.then_some(object.span);
+        }
         let place = match &target.kind {
             ast::ExprKind::Paren(inner) => return self.assign_target(inner, span),
             ast::ExprKind::Ident(id) => self.assign_local(id, span),

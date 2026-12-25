@@ -197,17 +197,57 @@ impl FnCx<'_, '_> {
         Ok(self.intrinsic(hir::Intrinsic::AnyTo, ops, target, span))
     }
 
-    /// [`Self::related_iface_cast`] to an interface that extends `h`'s and adds a required member.
+    /// [`Self::related_iface_cast`] to an interface that extends `h`'s and adds a member, but for one
+    /// adding methods that may all be missing.
     pub(super) fn extending_iface_cast(
         &mut self,
         h: hir::Expr,
         target: TyId,
         span: velt_common::Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !self.related_ifaces(h.ty, target) || !self.adds_required(h.ty, target) {
+        let adds = self.related_ifaces(h.ty, target)
+            && (self.adds_required(h.ty, target)
+                || self.added_optional_fields(h.ty, target).is_some());
+        if !adds {
             return Err(h);
         }
         self.related_iface_cast(h, target, span)
+    }
+
+    /// `(x as Marked).mark = true` of an interface `Marked` that extends `x`'s and adds fields: only
+    /// the assignment sees the cast's value, so the fields it adds may be missing before it, as in
+    /// Node, required ones too (#5159). `x` as `x as { mark?: boolean }` has it.
+    pub(super) fn written_iface_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: velt_common::Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if self.written_cast != Some(span)
+            || !self.related_ifaces(h.ty, target)
+            || !self.adds_required(h.ty, target)
+        {
+            return Err(h);
+        }
+        let TyKind::Dyn(want, args) = self.cx.ty.kind(target).clone() else {
+            return Err(h);
+        };
+        let have = self.object_members(h.ty).unwrap_or_default();
+        let fields = self.cx.iface(want).map_or(vec![], |i| i.fields.clone());
+        let added: Vec<crate::anon::ShapeField> = (fields.into_iter())
+            .filter(|f| !f.readonly && !have.iter().any(|h| h.0 == f.name))
+            .map(|f| crate::anon::ShapeField {
+                ty: self.cx.subst(f.declared, &args),
+                name: f.name,
+                readonly: false,
+                optional: true,
+            })
+            .collect();
+        if added.is_empty() {
+            return Err(h);
+        }
+        let fields = self.cx.anon_type_with(&added, self.module);
+        self.related_iface_cast(h, fields, span)
     }
 
     /// The first member of `target` when `target` is a union of std `lib.dom` interfaces each
