@@ -83,7 +83,22 @@ function anyApplyOther(f: any, list: any): any {
  * classes into this body (any_prim.rs); other values go to `anyPrimitivePlain`.
  */
 export function anyPrimitive(v: any, hint: string, at: string): any {
+  // Only a program that makes a `Date` (its constructor notes the use) can hold one: this block
+  // is compiled, and live, only there, so `Date`'s zone names stay out of the others (#4204). A
+  // subclass's `valueOf()` or `toString()` is what the call runs; where one has a
+  // `[Symbol.toPrimitive]` (noted by the dispatch) the dispatch comes first.
+  if (stdUsed("Date") && !stdUsed("datePrimitive") && v instanceof Date) {
+    return dateToPrimitive(v as Date, hint);
+  }
   return anyToPrimitive(v, hint, at);
+}
+
+/** `ToPrimitive(d, hint)` of a date: `"default"` is `"string"` for it. */
+function dateToPrimitive(d: Date, hint: string): any {
+  if (hint === "number") {
+    return d.valueOf();
+  }
+  return d.toString();
 }
 
 /**
@@ -110,13 +125,8 @@ export function anyPropertyKey(k: any, at: string): any {
  * and `==`, which `"default"` is for here, because the text is never a number or a boolean).
  */
 export function anyPrimitivePlain(v: any, hint: string, at: string): any {
-  // Only a program that makes a `Date` (its constructor notes the use) can hold one: this block
-  // is compiled, and live, only there, so `Date`'s zone names stay out of the others (#4204).
-  if (stdUsed("Date") && v instanceof Date) {
-    if (hint === "number") {
-      return (v as Date).valueOf();
-    }
-    return (v as Date).toString();
+  if (stdUsed("datePrimitive") && v instanceof Date) {
+    return dateToPrimitive(v as Date, hint);
   }
   if (typeof v === "function") {
     if (hint === "string") {

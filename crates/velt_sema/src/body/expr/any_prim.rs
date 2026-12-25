@@ -84,12 +84,37 @@ impl FnCx<'_, '_> {
                 fallback,
                 |lw, c| lw.prim_method(c).is_some(),
                 |lw, c, read| match lw.prim_method(c) {
+                    Some(m) if lw.extends_date(c) => {
+                        let v = lw.prim_method_call(&m, read, any, span);
+                        lw.noting_date_primitive(v)
+                    }
                     Some(m) => lw.prim_method_call(&m, read, any, span),
                     None => lw.error_expr(span),
                 },
                 span,
             )
         })
+    }
+
+    /// Is class `c` the prelude's `Date` or one that extends it?
+    fn extends_date(&mut self, c: DefId) -> bool {
+        let date = self.cx.prelude_adt("Date");
+        date.is_some_and(|d| self.cx.class_extends(c, d))
+    }
+
+    /// `v`, the conversion of a subclass of `Date` by its `[Symbol.toPrimitive]`, noting for std
+    /// that the program has one: `anyPrimitive` tests for a date before this dispatch only where it
+    /// has none.
+    fn noting_date_primitive(&mut self, v: hir::Expr) -> hir::Expr {
+        let (ty, span, unit) = (v.ty, v.span, self.cx.ty.unit);
+        let name = self.str_lit("datePrimitive", span);
+        let note = self.intrinsic(hir::Intrinsic::NoteStdUse, vec![name], unit, span);
+        let note = hir::Stmt {
+            kind: hir::StmtKind::Expr(note),
+            span,
+        };
+        let block = super::accessor_rmw::block(vec![note], Some(v), span);
+        self.mk(H::Block(block), ty, span)
     }
 
     /// The conversion of class `c`'s instances, if it has a method for it (a `Date` without a
@@ -107,8 +132,7 @@ impl FnCx<'_, '_> {
         if let Some((_, arity)) = to_primitive.filter(|&(_, arity)| arity <= 1) {
             return Some(PrimMethod::ToPrimitive(arity == 1));
         }
-        let date = self.cx.prelude_adt("Date");
-        if date.is_some_and(|d| self.cx.class_extends(c, d)) {
+        if self.extends_date(c) {
             return None;
         }
         let mut method = |name: &str| {
