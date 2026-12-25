@@ -3,8 +3,8 @@
 class A extends Error {}
 class B extends Error {}
 async function main(): Promise<void> {
-  const a: Promise<never, A> = Promise.reject(new A("a"));
-  const b: Promise<void, B> = a;
+  const a: Promise<never> = Promise.reject(new A("a"));
+  const b: Promise<void> = a;
   await b;
 }
 main();

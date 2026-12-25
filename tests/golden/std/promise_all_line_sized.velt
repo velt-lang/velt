@@ -22,7 +22,7 @@ async function make(i: i64): Promise<P> {
   return p(i as f64);
 }
 
-async function fail(i: i64): Promise<P, Error> {
+async function fail(i: i64): Promise<P> {
   if (i < 0) {
     throw new Error("negative");
   }
@@ -45,7 +45,7 @@ async function main() {
   console.log(xs.length, sum);
 
   // Promises that can reject: the results are kept in slots first.
-  const qs: Promise<P, Error>[] = [];
+  const qs: Promise<P>[] = [];
   for (let i: i64 = 0; i < 3; i++) {
     qs.push(fail(i));
   }

@@ -12,7 +12,7 @@ async function soonL(n: number): Promise<number> {
 }
 
 async function take(i: number): Promise<number> throws Boom {
-  const ps: Promise<number, Boom>[] = [soonL(i)];
+  const ps: Promise<number>[] = [soonL(i)];
   const c = ps.slice();
   return await c[0];
 }
@@ -25,7 +25,7 @@ async function drv(i: number): Promise<number> throws Boom {
 }
 
 async function direct(i: number): Promise<number> throws Boom {
-  const ps: Promise<number, Boom>[] = [soonL(i)];
+  const ps: Promise<number>[] = [soonL(i)];
   const c = ps.slice();
   return await c[0];
 }
@@ -45,7 +45,7 @@ async function group(i: number): Promise<number> throws Boom {
 }
 
 async function main(): Promise<void> {
-  const ks: Promise<number, Boom>[] = [];
+  const ks: Promise<number>[] = [];
   for (let i = 0; i < 20; i++) {
     ks.push(group(i));
   }

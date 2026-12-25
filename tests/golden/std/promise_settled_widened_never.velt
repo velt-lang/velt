@@ -39,7 +39,7 @@ async function mixed(i: number): Promise<number> {
 }
 
 async function wide(i: number): Promise<number> {
-  const ps: Promise<number, Boom>[] = [later()];
+  const ps: Promise<number>[] = [later()];
   const r = await Promise.allSettled(ps);
   return r.length + i;
 }
@@ -50,20 +50,20 @@ async function oneSettles(i: number): Promise<number> {
 }
 
 async function copied(i: number): Promise<number> throws Boom {
-  const ps: Promise<number, Boom>[] = [later()];
+  const ps: Promise<number>[] = [later()];
   const r = await Promise.all(ps.slice());
   return r[0] + i;
 }
 
 async function twoJoins(i: number): Promise<number> {
-  const ps: Promise<number, Boom>[] = [later()];
+  const ps: Promise<number>[] = [later()];
   const c = ps.slice();
   const r = await Promise.allSettled([Promise.allSettled(c), Promise.allSettled(c)]);
   return r.length + i;
 }
 
 async function heldJoin(i: number): Promise<number> {
-  const ps: Promise<number, Boom>[] = [later()];
+  const ps: Promise<number>[] = [later()];
   const c = ps.slice();
   const a = Promise.allSettled(c);
   const b = Promise.allSettled(c);
@@ -72,17 +72,17 @@ async function heldJoin(i: number): Promise<number> {
 }
 
 async function twice(i: number): Promise<number> {
-  const ps: Promise<number, Boom>[] = [later()];
+  const ps: Promise<number>[] = [later()];
   const r = await Promise.allSettled([ps[0], ps[0]]);
   return r.length + i;
 }
 
-async function drive(c: Promise<number, Boom>[]): Promise<number> throws Boom {
+async function drive(c: Promise<number>[]): Promise<number> throws Boom {
   return await c[0];
 }
 
 async function driverAndJoin(i: number): Promise<number> {
-  const ps: Promise<number, Boom>[] = [later()];
+  const ps: Promise<number>[] = [later()];
   const c = ps.slice();
   const d = drive(c);
   const r = await Promise.allSettled(c);

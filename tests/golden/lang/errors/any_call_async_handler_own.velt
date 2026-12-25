@@ -24,7 +24,7 @@ function own(): void {
   }
 }
 
-async function use(p: Promise<number, MyErr> | number): Promise<void> {
+async function use(p: Promise<number> | number): Promise<void> {
   try {
     await p;
   } catch (e) {
@@ -32,15 +32,15 @@ async function use(p: Promise<number, MyErr> | number): Promise<void> {
   }
 }
 
-function go(f: () => Promise<number, MyErr> | number): Promise<void> {
+function go(f: () => Promise<number> | number): Promise<void> {
   return use(f());
 }
 
-function never(f: () => Promise<number, never> | number): unknown {
+function never(f: () => Promise<number> | number): unknown {
   return f();
 }
 
-type Handlers = { press?: () => Promise<void, MyErr> | void };
+type Handlers = { press?: () => Promise<void> | void };
 
 function handlers(h: Handlers): Handlers {
   return h;

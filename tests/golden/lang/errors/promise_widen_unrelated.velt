@@ -8,6 +8,6 @@ async function failing(): Promise<i64> throws Oops {
 }
 
 async function main() {
-  const p: Promise<i64, Other> = failing();
+  const p: Promise<i64> = failing();
   console.log(await p);
 }

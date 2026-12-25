@@ -20,7 +20,7 @@ async function main() {
     console.log("caught", e.message);
   }
 
-  const p: Promise<string, Failed> = Promise.reject(new Failed("typed"));
+  const p: Promise<string> = Promise.reject(new Failed("typed"));
   try {
     console.log(await p);
   } catch (e) {

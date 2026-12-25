@@ -13,7 +13,7 @@ async function check(n: i64): Promise<i64> {
   return n * 2;
 }
 
-async function run<E, F>(h: (n: i64) => i64 | Promise<i64, E> throws F, n: i64): Promise<string> {
+async function run<E, F>(h: (n: i64) => i64 | Promise<i64> throws F, n: i64): Promise<string> {
   try {
     return `ok ${await h(n)}`;
   } catch (e) {
@@ -21,7 +21,7 @@ async function run<E, F>(h: (n: i64) => i64 | Promise<i64, E> throws F, n: i64):
   }
 }
 
-async function passOn<E, F>(h: (n: i64) => i64 | Promise<i64, E> throws F): Promise<string> {
+async function passOn<E, F>(h: (n: i64) => i64 | Promise<i64> throws F): Promise<string> {
   return await run(h, 1);
 }
 

@@ -56,11 +56,11 @@ class Memory implements RequestSource {
   hasBody(): bool {
     return this.pieces.length > 0;
   }
-  async read(): Promise<u8[] | null, IoError> {
+  async read(): Promise<u8[] | null> throws IoError {
     this.asked.push("read");
     return this.pieces.length > 0 ? this.pieces.shift()! : null;
   }
-  async body(): Promise<u8[], IoError> {
+  async body(): Promise<u8[]> throws IoError {
     this.asked.push("body");
     const out: u8[] = [];
     while (this.pieces.length > 0) {

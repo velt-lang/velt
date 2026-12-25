@@ -25,11 +25,11 @@ async function ask(port: number, i: i64): Promise<bool> {
 async function main() {
   const server = await listen("127.0.0.1:0");
   const port = server.port;
-  const acceptors: Promise<void, IoError>[] = [];
+  const acceptors: Promise<void>[] = [];
   for (let t = 0; t < 8; t++) {
     acceptors.push(spawn(serveFour(server)));
   }
-  const asks: Promise<bool, IoError>[] = [];
+  const asks: Promise<bool>[] = [];
   for (let i = 0; i < 32; i++) {
     asks.push(spawn(ask(port, i)));
   }

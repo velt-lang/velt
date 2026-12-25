@@ -14,7 +14,7 @@ interface Method {
 
 // The same, spelled with the error in the promise type.
 interface Spelled {
-  invoke(x: i64): Promise<string, E>;
+  invoke(x: i64): Promise<string>;
 }
 
 interface Loose {

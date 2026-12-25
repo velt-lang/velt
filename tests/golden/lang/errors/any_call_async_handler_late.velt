@@ -30,7 +30,7 @@ class Loader {
   }
 }
 
-async function use(p: Promise<number, MyErr> | number): Promise<void> {
+async function use(p: Promise<number> | number): Promise<void> {
   try {
     await p;
   } catch (e) {
@@ -38,7 +38,7 @@ async function use(p: Promise<number, MyErr> | number): Promise<void> {
   }
 }
 
-function go(f: () => Promise<number, MyErr> | number): Promise<void> {
+function go(f: () => Promise<number> | number): Promise<void> {
   return use(f());
 }
 

@@ -1,6 +1,6 @@
 // The closure that crosses changes nothing itself: it calls two plain ones, and the last changes
 // `count`.
-async function use(p: Promise<number, any>): Promise<void> {
+async function use(p: Promise<number>): Promise<void> {
   try {
     await p;
   } catch (e) {

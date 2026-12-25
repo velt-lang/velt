@@ -42,6 +42,6 @@ class OldStyle implements Iterator<i64> {
 
 function f(): void throws void {}
 
-function g(p: Promise<i64, void>) {}
+function g(p: Promise<i64>) {}
 
 function main(): void {}

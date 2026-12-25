@@ -14,7 +14,7 @@ function count(t: Tree): number {
   return n;
 }
 
-function run<T, E>(t: Tree, f: (t: Tree) => T | Promise<T, E>): T | Promise<T, E> {
+function run<T, E>(t: Tree, f: (t: Tree) => T | Promise<T>): T | Promise<T> {
   return f(t);
 }
 

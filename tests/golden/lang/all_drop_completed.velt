@@ -38,7 +38,7 @@ async function fulfilled(tag: string): Promise<number> {
 }
 
 async function rejected(tag: string, fail: boolean): Promise<number> {
-  const ps: Promise<Held, Failed>[] = [maybe(tag + ".a", false), maybe(tag + ".b", fail)];
+  const ps: Promise<Held>[] = [maybe(tag + ".a", false), maybe(tag + ".b", fail)];
   try {
     const r = await Promise.all(ps);
     return r.length;

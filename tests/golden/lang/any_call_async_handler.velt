@@ -17,7 +17,7 @@ function note(k: string): void {
   hook(k);
 }
 
-async function late(x: number): Promise<string, Error> {
+async function late(x: number): Promise<string> {
   if (x > 3) {
     throw new Error("nobody");
   }
@@ -31,7 +31,7 @@ function component(setup: () => () => View[]): () => View[] {
 }
 
 const App = component(() => {
-  const button = (label: string, does: () => Promise<void, Error> | void): View => ({
+  const button = (label: string, does: () => Promise<void> | void): View => ({
     label,
     press: (_) => does(),
   });
