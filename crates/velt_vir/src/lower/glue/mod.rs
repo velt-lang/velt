@@ -28,6 +28,7 @@
 //! | Transfer  | `(p: ptr)`                         | make `*p` safe for another thread, in place (transfer.rs) |
 //! | TransferRoot | `(p: ptr)`                      | Transfer of a whole value: one copy per object reached twice (std's transfer map) |
 //! | ObjTransfer/DynTransfer | `(obj: ptr) -> ptr`  | the same for a class object / interface data (a tagged pointer: check for many threads, many.rs) |
+//! | UntoldClone/UntoldTransfer | `(obj: ptr) -> ptr` | DynClone/DynTransfer in the `any` table of a type with functions: they are no copies by design (transfer_map.rs) |
 //! | ManyCheck | `(p: ptr)`                         | panic if `*p` holds a function value that cannot be called from several threads, and in the strict walk what a call's copy would break (many.rs) |
 //! | Trace     | `(obj: ptr, visit: ptr, ctx: ptr)` | weak maps: visit the counted objects `obj` refers to (trace.rs) |
 //! | TraceIn   | `(p: ptr, visit: ptr, ctx: ptr)`   | the same for an inline value at `p`      |
@@ -41,6 +42,7 @@
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
+//! | WatchLocked | `(ask: ptr)`                     | what a transfer asks of the object a lock counts at `ask`, by the word after it (closure_left.rs) |
 //! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through
@@ -170,6 +172,8 @@ pub(crate) enum Glue {
     TransferRoot,
     ObjTransfer,
     DynTransfer,
+    UntoldClone,
+    UntoldTransfer,
     ManyCheck,
     /// `ManyCheck`'s strict walk, for a function in `shared(...)` (many.rs).
     ManyCheckStrict,
@@ -286,6 +290,7 @@ pub(crate) enum Glue {
     ViewDrop,
     MirrorDrop,
     CellRelease,
+    WatchLocked,
     /// `(src, out)`: the value at `src` (taken) as an `any` at `out`; `ToAnyParam` as a type
     /// parameter's value, which an option or union unpacks into (shape/glue.rs).
     ToAny,
@@ -354,6 +359,8 @@ impl Glue {
             Glue::TransferRoot => "transferroot",
             Glue::ObjTransfer => "objtransfer",
             Glue::DynTransfer => "dyntransfer",
+            Glue::UntoldClone => "untoldclone",
+            Glue::UntoldTransfer => "untoldtransfer",
             Glue::ManyCheck => "manycheck",
             Glue::ManyCheckStrict => "manycheckstrict",
             Glue::ManyCheckScoped => "manycheckscoped",
@@ -417,6 +424,7 @@ impl Glue {
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
             Glue::CellRelease => "cellrelease",
+            Glue::WatchLocked => "watchlocked",
             Glue::ToAny => "toany",
             Glue::ToAnyParam => "toanyparam",
             Glue::FromAny => "fromany",
@@ -445,6 +453,7 @@ impl Glue {
             | Glue::ViewDrop
             | Glue::MirrorDrop
             | Glue::CellRelease
+            | Glue::WatchLocked
             | Glue::AnyNumbersKept => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
@@ -461,6 +470,8 @@ impl Glue {
             | Glue::DynShare
             | Glue::ObjTransfer
             | Glue::ManyBoxScoped
+            | Glue::UntoldClone
+            | Glue::UntoldTransfer
             | Glue::DynTransfer => (vec![Ptr], Ptr),
             Glue::Format | Glue::ObjFormat | Glue::DynFormat => (vec![Ptr, Ptr, U32], Unit),
             Glue::Eq
@@ -569,6 +580,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::TransferRoot => lw.transfer_root_body(args[0], ty),
             Glue::ObjTransfer => lw.obj_transfer_body(args[0], ty),
             Glue::DynTransfer => lw.dyn_transfer_body(args[0], ty),
+            Glue::UntoldClone => lw.untold_body(Glue::DynClone, args[0], ty),
+            Glue::UntoldTransfer => lw.untold_body(Glue::DynTransfer, args[0], ty),
             Glue::ManyCheck => lw.many_check_body(args[0], ty),
             Glue::ManyCheckStrict => {
                 lw.many_strict = true;
@@ -656,6 +669,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.release_cell_ptr(cell, ty);
                 lw.terminate(vir::Terminator::Return(super::unit()));
             }
+            Glue::WatchLocked => lw.watch_locked_body(args[0], ty),
             Glue::MirrorDrop => {
                 lw.mirror_drop = true;
                 lw.drop_body(args[0], ty);

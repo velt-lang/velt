@@ -28,10 +28,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.cx.note_transfer(ty);
         self.xfer_begin();
         let place = self.deref_param(p, ty);
-        // A value that holds an `any` may be a thrown one: `xfer_given` says which arrows count.
+        // A value that holds an `any` may be a thrown one.
         match self.cx.holds_any(ty) {
             true => self.transfer_in_place(place, ty),
-            false => self.xfer_given(ty, |lw| lw.transfer_in_place(place, ty)),
+            false => self.xfer_handed(ty, |lw| lw.transfer_in_place(place, ty)),
         }
         self.xfer_end();
         self.terminate(Terminator::Return(unit()));

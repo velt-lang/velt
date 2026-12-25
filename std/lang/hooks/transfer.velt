@@ -34,17 +34,35 @@ import { CAP, clearMap, insert, KEEP, ld, lookup, st, TABLE, W } from "./transfe
 const NO_TRANSFER: usize = 1;
 
 // A transfer's block: its fields, one word each, after the table's three (transfer_table.velt).
-/** The deferred releases: `DEF_CAP` pairs of words, an object and its drop glue. */
+/**
+ * The deferred releases: `DEF_CAP` pairs of words, an object and its drop glue (a watched one: what
+ * describes it, `xferWatch`).
+ */
 const DEF: usize = 24;
 const DEF_CAP: usize = 32;
 const DEF_LEN: usize = 40;
 /** What the outermost begin asked for: 0, `KEEPS_CALLERS` or `KEEPS_MADE` (`xferKeeps`). */
-const MODE: usize = 48;
+export const MODE: usize = 48;
 /** The transfer suspended before this one (`SUSPENDED`), or 0. */
 const NEXT: usize = 56;
-/** Not 0: a watched object is among the deferred (`WATCHED`). */
-const WATCHES: usize = 64;
-const BLOCK: usize = 72;
+/**
+ * The function that releases the deferred where an object among them is watched, `releaseWatched`
+ * (transfer_watch.velt), else 0: called by its address, so that a program whose closures change
+ * nothing has none of it.
+ */
+export const WATCHES: usize = 64;
+/** Two words for `releaseWatched`, and for a question about an object a lock counts (`locked`). */
+export const ASK: usize = 72;
+/** What is transferred, as `xferSpawned` was told: 0, or one of these. */
+export const GIVEN: usize = 88;
+const BLOCK: usize = 96;
+
+/** The program gave it its own `spawn`. */
+export const SPAWNED: usize = 1;
+/** Handed to a task by its type, or in an `any` of what a `spawn` was given. */
+export const HANDED: usize = 3;
+/** Told to `xferSpawned`: no longer `HANDED`. */
+const HANDED_ENDED: usize = 4;
 
 /** Started by `xferKeepBegin`. */
 const KEEPS_CALLERS: usize = 1;
@@ -66,7 +84,7 @@ const SUSPENDED = new ThreadLocal<u64>(0);
 const SUSPENDED_N = new ThreadLocal<u32>(0);
 
 /** This thread's transfer block, made on first use. */
-function current(): usize {
+export function current(): usize {
   const t = CURRENT.get() as usize;
   if (t != 0) {
     return t;
@@ -74,58 +92,6 @@ function current(): usize {
   const made = zeroed(BLOCK);
   CURRENT.set(made as u64);
   return made;
-}
-
-/**
- * The bit marking an object the transfer only holds to ask, when all else is released, whether
- * something still holds it (velt_vir glue/closure_left.rs). An object's address has it clear.
- */
-const WATCHED: usize = 1;
-
-/**
- * Releases the `n` pairs at `list`, watched objects among them, and then asks these. The glue
- * gives back one nothing else holds and clears its slot. One watched object may hold another, so
- * this goes on, there and back, until none is given back; then what is left is asked without the
- * mark, and its glue reports it.
- */
-@noInline
-function releaseWatched(list: usize, n: usize): void {
-  for (let i: usize = 0; i < n; i++) {
-    const at = list + i * 2 * W;
-    if ((ld(at) & WATCHED) == 0) {
-      // SAFETY: as in `releaseDeferred`.
-      unsafe {
-        stateDrop(ld(at + W), at);
-      }
-    }
-  }
-  let freed = true;
-  let up = true;
-  while (freed) {
-    freed = false;
-    for (let i: usize = 0; i < n; i++) {
-      const at = list + (up ? i : n - 1 - i) * 2 * W;
-      if ((ld(at) & WATCHED) != 0) {
-        // SAFETY: as in `releaseDeferred`.
-        unsafe {
-          stateDrop(ld(at + W), at);
-        }
-        freed = freed || ld(at) == 0;
-      }
-    }
-    up = !up;
-  }
-  for (let i: usize = 0; i < n; i++) {
-    const at = list + i * 2 * W;
-    const object = ld(at);
-    if ((object & WATCHED) != 0) {
-      st(at, object - WATCHED);
-      // SAFETY: as above.
-      unsafe {
-        stateDrop(ld(at + W), at);
-      }
-    }
-  }
 }
 
 /**
@@ -143,9 +109,15 @@ function releaseDeferred(t: usize): void {
   st(t + DEF, 0);
   st(t + DEF_CAP, 0);
   st(t + DEF_LEN, 0);
-  if (ld(t + WATCHES) != 0) {
+  const watched = ld(t + WATCHES);
+  if (watched != 0) {
     st(t + WATCHES, 0);
-    releaseWatched(list, n);
+    st(t + ASK, list);
+    st(t + ASK + W, n);
+    // SAFETY: transfer_watch.velt stored the address of `releaseWatched`, which takes the block's.
+    unsafe {
+      stateDrop(watched, t);
+    }
   } else {
     for (let i: usize = 0; i < n; i++) {
       // The pair's first word is a slot holding the object, as drop glue takes it.
@@ -167,6 +139,7 @@ function releaseDeferred(t: usize): void {
 /** The end of the transfer of block `t`: its copies forgotten, its deferred references released. */
 function finish(t: usize): void {
   st(t + MODE, 0);
+  st(t + GIVEN, 0);
   clearMap(t);
   releaseDeferred(t);
 }
@@ -221,23 +194,43 @@ export function xferShareBegin(): void {
   }
 }
 
-/** Is a value handed to a task as what it is, and not thrown (`xferSpawned`)? */
-const SPAWNED = new ThreadLocal<u32>(0);
-
 /**
- * A value handed to a task as what it is (given to `spawn`, sent, returned), and not thrown, is
- * transferred next (1), or no more (0): the task gets a copy of it, as documented (velt_vir
- * glue/closure_left.rs).
+ * What is transferred next, for the report of the closures in it that change a variable
+ * (transfer_watch.velt `xferWatch`). What the program gives its own `spawn` (`SPAWNED`), or puts in
+ * `shared(...)` (2), is a copy by design, as documented. What is handed to a task by its type, sent or
+ * returned, and not thrown (`HANDED`, unless something was said of it), is told apart for an arrow
+ * that changes only its own object. No more: 0, or `HANDED_ENDED`. A panic that ends the transfer
+ * clears it with the rest (`finish`).
  */
 @noInline
 export function xferSpawned(on: u8): void {
-  SPAWNED.set(on as u32);
+  const at = current() + GIVEN;
+  const told = on as usize;
+  if (told < HANDED) {
+    st(at, told);
+  } else if (ld(at) === (told === HANDED ? 0 : HANDED)) {
+    st(at, told === HANDED ? HANDED : 0);
+  }
 }
 
-/** 1 between `xferSpawned(1)` and `xferSpawned(0)`. */
+/**
+ * What an `any` or `unknown` holds is copied or transferred next, a value with functions in it that no
+ * type tells of: what a `spawn` was given is handed over there, and no copy by design. 1 if that was so
+ * until now, and `xferSpawned(1)` is to follow it.
+ */
 @noInline
-export function xferIsSpawned(): u8 {
-  return SPAWNED.get() as u8;
+export function xferUntold(): u8 {
+  const t = CURRENT.get() as usize;
+  if (t === 0 || ld(t + GIVEN) !== SPAWNED) {
+    return 0;
+  }
+  st(t + GIVEN, HANDED);
+  return 1;
+}
+
+/** Is the copy under way one that stays on this thread (`xferHereBegin`)? */
+export function xferHere(): bool {
+  return (DEPTH.get() & HERE) !== 0;
 }
 
 /**
@@ -284,7 +277,6 @@ export function xferEnd(): void {
  * an `xferEnd` for each begin.
  */
 export function xferEndAll(): void {
-  SPAWNED.set(0);
   if (DEPTH.get() === 0) {
     return;
   }
@@ -342,9 +334,6 @@ export function xferDefer(object: usize, drop: usize): u8 {
     st(t + DEF, list);
     st(t + DEF_CAP, bigger);
     cap = bigger;
-  }
-  if ((object & WATCHED) != 0) {
-    st(t + WATCHES, 1);
   }
   const at = ld(t + DEF) + n * 2 * W;
   st(at, object);
