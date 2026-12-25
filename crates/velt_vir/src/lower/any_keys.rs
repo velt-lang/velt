@@ -541,8 +541,7 @@ impl FnLower<'_, '_> {
         let std = std::mem::replace(&mut self.cx.shapes.std_glue, true);
         let v = self.any_unbox(&boxed, any, sa);
         self.cx.shapes.std_glue = std;
-        self.store(out.clone(), v);
-        self.ret_status(ST_OK);
+        Some((v, sa))
     }
 }
 

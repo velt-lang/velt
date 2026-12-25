@@ -316,6 +316,7 @@ impl FnCx<'_, '_> {
                         exp = self.fn_type_rest(params, m.ret, Some(t), m.rest);
                     }
                     self.note_literal_params(&m.params.clone(), v);
+                    self.note_iterator_site(v, iface);
                     let (h, this) = match v {
                         Some(v) => self.slot_fn(v, exp, (iface, slot), dyn_ty),
                         None => (self.slot_shorthand(&key, exp, (iface, slot)), false),
