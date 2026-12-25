@@ -376,7 +376,10 @@ fn what_once_went_round_the_questions_is_one() {
             "{read}: {part} doesn't ask `{question}`"
         );
         // The others have one answer in both: that they are asked is what was missing.
-        if ["has_header", "def "].iter().any(|q| question.starts_with(q)) {
+        if ["has_header", "def "]
+            .iter()
+            .any(|q| question.starts_with(q))
+        {
             assert_ne!(
                 asks(&one),
                 asks(&other),

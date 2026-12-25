@@ -162,6 +162,7 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
+            digests: Default::default(),
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
@@ -352,8 +353,8 @@ impl<'h> Cx<'h> {
         self.glue_slots.enter(fid);
         super::record::enter();
         if let Some(d) = work_def(work) {
-            // Its body: one of the program makes the function the program's own.
-            record::asked("body", || d.say(), || Said::Content(d, true));
+            // One of the program makes the function the program's own.
+            record::asked("def", || d.say(), || Said::Content(d));
         }
         record::asked("debug_info", || ().say(), || self.debug.is_some().say());
         let deferred_mark = self.deferred_new.len();

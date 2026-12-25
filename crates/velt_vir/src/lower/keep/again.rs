@@ -97,8 +97,7 @@ impl<'h> Cx<'h> {
     /// The answer to `what` about `of` in this program.
     pub(in crate::lower) fn ask_again(&mut self, what: &str, of: &Said) -> Option<Said> {
         match (what, of) {
-            ("def", Said::Def(d)) => return Some(Said::Content(*d, false)),
-            ("body", Said::Def(d)) => return Some(Said::Content(*d, true)),
+            ("def", Said::Def(d)) => return Some(Said::Content(*d)),
             // That it is here is the answer.
             ("imp", _) => return Some(().say()),
             ("dyn_members_known", _) => return Some(self.hir.dyn_members().is_some().say()),

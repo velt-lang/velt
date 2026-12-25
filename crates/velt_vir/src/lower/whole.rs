@@ -23,7 +23,8 @@ pub(super) struct Whole<'h>(&'h Program);
 pub(super) struct SetOf<'h, T>(&'static str, &'h HashSet<T>);
 
 /// A set of definitions: what sema found out about each, which counts as a part of the definition.
-/// Whether it has one is the question "def" about that one ([`Whole::beside_def`]).
+/// Whether it has one is the question "def" about that one, whose answer has it
+/// (`velt_sema::Digests::of`).
 #[derive(Clone, Copy)]
 pub(super) struct DefSet<'h>(&'static str, &'h HashSet<DefId>);
 
@@ -79,22 +80,6 @@ macro_rules! questions {
             pub(super) fn $of_def(self) -> DefTable<'h, $has> {
                 DefTable(&self.0.$of_def)
             })*
-
-            /// What sema says of `d` apart from the definition: a part of what the question
-            /// "def" answers, so [`DefSet`] and [`DefTable`] ask no question of their own.
-            pub(super) fn beside_def(self, d: DefId) -> String {
-                let mut out = String::new();
-                $(if self.0.$flag.contains(&d) {
-                    out.push_str(concat!(" ", stringify!($flag)));
-                })*
-                $(if let Some(v) = self.0.$of_def.get(&d) {
-                    out.push_str(&format!(concat!(" ", stringify!($of_def), " {:?}"), v));
-                })*
-                if let Some(v) = self.0.decorators.get(&DecoratorTarget::Def(d)) {
-                    out.push_str(&format!(" decorators {v:?}"));
-                }
-                out
-            }
 
             $(#[inline]
             pub(super) fn $fact(self) -> $fact_ty {
@@ -222,6 +207,14 @@ impl<'h> Whole<'h> {
         Whole(program)
     }
 
+    /// Works out what sema says of definitions, for the answers to "def".
+    pub(super) fn digests(
+        self,
+        path: impl Fn(velt_common::FileId) -> String + 'h,
+    ) -> velt_sema::Digests<'h> {
+        velt_sema::Digests::new(self.0, path)
+    }
+
     /// The whole program, for what is worked out of all of it.
     pub(super) fn program(self, _: Overview<'_>) -> &'h Program {
         self.0
@@ -229,14 +222,14 @@ impl<'h> Whole<'h> {
 
     #[inline(always)]
     pub(super) fn def(self, d: DefId) -> &'h Def {
-        record::asked("def", || d.say(), || Said::Content(d, false));
+        record::asked("def", || d.say(), || Said::Content(d));
         self.0.def(d)
     }
 
     /// The compile-time decorators of `d`, as [`DefTable`].
     #[inline]
     pub(super) fn decorators_of(self, d: DefId) -> &'h [Decorator] {
-        record::asked("def", || d.say(), || Said::Content(d, false));
+        record::asked("def", || d.say(), || Said::Content(d));
         let all = self.0.decorators.get(&DecoratorTarget::Def(d));
         all.map_or(&[], Vec::as_slice)
     }
@@ -368,7 +361,7 @@ impl<'h> Whole<'h> {
 impl<'h> DefSet<'h> {
     #[inline]
     pub(super) fn contains(self, d: &DefId) -> bool {
-        record::asked("def", || d.say(), || Said::Content(*d, false));
+        record::asked("def", || d.say(), || Said::Content(*d));
         self.1.contains(d)
     }
 
@@ -386,7 +379,7 @@ impl<'h> DefSet<'h> {
 impl<'h, V> DefTable<'h, V> {
     #[inline]
     pub(super) fn get(self, d: &DefId) -> Option<&'h V> {
-        record::asked("def", || d.say(), || Said::Content(*d, false));
+        record::asked("def", || d.say(), || Said::Content(*d));
         self.0.get(d)
     }
 }

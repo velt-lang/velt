@@ -744,7 +744,8 @@ impl super::super::Cx<'_> {
 
     /// Is function `def` one written as a value, which its name says?
     pub(in crate::lower) fn is_closure_literal(&self, def: DefId) -> bool {
-        matches!(self.hir.def(def), hir::Def::Fn(f) if f.name.contains("{closure#"))
+        matches!(self.hir.def(def), hir::Def::Fn(f)
+            if f.name.ends_with('}') && f.name.contains("{closure#"))
     }
 
     /// Does closure `def` at `targs` take its scalar parameters by pointer

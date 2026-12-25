@@ -30,8 +30,8 @@ pub(super) enum Said {
     List(Vec<Said>),
     /// A layout, by its size and fields.
     Agg(AggId),
-    /// What sema says of a definition, with a function's body or without.
-    Content(DefId, bool),
+    /// What sema says of a definition: its digest (`velt_sema::Digests`).
+    Content(DefId),
     /// A function, by its symbol.
     Func(FuncId),
     /// An implementation (`Program::impls`).
@@ -97,6 +97,12 @@ impl Questions {
     pub(super) fn iter(&self) -> std::slice::Iter<'_, Question> {
         self.list.iter()
     }
+}
+
+/// The digests of the definitions functions asked about.
+pub(super) struct DefDigests<'h> {
+    known: FxHashMap<DefId, Option<velt_sema::Digest>>,
+    of: velt_sema::Digests<'h>,
 }
 
 #[derive(Default)]
@@ -391,11 +397,7 @@ pub(super) fn answer_as<T>(
 
 /// Whether global `d` is stored as static data, and then what it is made of.
 pub(super) fn stored_def(d: DefId, stored: bool) -> Said {
-    Said::List(
-        (stored.then_some(Said::Content(d, true)))
-            .into_iter()
-            .collect(),
-    )
+    Said::List((stored.then_some(Said::Content(d))).into_iter().collect())
 }
 
 /// While it lives, nothing is noted: an answer is being worked out that is a question of its own.
@@ -592,52 +594,19 @@ impl super::Cx<'_> {
             .collect()
     }
 
-    /// A print of what sema says of `d`, its types and definitions by name.
-    fn content(&self, d: DefId, body: bool) -> crate::fingerprint::Fingerprint {
-        let text = match self.hir.def(d) {
-            Def::Fn(f) if body => format!("{f:?}"),
-            Def::Fn(f) => {
-                // What the body does to each parameter is its callers' to know.
-                let effects = |p: &velt_sema::hir::Param| {
-                    (f.body.locals.get(p.local.0 as usize)).map(|l| (l.mutable, l.boxed, l.weak))
-                };
-                let effects: Vec<_> = f.params.iter().map(effects).collect();
-                let sig = (&f.params, effects, f.ret, f.throws, f.self_ty, f.generics);
-                let is = (f.is_async, f.is_generator, f.shares_captures);
-                format!("{sig:?} {is:?} {:?}", f.captures)
+    /// What sema says of `d`, as another program says it (`velt_sema::Digests`).
+    fn digest(&self, d: DefId) -> Option<velt_sema::Digest> {
+        let mut known = self.digests.borrow_mut();
+        let DefDigests { known, of } = known.get_or_insert_with(|| {
+            let paths = (self.locs.as_ref()).map_or_else(Vec::new, |m| m.shown_paths());
+            let path =
+                move |f: velt_common::FileId| paths.get(f.0 as usize).cloned().unwrap_or_default();
+            DefDigests {
+                known: FxHashMap::default(),
+                of: self.hir.digests(path),
             }
-            d => format!("{d:?}"),
-        };
-        let text = text + &self.hir.beside_def(d);
-        // `DefId(7)` and `TyId(7)` are this program's.
-        let mut out = String::new();
-        let mut rest = text.as_str();
-        while let Some(at) = rest.find("Id(") {
-            let (before, after) = rest.split_at(at + 3);
-            let end = after.find(')').unwrap_or(after.len());
-            let n = after[..end].parse::<u32>().ok();
-            match n {
-                Some(n) if before.ends_with("DefId(") => {
-                    out.push_str(before);
-                    out.push_str(&self.spelled_def(DefId(n)));
-                }
-                Some(n) if before.ends_with("TyId(") => {
-                    out.push_str(before);
-                    out.push_str(&self.type_key(TyId(n)));
-                }
-                Some(_) if before.ends_with("FileId(") => out.push_str(before),
-                _ => {
-                    out.push_str(before);
-                    out.push_str(&after[..end]);
-                }
-            }
-            rest = &after[end..];
-        }
-        out.push_str(rest);
-        if std::env::var_os("VELT_ASKED_HIR").is_some_and(|n| *n == *self.def_name(d)) && body {
-            eprintln!("{out}");
-        }
-        crate::fingerprint::fingerprint(&out)
+        });
+        *known.entry(d).or_insert_with(|| of.of(d))
     }
 
     /// Does the spelling of `t` mean the same type in every program? One of the program's own
@@ -738,7 +707,13 @@ impl super::Cx<'_> {
                 return self.known_everywhere(*t, 0);
             }
             Said::Agg(a) => out.push_str(&self.agg_text(*a)),
-            Said::Content(d, body) => _ = write!(out, "{:032x}", self.content(*d, *body)),
+            Said::Content(d) => match self.digest(*d) {
+                Some(digest) => _ = write!(out, "{digest:032x}"),
+                None => {
+                    out.push('?');
+                    return false;
+                }
+            },
             Said::Func(f) => {
                 let f = self.funcs.get(f.0 as usize).and_then(Option::as_ref);
                 out.push_str(f.map_or("?", |f| &f.symbol));
