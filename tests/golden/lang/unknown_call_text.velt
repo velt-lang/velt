@@ -1,0 +1,760 @@
+// check: no leaks
+// A text read from a field holds its value while a function that isn't known runs (one out of an
+// array), whichever way that function writes the field. Each way has a field name of its own: a
+// field some such code writes counts as written by all of it.
+let count = 0;
+
+function fresh(k: string): string {
+  return k + " text, made while the program runs " + count++;
+}
+
+function fill(): void {
+  for (let i = 0; i < 4; i++) {
+    fresh("filler");
+  }
+}
+
+const show = (label: string, ...texts: string[]): void => {
+  console.log(
+    label,
+    texts.map((t) => t.replace(/ text, made while the program runs \d+/g, "")).join(" | "),
+  );
+};
+const waits: Promise<void>[] = [];
+
+// A function expression.
+type TClosure = { ofClosure: string; o: string };
+
+const xsClosure: TClosure[] = [];
+const fsClosure: ((s: string) => string)[] = [
+  (s) => {
+    xsClosure[0].ofClosure = fresh("new");
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useClosure(e: TClosure, k: number): void {
+  const { ofClosure } = e;
+  const given = fsClosure[k](e.ofClosure);
+  show("closure", ofClosure, given);
+}
+
+{
+  const start = (): void => {
+    xsClosure.length = 0;
+    for (const s of ["one", "two"]) {
+      xsClosure.push({ ofClosure: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useClosure(xsClosure[0], 0);
+  start();
+  for (const { ofClosure } of xsClosure) {
+    fsClosure[0](ofClosure);
+    show("closure, a loop", ofClosure);
+    break;
+  }
+}
+
+// A function called by name.
+type TByName = { ofByName: string; o: string };
+
+const xsByName: TByName[] = [];
+
+function wrF(): void {
+  xsByName[0].ofByName = fresh("new");
+}
+
+function wr(): void {
+  wrF();
+}
+
+const fsByName: ((s: string) => string)[] = [
+  (s) => {
+    wr();
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useByName(e: TByName, k: number): void {
+  const { ofByName } = e;
+  const given = fsByName[k](e.ofByName);
+  show("byName", ofByName, given);
+}
+
+{
+  const start = (): void => {
+    xsByName.length = 0;
+    for (const s of ["one", "two"]) {
+      xsByName.push({ ofByName: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useByName(xsByName[0], 0);
+  start();
+  for (const { ofByName } of xsByName) {
+    fsByName[0](ofByName);
+    show("byName, a loop", ofByName);
+    break;
+  }
+}
+
+// Functions that call each other.
+type TRecursive = { ofRecursive: string; o: string };
+
+const xsRecursive: TRecursive[] = [];
+
+function wrA(n: number): void {
+  if (n > 0) {
+    wrB(n - 1);
+  }
+}
+
+function wrB(n: number): void {
+  if (n === 0) {
+    xsRecursive[0].ofRecursive = fresh("new");
+  } else {
+    wrA(n);
+  }
+}
+
+const fsRecursive: ((s: string) => string)[] = [
+  (s) => {
+    wrA(3);
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useRecursive(e: TRecursive, k: number): void {
+  const { ofRecursive } = e;
+  const given = fsRecursive[k](e.ofRecursive);
+  show("recursive", ofRecursive, given);
+}
+
+{
+  const start = (): void => {
+    xsRecursive.length = 0;
+    for (const s of ["one", "two"]) {
+      xsRecursive.push({ ofRecursive: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useRecursive(xsRecursive[0], 0);
+  start();
+  for (const { ofRecursive } of xsRecursive) {
+    fsRecursive[0](ofRecursive);
+    show("recursive, a loop", ofRecursive);
+    break;
+  }
+}
+
+// The object is given.
+type TGiven = { ofGiven: string; o: string };
+
+const xsGiven: TGiven[] = [];
+
+function wrG(p: TGiven): void {
+  p.ofGiven = fresh("new");
+}
+
+const fsGiven: ((s: string) => string)[] = [
+  (s) => {
+    wrG(xsGiven[0]);
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useGiven(e: TGiven, k: number): void {
+  const { ofGiven } = e;
+  const given = fsGiven[k](e.ofGiven);
+  show("given", ofGiven, given);
+}
+
+{
+  const start = (): void => {
+    xsGiven.length = 0;
+    for (const s of ["one", "two"]) {
+      xsGiven.push({ ofGiven: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useGiven(xsGiven[0], 0);
+  start();
+  for (const { ofGiven } of xsGiven) {
+    fsGiven[0](ofGiven);
+    show("given, a loop", ofGiven);
+    break;
+  }
+}
+
+// A function used as a value.
+type TValue = { ofValue: string; o: string };
+
+const xsValue: TValue[] = [];
+
+function wrV(): void {
+  xsValue[0].ofValue = fresh("new");
+}
+
+const held: (() => void)[] = [wrV];
+const fsValue: ((s: string) => string)[] = [
+  (s) => {
+    held[0]();
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useValue(e: TValue, k: number): void {
+  const { ofValue } = e;
+  const given = fsValue[k](e.ofValue);
+  show("value", ofValue, given);
+}
+
+{
+  const start = (): void => {
+    xsValue.length = 0;
+    for (const s of ["one", "two"]) {
+      xsValue.push({ ofValue: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useValue(xsValue[0], 0);
+  start();
+  for (const { ofValue } of xsValue) {
+    fsValue[0](ofValue);
+    show("value, a loop", ofValue);
+    break;
+  }
+}
+
+// A method.
+type TMethod = { ofMethod: string; o: string };
+
+const xsMethod: TMethod[] = [];
+
+class KM {
+  go(): void {
+    xsMethod[0].ofMethod = fresh("new");
+  }
+}
+
+const km = new KM();
+const fsMethod: ((s: string) => string)[] = [
+  (s) => {
+    km.go();
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useMethod(e: TMethod, k: number): void {
+  const { ofMethod } = e;
+  const given = fsMethod[k](e.ofMethod);
+  show("method", ofMethod, given);
+}
+
+{
+  const start = (): void => {
+    xsMethod.length = 0;
+    for (const s of ["one", "two"]) {
+      xsMethod.push({ ofMethod: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useMethod(xsMethod[0], 0);
+  start();
+  for (const { ofMethod } of xsMethod) {
+    fsMethod[0](ofMethod);
+    show("method, a loop", ofMethod);
+    break;
+  }
+}
+
+// A method of an interface.
+type TIface = { ofIface: string; o: string };
+
+const xsIface: TIface[] = [];
+
+interface I {
+  go(): void;
+}
+
+class KI implements I {
+  go(): void {
+    xsIface[0].ofIface = fresh("new");
+  }
+}
+
+class KI2 implements I {
+  go(): void {}
+}
+
+const kis: I[] = [new KI(), new KI2()];
+const fsIface: ((s: string) => string)[] = [
+  (s) => {
+    kis[0].go();
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useIface(e: TIface, k: number): void {
+  const { ofIface } = e;
+  const given = fsIface[k](e.ofIface);
+  show("iface", ofIface, given);
+}
+
+{
+  const start = (): void => {
+    xsIface.length = 0;
+    for (const s of ["one", "two"]) {
+      xsIface.push({ ofIface: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useIface(xsIface[0], 0);
+  start();
+  for (const { ofIface } of xsIface) {
+    fsIface[0](ofIface);
+    show("iface, a loop", ofIface);
+    break;
+  }
+}
+
+// An overridden method.
+type TVirtual = { ofVirtual: string; o: string };
+
+const xsVirtual: TVirtual[] = [];
+
+class A {
+  go(): void {}
+}
+
+class KV extends A {
+  override go(): void {
+    xsVirtual[0].ofVirtual = fresh("new");
+  }
+}
+
+const kvs: A[] = [new KV(), new A()];
+const fsVirtual: ((s: string) => string)[] = [
+  (s) => {
+    kvs[0].go();
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useVirtual(e: TVirtual, k: number): void {
+  const { ofVirtual } = e;
+  const given = fsVirtual[k](e.ofVirtual);
+  show("virtual", ofVirtual, given);
+}
+
+{
+  const start = (): void => {
+    xsVirtual.length = 0;
+    for (const s of ["one", "two"]) {
+      xsVirtual.push({ ofVirtual: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useVirtual(xsVirtual[0], 0);
+  start();
+  for (const { ofVirtual } of xsVirtual) {
+    fsVirtual[0](ofVirtual);
+    show("virtual, a loop", ofVirtual);
+    break;
+  }
+}
+
+// A setter.
+type TSetter = { ofSetter: string; o: string };
+
+const xsSetter: TSetter[] = [];
+
+class KS {
+  set v(n: number) {
+    xsSetter[0].ofSetter = fresh("new");
+  }
+}
+
+const ks = new KS();
+const fsSetter: ((s: string) => string)[] = [
+  (s) => {
+    ks.v = 1;
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useSetter(e: TSetter, k: number): void {
+  const { ofSetter } = e;
+  const given = fsSetter[k](e.ofSetter);
+  show("setter", ofSetter, given);
+}
+
+{
+  const start = (): void => {
+    xsSetter.length = 0;
+    for (const s of ["one", "two"]) {
+      xsSetter.push({ ofSetter: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useSetter(xsSetter[0], 0);
+  start();
+  for (const { ofSetter } of xsSetter) {
+    fsSetter[0](ofSetter);
+    show("setter, a loop", ofSetter);
+    break;
+  }
+}
+
+// A constructor.
+type TCtor = { ofCtor: string; o: string };
+
+const xsCtor: TCtor[] = [];
+
+class KC {
+  constructor() {
+    xsCtor[0].ofCtor = fresh("new");
+  }
+}
+
+const fsCtor: ((s: string) => string)[] = [
+  (s) => {
+    new KC();
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useCtor(e: TCtor, k: number): void {
+  const { ofCtor } = e;
+  const given = fsCtor[k](e.ofCtor);
+  show("ctor", ofCtor, given);
+}
+
+{
+  const start = (): void => {
+    xsCtor.length = 0;
+    for (const s of ["one", "two"]) {
+      xsCtor.push({ ofCtor: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useCtor(xsCtor[0], 0);
+  start();
+  for (const { ofCtor } of xsCtor) {
+    fsCtor[0](ofCtor);
+    show("ctor, a loop", ofCtor);
+    break;
+  }
+}
+
+// The first value of a field.
+type TInit = { ofInit: string; o: string };
+
+const xsInit: TInit[] = [];
+
+function wrI(): number {
+  xsInit[0].ofInit = fresh("new");
+  return 1;
+}
+
+class KF {
+  v = wrI();
+}
+
+const fsInit: ((s: string) => string)[] = [
+  (s) => {
+    new KF();
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useInit(e: TInit, k: number): void {
+  const { ofInit } = e;
+  const given = fsInit[k](e.ofInit);
+  show("init", ofInit, given);
+}
+
+{
+  const start = (): void => {
+    xsInit.length = 0;
+    for (const s of ["one", "two"]) {
+      xsInit.push({ ofInit: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useInit(xsInit[0], 0);
+  start();
+  for (const { ofInit } of xsInit) {
+    fsInit[0](ofInit);
+    show("init, a loop", ofInit);
+    break;
+  }
+}
+
+// A `toString`.
+type THook = { ofHook: string; o: string };
+
+const xsHook: THook[] = [];
+
+class KT {
+  toString(): string {
+    xsHook[0].ofHook = fresh("new");
+    return "k";
+  }
+}
+
+const kt = new KT();
+const fsHook: ((s: string) => string)[] = [
+  (s) => {
+    `${kt}`;
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useHook(e: THook, k: number): void {
+  const { ofHook } = e;
+  const given = fsHook[k](e.ofHook);
+  show("hook", ofHook, given);
+}
+
+{
+  const start = (): void => {
+    xsHook.length = 0;
+    for (const s of ["one", "two"]) {
+      xsHook.push({ ofHook: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useHook(xsHook[0], 0);
+  start();
+  for (const { ofHook } of xsHook) {
+    fsHook[0](ofHook);
+    show("hook, a loop", ofHook);
+    break;
+  }
+}
+
+// A generator.
+type TGenerator = { ofGenerator: string; o: string };
+
+const xsGenerator: TGenerator[] = [];
+
+function* wrY(): Generator<number> {
+  xsGenerator[0].ofGenerator = fresh("new");
+  yield 1;
+}
+
+const fsGenerator: ((s: string) => string)[] = [
+  (s) => {
+    for (const v of wrY()) {
+      v;
+    }
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useGenerator(e: TGenerator, k: number): void {
+  const { ofGenerator } = e;
+  const given = fsGenerator[k](e.ofGenerator);
+  show("generator", ofGenerator, given);
+}
+
+{
+  const start = (): void => {
+    xsGenerator.length = 0;
+    for (const s of ["one", "two"]) {
+      xsGenerator.push({ ofGenerator: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useGenerator(xsGenerator[0], 0);
+  start();
+  for (const { ofGenerator } of xsGenerator) {
+    fsGenerator[0](ofGenerator);
+    show("generator, a loop", ofGenerator);
+    break;
+  }
+}
+
+// An async function.
+type TAsync = { ofAsync: string; o: string };
+
+const xsAsync: TAsync[] = [];
+
+async function wrP(): Promise<void> {
+  xsAsync[0].ofAsync = fresh("new");
+}
+
+const fsAsync: ((s: string) => string)[] = [
+  (s) => {
+    waits.push(wrP());
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useAsync(e: TAsync, k: number): void {
+  const { ofAsync } = e;
+  const given = fsAsync[k](e.ofAsync);
+  show("async", ofAsync, given);
+}
+
+{
+  const start = (): void => {
+    xsAsync.length = 0;
+    for (const s of ["one", "two"]) {
+      xsAsync.push({ ofAsync: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useAsync(xsAsync[0], 0);
+  start();
+  for (const { ofAsync } of xsAsync) {
+    fsAsync[0](ofAsync);
+    show("async, a loop", ofAsync);
+    break;
+  }
+}
+
+// A callback of std.
+type TCallback = { ofCallback: string; o: string };
+
+const xsCallback: TCallback[] = [];
+
+function wrE(n: number): void {
+  xsCallback[0].ofCallback = fresh("new");
+}
+
+const fsCallback: ((s: string) => string)[] = [
+  (s) => {
+    [1].forEach(wrE);
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useCallback(e: TCallback, k: number): void {
+  const { ofCallback } = e;
+  const given = fsCallback[k](e.ofCallback);
+  show("callback", ofCallback, given);
+}
+
+{
+  const start = (): void => {
+    xsCallback.length = 0;
+    for (const s of ["one", "two"]) {
+      xsCallback.push({ ofCallback: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useCallback(xsCallback[0], 0);
+  start();
+  for (const { ofCallback } of xsCallback) {
+    fsCallback[0](ofCallback);
+    show("callback, a loop", ofCallback);
+    break;
+  }
+}
+
+// A swap.
+type TSwap = { ofSwap: string; o: string };
+
+const xsSwap: TSwap[] = [];
+const fsSwap: ((s: string) => string)[] = [
+  (s) => {
+    [xsSwap[0].ofSwap, xsSwap[1].ofSwap] = [xsSwap[1].ofSwap, xsSwap[0].ofSwap];
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useSwap(e: TSwap, k: number): void {
+  const { ofSwap } = e;
+  const given = fsSwap[k](e.ofSwap);
+  show("swap", ofSwap, given);
+}
+
+{
+  const start = (): void => {
+    xsSwap.length = 0;
+    for (const s of ["one", "two"]) {
+      xsSwap.push({ ofSwap: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useSwap(xsSwap[0], 0);
+  start();
+  for (const { ofSwap } of xsSwap) {
+    fsSwap[0](ofSwap);
+    show("swap, a loop", ofSwap);
+    break;
+  }
+}
+
+// The array is emptied.
+type TEmptied = { ofEmptied: string; o: string };
+
+const xsEmptied: TEmptied[] = [];
+const fsEmptied: ((s: string) => string)[] = [
+  (s) => {
+    xsEmptied.length = 0;
+    xsEmptied.push({ ofEmptied: fresh("new"), o: "o" });
+    fill();
+    return s;
+  },
+  (s) => s,
+];
+
+function useEmptied(e: TEmptied, k: number): void {
+  const { ofEmptied } = e;
+  const given = fsEmptied[k](e.ofEmptied);
+  show("emptied", ofEmptied, given);
+}
+
+{
+  const start = (): void => {
+    xsEmptied.length = 0;
+    for (const s of ["one", "two"]) {
+      xsEmptied.push({ ofEmptied: fresh(s), o: "o" });
+    }
+  };
+  start();
+  useEmptied(xsEmptied[0], 0);
+  start();
+  for (const { ofEmptied } of xsEmptied) {
+    fsEmptied[0](ofEmptied);
+    show("emptied, a loop", ofEmptied);
+    break;
+  }
+}
+await Promise.all(waits);

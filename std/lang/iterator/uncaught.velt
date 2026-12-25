@@ -1,0 +1,11 @@
+// velt/lang/iterator (internal): the end of the program at an error a generator can't throw on.
+
+import { uncaught } from "velt/lang/intrinsics";
+
+/**
+ * Reports `e` as uncaught and exits 1 at once, as Node does for an error nothing catches. Needs no
+ * task: a program without async code gets no executor for it.
+ */
+export function endUncaught<E>(e: E): never {
+  uncaught(e);
+}

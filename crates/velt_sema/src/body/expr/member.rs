@@ -153,7 +153,8 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         if matches!(object.kind, ast::ExprKind::Super) {
-            if let Some(h) = self.super_error_message(prop, span) {
+            let read = self.super_error_message(prop, span);
+            if let Some(h) = read.or_else(|| self.super_property(prop, span)) {
                 return h;
             }
         }
@@ -292,6 +293,11 @@ impl FnCx<'_, '_> {
             return h;
         }
         let cast = self.cast_member_read(object, prop, optional, want, span);
+        // `x?.k` where a test found `k` in `x`, which is an object then.
+        let cast = match cast {
+            None if optional => self.known_key_member(object, prop, want, span),
+            cast => cast,
+        };
         if let (true, None) = (optional, &cast) {
             // `a?.b` reads `b` as a test of the path narrowed it (`typeof a?.b === "function"`
             // failed: not the function member).
@@ -435,7 +441,9 @@ impl FnCx<'_, '_> {
             at: At::Index(index),
             optional,
         };
-        if let Some(h) = self.cast_literal_read(read, exp, want, span) {
+        let cast = self.cast_literal_read(read, exp, want, span);
+        if let Some(h) = cast.or_else(|| self.cast_index_read(object, index, optional, want, span))
+        {
             return h;
         }
         if optional {
@@ -449,7 +457,13 @@ impl FnCx<'_, '_> {
                 if want != Want::BorrowMut {
                     s.array_used_in_place(&v);
                 }
-                let v = s.widen_str_literals(v);
+                let mut v = s.widen_str_literals(v);
+                if s.element_asked(span) {
+                    v = match s.chained_element(v, index, span) {
+                        Ok(h) => return h,
+                        Err(v) => v,
+                    };
+                }
                 let exp = s.open_read_type(v.ty, index, exp, span);
                 // The chain's own nothing is an `undefined` too.
                 let undefined = Some(s.cx.ty.undefined());
@@ -467,6 +481,9 @@ impl FnCx<'_, '_> {
         }
         let key = self.key_const_index(object, index);
         let index = key.as_ref().unwrap_or(index);
+        if let Some(h) = self.asked_element(object, index, want, span) {
+            return h;
+        }
         let h = self.process_env_index(object, index, span);
         if let Some(h) =
             h.or_else(|| self.any_as_record_index(object, (index, false), exp, want, span))
@@ -480,6 +497,9 @@ impl FnCx<'_, '_> {
             return h;
         }
         if let Some(h) = self.generic_key_index(object, index, want, span) {
+            return h;
+        }
+        if let Some(h) = self.known_key_index(object, index, want, span) {
             return h;
         }
         let obj = self.receiver_expr(object);

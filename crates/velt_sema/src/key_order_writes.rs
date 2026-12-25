@@ -43,6 +43,13 @@ fn dynamic_writes<'a>(cx: &'a Ctx<'_>) -> Vec<&'a Write> {
 
 /// Notes the types whose objects carry their own order (module docs).
 pub(crate) fn note_dynamic_writes(cx: &mut Ctx) {
+    let found = dynamic_orders(cx);
+    (cx.key_orders).extend(found.iter().map(|&d| (d, OPTIONAL_WRITE.to_vec())));
+    cx.dynamic_orders = found;
+}
+
+/// The types [`note_dynamic_writes`] notes.
+pub(crate) fn dynamic_orders(cx: &mut Ctx) -> Vec<DefId> {
     let dynamic = dynamic_writes(cx);
     // Every type with such a field: the flow says which are held as a dynamic value, also within
     // another object or as what a function gives. It walks the program's bodies, so it is only
@@ -76,10 +83,7 @@ pub(crate) fn note_dynamic_writes(cx: &mut Ctx) {
                 .map(|(&d, _)| d),
         );
     }
-    let notes: Vec<_> = (found.into_iter())
-        .map(|d| (d, OPTIONAL_WRITE.to_vec()))
-        .collect();
-    cx.key_orders.extend(notes);
+    found
 }
 
 /// The types a value converted to `any` may hold, or give: the types converted, and from each

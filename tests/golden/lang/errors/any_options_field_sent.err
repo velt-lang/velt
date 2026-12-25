@@ -1,0 +1,2 @@
+any_options_field_sent.velt:34:7: error: this async closure modifies captured `a`, so it must stay on the task that created it
+any_options_field_sent.velt:42:7: error: this async closure modifies captured `b`, so it must stay on the task that created it

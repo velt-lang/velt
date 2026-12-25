@@ -1,0 +1,21 @@
+re TypeError
+rejected Cannot read properties of undefined (reading 'q')
+false TypeError Cannot read properties of undefined (reading 'b')
+false TypeError Cannot read properties of undefined (reading 'b')
+true Error TypeError
+ok 1TypeError,2TypeError
+both TypeError both Error
+fTypeError
+160
+ctor TypeError x TypeError
+TypeError Cannot read properties of undefined (reading 'b')
+TypeError Cannot read properties of undefined (reading 'b')
+[ 'TypeError', 'end' ]
+kept
+TypeError Cannot read properties of undefined (reading 'b')
+later TypeError
+later TypeError
+rej Cannot read properties of undefined (reading 'b')
+[ '1TypeError', '2TypeError' ]
+TypeError
+again true
