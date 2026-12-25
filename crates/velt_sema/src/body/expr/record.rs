@@ -330,6 +330,7 @@ impl FnCx<'_, '_> {
             return h;
         }
         let obj = self.expr(object, None, Want::Borrow);
+        let obj = self.present_record(obj, "TypeError: Cannot convert undefined or null to object");
         let Some((k, _)) = self.record_args(obj.ty) else {
             if !self.cx.ty.is_bottom(obj.ty) {
                 let tn = self.cx.display(obj.ty);
