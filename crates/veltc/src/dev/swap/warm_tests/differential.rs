@@ -195,6 +195,9 @@ impl Differential {
         self.whole = whole;
         self.literals += usize::from(warm.literals_only);
         self.alone = warm.checked_alone.take();
+        if std::env::var_os("VELT_WARM_SAY").is_some() {
+            eprintln!("checked alone: {:?}", self.alone);
+        }
         // What the next version starts from, as `swap::reload_with` carries it.
         self.lowering = warm.kept_lowering.take();
         self.interfaces = warm.interfaces.take();
