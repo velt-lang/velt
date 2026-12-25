@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use velt_syntax::ast;
 
-use super::file::{CLOSED, CLOSED_BEYOND, SKIPS, SKIPS_BEYOND};
+use super::file::{CLOSED, CLOSED_BEYOND, KEEPS_THIS, NEW, SKIPS, SKIPS_BEYOND};
 use super::{StdKnown, KEY_FOR_TESTS as KEY};
 use crate::script_locals::sema_tests::programs;
 use crate::{CheckOptions, Loads, SEMA_STACK_BUDGET, SEMA_STACK_BYTES};
@@ -39,6 +39,7 @@ export function throwsOne(n: number): number { if (n > 3) { throw new ProbeError
 export function callsOne(n: number): number { return throwsOne(n) + plain(n); }
 export function callsOther(n: number): number { return helperThrows(n) + helperPlain(n); }
 export function recursive(n: number): number { return n < 1 ? throwsOne(n) : recursive(n - 1); }
+export function textOfError(): string { return new ProbeError("n").toString(); }
 export function usesBase(b: Base): number throws ProbeError { return b.step(); }
 export function changes(xs: number[]): void { xs.push(1); }
 export function points(s: string): number { return [...s].length as number; }
@@ -54,6 +55,28 @@ export function holdsPromise(p: Promise<number>[]): number { return p.length as 
 export async function awaits(p: Promise<number>): Promise<number> { return await p; }
 export async function awaitsOwn(): Promise<number> { return await one(); }
 async function one(): Promise<number> { return 1; }
+
+export class Cell<T> { constructor(public held: T) {} }
+export class CellOf<T> extends Cell<T> {}
+export class Counter { at: Cell<number> = new Cell<number>(0); last: CellOf<string>[] = []; }
+export class Queue { due: Cell<() => void>[] = []; }
+export function inField(c: Counter): number { return c.at.held; }
+export function codeInField(q: Queue): number { return q.due.length as number; }
+export function cellOfCode(c: CellOf<() => void>): number { return 1; }
+export function cellOfOwn<T>(c: CellOf<T>): number { return 1; }
+
+export class Kept {
+  constructor(public xs: number[]) { this.put(1); }
+  put(n: number): void { this.xs.push(n); }
+  given(): number[] { return this.xs; }
+  copied(): number[] { return this.given().slice(); }
+  itself(): Kept { return this; }
+}
+export class Listed { constructor() { listed.push(this); } }
+let listed: Listed[] = [];
+export function makes(n: number): number[] { return [n]; }
+export function makesToo(n: number): number[] { return makes(n); }
+export function givesBack(xs: number[]): number[] { return xs; }
 "#;
 
 const OTHER: &str = r#"
@@ -205,6 +228,36 @@ fn says(known: &StdKnown, name: &str) -> (u16, Vec<String>) {
     (record.flags, throws.into_iter().map(short).collect())
 }
 
+/// What the passes over a program's bodies ask of a body the check doesn't have: is what the
+/// function gives a new value, does a method keep its `this` to itself?
+#[test]
+fn the_table_says_what_is_new() {
+    let known = open(table("function main() {}"));
+    let functions = known.functions("std/probe");
+    let of = |name: &str| {
+        let (class, own) = name.split_once('.').unwrap_or(("", name));
+        let from = PROBE.find(&format!("class {class} ")).unwrap_or(0);
+        let at = from + PROBE[from..].find(&format!(" {own}(")).expect(name) + 1;
+        let tag = super::tag(&format!("std/probe::{name}"));
+        let r = known.find(&functions, at as u32, tag, false);
+        let flags = r.unwrap_or_else(|| panic!("no record of {name}")).flags;
+        (flags & NEW != 0, flags & KEEPS_THIS != 0)
+    };
+    for (name, new, keeps) in [
+        ("makes", true, false),
+        ("makesToo", true, false),
+        ("givesBack", false, false),
+        ("Kept.put", true, true),
+        ("Kept.given", false, true),
+        ("Kept.copied", true, true),
+        ("Kept.itself", false, false),
+        ("Kept.constructor", true, false),
+        ("Listed.constructor", false, false),
+    ] {
+        assert_eq!(of(name), (new, keeps), "{name}");
+    }
+}
+
 #[test]
 fn a_function_is_skipped_unless_a_program_could_tell() {
     let known = open(table("function main() {}"));
@@ -232,10 +285,16 @@ fn a_function_is_skipped_unless_a_program_could_tell() {
         // In std, a call through `any` throws nothing but in the modules `any_calls` lists.
         ("throughAny", closed, &[]),
         ("holdsCode", closed, &[]),
+        // A field of a generic class's type parameter holds what the class is given.
+        ("inField", both, &[]),
+        ("codeInField", closed, &[]),
+        ("cellOfCode", closed, &[]),
+        ("cellOfOwn", closed, &[]),
         ("holdsPromise", closed, &[]),
     ] {
         let throws = throws.iter().map(|t| t.to_string()).collect();
-        assert_eq!(says(&known, name), (flags, throws), "{name}");
+        let (found, thrown) = says(&known, name);
+        assert_eq!((found & both, thrown), (flags, throws), "{name}");
     }
 }
 
@@ -344,9 +403,38 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
     ] {
         assert_eq!(skipped(src, &known), all, "{why}");
     }
+    // Nor an error class with nothing of its own to run but a constructor.
+    let import = "import { Base, ProbeError } from \"velt/probe\";\n";
+    let extends = |base: &str, body: &str| {
+        let src = format!("{import}class Mine extends {base} {body}\nfunction main() {{ const xs: Mine[] = []; console.log(xs.length); }}");
+        skipped(&src, &known)
+    };
+    for body in [
+        "{}",
+        "{ message = \"mine\"; }",
+        "{ code = 1; constructor(n: number) { super(\"mine\"); this.code = n; } }",
+    ] {
+        for base in ["Error", "ProbeError"] {
+            let some = extends(base, body);
+            assert!(has(&some, "textOfError"), "{base} {body}: {some:?}");
+        }
+    }
+    for body in [
+        "{ toString(): string { return \"mine\"; } }",
+        "{ toString = (): string => \"mine\"; }",
+    ] {
+        let some = extends("Error", body);
+        assert!(has(&some, "throwsOne"), "{body}: {some:?}");
+        assert!(!has(&some, "textOfError"), "{body}: {some:?}");
+    }
+    // Of another class std may make one itself, with its constructor (`speciesNew`).
+    let some = extends("Base", "{ constructor(n: number) { super(); } }");
+    assert!(
+        has(&some, "throwsOne") && !has(&some, "usesBase"),
+        "{some:?}"
+    );
     // A class of the program that extends one of std's, wherever it is declared: what calls its
     // methods is looked at.
-    let import = "import { Base } from \"velt/probe\";\n";
     let body = "{ step(): number { return 1; } }";
     for (why, src) in [
         (
@@ -360,6 +448,10 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
         (
             "a class expression",
             format!("function main() {{ const Mine = class extends Base {body};\n console.log(new Mine().twice()); }}"),
+        ),
+        (
+            "a field in the place of a method",
+            "class Mine extends Base { step = (): number => 1; }\nfunction main() { console.log(new Mine().twice()); }".to_string(),
         ),
     ] {
         let some = skipped(&format!("{import}{src}"), &known);

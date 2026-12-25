@@ -5,7 +5,7 @@ use velt_common::std_hooks::Construct;
 
 use super::{add_walk, constructs, evaluate, kind_bit, sets, Walk};
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, Callee, DefId, ExprKind as E, Intrinsic as I, TyId, TyKind};
 /// Walk the checked code of live definition `d` into `w`; false if it is not checked yet.
 pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
@@ -16,12 +16,18 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
     }
     let i = d.0 as usize;
     let ty = &cx.ty;
+    w.program = super::program_code(cx, d);
     if let DefInfo::Fn(f) = &cx.info[i] {
         w.async_host |= f.host.is_some() && f.is_async;
         w.host_text |= f.host.as_ref().is_some_and(|h| {
             let text = |t: &hir::HostTy| matches!(t, hir::HostTy::Str | hir::HostTy::Bytes { .. });
             h.params.iter().any(text) || text(&h.ret)
         });
+        // The runtime's declaration, not the executor's own `declare c` of the symbol. Read from
+        // the record: `finalize` makes a declared function's definition only after this walk.
+        w.tasks |= f.kind == FnKind::Extern
+            && f.c.is_none()
+            && velt_common::std_hooks::SCHED_EXTERNS.contains(&f.name.as_str());
     }
     let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
     let noted = &cx.lazy.live.std_noted;
@@ -69,13 +75,6 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
             crate::visit_ref::block(&f.body.block, &mut v);
             true
         }
-        // An extern the executor serves: its definition is made after this walk
-        // (`finalize::build_defs`), so a program that clears a timer and has no async code would
-        // never load the executor (#6742).
-        (None, DefInfo::Fn(f)) if f.c.is_none() && serves(&f.name) => {
-            w.tasks = true;
-            true
-        }
         (None, DefInfo::Fn(_)) => false,
         (_, DefInfo::Global(g)) => {
             if g.state != crate::defs::BodyState::Done {
@@ -102,18 +101,8 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
             }
             true
         }
-        (Some(hir::Def::ExternFn(x)), _) => {
-            // The runtime's declaration, not the executor's own `declare c` of the symbol.
-            w.tasks |= x.c.is_none() && serves(&x.symbol);
-            true
-        }
         _ => true,
     }
-}
-
-/// Is `symbol` an extern of std's whose job the executor in Velt does?
-fn serves(symbol: &str) -> bool {
-    velt_common::std_hooks::SCHED_EXTERNS.contains(&symbol)
 }
 
 /// The walk of a function's body: every expression, but the `then` block of an
@@ -265,6 +254,10 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.targs.extend(targs);
         }
         E::Global(d) | E::Closure(d) => w.refs.push(*d),
+        // It may be a key an object is given ([`super::own_json`]).
+        E::Lit(hir::Lit::Str(s)) if w.program && s == crate::hooks::TO_JSON => {
+            w.std_noted.push(super::OWN_TO_JSON.to_string());
+        }
         E::AdtLit { type_args, .. } | E::Variant { type_args, .. } | E::New { type_args, .. } => {
             w.types.extend(type_args);
             w.targs.extend(type_args);
@@ -304,7 +297,8 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.formats.extend(glued);
         }
         E::Call {
-            callee: Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText)),
+            callee:
+                Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText | I::Uncaught)),
             args,
         } => {
             w.formats.extend(args.iter().map(|a| a.ty));

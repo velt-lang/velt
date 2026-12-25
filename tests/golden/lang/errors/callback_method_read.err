@@ -1,0 +1,6 @@
+callback_method_read.velt:44:23: error: the value of property `run` is a function not written in the literal, and it has the type of method `m1`, which may use `this`, so it is not supported yet
+callback_method_read.velt:48:23: error: the value of property `run` is a function not written in the literal, and it has the type of method `m2`, which may use `this`, so it is not supported yet
+callback_method_read.velt:52:23: error: the value of property `run` is a function not written in the literal, and it has the type of method `m3`, which may use `this`, so it is not supported yet
+callback_method_read.velt:56:23: error: the value of property `run` is a function not written in the literal, and it has the type of method `m5`, which may use `this`, so it is not supported yet
+callback_method_read.velt:60:23: error: the value of property `run` is a function not written in the literal, and it has the type of method `m6`, which may use `this`, so it is not supported yet
+callback_method_read.velt:64:23: error: the value of property `run` is a function not written in the literal, and it has the type of method `m7`, which may use `this`, so it is not supported yet

@@ -61,6 +61,7 @@ use crate::object_views::Why;
 mod built;
 mod call_local;
 mod call_results;
+mod kin;
 mod sees;
 mod verdict;
 mod view_spreads;
@@ -325,7 +326,9 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
-        if !cx.object_impls.views.elements.is_empty() {
+        if !cx.object_impls.views.elements.is_empty()
+            || !crate::element_flow::rows_targets(cx).is_empty()
+        {
             cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
         }
     }
@@ -470,7 +473,16 @@ pub(crate) fn check(cx: &mut Ctx) {
         built: &built.written,
         views: &views,
     };
-    view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses);
+    let told = crate::check_work::of_view_copies(|| {
+        view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses)
+    });
+    for (c, why) in told {
+        match why {
+            Why::Write(w) => report_write(cx, c, w),
+            Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
+            Why::Viewed => {}
+        }
+    }
     if !viewed.is_empty() {
         let done = crate::object_views::convert_to_views(cx, &viewed);
         view_casts.extend(view_spreads::made(cx, &viewed, &done));
@@ -537,7 +549,10 @@ fn moved_copies(
         .filter(|c| c.record && spans.contains(&c.span))
         .map(|c| c.span)
         .collect();
-    let moved = crate::moved_copies::moved_sources(cx, &spans, &records);
+    let held: FxHashSet<(Span, TyId)> = (copies.iter().filter(|c| !c.fresh))
+        .map(|c| (c.span, c.to))
+        .collect();
+    let moved = crate::moved_copies::moved_sources(cx, &spans, &records, &held);
     for (ci, c) in copies.iter_mut().enumerate() {
         if !moved.contains(&(c.span, c.to)) {
             continue;
@@ -701,7 +716,12 @@ fn dynamic_reaches(cx: &mut Ctx, (c, ci): (&Copy, usize), looks: &Dynamic) -> bo
 
 /// Are `a` and `b` one object type, as conversions see it?
 pub(crate) fn related(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
-    a == b || cx.canon(a) == cx.canon(b) || cx.same_layout(a, b) || alike::one_but_throws(cx, a, b)
+    crate::check_work::add_related();
+    a == b
+        || !alike::other_names(cx, a, b)
+            && (cx.canon(a) == cx.canon(b)
+                || cx.same_layout(a, b)
+                || alike::one_but_throws(cx, a, b))
 }
 
 /// The object types a `===` operand of type `t` may be: `t` itself, the payload of `T | null`

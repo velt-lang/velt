@@ -180,11 +180,50 @@ impl Ctx<'_> {
     /// [`check`] reports the definition (`ObjectState::expansive_cut`), so what the walk takes
     /// `d<args>` for is never used.
     pub(crate) fn cut_growing(&mut self, d: DefId, args: &[TyId]) -> bool {
-        let cut = self.ty.args_too_deep(args) && is_expansive(self, d);
+        let cut = self.grows_without_end(d, args);
         if cut {
             self.objects.expansive_cut = Some(d);
         }
         cut
+    }
+
+    /// Is `d<args>` a type a walk that substitutes field types got to by going round an expansive
+    /// definition: are its arguments nested deeper than any program's?
+    pub(crate) fn grows_without_end(&self, d: DefId, args: &[TyId]) -> bool {
+        self.args_too_deep(args) && is_expansive(self, d)
+    }
+
+    /// [`Types::args_too_deep`](crate::types::Types::args_too_deep), with the fields of object
+    /// types and the members of unions, which are definitions of their own: `N<{ x: X }>` in
+    /// `N<X>` grows by one at each step, each without arguments. A type met before is no level: a
+    /// recursive one ends.
+    fn args_too_deep(&self, args: &[TyId]) -> bool {
+        let mut seen: FxHashSet<TyId> = args.iter().copied().collect();
+        let mut level = args.to_vec();
+        for _ in 0..crate::types::MAX_ARG_DEPTH {
+            let mut next = vec![];
+            for t in level {
+                let k = self.ty.kind(t);
+                next.extend(crate::types::children(k));
+                if let TyKind::Adt(d, _) = k {
+                    match &self.info[d.0 as usize] {
+                        DefInfo::Adt(a) if a.kind == crate::hir::AdtKind::Anon => {
+                            next.extend(a.fields.iter().map(|f| f.ty));
+                        }
+                        DefInfo::Enum(e) if e.is_union => {
+                            next.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            next.retain(|t| seen.insert(*t));
+            if next.is_empty() {
+                return false;
+            }
+            level = next;
+        }
+        true
     }
 }
 
