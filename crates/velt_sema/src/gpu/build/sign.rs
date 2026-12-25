@@ -55,7 +55,7 @@ impl Builder<'_, '_> {
             Expr::Var(v) => self.f.signs.get(v).copied().unwrap_or_default(),
             Expr::Len(_) => NotBelow,
             Expr::Vec(_, xs) | Expr::Ints(_, xs) => all(xs),
-            Expr::Part(x, ..) | Expr::Load(_, x) | Expr::Column(x, _) => self.sign(x),
+            Expr::Part(x, ..) | Expr::Load(_, _, x) | Expr::Column(x, _) => self.sign(x),
             Expr::Nth(xs) => self.sign(&xs[0]),
             // A `U32` has no sign, and a whole number above 0 is 1 or more.
             Expr::Convert(Ty::F32 | Ty::Vec(_), x) => match self.expr_ty(x) {

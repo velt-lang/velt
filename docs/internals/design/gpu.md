@@ -173,9 +173,9 @@ export struct GpuType {
   /** The type in the text: `"f32"`, `"i32"`, `"u32"`, `"bool"`, `"vec3<f32>"` or a struct's name. */
   name: string;
   /**
-   * The type it has in a buffer or a struct: `"u32"` for a `bool`, `"velt_vec3f"` for a `Vec3f`,
-   * `"atomic<u32>"` or `"atomic<i32>"` for the elements of an array that several runs add to, else
-   * `name`.
+   * The type it has in a buffer: `"u32"` for a `bool`, `"velt_vec3f"` for a `Vec3f`, `"Body_numbers_…"`
+   * for a struct whose vectors WGSL would lay somewhere else, `"atomic<u32>"` or `"atomic<i32>"` for
+   * the elements of an array that several runs add to, else `name`.
    */
   stored: string;
   /** Of `stored`, in bytes; `stride` from one element of an array to the next. */
@@ -184,6 +184,8 @@ export struct GpuType {
   stride: i64;
   /** An array of it has the same bytes in Velt's memory, so it can be copied as it is. */
   sameInMemory: bool;
+  /** What a struct lacks at its end so that an array holds it as it is ("Vectors and matrices"). */
+  missingBytes: i64;
   /** The fields of a struct or vector; empty for a number. */
   fields: GpuField[];
 }
@@ -204,6 +206,8 @@ export struct GpuBlock {
   size: i64;
   /** What stands between the braces of the block's struct: a line for each member. */
   members: string;
+  /** Writes `value`, that of the parameter `fields[k]`, to its place in `bytes`. */
+  write<T>(bytes: u8[], k: u32, value: T): void;
 }
 ```
 
@@ -373,7 +377,8 @@ which order its turns ran. These are errors, each at its line with what to write
   be split, see below), or of `i` itself;
 - `break` and `return` in it. Loops inside it have theirs;
 - a statement before the loop that isn't a declaration, a second loop beside it, and anything after
-  it. What is declared before it, each run works out for itself;
+  it. What is declared before it, each run works out for itself, so it may write to no array, also not
+  in a function it calls;
 - a loop that doesn't count from 0, by one, to an array's length or a parameter: `i < y.length`,
   `i < n`, or a `const` made of either.
 
@@ -406,6 +411,38 @@ or a plain `=` beside them, each of which shows the order; and `f32`, whose sums
 error suggests whole numbers, `(x * 1024.0) as i32`. With an `@index` the same arrays are atomic, as two
 runs that added to one element would lose one of the two; where the uses don't fit, the function
 stays as it is written, since its author numbers the runs.
+
+**Taking a place.** The value of `counts[k]++` depends on the order of the runs, so it is an error.
+`atomicAdd(xs, i, by)` says by its name that it does: it adds to an element of a `u32[]` and gives the
+number before, as WGSL's function of that name. With `by` 1 no two runs get the same, so each has a place
+in a list of its own:
+
+```ts
+@gpu
+function spawn(born: u32[], out: Particle[], seeds: readonly Seed[]): void {
+  for (let i = 0; i < seeds.length; i++) {
+    const slot = atomicAdd(born, 0, 1);
+    if (slot < out.length) {
+      out[slot] = start(seeds[i]);
+    }
+  }
+}
+```
+
+On the processor the runs come one after another, and it is a plain addition. The list there has the
+same elements in the order of the runs; on the graphics card the order is open. That is the one thing a
+marked function may do whose result differs from that without the mark.
+
+- The array is an atomic one, as for `+=`, and only added to. Anything else done with it is an error, with
+  an `@index` too, as WGSL has no plain use of an atomic number.
+- In a split loop `out[slot]` is the turn's own element where that can be seen: `slot` is a `const`, `by`
+  is 1 and the element of `born` a constant, both written out, only such calls change that element, and
+  `out` is used at places from it only. The error names what is missing. `slot` may be passed to a helper.
+  Such an array has `perRun` 0. With an `@index` the author numbers the runs, and any place may be written.
+- Setting the count to 0 before a run is the library's or the program's, as is comparing `slot` with the
+  length.
+- A function for pixels can't take a number: it may run twice for a pixel, or for one beside it that is
+  never seen. Nor can one without runs.
 
 **`let i = 0` is a `number`**, an `f64`, and the run's number is a `u32`. They mean the same as an
 index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
@@ -546,7 +583,8 @@ sides (`sameInMemory`), and a library copies it as it is. WGSL's own layout agre
 32-bit numbers is aligned to 4, and `array<Body>` has no gaps. A `bool`, which is a byte in Velt and
 has no place in a buffer there, is an error that names the field. `GpuType.name` and `stored` are the
 struct's name in the text, `items` holds it whether or not the function uses the array, and `fields`
-says where each field lies, by its name in Velt.
+says where each field lies, by its name in Velt. A struct with a vector may have a `stored` of its own
+("Vectors and matrices" below).
 
 **As a plain parameter** of the marked function a struct lies in the uniform block ("Values" above).
 
@@ -598,8 +636,9 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
   compiler knows both ("`Math`").
 
 **In the text** a vector is the graphics card's own type, and its operators and methods are its
-operators and functions. In a buffer and in a field of a struct it is its numbers, so `Body[]` and
-`Vec3f[]` have the same bytes on both sides without a gap:
+operators and functions, also in a struct that is a value: a parameter, a result, a `const`. In a
+buffer it is its numbers, so `Body[]` and `Vec3f[]` have the same bytes on both sides without a gap. An
+element is changed over once, where it is read or written, and only the field that is read of `b[i].at`:
 
 ```ts ignore
 struct Body { at: Vec3f; speed: Vec3f; kind: u32 }
@@ -621,9 +660,15 @@ struct velt_vec3f {
   z: f32,
 }
 
-struct Body_fe2vhv {
+struct Body_numbers_q4hcx3 {
   at: velt_vec3f,
   speed: velt_vec3f,
+  kind: u32,
+}
+
+struct Body_7w3ts5 {
+  at: vec3<f32>,
+  speed: vec3<f32>,
   kind: u32,
 }
 
@@ -631,14 +676,22 @@ fn velt_load3(v: velt_vec3f) -> vec3<f32> {
   return vec3<f32>(v.x, v.y, v.z);
 }
 
+fn load_Body_numbers_k12nk0(v: Body_numbers_q4hcx3) -> Body_7w3ts5 {
+  return Body_7w3ts5(velt_load3(v.at), velt_load3(v.speed), v.kind);
+}
+
 fn velt_store3(v: vec3<f32>) -> velt_vec3f {
   return velt_vec3f(v.x, v.y, v.z);
 }
 
+fn store_Body_numbers_t3rb3r(v: Body_7w3ts5) -> Body_numbers_q4hcx3 {
+  return Body_numbers_q4hcx3(velt_store3(v.at), velt_store3(v.speed), v.kind);
+}
+
 fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
-  let b: Body_fe2vhv = step_zk092m_bodies[i];
-  let speed: vec3<f32> = velt_load3(b.speed) + wind * dt;
-  step_zk092m_bodies[i] = Body_fe2vhv(velt_store3(velt_load3(b.at) + speed * dt), velt_store3(speed), b.kind);
+  let b: Body_7w3ts5 = load_Body_numbers_k12nk0(step_zk092m_bodies[i]);
+  let speed: vec3<f32> = b.speed + wind * dt;
+  step_zk092m_bodies[i] = store_Body_numbers_t3rb3r(Body_7w3ts5(b.at + speed * dt, speed, b.kind));
 }
 ```
 
@@ -646,12 +699,19 @@ fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
 8, one of three or four and a `Mat4f` at a multiple of 16, in a struct whose size is a multiple of the
 same, or as an element of an array by itself, but for a `Vec3f`, whose elements have 12 bytes. There it
 is a `vec3<f32>` or `mat4x4<f32>`, read at once; with the numbers of a matrix, each vertex of an object
-would read 16. A struct that holds one so begins at such a multiple itself: where a larger one has it
-at another place, it is a struct of its numbers there (`Item_numbers_…`, `load_Item_…`). The bytes are
-Velt's in every case, which `velt_gpu_check` holds against naga's layout, and nothing of it shows in
-the program.
+would read 16. So a struct has up to three forms in the text:
 
-For a struct that is read often: matrices and `Vec4f`s first, and a size that is a multiple of 16. A
+- `Item_…`, the value, with WGSL's own vectors only. An array holds it as well where all of them lie as
+  Velt's do, and nothing is changed over.
+- `Item_placed_…`, where some do: WGSL's own there, and the numbers of the others. It begins at such a
+  multiple itself.
+- `Item_numbers_…`, where none do, or where a larger struct has it at another place.
+
+`load_Item_…` and `store_Item_…` make one of the other. The bytes in memory are Velt's in every
+case, which `velt_gpu_check` holds against naga's layout, and nothing of it shows in the program.
+
+For a struct that is read often: matrices and `Vec4f`s first, and a size that is a multiple of 16.
+`GpuType.missingBytes` says how many bytes that is short of where nothing else is wrong. A
 loop that read a matrix 16.8 million times took 2.7 to 4.7 times as long with the 16 numbers on an
 NVIDIA card, and the same on an Intel one.
 
@@ -991,9 +1051,9 @@ A pixel that is discarded has to go on where one beside it still needs it for th
 - Constants of the module that are a number, a `bool`, a vector, a matrix, a struct, or an array of
   these, written out: `const PRIMES: readonly u32[] = [2, 3, 5]`, `const TAPS: readonly Tap[] = [{ at:
   vec2f(0, 1), weight: 0.5 }, …]`. An array prints as `const …: array<u32, 3>`, with the numbers of a
-  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. An array that the
-  program writes to, or passes or keeps as a whole, is an error unless it is declared `readonly`: the text
-  has the elements it began with. A constant
+  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. An array that isn't
+  declared `readonly` is an error where the program writes to it, or passes or keeps it as a whole, and always
+  if it holds structs or vectors: the text has the elements it began with. A constant
   or expression that is `NaN` or infinite is an error: WGSL can't write either.
 - A field of a constant object (`GRID.width`, `GRID.cell.size as f32`) and a member of an enum of
   numbers (`Kind.Wall as u32`), printed as the value. The program may do nothing with the object that
@@ -1276,4 +1336,7 @@ These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
 - **An array written pixel by pixel** in a loop over a texture.
-- **Atomics, workgroup memory and barriers.**
+- **Workgroup memory and barriers**, and atomic numbers beyond `+=` and `atomicAdd`: the largest, the
+  smallest, an exchange.
+- **A ring of places**, `out[slot % out.length]`, and a block of several places taken at once, in a split
+  loop: two turns meet where the loop takes more places than the array has.

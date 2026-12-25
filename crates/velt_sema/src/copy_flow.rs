@@ -177,6 +177,7 @@ fn reads_receiver(i: Intrinsic) -> bool {
     matches!(
         i,
         Intrinsic::AnyGet
+            | Intrinsic::AnyAccessor
             | Intrinsic::AnyIndex
             | Intrinsic::AnyHas
             | Intrinsic::AnyKeys

@@ -1,0 +1,77 @@
+// check: no leaks
+// An array or a tuple held as `any` at a type that has its `length` (`xs as { length: number }`,
+// an argument, a name a test narrowed) is that array: a later `push` shows, a write cuts it, and
+// it is the same value. What Node prints.
+interface Len {
+  length: number;
+}
+
+interface Tagged {
+  readonly length: number;
+  tag?: string;
+}
+
+class Row {
+  constructor(public id: number) {}
+}
+
+const xs: any = ["a", "b", "c"];
+const view = xs as Len;
+xs.push("d");
+console.log(view.length, (xs as Tagged).length, (xs as Tagged).tag);
+view.length = 2;
+view.length--;
+console.log(xs.length, xs, view === (xs as Len), (view as any) === xs);
+
+const rows: Row[] = [new Row(1), new Row(2), new Row(3)];
+const cut = rows as unknown as Len;
+cut.length = 1;
+rows.push(new Row(9));
+console.log(rows.length, cut.length, rows[1].id);
+
+function limit(l: Len, n: number): void {
+  if (l.length > n) {
+    l.length = n;
+  }
+}
+
+const names = ["x", "y", "z"];
+limit(names as any, 2);
+console.log(names.join());
+
+const nested: any = { items: [[1, 2], [3]] };
+const inner = nested.items[0] as Len;
+nested.items[0].push(7);
+console.log(inner.length);
+inner.length = 0;
+console.log(JSON.stringify(nested));
+
+function hasLength(x: unknown): x is Len {
+  return typeof x === "object" && x !== null && "length" in x;
+}
+
+const found: unknown = [5, 6];
+
+if (hasLength(found)) {
+  found.length = 1;
+  console.log(found.length, found);
+}
+
+const mixed: any[] = [[1, 2], [1, "x"] as [number, string], { length: 9, q: 1 }];
+console.log(mixed.map((m) => (m as Len).length).join());
+
+class Holder {
+  constructor(public held: Len) {}
+}
+
+const holder = new Holder(xs as Len);
+xs.push("e", "f");
+console.log(holder.held.length, JSON.stringify(holder.held));
+
+async function later(l: Len): Promise<number> {
+  await null;
+  return l.length;
+}
+
+later(xs).then((n) => console.log(n));
+xs.push("g");

@@ -93,6 +93,7 @@ impl FnCx<'_, '_> {
             .cx
             .any
             .map(|d| self.cx.ty.intern(TyKind::Dyn(d.unknown, vec![])));
+        let known = slots.to_vec();
         for (k, slot) in slots.iter_mut().enumerate() {
             if in_signature || slot.is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
                 continue;
@@ -108,6 +109,16 @@ impl FnCx<'_, '_> {
                 }
             }
             if !inside {
+                continue;
+            }
+            // Values of it come from a parameter's own default (`key: (x: T) => K = (x) => x as
+            // unknown as K`).
+            let made = c.params.iter().find(|p| {
+                self.cx.sigq.defaulted_params.contains(&p.span)
+                    && nested_member_only(self.cx, p.ty, k as u32) == Some(true)
+            });
+            if let Some(p) = made {
+                *slot = self.nothing_inferred(c, k, &known, p.span);
                 continue;
             }
             let constrained = c.constraints.get(k).copied().flatten().is_some();

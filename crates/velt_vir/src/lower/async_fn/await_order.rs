@@ -3,9 +3,13 @@
 //! The word only becomes non-0 through the executor's jobs below: a started promise's first run,
 //! a `then` callback or `queueMicrotask` (`velt_sched_microtask`), a `resolve` called later
 //! (`velt_sched_latch_open`), and the combinators that run or detach their losers. A program that
-//! does none of them can never observe a step, so `lower_program` lowers it once more without
-//! any step code: `await`-only code compiles exactly as it did before the steps.
+//! does none of them can never observe a step, so `lower_program` lowers it without any step code:
+//! `await`-only code compiles exactly as it did before the steps. It leaves them out from the
+//! first pass on that follows one in which nothing observed them (`Cx::steps_unobserved`), checks
+//! that with the complete program, and lowers it once more, with the steps, where a later pass
+//! brought an observer. A program without such a pass is lowered once more without them.
 
+use super::super::Cx;
 use crate::vir;
 
 /// The executor's jobs through which a program can make a task's await word non-0, as lowering
@@ -45,6 +49,21 @@ pub(crate) const INLINE_ALL: &str = "inline Promise.all";
 /// child has started. That `await` is of the function holding the join, and it takes a step
 /// behind the child's, so the entry keeps its steps beside one (`entry_takes_no_steps`).
 pub(crate) const INLINE_ALL_AWAITS: &str = "inline Promise.all with an await";
+
+impl Cx<'_> {
+    /// Does the pass so far do one of [`OBSERVERS`]' jobs, or declare an extern that does?
+    pub(in crate::lower) fn observes_steps(&self) -> bool {
+        !self.sched_observers.is_empty()
+            || (OBSERVERS.iter()).any(|s| self.extern_map.contains_key(*s))
+    }
+
+    /// Has the pass taken `await` steps that nothing of it observes? Known before the counted
+    /// types are complete: which of the jobs a program does is in its source, not in how its
+    /// values are held. The pass that completes them checks it all the same (`observes_steps`).
+    pub(in crate::lower) fn steps_unobserved(&self) -> bool {
+        self.sched_steps && !self.observes_steps()
+    }
+}
 
 /// Does `p` take `await` steps that nothing in it can observe? The step and the observers are
 /// the executor's hooks: `sched` says whether the program takes the steps, and whether it calls

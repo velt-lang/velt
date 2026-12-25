@@ -156,6 +156,9 @@ impl Builder<'_, '_> {
         if let Some(v) = self.texture_call(d, args) {
             return v.map(Made::Value);
         }
+        if let Some(v) = self.atomic_add(d, args, e.span) {
+            return v.map(Made::Value);
+        }
         if let Some(v) = self.vector_call(d, args, e.span) {
             return v.map(Made::Value);
         }
@@ -372,7 +375,7 @@ impl Builder<'_, '_> {
                 [x] => return self.expr(x),
                 _ => return Err(Reported),
             },
-            I::ArrayPush | I::ArrayPop | I::ArrayRemove | I::ArrayTruncate => {
+            I::ArrayPush | I::ArrayPop | I::ArrayRemove | I::ArrayTake | I::ArrayTruncate => {
                 return Err(self.refuse_with("changes an array's length", e.span, |d| {
                     d.with_note("an array has the length there that it came with")
                 }))

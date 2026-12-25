@@ -38,7 +38,7 @@ impl FnCx<'_, '_> {
         self.note_cast_fault();
         self.rethrow_spans.insert(at);
         if let Some(&t) = self.rethrow_types.get(&at) {
-            return Some(t);
+            return Some(t).filter(|t| *t != self.cx.ty.never);
         }
         let te = self.type_error_ty();
         let mut errors = self.cx.error_members(t);
