@@ -1,0 +1,69 @@
+// A function that a constant or a member holds, given in a module's constant where a method or a
+// property returns a union of its result and more: refused there, while it worked in a function.
+interface Options {
+  handler(a: { x: number }): string | Promise<string>;
+}
+interface Named {
+  text: (n: number) => string | number | null;
+}
+
+const api = {
+  load: async (a: { x: number }): Promise<string> => `load ${a.x}`,
+  now: (a: { x: number }): string => `now ${a.x}`,
+  deep: { text: (n: number): string => "t".repeat(n) },
+};
+const lone = async (a: { x: number }): Promise<string> => `lone ${a.x}`;
+async function declared(a: { x: number }): Promise<string> {
+  return `declared ${a.x}`;
+}
+class Svc {
+  static get(a: { x: number }): string {
+    return `static ${a.x}`;
+  }
+  static held = (a: { x: number }): string => `held ${a.x}`;
+  static own: Options = { handler: Svc.held };
+  kept: Options = { handler: Svc.held };
+}
+
+const all: Options[] = [
+  { handler: api.load },
+  { handler: api.now },
+  { handler: lone },
+  { handler: declared },
+  { handler: Svc.get },
+  { handler: Svc.held },
+  Svc.own,
+  new Svc().kept,
+  { handler: () => "arrow" },
+];
+const named: Named = { text: api.deep.text };
+const size = (n: number): number => n * 2;
+const sized: Named = { text: size };
+
+// The function is the one there was when the constant was made.
+const before = api.now;
+const kept: Options = { handler: api.now };
+api.now = () => "replaced";
+
+// A getter on the way runs once.
+let gets = 0;
+const lazy = {
+  get inner() {
+    gets++;
+    return { load: (a: { x: number }): string => `lazy ${a.x}` };
+  },
+  get load() {
+    gets += 10;
+    return (a: { x: number }): string => `got ${a.x}`;
+  },
+};
+const got: Options[] = [{ handler: lazy.load }, { handler: lazy.inner.load }];
+
+async function main(): Promise<void> {
+  console.log(gets, await got[0].handler({ x: 1 }), await got[1].handler({ x: 2 }), gets);
+  for (const o of all) {
+    console.log(await o.handler({ x: 1 }));
+  }
+  console.log(named.text(3), sized.text(4), await kept.handler({ x: 2 }), before({ x: 3 }));
+}
+void main();
