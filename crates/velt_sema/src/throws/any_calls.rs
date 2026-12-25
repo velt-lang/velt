@@ -1,6 +1,7 @@
 //! Errors of functions called through `any` (#1938, #2353; hir_encodings.md "Member reads and
 //! calls"). A call through `any` (`AnyApply`, `AnyApplyThis`, `AnyCall`) runs whatever function the value holds,
-//! which may throw, as in JavaScript. Sema can't tell which, so in a program that converts to
+//! which may throw, as in JavaScript. A read (`AnyGet`) runs a getter, which may too: counted in a
+//! program with a getter that may throw ([`FnCx::count_any_read`]). Sema can't tell which, so in a program that converts to
 //! `any` a value holding a function that throws (a function value, a closure, a method or
 //! accessor of a class or object, in the value itself or in its fields, elements and options),
 //! every such call in a user module throws `any` ([`FnCx::any_call_op`], a
@@ -120,6 +121,12 @@ impl FnCx<'_, '_> {
         ty: TyId,
         span: Span,
     ) -> hir::Expr {
+        self.count_any_call(i, &args, span);
+        self.any_op(i, args, ty, span)
+    }
+
+    /// Operation `i` through an `any` throws `any`, where it does ([`Self::any_call_op`]).
+    pub(super) fn count_any_call(&mut self, i: hir::Intrinsic, args: &[hir::Expr], span: Span) {
         let user = !self.cx.scopes[self.module].is_std;
         let path = self.cx.modules[self.module].path.as_str();
         if user || ANY_CALL_MODULES.contains(&path) {
@@ -162,7 +169,6 @@ impl FnCx<'_, '_> {
                 self.note_any_off();
             }
         }
-        self.any_op(i, args, ty, span)
     }
 
     /// Do the errors of calls through `any` stay in what is being checked: a closure whose function
