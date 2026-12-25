@@ -8,6 +8,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::converted_params::take_from;
 use super::setters::synth;
 use crate::body::{FnCx, Frame, Want};
 use crate::ctx::Ctx;
@@ -27,9 +28,9 @@ pub(crate) struct ConvertedResult {
 }
 
 /// Converts the results of the entries that wait for it (`Ctx::converted_results`), or reports
-/// the signature that doesn't fit.
-pub(crate) fn build(cx: &mut Ctx) {
-    for r in std::mem::take(&mut cx.converted_results) {
+/// the signature that doesn't fit; of the entries from definition `from` on, the others still wait.
+pub(crate) fn build(cx: &mut Ctx, from: u32) {
+    for r in take_from(&mut cx.converted_results, from, |r| r.entry) {
         let ConvertedResult {
             entry,
             method,
