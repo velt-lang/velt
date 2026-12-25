@@ -123,6 +123,7 @@ pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
+mod meet_narrowing;
 pub(crate) mod moved_const;
 mod moved_elements;
 mod must_return;
@@ -174,6 +175,7 @@ pub(crate) use unsafe_code::unsafe_fn;
 mod untyped_let;
 pub(crate) mod using;
 mod void_local;
+mod want;
 mod written_type;
 mod yield_infer;
 
@@ -198,21 +200,7 @@ pub(crate) use once_errors::{field_defaults, field_init_type};
 pub(crate) use pattern_defaults::{REST_SYMBOLS, UNDEFINED_OR};
 pub(crate) use promise_state::{holds_promise_by_value, promise_in_state};
 pub(crate) use scopes::{Adopted, CaptureCx, Excluded, Scope, ADOPT_LABEL};
-
-/// What the consumer of an expression's value does with it (only matters for non-Copy types).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Want {
-    Move,
-    Borrow,
-    BorrowMut,
-}
-
-/// What an `undefined` would be given for (`FnCx::optional_slots`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OptionalSlot {
-    Param,
-    Field,
-}
+pub(crate) use want::{OptionalSlot, Want};
 
 pub(crate) struct FnCx<'a, 'm> {
     pub cx: &'a mut Ctx<'m>,
@@ -788,18 +776,5 @@ impl<'a, 'm> FnCx<'a, 'm> {
             printed_arg: None,
             tested_nullish: None,
         }
-    }
-
-    pub fn mk(&self, kind: hir::ExprKind, ty: TyId, span: Span) -> hir::Expr {
-        hir::Expr { kind, ty, span }
-    }
-
-    /// Error-typed placeholder expression.
-    pub fn error_expr(&self, span: Span) -> hir::Expr {
-        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.error, span)
-    }
-
-    pub fn unit_expr(&self, span: Span) -> hir::Expr {
-        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.unit, span)
     }
 }
