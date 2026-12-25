@@ -194,7 +194,7 @@ impl FnCx<'_, '_> {
             declared = self.cx.join_errors(declared, Some(e));
         }
         let iface = self.iterator_iface(t, e, is_async)?;
-        Some(self.gen_closure(d, (iface, t), declared, false, span))
+        Some(self.gen_closure(d, (iface, t), None, declared, false, span))
     }
 
     /// The type of the values generator `d`, written without a result type, yields: found by a
