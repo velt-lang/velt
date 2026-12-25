@@ -287,6 +287,36 @@ fn decoded_by_a_build(src: &str) -> (usize, usize, String) {
 /// with one of those passes reading every definition's record again.
 const BUILD_DECODES_AT_MOST_PERCENT: usize = 28;
 
+/// A program that views, casts or proxies objects held as `any` asks about the object literals, the
+/// interfaces and the writes it has, not all of std's: each of these read every definition, in every
+/// round of the check.
+#[test]
+fn a_program_with_dynamic_objects_reads_no_more_of_std_than_it_has() {
+    for (name, src) in [
+        (
+            "void_field_any_read",
+            "type Named<R> = { name: string } & { ref: R };\n\
+             function make<R = void>(name: string): Named<R> { return { name, ref: null as any }; }\n\
+             const a: any = make(\"card\");\n\
+             console.log(a.name);\n",
+        ),
+        (
+            "record_shaped_in_keyed",
+            include_str!("../../../tests/golden/lang/record_shaped_in_keyed.velt"),
+        ),
+    ] {
+        let (decoded, held, said) = decoded_by_a_build(src);
+        assert!(
+            decoded * 100 <= held * DYNAMIC_DECODES_AT_MOST_PERCENT,
+            "{name}: {decoded} of {held}\n{said}"
+        );
+    }
+}
+
+/// The bound for the test above: the programs decode 13% and 10%, and 25% or more with one of those
+/// passes reading every definition.
+const DYNAMIC_DECODES_AT_MOST_PERCENT: usize = 18;
+
 /// How many of the entries std's unit holds a check decoded, and how many there are, as
 /// `VELT_UNITS_DECODE_TRACE=count` says.
 fn decoded_of(said: &str) -> (usize, usize) {
@@ -332,7 +362,8 @@ fn the_checks_of_locks_tasks_and_classes_read_only_the_std_code_the_program_has(
     );
 }
 
-/// The bound for the test above.
+/// The bound for the test above: the programs decode 13% and 10%, and 25% or more with one of those
+/// passes reading every definition.
 const MORE_FOR_THE_CHECKS: usize = 3_000;
 
 /// The bound for the first test above, in eighths of the entries the unit's tables hold: this program
