@@ -86,3 +86,67 @@ fn a_rewrite_hands_on_the_tree_it_made_before() {
     let alone = rewrite().expect("one is rewritten");
     assert!(!Arc::ptr_eq(&alone[0].ast, &first[0].ast));
 }
+
+/// So does the overloads' rewrite, of a module with overloads, one that imports them and one whose
+/// method overrides one of another module's, while what it is told of the others is the same.
+#[test]
+fn the_overloads_rewrite_hands_on_the_trees_it_made_before() {
+    let lib = "export function f(a: number): number; export function f(a: string): string;
+export function f(a: any): any { return a; }
+export class Base { at(a: number): number; at(a: string): string; at(a: any): any { return a; } }";
+    let sub = "import { Base } from \"./m0\";
+export class Sub extends Base {
+  override at(a: number): number; override at(a: string): string; override at(a: any): any { return a; }
+}";
+    let user = "import { f } from \"./m0\"; const x = f(1);";
+    let imports = |mut m: SourceModule| {
+        m.imports = vec![("./m0".to_string(), "m0".to_string())].into();
+        m
+    };
+    let mut modules = vec![
+        module(0, lib),
+        imports(module(1, sub)),
+        imports(module(2, user)),
+        module(3, "let c = 1;"),
+    ];
+    let mut scans = Scans::default();
+    let mut rewrite = |modules: &[SourceModule]| {
+        let made = with(&mut scans, || crate::overloads::rewrite(modules));
+        let made = made.expect("it has overloads").modules;
+        let fresh = crate::overloads::rewrite(modules)
+            .expect("the same")
+            .modules;
+        for (a, b) in made.iter().zip(&fresh) {
+            assert_eq!(format!("{:?}", a.ast), format!("{:?}", b.ast));
+        }
+        made
+    };
+    let same = |a: &[SourceModule], b: &[SourceModule]| -> Vec<bool> {
+        (a.iter().zip(b))
+            .map(|(a, b)| Arc::ptr_eq(&a.ast, &b.ast))
+            .collect()
+    };
+    let first = rewrite(&modules);
+    assert_eq!(same(&first, &rewrite(&modules)), [true; 4]);
+    // An edit of another module, and one of a body of the module with the overloads.
+    modules[3] = module(3, "let c = 2;");
+    assert_eq!(same(&first, &rewrite(&modules)), [true, true, true, false]);
+    modules[0] = module(0, &lib.replace("return a;", "return (a);"));
+    assert_eq!(same(&first, &rewrite(&modules)), [false, true, true, false]);
+    // One signature more: whoever imports or overrides them is told another number.
+    let more = "export function f(a: boolean): boolean; export function f(a: number)";
+    modules[0] = module(0, &lib.replacen("export function f(a: number)", more, 1));
+    assert_eq!(
+        same(&first, &rewrite(&modules)),
+        [false, true, false, false]
+    );
+    let less = lib.replace(
+        "at(a: number): number; at(a: string): string; at(a: any)",
+        "at(a: any)",
+    );
+    modules[0] = module(0, &less);
+    // (The importer is told of two signatures again: only the last reload's answers are kept.)
+    let before = rewrite(&modules);
+    assert_eq!(same(&first, &before), [false; 4]);
+    assert_eq!(same(&before, &rewrite(&modules)), [true; 4]);
+}
