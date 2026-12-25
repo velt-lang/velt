@@ -1,0 +1,4 @@
+// An error nothing catches is printed with its keys in the order they were added.
+type Failure = { code?: number; text?: string; at?: number };
+const f: Failure = { ...({ at: 1 } as Failure), ...({ text: "t", code: 3 } as Failure) };
+throw f;

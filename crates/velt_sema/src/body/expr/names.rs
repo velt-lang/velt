@@ -238,7 +238,9 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(e.ty).is_some() && self.cx.class_of(target).is_none() {
             // `typeof x === "number"` on an `any`: the value it holds, checked (crate::any).
             let share = self.share_if_place(e);
-            return self.intrinsic(hir::Intrinsic::AnyTo, vec![share], target, span);
+            let h = self.intrinsic(hir::Intrinsic::AnyTo, vec![share], target, span);
+            self.note_list_view(&h);
+            return h;
         }
         self.mk(H::Downcast(Box::new(e)), target, span)
     }

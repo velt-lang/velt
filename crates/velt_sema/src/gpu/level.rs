@@ -249,6 +249,10 @@ impl Look<'_> {
                 }
             }
             Expr::Call(f, xs) => self.call(*f, xs, cond),
+            Expr::AtomicAdd(_, xs) => {
+                self.list(&xs[..], cond);
+                Depends::differs()
+            }
         }
     }
 
