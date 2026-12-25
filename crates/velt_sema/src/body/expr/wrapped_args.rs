@@ -31,7 +31,7 @@ impl FnCx<'_, '_> {
         (span, exp): (Span, Option<TyId>),
         check: impl Fn(&mut Self, &mut Vec<Option<TyId>>) -> Vec<hir::Expr>,
     ) -> Vec<hir::Expr> {
-        self.wrapper_errors(c, slots, span);
+        self.wrapper_errors(c, slots);
         // An argument that is a `T` itself converts without a frame.
         let own = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Param(_));
         if !self.frameless()
@@ -47,7 +47,7 @@ impl FnCx<'_, '_> {
         }
         let (first, frames) = (Mark::here(self.cx), self.trial_frames());
         let checked = check(self, slots);
-        if !self.wrapper_errors(c, slots, span) {
+        if !self.wrapper_errors(c, slots) {
             return checked;
         }
         first.rollback(self.cx);

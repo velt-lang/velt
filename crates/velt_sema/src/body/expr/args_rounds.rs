@@ -1,7 +1,6 @@
 //! The rounds a call's arguments are checked in (`super::args`): typed ones first, then literals
 //! that take a type from the context, then arrows, each binding type parameters for the next.
 
-use velt_common::Span;
 use velt_syntax::ast;
 
 use super::args::{as_arrow, want_of, Callable};
@@ -19,7 +18,7 @@ impl FnCx<'_, '_> {
     /// argument is checked takes its type from `context` (inferred from the expected result).
     pub(super) fn args_in_rounds(
         &mut self,
-        (c, call): (&Callable, Span),
+        c: &Callable,
         slots: &mut [Option<TyId>],
         context: &[Option<TyId>],
         args: &[ast::Expr],
@@ -61,7 +60,7 @@ impl FnCx<'_, '_> {
             // `twice(f, (f, n) => f(n))`, `on(f, { call: (f) => f(1) })`: the arrow's `f` has the
             // wrapper's errors too.
             if takes_wrapped(&args[i]) {
-                self.wrapper_errors(c, &mut known, call);
+                self.wrapper_errors(c, &mut known);
             }
             // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
             // already fixed by an earlier key: this one adds to it (`"x" | "y"`), as in TS.
