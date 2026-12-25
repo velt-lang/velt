@@ -528,8 +528,9 @@ impl FnCx<'_, '_> {
         } else {
             let mut l = l;
             self.force_move(&mut l);
-            let missing = self.only_missing(&l);
+            let missing = self.only_missing(&l) && !self.holds_group(&l);
             let t = self.new_local("<operand>", lty, false, lspan, LocalKind::Temp);
+            let l = self.group_temp(t, l, &mut stmts);
             self.note_std_ints(t, &l);
             if missing {
                 (self.f.index_reads).insert(t, vec![super::index_locals::Held::ALWAYS]);

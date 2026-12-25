@@ -186,6 +186,8 @@ fn checked<T: Send>(
                 run: &none,
                 kept: &kept,
                 prebuilt: None,
+                entries: None,
+                entry_facts: None,
                 known,
                 same: None,
             });
@@ -669,6 +671,8 @@ fn demanded(src: &str, known: &StdKnown, same: bool) -> Vec<String> {
         prebuilt: None,
         known: Some(known),
         same: Some(&same),
+        entries: None,
+        entry_facts: None,
     };
     let opts = CheckOptions {
         check_only: true,
