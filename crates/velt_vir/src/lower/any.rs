@@ -26,6 +26,7 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::glue::{Glue, VtableKey};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
+use super::operand::proj;
 use super::{cint, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -778,16 +779,12 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(bad_bb);
+        // A generator of another error type (any_generator.rs).
+        self.any_to_generator(p, ty, &out, done);
         self.any_string_fill(p, from, ty, &out, done);
         // Every other way the value converts, or the `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
         Operand::Copy(out)
     }
-}
-
-fn proj(p: &Place, pr: Proj) -> Place {
-    let mut p = p.clone();
-    p.proj.push(pr);
-    p
 }

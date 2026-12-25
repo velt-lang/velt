@@ -221,6 +221,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::AsyncCloseStart(def, targs) => Self::build_close_start(cx, *def, targs),
             Work::GenThrow(def, targs) => Self::build_gen_throw(cx, *def, targs),
             Work::GenReturn(def, targs) => Self::build_gen_return(cx, *def, targs),
+            Work::GenError(def, targs) => Self::build_gen_error(cx, *def, targs),
             Work::ValuePoll(def, targs) => Self::build_value_poll(cx, *def, targs),
             Work::ValueDrop(def, targs) => Self::build_value_drop(cx, *def, targs),
             Work::AllPoll(t) => Self::build_all_poll(cx, *t),
@@ -750,7 +751,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn out_place(&mut self) -> Place {
         let out = self.out_ptr.unwrap_or_else(|| ice("no out pointer"));
         let ret = self.ret_ty.unwrap_or_else(|| ice("ret"));
-        match self.throws {
+        match self.out_error() {
             Some(e) => {
                 let r = self.cx.intern(TyKind::Result(ret, e));
                 let rv = self.cx.ty(r);

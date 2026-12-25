@@ -151,6 +151,7 @@ impl<'m> Ctx<'m> {
             global_props: Default::default(),
             global_cycles: 0,
             fn_value_depth: 0,
+            any_generator_casts: false,
             cast_range: None,
             thread_local_uses: Vec::new(),
             typing_globals: Vec::new(),

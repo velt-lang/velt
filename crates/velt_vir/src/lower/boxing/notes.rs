@@ -177,14 +177,20 @@ impl Cx<'_> {
         self.facts.instances_asked.insert(d);
     }
 
-    /// Fill `Boxing::class_instances` from the tables this pass built.
+    /// Fill `Boxing::class_instances` from the tables this pass built: of a generator class, the
+    /// `any` tables only (any_generator.rs `held_generators`), as one made as an interface value
+    /// is held by no `any`.
     pub(super) fn close_class_instances(&mut self, next: &mut super::Boxing) {
         if self.facts.instances_asked.is_empty() {
             return;
         }
         let asked = &self.facts.instances_asked;
-        let built = (self.facts.vtable_types.iter().copied())
-            .filter(|&t| matches!(self.raw_kind(t), TyKind::Adt(d, _) if asked.contains(d)));
+        let built = (self.facts.vtable_types.iter().copied()).filter(|t| match self.raw_kind(*t) {
+            TyKind::Adt(d, _) if asked.contains(d) => {
+                !self.is_generator(*d) || self.facts.dyn_types.contains(t)
+            }
+            _ => false,
+        });
         next.class_instances.extend(built);
     }
 

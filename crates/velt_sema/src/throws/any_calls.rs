@@ -604,6 +604,15 @@ fn holds(cx: &mut Ctx, held: &[TyId], now: bool, what: Holds) -> bool {
                 work.extend(args.iter().map(|&a| (a, n)));
                 continue;
             }
+            // An async generator, in a program that takes one out of an `any`: its `next()`
+            // rejects with what its body throws (`Ctx::seed_any_generators`).
+            TyKind::Adt(d, args) if cx.casts_async_generators(*d) => {
+                if known_throwing(cx, args.get(1).copied(), now) {
+                    return true;
+                }
+                work.extend(args.iter().map(|&a| (a, n)));
+                continue;
+            }
             // An iterator helper runs the program's callbacks, which throw its `E` (#6787).
             TyKind::Adt(d, args) if cx.prelude_adt(HELPER) == Some(*d) => {
                 if !rejecting && known_throwing(cx, args.get(1).copied(), now) {
