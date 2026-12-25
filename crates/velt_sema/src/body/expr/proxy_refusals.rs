@@ -81,9 +81,6 @@ impl FnCx<'_, '_> {
         if leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here()) {
             return;
         }
-        if self.cx.fn_sites.seeds.view_refusals_off {
-            return;
-        }
         if !self.may_view_record(t) {
             self.cx.fn_sites.uncounted_views = true;
             return;
@@ -165,7 +162,7 @@ impl Ctx<'_> {
         let sites = &self.fn_sites;
         if sites.uncounted_views
             && !sites.seeds.record_views
-            && !sites.seeds.view_refusals_off
+            && !sites.seeds.proxy_fields_off
             && crate::body::lazy_std::makes_record_views(self)
         {
             self.fn_sites.find_record_views();

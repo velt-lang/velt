@@ -98,8 +98,6 @@ pub(crate) struct FnTypeSeeds {
     /// A typed proxy's field reads throw nothing, their trap's error ending the process as
     /// uncaught (`Ctx::without_proxy_fields`).
     pub(crate) proxy_fields_off: bool,
-    /// Nor does a write its object may refuse (`Ctx::without_view_refusals`).
-    pub(crate) view_refusals_off: bool,
     /// The functions (by declaration span) whose typed proxy field reads throw nothing: each
     /// was refused as a value where a function type allows no throw (`Ctx::without_proxy_fields`).
     pub(crate) proxy_fields_off_in: FxHashSet<Span>,
