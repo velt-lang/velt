@@ -103,7 +103,7 @@ fn edit_module(l: &mut Loaded, module: &str, edit: impl FnOnce(&str) -> String) 
     let (ast, diags) = velt_syntax::parse_file(id, &src);
     assert!(diags.is_empty(), "the edit of `{module}` does not parse");
     l.modules[m].file = id;
-    l.modules[m].ast = ast;
+    l.modules[m].ast = ast.into();
 }
 
 /// The type arguments a generic union's payloads are read under: its payload `Param(i)` is

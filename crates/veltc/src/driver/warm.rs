@@ -160,7 +160,7 @@ fn warm_inner(
         let edited = named;
         let again: Vec<_> = (loaded.modules.iter().enumerate())
             .filter(|(_, m)| edited_files.contains(&m.file))
-            .map(|(i, m)| (i, &m.ast))
+            .map(|(i, m)| (i, &*m.ast))
             .collect();
         if !crate::native::trust_holds(&again, &loaded.modules, &sess.sm, opts.packages.as_ref()) {
             sess.warm_refused = Some(UNSAFE_CODE.into());
