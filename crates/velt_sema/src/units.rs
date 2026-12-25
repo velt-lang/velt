@@ -470,6 +470,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.module_slots.clear();
     codec::unit::clear_memos(cx);
     (cx.made, cx.checked) = Default::default();
+    // The unit has them in `Ctx::key_orders`.
+    debug_assert!(cx.rec.type_orders.is_empty());
     cx.freeze_defs();
     cx.unit_base = cx.defs.len() as u32;
 }
