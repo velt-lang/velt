@@ -36,7 +36,7 @@ use crate::generated::Slots;
 use crate::hir::DefId;
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
-use crate::kept_literals::{self, Reloaded, Versions};
+use crate::kept_literals::{self, Reloaded, Version, Versions};
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
     code_at, find_code, others_stay, same_nested_items, same_signature, same_source, signature,
@@ -582,7 +582,7 @@ impl KeptCheck {
     ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
         match self.reload_as(modules, root, edited, opts, false)? {
             Reloaded::Program(p, diags) => Ok((p, diags)),
-            Reloaded::Literals(_) => Err("ICE: literals not asked for".into()),
+            Reloaded::Literals(..) => Err("ICE: literals not asked for".into()),
         }
     }
 
@@ -619,6 +619,7 @@ impl KeptCheck {
         if self.owned.ctx.for_reload.rounds_warned {
             return Err("a warning of the whole check".into());
         }
+        let kept_said = &self.owned.ctx.diags;
         let finished = (self.owned.finished.as_ref()).map(|(c, p)| (&***c, &**p));
         let shared = Shared(
             before,
@@ -628,9 +629,7 @@ impl KeptCheck {
             self.cx(),
             finished,
         );
-        // The bodies the last version's edits left. A check that warns gives its warnings again.
         let last = self.versions.borrow().last.clone();
-        let quiet = self.owned.ctx.diags.is_empty();
         self.versions.borrow_mut().next = None;
         let (mut out, next) = crate::generating::on_sema_thread(|_| {
             let &Shared(kept, modules, assumed, copies, final_cx, finished) = shared.get();
@@ -745,12 +744,14 @@ impl KeptCheck {
             })?;
             crate::timings::record("kept: bodies again", again.elapsed());
             let next = kept_literals::bodies(&cx, ids.iter().copied());
-            if let (true, Some(last), Some(next)) = (literals && quiet, &last, &next) {
-                if cx.diags.len() == from {
-                    if let Some(edit) = Versions::edit(kept, &cx, last, next) {
+            if let (true, Some(last), Some(next)) = (literals, &last, &next) {
+                let said = last.said.as_ref().unwrap_or(kept_said);
+                if cx.diags.len() == from && !kept_literals::said_in(said, &were) {
+                    if let Some(edit) = Versions::edit(kept, &cx, &last.bodies, next) {
                         crate::timings::finish();
                         copies.drop_later(cx);
-                        return Ok((Reloaded::Literals(edit), Some(next.clone())));
+                        let next = Version::of(next.clone(), said);
+                        return Ok((Reloaded::Literals(edit, said.clone()), Some(next)));
                     }
                 }
             }
@@ -784,14 +785,14 @@ impl KeptCheck {
                         eprintln!("unit: served");
                         crate::timings::finish();
                         copies.drop_later(cx);
-                        let next = next.filter(|_| diags.is_empty());
+                        let next = next.map(|bodies| Version::of(bodies, &diags));
                         return Ok((Reloaded::Program(Box::new(p), diags), next));
                     }
                     Err(why) => eprintln!("unit: refused: {why}"),
                 }
             }
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
-            let next = next.filter(|_| diags.is_empty());
+            let next = next.map(|bodies| Version::of(bodies, &diags));
             Ok((Reloaded::Program(program, diags), next))
         })?;
         self.versions.borrow_mut().next = next;
@@ -898,8 +899,6 @@ fn finish(
 ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
     let r = crate::kept_reload::reanalyze(cx, opts, from, assumed);
     crate::timings::finish();
-    match r {
-        Ok((program, diags)) => Ok((Box::new(program), diags)),
-        Err(why) => Err(format!("the cold check: {why}")),
-    }
+    r.map(|(program, diags)| (Box::new(program), diags))
+        .map_err(|why| format!("the cold check: {why}"))
 }
