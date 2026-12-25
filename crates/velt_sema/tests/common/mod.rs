@@ -449,7 +449,7 @@ pub fn run_with(items: Vec<Item>, opts: CheckOptions) -> (Option<hir::Program>, 
             jsx_import_source: None,
             fn_names: vec![],
         }),
-        imports: vec![],
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     };

@@ -77,54 +77,45 @@ pub(crate) struct ClosureGroup {
 
 /// The rewritten modules, or `None` when no function body declares a nested function.
 pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
-    // Each module scanned on its own (`crate::par`): every body of every module is walked.
-    let nested = crate::par::map(modules, crate::par::module_weight(modules), |m| {
-        m.ast.items.iter().any(|i| {
+    // Every body of every module is walked.
+    let done = crate::kept_scans::each("nested_closures", modules, |_, m| {
+        let nested = m.ast.items.iter().any(|i| {
             let mut s = Scan::default();
             s.item_bodies(i);
             s.nested_fn
-        })
-    });
-    if !nested.contains(&true) {
-        return None;
-    }
-    // Each module on its own (`crate::par`), the rewriter's findings merged in module order.
-    let work: Vec<(&SourceModule, bool)> = modules.iter().zip(nested).collect();
-    let done = crate::par::map(&work, crate::par::module_weight(modules), |&(m, nested)| {
-        let mut rw = Rw::default();
-        if !nested {
-            return (m.clone(), rw);
-        }
-        let mut items = m.ast.items.clone();
-        for i in &mut items {
-            rw.item(i, &FxHashSet::default());
-        }
-        // A declaration made a closure constant keeps its name (`f.name`), as its literal's.
-        let mut fn_names = m.ast.fn_names.clone();
-        fn_names.append(&mut rw.named);
-        fn_names.sort_by_key(|(s, _)| (s.lo, s.hi));
-        let m = m.with_ast(ast::Module {
-            items,
-            span: m.ast.span,
-            jsx_import_source: m.ast.jsx_import_source.clone(),
-            fn_names,
         });
-        (m, rw)
-    });
-    let mut rw = Rw::default();
-    let modules = (done.into_iter())
-        .map(|(m, part)| {
-            rw.diags.extend(part.diags);
-            rw.kept.extend(part.kept);
-            rw.groups.extend(part.groups);
-            m
+        nested.then(|| {
+            let mut rw = Rw::default();
+            let mut items = m.ast.items.clone();
+            for i in &mut items {
+                rw.item(i, &FxHashSet::default());
+            }
+            // A declaration made a closure constant keeps its name (`f.name`), as its literal's.
+            let mut fn_names = m.ast.fn_names.clone();
+            fn_names.append(&mut rw.named);
+            fn_names.sort_by_key(|(s, _)| (s.lo, s.hi));
+            let m = m.with_ast(ast::Module {
+                items,
+                span: m.ast.span,
+                jsx_import_source: m.ast.jsx_import_source.clone(),
+                fn_names,
+            });
+            (m, rw)
         })
-        .collect();
+    });
+    let found = || done.iter().map(|d| d.as_ref().as_ref());
+    let modules = crate::kept_scans::rewritten(modules, found().map(|d| d.map(|(m, _)| m)))?;
+    let mut all = Rw::default();
+    for (_, part) in found().flatten() {
+        all.diags.extend(part.diags.iter().cloned());
+        all.kept.extend(part.kept.iter().copied());
+        all.groups.extend(part.groups.iter().cloned());
+    }
     Some(Rewritten {
         modules,
-        diags: rw.diags,
-        kept: rw.kept,
-        groups: rw.groups,
+        diags: all.diags,
+        kept: all.kept,
+        groups: all.groups,
     })
 }
 

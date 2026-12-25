@@ -546,7 +546,6 @@ fn module_consts(module: &ast::Module) -> FxHashSet<String> {
     names
 }
 
-/// [`add_members`] for the declarations among `stmts` (and in their blocks).
 /// Is `item` a type [`add_members`] adds one of `adds` to, or a function that declares one?
 fn is_added_to(item: &ast::Item, adds: &[(String, ast::Ident, ast::TypeExpr)]) -> bool {
     fn within(stmts: &[ast::Stmt], adds: &[(String, ast::Ident, ast::TypeExpr)]) -> bool {
@@ -565,6 +564,7 @@ fn is_added_to(item: &ast::Item, adds: &[(String, ast::Ident, ast::TypeExpr)]) -
     }
 }
 
+/// [`add_members`] for the declarations among `stmts` (and in their blocks).
 fn add_nested(stmts: &mut [ast::Stmt], adds: &[(String, ast::Ident, ast::TypeExpr)]) {
     for s in stmts {
         match &mut s.kind {
