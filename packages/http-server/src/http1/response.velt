@@ -10,7 +10,7 @@
 // bytes are still to be sent, so a fast producer waits for a slow client (backpressure); a
 // client that went away makes it throw and aborts the request's signal (cancellation).
 
-import { BodyStream, RequestController } from "velt/net/http";
+import { BodyStream, clientGone, RequestController } from "velt/net/http";
 import { TcpStream } from "velt/net";
 import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal } from "velt/task";
@@ -350,7 +350,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
       } catch (e) {
         this.emptied();
         this.connectionFailed();
-        throw e;
+        throw clientGone(e.code);
       }
       this.emptied();
     }
@@ -373,7 +373,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
       } catch (e) {
         this.emptied();
         this.connectionFailed();
-        throw e;
+        throw clientGone(e.code);
       }
     }
   }
@@ -381,7 +381,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   /** One piece of a streamed body (`HttpStream.write`). */
   async piece(data: string | u8[] | Uint8Array) {
     if (!this.streaming || this.gone) {
-      throw new Error(this.gone ? "the client went away" : "the streamed response has ended");
+      throw this.gone ? clientGone() : new Error("the streamed response has ended");
     }
     if (this.noBody) {
       return;
