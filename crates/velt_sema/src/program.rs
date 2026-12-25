@@ -414,7 +414,7 @@ fn build(
         ends_uncaught: ends_uncaught.into_iter().collect(),
         gpu_code: vec![],
         unchecked: unchecked.into_iter().collect(),
-        named_errors,
+        named_errors: named_errors.into_iter().collect(),
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
         entry_facts: std::mem::take(&mut cx.entry_facts),
         hooks_demanded,
