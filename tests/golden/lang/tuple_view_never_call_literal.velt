@@ -1,6 +1,6 @@
 // check: no leaks
-// The view errors/tuple_view_never_call.velt refuses, written as its note says: a literal of the
-// tuple's elements converts each one, the same function (#5373). The output is Node's.
+// The view tuple_view_never_call.velt makes, written as a literal of the tuple's elements, which
+// converts each one, the same function (#5373). The output is Node's.
 type KeyJson = string | number | boolean | null | (readonly KeyJson[]);
 type KeyTuple = readonly KeyJson[];
 

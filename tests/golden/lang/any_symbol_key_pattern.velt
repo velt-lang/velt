@@ -1,0 +1,37 @@
+// A symbol constant as the key of a pattern on an `any`, in a program that makes proxies (#6450): one
+// declared with another type than `symbol`, and the caught TypeError of a value with no properties.
+// check: no leaks
+const W: unique symbol = Symbol("w");
+
+interface T {
+  id: number;
+  [W]: string;
+}
+
+const t: T = { id: 1, [W]: "ww" };
+const p: any = new Proxy(t as any, {});
+const k: any = W;
+const k2: string | symbol = W;
+const k3 = W;
+const k4: symbol = W;
+const { [k]: a1 } = p;
+const { [k2]: a2 } = p;
+const { [k3]: a3 } = p;
+const { [k4]: a4 } = p;
+console.log(a1, a2, a3, a4);
+const { [k]: b1, ...rb } = t as any;
+console.log(b1, rb);
+const read = (n: any): string => {
+  try {
+    const { [W]: x } = n;
+    return String(x);
+  } catch (e) {
+    return `${e instanceof TypeError}`;
+  }
+};
+console.log(read(null), read(undefined), read(t), read({ a: 1 }), read(p));
+const inner = (n: any): any => {
+  const { [W]: x = "d", id = 7 } = n;
+  return [x, id];
+};
+console.log(inner({}), inner(t), inner(p));

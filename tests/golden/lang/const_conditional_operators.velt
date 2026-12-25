@@ -1,5 +1,5 @@
 // Operators take a union of literals a `const` keeps (`"\"" | "'"`) as its base type, as in
-// TypeScript: `q + q` concatenates (packages/sqlite's printf), `<` compares the strings and
+// TypeScript: `q + q` concatenates (a printf's padding), `<` compares the strings and
 // `===` compares the values (#2686).
 const c = Math.random() > 2;
 const q = c ? "\"" : "'";

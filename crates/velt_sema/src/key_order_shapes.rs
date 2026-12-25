@@ -10,6 +10,11 @@
 //! every definition with the same keys whose field types a type argument could make equal
 //! counts ([`Shapes::related`]). One too many costs an order its objects didn't need, never a
 //! wrong one.
+//!
+//! A function with properties seen as one whose call can't be made (`body/expr/never_call.rs`) is
+//! one box at two definitions with the same keys, and with it every other one seen as that type:
+//! where a program has such a type, the definitions with its keys take each other's orders, so
+//! that all of them carry the order word or none does.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -23,6 +28,8 @@ type Keys<'a> = Vec<(&'a str, bool)>;
 pub(crate) struct Shapes<'a> {
     cx: &'a Ctx<'a>,
     by_keys: FxHashMap<Keys<'a>, Vec<DefId>>,
+    /// The keys of the types whose call can't be made (module docs).
+    never_calls: FxHashSet<Keys<'a>>,
 }
 
 impl<'a> Shapes<'a> {
@@ -31,26 +38,39 @@ impl<'a> Shapes<'a> {
         defs.sort_unstable();
         let mut by_keys: FxHashMap<Keys<'a>, Vec<DefId>> = FxHashMap::default();
         let mut generic: FxHashSet<Keys<'a>> = FxHashSet::default();
+        let mut never_calls: FxHashSet<Keys<'a>> = FxHashSet::default();
         for &d in &defs {
             if let Some(k) = keys(cx, d).filter(|_| is_generic(cx, d)) {
                 generic.insert(k);
             }
+            if let Some(k) = keys(cx, d).filter(|_| takes_only_never(cx, d)) {
+                never_calls.insert(k);
+            }
         }
+        let related = |k: &Keys<'a>| generic.contains(k) || never_calls.contains(k);
         for d in defs {
-            if let Some(k) = keys(cx, d).filter(|k| generic.contains(k)) {
+            if let Some(k) = keys(cx, d).filter(related) {
                 by_keys.entry(k).or_default().push(d);
             }
         }
-        Shapes { cx, by_keys }
+        Shapes {
+            cx,
+            by_keys,
+            never_calls,
+        }
     }
 
     /// The other definitions an instance of anonymous type `d` may be, or whose instances may be
     /// `d` (module docs).
     pub(crate) fn related(&self, d: DefId) -> Vec<DefId> {
-        let same = keys(self.cx, d).and_then(|k| self.by_keys.get(&k));
+        let own = keys(self.cx, d);
+        let one_box = own.as_ref().is_some_and(|k| self.never_calls.contains(k));
+        let same = own.and_then(|k| self.by_keys.get(&k));
         let mut out = same.cloned().unwrap_or_default();
         out.retain(|&e| {
-            e != d && (is_generic(self.cx, d) || is_generic(self.cx, e)) && self.may_be_one(d, e)
+            e != d
+                && (one_box || is_generic(self.cx, d) || is_generic(self.cx, e))
+                && self.may_be_one(d, e)
         });
         out
     }
@@ -84,6 +104,17 @@ impl<'a> Shapes<'a> {
 fn keys<'a>(cx: &'a Ctx<'_>, d: DefId) -> Option<Keys<'a>> {
     let a = cx.adt(d).filter(|a| a.kind == AdtKind::Anon)?;
     Some((a.fields.iter().map(|f| (f.name.as_str(), f.optional))).collect())
+}
+
+/// Is `d` a function with properties whose call takes only `never`?
+fn takes_only_never(cx: &Ctx, d: DefId) -> bool {
+    let call = (cx.adt(d))
+        .and_then(|a| a.fields.first())
+        .filter(|f| f.name == crate::callables::CALL_FIELD);
+    call.is_some_and(|f| {
+        matches!(cx.ty.kind(f.ty), TyKind::FnPtr { params, .. }
+            if !params.is_empty() && params.iter().all(|&p| p == cx.ty.never))
+    })
 }
 
 fn is_generic(cx: &Ctx, d: DefId) -> bool {

@@ -1,0 +1,9 @@
+set 2
+true Cannot set property 'n' to a string: it holds a number
+true Cannot add property z, object is not extensible
+true Cannot delete property 's' of #<P>
+true Cannot set property 'n' to a boolean: it holds a number
+true Cannot set property 's' to a number: it holds a string
+true Cannot set property 'n' to an array: it holds a number
+async Cannot set property 'n' to a string: it holds a number
+2 c

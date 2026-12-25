@@ -1,0 +1,37 @@
+// Typed parses that fail, 200,000 times: one text whose failure is at the top, one whose failure
+// passes through four levels, each adding its segment to the path, and one of the wrong shape as
+// a whole. With a row name, only that row runs (its instructions: errors_ab.sh).
+
+type Line = { sku: string; count: number };
+type Order = { id: number; customer: { name: string; lines: Line[] } };
+
+const DEEP = `{"id":7,"customer":{"name":"ada","lines":[{"sku":"a","count":1},{"sku":"b","count":"2"}]}}`;
+const FLAT = `{"id":"7","customer":{"name":"ada","lines":[]}}`;
+const SHAPE = `[1,2,3]`;
+
+/** The lengths of the messages `text` is refused with, `n` times. */
+function refused(text: string, n: number): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    try {
+      sum += JSON.parse<Order>(text).id;
+    } catch (e) {
+      sum += e.message.length;
+    }
+  }
+  return sum;
+}
+
+function main() {
+  const rows: [string, string][] = [
+    ["deep", DEEP],
+    ["flat", FLAT],
+    ["shape", SHAPE],
+  ];
+  const only = process.argv[2] ?? "";
+  for (const [name, text] of rows) {
+    if (only == "" || only == name) {
+      console.log(name, refused(text, 200000));
+    }
+  }
+}

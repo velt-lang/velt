@@ -1,0 +1,115 @@
+// More of the card's own functions of numbers, and `%` of whole numbers: the words themselves in the
+// text, and on the processor what the specification of WGSL says of each.
+import {
+  exp2,
+  gpu,
+  gpuBlock,
+  gpuCode,
+  index,
+  inverseSqrt,
+  pack2x16float,
+  pack2x16snorm,
+  pack2x16unorm,
+  pack4x8snorm,
+  pack4x8unorm,
+  reverseBits,
+  roundEven,
+  step,
+  unpack2x16float,
+  unpack2x16snorm,
+  unpack2x16unorm,
+  unpack4x8snorm,
+  unpack4x8unorm,
+  vec2f,
+  vec4f,
+} from "velt/gpu";
+import type { GpuCode, Vec2f, Vec4f } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+@gpu
+function numbers(out: f32[], x: f32, a: f32, @index i: u32): void {
+  let sum = step(a, x) + step(0.5, x) * exp2(x) + inverseSqrt(Math.abs(x) + 1);
+  sum += roundEven(x) + roundEven(x * a);
+  // Of numbers alone it is a number.
+  sum += step(1, 2) + exp2(3) + inverseSqrt(4) + roundEven(2.5) + roundEven(3.5);
+  out[i] = sum;
+}
+
+@gpu
+function packed(out: u32[], v: Vec4f, @index i: u32): void {
+  const a = pack4x8unorm(v) ^ pack4x8snorm(v);
+  const b = pack2x16unorm(v.xy) ^ pack2x16snorm(v.zw) ^ pack2x16float(v.xy);
+  out[i] = a ^ b ^ pack4x8unorm(vec4f(1, 0.5, 0, 1)) ^ pack2x16float(vec2f(1, 70000));
+}
+
+@gpu
+function unpacked(p: u32): Vec4f {
+  const two: Vec2f = unpack2x16unorm(p) + unpack2x16snorm(p) + unpack2x16float(p & 0x3fff3fff);
+  const four = unpack4x8unorm(p) * 2 + unpack4x8snorm(p) + unpack4x8unorm(0xff8000ff);
+  const last = unpack2x16float(0x3c00c000);
+  return four + vec4f(two.x, two.y, last.x, last.y);
+}
+
+/** `%` as it is written where neither can be below 0, and what gives JavaScript's rest elsewhere. */
+@gpu
+function rests(out: i32[], n: i32, k: u32): void {
+  for (let i: i32 = 0; i < out.length; i++) {
+    const bits = reverseBits(k + (i as u32)) >>> 28;
+    out[i] =
+      (i % 3) + ((i + 7) % 5) * 10 + (n % 3) * 100 + (i % n) * 1000 + (i % -2) + (bits as i32);
+  }
+}
+
+function text<F>(code: GpuCode<F>): void {
+  show(code);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+  const values = fields.map((f) => f.value);
+  console.log(
+    JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }),
+  );
+}
+
+const out: f32[] = [0, 0, 0, 0];
+[0.5, 1.5, -2.5, 1].forEach((x, i) => numbers(out, x as f32, 1, i as u32));
+console.log(out);
+const halves: f32[] = [0.5, 1.5, 2.5, -0.5, -1.5, -2.5, 2.25, 2.75, 1e9, -7];
+console.log(halves.map((x) => roundEven(x)));
+console.log(reverseBits(1), reverseBits(0x12345678).toString(16), reverseBits(0xffff0000));
+
+const hex = (n: u32) => n.toString(16).padStart(8, "0");
+const v = vec4f(0.25, 1.5, -0.5, -3);
+console.log(hex(pack4x8unorm(v)), hex(pack4x8snorm(v)));
+console.log(hex(pack2x16unorm(v.xy)), hex(pack2x16snorm(v.zw)));
+// 1 and -2; the least there is and half of it; the largest and one too large; between two, the even.
+const floats: Vec2f[] = [
+  vec2f(1, -2),
+  vec2f(5.9604644775390625e-8, 2.98e-8),
+  vec2f(65504, 65520),
+  vec2f(1.00048828125, 1.00146484375),
+  vec2f(6.103515625e-5, 6.097555160522461e-5),
+  vec2f(0.333, -0),
+  vec2f(-Infinity as f32, NaN as f32),
+];
+console.log(floats.map((f) => hex(pack2x16float(f))));
+console.log(floats.map((f) => unpack2x16float(pack2x16float(f))));
+console.log(unpack4x8unorm(0xff80_0001), unpack4x8snorm(0x7f80_81ff));
+console.log(unpack2x16unorm(0xffff_0001), unpack2x16snorm(0x8000_7fff));
+// Each float of 16 bits is itself again.
+let wrong = 0;
+for (let h: u32 = 0; h < 0x7c00; h++) {
+  const p = h | ((h | 0x8000) << 16);
+  wrong += pack2x16float(unpack2x16float(p)) == p ? 0 : 1;
+  wrong += pack2x16unorm(unpack2x16unorm(p)) == p ? 0 : 1;
+}
+console.log(wrong);
+
+const bits: u32[] = [0];
+packed(bits, v, 0);
+console.log(hex(bits[0]), unpacked(0x4000_7f01));
+const rest: i32[] = [0, 0, 0, 0, 0, 0];
+rests(rest, -4, 5);
+console.log(rest);
+text(gpuCode(numbers));
+text(gpuCode(packed));
+text(gpuCode(unpacked));
+text(gpuCode(rests));

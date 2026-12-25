@@ -17,7 +17,7 @@ bytes: 200 content-type=application/octet-stream | raw | waitUntil 0
 log: request handler failed: the response could not be written: TypeError { message: 'invalid character in header x-a' }
 inject: 500 content-type=text/plain; charset=utf-8 | Internal Server Error | waitUntil 0
 text: 413 content-type=text/plain; charset=utf-8 | Payload Too Large | waitUntil 0
-log: request handler failed: IoError {
+log: request handler failed: ClientGoneError {
 log:   message: 'request body larger than 64 bytes',
 log:   code: 'EMSGSIZE'
 log: }

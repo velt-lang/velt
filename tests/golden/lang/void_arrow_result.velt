@@ -1,0 +1,54 @@
+// check: no leaks
+// `(): void => void f()` gives nothing, whatever `f` gives: a number, a string, a promise.
+type Handler = (i: number) => void;
+
+const log = (n: number): number => {
+  console.log("log", n);
+  return n;
+};
+
+const text = (n: number): string => "text " + n;
+
+const job = async (n: number): Promise<number> => {
+  console.log("job", n);
+  return n;
+};
+
+class Button {
+  clicks = 0;
+  click(i: number): number {
+    this.clicks += i;
+    return this.clicks;
+  }
+
+  press(i: number): void {
+    return void this.click(i);
+  }
+}
+
+function each(xs: number[], h: Handler): void {
+  for (const x of xs) {
+    h(x);
+  }
+}
+
+async function main(): Promise<void> {
+  const number = (i: number): void => void log(i);
+  const string = (i: number): void => (void text(i));
+  const promise = (i: number): void => void job(i);
+  number(1);
+  string(2);
+  promise(3);
+  each([4, 5], (i): void => void log(i));
+  each([6], (i) => void log(i));
+  const later = async (i: number): Promise<void> => void log(i);
+  await later(7);
+  const b = new Button();
+  const click: Handler = (i) => void b.click(i);
+  const reset = (): void => void (b.clicks = 0);
+  click(2);
+  b.press(3);
+  console.log(b.clicks);
+  reset();
+  console.log(b.clicks, void log(8));
+}

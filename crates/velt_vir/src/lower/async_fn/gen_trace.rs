@@ -30,16 +30,16 @@ use crate::lower::{cfunc, cint, ice, unit, Cx, FnLower, LState, Work};
 use crate::vir::{self, BinOp, Function, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Byte offset of `f$trace` in a generator's table (after resume, close, free and the slot of
-/// close-start or throw), present in a program with weak references.
+/// close-start or throw), present in a program with weak maps.
 pub(in crate::lower) const TABLE_TRACE: i128 = 32;
 
 /// The tag bits from `TRACE_BIT` up.
 const HIGH_BITS: i128 = 0xE000_0000;
 
 impl Cx<'_> {
-    /// Does a generator's table have `f$trace` (a program with weak references)?
+    /// Does a generator's table have `f$trace` (a program with weak maps)?
     pub(in crate::lower) fn gen_traced(&self) -> bool {
-        self.has_weak()
+        self.weak_graph()
     }
 }
 

@@ -1,0 +1,56 @@
+// check: no leaks
+// A write through a `Record<string, V>` of an object, of a `V` the object's property can't hold,
+// is a `TypeError` a `catch` takes, where Node writes it: the object stays as it was, and later
+// writes reach it (#6427).
+function tried(what: string, f: () => void) {
+  try {
+    f();
+    console.log(what, "written");
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+const o = { n: 1, s: "s" };
+const r: Record<string, string | number> = o;
+tried("number", () => {
+  r.n = "text";
+});
+r.n = 7;
+console.log(r.n, o);
+
+const a = { a: "k" as ("k" | "j"), b: "z" };
+const ar: Record<string, string> = a;
+tried("literal", () => {
+  ar.a = "zz";
+});
+ar.a = "j";
+console.log(ar.a, a);
+
+const n = { a: null as string | null, b: "x" };
+const nr: Record<string, string | null> = n;
+tried("null", () => {
+  nr.b = null;
+});
+nr.b = "again";
+nr.a = "v";
+console.log(n);
+
+const p = { a: { x: 1 }, b: { x: 2 } };
+const pr: Record<string, Record<string, number>> = p;
+const y: Record<string, number> = { y: 3 };
+tried("object", () => {
+  pr.a = y;
+});
+console.log(pr, p);
+
+const q: { a: number; b?: number } = { a: 1 };
+const qr: Record<string, number | undefined> = q;
+tried("undefined", () => {
+  qr.a = undefined;
+});
+tried("new key", () => {
+  qr.c = 1;
+});
+qr.b = 2;
+console.log(q);

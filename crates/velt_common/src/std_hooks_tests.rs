@@ -246,4 +246,7 @@ fn fault_variants_are_hooks_named_as_the_table_names_them() {
         assert_eq!(fault_variant(f), Some(v));
     }
     assert_eq!(fault_variant("std/lang/hooks/proxy::anyHasSym"), None);
+    for f in crate::std_hooks::RANGE_FAULTS {
+        assert!(hooks.iter().any(|h| h == f.variant), "{}", f.variant);
+    }
 }
