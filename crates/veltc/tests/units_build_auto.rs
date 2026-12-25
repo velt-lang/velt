@@ -1,6 +1,6 @@
 //! A debug build, and every build with `VELT_UNITS=auto`: a program with `async` code outside std
-//! starts from std's checked unit where one is on disk, one without is built as without the unit,
-//! however much of std it uses (#5249). Whichever build runs, the program does the same, and
+//! that loads enough of std (`driver::units_pay`) starts from std's checked unit where one is on
+//! disk, one without is built as without the unit, however much of std it uses (#5249). Whichever build runs, the program does the same, and
 //! nothing is said about units. A release build and a check take the unit only when asked to, and
 //! nothing does with `VELT_UNITS=off`.
 
@@ -78,21 +78,30 @@ console.log(m.size, text.length > 0, JSON.stringify({ a: [1, 2] }), "a-b".replac
     ),
 ];
 
-/// Every form that makes a program's own code `async`.
+/// Every form that makes a program's own code `async`, with some of std.
 const TASKS: &[(&str, &str)] = &[
     (
-        "async function f(): Promise<number> {\n  return 1;\n}\nf().then((n) => console.log(n));\n",
+        "async function f(): Promise<number> {\n  return 1;\n}\nf().then((n) => console.log(JSON.stringify(n)));\n",
         "1",
     ),
+    (
+        "const f = async (n: number): Promise<number> => n;\nf(2).then((n) => console.log(JSON.stringify(n)));\n",
+        "2",
+    ),
+    (
+        "class A {\n  async f(): Promise<number> {\n    return 3;\n  }\n}\nnew A().f().then((n) => console.log(JSON.stringify(n)));\n",
+        "3",
+    ),
+    ("await sleep(1);\nconsole.log(JSON.stringify(4));\n", "4"),
+];
+
+/// Programs with `async` code that load too little of std for the unit to save what reading it takes.
+const LITTLE: &[(&str, &str)] = &[
+    ("await sleep(1);\nconsole.log(1);\n", "1"),
     (
         "const f = async (n: number): Promise<number> => n;\nf(2).then((n) => console.log(n));\n",
         "2",
     ),
-    (
-        "class A {\n  async f(): Promise<number> {\n    return 3;\n  }\n}\nnew A().f().then((n) => console.log(n));\n",
-        "3",
-    ),
-    ("await sleep(1);\nconsole.log(4);\n", "4"),
 ];
 
 #[test]
@@ -109,7 +118,7 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     for (src, prints) in TASKS {
         assert!(served(src, prints, &disk), "without the unit: {src}");
     }
-    for (src, prints) in PLAIN {
+    for (src, prints) in PLAIN.iter().chain(LITTLE) {
         assert!(!served(src, prints, &disk), "from the unit: {src}");
     }
 
@@ -136,7 +145,7 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
 
     // A test's program is a debug build of its own; `velt dev` runs what it compiles in place.
     let test = "import { expect, it } from \"velt/test\";\n\
-                it(\"adds\", async () => {\n  await sleep(1);\n  expect(1 + 1).toBe(2);\n});\n";
+                it(\"adds\", async () => {\n  await sleep(1);\n  expect(JSON.stringify(2)).toBe(\"2\");\n});\n";
     std::fs::write(tmp.path().join("main.test.velt"), test).unwrap();
     assert!(loads(&["test", "main.test.velt"], None));
     assert!(!loads(&["test", "main.test.velt"], Some("off")));
@@ -183,7 +192,7 @@ fn a_unit_made_with_another_std_compiler_or_target_is_not_read() {
     // `velt/probe` is what one std says and the other doesn't: same files, sizes and names.
     let probe = |n: u32| format!("/** Which std this is. */\nexport const WHICH: i32 = {n};\n");
     let std = std_copy::with_probe(dir, &probe(1));
-    let src = "import { WHICH } from \"velt/probe\";\nawait sleep(1);\nconsole.log(WHICH);\n";
+    let src = "import { WHICH } from \"velt/probe\";\nawait sleep(1);\nconsole.log(JSON.stringify(WHICH));\n";
     std::fs::write(dir.join("main.velt"), src).unwrap();
     let units = || -> Vec<PathBuf> {
         let files = std::fs::read_dir(&disk).unwrap().map(|f| f.unwrap().path());

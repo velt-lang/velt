@@ -3,7 +3,7 @@
 //! needs, lowering refuses (`velt_vir::refusing`). Such a program is checked and lowered again
 //! whole-program, never an internal compiler error.
 
-use super::{all_std, BuildError, BuildOptions, CheckScope, Session, VirFor};
+use super::{all_std, units_pay, BuildError, BuildOptions, CheckScope, Session, VirFor};
 
 /// `f`, a lowering: with `refusing`, one whose internal errors are its refusal.
 pub(super) fn lower<T>(refusing: bool, f: impl FnOnce() -> T) -> Result<T, velt_vir::Refusal> {
@@ -51,7 +51,7 @@ pub(super) fn whole_again(
 
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
 /// build goes by units (`all_std::by_units`), and a debug build (`all_std::by_default`; every
-/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays ([`pays`]).
+/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays ([`units_pay::pays`]).
 /// Only the program's own load tells whether it pays; its root file's text tells it of most
 /// programs before ([`names_tasks`]), and only one guessed wrong is loaded twice.
 ///
@@ -91,7 +91,7 @@ pub(super) fn load(
         // whole-program build does.
         let loaded = super::load_stage(sess, opts, &by_units);
         if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
-            if pays(&loaded) {
+            if units_pay::pays(sess, opts, &loaded) {
                 *scope = by_units;
                 return Ok(loaded);
             }
@@ -100,7 +100,7 @@ pub(super) fn load(
         return super::load_stage(sess, opts, scope);
     }
     let loaded = super::load_stage(sess, opts, scope)?;
-    if !pays(&loaded) || !served(sess, &by_units, &loaded) {
+    if !units_pay::pays(sess, opts, &loaded) || !served(sess, &by_units, &loaded) {
         return Ok(loaded);
     }
     again(sess);
@@ -115,49 +115,11 @@ fn served(sess: &mut Session, by_units: &CheckScope, loaded: &velt_loader::Loade
 }
 
 /// Does the text of the program's root file have the word `async` or `await`, and no `get
-/// message()`? A guess at [`pays`] before the program is loaded, which tells whether to load it for std's unit or
-/// for a whole-program build: the two load std differently, and a wrong guess costs a second
-/// load. A server's root file starts it, so it has one.
+/// message()`? A guess at [`units_pay::pays`] before the program is loaded, which tells whether to
+/// load it for std's unit or for a whole-program build: the two load std differently, and a wrong
+/// guess costs a second load. A server's root file starts it, so it has one.
 fn names_tasks(opts: &BuildOptions) -> bool {
     let read = || std::fs::read_to_string(&opts.input).ok();
     let text = opts.root_source.clone().or_else(read).unwrap_or_default();
     (text.contains("async") || text.contains("await")) && !text.contains("get message(")
-}
-
-/// Is the program built sooner from std's unit? One that [`runs_tasks`], unless the unit can't
-/// serve it: checked by units first, it would be checked again.
-fn pays(loaded: &velt_loader::Loaded) -> bool {
-    if !runs_tasks(loaded) {
-        return false;
-    }
-    let refused = velt_sema::may_have_error_message_getters(&loaded.modules);
-    if refused {
-        velt_sema::units_say(format_args!(
-            "built whole-program: `get message()` on a class extending `Error`"
-        ));
-    }
-    !refused
-}
-
-/// Does code outside std have an `async` function? (An `await` is in one: a module with a
-/// top-level `await` is parsed into an `async` main.) Such a program runs on the
-/// executor, whose part of std costs a build more to check than reading std's unit does, however
-/// small the program is. One without is built sooner with only the std it reaches checked, however
-/// large it is (measured on #5249).
-fn runs_tasks(loaded: &velt_loader::Loaded) -> bool {
-    use velt_syntax::ast;
-    struct Tasks(bool);
-    impl<'a> velt_syntax::visit::Visit<'a> for Tasks {
-        fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
-            self.0 |= sig.is_async;
-        }
-        fn expr(&mut self, e: &'a ast::Expr) {
-            self.0 |= matches!(e.kind, ast::ExprKind::Arrow { is_async: true, .. });
-        }
-    }
-    (loaded.modules.iter().filter(|m| !m.is_std)).any(|m| {
-        let mut tasks = Tasks(false);
-        velt_syntax::visit::walk_module(&m.ast, &mut tasks);
-        tasks.0
-    })
 }
