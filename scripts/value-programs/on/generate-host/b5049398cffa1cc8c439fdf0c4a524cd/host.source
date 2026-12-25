@@ -1,0 +1,14 @@
+import { serve } from "velt/generate";
+import * as g0 from "velt/encoding/json/generate/read";
+import * as g1 from "velt/encoding/json/generate/write";
+
+function main() {
+  serve([
+    { key: "velt/encoding/json/generate/read", fn: "parseJsonTop", run: g0.parseJsonTop },
+    { key: "velt/encoding/json/generate/read", fn: "readJson", run: g0.readJson },
+    { key: "velt/encoding/json/generate/write", fn: "checkJsonStringify", run: g1.checkJsonStringify },
+    { key: "velt/encoding/json/generate/write", fn: "writeJson", run: g1.writeJson },
+    { key: "velt/encoding/json/generate/write", fn: "writeJsonKeyed", run: g1.writeJsonKeyed },
+    { key: "velt/encoding/json/generate/write", fn: "writeJsonTop", run: g1.writeJsonTop },
+  ]);
+}
