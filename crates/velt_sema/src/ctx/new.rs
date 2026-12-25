@@ -225,6 +225,7 @@ impl<'m> Ctx<'m> {
             written_throws_fns: Default::default(),
             literal_display: Default::default(),
             written_literals: Default::default(),
+            short_texts: Default::default(),
             types_shown: Default::default(),
             iface_adapters: FxHashMap::default(),
             dyn_iface_targets: vec![],
