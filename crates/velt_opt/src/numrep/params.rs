@@ -22,7 +22,7 @@ pub(crate) fn of(funcs: &[Function], statics: &[StaticData]) -> ParamFacts {
 /// One function's part of [`of`]: the functions whose address it takes, and per function it
 /// calls the join of its calls' argument facts (`None`: a non-constant), in the order met.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Calls {
+struct Calls {
     taken: Vec<u32>,
     calls: Vec<(u32, Vec<Option<Fact>>)>,
 }
@@ -35,7 +35,7 @@ fn join(old: Vec<Option<Fact>>, new: impl Iterator<Item = Option<Fact>>) -> Vec<
 }
 
 /// What `f` contributes to [`of`].
-pub(crate) fn calls_of(f: &Function) -> Calls {
+fn calls_of(f: &Function) -> Calls {
     let mut out = Calls::default();
     let mut visit = |op: &Operand| {
         if let Operand::Const(Const::Func(id), _) = op {
@@ -69,7 +69,7 @@ pub(crate) fn calls_of(f: &Function) -> Calls {
 }
 
 /// [`of`] from each function's [`calls_of`].
-pub(crate) fn merge(funcs: &[Function], statics: &[StaticData], parts: &[Calls]) -> ParamFacts {
+fn merge(funcs: &[Function], statics: &[StaticData], parts: &[Calls]) -> ParamFacts {
     let n = funcs.len();
     let mut taken = vec![false; n];
     let mut take = |id: u32| {
@@ -108,87 +108,4 @@ pub(crate) fn merge(funcs: &[Function], statics: &[StaticData], parts: &[Calls])
         }
     }
     out
-}
-
-/// [`merge`] for `velt dev`, whose facts stay the same over most edits: a call that passes another
-/// number (a text's length, a size) would have the callee optimized again, whose code as lowered
-/// is gone. A whole number is known by its sign and whether it fits 32 bits or a double, which is
-/// what loops and indexes narrow by; a flag by its value; any other number not at all.
-pub(crate) fn merge_rounded(
-    funcs: &[Function],
-    statics: &[StaticData],
-    parts: &[Calls],
-) -> ParamFacts {
-    let mut out = merge(funcs, statics, parts);
-    for f in funcs {
-        if let Some(facts) = out.get_mut(&f.symbol) {
-            for (fact, ty) in facts.iter_mut().zip(&f.params) {
-                *fact = fact.and_then(|fact| rounded(fact, *ty));
-            }
-            if facts.iter().all(Option::is_none) {
-                out.remove(&f.symbol);
-            }
-        }
-    }
-    out
-}
-
-/// The fact of [`merge_rounded`] for `fact` of a parameter of type `ty`.
-fn rounded(fact: Fact, ty: Ty) -> Option<Fact> {
-    if ty == Ty::Bool {
-        return Some(fact);
-    }
-    if !fact.exact_int() {
-        return None;
-    }
-    let small = f64::from(i32::MAX);
-    let bound = match fact.magnitude() <= small {
-        true => small,
-        false => super::fact::TWO_53 - 1.0,
-    };
-    let all = Fact::top(ty);
-    Some(Fact {
-        lo: if fact.lo < 0.0 { -bound } else { 0.0 }.max(all.lo),
-        hi: if fact.hi > 0.0 { bound } else { 0.0 }.min(all.hi),
-        ..fact
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Another number of the same sign and size gives the same fact, which holds both.
-    #[test]
-    fn a_rounded_fact_holds_the_numbers_near_it() {
-        let of = |x: f64| rounded(Fact::float(x), Ty::F64);
-        let int = |v: i128| rounded(Fact::int(v, v), Ty::I64);
-        assert_eq!(of(3.0), of(8.0));
-        assert_eq!(int(3), int(8));
-        assert_eq!(int(5_000_000_000), int(6_000_000_000));
-        assert_ne!(int(3), int(-3));
-        assert_ne!(int(3), int(5_000_000_000));
-        for v in [
-            0i128,
-            1,
-            -1,
-            2_147_483_647,
-            -2_147_483_648,
-            9_007_199_254_740_991,
-        ] {
-            let r = int(v).expect("a whole number");
-            assert!(
-                r.lo <= v as f64 && v as f64 <= r.hi && r.exact_int(),
-                "{v}: {r:?}"
-            );
-        }
-        let byte = rounded(Fact::int(200, 200), Ty::U8).expect("a whole number");
-        assert!(byte.fits(Ty::U8), "{byte:?}");
-        assert_eq!(of(0.5), None);
-        assert_eq!(of(f64::NAN), None);
-        assert!(of(-0.0).is_some_and(|r| r.neg_zero));
-        // A flag stays what it is.
-        let no = Fact::int(0, 0);
-        assert_eq!(rounded(no, Ty::Bool), Some(no));
-    }
 }
