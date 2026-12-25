@@ -436,10 +436,6 @@ pub(crate) struct Ctx<'m> {
     pub any_kept_fns: FxHashSet<DefId>,
     /// The functions of the program that may give back a wrapper (`throws::wrappers`).
     pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
-    /// The generators whose errors end the program, and where a promise held in a type parameter's
-    /// value may throw (`throws::any_endings`).
-    pub any_endings: Vec<crate::throws::any_endings::AnyEnding>,
-    pub held_errors: FxHashSet<Span>,
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).

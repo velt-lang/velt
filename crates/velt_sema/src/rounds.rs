@@ -410,8 +410,6 @@ fn run_from<'m>(
         break generated;
     };
     let missed = missed.and_then(|m| cx.still_missed(m));
-    // Before the search below, which takes the `catch` clauses.
-    let missed = missed.or_else(|| cx.ending_warning());
     let missed = missed.or_else(|| cx.missed_by_clause());
     if let Some(w) = missed.or(at_limit) {
         cx.for_reload.rounds_warned = true;
@@ -467,7 +465,7 @@ pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> 
     if cx.without_proxy_fields().is_some() || cx.without_any_calls().is_some() {
         return Some("errors to follow no more");
     }
-    let warning = cx.ending_warning().or_else(|| cx.missed_by_clause());
+    let warning = cx.missed_by_clause();
     warning.map(|_| "a warning of its rounds")
 }
 
