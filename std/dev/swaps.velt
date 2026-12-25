@@ -1,0 +1,84 @@
+// velt/dev (internal): word of the functions `velt dev` swapped (hot-reload.md, "Telling the
+// program"). `velt dev`'s host writes `SWAPS` once every function of a swap is in place, then calls
+// the function at `ON_SWAP` (velt_codegen_cl `dev/told.rs`, which finds both words by their names):
+// `callAll`, from the first `onSwap` on. Without it both stay 0.
+
+import { CFunction } from "velt/ffi/c_function";
+import { Ptr } from "velt/ffi/ptr";
+
+/** How many swaps there were. */
+const SWAPS = new Atomic<u64>(0);
+/** The address of the C function to call after a swap, or 0. */
+const ON_SWAP = new Atomic<u64>(0);
+/** What the last `onSwap` that added a function has for its number. */
+const LAST = new Atomic<u64>(0);
+/** The functions to call. A list is never changed: adding or taking off one puts a new list here. */
+const WAKES = new Atomic<shared<Wakes> | null>(null);
+
+/** A function to call after each swap, and the number `onSwap` gave it. */
+class Wake {
+  constructor(readonly id: u64, readonly call: CFunction<() => void>) {}
+}
+
+/** The functions in the order they were added. */
+class Wakes {
+  constructor(readonly list: Wake[]) {}
+}
+
+/**
+ * How many times `velt dev` swapped functions of this program since it started: 0 without
+ * `velt dev`. The count changes once all functions of a swap are in place, so a program that draws
+ * again when it does draws with the new ones. Reading it is one load: a frame loop can compare it
+ * in each frame.
+ */
+export function swaps(): number {
+  return SWAPS.load("acquire") as number;
+}
+
+/**
+ * Has `velt dev` call `wake` after each swap, once every function of the swap is in place and
+ * `swaps()` counts it: for a program that sleeps until something happens, which draws again only
+ * when it is woken. What it draws from then on is drawn by the new functions.
+ *
+ * `wake` runs on a thread of `velt dev`'s, so it is a function that captures nothing and reads no
+ * module state (a `CFunction`): it wakes the program's own loop (posts an event, say), which then
+ * reads `swaps()`. It may call C functions (`declare c`), the program's own and a package's, that
+ * any thread may call. `velt dev` waits for it, so it must not wait for anything itself.
+ *
+ * A program and its libraries can each add functions: they are called one after the other, in the
+ * order they were added. The function `onSwap` returns takes `wake` off again. One added or taken
+ * off while they are called counts from the next swap on. Without `velt dev` none is ever called.
+ */
+export function onSwap(wake: CFunction<() => void>): () => void {
+  const id = LAST.add(1, "relaxed") + 1;
+  change((list) => [...list, new Wake(id, wake)]);
+  const all: CFunction<() => void> = callAll;
+  ON_SWAP.store(Ptr.addressOf(all) as u64, "release");
+  return () => change((list) => list.filter((w) => w.id !== id));
+}
+
+/** Puts what `next` makes of the list in its place. */
+function change(next: (list: readonly Wake[]) => Wake[]): void {
+  while (true) {
+    const was = WAKES.load("acquire");
+    const now = shared(new Wakes(next(was?.list ?? [])));
+    if (WAKES.compareExchange(was, now, "acqrel")) {
+      return;
+    }
+  }
+}
+
+/** Calls the functions there are as it starts. */
+function callAll(): void {
+  const wakes = WAKES.load("acquire");
+  if (wakes == null) {
+    return;
+  }
+  for (const w of wakes.list) {
+    // SAFETY: a function `onSwap` was given, which any thread may call; its address stays for the
+    // program's life.
+    unsafe {
+      w.call();
+    }
+  }
+}
