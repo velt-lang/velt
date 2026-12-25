@@ -454,6 +454,7 @@ impl FnCx<'_, '_> {
             hir::ExprKind::Local(l, _) => self.allowed_members(*l),
             hir::ExprKind::Global(d) => self.live_global_members(*d),
             hir::ExprKind::UnwrapSome(base, _) => self.narrowed_live(base),
+            hir::ExprKind::Downcast(base) if base.ty == s.ty => self.narrowed_live(base),
             _ => None,
         }
     }
