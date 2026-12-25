@@ -21,9 +21,30 @@ impl Propagation {
         cx: &mut Ctx,
         g: &Graph,
         below: &FxHashMap<DefId, Vec<DefId>>,
-        dynamic: types::Dynamic,
+        mut dynamic: types::Dynamic,
     ) -> bool {
-        let mut changed = false;
+        let (mut changed, error) = self.cross_any_stores(cx, g);
+        // An error takes no other property than its fields, whose values cross with the errors: a
+        // library's own error as well here, which the program may have stored in.
+        if let (Some(w), Some(t), false) = (error, self.error_ty, self.error_fields) {
+            self.error_fields = true;
+            changed = true;
+            let inside = |w: Why| Why { library: true, ..w };
+            let mut held = types::Dynamic::default();
+            let root = [(
+                t,
+                Why {
+                    library: false,
+                    ..w
+                },
+            )];
+            let (mut seen, mut fns) = Default::default();
+            types::crossing_fns(cx, &root, below, &mut seen, &mut fns, &mut held);
+            (dynamic.fields).extend(held.fields.into_iter().map(|(n, w)| (n, inside(w))));
+            let containers = held.containers.into_iter().map(|(n, w)| (n, inside(w)));
+            dynamic.containers.extend(containers);
+            dynamic.holders.extend(held.holders.into_iter().map(inside));
+        }
         self.cross_filled(g, &dynamic.fields);
         let keyed = (dynamic.fields.into_iter()).map(|(name, w)| {
             let key = w.field.and_then(|(d, i)| field_key(cx, d, i));
@@ -34,7 +55,6 @@ impl Propagation {
                 changed |= self.cross_stored(cx, g, n, w);
             }
         }
-        changed |= self.cross_any_stores(cx, g);
         self.dynamic.extend(dynamic.holders);
         self.thrown.extend(dynamic.thrown);
         let sent = std::mem::take(&mut self.sent);
@@ -119,8 +139,12 @@ impl Propagation {
 
     /// What is stored in a member of an `any` crosses with the object, where the graph shows the
     /// object crossing (`m.data = o; o.f = …`).
-    fn cross_any_stores(&mut self, cx: &Ctx, g: &Graph) -> bool {
+    /// One that crosses as an error alone (`Why::error`) takes what the errors' fields hold, not each
+    /// value stored in an object it may not be: the reason, if there is one in a library, whose
+    /// errors' fields don't cross with them (`types::crossing_fns`). Whether a flag changed.
+    fn cross_any_stores(&mut self, cx: &Ctx, g: &Graph) -> (bool, Option<Why>) {
         let mut changed = false;
+        let mut error = None;
         for s in &g.any_stores {
             if !self.may_add(s.value, None) {
                 continue;
@@ -133,9 +157,17 @@ impl Propagation {
                     continue;
                 }
                 if self.flags[n] & CROSSES != 0 {
-                    // What a member of it holds is no error alone.
-                    why = self.why[n].map(|w| Why { error: false, ..w });
-                    break;
+                    match self.why[n] {
+                        Some(w) if w.error => {
+                            if w.library {
+                                error = Some(Why { error: false, ..w });
+                            }
+                        }
+                        w => {
+                            why = w;
+                            break;
+                        }
+                    }
                 }
                 work.extend(g.srcs[n].iter().map(|&(m, _)| m));
             }
@@ -143,7 +175,7 @@ impl Propagation {
                 changed |= self.cross_stored(cx, g, s.value, w);
             }
         }
-        changed
+        (changed, error)
     }
 
     /// What the program made dynamic crosses for the reasons in `dynamic` since the last call

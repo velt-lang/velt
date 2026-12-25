@@ -529,6 +529,8 @@ struct Propagation {
     hits: Vec<(DefId, TyId, Why)>,
     /// The class `Error`, in a program that has it (`as_error`).
     error_ty: Option<TyId>,
+    /// What the fields of the errors hold crosses (`dyn_fields`).
+    error_fields: bool,
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
     /// it (`Graph::dynamic`).
     dynamic: Vec<Why>,
@@ -582,6 +584,7 @@ impl Propagation {
             wild: vec![],
             hits: g.generic_roots.clone(),
             error_ty: None,
+            error_fields: false,
             dynamic,
             thrown,
             untraced: vec![],
@@ -709,7 +712,7 @@ impl Propagation {
             for &(d, t, site) in g.std_inflows.get(&n).into_iter().flatten() {
                 // The program's call hands the value to std: the reason is that call's (#4687).
                 if let Some(w) = w.step(false, site) {
-                    self.hits.push((d, t, w));
+                    self.hits.push((d, t, as_error::into(cx, ty, w)));
                 }
             }
         }
