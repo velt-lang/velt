@@ -1,0 +1,52 @@
+// A function whose result type has one value (`"a"`, `1`) and that may throw: called for its value,
+// through a function value, a method, an async function and with a `finally` (#7066).
+function pick(n: number): "a" {
+  if (n < 0) {
+    throw new RangeError("pick " + n);
+  }
+  return "a";
+}
+
+function one(n: number): 1 {
+  try {
+    pick(n);
+    return 1;
+  } finally {
+    console.log("one", n);
+  }
+}
+
+class Kind {
+  of(n: number): "kind" {
+    pick(n);
+    return "kind";
+  }
+}
+
+async function later(n: number): Promise<"later"> {
+  await null;
+  pick(n);
+  return "later";
+}
+
+const fs: ((n: number) => string)[] = [pick, (n) => new Kind().of(n)];
+for (const n of [1, -1]) {
+  try {
+    console.log(pick(n), one(n), new Kind().of(n), await later(n));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  for (const f of fs) {
+    try {
+      console.log(f(n));
+    } catch (e) {
+      console.log("caught", (e as Error).message);
+    }
+  }
+  try {
+    console.log(one(n));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  console.log(await later(n).catch((e) => "caught " + String(e)));
+}

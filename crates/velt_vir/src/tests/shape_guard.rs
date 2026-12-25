@@ -120,7 +120,8 @@ fn raw_reads(dir: &std::path::Path, out: &mut Vec<String>) {
             .unwrap_or("")
             .to_string();
         if p.is_dir() {
-            if name != "shape" {
+            // can_throw/ reads the types of checked bodies, before any code has a placeholder.
+            if name != "shape" && name != "can_throw" {
                 raw_reads(&p, out);
             }
             continue;

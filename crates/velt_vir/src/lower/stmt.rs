@@ -311,6 +311,11 @@ impl FnLower<'_, '_> {
     pub(super) fn emit_return(&mut self, v: Option<Operand>) {
         let mut carried = None;
         let finally = self.exit_runs_finally(0);
+        // A type of one value (`"a"`) has no place in a result.
+        let v = match (self.throws, self.ret_ty) {
+            (Some(_), Some(t)) if self.cx.is_unit(t) => None,
+            _ => v,
+        };
         let ret_op = match self.out_ptr {
             Some(_) => {
                 let mut tag = None;
