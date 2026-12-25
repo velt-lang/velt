@@ -1,0 +1,98 @@
+// The getters a type is read through by a structural bound are made once, also when the body that
+// first needs them is checked again (#5455): each `let k = -1` turns out an integer by its use.
+// check: no leaks
+interface Has {
+  id: i64;
+}
+
+interface Tagged extends Has {
+  tag: string;
+}
+
+type Seat = { id: i64; tag: string };
+
+class Chair {
+  constructor(public id: i64, public tag: string) {}
+}
+
+function idOf<T extends Has>(t: T): i64 {
+  return t.id;
+}
+
+function sum<T extends Has>(ts: T[]): i64 {
+  let n: i64 = 0;
+  for (const t of ts) {
+    n += t.id;
+  }
+  return n;
+}
+
+function both<T extends Tagged>(t: T | null): string {
+  return `${t?.tag} ${t?.id}`;
+}
+
+function part<T>(t: T & { id: i64 }): i64 {
+  return t.id;
+}
+
+function mixed<T extends Has & { tag: string }>(t: T): string {
+  return `${t.tag}${t.id}`;
+}
+
+function raise<T extends Has>(t: T): void {
+  t.id += 10;
+}
+
+function one(s: Seat): i64 {
+  const r = idOf(s);
+  let k = -1;
+  return (r as i64) == k ? 0 : r;
+}
+
+function list(s: Seat[]): i64 {
+  const r = sum(s);
+  let k = -1;
+  return (r as i64) == k ? 0 : r;
+}
+
+function nullable(s: Seat, n: i64): string {
+  const r = both(s);
+  let k = -1;
+  return n == k ? "" : r;
+}
+
+function parts(s: Seat, c: Chair, n: i64): string {
+  const r = `${part(s)} ${part(c)} ${mixed(s)} ${mixed(c)}`;
+  let k = -1;
+  return n == k ? "" : r;
+}
+
+function classes(c: Chair): i64 {
+  const r = idOf(c) + sum([c, c]);
+  let k = -1;
+  return (r as i64) == k ? 0 : r;
+}
+
+type Row = { id: i64; row: string };
+
+function write(s: Row): i64 {
+  raise(s);
+  let k = -1;
+  return s.id == k ? 0 : s.id;
+}
+
+const seat: Seat = { id: 7, tag: "a" };
+console.log(one(seat), list([seat, seat]), nullable(seat, 1));
+console.log(parts(seat, new Chair(3, "c"), 1), classes(new Chair(5, "d")));
+console.log(write({ id: 1, row: "r" }));
+
+// A body checked again with a union written out, which leaves a `T | null` as it is.
+interface Named {
+  name: string;
+}
+
+function named<T extends Named>(k: T | null = null, n = 1): string {
+  return `${k?.name} ${n}`;
+}
+
+console.log(named(undefined, 2), named({ name: "z" }, undefined));
