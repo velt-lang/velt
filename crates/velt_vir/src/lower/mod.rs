@@ -116,7 +116,9 @@ mod passes;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
-pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
+pub(crate) use passes::{
+    lower_program, lower_program_cycle_sites, lower_program_seeded, lower_program_started,
+};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
 mod c_call;
 mod c_callback;
@@ -254,6 +256,7 @@ mod math;
 mod module_copy;
 mod module_lock;
 mod module_state;
+mod names;
 mod narrowed_paths;
 mod numbering;
 mod operand;

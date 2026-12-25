@@ -192,6 +192,9 @@ impl Codec for Span {
             w.byte(0);
             return;
         }
+        if w.places_near(*self) {
+            return;
+        }
         w.byte(1);
         w.file(self.file);
         w.uint(u64::from(self.lo));
@@ -284,6 +287,15 @@ impl<T: Codec> Codec for Option<T> {
                 None
             }
         }
+    }
+}
+
+impl<const N: usize> Codec for [bool; N] {
+    fn enc(&self, w: &mut Writer) {
+        self.iter().for_each(|b| b.enc(w));
+    }
+    fn dec(r: &mut Reader) -> Self {
+        std::array::from_fn(|_| bool::dec(r))
     }
 }
 

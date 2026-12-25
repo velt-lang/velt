@@ -4,7 +4,7 @@
 //! lists, the same entries would give those other numbers than in the kept check
 //! (`made_again.rs`).
 
-use super::records::{drop_own, Own};
+use super::records::{drop_own, drop_where, Own};
 use super::Lens;
 use crate::ctx::Ctx;
 
@@ -29,19 +29,20 @@ pub(super) trait PerList {
 pub(super) fn each_list(cx: &mut Ctx, f: &mut impl PerList) {
     f.list(&mut cx.throw_checks, &|l| l.throw_checks);
     f.list(&mut cx.fn_sites.value_stores, &|l| l.value_stores);
+    f.list(&mut cx.thread_local_uses, &|l| l.thread_local_uses);
     f.list(&mut cx.fresh_checks, &|l| l.fresh_checks);
     f.list(&mut cx.fn_hiding, &|l| l.fn_hiding);
     let c = &mut cx.object_copies;
-    f.list(&mut c.copies, &|l| l.object_copies[0]);
-    f.list(&mut c.writes, &|l| l.object_copies[1]);
-    f.list(&mut c.seen, &|l| l.object_copies[2]);
-    f.list(&mut c.in_optional, &|l| l.object_copies[3]);
-    f.list(&mut c.null_literals, &|l| l.object_copies[4]);
-    f.list(&mut c.record_writes, &|l| l.object_copies[5]);
-    f.list(&mut c.view_casts, &|l| l.object_copies[6]);
-    f.list(&mut c.frozen, &|l| l.object_copies[7]);
-    f.list(&mut c.defines, &|l| l.object_copies[8]);
-    f.list(&mut c.left_out.made, &|l| l.object_copies[9]);
+    f.list(&mut c.copies, &|l| l.copies);
+    f.list(&mut c.writes, &|l| l.writes);
+    f.list(&mut c.seen, &|l| l.seen);
+    f.list(&mut c.in_optional, &|l| l.in_optional);
+    f.list(&mut c.null_literals, &|l| l.null_literals);
+    f.list(&mut c.record_writes, &|l| l.record_writes);
+    f.list(&mut c.view_casts, &|l| l.view_casts);
+    f.list(&mut c.frozen, &|l| l.frozen);
+    f.list(&mut c.defines, &|l| l.defines);
+    f.list(&mut c.left_out.made, &|l| l.left_out);
     f.list(&mut cx.fn_values, &|l| l.fn_values);
     f.list(&mut cx.iface_writes.part_sites, &|l| l.part_sites);
     f.list(&mut cx.iface_writes.write_sites, &|l| l.write_sites);
@@ -72,6 +73,13 @@ impl Forget<'_> {
         go: impl Fn(&T) -> bool,
     ) -> Vec<T> {
         let (gone, at) = drop_own(v, &(self.own)(len), go);
+        self.places.push(Places { at, left: v.len() });
+        gone
+    }
+
+    /// Drops the entries of `v`, a list of what every body can find, that are `mine`; gives them.
+    pub fn found<T>(&mut self, v: &mut Vec<T>, mine: impl Fn(&T) -> bool) -> Vec<T> {
+        let (gone, at) = drop_where(v, 0, |_, x| mine(x));
         self.places.push(Places { at, left: v.len() });
         gone
     }

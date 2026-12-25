@@ -20,6 +20,7 @@ mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+mod last_counted;
 pub(crate) mod memory;
 mod optimize;
 mod options;
@@ -131,10 +132,15 @@ pub struct Session {
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
     pub make_std_known: bool,
     pub entry_world: bool, // `velt_sema::CheckOptions`
+    /// The prebuilt objects a check by units may call ([`sema_stage`]).
+    pub(crate) unit_objects: Option<std::sync::Arc<std_cache::Finder>>,
     /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// Which of the session's diagnostics the last load of the program reported: a check thrown
+    /// away for a load again (`sema_stage`) takes them out, as that load reports them again.
+    pub load_reported: std::ops::Range<usize>,
     /// The globals the program's load left out ([`velt_loader::LaterGlobals`]), and those of them
     /// the code its generators wrote uses, which `sema_stage` loads up front.
     pub(crate) later_globals: velt_loader::LaterGlobals,
@@ -315,7 +321,9 @@ fn load_modules(
 ) -> Result<loader::Loaded, BuildError> {
     stamp::check_fetched(opts).map_err(BuildError::Failed)?;
     let t = Instant::now();
+    let reported = sess.diagnostics.len();
     let loaded = all_std::load(sess, opts, scope)?;
+    sess.load_reported = reported..sess.diagnostics.len();
     sess.record("parse", t);
     Ok(loaded)
 }
@@ -403,7 +411,9 @@ fn lower_checked(
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
     let located = pipeline::Located(&sm);
+    let last = last_counted::LastCounted::of(sess, opts, dest);
     let seed_in = sess.counted_seed.take();
+    let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
     let lower_opts = velt_vir::LowerOptions {
@@ -424,7 +434,7 @@ fn lower_checked(
         // Generic instances shared by shape: debug builds only, for now (shape-sharing.md).
         shapes: !opts.release,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
-        counted_seed: seed_in.as_ref(),
+        counted_seed: seed_in.as_ref().or(start),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
@@ -465,7 +475,13 @@ fn lower_checked(
                             p
                         })
                     }
-                    Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
+                    Some(hir) => match &last {
+                        Some(last) => velt_vir::lower_started(hir, &lower_opts).map(|(p, seed)| {
+                            last.keep(seed);
+                            p
+                        }),
+                        None => velt_vir::lower_checked(hir, &lower_opts),
+                    },
                     None => return Err(BuildError::Ice("no checked program".into())),
                 },
                 Err(diags) => Err(diags),

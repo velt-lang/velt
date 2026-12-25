@@ -177,13 +177,15 @@ fn a_failed_log_naming_no_golden_is_reported_whole() {
         &[
             ("units-one-context.log", log),
             ("units-1of8.log", SHARD_LOG),
+            ("units-auto-2of2.log", log),
         ],
     ) else {
         return;
     };
-    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows.len(), 4, "{rows:?}");
     assert_eq!(rows[0].1, "1/8");
-    let (golden, shard, excerpt, passes) = &rows[2];
+    assert_eq!((&rows[2].0, rows[2].1.as_str()), (&None, "auto 2/2"));
+    let (golden, shard, excerpt, passes) = &rows[3];
     assert_eq!(*golden, None);
     assert!(!passes);
     assert_eq!(shard, "one context");

@@ -461,7 +461,7 @@ impl FnCx<'_, '_> {
         let g = self
             .cx
             .alloc_def(Span::DUMMY, DefInfo::Global(Box::new(info)));
-        self.cx.objects.class_values.push((key, g));
+        self.cx.add_class_value(key, g);
         let id = ast::Ident { name, span };
         let init = {
             let mut fcx = crate::body::driver::detached(self.cx, module, &[]);

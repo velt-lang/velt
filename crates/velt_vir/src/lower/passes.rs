@@ -52,7 +52,7 @@ pub(crate) fn lower_program_cycle_sites(
 /// first, so it is only as stable as the pass's order of asking.)
 #[derive(Default)]
 struct Handed {
-    locs: Option<srcloc::LocMap>,
+    locs: Option<std::rc::Rc<srcloc::LocMap>>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     field_writes: Option<std::rc::Rc<super::replaceable::FieldWrites>>,
     known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
@@ -79,7 +79,7 @@ impl Handed {
 
     /// Give the answers to the next pass; the source locations are returned, for the pass to
     /// set with its other options.
-    fn give(self, cx: &mut Cx) -> Option<srcloc::LocMap> {
+    fn give(self, cx: &mut Cx) -> Option<std::rc::Rc<srcloc::LocMap>> {
         cx.value_params = self.value_params;
         cx.field_writes = self.field_writes;
         cx.known_calls = self.known_calls;
@@ -115,6 +115,31 @@ pub(crate) fn lower_program_seeded(
     (p, d, s)
 }
 
+/// [`lower_program`] from the counted types of the last build ([`crate::lower_started`]), also
+/// returning this program's.
+pub(crate) fn lower_program_started(
+    hir: &hir::Program,
+    opts: &LowerOptions,
+) -> (
+    vir::Program,
+    Vec<velt_common::Diagnostic>,
+    Option<super::CountedSeed>,
+) {
+    let (program, diags, seed, _) = lower_passes(hir, opts, Want::Start, false);
+    (program, diags, seed)
+}
+
+/// What a lowering gives beside the program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Want {
+    Program,
+    /// The counted types, for the next version of a running program (`velt dev`), which stay
+    /// counted in it.
+    Seed,
+    /// The counted types, for the next build to start from.
+    Start,
+}
+
 /// [`lower_program_seeded`], also returning the final pass's context when `keep` (kept.rs: a
 /// `velt dev` reload lowers edited functions into it).
 pub(super) fn lower_program_kept<'h>(
@@ -123,6 +148,20 @@ pub(super) fn lower_program_kept<'h>(
     want_seed: bool,
     keep: bool,
 ) -> Kept<'h> {
+    let want = match want_seed {
+        true => Want::Seed,
+        false => Want::Program,
+    };
+    lower_passes(hir, opts, want, keep)
+}
+
+fn lower_passes<'h>(
+    hir: &'h hir::Program,
+    opts: &LowerOptions,
+    want: Want,
+    keep: bool,
+) -> Kept<'h> {
+    let want_seed = want == Want::Seed;
     let mut types = hir.types.for_lowering();
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = opts.counted_seed.is_some_and(|s| s.no_await_steps);
@@ -186,7 +225,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.shapes.on = cx.shapes.wanted;
         cx.locs = locs.or_else(|| {
             opts.source_map
-                .map(|sm| srcloc::LocMap::new(sm, opts.std_root))
+                .map(|sm| srcloc::LocMap::new(sm, opts.std_root).into())
         });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
         cx.debug_std = opts.debug_std;
@@ -245,7 +284,11 @@ pub(super) fn lower_program_kept<'h>(
             }
         }
         if next == counted && seeded && cx.seed_outlived(&next) {
-            return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
+            again(
+                pass,
+                "without the seed: a lock or the proxies may follow it",
+            );
+            return lower_passes(hir, &boxing::without_seed(opts), want, keep);
         }
         if opts.asked.is_some() && (next != counted || cx.sketches()) {
             let asked = record::stop();
@@ -338,7 +381,27 @@ pub(super) fn lower_program_kept<'h>(
             diags.extend(cx.unreduced_diagnostics());
             diags.extend(cx.instance_diagnostics());
             cx.unfreeze_module_reach();
-            let seed = want_seed.then(|| cx.seed(&next));
+            let seed = match want {
+                Want::Program => None,
+                Want::Seed => Some(cx.seed(&next)),
+                // None where the next build would have to go without.
+                Want::Start if cx.excludes_by_facts(&next) => None,
+                Want::Start => {
+                    let asks = cx.asks();
+                    let last = opts.counted_seed.filter(|_| seeded);
+                    if last.is_some_and(|s| boxing::outgrown(&s.asks, &asks)) {
+                        if profile {
+                            eprintln!("velt-lower: the next build starts from nothing");
+                        }
+                        None
+                    } else {
+                        let mut start = cx.start(&next);
+                        (start.started, start.for_build) = (seeded, true);
+                        start.asks = asks;
+                        Some(start)
+                    }
+                }
+            };
             let types_now = cx.types.clone();
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
             // A pass that left the steps out for what an earlier one had found of the program,

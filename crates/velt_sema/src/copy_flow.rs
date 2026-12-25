@@ -272,14 +272,16 @@ struct Edges<'a> {
     /// [`proxy_readers`]: a call takes no copy.
     proxy_readers: &'a [DefId],
     to: FxHashMap<Store, Vec<Store>>,
+    /// The edges [`Self::flow`] added: of the heap's alone there are tens of thousands in a large
+    /// program, and most places a value goes to take it more than once.
+    seen: FxHashSet<(Store, Store)>,
 }
 
 impl Edges<'_> {
     fn flow(&mut self, from: &Expr, to: Store) {
         for s in sources(self.f, from, self.copies) {
-            let v = self.to.entry(s).or_default();
-            if !v.contains(&to) {
-                v.push(to);
+            if self.seen.insert((s, to)) {
+                self.to.entry(s).or_default().push(to);
             }
         }
     }
@@ -406,10 +408,10 @@ pub(crate) struct CopyFlow {
 impl CopyFlow {
     /// Build the flow for the copies at `copies` (span and converted-to type, in
     /// `Copies::copies` order).
-    pub(crate) fn new(cx: &mut Ctx, copies: &[(Span, TyId)]) -> CopyFlow {
-        // Of std's unit, only the code the program has (reading another definition decodes it): a
-        // call of a function not looked at counts as one that keeps its arguments.
-        crate::body::lazy_std::prepare_walk(cx);
+    pub(crate) fn new(cx: &Ctx, copies: &[(Span, TyId)]) -> CopyFlow {
+        // Of std's unit, only the code the program has (reading another definition decodes it;
+        // `lazy_std::prepare_walk`): a call of a function not looked at counts as one that keeps
+        // its arguments.
         let defs = crate::body::lazy_std::walked(cx, cx.defs.len());
         let mut params: FxHashMap<DefId, Vec<LocalId>> = FxHashMap::default();
         let mut captures: Vec<(DefId, LocalId, LocalId)> = vec![];
@@ -430,6 +432,7 @@ impl CopyFlow {
             key_readers: &key_readers,
             proxy_readers: &proxy_readers,
             to: FxHashMap::default(),
+            seen: FxHashSet::default(),
         };
         for &i in &defs {
             if let Some(Def::Fn(f)) = &cx.defs[i] {

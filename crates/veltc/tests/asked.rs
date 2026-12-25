@@ -10,74 +10,14 @@
 //! For a compiler that records (`velt_vir::RECORDS_ASKED`).
 #![cfg(any(debug_assertions, feature = "asked"))]
 
+mod asked_codes;
 mod no_window;
 mod test_dir;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// `(symbol, print of the questions)` to the prints of its code, each with a program that has it.
-type Codes = HashMap<(String, String), HashMap<String, String>>;
-
-/// Lowers `file` and adds its functions to `codes`: how many were there with the same answers,
-/// `None` when it doesn't build (a golden of another target, or one refused).
-/// `drop`: a question left out (`VELT_ASKED_DROP`).
-fn add(file: &Path, dir: &Path, drop: Option<&str>, codes: &mut Codes) -> Option<usize> {
-    let name = file.file_stem().unwrap().to_string_lossy().into_owned();
-    let asked = dir.join("asked");
-    let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
-    c.arg("build")
-        .arg(file)
-        .args(["--emit", "vir"])
-        .env("VELT_HOME", dir.join("home"))
-        .env("VELT_BUILD_STAMP", "off")
-        .env("VELT_ASKED", &asked)
-        .env("VELT_ASKED_NAME", &name)
-        .env_remove("VELT_ASKED_DROP");
-    if let Some(what) = drop {
-        c.env("VELT_ASKED_DROP", what);
-    }
-    let out = c.output().unwrap();
-    let Ok(lines) = std::fs::read_to_string(asked.join(format!("{name}.asked"))) else {
-        assert!(!out.status.success(), "{name}: built and wrote nothing");
-        return None;
-    };
-    let mut again = 0;
-    for line in lines.lines() {
-        let [symbol, own, code, asked, told] = line.split(' ').collect::<Vec<_>>()[..] else {
-            panic!("{name}: a line of another form: {line}");
-        };
-        // A pass before the last only finds the counted types, by what functions tell.
-        let symbol = match code {
-            "-" => format!("{symbol}'"),
-            _ => symbol.to_string(),
-        };
-        if own != "-" {
-            continue;
-        }
-        let known = codes.entry((symbol, asked.into())).or_default();
-        again += usize::from(!known.is_empty());
-        known
-            .entry(format!("{code} {told}"))
-            .or_insert_with(|| name.clone());
-    }
-    Some(again)
-}
-
-/// The functions with more than one code for the same answers, with two programs.
-fn wrong(codes: &Codes) -> Vec<String> {
-    let mut out: Vec<String> = (codes.iter())
-        .filter(|(_, c)| c.len() > 1)
-        .map(|((symbol, _), c)| {
-            let mut programs: Vec<&str> = c.values().map(String::as_str).collect();
-            programs.sort_unstable();
-            format!("{symbol} differs between {}", programs[..2].join(" and "))
-        })
-        .collect();
-    out.sort();
-    out
-}
+use asked_codes::{add, wrong, Codes};
 
 const PROGRAMS: [(&str, &str); 14] = [
     (
@@ -305,9 +245,11 @@ fn a_question_asked_again_has_its_answer() {
 }
 
 /// Reads that once went round the questions: a function kept with one missing would have been
-/// wrong. Each with two programs, the function of std it was found in, and the question it is
-/// now; without one, the function is the second program's own.
-const READS: [(&str, &str, &str, &str, Option<&str>); 5] = [
+/// wrong. Each with two programs, the function it was found in, and the question it is now; without
+/// one, the function is the second program's own. Two have an answer no program can change:
+/// `hook_call_keys` (std's own code calls all of its names, or none) and `typed_array_base` (which
+/// of std's classes the typed arrays extend), which is left out here.
+const READS: [(&str, &str, &str, &str, Option<&str>); 14] = [
     (
         "the frame of a called `async` function",
         "setTimeout(() => console.log(1), 1);\n",
@@ -341,7 +283,70 @@ const READS: [(&str, &str, &str, &str, Option<&str>); 5] = [
         "const u: any = [1, \"a\"];\nconsole.log(`${u}`);\n",
         "class P { toString(): string { return \"P!\"; } }\nconst u: any = [1, new P()];\nconsole.log(`${u}`);\n",
         "P9any__textN9anyString",
-        None,
+        Some("def "),
+    ),
+    (
+        "the generators an `any` holds",
+        "function* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
+        "class Own extends Error {}\nfunction* h(fail: boolean): Generator<number> { yield 1; if (fail) throw new Own(\"y\"); }\nconst b: any = h(false);\nconsole.log(typeof b);\nfunction* g(fail: boolean): Generator<number> { yield 1; if (fail) throw new Error(\"x\"); }\nconst a: any = g(true);\ntry { for (const v of a as Generator<number>) console.log(v); } catch (e) { console.log(\"caught\"); }\n",
+        "_V4main",
+        Some("held_generators std/prelude/iter::Generator"),
+    ),
+    (
+        "the classes extending one an `any` holds",
+        "class A { n: number = 1; }\nclass B extends A { m: string = \"b\"; }\nconst a: any = new A();\nconst k: string = [\"n\", \"m\"][0];\nconsole.log(a[k]);\n",
+        "class A { n: number = 1; }\nclass B extends A { m: string = \"b\"; }\nconst a: any = new A();\nconst k: string = [\"n\", \"m\"][0];\nconsole.log(a[k]);\nclass C extends A { o: string = \"c\"; }\nconst c: any = new C();\nconsole.log(typeof c);\n",
+        "_Ganyget_1A",
+        Some("any_subclasses A"),
+    ),
+    (
+        "the instances of a class extending a generic one",
+        "class A<T> { constructor(public n: T) {} }\nclass B<T> extends A<T> { m: number = 1; }\nconst xs: any[] = [new A<number>(1), new B<number>(2)];\nconst k: string = [\"n\", \"m\"][0];\nfor (const x of xs) console.log(x[k]);\n",
+        "class A<T> { constructor(public n: T) {} }\nclass B<T> extends A<T> { m: number = 1; }\nconst xs: any[] = [new A<number>(1), new B<number>(2)];\nconst k: string = [\"n\", \"m\"][0];\nfor (const x of xs) console.log(x[k]);\nconst more: any = new B<string>(\"x\");\nconst other: any = new B<number>(3);\nclass C<T, U> extends A<T> { constructor(n: T, public u: U) { super(n); } }\nconst c: any[] = [new C<number, string>(1, \"a\"), new C<number, boolean>(1, true)];\nconsole.log(c.length, typeof more, typeof other);\n",
+        "_Ganyget_10A_3cf64_3e",
+        Some("instances_as "),
+    ),
+    (
+        "the types an object with more keys comes from, for one type",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\n",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\nconst v: any = { n: 2, other: true };\nconsole.log(JSON.stringify(v as P));\n",
+        "_7b_20n_3a_20f64_20_7d",
+        Some("extra_sources ({ n"),
+    ),
+    (
+        "the types an object with more keys comes from",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\n",
+        "type P = { n: number };\nconst u: any = { n: 1, more: \"m\" };\nconst p = u as P;\nconsole.log(JSON.stringify(p));\nconst v: any = { n: 2, other: true };\nconsole.log(JSON.stringify(v as P));\n",
+        "_7b_20n_3a_20f64_20_7d",
+        Some("extra_tags "),
+    ),
+    (
+        "the arrows with a default that a call through `any` fills in",
+        "const f: any = (a: number, b = 2) => a + b;\nconsole.log(f(1));\n",
+        "const f: any = (a: number, b = 2) => a + b;\nconsole.log(f(1));\nconst g: any = (a: number, b = 5) => a * b;\nconsole.log(g(3));\n",
+        "_Garrowdefault_3f64",
+        Some("arrow_defaults (1, f64)"),
+    ),
+    (
+        "the bit of a symbol's name among those asked for",
+        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
+        "const again: unique symbol = Symbol(\"again\");\nclass Z { [again] = 1; b = 1; }\nconst z: any = new Z();\nconst d = { ...z };\nconsole.log(d[again]);\nconst one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
+        "_V4main",
+        Some("symbol_bit \"\\u{ffff}Symbol(one)\""),
+    ),
+    (
+        "the counted classes a task's copy of an interface value may hold",
+        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\n",
+        "const one: unique symbol = Symbol(\"one\");\nclass O { [one] = 1; a = 1; }\nconst p: any = new Proxy({ n: 1 }, {});\nconst o: any = new O();\nconst c = { ...o };\nconsole.log(c[one], p.n);\nclass Mine { n: number = 1; }\nconst mine: any = new Mine();\nconst both: any[] = [mine, mine];\nconsole.log(both.length);\n",
+        "P5trapsN8uncaught",
+        Some("own_class_roots "),
+    ),
+    (
+        "std's own names called through `any`",
+        "const m: any = new Map<string, number>([[\"a\", 1]]);\nfor (const x of m) console.log(typeof x);\n",
+        "class Bag extends Set<string> { tag: number = 1; }\nconst m: any = new Bag([\"a\"]);\nfor (const x of m) console.log(typeof x);\n",
+        "_Ganycall_",
+        Some("hook_call_keys "),
     ),
 ];
 
@@ -400,11 +405,9 @@ fn what_once_went_round_the_questions_is_one() {
             !asks(&one).is_empty(),
             "{read}: {part} doesn't ask `{question}`"
         );
-        // The others have one answer in both: that they are asked is what was missing.
-        if ["has_header", "def "]
-            .iter()
-            .any(|q| question.starts_with(q))
-        {
+        // These have one answer in both: that they are asked is what was missing.
+        let same = ["frame (", "tracks_caller ", "hook_call_keys "];
+        if !same.iter().any(|q| question.starts_with(q)) {
             assert_ne!(
                 asks(&one),
                 asks(&other),

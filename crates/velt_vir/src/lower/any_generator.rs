@@ -27,13 +27,14 @@ impl Cx<'_> {
 
     /// The types of generator class `d` that this program has tables of, as an `any` that holds
     /// one does (all of them from the next pass on).
-    fn held_generators(&mut self, d: DefId) -> Vec<TyId> {
+    pub(super) fn held_generators(&mut self, d: DefId) -> Vec<TyId> {
         self.note_instances_asked(d);
-        let o = crate::lower::record::never_kept("the generator types held as `any`");
-        let all: Vec<TyId> = self.boxing.class_instances.all(o).copied().collect();
-        (all.into_iter())
-            .filter(|&t| matches!(self.kind(t), TyKind::Adt(c, _) if c == d))
-            .collect()
+        super::record::answer("held_generators", d, |o| {
+            let all: Vec<TyId> = self.boxing.class_instances.all(o).copied().collect();
+            (all.into_iter())
+                .filter(|&t| matches!(self.kind(t), TyKind::Adt(c, _) if c == d))
+                .collect()
+        })
     }
 
     /// Is `ty` a generator type that throws `any` (what a cast of an `any` gives) of which no

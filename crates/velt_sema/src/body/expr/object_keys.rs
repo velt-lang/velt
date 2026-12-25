@@ -25,6 +25,7 @@ use crate::body::{FnCx, Want};
 use crate::ctx::Item;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, PatKind as P, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::units::asked::Question;
 
 /// What `Object.values` and `Object.entries` take, for a value they don't.
 const VALUES_NOTE: &str = "they take an object, a class or struct instance or a `Record`; a `Map` has `m.values()` and `m.entries()`";
@@ -313,7 +314,9 @@ impl FnCx<'_, '_> {
         let own = match self.cx.ty.kind(obj.ty) {
             // The interface of a literal with no expected type holds only that literal.
             TyKind::Dyn(i, _) if self.cx.literal_ifaces.contains(i) => {
-                (self.cx.impls.iter()).find(|m| m.iface == *i).map(|m| m.ty)
+                (self.cx.impls_asked(Question::Implementers(*i)).iter())
+                    .find(|m| m.iface == *i)
+                    .map(|m| m.ty)
             }
             _ => None,
         };
@@ -457,7 +460,7 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
             return false;
         };
-        let adts = self.cx.adt_defs().clone();
+        let adts = self.cx.classes_asked(Question::Implementers(i)).clone();
         adts.into_iter().any(|d| {
             self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
                 && declares(self.cx, d)
@@ -479,7 +482,7 @@ impl FnCx<'_, '_> {
         let (d, _) = self.cx.class_of(t)?;
         // Among the object type defs only: a scan of every def made this cost grow with the
         // program's functions at each call. The order is the sort's below.
-        let adts = self.cx.adt_defs();
+        let adts = self.cx.classes_asked(Question::Subclasses(d));
         let mut subs: Vec<(usize, DefId)> = (adts.iter().copied())
             .filter(|&s| {
                 s != d
@@ -502,7 +505,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<Vec<DefId>> {
         let mut classes = vec![];
-        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
+        for d in self.cx.types_asked(Question::Implementers(iface)) {
             let Some(a) = self.cx.adt(d) else { continue };
             if self.cx.scopes[a.module].is_std {
                 continue;

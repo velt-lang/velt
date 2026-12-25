@@ -168,7 +168,7 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
-            digests: Default::default(),
+            names: std::cell::OnceCell::new(),
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
@@ -215,12 +215,15 @@ impl<'h> Cx<'h> {
         self.assert_all_built();
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
+        super::entries::hooks_to_externs(&mut funcs, &mut self.externs, &mut self.statics);
         vir::Program {
             aggs: self.aggs,
             funcs,
             externs: self.externs,
             statics: self.statics,
-            files: self.locs.map(|m| m.files).unwrap_or_default(),
+            files: (self.locs).map_or_else(Vec::new, |m| {
+                std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
+            }),
             debug_types: self.debug.map(|d| d.types).unwrap_or_default(),
         }
     }
@@ -391,6 +394,8 @@ impl<'h> Cx<'h> {
             self.assert_live(d);
             self.note_isolates(d);
         }
+        let written = work_def(work).is_some_and(|d| self.is_written(d));
+        let outer_own = super::tell::own_code(written);
         self.cur_def = work_def(work).or(outer);
         let site = self.fn_sites.get(&fid).copied();
         let outer_site = std::mem::replace(&mut self.user_site, site.unwrap_or_default());
@@ -433,6 +438,7 @@ impl<'h> Cx<'h> {
             _ => super::FnLower::build(self, work),
         };
         let func = self.finish_shared(fid, func, shared, deferred_mark);
+        super::tell::own_code(outer_own);
         self.cur_mode = outer_mode;
         self.cur_def = outer;
         self.user_site = outer_site;
