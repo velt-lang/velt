@@ -29,11 +29,7 @@ function limits(idle: i64, total: i64, maxBody: i64): HttpLimits {
 }
 
 /** How `request` fails: "unanswered: " or "refused: " and the message. */
-async function failure(
-  method: string,
-  url: string,
-  options: RequestOptions = {},
-): Promise<string, never> {
+async function failure(method: string, url: string, options: RequestOptions = {}): Promise<string> {
   try {
     const r = await request(method, url, options);
     return `answered ${r.status}`;
@@ -157,7 +153,7 @@ describe("the limits", () => {
   it("end a wait for a server that says nothing", async () => {
     plainEnv();
     const server = await wire([
-      async (conn: TcpStream): Promise<void, Error> => {
+      async (conn: TcpStream): Promise<void> => {
         await conn.readString();
       },
     ]);
@@ -172,11 +168,11 @@ describe("the limits", () => {
     plainEnv();
     const head = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n";
     const server = await wire([
-      async (conn: TcpStream): Promise<void, Error> => {
+      async (conn: TcpStream): Promise<void> => {
         await conn.write(`${head}x`);
         await conn.readString();
       },
-      async (conn: TcpStream): Promise<void, Error> => {
+      async (conn: TcpStream): Promise<void> => {
         await conn.write(head);
         for (let i = 0; i < 1000; i++) {
           await conn.write("x");
@@ -214,7 +210,7 @@ describe("the way a request goes", () => {
     plainEnv();
     const tunnel = "HTTP/1.1 200 Connection established\r\n\r\n";
     const proxy = await wire([
-      async (conn: TcpStream): Promise<void, Error> => {
+      async (conn: TcpStream): Promise<void> => {
         await conn.write(tunnel);
         await conn.readString();
         await conn.write("HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\nfrom the proxy");

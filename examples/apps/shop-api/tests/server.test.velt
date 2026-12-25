@@ -26,7 +26,7 @@ export async function test_concurrent_orders_never_oversell() {
   );
   assertEq(created, 201);
 
-  const attempts: Promise<number, AbortError | IoError>[] = [];
+  const attempts: Promise<number>[] = [];
   for (let i = 0; i < 20; i++) {
     attempts.push(spawn(post(base, "/orders", order("LIM-1"))));
   }

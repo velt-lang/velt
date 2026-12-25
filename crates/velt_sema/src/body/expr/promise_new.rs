@@ -45,7 +45,7 @@ impl FnCx<'_, '_> {
         // Its `resolve` and `reject` are the prelude's (`throws::std_values`).
         self.note_executor_params(&args[0]);
         let hint = self.promise_hint(exp);
-        let type_args = self.promise_type_args(class.span, targs, hint);
+        let type_args = self.promise_type_args("Promise", class.span, targs, hint);
         let mut call = self.prelude_call(
             "promiseNew",
             "new Promise",
@@ -90,7 +90,7 @@ impl FnCx<'_, '_> {
         let expected = hint
             .and_then(|h| self.field_of(h, "promise"))
             .map(|(_, t)| t);
-        let type_args = self.promise_type_args(span, targs, expected);
+        let type_args = self.promise_type_args("Promise.withResolvers", span, targs, expected);
         if type_args.is_empty() {
             self.cx.err(
                 "cannot infer the type of `Promise.withResolvers`: write `Promise.withResolvers<T>()` or `Promise.withResolvers<T, E>()`",
@@ -223,17 +223,25 @@ impl FnCx<'_, '_> {
     /// `T` from the type arguments or the expected `Promise<T>`.
     fn promise_type_args(
         &mut self,
+        name: &str,
         span: Span,
         targs: &[ast::TypeExpr],
         hint: Option<TyId>,
     ) -> Vec<TyId> {
-        if targs.len() > 2 {
-            self.cx
-                .err("`Promise` takes at most 2 type arguments", span);
+        if targs.len() > 1 {
+            let mut d = Diagnostic::error(
+                format!(
+                    "`{name}` takes 1 type argument(s) but {} were supplied",
+                    targs.len()
+                ),
+                span,
+            );
+            if let Some(note) = crate::error_arguments::note(name, targs) {
+                d = d.with_note(note);
+            }
+            self.cx.error(d);
         }
-        // A second one, the error type written until now, is read for its own mistakes only.
-        let mut type_args: Vec<TyId> = targs.iter().take(2).map(|t| self.resolve(t)).collect();
-        type_args.truncate(1);
+        let mut type_args: Vec<TyId> = targs.iter().take(1).map(|t| self.resolve(t)).collect();
         if type_args.is_empty() {
             if let Some(&TyKind::Promise(t, _)) = hint.map(|h| self.cx.ty.kind(h)) {
                 type_args = vec![t];

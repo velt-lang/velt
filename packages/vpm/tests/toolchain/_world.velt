@@ -57,7 +57,7 @@ export function failure(f: () => void throws Error): string {
 }
 
 /** The message `f` fails with, or "no error". */
-export async function failureOf(f: () => Promise<void, Error>): Promise<string> {
+export async function failureOf(f: () => Promise<void>): Promise<string> {
   try {
     await f();
   } catch (e) {

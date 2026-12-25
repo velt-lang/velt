@@ -61,7 +61,7 @@ export interface Iterable<T, E = never> {
  */
 export interface AsyncIterator<T, E = never> {
   /** The next value, or a `done` result once there are no more. */
-  next(): Promise<IteratorResult<T>, E>;
+  next(): Promise<IteratorResult<T>>;
 
   /**
    * Early exit: release what the iterator holds. Not called after `next()` reported `done`.

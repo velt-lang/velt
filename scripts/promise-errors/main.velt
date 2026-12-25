@@ -1,0 +1,63 @@
+// scripts/promise-errors: rewrites a program for Velt 0.7, where no type names the errors a promise
+// rejects with: `Promise<T, E>` is `Promise<T>`, and the result of an async function
+// `Promise<T> throws E`. The same for `PromiseSettledResult`, `PromiseWithResolvers`, `taskScope`
+// and `TaskScope`.
+//
+//   velt run scripts/promise-errors/main.velt -- [--dry-run] <file or directory>…
+//
+// It changes `.velt` and `.vltx` files in place, and leaves `node_modules`, `target` and names with
+// a dot in front alone. Commit your work first, and run `velt fmt` and `velt check` afterwards.
+
+import { existsSync, readDirSync, readFileSync, statSync, writeFileSync } from "velt/fs";
+import { args, exit } from "velt/process";
+import { dropErrors } from "./rewrite";
+
+function filesOf(path: string, out: string[]): void {
+  if (!statSync(path).isDirectory()) {
+    out.push(path);
+    return;
+  }
+  const names = readDirSync(path);
+  names.sort();
+  for (const name of names) {
+    if (name.startsWith(".") || name == "node_modules" || name == "target") {
+      continue;
+    }
+    const inside = `${path}/${name}`;
+    if (statSync(inside).isDirectory()) {
+      filesOf(inside, out);
+    } else if (name.endsWith(".velt") || name.endsWith(".vltx")) {
+      out.push(inside);
+    }
+  }
+}
+
+const given = args();
+const dry = given.includes("--dry-run");
+const paths = given.filter((a) => a != "--dry-run");
+if (paths.length == 0 || paths.some((p) => p.startsWith("-") || !existsSync(p))) {
+  console.error("usage: velt run main.velt -- [--dry-run] <file or directory>…");
+  exit(2);
+}
+const files: string[] = [];
+for (const path of paths) {
+  filesOf(path, files);
+}
+let places = 0;
+let changed = 0;
+for (const file of files) {
+  const r = dropErrors(readFileSync(file));
+  if (r.changed == 0) {
+    continue;
+  }
+  places += r.changed;
+  changed++;
+  console.log(`${file}: ${r.changed}`);
+  for (const line of r.parameters) {
+    console.log(`  line ${line}: look whether the declaration still needs this type parameter`);
+  }
+  if (!dry) {
+    writeFileSync(file, r.text);
+  }
+}
+console.log(`${places} places in ${changed} files${dry ? " would change" : ""}`);

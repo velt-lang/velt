@@ -611,7 +611,7 @@ describe("failures, shutdown and reads", () => {
     const t = new Playback(hexDecode(flight() + SERVER_DATA_RECORD));
     const s = new TlsStream(await handshaken(t));
     await s.write("a");
-    const say = async (f: () => Promise<void, IoError>) => {
+    const say = async (f: () => Promise<void>) => {
       await f();
     };
     await say(async () => {

@@ -30,7 +30,7 @@ function fill(a: TcpStream): number {
 }
 
 /** Promise `p`'s outcome: "ok" or the error's code and message. */
-async function outcome(p: Promise<void, IoError>): Promise<string> {
+async function outcome(p: Promise<void>): Promise<string> {
   try {
     await p;
     return "ok";

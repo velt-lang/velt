@@ -25,7 +25,7 @@ class Tee {
   }
 
   /** The next chunk for reader `side` (0 or 1); null at the end of the body. */
-  async take(side: i64): Promise<u8[] | null, IoError | AbortError> {
+  async take(side: i64): Promise<u8[] | null> throws IoError | AbortError {
     while (true) {
       const q = this.queues[side];
       const at = this.heads[side];

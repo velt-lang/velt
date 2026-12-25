@@ -1,0 +1,201 @@
+// scripts/promise-errors: drops the type argument that names the errors of a promise.
+
+import { codeOnly } from "./code_text";
+
+/** One type argument list in the code: where each argument starts, and where the list's `>` is. */
+class TypeArgs {
+  starts: number[];
+  /** The place of the closing `>`, or -1 where the list isn't one. */
+  close: number;
+
+  constructor(starts: number[], close: number) {
+    this.starts = starts;
+    this.close = close;
+  }
+}
+
+/** The type arguments behind the `<` at `open`. */
+function typeArgs(code: string, open: number): TypeArgs {
+  const starts = [open + 1];
+  let depth = 0;
+  for (let i = open + 1; i < code.length; i++) {
+    const c = code.charAt(i);
+    if ("<([{".includes(c)) {
+      depth++;
+    } else if (c == ">" && code.charAt(i - 1) == "=") {
+      // The arrow of a function type.
+      continue;
+    } else if (">)]}".includes(c)) {
+      if (depth == 0) {
+        return new TypeArgs(starts, c == ">" ? i : -1);
+      }
+      depth--;
+    } else if (c == "," && depth == 0) {
+      starts.push(i + 1);
+    }
+  }
+  return new TypeArgs(starts, -1);
+}
+
+/** The place of the bracket that `close` (a `)` or `>` of the code) closes, or -1. */
+function openOf(code: string, close: number): number {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    const c = code.charAt(i);
+    if (")]}".includes(c) || (c == ">" && code.charAt(i - 1) != "=")) {
+      depth++;
+    } else if ("([{<".includes(c)) {
+      depth--;
+      if (depth == 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+/** Is the type at `at` the written result of an async function, method or arrow? */
+function isAsyncResult(code: string, at: number): boolean {
+  let head = code.slice(0, at).trimEnd();
+  if (!head.endsWith(":")) {
+    return false;
+  }
+  head = head.slice(0, head.length - 1).trimEnd();
+  if (!head.endsWith(")")) {
+    return false;
+  }
+  head = code.slice(0, openOf(code, head.length - 1)).trimEnd();
+  if (head.endsWith(">")) {
+    head = code.slice(0, openOf(code, head.length - 1)).trimEnd();
+  }
+  if (head.endsWith("]")) {
+    // `async [Symbol.asyncDispose]()`
+    head = code.slice(0, openOf(code, head.length - 1)).trimEnd();
+  }
+  return /(^|[^\w$.])async(\s+function)?(\s+#?[\w$]+)?$/.test(head.slice(-200));
+}
+
+/** The members of the union `type`, at its top level. */
+function members(type: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < type.length; i++) {
+    const c = type.charAt(i);
+    if ("<([{".includes(c)) {
+      depth++;
+    } else if (")]}".includes(c) || (c == ">" && type.charAt(i - 1) != "=")) {
+      depth--;
+    } else if (c == "|" && depth == 0) {
+      out.push(type.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  out.push(type.slice(from).trim());
+  return out.filter((m) => m != "");
+}
+
+/** A part of the text and what comes in its place. */
+class Edit {
+  start: number;
+  end: number;
+  text: string;
+
+  constructor(start: number, end: number, text: string) {
+    this.start = start;
+    this.end = end;
+    this.text = text;
+  }
+}
+
+/** The names that lose an argument, and how many they keep. `(` calls are found by name too. */
+const KEPT: Record<string, number> = {
+  "Promise": 1,
+  "PromiseSettledResult": 1,
+  "PromiseWithResolvers": 1,
+  "withResolvers": 1,
+  "taskScope": 1,
+  "TaskScope": 0,
+};
+
+/** What `dropErrors` did with a file. */
+export class Rewritten {
+  text: string;
+  /** How many type argument lists changed. */
+  changed: number;
+  /** Lines (from 1) where an error went that was one of the declaration's own type parameters. */
+  parameters: number[];
+
+  constructor(text: string, changed: number, parameters: number[]) {
+    this.text = text;
+    this.changed = changed;
+    this.parameters = parameters;
+  }
+}
+
+/**
+ * `text` without the type arguments that name errors: `Promise<T, E>` is `Promise<T>`, and
+ * `Promise<T> throws E` where it is the result of an async function and `E` says more than `Error`.
+ */
+export function dropErrors(text: string): Rewritten {
+  const code = codeOnly(text);
+  const edits: Edit[] = [];
+  const parameters: number[] = [];
+  let changed = 0;
+  for (const m of code.matchAll(
+    /\b(Promise|PromiseSettledResult|PromiseWithResolvers|withResolvers|taskScope|TaskScope)\s*</g,
+  )) {
+    const name = m[1] ?? "";
+    const at = m.index ?? 0;
+    const open = at + m[0].length - 1;
+    if (/(class|interface|type)\s+$/.test(code.slice(Math.max(0, at - 20), at))) {
+      // The declaration of a type of this name.
+      continue;
+    }
+    const args = typeArgs(code, open);
+    const kept = KEPT[name] ?? 1;
+    const given =
+      args.starts.filter((s, i) => {
+        const end = i + 1 < args.starts.length ? args.starts[i + 1] - 1 : args.close;
+        return code.slice(s, end).trim() != "";
+      }).length;
+    if (args.close < 0 || given != kept + 1) {
+      continue;
+    }
+    const error = text
+      .slice(args.starts[kept], args.close)
+      .replace(/,\s*$/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const from = kept == 0 ? open : args.starts[kept] - 1;
+    changed++;
+    edits.push(new Edit(from, kept == 0 ? args.close + 1 : args.close, ""));
+    const plain = members(error).some((t) => ["Error", "any", "unknown", "never"].includes(t));
+    const rest = code.slice(args.close + 1).trimStart();
+    if (
+      name == "Promise" &&
+      !plain &&
+      isAsyncResult(code, at) &&
+      (rest.startsWith("{") || rest.startsWith("=>"))
+    ) {
+      const own = members(error).map((t) => dropErrors(t).text).join(" | ");
+      edits.push(new Edit(args.close + 1, args.close + 1, ` throws ${own}`));
+    } else if (/^[A-Z]$/.test(error) && !code.includes(`class ${error} `)) {
+      parameters.push(text.slice(0, at).split("\n").length);
+    }
+  }
+  const out: string[] = [];
+  let done = 0;
+  // A statement of its own: in 0.6.0 `sort` returns nothing.
+  edits.sort((a, b) => a.start - b.start);
+  for (const e of edits) {
+    if (e.start < done) {
+      // Inside an argument that went.
+      continue;
+    }
+    out.push(text.slice(done, e.start), e.text);
+    done = e.end;
+  }
+  out.push(text.slice(done));
+  return new Rewritten(out.join(""), changed, parameters);
+}

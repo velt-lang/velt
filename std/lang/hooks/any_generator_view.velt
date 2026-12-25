@@ -63,7 +63,7 @@ export async function* anyAsyncGenerator<T, E>(g: any): AsyncGenerator<T, E> {
 
 // The next result of `g` (`anyAsyncGenerator`), what it rejects with converted to `E`. As an object:
 // an `any` an async function returns is awaited, and may reject with anything.
-async function anyAsyncNext<E>(g: any): Promise<{ done: bool; value: any }, E> {
+async function anyAsyncNext<E>(g: any): Promise<{ done: bool; value: any }> throws E {
   try {
     const r = await g.next();
     return { done: r.done === true, value: r.value };

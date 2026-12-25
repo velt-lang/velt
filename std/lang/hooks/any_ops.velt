@@ -317,7 +317,7 @@ export function anyHoldsObject(v: any): boolean {
  * not a promise. An object with a `then` member stops before this is called (velt_sema
  * `await_value.rs`, #3412).
  */
-export function awaitAny(value: unknown): Promise<unknown, unknown> {
+export function awaitAny(value: unknown): Promise<unknown> {
   const held = anyPromise(value);
   if (held !== undefined) {
     return held;

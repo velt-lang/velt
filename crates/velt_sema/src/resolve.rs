@@ -491,7 +491,7 @@ impl Ctx<'_> {
             // `ReadonlyArray<T>` (and `readonly T[]`, parsed as it) is `T[]` for now: TypeScript's
             // checks that it is not written to are not made yet.
             "Array" | "ReadonlyArray" | "shared" | "Shared" => 1,
-            "Promise" if args.len() == 2 => 2,
+            "Promise" if args.len() == 2 && !crate::throws::common::common().types => 2,
             "Promise" => 1,
             "ReadonlyMap" => return Some(self.resolve_readonly_map(t, args, env)),
             "ReturnType" | "Parameters" => {
@@ -565,13 +565,12 @@ impl Ctx<'_> {
             format!("type `{name}` takes {want} type argument(s) but {got} were supplied"),
             t.span,
         );
-        // The types of std whose last type argument named the errors.
-        let named_errors = ["PromiseSettledResult", "PromiseWithResolvers", "TaskScope"];
-        if got == want + 1 && named_errors.contains(&name) {
-            let left = if want == 0 { "" } else { "<T>" };
-            d = d.with_note(format!(
-                "no type names the errors a promise rejects with: write `{name}{left}`, and test the error where it is caught (`if (e instanceof MyError)`)"
-            ));
+        let args = match &t.kind {
+            ast::TypeExprKind::Named { args, .. } if args.len() == want + 1 => &args[..],
+            _ => &[],
+        };
+        if let Some(note) = crate::error_arguments::note(name, args) {
+            d = d.with_note(note);
         }
         self.error(d);
     }

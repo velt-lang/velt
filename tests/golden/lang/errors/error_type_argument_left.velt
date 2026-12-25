@@ -8,8 +8,13 @@ async function outcomes(rs: Promise<PromiseSettledResult<number, Failed>[]>): Pr
   return (await rs).length;
 }
 
+async function read(n: number): Promise<number, Failed> {
+  return n;
+}
+
 async function main() {
-  const ready: PromiseWithResolvers<void, never> = Promise.withResolvers<void>();
+  const made = new Promise<number, Failed>((resolve) => resolve(1));
+  const ready: PromiseWithResolvers<void, never> = Promise.withResolvers<void, never>();
   ready.resolve();
   await taskScope<number, Failed>(async (scope: TaskScope<Failed>): Promise<number> => 1);
 }

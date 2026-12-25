@@ -9,7 +9,7 @@ import { says, wire } from "./_server";
 const HEAD: string = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
 
 /** The body of an answer whose chunks are written as `chunks`, or "error". */
-async function read(chunks: string, maxBody: i64 = 1 << 20): Promise<string, never> {
+async function read(chunks: string, maxBody: i64 = 1 << 20): Promise<string> {
   try {
     const server = await wire([says(HEAD + chunks)]);
     try {

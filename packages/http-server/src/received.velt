@@ -118,7 +118,7 @@ export class Received implements RequestSource, Peer {
   }
 
   /** The next piece of the body, or null at its end; `IoError` "EPROTO" for a malformed one. */
-  async read(): Promise<u8[] | null, IoError> {
+  async read(): Promise<u8[] | null> throws IoError {
     this.checkBody();
     try {
       return await this.req.read();
@@ -132,7 +132,7 @@ export class Received implements RequestSource, Peer {
    * The whole body; `IoError` "EMSGSIZE" beyond the server's `maxBodySize` (answered 413),
    * "EPROTO" for a malformed one.
    */
-  async body(): Promise<u8[], IoError> {
+  async body(): Promise<u8[]> throws IoError {
     this.checkBody();
     try {
       return await this.req.body();

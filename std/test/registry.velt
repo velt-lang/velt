@@ -40,7 +40,7 @@ export function registerTest(name: string, run: () => void throws unknown) {
   f.functions.push(
     new Case(
       name,
-      async (): Promise<void, unknown> => {
+      async (): Promise<void> => {
         run();
       },
       f.root,
@@ -50,12 +50,12 @@ export function registerTest(name: string, run: () => void throws unknown) {
 }
 
 /** Registers an `async` test function of the current file; what its promise holds is not looked at. */
-export function registerAsyncTest<T>(name: string, run: () => Promise<T, unknown>) {
+export function registerAsyncTest<T>(name: string, run: () => Promise<T>) {
   const f = current();
   f.functions.push(
     new Case(
       name,
-      async (): Promise<void, unknown> => {
+      async (): Promise<void> => {
         await run();
       },
       f.root,

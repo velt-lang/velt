@@ -65,11 +65,11 @@ export class WireServer {
 }
 
 /** What to do with a connection once its request came. */
-export type Answer = (conn: TcpStream) => Promise<void, Error>;
+export type Answer = (conn: TcpStream) => Promise<void>;
 
 /** An answer of `text`, then the end of the connection. */
 export function says(text: string): Answer {
-  return async (conn: TcpStream): Promise<void, Error> => {
+  return async (conn: TcpStream): Promise<void> => {
     await conn.write(text);
   };
 }
@@ -92,7 +92,7 @@ export async function wire(answers: Answer[], tls: bool = false): Promise<WireSe
   return server;
 }
 
-async function serveAll(listener: TcpListener, answers: Answer[], got: Got): Promise<void, Error> {
+async function serveAll(listener: TcpListener, answers: Answer[], got: Got): Promise<void> {
   for (const answer of answers) {
     const conn = await listener.accept();
     try {
