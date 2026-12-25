@@ -423,7 +423,7 @@ impl FnLower<'_, '_> {
         convert: impl FnOnce(&mut Self) -> T,
     ) -> T {
         // A lookup's key that doesn't convert is one that isn't there (`any_lookup`).
-        if !self.cx.write_refusals() || self.cast_fail.miss.is_some() {
+        if !self.cx.hir.refusals_caught() || self.cast_fail.miss.is_some() {
             return convert(self);
         }
         let fail = CastFail {

@@ -558,6 +558,7 @@ impl PB {
             generator_throw: false,
             nothing_slots: false,
             any_calls_throw: false,
+            refusals_caught: false,
             proxy_field_errors: false,
             any_generators: false,
             closes_delegates: false,

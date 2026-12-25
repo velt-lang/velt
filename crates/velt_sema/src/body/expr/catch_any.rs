@@ -99,8 +99,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn note_any_call(&mut self) {
         if !self.cx.scopes[self.module].is_std {
             self.f.any_calls += 1;
-            // An argument that is no value of its parameter's type (#6622), as a write's.
-            self.cx.write_refusals |= self.f.catch_depth > 0;
+            self.note_caught_refusal();
         }
     }
 
@@ -148,8 +147,16 @@ impl FnCx<'_, '_> {
     pub(crate) fn note_write_fault(&mut self) {
         if !self.cx.scopes[self.module].is_std {
             self.f.cast_faults += 1;
-            self.cx.write_refusals |= self.f.catch_depth > 0;
+            self.note_caught_refusal();
         }
+    }
+
+    /// In a `try` with a `catch`: the program has the code that hands a refused value or argument
+    /// back (`hir::Program::refusals_caught`).
+    fn note_caught_refusal(&mut self) {
+        let caught = self.f.catch_depth > 0;
+        self.cx.write_refusals |= caught;
+        self.cx.refusals_caught |= caught;
     }
 
     /// The errors of a write to a frozen value (std/lang/hooks/frozen.velt) the program has.

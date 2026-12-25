@@ -285,6 +285,9 @@ pub struct Program {
     /// converts to `any` a function that throws (hir_encodings.md "Member reads and calls").
     /// The member slots then return status 4 with the function's error, boxed, in `*out`.
     pub any_calls_throw: bool,
+    /// The program writes or calls through `any` in a `try` with a `catch`: a value or an argument
+    /// of the wrong type is refused with its `TypeError` there (velt_vir `any_errors.rs`, #6622).
+    pub refusals_caught: bool,
     /// A user body counts a typed proxy's field read or write as throwing what its trap throws
     /// (#4396, velt_sema `FnCx::proxy_field_src`): velt_vir then routes those reads' and writes'
     /// errors (`lower/proxy_routed.rs`). Never in a program whose proxies all have an empty

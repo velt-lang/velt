@@ -45,6 +45,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         generator_throw,        // "flags"
         nothing_slots,          // "flags"
         any_calls_throw,        // "flags"
+        refusals_caught,        // "flags"
         proxy_field_errors,     // "flags"
         any_generators,         // "flags"
         closes_delegates,       // "flags"
@@ -288,7 +289,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         record_fills,
         generator_throw,
         nothing_slots,
-        any_calls_throw,
+        (any_calls_throw, refusals_caught),
         proxy_field_errors,
         any_generators,
         closes_delegates,

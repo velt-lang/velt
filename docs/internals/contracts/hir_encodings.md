@@ -1040,10 +1040,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   gives back `ST_REFUSED` with the message in the place of the value (of a call: of its result),
   having dropped the arguments and changed nothing, and the site throws it as a runtime fault of
   its function (`any_set.rs`, `any_errors.rs` `refusing_args`). An array, a tuple or a record of other
-  element types is still taken as a view, whose values are checked when they are read. The code for
-  refusals is in a program whose own code freezes objects, has a key with only a getter, or writes
-  or calls through `any` in a `try` with a `catch` (`Construct::Refusals`); in another the slot stops
-  the program with the `TypeError`. A write through a proxy that such a target refuses, or a `set`
+  element types is still taken as a view, whose values are checked when they are read. The code
+  that gives a wrong value or argument back is only in a program that writes or calls through `any`
+  in a `try` with a `catch` (`Program::refusals_caught`); in another the slot stops the program with
+  the `TypeError`. Such a program, one whose own code freezes objects and one that has a key with
+  only a getter have std's code for refused writes (`Construct::Refusals`). A write through a proxy that such a target refuses, or a `set`
   trap, throws the message std's `proxySetRefused` gives.
   `Intrinsic::Freeze(value)` (additive, units codec tag 230; `(T) -> T`, the value moved):
   `Object.freeze(value)` of a freezable type's value, the value with its mark set.

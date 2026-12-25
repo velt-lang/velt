@@ -119,7 +119,7 @@ impl FnLower<'_, '_> {
     /// message the `any` at `out` holds, to the `catch` of this function that takes it, or
     /// reported as uncaught. Continues in the block for another status.
     fn any_args_refused_check(&mut self, st: &Operand, out: &Place) {
-        if !self.cx.write_refusals() || self.dead() {
+        if !self.cx.hir.refusals_caught() || self.dead() {
             return;
         }
         let refused = super::cint(super::any_set::ST_REFUSED, Ty::U8);

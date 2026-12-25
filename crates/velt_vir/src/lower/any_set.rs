@@ -113,7 +113,7 @@ impl FnLower<'_, '_> {
         let vp = self.any_out(v);
         let avt = self.cx.ty(any);
         let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp.clone()), avt));
-        if !self.cx.write_refusals() {
+        if !self.cx.hir.refusals_caught() {
             return self.any_unbox_written(&tmp, t);
         }
         let outer = std::mem::replace(

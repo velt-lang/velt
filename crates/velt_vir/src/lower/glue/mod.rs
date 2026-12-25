@@ -250,6 +250,9 @@ pub(crate) enum Glue {
     /// `AnyUnboxTryKept` in a slot of a write or a call through `any` (any_errors.rs
     /// `CastFail::written`): an array's or a record's view converts its values when they are read.
     AnyUnboxTryWritten,
+    /// `(argv, argc, from, out) -> status`: the new elements among the arguments of an array's
+    /// method called through `any`, converted, or refused (any_builtin.rs `refuse_elements`).
+    AnyElements,
     /// `(any, up) -> ok`: does the element type take each element of the array, or entry of the
     /// object, the `any` at `any` holds (any_fits.rs)? `up`: the calls it is asked from.
     AnyItemsFit,
@@ -377,6 +380,7 @@ impl Glue {
             Glue::AnyUnboxKept => "anyunboxkept",
             Glue::AnyUnboxTryKept => "anyunboxtrykept",
             Glue::AnyUnboxTryWritten => "anyunboxtrywritten",
+            Glue::AnyElements => "anyelements",
             Glue::AnyItemsFit => "anyitemsfit",
             Glue::AnyNumbersKept => "anynumberskept",
             Glue::JsText => "jstext",
@@ -477,6 +481,7 @@ impl Glue {
                 (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool)
             }
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
+            Glue::AnyElements => (vec![Ptr, U64, U64, Ptr], U8),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -596,6 +601,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_unbox_try_body(&args, ty)
             }
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
+            Glue::AnyElements => lw.any_elements_body([args[0], args[1], args[2], args[3]], ty),
             Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
@@ -636,6 +642,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyUnboxTry,
             Glue::AnyUnboxTryKept,
             Glue::AnyUnboxTryWritten,
+            Glue::AnyElements,
         ];
         if tries.contains(&g) {
             f.inline = vir::Inline::Never;
