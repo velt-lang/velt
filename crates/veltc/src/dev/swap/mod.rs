@@ -354,7 +354,7 @@ fn lowered(program: &velt_vir::vir::Program, changed: Option<&[usize]>, whole: &
     };
     let mut names: Vec<String> = (changed.iter().filter_map(|&i| program.funcs.get(i)))
         .take(SHOWN)
-        .map(|f| velt_vir::demangle(&f.symbol))
+        .map(|f| velt_vir::mangle::demangle(&f.symbol))
         .collect();
     if changed.len() > SHOWN {
         names.push("...".into());

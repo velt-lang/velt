@@ -46,6 +46,7 @@ mod lit_members;
 mod literal_canon;
 mod never_call;
 mod never_write;
+mod range_faults;
 mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
@@ -80,6 +81,7 @@ mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
+mod coerce_fns;
 mod coerce_generic;
 mod coerce_mismatch;
 mod coerce_vars;
@@ -643,6 +645,9 @@ impl FnCx<'_, '_> {
                     && matches!(&callee.kind, A::Ident(i) if i.name == super::pattern_defaults::UNDEFINED_OR) =>
             {
                 self.undefined_or(&args[0], &args[1], exp, span)
+            }
+            A::Call { callee, args, .. } if matches!(&callee.kind, A::Ident(i) if i.name == super::REST_SYMBOLS) => {
+                self.rest_symbols((&args[0], &args[1]), &args[2..], span)
             }
             // `Object.assign` onto a variable or field path gives that place itself, used as
             // the consumer wants it (`const r = Object.assign(t, s)` names `t`'s object).
