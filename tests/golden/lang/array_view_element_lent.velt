@@ -1,0 +1,186 @@
+// check: no leaks
+// A `string[]` made from an `any` stands for the `any`'s array. A call that is given an element of
+// it keeps that element, whatever it does to the array through the `any`, or by reading another
+// `string[]` made from it.
+class Item {
+  constructor(readonly name: string) {}
+}
+
+let made = 0;
+
+function text(s: string): string {
+  made += 1;
+  return `${s}, a text that takes a block, number ${made}`;
+}
+
+function filterReplaced(): void {
+  const source: any = [text("a"), text("b")];
+  const list: string[] = source;
+  const kept = list.filter((x) => {
+    source[0] = text("new");
+    return x.startsWith("a");
+  });
+  console.log("filter, replaced:", kept.join(" / "));
+}
+
+function filterAgain(): void {
+  const source: any = [text("a"), text("b")];
+  const list: string[] = source;
+  const kept = list.filter((x) => {
+    source[0] = text("new");
+    const again: string[] = source;
+    console.log(again[0], "|", x);
+    return x.startsWith("a");
+  });
+  console.log("filter, read again:", kept.join(" / "));
+}
+
+function filterGrown(): void {
+  const source: any = [text("a"), text("b")];
+  const list: string[] = source;
+  const kept = list.filter((x) => {
+    source[0] = text("new");
+    for (let i = 0; i < 100; i++) {
+      source.push("more");
+    }
+    const again: string[] = source;
+    console.log(again.length, x);
+    return x.startsWith("a");
+  });
+  console.log("filter, grown:", kept.join(" / "));
+}
+
+function filterShrunk(): void {
+  const source: any = [text("a"), text("b")];
+  const list: string[] = source;
+  const kept = list.filter((x) => {
+    source.length = 0;
+    const again: string[] = source;
+    console.log(again.length, x);
+    return true;
+  });
+  console.log("filter, shrunk:", kept.join(" / "));
+}
+
+function filterItems(): void {
+  const source: any = [new Item(text("a")), new Item(text("b"))];
+  const list: Item[] = source;
+  const kept = list.filter((x) => {
+    source[0] = new Item(text("new"));
+    const again: Item[] = source;
+    console.log(again[0].name, "|", x.name);
+    return x.name.startsWith("a");
+  });
+  console.log("filter, objects:", kept.map((x) => x.name).join(" / "));
+}
+
+function lastReplaced(): void {
+  const source: any = [text("a"), text("b")];
+  const list: string[] = source;
+  const found = list.findLast((x) => {
+    source[1] = text("new");
+    const again: string[] = source;
+    console.log(again[1], "|", x);
+    return x.startsWith("b");
+  });
+  console.log("findLast, replaced:", found ?? "none");
+}
+
+function lastShrunk(): void {
+  const source: any = [text("a"), text("b")];
+  const list: string[] = source;
+  const found = list.findLast((x) => {
+    source.length = 0;
+    const again: string[] = source;
+    console.log(again.length, x);
+    return true;
+  });
+  console.log("findLast, shrunk:", found ?? "none");
+}
+
+// An array of its own, and one an `any` holds as well, as before.
+function own(): void {
+  const list = [text("a"), text("b")];
+  const other: any = list;
+  const kept = list.filter((x) => {
+    other[0] = text("new");
+    return x.startsWith("a");
+  });
+  console.log("own:", kept.join(" / "), list.length);
+}
+
+function call(): void {
+  const source: any = [text("a"), text("b")];
+  const list: string[] = source;
+  const use = (x: string): void => {
+    source[0] = text("new");
+    const again: string[] = source;
+    console.log(again[0], "|", x);
+  };
+  use(list[0]);
+  use(list[1]);
+}
+
+function useGrown(x: string, source: any): void {
+  for (let i = 0; i < 100; i++) {
+    source.push("more");
+  }
+  const again: string[] = source;
+  console.log(again.length, x);
+}
+
+function callGrown(): void {
+  const source: any = [text("a"), text("b")];
+  const list: string[] = source;
+  useGrown(list[1], source);
+}
+
+function methods(): void {
+  const source: any = [text("a"), text("b")];
+  const list: string[] = source;
+  const use = (x: string): boolean => {
+    source[0] = text("new");
+    source[1] = text("last");
+    const again: string[] = source;
+    console.log(again[0], "|", x);
+    return false;
+  };
+  list.forEach((x) => {
+    use(x);
+  });
+  console.log("map:", list.map((x) => `${use(x)} ${x}`).join(" / "));
+  console.log("some:", list.some(use), list.findIndex(use), list.findLastIndex(use));
+  console.log("reduce:", list.reduce((sum, x) => (use(x) ? 0 : sum + x.length), 0));
+}
+
+let reads = 0;
+const proxied: any = new Proxy([text("a"), text("b")], {
+  get(target: any, key: any): any {
+    reads += 1;
+    return key === "0" ? `read ${reads > 0}, a text that takes a block` : target[key];
+  },
+});
+
+function useProxied(x: string): void {
+  const again: string[] = proxied;
+  console.log(again[0], "|", x);
+}
+
+function callProxied(): void {
+  const list: string[] = proxied;
+  useProxied(list[0]);
+  useProxied(list[1]);
+}
+
+call();
+callGrown();
+methods();
+callProxied();
+filterReplaced();
+filterAgain();
+filterGrown();
+filterShrunk();
+filterItems();
+lastReplaced();
+lastShrunk();
+own();
