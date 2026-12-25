@@ -93,6 +93,7 @@ impl FnLower<'_, '_> {
                 self.format_json_value(buf, place, ty, true, &top_depth())
             }
             TyKind::Adt(..) if self.cx.is_union(ty) => {
+                let after = self.when_undefined(place, ty, |lw| lw.push_text(buf, "undefined"));
                 self.for_each_variant(place, ty, |lw, v, parts| {
                     if let Some(l) = lw.variant_literal(ty, v) {
                         lw.push_literal(buf, &l, false);
@@ -101,6 +102,7 @@ impl FnLower<'_, '_> {
                         lw.format_top_as(buf, &pp, pt, log);
                     }
                 });
+                self.unset_join(after);
             }
             // `console.log` prints `-0`; `String(x)` writes `0` (`${-0}` is `0`).
             TyKind::Float(_) if log => {
@@ -388,8 +390,7 @@ impl FnLower<'_, '_> {
             }
             TyKind::Array(e) => {
                 // The `undefined` of an unset array field (undefined_array.rs, #4320).
-                let after = (self.cx.may_be_undefined_array(ty))
-                    .then(|| self.when_slot_empty(place, ty, |lw| lw.push_text(buf, "undefined")));
+                let after = self.when_undefined(place, ty, |lw| lw.push_text(buf, "undefined"));
                 self.format_array_once(buf, place, ty, e, depth);
                 self.unset_join(after);
             }
@@ -507,7 +508,8 @@ impl FnLower<'_, '_> {
 
     fn format_variant(&mut self, buf: &Operand, place: &Place, ty: TyId, depth: &Operand) {
         if self.cx.is_union(ty) {
-            return self.for_each_variant(place, ty, |lw, v, parts| {
+            let after = self.when_undefined(place, ty, |lw| lw.push_text(buf, "undefined"));
+            self.for_each_variant(place, ty, |lw, v, parts| {
                 if let Some(l) = lw.variant_literal(ty, v) {
                     lw.push_literal(buf, &l, true);
                 }
@@ -515,6 +517,7 @@ impl FnLower<'_, '_> {
                     lw.format_nested(buf, &pp, pt, depth);
                 }
             });
+            return self.unset_join(after);
         }
         let names: Vec<String> = match self.cx.kind(ty) {
             TyKind::Adt(d, _) => {
