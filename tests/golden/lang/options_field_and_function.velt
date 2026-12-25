@@ -1,0 +1,66 @@
+// The type arguments of a call from an options object: the written parameter of a function there
+// decides before the value of a field does, whose type may be narrower; the value types a parameter
+// that has no type written. A field by shorthand, and a function that a member names.
+class Animal {
+  constructor(public name: string) {}
+}
+class Dog extends Animal {}
+
+interface Opt<S> {
+  first: S;
+  each(s: S): string;
+}
+function run<S>(o: Opt<S>, s: S): string {
+  return o.each(o.first) + o.each(s);
+}
+const d = new Dog("rex");
+console.log(run({ first: d, each: (a: Animal) => a.name }, new Animal("x")));
+
+interface Box<T> {
+  value: T;
+  map(v: T): T;
+}
+function mk<T>(b: Box<T>): T {
+  return b.map(b.value);
+}
+const n: number = 2;
+console.log(mk({ value: n, map: (v: number | string): number | string => "s" + v }));
+const w: string = "w";
+console.log(mk({ value: w, map: (v: string | null): string | null => null }));
+function mode(): "a" | "b" {
+  return "b";
+}
+const m: "a" | "b" = mode();
+console.log(mk({ value: m, map: (v: string) => v + "z" }));
+
+// Nothing written: the field's value.
+console.log(mk({ value: n, map: (v) => v * 2 }), mk({ value: w, map: (v) => v.toUpperCase() }));
+console.log(run({ first: new Animal("y"), each: (a) => a.name }, new Animal("z")));
+
+interface Schema<S> {
+  parse(v: unknown): S;
+}
+interface Options<S, R> {
+  input?: Schema<S>;
+  handler(args: { input: S }): R | Promise<R>;
+}
+function fn<S, R>(o: Options<S, R>): (v: unknown) => Promise<R> {
+  return async (v) => await o.handler({ input: o.input!.parse(v) });
+}
+const input: Schema<{ title: string }> = { parse: (v) => ({ title: `t ${v}` }) };
+const byName = fn({ input, handler: async ({ input }) => input.title.length });
+
+const api = {
+  load: async (a: { input: { title: string } }): Promise<string> => a.input.title + "!",
+};
+class Svc {
+  static get(a: { input: { title: string } }): number {
+    return a.input.title.length;
+  }
+}
+async function main(): Promise<void> {
+  const byMember = fn({ input, handler: api.load });
+  const byStatic = fn({ input, handler: Svc.get });
+  console.log((await byName(1)) + 1, await byMember(2), await byStatic("abc"));
+}
+void main();
