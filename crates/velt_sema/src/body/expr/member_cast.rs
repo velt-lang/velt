@@ -331,7 +331,8 @@ impl FnCx<'_, '_> {
         // its `undefined`: `(x as Shape | undefined) as Named` is refused.
         let asserted = match kept {
             Some(h) => Ok(h),
-            None => (self.written_iface_cast(inner, target, span))
+            None => (self.adding_object_cast(inner, target, span))
+                .or_else(|h| self.written_iface_cast(h, target, span))
                 .or_else(|h| self.extending_iface_cast(h, target, span))
                 .or_else(|h| self.assert_value(h, target, span)),
         };

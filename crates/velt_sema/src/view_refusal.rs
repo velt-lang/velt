@@ -167,6 +167,10 @@ impl Ctx<'_> {
             assumed.view_extends |= late;
             return true;
         }
+        if !any && self.hoped_view {
+            assumed.no_views = true;
+            return true;
+        }
         if !all {
             // The bodies weren't checked for the others either.
             self.object_impls.views.accepted.clear();
