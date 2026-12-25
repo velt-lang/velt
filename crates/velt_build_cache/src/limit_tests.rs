@@ -375,6 +375,7 @@ fn a_users_directory_loses_nothing() {
         &["v4/gc-stamp", "v4/notes/a.txt"],
         &["warm/socks.txt"],
         &["warm/hooks/fish.txt"],
+        &["CACHEDIR.TAG", "v5/app", "debug/app"],
     ] {
         let tmp = tempfile::tempdir().unwrap();
         for f in files {
@@ -440,6 +441,38 @@ fn the_cache_at_home_needs_no_proof() {
     assert!(cache.collect_garbage_if_due().is_some());
     assert!(!cache.is_unkept());
     assert!(!tmp.path().join("v4").exists());
+}
+
+/// A `clear` leaves nothing of what warm-ups and hook modules write, also in a directory a user
+/// named, which has to be known by its contents.
+#[test]
+fn a_clear_leaves_nothing_of_a_warm_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("cache");
+    let cache = Cache::new(&root, DEFAULT_LIMIT);
+    cache.put("k", b"a", b"1");
+    let key = Key([0xab; 32]);
+    let hooks = hooks_dir(&root);
+    let files = [
+        warm_marker(&root, &key, false),
+        warm_marker(&root, &key, true),
+        warm_marker(&root, &key, true).with_extension("lock"),
+        warm_out(&root).join("a.velt"),
+        hook_manifest(&hooks, &key),
+        hook_manifest(&hooks, &key).with_extension("lock"),
+        hooks_swept(&hooks),
+    ];
+    for f in &files {
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, b"").unwrap();
+    }
+    // Unmarked, it is known again.
+    std::fs::remove_file(root.join(MARKER)).unwrap();
+    let cache = Cache::new(&root, DEFAULT_LIMIT);
+    cache.put("k", b"b", b"1");
+    assert!(root.join(MARKER).exists());
+    cache.clear().unwrap();
+    assert!(!root.exists());
 }
 
 /// What every kind of writer stores is in the count: it says no less than the directory takes, but

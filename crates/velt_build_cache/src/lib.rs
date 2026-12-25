@@ -33,6 +33,7 @@ mod hosts;
 mod index;
 mod limit;
 mod pack;
+mod warm;
 
 use std::collections::HashMap;
 use std::fs;
@@ -43,6 +44,8 @@ use std::time::{Duration, SystemTime};
 
 pub use hosts::{HOSTS, HOST_LOCK};
 use pack::Packs;
+use warm::WARM;
+pub use warm::{hook_manifest, hooks_dir, hooks_swept, warm_marker, warm_out};
 
 /// The layout version: a change of the layout or of how keys are made starts a new directory
 /// (garbage collection removes the others).
@@ -202,7 +205,7 @@ impl Cache {
         // This layout's directory is where this cache writes.
         name == LAYOUT
             || match self.home {
-                true => is_layout(name) || ["warm", HOSTS, MARKER].contains(&name),
+                true => is_layout(name) || [WARM, HOSTS, MARKER].contains(&name),
                 false => form::is_ours(path, name),
             }
     }
@@ -319,9 +322,10 @@ impl Cache {
         }
     }
 
-    /// Whether the root is a build cache (has its marker).
+    /// Whether the root is a build cache (has its marker: cargo's target directory has one of the
+    /// same name).
     pub fn is_cache(&self) -> bool {
-        self.root.join(MARKER).is_file()
+        form::is_marker(&self.root.join(MARKER))
     }
 
     /// Bytes this process stored.

@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::hosts::{HOSTS, HOST_LOCK};
+use crate::warm::{self, WARM};
 use crate::{files, is_layout, limit, LAYOUT, MARKER, STAMP};
 
 /// What file managers put into any directory they show: it says nothing about whose it is.
@@ -24,25 +25,27 @@ fn entries(dir: &Path) -> Option<Vec<(String, bool)>> {
 }
 
 /// Is everything in `dir` that isn't [`HARMLESS`] so?
-fn all(dir: &Path, so: impl Fn(&str, bool) -> bool) -> bool {
+pub(crate) fn all(dir: &Path, so: impl Fn(&str, bool) -> bool) -> bool {
     entries(dir).is_some_and(|all| {
         all.iter()
             .all(|(name, is_dir)| HARMLESS.contains(&name.as_str()) || so(name, *is_dir))
     })
 }
 
-fn is_hex(name: &str, len: usize) -> bool {
+pub(crate) fn is_hex(name: &str, len: usize) -> bool {
     name.len() == len && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Is `path` the marker of velt's cache? Other tools' caches have a file of the same name.
+pub(crate) fn is_marker(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| text.contains("Velt's build cache"))
 }
 
 /// Is `path` with this name in a root what the cache makes there?
 pub(crate) fn is_ours(path: &Path, name: &str) -> bool {
     match name {
-        MARKER => true,
-        "warm" => all(path, |n, is_dir| match is_dir {
-            true => n == "hooks" && all(&path.join(n), |n, is_dir| !is_dir && is_warm_file(n)),
-            false => is_warm_file(n),
-        }),
+        MARKER => is_marker(path),
+        WARM => warm::is_ours(path),
         HOSTS => all(path, |n, is_dir| is_dir && is_host(&path.join(n), n)),
         _ => is_layout(name) && is_layout_dir(path),
     }
@@ -51,11 +54,6 @@ pub(crate) fn is_ours(path: &Path, name: &str) -> bool {
 /// Is `dir`, called `name` among the hosts, one?
 pub(crate) fn is_host(dir: &Path, name: &str) -> bool {
     is_hex(name, 32) && dir.join(HOST_LOCK).is_file()
-}
-
-/// A marker or a lock of a warm-up: named by a hash.
-fn is_warm_file(name: &str) -> bool {
-    is_hex(name.split('.').next().unwrap_or_default(), 64)
 }
 
 /// A layout's directory has the stamp of its collections or its count, and beside them only the

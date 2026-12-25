@@ -166,7 +166,7 @@ impl Finder {
         let std_root = velt_loader::std_root()?;
         let cache = crate::build_cache::cache();
         let manifests = (crate::build_cache::root())
-            .map(|root| root.join("warm").join("hooks"))
+            .map(|root| velt_build_cache::hooks_dir(&root))
             .unwrap_or_default();
         let debug_runtime = crate::driver::debug_runtime();
         let heap = crate::driver::heap_hooks::prebuilt_heap(&target);
@@ -251,7 +251,7 @@ impl Finder {
     }
 
     fn manifest_path(&self, key: &Key) -> PathBuf {
-        self.manifests.join(key.hex())
+        velt_build_cache::hook_manifest(&self.manifests, key)
     }
 
     /// The object of module `module_entry`: the cache's ([`Finder::cached`]), else the
@@ -324,7 +324,7 @@ impl Finder {
         }
         let cached =
             (cache.path_of(KIND, &object_key)).ok_or("the cache lost it, or it was damaged")?;
-        let swept = self.manifests.join(SWEPT);
+        let swept = velt_build_cache::hooks_swept(&self.manifests);
         let (object, pinned) = match self.linking {
             true => pin(&cached, &swept)
                 .map(|(dir, object)| (object, Some(Arc::new(dir))))
@@ -453,9 +453,6 @@ const PIN_PREFIX: &str = "velt-hook-";
 /// How old a pin directory has to be to be taken as left by a build that was killed: older than
 /// any build runs.
 const STALE_PIN: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-
-/// The marker beside the manifests whose time is the last sweep of stale pin directories.
-const SWEPT: &str = "swept";
 
 /// How often the stale pin directories are swept: listing the temporary directory, which can
 /// hold thousands of entries, costs a build more than the rest of its prebuilt lookups.
