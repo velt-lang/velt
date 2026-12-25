@@ -33,7 +33,7 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
-    decl_at, decl_path, find_decl, hash_of, others_stay, same_local_types, signature,
+    decl_at, decl_path, find_decl, hash_of, others_stay, same_nested_items, signature,
 };
 use crate::std_load::StdLoads;
 use crate::SourceModule;
@@ -489,8 +489,8 @@ impl KeptCheck {
                     .filter(|n| n.path == cx.modules[m].path)
                     .ok_or("the modules moved")?;
                 let decl = decl_at(&new.ast, at).ok_or("not found in the edited module")?;
-                if !same_local_types(old, decl) {
-                    return Err(format!("a type declared in the body of `{name}`"));
+                if !same_nested_items(old, decl) {
+                    return Err(format!("a declaration in the body of `{name}`"));
                 }
                 defs.push((def, m, at, decl));
             }

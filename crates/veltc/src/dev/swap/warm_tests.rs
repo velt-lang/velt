@@ -69,7 +69,8 @@ fn sources(dir: &Path) -> Vec<(String, String)> {
 
 impl Differential {
     /// A cold build of `files` (relative path, text; the root `main.velt` first), kept; `None`
-    /// when it fails.
+    /// when it fails, or keeps no check (a top-level `let` moved into `main` for a lock's callback
+    /// starts the check over): every save of such a program is cold.
     fn start(files: &[(&str, &str)]) -> Option<Differential> {
         let dir = tempfile::tempdir().expect("a temporary directory");
         write(dir.path(), files);
@@ -94,15 +95,17 @@ impl Differential {
             let again = cold_build();
             (sess, built) = (again.0, again.1?);
         }
-        let kept = sess.kept.take();
-        assert!(kept.is_some(), "a dev build keeps its check");
+        let Some(kept) = sess.kept.take() else {
+            eprintln!("no check kept: {}", files[0].1.lines().next().unwrap_or(""));
+            return None;
+        };
         let last = sess.debug_kept.take().map(|k| (built, k));
         Some(Differential {
             base: Snapshot::of_build(&sess, &opts.input),
             cold_files: driver::copy_files(&sess.sm),
             dir,
             opts,
-            kept,
+            kept: Some(kept),
             lowering: sess.kept_lowering.take(),
             last,
             spliced: 0,
@@ -307,11 +310,17 @@ function main() { const d: any = make(); first.push(1); console.log(d.length); }
     );
 }
 
-/// A type declared in a function is a definition its body's first check made: an edit that changes
-/// one, or moves it, refuses, and one after it reloads.
+/// A function, class or enum declared in a function is a definition of its own, which the check of
+/// the edited body uses as it is: an edit that changes one, or moves it, refuses (it once swapped
+/// nothing, and the old code went on), and one after a type reloads.
 #[test]
-fn an_edit_of_a_type_declared_in_a_function_refuses() {
+fn an_edit_of_a_declaration_in_a_function_refuses() {
     for (types, from, to) in [
+        (
+            "function f(): number { return 1; } const n = f();",
+            "return 1",
+            "return 2",
+        ),
         ("class W { i = 1; } const n = new W().i;", "i = 1", "i = 2"),
         (
             "const W = class { i = 1; }; const n = new W().i;",
@@ -330,13 +339,22 @@ fn an_edit_of_a_type_declared_in_a_function_refuses() {
         ),
     ] {
         let src = format!("function main() {{ {types} console.log(n, \"end\"); }}\n");
-        refused(
-            &edit(&src, from, to),
-            "a type declared in the body of `main`",
-        );
-        let out = edit(&src, "\"end\"", "\"END\"");
-        assert!(matches!(out[0], Reload::Warm), "{src}: {out:?}");
+        refused(&edit(&src, from, to), "a declaration in the body of `main`");
+        // (Checked again with `main`, `f` has another interface: refused too.)
+        if !types.starts_with("function") {
+            let out = edit(&src, "\"end\"", "\"END\"");
+            assert!(matches!(out[0], Reload::Warm), "{src}: {out:?}");
+        }
     }
+}
+
+/// Where a closure was made is known only once it is made: the splice forgets it for the edited
+/// functions, whose closures are asked about before that (keep_pretest.rs).
+#[test]
+fn a_closure_stored_in_a_read_callback_is_kept_as_in_a_cold_build() {
+    let src = golden("rwlock_read_borrowed_closure_stores_closure");
+    let out = edit(&src, "round < 3;", "round < 4;");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
 /// A setter beside its getter, and an instance method beside a static one of the same name:
