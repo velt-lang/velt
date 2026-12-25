@@ -124,6 +124,12 @@ impl FnCx<'_, '_> {
             .collect()
     }
 
+    /// Is `t` of literal texts, or of those and `null` or `undefined`?
+    pub(super) fn literal_text(&mut self, t: TyId) -> bool {
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        self.string_literals(core).is_some()
+    }
+
     /// The one key a computed index names: a written literal, or a key `literal_keys` knows
     /// (then checked as a value too, so a constant counts as used).
     pub(crate) fn single_key(&mut self, index: &ast::Expr) -> Option<String> {

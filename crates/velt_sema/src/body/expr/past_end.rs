@@ -42,6 +42,37 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `await e` at `span`, expected as `exp`, asks for the element that `e` starts from where the
+    /// `undefined` past the end may be its value.
+    pub(super) fn await_asks(&mut self, e: &ast::Expr, exp: Option<TyId>, span: Span) {
+        if self.takes_past_end(exp, span) {
+            self.asks_for_element(e);
+        }
+    }
+
+    /// `lhs || y` asks for `lhs`; `xs[i] && y` is the `undefined` past the end, where the type has
+    /// room for it.
+    pub(super) fn left_asks(
+        &mut self,
+        is_and: bool,
+        lhs: &ast::Expr,
+        exp: Option<TyId>,
+        span: Span,
+    ) {
+        if !is_and || self.takes_undefined(exp, span) {
+            self.asks_for_element(lhs);
+        }
+    }
+
+    /// `xs[i] as T | undefined` says that the element may be missing.
+    pub(super) fn cast_asks(&mut self, e: &ast::Expr, ty: &ast::TypeExpr) {
+        use ast::TypeExprKind as T;
+        let undefined = |t: &ast::TypeExpr| matches!(t.kind, T::Undefined);
+        if matches!(&ty.kind, T::Union(ts) if ts.iter().any(undefined)) {
+            self.asks_for_element(e);
+        }
+    }
+
     /// Notes the reads whose value may be that of `e`, whose left operands ask on their own.
     fn ask_values(&mut self, e: &ast::Expr) {
         let e = strip_parens(e);
@@ -269,6 +300,20 @@ impl FnCx<'_, '_> {
         Some(self.where_present(present, value, span))
     }
 
+    /// `element_or_undefined` of a read at `span` that is asked for being there and changes nothing.
+    pub(super) fn asked_element(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if want == Want::BorrowMut || !self.element_asked(span) {
+            return None;
+        }
+        self.element_or_undefined(object, index, span)
+    }
+
     /// `<value>[index]`, the end of an optional chain on the place `value`, as a
     /// `T | undefined`: `element_or_undefined` with a name for `value`.
     pub(super) fn chained_element(
@@ -323,6 +368,11 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// Is `e` an `xs[i]`?
+pub(super) fn is_element(e: &ast::Expr) -> bool {
+    matches!(strip_parens(e).kind, E::Index { .. })
+}
+
 /// `a ?? xs[i] ?? d` (`lhs` is `a ?? xs[i]`) as `a` and `xs[i] ?? d`, the same value, whose
 /// element is tested where it is read.
 pub(super) fn regrouped<'a>(
@@ -338,7 +388,7 @@ pub(super) fn regrouped<'a>(
     else {
         return None;
     };
-    if *inner != op || !matches!(strip_parens(m).kind, E::Index { .. }) {
+    if *inner != op || !is_element(m) {
         return None;
     }
     let kind = E::Binary {

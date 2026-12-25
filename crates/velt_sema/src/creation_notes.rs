@@ -3,6 +3,7 @@
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyKind};
+use crate::property_order::SYMBOL_KEY_PREFIX;
 
 impl Ctx<'_> {
     /// The visibility of the constructor `new C(...)` of class `d` runs: its own, or the one it
@@ -29,7 +30,8 @@ impl Ctx<'_> {
         })
     }
 
-    /// The names of the public static methods of class `d` that return a `d`, sorted.
+    /// The names of the public static methods of class `d` that return a `d`, sorted. One keyed by
+    /// a symbol has no name to write (std's own, as `JsonValue[JSON_OF_PRIMITIVE]`).
     pub fn factory_names(&self, d: DefId) -> Vec<String> {
         let Some(a) = self.adt(d) else {
             return vec![];
@@ -38,6 +40,7 @@ impl Ctx<'_> {
             .methods
             .iter()
             .filter(|(_, m)| m.is_static && !self.fn_info(m.def).is_private)
+            .filter(|(name, _)| !name.contains(SYMBOL_KEY_PREFIX))
             .filter(|(_, m)| {
                 matches!(self.ty.kind(self.fn_info(m.def).ret), TyKind::Adt(r, _) if *r == d)
             })

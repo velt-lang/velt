@@ -122,6 +122,9 @@ impl FnCx<'_, '_> {
             return Test::Const(lit_truthy(&v));
         }
         let t = self.cx.brand_base(t).unwrap_or(t);
+        if self.is_json_valued(t) {
+            return Test::Generic; // what it holds, tested by lowering too
+        }
         match self.cx.ty.kind(t) {
             // `0n` is falsy: tested by lowering (velt_vir truthy.rs), as a type parameter is.
             TyKind::Adt(..) if self.cx.is_bigint_ty(t) => Test::Generic,
@@ -371,10 +374,7 @@ impl FnCx<'_, '_> {
         } = &super::object_builtins::strip_parens(lhs).kind
         {
             // An `xs[i]` in the middle is tested where it is read (`past_end`).
-            let middle = matches!(
-                super::object_builtins::strip_parens(m).kind,
-                ast::ExprKind::Index { .. }
-            );
+            let middle = super::past_end::is_element(m);
             if *inner == op && (exp.is_some_and(|e| e != b) || exp.is_none() && middle && !is_and) {
                 let right = ast::Expr {
                     kind: ast::ExprKind::Binary {
@@ -400,10 +400,7 @@ impl FnCx<'_, '_> {
         let hint = exp.filter(|t| *t == b);
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
-        // `xs[i] && y` is that `undefined` past the end, where the type has room for it.
-        if !is_and || self.takes_undefined(exp, span) {
-            self.asks_for_element(lhs);
-        }
+        self.left_asks(is_and, lhs, exp, span);
         let l = self.only_tested(lhs, |s| {
             s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
         });
@@ -522,7 +519,11 @@ impl FnCx<'_, '_> {
         } else {
             let mut l = l;
             self.force_move(&mut l);
+            let missing = self.only_missing(&l);
             let t = self.new_local("<operand>", lty, false, lspan, LocalKind::Temp);
+            if missing {
+                (self.f.index_reads).insert(t, vec![super::index_locals::Held::ALWAYS]);
+            }
             stmts.push(hir::Stmt {
                 kind: hir::StmtKind::Let {
                     local: t,

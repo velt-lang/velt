@@ -194,6 +194,22 @@ describe("publishing native code", () => {
     ).toBe("linux v1");
   });
 
+  it("is published as sources when it lists no targets", async () => {
+    const loc = new Locations(tempDir());
+    const dir = makePackage(
+      "db",
+      "1.0.0",
+      `native: { c: { db: { sources: ["native/db.c"], unchecked: true } } }`,
+    );
+    put(dir, "native/db.c", "int db_open(void) { return 1; }\n");
+    const some: Bundles = new Map([[LINUX, placed(bundle(LINUX, "x"))]]);
+    expect(await fails(async () => await publish(dir, loc, some))).toContain(
+      "has no `native.targets`",
+    );
+    expect((await publish(dir, loc, new Map())).native.size).toBe(0);
+    expect(existsSync(join(loc.registry, "db/1.0.0/native/db.c"))).toBe(true);
+  });
+
   it("goes with a manifest that has some", async () => {
     const loc = new Locations(tempDir());
     const plain = makePackage("db", "1.0.0");

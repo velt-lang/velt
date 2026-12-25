@@ -253,12 +253,25 @@ impl FnCx<'_, '_> {
         if let Some(sel) = self.open_typeof_sel(s, &tag, span) {
             return sel;
         }
-        let none = nothing_tag(self.cx, s.expr.ty);
+        let none = match s.keyed {
+            true => "undefined",
+            false => nothing_tag(self.cx, s.expr.ty),
+        };
         let found = self.slot_sel(s, span, &|cx, slot| match slot.member {
             Some(m) => cx.cx.typeof_tag(m) == tag,
             None => tag == none,
         });
         found.unwrap_or_else(|| {
+            // The `null` of a cast, of a type without an object (`cast_null`).
+            if s.keyed && tag == "object" {
+                let text = P::Lit(hir::Lit::Str(tag));
+                return Sel {
+                    pat: self.pat(text, s.expr.ty, span),
+                    guard: None,
+                    touched: vec![],
+                    covered: vec![],
+                };
+            }
             // On a type that fixes the run-time `typeof` of its values, here also a union local
             // that flow narrowing reduced to one member (`let u: number | string = 5`),
             // TypeScript accepts the case, which never matches. A union none of whose members
@@ -601,6 +614,9 @@ impl FnCx<'_, '_> {
     /// The discriminant or `typeof` tag of `cur` (a value of the scrutinee's type): a `match`
     /// over the slots. `None` when the discriminants have different types.
     fn slot_key(&mut self, s: &Scrut, cur: hir::Expr, span: Span) -> Option<hir::Expr> {
+        if s.keyed {
+            return Some(cur);
+        }
         let mut arms = vec![];
         for slot in &s.slots {
             let body = match (&s.kind, slot.member, slot.variant) {

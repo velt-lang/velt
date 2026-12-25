@@ -30,8 +30,10 @@ pub(super) fn note_demand(cx: &mut Ctx) {
         return;
     }
     // Where conversions make views of the object, which have every key, only a record's fill
-    // builds one (velt_vir `any_view.rs`, `any_record.rs`).
-    if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills {
+    // builds one (velt_vir `any_view.rs`, `any_record.rs`), and a spread of a view.
+    let views = &cx.object_impls.views;
+    let spread = views.expected && !views.spreads.is_empty();
+    if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills && !spread {
         return;
     }
     if let Some((targets, held, written)) = live_targets(cx) {
@@ -58,6 +60,10 @@ fn live_targets(cx: &mut Ctx) -> Option<(Targets, Vec<TyId>, Vec<Option<String>>
 /// The object types whose objects may have extra keys, as far as live code tells once every body
 /// is checked, for the generators (`crate::generated::model`): none in a program that keeps none.
 pub(crate) fn live_keepers(cx: &mut Ctx) -> FxHashSet<DefId> {
+    super::units_walk::as_walked(cx, keepers_now)
+}
+
+fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
     if cx.lazy.live.present & Construct::ExtraKeys.bit() == 0 {
         return FxHashSet::default();
     }
