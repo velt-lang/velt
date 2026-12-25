@@ -744,3 +744,34 @@ function main() {
     assert_eq!(passes, 1, "an edit of code");
     assert!(warm == cold, "the edited program with and without the seed");
 }
+
+/// A program that writes through an `any`, and a class whose field no code gives another value. The
+/// objects are counted already, which alone would restart.
+const WRITES_ANY: &str = "class Leaf { name: string = \"leaf\"; }
+class Holder { leaf: Leaf = new Leaf(); }
+class Other { n: number = 0; }
+function write(o: any): void { o.n = 2; }
+function main() {
+  const h = new Holder();
+  const same = h;
+  const leaf = h.leaf;
+  const show = () => same.leaf.name + leaf.name;
+  const other = new Other();
+  write(other);
+  console.log(show(), h.leaf.name, other.n);
+}
+";
+
+/// A class that an `any` holds from this version on: its fields may get other values by names no
+/// code says, which the old version's functions took to stay (lent_read.rs).
+#[test]
+fn a_class_newly_held_as_an_any_that_is_written_through_restarts() {
+    let held = WRITES_ANY.replace("  write(other);", "  write(other);\n  write(h);");
+    let now = change(WRITES_ANY, &held).unwrap_or_default();
+    assert!(
+        now.starts_with("class Holder is now held as an `any`"),
+        "{now:?}"
+    );
+    // Both hold it already.
+    assert_eq!(change(&held, &held.replace("= 2;", "= 3;")), None);
+}
