@@ -142,6 +142,9 @@ struct Rw {
     groups: Vec<ClosureGroup>,
     /// The literals of the declarations made closure constants, with their names.
     named: Vec<(Span, String)>,
+    /// The variables in scope around the block looked at: parameters, those the blocks around it
+    /// declare, of loops and `catch`es.
+    scope: Vec<String>,
 }
 
 /// A nested function declaration of a block that may become a closure constant.
@@ -247,9 +250,9 @@ impl Rw {
         let generics = f.sig.generics.clone();
         let outer = &*with_generics(outer, &generics);
         let params = f.sig.params.clone();
-        for e in f.sig.params.iter_mut().filter_map(|p| p.default.as_mut()) {
-            self.expr(e, outer);
-        }
+        let own = Scan::bound(params.iter().map(|p| (&p.name, &p.pattern)));
+        let defaults = f.sig.params.iter_mut().filter_map(|p| p.default.as_mut());
+        self.within(own, |rw| defaults.for_each(|e| rw.expr(e, outer)));
         self.body(&params, &mut f.body, outer);
     }
 
@@ -265,7 +268,8 @@ impl Rw {
         let mut locals = outer.clone();
         locals.extend(s.binds);
         locals.extend(s.classes.iter().map(|c| class_key(c)));
-        self.block(&mut b.stmts, &locals);
+        let own = Scan::bound(params.iter().map(|p| (&p.name, &p.pattern)));
+        self.within(own, |rw| rw.block(&mut b.stmts, &locals));
     }
 
     /// The statements of a block: its capturing nested functions become closure constants,
@@ -282,9 +286,8 @@ impl Rw {
                 locals.to_mut().extend(converted);
             }
         }
-        for s in stmts.iter_mut() {
-            self.stmt(s, &locals);
-        }
+        let own = Scan::declared(stmts.iter());
+        self.within(own, |rw| stmts.iter_mut().for_each(|s| rw.stmt(s, &locals)));
         // The arrows of the groups made here, once everything inside them is rewritten.
         for g in &mut self.groups[groups_before..] {
             if !g.arrows.is_empty() {
@@ -304,6 +307,14 @@ impl Rw {
                 })
                 .collect();
         }
+    }
+
+    /// `f` with the variables `own` binds in scope.
+    fn within(&mut self, own: Scan, f: impl FnOnce(&mut Self)) {
+        let around = self.scope.len();
+        self.scope.extend(own.binds);
+        f(self);
+        self.scope.truncate(around);
     }
 
     /// Rewrite the capturing nested functions of `stmts`; the names of those rewritten.
@@ -345,7 +356,7 @@ impl Rw {
         let mut conv: Vec<bool> = cands
             .iter()
             .map(|c| {
-                let shadows = locals.contains(&c.name.name);
+                let shadows = self.scope.contains(&c.name.name);
                 c.encloses || shadows || c.free.iter().any(|n| locals.contains(n))
             })
             .collect();
@@ -559,17 +570,30 @@ impl Rw {
                 update,
                 body,
             } => {
+                let mut own = Scan::default();
                 if let Some(i) = init {
+                    if let S::Var(v) = &i.kind {
+                        own.pattern(&v.pattern);
+                    }
                     self.stmt(i, locals);
                 }
-                for e in cond.iter_mut().chain(update.iter_mut()) {
-                    self.expr(e, locals);
-                }
-                self.block(&mut body.stmts, locals);
+                self.within(own, |rw| {
+                    for e in cond.iter_mut().chain(update.iter_mut()) {
+                        rw.expr(e, locals);
+                    }
+                    rw.block(&mut body.stmts, locals);
+                });
             }
-            S::ForOf { iter, body, .. } => {
+            S::ForOf {
+                pattern,
+                iter,
+                body,
+                ..
+            } => {
                 self.expr(iter, locals);
-                self.block(&mut body.stmts, locals);
+                let mut own = Scan::default();
+                own.pattern(pattern);
+                self.within(own, |rw| rw.block(&mut body.stmts, locals));
             }
             S::Block(b) | S::Unsafe(b) => self.block(&mut b.stmts, locals),
             S::Labeled { body, .. } => self.stmt(body, locals),
@@ -578,12 +602,16 @@ impl Rw {
                 cases,
             } => {
                 self.expr(discriminant, locals);
-                for c in cases {
-                    if let Some(t) = &mut c.test {
-                        self.expr(t, locals);
+                // The cases are one scope.
+                let own = Scan::declared(cases.iter().flat_map(|c| &c.body));
+                self.within(own, |rw| {
+                    for c in cases {
+                        if let Some(t) = &mut c.test {
+                            rw.expr(t, locals);
+                        }
+                        rw.block(&mut c.body, locals);
                     }
-                    self.block(&mut c.body, locals);
-                }
+                });
             }
             S::Try {
                 body,
@@ -591,8 +619,10 @@ impl Rw {
                 finally,
             } => {
                 self.block(&mut body.stmts, locals);
-                if let Some((_, c)) = catch {
-                    self.block(&mut c.stmts, locals);
+                if let Some((p, c)) = catch {
+                    let mut own = Scan::default();
+                    p.iter().for_each(|p| own.pattern(p));
+                    self.within(own, |rw| rw.block(&mut c.stmts, locals));
                 }
                 if let Some(f) = finally {
                     self.block(&mut f.stmts, locals);
@@ -605,31 +635,29 @@ impl Rw {
 
     fn expr(&mut self, e: &mut ast::Expr, locals: &FxHashSet<String>) {
         match &mut e.kind {
-            E::Arrow {
-                params,
-                body: ast::ArrowBody::Block(b),
-                ..
-            } => {
-                for p in params.iter_mut().filter_map(|p| p.default.as_mut()) {
-                    self.expr(p, locals);
-                }
-                // Its own locals join (a body at module level has no enclosing function).
-                let mut s = Scan::default();
-                for p in params.iter() {
-                    match &p.pattern {
-                        Some(q) => s.pattern(q),
-                        None => {
-                            s.binds.insert(p.name.name.clone());
-                        }
+            E::Arrow { params, body, .. } => {
+                let own = Scan::bound(params.iter().map(|p| (&p.name, &p.pattern)));
+                let names = own.binds.clone();
+                self.within(own, |rw| {
+                    for p in params.iter_mut().filter_map(|p| p.default.as_mut()) {
+                        rw.expr(p, locals);
                     }
-                }
-                s.block(b);
-                if s.nested_fn {
-                    let mut inner = locals.clone();
-                    inner.extend(s.binds);
-                    inner.extend(s.classes.iter().map(|c| class_key(c)));
-                    self.block(&mut b.stmts, &inner);
-                }
+                    let b = match body {
+                        ast::ArrowBody::Block(b) => b,
+                        ast::ArrowBody::Expr(x) => return rw.expr(x, locals),
+                    };
+                    // Its own locals join (a body at module level has no enclosing function).
+                    let mut s = Scan::default();
+                    s.block(b);
+                    if s.nested_fn {
+                        let mut inner = locals.clone();
+                        inner.extend(names);
+                        inner.extend(s.binds);
+                        inner.extend(s.classes.iter().map(|c| class_key(c)));
+                        rw.block(&mut b.stmts, &inner);
+                    }
+                });
+                return;
             }
             E::Function(d) => self.func(d, locals),
             E::Object(props) => {
