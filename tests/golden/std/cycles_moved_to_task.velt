@@ -109,7 +109,7 @@ async function received(from: Channel<Peer>): Promise<number> {
 
 async function make(id: number): Promise<Peer> {
   const p = settled(id);
-  await sleep(0);
+  await Promise.resolve();
   return p;
 }
 
