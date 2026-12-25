@@ -1,0 +1,49 @@
+// An object with an arrow in a class field that changes the object, handed to another task by a
+// channel, as a task's result and in a list of them: the two hold each other, nothing else holds
+// them, and they go along.
+import { channel } from "velt/sync";
+
+type Add = (x: number) => Promise<number>;
+
+class Counter {
+  n = 0;
+  add: Add = async (x) => {
+    this.n += x;
+    return this.n;
+  };
+}
+
+async function twice(add: Add): Promise<number> {
+  return (await add(1)) * 100 + (await add(1));
+}
+
+async function make(from: number): Promise<Counter> {
+  const c = new Counter();
+  await c.add(from);
+  return c;
+}
+
+async function main(): Promise<void> {
+  const arrows = channel<Add>(1);
+  const got = spawn(async (): Promise<number> => {
+    const add = await arrows.receive();
+    return add ? await twice(add) : 0;
+  });
+  await arrows.send(new Counter().add);
+  console.log(await got);
+
+  const counters = channel<Counter>(1);
+  const kept = spawn(async (): Promise<string> => {
+    const c = await counters.receive();
+    return c ? `${await twice(c.add)} ${c.n}` : "";
+  });
+  await counters.send(new Counter());
+  console.log(await kept);
+
+  const one = await spawn(make(1));
+  console.log(await one.add(1), one.n);
+  const all = await Promise.all([1, 2].map((n) => spawn(make(n))));
+  console.log(all[0].n, await all[1].add(1));
+}
+
+await main();
