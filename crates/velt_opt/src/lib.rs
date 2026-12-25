@@ -208,36 +208,6 @@ pub fn debug_inlined(funcs: &[vir::Function]) -> Vec<bool> {
     helpers
 }
 
-/// The debug pipeline's per-function passes over the functions `which`, with the parameter
-/// facts `params`.
-pub(crate) fn debug_passes(
-    program: &mut vir::Program,
-    params: numrep::params::ParamFacts,
-    which: Vec<usize>,
-    t: &mut PassTimings,
-) {
-    let env = numrep::Env::with_params(&program.externs, &program.funcs, &program.aggs, params);
-    let mut wanted = vec![false; program.funcs.len()];
-    which.iter().for_each(|&i| wanted[i] = true);
-    // Each function on its own, on every core: the passes read only `env` and the aggregates.
-    // A pass's time is then the sum over the threads.
-    let mut bodies: Vec<&mut vir::Function> = (program.funcs.iter_mut().enumerate())
-        .filter(|(i, f)| wanted[*i] && !f.blocks.is_empty())
-        .map(|(_, f)| f)
-        .collect();
-    let aggs = &program.aggs;
-    let per_thread = parallel::for_each(&mut bodies, PassTimings::new, |t, func| {
-        let narrow = |func: &mut &mut vir::Function| {
-            t.time("simplify_cfg", || simplify_cfg::run(func));
-            if t.time("numrep", || numrep::run(&env, func)) {
-                numrep_cleanup(aggs, func, t);
-            }
-        };
-        velt_common::ice::noting(func, narrow, |f| velt_vir::working_on("optimizing", f));
-    });
-    per_thread.iter().for_each(|thread| t.add(thread));
-}
-
 /// The `number` variables inside loops of the (optimized) `program` that stay doubles, with
 /// why, per function symbol (`velt build --report numbers`).
 pub fn number_report(program: &vir::Program) -> Vec<(String, Vec<Unnarrowed>)> {
@@ -297,6 +267,15 @@ impl<'s> Served<'s> {
 /// only they called. Returns whether any were removed.
 pub fn remove_unused_functions(program: &mut vir::Program) -> bool {
     dead_funcs::run(program)
+}
+
+/// [`remove_unused_functions`] once the functions' code is gone, by their `notes`: the new number of
+/// each function (`None`: removed), if any was removed.
+pub fn remove_unused_noted(
+    program: &mut vir::Program,
+    notes: &[velt_vir::notes::FnNotes],
+) -> Option<Vec<Option<vir::FuncId>>> {
+    dead_funcs::run_noted(program, notes)
 }
 
 /// How hard to optimize.

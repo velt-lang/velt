@@ -140,6 +140,10 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
    Debug builds run only the cheap part: the int32 helpers and std's forwarders inlined, CFG
    simplification, `numrep`, and removal of unused functions (`dead_funcs`).
+   What these need of the whole program is found out first (`DebugPlan`); then the functions go
+   through them, the verifier and Cranelift in groups of up to 256 and are freed (`veltc`'s `driver/one_go.rs`,
+   `velt_codegen_cl`'s `ready.rs`). What it calls and uses stays as its notes (`velt_vir::notes`),
+   which tell the unused functions; the object is declared and written when all are compiled.
 6. **Generate code**: Cranelift for debug builds and the `velt dev` JIT (its IR verifier runs in
    the compiler's own debug builds or with `VELT_CL_VERIFY=1`; `VELT_CL_REGALLOC=single_pass`
    trades slower programs for faster builds; a struct of up to four numbers whose address goes

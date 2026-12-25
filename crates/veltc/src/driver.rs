@@ -21,6 +21,7 @@ mod executable;
 mod heap_hooks;
 mod host_modules;
 pub(crate) mod memory;
+mod one_go;
 mod optimize;
 mod options;
 mod output;
@@ -190,6 +191,10 @@ pub struct Session {
     /// The functions a splice changed in the program the build gives (a JIT reload compares
     /// only those with the running version).
     pub dev_changed: Option<Vec<usize>>,
+    /// The program being compiled goes to an object function by function (`one_go`), whose code is
+    /// then here.
+    one_go: bool,
+    ready: Option<velt_codegen_cl::Ready>,
     /// The check's kept check and what it borrows, until the driver hands them over.
     pub(crate) pending_kept: Option<KeptHandover>,
     /// `-v`: say at once that the build waits for another of its output (`std_cache::Place::lock`).

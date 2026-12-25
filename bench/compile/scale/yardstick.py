@@ -295,19 +295,22 @@ def inclusive(path, functions):
 
 def stages_of(parts, names, host, other=0):
     """Each stage's instructions: dump i ended stage `names[i]` (`-v`'s order); the last dump
-    (the exit) is `exit`. `optimize` is split into its OPTIMIZE_PARTS and the rest."""
+    (the exit) is `exit`. `optimize` is split into its OPTIMIZE_PARTS and the rest. A debug build
+    runs those on each function right before its code generation, in the stage `compile`: what is
+    left of that one is `codegen`'s."""
     stages = {}
     for i, (path, n) in enumerate(parts):
         name = names[i] if i < len(names) else "exit"
-        if name == "optimize":
+        split = name == "compile" or (name == "optimize" and "compile" not in names)
+        if split:
             inc = inclusive(path, [f for _, f in OPTIMIZE_PARTS])
             for label, f in OPTIMIZE_PARTS:
                 if inc[f] == 0:
-                    sys.exit(f"`{f}` ({label}) is not in the callgrind dump of `optimize`: "
+                    sys.exit(f"`{f}` ({label}) is not in the callgrind dump of `{name}`: "
                              "renamed or inlined now? Its instructions would count as the rest.")
                 stages[f"optimize: {label}"] = stages.get(f"optimize: {label}", 0) + inc[f]
                 n -= inc[f]
-            name = "optimize: rest"
+        name = {"optimize": "optimize: rest", "compile": "codegen"}.get(name, name)
         stages[name] = stages.get(name, 0) + n
     if host:
         stages["generator host"] = host

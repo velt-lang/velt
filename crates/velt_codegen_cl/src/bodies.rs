@@ -4,7 +4,6 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use cranelift_module::FuncId;
 use velt_vir::vir;
 
 /// The program a module is built from, and whether its functions' code may be freed on the way.
@@ -30,14 +29,14 @@ impl<'a> Program<'a> {
     /// here unless something reads them yet (`statics`).
     pub(crate) fn split(
         self,
-        defined: &[Option<FuncId>],
+        defined: impl IntoIterator<Item = bool>,
         statics: bool,
     ) -> (&'a vir::Program, Bodies) {
         let p = match self {
             Program::Borrowed(p) => return (p, Bodies(vec![])),
             Program::Freeing(p) => p,
         };
-        let taken = p.funcs.iter_mut().zip(defined).filter(|(_, d)| d.is_some());
+        let taken = p.funcs.iter_mut().zip(defined).filter(|(_, d)| *d);
         let bodies = taken.map(|(f, _)| Mutex::new(Some(take_body(f)))).collect();
         if !statics {
             // What the code that uses them reads stays: their symbols and linkage.

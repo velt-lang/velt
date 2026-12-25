@@ -16,10 +16,9 @@
 //!   function's relocations right before `define_code` (and before kept/out.rs reads them).
 //! - `Target` reads the program's headers, externs and the statics' linkage only: neither the
 //!   module nor another function's code.
-//! - Left: the module is still declared first (`declare_all`), as `defs` picks the functions to
-//!   compile, `Giving` and `Names` (kept/) go by its ids, and `externs::used` walks the code (it
-//!   can read `velt_vir::notes`). Then the debug passes and the compilation of a function in one
-//!   go, declaring once all are compiled, without those nothing reaches.
+//! - A debug build compiles each function right after its passes, before anything is declared
+//!   (ready.rs); `Ready` gives the code to `build_module_cached`, which declares and defines.
+//! - Left: compiling them while others are lowered, and kept code (kept/) in such a build.
 
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
@@ -44,6 +43,7 @@ use crate::function::Target;
 use crate::ids::Ids;
 use crate::kept::{into::Giving, out::Names, Code, KeptCode};
 use crate::parallel;
+use crate::ready::Ready;
 use crate::statics::{define_static, RelocTargets};
 use crate::unwind::FunctionUnwind;
 use crate::CodegenResult;
@@ -134,21 +134,41 @@ pub(crate) fn build_module<M: Module>(
         isa,
         Program::Borrowed(program),
         naming,
-        (None, None),
-        velt_vir::parallel::jobs(),
+        How {
+            cache: None,
+            kept: None,
+            ready: None,
+            jobs: velt_vir::parallel::jobs(),
+        },
     )
 }
 
-/// [`build_module`], translating and compiling the functions on `jobs` threads and through
-/// `cache` (see `cache`), and taking those `kept` has as they are (kept/).
+/// Where the code of the functions of a module comes from.
+pub(crate) struct How<'a> {
+    /// They are compiled through this cache (see `cache`)…
+    pub cache: Option<&'a dyn CodeCache>,
+    /// … but for those it has, which are taken as they are (kept/)…
+    pub kept: Option<&'a dyn KeptCode>,
+    /// … or were compiled before (ready.rs).
+    pub ready: Option<Ready>,
+    /// The threads to compile on.
+    pub jobs: usize,
+}
+
+/// [`build_module`], with the functions' code as `how` says.
 pub(crate) fn build_module_cached<M: Module>(
     module: &mut M,
     isa: &dyn TargetIsa,
     program: Program,
     naming: &Naming,
-    (cache, kept): (Option<&dyn CodeCache>, Option<&dyn KeptCode>),
-    jobs: usize,
+    how: How,
 ) -> CodegenResult<Built> {
+    let How {
+        cache,
+        kept,
+        ready,
+        jobs,
+    } = how;
     let start = Instant::now();
     validate_aggregates(program.get())?;
     let more = kept.map_or_else(Vec::new, |k| crate::kept::into::externs(program.get(), k));
@@ -157,9 +177,16 @@ pub(crate) fn build_module_cached<M: Module>(
         defs,
         mut eh,
         eh_unwind: mut unwind,
-    } = declare_all(module, program.get(), naming, &more)?;
+    } = {
+        let program = program.get();
+        let used = match &ready {
+            Some(ready) => ready.used_externs(program),
+            None => crate::externs::used(program),
+        };
+        declare_all(module, program, naming, (used, &more))?
+    };
     // What is kept, taken or given, reads the statics to the end.
-    let (program, bodies) = program.split(&defs, kept.is_some());
+    let (program, bodies) = program.split(defs.iter().map(Option::is_some), kept.is_some());
     // Code is translated with ids of its own (ids.rs), which `ids` resolves when it is defined.
     let ids = Ids {
         program,
@@ -309,16 +336,24 @@ pub(crate) fn build_module_cached<M: Module>(
         next = end;
         CodegenResult::Ok(())
     };
-    parallel::ordered(
-        fresh.len(),
-        jobs,
-        FunctionBuilderContext::new,
-        |builder_ctx, i| compile(builder_ctx, fresh[i]),
-        |i, outcome| {
-            define_to(fresh[i], &mut define)?;
-            define(fresh[i], outcome)
-        },
-    )?;
+    match ready {
+        Some(mut ready) => {
+            for &i in &fresh {
+                define_to(i, &mut define)?;
+                define(i, ready.take(defined[i].2).map(Outcome::Compiled))?;
+            }
+        }
+        None => parallel::ordered(
+            fresh.len(),
+            jobs,
+            FunctionBuilderContext::new,
+            |builder_ctx, i| compile(builder_ctx, fresh[i]),
+            |i, outcome| {
+                define_to(fresh[i], &mut define)?;
+                define(fresh[i], outcome)
+            },
+        )?,
+    }
     define_to(defined.len(), &mut define)?;
     let compiling = start.elapsed();
     Ok(Built {
@@ -337,13 +372,13 @@ pub(crate) fn build_module_cached<M: Module>(
     })
 }
 
-/// Declarations of everything. `more`:
+/// Declarations of everything. `used`: per extern of the program, whether anything uses it; `more`:
 /// externs beyond the program's, which kept code uses.
 pub(crate) fn declare_all<M: Module>(
     module: &mut M,
     program: &vir::Program,
     naming: &Naming,
-    more: &[vir::ExternFn],
+    (used, more): (Vec<bool>, &[vir::ExternFn]),
 ) -> CodegenResult<Declared> {
     let call_conv = module.isa().default_call_conv();
     let (funcs, defs) = match naming {
@@ -363,8 +398,9 @@ pub(crate) fn declare_all<M: Module>(
     let mut eh_catches = None;
     let (mut unwind_resume, mut has_pads) = (None, false);
     let mut asks: [Option<FuncId>; 2] = [None, None];
-    let used = crate::externs::used(program).into_iter();
-    let used = used.chain(std::iter::repeat_n(true, more.len()));
+    let used = used
+        .into_iter()
+        .chain(std::iter::repeat_n(true, more.len()));
     for (i, (e, used)) in program.externs.iter().chain(more).zip(used).enumerate() {
         // One of the kept code's that the program has too.
         if i >= program.externs.len() && module.declarations().get_name(&e.symbol).is_some() {

@@ -113,12 +113,7 @@ impl Kind {
 /// For each extern of `program`: whether a function calls it or takes its address, or a static
 /// holds it.
 pub(crate) fn used(program: &Program) -> Vec<bool> {
-    let mut used = vec![false; program.externs.len()];
-    let mut mark = |id: &ExternId| {
-        if let Some(u) = used.get_mut(id.0 as usize) {
-            *u = true;
-        }
-    };
+    let mut by_code = vec![];
     for f in &program.funcs {
         for block in &f.blocks {
             if let Terminator::Call {
@@ -126,18 +121,29 @@ pub(crate) fn used(program: &Program) -> Vec<bool> {
                 ..
             } = &block.term
             {
-                mark(id);
+                by_code.push(*id);
             }
         }
         for operand in operands(f) {
             if let Operand::Const(Const::Extern(id), _) = operand {
-                mark(id);
+                by_code.push(*id);
             }
         }
     }
-    for (_, target) in program.statics.iter().flat_map(|s| &s.relocs) {
-        if let Const::Extern(id) = target {
-            mark(id);
+    used_of(program, by_code)
+}
+
+/// [`used`], where the functions use the externs `by_code`.
+pub(crate) fn used_of(program: &Program, by_code: impl IntoIterator<Item = ExternId>) -> Vec<bool> {
+    let mut used = vec![false; program.externs.len()];
+    let held = program.statics.iter().flat_map(|s| &s.relocs);
+    let by_statics = held.filter_map(|(_, target)| match target {
+        Const::Extern(id) => Some(*id),
+        _ => None,
+    });
+    for id in by_code.into_iter().chain(by_statics) {
+        if let Some(u) = used.get_mut(id.0 as usize) {
+            *u = true;
         }
     }
     used

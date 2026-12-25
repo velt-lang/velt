@@ -36,14 +36,7 @@ impl DebugPlan {
         };
         for i in with_inlined(program, plan.heap.flattened()) {
             if i < before {
-                let id = FuncId(i as u32);
-                plan.run(
-                    &program.externs,
-                    &program.aggs,
-                    id,
-                    &mut program.funcs[i],
-                    t,
-                );
+                plan.run_now(program, FuncId(i as u32), t);
             }
             plan.done[i] = true;
         }
@@ -68,6 +61,15 @@ impl DebugPlan {
             numrep_cleanup(aggs, func, t);
         }
         t.time("heap_calls", || self.heap.run(id, func, externs));
+    }
+
+    /// [`DebugPlan::run`] over function `id` in `program` now: whoever needs it whole before the
+    /// others are done.
+    pub fn run_now(&mut self, program: &mut Program, id: FuncId, t: &mut PassTimings) {
+        let i = id.0 as usize;
+        let (externs, aggs) = (&program.externs, &program.aggs);
+        self.run(externs, aggs, id, &mut program.funcs[i], t);
+        self.done[i] = true;
     }
 
     /// [`DebugPlan::run`] over all of `program`'s functions, on every core. A pass's time is the sum
