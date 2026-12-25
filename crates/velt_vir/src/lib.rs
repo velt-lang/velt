@@ -327,6 +327,12 @@ pub struct LowerOptions<'a> {
     /// `VELT_DEBUG_PROXY` set, it prints its counted, weak-capable, cycle-capable and proxiable
     /// types. Off, nothing is printed, so those lines are always the program's own (#3633).
     pub debug_report: bool,
+    /// A native build that may link the executor's prebuilt object (velt_common
+    /// `prebuilt::executor_object`), or the object's own world: the executor's hooks are entry
+    /// points, which track no caller (lower/track_caller.rs), and the process statics it shares
+    /// go by their symbols (lower/static_atomic.rs), whether or not the build finds the object.
+    /// WebAssembly's programs always are.
+    pub executor_object: bool,
     /// What each function asked about the whole program (lower/record.rs), given here.
     pub asked: Option<&'a std::cell::RefCell<AskedProgram>>,
 }
