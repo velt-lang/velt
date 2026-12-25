@@ -226,8 +226,7 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
     if let Some(f) = cx.sigq.filling_sigs.last_mut().filter(|f| f.0 == d) {
         f.1.clone_from(&sig.name.name);
     }
-    // A generator declares its result (`generator_sig`), so it is never inferred.
-    let inferred = sig.ret.is_none() && !sig.is_generator && infers_ret(cx, d);
+    let inferred = sig.ret.is_none() && infers_ret(cx, d, sig.is_generator);
     let (mut ret, ret_span) = match &sig.ret {
         // A decorator's result type says where it may be used (`crate::decorators`): no type.
         Some(t) if sig.is_decorator => (cx.ty.unit, Some(t.span)),
@@ -301,13 +300,14 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
 }
 
 /// Does `d`, written without a return type, take it from its body? Functions and methods
-/// (not setters) whose body has a `return` with a value; the others return `void`.
-fn infers_ret(cx: &Ctx, d: DefId) -> bool {
+/// (not setters) whose body has a `return` with a value, and every generator; the others
+/// return `void`.
+fn infers_ret(cx: &Ctx, d: DefId, is_generator: bool) -> bool {
     let f = cx.fn_info(d);
     let key = f.name.rsplit('.').next().unwrap_or_default();
     matches!(f.kind, FnKind::Free | FnKind::Method | FnKind::Static)
         && !is_setter_key(key)
-        && super::ret_infer::returns_value(f.source.get())
+        && (is_generator || super::ret_infer::returns_value(f.source.get()))
 }
 
 /// The result and error type of a function whose promise carries its errors (an async function,

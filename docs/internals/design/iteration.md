@@ -168,7 +168,8 @@ function* range(n: i64): Generator<i64> {
 ```
 
 - `function*` (and `*name()`, `static *name()`, `*[Symbol.iterator]()` methods) is a generator.
-  Its declared result is required and is `Generator<T, E>`, `Iterator<T, E>` or
+  Its declared result, or without one the `Generator<T>` its `yield`s give (velt_sema
+  `body/yield_infer.rs`), is `Generator<T, E>`, `Iterator<T, E>` or
   `Iterable<T, E>` (or `IterableIterator<T, E>` / `IteratorObject<T, E>`, `known.rs`
   `SYNC_RESULTS`). A written `E` is a `throws` clause; otherwise `E` is inferred from the body
   like any `throws` (`collect/generator_sig.rs`, `body/generators.rs`). The call only creates
@@ -599,7 +600,7 @@ The generator's state is embedded in the filling loop, so the only allocation is
 | `[Symbol.iterator](): Counter[]` | `` `[Symbol.iterator]()` must return an `Iterator<T>`, found `Counter[]` `` |
 | a loop over `Iterable<T, Read>` in a function `throws Other` | `` `f` throws `Read`, which its `throws` clause does not allow `` |
 | `next()` throwing in `implements Iterator<i64>` | `` `C.next` throws `Read`, but `Iterator.next` does not allow it `` |
-| `function* g() { ... }` | `a generator must declare its return type` |
+| `function* g() { yield* g(); }` | `` function `g` needs a return type annotation ``: its result would be inferred from itself |
 | `return 2;` in a generator | `a generator cannot return a value` |
 | `const x = yield 1;` without `N` | `` the value of `yield` cannot be used ``, suggesting `Generator<T, void, N>` |
 | `g.next(5)` without `N` | `` `next()` takes no argument `` |
