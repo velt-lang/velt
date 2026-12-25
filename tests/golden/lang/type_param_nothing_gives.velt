@@ -119,3 +119,42 @@ function none2<T extends (string | boolean)>(k: T | null = null): string {
 console.log(none2(), none2("a"), none2(true));
 const args: [number] = [1];
 console.log(opt(...args));
+
+// One bounded by `object` or an interface keeps its bound, and a default names the one before it.
+function some<T extends object>(x?: T): string {
+  return x ? "some" : "none";
+}
+
+function orNull<T extends object>(x: T | null = null): string {
+  return x ? "some" : "none";
+}
+
+console.log(some(), some({ a: 1 }), orNull(), orNull(null), orNull({}));
+
+function make<A, B = A[]>(a?: A, b?: B): number {
+  return (a === undefined ? 0 : 1) + (b === undefined ? 0 : 1);
+}
+
+console.log(make(), make(1), make("a", ["b"]));
+
+function kv<K, V = K>(n: number, k?: K, v?: V): string {
+  return typeof (k ?? (n as unknown as K)) + typeof v;
+}
+
+console.log(kv(1), kv(1, "k"), kv(1, "k", true));
+
+function owned<K, V = K>(k: K | undefined = 1 as unknown as K, v?: V): string {
+  return typeof k + typeof v;
+}
+
+console.log(owned(), owned("a"), owned("a", 2));
+
+interface Named {
+  name: string;
+}
+
+function nm<T extends Named>(k: T | null = null, n = 1): string {
+  return `${k?.name} ${n}`;
+}
+
+console.log(nm(), nm({ name: "z" }), nm(null, 2));

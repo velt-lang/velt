@@ -43,6 +43,16 @@ impl FnCx<'_, '_> {
         given: &[TyId],
         signature_result: Option<TyId>,
     ) {
+        let in_signature = self.signature_body().is_some();
+        let unknown = self
+            .cx
+            .any
+            .map(|d| self.cx.ty.intern(TyKind::Dyn(d.unknown, vec![])));
+        // By a type (`T extends string`) or an interface or `object` (`T extends object`).
+        let constrained = |k: usize| {
+            c.constraints.get(k).copied().flatten().is_some()
+                || c.bounds.get(k).is_some_and(|b| !b.is_empty())
+        };
         for (k, slot) in slots.iter_mut().enumerate() {
             if slot.is_some() || c.defaults.get(k).is_some_and(|d| d.is_some()) {
                 continue;
@@ -68,17 +78,20 @@ impl FnCx<'_, '_> {
             // Not where the function makes values of it: by a default of the parameter (`k: K |
             // undefined = n as unknown as K`), or in its body where every such parameter is left
             // out (`k ?? (n as unknown as K)`). It is `unknown` then (below).
-            let constrained = c.constraints.get(k).copied().flatten().is_some();
             let made = member
-                && !constrained
+                && !in_signature
+                && !constrained(k)
                 && (self.left_out(c, given, k as u32)
                     || (c.params.iter()).any(|p| {
                         self.cx.sigq.defaulted_params.contains(&p.span)
                             && union_member_only(self.cx, p.ty, k as u32) == Some(true)
                     }));
-            if unconstrained_error || member && !made {
-                *slot = Some(self.cx.ty.never);
-            }
+            // Set here, for a default below that names it (`<A, B = A[]>`).
+            *slot = match unconstrained_error || member && !made {
+                true => Some(self.cx.ty.never),
+                false if made => unknown,
+                false => None,
+            };
         }
         for k in 0..slots.len() {
             let Some(Some(d)) = c.defaults.get(k) else {
@@ -112,14 +125,9 @@ impl FnCx<'_, '_> {
         // an unconstrained one whose parameters are all left out (`key?: (x: T) => K`), as the
         // function may make values of it itself (`key ?? ((x: T) => x as unknown as K)`). Not for an
         // overload signature calling its implementation: a slot it leaves open is `void` below.
-        let in_signature = self.signature_body().is_some();
         let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
         let mut in_result = vec![];
         crate::types::collect_params(&self.cx.ty, c.ret, &mut in_result);
-        let unknown = self
-            .cx
-            .any
-            .map(|d| self.cx.ty.intern(TyKind::Dyn(d.unknown, vec![])));
         let known = slots.to_vec();
         for (k, slot) in slots.iter_mut().enumerate() {
             if in_signature || slot.is_some() || c.defaults.get(k).is_some_and(Option::is_some) {
@@ -151,12 +159,11 @@ impl FnCx<'_, '_> {
                 *slot = self.nothing_inferred(c, k, &known, p.span);
                 continue;
             }
-            let constrained = c.constraints.get(k).copied().flatten().is_some();
             let left_out = self.left_out(c, given, k as u32);
             *slot = match in_result.contains(&(k as u32)) {
-                _ if left_out && !constrained => unknown,
+                _ if left_out && !constrained(k) => unknown,
                 false => Some(self.cx.ty.never),
-                true if !constrained => unknown,
+                true if !constrained(k) => unknown,
                 true => None,
             };
         }

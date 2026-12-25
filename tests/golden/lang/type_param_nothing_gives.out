@@ -14,3 +14,8 @@ undefined string number
 stringundefined stringnumber numberundefined
 null a true
 number
+none some none none some
+0 1 2
+numberundefined stringundefined stringboolean
+numberundefined stringundefined stringnumber
+undefined 1 z 1 undefined 2
