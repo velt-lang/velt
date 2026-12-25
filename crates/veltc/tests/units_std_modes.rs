@@ -42,6 +42,18 @@ fn velt_args(units: bool, args: &[&str], src: &str) -> (String, String) {
     (text(out.stdout), text(out.stderr))
 }
 
+/// What the lowered code of `src` says of the parameters of the function with `name` in its symbol.
+fn params(units: bool, src: &str, name: &str) -> Vec<String> {
+    let (vir, err) = velt_args(units, &["build", "main.velt", "--emit", "vir"], src);
+    let f = (vir.split("\nfn#"))
+        .find(|f| f.lines().next().is_some_and(|l| l.contains(name)))
+        .unwrap_or_else(|| panic!("no {name}, by units {units}: {err}"));
+    (f.lines()
+        .filter(|l| l.contains("param "))
+        .map(str::to_string))
+    .collect()
+}
+
 /// A part read before the call that replaces it stays the program's: through a generic function
 /// of the program's, given the object itself, with `space`, and in what `JSON.parse` reads.
 #[test]
@@ -83,6 +95,30 @@ fn a_part_a_to_json_replaces_outlives_a_body_made_of_it() {
     }
 }
 
+/// The methods of `Set` with a set-like object of the program's whose `has` and `keys` change it take
+/// it as one they change: by units they promised to leave it alone.
+#[test]
+fn a_set_s_methods_change_a_set_like_object_that_counts_its_calls() {
+    let src = r#"
+class Counts implements ReadonlySetLike<number> {
+  calls = 0;
+  readonly size: usize = 2;
+  has(v: number): boolean { this.calls++; return v === 1; }
+  keys(): Iterator<number> { this.calls += 10; return [1, 5][Symbol.iterator](); }
+}
+const c = new Counts();
+console.log(new Set([1, 2]).intersection(c).size, new Set([1, 2]).union(c).size, c.calls);
+"#;
+    let (out, err) = velt(true, "run", src);
+    assert_eq!(out, "1 3 12\n", "{err}");
+    for method in ["SetM12intersection", "SetM5union"] {
+        // The set-like one, after `this`.
+        let other = |units| params(units, src, method).swap_remove(1);
+        assert!(other(false).contains("// other"), "{method}");
+        assert_eq!(other(false), other(true), "{method}");
+    }
+}
+
 /// A part given to a function beside the object whose text replaces it is refused, by units with
 /// the message of a whole-program check.
 #[test]
@@ -101,24 +137,9 @@ fn a_part_beside_an_object_whose_text_replaces_it_is_refused() {
 #[test]
 fn std_s_function_is_compiled_as_in_a_whole_program_build() {
     let src = "console.log(JSON.stringify(new Outer()));\n";
-    // What its lowered code says of its parameters.
-    let params = |units: bool| {
-        let (vir, err) = velt_args(units, &["build", "main.velt", "--emit", "vir"], src);
-        let f = (vir.split("\nfn#"))
-            .find(|f| {
-                f.lines()
-                    .next()
-                    .is_some_and(|l| l.contains("JSONM9stringify"))
-            })
-            .unwrap_or_else(|| panic!("no JSON.stringify, by units {units}: {err}"));
-        (f.lines()
-            .filter(|l| l.contains("param "))
-            .map(str::to_string))
-        .collect::<Vec<_>>()
-    };
-    let whole = params(false);
+    let whole = params(false, src, "JSONM9stringify");
     assert!(!whole.is_empty());
-    assert_eq!(whole, params(true));
+    assert_eq!(whole, params(true, src, "JSONM9stringify"));
 }
 
 /// A `toJSON` that changes nothing leaves `JSON.stringify` a reader: the same program is accepted.
