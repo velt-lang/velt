@@ -65,7 +65,8 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub use live::{ANY_BIGINT, ANY_COLLECTIONS};
+pub(crate) use live::{own_json_used, OWN_JSON_MODULE};
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
 };
@@ -513,7 +514,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         found.extend(
             (cx.c_exports.iter())
                 .map(|e| e.def)
-                .filter(|&d| live::loaded_for(cx, d, None)),
+                .filter(|&d| live::loaded_for(cx, d, None) && !crate::std_known::unseen(cx, d)),
         );
         if lowers {
             sched_hooks(cx, &mut found);
