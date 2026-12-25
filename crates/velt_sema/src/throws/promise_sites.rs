@@ -128,7 +128,7 @@ impl Ctx<'_> {
     /// a promise that rejects: awaiting such a promise is a call through `any` (`any_calls`). A
     /// type that names its errors is no such site.
     pub(crate) fn seed_any_promise(&mut self, to: TyId, user: bool) {
-        let (Some(any), Some(p)) = (self.any_type(), self.promise_part(to)) else {
+        let (Some(any), Some(p)) = (self.any_error(), self.promise_part(to)) else {
             return;
         };
         let Some(t) = self.ty.promise_payload(p) else {
@@ -164,7 +164,7 @@ impl Ctx<'_> {
     /// ([`Self::note_held_promises`]), whose promises of these value types are then one type once
     /// lowered (`throws/one_promise.rs`).
     pub(crate) fn seed_held_promises(&mut self, to: TyId, whole: bool) {
-        let Some(any) = self.any_type() else {
+        let Some(any) = self.any_error() else {
             return;
         };
         let itself = match self.union_members(to) {
@@ -205,7 +205,7 @@ impl Ctx<'_> {
     /// Gives the sites of the promises [`Self::seed_held_promises`] found `any`'s errors.
     pub(super) fn seed_held_sites(&mut self) {
         let held = std::mem::take(&mut self.fn_sites.held_promises);
-        let Some(any) = self.any_type() else {
+        let Some(any) = self.any_error() else {
             return;
         };
         for (sites, closure, p) in held {
@@ -242,7 +242,7 @@ impl Ctx<'_> {
     /// (`Ctx::without_any_calls`).
     pub(super) fn seed_loose_promises(&mut self) {
         let loose = std::mem::take(&mut self.fn_sites.any_loose);
-        let Some(any) = self.any_type().filter(|_| !loose.is_empty()) else {
+        let Some(any) = self.any_error().filter(|_| !loose.is_empty()) else {
             return;
         };
         // Not in a check with errors: they are the program's, or the next check has none and

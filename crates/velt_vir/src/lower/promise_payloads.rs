@@ -73,13 +73,13 @@ impl Cx<'_> {
         t
     }
 
-    /// `any`, when a promise of the canonical type `value` rejects with it whatever its own error
-    /// type is (module docs).
+    /// `any`, or the one error type of a program that has one, when a promise of the canonical type
+    /// `value` rejects with it whatever its own error type is (module docs).
     fn rejects_with(&mut self, value: TyId) -> Option<TyId> {
         let one = self.rejecting.all
             || !self.rejecting.is_empty()
                 && (self.rejecting.types).contains(&self.held_in_the_end(value));
-        one.then(|| self.any_ty())
+        one.then(|| (self.hir.types().one_error).unwrap_or_else(|| self.any_ty()))
     }
 
     /// The canonical type of a promise of the canonical types `value` and `error`.

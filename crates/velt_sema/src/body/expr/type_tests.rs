@@ -138,7 +138,9 @@ impl FnCx<'_, '_> {
         negate: bool,
         span: Span,
     ) -> hir::Expr {
-        if tag != "object" && self.tests_caught(&s, &format!("`typeof` compared with \"{tag}\""), span) {
+        if tag != "object"
+            && self.tests_caught(&s, &format!("`typeof` compared with \"{tag}\""), span)
+        {
             return self.error_expr(span);
         }
         if self.cx.dynamic(s.ty).is_some() {

@@ -61,7 +61,7 @@ impl FnCx<'_, '_> {
     /// True when this check is dropped for the next one, which gets no adapter: std's code of
     /// one loads the executor, which would stay in a program that runs nothing on it.
     pub(super) fn sort_cmp_throws(&mut self, span: Span, err: TyId) -> bool {
-        let any = self.cx.any_type();
+        let any = self.cx.any_error();
         let traps = self.trap_errors();
         let theirs = traps.map(|t| self.cx.error_members(t)).unwrap_or_default();
         let errs = self.cx.error_members(err);

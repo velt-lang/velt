@@ -91,6 +91,39 @@ impl crate::body::FnCx<'_, '_> {
     }
 }
 
+/// The value the operand `x` of a `throw` throws: in `throw thrownError(v)`, which the compiler
+/// writes for a `v` that may be no `Error`, `v` as it was.
+pub(crate) fn thrown<'e>(cx: &Ctx, x: &'e crate::hir::Expr) -> &'e crate::hir::Expr {
+    unwrapped(x, thrown_error(cx))
+}
+
+/// `thrownError`, in a program that has it.
+pub(crate) fn thrown_error(cx: &Ctx) -> Option<crate::hir::DefId> {
+    use velt_common::std_hooks::{hook_index as ix, HOOKS};
+    match common().rules {
+        true => cx.prelude_fn(&HOOKS[ix::thrown_error].qualified()),
+        false => None,
+    }
+}
+
+/// The argument of `x` where it is a call of `wrap`, else `x`.
+pub(crate) fn unwrapped(
+    x: &crate::hir::Expr,
+    wrap: Option<crate::hir::DefId>,
+) -> &crate::hir::Expr {
+    use crate::hir::{Callee, ExprKind as E};
+    match &x.kind {
+        E::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } if wrap == Some(*d) && args.len() == 1 => match &args[0].kind {
+            E::ToDyn { expr, .. } => expr,
+            _ => &args[0],
+        },
+        _ => x,
+    }
+}
+
 impl Ctx<'_> {
     /// The common error type.
     pub(crate) fn common_error(&mut self) -> Option<TyId> {
@@ -107,6 +140,23 @@ impl Ctx<'_> {
         }
     }
 
+    /// What a call through an `any` throws, which may be anything: the `any` itself, or the class
+    /// `Error` where every error is one.
+    pub(crate) fn any_error(&mut self) -> Option<TyId> {
+        match common().error {
+            true => self.common_error(),
+            false => self.any_type(),
+        }
+    }
+
+    /// Is `t` the class `Error`, or it or `null`, where that says nothing of what was thrown: every
+    /// error is one, a `ThrownValue` with any value in it too?
+    pub(crate) fn hides_thrown(&self, t: TyId) -> bool {
+        let t = self.ty.opt_payload(t).unwrap_or(t);
+        common().rules
+            && matches!(self.ty.kind(t), TyKind::Adt(d, _) if Some(*d) == self.prelude_adt("Error"))
+    }
+
     /// Does one of `srcs` call through a function value, an interface or an `any`, or a function whose
     /// body is being checked (its errors aren't known yet)?
     pub(crate) fn calls_by_value(&mut self, srcs: &[crate::defs::ThrowSrc]) -> bool {
@@ -116,7 +166,8 @@ impl Ctx<'_> {
         };
         let direct = srcs.iter().any(|s| match s {
             ThrowSrc::Direct(t, _) => self.mentions_err_var(*t),
-            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) | ThrowSrc::Through(..) => true,
+            ThrowSrc::Through(t, _) => *t != self.ty.never,
+            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => true,
             ThrowSrc::Slot { iface, slot, .. } => super::slot_clause(self, *iface, *slot).is_none(),
             _ => false,
         });
@@ -214,6 +265,7 @@ impl Ctx<'_> {
                 ty: None,
                 span,
                 from_body: false,
+                written: None,
             });
         }
     }

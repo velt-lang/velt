@@ -33,6 +33,10 @@ impl FnCx<'_, '_> {
         if h.ty != self.cx.ty.never && !self.keeps_set(&h) {
             if let Some(t) = self.beyond_faults(e, h.ty, span) {
                 self.throw_src(ThrowSrc::Direct(t, span));
+                if matches!(h.kind, H::New { .. }) && self.is_plain_error(h.ty) {
+                    let never = self.cx.ty.never;
+                    self.throw_src(crate::throws::own_clauses::mark(never, span));
+                }
             }
         }
         self.rethrown_srcs(&h);
@@ -252,8 +256,11 @@ impl FnCx<'_, '_> {
                     self.f.plain_catch.push(l);
                 }
                 let c = crate::throws::common::common();
-                let rethrown = only_rethrown(blk, &n.name)
-                    || c.catch && c.keep && !fault && self.cx.is_common_error(ety);
+                let common = c.catch && c.keep && !fault && self.cx.is_common_error(ety);
+                // One tested before it is thrown on is what the `try` throws but for what the tests
+                // took: the tests aren't followed, so it counts as an error of no known class.
+                let tested = common && self.error_rules() && tested(blk, &n.name);
+                let rethrown = only_rethrown(blk, &n.name) || common && !tested;
                 let std = self.cx.scopes[self.module].is_std;
                 if rethrown || !std && !self.cx.fn_sites.user_vars {
                     self.f.caught.push((l, srcs, rethrown));
@@ -384,6 +391,50 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     };
     velt_syntax::visit::walk_expr(&wrapped, &mut u);
     u.uses == u.thrown
+}
+
+/// Does a condition in `blk` ask about the name `name` (`if (e instanceof Refused)`)?
+fn tested(blk: &ast::Block, name: &str) -> bool {
+    struct Tests<'n> {
+        name: &'n str,
+        found: bool,
+    }
+    impl Tests<'_> {
+        fn ask(&mut self, cond: &ast::Expr) {
+            let mut u = Named {
+                name: self.name,
+                found: false,
+            };
+            velt_syntax::visit::walk_expr(cond, &mut u);
+            self.found |= u.found;
+        }
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Tests<'_> {
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            match &s.kind {
+                ast::StmtKind::If { cond, .. } => self.ask(cond),
+                ast::StmtKind::Switch { discriminant, .. } => self.ask(discriminant),
+                _ => {}
+            }
+        }
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if let ast::ExprKind::Cond { cond, .. } = &e.kind {
+                self.ask(cond);
+            }
+        }
+    }
+    struct Named<'n> {
+        name: &'n str,
+        found: bool,
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Named<'_> {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            self.found |= matches!(&e.kind, ast::ExprKind::Ident(i) if i.name == self.name);
+        }
+    }
+    let mut t = Tests { name, found: false };
+    velt_syntax::visit::walk_block(blk, &mut t);
+    t.found
 }
 
 /// `catch (<caught>) { const <pattern>: <ty> = <caught>; … }`.

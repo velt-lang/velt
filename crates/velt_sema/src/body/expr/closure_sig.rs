@@ -247,6 +247,7 @@ impl FnCx<'_, '_> {
             ty,
             span,
             from_body,
+            written: None,
         });
         ty
     }

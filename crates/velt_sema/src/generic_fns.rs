@@ -436,6 +436,7 @@ impl Ctx<'_> {
             ty: s.throws,
             span,
             from_body: false,
+            written: None,
         });
         let method = IfaceMethod {
             name: CALL.into(),

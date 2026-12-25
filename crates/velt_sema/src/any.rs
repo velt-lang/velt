@@ -94,7 +94,7 @@ pub(crate) fn add_impl(cx: &mut Ctx) {
         concat: false,
     });
     if crate::throws::common::common().types {
-        cx.ty.table.one_error = cx.any_type();
+        cx.ty.table.one_error = cx.common_error();
         cx.ty.table.iterators = cx.iterator_defs();
     }
 }

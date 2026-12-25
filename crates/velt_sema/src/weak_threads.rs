@@ -274,6 +274,14 @@ impl crate::visit_ref::Visit for Found<'_, '_> {
                     }
                 }
             }
+            // Every error is an `Error` where it is caught.
+            E::Throw(x) if crate::throws::common::common().rules => {
+                if let Some(base) = self.cx.prelude_adt("Error") {
+                    if self.cx.class_of(x.ty).is_some_and(|(d, _)| d != base) {
+                        self.needs.push((x.ty, Need::Source(base)));
+                    }
+                }
+            }
             E::Upcast(inner) if !self.super_receivers.contains(&e.span) => {
                 if let Some((base, _)) = self.cx.class_of(e.ty) {
                     if self.cx.class_of(inner.ty).is_some_and(|(d, _)| d != base) {

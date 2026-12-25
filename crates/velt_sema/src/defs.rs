@@ -227,6 +227,10 @@ pub(crate) struct DeclaredThrows {
     /// A closure without a written or expected error type: `ty` is what its body was known to
     /// throw where it was created (its function type needs one error type right away).
     pub from_body: bool,
+    /// The errors the program wrote in a `throws`, where every error is an `Error` and `ty` is that
+    /// class (`throws::common`): what the body itself throws is checked against them
+    /// (`throws::own_clauses`).
+    pub written: Option<TyId>,
 }
 
 #[derive(Clone, Debug)]

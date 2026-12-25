@@ -420,6 +420,11 @@ impl FnCx<'_, '_> {
             self.provisional_slot(span, &frame.uncaught);
         }
         let err = self.closure_error(def, declared_err, &frame, clause);
+        if throws.is_some() {
+            if let Some(t) = &mut self.cx.fn_info_mut(def).declared_throws {
+                t.written = declared_err;
+            }
+        }
         self.cx.fn_value_depth -= 1;
         if rest {
             self.cx.fn_sites.rest_closures.insert(def);

@@ -104,8 +104,11 @@ impl FnCx<'_, '_> {
             return false;
         }
         self.cx.error(
-            Diagnostic::error(format!("{what} tells nothing here: a caught error is always an `Error`"), span)
-                .with_note("to see a thrown value that is no `Error`, write `catch (e: unknown)`"),
+            Diagnostic::error(
+                format!("{what} tells nothing here: a caught error is always an `Error`"),
+                span,
+            )
+            .with_note("to see a thrown value that is no `Error`, write `catch (e: unknown)`"),
         );
         true
     }

@@ -214,7 +214,7 @@ fn dispatched(cx: &Ctx, m: DefId) -> Option<DefId> {
 /// Does synchronous member `d`, whose result `ret` rejects with all of the group's errors `e`,
 /// throw nothing but the `any` its calls through `any` add (`Ctx::any_call_report`)?
 fn throws_only_any(cx: &mut Ctx, d: DefId, ret: crate::hir::TyId, e: crate::hir::TyId) -> bool {
-    let (Some(rejects), Some(any)) = (cx.ty.promise_error(ret), cx.any_type()) else {
+    let (Some(rejects), Some(any)) = (cx.ty.promise_error(ret), cx.any_error()) else {
         return false;
     };
     let at = cx.fn_info(d).name_span;

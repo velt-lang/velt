@@ -335,15 +335,22 @@ fn promise_throws(
     };
     let written = cx.ty.promise_error(ret).filter(|e| *e != cx.ty.never);
     let throws = match throws {
-        Some(DeclaredThrows { ty, span, .. }) => Some(DeclaredThrows {
+        Some(DeclaredThrows {
+            ty,
+            span,
+            written: own,
+            ..
+        }) => Some(DeclaredThrows {
             ty: cx.join_errors(ty, written),
             span,
             from_body: false,
+            written: own,
         }),
         None => written.map(|e| DeclaredThrows {
             ty: Some(e),
             span: sig.ret.as_ref().map_or(sig.name.span, |t| t.span),
             from_body: false,
+            written: None,
         }),
     };
     (cx.ty.promise(v), throws)
@@ -358,6 +365,7 @@ pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Opti
         ty: cx.open_clause(ty),
         span: t.span,
         from_body: false,
+        written: ty,
     })
 }
 

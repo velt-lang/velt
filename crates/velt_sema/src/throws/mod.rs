@@ -34,6 +34,7 @@ mod inits;
 mod method_sites;
 mod object_sites;
 mod one_promise;
+pub(crate) mod own_clauses;
 mod own_errors;
 mod promise_flows;
 mod promise_sites;
@@ -138,7 +139,7 @@ fn srcs_now_in(cx: &mut Ctx, srcs: &[ThrowSrc], visited: &mut Visited) -> Option
         let t = match s {
             ThrowSrc::Direct(t, _) => cx.trap_call_error(*t).unwrap_or(Some(*t)),
             ThrowSrc::Through(..) => None,
-            ThrowSrc::AnyCall(_) => cx.any_type().filter(|_| cx.any_calls_now()),
+            ThrowSrc::AnyCall(_) => cx.any_error().filter(|_| cx.any_calls_now()),
             ThrowSrc::Indirect(t, site, _) => cx.indirect_error(*t, *site),
             ThrowSrc::Call(g, targs, _) => {
                 let t = def_now(cx, *g, visited);
