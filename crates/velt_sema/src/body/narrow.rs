@@ -172,6 +172,7 @@ impl FnCx<'_, '_> {
             } => match self.truthy_discriminant(cond) {
                 Some(facts) => facts,
                 None => {
+                    self.note_tag_test(cond);
                     let (lt, lf) = self.falsy_member_facts(cond).unwrap_or_default();
                     let mut t = self.truthy_facts(cond);
                     t.extend(lt);
@@ -355,6 +356,7 @@ impl FnCx<'_, '_> {
         if let Some(facts) = self.discriminant_facts(other, &lit) {
             return facts;
         }
+        self.note_tag_test(other);
         // A union local, or a field path of one (`info.strategy === "only"`).
         let found = match self.union_local(other) {
             Some(x) => Some(x),
