@@ -1,1 +1,0 @@
-frozen_iface_adapter_any_write.velt:9:28: error: `Object.freeze` of a `Cell<string>` is not supported yet
