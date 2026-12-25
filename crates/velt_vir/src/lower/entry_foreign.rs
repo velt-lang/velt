@@ -62,10 +62,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let def = (lw.cx.hir.entry()).unwrap_or_else(|| super::ice("a main root without a main"));
         lw.push_scope(ScopeKind::Block);
         let f = lw.cx.fn_def(def);
-        let throws = match f.is_async {
-            true => lw.cx.fn_throws(f, &[]),
-            false => f.throws,
-        };
+        let throws = lw.cx.fn_throws(def, &[]);
         // Where the result is and whether it is a `Result`, as `async_main_tail` and
         // `sync_main_tail` read it.
         let (res_ty, ret, is_result) = if f.is_async {

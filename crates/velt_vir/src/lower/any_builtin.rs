@@ -322,7 +322,7 @@ impl FnLower<'_, '_> {
             def,
             targs: targs.to_vec(),
             ret: any,
-            throws: self.cx.fn_throws(self.cx.fn_def(def), targs),
+            throws: self.cx.fn_throws(def, targs),
         };
         // A callback's error (`ANY_CALL_MODULES`) is the slot's, as a method's of the program.
         match self.slot_catches(r.throws) {

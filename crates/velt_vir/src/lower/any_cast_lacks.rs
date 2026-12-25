@@ -362,7 +362,7 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let f = self.cx.fn_def(s);
-            if params != 1 || f.is_async || f.is_generator || self.cx.fn_throws(f, &[]).is_some() {
+            if params != 1 || f.is_async || f.is_generator || self.cx.fn_throws(s, &[]).is_some() {
                 return None;
             }
             if base {

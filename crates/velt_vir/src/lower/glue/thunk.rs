@@ -191,10 +191,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             incoming.push((l, vt, pty, adapt));
         }
-        let (ret, throws) = lw.cx.call_sig(f);
-        let ret = lw.sub(ret);
-        let throws = throws.map(|e| lw.sub(e));
-        let throws = lw.cx.error_ty(throws);
+        let (ret, throws) = lw.cx.call_sig(def, targs);
         let own = match kind {
             ThunkKind::Env(Some(e)) => lw.cx.error_ty(Some(e)),
             _ => throws,

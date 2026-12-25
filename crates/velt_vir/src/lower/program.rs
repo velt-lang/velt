@@ -25,6 +25,8 @@ impl<'h> Cx<'h> {
             rejecting: Default::default(),
             numbered: Default::default(),
             hir,
+            can_throw: None,
+            instances_throw: FxHashMap::default(),
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,

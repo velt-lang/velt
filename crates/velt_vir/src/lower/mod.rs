@@ -131,6 +131,7 @@ mod c_thunk;
 mod call;
 mod consts;
 use consts::{cfunc, cint, ice, unit};
+mod can_throw;
 mod callee;
 mod callee_stores;
 mod caller_aliases;
@@ -438,6 +439,9 @@ struct FnLower<'c, 'h> {
     /// Concrete return type and thrown type of the function being lowered.
     ret_ty: Option<TyId>,
     throws: Option<TyId>,
+    /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
+    /// would be lost.
+    never_throws: Option<TyId>,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.
     div_zero_bbs: Vec<(Option<SrcLoc>, BlockId)>,

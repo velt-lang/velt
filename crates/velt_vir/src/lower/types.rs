@@ -159,12 +159,30 @@ impl<'h> Cx<'h> {
                 ret,
                 throws,
                 rest,
-            } => TyKind::FnPtr {
-                params: params.iter().map(|&a| c(self, a)).collect(),
-                ret: c(self, ret),
-                throws: c(self, throws),
-                rest,
-            },
+            } => {
+                let of = |cx: &mut Self, throws| TyKind::FnPtr {
+                    params: params.iter().map(|&a| c(cx, a)).collect(),
+                    ret: c(cx, ret),
+                    throws,
+                    rest,
+                };
+                let throws = c(self, throws);
+                let k = of(self, throws);
+                // One type for the values that throw nothing, whatever theirs says (can_throw/).
+                match self.is_never(throws) || self.mentions_params(t) {
+                    true => k,
+                    false => {
+                        let typed = self.intern(k.clone());
+                        match self.value_throws(typed) {
+                            true => k,
+                            false => {
+                                let never = self.intern(TyKind::Never);
+                                of(self, never)
+                            }
+                        }
+                    }
+                }
+            }
             _ => {
                 self.anon.memo.insert(t, t);
                 return t;

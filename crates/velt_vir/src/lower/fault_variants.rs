@@ -35,7 +35,7 @@ impl FnLower<'_, '_> {
             Some(f) => self.cx.std_hook_live(f.variant)?,
             None => self.cx.std_hook_if_loaded(fault_variant(name)?)?,
         };
-        let throws = self.cx.call_sig(self.cx.fn_def(v)).1?;
+        let throws = self.cx.call_sig(v, targs).1?;
         let refuses = velt_common::std_hooks::refused_trap(name).is_some();
         let leaves = || self.leaves_with_faults().filter(|_| refuses);
         let to = self.innermost_catch().unwrap_or_else(leaves)?;

@@ -72,6 +72,10 @@ impl FnLower<'_, '_> {
             || !self.cx.rejecting.is_empty())
             && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
+        if self.never_throws.is_some_and(|t| self.takes_error(t, from)) {
+            let name = self.cx.cur_def.map_or("?", |d| self.cx.fn_def(d).name.as_str());
+            ice(format_args!("`{name}` throws, which can_throw did not find"));
+        }
         let (err, from) = match leaves_any {
             true => match self.throws.map(|t| (t, self.takes_error(t, from))) {
                 Some((_, true)) => (err, from),

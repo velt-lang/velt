@@ -193,8 +193,7 @@ impl FnLower<'_, '_> {
             return false;
         }
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-        let f = self.cx.fn_def(*d);
-        self.cx.own_throws(f, &targs).is_none()
+        self.cx.own_throws(*d, &targs).is_none()
     }
 
     /// The finished child `c` of a join of [`calm_call`](Self::calm_call)s: one that threw all the

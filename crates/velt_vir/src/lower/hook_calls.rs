@@ -541,12 +541,10 @@ impl<R> Call<R> {
             let ret = x.ret;
             return (ret, lw.cx.ty(ret));
         }
-        let fd = lw.cx.fn_def(self.def);
-        let (ret, throws) = lw.cx.call_sig(fd);
+        let (ret, throws) = lw.cx.call_sig(self.def, &self.targs);
         if throws.is_some() {
             ice("a throwing hook emitted without its errors (`Call::emit_std`)");
         }
-        let ret = lw.cx.subst(ret, &self.targs);
         let vt = lw.cx.ty(ret);
         (ret, vt)
     }
@@ -611,7 +609,7 @@ impl<R> Call<R> {
     /// an error it throws is uncaught ([`Call::emit_std`]).
     pub(super) fn emit_end_to(self, lw: &mut FnLower<'_, '_>, dest: Place) {
         let throws = match lw.cx.hir.def(self.def) {
-            hir::Def::Fn(_) => lw.cx.call_sig(lw.cx.fn_def(self.def)).1.is_some(),
+            hir::Def::Fn(_) => lw.cx.call_sig(self.def, &self.targs).1.is_some(),
             _ => false,
         };
         if !throws {
@@ -647,9 +645,7 @@ impl<R> Call<R> {
     /// function's `catch`, or on to its caller.
     pub(super) fn emit_thrown(self, lw: &mut FnLower<'_, '_>) -> Operand {
         self.not_declared(lw);
-        let (ret, throws) = lw.cx.call_sig(lw.cx.fn_def(self.def));
-        let ret = lw.cx.subst(ret, &self.targs);
-        let throws = throws.map(|t| lw.cx.subst(t, &self.targs));
+        let (ret, throws) = lw.cx.call_sig(self.def, &self.targs);
         let f = lw.cx.func_for(self.def, self.targs);
         lw.finish_call(Callee::Func(f), self.argv, ret, throws)
     }
