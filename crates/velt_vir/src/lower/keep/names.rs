@@ -158,6 +158,7 @@ impl Names {
                 let imp = cx.hir.imp(*i);
                 part(vec![(imp.iface, imp.iface_args.as_slice(), imp.ty).say()])
             }
+            Said::Ty(t) if cx.is_ph(*t) => Some("a type's place in a shared body".into()),
             Said::Ty(t) => {
                 let mut parts = vec![];
                 map_children(cx.raw_kind(*t), &mut |p| {
@@ -165,7 +166,6 @@ impl Names {
                     p
                 });
                 match def_of(cx.raw_kind(*t)) {
-                    _ if cx.is_ph(*t) => Some("a type's place in a shared body".into()),
                     None => Some("a type that is put off".into()),
                     Some(def) => part(def.into_iter().map(Said::Def).chain(parts).collect()),
                 }

@@ -157,6 +157,15 @@ fn recording_ends_inside_an_answer() {
     kept((SRC, PRINTED), (SRC, PRINTED));
 }
 
+/// A function that several types share asks about places a type stands in, which have no name:
+/// it is lowered every time, and the build goes on.
+#[test]
+fn a_shared_body_is_not_kept() {
+    const SRC: &str = include_str!("../../../tests/golden/lang/any_literal_shared.velt");
+    const PRINTED: &str = include_str!("../../../tests/golden/lang/any_literal_shared.out");
+    kept((SRC, PRINTED), (SRC, PRINTED));
+}
+
 /// The drop of an `async` function's state and the program's entry know a poll function from the
 /// answer that gives them its state: what only that function reaches stays in the program (here
 /// the transfer of the error it rejects with, an entry of the class's table).

@@ -160,7 +160,11 @@ pub(super) fn start_over(
 }
 
 fn wanted() -> bool {
-    velt_vir::RECORDS_ASKED && std::env::var_os("VELT_KEPT_FUNCTIONS").is_some_and(|v| v == "1")
+    let wanted = std::env::var_os("VELT_KEPT_FUNCTIONS").is_some_and(|v| v == "1");
+    if wanted && !velt_vir::RECORDS_ASKED {
+        eprintln!("velt: VELT_KEPT_FUNCTIONS does nothing: this compiler is built without the cargo feature `asked`");
+    }
+    wanted && velt_vir::RECORDS_ASKED
 }
 
 /// Note what the build's scope is of, where it may take and leave functions.
