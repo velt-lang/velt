@@ -167,6 +167,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
         cx.native_threads = opts.native_threads.to_vec();
         cx.jit = opts.jit;
+        cx.unwinding.always = opts.pads;
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
