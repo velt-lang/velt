@@ -48,7 +48,8 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::change_messages::{report, text, written_call};
 use super::events::{Event, Events};
 pub(super) use super::memo::Memo;
-use super::reach::{constructor, plain, put_out, reached_locals, reaches, sharing};
+use super::put_out::{closure_roots, put_by_closures};
+use super::reach::{constructor, plain, reached_locals, reaches, sharing};
 use super::readers::reader;
 use super::record::writer;
 use super::settled::{any_change, asking, body, give_back};
@@ -379,73 +380,6 @@ pub(super) fn changes(
             }
         }
     }
-}
-
-/// The variables of closure `kf`, made in a body whose variables reach the roots as `taint` says,
-/// that reach one when it runs: what it captured, and its parameters when it is given to a call
-/// with an argument that reaches root `passed`.
-fn closure_roots(
-    cx: &mut Ctx,
-    kf: &FnDef,
-    taint: &Roots,
-    passed: Option<&Root>,
-    memo: &mut Memo,
-) -> Roots {
-    let mut roots: Roots = (kf.captures.iter())
-        .filter_map(|c| taint.get(&c.outer).map(|&r| (c.inner, r)))
-        .collect();
-    if let Some(&r) = passed {
-        for p in kf.params.iter().skip(kf.captures.len()) {
-            // Handed what the argument holds, or a value of the callback's own.
-            let ty = kf.body.locals[p.local.0 as usize].ty;
-            if let Some(direct) = super::passed::handed(cx, r.ty, ty, memo) {
-                roots.entry(p.local).or_insert((r, direct));
-            }
-        }
-    }
-    roots
-}
-
-/// The variables of a body, whose `events` are given, that its closures put a root in
-/// ([`put_out`]). `params`: as for [`changes`].
-fn put_by_closures(
-    cx: &mut Ctx,
-    events: &[Event],
-    taint: &Roots,
-    params: &FxHashMap<DefId, Root>,
-    memo: &mut Memo,
-) -> Roots {
-    let mut out = Roots::default();
-    let mut passed = params.clone();
-    for ev in events {
-        match ev {
-            Event::Call(callee, args, _) => {
-                if only_stores(cx, callee) || !args.iter().any(|a| matches!(a.kind, E::Closure(_)))
-                {
-                    continue;
-                }
-                let from = args.iter().find_map(|a| match a.kind {
-                    E::Closure(_) => None,
-                    _ => reaches(cx, a, taint, memo),
-                });
-                for a in args {
-                    if let (E::Closure(k), Some((r, _))) = (&a.kind, from) {
-                        passed.entry(*k).or_insert(r);
-                    }
-                }
-            }
-            Event::Closure(k) => {
-                let Some(kf) = body(cx, *k, memo) else {
-                    continue;
-                };
-                let roots = closure_roots(cx, &kf, taint, passed.get(k), memo);
-                give_back(cx, *k, kf, memo);
-                out.extend(put_out(cx, *k, &roots, memo));
-            }
-            _ => {}
-        }
-    }
-    out
 }
 
 /// May parameter `i` of `k`, given what a root of type `root` holds, be a part of it

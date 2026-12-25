@@ -53,8 +53,13 @@ fn check(refused: bool, programs: impl Iterator<Item = (&'static str, String)>) 
         let own = l.modules.iter_mut().filter(|m| !m.is_std);
         own.for_each(|m| m.worker_class = velt_sema::WorkerClass::App);
         let (_, d) = l.check();
-        (d.iter().any(|d| d.is_error()) != refused)
-            .then(|| format!("WRONG {body}\n{}\n", l.render(&d)))
+        let right = match refused {
+            true => d
+                .iter()
+                .any(|d| d.is_error() && l.render(&vec![d.clone()]).contains("each worker")),
+            false => !d.iter().any(|d| d.is_error()),
+        };
+        (!right).then(|| format!("WRONG {body}\n{}\n", l.render(&d)))
     };
     // A few at a time: each checks a program of its own.
     let wrong: Vec<String> = std::thread::scope(|s| {

@@ -12,7 +12,8 @@ use crate::hir::{Def, DefId};
 use crate::ownership::local_closures::walk;
 
 use super::module_installs::initializer;
-use super::worker_late::{in_entry, Before, Installs};
+use super::worker_late::{in_entry, Before};
+use super::worker_line::Installs;
 use super::worker_places::statement_start;
 use super::worker_uses::{Code, Uses, Way};
 use super::worker_writes::Isolate;

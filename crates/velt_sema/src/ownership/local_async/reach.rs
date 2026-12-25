@@ -122,61 +122,6 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
     taint
 }
 
-/// What closure `k` of a body puts in the variables it captured, by the names of the body: what it
-/// was given of a root (`app.each((a) => { kept = a; })`), or had captured. `reached`: its own
-/// variables that hold one when it is called.
-pub(super) fn put_out(cx: &mut Ctx, k: DefId, reached: &Roots, memo: &mut Memo) -> Roots {
-    let mut out = Roots::default();
-    if reached.is_empty() {
-        return out;
-    }
-    let Some(f) = body(cx, k, memo) else {
-        return out;
-    };
-    let mut binds = vec![];
-    walk::block(&f.body.block, &mut Binds(&mut binds, cx));
-    let captured = |l: &LocalId| f.captures.iter().find(|c| c.inner == *l).map(|c| c.outer);
-    // Only one that puts something there is looked into.
-    if binds
-        .iter()
-        .any(|b| b.0.iter().any(|l| captured(l).is_some()))
-    {
-        let mut taint = reached_locals(cx, &f, reached, memo);
-        loop {
-            let before = out.len();
-            for (locals, from, bind) in &binds {
-                for l in locals {
-                    let Some(outer) = captured(l).filter(|_| !taint.contains_key(l)) else {
-                        continue;
-                    };
-                    let t = f.body.locals[l.0 as usize].ty;
-                    if plain(cx, t) || sharing(cx, t) {
-                        continue;
-                    }
-                    if let Some((r, direct)) = reaches(cx, from, &taint, memo) {
-                        let direct = direct && !matches!(bind, Bind::Held);
-                        out.insert(outer, (r, direct));
-                        taint.insert(*l, (r, direct));
-                    }
-                }
-            }
-            for c in &f.captures {
-                if let Some(&r) = taint
-                    .get(&c.inner)
-                    .filter(|_| !reached.contains_key(&c.inner))
-                {
-                    out.insert(c.outer, r);
-                }
-            }
-            if out.len() == before {
-                break;
-            }
-        }
-    }
-    give_back(cx, k, f, memo);
-    out
-}
-
 /// The locals an expression reads, or a closure made in it captures.
 struct Reads<'a, 'c>(&'a mut Vec<LocalId>, &'a Ctx<'c>);
 
@@ -251,7 +196,7 @@ impl Visit for Values {
 
 /// How a local is bound from an expression.
 #[derive(Clone, Copy)]
-enum Bind {
+pub(super) enum Bind {
     /// To the value itself.
     Whole,
     /// To parts of the value (a loop over it, a destructuring pattern).
@@ -264,7 +209,10 @@ enum Bind {
 
 /// Locals bound from an expression: `let`, a pattern, a `for…of` binding (from what it walks),
 /// a `match` arm, an assignment to the whole local, and a container a value is stored in.
-struct Binds<'a, 'c>(&'a mut Vec<(Vec<LocalId>, Expr, Bind)>, &'a Ctx<'c>);
+pub(super) struct Binds<'a, 'c>(
+    pub(super) &'a mut Vec<(Vec<LocalId>, Expr, Bind)>,
+    pub(super) &'a Ctx<'c>,
+);
 
 /// Does a call of `callee` store its other arguments in its first: a library's method, an array's
 /// `push`?
