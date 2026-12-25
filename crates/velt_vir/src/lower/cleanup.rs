@@ -25,12 +25,14 @@ use crate::vir::{self, BlockId};
 pub(super) struct Pads {
     /// The first block of the pad for each chain of entries (by key, outermost first).
     cache: FxHashMap<String, BlockId>,
+    /// The links of the exits errors take (error_exits.rs), by key as in `cache`.
+    pub(super) exits: FxHashMap<String, BlockId>,
     /// The patterns of the `Rest` entries the keys in `cache` name by address (`entry_key`),
     /// kept alive while the function is lowered: a pattern made later (a `switch` makes one per
     /// case and drops it after the case) can't be allocated at one of their addresses and take
     /// a pad that drops what another pattern leaves. Without them, which pads were shared
     /// depended on the allocator, and the VIR on the threads of the check.
-    keyed_pats: Vec<std::rc::Rc<velt_sema::hir::Pat>>,
+    pub(super) keyed_pats: Vec<std::rc::Rc<velt_sema::hir::Pat>>,
     /// The block calling `velt_eh_resume`, once built.
     resume: Option<BlockId>,
     /// In a poll or resume function: the block marking the state machine finished before the
@@ -190,9 +192,14 @@ impl FnLower<'_, '_> {
         b
     }
 
+    /// Is a pad being lowered?
+    pub(super) fn pads_inside(&self) -> bool {
+        self.pads.inside
+    }
+
     /// Whether dropping `d` now emits code (`drop_entry`): a local only when it is a cell, has
     /// a drop flag or is statically initialized; every other entry always.
-    fn drops_something(&self, d: &DropEntry) -> bool {
+    pub(super) fn drops_something(&self, d: &DropEntry) -> bool {
         match d {
             DropEntry::Local(id) if self.pads.dropping.contains(id) => false,
             DropEntry::Local(id) => {
@@ -204,7 +211,7 @@ impl FnLower<'_, '_> {
     }
 
     /// What the code dropping `d` now depends on.
-    fn entry_key(&self, d: &DropEntry) -> String {
+    pub(super) fn entry_key(&self, d: &DropEntry) -> String {
         match d {
             DropEntry::Local(id) => {
                 let i = &self.info[id.0 as usize];
