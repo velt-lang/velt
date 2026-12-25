@@ -1,3 +1,4 @@
 action: swap
 get /count: counted
-get /hits: hits=1 label=v2
+jit get /hits: hits=3 label=v2
+exe get /hits: hits=1 label=v2

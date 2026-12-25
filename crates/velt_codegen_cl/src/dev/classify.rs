@@ -18,11 +18,9 @@
 //! embedding a changed child's state, an async function's entry creating its new state, a handler
 //! descriptor), transitively. Module state carries over when its key is the same
 //! ([`shares_module_state`]): every edit that leaves the module-level declarations alone. An edit
-//! that keeps the block's layout but changes an initializer also swaps:
-//! the new version starts a block of its own, initialized by its own initializers, and every
-//! function reaching module state is compiled too, so that unchanged code moves to the new block
-//! with the changed code instead of keeping the old one. An edit that changes the layout
-//! restarts (`module_state_change`).
+//! that keeps the block's layout but changes an initializer also swaps: the changed initializers
+//! run over the running block, and those that read what they make ([`super::refresh`]). An edit
+//! that changes the layout restarts (`module_state_change`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -229,14 +227,23 @@ fn shifted_closures(old: &Facts, new: &Facts) -> Option<String> {
 }
 
 /// Whether `new` keeps the module state block of `old`, the running version: both have module
-/// state with the same layout, slot names and initializers (`facts::ModuleState::key`), so the
-/// values in the block are what `new`'s code would have made of them (#2654). Otherwise `new`'s
-/// code gets a block of its own, initialized by its own initializers when first reached.
+/// state with the same layout and slot names (`facts::ModuleState::key`). The values in the block
+/// are then what `new`'s code would have made of them (#2654), but for the slots whose
+/// initializers changed ([`super::refresh`]). Otherwise `new`'s code gets a block of its own,
+/// initialized by its own initializers when first reached.
 pub(crate) fn shares_module_state(old: &Facts, new: &Facts) -> bool {
     match (&old.module_state, &new.module_state) {
         (Some(a), Some(b)) => a.key == b.key,
         _ => false,
     }
+}
+
+/// The functions both versions have, with other code.
+pub(crate) fn changed_functions(old: &Facts, new: &Facts) -> Vec<String> {
+    (new.funcs.keys())
+        .filter(|k| old.funcs.contains_key(*k) && changed(old, new, k))
+        .cloned()
+        .collect()
 }
 
 /// Changed and new functions plus, transitively, the functions referring to a pinned function

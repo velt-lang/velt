@@ -267,6 +267,31 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
     Ok(changed)
 }
 
+/// The functions and methods whose text differs from `old` to `new` (`greet`, `User.greet`), in the
+/// program's own files, whatever else changed: other functions differ only by what they use.
+pub fn functions(old: &Snapshot, new: &Snapshot) -> Vec<String> {
+    let mut out = vec![];
+    for (path, file) in &new.files {
+        let Some(before) = old.files.get(path) else {
+            continue;
+        };
+        let defs: HashMap<&str, &Def> = before.defs.iter().map(|d| (&*d.name, d)).collect();
+        for def in &file.defs {
+            let Some(was) = defs.get(&*def.name) else {
+                continue;
+            };
+            let bodies: HashMap<&str, &str> = (was.bodies.iter())
+                .map(|(name, text)| (&**name, &**text))
+                .collect();
+            let other = def.shape != was.shape;
+            let changed = (def.bodies.iter())
+                .filter(|(name, text)| other || bodies.get(&**name) != Some(&&**text));
+            out.extend(changed.map(|(name, _)| name.clone()));
+        }
+    }
+    out
+}
+
 /// The function bodies a warm reload checks and lowers again: those changed from `base` (the kept
 /// check's sources) to `new`, and those changed from `last` (the running version's) to `new`. A
 /// body edited and then undone is the kept check's again, but not the running version's: its file

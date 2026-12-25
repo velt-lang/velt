@@ -62,7 +62,8 @@ pub(crate) struct ModuleState {
     /// drop the block) and the fingerprints of those functions, which spell the block's layout
     /// and the initializers, a std hook's call the same through its function or its entry in
     /// the hook library (`Canon::function_hooks_as_entries`): two versions with the same key can
-    /// share one block.
+    /// share one block. The initializers are functions each (`velt_vir::SLOT_INIT`), which the
+    /// one of the whole block only calls: they are not in the key ([`super::refresh`]).
     pub key: Vec<Fingerprint>,
     /// Keys of the functions that reach the block (pass the descriptor to the runtime: a slot's
     /// address, or the whole block's).
@@ -361,6 +362,12 @@ impl StateHooks {
             velt_vir::mangle::mangle(velt_common::std_hook!(module_state)),
             velt_vir::mangle::mangle(velt_common::std_hook!(module_block)),
         ])
+    }
+
+    /// Is the function named `symbol` a hook that gives the block to reach a slot, its second
+    /// argument?
+    pub fn is_state(&self, symbol: &str) -> bool {
+        self.0[0] == symbol || self.0[2] == symbol
     }
 
     /// The descriptor that `func`, one of `program`'s, reaches the block by, if it does.

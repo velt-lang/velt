@@ -301,6 +301,7 @@ impl<'h> Cx<'h> {
                 | Work::Deferred(_)
                 | Work::Main
                 | Work::ModuleInit(..)
+                | Work::ModuleSlot(_)
                 | Work::ModuleDrop
                 | Work::ModuleCopy
                 | Work::StaticsDrop

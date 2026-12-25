@@ -113,6 +113,7 @@ mod kept;
 mod passes;
 pub use boxing::CountedSeed;
 pub use kept::{Delta, KeptLowering, Refused};
+pub use module_state::{REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
@@ -637,6 +638,8 @@ struct FnLower<'c, 'h> {
     /// from this index on (`consume_detached`). Those locals (the temporaries of a `Record`
     /// literal, ...) belong to no function body: declared at their `let` (`declare_init_local`).
     init_locals: Option<u32>,
+    /// The function is one module state slot's initializer (`Work::ModuleSlot`).
+    in_module_slot: bool,
     /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
     init_flagged: Vec<bool>,
     /// While lowering a class's constructor: the (concrete) class type, whose field

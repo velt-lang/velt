@@ -139,8 +139,8 @@ code with the old ABI), `main`'s already-executed part changed, a key that live 
 reference disappeared, closures were renumbered, an ambiguous key changed, or a value would be
 represented differently (a class one version counts and the other does not, closures that gain or
 lose an identity). Everything else swaps: function bodies, handler logic, new functions and types,
-string and constant changes, and async bodies (through pinning). Module state is never migrated: it
-is kept as it is, or started over (decision 2).
+string and constant changes, and async bodies (through pinning). Module state is kept, but for the
+values whose initializers changed, which are made again (decision 2).
 
 **Stable function keys.** A function's key does not depend on compilation order: generic
 instances spell out their type arguments (`sum<i64>`), glue is keyed by its type's name, and
@@ -158,16 +158,33 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
 ## Decisions
 
 1. **Stable function keys**: symbols never depend on type-interning order.
-2. **Module state is kept, or starts over; never migrated.** Module-level `let`s live in a
-   process-wide block the runtime keys by the address of the program's module descriptor. A
-   version whose module state has the same key as the running one (the descriptor's contents:
-   size, slot names, init and drop functions, and the fingerprints of those functions, which
-   spell the layout and the initializers) imports the running descriptor, so swapped-in code
-   reads and writes the live values: every edit that leaves the module-level declarations alone
-   keeps the state. An edit that changes an initializer but keeps the block's layout also swaps,
-   into a fresh block: the version gets a descriptor of its own, its code a block initialized by
-   its own initializers, and every function reaching module state is recompiled, changed or not,
-   so all new calls use the new block. An edit that changes the layout (a module-level `let`
+2. **Module state is kept; a value whose initializer changed is made again.** Module-level `let`s
+   live in a process-wide block the runtime keys by the address of the program's module
+   descriptor. A version whose module state has the same key as the running one (the descriptor's
+   contents: size, slot names, init and drop functions, and the fingerprints of those functions,
+   which spell the layout) uses the running block, so swapped-in code reads and writes the live
+   values. In `velt dev` each slot's initializer is a function of its own (`velt_vir::SLOT_INIT`).
+   When some of them changed, the version gets a descriptor of its own, which takes the running
+   block over: at the first access through it, under the module lock, the changed initializers run
+   and store over the old values (std/lang/hooks/module_blocks.velt `takeOver`,
+   `crates/velt_codegen_cl/src/dev/refresh.rs`). With them run the initializers whose values were
+   made of a changed one: that read it, themselves or in a function they called, or ran a function
+   that a constant it uses changed. Not those that only made a closure that will read it (a
+   component stays the one it is when a style changes), and not those that ran a function the save
+   edited: that value was made by the old one, as every other object in the program.
+   - What an initializer did outside its value, it does again (a second registration in another
+     module's list, a second connection), when it runs again; the others do nothing. An imported
+     module's top-level statements that would run again restart the program (`top-level statements
+     would run again`).
+   - One that throws is reported (`Uncaught …`) and leaves its slot as it is; the next version
+     runs it again. A fault that no `catch` could take, as an index out of bounds, ends the program,
+     as anywhere.
+   - A replaced value is not dropped: code that runs since before the save may hold it uncounted,
+     as nothing assigns a module `const`. So that this is bounded, a save that would replace one
+     when the process has grown by 512 MB since the first was replaced restarts it (`reclaiming the
+     memory of replaced module-level values`).
+
+   An edit that changes the layout (a module-level `let`
    added or removed, a slot whose type changes) restarts (`module state gained a slot`, `module
    state lost a slot`, `the type of a module state slot changed`), and so does a renamed slot:
    the descriptor holds the slot names, and `main` reaches the descriptor (`main changed (it
@@ -234,8 +251,8 @@ order, each with its message:
 | closures were added or reordered while an existing one changed | `closures in f were added or reordered` |
 
 Otherwise the changed and new keys are compiled, plus every function that refers to a recompiled
-pinned function, plus every function reaching module state when its key changed (its layout did
-not: a changed layout restarts, see decision 2).
+pinned function, plus the functions the module state's block is reached through when an
+initializer runs again (decision 2).
 
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host

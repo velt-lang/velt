@@ -154,6 +154,10 @@ pub(super) enum Work {
     /// `(state: ptr)`: the initializer of module state slots `from..to` (module_state.rs):
     /// the state's own (`0..deferred`), or the root file's slots its `main` initializes.
     ModuleInit(u32, u32),
+    /// `(state: ptr)`: the initializer of one module state slot, in a program for `velt dev`
+    /// alone: `ModuleInit` calls it, and a reload that changed it runs it over the running value
+    /// (module_state.rs, std's module_blocks.velt `takeOver`).
+    ModuleSlot(u32),
     /// `(state: ptr)`: the module state's drop at exit when a slot is a `weak` module `let`
     /// (weak_globals.rs); otherwise the state tuple's drop glue.
     ModuleDrop,

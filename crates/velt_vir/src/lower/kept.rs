@@ -282,7 +282,7 @@ impl Cx<'_> {
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
                 work_def(w).is_some_and(|d| edited(d) || holds.contains(&id.0))
-                    || matches!(w, Work::ModuleInit(..))
+                    || matches!(w, Work::ModuleInit(..) | Work::ModuleSlot(_))
             })
             .map(|(w, &id)| (id, w.clone()))
             .collect();
