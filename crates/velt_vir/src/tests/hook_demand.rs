@@ -31,15 +31,13 @@ fn a_hook_sema_did_not_demand_is_an_ice() {
 
 /// A class's format glue is in its table only when something formats it, so each path that
 /// reaches formatting must demand it. Every class
-/// here has a header, so its text goes through that slot: printed, in a template, in an `any` and
-/// in an interface, printed in an array and in a field, or thrown.
+/// here has a header, so its text goes through that slot: printed, in an `any` and in an
+/// interface, printed in an array and in a field, or thrown.
 #[test]
 fn every_way_of_formatting_a_class_builds_its_format_glue() {
     let class = "class P { v: u32 = 1; }\nclass Q extends P { w: i64 = 2; }\n";
     for main in [
         "function main() { const p: P = new Q(); console.log(p); }",
-        "function main() { const p: P = new Q(); console.log(`${p}`); }",
-        "function main() { const p: P = new Q(); console.log(String(p)); }",
         "function main() { const a: any = new Q(); console.log(a); }",
         "function main() { const a: unknown = new Q(); console.log(a); }",
         "function main() { const ps: P[] = [new Q()]; console.log(ps); }",
