@@ -347,6 +347,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // program's question: its std code's, not all of std's (`app_reads_shared`).
     cx.frozen_reads = false;
     cx.fn_sites.any_calls = false;
+    cx.fn_sites.fn_methods = false;
+    cx.fn_sites.takes_errors = false;
     cx.fn_sites.any_promises = false;
     if let Some(a) = &mut cx.any {
         a.members = false;

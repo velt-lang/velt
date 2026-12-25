@@ -8,7 +8,7 @@ use crate::throws::Wraps;
 crate::units::codec::structs! {
     FnSites {
         seeds, sites, seen, site_types, generic_sites, resolving, object_places, by_file, found, quiet, grew, sites_grew, indirect,
-        indirect_sites,
+        indirect_sites, fn_methods, takes_errors,
         written, target, push, param_types, value_args, async_ret, promise_var_at, generator_ret,
         rejects, anon_written, alias_written, object_written, object_inside, async_args, closure_return, closure_rejects,
         closure_sites, rest_closures, flows, added, last, use_vars, user_vars, var_of, trap_vars,
