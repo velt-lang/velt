@@ -59,7 +59,9 @@ impl std::fmt::Display for Again {
 }
 
 impl<'h> Cx<'h> {
-    /// Asks every question of `asked` again.
+    /// Asks every question of `asked` again, in the order of their texts and in the other, each time
+    /// without the answers about functions that call each other: whoever was asked first gave one
+    /// that the others went by.
     pub(in crate::lower) fn check_again(
         &mut self,
         asked: &rustc_hash::FxHashMap<crate::lower::FuncId, crate::lower::record::Asked>,
@@ -67,13 +69,24 @@ impl<'h> Cx<'h> {
         let mut out = Again::default();
         let mut seen = rustc_hash::FxHashSet::default();
         let all = asked.values().filter(|a| a.own.is_none());
-        for (what, of, is) in all.flat_map(|a| a.questions.iter()) {
-            if !seen.insert((*what, of, is)) {
-                continue;
+        let mut all: Vec<_> = (all.flat_map(|a| a.questions.iter()))
+            .filter(|(what, of, is)| seen.insert((*what, of, is)))
+            .collect();
+        all.sort_by_cached_key(|(what, of, _)| {
+            let mut text = what.to_string();
+            self.spell_said(of, &mut text);
+            text
+        });
+        let back = all.iter().rev().map(|q| (*q, 0));
+        let all: Vec<_> = all.iter().map(|q| (*q, 1)).chain(back).collect();
+        self.forget_circles();
+        for (i, ((what, of, is), counts)) in all.iter().enumerate() {
+            if i * 2 == all.len() {
+                self.forget_circles();
             }
             let now = self.ask_again(what, of);
             let n = out.kinds.entry(what).or_default();
-            n[0] += 1;
+            n[0] += counts;
             match now {
                 Some(now) if now == *is || CHANGING.contains(what) => {}
                 Some(now) => {
@@ -88,10 +101,18 @@ impl<'h> Cx<'h> {
                         out.wrong.push(text);
                     }
                 }
-                None => n[1] += 1,
+                None => n[1] += counts,
             }
         }
         out
+    }
+
+    /// The answers about functions that may call each other are worked out anew.
+    fn forget_circles(&mut self) {
+        self.quiet = Default::default();
+        self.untracked = Default::default();
+        self.started_returns = Default::default();
+        self.plain_returns = Default::default();
     }
 
     /// The answer to `what` about `of` in this program.

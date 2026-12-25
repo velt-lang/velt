@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use asked_codes::{add, wrong, Codes};
 
-const PROGRAMS: [(&str, &str); 14] = [
+const PROGRAMS: [(&str, &str); 15] = [
     (
         "plain",
         "const xs = [\"b\", \"a\"];\nxs.sort();\nconsole.log(xs.join(), new Map([[1, xs]]).size);\n",
@@ -47,6 +47,30 @@ const PROGRAMS: [(&str, &str); 14] = [
     (
         "names",
         "function f(x: any): any { return x.concat([1]).length; }\nconsole.log(f([\"a\"]), f([1, 2]), [\"b\", \"a\"].sort().join());\n",
+    ),
+    // Functions that call each other in circles, one of which runs the program's code after its calls
+    // (lower/cyclic.rs).
+    (
+        "circles",
+        "class In { v = 1; }
+class Box { inner = new In(); hook: () => void = () => {}; }
+function f0(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  const r = f2(b, b.inner, n - 1) + f1(b, b.inner, n - 1);
+  b.hook();
+  return r;
+}
+function f1(b: Box, i: In, n: number): number { return n <= 0 ? i.v : f3(b, b.inner, n - 1); }
+function f2(b: Box, i: In, n: number): number {
+  if (n <= 0) { return i.v; }
+  return f0(b, b.inner, n - 1) + f3(b, b.inner, n - 1);
+}
+function f3(b: Box, i: In, n: number): number { return n <= 0 ? i.v : f2(b, b.inner, n - 1); }
+const b = new Box();
+const c = b;
+b.hook = () => { c.inner = new In(); };
+console.log(f0(b, b.inner, 5), f1(b, b.inner, 4), f2(b, b.inner, 3), f3(b, b.inner, 2), c.inner.v);
+",
     ),
     // Two programs whose shared bodies (lower/shape/) ask their dictionaries for other entries.
     (
@@ -230,7 +254,7 @@ const NOT_ASKED_AGAIN: [&str; 8] = [
     "wasm_twin",
 ];
 
-/// Asked again at the end of the pass, a question has the answer it had.
+/// Asked again at the end of the pass, a question has the answer it had, whichever is asked first.
 #[test]
 fn a_question_asked_again_has_its_answer() {
     let dir = test_dir::TestDir::new();
