@@ -24,22 +24,7 @@ impl Ctx<'_> {
         // A field that holds anything (one written `null` or `undefined` in the literal) is read as
         // what it holds, an array as one view.
         if self.dynamic(self.view_core(have)).is_some() {
-            let core = self.view_core(want);
-            if self.only_primitives(want) || matches!(self.ty.kind(core), TyKind::Array(_)) {
-                return Some(vec![]);
-            }
-            // An object it may hold is a view too, where each object type of the program that has
-            // the type's fields is one (`next: null` in the last object of a list).
-            if !self.view_object(core) {
-                return None;
-            }
-            let mut parts: Vec<(TyId, TyId)> = vec![];
-            for s in self.view_sources() {
-                if s != core && self.may_be(s, core) && !parts.contains(&(s, core)) {
-                    parts.push((s, core));
-                }
-            }
-            return Some(parts);
+            return self.open_parts(want);
         }
         if self.dynamic(want).is_some() {
             return Some(vec![]);
@@ -81,6 +66,49 @@ impl Ctx<'_> {
             }
             if parts.len() == before {
                 return None;
+            }
+        }
+        Some(parts)
+    }
+
+    /// [`Self::wide_fit`] of a field that holds anything, at `want`: each member of a union must be
+    /// one it is read as
+    fn open_parts(&mut self, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+        let core = self.view_core(want);
+        if self.only_primitives(want) || self.dynamic(core).is_some() {
+            return Some(vec![]);
+        }
+        if let Some(members) = self.union_members(core) {
+            // An object read as one of several object types is a view not every operation takes yet.
+            if members.iter().any(|&m| self.view_object(m)) {
+                return None;
+            }
+            let parts = members.into_iter().map(|m| self.open_parts(m));
+            return parts.collect::<Option<Vec<_>>>().map(|p| p.concat());
+        }
+        // An array as one view of it, an instance of a class as itself, a record of plain values as
+        // a view that converts them.
+        if let TyKind::Tuple(es) = self.ty.kind(core).clone() {
+            let parts = es.into_iter().map(|e| self.open_parts(e));
+            return parts.collect::<Option<Vec<_>>>().map(|p| p.concat());
+        }
+        let entry = record_args(self, core).map(|(_, v)| v);
+        match entry {
+            Some(v) if self.only_primitives(v) || self.dynamic(v).is_some() => return Some(vec![]),
+            Some(_) => return None,
+            None if matches!(self.ty.kind(core), TyKind::Array(_)) => return Some(vec![]),
+            None if self.class_of(core).is_some() => return Some(vec![]),
+            None => {}
+        }
+        // An object it may hold is a view too, where each object type of the program that has the
+        // type's fields is one (`next: null` in the last object of a list).
+        if !self.view_object(core) {
+            return None;
+        }
+        let mut parts: Vec<(TyId, TyId)> = vec![];
+        for s in self.view_sources() {
+            if s != core && self.may_be(s, core) && !parts.contains(&(s, core)) {
+                parts.push((s, core));
             }
         }
         Some(parts)
@@ -167,13 +195,21 @@ impl Ctx<'_> {
         };
         let mut parts = vec![];
         for (h, w) in of.into_iter().zip(to) {
-            let read = |cx: &mut Self, t: TyId| cx.only_primitives(t) || cx.dynamic(t).is_some();
-            if self.one_type(h, w) || read(self, h) && read(self, w) {
-                continue;
+            // The elements of a literal's array are of any of its types, each of one that fits.
+            let members = self.union_members(h).unwrap_or_else(|| vec![h]);
+            let mut fits = false;
+            for m in members {
+                let read =
+                    |cx: &mut Self, t: TyId| cx.only_primitives(t) || cx.dynamic(t).is_some();
+                if self.one_type(m, w) || read(self, m) && read(self, w) {
+                    fits = true;
+                } else if let Some(Fit::Checked(part)) = self.view_fit((m, false), (w, false)) {
+                    fits = true;
+                    parts.extend(part);
+                }
             }
-            match self.view_fit((h, false), (w, false))? {
-                Fit::Checked(part) => parts.extend(part),
-                _ => return None,
+            if !fits {
+                return None;
             }
         }
         Some(parts)
