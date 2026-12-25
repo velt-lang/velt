@@ -1,0 +1,19 @@
+generator 7200 6
+next 7200 6
+elements 10800 6
+left early 3600 6
+spread 5400 6
+yield* 18000 6
+generator method 10800 6
+iterator 10800 6
+accessors 7200 6
+initializers 10800 6
+array callbacks 16200 6
+map callbacks 16200 6
+iterator helpers 14400 6
+sort 5400 6
+replace 5400 6
+toJSON 9000 6
+conversions 5400 6
+dispose 3600 6
+defaults 12600 6
