@@ -124,10 +124,7 @@ fn warm_inner(
         for (_, f) in cold_files.files().skip(loaded_files) {
             sess.sm.add_file(f);
         }
-        sess.std_files = (files.iter())
-            .filter(|(_, std)| *std)
-            .map(|(f, _)| *f)
-            .collect();
+        sess.std_files.clone_from(&kept.std_files);
         let t = Instant::now();
         // The edited functions, each named by its module's path.
         let edited = match edited(sess) {
@@ -428,10 +425,7 @@ fn reparsed(
         room.add(&mut sm, &f.path, now);
     }
     sess.sm = sm;
-    sess.std_files = (files.iter())
-        .filter(|(_, std)| *std)
-        .map(|(f, _)| *f)
-        .collect();
+    sess.std_files.clone_from(&kept.std_files);
     let located = match edited(sess) {
         Ok(found) => found,
         Err(why) => return Fast::Refused(why),
