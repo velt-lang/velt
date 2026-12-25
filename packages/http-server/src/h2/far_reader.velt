@@ -1,0 +1,61 @@
+// http-server (internal): the body of an HTTP/2 request read by another task than its connection's: the
+// read is asked for at the connection's door, and its own task reads (`BodyAsk`).
+
+import { IoError } from "velt/io";
+import { answered, BodyAsk, ended } from "../body_ask";
+import { BodyTooLarge } from "../errors";
+import { H2Connection } from "./connection";
+import { farDoor, FarDoor } from "./door";
+import { H2Request } from "./request";
+import { H2Stream } from "./stream";
+
+/// A read of the body of request `id`, in another task than the connection's.
+export async function askBody(
+  door: FarDoor,
+  id: i64,
+  whole: bool,
+): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+  const ask = new BodyAsk(id, whole);
+  const reply = ask.reply;
+  const rung = door.rung;
+  let over = false;
+  const w = door.bell.with((b) => {
+    over = b.over;
+    if (over) {
+      return null;
+    }
+    b.asks.push(ask);
+    rung.store(true, "release");
+    return b.wake;
+  });
+  if (over) {
+    throw ended();
+  }
+  w?.abort();
+  return await answered(reply);
+}
+
+/// Answers `ask`, in the connection's task, beside its own waits.
+export function readFor(c: H2Connection, ask: BodyAsk) {
+  const s = c.streams.get(ask.id) ?? c.unread.find((u) => u.id == ask.id);
+  if (s == null || !s.running) {
+    ask.refuse();
+  } else {
+    void ask.answer(new H2Request(c, s));
+  }
+}
+
+/// The handler of `s` starts: with some of the body still to come, another task may ask for it.
+export function readsBegin(c: H2Connection, s: H2Stream) {
+  if (!s.remoteEnded) {
+    farDoor(c);
+  }
+}
+
+/// The handler of `s` returned: nothing reads its body any more.
+export function readsOver(c: H2Connection, s: H2Stream) {
+  s.wake();
+  if (c.unread.length > 0) {
+    c.unread = c.unread.filter((u) => u !== s);
+  }
+}

@@ -50,6 +50,12 @@ type TestFacts = (Vec<super::narrow::Fact>, Vec<super::narrow::Fact>);
 impl FnCx<'_, '_> {
     /// The token of field path `e` (`x.a.b` on a local `x`), created when missing.
     pub(crate) fn field_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        let token = self.made_field_token(e)?;
+        self.f.token_tests.insert(token, e.span.lo);
+        Some(token)
+    }
+
+    fn made_field_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
         // A nullable module variable (`global_narrow`), for an assignment to it.
         let Some((root, path)) = self.field_path(e, true) else {
             return self.nullable_global(e);
@@ -285,8 +291,9 @@ impl FnCx<'_, '_> {
         }
         let outer = self.field_test.replace(inner.span);
         let tested = self.tested_nullish.replace(inner.span);
-        let test =
-            super::expr::is_cast_member(inner).then_some((inner.span, super::expr::CastTest::AsIs));
+        let test = self
+            .is_cast_member(inner)
+            .then_some((inner.span, super::expr::CastTest::AsIs));
         let cast = std::mem::replace(&mut self.cast_member_test, test);
         let h = self.chain_operand(e, |s| s.expr(e, None, Want::Borrow));
         self.tested_nullish = tested;

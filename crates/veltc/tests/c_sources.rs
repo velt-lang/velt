@@ -20,10 +20,12 @@ mod zig_env;
 const HEADER: &str = "#include <stddef.h>\n\nint tiny_answer(void);\nsize_t tiny_len(const char *s);\ndouble tiny_root(double x);\nconst char *tiny_built(void);\n";
 
 /// `ANSWER` comes from the manifest's `defines`, and the rest from the C library and libm.
-/// `tiny_built` holds the source's path and the clock, which a build must not let in.
+/// `tiny_built` holds the source's path and the clock, which a build must not let in, and `stat` is
+/// a part of glibc that zig compiles into the library, with paths of its own; a division of complex
+/// numbers brings zig's runtime, which has some too.
 fn source(answer_offset: i32) -> String {
     format!(
-        "#include \"tiny.h\"\n#include \"tiny_more.inc\"\n#include <math.h>\n#include <string.h>\n\nint tiny_answer(void) {{ return ANSWER + MORE + {answer_offset}; }}\nsize_t tiny_len(const char *s) {{ return strlen(s); }}\ndouble tiny_root(double x) {{ return sqrt(x); }}\nconst char *tiny_built(void) {{ return __FILE__ \" \" __DATE__ \" \" __TIME__; }}\n"
+        "#include \"tiny.h\"\n#include \"tiny_more.inc\"\n#include <math.h>\n#include <string.h>\n#include <sys/stat.h>\n\nint tiny_answer(void) {{ return ANSWER + MORE + {answer_offset}; }}\nsize_t tiny_len(const char *s) {{ return strlen(s); }}\ndouble tiny_root(double x) {{ return sqrt(x); }}\nconst char *tiny_built(void) {{ return __FILE__ \" \" __DATE__ \" \" __TIME__; }}\nint tiny_is_there(const char *path) {{ struct stat s; return stat(path, &s) == 0; }}\ndouble _Complex tiny_ratio(double _Complex a, double _Complex b) {{ return a / b; }}\n"
     )
 }
 
@@ -532,8 +534,16 @@ fn format_of(bytes: &[u8]) -> &'static str {
 /// other times, give the same bytes.
 #[test]
 fn every_target_cross_builds_reproducibly() {
-    let Some(_zig) = zig() else { return };
+    let Some(zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
+    // Two builds here share zig and its cache, so their being the same doesn't show a path of this
+    // machine in both.
+    let of_this_machine = [
+        "first/tiny",
+        "elsewhere/deeper",
+        zig.parent().and_then(Path::to_str).unwrap(),
+        "velt-native",
+    ];
     let home = home_with_zig_cache(dir.path());
     let targets = [
         ("x86_64-unknown-linux-gnu", "elf"),
@@ -567,6 +577,10 @@ fn every_target_cross_builds_reproducibly() {
         );
         for ((name, a), (_, b)) in built[0].iter().zip(&built[1]) {
             assert!(a == b, "{target}: `{name}` differs between two builds");
+            for path in of_this_machine {
+                let holds = a.windows(path.len()).any(|w| w == path.as_bytes());
+                assert!(!holds, "{target}: `{name}` holds `{path}`");
+            }
         }
         let shared = built[0]
             .iter()
@@ -589,7 +603,8 @@ fn every_target_cross_builds_reproducibly() {
 
 /// The package published with its bundles to a registry, then added by a program on a machine with
 /// no zig: `allowNative` is asked for, the prebuilt library is fetched and verified, and it builds
-/// and runs in debug and release. A target nobody published says what to do.
+/// and runs in debug and release. A target nobody published is built from the sources, with zig,
+/// unless the user says never.
 #[test]
 fn a_published_package_needs_no_zig() {
     let Some(_zig) = zig() else { return };
@@ -637,19 +652,25 @@ fn a_published_package_needs_no_zig() {
     let cached = home.join("cache/packages");
     let sources = find_file(&cached, "tiny.c");
     assert!(sources.is_some() || find_file(&home.join("registry"), "tiny.c").is_some());
-    let o = velt(
-        &user,
-        &home,
-        &no_zig,
-        &["build", "--target", "x86_64-unknown-linux-musl"],
+    let musl = |envs: &[(&str, &str)]| {
+        let args = ["build", "--target", "x86_64-unknown-linux-musl"];
+        let o = velt(&user, &home, envs, &args);
+        assert!(!o.status.success(), "{}", text(&o));
+        text(&o)
+    };
+    let out = musl(&no_zig);
+    assert!(
+        out.contains("Building native library of `tiny` 0.1.0 for x86_64-unknown-linux-musl"),
+        "{out}"
     );
-    let out = text(&o);
-    assert!(!o.status.success(), "{out}");
+    assert!(out.contains("no-such-zig"), "{out}");
+    let out = musl(&[no_zig[0], ("VELT_NATIVE_FROM_SOURCE", "0")]);
     assert!(
         out.contains("no prebuilt native library for x86_64-unknown-linux-musl"),
         "{out}"
     );
-    assert!(out.contains("VELT_NATIVE_FROM_SOURCE=1"), "{out}");
+    assert!(out.contains("VELT_NATIVE_FROM_SOURCE=0"), "{out}");
+    assert!(!out.contains("no-such-zig"), "{out}");
 }
 
 /// C variables (`declare c("tiny") let`, docs/internals/design/c-ffi.md "C variables"): the
