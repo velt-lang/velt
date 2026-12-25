@@ -52,7 +52,9 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
             }
             let own = own_final(cx, d);
             let own = solved(cx, own);
-            match cx.error_outside(decl.ty, own) {
+            // By units, a trap of a proxy is held to the variable std's frozen type of it has.
+            let allowed = solved(cx, decl.ty);
+            match cx.error_outside(allowed, own) {
                 Some(m) if decl.from_body => {
                     let srcs = cx.fn_info(d).throw_srcs.clone();
                     if !slots_found_late(cx, &srcs, &mut late.slots)
