@@ -154,8 +154,11 @@ pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
 
 /// [`seed_units`]' std part: the functions lowering looks up by name in the `loaded` modules
 /// (lazy std seeds only the modules it has loaded), and of those modules, the hooks no
-/// construct lists.
+/// construct lists. None in a check nothing lowers, as in [`seed`].
 pub(super) fn seed_units_named(cx: &mut Ctx, base: usize, loaded: &[bool]) {
+    if !crate::body::lazy_std::lowers(cx) {
+        return;
+    }
     let hooks = seed_hooks(cx);
     // A hook too only once its module is loaded: lazy std finds it by name in what it loaded.
     let module_of = |cx: &Ctx, d: DefId| match &cx.info[d.0 as usize] {

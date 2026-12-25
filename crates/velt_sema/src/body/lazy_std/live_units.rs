@@ -300,9 +300,11 @@ fn mark_generated(cx: &mut Ctx) -> bool {
 /// Mark the module slots and the C exports of the modules `of` holds (by module index): what a
 /// loaded module runs or offers whether or not code calls it, as lazy std seeds them. Std's slots
 /// are its unit's (`Summaries::slots`); the program's own order (`Ctx::module_slots`, made after
-/// the first walks) has only those of the std it links, so it gives the program's.
+/// the first walks) has only those of the std it links, so it gives the program's. A check nothing
+/// lowers runs no slot's initializer ([`super::super::lowers`]): only the exports are live then.
 fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     let in_of = |m: usize| of.get(m).copied().unwrap_or(true);
+    let lowers = super::super::lowers(cx);
     let base = program_base(cx);
     let own = cx.module_slots.iter().filter(|d| d.0 >= base);
     // A slot made for a value of std's (`Objects::class_values`) is in a std module though the
@@ -310,6 +312,7 @@ fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     let value = |d: &DefId| cx.objects.class_values.iter().any(|(_, g)| g == d);
     let mut found: Vec<DefId> = (cx.unit_sums.slots.iter())
         .chain(own.filter(|d| !value(d)))
+        .filter(|_| lowers)
         .filter(|&&d| cx.global(d).is_some_and(|g| in_of(g.module)))
         .copied()
         .collect();
