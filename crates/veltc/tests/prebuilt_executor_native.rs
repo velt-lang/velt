@@ -452,3 +452,31 @@ fn a_program_with_a_c_callback_links_the_object() {
         text(&ran.stderr)
     );
 }
+
+/// The tests of std's own modules that reach state the executor's object works on, which no other
+/// program can import, with the object in the cache: the buffers of std's writer, whose object comes
+/// with the executor's and would keep others; a kept object of a class, which the program lays out by
+/// itself; and pauses of the scheduler that only they ask for, which the object's code lacks.
+#[test]
+fn std_s_tests_of_the_object_s_state_pass_beside_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    for test in ["stdout_thread", "inspect_layout_text", "sched_order_grant"] {
+        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("test")
+            .arg(std.join(format!("lang/hooks/{test}.test.velt")))
+            .arg("--no-cache")
+            .current_dir(dir)
+            .env("VELT_STD", &std)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env_remove("VELT_STD_OBJECT_FILL")
+            .env_remove("VELT_PREBUILT_HOOKS")
+            .output()
+            .unwrap();
+        let out = text(&o.stdout);
+        assert!(o.status.success(), "{test}: {out}\n{}", text(&o.stderr));
+        assert!(out.contains(" passed; 0 failed"), "{test}: {out}");
+    }
+}
