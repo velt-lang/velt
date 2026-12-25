@@ -8,7 +8,7 @@
 
 pub(crate) mod acyclic;
 mod consts;
-mod export;
+pub(crate) mod export;
 mod known;
 mod layout;
 mod lent;
