@@ -22,6 +22,9 @@ use crate::hir::{self, ExprKind as H, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::symbols::Presence;
 
+/// The object of [`FnCx::delete_of_object`].
+const HELD: &str = "<held>";
+
 impl FnCx<'_, '_> {
     /// `delete operand` of an optional field (`None`: `operand` is not one).
     pub(super) fn delete_optional(
@@ -73,16 +76,88 @@ impl FnCx<'_, '_> {
             }
         }
         if self.keys_of_object(t) {
-            self.note_dyn_members();
-            self.note_dynamic_write(&name, span);
-            let key = synth(ast::ExprKind::Lit(ast::Lit::Str(name)), span);
-            let (o, k) = (ty::Any::of(object.clone()), ty::Any::of(key));
-            let gone = match self.uses_proxy() {
-                true => hooks::any_delete_proxy(o, k),
-                false => hooks::any_delete_fault(o, k),
-            };
-            return Some(gone.check(self, span));
+            return Some(self.delete_of_object(operand, object, (&name, t), span));
         }
+        Some(self.delete_assigned(operand, object, (&name, t), span))
+    }
+
+    /// [`Self::delete_optional`] through an interface whose object is asked for its keys
+    /// (`FnCx::keys_of_object`): an object literal lets its key go. Any other object keeps it, a class
+    /// instance, a frozen one or a proxy, and is given what a `delete` is elsewhere ([`Self::delete_assigned`]):
+    /// `{ const o = object; anyDelete(o, "f", true) || <delete o.f> }`.
+    fn delete_of_object(
+        &mut self,
+        operand: &ast::Expr,
+        object: &ast::Expr,
+        (name, t): (&str, hir::TyId),
+        span: Span,
+    ) -> hir::Expr {
+        let Some(any) = self.any_ty() else {
+            return self.delete_assigned(operand, object, (name, t), span);
+        };
+        self.note_dyn_members();
+        self.note_dynamic_write(name, span);
+        let ident = |name: &str| ast::Ident {
+            name: name.to_string(),
+            span,
+        };
+        self.push_scope();
+        let mut lets = vec![];
+        let held = self.expr(object, None, Want::Borrow);
+        let held = self.share_if_place(held);
+        let held = self.named_temp(HELD, held, &mut lets);
+        let held = self.share_if_place(held);
+        let asked = vec![
+            self.coerce(held, any),
+            self.str_lit(name, span),
+            self.bool_lit_at(true, span),
+        ];
+        let bool_ = self.cx.ty.bool_;
+        let gone = self.intrinsic(hir::Intrinsic::AnyDelete, asked, bool_, span);
+        let proxy = match self.uses_proxy() {
+            true => self.cx.prelude_adt("Proxy"),
+            false => None,
+        };
+        let gone = match proxy {
+            Some(proxy) => {
+                let read = synth(ast::ExprKind::Ident(ident(HELD)), span);
+                let read = self.expr_coerce(&read, any, Want::Move);
+                let pat = self.pat(hir::PatKind::InstanceOf(proxy), any, span);
+                let is = self.bool_match(read, Some(pat), span);
+                let kind = H::If {
+                    cond: Box::new(is),
+                    then: Box::new(self.bool_lit_at(false, span)),
+                    els: Box::new(gone),
+                };
+                self.mk(kind, bool_, span)
+            }
+            None => gone,
+        };
+        let object = synth(ast::ExprKind::Ident(ident(HELD)), span);
+        let member = ast::ExprKind::Member {
+            object: Box::new(object.clone()),
+            prop: ident(name),
+            optional: false,
+        };
+        let els = self.delete_assigned(&synth(member, span), &object, (name, t), span);
+        let kind = H::If {
+            cond: Box::new(gone),
+            then: Box::new(self.bool_lit_at(true, span)),
+            els: Box::new(els),
+        };
+        let value = self.mk(kind, bool_, span);
+        self.pop_scope();
+        self.mk(H::Block(block(lets, Some(value), span)), bool_, span)
+    }
+
+    /// `delete operand` as an assignment of `Intrinsic::FieldAbsent` (module docs).
+    fn delete_assigned(
+        &mut self,
+        operand: &ast::Expr,
+        object: &ast::Expr,
+        (name, t): (&str, hir::TyId),
+        span: Span,
+    ) -> hir::Expr {
         let undefined = synth(ast::ExprKind::Lit(ast::Lit::Undefined), span);
         let assign = synth(
             ast::ExprKind::Assign {
@@ -94,7 +169,7 @@ impl FnCx<'_, '_> {
         );
         let unit = self.cx.ty.unit;
         let bool_ = self.cx.ty.bool_;
-        let guard = self.frozen_delete_check(object, t, &name, span);
+        let guard = self.frozen_delete_check(object, t, name, span);
         let mut assigned = self.expr(&assign, Some(unit), Want::Move);
         // Absent, not a present `undefined`: a presence flag is cleared (velt_vir `assign_expr`).
         // The value is the `undefined` made above, also where a dynamic field (`a?: any`)
@@ -113,7 +188,7 @@ impl FnCx<'_, '_> {
         let stmts = guard.into_iter().chain([stmt]).collect();
         let yes = self.mk(H::Lit(hir::Lit::Bool(true)), bool_, span);
         let plain = self.mk(H::Block(block(stmts, Some(yes), span)), bool_, span);
-        Some(self.delete_through_proxy(object, &name, t, plain, span))
+        self.delete_through_proxy(object, name, t, plain, span)
     }
 
     /// `delete o.f` where `o` may be a typed proxy or a view (`FnCx::may_be_typed_proxy`):
