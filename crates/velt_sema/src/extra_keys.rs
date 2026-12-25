@@ -174,7 +174,7 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
         || (a.kind == AdtKind::Struct && !may_be_bits(cx, d, 0))
         || cx.field_only_of.contains_key(&d);
     object
-        && !a.fields.is_empty()
+        && (!a.fields.is_empty() || a.kind == AdtKind::Anon)
         && !crate::any_iface_sites::std_def(cx, d)
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }
@@ -183,8 +183,16 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
 /// ([`keeps`]) among them and their fields, every one of the program's where any may be.
 fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
     if targets.any {
-        let defs = (0..cx.info.len() as u32).map(DefId);
-        return defs.filter(|&d| keeps(cx, d)).collect();
+        // Of a finished unit, std's (`crate::units`), only the shapes the program has too: reading
+        // each of its definitions to be told it is std's would decode it.
+        let base = cx.unit_base;
+        let mut defs: Vec<DefId> = (cx.shared_shapes.iter().copied())
+            .filter(|d| d.0 < base)
+            .collect();
+        defs.sort_unstable();
+        defs.extend((base..cx.info.len() as u32).map(DefId));
+        defs.retain(|&d| keeps(cx, d));
+        return defs;
     }
     let mut out: Vec<DefId> = vec![];
     let mut seen: FxHashSet<TyId> = FxHashSet::default();

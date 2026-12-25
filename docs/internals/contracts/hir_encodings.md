@@ -167,11 +167,16 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Await` takes it: a call of an async function or of a function value yields its boxed promise
   not started, and the intrinsic's result is not started when it is kept as a value either. Any
   other operand is passed through. Additive (#4535).
+- `Intrinsic::PromisesHandled` (`promisesHandled(ps)`, standard library only, `ps` borrowed) marks
+  the promises of an array as a combinator's inputs, as `PromiseRace` does with its own: a
+  rejection nobody takes is dropped quietly. Additive (#6410).
 - Error and value text (standard library only; `velt/test` and `assertEq` use them):
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
   (`throwLoc()`) is that location, ` at <path>:<line>:<col>` of the last `throw`
   on the thread (std's `thrownAt`), or `""` (also when lowering emits no locations);
+  `Intrinsic::Uncaught` (`uncaught(e)`, `e` moved, `never`) makes the whole report and ends the
+  process with 1, as a `throw` nothing catches does;
   `Intrinsic::Inspect` (`inspect(x)`, borrowed) is `x` as Node's `util.inspect`
   writes it. Each yields an owned string.
 - Catching a Velt panic that unwinds (std only, unsafe; std/lang/intrinsics/unwind.velt,
@@ -256,7 +261,10 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - Type predicates on a type parameter (issue #1251): `if (g(x)) A else B`, where `g` is a type
   predicate `v is P` whose `P` has only primitive members and `x` has the type of a type
   parameter `T`, has the condition `Logical { And, g(x), Call { Intrinsic(MayHoldPrimitive),
-  [x] } }`. `MayHoldPrimitive` is a constant per instantiation: `false` when `T` is a struct,
+  [x] } }`. So has a condition that holds only for a primitive as it is written: `x === null`,
+  `typeof x === "string"`, `typeof x !== "object" && typeof x !== "function"`, and those joined
+  with `!`, `&&` and `||`, but only where `A` calls its own function with a type made of `T`
+  (sema `primitive_tests.rs`). `MayHoldPrimitive` is a constant per instantiation: `false` when `T` is a struct,
   class, object type, array, tuple, map or function type. Where it is `false`, the `if` evaluates
   `g(x)`, stops with a `TypeError` if that returned `true` (the predicate was wrong), and runs
   only `B`; `A` is not lowered for that instantiation (a generic function that calls itself as
@@ -826,7 +834,7 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `Intrinsic::Attempt` (`attempt(f)`): see `hir/intrinsic.rs`; lowering calls `f` with the Result
   ABI and converts `Ok(v)` / `Err(e)` into the call's type by widening (`T | E`), or `null` / the
   error for `E | null`.
-- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook (outside generators) is
+- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook is
   desugared by sema (`body/using.rs`, #3902): `rest` is a `Try` whose `catch` keeps the error
   leaving it (rethrown with its own type, or wrapped with the hook's as a `SuppressedError`, of
   std/lang/suppressed_error, which the parser imports as `__SuppressedError` into a module outside
@@ -2005,7 +2013,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
   makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
   is set when a body counted one, and velt_vir then routes those reads' and writes' errors
-  (`lower/proxy_routed.rs`). Without it they run through the glue, as before. An operation on a
+  (`lower/proxy_routed.rs`; a read calls `Glue::ProxyGetTry`, which gives back what the trap
+  threw). Without it they run through the glue, as before. An operation on a
   record that may be a view of a proxy counts the same way ("Record views", below). A function
   whose written `throws` clause doesn't allow such an error loses those of its own reads only
   (`throws/proxy_field_fns.rs`).
@@ -2266,9 +2275,16 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   in place leaves the table first). Sema writes a cast `xs as U[]` of an `S[]` with comparable
   element types (or to a union with one array member `U[]`) as `AnyTo(U[], xs as any)`, upcast to
   the union. An existing tuple where a read-only array is expected (`body/expr/tuple_to_array.rs`:
-  a place or a call's result, each element converting, and read out of an `any` as its own type: `taken_twice` there has the
-  tests of a union's members) is
-  the same `AnyTo(U[], t as any)`. The
+  a place or a call's result, each element converting, or read as the new type by a view of its
+  own, and read out of an `any` as its own type: `taken_twice` there has the tests of a union's
+  members) is the same `AnyTo(U[], t as any)`. The elements with a view of their own
+  (`body/expr/viewed_elements.rs`, #5408) are arrays and tuples as a wider read-only array, and
+  objects of an object literal type and records as a record with string keys, at any depth
+  (`[string, { id: number }]` as `readonly Json[]`); so are those of an existing array. A function
+  with properties read as the same shape whose call takes only `never` (`never_call.rs`, #5373) is
+  the one box: `AnyTo` such a type, alone or in a union, takes an `any` of every callable object
+  type with the same fields (`Glue::AnyNeverCall`, built once those are known), and `===` of two
+  `any`s holding one box at two such types is true (`Boxing::any_never_calls`). The
   tuple types such an `AnyTo` reads from, with the tuple types of their elements, are boxed, so the
   `any` holds the tuple itself and a later write to the tuple shows through the view. Where a
   mutable array is expected, a fresh tuple is rebuilt as an array literal and an existing one is
@@ -2712,6 +2728,10 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
   closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
   statement, which an explicit close then runs for a generator that has not started.
+  Compiler-internal with an operand, `GeneratorClosing(true)`: also true where the generator is
+  dropped at a `yield`. The `finally` of a `using` is `[If { cond: GeneratorClosing(true), then: [],
+  els: dispose }]`: it may throw where the body goes on; where the generator stops, the value's
+  drop disposes of it.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if

@@ -35,8 +35,10 @@ import * as dr from "./sched_all_drop";
 import * as jd from "./sched_join_dead";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
+import * as nd from "./sched_node";
 import * as st from "./sched_all_step";
 import * as t from "./sched_task";
+import * as tr from "./sched_node_transfer";
 import * as wk from "./sched_wake";
 import * as workers from "./sched_workers";
 
@@ -137,6 +139,32 @@ export function schedAll(
     }
   }
   return j;
+}
+
+/**
+ * Join `j`, just made on this task, goes to another one, whose poll drives it: its inputs that
+ * run on are handed over with it, as a race's are (sched_node_transfer.velt `schedTransfer`), so
+ * that one that can't settle any more frees the task that waits (`awayIdle`). Their results hold
+ * nothing counted. False, with nothing done, when an input is no promise of an async function (a
+ * timer, a shared one): the join stays here then (velt_vir `async_fn/kept.rs` `spawned_all`).
+ */
+export function schedAllHand(j: usize): bool {
+  const n = m.ld(j + J_N);
+  const poll = fnAddress(nd.nodePoll);
+  for (let i: usize = 0; i < n; i++) {
+    const f = m.ld(kid(j, i) + C_FUT);
+    if (f !== 0 && m.ld(f) !== poll) {
+      return false;
+    }
+  }
+  for (let i: usize = 0; i < n; i++) {
+    const f = m.ld(kid(j, i) + C_FUT);
+    // One that finished in its first run is no task's.
+    if (f !== 0 && m.ld(nd.nodeOf(f) + nd.N_TASK) !== 0) {
+      tr.handPlain(nd.nodeOf(f));
+    }
+  }
+  return true;
 }
 
 /**
@@ -379,8 +407,8 @@ export function allWake(c: usize): void {
  * that awaits the join, in its poll (an input settled by its code, or a promise it drives), the
  * awaiter is queued in that task's microtask queue instead: Node settles a combinator in the
  * reaction it queues on each input, a microtask, and the awaiter's own step follows (no credit,
- * unless the entry running now has a credit left). With the task's await word 0 nothing could run
- * in between, and the plain wake costs less.
+ * unless the entry running now has a credit left). With the task's await word 0 and no job of its
+ * queue running nothing could run in between, and the plain wake costs less.
  */
 @cExport("std_sched_all_wake_by_ref")
 export function allWakeByRef(c: usize): void {
@@ -394,7 +422,10 @@ export function allWakeByRef(c: usize): void {
   const w = m.load(j + J_WAKER);
   const e = t.here();
   const cur = e === 0 ? 0 : m.ld(e + t.E_CURRENT);
-  if (cur !== 0 && w !== 0 && m.ld32(cur + t.T_WORD) !== 0 && wk.taskOf(w) === cur) {
+  // (In a microtask's job too, the last one queued: a sleep due with the one that led here would
+  // fire before a plainly woken awaiter runs.)
+  const steps = cur !== 0 && (m.ld32(cur + t.T_WORD) !== 0 || m.ld(e + t.E_JOB) !== 0);
+  if (steps && w !== 0 && wk.taskOf(w) === cur) {
     // That entry is Node's reaction (sched_all_step.velt `settled`). A child that a credited
     // entry ran (a promise settled by `resolve`, which Node queued then) took the reaction's step
     // already: the credit passes on to the awaiter's entry.

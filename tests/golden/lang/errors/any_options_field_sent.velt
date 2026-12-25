@@ -1,0 +1,49 @@
+// An `any` read as an object with an `unknown` field, where the object is optional,
+// holds in that field what the `any` held: an async closure that changes what it captured can't go to
+// another task in it. The constructor of an error takes its options so.
+interface Options {
+  cause?: unknown;
+  level?: number;
+}
+
+class Report {
+  cause: unknown = null;
+
+  constructor(options?: Options) {
+    if (options !== undefined) {
+      this.cause = options.cause;
+    }
+  }
+}
+
+async function ofError(e: Error): Promise<void> {
+  const f: any = e.cause;
+  await f();
+}
+
+async function ofReport(r: Report): Promise<void> {
+  const f: any = r.cause;
+  await f();
+}
+
+async function main() {
+  let a = 0;
+  const forError: any = {
+    cause: async () => {
+      await Promise.resolve();
+      a++;
+    },
+  };
+  await spawn(ofError(new Error("m", forError)));
+  let b = 0;
+  const forReport: any = {
+    cause: async () => {
+      await Promise.resolve();
+      b++;
+    },
+  };
+  await spawn(ofReport(new Report(forReport)));
+  console.log(a, b);
+}
+
+main();

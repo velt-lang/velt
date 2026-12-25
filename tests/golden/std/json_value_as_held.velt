@@ -1,0 +1,78 @@
+// A `JsonValue` answers `typeof`, `== null`, `===`, truthiness and arithmetic as the value it holds
+// (#6589), directly and through `any`, and an `any` given to a `JsonValue` keeps its value.
+type D = { v: JsonValue };
+const text =
+  '[{"v":1},{"v":"a"},{"v":[1,2]},{"v":null},{"v":true},{"v":{"k":1}},{"v":0},{"v":""},{"v":false}]';
+const all = JSON.parse<D[]>(text);
+const again = JSON.parse<D[]>(text);
+
+function kind(v: JsonValue): string {
+  switch (typeof v) {
+    case "string":
+      return "a string";
+    case "number":
+      return "a number";
+    case "boolean":
+      return "a boolean";
+    default:
+      return "an object";
+  }
+}
+
+function back(x: any): JsonValue {
+  return x;
+}
+
+for (let i = 0; i < all.length; i++) {
+  const d = all[i]!;
+  const x: any = d.v;
+  console.log(typeof d.v, d.v == null, d.v === null, d.v != null, d.v ? "t" : "f", !d.v, kind(d.v));
+  console.log(
+    typeof x,
+    x == null,
+    x === null,
+    x ? "t" : "f",
+    typeof d.v === "number",
+    d.v === undefined,
+  );
+  console.log(
+    d.v === again[i]!.v,
+    d.v === d.v,
+    d.v !== again[i]!.v,
+    x === d.v,
+    `${d.v}`,
+    "+" + d.v,
+  );
+  console.log(JSON.stringify(d), JSON.stringify(back(x)), JSON.stringify(x), back(x), x);
+}
+console.log((all[0]!.v as any) + 1, (all[1]!.v as any) + 1);
+
+type Maybe = { v: JsonValue | null; o?: JsonValue };
+for (const m of JSON.parse<Maybe[]>('[{"v":null},{"v":0,"o":null},{"v":"s","o":2}]')) {
+  console.log(
+    typeof m.v,
+    m.v == null,
+    m.v ? "t" : "f",
+    typeof m.o,
+    m.o == null,
+    m.o === undefined,
+    m.o ? "t" : "f",
+  );
+}
+
+for (const d of all) {
+  console.log(
+    d.v ?? "none",
+    d.v || "none",
+    d.v === 1,
+    d.v === "a",
+    d.v == 1,
+    d.v !== null && typeof d.v === "object",
+  );
+}
+const sum: any = all[0]!.v + 1;
+console.log(sum);
+
+const nan: JsonValue = NaN as any;
+console.log(nan ? "t" : "f", !nan, nan || "none", typeof nan, nan === nan);
+// check: no leaks

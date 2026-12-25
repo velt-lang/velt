@@ -68,6 +68,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("arraySetLen", Op(I::ArraySetLen)),
     ("arraySwap", Op(I::ArraySwap)),
     ("arraySwapNested", Op(I::ArraySwapNested)),
+    ("arrayTake", Op(I::ArrayTake)),
     ("arrayTruncate", Op(I::ArrayTruncate)),
     ("arrayWithCapacity", Op(I::ArrayWithCapacity)),
     ("arrayZeroed", Op(I::ArrayZeroed)),
@@ -128,6 +129,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("inspect", Op(I::Inspect)),
     ("inspectNested", Op(I::InspectNested)),
     ("throwLoc", Op(I::ThrowLoc)),
+    ("uncaught", Op(I::Uncaught)),
     // native.velt
     ("nativeThreads", Op(I::NativeThreads)),
     // simd.velt
@@ -200,6 +202,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("firstFulfilled", Op(I::PromiseAny)),
     ("spawnHandled", Op(I::SpawnHandled)),
     ("lazyPromise", Op(I::PromiseLazy)),
+    ("promisesHandled", Op(I::PromisesHandled)),
     ("moduleStateUsed", Op(I::ModuleStateUsed)),
     // thread_local.velt
     ("threadLocalGet", Op(I::ThreadLocalGet)),
