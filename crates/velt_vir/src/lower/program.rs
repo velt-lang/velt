@@ -143,6 +143,7 @@ impl<'h> Cx<'h> {
             str_objects: FxHashMap::default(),
             shapes_made: FxHashMap::default(),
             str_box_words: FxHashMap::default(),
+            finds_keys_in_tables: false,
             key_tables: FxHashMap::default(),
             text_tables: FxHashMap::default(),
             symbol_records: Default::default(),

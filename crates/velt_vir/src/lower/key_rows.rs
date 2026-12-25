@@ -6,6 +6,10 @@
 //! tests of the same key that follow one another with nothing between them are kept as a [`Chain`]
 //! and written when the function is finished: few as one comparison each, more as a table. The names
 //! are searched in the order they were asked for. Names with the same answer share its block.
+//!
+//! The table is for debug builds, where each comparison is a call: smaller code, made faster. LLVM
+//! writes a comparison with a known name as a test of the length and of a few bytes, and a read of
+//! one of the first members ends there, so a release build compares them one by one.
 
 use rustc_hash::FxHashMap;
 
@@ -75,7 +79,12 @@ impl FnLower<'_, '_> {
         key: vir::Local,
         names: impl IntoIterator<Item = &'n str>,
     ) -> BlockId {
+        let mut names = names.into_iter().peekable();
         let yes = self.new_block();
+        if names.peek().is_none() {
+            // No key is one of them: on where this is, and `yes` is not reached.
+            return self.no_key(yes);
+        }
         if !self.glue || self.dead() {
             let no = self.new_block();
             for name in names {
@@ -105,11 +114,19 @@ impl FnLower<'_, '_> {
         let Some(chain) = self.key_chains.last_mut() else {
             super::ice("no chain of keys")
         };
-        (chain.names).extend(names.into_iter().map(|n| (n.to_string(), yes)));
+        (chain.names).extend(names.map(|n| (n.to_string(), yes)));
         let none = chain.none;
         self.live[yes.0 as usize] = true;
         self.switch_to(yes);
         none
+    }
+
+    /// [`Self::on_keys`] of no name: goes on in the block returned; the current one, `yes`, is dead.
+    fn no_key(&mut self, yes: BlockId) -> BlockId {
+        let next = self.new_block();
+        self.goto(next);
+        self.switch_to(yes);
+        next
     }
 
     /// Writes the tests of the chains, when all else of the function is.
@@ -123,7 +140,7 @@ impl FnLower<'_, '_> {
             self.blocks[head].1 = None;
             self.loc = self.block_locs[head].1.take();
             self.switch_to(chain.head);
-            if chain.names.len() <= FEW {
+            if chain.names.len() <= FEW || !self.cx.finds_keys_in_tables {
                 let last = chain.names.len().saturating_sub(1);
                 for (i, (name, yes)) in chain.names.iter().enumerate() {
                     let next = match i == last {

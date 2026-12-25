@@ -1,4 +1,4 @@
-// The Node twin of tests/golden/lang/any_member_names_added.velt; its .out is what Node 22 prints.
+// The Node twin of tests/golden/lang/any_member_added.velt; its .out is what Node 22 prints.
 function show(what, o) {
     console.log(what, o.added, o.twice(4), "added" in o, "gone" in o, o.gone, "toString" in o);
     o.added = 6;

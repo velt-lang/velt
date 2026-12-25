@@ -1,4 +1,4 @@
-// The Node twin of tests/golden/lang/any_member_names.velt; its .out is what Node 22 prints.
+// The Node twin of tests/golden/lang/any_member_lengths.velt; its .out is what Node 22 prints.
 class Base {
     id = 7;
     name = "base";
