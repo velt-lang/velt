@@ -93,6 +93,8 @@ pub(super) struct Settle {
     pub node: usize,
     pub owner: DefId,
     pub why: Why,
+    /// The promise is rejected with it.
+    pub rejects: bool,
 }
 
 /// A dispatched call: the methods it may reach, the argument node at each position after the
@@ -148,6 +150,17 @@ pub(super) struct Graph {
     pub dyn_fields: FxHashMap<FieldKey, usize>,
     /// The fields of a function type ([`Node::FnField`]).
     pub fn_fields: FnFields,
+    /// Nodes that a value of a dynamic type flows into from std's generic code, which has it from
+    /// where the graph shows no path (`super::from_std`).
+    pub std_given: FxHashSet<usize>,
+    /// The results of callbacks, each with the node std gives it to (`xs.map((x) => x.a)`).
+    pub returned_to: FxHashMap<usize, usize>,
+    /// Parameters of callbacks that get a part of a container's elements (`[k, x]` of
+    /// `Object.entries(o).map(…)`), with an edge from the container.
+    pub parts: FxHashSet<usize>,
+    /// The fields of a dynamic type that std's generic code fills in the objects it gives
+    /// (`super::from_std`), each with whether it is an error a promise rejected with.
+    pub std_fields: FxHashMap<(DefId, u32), bool>,
     /// The stores in a member of an `any` (`x.key = v`).
     pub any_stores: Vec<AnyStore>,
     /// Per node, for what the program stores in a field of a dynamic type (`fields`): may a value
@@ -362,6 +375,7 @@ impl Walk<'_, '_> {
             in_value: false,
             made_dyn: None,
             field: None,
+            given: None,
         })
     }
 
