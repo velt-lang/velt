@@ -150,6 +150,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             carrying_exits: 0,
             held_targets: vec![],
             for_heads: vec![],
+            loop_conds: 0,
             pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
