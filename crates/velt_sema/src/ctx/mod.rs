@@ -721,6 +721,8 @@ pub(crate) struct Ctx<'m> {
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
     /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
     pub cause_given: std::cell::OnceCell<bool>,
+    /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
+    pub any_reasons: std::cell::OnceCell<Option<Vec<TyId>>>,
     /// The program's functions that may move elements (`body::element_movers`): found when first
     /// asked.
     pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
