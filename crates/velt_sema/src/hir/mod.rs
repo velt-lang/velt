@@ -275,7 +275,7 @@ pub struct Program {
     pub array_methods_open: bool,
     /// The literal names the program's own code calls through `any`, where lowering starts, and,
     /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides
-    /// (`lazy_std::own_json_used`).
+    /// (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a
     /// generator's resume function then also handles an error thrown in at each `yield`;
