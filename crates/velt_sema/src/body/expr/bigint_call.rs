@@ -179,3 +179,12 @@ fn int_lit(e: &ast::Expr) -> bool {
         _ => false,
     }
 }
+
+/// Is `e` an integer literal of 2 to 36, a radix `toString` always takes?
+pub(super) fn radix_literal(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Paren(inner) => radix_literal(inner),
+        ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => (2..=36).contains(value),
+        _ => false,
+    }
+}
