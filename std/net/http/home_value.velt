@@ -1,0 +1,69 @@
+// velt/net/http (internal): `HomeValue`, a value that stays with the task that made it while a handle
+// to it goes anywhere.
+
+import { rawAlloc, rawFree, slotSize, slotStore, slotTake } from "velt/lang/intrinsics";
+import { taskId } from "velt/lang/hooks/sched_id";
+
+/**
+ * For a server: a handle to `value` that may go to another task without a copy of the value going
+ * along. `get()` gives the value in the task that made it and null in every other one. That task ends
+ * it with `clear()`, which every `HomeValue` needs: until then the handle keeps the value.
+ */
+export class HomeValue<T> {
+  // The task `value` belongs to, and the address of the slot that holds it: 0 once it was cleared.
+  // Only that task reads the slot, stores one or clears it.
+  #home: u64;
+  #slot: shared<Atomic<usize>>;
+
+  constructor(value: T) {
+    const at = rawAlloc(slotSize<T>());
+    // SAFETY: a fresh block of a `T`'s size. The value never leaves this task, so nothing is moved or
+    // copied for another one.
+    unsafe {
+      slotStore<T>(at, value);
+    }
+    this.#home = taskId();
+    this.#slot = shared(new Atomic<usize>(at));
+  }
+
+  /** The value; null in another task, and once it was cleared. */
+  get(): T | null {
+    if (taskId() != this.#home) {
+      return null;
+    }
+    const at = this.#slot.load("relaxed");
+    if (at == 0) {
+      return null;
+    }
+    // SAFETY: the slot holds the value until `clear`, which only this task calls; it is taken out and
+    // a reference put back at once.
+    const value = unsafe { slotTake<T>(at) };
+    // SAFETY: the slot is empty since the line above, and the value stays in this task.
+    unsafe {
+      slotStore<T>(at, value);
+    }
+    return value;
+  }
+
+  /** Whether this is the task that made it. */
+  isHome(): bool {
+    return taskId() == this.#home;
+  }
+
+  /** Lets go of the value. Nothing in another task. */
+  clear() {
+    if (taskId() != this.#home) {
+      return;
+    }
+    const at = this.#slot.load("relaxed");
+    if (at != 0) {
+      this.#slot.store(0, "relaxed");
+      // SAFETY: the slot held the value, and nobody finds it any more.
+      const value = unsafe { slotTake<T>(at) };
+      // SAFETY: the block `rawAlloc` gave, empty now.
+      unsafe {
+        rawFree(at, slotSize<T>());
+      }
+    }
+  }
+}

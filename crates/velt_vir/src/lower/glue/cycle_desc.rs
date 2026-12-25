@@ -1,7 +1,8 @@
 //! What the cycle collector (#3119; docs/internals/design/cycles.md "The collector", rt_abi.md
-//! "Cycle collector") needs of a cycle-capable class: its descriptor, five words of static data
+//! "Cycle collector") needs of a cycle-capable class: its descriptor, six words of static data
 //! (its trace glue, dispose glue, field drop glue and free glue, each taking the object as one
-//! word, and whether it may hold what trace glue does not report), the glue behind the last three, and the program's table of `(trace glue, descriptor)`
+//! word, whether it may hold what trace glue does not report, and the glue that clears the weak
+//! references to the object), the glue behind them, and the program's table of `(trace glue, descriptor)`
 //! pairs that std's `cycleTableSet` copies and sorts at the start (`entry.rs`).
 //!
 //! A collection frees its garbage in passes (std's cycles_collect.velt): every object's dispose
@@ -26,6 +27,10 @@ impl FnLower<'_, '_> {
         match g {
             Glue::CycleDispose => self.cycle_dispose_body(obj, ty),
             Glue::CycleFields => self.cycle_fields_body(obj, ty),
+            Glue::CycleGone => {
+                self.weak_gone(Operand::Copy(Place::local(obj)));
+                self.terminate(Terminator::Return(unit()));
+            }
             _ => self.cycle_free_body(obj, ty),
         }
     }
@@ -42,7 +47,7 @@ impl FnLower<'_, '_> {
     fn cycle_fields_body(&mut self, obj: vir::Local, ty: TyId) {
         let p = Place::local(obj);
         self.leave_views(Operand::Copy(p.clone()), ty);
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             self.drop_field(&p, ty, i as u32, t, None);
         }
@@ -143,7 +148,7 @@ impl FnLower<'_, '_> {
 
     /// The class hierarchies the last pass closed as on a cycle the collector can walk (none where
     /// the set was not computed).
-    fn cycle_roots(&self) -> Vec<DefId> {
+    pub(in crate::lower) fn cycle_roots(&self) -> Vec<DefId> {
         record::answer("cycle_roots", (), || {
             let mut all = (self.cx.boxing.cycles.0.as_ref())
                 .map_or_else(Vec::new, |c| c.walked.iter().copied().collect());
@@ -152,7 +157,7 @@ impl FnLower<'_, '_> {
         })
     }
 
-    fn has_cycle_roots(&self) -> bool {
+    pub(in crate::lower) fn has_cycle_roots(&self) -> bool {
         record::answer("has_cycle_roots", (), || {
             (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
         })
@@ -167,8 +172,9 @@ impl FnLower<'_, '_> {
 
 impl super::super::Cx<'_> {
     /// The descriptor of cycle-capable class `ty` (made once): `{ trace, dispose, fields, free,
-    /// hides }`, `dispose` 0 for a class without a `[Symbol.dispose]()`, `hides` 1 for one
-    /// whose objects may hold references its trace glue does not report ([`Self::hides`]).
+    /// hides, gone }`, `dispose` 0 for a class without a `[Symbol.dispose]()`, `hides` 1 for one
+    /// whose objects may hold references its trace glue does not report ([`Self::hides`]), `gone` 0 for one no
+    /// weak reference refers to.
     pub(in crate::lower) fn cycle_desc(&mut self, ty: TyId) -> StaticId {
         record::named("cycle_desc", || ty.say());
         let _apart = record::apart();
@@ -184,6 +190,8 @@ impl super::super::Cx<'_> {
             disposes.then_some(Glue::CycleDispose),
             Some(Glue::CycleFields),
             Some(Glue::CycleFree),
+            None,
+            self.weak_capable(ty).then_some(Glue::CycleGone),
         ];
         let relocs = words
             .into_iter()
@@ -191,7 +199,7 @@ impl super::super::Cx<'_> {
             .filter_map(|(i, g)| Some(((i * 8) as u32, g?)))
             .map(|(at, g)| (at, Const::Func(self.func(Work::Glue(g, ty)))))
             .collect();
-        let mut bytes = vec![0; 40];
+        let mut bytes = vec![0; 48];
         bytes[32] = u8::from(self.hides(ty));
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
@@ -275,14 +283,14 @@ impl super::super::Cx<'_> {
     }
 
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
-    /// made: in the order they were made, which std's `cycleTableSet` sorts by address.
+    /// made: in the order of their types' names, which std's `cycleTableSet` sorts by address.
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
             return;
         };
         let mut descs: Vec<(TyId, StaticId)> =
             self.cycle_descs.iter().map(|(&t, &d)| (t, d)).collect();
-        descs.sort_by_key(|&(_, d)| d.0);
+        descs.sort_by_cached_key(|&(t, d)| (self.type_key(t), d.0));
         let mut relocs = vec![];
         for (i, (t, d)) in descs.iter().enumerate() {
             let trace = self.func(Work::Glue(Glue::Trace, *t));

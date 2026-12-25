@@ -19,7 +19,7 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
-use crate::object_copies::{holds_by, Seen};
+use crate::object_copies::{holders::Holders, holds_by, Seen};
 
 impl Ctx<'_> {
     /// The pairs (value's type, target) of the generic casts of typed values the program could
@@ -124,15 +124,18 @@ impl Ctx<'_> {
         let writes: Vec<_> = (views.writes.iter())
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
+        let (mut own, mut written) = (Holders::default(), Holders::default());
+        let mut told = |cx: &mut Ctx, x: TyId| {
+            cx.runs_own_code(x, &mut own) || cx.holds_written(x, &writes, &mut written)
+        };
         let mut out = vec![];
         for t in members {
             if self.declared_by_std(t) {
                 continue;
             }
-            let told =
-                looked.contains(&t) || self.runs_own_code(t) || self.holds_written(t, &writes);
+            let any = looked.contains(&t) || told(self, t);
             for &s in sources {
-                if s != t && (told || self.runs_own_code(s) || self.holds_written(s, &writes)) {
+                if s != t && (any || told(self, s)) {
                     out.push((s, t));
                 }
             }
@@ -140,12 +143,82 @@ impl Ctx<'_> {
         out
     }
 
+    /// The pairs of `sources` and the types dynamic values are given to without a cast
+    /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
+    /// none at a type with functions in it, and none where the program deletes a key, or writes one
+    /// the object lacks, through an `any` that may hold it (#5791). `held`: may a value of a type
+    /// have become an `any`? The other types' places become places of a view (`Views::casts`).
+    pub(crate) fn given_pairs(
+        &mut self,
+        sources: &[TyId],
+        held: &mut dyn FnMut(&mut Self, TyId) -> bool,
+    ) -> Vec<(TyId, TyId)> {
+        let views = &self.object_impls.views;
+        if views.given.is_empty() {
+            return vec![];
+        }
+        let (sites, looked) = (views.given.clone(), views.looked.clone());
+        let mut given: Vec<TyId> = sites.iter().map(|s| s.0).collect();
+        given.sort_unstable();
+        given.dedup();
+        let (deletes, unknown_keys) = (views.deletes, views.unknown_keys);
+        let (mut writes, mut dynamic) = (vec![], vec![]);
+        for (at, name, any) in &views.writes {
+            writes.push((*at, name.clone()));
+            // An element's index is no key of an object (`Views::unknown_keys`).
+            if *any && (unknown_keys || !name.is_empty()) {
+                dynamic.push(name.clone());
+            }
+        }
+        let (mut own, mut told) = (Holders::default(), Holders::default());
+        // Of each object: could the program tell a copy of it, and has it each key written through
+        // an `any`? A plain object without one keeps what is written beside its fields, as a copy
+        // does; an instance of a class never does.
+        let of: Vec<(TyId, bool, bool)> = (sources.iter())
+            .map(|&s| {
+                let tells =
+                    self.runs_own_code(s, &mut own) || self.holds_written(s, &writes, &mut told);
+                let keeps =
+                    self.class_of(s).is_some() || dynamic.iter().all(|n| self.holds_key(s, n));
+                (s, tells, keeps)
+            })
+            .collect();
+        let mut out = vec![];
+        for t in given {
+            if self.declared_by_std(t) || self.runs_own_code(t, &mut own) {
+                continue;
+            }
+            // May the keys written through an `any` be the object's?
+            let held = (deletes || !dynamic.is_empty()) && held(self, t);
+            if held && (deletes || dynamic.iter().any(|n| n.is_empty())) {
+                continue;
+            }
+            let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
+            let before = out.len();
+            out.extend(
+                (of.iter())
+                    .filter(|&&(s, tells, keeps)| s != t && (looked || tells) && (keeps || !held))
+                    .map(|&(s, ..)| (s, t)),
+            );
+            if out.len() > before {
+                let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
+                self.object_impls.views.casts.extend(places);
+            }
+        }
+        out
+    }
+
+    /// Has an object of type `t`, or one within it, a field `name`?
+    fn holds_key(&mut self, t: TyId, name: &str) -> bool {
+        let mut has = |cx: &mut Ctx, x: TyId| cx.has_field(x, name);
+        holds_by(self, t, &mut has, &mut FxHashSet::default())
+    }
+
     /// Has an object of type `t`, or one within it, code of its own: a class instance's methods and
     /// accessors, a literal's accessors, an interface's, a function in a field? What it writes through `this`, and
-    /// what an accessor answers, a copy doesn't show.
-    pub(crate) fn runs_own_code(&mut self, t: TyId) -> bool {
-        let mut is = |cx: &mut Ctx, x: TyId| cx.has_own_code(x);
-        holds_by(self, t, &mut is, &mut FxHashSet::default())
+    /// what an accessor answers, a copy doesn't show. `own`: what is known of others.
+    fn runs_own_code(&mut self, t: TyId, own: &mut Holders) -> bool {
+        own.holds(self, t, &mut |cx, x| cx.has_own_code(x))
     }
 
     /// [`Self::runs_own_code`] of an object of type `x` itself.
@@ -160,21 +233,32 @@ impl Ctx<'_> {
             }
     }
 
-    /// Does the program look at a value that may hold an object of type `t` other than by reading
-    /// its fields: an identity test, or a look at the whole object (`JSON.stringify`, a spread, a
-    /// conversion to `any`), which has the fields its type lacks? `seen`: the looks
+    /// Those of `types` that a value the program looks at may hold an object of: other than by
+    /// reading its fields, in an identity test or a look at the whole object (`JSON.stringify`, a
+    /// spread, a conversion to `any`), which has the fields its type lacks. `seen`: the looks
     /// (`object_copies::Copies::seen`).
-    pub(crate) fn looked_at(&mut self, t: TyId, seen: &[(TyId, Span, Seen)]) -> bool {
-        let mut types: Vec<TyId> = (seen.iter())
-            .filter(|(_, _, how)| !matches!(how, Seen::FromDynamic))
-            .map(|(x, ..)| *x)
-            .collect();
-        types.sort_unstable_by_key(|x| x.0);
-        types.dedup();
-        let mut is = |cx: &mut Ctx, x: TyId| cx.either(x, t, t);
-        (types.into_iter()).any(|x| {
-            self.has_type_params(x) || holds_by(self, x, &mut is, &mut FxHashSet::default())
-        })
+    pub(crate) fn looked_at(
+        &mut self,
+        mut types: Vec<TyId>,
+        seen: &[(TyId, Span, Seen)],
+    ) -> Vec<TyId> {
+        if types.is_empty() {
+            return types;
+        }
+        // What the values hold, each type once.
+        let mut held = FxHashSet::default();
+        for (x, _, how) in seen {
+            if matches!(how, Seen::FromDynamic) {
+                continue;
+            }
+            if self.has_type_params(*x) {
+                return types;
+            }
+            holds_by(self, *x, &mut |_, _| false, &mut held);
+        }
+        let cores: FxHashSet<TyId> = held.iter().map(|&x| self.core_of(x)).collect();
+        types.retain(|&t| cores.contains(&t) || cores.iter().any(|&x| self.one_type(x, t)));
+        types
     }
 
     /// Is `t` the type `from` or `to`, once lowered?

@@ -1,0 +1,29 @@
+// check: no leaks
+// The constructor of a promise held as `any` or `object` is `Promise`, by name, compared with the
+// name `Promise`, and compared with those of other values.
+const p = Promise.resolve(1);
+const a: any = p;
+const o: object = p;
+console.log(a.constructor.name, o.constructor.name, a.constructor === Promise);
+console.log((o.constructor as unknown) === Object, o.constructor === Promise);
+
+async function later(): Promise<string> {
+  return "x";
+}
+
+const values: any[] = [later(), new Map<string, number>(), { a: 1 }, [1], 2, "s"];
+for (const v of values) {
+  console.log(v.constructor === Promise, v.constructor === Object, v.constructor.name);
+}
+
+const seen = new Set<unknown>([a.constructor, values[0].constructor, Promise]);
+console.log(seen.size, typeof a.constructor, String(values[2].constructor === a.constructor));
+const own: any = { constructor: "own" };
+console.log(own.constructor, own.constructor === Promise);
+
+function f(Promise: string): boolean {
+  const s: any = "p";
+  return s === Promise;
+}
+
+console.log(f("p"), f("q"));

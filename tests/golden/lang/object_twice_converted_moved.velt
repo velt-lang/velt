@@ -1,0 +1,37 @@
+// check: no leaks
+// An object converted twice whose earlier variables aren't used again is the last one's alone: a
+// write to it needs no view and is no error (#6526). Node twin: object_twice_converted_moved.mjs.
+type M = { height: number; width?: number };
+type Style = { width?: number; height?: number };
+
+function moved(): number {
+  const src = { height: 5 };
+  const m: M = src;
+  const s: Style = m;
+  s.height = 9;
+  return s.height;
+}
+
+function make() {
+  return { height: 1 };
+}
+
+function called(): number {
+  const m: M = make();
+  const s: Style = m;
+  s.height = 3;
+  s.width = 2;
+  return s.height + s.width;
+}
+
+function sometimes(on: boolean): number {
+  const src = { height: 5 };
+  const m: M = src;
+  if (on) {
+    const s: Style = m;
+    s.height = 2;
+    return s.height;
+  }
+  return 0;
+}
+console.log(moved(), called(), sometimes(true), sometimes(false));

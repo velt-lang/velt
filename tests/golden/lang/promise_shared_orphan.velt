@@ -1,3 +1,4 @@
+// check: no leaks
 // Holders of a shared promise that outlive `main` (#212): `then` callbacks and unawaited
 // async calls awaiting it run after `main` returned, on the same task, as in Node.
 function delay(ms: number): Promise<void> {
@@ -20,4 +21,3 @@ async function main() {
   const b = waiter("b", r);
   console.log("main done");
 }
-// check: no leaks
