@@ -222,7 +222,8 @@ impl<'p> Canon<'p> {
         };
         let depth = path.len();
         path.push(id);
-        let mut out = format!("{} {:?}", data.align, data.bytes);
+        // Its bytes by their own hash: a program's images and fonts are megabytes of them.
+        let mut out = format!("{} {:x}", data.align, hash_twice(&data.bytes));
         // Static atomics with the same starting value are different words.
         if let Some(id) = data.mutable {
             let _ = write!(out, " M{id:x}");
@@ -592,10 +593,14 @@ fn hook_entries() -> &'static std::collections::HashMap<String, String> {
 /// Two independent 64-bit hashes of `text` (std's SipHash with fixed keys, so the result is the
 /// same for one compiler binary).
 pub fn fingerprint(text: &str) -> Fingerprint {
+    hash_twice(text)
+}
+
+fn hash_twice(value: &(impl Hash + ?Sized)) -> Fingerprint {
     let mut a = DefaultHasher::new();
-    text.hash(&mut a);
+    value.hash(&mut a);
     let mut b = DefaultHasher::new();
     0x5eed_u32.hash(&mut b);
-    text.hash(&mut b);
+    value.hash(&mut b);
     (u128::from(a.finish()) << 64) | u128::from(b.finish())
 }
