@@ -54,15 +54,15 @@ function openOf(code: string, close: number): number {
   return -1;
 }
 
-/** Is the type at `at` the written result of an async function, method or arrow? */
-function isAsyncResult(code: string, at: number): boolean {
+/** What stands before the parameters of the function whose written result is at `at`, or "". */
+function headOf(code: string, at: number): string {
   let head = code.slice(0, at).trimEnd();
   if (!head.endsWith(":")) {
-    return false;
+    return "";
   }
   head = head.slice(0, head.length - 1).trimEnd();
   if (!head.endsWith(")")) {
-    return false;
+    return "";
   }
   head = code.slice(0, openOf(code, head.length - 1)).trimEnd();
   if (head.endsWith(">")) {
@@ -72,7 +72,17 @@ function isAsyncResult(code: string, at: number): boolean {
     // `async [Symbol.asyncDispose]()`
     head = code.slice(0, openOf(code, head.length - 1)).trimEnd();
   }
-  return /(^|[^\w$.])async(\s+function)?(\s+#?[\w$]+)?$/.test(head.slice(-200));
+  return head.slice(-200);
+}
+
+/** Is the type at `at` the written result of an async function, method or arrow? */
+function isAsyncResult(code: string, at: number): boolean {
+  return /(^|[^\w$.])async(\s+function)?(\s+#?[\w$]+)?$/.test(headOf(code, at));
+}
+
+/** Is the type at `at` the written result of a generator function or method? */
+function isGeneratorResult(code: string, at: number): boolean {
+  return /\*\s*(#?[\w$]+)?$/.test(headOf(code, at));
 }
 
 /** The members of the union `type`, at its top level. */
@@ -118,6 +128,14 @@ const KEPT: Record<string, number> = {
   "TaskScope": 0,
 };
 
+/** What TypeScript's `TReturn` may say in the second argument of these: it stays. */
+const NO_RETURN = ["void", "undefined", "unknown", "any"];
+
+/** Does `name` take the type of a generator's return value second, as in TypeScript? */
+function isIteration(name: string): boolean {
+  return /^(Async)?(Generator|Iterator|Iterable|IterableIterator)$|^IteratorObject$/.test(name);
+}
+
 /** What `dropErrors` did with a file. */
 export class Rewritten {
   text: string;
@@ -136,6 +154,8 @@ export class Rewritten {
 /**
  * `text` without the type arguments that name errors: `Promise<T, E>` is `Promise<T>`, and
  * `Promise<T> throws E` where it is the result of an async function and `E` says more than `Error`.
+ * The same for the types of generators and iterators, whose second argument in TypeScript is what a
+ * generator returns: `void`, `undefined`, `unknown` and `any` stay there.
  */
 export function dropErrors(text: string): Rewritten {
   const code = codeOnly(text);
@@ -143,7 +163,7 @@ export function dropErrors(text: string): Rewritten {
   const parameters: number[] = [];
   let changed = 0;
   for (const m of code.matchAll(
-    /\b(Promise|PromiseSettledResult|PromiseWithResolvers|withResolvers|taskScope|TaskScope)\s*</g,
+    /\b(Promise|PromiseSettledResult|PromiseWithResolvers|withResolvers|taskScope|TaskScope|(?:Async)?(?:Generator|Iterator|Iterable|IterableIterator)|IteratorObject)\s*</g,
   )) {
     const name = m[1] ?? "";
     const at = m.index ?? 0;
@@ -159,23 +179,35 @@ export function dropErrors(text: string): Rewritten {
         const end = i + 1 < args.starts.length ? args.starts[i + 1] - 1 : args.close;
         return code.slice(s, end).trim() != "";
       }).length;
-    if (args.close < 0 || given != kept + 1) {
+    // `Generator<T, E, TNext>`: what `next(value)` takes stays third.
+    const third = given == 3 && isIteration(name);
+    if (args.close < 0 || (given != kept + 1 && !third)) {
       continue;
     }
+    const errorEnd = third ? args.starts[2] - 1 : args.close;
     const error = text
-      .slice(args.starts[kept], args.close)
+      .slice(args.starts[kept], errorEnd)
       .replace(/,\s*$/, "")
       .replace(/\s+/g, " ")
       .trim();
+    if (isIteration(name) && members(error).every((t) => NO_RETURN.includes(t))) {
+      continue;
+    }
+    if (third && error == "never") {
+      continue;
+    }
     const from = kept == 0 ? open : args.starts[kept] - 1;
     changed++;
-    edits.push(new Edit(from, kept == 0 ? args.close + 1 : args.close, ""));
+    edits.push(new Edit(from, kept == 0 ? args.close + 1 : errorEnd, third ? ", void" : ""));
     const plain = members(error).some((t) => ["Error", "any", "unknown", "never"].includes(t));
     const rest = code.slice(args.close + 1).trimStart();
     if (
-      name == "Promise" &&
       !plain &&
-      isAsyncResult(code, at) &&
+      (
+        name == "Promise"
+          ? isAsyncResult(code, at)
+          : isIteration(name) && isGeneratorResult(code, at)
+      ) &&
       (rest.startsWith("{") || rest.startsWith("=>"))
     ) {
       const own = members(error).map((t) => dropErrors(t).text).join(" | ");

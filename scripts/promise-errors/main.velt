@@ -1,7 +1,7 @@
 // scripts/promise-errors: rewrites a program for Velt 0.7, where no type names the errors a promise
 // rejects with: `Promise<T, E>` is `Promise<T>`, and the result of an async function
 // `Promise<T> throws E`. The same for `PromiseSettledResult`, `PromiseWithResolvers`, `taskScope`
-// and `TaskScope`.
+// and `TaskScope`, and for the types of generators and iterators (`Generator<T, E>`).
 //
 //   velt run scripts/promise-errors/main.velt -- [--dry-run] <file or directory>…
 //
