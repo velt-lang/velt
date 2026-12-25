@@ -41,7 +41,8 @@ const AT: u8 = 9;
 pub(in crate::lower) struct Names {
     /// `None`: several definitions have it.
     defs: FxHashMap<String, Option<DefId>>,
-    files: FxHashMap<String, FileId>,
+    /// `None`: several files are shown as it.
+    files: FxHashMap<String, Option<FileId>>,
     /// By what [`Names::write`] writes of one, made when the first is read.
     imps: Option<FxHashMap<Vec<u8>, Option<u32>>>,
     /// What each function is built for, as far as `works_known` functions go.
@@ -60,7 +61,9 @@ impl Names {
         }
         let files = cx.locs.iter().flat_map(|m| &m.files).enumerate();
         for (i, file) in files {
-            names.files.insert(file.clone(), FileId(i as u32));
+            (names.files.entry(file.clone()))
+                .and_modify(|known| *known = None)
+                .or_insert(Some(FileId(i as u32)));
         }
         names
     }
@@ -123,7 +126,7 @@ impl Names {
                 out.push(AT);
                 let file = cx.locs.as_ref()?.files.get(s.file.0 as usize)?;
                 // One file of the name, or it would be read as another.
-                if self.files.get(file) != Some(&s.file) {
+                if self.files.get(file) != Some(&Some(s.file)) {
                     return None;
                 }
                 put_bytes(file.as_bytes(), out);
@@ -175,7 +178,16 @@ impl Names {
 
     /// What [`Self::write`] wrote, as this program has it: types and functions nobody asked for yet
     /// are made, as asking for them does. `from` is left after it.
+    ///
+    /// Only right in the order of `Cx::take_over`: a record's questions one after the other up to
+    /// the first that has another answer, then what it told. What reading makes up to there is what
+    /// lowering the function would ask for too, also where a name is found missing half way. And
+    /// only between functions: the one being built would be noted as naming what is read.
     pub(in crate::lower) fn read(&mut self, cx: &mut Cx, from: &mut &[u8]) -> Option<Said> {
+        debug_assert!(
+            record::between_functions(),
+            "a record read inside a function"
+        );
         self.read_in(cx, from, 0)
     }
 
@@ -209,7 +221,7 @@ impl Names {
                 Said::Imp((*self.implementations(cx).get(of)?)?)
             }
             AT => {
-                let file = *self.files.get(get_text(from)?)?;
+                let file = (*self.files.get(get_text(from)?)?)?;
                 let lo = get_num(from)?.try_into().ok()?;
                 let hi = get_num(from)?.try_into().ok()?;
                 Said::At(Span::new(file, lo, hi))

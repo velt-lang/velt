@@ -60,28 +60,35 @@ fn name(cx: &Cx, names: &Names, said: &Said) -> Option<Vec<u8>> {
     names.write(cx, said, &mut out).map(|()| out)
 }
 
-/// Every type, definition, implementation and function of the program that has a name.
-fn all(cx: &Cx, names: &Names) -> Vec<Vec<u8>> {
+/// The names of every type, definition, implementation and function of the program, and how many of
+/// each kind have one, of how many.
+fn all(cx: &Cx, names: &Names) -> (Vec<Vec<u8>>, [(usize, usize); 4]) {
+    let between = crate::lower::record::between;
     let types = (0..cx.types.len() as u32).map(|t| Said::Ty(TyId(t)));
-    let defs = (0..cx.hir.all_defs(super::super::record::between()).len() as u32).map(DefId);
-    let imps = 0..cx.hir.all_impls(super::super::record::between()).len() as u32;
-    let mut works: Vec<_> = cx.work_map.iter().collect();
-    works.sort_by_key(|(_, f)| f.0);
-    (types.chain(defs.map(Said::Def)))
-        .chain(imps.map(Said::Imp))
-        .chain(works.iter().map(|(_, f)| Said::Func(**f)))
-        .filter_map(|s| name(cx, names, &s))
-        .collect()
+    let defs = (0..cx.hir.all_defs(between()).len() as u32).map(|d| Said::Def(DefId(d)));
+    let imps = (0..cx.hir.all_impls(between()).len() as u32).map(Said::Imp);
+    let mut works: Vec<_> = cx.work_map.values().map(|f| Said::Func(*f)).collect();
+    works.sort_by_key(|f| format!("{f:?}"));
+    let kinds: [Vec<Said>; 4] = [types.collect(), defs.collect(), imps.collect(), works];
+    let mut written = vec![];
+    let counts = kinds.map(|all| {
+        let before = written.len();
+        let named = all.iter().filter_map(|s| name(cx, names, s));
+        written.extend(named);
+        (written.len() - before, all.len())
+    });
+    (written, counts)
 }
 
 /// What one program writes, another that has the same and more before it reads as its own, and
 /// writes the same. Nearly everything has a name.
 #[test]
 fn a_name_means_the_same_in_another_program() {
-    let (written, had) = with(PROGRAM, |cx, names| {
-        (all(cx, names), cx.types.len() + cx.work_map.len())
-    });
-    assert!(written.len() > had * 9 / 10, "{} of {had}", written.len());
+    let (written, counts) = with(PROGRAM, |cx, names| all(cx, names));
+    eprintln!("types, definitions, implementations, functions with a name: {counts:?}");
+    for (named, of) in counts {
+        assert!(named > 0 && named * 10 > of * 9, "{counts:?}");
+    }
     let first = "class First { constructor(public n: u16) {} }
 function first(a: First, b: u16[]): u32 { return (a.n + b[0]) as u32; }
 async function main() { console.log(first(new First(1), [2])); await main_(); }
@@ -110,7 +117,7 @@ async function main() { console.log(first(new First(1), [2])); await main_(); }
 #[test]
 fn damaged_names_are_no_names() {
     with(PROGRAM, |cx, names| {
-        for w in all(cx, names).iter().step_by(37) {
+        for w in all(cx, names).0.iter().step_by(37) {
             for cut in 0..w.len() {
                 let mut from = &w[..cut];
                 assert!(names.read(cx, &mut from).is_none(), "cut at {cut}");
