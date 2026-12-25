@@ -480,7 +480,12 @@ impl FnCx<'_, '_> {
             rest,
         });
         let made = self.converted_in_body(arg, to)?;
-        Some(self.after_reading(arg, made))
+        // Only the constant itself is read again: a getter on the way to the member runs once.
+        let mut constant = arg;
+        while let ast::ExprKind::Member { object, .. } = &constant.kind {
+            constant = object;
+        }
+        Some(self.after_reading(constant, made))
     }
 
     /// Does `arg` name a module-level value that is no function declaration (a `const`)?

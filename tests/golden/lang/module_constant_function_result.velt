@@ -39,7 +39,22 @@ const before = api.now;
 const kept: Options = { handler: api.now };
 api.now = () => "replaced";
 
+// A getter on the way runs once.
+let gets = 0;
+const lazy = {
+  get inner() {
+    gets++;
+    return { load: (a: { x: number }): string => `lazy ${a.x}` };
+  },
+  get load() {
+    gets += 10;
+    return (a: { x: number }): string => `got ${a.x}`;
+  },
+};
+const got: Options[] = [{ handler: lazy.load }, { handler: lazy.inner.load }];
+
 async function main(): Promise<void> {
+  console.log(gets, await got[0].handler({ x: 1 }), await got[1].handler({ x: 2 }), gets);
   for (const o of all) {
     console.log(await o.handler({ x: 1 }));
   }
