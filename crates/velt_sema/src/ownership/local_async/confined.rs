@@ -111,7 +111,7 @@ impl Facts {
             return r.clone();
         }
         let held = held_types(cx, t, &mut self.memo);
-        let mut fns: Vec<TyId> = (held.into_iter())
+        let mut fns: Vec<TyId> = (held.iter().copied())
             .filter(|&t| matches!(cx.ty.kind(t), TyKind::FnPtr { .. }))
             .collect();
         fns.sort_unstable_by_key(|t| t.0);
