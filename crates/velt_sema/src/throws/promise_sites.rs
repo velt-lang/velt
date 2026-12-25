@@ -618,29 +618,6 @@ impl crate::body::FnCx<'_, '_> {
         let site = self.place_site(recv)?;
         Some((arg.span, site))
     }
-
-    /// The error type of `new Promise<T>(…)` or `Promise.withResolvers<T>()` at `span` without
-    /// a written one (`e`, from the expected type or `never`): it is a site of its own, which
-    /// takes what `reject` is called with ([`Ctx::seed_reject`]). Returns the error type and
-    /// whether `reject`'s parameter was registered (the caller pops it after an executor).
-    pub(crate) fn open_reject(&mut self, t: TyId, e: TyId, span: Span) -> (TyId, bool) {
-        // Expected as a promise type with an error-set variable: it rejects into that variable
-        // (`promise_vars`).
-        if self.cx.fn_sites.user_vars && self.cx.is_err_var(e) {
-            self.cx.fn_sites.rejects.push((e, span));
-            return (e, true);
-        }
-        let own = self.cx.promise_site(t, span, self.module);
-        let Some(own_e) = self.cx.ty.promise_error(own) else {
-            return (e, false);
-        };
-        if !self.cx.fn_sites.by_file.contains_key(&span.file) {
-            return (e, false);
-        }
-        let e = self.cx.join_errors(Some(e), Some(own_e)).unwrap_or(e);
-        self.cx.fn_sites.rejects.push((e, span));
-        (e, true)
-    }
 }
 
 impl crate::body::FnCx<'_, '_> {
@@ -661,13 +638,6 @@ impl crate::body::FnCx<'_, '_> {
 }
 
 impl Ctx<'_> {
-    /// The executor `d` of the `new Promise` at `site`, whose errors are inferred: what `d` throws
-    /// rejects that promise.
-    pub(crate) fn throws_into_promise(&mut self, d: crate::hir::DefId, site: Span) {
-        let span = self.fn_info(d).span;
-        self.fn_sites.closure_sites.insert(span, site);
-    }
-
     /// The value at `arg` is stored into site `site`: when it is an async closure checked for
     /// a function type with a promise member in its result (`() => T | Promise<T>`), what it
     /// rejects with goes into the site of that `Promise<T>` written in the site's type.
