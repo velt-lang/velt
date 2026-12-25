@@ -57,6 +57,9 @@ class Square implements Shape {
   }
 }
 
+// Never called, which the load warns of: said once, also when the check loads the program again.
+function main() {}
+
 const count = counter();
 await count();
 console.log(named(), await count(), total([new Square(1), new Square(2)]));

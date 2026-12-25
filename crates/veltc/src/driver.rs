@@ -135,6 +135,9 @@ pub struct Session {
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// Which of the session's diagnostics the last load of the program reported: a check thrown
+    /// away for a load again (`sema_stage`) takes them out, as that load reports them again.
+    pub load_reported: std::ops::Range<usize>,
     /// The globals the program's load left out ([`velt_loader::LaterGlobals`]), and those of them
     /// the code its generators wrote uses, which `sema_stage` loads up front.
     pub(crate) later_globals: velt_loader::LaterGlobals,
@@ -315,7 +318,9 @@ fn load_modules(
 ) -> Result<loader::Loaded, BuildError> {
     stamp::check_fetched(opts).map_err(BuildError::Failed)?;
     let t = Instant::now();
+    let reported = sess.diagnostics.len();
     let loaded = all_std::load(sess, opts, scope)?;
+    sess.load_reported = reported..sess.diagnostics.len();
     sess.record("parse", t);
     Ok(loaded)
 }
