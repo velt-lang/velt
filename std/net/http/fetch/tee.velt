@@ -71,7 +71,11 @@ class Tee {
         this.queues[0].push(r.value);
       }
     } catch (e) {
-      this.failure = e;
+      if (e instanceof AbortError) {
+        this.failure = e;
+      } else {
+        this.failure = e instanceof IoError ? e : new IoError("EIO", e.message);
+      }
     }
     this.pulling = null;
     this.pulled += 1;

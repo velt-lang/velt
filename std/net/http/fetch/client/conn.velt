@@ -34,11 +34,11 @@ export function asIo(e: Error): IoError {
 }
 
 /** `e` as `fetch` reports it: `fetch failed: …`, the same code. */
-export function failed(e: IoError): IoError {
-  if (e.message.startsWith("fetch failed")) {
+export function failed(e: Error): IoError {
+  if (e instanceof IoError && e.message.startsWith("fetch failed")) {
     return e;
   }
-  return new IoError(e.code, `fetch failed: ${e.message}`);
+  return new IoError(e instanceof IoError ? e.code : "EIO", `fetch failed: ${e.message}`);
 }
 
 /** A connection a request is using. */
