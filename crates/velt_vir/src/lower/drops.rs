@@ -278,15 +278,16 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Drop the fields of the class object at `p` and free it, without its `[Symbol.dispose]()`.
-    fn drop_fields_and_free(&mut self, p: &Place, ty: TyId, from: u32) {
-        for (i, t) in self.cx.part_types(ty).into_iter().enumerate() {
-            if i as u32 >= from && self.cx.needs_drop(t) {
-                let fp = self.field_place(p, ty, i as u32);
+    /// Drop field `i` of the class object at `p`, or free the object after its last field, without
+    /// its `[Symbol.dispose]()`: one link of its pads (cleanup.rs `object_links`).
+    fn drop_part_or_free(&mut self, p: &Place, ty: TyId, i: u32) {
+        match self.cx.part_types(ty).get(i as usize) {
+            Some(&t) => {
+                let fp = self.field_place(p, ty, i);
                 self.drop_glue(fp, t);
             }
+            None => self.object_free(Operand::Copy(p.clone()), ty),
         }
-        self.object_free(Operand::Copy(p.clone()), ty);
     }
 
     /// Register "drop what the pattern did not move out of `place`" in the innermost scope.
@@ -393,7 +394,7 @@ impl FnLower<'_, '_> {
                 self.switch_to(join);
             }
             DropEntry::HalfBuilt(p, ty) => self.drop_half_built(p, *ty),
-            DropEntry::Disposing(p, ty, from) => self.drop_fields_and_free(p, *ty, *from),
+            DropEntry::Disposing(p, ty, from) => self.drop_part_or_free(p, *ty, *from),
             DropEntry::Local(id) => self.drop_local(*id),
             DropEntry::Rest(p, ty, pat) => self.drop_rest(p.clone(), *ty, pat),
             DropEntry::ConsumedArray { arr, next, elem } => self.drop_consumed(arr, *next, *elem),

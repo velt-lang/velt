@@ -9,7 +9,7 @@
 //! and a new temporary adds one link.
 
 use rustc_hash::FxHashMap;
-use velt_sema::hir::LocalId;
+use velt_sema::hir::{LocalId, TyId};
 
 use super::state::{DropEntry, LState};
 use super::FnLower;
@@ -120,22 +120,12 @@ impl FnLower<'_, '_> {
         };
         let mut key = String::new();
         for d in &entries {
-            key.push_str(&self.entry_key(d));
-            key.push(';');
-            if let Some(&b) = self.pads.cache.get(&key) {
-                next = b;
-                continue;
-            }
-            let start = self.new_block();
-            self.live[start.0 as usize] = true;
-            self.switch_to(start);
-            self.drop_entry(d);
-            self.goto(next);
-            if let DropEntry::Rest(_, _, pat) = d {
-                self.pads.keyed_pats.push(pat.clone());
-            }
-            self.pads.cache.insert(key.clone(), start);
-            next = start;
+            next = match d {
+                DropEntry::Disposing(p, ty, from) => {
+                    self.object_links(&mut key, (p, *ty, *from), next)
+                }
+                _ => self.link(&mut key, d, next),
+            };
         }
         if let Some(drop_child) = self.pads.awaited.clone() {
             // The awaited child first, as the `await`'s cancel block drops it before the scopes'.
@@ -151,6 +141,55 @@ impl FnLower<'_, '_> {
         self.switch_to(cur);
         self.loc = loc;
         Some(next)
+    }
+
+    /// The link of `d` before the pad `next`, whose key `key` is: made once per key.
+    fn link(&mut self, key: &mut String, d: &DropEntry, next: BlockId) -> BlockId {
+        key.push_str(&self.entry_key(d));
+        key.push(';');
+        if let Some(&b) = self.pads.cache.get(key) {
+            return b;
+        }
+        let start = self.new_block();
+        self.live[start.0 as usize] = true;
+        self.switch_to(start);
+        self.drop_entry(d);
+        self.goto(next);
+        if let DropEntry::Rest(_, _, pat) = d {
+            self.pads.keyed_pats.push(pat.clone());
+        }
+        self.pads.cache.insert(key.clone(), start);
+        start
+    }
+
+    /// The links of an object being dropped, from its field `from` on: one per field that needs
+    /// a drop, and one that frees it. The drop of each field enters the one chain at the field
+    /// after it; a link that dropped all the rest would repeat every later field's drop in each.
+    fn object_links(
+        &mut self,
+        key: &mut String,
+        (p, ty, from): (&vir::Place, TyId, u32),
+        mut next: BlockId,
+    ) -> BlockId {
+        let tys = self.cx.part_types(ty);
+        let end = tys.len() as u32;
+        let mut parts: Vec<u32> = (from..end)
+            .filter(|&i| self.cx.needs_drop(tys[i as usize]))
+            .collect();
+        parts.push(end);
+        // A field's link leads to those after it, so its key needn't name them.
+        let outer = key.len();
+        let first = DropEntry::Disposing(p.clone(), ty, parts[0]);
+        let known = format!("{key}{};", self.entry_key(&first));
+        if let Some(&b) = self.pads.cache.get(&known) {
+            *key = known;
+            return b;
+        }
+        for &i in parts.iter().rev() {
+            key.truncate(outer);
+            next = self.link(key, &DropEntry::Disposing(p.clone(), ty, i), next);
+        }
+        next
     }
 
     /// Emits `poll`, the poll of an `await`'s pending child, which no scope owns (the cancel
