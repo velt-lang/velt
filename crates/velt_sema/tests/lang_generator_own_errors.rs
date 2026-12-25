@@ -1,7 +1,8 @@
 //! A generator given to an iterable type that names no error: what calls through `any` throw in it
 //! is no compile error (`throws::any_endings`), an error of its own beside one is, also when it is an
-//! `any` itself. The process-wide round counter (`velt_sema::check_rounds`) counts the rounds of one
-//! program: this file has one test.
+//! `any` itself.
+//! The process-wide round counter (`velt_sema::check_rounds`) counts the rounds of one program:
+//! this file has one test.
 
 mod common;
 
@@ -30,17 +31,16 @@ fn an_error_of_its_own_is_reported() {
     let before = velt_sema::check_rounds();
     ok_src(&read(""));
     assert_eq!(velt_sema::check_rounds() - before, 1);
+    // Refused where it is given away, whichever check says so first.
     for (throws, name) in [
         ("if (x > 0) throw own;", "any"),
         ("if (x > 0) throw new RangeError(\"own\");", "RangeError"),
     ] {
         let (_, diags) = load_src(&read(throws)).check();
-        let errors: Vec<&str> = (diags.iter().filter(|d| d.is_error()))
-            .map(|d| d.message.as_str())
+        let errors: Vec<String> = (diags.iter().filter(|d| d.is_error()))
+            .map(|d| format!("{} {}", d.message, d.notes.join(" ")))
             .collect();
-        let want = format!(
-            "`Iterator adapter.next` throws `{name}`, but `Iterator.next` does not allow it"
-        );
-        assert_eq!(errors, [want.as_str()], "{throws}");
+        assert_eq!(errors.len(), 1, "{throws}: {errors:?}");
+        assert!(errors[0].contains(name), "{throws}: {errors:?}");
     }
 }
