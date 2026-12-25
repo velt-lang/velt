@@ -83,6 +83,12 @@ impl<'a> Iterator for Tree<'a> {
                 }
                 self.name = "";
             }
+            ',' => {
+                if let Some(w) = self.within.last_mut() {
+                    w.1 = "";
+                }
+                self.name = "";
+            }
             _ if word(c) => {
                 if let Some(w) = self.within.last_mut().filter(|w| w.1 == "op") {
                     w.2 = piece == "Add";

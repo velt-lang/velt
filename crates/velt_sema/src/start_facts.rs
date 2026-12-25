@@ -16,9 +16,10 @@ mod same;
 use std::cell::RefCell;
 use std::sync::Mutex;
 
-use velt_common::FileId;
+use velt_common::{Diagnostic, FileId};
 
 use crate::body::lazy_std::Assumed;
+use crate::throws::any_missed::Missed;
 use crate::throws::FnTypeSeeds;
 use crate::union_views::Families;
 use crate::units::codec::{Codec, Reader, Writer};
@@ -26,7 +27,17 @@ use crate::SourceModule;
 
 pub(crate) use moves::{Moves, GONE};
 
-type Facts = (Assumed, FnTypeSeeds, Families);
+type Begun = (Assumed, FnTypeSeeds, Families);
+
+/// What the rounds found on the way that the last one says in a warning (`rounds::run`): the `catch`
+/// that misses errors no longer followed, and where the inference hit its limit.
+type End = (Option<Missed>, Option<Diagnostic>);
+
+/// The facts of a file.
+pub(crate) struct Facts {
+    pub(crate) begun: Begun,
+    pub(crate) end: End,
+}
 
 /// The sources of the check on this thread: each file with its module's path, whether it is std's,
 /// and its text (std's has none: the file is only read by the same std).
@@ -36,7 +47,8 @@ type Sources = Vec<(FileId, String, bool, String)>;
 static SOURCES: Mutex<Sources> = Mutex::new(Vec::new());
 
 thread_local! {
-    static LAST: RefCell<Option<Facts>> = const { RefCell::new(None) };
+    static LAST: RefCell<Option<Begun>> = const { RefCell::new(None) };
+    static END: RefCell<End> = const { RefCell::new((None, None)) };
 }
 
 fn sources() -> std::sync::MutexGuard<'static, Sources> {
@@ -66,6 +78,13 @@ pub(crate) fn note(a: &Assumed, s: &FnTypeSeeds, v: &Families) {
     }
 }
 
+/// The rounds ended: what they say in the end.
+pub(crate) fn note_end(missed: &Option<Missed>, at_limit: &Option<Diagnostic>) {
+    if std::env::var_os("VELT_START_SAVE").is_some() {
+        END.with(|l| *l.borrow_mut() = (missed.clone(), at_limit.clone()));
+    }
+}
+
 /// Writes what the last round started with.
 pub(crate) fn save() {
     let Some(path) = std::env::var_os("VELT_START_SAVE") else {
@@ -78,6 +97,9 @@ pub(crate) fn save() {
     a.enc(&mut w);
     s.enc(&mut w);
     v.enc(&mut w);
+    let (missed, at_limit) = END.with(|l| l.take());
+    missed.enc(&mut w);
+    at_limit.enc(&mut w);
     let (bytes, files) = w.finish();
     let mut head = Writer::new();
     let sources = sources();
@@ -147,18 +169,21 @@ fn read() -> Option<Facts> {
         });
     }
     let mut r = Reader::new(all.get(4 + n..)?, &files).moving(moved);
-    let facts = (
+    let begun = (
         Assumed::dec(&mut r),
         FnTypeSeeds::dec(&mut r),
         Families::dec(&mut r),
     );
+    let end = (Codec::dec(&mut r), Codec::dec(&mut r));
+    let facts = Facts { begun, end };
     r.done().then_some(facts)
 }
 
 /// The facts to start with, of the kinds asked for.
 pub(crate) fn load() -> Option<Facts> {
-    let (a, s, v) = read()?;
-    Some((
+    let Facts { begun, end } = read()?;
+    let (a, s, v) = begun;
+    let begun = (
         a.only(&wants),
         if wants("throws") {
             s
@@ -170,5 +195,6 @@ pub(crate) fn load() -> Option<Facts> {
         } else {
             Default::default()
         },
-    ))
+    );
+    Some(Facts { begun, end })
 }

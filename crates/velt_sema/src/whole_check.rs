@@ -193,7 +193,8 @@ fn check_renaming(
         return ((None, vec![]), Default::default());
     }
     // What a round found it needed once it was too late to demand or check it.
-    let assumed = std::cell::RefCell::new(start_facts::load().map(|f| f.0).unwrap_or_default());
+    let assumed =
+        std::cell::RefCell::new(start_facts::load().map(|f| f.begun.0).unwrap_or_default());
     // A check by units with std as a check of its own (`units::stage2`): the stage the next
     // round checks, and std's frozen unit the app's rounds start from.
     let stage = std::cell::Cell::new(units::Stage::Both);

@@ -1,57 +1,116 @@
 #!/usr/bin/env python3
-"""edit1.py <compiler> <program> <edits> [seed]: checks <program>, keeps what its last round began with, then for each
-of <edits> removals of a line, a statement or a brace block compares a cold check of the edited program with one
-that starts from the kept facts: the messages and the lowered code. One line of result per edit."""
-import hashlib, os, random, re, subprocess, sys, tempfile, shutil
-comp, prog, n = sys.argv[1], os.path.abspath(sys.argv[2]), int(sys.argv[3])
-W = '/home/user/w'
-env = dict(os.environ, VELT_HOME=f'{W}/run/home-{comp}', VELT_STD=f'{W}/warm/std', VELT_BUILD_CACHE='off', VELT_THREADS='1', VELT_SEMA_TIMINGS='1')
+"""Compares checks that start from kept facts (velt_sema `start_facts`) with cold ones (#7066).
+
+    start_facts.py <velt> <program> <edits> [--remove | --rename] [--any] [--seed s]
+
+Checks <program> and keeps what its last round began with, then for each of <edits> edits compares
+a cold check of the edited program with one that starts from the kept facts: the messages and the
+lowered code. One line per edit: same or DIFF, the exit codes, the rounds and the times of both.
+--rename (default): a comment line put in, or a plain text changed, after which the facts stand.
+--remove: a line, a statement or a block taken out, after which the check has to start cold; with
+--any it starts from the facts all the same (`VELT_START_ANY`), to see what that breaks.
+`VELT_STD` and `VELT_HOME` are taken from the environment.
+"""
+import argparse, hashlib, os, random, re, subprocess, tempfile
+
+a = argparse.ArgumentParser()
+a.add_argument("velt"); a.add_argument("program"); a.add_argument("edits", type=int)
+a.add_argument("--remove", action="store_true"); a.add_argument("--rename", action="store_true")
+a.add_argument("--any", action="store_true"); a.add_argument("--seed", default="")
+o = a.parse_args()
+prog = os.path.abspath(o.program)
+env = dict(os.environ, VELT_BUILD_CACHE="off", VELT_THREADS="1", VELT_SEMA_TIMINGS="1")
+if o.any:
+    env["VELT_START_ANY"] = "1"
+
+
 def check(path, **more):
-    e = dict(env, **more)
     try:
-        p = subprocess.run([f'{W}/{comp}/velt', 'build', '--emit', 'vir', path], env=e, capture_output=True, timeout=120)
+        p = subprocess.run([o.velt, "build", "--emit", "vir", path], env=dict(env, **more),
+                           capture_output=True, timeout=300)
     except subprocess.TimeoutExpired:
-        return ('timeout', '', '', 0, 0.0)
-    err = p.stderr.decode(errors='replace')
-    says = '\n'.join(l for l in err.split('\n') if not l.startswith('velt-sema'))
-    rounds = sum(int(m) for m in re.findall(r'^velt-sema:   round: .*x(\d+)$', err, re.M))
-    ms = re.findall(r'^velt-sema:   check +([\d.]+) ms +x', err, re.M)
-    return (p.returncode, says, hashlib.sha1(p.stdout).hexdigest(), rounds, float(ms[-1]) if ms else 0.0)
-src = open(prog, encoding='utf-8').read()
-lines = src.split('\n')
-rnd = random.Random(f'{os.path.basename(prog)}{sys.argv[4] if len(sys.argv) > 4 else ""}')
-def edits():
-    idx = [i for i, l in enumerate(lines) if l.strip() and not l.strip().startswith(('//', '}', '*', '/*'))]
+        return ("timeout", "", "", 0, 0.0)
+    err = p.stderr.decode(errors="replace")
+    says = "\n".join(l for l in err.split("\n") if not l.startswith("velt-sema"))
+    rounds = sum(int(m) for m in re.findall(r"^velt-sema:   round: .*x(\d+)$", err, re.M))
+    ms = re.findall(r"^velt-sema:   check +([\d.]+) ms +x", err, re.M)
+    # A generated module is numbered by how many times the check asked for one, which is fewer from
+    # kept facts: the same module under another name. To mend where they are named.
+    code = re.sub(rb"generated/\d+\.velt", b"generated/N.velt", p.stdout)
+    code = re.sub(rb"P\d+_\d+N\d+____gen__r\d+__", b"GEN__", code)
+    code = re.sub(rb"__gen_r\d+_", b"__gen_r_", code)
+    return (p.returncode, says, hashlib.sha1(code).hexdigest(), rounds, float(ms[-1]) if ms else 0.0)
+
+
+src = open(prog, encoding="utf-8").read()
+lines = src.split("\n")
+rnd = random.Random(os.path.basename(prog) + o.seed)
+
+
+def indent(l):
+    return len(l) - len(l.lstrip())
+
+
+def removed():
+    idx = [i for i, l in enumerate(lines) if l.strip() and not l.strip().startswith(("//", "}", "*", "/*"))]
     rnd.shuffle(idx)
     for i in idx:
-        l = lines[i]
         j = i
-        if l.rstrip().endswith(('{', '(', '[')):      # the whole block
-            ind = len(l) - len(l.lstrip())
-            j = next((k for k in range(i + 1, len(lines)) if lines[k].strip() and len(lines[k]) - len(lines[k].lstrip()) <= ind), None)
-            if j is None: continue
-        yield i, j, lines[:i] + lines[j + 1:]
-d = os.path.dirname(prog)
-f = tempfile.NamedTemporaryFile(mode='w', dir=d, prefix='.warm_', suffix='.velt', delete=False, encoding='utf-8'); f.close()
-facts = f.name + '.facts'
-name = os.path.relpath(prog, f'{W}/warm')
+        if lines[i].rstrip().endswith(("{", "(", "[")):
+            below = (k for k in range(i + 1, len(lines)) if lines[k].strip() and indent(lines[k]) <= indent(lines[i]))
+            j = next(below, None)
+            if j is None:
+                continue
+        yield f"-{i + 1}..{j + 1}", "\n".join(lines[:i] + lines[j + 1:])
+
+
+def renamed():
+    texts = [m for m in re.finditer(r'"([A-Za-z,.!]+(?: [A-Za-z,.!]+)+)"', src)]
+    for n in range(10 ** 6):
+        if texts and n % 2 == 0:
+            m = rnd.choice(texts)
+            new = " ".join(rnd.choice(["quite", "another", "text", "than", "before"]) + rnd.choice("abcxyz") for _ in range(rnd.randint(2, 5)))
+            yield f"text@{src.count(chr(10), 0, m.start()) + 1}", src[:m.start(1)] + new + src[m.end(1):]
+        else:
+            at = [i for i, l in enumerate(lines) if not l.strip() or l.rstrip().endswith(("{", "}", ";"))]
+            i = rnd.choice(at) if at else 0
+            # Not inside a template literal: its text would change.
+            if "\n".join(lines[:i + 1]).count("`") % 2:
+                continue
+            yield f"line@{i + 1}", "\n".join(lines[:i + 1] + ["// a line more " + "x" * rnd.randint(0, 40)] * rnd.randint(1, 3) + lines[i + 1:])
+
+
+f = tempfile.NamedTemporaryFile(dir=os.path.dirname(prog), prefix=".start_", suffix=".velt", delete=False)
+f.close()
+facts = f.name + ".facts"
+
+
+def write(text):
+    with open(f.name, "w", encoding="utf-8") as out:
+        out.write(text)
+
+
+def show(what, cold, warm):
+    r = "same" if warm[:3] == cold[:3] else "DIFF-says" if warm[:2] != cold[:2] else "DIFF-code"
+    print(f"{r} {o.program} {what} exit {cold[0]} {warm[0]} rounds {cold[3]} {warm[3]} ms {cold[4]:.0f} {warm[4]:.0f}", flush=True)
+
+
 try:
-    open(f.name, 'w', encoding='utf-8').write(src)
+    write(src)
     first = check(f.name, VELT_START_SAVE=facts)
-    same = check(f.name, VELT_START_FROM=facts) if os.path.exists(facts) else first
-    r = 'same' if same[:3] == first[:3] else 'DIFF'
-    print(f'{r} {name} unchanged exit {first[0]} rounds {first[3]} {same[3]} ms {first[4]:.0f} {same[4]:.0f}', flush=True)
-    done = 0
     if os.path.exists(facts):
-        for i, j, text in edits():
-            if done == n: break
-            open(f.name, 'w', encoding='utf-8').write('\n'.join(text))
+        show("unchanged", first, check(f.name, VELT_START_FROM=facts))
+        done = 0
+        for what, text in (removed() if o.remove else renamed()):
+            if done == o.edits:
+                break
+            write(text)
             cold = check(f.name)
-            if cold[0] != 0 and re.search(r'expected|unexpected|parse', cold[1][:400]): continue
-            warm = check(f.name, VELT_START_FROM=facts)
+            if cold[0] != 0 and re.search(r"expected|unexpected", cold[1][:400]):
+                continue
+            show(what, cold, check(f.name, VELT_START_FROM=facts))
             done += 1
-            r = 'same' if warm[:3] == cold[:3] else ('DIFF-says' if warm[:2] != cold[:2] else 'DIFF-code')
-            print(f'{r} {name} -{i+1}..{j+1} exit {cold[0]} {warm[0]} rounds {cold[3]} {warm[3]} ms {cold[4]:.0f} {warm[4]:.0f}', flush=True)
 finally:
     os.unlink(f.name)
-    if os.path.exists(facts): os.unlink(facts)
+    if os.path.exists(facts):
+        os.unlink(facts)

@@ -95,9 +95,10 @@ fn run_from<'m>(
     // Unions of interfaces made views of (`union_views`): their uses are checked again with
     // arms for the view.
     let mut views = first_views(off);
-    if let Some((_, s, v)) = (!off).then(crate::start_facts::load).flatten() {
-        (seeds, views) = (s, v);
-    }
+    let kept_end = (!off).then(crate::start_facts::load).flatten().map(|f| {
+        (_, seeds, views) = f.begun;
+        f.end
+    });
     // What was given up last, which a check with strict `catch`es starts from: each step only ever
     // gives up more, so the rounds end.
     let mut given_up = (seeds.clone(), views.clone());
@@ -112,9 +113,10 @@ fn run_from<'m>(
     let mut before_kept = None;
     // Why the errors of calls through `any` were not followed everywhere any more, and the first
     // `catch` that takes one (`throws::any_missed`).
-    let mut missed = None;
-    // Where the inference hit its limit with the errors of proxies' traps, which are off since.
-    let mut at_limit = None;
+    let (mut missed, mut at_limit) = (None, None);
+    if let Some(end) = kept_end {
+        (missed, at_limit) = end;
+    }
     // What the first round started with, and the errors it reported, until they are looked at.
     let start = assumed.borrow().clone();
     let mut early = None;
@@ -475,6 +477,7 @@ fn run_from<'m>(
         }
         break generated;
     };
+    crate::start_facts::note_end(&missed, &at_limit);
     let missed = missed.and_then(|m| cx.still_missed(m));
     // Before the search below, which takes the `catch` clauses.
     let missed = missed.or_else(|| cx.ending_warning());

@@ -17,11 +17,13 @@ use crate::hir::{DefId, TyId, TyKind};
 
 /// Why a check that followed the errors of calls through `any` was given up, and the first `catch`
 /// of the program's own that takes one.
+#[derive(Clone)]
 pub(crate) struct Missed {
     catch: Option<Span>,
     cause: Cause,
 }
 
+#[derive(Clone)]
 enum Cause {
     /// A function (what to call it and where) whose `throws` leaves out what a call through `any` throws.
     Clause {
@@ -34,6 +36,17 @@ enum Cause {
     Converted { allowed: String },
     /// The check that follows the errors reports this.
     Error { message: String, at: Span },
+}
+
+crate::units::codec::structs! {
+    Missed { catch, cause }
+}
+crate::units::codec::enums! {
+    @fielded Cause {
+        0 => Clause { name, at, allowed },
+        1 => Converted { allowed },
+        2 => Error { message, at },
+    }
 }
 
 /// A `catch` clause of the program's own code.
