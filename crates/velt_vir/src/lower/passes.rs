@@ -350,15 +350,11 @@ fn lower_passes<'h>(
             }
         }
         if next == counted && seeded && cx.seed_outlived(&next) {
+            again(
+                pass,
+                "without the seed: a lock or the proxies may follow it",
+            );
             return lower_passes(hir, &boxing::without_seed(opts), want, keep);
-        }
-        let mut start = None;
-        if next == counted && want == Want::Start {
-            start = cx.closed_from_nothing(&next);
-            if seeded && start.is_none() {
-                // The last build counted a type this program doesn't: its program is another.
-                return lower_passes(hir, &boxing::without_seed(opts), want, keep);
-            }
         }
         if opts.asked.is_some() && (next != counted || cx.sketches()) {
             let asked = record::stop().by_function();
@@ -462,7 +458,13 @@ fn lower_passes<'h>(
             let seed = match want {
                 Want::Program => None,
                 Want::Seed => Some(cx.seed(&next)),
-                Want::Start => start.map(|b| cx.start(&b)),
+                // None where the next build would have to go without.
+                Want::Start if cx.excludes_by_facts(&next) => None,
+                Want::Start => {
+                    let mut start = cx.start(&next);
+                    (start.started, start.for_build) = (seeded, true);
+                    Some(start)
+                }
             };
             let types_now = cx.types.clone();
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());

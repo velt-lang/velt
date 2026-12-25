@@ -487,10 +487,11 @@ pub fn lower_seeded(
 }
 
 /// [`lower_checked`] starting from the counted types of the program's last build
-/// (`LowerOptions::counted_seed`), and the program's own for the next one. For debug builds: a
-/// first pass that already counts what the program needs is the only one. When the seed counts a
-/// type the program gives no reason to count (`Cx::closed_from_nothing`), it is lowered from
-/// nothing; a program that would always be is given an empty seed.
+/// (`LowerOptions::counted_seed`), and the program's own for the next one. For debug builds: one
+/// pass when that build counted all the program needs. What it counted beyond that stays counted
+/// ([`CountedSeed::count`]), so the program may differ from the one a first build gives, in
+/// what it counts and never in what it does. An empty seed says that the next build is to start from
+/// nothing.
 pub fn lower_started(
     program: &hir::Program,
     opts: &LowerOptions,

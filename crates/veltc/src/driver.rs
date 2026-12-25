@@ -440,7 +440,7 @@ fn lower_checked(
         // Generic instances shared by shape: debug builds only, for now (shape-sharing.md).
         shapes: !opts.release,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
-        counted_seed: seed_in.as_ref().or(start.as_ref()),
+        counted_seed: seed_in.as_ref().or(start),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
@@ -491,7 +491,7 @@ fn lower_checked(
                     }
                     Some(hir) => match &last {
                         Some(last) => velt_vir::lower_started(hir, &lower_opts).map(|(p, seed)| {
-                            last.keep(&seed);
+                            last.keep(seed);
                             p
                         }),
                         None => velt_vir::lower_checked(hir, &lower_opts),

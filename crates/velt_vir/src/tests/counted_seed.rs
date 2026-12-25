@@ -35,7 +35,7 @@ function main() {
 ";
 
 /// The program (as text), its seed, and the passes its lowering took.
-fn lower(src: &str, seed: Option<&CountedSeed>) -> (String, CountedSeed, usize) {
+pub(super) fn lower(src: &str, seed: Option<&CountedSeed>) -> (String, CountedSeed, usize) {
     let hir = check_src(src);
     let opts = LowerOptions {
         counted_seed: seed,
@@ -156,7 +156,7 @@ function main() {
 ";
 
 /// [`WEAK_V1`] after an edit that drops the `WeakRef`: `read` is shared again.
-const WEAK_V2: &str = "class Config { n: number = 1; }
+pub(super) const WEAK_V2: &str = "class Config { n: number = 1; }
 function main() {
   const c = new Config();
   const lk = new RwLock(c);
@@ -166,12 +166,12 @@ function main() {
 
 /// Does the VIR text `v` take an `RwLock` exclusively: std's write (rw_write.velt), as the
 /// module or its prebuilt entry point?
-fn writes(v: &str) -> bool {
+pub(super) fn writes(v: &str) -> bool {
     v.contains("rwWrite") || v.contains("velt_hook_rw_write")
 }
 
 /// Does the VIR text `v` take an `RwLock` beside other readers (std's `rwRead`)?
-fn reads(v: &str) -> bool {
+pub(super) fn reads(v: &str) -> bool {
     v.contains("rwRead") || v.contains("velt_hook_rw_read")
 }
 

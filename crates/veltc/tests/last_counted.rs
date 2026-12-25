@@ -76,15 +76,9 @@ fn a_second_debug_build_lowers_the_program_once() {
     assert_eq!(printed, "1 1\n");
     assert!(first >= 2, "a first build finds the counted types: {first}");
     assert_eq!(run(dir, SHARED), ("1 1\n".into(), 1));
-    // An edit that counts less: the pass tells, and the program is lowered as a first build's.
-    let (printed, passes) = run(dir, ALONE);
-    assert_eq!(printed, "2\n");
-    assert!(passes >= 2, "Node is no longer counted: {passes}");
-    // And one that counts more: the first pass finds it.
-    let (printed, passes) = run(dir, SHARED);
-    assert_eq!(printed, "1 1\n");
-    assert!(passes >= 2, "Node is counted: {passes}");
-    assert_eq!(run(dir, SHARED).1, 1);
+    // Edits that share nothing new: what the version before counted stays counted.
+    assert_eq!(run(dir, ALONE), ("2\n".into(), 1));
+    assert_eq!(run(dir, SHARED), ("1 1\n".into(), 1));
 }
 
 #[test]
@@ -126,4 +120,89 @@ fn a_second_build_of_a_server_lowers_it_once() {
     };
     assert!(passes() >= 2, "a first build finds the counted types");
     assert_eq!(passes(), 1);
+}
+
+/// How many classes the program of [`edited`] has.
+const CLASSES: usize = 12;
+
+/// A program in which each class of `shared` is shared by a closure, and one in three by an interface
+/// value too; the others are used in place. `Ring` always is, so that every step has std's cycle
+/// collector: an edit that takes the last use of it leaves about 70 KB that a first build doesn't
+/// have, whatever the program's size (dev-warm-front-end.md), and [`a_chain_of_edits_prints_what_first_builds_print`]
+/// asks about the program's own code. `step` is printed.
+fn edited(shared: &[bool], step: usize) -> String {
+    let mut src = String::from(
+        "interface Shape { area(): number; next: Shape | null; }
+class Ring implements Shape { next: Shape | null = null; area(): number { return 1; } }\n",
+    );
+    let mut calls = String::from(
+        "const ring = new Ring(); const same: Shape = ring; ring.next = same;
+total += ring.next?.area() ?? 0; ring.next = null;\n",
+    );
+    for (i, &shared) in shared.iter().enumerate() {
+        src += &format!(
+            "class C{i} implements Shape {{ n: number = {i}; next: Shape | null = null; list: number[] = [{i}];
+  area(): number {{ return this.n + this.list.length; }} }}\n"
+        );
+        calls += &format!("const c{i} = new C{i}();\n");
+        calls += &match shared {
+            true if i % 3 == 0 => format!(
+                "const d{i} = c{i}; const f{i} = () => {{ d{i}.n += 1; }}; f{i}(); c{i}.next = d{i};
+const s{i}: Shape = d{i}; total += s{i}.area() + (s{i}.next?.area() ?? 0); c{i}.next = null;\n"
+            ),
+            true => format!(
+                "const d{i} = c{i}; const f{i} = () => {{ d{i}.n += 1; }}; f{i}(); total += c{i}.area();\n"
+            ),
+            false => format!("c{i}.n += 2; total += c{i}.area();\n"),
+        };
+    }
+    format!("{src}let total = 0;\n{calls}console.log({step}, total);\n")
+}
+
+/// Sixty edits, each of which shares a class or no longer does: every build prints what a first
+/// build of the same program prints, and its executable stays near that one's size. (The bound is this
+/// program's: see [`edited`].)
+#[test]
+fn a_chain_of_edits_prints_what_first_builds_print() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let build = |file: &Path, src: &str| {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, src).unwrap();
+        let exe = file.with_extension("exe");
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("build")
+            .arg(file)
+            .arg("-o")
+            .arg(&exe)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env("VELT_BUILD_STAMP", "off")
+            .env("VELT_LOWER_PROFILE", "1")
+            .output()
+            .unwrap();
+        let passes = lowerings(&out);
+        let ran = no_window::command(&exe).output().unwrap();
+        assert!(ran.status.success(), "{src}");
+        let size = std::fs::metadata(&exe).unwrap().len();
+        (String::from_utf8(ran.stdout).unwrap(), size, passes)
+    };
+    let mut shared = [false; CLASSES];
+    let mut once = 0;
+    for step in 0..60 {
+        // Each class in turn, in an order that mixes giving and taking away.
+        let i = step * 5 % CLASSES;
+        shared[i] = !shared[i];
+        let src = edited(&shared, step);
+        let (edit, first) = std::thread::scope(|s| {
+            let edit = s.spawn(|| build(&dir.join("app/main.velt"), &src));
+            // A program of its own for the cache.
+            let first = build(&dir.join(format!("first{step}/main.velt")), &src);
+            (edit.join().unwrap(), first)
+        });
+        assert_eq!(edit.0, first.0, "step {step}:\n{src}");
+        let (size, least) = (edit.1, first.1);
+        assert!(size * 100 <= least * 105, "step {step}: {size} for {least}");
+        once += usize::from(edit.2 == 1);
+    }
+    assert!(once >= 30, "{once} of 60 builds lowered the program once");
 }

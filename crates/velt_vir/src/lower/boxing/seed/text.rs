@@ -6,9 +6,11 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use velt_common::std_hooks::HookSet;
 use velt_sema::hir::Nothing;
 
-use super::{CountedSeed, Made, FLAG_COUNT};
+use super::traced::{KeyName, TracedSeed};
+use super::{CountedSeed, Made, ProxySeed, FLAG_COUNT};
 
 /// Can `name` stand on a line?
 fn one_line(name: &str) -> bool {
@@ -16,8 +18,7 @@ fn one_line(name: &str) -> bool {
 }
 
 impl CountedSeed {
-    /// The seed as text ([`CountedSeed::from_text`]): what `Cx::with_seed` reads of it, but the
-    /// types that may hold a proxy, which a program that makes one finds again.
+    /// The seed as text ([`CountedSeed::from_text`]): what `Cx::with_seed` reads of it.
     pub fn to_text(&self) -> String {
         // Every field, so that a new one cannot be forgotten here.
         let CountedSeed {
@@ -30,13 +31,16 @@ impl CountedSeed {
             any_call_keys,
             any_write_keys,
             iface_tables,
-            proxies: _,
+            proxies,
             no_await_steps,
-            unseeded_types: _,
-            unseeded_defs: _,
-            unseeded_flags: _,
+            unseeded_types,
+            unseeded_defs,
+            unseeded_flags,
             known: _,
             shapes: _,
+            traced,
+            for_build: _,
+            started: _,
         } = self;
         let mut out = String::new();
         let mut set = |kind: char, names: &BTreeSet<String>| {
@@ -49,9 +53,25 @@ impl CountedSeed {
         defs.iter().for_each(|s| set('d', s));
         set('c', any_call_keys);
         set('w', any_write_keys);
+        unseeded_types.iter().for_each(|s| set('u', s));
+        unseeded_defs.iter().for_each(|s| set('v', s));
+        if let Some(ProxySeed {
+            anywhere,
+            roots,
+            types,
+            traced,
+            hooks,
+        }) = proxies
+        {
+            set('r', roots);
+            set('x', types);
+            set('y', traced);
+            let words = hooks.words().iter().map(|w| format!(" {w:x}"));
+            let _ = writeln!(out, "h{}{}", *anywhere as u8, words.collect::<String>());
+        }
         for (name, (what, parts)) in made {
             let class = match what {
-                Made::Class(class) => class.as_str(),
+                Made::Class(name) | Made::Iface(name) => name.as_str(),
                 _ => "",
             };
             if ![name, class]
@@ -63,6 +83,7 @@ impl CountedSeed {
             }
             let _ = match what {
                 Made::Class(class) => writeln!(out, "m{name}\nC{class}"),
+                Made::Iface(iface) => writeln!(out, "m{name}\nD{iface}"),
                 Made::Array => writeln!(out, "m{name}\nA"),
                 Made::Option(Nothing::Null) => writeln!(out, "m{name}\nN"),
                 Made::Option(Nothing::Undefined) => writeln!(out, "m{name}\nU"),
@@ -78,9 +99,17 @@ impl CountedSeed {
                 let _ = writeln!(out, "i{index}\nI{iface}\nJ{ty}");
             }
         }
-        let bits = flags
-            .iter()
-            .chain([any_walked, collections_run_code, no_await_steps]);
+        if let Some(traced) = traced {
+            traced_to_text(traced, &mut out);
+        }
+        let weak_object = unseeded_flags.contains(&true);
+        let more = [
+            any_walked,
+            collections_run_code,
+            &weak_object,
+            no_await_steps,
+        ];
+        let bits = flags.iter().chain(more);
         let bits: String = bits.map(|&f| if f { '1' } else { '0' }).collect();
         let _ = writeln!(out, "f{bits}");
         out
@@ -108,10 +137,31 @@ impl CountedSeed {
                 }
                 "c" => set = Some(&mut seed.any_call_keys),
                 "w" => set = Some(&mut seed.any_write_keys),
+                "u" => {
+                    seed.unseeded_types.push(BTreeSet::new());
+                    set = seed.unseeded_types.last_mut();
+                }
+                "v" => {
+                    seed.unseeded_defs.push(BTreeSet::new());
+                    set = seed.unseeded_defs.last_mut();
+                }
+                "r" => set = Some(&mut seed.proxies.get_or_insert_default().roots),
+                "x" => set = Some(&mut seed.proxies.get_or_insert_default().types),
+                "y" => set = Some(&mut seed.proxies.get_or_insert_default().traced),
+                "h" => {
+                    let (anywhere, words) = rest.split_at_checked(1)?;
+                    let words = words.split_whitespace();
+                    let words = words.map(|w| u64::from_str_radix(w, 16).ok());
+                    let hooks = HookSet::from_words(words.collect::<Option<Vec<u64>>>()?)?;
+                    set = None;
+                    let proxies = seed.proxies.get_or_insert_default();
+                    (proxies.hooks, proxies.anywhere) = (hooks, anywhere == "1");
+                }
                 "m" => made = Some(rest.to_string()),
-                "C" | "A" | "N" | "U" | "B" | "T" => {
+                "C" | "D" | "A" | "N" | "U" | "B" | "T" => {
                     let what = match kind {
                         "C" => Made::Class(rest.to_string()),
+                        "D" => Made::Iface(rest.to_string()),
                         "A" => Made::Array,
                         "N" => Made::Option(Nothing::Null),
                         "U" => Made::Option(Nothing::Undefined),
@@ -124,15 +174,20 @@ impl CountedSeed {
                 "i" => (seed.iface_tables).push((String::new(), rest.parse().ok()?, String::new())),
                 "I" => seed.iface_tables.last_mut()?.0 = rest.to_string(),
                 "J" => seed.iface_tables.last_mut()?.2 = rest.to_string(),
+                "E" | "G" | "a" | "b" | "l" | "n" | "q" | "g" | "j" | "z" => {
+                    traced_line(seed.traced.get_or_insert_default(), kind, rest)?;
+                }
                 "f" => {
                     let mut bits: Vec<bool> = rest.chars().map(|c| c == '1').collect();
-                    if bits.len() != FLAG_COUNT + 3 {
+                    if bits.len() != FLAG_COUNT + 4 {
                         return None;
                     }
                     seed.no_await_steps = bits.pop()?;
+                    seed.unseeded_flags = vec![bits.pop()?];
                     seed.collections_run_code = bits.pop()?;
                     seed.any_walked = bits.pop()?;
                     seed.flags = bits;
+                    seed.for_build = true;
                     return Some(seed);
                 }
                 _ => return None,
@@ -140,4 +195,62 @@ impl CountedSeed {
         }
         None
     }
+}
+
+/// One name to a line, as the rest of the seed. A line `z` first: there may be nothing to trace.
+fn traced_to_text(seed: &TracedSeed, out: &mut String) {
+    let mut line = |kind: char, name: &str| {
+        // One that can't stand on a line makes its closure or type unknown, not another.
+        let _ = writeln!(out, "{kind}{}", if one_line(name) { name } else { "" });
+    };
+    line('z', "");
+    for (key, closures) in &seed.envs {
+        match key {
+            KeyName::Fixed(params, ret, throws, rest) => {
+                line('E', if *rest { "1" } else { "0" });
+                params.iter().for_each(|p| line('a', p));
+                line('b', ret);
+                line('l', throws);
+            }
+            KeyName::Generic(iface) => line('G', iface),
+        }
+        for (def, targs) in closures {
+            line('n', def);
+            targs.iter().for_each(|t| line('q', t));
+        }
+    }
+    for (class, holds) in &seed.frames {
+        line('g', class);
+        holds.iter().for_each(|t| line('j', t));
+    }
+}
+
+/// Reads a line of [`traced_to_text`]; `None` where it can't stand.
+fn traced_line(seed: &mut TracedSeed, kind: &str, rest: &str) -> Option<()> {
+    let name = rest.to_string();
+    let TracedSeed { envs, frames } = seed;
+    match kind {
+        "z" => {}
+        "E" => {
+            let key = KeyName::Fixed(vec![], String::new(), String::new(), rest == "1");
+            envs.push((key, vec![]));
+        }
+        "G" => envs.push((KeyName::Generic(name), vec![])),
+        "a" | "b" | "l" => {
+            let KeyName::Fixed(params, ret, throws, _) = &mut envs.last_mut()?.0 else {
+                return None;
+            };
+            match kind {
+                "a" => params.push(name),
+                "b" => *ret = name,
+                _ => *throws = name,
+            }
+        }
+        "n" => envs.last_mut()?.1.push((name, vec![])),
+        "q" => (envs.last_mut()?.1.last_mut()?.1).push(name),
+        "g" => frames.push((name, vec![])),
+        "j" => frames.last_mut()?.1.push(name),
+        _ => return None,
+    }
+    Some(())
 }
