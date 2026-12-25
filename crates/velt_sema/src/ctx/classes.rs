@@ -17,6 +17,36 @@ pub(crate) struct AdtDefs {
 pub(crate) type ClassesBelow = std::rc::Rc<[(DefId, DefId)]>;
 
 impl Ctx<'_> {
+    /// The definitions after those of std's unit, in a check by units; otherwise every one, std's
+    /// too.
+    pub(crate) fn defs_past_std_unit(&self) -> impl Iterator<Item = DefId> {
+        let first = match self.units_stage {
+            crate::units::Stage::App => self.unit_base,
+            _ => 0,
+        };
+        (first..self.info.len() as u32).map(DefId)
+    }
+
+    /// The classes that declare a method `name` themselves, in definition order. `of_unit`: those
+    /// of std's unit, as its summary lists them (`units::Summaries`), taken in a check by units
+    /// instead of reading each of the unit's definitions, which decodes it.
+    pub(crate) fn classes_declaring(&self, name: &str, of_unit: Option<&[DefId]>) -> Vec<DefId> {
+        let declares = |&d: &DefId| {
+            self.adt(d)
+                .is_some_and(|a| a.kind == AdtKind::Class && a.methods.contains_key(name))
+        };
+        let by_units = self.units_stage == crate::units::Stage::App;
+        match of_unit.filter(|_| by_units) {
+            Some(of_unit) => (of_unit.iter().copied())
+                .chain(self.defs_past_std_unit().filter(declares))
+                .collect(),
+            None => (0..self.info.len() as u32)
+                .map(DefId)
+                .filter(declares)
+                .collect(),
+        }
+    }
+
     /// The defs that are object types, by [`AdtDefs`] (made up to date first). Called again while
     /// a list it gave is still read (a search for subclasses asking whether a class has any), it
     /// gives the same list: no def can be made while the context is borrowed to read it.

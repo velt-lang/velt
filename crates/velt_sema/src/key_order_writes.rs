@@ -50,13 +50,18 @@ pub(crate) fn note_dynamic_writes(cx: &mut Ctx) {
 
 /// The types [`note_dynamic_writes`] notes.
 pub(crate) fn dynamic_orders(cx: &mut Ctx) -> Vec<DefId> {
+    // Of std's unit, the types of the modules the program loads (reading another decodes it).
+    crate::body::lazy_std::prepare_walk(cx);
     let dynamic = dynamic_writes(cx);
     // Every type with such a field: the flow says which are held as a dynamic value, also within
     // another object or as what a function gives. It walks the program's bodies, so it is only
     // asked of those a type converted to `any` leads to.
     let mut held = match dynamic.is_empty() {
         true => vec![],
-        false => written(cx, (0..cx.info.len() as u32).map(DefId), &dynamic),
+        false => {
+            let types = crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT);
+            written(cx, types.into_iter().map(|i| DefId(i as u32)), &dynamic)
+        }
     };
     if !held.is_empty() {
         let converted = crate::any_iface_sites::held_types(cx);

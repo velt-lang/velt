@@ -19,7 +19,7 @@ use crate::any_iface_sites::{held_types, std_def};
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{self, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{self, Callee, Def, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::object_copies::{holders::Holders, holds_by};
 use crate::visit_ref as visit;
 
@@ -149,9 +149,10 @@ impl Ctx<'_> {
         let mut known = Holders::default();
         with.retain(|&t| known.holds(self, t, &mut is));
         let with = &with[..];
-        for (i, d) in self.defs.iter().enumerate() {
-            match d {
-                _ if std_def(self, DefId(i as u32)) => {}
+        // None of std's unit: reading a definition of it decodes it.
+        for d in self.defs_past_std_unit() {
+            match self.defs.get(d.0 as usize).and_then(|d| d.as_ref()) {
+                _ if std_def(self, d) => {}
                 Some(Def::Fn(f)) => {
                     visit::exprs(&f.body.block, &mut |e| self.list_site(e, with, &mut out));
                 }
@@ -161,9 +162,9 @@ impl Ctx<'_> {
                 _ => {}
             }
         }
-        for (i, info) in self.info.iter().enumerate() {
-            match info {
-                _ if std_def(self, DefId(i as u32)) => {}
+        for d in self.defs_past_std_unit() {
+            match &self.info[d.0 as usize] {
+                _ if std_def(self, d) => {}
                 DefInfo::Global(g) => {
                     if let Some(init) = &g.init {
                         visit::exprs_in(init, &mut |e| self.list_site(e, with, &mut out));
