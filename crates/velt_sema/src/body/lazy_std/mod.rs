@@ -732,7 +732,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, check_only, modules, subclasses, user_record, own_record, generic_any,
+        on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, own_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
