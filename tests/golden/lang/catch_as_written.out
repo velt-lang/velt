@@ -1,0 +1,16 @@
+size: Cannot read properties of null (reading 'size')
+size: Cannot read properties of undefined (reading 'w')
+6 0 0
+long text of forty characters or more: PART no name!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! 59 7
+skipped true
+skipped true
+skipped true
+skipped true
+b none none
+TypeError: Cannot read properties of null (reading 'b') 3 3.0 type
+Loaded { value: 3, problem: 'none' } Loaded { value: -1, problem: 'TypeError' }
+wrapped: Cannot read properties of null (reading 'b') in
+x failed: Cannot read properties of null (reading 'name')
+type Cannot read properties of null (reading 'size') inside Cannot read properties of null (reading 'f'). fine.
+thrown again: a.f is not a function fine
+goes on

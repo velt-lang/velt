@@ -1,0 +1,15 @@
+// Where `protected` can't be written.
+interface I {
+  protected x: number;
+}
+struct S {
+  protected y: i64;
+}
+class P {
+  protected #z = 1;
+  protected f(x: string): string;
+  f(x: number): number;
+  f(x: any): any {
+    return x;
+  }
+}

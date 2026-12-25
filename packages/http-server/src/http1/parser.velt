@@ -123,6 +123,14 @@ export class Parser {
     }
   }
 
+  /// Leaves the buffer to a head that is still read by a function of the program: what follows goes on in a new
+  /// one.
+  leaveBuffer() {
+    if (this.buf.length > 0) {
+      this.moveOut(0);
+    }
+  }
+
   /// Room for `n` more bytes while the request being answered holds the buffer: its head stays
   /// where it is (its `Head` keeps the buffer), and what is left to parse moves to a new one.
   private moveOut(n: i64) {

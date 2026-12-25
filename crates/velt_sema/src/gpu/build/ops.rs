@@ -3,9 +3,10 @@
 use velt_common::{Diagnostic, Span};
 
 use super::constant::plain_op;
+use super::sign::Sign;
 use super::{Builder, Val, R};
 use crate::gpu::fold::{self, Folded, NoValue};
-use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, TextureOp, Ty, UnOp};
+use crate::gpu::ir::{BinOp, Builtin, Expr, Lit, Packed, TextureOp, Ty, UnOp};
 use crate::hir;
 
 impl Builder<'_, '_> {
@@ -92,6 +93,11 @@ impl Builder<'_, '_> {
         if op == BinOp::Rem && a.ty == Ty::I32 {
             return match folded {
                 Some(Ok(f)) => self.lit(f.value, span),
+                _ if self.is_from_0(&a.e) && self.is_from_0(&b.e) && b.known.is_some() => Ok(Val {
+                    e: Expr::Binary(op, Box::new(a.e), Box::new(b.e)),
+                    ty,
+                    known: None,
+                }),
                 _ => Ok(self.signed_rest(a, b)),
             };
         }
@@ -110,6 +116,11 @@ impl Builder<'_, '_> {
                 known: None,
             }),
         }
+    }
+
+    /// Is `e`, a whole number, known not to be below 0?
+    fn is_from_0(&self, e: &Expr) -> bool {
+        self.sign(e) != Sign::Any || self.most(e).is_some()
     }
 
     /// `a % b` with a sign, as `a - b * (a / b)`: some graphics cards give another number for `%`
@@ -200,6 +211,9 @@ impl Builder<'_, '_> {
             Expr::Builtin(f, xs) => match f {
                 Builtin::Equal | Builtin::Any | Builtin::All => Ty::Bool,
                 Builtin::Dot | Builtin::Length | Builtin::Distance => Ty::F32,
+                Builtin::Pack(_) => Ty::U32,
+                Builtin::Unpack(Packed::Unorm8 | Packed::Snorm8) => Ty::Vec(4),
+                Builtin::Unpack(_) => Ty::Vec(2),
                 // `mix(a, b, t)` and `max(a, b)` give what they take.
                 _ => self.expr_ty(&xs[0]),
             },
@@ -227,6 +241,7 @@ impl Builder<'_, '_> {
                 (_, n) => Ty::Vec(*n),
             },
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
+            Expr::AtomicAdd(b, _) => self.program.buffers[b],
         }
     }
 

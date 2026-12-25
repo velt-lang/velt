@@ -205,6 +205,24 @@ pub(crate) enum Builtin {
     Tan,
     Tanh,
     Trunc,
+    /// `[x, low, high]`, where `low` isn't known to be above `high`.
+    Clamp,
+    Mix,
+    /// `[low, high, x]`.
+    Smoothstep,
+    Fract,
+    /// `[edge, x]`.
+    Step,
+    Exp2,
+    /// Of an `x` above 0.
+    InverseSqrt,
+    /// A half to the even number.
+    RoundEven,
+    /// Of a `U32`.
+    ReverseBits,
+    /// Of a vector, a `U32`, and the other way.
+    Pack(Packed),
+    Unpack(Packed),
     // On vectors only.
     Cross,
     Distance,
@@ -214,14 +232,25 @@ pub(crate) enum Builtin {
     /// Is a part of a mask, or each, true? A `Bool`.
     Any,
     All,
-    Fract,
     Length,
-    Mix,
     Normalize,
     Reflect,
-    Step,
+    /// `[v, normal, eta]`, the last a number.
+    Refract,
     /// Of a matrix.
     Transpose,
+}
+
+/// Numbers of a vector in one `U32`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Packed {
+    /// Four from 0 to 1, or from -1 to 1.
+    Unorm8,
+    Snorm8,
+    /// Two of these, or of 16 bits as they are.
+    Unorm16,
+    Snorm16,
+    Float16,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -271,6 +300,9 @@ pub(crate) enum Expr {
     Field(Box<Expr>, StructId, u32),
     /// A call of a function that writes nothing.
     Call(FuncId, Vec<Expr>),
+    /// `[index, by]`: adds to an element that others add to at once, and is the number before. Only
+    /// the value of a [`StmtKind::Let`].
+    AtomicAdd(Buffer, Box<[Expr; 2]>),
 }
 
 impl Expr {
@@ -290,7 +322,7 @@ impl Expr {
             | Expr::Field(x, ..) => x.has_call(),
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
-            Expr::Nth(xs) => xs.iter().any(Expr::has_call),
+            Expr::Nth(xs) | Expr::AtomicAdd(_, xs) => xs.iter().any(Expr::has_call),
             Expr::Builtin(_, xs)
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
@@ -322,6 +354,7 @@ impl Expr {
         match self {
             Expr::Lit(_) | Expr::Const(_) => true,
             Expr::Var(_) | Expr::Len(_) | Expr::Call(..) | Expr::Texture(..) => false,
+            Expr::AtomicAdd(..) => false,
             Expr::Elem(a, x) => matches!(a, Array::Const(_)) && x.is_constant(),
             Expr::Unary(_, x)
             | Expr::Convert(_, x)
@@ -641,7 +674,7 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
             visit_expr(b, v);
         }
         Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
-        Expr::Nth(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+        Expr::Nth(xs) | Expr::AtomicAdd(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
         Expr::Builtin(_, xs)
         | Expr::Make(_, xs)
         | Expr::Vec(_, xs)

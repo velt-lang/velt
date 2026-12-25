@@ -186,7 +186,8 @@ impl FnCx<'_, '_> {
 
     /// The target of `p as Promise<B>` for a promise `p` that rejects with `E`: `Promise<B, E>`.
     /// TypeScript's promise has no error type, so `Promise<B>` written in a cast keeps `p`'s, as
-    /// an annotation does (`const q: Promise<B> = p`); any other target as it is.
+    /// an annotation does (`const q: Promise<B> = p`), and so does a generator type; any other
+    /// target as it is.
     pub(super) fn cast_keeps_rejections(&mut self, inner: &hir::Expr, target: TyId) -> TyId {
         // A union holding one promise type (`xs[0] as Promise<never>` for
         // `xs = [Promise.reject(e), 1]`, a `f64 | Promise<never, Error>`): that member, its
@@ -214,6 +215,18 @@ impl FnCx<'_, '_> {
                 if f == self.cx.ty.never && !self.cx.ty.is_bottom(e) =>
             {
                 self.cx.ty.promise_rejecting(b, e)
+            }
+            // A generator's error type is written nowhere either: `(a as Generator<T>) as
+            // Generator<T>` throws what the first does.
+            (TyKind::Adt(d, from), TyKind::Adt(c, to))
+                if d == c
+                    && self.cx.is_generator_class(*d)
+                    && to.get(1) == Some(&self.cx.ty.never)
+                    && from.get(1).is_some_and(|&e| !self.cx.ty.is_bottom(e)) =>
+            {
+                let (d, mut args) = (*d, to.clone());
+                args[1] = from[1];
+                self.cx.ty.intern(TyKind::Adt(d, args))
             }
             _ => target,
         }

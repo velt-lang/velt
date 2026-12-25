@@ -1,0 +1,133 @@
+// What a getter or a setter throws reaches the caller's `catch` where the object is read through
+// `any`, as a `Record`, or as its data type (#3926).
+class Box {
+  constructor(public n: number) {}
+  get x(): number {
+    if (this.n > 1) {
+      throw new RangeError(`getter ${this.n}`);
+    }
+    return this.n;
+  }
+  set x(v: number) {
+    throw new Error(`setter ${v}`);
+  }
+}
+
+function attempt(what: string, f: () => any): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, "caught", (e as Error).name, (e as Error).message);
+  } finally {
+    console.log("-");
+  }
+}
+
+const read = (b: any): number => b.x;
+const readKey = (b: any, k: string): any => b[k];
+
+function add(b: any): void {
+  b.x += 1;
+}
+
+const good: any = new Box(1);
+const bad: any = new Box(2);
+attempt("read", () => read(bad));
+attempt("read", () => read(good));
+attempt("key", () => readKey(bad, "x"));
+attempt("chain", () => bad?.x.toFixed(1));
+attempt("write", () => add(good));
+attempt("update", () => add(bad));
+attempt("pattern", () => {
+  const { x } = bad;
+  return x;
+});
+attempt("call", () => bad.x());
+attempt("map", () => [good, bad].map((b) => b.x));
+attempt("sort", () => [bad, good].sort((a, b) => a.x - b.x).length);
+attempt("Reflect", () => Reflect.get(bad, "x"));
+
+const own: any = {
+  a: 1,
+  get b(): string {
+    throw new RangeError("own");
+  },
+};
+attempt("spread", () => ({ ...own }));
+attempt("values", () => Object.values(own));
+attempt("entries", () => Object.entries(own));
+attempt("assign", () => Object.assign({}, own));
+attempt("keys", () => Object.keys(own).join());
+const record = own as Record<string, any>;
+attempt("record", () => record["b"]);
+attempt("record", () => record["a"]);
+
+// An object literal with accessors read as its data type.
+interface Ctx {
+  url: string;
+  request: { method: string };
+}
+
+function context(init: Partial<Ctx>): Ctx {
+  return {
+    url: init.url ?? "/",
+    get request() {
+      if (init.request) {
+        return init.request;
+      }
+      throw new Error("no request");
+    },
+  };
+}
+
+function key(c: Ctx): string {
+  try {
+    return c.request.method;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+const method = (c: Ctx): string => c.request.method;
+console.log(key(context({})), key(context({ request: { method: "GET" } })));
+attempt("data", () => method(context({})));
+attempt("data", () => method(context({ url: "/a", request: { method: "PUT" } })));
+attempt("copy", () => ({ ...context({}) }));
+attempt("pattern", () => {
+  const { url, request } = context({});
+  return url + request.method;
+});
+
+interface Named {
+  name: string;
+}
+
+const named: Named = {
+  get name() {
+    return "n";
+  },
+  set name(v: string) {
+    throw new TypeError(`no ${v}`);
+  },
+};
+const rename = (n: Named): void => {
+  n.name = "m";
+};
+attempt("data write", () => rename(named));
+
+async function later(b: any): Promise<number> {
+  await null;
+  return b.x;
+}
+
+await later(bad).catch((e: Error) => console.log("rejected", e.message));
+for (const b of [good, bad]) {
+  try {
+    if (b.x === 2) {
+      continue;
+    }
+    console.log("loop", b.x);
+  } catch {
+    console.log("loop caught");
+  }
+}

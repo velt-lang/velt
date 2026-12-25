@@ -1,0 +1,20 @@
+loop 1
+loop caught x
+1
+next caught x
+true
+delegate 0
+delegate 1
+delegate caught x
+delegate 0
+delegate 1
+delegate 2
+delegate 9
+argument 1
+argument caught x
+result 1
+result caught x
+field 1
+field caught x
+method 1
+method caught x

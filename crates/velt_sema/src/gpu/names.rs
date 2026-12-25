@@ -367,6 +367,10 @@ impl ir::Visit for Uses<'_> {
             Expr::Store(t, form, _) => self.items.push(Item::Store(*t, *form)),
             Expr::Const(c) | Expr::Elem(Array::Const(c), _) => self.items.push(Item::Const(*c)),
             Expr::Call(f, _) => self.items.push(Item::Func(*f)),
+            Expr::AtomicAdd(b, _) => {
+                self.written.push(*b);
+                self.buffer(*b);
+            }
             Expr::Len(b) => {
                 self.measured.push(*b);
                 self.buffer(*b);

@@ -11,7 +11,7 @@
 //! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
 //! is without views, down to the std modules it loads.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_common::Span;
@@ -19,7 +19,7 @@ use velt_common::Span;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
-use crate::object_copies::{holds_by, related};
+use crate::object_copies::{holders::Holders, related};
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -29,10 +29,29 @@ pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
 pub(crate) struct Views {
     /// The object types dynamic values are cast to (`FnCx::note_view_cast`).
     pub targets: Vec<TyId>,
+    /// The type of the value of each such cast (`c as unknown as Marked` of a `c: Ctx`) with the
+    /// type it is cast to; `None`: known only at run time. Only these make a view that adds a
+    /// field (`Ctx::cast_makes`).
+    pub casts_from: Vec<(Option<TyId>, TyId)>,
     /// The object types among the members of the unions dynamic values are cast to. A cast to a
     /// union tests its value first and copies the member: a pair is a view only where the program
     /// could tell the copy (`Ctx::member_pairs`).
     pub members: Vec<TyId>,
+    /// The object types dynamic values are given to without a cast (`const r: Row = o`, an
+    /// argument), each with the value's span: a view only where the program could tell the copy, and
+    /// does nothing with the object that a view can't (`Ctx::given_pairs`, #5908).
+    pub given: Vec<(TyId, Span)>,
+    /// The types that are the only reason for member slots (`FnCx::note_wider_fill`): one whose copy
+    /// the program could tell, and that can't be a view, is `stopped`, and the next round, with
+    /// `no_fills`, gives none for them, so that its conversion stops ([`Ctx::fills_stopped`]).
+    pub fills: Vec<TyId>,
+    pub stopped: bool,
+    pub no_fills: bool,
+    /// The program's own code deletes a key through an `any` (`delete a.k`).
+    pub deletes: bool,
+    /// The program writes, through an `any`, a key known only at run time, other than the index
+    /// of an array's element (`o.list[i] = v`, `FnCx::is_element_index`): it may be any field.
+    pub unknown_keys: bool,
     /// Those of `members` and the `targets` with fields of wider types that the program looks at
     /// as a whole (`Ctx::note_looked`), once its bodies are checked.
     pub looked: Vec<TyId>,
@@ -41,7 +60,8 @@ pub(crate) struct Views {
     /// reach such an element (`Ctx::element_pairs`).
     pub elements: Vec<TyId>,
     /// The type and the field's name, as in `writes`, of those writes
-    /// (`crate::element_flow::element_writes`).
+    /// (`crate::element_flow::element_writes`). One without a name also stands for a move of such
+    /// elements within their array.
     pub element_writes: Vec<(Option<TyId>, String)>,
     /// Where an element is converted as it is read, by the span of the value converted
     /// (`FnCx::note_element_cast`).
@@ -54,6 +74,21 @@ pub(crate) struct Views {
     pub expected: bool,
     /// A round before found that the program can't have views (`Ctx::views_changed`).
     pub refused: bool,
+    /// An object literal with getters or setters stands where an object type is expected, in a
+    /// program that makes no proxy (`body::expr::literal_iface`): it needs a view of its own
+    /// object. Reported as an error; the round after this one takes it (`Ctx::literal_views_asked`).
+    pub literals: bool,
+    /// Bodies are checked with such literals as views: the program counts as one that makes
+    /// proxies (`Assumed::literal_views`).
+    pub literals_taken: bool,
+    /// Those literals, by their own interfaces, with the types they are views at (`None`: one known
+    /// only per instantiation, or whose fields convert), and where they are converted.
+    pub literal_views: Vec<(DefId, Option<TyId>)>,
+    pub literal_casts: Vec<Span>,
+    /// The pairs of `literal_views`, by the literals' object types (`Ctx::pair_literal_views`).
+    pub literal_pairs: Vec<(TyId, TyId)>,
+    /// One of them is at a type known only per instantiation (`hir::ObjectViews::anywhere`).
+    pub literals_anywhere: bool,
     /// The pairs (field type, interface's field type) `Ctx::field_views` was asked about.
     pub pairs: Vec<(TyId, TyId)>,
     /// The names of the fields of those getters.
@@ -72,28 +107,71 @@ pub(crate) struct Views {
     pub getters: Vec<DefId>,
     /// The pairs (object type, view type) a view works for (`Ctx::accepted_views`).
     pub accepted: Vec<(TyId, TyId)>,
+    /// The object types among them that a write through a view adds a field to, which keep the
+    /// keys their type lacks (`crate::extra_keys`, #5791).
+    pub extended: Vec<TyId>,
+    /// A round before found one (`Assumed::view_extends`): the hooks that keep such keys are
+    /// demanded.
+    pub extends: bool,
     /// The classes whose instances are converted to `any`.
     pub classes: Vec<TyId>,
+    /// The program's interfaces whose values are converted to `any`: the objects are of the object
+    /// types that implement one (`Ctx::iface_objects`).
+    pub ifaces: Vec<TyId>,
     /// The types the program calls `Object.freeze` at.
     pub frozen: Vec<TyId>,
-    /// The types of the values whose keys the program copies: spreads (`{ ...x }`, a rest
-    /// pattern, `FnCx::spread_fields`) and `Object.assign`'s sources (`Ctx::note_copied_keys`).
+    /// The types of the values the program spreads (`{ ...x }`, a rest pattern,
+    /// `FnCx::spread_fields`).
     pub spreads: Vec<TyId>,
+    /// The types of `Object.assign`'s sources.
+    pub assigned: Vec<TyId>,
+}
+
+/// How a dynamic value gets to an object type (`FnCx::note_view_cast`).
+#[derive(Clone, Copy)]
+enum Target {
+    /// `x as Holder` ([`Views::targets`]).
+    Cast,
+    /// As a member of the union it is cast to ([`Views::members`]).
+    Member,
+    /// Without a cast ([`Views::given`]).
+    Given,
 }
 
 impl Views {
-    /// What lowering makes views of.
-    pub(crate) fn into_program(mut self) -> hir::ObjectViews {
+    /// Is `h` an object literal with accessors, about to become a view (`literal_casts`)?
+    pub(crate) fn is_literal(&self, h: &hir::Expr) -> bool {
+        self.literal_casts.contains(&h.span)
+    }
+
+    /// What lowering makes views of; `extended`: `extra_keys::extended`, `strings`:
+    /// `Ctx::string_sites`.
+    pub(crate) fn into_program(
+        mut self,
+        extended: Vec<DefId>,
+        strings: Vec<Span>,
+    ) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
         if self.accepted.is_empty() {
-            return hir::ObjectViews::default();
+            (self.casts, self.getters) = Default::default();
         }
+        if self.accepted.is_empty() && self.literal_casts.is_empty() {
+            return hir::ObjectViews {
+                strings,
+                ..hir::ObjectViews::default()
+            };
+        }
+        self.accepted.append(&mut self.literal_pairs);
+        self.casts.append(&mut self.literal_casts);
         self.casts.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
         hir::ObjectViews {
             pairs: self.accepted,
             casts: self.casts,
             getters: self.getters,
+            extended,
+            anywhere: self.literals_anywhere,
+            strings,
         }
     }
 
@@ -101,14 +179,16 @@ impl Views {
     pub(crate) fn asked(&self) -> bool {
         !self.targets.is_empty()
             || !self.members.is_empty()
+            || !self.given.is_empty()
             || !self.elements.is_empty()
             || !self.pairs.is_empty()
+            || !self.casts.is_empty()
             || self.generic
     }
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, extended, extends, classes, ifaces, frozen, spreads, assigned }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -126,7 +206,7 @@ pub(crate) fn proxy_module(path: &str) -> bool {
 
 /// Does the check expect views, and so demand `Proxy` (module docs, [`demand_proxy`])?
 pub(crate) fn proxy_demanded(cx: &Ctx) -> bool {
-    cx.any.is_some() && cx.object_impls.views.expected
+    cx.any.is_some() && (cx.object_impls.views.expected || cx.object_impls.views.literals_taken)
 }
 
 /// Load `Proxy`'s module in a check that expects views. The modules an earlier round demanded
@@ -152,10 +232,17 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
 }
 
 impl Ctx<'_> {
-    /// The program copies the keys of a value of type `t` (`Views::spreads`).
-    pub(crate) fn note_copied_keys(&mut self, t: TyId) {
+    /// The program spreads a value of type `t` (`Views::spreads`).
+    pub(crate) fn note_spread(&mut self, t: TyId) {
         if !self.object_impls.views.spreads.contains(&t) {
             self.object_impls.views.spreads.push(t);
+        }
+    }
+
+    /// The program gives `Object.assign` a source of type `t` (`Views::assigned`).
+    pub(crate) fn note_assigned(&mut self, t: TyId) {
+        if !self.object_impls.views.assigned.contains(&t) {
+            self.object_impls.views.assigned.push(t);
         }
     }
 
@@ -163,9 +250,54 @@ impl Ctx<'_> {
     /// (`Ctx::views_changed`).
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
+        self.object_impls.views.extends = assumed.view_extends && !assumed.no_views;
+        self.object_impls.views.no_fills = assumed.no_fills;
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;
+        self.object_impls.views.literals_taken = assumed.literal_views;
+    }
+
+    /// The pairs of the literals that are views (`Views::literal_pairs`), once every body is
+    /// checked: a literal's struct is made after its members, which may pass `this` on as a view.
+    pub(crate) fn pair_literal_views(&mut self) {
+        let views = std::mem::take(&mut self.object_impls.views.literal_views);
+        if views.is_empty() {
+            return;
+        }
+        let mut structs: FxHashMap<DefId, DefId> = FxHashMap::default();
+        for &d in &self.literal_structs {
+            for b in self.adt(d).into_iter().flat_map(|a| &a.implements) {
+                structs.insert(b.iface, d);
+            }
+        }
+        for (iface, target) in views {
+            // One of a trial has no struct: it isn't in the program.
+            let Some(&d) = structs.get(&iface) else {
+                continue;
+            };
+            let plain = self.adt(d).is_some_and(|a| a.generics.names.is_empty());
+            match target.filter(|_| plain) {
+                Some(t) => {
+                    let from = self.ty.intern(TyKind::Adt(d, vec![]));
+                    if !self.object_impls.views.literal_pairs.contains(&(from, t)) {
+                        self.object_impls.views.literal_pairs.push((from, t));
+                    }
+                }
+                None => self.object_impls.views.literals_anywhere = true,
+            }
+        }
+    }
+
+    /// Did this round find the first literal that needs a view of its own object
+    /// (`Views::literals`)? Then the next one takes such literals.
+    pub(crate) fn literal_views_asked(
+        &mut self,
+        assumed: &mut crate::body::lazy_std::Assumed,
+    ) -> bool {
+        let asked = self.object_impls.views.literals && !assumed.literal_views;
+        assumed.literal_views |= asked;
+        asked
     }
 
     /// A dynamic value cast to object type `t` (`x as Holder` of an `x: unknown`).
@@ -188,6 +320,13 @@ impl Ctx<'_> {
         }
     }
 
+    /// A dynamic value is given where a `t` is expected (`Views::given`).
+    fn note_given_target(&mut self, t: TyId, at: Span) {
+        if self.view_object(t) && !self.object_impls.views.given.contains(&(t, at)) {
+            self.object_impls.views.given.push((t, at));
+        }
+    }
+
     /// The elements of a dynamic value are converted to `t` (`Views::elements`).
     fn note_element_target(&mut self, t: TyId) {
         let core = self.ty.opt_payload(t).unwrap_or(t);
@@ -201,15 +340,23 @@ impl Ctx<'_> {
     /// made.
     pub(crate) fn element_pairs(&mut self, sources: &[TyId]) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
-        let (elements, writes) = (views.elements.clone(), views.element_writes.clone());
-        let mut out = vec![];
+        let (mut elements, writes) = (views.elements.clone(), views.element_writes.clone());
+        // Those of an array in a field too (`{ rows: Row[] }`).
+        let mut seen = FxHashSet::default();
+        for t in crate::element_flow::rows_targets(self) {
+            self.rows_in(t, &mut seen, &mut elements);
+        }
+        let (mut out, mut told) = (vec![], Holders::default());
         for t in elements {
             if self.declared_by_std(t) {
                 continue;
             }
+            let known = &mut told;
             for &s in sources {
-                let written = [t, s].into_iter().any(|x| self.holds_written(x, &writes));
-                if written {
+                if [t, s]
+                    .iter()
+                    .any(|&x| self.holds_written(x, &writes, known))
+                {
                     out.push((s, t));
                 }
             }
@@ -218,11 +365,16 @@ impl Ctx<'_> {
     }
 
     /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
-    /// object of its type, through an interface or through `any`?
-    pub(crate) fn holds_written(&mut self, t: TyId, writes: &[(Option<TyId>, String)]) -> bool {
+    /// object of its type, through an interface or through `any`? `told`: what is known of others.
+    pub(crate) fn holds_written(
+        &mut self,
+        t: TyId,
+        writes: &[(Option<TyId>, String)],
+        told: &mut Holders,
+    ) -> bool {
         let mut is =
             |cx: &mut Ctx, x: TyId| writes.iter().any(|(at, name)| cx.written_at(x, *at, name));
-        !writes.is_empty() && holds_by(self, t, &mut is, &mut FxHashSet::default())
+        !writes.is_empty() && told.holds(self, t, &mut is)
     }
 
     /// Does an object of type `x` itself have the field a write names: `name` (any when empty) of
@@ -257,7 +409,9 @@ impl Ctx<'_> {
     /// function is instantiated. A typed value's cast to an intersection (`a as A & B`) is paired
     /// with its target by its instantiations instead (`Ctx::generic_cast_views`).
     pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
-        if !self.object_impls.views.generic || self.object_impls.sources.is_empty() {
+        if !self.object_impls.views.generic
+            || self.object_impls.sources.is_empty() && !self.holds_lists_as_any()
+        {
             return vec![];
         }
         let mut keep = |cx: &mut Ctx, t: TyId| {
@@ -278,27 +432,37 @@ impl FnCx<'_, '_> {
     /// converted to an object type (or a type parameter, which may be one), a place a view may
     /// be made ([`Views::casts`]).
     pub(crate) fn note_view_cast(&mut self, h: &hir::Expr) {
-        self.note_view_cast_in(h, false);
+        self.note_view_cast_in(h, Target::Cast);
     }
 
-    /// [`Self::note_view_cast`], `member`: of a member of the union the cast is to, each converted
-    /// where its test holds (`dynamic_to_members`).
-    fn note_view_cast_in(&mut self, h: &hir::Expr, member: bool) {
+    /// [`Self::note_view_cast`] of a dynamic value given where an object type is expected, without a
+    /// cast (`const r: Row = o`, an argument, a result, a field): one of [`Views::given`].
+    pub(crate) fn note_given_view(&mut self, h: &hir::Expr) {
+        self.note_view_cast_in(h, Target::Given);
+    }
+
+    /// [`Self::note_view_cast`], `to`: a member of the union the cast is to, each converted where
+    /// its test holds (`dynamic_to_members`), is noted as one.
+    fn note_view_cast_in(&mut self, h: &hir::Expr, to: Target) {
+        let member = match to {
+            Target::Given => Target::Given,
+            _ => Target::Member,
+        };
         match &h.kind {
             H::Block(b) => {
-                (b.value.iter()).for_each(|v| self.note_view_cast_in(v, true));
+                (b.value.iter()).for_each(|v| self.note_view_cast_in(v, member));
                 return;
             }
             H::If { then, els, .. } => {
-                self.note_view_cast_in(then, true);
-                self.note_view_cast_in(els, true);
+                self.note_view_cast_in(then, member);
+                self.note_view_cast_in(els, member);
                 return;
             }
             H::Variant { args, .. } => {
-                (args.iter()).for_each(|a| self.note_view_cast_in(a, true));
+                (args.iter()).for_each(|a| self.note_view_cast_in(a, member));
                 return;
             }
-            H::WrapSome(v) => return self.note_view_cast_in(v, member),
+            H::WrapSome(v) => return self.note_view_cast_in(v, to),
             _ => {}
         }
         let H::Call {
@@ -335,9 +499,18 @@ impl FnCx<'_, '_> {
         if !param && !self.cx.is_object_type(core) {
             return;
         }
-        match member {
-            true => self.cx.note_member_target(core),
-            false => self.cx.note_view_target(h.ty),
+        match to {
+            Target::Cast => self.cx.note_view_target(h.ty),
+            Target::Member => self.cx.note_member_target(core),
+            Target::Given => return self.cx.note_given_target(core, value.span),
+        }
+        let from = match &value.kind {
+            H::ToDyn { expr, .. } => self.cx.cast_source(expr.ty),
+            _ => None,
+        };
+        let casts = &mut self.cx.object_impls.views.casts_from;
+        if !casts.contains(&(from, core)) {
+            casts.push((from, core));
         }
         // `v as { n: number; tag?: string }` of a `v: T`: the objects it converts are those `T`
         // is where the function is instantiated (`Ctx::generic_cast_views`, #4984).
