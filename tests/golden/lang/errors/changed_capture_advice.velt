@@ -1,0 +1,47 @@
+// What a message advises instead of a change another task would make to its own copy can be written:
+// not `const this`, nor a parameter declared anew (lang/changed_capture_advised.velt has each).
+class Counter {
+  n = 0;
+  start(): void {
+    spawn(async () => {
+      this.n += 1;
+    });
+  }
+}
+
+function run(c: Counter, list: number[]): void {
+  spawn(async () => {
+    c.n += 1;
+  });
+  const later = () => {
+    spawn(async () => {
+      list.push(1);
+    });
+  };
+  later();
+}
+
+function count(n: number, text: string): void {
+  spawn(async () => {
+    n += 1;
+    text += "x";
+  });
+  console.log(n, text);
+}
+
+async function main(): Promise<void> {
+  const c = new Counter();
+  c.start();
+  run(c, []);
+  count(2, "a");
+  let k = 0;
+  let last = "";
+  const own = new Counter();
+  spawn(async () => {
+    k += 1;
+    last = "b";
+    own.n = 2;
+  });
+  console.log(k, last, own.n);
+}
+await main();

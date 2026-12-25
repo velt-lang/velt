@@ -4,10 +4,11 @@
 use velt_common::Diagnostic;
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, TyId, TyKind};
+use crate::hir::{Def, DefId, TyId};
 
 use super::graph::{Boundary, Why};
-use super::labels::{capture_ty, with_why};
+use super::labels::with_why;
+use super::share_advice::share_advice;
 
 /// A non-local async closure copies what it captured for each call (and a plain closure's
 /// promise carries what the closure passed on), so a captured value holding an `Atomic` (outside
@@ -125,19 +126,7 @@ pub(super) fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &st
             Some(Boundary::Install) => "",
             None => "another thread may run it",
         };
-        // `shared` holds a number (`add`) or any value (`get`/`set`); a collection or an object
-        // is changed in place, which needs a `Mutex`.
-        let share = match capture_ty(cx, c, &name).map(|t| cx.ty.kind(t).clone()) {
-            Some(TyKind::Int(_) | TyKind::Float(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.add(1)` / `{name}.set(v)`"
-            ),
-            Some(TyKind::Str | TyKind::Bool | TyKind::Literal(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.get()` / `{name}.set(v)`"
-            ),
-            _ => format!(
-                "share it in a `Mutex`: `const {name} = shared(new Mutex(...))`, changed with `{name}.with(...)`"
-            ),
-        };
+        let share = share_advice(cx, c, &name);
         if installed {
             // Node keeps one copy for the process.
             cx.error(d.with_note(format!(
@@ -146,7 +135,11 @@ pub(super) fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &st
             continue;
         }
         cx.error(d.with_note(format!(
-            "{runs}, with its own copy of what it captured: pass `{name}` as a parameter instead, or {share}"
+            "{runs}, with its own copy of what it captured: {} instead, or {share}",
+            match name.as_str() {
+                "this" => "pass what it needs as parameters".to_string(),
+                _ => format!("pass `{name}` as a parameter"),
+            }
         )));
     }
 }
