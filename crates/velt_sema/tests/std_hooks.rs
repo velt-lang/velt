@@ -9,8 +9,8 @@
 mod common;
 
 use common::programs::{err_src, load_src, ok_src, Loaded};
-use velt_common::std_hooks::{Mode, Sig, HOOKS, T};
-use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyId, TyKind};
+use velt_common::std_hooks::{FnSig, Mode, Sig, HOOKS, T};
+use velt_sema::hir::{Def, DefId, FloatTy, FnDef, IntTy, Nothing, PassMode, Program, TyId, TyKind};
 
 /// A program that loads every module defining a hook: the prelude loads `velt/lang/hooks`, and
 /// the others come with what they implement (`Proxy`, `Set`, `Uint8Array`, `RegExp`, `JSON`; the globals
@@ -249,7 +249,7 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
         (T::Param(i), TyKind::Param(j)) => i == j,
         (T::Array(e), TyKind::Array(x)) => same(p, *x, env, e, why),
         (T::Promise(a, b), TyKind::Promise(x, y)) => {
-            same(p, *x, env, a, why) && same(p, *y, env, b, why)
+            same(p, *x, env, a, why) && error_slot(p, *y, env, b, why)
         }
         (T::Tuple(ws), TyKind::Tuple(xs)) => all(p, xs, env, ws, why),
         (T::OrNull(w), TyKind::Option(x, Nothing::Null)) => same(p, *x, env, w, why),
@@ -272,7 +272,7 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
             rest == rest_
                 && all(p, xs, env, params, why)
                 && same(p, *r, env, ret, why)
-                && same(p, *e, env, throws.unwrap_or(&never), why)
+                && error_slot(p, *e, env, throws.unwrap_or(&never), why)
         }
         // A union is a set: its members are in canonical order (velt_sema `Ctx::canon_key`),
         // the table's as written.
@@ -293,7 +293,15 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
         // `Ptr<T>` is a type kind of its own (`ffi_ptr_type`).
         (T::Named("Ptr", [w]), TyKind::Ptr(e)) => same(p, *e, env, w, why),
         (T::Named(n, ws), TyKind::Adt(d, args) | TyKind::Dyn(d, args)) => {
-            union_members(p, *d).is_none() && short_name(p, *d) == *n && all(p, args, env, ws, why)
+            // The second argument of an iterator or a generator is its error type.
+            let slot = p.types.one_error.is_some() && p.types.iterators.contains(d);
+            union_members(p, *d).is_none()
+                && short_name(p, *d) == *n
+                && args.len() == ws.len()
+                && (args.iter().zip(*ws).enumerate()).all(|(i, (t, w))| match slot && i == 1 {
+                    true => error_slot(p, *t, env, w, why),
+                    false => same(p, *t, env, w, why),
+                })
         }
         _ => false,
     };
@@ -301,6 +309,21 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
         *why = format!("`{want}` is `{}` there", show(p, t, env));
     }
     ok
+}
+
+/// Is `t` what a function, promise or iterator type of the table's says it throws? With one error
+/// type it is that one, whatever the table names: no type says what is thrown.
+fn error_slot(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> bool {
+    match p.types.one_error {
+        Some(one) => {
+            let ok = resolve(p, t, env).0 == one;
+            if !ok && why.is_empty() {
+                *why = format!("an error type `{}`", show(p, t, env));
+            }
+            ok
+        }
+        None => same(p, t, env, want, why),
+    }
 }
 
 /// Does each of `ts` match a different one of `ws`, in any order?
@@ -328,16 +351,17 @@ fn all(p: &Program, ts: &[TyId], env: Option<&Env>, ws: &[T], why: &mut String) 
 /// what differs otherwise (a missing definition included). `p` is checked whole
 /// ([`check_eager`]): every hook's `throws` and parameter modes are inferred from its body.
 fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
-    let found = p.defs.iter().find(|d| match d {
+    let found = p.defs.iter().position(|d| match d {
         Def::Fn(f) => f.name == qualified,
         Def::Adt(a) => a.name == qualified,
         Def::ExternFn(x) => x.name == qualified,
         Def::Global(g) => g.name == qualified,
         _ => false,
     });
-    let Some(d) = found else {
+    let Some(at) = found else {
         return Some("no such definition".to_string());
     };
+    let d = &p.defs[at];
     let (f, s) = match (d, sig) {
         (Def::Adt(_), Sig::Class) => return None,
         // A type kind's declaration (`Ptr`, #3094): a struct whose name the compiler resolves.
@@ -394,6 +418,18 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
     let throws = f
         .throws
         .filter(|t| !matches!(p.types.kind(*t), TyKind::Never));
+    let throws = match p.types.one_error {
+        // The table says "whatever its caller's code throws": only that it may throw is known.
+        Some(_) if matches!(s.throws, Some(T::Param(_) | T::Named("any", _))) => match throws {
+            Some(_) => return modes_differ(f, s),
+            None => None,
+        },
+        // Every function that calls one through a value says the one error type: what it throws by
+        // name is compared. What a hook that throws nothing by the table lets through from a value
+        // ends the program at its call (velt_vir `Call::ends_by_throwing`).
+        Some(_) => p.named_errors.get(&DefId(at as u32)).copied(),
+        None => throws,
+    };
     match (throws, &s.throws) {
         (None, None) => {}
         (Some(t), Some(w)) => {
@@ -406,6 +442,11 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
         }
         (None, Some(w)) => return Some(format!("throws nothing, the table has `{w}`")),
     }
+    modes_differ(f, s)
+}
+
+/// The parameter of `f` that it takes another way than the table's `s` says.
+fn modes_differ(f: &FnDef, s: &FnSig) -> Option<String> {
     for (n, (x, w)) in f.params.iter().zip(s.params).enumerate() {
         let ok = matches!(
             (x.mode, w.mode),
