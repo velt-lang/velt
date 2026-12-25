@@ -417,8 +417,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The `any` being converted is an object literal with accessors, which its object type views
     /// (`object_view_cast.rs`): no copy of it is made, so a `Partial<I>` takes it too.
     pub literal_view: bool,
-    /// The keys the spread being checked leaves out, those an object pattern took before its
-    /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
+    /// The keys a pattern took before its `...rest`, for which no trap runs (`object_rest.rs`).
     pub rest_taken: Vec<String>,
     /// The source of the spread just read, whose type has no field for the plan (`FnCx::plan_sources`).
     pub fieldless_source: Option<hir::Expr>,
