@@ -165,6 +165,9 @@ pub(super) struct Boxing {
     /// Weak-capable class hierarchies (by root class) and other counted types: their release
     /// tells a weakly held object apart (weak.rs). Empty in a program without weak references.
     weak_roots: Set<DefId>,
+    /// Those of `weak_roots` that a weak map's key or value may be or lead to: the weak core
+    /// follows their references (`RC_GATED`). The others are `WeakRef` and `weak` targets alone.
+    weak_graph_roots: Set<DefId>,
     weak: Set<TyId>,
     /// The cycle-capable blocks (cycles.rs), from the counted types and the facts of the pass
     /// that closed, in a build that asks for them (`ClosedCycles`), so that a pass's code can
@@ -177,6 +180,9 @@ pub(super) struct Boxing {
     /// and the trace glue looks into dynamic values (weak_object.rs). False in every other
     /// program, which compiles as before.
     pub(super) weak_object: Known<bool>,
+
+    /// The program has weak maps (or a weak `object`): the weak core walks trace glue.
+    pub(super) weak_graph: Known<bool>,
     pub(super) dyn_types: Set<TyId>,
     /// The function types values held as `any` have, of those a closure calling one of them looks
     /// for (any_same_fn.rs). Empty in a program where none is held.
@@ -466,8 +472,11 @@ pub(super) struct Facts {
     /// Concrete types a vtable was built for: interface implementors and classes in a
     /// hierarchy (transfers.rs).
     vtable_types: Notes<TyId>,
-    /// Types of weak keys, `WeakRef` targets and weak map values (weak.rs).
+    /// Types of weak keys and weak map values (weak.rs), and of a `WeakRef` target that may be
+    /// a proxy.
     weak_seeds: Notes<TyId>,
+    /// Types of `WeakRef` targets and of `weak` fields and variables (weak.rs).
+    weak_ref_seeds: Notes<TyId>,
     /// `object` is a weak key or a `WeakRef` target.
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
