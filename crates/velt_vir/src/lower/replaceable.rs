@@ -353,20 +353,19 @@ impl<'h> Cx<'h> {
 
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
     pub(super) fn held_fn_at(&mut self, at: velt_common::Span) -> Option<Held> {
-        let hir = self.hir;
-        self.known_calls
-            .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
-            .at(at)
+        self.known_calls().at(at)
     }
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.
     fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
+        super::record::answer("held_fn", e.span, || self.known_calls().get(e))
+    }
+
+    fn known_calls(&mut self) -> &KnownCalls {
         let hir = self.hir;
-        super::record::answer("held_fn", e.span, || {
-            self.known_calls
-                .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
-                .get(e)
-        })
+        let known = (self.known_calls).get_or_insert_with(|| Rc::new(KnownCalls::of(hir)));
+        debug_assert!(known.is_of(hir), "ICE: the known calls of another program");
+        known
     }
 
     /// Argument `x` of a call. A known function is only lent; a literal's environment is dropped
