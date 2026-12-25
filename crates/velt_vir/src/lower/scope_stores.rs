@@ -58,8 +58,8 @@ impl FnLower<'_, '_> {
 impl Cx<'_> {
     /// [`ScopeStores`] of the body of `def` at `targs`: one question, not one per variable.
     pub(super) fn scopes_of(&mut self, def: DefId, targs: &[TyId]) -> ScopeStores {
-        let find = || self.find_scopes_of(def, targs);
-        record::answer_as("scope_stores", (def, targs), find, say_scopes)
+        let mut find = || self.find_scopes_of(def, targs);
+        record::answer_as("scope_stores", (def, targs), |_| find(), say_scopes)
     }
 
     fn find_scopes_of(&mut self, def: DefId, targs: &[TyId]) -> ScopeStores {

@@ -34,6 +34,7 @@ use crate::lower::cleanup::Awaited;
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
+use crate::lower::record::Overview;
 use crate::lower::record::{self, Say as _};
 use crate::lower::sequence::Later;
 use crate::lower::state::{Scope, ScopeKind};
@@ -741,9 +742,17 @@ impl super::super::Cx<'_> {
         self.entry_no_steps
     }
 
+    /// Is function `def` one written as a value, which its name says?
+    pub(in crate::lower) fn is_closure_literal(&self, def: DefId) -> bool {
+        matches!(self.hir.def(def), hir::Def::Fn(f) if f.name.contains("{closure#"))
+    }
+
     /// Does closure `def` at `targs` take its scalar parameters by pointer
     /// (`Cx::by_ref_params`)?
     pub(in crate::lower) fn by_ref_param(&self, def: DefId, targs: &[TyId]) -> bool {
+        if !self.is_closure_literal(def) {
+            return false;
+        }
         let on = self.by_ref_params.contains(&(def, targs.to_vec()));
         record::asked("by_ref_param", || (def, targs).say(), || on.say());
         on
@@ -758,6 +767,9 @@ impl super::super::Cx<'_> {
 
     /// Was closure `def` made with a rest parameter (`Cx::rest_closures`)?
     pub(in crate::lower) fn rest_closure(&self, def: DefId) -> bool {
+        if !self.is_closure_literal(def) {
+            return false;
+        }
         let on = self.rest_closures.contains(&def);
         record::asked("rest_closure", || def.say(), || on.say());
         on
@@ -765,13 +777,13 @@ impl super::super::Cx<'_> {
 
     /// The prelude's `topLevelAwaitAt`, once looked up (none when the program lacks it).
     pub(in crate::lower) fn tla_mark(&mut self) -> Option<DefId> {
-        crate::lower::record::answer("tla_mark", (), || self.find_tla_mark())
+        crate::lower::record::answer("tla_mark", (), |o| self.find_tla_mark(o))
     }
 
-    fn find_tla_mark(&mut self) -> Option<DefId> {
+    fn find_tla_mark(&mut self, o: Overview<'_>) -> Option<DefId> {
         let hir = self.hir;
         *self.tla_mark.get_or_insert_with(|| {
-            (0..hir.all_defs().len() as u32)
+            (0..hir.all_defs(o).len() as u32)
                 .map(DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Fn(f) if f.name == TLA_MARK))
         })

@@ -235,7 +235,9 @@ impl FnLower<'_, '_> {
         let imp = self
             .cx
             .hir
-            .all_impls()
+            .all_impls(crate::lower::record::never_kept(
+                "the literal an interface was made for",
+            ))
             .iter()
             .find(|m| m.iface == d && m.generics == 0);
         let defs = imp.map(|m| m.methods.clone()).unwrap_or_default();

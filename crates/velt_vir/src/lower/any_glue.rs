@@ -61,7 +61,7 @@ impl FnLower<'_, '_> {
 
     /// The members of `d` by name (`Program::dyn_members`).
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
-        crate::lower::record::answer("dyn_members_of", d, || self.find_dyn_members_of(d))
+        crate::lower::record::answer("dyn_members_of", d, |_| self.find_dyn_members_of(d))
     }
 
     fn find_dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
@@ -84,7 +84,8 @@ impl FnLower<'_, '_> {
             return self.dyn_members_of(d);
         }
         let generics = self.cx.adt_def(d).generics;
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
+        let o = crate::lower::record::never_kept("std's own names called through `any`");
+        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all(o))
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
@@ -109,15 +110,11 @@ impl FnLower<'_, '_> {
                     continue;
                 }
                 let full = format!("{class}.{key}");
-                let found = self.cx.hir.all_defs().iter().position(|f| match f {
-                    hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                    _ => false,
-                });
-                if let Some(i) = found {
+                if let Some(def) = self.cx.method_named(&full) {
                     out.push(DynMember {
                         name: key.clone(),
                         kind: DynMemberKind::Method,
-                        def: DefId(i as u32),
+                        def,
                         owner,
                         rest: false,
                     });

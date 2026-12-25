@@ -51,7 +51,7 @@ impl FnLower<'_, '_> {
             return None;
         };
         let say = |t: &Option<(vir::StaticId, usize)>| super::record::stored_def(d, t.is_some());
-        super::record::answer_as("table_data", d, || self.find_table_data(d), say)
+        super::record::answer_as("table_data", d, |_| self.find_table_data(d), say)
     }
 
     /// Whether global `d` is a table stored so (keep/again.rs).

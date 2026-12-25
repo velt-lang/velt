@@ -525,7 +525,7 @@ impl FnLower<'_, '_> {
 
     /// The definition of std hook `qualified`.
     pub(super) fn ffi_hook(&mut self, qualified: &'static str) -> DefId {
-        crate::lower::record::answer("ffi_hook", qualified, || {
+        crate::lower::record::answer("ffi_hook", qualified, |_| {
             let known = self.cx.ffi_hooks.get(qualified).copied();
             let d = known.unwrap_or_else(|| self.cx.std_hook(qualified));
             self.cx.ffi_hooks.insert(qualified, d);

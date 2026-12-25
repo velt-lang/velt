@@ -26,6 +26,7 @@ use super::module_state::{walk_block_all, walk_expr_all, walk_expr_writes, walk_
 use super::record::{self, Said, Say};
 use super::whole::Whole;
 use super::FnLower;
+use crate::lower::record::Overview;
 
 impl Say for Writes {
     fn say(&self) -> Said {
@@ -254,8 +255,7 @@ impl Fixed {
     fn given(&self, hir: Whole<'_>) -> &FxHashSet<Path> {
         self.given.get_or_init(|| {
             // Found once for all functions: not a question of the one that asks first.
-            let _pause = record::pause();
-            given_paths(hir)
+            record::table(|o| given_paths(hir, o))
         })
     }
 
@@ -308,9 +308,9 @@ impl Fixed {
 }
 
 /// [`Fixed::given`].
-fn given_paths(hir: Whole<'_>) -> FxHashSet<Path> {
+fn given_paths(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<Path> {
     let mut uses = FxHashMap::default();
-    for def in hir.all_defs() {
+    for def in hir.all_defs(o) {
         let mut f = |e: &hir::Expr| other_uses(e, &mut uses);
         match def {
             hir::Def::Fn(d) => walk_block_all(&d.body.block, &mut f),
@@ -394,11 +394,11 @@ struct Own {
 }
 
 /// [`FnWrites`] of the program.
-pub(super) fn fn_writes(hir: Whole<'_>) -> FnWrites {
+pub(super) fn fn_writes(hir: Whole<'_>, o: Overview<'_>) -> FnWrites {
     let mut found: Vec<Own> = vec![];
     let mut fixed = Fixed::default();
     let slots = hir.module_state().is_some();
-    walk_writes(hir, &mut |d, e| {
+    walk_writes(hir, o, &mut |d, e| {
         // The expressions of a function come one after the other.
         if found.last().is_none_or(|o| o.def != d) {
             let captures = match hir.def(d) {
@@ -448,8 +448,8 @@ pub(super) fn fn_writes(hir: Whole<'_>) -> FnWrites {
         places.push((own.def, w, own.calls));
     }
     FnWrites {
-        places: summary(hir, places, false),
-        variables: summary(hir, variables, true),
+        places: summary((hir, o), places, false),
+        variables: summary((hir, o), variables, true),
         fixed,
     }
 }
@@ -457,7 +457,7 @@ pub(super) fn fn_writes(hir: Whole<'_>) -> FnWrites {
 /// The program's answers from what each function stores itself and the functions it calls: what a
 /// function stores is handed on to its callers, and by each of them where that is news.
 fn summary(
-    hir: Whole<'_>,
+    (hir, o): (Whole<'_>, Overview<'_>),
     own: Vec<(hir::DefId, Writes, Vec<hir::DefId>)>,
     variables: bool,
 ) -> Summary {
@@ -501,7 +501,7 @@ fn summary(
     }
     let fns: FxHashMap<hir::DefId, Writes> = ids.into_iter().zip(writes).collect();
     let mut hooks = Writes::default();
-    for d in hir.all_defs() {
+    for d in hir.all_defs(o) {
         if let hir::Def::Adt(a) = d {
             let std = a
                 .name
@@ -557,7 +557,10 @@ impl FnLower<'_, '_> {
             w.all = true;
             return w;
         }
-        let table = self.cx.fn_writes.get_or_insert_with(|| fn_writes(hir));
+        let table = self
+            .cx
+            .fn_writes
+            .get_or_insert_with(|| record::table(|o| fn_writes(hir, o)));
         let mut calls = vec![];
         walk_expr_writes(e, &mut |x| match w.direct(hir, x, &[], &mut calls) {
             Apart::No => {}
@@ -595,7 +598,7 @@ impl super::Cx<'_> {
             false => "writes",
             true => "variable_writes",
         };
-        super::record::answer(what, d, || {
+        super::record::answer(what, d, |_| {
             self.writes_table(variables).fns.get(&d).cloned()
         })
     }
@@ -606,12 +609,14 @@ impl super::Cx<'_> {
             false => "hook_writes",
             true => "variable_hook_writes",
         };
-        super::record::answer(what, (), || self.writes_table(variables).hooks.clone())
+        super::record::answer(what, (), |_| self.writes_table(variables).hooks.clone())
     }
 
     fn writes_table(&mut self, variables: bool) -> &Summary {
         let hir = self.hir;
-        let table = self.fn_writes.get_or_insert_with(|| fn_writes(hir));
+        let table = self
+            .fn_writes
+            .get_or_insert_with(|| record::table(|o| fn_writes(hir, o)));
         match variables {
             false => &table.places,
             true => &table.variables,

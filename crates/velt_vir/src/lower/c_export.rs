@@ -83,13 +83,14 @@ const WASM_ADDRESS_EXPORTS: &[&str] = &["std_stdout_flush_at_exit"];
 impl Cx<'_> {
     /// Queues the C function of every `@export` of the program (on WebAssembly, reports each).
     pub(super) fn seed_c_exports(&mut self) {
+        let o = super::record::between();
         if self.hir.c_exports().is_empty() {
             return;
         }
         if self.target.trim().starts_with("wasm") {
             if super::host::js_host(&self.target) {
-                for i in 0..self.hir.c_exports().all().len() {
-                    if JS_HOST_EXPORTS.contains(&self.hir.c_exports().all()[i].name.as_str()) {
+                for i in 0..self.hir.c_exports().all(o).len() {
+                    if JS_HOST_EXPORTS.contains(&self.hir.c_exports().all(o)[i].name.as_str()) {
                         self.func(Work::CExport(i as u32));
                     }
                 }
@@ -98,7 +99,7 @@ impl Cx<'_> {
             // loaded. Both WebAssembly targets run the executor in Velt, whose code takes the address of each it uses (`exportedAddress` builds it): not seeded, not
             // reported. The functions a JS host's glue calls are module exports, seeded above. std's
             // exports handed to the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
-            for e in self.hir.c_exports().all().iter().filter(|e| {
+            for e in self.hir.c_exports().all(o).iter().filter(|e| {
                 !e.name.starts_with("std_sched_")
                     && !JS_HOST_EXPORTS.contains(&e.name.as_str())
                     && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
@@ -115,17 +116,17 @@ impl Cx<'_> {
         }
         // The executor in Velt's own exports wait until the program is known to run on it
         // (`Cx::drain`): one that doesn't leaves them out, as when std is loaded on demand.
-        for i in 0..self.hir.c_exports().all().len() {
+        for i in 0..self.hir.c_exports().all(o).len() {
             // An export sema left unchecked: a std module the program doesn't load (a build by
             // units holds every module).
             if self
                 .hir
                 .unchecked()
-                .contains(&self.hir.c_exports().all()[i].def)
+                .contains(&self.hir.c_exports().all(o)[i].def)
             {
                 continue;
             }
-            let name = self.hir.c_exports().all()[i].name.as_str();
+            let name = self.hir.c_exports().all(o)[i].name.as_str();
             if !name.starts_with(SCHED_EXPORTS)
                 && !JS_HOST_EXPORTS.contains(&name)
                 && !ADDRESS_EXPORTS.contains(&name)
@@ -137,15 +138,16 @@ impl Cx<'_> {
 
     /// Queues the executor in Velt's own exports (`seed_c_exports`).
     pub(super) fn seed_sched_exports(&mut self) {
-        for i in 0..self.hir.c_exports().all().len() {
+        let o = super::record::between();
+        for i in 0..self.hir.c_exports().all(o).len() {
             if self
                 .hir
                 .unchecked()
-                .contains(&self.hir.c_exports().all()[i].def)
+                .contains(&self.hir.c_exports().all(o)[i].def)
             {
                 continue;
             }
-            let name = self.hir.c_exports().all()[i].name.as_str();
+            let name = self.hir.c_exports().all(o)[i].name.as_str();
             if name.starts_with(SCHED_EXPORTS)
                 && !BY_ROLE_EXPORTS.contains(&name)
                 && !HOST_LEAF_EXPORTS.contains(&name)

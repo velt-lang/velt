@@ -111,7 +111,7 @@ impl Cx<'_> {
     /// Does a value of `t` stored inline refer to counted objects the trace glue visits (one
     /// that is counted is one)?
     pub(in crate::lower) fn refers(&mut self, t: TyId) -> bool {
-        crate::lower::record::answer("refers", t, || self.find_refers(t))
+        crate::lower::record::answer("refers", t, |_| self.find_refers(t))
     }
 
     fn find_refers(&mut self, t: TyId) -> bool {
@@ -259,14 +259,26 @@ impl Cx<'_> {
         }
     }
 
+    /// The types that reach `object` in a program with weak ones (`Boxing::dyn_types`).
+    pub(in crate::lower) fn held_types(&self, b: Option<&Boxing>) -> Vec<TyId> {
+        crate::lower::record::answer("held_types", (), |o| {
+            let all = &b.unwrap_or(&self.boxing).dyn_types;
+            let mut tys: Vec<TyId> = all.all(o).copied().collect();
+            tys.sort_by_key(|t| t.0);
+            tys
+        })
+    }
+
     /// The types a dynamic value may hold.
     fn walk_held(&mut self, b: Option<&Boxing>, w: &mut RefsWalk) {
-        let bx = b.unwrap_or(&self.boxing);
-        let mut tys: Vec<TyId> = match bx.weak_object.get() {
-            true => bx.dyn_types.all().copied().collect(),
-            false => self.facts.dyn_held.iter().copied().collect(),
+        let tys = match b.unwrap_or(&self.boxing).weak_object.get() {
+            true => self.held_types(b),
+            false => {
+                let mut tys: Vec<TyId> = self.facts.dyn_held.iter().copied().collect();
+                tys.sort_by_key(|t| t.0);
+                tys
+            }
         };
-        tys.sort_by_key(|t| t.0);
         for d in tys {
             let counted = match b {
                 Some(b) => self.counted_in(b, d),

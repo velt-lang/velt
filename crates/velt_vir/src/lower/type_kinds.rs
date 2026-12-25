@@ -7,6 +7,7 @@ use velt_sema::Walked;
 
 use super::whole::Whole;
 use super::{ice, Cx};
+use crate::lower::record::Overview;
 
 impl<'h> Cx<'h> {
     pub(super) fn adt_def(&self, d: DefId) -> &'h hir::AdtDef {
@@ -46,11 +47,11 @@ impl<'h> Cx<'h> {
     /// is counted and has a vtable, and its drop runs the hook on a reference of its own, once
     /// (glue/dispose_keeps.rs).
     pub(super) fn keeps_this(&self, d: DefId) -> bool {
-        crate::lower::record::answer("keeps_this", d, || self.find_keeps_this(d))
+        crate::lower::record::answer("keeps_this", d, |o| self.find_keeps_this(d, o))
     }
 
-    fn find_keeps_this(&self, d: DefId) -> bool {
-        let roots = self.keeps_roots.get_or_init(|| keeping_roots(self.hir));
+    fn find_keeps_this(&self, d: DefId, o: Overview<'_>) -> bool {
+        let roots = self.keeps_roots.get_or_init(|| keeping_roots(self.hir, o));
         has_class_dispose(self.hir, d)
             && roots.contains(&super::boxing::hir_class_root(self.hir, d))
     }
@@ -61,17 +62,19 @@ impl<'h> Cx<'h> {
     /// class of it has the slot at the same place. A kept object takes its new table from it
     /// (glue/dispose_keeps.rs) without asking which class it is.
     pub(super) fn disposed_link_slot(&self, d: DefId) -> Option<i128> {
-        crate::lower::record::answer("disposed_link_slot", d, || self.find_disposed_link_slot(d))
+        crate::lower::record::answer("disposed_link_slot", d, |o| {
+            self.find_disposed_link_slot(d, o)
+        })
     }
 
-    fn find_disposed_link_slot(&self, d: DefId) -> Option<i128> {
+    fn find_disposed_link_slot(&self, d: DefId, o: Overview<'_>) -> Option<i128> {
         if !self.keeps_this(d) {
             return None;
         }
         let root = super::boxing::hir_class_root(self.hir, d);
         let slots = self.link_slots.get_or_init(|| {
             let mut out: rustc_hash::FxHashMap<DefId, Option<i128>> = Default::default();
-            for (root, classes) in classes_by_root(self.hir) {
+            for (root, classes) in classes_by_root(self.hir, o) {
                 let mut n = Some(0);
                 for c in classes {
                     let a = self.adt_def(c);
@@ -136,9 +139,9 @@ pub(super) fn has_class_dispose(hir: Whole<'_>, d: DefId) -> bool {
 }
 
 /// The classes of each class hierarchy of the program, by its root.
-fn classes_by_root(hir: Whole<'_>) -> rustc_hash::FxHashMap<DefId, Vec<DefId>> {
+fn classes_by_root(hir: Whole<'_>, o: Overview<'_>) -> rustc_hash::FxHashMap<DefId, Vec<DefId>> {
     let mut out: rustc_hash::FxHashMap<DefId, Vec<DefId>> = Default::default();
-    for i in 0..hir.all_defs().len() {
+    for i in 0..hir.all_defs(o).len() {
         let c = DefId(i as u32);
         if matches!(hir.def(c), hir::Def::Adt(a) if a.kind == AdtKind::Class) {
             out.entry(super::boxing::hir_class_root(hir, c))
@@ -172,17 +175,18 @@ pub(crate) fn keeps_queries(hir: &hir::Program, queries: &[(DefId, usize)]) -> V
 /// borrows it for an overridden or an interface's method) does not decide it. The hierarchies
 /// of the classes the program disposes of explicitly (`Program::disposed_explicitly`) are
 /// handled the same way.
-pub(super) fn keeping_roots(hir: Whole<'_>) -> rustc_hash::FxHashSet<DefId> {
+pub(super) fn keeping_roots(hir: Whole<'_>, o: Overview<'_>) -> rustc_hash::FxHashSet<DefId> {
     let mut out = rustc_hash::FxHashSet::default();
     let mut keeps = Keeps {
         hir,
+        all: o,
         memo: rustc_hash::FxHashMap::default(),
         visited: rustc_hash::FxHashSet::default(),
         cut: false,
         classes: None,
         slots: rustc_hash::FxHashMap::default(),
     };
-    for i in 0..hir.all_defs().len() {
+    for i in 0..hir.all_defs(o).len() {
         let d = DefId(i as u32);
         let hir::Def::Adt(a) = hir.def(d) else {
             continue;
@@ -223,15 +227,16 @@ pub(super) fn keeping_roots(hir: Whole<'_>) -> rustc_hash::FxHashSet<DefId> {
 }
 
 /// Does hook `m` take `this` by value, or use it other than through a field ([`keeping_roots`])?
-fn hook_keeps(k: &mut Keeps<'_>, m: DefId) -> bool {
+fn hook_keeps(k: &mut Keeps<'_, '_>, m: DefId) -> bool {
     k.query(m, 0)
 }
 
 /// What [`hook_keeps`] found of the functions hooks pass `this` to, by function and parameter:
 /// whether that parameter may be kept. "May keep" is reachability over the calls the walk
 /// follows, so each query walks each parameter once.
-struct Keeps<'h> {
+struct Keeps<'h, 'o> {
     hir: Whole<'h>,
+    all: Overview<'o>,
     memo: rustc_hash::FxHashMap<(DefId, usize), bool>,
     /// Parameters this query has walked or is walking: met again (recursion, or another path
     /// to one), it adds nothing, since a keeping use under it reaches the query's root anyway.
@@ -244,7 +249,7 @@ struct Keeps<'h> {
     slots: rustc_hash::FxHashMap<(DefId, u32), Vec<DefId>>,
 }
 
-impl Keeps<'_> {
+impl Keeps<'_, '_> {
     /// May function `f` keep its parameter `i`, as a query of its own: when it can't, nothing
     /// the walk visited can either, and each is remembered as such.
     fn query(&mut self, f: DefId, i: usize) -> bool {
@@ -300,8 +305,8 @@ impl Keeps<'_> {
         if let Some(ms) = self.slots.get(&(root, slot)) {
             return ms.clone();
         }
-        let hir = self.hir;
-        let classes = self.classes.get_or_insert_with(|| classes_by_root(hir));
+        let (hir, o) = (self.hir, self.all);
+        let classes = self.classes.get_or_insert_with(|| classes_by_root(hir, o));
         let mut ms: Vec<DefId> = (classes.get(&root).into_iter().flatten())
             .filter_map(|&d| match hir.def(d) {
                 hir::Def::Adt(a) => a.vtable.get(slot as usize).copied(),
@@ -335,13 +340,13 @@ impl Keeps<'_> {
 }
 
 /// The walk of [`Keeps::param_keeps`] over a function's body, for its parameter `this`.
-struct ThisUses<'a, 'h> {
-    keeps: &'a mut Keeps<'h>,
+struct ThisUses<'a, 'h, 'o> {
+    keeps: &'a mut Keeps<'h, 'o>,
     this: hir::LocalId,
     found: bool,
 }
 
-impl ThisUses<'_, '_> {
+impl ThisUses<'_, '_, '_> {
     fn block(&mut self, b: &hir::Block) {
         use hir::StmtKind as S;
         for st in &b.stmts {

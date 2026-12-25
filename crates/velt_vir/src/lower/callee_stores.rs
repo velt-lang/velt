@@ -126,7 +126,7 @@ impl Cx<'_> {
     /// The same with the arguments it calls (`Stores::params`). Memoized.
     pub(super) fn summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
         let of = record::on().then(|| self.callees[callee.0 as usize].clone());
-        record::answer("stores", of, || self.find_summary_of(callee))
+        record::answer("stores", of, |_| self.find_summary_of(callee))
     }
 
     fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
@@ -160,7 +160,7 @@ impl Cx<'_> {
         let first = stmts.first().map(|s| s.span);
         let at = first.or(value.map(|e| e.span));
         // What it calls may be known already: the answer is what the function goes by.
-        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), || {
+        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), |_| {
             self.find_stores_of_rest(stmts, value, targs, budget)
         })
     }
@@ -174,7 +174,7 @@ impl Cx<'_> {
     ) -> Option<Rc<Stores>> {
         // `drops_dispose` asks for the subclasses.
         if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
+            self.field_writes = Some(Rc::new(record::table(|o| self.scan_field_writes(o))));
         }
         if self.has_proxies() {
             return None;
@@ -277,7 +277,7 @@ impl Cx<'_> {
     fn scan_def(&mut self, def: hir::DefId, targs: Vec<TyId>) -> Option<Node> {
         // Asked by `drops_dispose` for the subclasses.
         if self.field_writes.is_none() {
-            self.field_writes = Some(Rc::new(self.scan_field_writes()));
+            self.field_writes = Some(Rc::new(record::table(|o| self.scan_field_writes(o))));
         }
         if self.has_proxies() {
             return None;

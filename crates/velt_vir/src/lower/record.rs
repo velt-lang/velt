@@ -40,26 +40,72 @@ pub(super) enum Said {
     Unsaid,
 }
 
+impl Said {
+    /// Calls `f` with it and with every part of it.
+    fn each<'a>(&'a self, f: &mut dyn FnMut(&'a Said)) {
+        f(self);
+        if let Said::List(l) = self {
+            l.iter().for_each(|s| s.each(f));
+        }
+    }
+}
+
 /// What can be said in a question or an answer.
 pub(super) trait Say {
     fn say(&self) -> Said;
 }
 
+/// Leave to look at more than one answer: at a whole table, at every definition. Nothing makes
+/// one but this module, so a read of all there is doesn't compile where nobody took care of what
+/// it means for a function that is to be kept:
+/// - [`answer`] gives it to work an answer out, which is noted;
+/// - [`never_kept`] marks the function being built, which is lowered in every build;
+/// - [`between`] is for what no function is built from, as closing the counted types.
+#[derive(Clone, Copy)]
+pub(super) struct Overview<'a>(std::marker::PhantomData<&'a ()>);
+
 /// What a function asked.
 #[derive(Default, Clone, Debug)]
 pub(super) struct Asked {
-    /// `(what, about what, the answer)`.
-    pub questions: FxHashSet<(&'static str, Said, Said)>,
+    /// `(what, about what, the answer)`, in the order asked, each once. Working an answer out may
+    /// itself tell something (the frame of an `async` function builds it), so another build has to
+    /// ask in this order and to stop at the first answer that differs: up to there it asks what
+    /// lowering the function would have asked.
+    pub questions: Questions,
     /// What it told the counted types (tell.rs): `(which fact, about what)`.
     pub told: FxHashSet<(&'static str, Said)>,
     /// Why the function is the program's own, when it is.
     pub own: Option<(&'static str, &'static std::panic::Location<'static>)>,
 }
 
+/// Questions in the order asked, each once.
+#[derive(Default, Clone, Debug)]
+pub(super) struct Questions {
+    list: Vec<Question>,
+    seen: FxHashSet<Question>,
+}
+
+pub(super) type Question = (&'static str, Said, Said);
+
+impl Questions {
+    fn insert(&mut self, q: Question) {
+        if self.seen.insert(q.clone()) {
+            self.list.push(q);
+        }
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, Question> {
+        self.list.iter()
+    }
+}
+
 #[derive(Default)]
 struct Recorder {
-    /// The functions being built, innermost last.
-    open: Vec<(Asked, bool)>,
+    /// Answers worked out from what the pass was told so far, which its order decides.
+    early: FxHashSet<&'static std::panic::Location<'static>>,
+    /// The functions being built, innermost last, and between them the answers being worked out:
+    /// what each asked, whether questions were noted before, whether it is an answer.
+    open: Vec<(Asked, bool, bool)>,
     done: FxHashMap<FuncId, Asked>,
     /// The names of the counted types' fields, by address (`Boxing::fields`).
     fields: FxHashMap<usize, &'static str>,
@@ -92,7 +138,11 @@ pub(super) fn start(fields: impl Iterator<Item = (usize, &'static str)>) {
 pub(super) fn stop() -> FxHashMap<FuncId, Asked> {
     RECORDING.set(false);
     ON.set(false);
-    RECORDER.with_borrow_mut(std::mem::take).done
+    RECORDER.with_borrow_mut(|r| {
+        // What `early_answers` tells stays until the next pass.
+        r.open.clear();
+        std::mem::take(&mut r.done)
+    })
 }
 
 /// Whether this lowering is recorded.
@@ -106,18 +156,22 @@ pub(super) fn enter() {
         // Also in the middle of an answer (`pause`): a poll function is built where its frame
         // is asked for.
         let outer = ON.replace(true);
-        RECORDER.with_borrow_mut(|r| r.open.push((Asked::default(), outer)));
+        RECORDER.with_borrow_mut(|r| r.open.push((Asked::default(), outer, false)));
     }
 }
 
 pub(super) fn leave(f: FuncId) {
     if recording() {
         RECORDER.with_borrow_mut(|r| {
-            let (asked, outer) = r.open.pop().unwrap_or_default();
+            let (asked, outer, _) = r.open.pop().unwrap_or_default();
             ON.set(outer);
             // A function whose view loops are versioned later asks in two goes.
             let all = r.done.entry(f).or_default();
-            all.questions.extend(asked.questions);
+            asked
+                .questions
+                .list
+                .into_iter()
+                .for_each(|q| all.questions.insert(q));
             all.told.extend(asked.told);
             all.own = all.own.or(asked.own);
         });
@@ -133,11 +187,18 @@ pub(super) fn apart() -> Apart {
     Apart(recording())
 }
 
+/// [`apart`] while an answer is worked out.
+fn apart_answer() -> Apart {
+    let a = apart();
+    RECORDER.with_borrow_mut(|r| r.open.last_mut().map(|f| f.2 = true));
+    a
+}
+
 impl Drop for Apart {
     fn drop(&mut self) {
         if self.0 {
             RECORDER.with_borrow_mut(|r| {
-                let (_, outer) = r.open.pop().unwrap_or_default();
+                let (_, outer, _) = r.open.pop().unwrap_or_default();
                 ON.set(outer);
             });
         }
@@ -151,7 +212,7 @@ pub(super) fn on() -> bool {
 }
 
 fn note(f: impl FnOnce(&mut Asked)) {
-    RECORDER.with_borrow_mut(|r| r.open.last_mut().map(|(a, _)| f(a)));
+    RECORDER.with_borrow_mut(|r| r.open.last_mut().map(|(a, ..)| f(a)));
 }
 
 /// `what` was asked about `of`, and `is` is the answer. Here and below the test is inlined where
@@ -167,7 +228,7 @@ pub(super) fn asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOn
 #[inline(never)]
 fn note_asked(what: &'static str, of: impl FnOnce() -> Said, is: impl FnOnce() -> Said) {
     let q = (what, of(), is());
-    note(|a| _ = a.questions.insert(q));
+    note(|a| a.questions.insert(q));
 }
 
 /// [`asked`] of the field of the counted types at `field`.
@@ -205,7 +266,7 @@ fn note_told(at: usize, of: Said) {
             .get(&at)
             .copied()
             .unwrap_or("a fact without a name");
-        r.open.last_mut().map(|(a, _)| a.told.insert((what, of)));
+        r.open.last_mut().map(|(a, ..)| a.told.insert((what, of)));
     });
 }
 
@@ -232,7 +293,32 @@ fn note_named(what: &'static str, of: Said) {
     note(|a| _ = a.told.insert((what, of)));
 }
 
-/// The function being built reads what no list of questions covers.
+/// A table worked out once for the program, whose readers ask it one question at a time. What
+/// making it asks and tells is no function's that happens to need it first.
+pub(super) fn table<T>(make: impl FnOnce(Overview<'_>) -> T) -> T {
+    let _apart = on().then(apart);
+    make(Overview(std::marker::PhantomData))
+}
+
+/// For a function that reads what no list of questions covers: it is lowered in every build.
+#[inline]
+#[track_caller]
+pub(super) fn never_kept(why: &'static str) -> Overview<'static> {
+    own(why);
+    Overview(std::marker::PhantomData)
+}
+
+/// For what is done while no function is built: closing the counted types, their seed, a splice of
+/// `velt dev`, the program's list of work.
+#[inline]
+#[track_caller]
+pub(super) fn between() -> Overview<'static> {
+    // Said wrongly, the function being built is not kept: in a build no more than its time is lost.
+    own("more than answers, where no function was thought to be built");
+    Overview(std::marker::PhantomData)
+}
+
+/// [`never_kept`] of the function being built.
 #[inline]
 #[track_caller]
 pub(super) fn own(why: &'static str) {
@@ -242,10 +328,47 @@ pub(super) fn own(why: &'static str) {
     }
 }
 
-/// What `find` finds, noted as the answer to `what` about `of`; how it was found isn't, nor what
-/// that told: a function depends on the answer alone.
+/// The function being built reads what the pass was told so far, which depends on the functions
+/// built before it: it is never kept. An answer worked out from that is a fault, as whoever asks
+/// for it later doesn't show it: [`early_answers`] has the place.
+#[inline]
+#[track_caller]
+pub(super) fn so_far() {
+    if on() {
+        let at = std::panic::Location::caller();
+        RECORDER.with_borrow_mut(|r| {
+            if let Some((a, _, answer)) = r.open.last_mut() {
+                a.own.get_or_insert(("what the pass was told so far", at));
+                if *answer {
+                    r.early.insert(at);
+                }
+            }
+        });
+    }
+}
+
+/// The places where an answer was worked out from what the pass was told so far.
+pub(super) fn early_answers() -> Vec<String> {
+    let all = RECORDER.with_borrow(|r| r.early.iter().map(ToString::to_string).collect());
+    let mut all: Vec<String> = all;
+    all.sort();
+    all
+}
+
+/// What `find` finds, noted as the answer to `what` about `of`; how it was found isn't: a function
+/// depends on the answer alone.
+///
+/// What finding it tells the pass (the frame of an `async` function builds that function) belongs to
+/// the answer, not to the function that asks first: it isn't among what that one told. It is told
+/// when the question is first asked in a pass, by whoever asks, and once, as the answer is kept
+/// (`Cx`'s memos live for a pass). A kept function's questions are asked with the same code
+/// (keep/again.rs), so a build that keeps it is told the same.
 #[inline(always)]
-pub(super) fn answer<T: Say>(what: &'static str, of: impl Say, find: impl FnOnce() -> T) -> T {
+pub(super) fn answer<T: Say>(
+    what: &'static str,
+    of: impl Say,
+    find: impl FnOnce(Overview<'_>) -> T,
+) -> T {
     answer_as(what, of, find, Say::say)
 }
 
@@ -254,13 +377,13 @@ pub(super) fn answer<T: Say>(what: &'static str, of: impl Say, find: impl FnOnce
 pub(super) fn answer_as<T>(
     what: &'static str,
     of: impl Say,
-    find: impl FnOnce() -> T,
+    find: impl FnOnce(Overview<'_>) -> T,
     say: impl FnOnce(&T) -> Said,
 ) -> T {
     // What finding it tells is told where it is asked first: whoever asks again tells it too.
     let found = {
-        let _apart = on().then(apart);
-        find()
+        let _apart = on().then(apart_answer);
+        find(Overview(std::marker::PhantomData))
     };
     asked(what, || of.say(), || say(&found));
     found
@@ -381,6 +504,7 @@ impl super::Cx<'_> {
         let dropped = std::env::var("VELT_ASKED_DROP").ok();
         let mut all: Vec<_> = asked.into_iter().collect();
         all.sort_by_key(|(f, _)| f.0);
+        let twice = self.spelled_twice(all.iter().map(|(_, a)| a));
         let mut out = vec![];
         for (f, asked) in all {
             let Some(func) = &self.funcs[f.0 as usize] else {
@@ -390,7 +514,7 @@ impl super::Cx<'_> {
             let mut own = asked
                 .own
                 .map(|(why, at)| format!("{why} at {}:{}", at.file(), at.line()));
-            let mut questions: Vec<String> = (asked.questions.iter())
+            let questions: Vec<String> = (asked.questions.iter())
                 .filter(|(what, ..)| Some(*what) != dropped.as_deref())
                 .map(|(what, of, is)| {
                     let mut text = format!("{what} ");
@@ -402,7 +526,15 @@ impl super::Cx<'_> {
                     text
                 })
                 .collect();
-            questions.sort();
+            let parts = asked.questions.iter().flat_map(|(_, of, is)| [of, is]);
+            let parts = parts.chain(asked.told.iter().map(|(_, of)| of));
+            for p in parts {
+                p.each(&mut |s| {
+                    if let (None, Some(text)) = (&own, twice.get(s)) {
+                        own = Some(format!("another is spelled {text}"));
+                    }
+                });
+            }
             let mut told: Vec<String> = (asked.told.iter())
                 .map(|(what, of)| {
                     let mut text = format!("{what} ");
@@ -433,6 +565,33 @@ impl super::Cx<'_> {
         out
     }
 
+    /// The types and definitions functions said whose spelling another one of them has: a
+    /// question about one could get the other's answer.
+    fn spelled_twice<'a>(&self, asked: impl Iterator<Item = &'a Asked>) -> FxHashMap<Said, String> {
+        let mut seen: FxHashSet<&Said> = FxHashSet::default();
+        for a in asked {
+            let parts = a.questions.iter().flat_map(|(_, of, is)| [of, is]);
+            for p in parts.chain(a.told.iter().map(|(_, of)| of)) {
+                p.each(&mut |s| {
+                    if matches!(s, Said::Ty(_) | Said::Def(_)) {
+                        seen.insert(s);
+                    }
+                });
+            }
+        }
+        let mut by_text: FxHashMap<String, Vec<&Said>> = FxHashMap::default();
+        for s in seen {
+            // A type and a definition are told apart by the question.
+            let mut text = String::from(if matches!(s, Said::Ty(_)) { "" } else { "def " });
+            self.spell_said(s, &mut text);
+            by_text.entry(text).or_default().push(s);
+        }
+        (by_text.into_iter())
+            .filter(|(_, all)| all.len() > 1)
+            .flat_map(|(text, all)| all.into_iter().map(move |s| (s.clone(), text.clone())))
+            .collect()
+    }
+
     /// A print of what sema says of `d`, its types and definitions by name.
     fn content(&self, d: DefId, body: bool) -> crate::fingerprint::Fingerprint {
         let text = match self.hir.def(d) {
@@ -449,6 +608,10 @@ impl super::Cx<'_> {
             }
             d => format!("{d:?}"),
         };
+        let mut text = text + &self.hir.beside_def(d);
+        if let (Def::Fn(f), true) = (self.hir.def(d), body) {
+            text.push_str(&format!(" super {:?}", self.hir.super_calls_in(f.span)));
+        }
         // `DefId(7)` and `TyId(7)` are this program's.
         let mut out = String::new();
         let mut rest = text.as_str();

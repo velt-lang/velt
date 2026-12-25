@@ -18,6 +18,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::refs::RefsWalk;
 use super::Boxing;
+use crate::lower::record;
 use crate::lower::Cx;
 
 impl Cx<'_> {
@@ -131,14 +132,16 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return vec![];
         };
-        let built = b.unwrap_or(&self.boxing).built_classes.whole().clone();
-        (built.into_iter())
-            .filter(|&c| {
-                c == t
-                    || matches!(self.kind(c), TyKind::Adt(cd, _)
-                        if self.is_class(c) && self.strict_subclass(cd, d))
-            })
-            .collect()
+        record::answer("hierarchy", t, |o| {
+            let built = b.unwrap_or(&self.boxing).built_classes.whole(o).clone();
+            (built.into_iter())
+                .filter(|&c| {
+                    c == t
+                        || matches!(self.kind(c), TyKind::Adt(cd, _)
+                            if self.is_class(c) && self.strict_subclass(cd, d))
+                })
+                .collect::<Vec<_>>()
+        })
     }
 
     /// The concrete types of interface `i`'s implementation tables whose data is a counted class
@@ -169,11 +172,13 @@ impl Cx<'_> {
         if !is_proxy {
             return vec![];
         }
-        let cands: Vec<TyId> = bx.proxy_traced.all().copied().collect();
-        cands
-            .into_iter()
-            .filter(|&c| self.counted_in(b.unwrap_or(&self.boxing), c) && self.traceable(c))
-            .collect()
+        record::answer("proxy_traced_as", t, |o| {
+            let traced = &b.unwrap_or(&self.boxing).proxy_traced;
+            let cands: Vec<TyId> = traced.all(o).copied().collect();
+            (cands.into_iter())
+                .filter(|&c| self.counted_in(b.unwrap_or(&self.boxing), c) && self.traceable(c))
+                .collect::<Vec<_>>()
+        })
     }
 
     /// Display names of the weak-capable types (`VELT_DEBUG_COUNTED=1`).
@@ -181,12 +186,16 @@ impl Cx<'_> {
         let roots = self
             .boxing
             .weak_roots
-            .all()
+            .all(record::between())
             .map(|d| match self.hir.def(*d) {
                 velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
                 _ => "?".into(),
             });
-        let tys = self.boxing.weak.all().map(|&t| self.type_name(t));
+        let tys = self
+            .boxing
+            .weak
+            .all(record::between())
+            .map(|&t| self.type_name(t));
         let mut out: Vec<String> = roots.chain(tys).collect();
         out.sort();
         out
@@ -201,7 +210,7 @@ impl Cx<'_> {
         next.weak_graph |= !self.facts.weak_seeds.is_empty() || next.weak_object.get();
         if next.weak_graph.get() {
             next.env_traced.set(self.closures_by_key());
-            let envs = !next.env_traced.whole().is_empty();
+            let envs = !next.env_traced.whole(record::between()).is_empty();
             next.weak_envs.set(envs);
         }
         // What the trace glue asks of an object whose static type doesn't say its class, also in a
@@ -220,7 +229,7 @@ impl Cx<'_> {
         let mut seeds: Vec<TyId> = self.facts.weak_seeds.iter().copied().collect();
         if next.weak_object.get() {
             // Every type converted to a dynamic type may reach a weak `object` key.
-            seeds.extend(next.dyn_types.all().copied());
+            seeds.extend(next.dyn_types.all(record::between()).copied());
         }
         // One walk for all of them: what it met before is in `work` already.
         let mut walk = RefsWalk::default();

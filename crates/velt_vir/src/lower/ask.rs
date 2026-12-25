@@ -5,7 +5,7 @@
 //! one build may stand for the function in another where it would get the same answers. That
 //! needs every question known. So a fact has no reader but these methods: one question, one
 //! answer. [`Set::all`] and [`Known::whole`] give all there is of something, which no list of
-//! questions covers; a function lowered with them is the program's own.
+//! questions covers, so they ask for leave ([`Overview`]).
 
 use std::collections::BTreeSet;
 use std::fmt::{Debug, Formatter};
@@ -14,7 +14,7 @@ use std::hash::Hash;
 use rustc_hash::FxHashSet;
 
 use super::keep::Unsay;
-use super::record::{self, Said, Say};
+use super::record::{self, Overview, Said, Say};
 
 /// One fact of the whole program.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -30,9 +30,7 @@ impl<T: Copy + Say> Known<T> {
 
 impl<T> Known<T> {
     /// A table of the program, whole (module docs).
-    #[track_caller]
-    pub(super) fn whole(&self) -> &T {
-        record::own("a table of the counted types");
+    pub(super) fn whole(&self, _: Overview<'_>) -> &T {
         &self.0
     }
 
@@ -80,9 +78,7 @@ impl<T: Eq + Hash> Set<T> {
     }
 
     /// Every element, in no order (module docs).
-    #[track_caller]
-    pub(super) fn all(&self) -> std::collections::hash_set::Iter<'_, T> {
-        record::own("every element of a set of the counted types");
+    pub(super) fn all(&self, _: Overview<'_>) -> std::collections::hash_set::Iter<'_, T> {
         self.0.iter()
     }
 
@@ -138,9 +134,7 @@ impl<T: Ord> Sorted<T> {
     }
 
     /// Every element, in order (module docs).
-    #[track_caller]
-    pub(super) fn all(&self) -> std::collections::btree_set::Iter<'_, T> {
-        record::own("every element of a set of the counted types");
+    pub(super) fn all(&self, _: Overview<'_>) -> std::collections::btree_set::Iter<'_, T> {
         self.0.iter()
     }
 

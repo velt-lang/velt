@@ -29,6 +29,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::{Cx, FnLower, Glue, Work};
+use crate::lower::record::Overview;
 use crate::vir::{self, Operand, Place, Ty};
 
 impl Cx<'_> {
@@ -170,7 +171,8 @@ impl Cx<'_> {
     /// The types of the classes that extend class `d` directly, or `None` when one is generic.
     pub(super) fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
         let mut subs = vec![];
-        for (i, def) in self.hir.all_defs().iter().enumerate() {
+        let o = super::record::never_kept("the classes extending a class directly");
+        for (i, def) in self.hir.all_defs(o).iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
             if !matches!(a.base.map(|b| self.raw_kind(b)), Some(TyKind::Adt(b, _)) if *b == d) {
                 continue;
@@ -191,7 +193,7 @@ impl Cx<'_> {
     /// glue/many.rs)? A `shared<T>` was checked when it was made; a promise's result is not
     /// reachable from it.
     pub(super) fn reaches_fn(&mut self, t: TyId) -> bool {
-        super::record::answer("reaches_fn", t, || self.find_reaches_fn(t))
+        super::record::answer("reaches_fn", t, |_| self.find_reaches_fn(t))
     }
 
     fn find_reaches_fn(&mut self, t: TyId) -> bool {
@@ -234,7 +236,7 @@ impl Cx<'_> {
     /// object of `t`: a part that reaches a function value (a closure may capture the object), a
     /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?
     pub(super) fn walk_reenters(&mut self, t: TyId) -> bool {
-        super::record::answer("walk_reenters", t, || self.find_walk_reenters(t))
+        super::record::answer("walk_reenters", t, |_| self.find_walk_reenters(t))
     }
 
     fn find_walk_reenters(&mut self, t: TyId) -> bool {
@@ -481,10 +483,10 @@ impl Cx<'_> {
     /// shallow `clone()` cannot leave a deep copy sharing objects (a copy for another thread
     /// least of all).
     pub(super) fn own_clone(&mut self, t: TyId) -> Option<DefId> {
-        super::record::answer("own_clone", t, || self.find_own_clone(t))
+        super::record::answer("own_clone", t, |o| self.find_own_clone(t, o))
     }
 
-    fn find_own_clone(&mut self, t: TyId) -> Option<DefId> {
+    fn find_own_clone(&mut self, t: TyId, o: Overview<'_>) -> Option<DefId> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return None;
         };
@@ -495,7 +497,7 @@ impl Cx<'_> {
             return m;
         }
         if self.own_clones.is_none() {
-            self.own_clones = Some(self.find_own_clones());
+            self.own_clones = Some(self.find_own_clones(o));
         }
         let m = self.own_clones.as_ref().and_then(|m| m.get(&d).copied());
         // `RegExp`'s too (#3883): its `lastIndex` sits in a `shared` cursor, which a field-by-field
@@ -513,15 +515,15 @@ impl Cx<'_> {
 
     /// Does a base class of the class `t` declare a `clone()` (which `t` doesn't honour)?
     pub(super) fn inherits_clone(&mut self, t: TyId) -> bool {
-        super::record::answer("inherits_clone", t, || self.find_inherits_clone(t))
+        super::record::answer("inherits_clone", t, |o| self.find_inherits_clone(t, o))
     }
 
-    fn find_inherits_clone(&mut self, t: TyId) -> bool {
+    fn find_inherits_clone(&mut self, t: TyId, o: Overview<'_>) -> bool {
         let TyKind::Adt(mut d, _) = self.kind(t) else {
             return false;
         };
         if self.own_clones.is_none() {
-            self.own_clones = Some(self.find_own_clones());
+            self.own_clones = Some(self.find_own_clones(o));
         }
         while let Some(b) = self.adt_def(d).base {
             let TyKind::Adt(bd, _) = self.raw_kind(b).clone() else {
@@ -539,9 +541,9 @@ impl Cx<'_> {
         false
     }
 
-    fn find_own_clones(&self) -> FxHashMap<DefId, DefId> {
+    fn find_own_clones(&self, o: Overview<'_>) -> FxHashMap<DefId, DefId> {
         let mut out = FxHashMap::default();
-        for (i, def) in self.hir.all_defs().iter().enumerate() {
+        for (i, def) in self.hir.all_defs(o).iter().enumerate() {
             let hir::Def::Fn(f) = def else { continue };
             let Some(TyKind::Adt(owner, _)) = f.self_ty.map(|t| self.raw_kind(t).clone()) else {
                 continue;

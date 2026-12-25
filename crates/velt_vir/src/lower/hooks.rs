@@ -8,6 +8,7 @@
 use velt_sema::hir::{self, AdtKind, DefId, PassMode, TyId, TyKind};
 
 use super::glue::SLOT_TO_STRING;
+use crate::lower::record::Overview;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::operand::proj;
@@ -130,12 +131,12 @@ impl FnLower<'_, '_> {
     /// a `toString()` that `ty` lacks, or for `"default"` one declaring a `valueOf()` (#4494)?
     /// An override of a hook `ty` has dispatches through the vtable.
     pub(super) fn subclass_text(&mut self, ty: TyId, hint: bool) -> bool {
-        crate::lower::record::answer("subclass_text", (ty, hint), || {
-            self.find_subclass_text(ty, hint)
+        crate::lower::record::answer("subclass_text", (ty, hint), |o| {
+            self.find_subclass_text(ty, hint, o)
         })
     }
 
-    fn find_subclass_text(&mut self, ty: TyId, hint: bool) -> bool {
+    fn find_subclass_text(&mut self, ty: TyId, hint: bool, o: Overview<'_>) -> bool {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return false;
         };
@@ -146,7 +147,7 @@ impl FnLower<'_, '_> {
             return false;
         }
         if self.cx.lay.text_bases.is_none() {
-            let bases = self.cx.text_bases();
+            let bases = self.cx.text_bases(o);
             self.cx.lay.text_bases = Some(bases);
         }
         let Some((to_string, value_of)) = self.cx.lay.text_bases.as_ref() else {
@@ -308,9 +309,9 @@ impl super::Cx<'_> {
     /// those some class extending them declares a `valueOf()` in: the classes whose `String(x)`,
     /// and whose `String(x)` with the hint `"default"`, may dispatch to a subclass's
     /// (`SLOT_TO_STRING`).
-    fn text_bases(&mut self) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
+    fn text_bases(&mut self, o: Overview<'_>) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
         let (mut to_string, mut value_of) = (FxHashSet::default(), FxHashSet::default());
-        for i in 0..self.hir.all_defs().len() {
+        for i in 0..self.hir.all_defs(o).len() {
             let c = DefId(i as u32);
             let hir::Def::Adt(a) = self.hir.def(c) else {
                 continue;
@@ -318,7 +319,7 @@ impl super::Cx<'_> {
             if a.kind != AdtKind::Class {
                 continue;
             }
-            let own_value_of = self.value_of_fns().contains_key(&c);
+            let own_value_of = self.value_of_fns(o).contains_key(&c);
             for (set, has) in [
                 (&mut to_string, a.to_string.is_some()),
                 (&mut value_of, own_value_of),
@@ -344,10 +345,10 @@ impl super::Cx<'_> {
 
     /// The `valueOf()` methods the program's classes declare (taking nothing but `this`), by
     /// class (built once).
-    fn value_of_fns(&mut self) -> &FxHashMap<DefId, DefId> {
+    fn value_of_fns(&mut self, o: Overview<'_>) -> &FxHashMap<DefId, DefId> {
         if self.lay.value_of_fns.is_none() {
             let mut fns = FxHashMap::default();
-            for i in 0..self.hir.all_defs().len() {
+            for i in 0..self.hir.all_defs(o).len() {
                 let m = DefId(i as u32);
                 let hir::Def::Fn(f) = self.hir.def(m) else {
                     continue;
@@ -374,15 +375,15 @@ impl super::Cx<'_> {
     /// The `valueOf()` of class `d` (taking nothing but `this`), its own or the nearest base
     /// class's.
     pub(super) fn value_of_method(&mut self, d: DefId) -> Option<DefId> {
-        crate::lower::record::answer("value_of_method", d, || self.find_value_of_method(d))
+        crate::lower::record::answer("value_of_method", d, |o| self.find_value_of_method(d, o))
     }
 
-    fn find_value_of_method(&mut self, d: DefId) -> Option<DefId> {
+    fn find_value_of_method(&mut self, d: DefId, o: Overview<'_>) -> Option<DefId> {
         let mut cur = Some(d);
         // Bounded like the other walks up a class's bases.
         for _ in 0..64 {
             let c = cur?;
-            if let Some(&m) = self.value_of_fns().get(&c) {
+            if let Some(&m) = self.value_of_fns(o).get(&c) {
                 return Some(m);
             }
             cur = match self.adt_def(c).base.map(|t| self.kind(t)) {

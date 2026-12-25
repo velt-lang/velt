@@ -66,7 +66,8 @@ impl FnLower<'_, '_> {
         if !self.cx.adt_def(d).name.starts_with(std) || self.reflect_typed_array(d) {
             return false;
         }
-        (0..self.cx.hir.all_defs().len()).any(|i| {
+        let o = crate::lower::record::never_kept("the typed arrays");
+        (0..self.cx.hir.all_defs(o).len()).any(|i| {
             let s = DefId(i as u32);
             matches!(self.cx.hir.def(s), hir::Def::Adt(a) if a.kind == hir::AdtKind::Class)
                 && s != d
@@ -281,12 +282,8 @@ impl FnLower<'_, '_> {
         while let Some(c) = cur {
             let a = self.cx.adt_def(c);
             let full = format!("{}.{name}", a.name);
-            let found = self.cx.hir.all_defs().iter().position(|x| match x {
-                hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
-                _ => false,
-            });
-            if let Some(i) = found {
-                return Some(DefId(i as u32));
+            if let Some(m) = self.cx.method_named(&full) {
+                return Some(m);
             }
             cur = match a.base.map(|b| self.cx.kind(b)) {
                 Some(TyKind::Adt(b, _)) => Some(b),

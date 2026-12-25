@@ -41,14 +41,15 @@ impl Cx<'_> {
         if self.generated_canon.is_none() {
             // Work items carry canonical type arguments (one type per anonymous shape), which
             // the instances' own may not be (a generic object type at its arguments).
-            let _table = record::apart();
             let hir = self.hir;
-            let entries: Vec<_> = (hir.generated().all())
-                .map(|((g, targs), body)| {
-                    let targs = targs.iter().map(|t| self.canon(*t)).collect();
-                    ((*g, targs), *body)
-                })
-                .collect();
+            let entries: Vec<_> = record::table(|o| {
+                (hir.generated().all(o))
+                    .map(|((g, targs), body)| {
+                        let targs = targs.iter().map(|t| self.canon(*t)).collect();
+                        ((*g, targs), *body)
+                    })
+                    .collect()
+            });
             self.generated_canon = Some(canonical_generated(entries));
         }
         self.generated_canon.get_or_insert_default()
