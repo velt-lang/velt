@@ -15,12 +15,13 @@ pub struct DebugKept {
     helper_bodies: rustc_hash::FxHashMap<usize, vir::Function>,
     /// Each function's part of the parameter facts, after inlining (`numrep::params`).
     calls: Vec<numrep::params::Calls>,
-    /// The parameter facts the run used.
+    /// The parameter facts the run used (`numrep::params::merge_rounded`).
     params: numrep::params::ParamFacts,
 }
 
 /// The debug pipeline ([`OptLevel::None`]) over `program`, keeping what
-/// [`optimize_debug_delta`] needs.
+/// [`optimize_debug_delta`] needs. What it knows of the parameters from the calls is rounded, so
+/// that few edits change it (`numrep::params::merge_rounded`).
 pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> DebugKept {
     let helpers = debug_inlined(&program.funcs);
     let helper_bodies = (helpers.iter().enumerate())
@@ -31,7 +32,7 @@ pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> D
         t.time("inline", || inline::run_helpers(program, &helpers));
     }
     let calls: Vec<_> = program.funcs.iter().map(numrep::params::calls_of).collect();
-    let params = numrep::params::merge(&program.funcs, &program.statics, &calls);
+    let params = numrep::params::merge_rounded(&program.funcs, &program.statics, &calls);
     debug_passes(
         program,
         params.clone(),
@@ -81,7 +82,7 @@ pub fn optimize_debug_delta(
         calls[i] = numrep::params::calls_of(&program.funcs[i]);
         inlined.push((i, before));
     }
-    let params = numrep::params::merge(&program.funcs, &program.statics, &calls);
+    let params = numrep::params::merge_rounded(&program.funcs, &program.statics, &calls);
     if params != kept.params {
         for (i, before) in inlined {
             program.funcs[i] = before;

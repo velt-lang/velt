@@ -49,7 +49,9 @@ const WINDOWS: Platform = Platform {
         "/INCREMENTAL:NO",
         crate::WINDOWS_STACK,
     ],
-    debug_args: &["/DEBUG"],
+    // A debug build drops what nothing calls too: std's prebuilt objects define far more functions
+    // than a program calls (velt_common `std_hooks/prebuilt.rs`).
+    debug_args: &["/DEBUG", "/OPT:REF"],
     release_args: &["/OPT:REF", "/OPT:ICF"],
 };
 
@@ -59,7 +61,7 @@ const LINUX: Platform = Platform {
     // unwinder (`libgcc_s`) is linked statically ([`LINUX_UNWINDER`]).
     native_libs: &["-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"],
     base_args: &["-pie"],
-    debug_args: &[],
+    debug_args: &["-Wl,--gc-sections"],
     release_args: &["-Wl,--gc-sections", "-s"],
 };
 
@@ -72,7 +74,7 @@ const MACOS: Platform = Platform {
     // `cc` links libSystem, which has the C library.
     native_libs: &[],
     base_args: &[],
-    debug_args: &[],
+    debug_args: &["-Wl,-dead_strip"],
     release_args: &["-Wl,-dead_strip"],
 };
 

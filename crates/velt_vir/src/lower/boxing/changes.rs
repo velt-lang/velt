@@ -77,7 +77,14 @@ impl Boxing {
             lock_roots,
             lock_boxes,
             lock_exclusive,
-            read_indirect
+            read_indirect,
+            shared_fns,
+            cycle_walks,
+            built_classes,
+            gen_types,
+            iface_traced,
+            env_traced,
+            weak_envs
         );
         out.join(", ")
     }

@@ -51,7 +51,7 @@ fn coff_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     if req.release {
         args.extend(["/OPT:REF", "/OPT:ICF"].map(OsString::from));
     } else {
-        args.extend(["/DEBUG", "/IGNORE:longsections"].map(OsString::from));
+        args.extend(["/DEBUG", "/OPT:REF", "/IGNORE:longsections"].map(OsString::from));
     }
     args.push(path_arg("/OUT:", req.output));
     args.push(path_arg("/LIBPATH:", &kit.dir));
@@ -153,8 +153,10 @@ fn elf_common_args(req: &LinkRequest) -> Vec<OsString> {
     ]
     .map(OsString::from)
     .into();
+    // Debug builds too (`system.rs`): std's prebuilt objects define more than a program calls.
+    args.push("--gc-sections".into());
     if req.release {
-        args.extend(["--gc-sections", "-s"].map(OsString::from));
+        args.push("-s".into());
     }
     args
 }
@@ -175,9 +177,7 @@ fn macho_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
         "-syslibroot".into(),
         kit.dir.clone().into(),
     ];
-    if req.release {
-        args.push("-dead_strip".into());
-    }
+    args.push("-dead_strip".into());
     args.extend(["-o".into(), req.output.into()]);
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
