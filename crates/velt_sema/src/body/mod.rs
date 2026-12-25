@@ -518,6 +518,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A conditional in a branch of another, whose expected type is only what the other branch is:
     /// it may have another (`expr/ternary.rs`).
     pub soft_cond: Option<Span>,
+    /// A conditional returned from an async function, and the function's result: its branches are
+    /// returned too (`FnCx::async_returned`).
+    returned_cond: Option<(Span, TyId)>,
     /// Checking code under a condition that is `false` while compiling (`false && e`, `true ||
     /// e`, a branch of `false ? a : b` or `if (false)`; a package's `define`, `__DEV__: "false"`,
     /// makes one): it never runs, so what only its compiled code would refuse ("cannot tell")
@@ -646,6 +649,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             kept_arms: None,
             kept_plain_arms: false,
             soft_cond: None,
+            returned_cond: None,
             dead: 0,
             in_as_const: false,
             fresh_call: false,
