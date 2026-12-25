@@ -19,6 +19,13 @@
 //! check that starts over without views (`lang/any_held_promises_forms.velt` took 14 rounds in place
 //! of 8, and copied its objects).
 //!
+//! **Bodies this round doesn't check** leave no doubt here, and need none. Each round checks all of the
+//! program's bodies, in a context of its own. A check that keeps itself for `velt dev`, whose
+//! reloads check the edited ones alone, doesn't ask early (`analysis::analyze` goes past
+//! [`decide`]), and a reload that finds other views is refused (`rounds::unfinished`). std's bodies
+//! from its unit (`crate::units`), and those a table knows (`crate::std_known`), are not checked
+//! again in a round that expects views either: it has them as this one does.
+//!
 //! `VELT_VIEWS_ROUND=1` turns this off (for the tests, which compare the two).
 
 use std::cell::Cell;
@@ -85,6 +92,11 @@ pub(crate) fn extends(cx: &Ctx, who: &'static str) -> bool {
 }
 
 /// Once the bodies are checked (module docs).
+///
+/// To see a wrong answer taken back, let it go on where [`ask`] finds [`Found::None`], as if there
+/// were views: of the goldens with a `new Proxy`, those with casts through `any` that make no view
+/// (`lang/private_field_behind_proxy`, `lang/proxy_binds_collection_methods`) then take a round
+/// "no views" more, and must come out as they do without.
 pub(crate) fn decide(cx: &mut Ctx) {
     let views = &cx.object_impls.views;
     let std = cx.units_stage == crate::units::Stage::Std;

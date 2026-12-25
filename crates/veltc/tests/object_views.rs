@@ -79,20 +79,21 @@ fn vir_of(name: &str, views: bool) -> String {
 
 /// The VIR of the program `src` (`name` in messages), with or without views.
 fn vir_of_source(name: &str, src: &str, views: bool) -> String {
-    vir_with(name, src, (!views).then_some("VELT_NO_OBJECT_VIEWS"))
+    match views {
+        true => vir_with(name, src, &[]),
+        false => vir_with(name, src, &[("VELT_NO_OBJECT_VIEWS", "1")]),
+    }
 }
 
-/// The VIR of the program `src` (`name` in messages), with the environment variable `switch` on.
-fn vir_with(name: &str, src: &str, switch: Option<&str>) -> String {
+/// The VIR of the program `src` (`name` in messages), with the environment variables `set`.
+fn vir_with(name: &str, src: &str, set: &[(&str, &str)]) -> String {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["build", "main.velt", "--emit", "vir"])
         .current_dir(dir.path());
     (cmd.env_remove("VELT_NO_OBJECT_VIEWS")).env_remove("VELT_VIEWS_ROUND");
-    if let Some(switch) = switch {
-        cmd.env(switch, "1");
-    }
+    cmd.envs(set.iter().copied());
     let out = cmd.output().unwrap();
     assert!(
         out.status.success(),
@@ -103,22 +104,35 @@ fn vir_with(name: &str, src: &str, switch: Option<&str>) -> String {
 }
 
 /// Views found once the bodies are checked (velt_sema `view_refusal/early.rs`) make the program that
-/// a round of its own for them makes.
+/// a round of its own for them makes, whole and by units, where std's bodies come from its unit as
+/// they were checked. In the last one a body asked whether its object may gain keys.
 #[test]
 fn views_known_early_make_the_same_program() {
-    for name in ["any_view_forms", "any_write_generic_opt", "views_table"] {
+    for name in [
+        "any_view_forms",
+        "any_write_generic_opt",
+        "views_table",
+        "object_view_adds_field_proxy",
+    ] {
         let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/golden/lang")
             .join(format!("{name}.velt"));
         let src = std::fs::read_to_string(golden).unwrap();
-        let (early, round) = (
-            vir_with(name, &src, None),
-            vir_with(name, &src, Some("VELT_VIEWS_ROUND")),
-        );
-        assert!(
-            early == round,
-            "{name}: another program with views known early"
-        );
+        // By units only the last one: std's unit is made anew each time.
+        let last = name == "object_view_adds_field_proxy";
+        for units in ["0", "2"].into_iter().take(1 + usize::from(last)) {
+            let vir = |round: &str| {
+                vir_with(
+                    name,
+                    &src,
+                    &[("VELT_UNITS", units), ("VELT_VIEWS_ROUND", round)],
+                )
+            };
+            assert!(
+                vir("0") == vir("1"),
+                "{name}, units {units}: another program with views known early"
+            );
+        }
     }
 }
 
