@@ -22,6 +22,104 @@ use velt_vir::vir::{Callee, Const, Function, Operand, Program, StaticId, Termina
 
 use super::facts::StateHooks;
 use super::part::for_each_id;
+use super::{DevSession, State};
+
+/// How much the process may grow while initializers run again, whose old values are kept (std's
+/// module_blocks.velt `takeOver`): beyond it the program restarts, which gives them back.
+const REPLACED_LIMIT: usize = 512 << 20;
+
+impl DevSession {
+    /// The names of the module-level values the last reload made again, for the user.
+    pub fn made_again(&self) -> &[String] {
+        &self.again
+    }
+
+    /// The process's memory now, in bytes: said before a reload, so that the values module-level
+    /// initializers replace, which are never freed, are bounded ([`REPLACED_LIMIT`]).
+    pub fn memory_is(&mut self, bytes: usize) {
+        self.memory = Some(bytes);
+    }
+
+    /// The functions whose own text the next version changes (`greet`, `User.greet`), said before
+    /// its reload. An initializer that ran one keeps its value; one that ran a function changed in
+    /// any other way, by a constant it uses, runs again.
+    pub fn edited_are(&mut self, functions: Vec<String>) {
+        self.edited = functions;
+    }
+
+    /// What the version `program`, which compiles `keys`, has the running one's block and other
+    /// initializers of the slots `changed`, does with it: `Err` says why it must restart. `keys` get what the block is reached through when
+    /// an initializer runs again.
+    pub(super) fn state_over(
+        &mut self,
+        program: &vir::Program,
+        changed: &[String],
+        users: &[String],
+        keys: &mut Vec<String>,
+    ) -> Result<State, String> {
+        let edited = std::mem::take(&mut self.edited);
+        let used = |k: &&String| slot_of(k).is_none() && !is_of(k, &edited);
+        let ran: FxHashSet<&str> = changed.iter().filter(used).map(|k| &**k).collect();
+        let changed: Vec<u32> = changed.iter().filter_map(|k| slot_of(k)).collect();
+        let waiting = !changed.is_empty();
+        let open = self.record.as_ref().map_or(vec![], |r| r.open(waiting));
+        if changed.is_empty() && open.is_empty() && ran.is_empty() {
+            return Ok(State::Kept);
+        }
+        let from = [changed, open].concat();
+        let again = Readers::new(program).again(&from, &ran);
+        if again.is_empty() {
+            return Ok(State::Kept);
+        }
+        let names = names(program, &again);
+        if let Some(name) = names.iter().find(|n| n.starts_with('<')) {
+            return Err(format!("{} would run again", name.trim_matches(['<', '>'])));
+        }
+        if let Some(now) = self.memory {
+            let first = *self.replaced_from.get_or_insert(now);
+            if now > first.saturating_add(REPLACED_LIMIT) {
+                return Err("reclaiming the memory of replaced module-level values".into());
+            }
+        }
+        keys.extend(
+            users
+                .iter()
+                .filter(|u| !keys.contains(u))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        keys.sort();
+        self.again = names;
+        Ok(State::Over(again))
+    }
+
+    /// The version with the descriptor at `desc` takes over the block of the one at `before` and
+    /// runs the initializers of `again` over it.
+    pub(super) fn run_again(&mut self, again: &[u32], before: usize, desc: usize) -> Result<(), String> {
+        let mut runs = vec![];
+        for &slot in again {
+            let key = format!("{}{slot}", velt_vir::SLOT_INIT);
+            let (_, code) = self
+                .slots
+                .get(&key)
+                .ok_or("ICE: a slot without initializer")?;
+            runs.push((slot, *code));
+        }
+        let word = (self
+            .static_atomics
+            .get(&velt_vir::tls::stable_id(velt_vir::REFRESH)))
+        .ok_or("ICE: a descriptor without the word of the initializers to run")?;
+        let last = self.record.as_ref();
+        let from = last.map_or(before, Record::from);
+        let record = Record::new(last, desc, from, &runs);
+        word.store(
+            record.address() as u64,
+            std::sync::atomic::Ordering::Release,
+        );
+        self.record = Some(record);
+        Ok(())
+    }
+}
 
 /// Is the function with this key one of `functions` (`greet`, `User.greet`), or in one?
 pub(crate) fn is_of(key: &str, functions: &[String]) -> bool {
