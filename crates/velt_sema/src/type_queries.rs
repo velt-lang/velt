@@ -17,7 +17,7 @@ use velt_syntax::ast;
 
 use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, FnSource, RetSource};
-use crate::hir::{AdtKind, DefId, LitValue, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, TyId, TyKind};
 use crate::resolve::TyEnv;
 
 #[path = "default_queries.rs"]
@@ -40,6 +40,11 @@ pub(crate) struct SigQueries<'m> {
     /// The name spans of the parameters declared with a read-only array type (`xs: readonly
     /// string[]`): an argument for one may be a copy (`widen_fresh::readonly_array_arg`).
     pub readonly_params: rustc_hash::FxHashSet<velt_common::Span>,
+    /// The name spans of the parameters with a default of their own (`key = f`, not `key?`,
+    /// `key = null` or a rest parameter): the
+    /// function may make values of a type parameter that only its default names
+    /// (`FnCx::default_slots`).
+    pub defaulted_params: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolving the argument of `ReturnType` or `Parameters`: as in TypeScript, `typeof f` of a
     /// generic `f` is its signature with each type parameter at its constraint, else `unknown`.
     pub erase_generics: bool,
@@ -632,19 +637,11 @@ impl Ctx<'_> {
                 };
                 let mut names: Vec<String> = fields.into_iter().map(|f| f.name).collect();
                 names.extend(self.public_methods(d));
-                names.retain(|n| !crate::property_order::is_hidden_key(n));
-                let mut keys: Vec<TyId> = vec![];
-                for n in names {
-                    let k = self.lit_type(LitValue::Str(n));
-                    if !keys.contains(&k) {
-                        keys.push(k);
-                    }
-                }
-                match keys.len() {
-                    0 => self.ty.never,
-                    1 => keys[0],
-                    _ => self.union_of(&keys, false, t.span),
-                }
+                self.member_keys(names, t.span)
+            }
+            // An interface with methods (`interface Ctx { url: string; status(c: number): void }`).
+            TyKind::Dyn(d, args) if self.dynamic(ty).is_none() && self.iface(d).is_some() => {
+                self.iface_keys(d, &args, t.span)
             }
             _ => {
                 self.err(

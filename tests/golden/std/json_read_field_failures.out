@@ -32,7 +32,7 @@ f {"b":null,"list":null}; Unexpected token '}', "{"f":nul}" is not valid JSON; e
 s {"b":null,"list":null}; Unexpected token '}', "{"s":nul}" is not valid JSON; {"s":"no","b":null,"list":null}; expected string at $.s; expected string at $.s
 b {"b":null,"list":null}; Unexpected token '}', "{"b":nul}" is not valid JSON; expected boolean at $.b; expected boolean at $.b; {"b":true,"list":null}
 u {"b":null,"u":null,"list":null}; Unexpected token '}', "{"u":nul}" is not valid JSON; expected u16 at $.u; expected u16 at $.u; expected u16 at $.u
-value {"b":null,"list":null}; Unexpected token '}', "{"value":nul}" is not valid JSON; {"b":null,"value":"no","list":null}; {"b":null,"value":70000,"list":null}; {"b":null,"value":true,"list":null}
+value {"b":null,"value":null,"list":null}; Unexpected token '}', "{"value":nul}" is not valid JSON; {"b":null,"value":"no","list":null}; {"b":null,"value":70000,"list":null}; {"b":null,"value":true,"list":null}
 level {"b":null,"list":null}; Unexpected token '}', "{"level":nul}" is not valid JSON; expected one of 0, 1 at $.level; expected one of 0, 1 at $.level; expected one of 0, 1 at $.level
 list {"b":null,"list":null}; Unexpected token '}', "{"list":nul}" is not valid JSON; expected array at $.list; expected array at $.list; expected array at $.list
 {"b":null,"list":null}
