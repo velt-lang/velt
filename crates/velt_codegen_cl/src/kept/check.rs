@@ -13,6 +13,9 @@ impl Code {
         if size == 0 || !aligned(self.align) {
             return Err(format!("{size} bytes, aligned to {}", self.align));
         }
+        if self.shape == 0 || self.shapes.len() != self.symbols.len() {
+            return Err("symbols without their shapes".into());
+        }
         for r in &self.relocs {
             let kind = super::reloc_kind::kind(r.kind);
             let kind = kind.ok_or_else(|| format!("relocation kind {}", r.kind))?;

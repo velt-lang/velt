@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use velt_vir::tls::TlsCall;
 use velt_vir::vir::{self, ExternFn, StaticId};
 
-use super::{Code, CodeData, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target};
+use super::{call_shape, Code, CodeData, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target};
 use crate::debug_info::FunctionLines;
 use crate::function::LibFunction;
 use crate::module::Declarations;
@@ -18,6 +18,8 @@ pub(crate) struct Names<'a> {
     kept: &'a dyn KeptCode,
     statics: FxHashMap<DataId, u32>,
     externs: FxHashMap<FuncId, usize>,
+    /// The program's functions' [`call_shape`]s.
+    shapes: FxHashMap<FuncId, u32>,
     /// The extern whose storage (`velt_tls_data_<id>`) a data object is.
     tls: FxHashMap<DataId, usize>,
     /// The extern that continues an unwind (`velt_eh_resume`).
@@ -34,6 +36,10 @@ impl<'a> Names<'a> {
         let statics = (decls.statics.iter().enumerate()).map(|(i, &d)| (d, i as u32));
         let externs = decls.externs.iter().take(program.externs.len());
         let externs = externs.enumerate().filter_map(|(i, id)| Some(((*id)?, i)));
+        let shapes = decls.funcs.iter().zip(&program.funcs);
+        let shapes = shapes
+            .map(|(&id, f)| (id, call_shape(program, f)))
+            .collect();
         let tls = (program.externs.iter().enumerate())
             .filter_map(|(i, e)| {
                 let call = TlsCall::of_symbol(&e.symbol)?;
@@ -45,6 +51,7 @@ impl<'a> Names<'a> {
             kept,
             statics: statics.collect(),
             externs: externs.collect(),
+            shapes,
             tls,
             resume: (program.externs.iter()).position(|e| velt_vir::eh::is_resume(&e.symbol)),
             unwind_resume: decls.unwind_resume,
@@ -63,21 +70,23 @@ struct Making<'a> {
     open: Vec<u32>,
 }
 
-/// The function `code` with its unwind information, landing pads and lines, free of the module.
+/// `func` as compiled, with its relocations, its unwind information, landing pads and lines, free of the module.
 /// `Err`: why it can't be.
 pub(crate) fn take(
     names: &Names,
     declared: &ModuleDeclarations,
-    compiled: &CompiledCode,
-    relocs: &[ModuleReloc],
+    (func, compiled, relocs): (&vir::Function, &CompiledCode, &[ModuleReloc]),
     unwind: Option<&FunctionUnwind>,
     pads: (Vec<(u32, u32)>, Vec<u32>),
     lines: Option<&FunctionLines>,
 ) -> Result<Code, String> {
+    known_by_name(&func.symbol)?;
     let mut m = Making {
         names,
         declared,
         code: Code {
+            shape: call_shape(names.program, func),
+            baseline: func.baseline,
             bytes: compiled.buffer.data().to_vec(),
             align: compiled.buffer.alignment,
             unwind: unwind.map(|(_, _, u)| encode_unwind(u)).transpose()?,
@@ -140,7 +149,8 @@ impl Making<'_> {
             // One translation declares by itself (`fmod`).
             self.add_extern(import(name.clone(), lib));
         }
-        Ok(self.symbol(name))
+        known_by_name(&name)?;
+        Ok(self.symbol(name, self.names.shapes.get(&id).copied()))
     }
 
     /// Data the module made itself: a `ThreadLocal`'s storage, the slot of Windows' cleanup pads.
@@ -152,7 +162,7 @@ impl Making<'_> {
             Some(&e) => self.add_extern(self.names.program.externs[e].clone()),
             None => self.resumes()?,
         }
-        Ok(self.symbol(name))
+        Ok(self.symbol(name, None))
     }
 
     /// It needs what cleanup pads need in the module: the extern that brings it.
@@ -175,10 +185,11 @@ impl Making<'_> {
         self.code.externs.push(e);
     }
 
-    fn symbol(&mut self, name: String) -> Target {
+    fn symbol(&mut self, name: String, shape: Option<u32>) -> Target {
         let n = self.code.symbols.len() as u32;
         let n = *self.symbols.entry(name).or_insert_with_key(|name| {
             self.code.symbols.push(name.clone());
+            self.code.shapes.push(shape.unwrap_or(0));
             n
         });
         Target::Symbol(n)
@@ -231,12 +242,16 @@ impl Making<'_> {
         for (at, c) in &data.relocs {
             let program = self.names.program;
             let target = match c {
-                vir::Const::Func(f) => self.symbol(program.func(*f).symbol.clone()),
+                vir::Const::Func(f) => {
+                    let f = program.func(*f);
+                    known_by_name(&f.symbol)?;
+                    self.symbol(f.symbol.clone(), Some(call_shape(program, f)))
+                }
                 vir::Const::Extern(e) => {
                     let e = program.ext(*e).clone();
                     let symbol = e.symbol.clone();
                     self.add_extern(e);
-                    self.symbol(symbol)
+                    self.symbol(symbol, None)
                 }
                 vir::Const::Static(s) => self.static_(s.0)?,
                 other => return Err(format!("a constant with the address of {other}")),
@@ -250,6 +265,15 @@ impl Making<'_> {
             relocs,
         });
         Ok(Target::Data(self.code.data.len() as u32 - 1))
+    }
+}
+
+/// A symbol lowering told apart from an equal one by a number (velt_vir `lower/keys.rs`) is another
+/// function in another program.
+fn known_by_name(symbol: &str) -> Result<(), String> {
+    match symbol.contains("$dup") {
+        true => Err(format!("`{symbol}` is numbered in this program alone")),
+        false => Ok(()),
     }
 }
 
