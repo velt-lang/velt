@@ -43,12 +43,13 @@ fn check_fields(cx: &mut Ctx, d: DefId) {
                 (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);
                 Some(h)
             }
-            None if f.optional && cx.dynamic(f.ty).is_some() => {
-                // `q?: any` left out holds the dynamic `undefined`, as in JavaScript.
+            None if f.has_default && cx.dynamic(f.ty).is_some() => {
+                // `q?: any` left out, or `q: any` without an initializer, holds the dynamic
+                // `undefined`, as in JavaScript.
                 let mut fcx = detached(cx, module, &names);
                 Some(fcx.dynamic_nothing(hir::Nothing::Undefined, f.ty, f.span))
             }
-            None if f.optional => Some(hir::Expr {
+            None if f.has_default => Some(hir::Expr {
                 kind: H::Lit(hir::Lit::Null),
                 ty: f.ty,
                 span: f.span,
