@@ -648,9 +648,9 @@ with_outside_hooks! {
 
     // thrown.velt: thrown values that are no `Error` (`velt_sema` `body/expr/thrown_values.rs`).
     /// The error `throw value` throws: `value` itself, or the `ThrownValue` that carries it.
-    thrown_error => lang_hooks_thrown, "thrownError", sig((&any) -> Error);
+    thrown_error => lang_hooks_thrown, "thrownError", sig((move any) -> Error);
     /// The thrown value an `Error` stands for, where it becomes an `any`.
-    thrown_inside => lang_hooks_thrown, "thrownInside", sig((&Error) -> any);
+    thrown_inside => lang_hooks_thrown, "thrownInside", sig((move Error) -> any);
 
     // string.velt: the characters a `for...of` over a string iterates.
     /// The code points `for (const c of s)` iterates (`velt_sema` `loops.rs`).

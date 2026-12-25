@@ -1,6 +1,7 @@
 // velt/lang/promise (internal): tests of the block a promise made with `new Promise` settles through
 // (block.velt): the first settlement wins, its outcome is taken once or dropped with the last
 // reference, and the settlers' last drop abandons a pending block.
+import { type Thrown, thrownError, thrownInside } from "velt/lang/hooks/thrown";
 import { describe, expect, it } from "velt/test";
 import {
   ABANDONED,
@@ -30,11 +31,11 @@ class Counted {
 
 // Settles a block and drops both its references without taking the outcome.
 function settledAndLeft(reject: bool) {
-  const b = newBlock<Counted, Counted>(2);
-  const settlers = new BlockRef<Counted, Counted>(b, true);
-  const promise = new BlockRef<Counted, Counted>(b, false);
+  const b = newBlock<Counted>(2);
+  const settlers = new BlockRef<Counted>(b, true);
+  const promise = new BlockRef<Counted>(b, false);
   if (reject) {
-    rejectWith<Counted>(b, new Counted("reason"));
+    rejectWith(b, thrownError(new Counted("reason")));
   } else {
     fulfill<Counted>(b, new Counted("value"));
   }
@@ -42,14 +43,14 @@ function settledAndLeft(reject: bool) {
 
 // Drops the settlers' reference to pending block `b`.
 function dropSettlers(b: usize) {
-  const settlers = new BlockRef<string, string>(b, true);
+  const settlers = new BlockRef<string>(b, true);
 }
 
 // Takes the value of a fulfilled block and drops its references.
 function settledAndTaken(): string {
-  const b = newBlock<Counted, Counted>(2);
-  const settlers = new BlockRef<Counted, Counted>(b, true);
-  const promise = new BlockRef<Counted, Counted>(b, false);
+  const b = newBlock<Counted>(2);
+  const settlers = new BlockRef<Counted>(b, true);
+  const promise = new BlockRef<Counted>(b, false);
   fulfill<Counted>(b, new Counted("kept"));
   expect(takeState(b)).toBe(FULFILLED);
   const value = taken<Counted>(b);
@@ -111,7 +112,7 @@ async function settleAll(
     if (!meet(mine, other, i, vain)) {
       vain += 1;
     }
-    const settlers = new BlockRef<Raced, string>(blocks[i], true);
+    const settlers = new BlockRef<Raced>(blocks[i], true);
     fulfill<Raced>(blocks[i], new Raced(i));
   }
 }
@@ -127,7 +128,7 @@ async function dropAll(
     if (!meet(mine, other, i, vain)) {
       vain += 1;
     }
-    const promise = new BlockRef<Raced, string>(blocks[i], false);
+    const promise = new BlockRef<Raced>(blocks[i], false);
   }
 }
 
@@ -135,7 +136,7 @@ describe("a promise's block", () => {
   it("drops an untaken outcome once, whichever task drops the last reference", async () => {
     const blocks: usize[] = [];
     for (let i: i64 = 0; i < ROUNDS; i++) {
-      blocks.push(newBlock<Raced, string>(2));
+      blocks.push(newBlock<Raced>(2));
     }
     const settler = shared(new Atomic<i64>(-1));
     const promise = shared(new Atomic<i64>(-1));
@@ -147,24 +148,24 @@ describe("a promise's block", () => {
   });
 
   it("keeps its first settlement", () => {
-    const b = newBlock<string, i64>(2);
-    const settlers = new BlockRef<string, i64>(b, true);
-    const promise = new BlockRef<string, i64>(b, false);
+    const b = newBlock<string>(2);
+    const settlers = new BlockRef<string>(b, true);
+    const promise = new BlockRef<string>(b, false);
     expect(fulfill<string>(b, "first") != 0).toBe(true);
     expect(fulfill<string>(b, "second")).toBe(0);
-    expect(rejectWith<i64>(b, 3)).toBe(0);
+    expect(rejectWith(b, thrownError(3))).toBe(0);
     expect(takeState(b)).toBe(FULFILLED);
     expect(taken<string>(b)).toBe("first");
   });
 
   it("holds a reason larger than its value", () => {
-    const b = newBlock<bool, string>(2);
-    const settlers = new BlockRef<bool, string>(b, true);
-    const promise = new BlockRef<bool, string>(b, false);
+    const b = newBlock<bool>(2);
+    const settlers = new BlockRef<bool>(b, true);
+    const promise = new BlockRef<bool>(b, false);
     const reason = "a reason longer than a string's inline form";
-    expect(rejectWith<string>(b, reason) != 0).toBe(true);
+    expect(rejectWith(b, thrownError(reason)) != 0).toBe(true);
     expect(takeState(b)).toBe(REJECTED);
-    expect(taken<string>(b)).toBe(reason);
+    expect(thrownInside(taken<Thrown>(b))).toBe(reason);
   });
 
   it("drops an outcome nobody took, once", () => {
@@ -182,8 +183,8 @@ describe("a promise's block", () => {
   });
 
   it("is abandoned when its settlers go while it is pending", () => {
-    const b = newBlock<string, string>(2);
-    const promise = new BlockRef<string, string>(b, false);
+    const b = newBlock<string>(2);
+    const promise = new BlockRef<string>(b, false);
     dropSettlers(b);
     expect(takeState(b)).toBe(ABANDONED);
     expect(fulfill<string>(b, "late")).toBe(0);

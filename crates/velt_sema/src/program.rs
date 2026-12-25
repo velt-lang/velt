@@ -142,6 +142,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ends_uncaught,
         gpu_code,
         unchecked,
+        named_errors,
         entries,
         entry_facts,
         hooks_demanded,
@@ -219,6 +220,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("ends_uncaught", set(ends_uncaught)),
         ("gpu_code", one(gpu_code)),
         ("unchecked", set(unchecked)),
+        ("named_errors", set(named_errors)),
         ("entry_facts", one(entry_facts)),
         (
             "entries",
@@ -309,6 +311,7 @@ fn build(
         true => cx.symbol_members().to_vec(),
         false => vec![],
     };
+    let named_errors = cx.hook_errors();
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
@@ -411,6 +414,7 @@ fn build(
         ends_uncaught: ends_uncaught.into_iter().collect(),
         gpu_code: vec![],
         unchecked: unchecked.into_iter().collect(),
+        named_errors,
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
         entry_facts: std::mem::take(&mut cx.entry_facts),
         hooks_demanded,
