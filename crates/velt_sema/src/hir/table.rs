@@ -11,6 +11,10 @@ pub struct TyTable {
     /// The error every function type and promise type is given, whatever is written (the switch `types` of
     /// `throws::common`).
     pub one_error: Option<TyId>,
+    /// Lowering's copy: a function type says there whether its values throw, which is known by
+    /// then, and a promise type is given its error where lowering makes it canonical, but for one
+    /// of the executor's own.
+    lowering: bool,
     /// With `one_error`: the iterator and generator types, whose second argument is an error type.
     pub iterators: Vec<super::DefId>,
 }
@@ -68,12 +72,22 @@ impl TyTable {
         id
     }
 
+    /// A copy for lowering, in which function and promise types keep the error type they are made
+    /// with.
+    pub fn for_lowering(&self) -> TyTable {
+        TyTable {
+            lowering: true,
+            ..self.clone()
+        }
+    }
+
     /// Gives `kind` the one error type where it has one (`one_error`).
     fn one_error_of(&self, kind: &mut TyKind) {
         let Some(e) = self.one_error else {
             return;
         };
         match kind {
+            TyKind::FnPtr { .. } | TyKind::Promise(..) if self.lowering => {}
             TyKind::FnPtr { throws, .. } | TyKind::Promise(_, throws) => {
                 if !matches!(self.kinds[throws.0 as usize], TyKind::Error) {
                     *throws = e;

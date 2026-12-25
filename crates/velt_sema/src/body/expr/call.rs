@@ -480,7 +480,7 @@ impl FnCx<'_, '_> {
         let kept = self.cx.fn_sites.value_args.len() - noted;
         self.cx.fn_sites.value_args.truncate(kept);
         if throws != self.cx.ty.never {
-            self.throw_src(crate::defs::ThrowSrc::Direct(throws, span));
+            self.throw_by_value(throws, span);
         }
         if closure.is_none() {
             self.throw_through(f.ty, span);

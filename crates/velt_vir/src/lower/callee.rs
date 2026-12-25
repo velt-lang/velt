@@ -315,6 +315,9 @@ impl FnLower<'_, '_> {
                 let env = Operand::Copy(Place::local(env));
                 let ret = self.sub(ty);
                 self.spread_last = spread;
+                // Its code, not its value's: an async one throws nothing (`ThunkKind::Closure`).
+                let targs = self.targs.clone();
+                let throws = self.cx.call_sig(def, &targs).1;
                 return self.call_ptr(cfunc(code), env, args, None, (ret, throws, None));
             }
         }

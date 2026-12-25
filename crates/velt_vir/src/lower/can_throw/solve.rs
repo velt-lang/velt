@@ -302,6 +302,23 @@ impl<'p, 't> Solver<'p, 't> {
 
     fn edges(&mut self) {
         for (n, found) in std::mem::take(&mut self.sources) {
+            if super::ask::explains() {
+                if let Node::Fn(d) = n {
+                    if let Def::Fn(f) = self.p.def(d) {
+                        let of: Vec<_> = found.iter().map(|s| (s, self.values_of(s))).collect();
+                        let of: Vec<_> = of
+                            .iter()
+                            .map(|(s, ts)| {
+                                (
+                                    s,
+                                    ts.iter().map(|t| self.types.kind(*t)).collect::<Vec<_>>(),
+                                )
+                            })
+                            .collect();
+                        eprintln!("can_throw: {} has {of:?}", f.name);
+                    }
+                }
+            }
             for s in &found {
                 match s {
                     Source::Always => self.yes(n),
