@@ -155,14 +155,17 @@ impl Ctx<'_> {
     /// wraps, whose own type is widened through its implementation; the run-time check looks
     /// through the adapter. Its struct, named `<interface> adapter` (which no source can name, for
     /// the space), holds the wrapped value in its one field `inner`; a rebuilt adapter's earlier
-    /// struct keeps its implementation but leaves `Ctx::iface_adapters`.
+    /// struct keeps its implementation but leaves `Ctx::iface_adapters`. The prelude's
+    /// `WidenedIterable` and the like are such adapters.
     fn is_adapter(&self, ty: TyId) -> bool {
         match self.ty.kind(ty) {
             crate::hir::TyKind::Adt(d, _) => self.adt(*d).is_some_and(|a| {
-                a.name.ends_with(" adapter")
+                let made = a.name.ends_with(" adapter")
                     && a.fields.len() == 1
                     && a.fields[0].name == "inner"
-                    && matches!(self.ty.kind(a.fields[0].ty), crate::hir::TyKind::Dyn(..))
+                    && matches!(self.ty.kind(a.fields[0].ty), crate::hir::TyKind::Dyn(..));
+                made || crate::iteration_wrappers::ITERATION_WRAPPERS
+                    .contains(&a.qual_name.as_str())
             }),
             _ => false,
         }

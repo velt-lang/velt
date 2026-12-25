@@ -57,7 +57,7 @@ pub(super) fn own_json_root(cx: &mut Ctx, from: usize) {
 /// among those called through `any` (`Program::any_call_names`). By units it is the walk of the
 /// program's code that notes them (`units_live_set`), whose state is its own.
 pub(crate) fn program_notes(cx: &Ctx) -> Vec<String> {
-    let walked = cx.units_walked.as_ref().map(|w| &w.lazy.live);
+    let walked = cx.units_walk.state.as_ref().map(|w| &w.lazy.live);
     let lives: Vec<_> = walked.into_iter().chain([&cx.lazy.live]).collect();
     [OWN_TO_JSON, FN_METHODS]
         .into_iter()

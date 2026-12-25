@@ -37,7 +37,7 @@ use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H};
-pub(crate) use provider::Provider;
+pub(crate) use provider::{Provider, Runtimes};
 
 impl FnCx<'_, '_> {
     /// A JSX element or fragment expression.

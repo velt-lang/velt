@@ -99,6 +99,29 @@ pub(crate) fn take(cx: &mut Ctx, d: DefId) {
     cx.entries.insert(d, sites);
 }
 
+/// Leaves out of `exported` (the functions C calls by name, `@export`, which are live whatever the
+/// program calls) those of the executor's modules, where the build links the object: it has its
+/// own, its threads' functions, which only its code hands to the system. One whose address the
+/// program's code takes is live by that.
+pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<DefId>) {
+    use velt_common::std_hooks::prebuilt;
+    let Some(entry) = cx
+        .loads
+        .and_then(|l| l.entries)
+        .filter(|_| !exported.is_empty())
+    else {
+        return;
+    };
+    let there = crate::body::lazy_std::executor_there(cx)
+        && entry(velt_common::std_hook!(sched_start)).is_some();
+    if there {
+        let its = prebuilt::private(prebuilt::EXECUTOR);
+        exported.retain(|&d| {
+            !(cx.try_fn(d)).is_some_and(|f| its.contains(&cx.modules[f.module].path.as_str()))
+        });
+    }
+}
+
 /// Function `d` is the program's own, checked and compiled with it, though the object defines it
 /// too: what it does decides something of the program (is a module constant it initializes a
 /// value?), which must not depend on the object. Its stub goes, if it was taken already.

@@ -90,6 +90,7 @@ fn run_from<'m>(
     // Function types written without `throws` throw what the closures stored into them throw
     // (`throws::fn_types`): check again while those sets grow.
     let off = all_off.is_some();
+    assumed.borrow_mut().no_fn_keeps |= off;
     let mut seeds = first_seeds(off);
     // Unions of interfaces made views of (`union_views`): their uses are checked again with
     // arms for the view.
@@ -268,6 +269,14 @@ fn run_from<'m>(
         if !recovered && first.is_none() && before_kept.is_none() && cx.only_settled_errors() {
             let refused = script_locals::refused(&cx, cx.root);
             return Some(Err(Box::new(((None, cx.diags), refused))));
+        }
+        // Without the constants kept in the module state for a function that is a part of them.
+        if crate::kept_consts::retry(&cx, &mut assumed.borrow_mut().no_fn_keeps) {
+            (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: no kept functions", held, &seeds, false, &views);
+            continue 'check;
         }
         // With the `catch`es that took a check's error as written given it by the strict rule
         // alone: first, as each step below gives up errors that a `catch` could take.
@@ -651,6 +660,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
     body::expr::catch_as_written::assume(cx, a.strict_catches);
+    crate::kept_consts::assume(cx, a.no_fn_keeps);
     crate::field_inference::assume(cx, &a.field_types);
     cx.fn_sites.record_views.expect(a.record_refusals);
 }
