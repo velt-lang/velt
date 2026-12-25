@@ -65,6 +65,7 @@ mod eq_local_facts;
 pub(crate) mod expr;
 mod field_narrow;
 mod field_tokens;
+pub(crate) mod flat_uses;
 mod fn_cx_helpers;
 pub(crate) mod for_any;
 mod for_await;
@@ -551,6 +552,7 @@ pub(crate) struct FnCx<'a, 'm> {
     pub any_uses: any_fallback::AnyUses,
     /// The `catch`es whose `return`s give a type only a later one tells (`late_returns`).
     pub late_returns: late_returns::LateReturns,
+    pub(crate) flat: flat_uses::FlatBody,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -746,6 +748,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             f32_beside: vec![],
             any_uses,
             late_returns: Default::default(),
+            flat: Default::default(),
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,

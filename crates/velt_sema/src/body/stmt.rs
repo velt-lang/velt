@@ -497,7 +497,7 @@ impl FnCx<'_, '_> {
         let pattern = split.as_ref().map_or(&v.pattern, |(p, _)| p);
         let pat = self.pattern(pattern, init.ty, ctx);
         let mut again = self.std_number_bindings(&pat, &init, false);
-        self.flat_bindings(&pat, &mut again);
+        self.flat_bindings(&pat, None, &mut again);
         Self::push(out, S::LetPat { pat, init }, span);
         out.extend(again);
         if let Some((_, nested)) = split {

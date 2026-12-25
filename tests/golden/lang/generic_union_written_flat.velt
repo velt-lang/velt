@@ -6,17 +6,25 @@ type OneOrMore<R> = R | R[];
 type Or<A, B> = A | B;
 
 function byType(f: OneOrMore<string | null>): string {
-  if (typeof f === "string") return "s" + f.length;
+  if (typeof f === "string") {
+    return "s" + f.length;
+  }
   return f === null ? "null" : "arr" + f.length;
 }
+
 console.log(byType("abc"), byType(null), byType(["x"]));
 
 function byArray(f: OneOrMore<string | null>): string {
-  if (Array.isArray(f)) return "arr" + f.length;
-  if (f == null) return "null";
+  if (Array.isArray(f)) {
+    return "arr" + f.length;
+  }
+  if (f == null) {
+    return "null";
+  }
   f = f + "!";
   return f.toUpperCase();
 }
+
 console.log(byArray("abc"), byArray(null), byArray(["x", null]));
 
 function bySwitch(f: OneOrMore<number | undefined>): string {
@@ -29,29 +37,43 @@ function bySwitch(f: OneOrMore<number | undefined>): string {
       return "arr" + f.length;
   }
 }
+
 console.log(bySwitch(1), bySwitch(undefined), bySwitch([1]));
 
 // A union in a union, without a missing value.
 const two = (f: Or<string | number, boolean>): string => {
-  if (typeof f === "string") return "s" + f.length;
-  if (typeof f === "number") return "n" + (f + 1);
+  if (typeof f === "string") {
+    return "s" + f.length;
+  }
+  if (typeof f === "number") {
+    return "n" + (f + 1);
+  }
   return "b" + !f;
 };
 console.log(two("abc"), two(2), two(true));
 
 type Shape = { t: "box"; side: number } | { t: "text"; text: string };
+
 function shape(f: OneOrMore<Shape | null>): string {
-  if (Array.isArray(f)) return f.map((s) => (s === null ? "-" : s.t)).join();
-  if (!f) return "none";
+  if (Array.isArray(f)) {
+    return f.map((s) => (s === null ? "-" : s.t)).join();
+  }
+  if (!f) {
+    return "none";
+  }
   return f.t === "box" ? "box" + f.side : f.text;
 }
+
 const box: Shape = { t: "box", side: 1 };
 console.log(shape(box), shape(null), shape([box, null]), shape({ t: "text", text: "T" }));
 
 function dates(f: OneOrMore<Date | null>): string {
-  if (f instanceof Date) return "date" + f.getTime();
+  if (f instanceof Date) {
+    return "date" + f.getTime();
+  }
   return f === null ? "null" : "arr";
 }
+
 console.log(dates(new Date(5)), dates(null), dates([]));
 
 // Declared, assigned again, captured, in a loop, taken apart.
@@ -64,8 +86,11 @@ console.log(read(), typeof v);
 const all = ["x", null].map((s): OneOrMore<string | null> => s);
 all.push(["y", "z"]);
 for (const e of all) {
-  if (typeof e === "string") console.log(e.length);
-  else console.log(e);
+  if (typeof e === "string") {
+    console.log(e.length);
+  } else {
+    console.log(e);
+  }
 }
 const [first, second = "d"] = all;
 console.log(typeof first === "string" ? first.length : 0, second);
@@ -77,6 +102,7 @@ function* some(): Generator<OneOrMore<number | null>> {
   yield [2, null];
   yield null;
 }
+
 for (const x of some()) {
   console.log(typeof x === "number" ? x + 1 : x);
 }
@@ -85,25 +111,32 @@ for (const x of some()) {
 function same<T>(x: OneOrMore<T>): OneOrMore<T> {
   return x;
 }
+
 class Held<T> {
   constructor(public v: OneOrMore<T>) {}
   set(v: OneOrMore<T>): void {
     this.v = v;
   }
 }
+
 function through(f: OneOrMore<string | null>): string {
   const held = new Held<string | null>(f);
   held.set(same<string | null>(f));
   const w = held.v;
   return typeof w === "string" ? "s" + w : String(w);
 }
+
 const call: (f: OneOrMore<string | null>) => string = through;
 console.log(call("q"), call(null), through(["a"]));
 
-async function later(f: OneOrMore<string | null>, d: Or<string | null, number> = 5): Promise<string> {
+async function later(
+  f: OneOrMore<string | null>,
+  d: Or<string | null, number> = 5,
+): Promise<string> {
   await null;
   return `${typeof f === "string" ? f.length : 0} ${typeof d === "number" ? d + 1 : d}`;
 }
+
 later("four").then((s) => console.log(s));
 later(null, "d").then((s) => console.log(s));
 
@@ -112,3 +145,24 @@ const orD = (x: OneOrMore<string | null> = "dd"): string => {
   return typeof x === "string" ? x : Array.isArray(x) ? "arr" : "null";
 };
 console.log(orD(), orD(null), orD("e"), orD([null]), orD(undefined));
+
+// What a function returns and a field, tested for what no member is.
+class Holds {
+  constructor(public v: Or<string | number, boolean>) {}
+}
+
+function load(n: number): Or<string | number, boolean> {
+  return n === 0 ? "a" : n === 1 ? n : true;
+}
+
+function loaded(n: number): string {
+  const w = load(n);
+  return typeof w === "object" ? "object" : String(w);
+}
+
+function kept(n: number): boolean {
+  const o = new Holds(load(n));
+  return typeof o.v === "object";
+}
+
+console.log(loaded(0), loaded(1), loaded(2), kept(0), kept(1), kept(2));

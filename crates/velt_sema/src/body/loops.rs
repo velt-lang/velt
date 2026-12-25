@@ -532,7 +532,7 @@ impl FnCx<'_, '_> {
         };
         let binding = self.pattern(p.pattern, elem, ctx);
         let mut again = self.std_number_bindings(&binding, &it, true);
-        self.flat_bindings(&binding, &mut again);
+        self.flat_bindings(&binding, Some(p.body), &mut again);
         self.enter_loop(p.label, false);
         let mut b = self.block(p.body);
         b.stmts.splice(0..0, again);

@@ -571,7 +571,10 @@ impl FnCx<'_, '_> {
             };
         }
         // As its reads are ([`Self::narrowed_field`]).
-        let t = self.flat_type(t, e.span).unwrap_or(t);
+        let t = match self.reads_flat(t, e.span) {
+            true => self.flat_type(t, e.span).unwrap_or(t),
+            false => t,
+        };
         let core = self.cx.ty.core(t).unwrap_or(t);
         let token = self.field_token(e)?;
         let token = self.members_token(token, core, t);

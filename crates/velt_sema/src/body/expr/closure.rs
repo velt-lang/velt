@@ -335,7 +335,11 @@ impl FnCx<'_, '_> {
                 .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, *ty)),
             &mut locals,
         );
-        self.flat_names(params.iter().map(|p| p.name.name.as_str()), &mut locals);
+        self.flat_names(
+            params.iter().map(|p| p.name.name.as_str()),
+            &|u| u.of_arrow(params, body),
+            &mut locals,
+        );
         self.destructure_params(
             params
                 .iter()

@@ -322,7 +322,7 @@ impl FnCx<'_, '_> {
         };
         let pat = self.pattern(p.pattern, value.ty, ctx);
         let mut again = vec![];
-        self.flat_bindings(&pat, &mut again);
+        self.flat_bindings(&pat, Some(p.body), &mut again);
         // Leaving it closes the generator, as a `finally` would.
         self.f.try_depth += 1;
         self.enter_loop(p.label, false);
