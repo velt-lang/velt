@@ -28,6 +28,7 @@
 //! written is just not cached.
 
 mod files;
+mod hosts;
 mod index;
 mod limit;
 mod pack;
@@ -39,6 +40,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+pub use hosts::{HOSTS, HOST_LOCK};
 use pack::Packs;
 
 /// The layout version: a change of the layout or of how keys are made starts a new directory
@@ -48,8 +50,13 @@ const LAYOUT: &str = "v5";
 pub const MARKER: &str = "CACHEDIR.TAG";
 const MARKER_TEXT: &str = "Signature: 8a477f597d28d172789f06886806bc55\n\
 # This directory is Velt's build cache (velt clean --cache empties it).\n";
-/// What the cache makes in its root besides layout directories (`v<n>`), which `clear` removes.
-const OWNED: [&str; 2] = ["warm", MARKER];
+/// What the cache makes in its root besides layout directories (`v<n>`), which `clear` removes. One
+/// left out here is a stranger's file to [`Cache::mark`]: after a `clear` that left it, the root was
+/// never marked again, and so never collected (#7130).
+const OWNED: [&str; 3] = ["warm", HOSTS, MARKER];
+/// No reason to take a root for a stranger's either, but never removed: what file managers put into
+/// any directory they show, and a directory development versions kept std's unit in.
+const HARMLESS: [&str; 4] = [".DS_Store", "Thumbs.db", "desktop.ini", "units"];
 /// Entries of at least this many bytes are a file each; smaller ones are packed.
 pub const LARGE: usize = 16 << 10;
 /// Default size limit: 2 GiB.
@@ -274,7 +281,9 @@ impl Cache {
         let ours = fs::read_dir(&self.root).map_or(true, |entries| {
             entries.flatten().all(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
-                is_layout(&name) || OWNED.contains(&name.as_str())
+                is_layout(&name)
+                    || OWNED.contains(&name.as_str())
+                    || HARMLESS.contains(&name.as_str())
             })
         });
         if ours {
@@ -448,19 +457,22 @@ impl Cache {
     /// [`Self::collect_garbage`] when this process stored anything and the cache is over its limit,
     /// as the processes sharing it count together, or the last collection was more than an hour
     /// ago. A collection another process has started is waited for, then looked at again. Where the
-    /// count can't be kept, only the hourly look is left.
+    /// count can't be kept, only the hourly look is left. A root that isn't marked as a cache is left
+    /// alone, its count too: a collection there finds nothing, whatever the root holds.
     pub fn collect_garbage_if_due(&self) -> Option<(Usage, Usage)> {
         let grown = self.grown.swap(0, Ordering::Relaxed) + self.own_grown();
         if grown == 0 && self.written() == 0 {
+            return None;
+        }
+        self.mark();
+        if !self.is_cache() {
             return None;
         }
         let stamp = self.dir.join("gc-stamp");
         let collected = || fs::metadata(&stamp).and_then(|m| m.modified()).ok();
         if collected().is_none() {
             // The other layouts' directories go now, and the clock starts.
-            if self.is_cache() {
-                self.remove_other_layouts();
-            }
+            self.remove_other_layouts();
             let _ = fs::write(&stamp, STAMP);
         }
         let due = |size: &Option<limit::Size>| {
@@ -532,6 +544,8 @@ impl Cache {
                 }
             }
         }
+        let hosts = hosts::all(&self.root);
+        items.extend(hosts.iter().map(|h| (minutes(h.used), h.bytes)));
         let mut cutoff = 0;
         if before.bytes > limit {
             // What the files take beyond their entries (partly used blocks, index files) stays
@@ -565,6 +579,9 @@ impl Cache {
                 }
             }
         }
+        for host in hosts.iter().filter(|h| minutes(h.used) < cutoff) {
+            hosts::collect(&host.dir);
+        }
         #[cfg(test)]
         limit_tests::others_store();
         (before, self.usage())
@@ -586,6 +603,10 @@ impl Cache {
     /// Entries and the disk space of the cache.
     pub fn usage(&self) -> Usage {
         let mut usage = Usage::default();
+        for host in hosts::all(&self.root) {
+            usage.entries += 1;
+            usage.bytes += host.bytes;
+        }
         for kind in self.kinds() {
             let packs = self.packs(&kind);
             usage.bytes += packs.disk_bytes();

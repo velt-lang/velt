@@ -272,3 +272,124 @@ fn own_files_in_use_stay() {
     cache.collect_garbage(3 << 19);
     assert!(dir.join("daily").exists() && !dir.join("left").exists());
 }
+
+/// Makes the cache at `root` look as if its last collection was long ago.
+fn an_hour_later(root: &Path) {
+    let stamp = std::fs::File::options()
+        .write(true)
+        .open(root.join(LAYOUT).join("gc-stamp"));
+    let time = SystemTime::now() - GC_EVERY - Duration::from_secs(60);
+    stamp.unwrap().set_modified(time).unwrap();
+}
+
+/// A generator host of `bytes` bytes in the cache at `root`, last used `hours` ago.
+fn host(root: &Path, name: &str, bytes: usize, hours: u64) -> PathBuf {
+    let dir = root.join(HOSTS).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("host"), vec![1; bytes]).unwrap();
+    let lock = std::fs::File::create(dir.join(HOST_LOCK)).unwrap();
+    let time = SystemTime::now() - Duration::from_secs(3600 * hours);
+    lock.set_modified(time).unwrap();
+    dir
+}
+
+/// A cleared cache is one again at the next build, though a generator's host is built before
+/// anything is stored, or a file manager has looked at it (#7130).
+#[test]
+fn a_cleared_cache_is_kept_under_its_limit_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("cache");
+    let cache = Cache::new(&root, DEFAULT_LIMIT);
+    cache.put("k", b"a", b"1");
+    host(&root, "a", 10, 0);
+    cache.clear().unwrap();
+    assert!(!root.exists(), "nothing of the cache is left");
+
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join(".DS_Store"), b"").unwrap();
+    host(&root, "b", 10, 0);
+    let limit = 1 << 20;
+    for n in 0..40 {
+        // Each a build of its own.
+        let build = Cache::new(&root, limit);
+        build.put("k", &[n], &block(n.into()));
+        build.collect_garbage_if_due();
+    }
+    assert!(root.join(MARKER).exists());
+    let used = Cache::new(&root, limit).usage().bytes;
+    assert!(used <= limit, "{used} bytes");
+}
+
+/// A cache that a `clear` of an earlier version left unmarked, far over its limit with a count of
+/// nothing: it is taken for one again and collected at the next hourly look, every kind of file in
+/// it.
+#[test]
+fn an_unmarked_cache_with_a_wrong_count_comes_under_its_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("cache");
+    let limit = 1 << 20;
+    let old = Cache::new(&root, u64::MAX);
+    for n in 0..20u8 {
+        old.put("cl", &[n], &[n; 1000]);
+        old.put("llvm", &[n], &block(n.into()));
+        old.put("generated-offer", &[n], &block(n.into()));
+        let own = old.own_dir_for_write("std-snapshot").unwrap();
+        std::fs::write(own.join(n.to_string()), block(n.into())).unwrap();
+    }
+    host(&root, "a", 1 << 20, 0);
+    old.collect_garbage_if_due();
+    std::fs::remove_file(root.join(MARKER)).unwrap();
+    std::fs::write(root.join(LAYOUT).join("size"), "0 0\n").unwrap();
+    for old in ["v4/cl", "units"] {
+        std::fs::create_dir_all(root.join(old)).unwrap();
+        std::fs::write(root.join(old).join("a"), block(0)).unwrap();
+    }
+    an_hour_later(&root);
+    host(&root, "a", 1 << 20, 48);
+    let cache = Cache::new(&root, limit);
+    assert!(cache.usage().bytes > 4 * limit);
+    cache.put("cl", b"new", b"1");
+    let (_, after) = cache.collect_garbage_if_due().expect("collected");
+    assert!(after.bytes <= limit, "{} bytes", after.bytes);
+    assert!(!root.join("v4").exists(), "the old layout goes");
+    assert!(
+        root.join("units").exists(),
+        "what isn't surely the cache's stays"
+    );
+}
+
+/// A directory that isn't the cache's alone stays unmarked, and its files stay, though it has names
+/// the cache uses.
+#[test]
+fn a_directory_with_other_files_is_never_collected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mine = host(tmp.path(), "a", 1 << 20, 48);
+    std::fs::write(tmp.path().join("notes.txt"), b"mine").unwrap();
+    for n in 0..3u8 {
+        let cache = Cache::new(tmp.path(), 1000);
+        cache.put("k", &[n], &block(n.into()));
+        assert_eq!(cache.collect_garbage_if_due(), None);
+    }
+    assert!(mine.join("host").exists() && !tmp.path().join(MARKER).exists());
+}
+
+/// Hosts go by their last use, as entries do; not one that runs, nor one just used.
+#[test]
+fn generator_hosts_are_collected_by_their_last_use() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), 3 << 20);
+    cache.put("k", b"a", b"1");
+    let [old, running, week, now] = [("old", 900), ("running", 800), ("week", 168), ("now", 0)]
+        .map(|(name, hours)| host(tmp.path(), name, 1 << 20, hours));
+    let lock = std::fs::File::open(running.join(HOST_LOCK)).unwrap();
+    lock.lock_shared().unwrap();
+    let (before, _) = cache.collect_garbage(3 << 20);
+    assert!(before.bytes > 4 << 20, "hosts count: {}", before.bytes);
+    assert!(!old.exists(), "used least recently");
+    assert!(running.exists() && now.exists());
+    assert!(week.exists(), "the rest fits");
+    cache.collect_garbage(0);
+    assert!(!week.exists());
+    assert!(running.exists(), "it runs");
+    assert!(now.exists(), "just used");
+}
