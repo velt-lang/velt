@@ -12,7 +12,8 @@
 //!   before `o`'s other fields), `{ ...o, b: k, a: bump() }`: each property that is not a
 //!   constant and each field a spread reads, up to the last part with effects, is evaluated
 //!   where it is written (`order_written`): a spread copies its source's fields before later
-//!   properties run.
+//!   properties run, and reads its source after the earlier ones (`{ id: next(), ...state }`,
+//!   where `next` replaces `state`).
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -53,13 +54,13 @@ impl<'e> Part<'e> {
     pub(super) fn prop(
         key: &'e ast::Ident,
         value: Option<&'e ast::Expr>,
-        effects: Effects,
+        (effects, changes): (Effects, bool),
         at: usize,
     ) -> Self {
         Part {
             kind: PartKind::Prop(key, value),
             effects,
-            changes: effects == Effects::Writes,
+            changes,
             at,
         }
     }
@@ -169,9 +170,16 @@ impl<'e> FnCx<'_, '_> {
     ) -> bool {
         // The latest rank of the parts so far that are not constants, and of those with effects.
         let (mut all, mut writes): (Option<Rank>, Option<Rank>) = (None, None);
+        // Has a property so far changed something?
+        let mut changed = false;
         for part in parts {
             let (lo, hi, fx) = match part.kind {
                 PartKind::Spread(span) => {
+                    // What the source is read from is bound before the literal (a variable, an
+                    // index), and the keys it keeps that its type lacks are looked up beside it.
+                    if changed {
+                        return false;
+                    }
                     // A source with effects is bound before the literal, so before any part.
                     if part.effects == Effects::Writes && all.is_some() {
                         return false;
@@ -188,6 +196,7 @@ impl<'e> FnCx<'_, '_> {
                 }
                 PartKind::Prop(..) if part.effects == Effects::Constant => continue,
                 PartKind::Prop(key, _) => {
+                    changed |= part.changes;
                     let at = entries.iter().enumerate().find_map(|(e, (_, v))| {
                         let r = ranks[e]?;
                         match v {

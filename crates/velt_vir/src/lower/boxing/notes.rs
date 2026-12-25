@@ -205,6 +205,23 @@ impl Cx<'_> {
         self.facts.set_fns.insert(t);
     }
 
+    /// Do this pass's facts have wrappers, and functions with properties (callable objects, velt_sema
+    /// `callables.rs`) and function values held as `any` (`Boxing::callable_anys`)? A function made
+    /// from an `any` that holds one with properties is that one, held as `any` again: `"k" in f`
+    /// asks it so (velt_sema `expr/fn_keys.rs`).
+    pub(super) fn holds_callables(&self) -> bool {
+        let callable = |t: &TyId| match self.kind(*t) {
+            TyKind::Adt(d, _) => {
+                let fields = &self.adt_def(d).fields;
+                fields.first().is_some_and(|f| f.name == "#call")
+            }
+            _ => false,
+        };
+        let function = |t: &TyId| matches!(self.kind(*t), TyKind::FnPtr { .. });
+        let held = &self.facts.dyn_types;
+        self.facts.fn_wrapper.get() && held.iter().any(callable) && held.iter().any(function)
+    }
+
     /// Do closures need an identity of their own (see [`Boxing::fn_identity`])?
     pub(in crate::lower) fn fn_identity(&self) -> bool {
         self.boxing.fn_identity.get()

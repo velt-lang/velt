@@ -181,7 +181,7 @@ impl FnLower<'_, '_> {
         shared: bool,
         drops: bool,
     ) {
-        let flag = self.presence_place(place, &p);
+        let flag = self.written_place(place, &p);
         // In read mode, the caller's container (rooted in what the `read` callback captured,
         // frozen.rs `captured_root`) holds no store object (`keep_for_caller` counted or copied
         // what is stored), and the old value, which the caller made, is released by the counts
