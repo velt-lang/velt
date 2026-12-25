@@ -51,7 +51,7 @@ pub(super) fn whole_again(
 
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
 /// build goes by units (`all_std::by_units`), and a debug build (`all_std::by_default`; every
-/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays ([`runs_tasks`]).
+/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays ([`pays`]).
 /// Only the program's own load tells whether it pays; its root file's text tells it of most
 /// programs before ([`names_tasks`]), and only one guessed wrong is loaded twice.
 ///
@@ -91,7 +91,7 @@ pub(super) fn load(
         // whole-program build does.
         let loaded = super::load_stage(sess, opts, &by_units);
         if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
-            if runs_tasks(&loaded) {
+            if pays(&loaded) {
                 *scope = by_units;
                 return Ok(loaded);
             }
@@ -100,7 +100,7 @@ pub(super) fn load(
         return super::load_stage(sess, opts, scope);
     }
     let loaded = super::load_stage(sess, opts, scope)?;
-    if !runs_tasks(&loaded) || !served(sess, &by_units, &loaded) {
+    if !pays(&loaded) || !served(sess, &by_units, &loaded) {
         return Ok(loaded);
     }
     again(sess);
@@ -114,14 +114,29 @@ fn served(sess: &mut Session, by_units: &CheckScope, loaded: &velt_loader::Loade
     key.is_some_and(|k| velt_sema::units_std_modules(k).is_some())
 }
 
-/// Does the text of the program's root file have the word `async` or `await`? A guess at
-/// [`runs_tasks`] before the program is loaded, which tells whether to load it for std's unit or
+/// Does the text of the program's root file have the word `async` or `await`, and no `get
+/// message()`? A guess at [`pays`] before the program is loaded, which tells whether to load it for std's unit or
 /// for a whole-program build: the two load std differently, and a wrong guess costs a second
 /// load. A server's root file starts it, so it has one.
 fn names_tasks(opts: &BuildOptions) -> bool {
     let read = || std::fs::read_to_string(&opts.input).ok();
     let text = opts.root_source.clone().or_else(read).unwrap_or_default();
-    text.contains("async") || text.contains("await")
+    (text.contains("async") || text.contains("await")) && !text.contains("get message(")
+}
+
+/// Is the program built sooner from std's unit? One that [`runs_tasks`], unless the unit can't
+/// serve it: checked by units first, it would be checked again.
+fn pays(loaded: &velt_loader::Loaded) -> bool {
+    if !runs_tasks(loaded) {
+        return false;
+    }
+    let refused = velt_sema::may_have_error_message_getters(&loaded.modules);
+    if refused {
+        velt_sema::units_say(format_args!(
+            "built whole-program: `get message()` on a class extending `Error`"
+        ));
+    }
+    !refused
 }
 
 /// Does code outside std have an `async` function? (An `await` is in one: a module with a
