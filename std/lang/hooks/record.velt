@@ -5,6 +5,7 @@
 // comparisons compare.
 
 import {
+  PROTOTYPE_BASE,
   PROTOTYPE_HAS_KEY,
   PROTOTYPE_SAME_AS,
   RECORD_ENTRIES_OF,
@@ -30,6 +31,11 @@ export function prototypeSame(a: ObjectPrototype | null, b: ObjectPrototype | nu
 /** `key in p` of a prototype `p` for a key known only at run time. */
 export function prototypeIn(key: string, p: ObjectPrototype): bool {
   return p[PROTOTYPE_HAS_KEY](key);
+}
+
+/** `Object.getPrototypeOf(p)` of a prototype `p` held as `any`. */
+export function anyPrototypeBase(p: any): ObjectPrototype | null {
+  return p instanceof ObjectPrototype ? p[PROTOTYPE_BASE]() : null;
 }
 
 /**

@@ -1,0 +1,155 @@
+//! The code of a top-level declaration that can change without changing the declaration: the
+//! bodies of a function, of a type's constructor and methods, and of the function literals in the
+//! initializer of a `const`, a `let` or a static field (`const App = component(() => { … })`).
+//! `velt dev` tells an edit of these from any other, and leaves room for it
+//! (docs/internals/design/dev-warm-front-end.md).
+
+use velt_common::Span;
+
+use crate::ast::{self, ArrowBody, ExprKind, ItemKind};
+use crate::visit::{walk_expr, Visit};
+
+/// What a [`Body`] belongs to.
+#[derive(Clone, Copy, Debug)]
+pub enum Owner<'a> {
+    /// The top-level function itself.
+    Function(&'a ast::FnDecl),
+    /// The type's constructor.
+    Constructor,
+    Method(&'a ast::Method),
+    /// The initializer of the top-level variable of this name.
+    Variable(&'a ast::Ident),
+    /// The initializer of this static field.
+    Static(&'a ast::Field),
+}
+
+/// One body.
+#[derive(Clone, Copy, Debug)]
+pub struct Body<'a> {
+    pub of: Owner<'a>,
+    /// Where it is: a block with its braces, or an arrow's expression.
+    pub span: Span,
+    /// The offset in it, or at its end, where blanks change nothing: before a block's closing
+    /// brace, after an expression.
+    pub room_at: u32,
+}
+
+/// The bodies of `item` of the source `src`, in source order. A body the parser recovered or made
+/// itself, which is not in the source as it says, is left out.
+pub fn bodies<'a>(src: &str, item: &'a ast::Item) -> Vec<Body<'a>> {
+    let mut out = vec![];
+    let mut block = |of: Owner<'a>, span: Span| {
+        let text = src.get(span.lo as usize..span.hi as usize);
+        if text.is_some_and(|t| t.len() > 1 && t.starts_with('{') && t.ends_with('}')) {
+            let room_at = span.hi - 1;
+            out.push(Body { of, span, room_at });
+        }
+    };
+    match &item.kind {
+        ItemKind::Function(f) => block(Owner::Function(f), f.body.span),
+        ItemKind::Class(t) | ItemKind::Struct(t) => {
+            if let Some(c) = &t.constructor {
+                block(Owner::Constructor, c.body.span);
+            }
+            for m in &t.methods {
+                block(Owner::Method(m), m.decl.body.span);
+            }
+            for f in t.fields.iter().filter(|f| f.is_static) {
+                if let Some(e) = &f.default {
+                    literals(src, Owner::Static(f), e, &mut out);
+                }
+            }
+        }
+        ItemKind::Var(v) => {
+            if let (ast::PatternKind::Ident(name), Some(e)) = (&v.pattern.kind, &v.init) {
+                literals(src, Owner::Variable(name), e, &mut out);
+            }
+        }
+        _ => {}
+    }
+    out.sort_by_key(|b| b.span.lo);
+    out
+}
+
+/// The bodies of the outermost function literals in `e`.
+fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'a>>) {
+    struct Literals(Vec<(Span, bool)>);
+    impl<'a> Visit<'a> for Literals {
+        fn function(&mut self, _: &'a ast::FnSig, body: &'a ast::Block) {
+            self.0.push((body.span, true));
+        }
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if let ExprKind::Arrow { body, .. } = &e.kind {
+                self.0.push(match body {
+                    ArrowBody::Block(b) => (b.span, true),
+                    ArrowBody::Expr(e) => (e.span, false),
+                });
+            }
+        }
+    }
+    let mut found = Literals(vec![]);
+    walk_expr(e, &mut found);
+    found
+        .0
+        .sort_by_key(|(s, _)| (s.lo, std::cmp::Reverse(s.hi)));
+    let mut end = 0;
+    for (span, is_block) in found.0 {
+        let Some(text) = src.get(span.lo as usize..span.hi as usize) else {
+            continue;
+        };
+        // Inside the one before, or not in the initializer.
+        if span.lo < end || span.lo < e.span.lo || span.hi > e.span.hi || text.is_empty() {
+            continue;
+        }
+        let braces = text.len() > 1 && text.starts_with('{') && text.ends_with('}');
+        if is_block && !braces {
+            continue;
+        }
+        end = span.hi;
+        let room_at = span.hi - u32::from(is_block);
+        out.push(Body { of, span, room_at });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velt_common::FileId;
+
+    #[test]
+    fn the_bodies_of_each_kind_of_declaration() {
+        let src = "function f(): number { return 1; }
+class C {
+  static make = (n: number) => { return n; };
+  x = () => 1;
+  constructor() { }
+  get v(): number { return 2; }
+}
+const a = wrap({ on: (e: number) => e + 1, off: () => { const g = () => { }; g(); } }, () => (2));
+const b = 5;
+let c = function* () { yield 1; };
+";
+        let (module, diags) = crate::parse_file(FileId(0), src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let mut found = vec![];
+        for item in &module.items {
+            for b in bodies(src, item) {
+                let text = &src[b.span.lo as usize..b.span.hi as usize];
+                let rest = &src[b.room_at as usize..b.span.hi as usize];
+                assert_eq!(rest, if text.starts_with('{') { "}" } else { "" });
+                found.push(text);
+            }
+        }
+        let all = [
+            "{ return 1; }",
+            "{ return n; }",
+            "{ }",
+            "{ return 2; }",
+            "e + 1",
+            "{ const g = () => { }; g(); }",
+            "(2)",
+            "{ yield 1; }",
+        ];
+        assert_eq!(found, all);
+    }
+}

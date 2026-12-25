@@ -6,6 +6,9 @@
 //! `ArrayMethod`, whose `apply`, `call` and `bind` run it on the `this` they pass, through the
 //! traps of a proxy of an array, or of a proxy without traps around an array. Any other
 //! prototype or key, and a program without `Proxy`, read `undefined` as before.
+//!
+//! Two `ObjectPrototype`s held as `any` are the same where they name the same prototype, each read
+//! of `Object.prototype` or `Object.getPrototypeOf(v)` being an object of its own.
 
 use velt_sema::hir::TyId;
 
@@ -32,18 +35,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         ty: TyId,
     ) {
-        let Some((d, _)) = self.plain_adt(ty) else {
-            return;
-        };
-        let a = self.cx.adt_def(d);
-        let prototype = a.name.starts_with(velt_common::std_dir!(prelude))
-            && a.name.ends_with(OBJECT_PROTOTYPE);
-        let Some(i) = a
-            .fields
-            .iter()
-            .position(|f| f.name == "array")
-            .filter(|_| prototype)
-        else {
+        let Some(i) = self.prototype_field(ty, "array") else {
             return;
         };
         // A program without `Proxy` has no such hook, and no such key to read.
@@ -51,7 +43,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let vp = self.any_value_place(data, ty);
-        let fp = self.field_place(&vp, ty, i as u32);
+        let fp = self.field_place(&vp, ty, i);
         let is_array = self.rvalue_temp(Ty::Bool, Rvalue::Use(Operand::Copy(fp)));
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is_array, yes, no);
@@ -62,5 +54,37 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(r));
         self.ret_status(ST_OK);
         self.switch_to(no);
+    }
+
+    /// The index of field `name` of the prelude's `ObjectPrototype`; `None` where `ty` is another
+    /// type.
+    fn prototype_field(&mut self, ty: TyId, name: &str) -> Option<u32> {
+        let (d, _) = self.plain_adt(ty)?;
+        let a = self.cx.adt_def(d);
+        let prototype = a.name.starts_with(velt_common::std_dir!(prelude))
+            && a.name.ends_with(OBJECT_PROTOTYPE);
+        let i = a.fields.iter().position(|f| f.name == name)?;
+        prototype.then_some(i as u32)
+    }
+
+    /// What the `ObjectPrototype` at `data` names (the address of its `tag`); `None` where `ty` is
+    /// another type.
+    pub(super) fn prototype_tag(&mut self, data: vir::Local, ty: TyId) -> Option<Operand> {
+        let i = self.prototype_field(ty, "tag")?;
+        let p = self.any_value_place(data, ty);
+        let f = self.field_place(&p, ty, i);
+        Some(self.addr(f))
+    }
+
+    /// `AnySame` of two `ObjectPrototype`s (module docs); `None` for another type.
+    pub(super) fn any_prototype_same(
+        &mut self,
+        a: vir::Local,
+        b: vir::Local,
+        ty: TyId,
+    ) -> Option<Operand> {
+        let x = self.prototype_tag(a, ty)?;
+        let y = self.prototype_tag(b, ty)?;
+        Some(self.str_eq(x, y))
     }
 }

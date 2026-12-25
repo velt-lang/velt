@@ -1,0 +1,73 @@
+//! Room for edits in a program's own files, for `velt dev` ([`LoadOptions::edit_room`],
+//! docs/internals/design/dev-warm-front-end.md "Room for edits"): blanks at the end of
+//! each body of a top-level declaration (`velt_syntax::bodies`, [`velt_common::Room`]), so that
+//! a body's new length moves nothing after it.
+//!
+//! [`LoadOptions::edit_room`]: crate::LoadOptions::edit_room
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use velt_common::{FileId, Room, SourceMap};
+use velt_syntax::ast::ItemKind;
+
+/// The blanks each body gets: about a hundred lines more than it had when its check was kept.
+const PER_BODY: u32 = 4096;
+/// The blanks a file gets at most: with more bodies than fit, each gets less.
+const PER_FILE: u32 = 16 << 20;
+
+/// Gives files room for edits (module docs): new room, or, for a file of a kept build, the room
+/// that keeps its bodies' ends where they were.
+#[derive(Clone, Debug, Default)]
+pub struct EditRoom {
+    kept: HashMap<PathBuf, Room>,
+}
+
+impl EditRoom {
+    /// The room of the files of a kept build.
+    pub fn of(files: &SourceMap) -> EditRoom {
+        let kept = (files.files())
+            .filter(|(_, f)| !f.room().is_empty())
+            .map(|(_, f)| (f.path.clone(), f.room().clone()))
+            .collect();
+        EditRoom { kept }
+    }
+
+    /// `src` added to `sm` as the file `path`: with room, or as it is when there is no body to
+    /// make it in or an edited body outgrew the room it had.
+    pub fn add(&self, sm: &mut SourceMap, path: &Path, src: String) -> FileId {
+        let made = match self.kept.get(path) {
+            Some(room) => room.refit(&src, &ends(path, &src)),
+            // A file of a kept build without room gets none, or everything in it would move.
+            None if !self.kept.is_empty() => None,
+            None => {
+                let ends = ends(path, &src);
+                let size = PER_BODY.min(PER_FILE / (ends.len() as u32).max(1));
+                Room::open(&src, &ends, size)
+            }
+        };
+        match made {
+            Some((text, room)) => sm.add_with_room(path, text, room),
+            None => sm.add(path, src),
+        }
+    }
+}
+
+/// Where `src`'s bodies have room, in order.
+fn ends(path: &Path, src: &str) -> Vec<u32> {
+    let opts = velt_syntax::ParseOptions {
+        plain_ts: vpm::sources::is_plain_ts(path),
+        tsx: path.extension().is_some_and(|e| e == "tsx"),
+        defines: None,
+    };
+    let module = velt_syntax::parse_with(FileId(0), src, &opts).module;
+    let mut out: Vec<u32> = (module.items.iter())
+        // The top-level statements have no body of their own.
+        .filter(|i| !matches!(&i.kind, ItemKind::Function(f) if velt_syntax::is_script_main(&f.sig.name)))
+        .flat_map(|item| velt_syntax::bodies::bodies(src, item))
+        .map(|b| b.room_at)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}

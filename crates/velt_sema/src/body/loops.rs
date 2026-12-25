@@ -531,10 +531,11 @@ impl FnCx<'_, '_> {
             false => BindCtx::Elem { mutable },
         };
         let binding = self.pattern(p.pattern, elem, ctx);
-        let numbers = self.std_number_bindings(&binding, &it, true);
+        let mut again = self.std_number_bindings(&binding, &it, true);
+        self.flat_bindings(&binding, Some(p.body), &mut again);
         self.enter_loop(p.label, false);
         let mut b = self.block(p.body);
-        b.stmts.splice(0..0, numbers);
+        b.stmts.splice(0..0, again);
         let label = self.exit_loop().hir_label();
         self.pop_scope();
         let f = S::ForOf {

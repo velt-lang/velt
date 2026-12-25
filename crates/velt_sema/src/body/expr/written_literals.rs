@@ -26,6 +26,7 @@ use velt_syntax::visit::{self, Visit};
 
 use super::object_builtins::strip_parens;
 use crate::body::FnCx;
+use crate::ctx::Ctx;
 use crate::hir::TyId;
 
 /// The array methods that put a value in.
@@ -72,12 +73,7 @@ impl FnCx<'_, '_> {
     fn written_in_module(&mut self) -> &Written {
         let m = self.module;
         if !self.cx.written_literals.contains_key(&m) {
-            let mut found = Found::default();
-            visit::walk_module(&self.cx.modules[m].ast, &mut found);
-            let written = Written {
-                indexes: found.array_indexes(),
-                literals: found.literals(),
-            };
+            let written = of_module(&self.cx.modules[m].ast);
             self.cx.written_literals.insert(m, written);
         }
         &self.cx.written_literals[&m]
@@ -91,12 +87,40 @@ impl FnCx<'_, '_> {
 }
 
 /// What the names of a module say of its arrays (module docs).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Written {
     /// The array literals whose elements are written.
     literals: FxHashSet<Span>,
     /// The indexes written of what is given an array literal ([`FnCx::is_element_index`]).
     indexes: FxHashSet<Span>,
+}
+
+fn of_module(ast: &ast::Module) -> Written {
+    let mut found = Found::default();
+    visit::walk_module(ast, &mut found);
+    Written {
+        indexes: found.array_indexes(),
+        literals: found.literals(),
+    }
+}
+
+/// The bodies at `edited` of module `m` changed (a kept check's reload, `crate::kept`): the
+/// literals and indexes are found again. Whether those of the module's other code are the same,
+/// whose checks read them.
+pub(crate) fn edited(cx: &mut Ctx, m: usize, edited: &[Span]) -> bool {
+    let Some(before) = cx.written_literals.get(&m) else {
+        return true;
+    };
+    let now = of_module(&cx.modules[m].ast);
+    let outside = |s: &&Span| !edited.iter().any(|e| e.lo <= s.lo && s.hi <= e.hi);
+    let outer = |set: &FxHashSet<Span>| set.iter().filter(outside).copied().collect();
+    let others = |w: &Written| Written {
+        literals: outer(&w.literals),
+        indexes: outer(&w.indexes),
+    };
+    let same = others(before) == others(&now);
+    cx.written_literals.insert(m, now);
+    same
 }
 
 /// What holds an array: the variable or the member of that name.

@@ -355,6 +355,7 @@ impl<'m> Ctx<'m> {
             any_uses: FxHashMap::default(),
             any_uses_found: FxHashMap::default(),
             late_returns: Default::default(),
+            flat_bodies: Default::default(),
             key_bodies: Default::default(),
         }
     }
