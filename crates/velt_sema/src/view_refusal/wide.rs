@@ -44,6 +44,7 @@ impl Ctx<'_> {
                     parts.push((s, core));
                 }
             }
+            parts.extend(self.open_lists(have, want, known).unwrap_or_default());
             return Some(parts);
         }
         if self.dynamic(want).is_some() {

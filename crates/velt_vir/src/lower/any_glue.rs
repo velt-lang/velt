@@ -76,8 +76,8 @@ impl FnLower<'_, '_> {
     /// The members of `d` a call through `any` may reach: `dyn_members_of`, or, in a program
     /// that has no members by name (`Program::dyn_members` is `None`: only std's hook modules
     /// use members of an `any`), the methods of `d`, or of a base class, that std declares under its
-    /// own symbol keys and such a call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a
-    /// `Map`'s iterator, or of a class that extends `Set`). No
+    /// own symbol keys and such a call names (`std/lang/hooks/any_walk.velt`'s `[MAP_WALK]()` of a
+    /// `Map`, or `[SET_WALK]()` of a class that extends `Set`). No
     /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
     fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
         if self.cx.hir.dyn_members().is_some() {
@@ -341,6 +341,9 @@ impl FnLower<'_, '_> {
                 if m.kind.is_setter() || hidden_field(&m) || fields.contains(&m.name) {
                     continue;
                 }
+                if self.cx.std_only(&m) {
+                    continue;
+                }
                 let next = self.on_key(key, &m.name);
                 if m.kind == DynMemberKind::Unsafe {
                     self.any_unsafe_member(&m.name);
@@ -598,7 +601,7 @@ impl FnLower<'_, '_> {
         }
         for m in self.call_members_of(d) {
             let field = fields.contains(&m.name) && !this_methods.contains(&m.name);
-            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_called(&m.name) {
+            if m.kind.is_setter() || field || hidden_field(&m) || !self.cx.any_calls(&m) {
                 continue;
             }
             let next = self.on_key(key, &m.name);
@@ -733,7 +736,7 @@ impl FnLower<'_, '_> {
         (argv, argc): (vir::Local, vir::Local),
         out: &Place,
     ) -> bool {
-        let Some(tag) = self.class_object_tag(fty) else {
+        let Some(tag) = self.cx.class_object_tag(fty) else {
             return false;
         };
         let hook = match self.cx.kind(tag) {

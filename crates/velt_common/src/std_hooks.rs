@@ -740,7 +740,7 @@ with_outside_hooks! {
 
 #[macro_use]
 mod keys;
-pub use keys::{Key, KEYS};
+pub use keys::{is_registered, Key, KEYS};
 mod scheduler;
 pub use scheduler::{SCHED_EXTERNS, SCHED_UNREF_DUE};
 mod lookup;

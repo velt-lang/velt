@@ -14,11 +14,11 @@
 //!   socket to every later program, so the port (even one picked with port 0) stays the same
 //!   across reloads.
 //! - **Build report** (JIT host): the host compiles while the previous version still runs, then
-//!   sends `built ok\n` or `built failed\n`, one line per source file it read, and an empty
-//!   line. After `ok` it waits for `go\n`, which the supervisor sends once the previous version
+//!   sends `built ok\n` or `built failed\n`, one line per source file it read (the hash of what
+//!   it read, or `-`, a tab, the path), and an empty line. After `ok` it waits for `go\n`, which the supervisor sends once the previous version
 //!   has stopped.
 //! - **Reload channel** (hot swap): after `go` the host keeps the connection, and the supervisor
-//!   sends `reload` there for every later version ([`reload`]).
+//!   sends `reload` there, with the files that changed, for every later version ([`reload`]).
 //! - **Stop channel** (Windows, which has no SIGTERM): `watch-stop\n` → `ok\n`; the connection
 //!   stays open and the supervisor later writes `stop\n` to ask the program to drain and exit.
 
@@ -62,6 +62,24 @@ fn request(socket: &OsStr, addr: &str) -> io::Result<TcpListener> {
     receive_listener(&stream)
 }
 
+/// A source file a build read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadFile {
+    pub path: PathBuf,
+    /// The hash of the text the build read (`watch::contents_hash`); `None` where it isn't known
+    /// (a file the build only names).
+    pub contents: Option<u64>,
+}
+
+impl From<PathBuf> for ReadFile {
+    fn from(path: PathBuf) -> ReadFile {
+        ReadFile {
+            path,
+            contents: None,
+        }
+    }
+}
+
 /// A request the supervisor received.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
@@ -72,7 +90,7 @@ pub enum Request {
         /// Whether the build succeeded (the host then waits for [`reply_go`]).
         ok: bool,
         /// Every source file the build read.
-        files: Vec<PathBuf>,
+        files: Vec<ReadFile>,
     },
     /// `watch-stop`: keep this connection to send [`reply_stop`] later.
     WatchStop,
@@ -98,7 +116,7 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
 }
 
 /// File lines up to an empty line (or the end).
-fn read_files(reader: &mut impl BufRead) -> io::Result<Vec<PathBuf>> {
+fn read_files(reader: &mut impl BufRead) -> io::Result<Vec<ReadFile>> {
     let mut files = vec![];
     let mut line = String::new();
     loop {
@@ -106,17 +124,27 @@ fn read_files(reader: &mut impl BufRead) -> io::Result<Vec<PathBuf>> {
         if reader.read_line(&mut line)? == 0 || line.trim_end().is_empty() {
             return Ok(files);
         }
-        files.push(PathBuf::from(line.trim_end_matches(['\r', '\n'])));
+        let line = line.trim_end_matches(['\r', '\n']);
+        let (hash, path) = line.split_once('\t').unwrap_or(("-", line));
+        files.push(ReadFile {
+            path: PathBuf::from(path),
+            contents: u64::from_str_radix(hash, 16).ok(),
+        });
     }
 }
 
 /// Append one line per file, then the empty line that ends the list.
-fn push_files(text: &mut String, files: &[PathBuf]) {
+fn push_files(text: &mut String, files: &[ReadFile]) {
     for f in files {
-        let f = f.to_string_lossy();
+        let path = f.path.to_string_lossy();
         // A path with a line break cannot be sent; it is only not watched.
-        if !f.contains('\n') {
-            text.push_str(&f);
+        if !path.contains('\n') {
+            match f.contents {
+                Some(hash) => text.push_str(&format!("{hash:x}")),
+                None => text.push('-'),
+            }
+            text.push('\t');
+            text.push_str(&path);
             text.push('\n');
         }
     }
@@ -126,7 +154,7 @@ fn push_files(text: &mut String, files: &[PathBuf]) {
 /// Host side: report a build to the supervisor at `socket`. After a good build this blocks
 /// until the supervisor says `go` (the previous version has stopped), and returns the
 /// connection: the host's reload channel ([`reload`]).
-pub fn report_build(socket: &OsStr, ok: bool, files: &[PathBuf]) -> io::Result<Option<Stream>> {
+pub fn report_build(socket: &OsStr, ok: bool, files: &[ReadFile]) -> io::Result<Option<Stream>> {
     let stream = connect(socket)?;
     let mut report = format!("built {}\n", if ok { "ok" } else { "failed" });
     push_files(&mut report, files);
@@ -202,9 +230,12 @@ mod tests {
         let name = server.name().to_os_string();
         let bound = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = bound.local_addr().unwrap().port();
-        let files = vec![
-            PathBuf::from("/a/main.velt"),
-            PathBuf::from("/std/http.velt"),
+        let files: Vec<ReadFile> = vec![
+            ReadFile {
+                path: PathBuf::from("/a/main.velt"),
+                contents: Some(7),
+            },
+            PathBuf::from("/std/http.velt").into(),
         ];
         let (socket, sent) = (name.clone(), files.clone());
         let program = std::thread::spawn(move || {
@@ -253,7 +284,7 @@ mod tests {
     #[test]
     fn a_report_from_a_host_that_already_left_is_read() {
         let mut server = Server::bind().unwrap();
-        let files = vec![PathBuf::from("/a/main.velt")];
+        let files: Vec<ReadFile> = vec![PathBuf::from("/a/main.velt").into()];
         assert!(report_build(server.name(), false, &files)
             .unwrap()
             .is_none());

@@ -17,6 +17,9 @@ pub struct ObjectViews {
     /// The object types no object of another type is copied to: one that isn't a view is no value
     /// of the type (a `TypeError`), as a write to the copy would be lost.
     pub uncopied: Vec<TyId>,
+    /// The object types of `Program::extra_keys` that a write through a view adds a key to,
+    /// sorted.
+    pub extended: Vec<DefId>,
     /// Any conversion of any object may make one, as in a program that makes proxies: an object
     /// literal with accessors is a view at a type known only per instantiation.
     pub anywhere: bool,

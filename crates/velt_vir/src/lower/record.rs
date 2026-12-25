@@ -326,6 +326,9 @@ impl super::Cx<'_> {
         for (key, id) in &self.lay.vtables {
             role(*id, "table", key.say());
         }
+        for (t, id) in &self.lay.marks {
+            role(*id, "table mark", t.say());
+        }
         for ((i, t, slot), id) in &self.lay.slot_tables {
             role(
                 *id,

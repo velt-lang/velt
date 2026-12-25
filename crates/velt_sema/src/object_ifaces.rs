@@ -196,6 +196,9 @@ impl Ctx<'_> {
                 TyKind::Dyn(i, _) if self.literal_ifaces.contains(&i) => {
                     self.object_impls.sources.push(t);
                 }
+                TyKind::Dyn(i, _) if !crate::any_iface_sites::std_def(self, i) => {
+                    self.object_impls.views.ifaces.push(t);
+                }
                 TyKind::Adt(d, _)
                     if self.class_of(t).is_some()
                         && !self.has_type_params(t)

@@ -50,6 +50,7 @@ mod std_values;
 mod store_origins;
 mod tdz_stops;
 mod traps;
+mod type_sizes;
 mod union_names;
 mod value_origins;
 mod var_known;

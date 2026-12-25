@@ -1,0 +1,4 @@
+before
+{"name":"b","rows":[{"n":5,"e":0,"tag":"t"}]}
+{ k: 'y', n: 1, count: 2 } true [ 'k', 'n', 'count' ]
+{ k: 'y', n: 1 } false

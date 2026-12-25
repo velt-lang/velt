@@ -2224,7 +2224,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `Reflect.get` and `Reflect.set` with a receiver run the target's accessor with `this` the
   receiver (velt_vir `lower/any_receiver.rs`, std/lang/proxy/receiver.velt): `Intrinsic::AnyAccessor`,
   `(x: borrow any, key: borrow any, setter: bool) -> any`, gives it from slot 21 of the `any`
-  table as a function that takes its `this` first (of type `bool`: whether there may be one). For
+  table as a function that takes its `this` first (`Intrinsic::AnyHasAccessor`: whether there may be one). For
   another `this` than the literal, a literal stores each member that uses `this` a second time, in a
   hidden field (`#get k`, `#set k`, `#call k`) with `this` an `any` (velt_sema `literal_receiver.rs`).
 - Views (#1485, velt_vir `lower/any_view.rs`): in a program with typed proxies, `AnyTo` to a

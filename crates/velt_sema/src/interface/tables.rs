@@ -245,7 +245,8 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
     let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
-    let views = (views, objects, uncopied);
+    let extended = h.sorted_names(object_views.extended.iter().copied());
+    let views = (views, objects, uncopied, extended);
     let dynamic = finish((
         members,
         array_methods_open,

@@ -27,6 +27,7 @@ import {
   MAP_MARK,
   MAP_NEWEST_KEY_DIGIT,
   MAP_VALUE_AT,
+  MAP_WALK,
 } from "velt/lang/hooks/keys";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { applyTo, mutateWith, place, sharedValue, visit } from "velt/lang/map/slots";
@@ -54,8 +55,8 @@ import {
   mapLivePositions,
   mapValues,
 } from "velt/lang/map/live";
-import { MapCursor } from "velt/lang/map/cursor";
-import { mapStep } from "velt/lang/map/place";
+import { AnyEntries } from "velt/lang/map/any_entries";
+import { cursorStep, iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
 import { SPREAD, textBySecret } from "velt/lang/map/spread";
@@ -287,7 +288,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * keys added while it runs and skips deleted ones (`[...m.keys()]` makes an array of them).
    */
   keys(): MapIterator<K> {
-    return new MapIterator<K>(keyWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<K>(keyWalk(share(this)), iteratorCursor(this));
   }
 
   /** Marks this map as the entries of a record that `mark` describes (`NULL_PROTO`, `DEFINES`). */
@@ -325,7 +326,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** An iterator over the values, in insertion order, which walks the map live, as `keys()`. */
   values(): MapIterator<V> {
-    return new MapIterator<V>(valueWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<V>(valueWalk(share(this)), iteratorCursor(this));
   }
 
   /**
@@ -333,7 +334,12 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * `keys()` does; so does `for (const [k, v] of m)`.
    */
   entries(): MapIterator<[K, V]> {
-    return new MapIterator<[K, V]>(entryWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<[K, V]>(entryWalk(share(this)), iteratorCursor(this));
+  }
+
+  /** What a loop over the map held as `any` walks: the map itself, no subclass's `entries`. */
+  [MAP_WALK](): AnyEntries<K, V> {
+    return new AnyEntries<K, V>(share(this));
   }
 
   /**
@@ -378,22 +384,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * started); false at the end.
    */
   [MAP_ADVANCE](c: MapCursor): bool {
-    const p = mapStep(this, {
-      pos: c.pos,
-      at: c.at,
-      next: c.next,
-      renumbers: c.renumbers,
-      off: c.off,
-      segEnd: c.segEnd,
-      found: false,
-    });
-    c.pos = p.pos;
-    c.at = p.at;
-    c.next = p.next;
-    c.renumbers = p.renumbers;
-    c.off = p.off;
-    c.segEnd = p.segEnd;
-    return p.found;
+    return cursorStep(this, c);
   }
 
   /** The key of the entry `c` is at (after `[MAP_ADVANCE]` returned true). */

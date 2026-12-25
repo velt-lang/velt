@@ -373,7 +373,9 @@ impl FnCx<'_, '_> {
             rhs: m,
         } = &super::object_builtins::strip_parens(lhs).kind
         {
-            if *inner == op && exp.is_some_and(|e| e != b) {
+            // An `xs[i]` in the middle is tested where it is read (`past_end`).
+            let middle = super::past_end::is_element(m);
+            if *inner == op && (exp.is_some_and(|e| e != b) || exp.is_none() && middle && !is_and) {
                 let right = ast::Expr {
                     kind: ast::ExprKind::Binary {
                         op,
@@ -398,6 +400,7 @@ impl FnCx<'_, '_> {
         let hint = exp.filter(|t| *t == b);
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
+        self.left_asks(is_and, lhs, exp, span);
         let l = self.only_tested(lhs, |s| {
             s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
         });
