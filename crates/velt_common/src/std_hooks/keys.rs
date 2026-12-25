@@ -60,6 +60,12 @@ keys! {
     json_inspect => "JSON_INSPECT", "jsonInspect";
     json_write => "JSON_WRITE", "jsonWrite";
     json_from_reader => "JSON_FROM_READER", "jsonFromReader";
+    // JsonValue: what kind of value one holds, a number's (or boolean's) and a string's, and one
+    // of such a value, for conversions to and from `any` (`velt_vir` `any_json_value.rs`).
+    json_kind => "JSON_KIND", "jsonKind";
+    json_number => "JSON_NUMBER", "jsonNumber";
+    json_text => "JSON_TEXT", "jsonText";
+    json_of_primitive => "JSON_OF_PRIMITIVE", "jsonOfPrimitive";
     // Map: what a `for...of` over a map reads (`velt_sema` `for_map.rs`, `velt_vir` `frozen.rs`),
     // what `console.log` calls (`velt_vir` `glue/format_map.rs`).
     map_cursor => "MAP_CURSOR", "mapCursor";

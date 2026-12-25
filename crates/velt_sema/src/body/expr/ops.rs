@@ -319,6 +319,7 @@ impl FnCx<'_, '_> {
             Ok(lr) => lr,
             Err(lr) => *lr,
         };
+        let (l, r) = self.json_value_operands(op, l, r);
         // An `any` or `unknown` operand, by its checked type (a variable, a field, an element,
         // a call, a capture).
         if self.cx.maybe_dynamic(l.ty) || self.cx.maybe_dynamic(r.ty) {
