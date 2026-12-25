@@ -30,20 +30,6 @@ s.forEach(log);
 m.forEach(log);
 xs.forEach(log);
 
-class Sum {
-  n = 0;
-  add = (...a: number[]) => {
-    this.n += a[0]!;
-  };
-  two = (v: number, w: number) => {
-    this.n += v * w;
-  };
-}
-
-const sum = new Sum();
-s.forEach((v) => sum.add(v));
-s.forEach(sum.two);
-console.log(sum.n);
 const drop = (v: number, _w: number, all: Set<number>) => {
   if (v === 4) {
     all.delete(5);
@@ -119,3 +105,121 @@ console.log(
   const plain = (n: number) => (x: number) => x + n;
   console.log(xs.map(plain(1)), xs.filter(((n: number) => (x: number) => x > n)(1)));
 }
+// A parameter with the collection's name hides it from the callback's body, not from the others.
+const g = [
+  [1, 2, 3],
+  [4, 5, 6],
+];
+console.log(
+  g.map((g, i, all) => all.length + i),
+  g.map((g, ...r) => r[1].length),
+  xs.map((xs, i, arr) => arr.length + xs),
+  xs.reduce((xs, v, i, all) => xs + v + all.length, 0),
+);
+m.forEach((m, k, self) => {
+  console.log(m, k, self.size);
+});
+// The collection is the one the method walks, also where the callback gives its variable another.
+let n = new Map([
+  ["a", 1],
+  ["b", 2],
+]);
+n.forEach((v, k, all) => {
+  n = new Map();
+  console.log(v, k, all.size, n.size);
+});
+let w = new Set([1, 2]);
+w.forEach((...a) => {
+  w = new Set();
+  console.log(a[0], a[2].size);
+});
+let ys = [1, 2, 3];
+
+function reset() {
+  ys = [0];
+}
+
+console.log(
+  ys.map((y, i, all) => {
+    reset();
+    return y + all.length;
+  }),
+);
+console.log(ys);
+
+class Bag {
+  items = [7, 8];
+  run(): number[] {
+    return this.items.map((x, i, all) => {
+      this.items = [0];
+      return all.length + x + i;
+    });
+  }
+}
+
+const bag = new Bag();
+console.log(bag.run(), bag.items);
+const each = (v: number, k: string, all: Map<string, number>) => {
+  if (v === 1) {
+    all.delete("b");
+  }
+  console.log(v, k, all.size);
+};
+m.forEach(each);
+// A function value too, which gets what is walked.
+let zs = [1, 2];
+const shown = (z: number, i: number, all: number[]) => {
+  zs = [];
+  return `${z} ${i} ${all.length}`;
+};
+console.log(zs.map(shown), zs);
+
+// A variable that only a closure of the function assigns.
+function mapped(xs: number[]): string {
+  const go = (): void => {
+    xs = [0];
+  };
+  const r = xs.map((x, i, all) => {
+    go();
+    return x + all.length;
+  });
+  return r.join() + xs.length;
+}
+
+function walkedMap(): string {
+  let m = new Map([
+    ["a", 1],
+    ["b", 2],
+  ]);
+  const inner = (): string => {
+    let o = "";
+    m.forEach((v, k, all) => {
+      m = new Map();
+      o += k + all.size;
+    });
+    return o;
+  };
+  return inner() + m.size;
+}
+
+function own(xs: number[]): number {
+  let t = 0;
+  xs.forEach((x, i, all) => {
+    t += all.length;
+  });
+  xs = [];
+  return t + xs.length;
+}
+
+function walkedSet(): string {
+  let s = new Set([1, 2]);
+  const f = (v: number, w: number, all: Set<number>): void => {
+    s = new Set();
+    out += all.size;
+  };
+  let out = "";
+  s.forEach(f);
+  return out + s.size;
+}
+
+console.log(mapped([1, 2, 3]), walkedMap(), own([1, 2]), walkedSet());

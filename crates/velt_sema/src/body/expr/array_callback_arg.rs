@@ -6,8 +6,8 @@
 //! the parameter declared at the start of its body as the array itself:
 //! `xs.map((x, i) => { const arr = xs; … })`; a function value that takes it is called from an
 //! arrow that passes it (`xs.map(show)`: `xs.map((#a0, #a1) => show(#a0, #a1, xs))`). An array
-//! that is no variable or field path is evaluated once, first, into a hidden local the parameter
-//! names, as the call's receiver.
+//! that is no variable, that a closure may assign, or whose name a parameter has, is evaluated
+//! once, first, into a hidden local the parameter names, as the call's receiver.
 //!
 //! A rest parameter holds the arguments from its place on, the array among them (#6506):
 //! `xs.map((x, ...r) => …)` is `xs.map((x, #a1) => { const r = [#a1, xs]; … })`, a tuple as in
@@ -123,17 +123,33 @@ impl FnCx<'_, '_> {
         if is_pure_place(object) {
             let t = self.peek_ty(object)?;
             let passed = self.passes_array(t, &prop.name, (at, given), first)?;
-            let arrow = rewrite(first, passed, object);
-            // A function value that is given the set may change it: the walk is on another
-            // reference to it, as in JavaScript.
-            if self.is_std_set(t) && !matches!(first.kind, ast::ExprKind::Arrow { .. }) {
-                let set = self.expr(object, None, Want::Borrow);
-                let set = self.share_if_place(set);
-                return Some(self.with_temp("#set", set, object.span, span, |cx, v| {
-                    cx.call_with(callee, v, prop, type_args, arrow, rest, exp, span)
-                }));
+            let held = match &first.kind {
+                ast::ExprKind::Arrow { params, .. } => self.collection_may_change(object, params),
+                // A function value that is given the set or map may change it: the walk is on
+                // another reference to it.
+                _ => self.is_std_set(t) || self.is_std_map(t) || self.collection_may_change(object, &[]),
+            };
+            if !held {
+                let arrow = rewrite(first, passed, object);
+                let call = self.call_with(callee, object, prop, type_args, arrow, rest, exp, span);
+                return Some(call);
             }
-            return Some(self.call_with(callee, object, prop, type_args, arrow, rest, exp, span));
+            let array = self.expr(object, None, Want::Borrow);
+            let array = self.share_if_place(array);
+            let walked = |cx: &mut Self, given: &ast::Expr, v: &ast::Expr| {
+                let arrow = rewrite(first, passed, given);
+                cx.call_with(callee, v, prop, type_args, arrow, rest, exp, span)
+            };
+            return Some(self.with_temp("#array", array, object.span, span, |cx, v| {
+                if matches!(first.kind, ast::ExprKind::Arrow { .. }) {
+                    return walked(cx, v, v);
+                }
+                let given = cx.expr(v, None, Want::Borrow);
+                let given = cx.share_if_place(given);
+                cx.with_temp("#given", given, object.span, span, |cx, given| {
+                    walked(cx, given, v)
+                })
+            }));
         }
         let recv = self.expr(object, None, Want::Move);
         let passed = self.passes_array(recv.ty, &prop.name, (at, given), first);
@@ -144,6 +160,17 @@ impl FnCx<'_, '_> {
             };
             cx.call_with(callee, v, prop, type_args, arrow, rest, exp, span)
         }))
+    }
+
+    /// Can `array`, read in the body of a callback with the parameters `params`, be something else
+    /// than the collection the method was called on? A parameter may have its name, and a
+    /// variable that a closure assigns, a field or an element may change while the method runs.
+    fn collection_may_change(&mut self, array: &ast::Expr, params: &[ast::ArrowParam]) -> bool {
+        let ast::ExprKind::Ident(name) = &super::method_value::strip_parens(array).kind else {
+            return true;
+        };
+        let hidden = |p: &ast::ArrowParam| p.pattern.is_some() || p.name.name == name.name;
+        params.iter().any(hidden) || self.closures_may_assign(&name.name)
     }
 
     /// `recv.m(f, …)` with a function `f` that an expression makes, once, after the receiver: the
@@ -243,19 +270,6 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast
         return arrow;
     };
     let mut decls = vec![];
-    // A parameter with the array's own name (`xs.map((...xs) => …)`), or a pattern that may have it:
-    // the array goes by a hidden name, declared outside.
-    let clash = params
-        .iter()
-        .any(|p| p.pattern.is_some() || names_root(whole, &p.name));
-    let hidden = clash.then(|| ast::Ident {
-        name: "#of".into(),
-        span: at_span,
-    });
-    let array = &match &hidden {
-        Some(name) => synth(ast::ExprKind::Ident(name.clone()), at_span),
-        None => whole.clone(),
-    };
     let rest = params.pop_if(|p| p.rest);
     // The parameters by name, for a rest parameter and a `Set`'s second one: one that is a pattern
     // is taken apart in the body then.
@@ -281,7 +295,7 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast
     let names: Vec<ast::Ident> = params.iter().map(|p| p.name.clone()).collect();
     // JavaScript's argument `k`: std's, the array, or a `Set`'s value again.
     let arg = |k: usize, span: Span| match k {
-        k if k == passed.array => synth(array.kind.clone(), span),
+        k if k == passed.array => synth(whole.kind.clone(), span),
         k => synth(
             ast::ExprKind::Ident(ast::Ident {
                 span,
@@ -333,7 +347,7 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast
         let span = p.name.span;
         decls.push(declared(p.name, p.pattern, p.ty, arg(k, span), span));
     }
-    let mut block = match std::mem::replace(body, ast::ArrowBody::Block(empty(at_span))) {
+    let block = match std::mem::replace(body, ast::ArrowBody::Block(empty(at_span))) {
         // In a block of its own, where the body may declare the array's name again.
         ast::ArrowBody::Block(b) => {
             let span = b.span;
@@ -352,36 +366,8 @@ fn with_array_param(arrow: &ast::Expr, passed: Passed, whole: &ast::Expr) -> ast
             ast::Block { stmts: decls, span }
         }
     };
-    if let Some(name) = hidden {
-        let span = block.span;
-        let of = declared(
-            name,
-            None,
-            None,
-            synth(whole.kind.clone(), at_span),
-            at_span,
-        );
-        let inner = ast::Stmt {
-            kind: ast::StmtKind::Block(block),
-            span,
-        };
-        block = ast::Block {
-            stmts: vec![of, inner],
-            span,
-        };
-    }
     *body = ast::ArrowBody::Block(block);
     arrow
-}
-
-/// Does the path `array` (`xs`, `this.xs`) start with the variable `name`?
-fn names_root(array: &ast::Expr, name: &ast::Ident) -> bool {
-    match &array.kind {
-        ast::ExprKind::Ident(root) => root.name == name.name,
-        ast::ExprKind::Member { object, .. } => names_root(object, name),
-        ast::ExprKind::Paren(inner) => names_root(inner, name),
-        _ => false,
-    }
 }
 
 /// The parameter `#a<k>`.
