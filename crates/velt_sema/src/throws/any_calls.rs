@@ -160,6 +160,11 @@ impl Ctx<'_> {
         s.seeds.any_calls_throw || s.any_now.flagged
     }
 
+    /// Does this check leave out what the calls through `any` throw (its seeds say so)?
+    pub(crate) fn any_calls_off(&self) -> bool {
+        self.fn_sites.seeds.any_calls_off
+    }
+
     /// Do the calls through `any` throw `any` for a type committed now, while bodies are
     /// checked (a `catch` variable's type, a closure's errors, a promise's, a sort)? Yes when
     /// the seeds say so, or once user code called through `any` and converted to `any` a value
