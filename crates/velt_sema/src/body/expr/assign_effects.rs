@@ -168,6 +168,8 @@ impl FnCx<'_, '_> {
         if is_hoisted(e) || self.never_replaced(e) {
             return e.clone();
         }
+        // What is known of the path is known of it with its object bound (`x.next.next`, not null).
+        let known = self.facts_about(e);
         let mut e = strip_parens(e).clone();
         let is_path = is_simple(&e);
         match &mut e.kind {
@@ -206,6 +208,7 @@ impl FnCx<'_, '_> {
             _ if !is_path => return self.bind_hoisted(&e, stmts),
             _ => {}
         }
+        self.narrow_as(&e, &known);
         let h = self.peeked(&e);
         let runs = self.code_in(&h);
         if !later && !runs {
@@ -407,6 +410,27 @@ impl FnCx<'_, '_> {
             _ => {}
         });
         runs || calls.into_iter().flatten().any(|t| !self.holds_no_code(t))
+    }
+
+    /// Is the object that `target` is a member of held in a variable or in fields, so that only a
+    /// proxy's trap may run as it is read? A getter may give another object each time, whose
+    /// member is not what was written.
+    pub(super) fn held_in_fields(&mut self, target: &ast::Expr) -> bool {
+        let (ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. }) =
+            &strip_parens(target).kind
+        else {
+            return false;
+        };
+        let h = self.peeked(object);
+        let mut fields = true;
+        visit_ref::exprs_in(&h, &mut |e| {
+            fields &= match &e.kind {
+                H::Call { callee, .. } => matches!(callee, Callee::Intrinsic(_)),
+                H::Await(_) | H::New { .. } | H::Closure(_) => false,
+                _ => true,
+            }
+        });
+        fields
     }
 
     /// Is a value of type `t` one std's code can use without running the program's: a primitive,

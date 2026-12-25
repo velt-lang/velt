@@ -82,6 +82,9 @@ impl FnCx<'_, '_> {
                 }
                 self.kept_option_casts
                     .extend(super::expr::tested_init_cast(v, &stmts[i + 1..]));
+                if self.key_const_decl(v, s.span, &stmts[i + 1..], out) {
+                    continue;
+                }
                 if matches!(v.kind, ast::VarKind::Using | ast::VarKind::AwaitUsing) {
                     // The rest of the block runs in a `try` whose `finally` disposes (using.rs).
                     return self.using_decl(v, s.span, &stmts[i + 1..], out);
@@ -105,6 +108,7 @@ impl FnCx<'_, '_> {
 
     pub fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
         let _here = velt_common::ice::at(s.span);
+        self.note_stmt_key_uses(s);
         // `super(args)` only where it runs exactly once on every path (`ctor::super_sites`): a
         // statement of the constructor's body itself, or one per branch of an `if` / `else`;
         // never in a loop, `try` or a branch the other path skips.
@@ -320,6 +324,7 @@ impl FnCx<'_, '_> {
         });
         self.restore_marks(unmarked);
         self.exit_guards(guards);
+        let c = self.tested_guard(cond, c, &t);
         then_facts.iter().for_each(|f| self.narrow(f));
         let after_then = self.narrow_state();
         self.restore_narrowing(&before);
@@ -463,7 +468,11 @@ impl FnCx<'_, '_> {
                 name: format!("#d{}", self.f.locals.len()),
                 span,
             };
-            self.hidden_local(name.clone(), init, false, out);
+            let held = self.hidden_local(name.clone(), init, false, out);
+            // The keys `e` is known to have, the temporary has.
+            for fact in self.key_facts(e, held) {
+                self.narrow(&fact);
+            }
             let tmp = super::pattern_defaults::mk(ast::ExprKind::Ident(name), span);
             if array_rest {
                 return self.decl_with_defaults(v.kind, &v.pattern, tmp, out);

@@ -10,9 +10,12 @@
 use crate::defs::DefInfo;
 use velt_common::Span;
 
-use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyKind};
+use crate::hir::{
+    AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyId, TyKind,
+};
 
-use super::super::{containers, types, unknown_callees};
+use super::super::module_installs::initializer;
+use super::super::{containers, from_std, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
 
 /// A store in a member of an `any`, `x.key = v`.
@@ -210,6 +213,17 @@ impl Walk<'_, '_> {
             self.g.given.insert(n);
             self.read(n, Read::Local(c, l));
         }
+        // An element that holds dynamic values (`[k, x]` of an `Object.entries(o)`) is part of the
+        // container, which says what is in it.
+        for (c, l, ty) in containers::given_parts(self.cx, f, args) {
+            let Some(from) = variable(self.cx, &args[0]) else {
+                return;
+            };
+            let from = self.local(from);
+            let n = self.g.node(Node::Local(c, l), ty);
+            self.g.srcs[n].push((from, None));
+            self.g.parts.insert(n);
+        }
     }
 
     pub(super) fn read(&mut self, m: usize, r: Read) {
@@ -273,14 +287,42 @@ impl Walk<'_, '_> {
             && (info.name.ends_with("::anyAdd") || !args.iter().any(carries))
     }
 
-    /// The result of the call `e` of `f`, a function of std the graph follows into, goes to `to`.
-    pub(super) fn std_result(&mut self, e: &Expr, f: DefId, args: &[Expr], to: To) {
+    /// Where the values of a dynamic type come from that the call `e` of std's `f` gives to `to`.
+    fn std_gives(&mut self, e: &Expr, f: DefId, targs: &[TyId], args: &[Expr], to: To) {
+        let To::Node(m, _) = to else {
+            return;
+        };
+        let gives = from_std::gives(self.cx, f, targs, args);
+        for c in gives.returned {
+            let r = self.ret_node(c);
+            self.g.srcs[m].push((r, None));
+            self.g.returned_to.entry(r).or_insert(m);
+        }
+        // An element of a container is what was put in it.
+        if gives.other && !containers::reads_element(self.cx, e) {
+            self.g.std_given.insert(m);
+        }
+    }
+
+    /// The result of the call `e` of `f`, a function of std the graph follows into, with the type
+    /// arguments `targs`, goes to `to`.
+    pub(super) fn std_result(
+        &mut self,
+        e: &Expr,
+        (f, targs): (DefId, &[TyId]),
+        args: &[Expr],
+        to: To,
+    ) {
         let Some(info) = self.cx.try_fn(f) else {
             return;
         };
         let (ret, std) = (info.ret, self.cx.scopes[info.module].is_std);
         if !std {
             return;
+        }
+        if !self.std {
+            from_std::filled_fields(self.cx, f, e.ty, &mut self.g.std_fields);
+            self.std_gives(e, f, targs, args, to);
         }
         if let To::Node(m, _) = to {
             if !self.plain_call(f, args) && types::carries_fn(self.cx, e.ty) {
@@ -318,6 +360,20 @@ impl Walk<'_, '_> {
             self.connect(n, to);
         }
         self.unknown(e, to);
+        // A constant of the program that is given a function, or an object of functions, is that
+        // one (`const handler = (k) => …; installOnWorkers(handler)`).
+        let cx = self.cx;
+        let program = (cx.global(d)).is_some_and(|g| !g.mutable && !cx.scopes[g.module].is_std);
+        if let (true, Some(init)) = (program, initializer(cx, d)) {
+            if let E::Closure(_) | E::FnRef(..) | E::AdtLit { .. } = init.kind {
+                // One that names itself through another is followed once.
+                if !self.g.consts.contains(&d) {
+                    self.g.consts.push(d);
+                    self.value(init, to);
+                    self.g.consts.pop();
+                }
+            }
+        }
     }
 
     /// `value` is stored in `place`, no local.
@@ -380,6 +436,24 @@ impl Walk<'_, '_> {
             self.g.srcs[f].push((n, None));
         }
         self.unknown(e, to);
+    }
+}
+
+/// The variable whose value `e` is, or a share of it, or has the same elements
+/// (`Object.entries(o)`).
+fn variable(cx: &crate::ctx::Ctx, e: &Expr) -> Option<LocalId> {
+    match &e.kind {
+        E::Local(l, _) => Some(*l),
+        E::Cast(x) | E::Upcast(x) => variable(cx, x),
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } => variable(cx, args.first()?),
+        E::Call {
+            callee: Callee::Def(f, _),
+            args,
+        } if containers::keeps_elements(cx, *f, args) => variable(cx, args.first()?),
+        _ => None,
     }
 }
 

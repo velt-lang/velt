@@ -100,6 +100,7 @@ fn read_data<T>(
         diags: Vec::new(),
         values: 0,
         too_many: false,
+        installed: false,
     };
     let init = reader.declaration(&module);
     let value = init.and_then(|e| reader.value(e));
@@ -150,6 +151,8 @@ struct Reader<'s> {
     diags: Diagnostics,
     values: usize,
     too_many: bool,
+    /// An installed package, not the user's own ([`Manifest::installed_at`]).
+    installed: bool,
 }
 
 impl Reader<'_> {
@@ -314,7 +317,9 @@ impl Reader<'_> {
     fn manifest(&mut self, value: &Value) -> Manifest {
         let mut manifest = Manifest {
             c_targets: Vec::new(),
+            c_prebuilt: None,
             registry: None,
+            private: false,
             registries: BTreeMap::new(),
             package: Package {
                 name: String::new(),
@@ -337,6 +342,7 @@ impl Reader<'_> {
             ts_compat: vec![],
             lint: None,
             build: None,
+            workers: None,
         };
         let Some(fields) = self.object(value, "the manifest") else {
             return manifest;
@@ -383,6 +389,13 @@ impl Reader<'_> {
                         manifest.registry = Some(s.to_string());
                     }
                 }
+                "private" => match v.kind {
+                    ValueKind::Bool(b) => manifest.private = b,
+                    ref other => self.error(
+                        format!("`private` must be a boolean, not {}", other.describe()),
+                        v.span,
+                    ),
+                },
                 "registries" => manifest.registries = self.registries(v),
                 "dependencies" => manifest.dependencies = self.dependencies(v),
                 "paths" => manifest.paths = self.paths(v),
@@ -391,12 +404,13 @@ impl Reader<'_> {
                 "host" => manifest.host = self.host(v),
                 "jsx" => manifest.jsx = self.jsx(v),
                 "define" => manifest.define = self.define(v),
-                "native" => (manifest.c_libraries, manifest.c_targets) = self.native(v),
+                "native" => self.native(v, &mut manifest),
                 "allowNative" => manifest.allow_native = self.allow_native(v),
                 "nativeThreads" => manifest.native_threads = self.native_threads(v),
                 "tsCompat" => manifest.ts_compat = self.ts_compat(v),
                 "lint" => manifest.lint = self.lint(v),
                 "build" => manifest.build = self.build(v),
+                "workers" => manifest.workers = self.workers(v),
                 _ => self.unknown_key(key, schema::PACKAGE),
             }
         }
@@ -410,6 +424,19 @@ impl Reader<'_> {
                 "a package with a scoped name (`@scope/name`) cannot have `native` code yet",
                 value.span,
             );
+        }
+        if let Some(w) = &manifest.workers {
+            let unknown = w
+                .checked
+                .iter()
+                .find(|n| !manifest.dependencies.contains_key(*n));
+            if let Some(n) = unknown {
+                let span = workers::entry_span(value, "checked", n).unwrap_or(value.span);
+                self.error(
+                    format!("`workers.checked` names `{n}`, which is not in `dependencies`"),
+                    span,
+                );
+            }
         }
         manifest
     }
@@ -763,9 +790,11 @@ mod native;
 #[cfg(test)]
 mod tests;
 mod ts_compat;
+mod workers;
 mod workspace;
 
 pub use imports::read_std_imports;
 pub use workspace::read_workspace;
 
 pub use ts_compat::missing_ts_compat_dirs;
+pub use workers::missing_workers_files;

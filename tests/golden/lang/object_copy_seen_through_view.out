@@ -1,0 +1,8 @@
+1
+{ height: 5, deep: 1 }
+{"height":5,"deep":1} height,deep
+8 8 8 { height: 8, deep: 1 } { height: 8, deep: 1 }
+9 9 9
+[{"height":10,"name":"a"},{"height":20,"name":"b"}] [{"height":10,"name":"a"},{"height":20,"name":"b"}]
+true 2 { height: 3, deep: 2 }
+set set 1 1
