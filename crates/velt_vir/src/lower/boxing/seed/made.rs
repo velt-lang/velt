@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
 use super::{CountedSeed, Made};
-use crate::lower::Cx;
+use crate::lower::{record, Cx};
 
 impl Cx<'_> {
     /// The types of this program that `seed` names, by name: the one lowering uses of those
@@ -43,6 +43,13 @@ impl Cx<'_> {
             let t = self.canon(t);
             found.insert(name, t);
         }
+        let mut shapes: FxHashMap<String, Vec<DefId>> = FxHashMap::default();
+        for i in 0..self.hir.all_defs(record::between()).len() {
+            let d = DefId(i as u32);
+            if let Some(name) = self.shape_name(d) {
+                shapes.entry(name).or_default().push(d);
+            }
+        }
         // A part may be one of them itself: until no more can be made.
         loop {
             let n = found.len();
@@ -52,11 +59,15 @@ impl Cx<'_> {
                 }
                 let parts: Option<Vec<TyId>> =
                     parts.iter().map(|p| found.get(p).copied()).collect();
-                let kind = parts.and_then(|parts| self.made_kind(what, parts, defs));
-                if let Some(kind) = kind {
+                let Some(parts) = parts else { continue };
+                for kind in self.made_kinds(what, parts, defs, &shapes) {
                     let t = self.intern(kind);
                     let t = self.canon(t);
-                    found.insert(name.clone(), t);
+                    // Several object types may be written alike.
+                    if self.type_key(t) == *name {
+                        found.insert(name.clone(), t);
+                        break;
+                    }
                 }
             }
             if found.len() == n {
@@ -65,36 +76,71 @@ impl Cx<'_> {
         }
     }
 
-    /// The type that is `what` of `parts` in this program, if it is one.
-    fn made_kind(
+    /// The name of `d`, a generic object type or union, which is how it is written: others may be
+    /// written so too.
+    fn shape_name(&self, d: DefId) -> Option<String> {
+        match self.hir.all_defs(record::between()).get(d.0 as usize)? {
+            Def::Adt(a) if a.kind == AdtKind::Anon && a.generics > 0 => {
+                Some(format!("shape {}", a.name))
+            }
+            Def::Enum(e) if e.is_union && e.generics > 0 => Some(format!("shape {}", e.name)),
+            _ => None,
+        }
+    }
+
+    /// The types that may be `what` of `parts` in this program.
+    fn made_kinds(
         &self,
         what: &Made,
         parts: Vec<TyId>,
         defs: &FxHashMap<String, DefId>,
-    ) -> Option<TyKind> {
-        Some(match (what, parts.as_slice()) {
-            (Made::Class(name), _) => {
-                let d = *defs.get(name)?;
-                let velt_sema::hir::Def::Adt(a) = self.hir.def(d) else {
-                    return None;
+        shapes: &FxHashMap<String, Vec<DefId>>,
+    ) -> Vec<TyKind> {
+        let of_def = |name: &String| {
+            let one = defs.get(name).map(std::slice::from_ref);
+            let all = one.or_else(|| shapes.get(name).map(Vec::as_slice));
+            // It may have other type parameters in this version.
+            let takes = |d: &&DefId| {
+                let n = match self.hir.def(**d) {
+                    Def::Adt(a) => a.generics,
+                    Def::Enum(e) => e.generics,
+                    Def::Interface(i) => i.generics,
+                    _ => return false,
                 };
-                // The class may have other type parameters in this version.
-                (a.generics as usize == parts.len()).then_some(())?;
-                TyKind::Adt(d, parts)
+                n as usize == parts.len()
+            };
+            all.into_iter().flatten().filter(takes).copied().collect()
+        };
+        let one = match (what, parts.as_slice()) {
+            (Made::Class(name), _) => {
+                let all: Vec<DefId> = of_def(name);
+                return (all.into_iter())
+                    .map(|d| TyKind::Adt(d, parts.clone()))
+                    .collect();
             }
             (Made::Iface(name), _) => {
-                let d = *defs.get(name)?;
-                let velt_sema::hir::Def::Interface(i) = self.hir.def(d) else {
-                    return None;
-                };
-                (i.generics as usize == parts.len()).then_some(())?;
-                TyKind::Dyn(d, parts)
+                let all: Vec<DefId> = of_def(name);
+                return (all.into_iter())
+                    .map(|d| TyKind::Dyn(d, parts.clone()))
+                    .collect();
             }
             (Made::Array, &[e]) => TyKind::Array(e),
             (Made::Option(n), &[e]) => TyKind::Option(e, *n),
+            (Made::Shared, &[e]) => TyKind::Shared(e),
+            (Made::Ptr, &[e]) => TyKind::Ptr(e),
+            (Made::Map, &[k, v]) => TyKind::Map(k, v),
+            (Made::Promise, &[v, e]) => TyKind::Promise(v, e),
+            (Made::Result, &[v, e]) => TyKind::Result(v, e),
+            (Made::Fn(rest), [params @ .., ret, throws]) => TyKind::FnPtr {
+                params: params.to_vec(),
+                ret: *ret,
+                throws: *throws,
+                rest: *rest,
+            },
             (Made::Tuple, _) => TyKind::Tuple(parts),
-            _ => return None,
-        })
+            _ => return vec![],
+        };
+        vec![one]
     }
 
     /// [`CountedSeed::made`] of `types`: those lowering made, and those among their parts.
@@ -109,10 +155,12 @@ impl Cx<'_> {
                 continue;
             }
             let (what, parts) = match self.raw_kind(t) {
-                TyKind::Adt(d, args) if !args.is_empty() => match self.seed_def_name(*d) {
-                    Some(name) => (Made::Class(name), args.clone()),
-                    None => continue,
-                },
+                TyKind::Adt(d, args) if !args.is_empty() => {
+                    match self.shape_name(*d).or_else(|| self.seed_def_name(*d)) {
+                        Some(name) => (Made::Class(name), args.clone()),
+                        None => continue,
+                    }
+                }
                 TyKind::Dyn(d, args) => match self.seed_def_name(*d) {
                     Some(name) => (Made::Iface(name), args.clone()),
                     None => continue,
@@ -120,6 +168,20 @@ impl Cx<'_> {
                 TyKind::Array(e) => (Made::Array, vec![*e]),
                 TyKind::Option(e, n) => (Made::Option(*n), vec![*e]),
                 TyKind::Tuple(es) => (Made::Tuple, es.clone()),
+                TyKind::Map(k, v) => (Made::Map, vec![*k, *v]),
+                TyKind::Promise(v, e) => (Made::Promise, vec![*v, *e]),
+                TyKind::Result(v, e) => (Made::Result, vec![*v, *e]),
+                TyKind::Shared(e) => (Made::Shared, vec![*e]),
+                TyKind::Ptr(e) => (Made::Ptr, vec![*e]),
+                TyKind::FnPtr {
+                    params,
+                    ret,
+                    throws,
+                    rest,
+                } => {
+                    let parts = params.iter().copied().chain([*ret, *throws]);
+                    (Made::Fn(*rest), parts.collect())
+                }
                 _ => continue,
             };
             if let std::collections::btree_map::Entry::Vacant(e) = out.entry(self.type_key(t)) {
