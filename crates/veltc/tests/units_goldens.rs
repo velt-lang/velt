@@ -570,6 +570,7 @@ fn a_catch_takes_the_range_errors_of_std() {
         "lang/range_error_lengths",
         "lang/range_error_shapes",
         "lang/range_error_wider_catch",
+        "lang/any_catch_generic_generator",
     ]);
 }
 

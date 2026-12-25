@@ -442,13 +442,14 @@ impl FnCx<'_, '_> {
     fn loop_elements(&mut self, pattern: Span, first: usize, root: hir::LocalId) {
         let elems = self.f.locals[first..].iter().map(|l| l.span);
         let elems = elems.filter(|s| pattern.lo <= s.lo && s.hi <= pattern.hi);
-        self.cx.loop_roots.extend(elems.map(|s| (s, root)));
+        self.cx
+            .note_place(|p| p.loop_roots.extend(elems.map(|s| (s, root))));
     }
 
     fn frozen_elements(&mut self, pattern: Span, first: usize) {
         let elems = self.f.locals[first..].iter().map(|l| l.span);
         let elems = elems.filter(|s| pattern.lo <= s.lo && s.hi <= pattern.hi);
-        self.cx.frozen_elems.extend(elems);
+        self.cx.note_place(|p| p.frozen_elems.extend(elems));
     }
 
     /// The checked source of a `for...of` or `for await`: a record is an error (it is not
