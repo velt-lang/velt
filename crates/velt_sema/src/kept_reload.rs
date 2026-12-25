@@ -7,10 +7,13 @@ use std::fmt::{Debug, Write as _};
 use std::hash::Hasher;
 
 use velt_syntax::ast::{self, ItemKind};
+use velt_syntax::bodies::Owner;
 
 use crate::ctx::Ctx;
-use crate::hir::DefId;
+use crate::defs::{DefInfo, FnSource};
+use crate::hir::{DefId, TyId, TyKind};
 use crate::SourceModule;
+use velt_common::Span;
 
 /// What the source rewrites and scans found of a program (`check_timed`), as hashes: of each
 /// rewritten module's syntax tree, and of everything else they hand the check (the scans'
@@ -22,21 +25,53 @@ pub(crate) struct Facts {
     pub rest: u64,
 }
 
-/// Hashes what it is written (`Debug` output) without keeping it.
-struct HashWrite(std::collections::hash_map::DefaultHasher);
+/// Hashes what it is written (`Debug` output) without keeping it, but for the numbers of the
+/// expressions (`ast::NodeId`): they count a file's expressions, so an edit that adds one gives
+/// everything after it another.
+#[derive(Default)]
+struct HashWrite {
+    hash: std::collections::hash_map::DefaultHasher,
+    at: InId,
+}
+
+/// Where a [`HashWrite`] is in `NodeId(<number>)`, written in these four pieces.
+#[derive(Default, PartialEq)]
+enum InId {
+    #[default]
+    Out,
+    /// After `NodeId`, which a string literal may be as well.
+    Name,
+    Number,
+}
+
+const ID: &str = "NodeId";
 
 impl std::fmt::Write for HashWrite {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        self.0.write(s.as_bytes());
+        match self.at {
+            InId::Out if s == ID => self.at = InId::Name,
+            InId::Out => self.hash.write(s.as_bytes()),
+            InId::Name if s == "(" => self.at = InId::Number,
+            InId::Name => {
+                self.at = InId::Out;
+                self.hash.write(ID.as_bytes());
+                return self.write_str(s);
+            }
+            InId::Number if s == ")" => self.at = InId::Out,
+            InId::Number => {}
+        }
         Ok(())
     }
 }
 
-/// The hash of `x`'s `Debug` output.
+/// The hash of `x`'s `Debug` output, without the numbers of the expressions in it.
 pub(crate) fn hash_of(x: &dyn Debug) -> u64 {
-    let mut w = HashWrite(Default::default());
+    let mut w = HashWrite::default();
     let _ = write!(w, "{x:?}");
-    w.0.finish()
+    if w.at == InId::Name {
+        w.hash.write(ID.as_bytes());
+    }
+    w.hash.finish()
 }
 
 /// The hash of a module's syntax tree, by its exact encoding (`velt_syntax::codec`), every field
@@ -46,6 +81,24 @@ pub(crate) fn hash_of_module(m: &SourceModule) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     h.write(&velt_syntax::encode_module(&m.ast, m.file));
     h.finish()
+}
+
+/// What a check found that a reload from it (`crate::kept`) compares with what the edited program
+/// has (`Ctx::for_reload`).
+#[derive(Clone, Default)]
+pub(crate) struct ForReload {
+    /// Before generated code (`analysis::before_generated`): the generic methods called through
+    /// `any`, by their type, and the types whose objects carry their own key order for a write by
+    /// another way than their type.
+    pub any_called_methods: Vec<(DefId, DefId)>,
+    pub dynamic_orders: Vec<DefId>,
+    /// The rounds of the check ended with a warning of their own (`rounds::run`: a `catch` that
+    /// misses errors), which no single round gives.
+    pub rounds_warned: bool,
+    /// What the source rewrites and scans found; `None` unless the check keeps itself.
+    pub source_facts: Option<std::sync::Arc<Facts>>,
+    /// The generated code demanded when the check was kept (`crate::kept::stash`).
+    pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
 }
 
 impl Facts {
@@ -70,115 +123,175 @@ pub fn member_name(ty: &str, m: &ast::Method) -> String {
     format!("{ty}.{stat}{kind}{}", m.decl.sig.name.name)
 }
 
-/// The function declared as `name` (`member_name`, `T.constructor` or a top-level function's
-/// name) in the module at `module` (its canonical path); an error when no declaration or more
-/// than one has that name.
-pub(crate) fn find_decl(cx: &Ctx, module: &str, name: &str) -> Result<DefId, String> {
-    let m = (0..cx.modules.len())
-        .find(|&m| cx.modules[m].path == module)
-        .ok_or_else(|| format!("no module `{module}`"))?;
-    let (owner, member) = match name.split_once('.') {
-        Some((t, mm)) => (t, Some(mm)),
-        None => (name, None),
-    };
-    let mut found: Vec<&ast::FnDecl> = vec![];
-    for item in &cx.modules[m].ast.items {
-        match (&item.kind, member) {
-            (ItemKind::Function(f), None) if f.sig.name.name == owner => found.push(f),
-            (ItemKind::Class(t) | ItemKind::Struct(t), Some(mm)) if t.name.name == owner => {
-                if mm == "constructor" {
-                    found.extend(t.constructor.as_ref());
-                }
-                (t.methods.iter())
-                    .filter(|x| member_name(owner, x) == name)
-                    .for_each(|x| found.push(&x.decl));
-            }
-            _ => {}
-        }
+/// The name of a body of the top-level declaration `item` (its name), as the dev loop names it:
+/// `greet`, `User.constructor`, a method's [`member_name`], and for the function literals of an
+/// initializer the variable's or static field's: `const App`, `const User.make`.
+pub fn body_name(item: &str, of: Owner) -> String {
+    match of {
+        Owner::Function(_) => item.to_string(),
+        Owner::Constructor => format!("{item}.constructor"),
+        Owner::Method(m) => member_name(item, m),
+        Owner::Variable(name) => format!("const {}", name.name),
+        Owner::Static(f) => format!("const {item}.{}", f.name.name),
     }
-    let decl = match found[..] {
-        [d] => d,
-        [] => return Err(format!("no `{name}` in `{module}`")),
-        _ => return Err(format!("more than one `{name}` in `{module}`")),
-    };
-    (0..cx.defs.len())
-        .map(|i| DefId(i as u32))
-        .find(|&d| {
-            matches!(cx.info[d.0 as usize], crate::defs::DefInfo::Fn(_))
-                && matches!(cx.fn_info(d).source.get(),
-                    Some(crate::defs::FnSource::Decl(x)) if std::ptr::eq(x, decl))
-        })
-        .ok_or_else(|| format!("`{name}` has no definition"))
 }
 
-/// Where a function declaration is in its module: the item, and for a member of a class, struct
-/// or extension, which one (`Ctor` or method `i`).
+/// Code that a reload checks again: a function, or a variable's or static field's initializer.
+#[derive(Clone, Copy)]
+pub(crate) enum Code<'a> {
+    Fn(&'a ast::FnDecl),
+    Init(&'a ast::Expr),
+}
+
+impl Code<'_> {
+    pub(crate) fn span(&self) -> velt_common::Span {
+        match self {
+            Code::Fn(f) => f.body.span,
+            Code::Init(e) => e.span,
+        }
+    }
+}
+
+/// Where a [`Code`] is in its item.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Member {
+    /// The function or variable itself.
     Item,
     Ctor,
     Method(usize),
+    /// The initializer of this field, a static one.
+    Static(usize),
 }
 
-/// The path of `decl` (by address) among `m`'s items.
-pub(crate) fn decl_path(m: &ast::Module, decl: &ast::FnDecl) -> Option<(usize, Member)> {
-    let same = |d: &ast::FnDecl| std::ptr::eq(d, decl);
-    for (i, item) in m.items.iter().enumerate() {
+/// The definition with the code named `name` ([`body_name`]) in the module at `module` (its
+/// canonical path): it, its module and where the code is there; an error when there is none or
+/// more than one of that name.
+pub(crate) fn find_code(
+    cx: &Ctx,
+    module: &str,
+    name: &str,
+) -> Result<(DefId, usize, (usize, Member)), String> {
+    let m = (0..cx.modules.len())
+        .find(|&m| cx.modules[m].path == module)
+        .ok_or_else(|| format!("no module `{module}`"))?;
+    let mut found: Vec<(usize, Member)> = vec![];
+    for (i, item) in cx.modules[m].ast.items.iter().enumerate() {
         match &item.kind {
-            ItemKind::Function(f) if same(f) => return Some((i, Member::Item)),
-            ItemKind::Class(t) | ItemKind::Struct(t) => {
-                if t.constructor.as_ref().is_some_and(same) {
-                    return Some((i, Member::Ctor));
-                }
-                if let Some(k) = t.methods.iter().position(|x| same(&x.decl)) {
-                    return Some((i, Member::Method(k)));
-                }
+            ItemKind::Function(f) if f.sig.name.name == name => found.push((i, Member::Item)),
+            ItemKind::Var(v) => {
+                let named = matches!(&v.pattern.kind, ast::PatternKind::Ident(id)
+                    if name.strip_prefix("const ") == Some(&id.name));
+                found.extend(named.then_some((i, Member::Item)));
             }
-            ItemKind::Extend(e) => {
-                if let Some(k) = e.methods.iter().position(|x| same(&x.decl)) {
-                    return Some((i, Member::Method(k)));
+            ItemKind::Class(t) | ItemKind::Struct(t) => {
+                let ty = &t.name.name;
+                if t.constructor.is_some() && body_name(ty, Owner::Constructor) == name {
+                    found.push((i, Member::Ctor));
                 }
+                (t.methods.iter().enumerate())
+                    .filter(|(_, x)| member_name(ty, x) == name)
+                    .for_each(|(k, _)| found.push((i, Member::Method(k))));
+                (t.fields.iter().enumerate())
+                    .filter(|(_, f)| f.is_static && body_name(ty, Owner::Static(f)) == name)
+                    .for_each(|(k, _)| found.push((i, Member::Static(k))));
             }
             _ => {}
         }
     }
-    None
-}
-
-/// The function declaration at `path` among `m`'s items (`decl_path`).
-pub(crate) fn decl_at(m: &ast::Module, (i, member): (usize, Member)) -> Option<&ast::FnDecl> {
-    decl_at_item(&m.items.get(i)?.kind, member)
-}
-
-fn decl_at_item(kind: &ItemKind, member: Member) -> Option<&ast::FnDecl> {
-    match (kind, member) {
-        (ItemKind::Function(f), Member::Item) => Some(f),
-        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Ctor) => t.constructor.as_ref(),
-        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Method(k)) => {
-            Some(&t.methods.get(k)?.decl)
+    let at = match found[..] {
+        [at] => at,
+        [] => return Err(format!("no `{name}` in `{module}`")),
+        _ => return Err(format!("more than one `{name}` in `{module}`")),
+    };
+    let code = code_at(&cx.modules[m].ast, at);
+    let is = |d: DefId| match (&cx.info[d.0 as usize], code) {
+        (DefInfo::Fn(f), Some(Code::Fn(decl))) => {
+            matches!(f.source.get(), Some(FnSource::Decl(x)) if std::ptr::eq(x, decl))
         }
-        (ItemKind::Extend(e), Member::Method(k)) => Some(&e.methods.get(k)?.decl),
+        (DefInfo::Global(g), Some(Code::Init(e))) => g.src.init.is_some_and(|x| std::ptr::eq(x, e)),
+        _ => false,
+    };
+    (0..cx.defs.len())
+        .map(|i| DefId(i as u32))
+        .find(|&d| is(d))
+        .map(|d| (d, m, at))
+        .ok_or_else(|| format!("`{name}` has no definition"))
+}
+
+/// The code at `at` among `m`'s items ([`find_code`]).
+pub(crate) fn code_at(m: &ast::Module, (i, member): (usize, Member)) -> Option<Code<'_>> {
+    code_in(&m.items.get(i)?.kind, member)
+}
+
+fn code_in(kind: &ItemKind, member: Member) -> Option<Code<'_>> {
+    match (kind, member) {
+        (ItemKind::Function(f), Member::Item) => Some(Code::Fn(f)),
+        (ItemKind::Var(v), Member::Item) => v.init.as_ref().map(Code::Init),
+        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Ctor) => {
+            t.constructor.as_ref().map(Code::Fn)
+        }
+        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Method(k)) => {
+            Some(Code::Fn(&t.methods.get(k)?.decl))
+        }
+        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Static(k)) => {
+            t.fields.get(k)?.default.as_ref().map(Code::Init)
+        }
         _ => None,
     }
 }
 
-fn decl_at_item_mut(kind: &mut ItemKind, member: Member) -> Option<&mut ast::FnDecl> {
-    match (kind, member) {
-        (ItemKind::Function(f), Member::Item) => Some(f),
-        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Ctor) => t.constructor.as_mut(),
-        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Method(k)) => {
-            Some(&mut t.methods.get_mut(k)?.decl)
+/// Makes the code of `kind` at `member` a copy of `code`; whether both have it.
+fn put_code(kind: &mut ItemKind, member: Member, code: Code) -> bool {
+    fn put<T: Clone>(to: Option<&mut T>, from: &T) -> bool {
+        to.map(|t| t.clone_from(from)).is_some()
+    }
+    match (kind, member, code) {
+        (ItemKind::Function(f), Member::Item, Code::Fn(c)) => put(Some(f), c),
+        (ItemKind::Var(v), Member::Item, Code::Init(e)) => put(v.init.as_mut(), e),
+        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Ctor, Code::Fn(c)) => {
+            put(t.constructor.as_mut(), c)
         }
-        (ItemKind::Extend(e), Member::Method(k)) => Some(&mut e.methods.get_mut(k)?.decl),
-        _ => None,
+        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Method(k), Code::Fn(c)) => {
+            put(t.methods.get_mut(k).map(|m| &mut m.decl), c)
+        }
+        (ItemKind::Class(t) | ItemKind::Struct(t), Member::Static(k), Code::Init(e)) => {
+            put(t.fields.get_mut(k).and_then(|f| f.default.as_mut()), e)
+        }
+        _ => false,
     }
 }
 
-/// Does the edit from `old` to `new` (the same module before and after, the declarations at
+/// Gives the declaration at `member` of `kind` the places that go with its initializer's end from
+/// `old`: its own end (an arrow's expression may be the last of it), and those of the type the
+/// parser gives a static field without one, which is where its initializer is.
+fn same_end(kind: &mut ItemKind, old: &ItemKind, member: Member) {
+    match (kind, old, member) {
+        (ItemKind::Var(v), ItemKind::Var(old), Member::Item) => v.span = old.span,
+        (
+            ItemKind::Class(t) | ItemKind::Struct(t),
+            ItemKind::Class(old) | ItemKind::Struct(old),
+            Member::Static(k),
+        ) => {
+            let (Some(f), Some(old)) = (t.fields.get_mut(k), old.fields.get(k)) else {
+                return;
+            };
+            f.span = old.span;
+            // (`f` has the old initializer by now, and still the type of the new one.)
+            let made = old.default.as_ref().is_some_and(|e| old.ty.span == e.span);
+            if made && f.ty.span.lo == old.ty.span.lo {
+                f.ty.clone_from(&old.ty);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Does the edit from `old` to `new` (the same module before and after, the code at
 /// `edited` changed) leave every other definition where it was? The kept context holds the
 /// other definitions' checked code with their old positions, which lowering resolves against
-/// the new text (`file:line:col` strings, closure names): an edit that changes a body's length
-/// moves everything after it in its file, and needs the cold check.
+/// the new text (`file:line:col` strings, closure names). An edit that changes a body's length
+/// moves nothing as long as the body's room takes it (`velt_common::Room`, the blanks a dev
+/// build leaves before its closing brace); one that outgrows it needs the cold check.
 pub(crate) fn others_stay(
     old: &ast::Module,
     new: &ast::Module,
@@ -199,12 +312,14 @@ pub(crate) fn others_stay(
             if here.is_empty() {
                 return hash_of(a) == hash_of(b);
             }
-            // The edited declarations as they were, in the new item: what is left to differ is
+            // The edited code as it was, in the new item: what is left to differ is
             // where the rest of the item is.
             let mut b = b.clone();
             for m in here {
-                match (decl_at_item(&a.kind, m), decl_at_item_mut(&mut b.kind, m)) {
-                    (Some(x), Some(y)) => *y = x.clone(),
+                match code_in(&a.kind, m) {
+                    Some(code) if put_code(&mut b.kind, m, code) => {
+                        same_end(&mut b.kind, &a.kind, m)
+                    }
                     _ => return false,
                 }
             }
@@ -213,29 +328,149 @@ pub(crate) fn others_stay(
         })
 }
 
-/// What other bodies' checks read of a function that its own body can change: its result type
-/// when inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which
-/// decides whether a caller's `catch` can be reached; and what tells whether it may give
-/// back a wrapper as the type of a function it is given, which decides what the function it gives back throws
-/// (`throws::wrappers`). (Its parameters' modes and the rest come
-/// from the passes, which a reload runs again over the whole program.)
-pub(crate) fn signature(
-    cx: &mut Ctx,
-    def: DefId,
-) -> (
-    crate::hir::TyId,
-    Option<crate::hir::TyId>,
-    bool,
-    (bool, Vec<String>),
-) {
-    let srcs = cx.fn_info(def).throw_srcs.clone();
-    let thrown = crate::throws::srcs_now(cx, &srcs);
-    let f = cx.fn_info(def);
-    let wraps = match f.source.get() {
-        Some(crate::defs::FnSource::Decl(d)) => crate::throws::gives_wrappers(&d.sig, &d.body),
-        _ => Default::default(),
+/// What other bodies' checks read of a definition that its own code can change ([`signature`]).
+#[derive(PartialEq, Eq)]
+pub(crate) struct Signature {
+    /// Its type, or a function's result type (either may be inferred).
+    ty: TyId,
+    /// What a function throws, and whether it takes its `this` from around it.
+    thrown: Option<TyId>,
+    inherits_this: bool,
+    /// What tells whether a function may give back a wrapper as the type of a function it is given,
+    /// which decides what the function it gives back throws (`throws::wrappers`).
+    wraps: (bool, Vec<String>),
+    /// The same as the types tell it ([`Ctx::wrappers_by`]).
+    wrappers: Vec<(Span, Option<Span>)>,
+    /// Of a variable: kept in the module state, or evaluated where it is used, and then its
+    /// value, which the code that uses it holds a copy of.
+    stored: bool,
+    value: Option<u64>,
+    /// Whether a variable's value is of a widening literal type (`Ctx::widening_values`).
+    widening: Option<u8>,
+    /// The closures named in the type (a closure's type is itself, whatever it takes and gives):
+    /// the parameters, the result and the errors of each.
+    closures: Vec<(DefId, Vec<TyId>, TyId, Option<TyId>)>,
+}
+
+/// Are the declarations in the code of `old` (functions, classes, enums, interfaces) the same in
+/// `new`'s, where they were? Each is a definition of its own (`collect::nested`) the first check
+/// made, which a second check of the code around it finds again and uses as it is, its body and
+/// initializers with it.
+pub(crate) fn same_nested_items(old: Code, new: Code) -> bool {
+    struct Items(Vec<u64>);
+    impl<'a> velt_syntax::visit::Visit<'a> for Items {
+        fn item(&mut self, item: &'a ast::Item) {
+            self.0.push(hash_of(item));
+        }
+    }
+    let of = |code: Code| {
+        let mut found = Items(vec![]);
+        match code {
+            Code::Fn(f) => velt_syntax::visit::walk_fn(f, &mut found),
+            Code::Init(e) => velt_syntax::visit::walk_expr(e, &mut found),
+        }
+        found.0
     };
-    (f.ret, thrown, f.inherits_this, wraps)
+    of(old) == of(new)
+}
+
+/// The definitions made of the declaration `decl`; `None` for one made of a copy of it, which the
+/// edited text does not reach.
+pub(crate) fn same_source<'c>(
+    cx: &'c Ctx,
+    decl: &'c ast::FnDecl,
+) -> impl Iterator<Item = Option<DefId>> + 'c {
+    (0..cx.defs.len() as u32).map(DefId).filter_map(move |d| {
+        let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+            return None;
+        };
+        let Some(crate::defs::FnSource::Decl(of)) = f.source.get() else {
+            return None;
+        };
+        let (a, b) = (of.body.span, decl.body.span);
+        let same = (a.file, a.lo, a.hi) == (b.file, b.lo, b.hi);
+        same.then(|| std::ptr::eq(of, decl).then_some(d))
+    })
+}
+
+/// The hash of a variable's value, without where its expressions end: a function literal in it is a
+/// function of its own (its closure's), whose length moves the end of what it is in.
+fn value_of(init: Option<&crate::hir::Expr>) -> u64 {
+    struct Starts;
+    impl crate::visit::VisitMut for Starts {
+        fn expr(&mut self, e: &mut crate::hir::Expr) {
+            e.span.hi = e.span.lo;
+        }
+    }
+    let mut init = init.cloned();
+    if let Some(e) = &mut init {
+        crate::visit::expr(e, &mut Starts);
+    }
+    hash_of(&init)
+}
+
+/// What other bodies' checks read of the function or variable `def`: a function's result type when
+/// inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which decides
+/// whether a caller's `catch` can be reached; a variable's type and how it is kept. (A function's
+/// parameters' modes and the rest come from the passes, which a reload runs again over the whole
+/// program.)
+pub(crate) fn signature(cx: &mut Ctx, def: DefId) -> Signature {
+    let thrown = |cx: &mut Ctx, d: DefId| {
+        let srcs = cx.try_fn(d).map(|f| f.throw_srcs.clone());
+        srcs.and_then(|s| crate::throws::srcs_now(cx, &s))
+    };
+    let mut sig = match &cx.info[def.0 as usize] {
+        DefInfo::Global(g) => Signature {
+            ty: g.ty,
+            thrown: None,
+            inherits_this: false,
+            wraps: Default::default(),
+            wrappers: vec![],
+            stored: g.stored,
+            value: (!g.stored).then(|| value_of(g.init.as_ref())),
+            widening: (g.src.init).and_then(|e| cx.widening_values.get(&e.span).copied()),
+            closures: vec![],
+        },
+        _ => {
+            let f = cx.fn_info(def);
+            let (ty, inherits_this) = (f.ret, f.inherits_this);
+            let wraps = match f.source.get() {
+                Some(FnSource::Decl(d)) => crate::throws::gives_wrappers(&d.sig, &d.body),
+                _ => Default::default(),
+            };
+            Signature {
+                ty,
+                thrown: thrown(cx, def),
+                inherits_this,
+                wraps,
+                wrappers: cx.wrappers_by(def),
+                stored: false,
+                value: None,
+                widening: None,
+                closures: vec![],
+            }
+        }
+    };
+    let mut types = vec![sig.ty];
+    while let Some(t) = types.pop() {
+        let mut found = vec![];
+        cx.ty.visit(t, &mut |k| {
+            if let TyKind::Closure(c) = k {
+                found.push(*c);
+            }
+        });
+        for c in found {
+            if sig.closures.iter().any(|(d, ..)| *d == c) {
+                continue;
+            }
+            let Some(f) = cx.try_fn(c) else { continue };
+            let (params, ret) = (f.params.iter().map(|p| p.ty).collect::<Vec<_>>(), f.ret);
+            types.extend(params.iter().copied().chain([ret]));
+            let throws = thrown(cx, c);
+            sig.closures.push((c, params, ret, throws));
+        }
+    }
+    sig
 }
 
 /// The rest of `crate::analyze` for a clone of a kept check whose edited bodies were checked
@@ -247,10 +482,11 @@ pub(crate) fn reanalyze(
     mut cx: Ctx,
     opts: crate::CheckOptions,
     before: usize,
+    mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
     // The kept context checked the generated code for the instances the code demanded then.
-    if let Some(kept) = cx.kept_demand.take() {
+    if let Some(kept) = cx.for_reload.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
             return Err("other generated code".into());
         }
@@ -261,6 +497,7 @@ pub(crate) fn reanalyze(
     crate::analyze_after_phase(&mut cx);
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
+    crate::lock_copies::check(&mut cx, entry);
     crate::alias_expand::check_unused_aliases(&mut cx);
     if cx.diags.len() > before || crate::error_count(&cx) > 0 {
         let d = (cx.diags.get(before)).or_else(|| cx.diags.iter().find(|d| d.is_error()));
@@ -269,18 +506,8 @@ pub(crate) fn reanalyze(
             d.map_or("", |d| &d.message)
         ));
     }
-    if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
-        return Err("another round".into());
-    }
-    if cx.held_borrows && crate::retry_sharing(&cx) {
-        return Err("the sharing retry".into());
-    }
-    let mut assumed = crate::body::lazy_std::Assumed::default();
-    if crate::body::lazy_std::too_late(&mut cx, &mut assumed) {
-        return Err("std it now needs".into());
-    }
-    if cx.record_views_late(&mut assumed) {
-        return Err("a view of an object as a record".into());
+    if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
+        return Err(why.into());
     }
     crate::union_views::finish(&mut cx);
     cx.upcast_writes();
@@ -299,9 +526,19 @@ pub(crate) fn reanalyze(
 
 #[cfg(test)]
 mod tests {
-    use super::hash_of_module;
+    use super::{hash_of, hash_of_module};
     use crate::SourceModule;
+    use velt_syntax::ast::NodeId;
 
+    #[test]
+    fn a_hash_leaves_out_the_numbers_of_expressions_and_nothing_else() {
+        assert_eq!(hash_of(&(NodeId(1), "a")), hash_of(&(NodeId(23), "a")));
+        assert_ne!(hash_of(&(NodeId(1), "a")), hash_of(&(NodeId(1), "b")));
+        // A string of that name hides nothing after it.
+        assert_ne!(hash_of(&("NodeId", 1)), hash_of(&("NodeId", 2)));
+        assert_ne!(hash_of(&"NodeId"), hash_of(&"NodeI"));
+        assert_ne!(hash_of(&("NodeId", "(", 1)), hash_of(&("NodeId", "(", 2)));
+    }
     fn hash(src: &str) -> u64 {
         let file = velt_common::FileId(1);
         let (ast, diags) = velt_syntax::parse_file(file, src);

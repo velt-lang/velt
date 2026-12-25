@@ -51,7 +51,7 @@ impl FnCx<'_, '_> {
             super::record::RecordKey::Name(p) => lit(p.name.clone(), p.span),
             super::record::RecordKey::Index(e) | super::record::RecordKey::Computed(e) => {
                 // A symbol constant names the member it keys; a proxy's trap sees the symbol.
-                match self.symbol_key_of(e) {
+                match self.symbol_const_of(e) {
                     Some(name) if self.uses_proxy() => {
                         let call = hooks::any_delete_sym(
                             ty::Any::of(object.clone()),

@@ -264,6 +264,7 @@ impl FnCx<'_, '_> {
         let method = self.outer[j].method_values.contains(&prev);
         // (A closure may run after what a variable is assigned later.)
         let index_read = self.outer[j].always_index_read(prev);
+        let group = self.outer[j].captured_group_flag(prev);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
         let marks = self.outer[j].local_marks.get(&prev).copied();
@@ -295,6 +296,9 @@ impl FnCx<'_, '_> {
             }
             if index_read {
                 f.index_reads.insert(prev, vec![Held::ALWAYS]);
+            }
+            if let Some(flag) = &group {
+                f.group_flags.insert(prev, flag.clone());
             }
             if let Some(m) = marks {
                 f.local_marks.insert(prev, m);
@@ -340,6 +344,9 @@ impl FnCx<'_, '_> {
         }
         if index_read {
             self.f.index_reads.insert(inner, vec![Held::ALWAYS]);
+        }
+        if let Some(flag) = group {
+            self.f.group_flags.insert(inner, flag);
         }
         if let Some(m) = marks {
             self.f.local_marks.insert(inner, m);

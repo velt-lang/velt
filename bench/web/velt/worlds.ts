@@ -4,7 +4,7 @@
 
 import { escapeHtml } from "velt/text";
 import { availableParallelism } from "velt/os";
-import { createPool, Client, Pool } from "postgres";
+import { createPool, Client, Pool } from "velt/db/postgres";
 import { randomInt } from "velt/random";
 
 export const DEFAULT_URL = "postgres://benchmarkdbuser:benchmarkdbpass@127.0.0.1:5432/hello_world";

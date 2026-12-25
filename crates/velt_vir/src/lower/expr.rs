@@ -25,12 +25,14 @@ impl FnLower<'_, '_> {
                 && !self.part_copy(from, to)
                 && !self.callable_copy(from, to)
             {
+                self.never_layout_stop(from, to);
                 self.cx.note_proxy_cast(from, to);
                 self.read_copy = read;
                 return self.consume(inner);
             }
         }
         if let K::Downcast(inner) = &e.kind {
+            self.note_narrowed(inner.ty, e.ty);
             self.read_copy = read;
             let v = self.consume(inner);
             let owned = matches!(inner.kind, K::Local(_, hir::UseMode::Move));
@@ -270,10 +272,12 @@ impl FnLower<'_, '_> {
                     let v = self.consume(inner);
                     return self.upcast_value(v, from, to, slot);
                 }
+                self.never_layout_stop(from, to);
                 self.cx.note_proxy_cast(from, to);
                 self.expr(inner)
             }
             K::Downcast(inner) => {
+                self.note_narrowed(inner.ty, e.ty);
                 let v = self.expr(inner);
                 self.downcast_value(v, (inner.ty, e.ty), false, false)
             }

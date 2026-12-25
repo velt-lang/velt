@@ -106,7 +106,7 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         let view = self.through_any(h, target)?;
-        self.cx.hoped_view |= required && !proxies;
+        self.cx.added_keys.hoped_view |= required && !proxies;
         self.note_view(from, to, span);
         Ok(view)
     }

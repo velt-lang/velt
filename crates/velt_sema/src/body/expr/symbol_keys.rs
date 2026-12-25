@@ -45,6 +45,21 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// [`Self::symbol_key_of`] without an enum's members, for a key of an `any`: `o[Flags.SKIP]`
+    /// reads by the text or the number the member is, not by a symbol.
+    pub(super) fn symbol_const_of(&mut self, e: &ast::Expr) -> Option<String> {
+        match self.enum_key_of(e) {
+            Some(_) => None,
+            None => self.symbol_key_of(e),
+        }
+    }
+
+    /// The value of a key of an `any`: an enum's as the text or the number it is.
+    pub(super) fn dynamic_key(&mut self, e: &ast::Expr) -> hir::Expr {
+        let k = self.expr(e, None, Want::Borrow);
+        self.enum_as_base(k)
+    }
+
     /// The member name an enum member names as a key (`Flags.SKIP` for
     /// `SKIP = "__v_skip"`: `__v_skip`; `crate::enum_keys`), if `Flags` is an enum not hidden by
     /// a local.

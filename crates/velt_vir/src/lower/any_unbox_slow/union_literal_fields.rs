@@ -78,7 +78,7 @@ impl FnLower<'_, '_> {
                 let s = self.str_lit(f);
                 let key = self.operand_addr(s, Ty::Agg(STR_AGG));
                 let at = self.addr(fp.clone());
-                self.any_get_str(&data, &desc, key, at);
+                self.any_get_name(&data, &desc, f, (key, at));
                 let lits: Vec<Lit> = (members.iter())
                     .flat_map(|(_, _, gs)| gs.iter().filter(|(g, _)| g == f))
                     .map(|(_, l)| l.clone())
@@ -241,7 +241,7 @@ impl FnLower<'_, '_> {
             let s = self.str_lit(f);
             let key = self.operand_addr(s, Ty::Agg(STR_AGG));
             let at = self.addr(fp.clone());
-            self.any_get_str(&data, &desc, key, at);
+            self.any_get_name(&data, &desc, f, (key, at));
             let mut is = self.any_is_lit(&fp, l);
             if self.cx.cast_adds(f) {
                 let tag = self.any_tag_of(Operand::Copy(proj(&fp, Proj::Field(1))));

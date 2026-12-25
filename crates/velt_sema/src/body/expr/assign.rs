@@ -47,7 +47,7 @@ impl FnCx<'_, '_> {
             let object = crate::body::switch::cases::strip_parens(object);
             let cast = matches!(object.kind, ast::ExprKind::Cast { .. });
             self.written_cast = cast.then_some(object.span);
-            self.cx.named_writes.expect(object);
+            self.cx.added_keys.expect(object);
         }
         let place = match &target.kind {
             ast::ExprKind::Paren(inner) => return self.assign_target(inner, span),
@@ -69,6 +69,7 @@ impl FnCx<'_, '_> {
                     // A class instance brand's fields are its class's (`crate::brands`).
                     Err(obj) => self.unbrand_instance(obj),
                 };
+                let obj = self.record_in_record(obj, &prop.name);
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
@@ -122,10 +123,10 @@ impl FnCx<'_, '_> {
                     }
                     Err(obj) => self.unbrand_instance(obj),
                 };
+                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.record_args(obj.ty).is_some() {
                     return Some(AssignTarget::Record(obj));
                 }
-                let obj = self.record_present_index(obj, index, !self.f.update_target);
                 if self.indexes_through(obj.ty, index) {
                     return Some(AssignTarget::Indexer(obj));
                 }
@@ -502,6 +503,10 @@ impl FnCx<'_, '_> {
             }
             self.narrow_after_assign(&place, target, value, &v);
             let (mut place, mut stmts) = (place, Vec::new());
+            let v = match place.kind {
+                H::Local(l, _) => self.group_assign(l, v, &mut stmts),
+                _ => v,
+            };
             self.hoist_checked_object(&mut place, &v, &mut stmts);
             let kind = H::Assign {
                 place: Box::new(place),
@@ -709,7 +714,13 @@ impl FnCx<'_, '_> {
                 let rmw = Rmw::Update(op, prefix);
                 return match self.asserted_record_rmw(obj, target, rmw, as_value, span) {
                     Ok(h) => h,
-                    Err(obj) => self.record_update(obj, op, target, as_value, span),
+                    Err(obj) => {
+                        let rmw = DynRmw::Update(op, prefix);
+                        match self.any_record_rmw(obj, target, rmw, as_value, span) {
+                            Ok(h) => h,
+                            Err(obj) => self.record_update(obj, op, target, as_value, span),
+                        }
+                    }
                 };
             }
             Some(AssignTarget::Indexer(obj)) => {

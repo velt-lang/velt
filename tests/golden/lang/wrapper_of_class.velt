@@ -1,0 +1,94 @@
+// check: no leaks
+// A class that holds a wrapper as its own type parameter: what the wrapper throws reaches the
+// `catch`, also where the class's type is written out (#6841).
+type AnyFn = (...a: any[]) => any;
+type Fn = (k: number) => number;
+
+class Limited<T extends AnyFn> {
+  call: T;
+  private n = 0;
+  constructor(f: T) {
+    this.call =
+      ((...a: any[]) => {
+        if (++this.n > 1) {
+          throw new RangeError("limit");
+        }
+        return f(...a);
+      }) as unknown as T;
+  }
+}
+
+class Sub<T extends AnyFn> extends Limited<T> {
+  constructor(f: T, readonly name: string) {
+    super(f);
+  }
+}
+
+class Lazy<K, T extends AnyFn> {
+  constructor(readonly key: K, private readonly f: T) {}
+  get(): T {
+    const r = new Limited(this.f).call as any;
+    return r;
+  }
+}
+
+const inc = (k: number) => k + 1;
+
+function twice(name: string, f: Fn): void {
+  try {
+    console.log(name, f(1), f(2));
+  } catch (e) {
+    console.log(name, "caught", String(e));
+  }
+}
+
+const l = new Limited(inc);
+try {
+  console.log(l.call(1));
+  console.log(l.call(2));
+} catch (e) {
+  console.log("caught", String(e));
+}
+twice("subclass", new Sub(inc, "s").call);
+twice("method", new Lazy("k", inc).get());
+
+// Its type written out.
+const typed: Limited<Fn> = new Limited(inc);
+try {
+  typed.call(1);
+  typed.call(2);
+} catch (e) {
+  console.log("typed", String(e));
+}
+
+function use(name: string, x: Limited<Fn>): void {
+  try {
+    x.call(1);
+    x.call(2);
+  } catch (e) {
+    console.log(name, String(e));
+  }
+}
+
+use("argument", new Limited(inc));
+const all: Limited<Fn>[] = [new Limited(inc)];
+use("array", all[0]);
+const names = new Map<string, Limited<Fn>>();
+names.set("a", new Limited(inc));
+use("map", names.get("a")!);
+
+class Holder {
+  readonly held: Limited<Fn> = new Limited(inc);
+}
+
+use("field", new Holder().held);
+
+// Another error through `any` is still caught beside them.
+const other: any = (n: number) => {
+  throw new TypeError("other " + n);
+};
+try {
+  other(3);
+} catch (e) {
+  console.log(String(e));
+}

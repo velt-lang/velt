@@ -15,9 +15,12 @@ use crate::callables::CALL_FIELD;
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, DefId, Expr, ExprKind as E, TyId, TyKind};
 
-/// What a check noted of the writes, in the program's own code.
+/// What a check noted of the writes, in the program's own code, and of the casts that add a field.
 #[derive(Clone, Default)]
-pub(crate) struct NamedWrites {
+pub(crate) struct AddedKeys {
+    /// A cast between object types was taken for a view that adds a required field
+    /// (`FnCx::adding_object_cast`): without a view in the program it is an error.
+    pub hoped_view: bool,
     /// The type of the object, one of an object type or an interface, and the key.
     known: FxHashSet<(TyId, String)>,
     /// Those of an object whose type has type parameters, and the definition written in.
@@ -43,7 +46,7 @@ fn innermost(e: &ast::Expr) -> Option<Span> {
     }
 }
 
-impl NamedWrites {
+impl AddedKeys {
     /// A member of `object` is assigned to.
     pub(crate) fn expect(&mut self, object: &ast::Expr) {
         if let Some(at) = innermost(object) {
@@ -79,17 +82,17 @@ impl Ctx<'_> {
         key: &str,
         body: Option<DefId>,
     ) {
-        let cast = innermost(object).and_then(|at| self.named_writes.casts.remove(&at)?);
+        let cast = innermost(object).and_then(|at| self.added_keys.casts.remove(&at)?);
         let Some(t) = converted(self, obj).or(cast) else {
             return;
         };
         for t in parts(self, t) {
             if self.has_type_params(t) && !matches!(self.ty.kind(t), TyKind::Adt(..)) {
                 if let Some(d) = body {
-                    self.named_writes.generic.insert((d, t, key.to_string()));
+                    self.added_keys.generic.insert((d, t, key.to_string()));
                 }
             } else if may_get(self, t, key) {
-                self.named_writes.known.insert((t, key.to_string()));
+                self.added_keys.known.insert((t, key.to_string()));
             }
         }
     }
@@ -128,7 +131,7 @@ fn lacks(cx: &Ctx, d: DefId, key: &str) -> bool {
 
 /// May such a write give an object of the program's a key, as far as is known now?
 pub(crate) fn any(cx: &Ctx) -> bool {
-    let writes = &cx.named_writes;
+    let writes = &cx.added_keys;
     !writes.generic.is_empty()
         || (writes.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
             TyKind::Dyn(iface, _) => implementers(cx, iface, key).next().is_some(),
@@ -140,7 +143,7 @@ pub(crate) fn any(cx: &Ctx) -> bool {
 /// with some, is the type of, not known when the round started? What lists or tests the keys of
 /// such a value asks the object only where that is known (`FnCx::may_gain_keys`).
 pub(crate) fn grown(cx: &Ctx, assumed: &mut Assumed) -> bool {
-    let writes = &cx.named_writes;
+    let writes = &cx.added_keys;
     let asks = !assumed.view_extends
         && (writes.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
             TyKind::Dyn(iface, _) => implementers(cx, iface, key).next().is_some(),
@@ -161,8 +164,8 @@ fn implementers<'c>(cx: &'c Ctx, iface: DefId, key: &'c str) -> impl Iterator<It
 
 /// The types of the objects such writes may give a key, once every body is checked.
 pub(super) fn objects(cx: &mut Ctx) -> Vec<TyId> {
-    let mut writes: Vec<(TyId, String)> = cx.named_writes.known.iter().cloned().collect();
-    let generic: Vec<_> = cx.named_writes.generic.iter().cloned().collect();
+    let mut writes: Vec<(TyId, String)> = cx.added_keys.known.iter().cloned().collect();
+    let generic: Vec<_> = cx.added_keys.generic.iter().cloned().collect();
     let sites = generic.iter().map(|(d, t, _)| (*d, *t)).collect();
     for (i, t) in instantiated_types(cx, sites) {
         for t in parts(cx, t) {

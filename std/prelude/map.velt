@@ -6,17 +6,17 @@ import {
   arrayTake,
   hash,
   hashBySecret,
+  holdsDynamic,
   holdsNull,
   holdsString,
   keyEq,
   needsDrop,
   nullAs,
   share,
-  strByteAt,
-  strByteLen,
 } from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
+  MAP_ADDED,
   MAP_AT,
   MAP_CURSOR,
   MAP_ENTRY_AT,
@@ -25,7 +25,6 @@ import {
   MAP_LIVE_AT,
   MAP_LIVE_POSITIONS,
   MAP_MARK,
-  MAP_NEWEST_KEY_DIGIT,
   MAP_VALUE_AT,
   MAP_WALK,
 } from "velt/lang/hooks/keys";
@@ -59,6 +58,7 @@ import { AnyEntries } from "velt/lang/map/any_entries";
 import { cursorStep, iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
+import { mapReleaseMarked } from "velt/lang/map/gone";
 import { SPREAD, textBySecret } from "velt/lang/map/spread";
 import { COMPACT_MIN_DEAD, FIB, POS_MASK } from "velt/lang/map/layout";
 
@@ -129,14 +129,20 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * Inserts or replaces (a replaced entry keeps its key and position, as in JS); returns the map.
    */
   set(key: K, value: V): this {
+    this[MAP_ADDED](key, value);
+    return this;
+  }
+
+  /** `set(key, value)`: whether it added the key (a record asks: it may be an array index). */
+  [MAP_ADDED](key: K, value: V): bool {
     const p = hash(key) * (holdsString(key) ? FIB : this.secret);
     const e = this.lookup(key, p);
     if (e >= 0) {
       this.entryValues[e as usize] = value;
-      return this;
+      return false;
     }
     mapAppend(this, key, value, p, e);
-    return this;
+    return true;
   }
 
   /**
@@ -256,6 +262,12 @@ export class Map<K, V> implements ReadonlySetLike<K> {
       return true;
     }
     this.dead++;
+    if (
+      holdsNull(nullAs<V>()) && holdsString(this.entryKeys[e]) && !holdsDynamic(this.entryKeys[e])
+    ) {
+      mapReleaseMarked(this, e);
+      return true;
+    }
     if (needsDrop(this.entryKeys[e])) {
       // Taken before the value goes: a `[Symbol.dispose]` the value's drop runs may change the map,
       // and another entry may be at `e` then. The key is dropped at the end, as the newest
@@ -299,24 +311,6 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   /** Was this map marked with one of `marks`? */
   [MAP_IS_MARKED](marks: u64): bool {
     return (this.edits & marks) != 0;
-  }
-
-  /**
-   * Whether the newest entry's key starts with a digit (a `Record` key that may be an array
-   * index): `${key}` reads a string or a string enum member's value.
-   */
-  [MAP_NEWEST_KEY_DIGIT](): bool {
-    const n = this.entryKeys.length;
-    if (n == 0) {
-      return false;
-    }
-    // On its first byte: a digit is one (#2816).
-    const key = `${this.entryKeys[n - 1]}`;
-    if (strByteLen(key) == 0) {
-      return false;
-    }
-    const c = strByteAt(key, 0);
-    return c >= 48 && c <= 57;
   }
 
   /** The positions of the live entries in `entryKeys` / `entryValues` (a record's glue). */

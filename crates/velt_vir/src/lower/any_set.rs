@@ -220,6 +220,7 @@ impl FnLower<'_, '_> {
         if self.is_proxy(ty) {
             return self.proxy_set_body(data, ProxyKey::Str(key), v, ty);
         }
+        self.class_static_set(data, key, v, ty);
         if self.fn_props(ty) {
             return self.fn_prop_set(data, key, v, ty);
         }
@@ -391,7 +392,8 @@ impl FnLower<'_, '_> {
         if self.cx.extras_slot(ty).is_none() {
             self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
         }
-        for name in OBJECT_PROTO {
+        self.any_set_proto(key, v);
+        for name in OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__") {
             let next = self.on_key(key, name);
             self.any_set_refuse(v, ST_UNSUPPORTED);
             self.switch_to(next);
@@ -559,6 +561,7 @@ impl FnLower<'_, '_> {
             let st = lw.direct_glue(Glue::AnySetIndex, ty, vec![arg(data), i, arg(v)]);
             lw.terminate(Terminator::Return(st));
         };
+        self.any_set_proto(key, v);
         let no_index = |lw: &mut Self| lw.any_set_refuse(v, ST_UNSUPPORTED);
         self.on_index_key(key, super::any_get_builtin::ARRAY_INDEX_MAX, at, no_index);
         self.any_set_refuse(v, ST_UNSUPPORTED);
@@ -578,7 +581,7 @@ impl FnLower<'_, '_> {
         let TyKind::Array(elem) = self.cx.kind(ty) else {
             // A number key names a field or a kept key of an object (any_index_key.rs), or none of
             // a fixed shape; other values come later.
-            let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
+            let st = if self.plain_adt(ty).is_some() {
                 self.any_index_as_key(Glue::AnySet, (data, i, v), ty);
                 let vp = self.any_value_place(data, ty);
                 let frozen = self.frozen_test(&vp, ty);

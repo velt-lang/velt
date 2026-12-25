@@ -86,3 +86,55 @@ fn a_write_where_the_iteration_read_keeps_no_check() {
     // Reversed 6..0 in place up to the first element (6): 0..6 then.
     assert_eq!(run(PROGRAM, &["run", "--release"]).trim(), "6");
 }
+
+/// Every write is where the loop has just read, or below the length `new Array(n)` gave.
+const FILLED: &str = r#"import { noInline } from "velt/compiler";
+
+@noInline
+function settle(rounds: number): number {
+  const n = 100;
+  const xs = new Array<number>(n).fill(0);
+  const ys = new Array<number>(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    xs[i] = (i % 10) * 0.1;
+    ys[i] = 1 + (i % 7) * 0.25;
+  }
+  for (let r = 0; r < rounds; r++) {
+    for (let i = 0; i < n; i++) {
+      const x = xs[i] + ys[i] * 0.5;
+      xs[i] = x;
+      ys[i] = -x;
+    }
+  }
+  let sum: number = 0;
+  for (let i = 0; i < n; i++) {
+    sum += xs[i] - ys[i];
+  }
+  return sum;
+}
+
+function main(): void {
+  console.log(settle(3).toFixed(3));
+}
+main();
+"#;
+
+/// A function whose every append turns out unneeded has its arrays split into locals like one that
+/// keeps some: their pointers and lengths are in registers, not read from the frame each time (half
+/// again the instructions of bench/structs/particles_flat with Cranelift).
+#[test]
+fn arrays_without_an_append_left_are_split_into_locals() {
+    let vir = run(FILLED, &["build", "--release", "--emit", "vir"]);
+    let array = (vir.lines())
+        .find_map(|l| l.strip_prefix("agg#")?.split_once(" T[] "))
+        .map(|(n, _)| format!(": agg#{n}"))
+        .expect("the layout of an array");
+    let body: Vec<&str> = (vir.lines())
+        .skip_while(|l| !(l.starts_with("fn#") && l.contains("settle")))
+        .take_while(|l| *l != "}")
+        .collect();
+    assert!(!body.is_empty(), "no `settle`:\n{vir}");
+    let whole = |l: &&&str| l.split(" //").next().is_some_and(|l| l.ends_with(&array));
+    let kept: Vec<_> = body.iter().filter(whole).collect();
+    assert!(kept.is_empty(), "{kept:?}:\n{}", body.join("\n"));
+}

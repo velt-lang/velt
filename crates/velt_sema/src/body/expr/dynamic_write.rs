@@ -473,7 +473,7 @@ impl FnCx<'_, '_> {
         index: &ast::Expr,
     ) -> Result<WriteKey, Option<hir::Expr>> {
         // A symbol constant (`o[KEY] = v`) names the member it keys.
-        if let Some(name) = self.symbol_key_of(index) {
+        if let Some(name) = self.symbol_const_of(index) {
             self.note_dynamic_write(&name, index.span);
             let str_ = self.cx.ty.str_;
             let k = self.mk(H::Lit(Lit::Str(name)), str_, index.span);
@@ -485,7 +485,7 @@ impl FnCx<'_, '_> {
             let sym = self.expr(index, None, Want::Borrow);
             return Ok(WriteKey::Sym(k, sym));
         }
-        let k = self.expr(index, None, Want::Borrow);
+        let k = self.dynamic_key(index);
         if self.cx.ty.is_bottom(k.ty) {
             return Err(Some(k));
         }

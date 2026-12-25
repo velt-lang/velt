@@ -167,7 +167,7 @@ impl Ctx<'_> {
             assumed.view_extends |= late;
             return true;
         }
-        if !any && self.hoped_view {
+        if !any && self.added_keys.hoped_view {
             assumed.no_views = true;
             return true;
         }

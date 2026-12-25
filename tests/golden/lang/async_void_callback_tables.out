@@ -1,0 +1,15 @@
+hook RangeError: always
+hook done
+hook TypeError: later
+hook done
+hook SyntaxError: sync
+odd1 Error: odd 1
+odd2 done
+none1 done
+none2 done
+record Error: close
+static Error: static
+field Error: field
+field done
+argument Error: argument
+sync,async

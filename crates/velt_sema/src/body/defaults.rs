@@ -419,17 +419,27 @@ impl super::FnCx<'_, '_> {
                 }
                 None => (ty, self.expr_coerce(e, ty, Want::Move), param()),
             };
-            // No `undefined` is left where the default isn't taken.
-            self.push_scope();
-            if let Some(l) = self.named_local(&value) {
-                match self.cx.ty.nothing_of(param_ty) {
-                    Some(Nothing::Both) => self.narrow(&Fact::Excludes(l, Nothing::Undefined)),
-                    Some(Nothing::Undefined) if ty != param_ty => self.narrow(&Fact::NonNull(l)),
-                    _ => {}
+            let els = match self.present_param(name, ty) {
+                Some(h) => h,
+                None => {
+                    // No `undefined` is left where the default isn't taken.
+                    self.push_scope();
+                    if let Some(l) = self.named_local(&value) {
+                        match self.cx.ty.nothing_of(param_ty) {
+                            Some(Nothing::Both) => {
+                                self.narrow(&Fact::Excludes(l, Nothing::Undefined))
+                            }
+                            Some(Nothing::Undefined) if ty != param_ty => {
+                                self.narrow(&Fact::NonNull(l))
+                            }
+                            _ => {}
+                        }
+                    }
+                    let h = self.expr_coerce(&value, ty, Want::Move);
+                    self.pop_scope();
+                    h
                 }
-            }
-            let els = self.expr_coerce(&value, ty, Want::Move);
-            self.pop_scope();
+            };
             let pick = crate::hir::ExprKind::If {
                 cond: Box::new(cond),
                 then: Box::new(then),
@@ -455,6 +465,30 @@ impl super::FnCx<'_, '_> {
 }
 
 impl super::FnCx<'_, '_> {
+    /// The parameter `name`, a `T | undefined`, as the `T` `ty` where a `T` may hold a `null` in a
+    /// member of its union (`x: OneOrMore<string | null> = "a"`): its own `undefined` is ruled
+    /// out, the `null` is a value, which a `!` of the type written out would refuse. `None` for
+    /// any other.
+    fn present_param(&mut self, name: &ast::Ident, ty: TyId) -> Option<crate::hir::Expr> {
+        self.flat_type(ty, name.span)?;
+        let l = *self.f.scopes.last()?.names.get(&name.name)?;
+        let own = self.local_ty(l);
+        // (Of a `T | null | undefined` the `null` stays, which this would drop too.)
+        let only = self.cx.ty.nothing_of(own) == Some(Nothing::Undefined);
+        if !only || without_undefined(self.cx, own) != Some(ty) {
+            return None;
+        }
+        let read = crate::hir::ExprKind::Local(l, crate::hir::UseMode::Move);
+        let read = self.mk(read, own, name.span);
+        Some(self.non_null_present(
+            read,
+            "a passed parameter is present",
+            None,
+            false,
+            name.span,
+        ))
+    }
+
     /// Is default `e` a choice (`a ? 1 : 2`) whose value is never `undefined`? Checked against a
     /// `T | undefined` it has that type whatever its branches are.
     fn present_choice(&mut self, e: &ast::Expr) -> bool {

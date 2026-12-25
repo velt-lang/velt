@@ -1,0 +1,77 @@
+// check: no leaks
+// A wrapper of an async function, given back as its type, rejects with errors of its own: an
+// `await`, `catch` and `Promise.allSettled` take them, also of one a class's field holds (#6841).
+type AnyFn = (...a: any[]) => Promise<any>;
+
+function retry<T extends AnyFn>(f: T, most: number): T {
+  const r =
+    (async (...a: any[]) => {
+      for (let i = 0;; i++) {
+        try {
+          return await f(...a);
+        } catch (e) {
+          if (i >= most) {
+            throw new RangeError("gave up after " + i);
+          }
+        }
+      }
+    }) as any;
+  return r;
+}
+
+async function load(k: number): Promise<number> {
+  if (k > 1) {
+    throw new TypeError("load " + k);
+  }
+  return k * 10;
+}
+
+class Api {
+  readonly get = retry(load, 1);
+  readonly plain = retry(
+    async (k: number) => {
+      if (k > 1) {
+        return await load(k);
+      }
+      return k;
+    },
+    0,
+  );
+  async both(): Promise<string> {
+    try {
+      return String(await this.get(1)) + (await this.get(2));
+    } catch (e) {
+      return "both " + (e as Error).message;
+    }
+  }
+}
+
+async function run(name: string, f: (k: number) => Promise<number>): Promise<void> {
+  try {
+    console.log(name, await f(1));
+    console.log(name, await f(9));
+  } catch (e) {
+    console.log(name, "caught", String(e));
+  }
+}
+
+async function main(): Promise<void> {
+  const g = retry(load, 2);
+  try {
+    console.log(await g(1));
+    console.log(await g(2));
+  } catch (e) {
+    console.log("caught", String(e));
+  }
+  await g(3).catch((e) => console.log("catch", String(e)));
+  const all = await Promise.allSettled([g(1), g(4)]);
+  console.log(all.map((r) => r.status).join());
+  const typed: (k: number) => Promise<number> = retry(load, 0);
+  await run("typed", typed);
+  const api = new Api();
+  console.log(await api.both());
+  await run("field", api.get);
+  await run("plain", api.plain);
+}
+
+await main();
