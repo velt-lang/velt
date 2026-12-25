@@ -293,7 +293,10 @@ impl Ctx<'_> {
             getter: false,
         };
         sources.retain(|&s| !self.declared_by_std(s));
+        // Those given without a cast, from here on.
+        let given_from = pairs.len();
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
+        let mut functions = Holders::default();
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
@@ -336,7 +339,10 @@ impl Ctx<'_> {
             fits &= !(copied.contains(&t) && !array && seen.iter().any(|p| self.is_list(p.0)));
             // A copy, which costs less, does where the object can't hold what is written and the
             // program sees no write to either (view_refusal/lost_writes.rs).
-            fits &= !known.misfit || getter || self.sees_write(t, &seen, &uses, &mut known);
+            // So it does at a type with functions given without a cast, as an options object's.
+            let copy_first =
+                known.misfit || i >= given_from && self.runs_own_code(t, &mut functions);
+            fits &= !copy_first || getter || self.sees_write(t, &seen, &uses, &mut known);
             // Where the conversion of a value given without a cast stops today it goes on doing so
             // (`Views::stopped`): the `catch` around it takes that, and not a later write's error.
             fits &= !known.misfit
