@@ -109,7 +109,9 @@ mod statics;
 pub(crate) use budget::Budget;
 use consts::{any_constant, call_args, keeps_nested, Consts};
 use helpers::GENERATED_STD;
-pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
+pub(crate) use helpers::{
+    run_helpers, run_helpers_into, run_helpers_where, std_forwarders, Inlined,
+};
 use statics::passes_static;
 
 use rustc_hash::{FxHashMap, FxHashSet};
