@@ -136,6 +136,10 @@ fn run_from<'m>(
                 (cx, entry) = new_cx("round: no views", held, &seeds, false, &views);
                 continue;
             }
+            // A conversion of an object with more fields, which can't be a view and would lose a
+            // write as a copy: it stops, without the member slots only it needed, from the next
+            // round on, whatever starts it: found with the views, it is no reason for one more.
+            let fills_stopped = cx.fills_stopped(&mut assumed.borrow_mut());
             let early = early.get_or_insert_with(|| cx.body_errors.clone());
             let settled = grown_views.is_none() && grown_seeds.is_none() && !object_views;
             match all_off {
@@ -194,9 +198,7 @@ fn run_from<'m>(
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
-            } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
-                // A conversion of an object with more fields, which can't be a view and would lose
-                // a write as a copy: it stops, without the member slots only it needed.
+            } else if fills_stopped {
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: stopped fills", held, &seeds, last, &views);
             } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
