@@ -57,6 +57,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::Inspect
         | I::InspectNested
         | I::ErrorText
+        | I::Uncaught
         => Code::Hooks,
         // Calls of code they are given or resumes of it: a callback (a lock's, `attempt`,
         // `catchUnwind`), a C function by address, a future's or state machine's poll, a
