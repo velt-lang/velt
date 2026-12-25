@@ -15,7 +15,7 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -67,6 +67,9 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
+    /// Those of them found while the calls through `any` counted as throwing nothing
+    /// (`throws::any_calls`): found again in a check that knows they throw.
+    early: Rc<FxHashSet<Span>>,
 }
 
 // std's unit is saved without: its classes have no such field.
@@ -168,9 +171,10 @@ pub(crate) fn field_type<'m>(
     module: usize,
     f: &'m ast::Field,
 ) -> TyId {
-    let known = cx.field_inference.found.types.clone();
-    if let Some(t) = known
-        .get(&f.name.span)
+    let found = cx.field_inference.found.clone();
+    let stale = found.early.contains(&f.name.span) && cx.any_calls_flagged();
+    if let Some(t) = (found.types.get(&f.name.span))
+        .filter(|_| !stale)
         .and_then(|k| cx.read_kept(k, module))
     {
         // A function field may be assigned a closure that throws, as a `let` without a type.
@@ -192,19 +196,34 @@ pub(crate) fn infer(cx: &mut Ctx) {
     let pending = std::mem::take(&mut cx.field_inference.pending);
     let mut checked = std::mem::take(&mut cx.field_inference.checked);
     let mut types: FxHashMap<Span, Kept> = (*cx.field_inference.found.types).clone();
+    let mut early = (*cx.field_inference.found.early).clone();
+    // Not those that were found too early, which this check looks for again.
+    for p in &pending {
+        if early.remove(&p.field.name.span) {
+            types.remove(&p.field.name.span);
+        }
+    }
     let had = types.len();
     let mut open = vec![];
     for p in &pending {
         match checked.remove(&p.field.name.span) {
-            Some(Checked::Found(k)) => drop(types.insert(p.field.name.span, k)),
+            Some(Checked::Found(k)) => {
+                types.insert(p.field.name.span, k);
+                // Any of them: a type one initializer commits (a `const`'s) the next one reads.
+                if cx.fn_sites.any_now.dead {
+                    early.insert(p.field.name.span);
+                }
+            }
             Some(Checked::Open(errors)) => open.push((p, errors)),
             Some(Checked::Now) | None => open.push((p, vec![])),
         }
     }
-    // Each start finds a type at least, so there are no more of them than fields.
+    // Each start finds a type at least, so there are no more of them than fields, and as many once
+    // the calls through `any` are known to throw.
     if types.len() > had {
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
+            early: Rc::new(early),
         });
         return;
     }
