@@ -1,0 +1,71 @@
+// Two types that name themselves, equal but for their names (#6357): a value of one is a value
+// of the other as it is, the same function or object, as TypeScript has it.
+type W = number | ((x: number) => W);
+type V = ((x: number) => V) | number;
+const w: W = (x) => (x > 2 ? x * 2 : (y) => x + y);
+const v: V = w;
+console.log(typeof v, v === w);
+const run = (f: V, n: number): V => (typeof f === "function" ? f(n) : f);
+const show = (x: V): string => (typeof x === "function" ? "function" : String(x));
+console.log(show(run(v, 3)), show(run(v, 1)), show(run(run(w, 1), 5)));
+
+// Object types in unions.
+type L = string | { next: () => L };
+type M = { next: () => M } | string;
+const l: L = { next: () => ({ next: () => "end" }) };
+const m: M = l;
+const steps = (x: M): number => (typeof x === "string" ? 0 : 1 + steps(x.next()));
+console.log(steps(m), steps(l), m === l);
+
+// Interfaces: one object, written through either.
+interface A { v: number; next: () => A | null }
+interface B { v: number; next: () => B | null }
+const last: A = { v: 2, next: () => null };
+const a: A = { v: 1, next: () => last };
+const b: B = a;
+b.v = 10;
+const n = b.next();
+if (n) n.v = 20;
+console.log(a.v, last.v, b === a, n === last);
+
+// Inside arrays, maps and fields, and passed and returned.
+const ws: W[] = [1, w];
+const vs: V[] = ws;
+vs.push(7);
+console.log(ws.length, vs.map(show).join(" "));
+const mw = new Map<string, W>([["w", w]]);
+const mv: Map<string, V> = mw;
+console.log(mv.get("w") === w);
+const field: { x: V; y: M | null } = { x: w, y: l };
+console.log(show(field.x), field.y === l);
+function through(x: W): V {
+  return x;
+}
+console.log(through(w) === w, through(4) === 4);
+
+// Two types that name each other.
+type P1 = { q: () => Q1 } | number;
+type Q1 = { p: () => P1 } | string;
+type P2 = number | { q: () => Q2 };
+type Q2 = string | { p: () => P2 };
+const p1: P1 = { q: () => ({ p: () => 5 }) };
+const p2: P2 = p1;
+const q2 = typeof p2 === "number" ? "" : p2.q();
+console.log(p2 === p1, typeof q2 === "string" ? q2 : typeof q2.p());
+
+// Compared by a generic function, and a generic type at its arguments.
+const same = <T>(x: T, y: T): boolean => x === y;
+console.log(same(a, b));
+type U<T> = T | ((x: T) => U<T>);
+const u: U<number> = w;
+const back: W = u;
+console.log(u === w, back === v, show(run(u, 4)));
+
+// Equal down to one that names itself.
+type T0 = string | { next: T0 };
+type T1 = string | { next: T0 };
+type T2 = string | { next: T1 };
+const t2: T2 = { next: { next: "x" } };
+const t0: T0 = t2;
+const again: T2 = t0;
+console.log(JSON.stringify(t0), again === t2);

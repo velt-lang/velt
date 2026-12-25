@@ -174,10 +174,7 @@ impl Ctx<'_> {
             match self.ty.kind(t).clone() {
                 // A type whose fields never end: the program is rejected
                 // (`crate::expansive_types`). A deep type that is not one is walked to its end.
-                TyKind::Adt(d, a)
-                    if self.ty.args_too_deep(&a)
-                        && crate::expansive_types::is_expansive(self, d) =>
-                {
+                TyKind::Adt(d, a) if self.grows_without_end(d, &a) => {
                     self.objects.expansive_cut = Some(d);
                 }
                 TyKind::Adt(d, a) if self.is_object_type(t) => {
@@ -198,6 +195,9 @@ impl Ctx<'_> {
                 }
                 TyKind::Dyn(i, _) if self.literal_ifaces.contains(&i) => {
                     self.object_impls.sources.push(t);
+                }
+                TyKind::Dyn(i, _) if !crate::any_iface_sites::std_def(self, i) => {
+                    self.object_impls.views.ifaces.push(t);
                 }
                 TyKind::Adt(d, _)
                     if self.class_of(t).is_some()

@@ -109,8 +109,12 @@ fn fixpoint(
         let mut flipped = false;
         let body_changed = with_body(cx, d, |cx, f| {
             let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
-            let patched =
-                super::patch::patch_calls(cx, &mut f.body.block, &borrowed, &mut reported);
+            let patched = super::patch::patch_calls(
+                cx,
+                (&mut f.body.block, f.is_async),
+                &borrowed,
+                &mut reported,
+            );
             let inferred = infer_body(cx, d, f, &disposes, &mut flipped) | patched;
             forced = super::kept_fns::force_roots(cx, d, f);
             inferred
@@ -270,7 +274,7 @@ fn infer_body(
     // A param only moved into a cursor `let` stays borrowed (`exclusive::cursor_params`).
     let cursor_roots = super::exclusive::cursor_param_moves(cx, disposes, f);
     let mut changed = false;
-    let fixed = cx.fn_info(d).fixed_modes;
+    let fixed = cx.has_fixed_modes(d);
     let has_this = cx.fn_info(d).this.is_some();
     // `new` keeps the object it constructs: a constructor only borrows `this`, and what it
     // keeps of it (a closure capturing `this`, `list.push(this)`) becomes a share (#328).
@@ -589,7 +593,7 @@ fn current_mode(e: &Expr) -> Option<UseMode> {
         | E::Index { mode: m, .. }
         | E::UnwrapSome(_, m)
         | E::UnwrapVariant { mode: m, .. } => Some(m),
-        E::Downcast(ref x) => current_mode(x),
+        E::Downcast(ref x) | E::Upcast(ref x) => current_mode(x),
         _ => None,
     }
 }

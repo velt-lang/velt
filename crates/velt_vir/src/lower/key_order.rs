@@ -48,7 +48,7 @@ impl super::Cx<'_> {
     }
 
     /// The entry of `hir::Program::literal_orders` for the literal at `at`.
-    fn literal_entry(&self, at: velt_common::Span) -> Option<Vec<u32>> {
+    pub(in crate::lower) fn literal_entry(&self, at: velt_common::Span) -> Option<Vec<u32>> {
         super::record::answer("literal_order", at, || {
             let l = self.hir.literal_orders().all();
             let key = |s: &velt_common::Span| (s.file.0, s.lo, s.hi);

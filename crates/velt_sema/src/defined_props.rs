@@ -299,6 +299,7 @@ fn add_members(item: &mut ast::Item, adds: &[(String, ast::Ident, ast::TypeExpr)
                     readonly: false,
                     optional: true,
                     is_private: false,
+                    is_protected: false,
                     is_static: false,
                     decorators: vec![],
                     declared_only: false,

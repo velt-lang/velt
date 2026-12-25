@@ -15,12 +15,14 @@ mod ops;
 mod own;
 mod pixels;
 mod shared;
+mod sign;
 mod split;
 mod stmt;
 mod structs;
 mod taken;
 mod textures;
 mod vectors;
+mod words;
 mod written;
 
 use rustc_hash::FxHashMap;
@@ -118,6 +120,8 @@ struct Body {
     vars: Vec<ir::Var>,
     /// The value of each variable that is declared as a constant's and never assigned.
     known: Vec<Option<Lit>>,
+    /// The variables never assigned again that can't be below 0 ([`sign`]).
+    signs: FxHashMap<VarId, sign::Sign>,
     out: Vec<Stmt>,
     targets: Vec<Target>,
     returns: usize,
@@ -372,7 +376,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             (None, Some(runs)) => self.pixels_body(def, runs),
             (None, None) => self.block(&def.body.block),
         };
-        let (ret, body) = (ret?, body?);
+        let (ret, mut body) = (ret?, body?);
         if let Some(bad) = bad {
             return Err(bad);
         }
@@ -381,10 +385,12 @@ impl<'c, 'm> Builder<'c, 'm> {
         }
         self.discards |= self.f.discards;
         self.touched.push(std::mem::take(&mut self.f.touched));
+        let mut vars = std::mem::take(&mut self.f.vars);
+        super::kept::keep(&self.program, &mut vars, &mut body);
         self.program.funcs.push(ir::Func {
             name: self.frames.last().map_or(String::new(), |f| f.name.clone()),
             params,
-            vars: std::mem::take(&mut self.f.vars),
+            vars,
             ret,
             body,
             writes: self.f.writes,
@@ -451,6 +457,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             ty,
             mutable,
             len: None,
+            form: None,
         });
         self.f.known.push(known.filter(|_| !mutable));
         let var = VarId(self.f.vars.len() - 1);
@@ -580,6 +587,7 @@ impl<'c, 'm> Builder<'c, 'm> {
     fn keep(&mut self, v: &mut Val, at: usize) -> usize {
         let var = self.var("", v.ty, false, v.known);
         self.is_line(var, &v.e);
+        self.learn_sign(var, &v.e);
         let e = std::mem::replace(&mut v.e, Expr::Var(var));
         let span = self.f.at.unwrap_or(Span::DUMMY);
         let kind = StmtKind::Let(var, Some(e));
@@ -607,8 +615,8 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Bits(_, x)
             | Expr::Part(x, ..)
             | Expr::Column(x, _)
-            | Expr::Load(_, x)
-            | Expr::Store(_, x) => self.stays(x),
+            | Expr::Load(.., x)
+            | Expr::Store(.., x) => self.stays(x),
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
@@ -618,7 +626,6 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
-            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)

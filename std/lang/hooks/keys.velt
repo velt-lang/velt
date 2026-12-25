@@ -41,10 +41,22 @@ export const JSON_INSPECT = Symbol("jsonInspect");
 export const JSON_WRITE = Symbol("jsonWrite");
 /** `JsonValue` (static): one value read by a JSON reader, as decoders read a `JsonValue`. */
 export const JSON_FROM_READER = Symbol("jsonFromReader");
+/** `JsonValue`: its kind (`TREE_*`, std/encoding/json/tree.velt). */
+export const JSON_KIND = Symbol("jsonKind");
+/** `JsonValue`: a number's value, a boolean's as 1 or 0. */
+export const JSON_NUMBER = Symbol("jsonNumber");
+/** `JsonValue`: a string's text. */
+export const JSON_TEXT = Symbol("jsonText");
+/** `JsonValue` (static): the value of a `null`, boolean, number or string. */
+export const JSON_OF_PRIMITIVE = Symbol("jsonOfPrimitive");
 /** `Map`: a cursor before the first entry of a live `for...of` loop. */
 export const MAP_CURSOR = Symbol("mapCursor");
 /** `Map`: moves a cursor to the next live entry. */
 export const MAP_ADVANCE = Symbol("mapAdvance");
+/** `Map`: the walk over its entries of a loop over one held as `any`. */
+export const MAP_WALK = Symbol("mapWalk");
+/** `Set`: the iterator a loop over one held as `any` walks, a subclass's own if it has one. */
+export const SET_WALK = Symbol("setWalk");
 /** `Map`: the key of the entry a cursor is at. */
 export const MAP_KEY_AT = Symbol("mapKeyAt");
 /** `Map`: the value of the entry a cursor is at. */
@@ -53,8 +65,16 @@ export const MAP_VALUE_AT = Symbol("mapValueAt");
 export const MAP_ENTRY_AT = Symbol("mapEntryAt");
 /** `Map`: is the entry at a position live? */
 export const MAP_LIVE_AT = Symbol("mapLiveAt");
-/** `MapIterator`, `SetIterator`: one step of a loop that walks the iterator's map directly. */
+/** `MapIterator`, `SetIterator`: brings the cursor of a loop that walks the iterator's map to it. */
+export const MAP_LOAD = Symbol("mapLoad");
+/** The same: leaves the iterator done after its last value; closes an iterator helper. */
 export const MAP_STEP = Symbol("mapStep");
+/** The same: takes the iterator where that cursor moved. */
+export const MAP_STORE = Symbol("mapStore");
+/** The same and iterator helpers: the next step of a loop through `any`; false once done. */
+export const ANY_NEXT = Symbol("anyNext");
+/** The same: the value `ANY_NEXT` moved to, as an `any`. */
+export const ANY_VALUE = Symbol("anyValue");
 /** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
 /** `Map`: the value of a key known to be present. */
@@ -75,10 +95,6 @@ export const THIS_FN_BIND = Symbol("thisFnBind");
 export const THIS_FN_SAME = Symbol("thisFnSame");
 /** `ThisFn`: the hash agreeing with `THIS_FN_SAME`. */
 export const THIS_FN_HASH = Symbol("thisFnHash");
-/** `Proxy`: what `getGetter` does for the compiler and `Reflect`. */
-export const PROXY_GET_GETTER = Symbol("proxyGetGetter");
-/** `Proxy`: what `readsGetter` does for the compiler and `Reflect`. */
-export const PROXY_READS_GETTER = Symbol("proxyReadsGetter");
 /** `Proxy`: what `view` does for the compiler and `Reflect`. */
 export const PROXY_VIEW = Symbol("proxyView");
 /** `Proxy`: what `isView` does for the compiler and `Reflect`. */

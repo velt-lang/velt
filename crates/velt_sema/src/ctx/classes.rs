@@ -12,6 +12,10 @@ pub(crate) struct AdtDefs {
     adts: Vec<DefId>,
 }
 
+/// The classes below a class, deepest first, each with the method its vtable calls at a slot
+/// (`Ctx::classes_below`).
+pub(crate) type ClassesBelow = std::rc::Rc<[(DefId, DefId)]>;
+
 impl Ctx<'_> {
     /// The defs that are object types, by [`AdtDefs`] (made up to date first). Called again while
     /// a list it gave is still read (a search for subclasses asking whether a class has any), it
