@@ -3,19 +3,18 @@
 //! (`velt_vir::KeptFunctions`) and as code generation takes them (`velt_codegen_cl::KeptCode`).
 //!
 //! Off without `VELT_KEPT_FUNCTIONS=1`. `VELT_KEPT_FROM_FIRST=1`: a program's first build leaves its
-//! functions too, which its second one does otherwise.
+//! functions too, which its second one does otherwise. `VELT_KEPT_SHARED=1`: the functions that are
+//! std's alone are one store for all programs. What a build leaves is written in kept_write.rs.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use velt_build_cache::versions::{Answers, Kept, Numbered, Pair, Step, Text, VersionId, Writer};
+use velt_build_cache::versions::{Answers, Kept, Step, VersionId};
 use velt_build_cache::{Cache, Key};
 use velt_codegen_cl::{CacheStats, Code, CodegenOptions, Extent, KeptCode};
 use velt_vir::vir::{self, FuncId, StaticId};
-use velt_vir::{
-    Found, KeptAndMade, KeptFunctions, KeptVersion, LowerOptions, MadeFunction, PassEnd,
-};
+use velt_vir::{Found, KeptAndMade, KeptFunctions, KeptVersion, LowerOptions, PassEnd};
 
 use super::kept_passed::{self, PASSED};
 use super::{kept_check, kept_scope, units_key, Artifact, BuildError, BuildOptions, Session};
@@ -27,15 +26,15 @@ pub struct Build {
 }
 
 pub(super) struct Lowered {
-    cache: &'static Cache,
-    scope: Key,
+    pub(super) cache: &'static Cache,
+    pub(super) scope: Key,
     pub(super) store: Arc<Store>,
     pub(super) out: KeptAndMade,
     /// The functions this build inlines, which every build lowers.
     inlined: HashSet<String>,
     /// Those the optimizer finds trivial, which their callers' code depends on
     /// (`velt_opt::trivial_std`).
-    trivial: HashSet<String>,
+    pub(super) trivial: HashSet<String>,
     /// What each function made passes others, and what its callers pass it, by symbol.
     pub(super) passes: HashMap<String, [Vec<u8>; 2]>,
 }
@@ -53,13 +52,15 @@ pub(super) struct Store {
     /// (`VELT_LOWER_PROFILE`).
     others: Option<Mutex<BTreeMap<String, usize>>>,
     /// The versions that are compared, not taken (kept_check.rs).
-    check: Option<kept_check::Fits>,
+    check: Option<kept_check::Check>,
     /// The functions whose mark was passed over (kept_marks.rs).
     pub(super) tried: Mutex<HashSet<Vec<u8>>>,
     /// The number of this build among those that met a mark.
     pub(super) build: std::sync::OnceLock<u64>,
     pub(super) cache: &'static Cache,
     pub(super) scope: Key,
+    /// Where the functions that are std's alone are, if not in `scope`.
+    pub(super) std: Option<Key>,
 }
 
 impl Store {
@@ -123,7 +124,7 @@ impl KeptFunctions for Store {
     fn start_pass(&self) {
         *lock(&self.answers) = Answers::new(&self.kept);
         lock(&self.found).clear();
-        self.check.iter().for_each(|c| lock(c).clear());
+        self.check.iter().for_each(|c| lock(&c.fits).clear());
     }
 
     fn find<'k>(
@@ -141,7 +142,7 @@ impl KeptFunctions for Store {
                 continue;
             }
             if let Some(check) = &self.check {
-                lock(check).insert(function.to_vec(), id);
+                lock(&check.fits).insert(function.to_vec(), id);
                 return Found::Nothing;
             }
             return self.version(id).map_or(Found::Nothing, Found::Version);
@@ -167,7 +168,7 @@ fn twice(program: &vir::Program) -> HashSet<String> {
 }
 
 /// `names` as one text: each after its length.
-fn joined<'a>(names: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
+pub(super) fn joined<'a>(names: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
     let mut out = vec![];
     for name in names {
         out.extend((name.len() as u32).to_le_bytes());
@@ -208,8 +209,8 @@ pub(super) fn start_over(
         return Err(BuildError::Ice(format!("kept functions: {why}")));
     }
     eprintln!("velt: built without the functions kept from earlier builds: {why}");
-    if let Some((cache, scope)) = sess.kept_scope.take() {
-        cache.drop_versions(&scope);
+    if let Some((cache, scopes)) = sess.kept_scope.take() {
+        scopes.iter().for_each(|s| cache.drop_versions(s));
     }
     again(sess, opts, before)
 }
@@ -285,7 +286,10 @@ pub(super) fn open(
     let input = std::fs::canonicalize(&opts.input).ok()?;
     let scope = settings.program(&build.sources, &input.to_string_lossy());
     let t = Instant::now();
-    let kept = cache.versions(&[scope]);
+    let std = std::env::var_os("VELT_KEPT_SHARED").is_some_and(|v| v == "1");
+    let std = std.then(|| settings.std(&build.sources));
+    let scopes: Vec<Key> = [scope].into_iter().chain(std).collect();
+    let kept = cache.versions(&scopes);
     if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
         eprintln!(
             "velt: {} kept versions read in {:?}",
@@ -309,8 +313,9 @@ pub(super) fn open(
         build: Default::default(),
         cache,
         scope,
+        std,
     };
-    sess.kept_scope = Some((cache, scope));
+    sess.kept_scope = Some((cache, scopes));
     Some((Arc::new(store), scope, cache))
 }
 
@@ -573,15 +578,19 @@ impl Lowered {
                 twice.is_empty() || !of_two(symbol) && !code.callees().any(|(s, _)| of_two(s))
             })
             .collect();
-        if let Some(fits) = &self.store.check {
-            self.check(made, fits);
-        } else {
+        let mut made = made;
+        let mut leaves = true;
+        if let Some(check) = &self.store.check {
+            leaves = check.leaves;
+            made = self.check(made, check)?;
+        }
+        if leaves {
             // Beside the link (`finish`): the next build needs them, this one doesn't.
             *writing = Some(std::thread::spawn(move || {
                 let start = Instant::now();
                 self.note_uses();
                 if !(made.is_empty() && self.out.never.is_empty()) {
-                    self.write(made);
+                    self.write(&made);
                 }
                 start.elapsed()
             }));
@@ -693,84 +702,6 @@ impl Lowered {
             made: Mutex::default(),
             refused: Mutex::default(),
         })
-    }
-
-    /// What is kept of the function `made` beside its signature and code: its state, the externs
-    /// it names, whether it is trivial, what it passes, what it is passed, and the names of its
-    /// statics. `None`: an extern of a kind no native program has.
-    pub(super) fn extra(&self, made: &MadeFunction, symbol: &str, code: &Code) -> Option<Vec<u8>> {
-        let externs = velt_codegen_cl::externs_to_bytes(&made.externs)?;
-        let trivial = vec![1; usize::from(self.trivial.contains(symbol))];
-        let [passes, passed] = self.passes.get(symbol)?;
-        let own = [&made.frame, &externs, &trivial, passes, passed];
-        Some(joined(own.into_iter().chain(&code.tables)))
-    }
-
-    /// Note which versions were taken: those that no build takes go first when the store is full.
-    /// `VELT_KEPT_LATER`: as a build so many minutes from now does.
-    fn note_uses(&self) {
-        let later = std::env::var("VELT_KEPT_LATER").ok();
-        let later = later.and_then(|l| l.parse().ok()).unwrap_or(0);
-        let found = lock(&self.store.found);
-        let used: Vec<VersionId> = (self.out.taken.iter())
-            .map(|(_, n)| found[*n as usize])
-            .collect();
-        (self.cache).note_uses(&self.store.kept, &used, later);
-    }
-
-    /// Leave the functions made, by symbol, for later builds.
-    fn write(self, made: Vec<(String, Code)>) {
-        let of: HashMap<&str, _> = (self.out.made.iter())
-            .map(|m| (m.symbol.as_str(), m))
-            .collect();
-        let mut writer = Writer::new();
-        let texts: Vec<Text> = self.out.texts.iter().map(|t| writer.text(t)).collect();
-        let text = |n: &u32| texts[*n as usize];
-        let pairs: Vec<Pair> = (self.out.pairs.iter())
-            .map(|(q, a)| writer.pair(text(q), text(a)))
-            .collect();
-        for (symbol, code) in &made {
-            let (Some(made), Some(bytes)) = (of.get(symbol.as_str()), code.to_bytes()) else {
-                continue;
-            };
-            let mut asked: Vec<Pair> = made.asked.iter().map(|p| pairs[*p as usize]).collect();
-            // Two versions may differ in this alone.
-            if let Some([_, passed]) = self.passes.get(symbol).filter(|p| !p[1].is_empty()) {
-                let passed = (writer.text(PASSED), writer.text(passed));
-                asked.push(writer.pair(passed.0, passed.1));
-            }
-            let told: Vec<Text> = made.told.iter().map(text).collect();
-            let calls: Vec<Text> = (code.callees())
-                .map(|(s, _)| writer.text(s.as_bytes()))
-                .collect();
-            let Some(frame) = self.extra(made, symbol, code) else {
-                continue;
-            };
-            let version = Numbered {
-                function: writer.text(&made.function),
-                asked: &asked,
-                told: &told,
-                calls: &calls,
-                signature: writer.text(&made.head),
-                frame: Some(writer.text(&frame)),
-                code: &bytes,
-            };
-            writer.add_numbered(&version);
-        }
-        for mark in self.marked() {
-            let asked: Vec<Pair> = mark.asked.iter().map(|p| pairs[*p as usize]).collect();
-            let (function, signature) = (writer.text(&mark.function), writer.text(&[]));
-            writer.add_numbered(&Numbered {
-                function,
-                asked: &asked,
-                told: &[],
-                calls: &[],
-                signature,
-                frame: None,
-                code: &[],
-            });
-        }
-        self.cache.keep_versions(&self.scope, &writer);
     }
 }
 

@@ -55,6 +55,8 @@ pub(in crate::lower) struct Names {
     imps: Option<FxHashMap<Vec<u8>, Option<u32>>>,
     /// The texts of the pass's layouts so far.
     layouts: std::cell::RefCell<FxHashMap<AggId, String>>,
+    /// A definition that isn't std's was named since it was last reset.
+    pub(super) others: std::cell::Cell<bool>,
 }
 
 impl Names {
@@ -205,6 +207,9 @@ impl Names {
         let name = cx.spelled_def(d);
         if self.defs.get(&name) != Some(&Some(d)) {
             return None;
+        }
+        if !velt_common::std_modules::is_std(&name) {
+            self.others.set(true);
         }
         put_bytes(name.as_bytes(), out);
         Some(())

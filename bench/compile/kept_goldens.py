@@ -152,7 +152,7 @@ def check(src, t):
             with open(copy, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
                 f.write(edited(text, call, added))
             plain = Built(copy, t + '/plain', f'{t}/plain{n}.cache', True, check=True)
-            if not plain.ok:
+            if not plain.ok and not plain.differs:
                 if plain.crashed:
                     return f'EDIT{n + 1} CRASH comparing ' + plain.said, None
                 continue

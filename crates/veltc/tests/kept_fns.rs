@@ -704,3 +704,77 @@ export function late(by: number = [4, 5].at(9)!): number { return by; }
         }
     }
 }
+
+/// A kept function that isn't what compiling it anew gives stops a strict check, which names the
+/// function and the first line that differs.
+#[test]
+fn a_kept_function_of_other_code_stops_the_check() {
+    const SRC: &str = "function helper(n: number): number { let s = 0; for (let i = 0; i < n; i++) { s += i; } return s; }
+function main() { console.log(helper(10)); }
+";
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    assert_eq!(run(dir, SRC).0, "45\n");
+    let strict = ("VELT_KEPT_STRICT", "1");
+    let said = build_with(dir, &[("VELT_KEPT_CHECK", "1"), strict]);
+    assert!(said.contains(" 0 differ"), "{said}");
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .arg("build")
+        .arg(dir.join("main.velt"))
+        .arg("-o")
+        .arg(dir.join("other.exe"))
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_KEPT_FUNCTIONS", "1")
+        .env("VELT_KEPT_CHECK", "1")
+        .env("VELT_KEPT_SPOIL", "code of helper")
+        .envs([strict])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    let why = "the kept version of `_V6helper` differs: bytes, line 1: then 0x0: ";
+    assert!(said.contains(why), "{said}");
+}
+
+/// Programs built one after another with one store for std's functions: the second takes functions
+/// the first left, prints what it does without, and each is what compiling it anew gives.
+#[test]
+fn a_program_takes_stds_functions_from_another_programs_build() {
+    const FIRST: &str =
+        "function main() { console.log([3, 1, 2].sort().map((n) => n * 2).join('-')); }\n";
+    const SECOND: &str = "class Point { constructor(public x: number) {} }
+function main() { console.log([5, 4].sort().join('+'), new Point(3), new Map([[1, 'a']])); }
+";
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let shared = ("VELT_KEPT_SHARED", "1");
+    build_env(dir, FIRST, &[shared]);
+    // Another program: its entry has another path.
+    let other = dir.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let cache = dir.join("cache");
+    let cache = ("VELT_BUILD_CACHE", cache.to_str().unwrap());
+    let strict = ("VELT_KEPT_STRICT", "1");
+    let leave = ("VELT_KEPT_CHECK", "leave");
+    let said = build_env(&other, SECOND, &[shared, cache, strict, leave]);
+    let compared = |said: &str| -> usize {
+        let line = said.split("kept check: ").nth(1).unwrap_or_default();
+        let n = line.split(' ').next().unwrap_or_default();
+        n.parse().unwrap_or_else(|_| panic!("{said}"))
+    };
+    let first = compared(&said);
+    assert!(first > 50, "{said}");
+    // It left those that had no version: now all have one.
+    let said = build_env(&other, SECOND, &[shared, cache, strict, leave]);
+    assert!(compared(&said) > first, "{said}");
+    let said = build_env(&other, SECOND, &[shared, cache, strict]);
+    assert!(!said.contains(" 0 taken"), "{said}");
+    let ran = no_window::command(other.join("program.exe"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "4+5 Point { x: 3 } Map(1) { 1 => 'a' }\n"
+    );
+}

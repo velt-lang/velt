@@ -1,7 +1,11 @@
 //! `VELT_KEPT_CHECK=1`: a build that takes no kept function but lowers and compiles each, and
 //! compares it with the version it would have taken: its code, its signature and state, what it told
 //! and what it asked. It says what differs (`velt: kept check: …`), and leaves nothing for later
-//! builds.
+//! builds; with `VELT_KEPT_STRICT=1` it stops, with the first function that differs and the first line
+//! in which it does. `VELT_KEPT_CHECK=leave`: it leaves the functions no version of which fits, so that
+//! programs built one after another compare what each has of the others.
+//!
+//! What differs is told by names and layouts: no version holds a number of the program it was made in.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
@@ -13,16 +17,50 @@ use velt_vir::vir::ExternFn;
 use super::kept_fns::{list, lock, Lowered, EXTRA};
 use super::kept_passed::PASSED;
 
-/// The versions the build would have taken, by the name of the function.
-pub(super) type Fits = Mutex<HashMap<Vec<u8>, VersionId>>;
+pub(super) struct Check {
+    /// The versions the build would have taken, by the name of the function.
+    pub fits: Mutex<HashMap<Vec<u8>, VersionId>>,
+    /// The functions without one are left for later builds.
+    pub leaves: bool,
+}
 
-pub(super) fn wanted() -> Option<Fits> {
-    let on = std::env::var_os("VELT_KEPT_CHECK").is_some_and(|v| v == "1");
-    on.then(Mutex::default)
+pub(super) fn wanted() -> Option<Check> {
+    let how = std::env::var_os("VELT_KEPT_CHECK")?;
+    let leaves = how == "leave";
+    (leaves || how == "1").then(|| Check {
+        fits: Mutex::default(),
+        leaves,
+    })
+}
+
+/// The first line in which two texts differ.
+fn first_line(was: &str, now: &str) -> String {
+    let (mut a, mut b) = (was.lines(), now.lines());
+    let mut n = 0;
+    loop {
+        n += 1;
+        let (a, b) = (a.next(), b.next());
+        if a != b || a.is_none() {
+            let line = |l: Option<&str>| {
+                let l = l.map_or("nothing", str::trim);
+                l.chars().take(200).collect::<String>()
+            };
+            return format!("line {n}: then {}, now {}", line(a), line(b));
+        }
+    }
+}
+
+/// Machine code, 16 bytes to a line after their offset.
+fn hex(bytes: &[u8]) -> String {
+    let line = |(n, l): (usize, &[u8])| {
+        let bytes: String = l.iter().map(|b| format!(" {b:02x}")).collect();
+        format!("{:#x}:{bytes}\n", n * 16)
+    };
+    bytes.chunks(16).enumerate().map(line).collect()
 }
 
 /// The parts of two versions' code that differ, wherever the definition is.
-fn parts_differ(was: Code, now: Code) -> Vec<&'static str> {
+fn parts_differ(was: Code, now: Code) -> Vec<String> {
     let mut out = vec![];
     macro_rules! compare {
         ($($part:ident)*) => {
@@ -30,7 +68,11 @@ fn parts_differ(was: Code, now: Code) -> Vec<&'static str> {
             let Code { line: _, $($part: _),* } = &was;
             $(if format!("{:?}", was.$part) != format!("{:?}", now.$part)
                 && !(stringify!($part) == "externs" && alike(&was.externs) == alike(&now.externs)) {
-                out.push(stringify!($part));
+                let line = match stringify!($part) {
+                    "bytes" => first_line(&hex(&was.bytes), &hex(&now.bytes)),
+                    _ => first_line(&format!("{:#?}", was.$part), &format!("{:#?}", now.$part)),
+                };
+                out.push(format!("{}, {line}", stringify!($part)));
             })*
         };
     }
@@ -39,7 +81,7 @@ fn parts_differ(was: Code, now: Code) -> Vec<&'static str> {
         tables unwind sites pad_returns lines
     }
     if !now.moves && was.line != now.line {
-        out.push("line");
+        out.push(format!("line: then {}, now {}", was.line, now.line));
     }
     if std::env::var_os("VELT_KEPT_CHECK_WHOLE").is_some() && !out.is_empty() {
         eprintln!("was {was:?}\nnow {now:?}");
@@ -65,20 +107,39 @@ fn alike(externs: &[ExternFn]) -> BTreeSet<String> {
 }
 
 impl Lowered {
-    /// Compares the functions `made`, by symbol, with the versions `fits`.
-    pub(super) fn check(&self, made: Vec<(String, Code)>, fits: &Fits) {
-        let fits = lock(fits);
+    /// Compares the functions `made`, by symbol, with the versions that fit, and gives back those
+    /// that have none. With `VELT_KEPT_STRICT` one that differs is an error.
+    pub(super) fn check(
+        &self,
+        made: Vec<(String, Code)>,
+        check: &Check,
+    ) -> Result<Vec<(String, Code)>, String> {
+        let fits = lock(&check.fits);
+        // A test has the code of the functions of this name another (debug assertions only).
+        let spoilt = std::env::var("VELT_KEPT_SPOIL").unwrap_or_default();
+        let spoilt = spoilt.strip_prefix("code of ");
+        let spoilt = spoilt.filter(|_| cfg!(debug_assertions));
+        let mut rest = vec![];
         let kept = &self.store.kept;
         let of: HashMap<&str, _> = (self.out.made.iter())
             .map(|m| (m.symbol.as_str(), m))
             .collect();
         let pairs: Vec<_> = (made.into_iter())
-            .filter_map(|(symbol, code)| {
-                let m = *of.get(symbol.as_str())?;
-                let id = *fits.get(&m.function)?;
-                // The build would have found out that it is passed something else.
-                let passed = &self.passes.get(&symbol)?[1];
-                let id = self.store.passed_that(id, passed)?;
+            .filter_map(|(symbol, mut code)| {
+                let fits = || {
+                    let m = *of.get(symbol.as_str())?;
+                    let id = *fits.get(&m.function)?;
+                    // The build would have found out that it is passed something else.
+                    let passed = &self.passes.get(&symbol)?[1];
+                    Some((m, self.store.passed_that(id, passed)?))
+                };
+                let Some((m, id)) = fits() else {
+                    rest.push((symbol, code));
+                    return None;
+                };
+                if spoilt.is_some_and(|s| symbol.contains(s)) {
+                    code.bytes.iter_mut().take(1).for_each(|b| *b ^= 1);
+                }
                 Some((symbol, code, m, id))
             })
             .collect();
@@ -96,7 +157,8 @@ impl Lowered {
             };
             let of = kept.outside(id).unwrap_or_default();
             if of.signature != m.head {
-                says("signature");
+                let (was, now) = (shown(of.signature), shown(&m.head));
+                says(&format!("signature: then {was}, now {now}"));
             }
             let own = self.extra(m, &symbol, &code).unwrap_or_default();
             let (own, was) = (list(&own), of.frame.and_then(list));
@@ -113,8 +175,12 @@ impl Lowered {
                 (4, "what it is passed"),
                 (EXTRA, "statics"),
             ] {
-                if part(&own, i) != part(&was, i) {
-                    says(what);
+                let (was, now) = (part(&was, i), part(&own, i));
+                if was != now {
+                    let lines = |of: Vec<Vec<u8>>| -> String {
+                        of.iter().map(|t| shown(t) + "\n").collect()
+                    };
+                    says(&format!("{what}, {}", first_line(&lines(was), &lines(now))));
                 }
             }
             let externs = |of| {
@@ -125,8 +191,8 @@ impl Lowered {
                 says("externs as lowered");
             }
             let was = codes.get(i).and_then(Code::from_bytes);
-            let differs = was.map_or(vec!["code damaged"], |was| parts_differ(was, code));
-            differs.into_iter().for_each(&mut says);
+            let differs = was.map_or(vec!["code damaged".into()], |was| parts_differ(was, code));
+            differs.iter().for_each(|d| says(d));
             let told: BTreeSet<&[u8]> = m.told.iter().map(text).collect();
             let had: BTreeSet<&[u8]> = kept.told(id, 0).into_iter().flatten().collect();
             for fact in told.symmetric_difference(&had) {
@@ -152,6 +218,8 @@ impl Lowered {
             "velt: kept check: {compared} compared, {} differ",
             differ.len()
         );
+        let first = differ.iter().next();
+        let first = first.map(|(symbol, what)| format!("`{symbol}` differs: {}", what[0]));
         for (symbol, what) in differ {
             let more = what.len().saturating_sub(6);
             let what = what.iter().take(6).cloned().collect::<Vec<_>>();
@@ -159,6 +227,10 @@ impl Lowered {
                 "velt: kept check differs: {symbol}: {}, {more} more",
                 what.join("; ")
             );
+        }
+        match first.filter(|_| std::env::var_os("VELT_KEPT_STRICT").is_some()) {
+            Some(first) => Err(format!("the kept version of {first}")),
+            None => Ok(rest),
         }
     }
 }

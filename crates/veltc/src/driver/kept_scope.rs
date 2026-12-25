@@ -29,6 +29,7 @@ const ONLY_SHOWN: &[&str] = &[
     "VELT_KEPT_CHECK",
     "VELT_KEPT_RETRY",
     "VELT_KEPT_LATER",
+    "VELT_KEPT_SHARED",
 ];
 
 /// What is the same for all scopes of a build.
@@ -113,6 +114,16 @@ impl Settings {
     pub fn program(&self, sources: &Key, entry: &str) -> Key {
         let mut h = KeyHasher::new();
         for part in [b"program", &self.0 .0[..], &sources.0, entry.as_bytes()] {
+            h.part(part);
+        }
+        h.finish()
+    }
+
+    /// The scope of the functions that are std's alone, which every program compiled with the std of
+    /// `sources` has part in.
+    pub fn std(&self, sources: &Key) -> Key {
+        let mut h = KeyHasher::new();
+        for part in [b"std", &self.0 .0[..], &sources.0] {
             h.part(part);
         }
         h.finish()
@@ -231,5 +242,8 @@ mod tests {
         assert_eq!(own, s.program(&std, "/a/main.velt"));
         assert_ne!(own, s.program(&std, "/b/main.velt"));
         assert_ne!(own, s.program(&Key([2; 32]), "/a/main.velt"));
+        assert_eq!(s.std(&std), s.std(&std));
+        assert_ne!(s.std(&std), s.std(&Key([2; 32])));
+        assert_ne!(s.std(&std), s.program(&std, ""));
     }
 }

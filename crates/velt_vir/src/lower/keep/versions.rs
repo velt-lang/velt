@@ -109,6 +109,8 @@ pub struct MadeFunction {
     pub symbol: String,
     /// What it is built for.
     pub function: Vec<u8>,
+    /// What it is built for names no definition but std's: another program may have it as well.
+    pub of_std: bool,
     /// Its questions with their answers ([`KeptAndMade::pairs`]), in the order asked.
     pub asked: Vec<u32>,
     pub told: Vec<u32>,
@@ -577,8 +579,10 @@ impl Keeper {
             (own_names.write(cx, &said, &mut frame)).ok_or("a state without a name")?;
         }
         let mut function = vec![];
+        own_names.others.set(false);
         let named = own_names.write(cx, &Said::Func(f), &mut function);
         named.ok_or("the function has no name")?;
+        let of_std = !own_names.others.get();
         let mut asked = Vec::with_capacity(questions.len());
         for &q in questions {
             let pair = names.questions[q as usize].get_or_insert_with(|| {
@@ -677,6 +681,7 @@ impl Keeper {
         Ok(MadeFunction {
             symbol: code.symbol.clone(),
             function,
+            of_std,
             asked,
             told,
             head: write_head(code).ok_or("a signature of its own kind")?,

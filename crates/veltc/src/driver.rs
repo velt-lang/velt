@@ -25,6 +25,7 @@ mod kept_fns;
 mod kept_marks;
 mod kept_passed;
 mod kept_scope;
+mod kept_write;
 pub(crate) mod memory;
 mod one_go;
 mod optimize;
@@ -134,7 +135,7 @@ pub struct Session {
     /// The functions earlier builds compiled (`kept_fns`).
     pub kept_fns: Option<kept_fns::Build>,
     /// Where they are.
-    pub kept_scope: Option<(&'static velt_build_cache::Cache, velt_build_cache::Key)>,
+    pub kept_scope: Option<(&'static velt_build_cache::Cache, Vec<velt_build_cache::Key>)>,
     /// Why a build can't go on with what it took of them ([`build`] starts over).
     pub kept_failed: Option<String>,
     /// Lowering found errors in a program that took some of them ([`build`] looks again).
