@@ -94,7 +94,10 @@ impl Names {
             TyKind::Tuple(ts) => format!("[{}]", list(ts)),
             TyKind::Option(x, n) => format!("{}{}", self.show(*x, param), n.suffix()),
             TyKind::Result(a, b) => with_args("Result", &[*a, *b]),
-            TyKind::Promise(x, e) if matches!(self.table.kind(*e), TyKind::Never) => {
+            TyKind::Promise(x, e)
+                if matches!(self.table.kind(*e), TyKind::Never)
+                    || self.table.one_error == Some(*e) =>
+            {
                 with_args("Promise", &[*x])
             }
             TyKind::Promise(x, e) => with_args("Promise", &[*x, *e]),
@@ -150,12 +153,13 @@ impl Names {
                     .collect();
                 let th = match self.table.kind(*throws) {
                     TyKind::Never => String::new(),
+                    _ if self.table.one_error == Some(*throws) => String::new(),
                     _ => format!(" throws {}", self.show(*throws, param)),
                 };
                 format!("({}) => {}{th}", ps.join(", "), self.show(*ret, param))
             }
             TyKind::Adt(d, args) | TyKind::Dyn(d, args) => match &self.defs[d.0 as usize] {
-                TypeName::Named(n) => with_args(n, args),
+                TypeName::Named(n) => with_args(n, self.table.written_args(*d, args)),
                 TypeName::Anon(fields) => {
                     let inner = |i: u32| {
                         args.get(i as usize)

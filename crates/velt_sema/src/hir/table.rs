@@ -81,6 +81,20 @@ impl TyTable {
         }
     }
 
+    /// The type arguments of `d<args>` a message shows: not the one error type of an iterator's or
+    /// a generator's, which no program writes.
+    pub(crate) fn written_args<'a>(&self, d: super::DefId, args: &'a [TyId]) -> &'a [TyId] {
+        let bare = args.len() > 1
+            && self.one_error == Some(args[1])
+            && self.iterators.contains(&d)
+            && (args[2..].iter()).all(|t| matches!(self.kinds[t.0 as usize], TyKind::Never));
+        if bare {
+            &args[..1]
+        } else {
+            args
+        }
+    }
+
     /// Gives `kind` the one error type where it has one (`one_error`).
     fn one_error_of(&self, kind: &mut TyKind) {
         let Some(e) = self.one_error else {
