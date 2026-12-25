@@ -4,6 +4,8 @@
 
 /// Where a streamed body goes: a response that started one (internal).
 export interface BodySink {
+  /// What the stream numbered `no` writes to in the task that asks: this, or what it stands for there.
+  here(no: i64): BodySink;
   /// One piece of the body (not empty).
   piece(data: string | u8[] | Uint8Array): Promise<void>;
   /// Ends the body.
@@ -13,9 +15,12 @@ export interface BodySink {
 /** A streamed response body (`HttpResponse.stream`). */
 export class HttpStream {
   private sink: BodySink;
+  /// Which of the streams `sink` had this is, where one response object serves a connection.
+  private no: i64;
 
-  constructor(sink: BodySink) {
+  constructor(sink: BodySink, no: i64) {
     this.sink = sink;
+    this.no = no;
   }
 
   /**
@@ -34,12 +39,12 @@ export class HttpStream {
       empty = data.length == 0;
     }
     if (!empty) {
-      await this.sink.piece(data);
+      await this.sink.here(this.no).piece(data);
     }
   }
 
   /** Ends the body (the server ends one the handler leaves open). */
   async end() {
-    await this.sink.finishStream();
+    await this.sink.here(this.no).finishStream();
   }
 }
