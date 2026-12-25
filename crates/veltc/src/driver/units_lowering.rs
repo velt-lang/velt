@@ -51,9 +51,8 @@ pub(super) fn whole_again(
 
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
 /// build goes by units (`all_std::by_units`), and a debug build (`all_std::by_default`; every
-/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays ([`units_pay::pays`]).
-/// Only the program's own load tells whether it pays; its root file's text tells it of most
-/// programs before ([`units_pay::loads_for_unit`]), and only one guessed wrong is loaded twice.
+/// build with `VELT_UNITS=auto`) with a unit of std on disk where that pays
+/// ([`load_where_it_pays`]).
 ///
 /// A build by units lowers what a check by units checks (`all_std`). With a unit on disk a debug
 /// build calls what std's prebuilt objects define (`velt_sema::entries`); one that every build is
@@ -74,11 +73,39 @@ pub(super) fn load(
         return super::load_stage(sess, opts, scope);
     }
     let mut by_units = all_std::auto_units(scope.clone());
-    if !by_units.units {
-        return super::load_stage(sess, opts, scope);
-    }
     // A debug build calls what std's prebuilt objects define, as a whole-program build does.
     by_units.prebuilt = scope.prebuilt && !scope.jit && !opts.release;
+    load_where_it_pays(sess, opts, scope, by_units, super::load_stage)
+}
+
+/// Load the program of a `velt check` in `scope`, which becomes the scope of a check by units with
+/// `VELT_UNITS=auto` and a unit of std on disk where that pays ([`load_where_it_pays`]).
+pub(super) fn load_check(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &mut CheckScope,
+) -> Result<velt_loader::Loaded, BuildError> {
+    if sess.generator_build || scope.units || !all_std::auto() || all_std::wanted() {
+        return super::load_modules(sess, opts, scope);
+    }
+    let by_units = all_std::auto_units(scope.clone());
+    load_where_it_pays(sess, opts, scope, by_units, super::load_modules)
+}
+
+/// Load the program with `load`, in the scope `by_units` where std's unit on disk pays
+/// ([`units_pay::pays`]), which `scope` then is. Only the program's own load tells; its root file's text tells it of most
+/// programs before ([`units_pay::loads_for_unit`]), and only one guessed wrong is loaded twice.
+fn load_where_it_pays(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &mut CheckScope,
+    by_units: CheckScope,
+    load: impl Fn(&mut Session, &BuildOptions, &CheckScope) -> Result<velt_loader::Loaded, BuildError>,
+) -> Result<velt_loader::Loaded, BuildError> {
+    // None is on disk.
+    if !by_units.units {
+        return load(sess, opts, scope);
+    }
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let again = |sess: &mut Session| {
         velt_sema::units_say(format_args!("loaded again"));
@@ -87,27 +114,27 @@ pub(super) fn load(
         sess.stubbed = false;
         sess.units_unserved = None;
     };
-    let note = units_pay::Note::of(opts);
-    if units_pay::loads_for_unit(opts, &note) {
+    let note = units_pay::Note::of(opts, scope);
+    if units_pay::loads_for_unit(opts, scope, &note) {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
-        // whole-program build does.
-        let loaded = super::load_stage(sess, opts, &by_units);
+        // whole-program check does.
+        let loaded = load(sess, opts, &by_units);
         if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
-            if units_pay::pays(sess, &note, &loaded) {
+            if units_pay::pays(sess, scope, &note, &loaded) {
                 *scope = by_units;
                 return Ok(loaded);
             }
         }
         again(sess);
-        return super::load_stage(sess, opts, scope);
+        return load(sess, opts, scope);
     }
-    let loaded = super::load_stage(sess, opts, scope)?;
-    if !units_pay::pays(sess, &note, &loaded) || !served(sess, &by_units, &loaded) {
+    let loaded = load(sess, opts, scope)?;
+    if !units_pay::pays(sess, scope, &note, &loaded) || !served(sess, &by_units, &loaded) {
         return Ok(loaded);
     }
     again(sess);
     *scope = by_units;
-    super::load_stage(sess, opts, scope)
+    load(sess, opts, scope)
 }
 
 /// Is a unit on disk for the std that `loaded` has, a load of a whole-program build?

@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use super::{load_modules, sema_stage, BuildError, BuildOptions, CheckScope, Session, StdLoad};
+use super::{sema_stage, BuildError, BuildOptions, CheckScope, Session, StdLoad};
 
 /// What `velt check` runs: [`super::sema_stage::check_program`], except that syntax errors don't stop
 /// it. The modules without any go on to the type checker with the recovered rest
@@ -62,7 +62,9 @@ fn check_recovering_once(
 ) -> Result<Recovered, BuildError> {
     let diags_before = sess.diagnostics.len();
     let files_before = sess.sm.files().count();
-    let mut loaded = load_modules(sess, opts, scope)?;
+    let mut scope = scope.clone();
+    let mut loaded = super::units_lowering::load_check(sess, opts, &mut scope)?;
+    let scope = &scope;
     if (sess.stubbed || sess.units_unserved.is_some()) && sess.has_errors() {
         // The check past syntax errors checks std from its modules, not stubs: loaded again for
         // the check std's unit can't serve (`all_std::unserved`), its syntax errors reported once.
@@ -73,8 +75,12 @@ fn check_recovering_once(
         return check_recovering_once(sess, opts, &instead);
     }
     if !sess.has_errors() {
+        let rounds = super::units_pay::Rounds::count(sess, opts, scope, &loaded);
         // `sema_stage` checks again itself.
         let checked = sema_stage(sess, opts, scope, &mut loaded).map(std::mem::forget);
+        if let (Some(rounds), true) = (rounds, checked.is_ok()) {
+            rounds.note(opts);
+        }
         return Ok((loaded, checked, vec![]));
     }
     let t = Instant::now();

@@ -1,10 +1,10 @@
-//! Whether a build costs less from std's unit on disk than whole. It is told before anything is
+//! Whether a build or a `velt check` costs less from std's unit on disk than whole. It is told before anything is
 //! checked, from the program's load and from how the last build of the same program went: a check
 //! that began one way is never begun again the other way for it.
 //!
-//! - What the unit saves is the check of the std the program reaches: much in one with `async` code
-//!   ([`runs_tasks`]), and less than reading the unit takes in one that loads little of std
-//!   ([`FEW_STD_MODULES`]).
+//! - What the unit saves is the check of the std the program reaches: less than reading the unit
+//!   takes in a program that loads little of std. A build lowers too, and one without `async` code
+//!   ([`runs_tasks`]) costs less whole however large it is (#5249). ([`little`])
 //! - A check that starts over reads the unit again each time, while a whole check keeps what it
 //!   knows of std's bodies. From [`MOST_ROUNDS`] rounds on it costs more by the unit, whatever the
 //!   program's size, and only a check tells how many it takes: a build leaves a [`Note`] in the
@@ -24,9 +24,14 @@ use velt_loader::Loaded;
 
 use super::{all_std, BuildOptions, CheckScope, Session};
 
-/// How many of std's modules a program with `async` code loads at least for the unit to save more
-/// than reading it takes.
+/// How many of std's modules a program with `async` code loads at least for the unit to save a build
+/// more than reading it takes.
 const FEW_STD_MODULES: usize = 230;
+
+/// The same for a check of any program. Of fifteen with 183 modules (what every one loads) to 716,
+/// those with up to 299 cost up to 1.9 times as much from the unit, those with 331 and more the same
+/// or less.
+const FEW_FOR_CHECK: usize = 320;
 
 /// The most rounds a check takes by the unit for less than whole.
 const MOST_ROUNDS: usize = 3;
@@ -36,16 +41,14 @@ const LARGE_PROGRAM: usize = 40_000;
 
 /// Does a build of `loaded` cost less from std's unit than whole (module docs)? `VELT_UNITS_SAY`
 /// tells why not.
-pub(super) fn pays(sess: &Session, note: &Note, loaded: &Loaded) -> bool {
+pub(super) fn pays(sess: &Session, scope: &CheckScope, note: &Note, loaded: &Loaded) -> bool {
     if all_std::always() {
         return true;
     }
     let std = std_loaded(loaded);
     let size = own_size(sess, loaded);
-    let why = if !runs_tasks(loaded) {
-        "it has no async code".to_string()
-    } else if std < FEW_STD_MODULES {
-        format!("it loads {std} modules of std, fewer than {FEW_STD_MODULES}")
+    let why = if let Some(why) = little(scope, loaded) {
+        why
     } else if let Some(rounds) = note.many_rounds() {
         format!("its last check took {rounds} rounds, more than {MOST_ROUNDS}")
     } else if note.rounds().is_none() && size > LARGE_PROGRAM {
@@ -68,20 +71,34 @@ fn std_loaded(loaded: &Loaded) -> usize {
         .count()
 }
 
+/// Why the unit saves less of `loaded` than reading it takes, if it does.
+fn little(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
+    if !scope.check_only && !runs_tasks(loaded) {
+        return Some("it has no async code".to_string());
+    }
+    let few = match scope.check_only {
+        true => FEW_FOR_CHECK,
+        false => FEW_STD_MODULES,
+    };
+    let std = std_loaded(loaded);
+    (std < few).then(|| format!("it loads {std} modules of std, fewer than {few}"))
+}
+
 /// Is the program to be loaded for std's unit first, or for a whole build (module docs)?
-pub(super) fn loads_for_unit(opts: &BuildOptions, note: &Note) -> bool {
+pub(super) fn loads_for_unit(opts: &BuildOptions, scope: &CheckScope, note: &Note) -> bool {
     all_std::always()
-        || note.many_rounds().is_none() && note.first.unwrap_or_else(|| names_much(opts))
+        || note.many_rounds().is_none() && note.first.unwrap_or_else(|| names_much(opts, scope))
 }
 
 /// Does the text of the program's root file have the word `async` or `await`, and something that
-/// brings more of std than every program has: an import, a request, JSON or a `catch`? A server's
-/// root file starts it, so it has them.
-fn names_much(opts: &BuildOptions) -> bool {
+/// brings more of std than every program has: an import or a request, and for a build, which wants
+/// less of it, JSON or a `catch`? A server's root file starts it, so it has them.
+fn names_much(opts: &BuildOptions, scope: &CheckScope) -> bool {
     let read = || std::fs::read_to_string(&opts.input).ok();
     let text = opts.root_source.clone().or_else(read).unwrap_or_default();
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    has(&["async", "await"]) && has(&["import", "fetch(", "JSON", "catch"])
+    let much = has(&["import", "fetch("]) || !scope.check_only && has(&["JSON", "catch"]);
+    has(&["async", "await"]) && much
 }
 
 /// The bytes of the program's own source files.
@@ -94,7 +111,7 @@ fn own_size(sess: &Session, loaded: &Loaded) -> usize {
 const KIND: &str = "rounds";
 
 /// What the builds of a program leave for its next one, where that tells it something: a file for
-/// each root file, `<rounds by the unit> <rounds whole> <first load>` with `-` for what isn't known.
+/// each root file, one for its builds and one for its checks, `<rounds by the unit> <rounds whole> <first load>` with `-` for what isn't known.
 /// Another edit or compiler reads an old one, and one cut short tells something wrong: either costs
 /// one build the dearer way.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -108,11 +125,11 @@ pub(super) struct Note {
 }
 
 impl Note {
-    /// The note of the program `opts` builds; one that says nothing where there is none.
-    pub(super) fn of(opts: &BuildOptions) -> Note {
+    /// The note of the program `opts` builds in `scope`; one that says nothing where there is none.
+    pub(super) fn of(opts: &BuildOptions, scope: &CheckScope) -> Note {
         let read = || {
             let cache = crate::build_cache::cache()?;
-            let path = Note::path(cache, opts)?;
+            let path = Note::path(cache, opts, scope.check_only)?;
             let note = Note::parse(&std::fs::read_to_string(&path).ok()?)?;
             cache.used_own(&path);
             Some(note)
@@ -120,10 +137,15 @@ impl Note {
         read().unwrap_or_default()
     }
 
-    fn path(cache: &velt_build_cache::Cache, opts: &BuildOptions) -> Option<PathBuf> {
+    fn path(
+        cache: &velt_build_cache::Cache,
+        opts: &BuildOptions,
+        check_only: bool,
+    ) -> Option<PathBuf> {
         let input = std::fs::canonicalize(&opts.input).ok()?;
         let mut name = velt_build_cache::KeyHasher::new();
         name.part(input.as_os_str().as_encoded_bytes());
+        name.part(&[u8::from(check_only)]);
         Some(cache.own_dir(KIND).join(name.finish().hex()))
     }
 
@@ -186,12 +208,15 @@ impl Note {
     }
 }
 
-/// Counts the rounds of a build's check, for the note.
+/// Counts the rounds of a check, for the note.
 pub(super) struct Rounds {
+    check_only: bool,
     note: Note,
     by_unit: bool,
-    /// The load alone tells that the program is built whole.
+    /// The load alone tells that the program goes whole.
     little: bool,
+    /// The root file's text tells the load for the unit.
+    guessed: bool,
     /// The program is large, and noted however many rounds it takes.
     large: bool,
     before: usize,
@@ -205,12 +230,16 @@ impl Rounds {
         scope: &CheckScope,
         loaded: &Loaded,
     ) -> Option<Rounds> {
-        let asked = all_std::auto() || all_std::by_default(opts, scope);
+        // As it was asked before the load.
+        let whole = scope.whole.as_deref().unwrap_or(scope);
+        let asked = all_std::auto() || all_std::by_default(opts, whole);
         let asked = asked && !all_std::always() && velt_sema::units_kept_any();
         (asked && !sess.generator_build).then(|| Rounds {
-            note: Note::of(opts),
+            check_only: scope.check_only,
+            note: Note::of(opts, scope),
             by_unit: scope.units,
-            little: !runs_tasks(loaded) || std_loaded(loaded) < FEW_STD_MODULES,
+            little: little(scope, loaded).is_some(),
+            guessed: names_much(opts, scope),
             large: own_size(sess, loaded) > LARGE_PROGRAM,
             before: velt_sema::check_rounds(),
         })
@@ -224,11 +253,11 @@ impl Rounds {
         let Some(cache) = crate::build_cache::cache() else {
             return;
         };
-        let Some(path) = Note::path(cache, opts) else {
+        let Some(path) = Note::path(cache, opts, self.check_only) else {
             return;
         };
         let mut note = self.note.after(self.by_unit, rounds);
-        if (self.by_unit || self.little) && names_much(opts) != self.by_unit {
+        if (self.by_unit || self.little) && self.guessed != self.by_unit {
             note.first = Some(self.by_unit);
         }
         if note == self.note {
