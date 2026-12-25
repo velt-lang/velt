@@ -1,0 +1,13 @@
+break one
+break true false undefined
+return true false undefined
+return one
+throw true false undefined
+throw one
+stream true false undefined
+reader true false undefined
+undefined true false undefined
+null false true null
+text false false a reason
+reader text false false a reason
+error true
