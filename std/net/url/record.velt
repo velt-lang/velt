@@ -1,6 +1,6 @@
 // velt/net/url (internal): the URL record and its serializer (WHATWG "URL serializer").
 
-import { arrayWithCapacity, noInline, strByteLen } from "velt/lang/intrinsics";
+import { noInline } from "velt/lang/intrinsics";
 
 /**
  * A parsed URL. `path` is serialized (it starts with "/" unless it is empty or `opaque`, e.g.
