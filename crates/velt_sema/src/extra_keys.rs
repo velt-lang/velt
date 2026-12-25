@@ -64,6 +64,25 @@ pub(crate) fn twin_of(cx: &Ctx, d: DefId) -> Option<DefId> {
     t.or_else(|| cx.array_twins.get(&d).copied())
 }
 
+/// The types `keepers`, and those with the fields of one that may be seen at `never` as the same
+/// object (`Arms<string, any>` as an `Arms<never, any>`, `Ctx::never_seen`): the two are laid out
+/// alike, though one may be an object type of its own with the same fields.
+fn with_never(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
+    let names = |d: DefId| -> Option<Vec<&str>> {
+        let a = cx.adt(d).filter(|a| a.kind != AdtKind::Class)?;
+        Some(a.fields.iter().map(|f| f.name.as_str()).collect())
+    };
+    let kept: FxHashSet<Vec<&str>> = keepers.iter().filter_map(|&d| names(d)).collect();
+    let seen = (cx.never_seen.iter()).filter_map(|&d| names(d));
+    let alike: FxHashSet<Vec<&str>> = seen.filter(|n| kept.contains(n)).collect();
+    if !alike.is_empty() {
+        let defs = (0..cx.info.len() as u32).map(DefId);
+        keepers
+            .extend(defs.filter(|&d| keeps(cx, d) && names(d).is_some_and(|n| alike.contains(&n))));
+    }
+    keepers
+}
+
 /// The types `keepers`, and those of the objects the program spreads one of them into (`{ ...t }`,
 /// `const { a, ...rest } = t`), which take its keys (`SpreadLit::kept`).
 fn with_spreads(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
@@ -237,7 +256,7 @@ pub(crate) fn program_types(
     if out.is_empty() {
         return Default::default();
     }
-    out = with_spreads(cx, out.into_iter().collect())
+    out = with_spreads(cx, with_never(cx, out.into_iter().collect()))
         .into_iter()
         .collect();
     out.sort_unstable();

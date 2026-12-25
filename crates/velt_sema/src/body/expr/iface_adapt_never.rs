@@ -95,10 +95,14 @@ impl Ctx<'_> {
             return false;
         };
         let fields: Vec<TyId> = adt.fields.iter().map(|f| f.ty).collect();
-        fields.into_iter().all(|f| {
+        let seen = fields.into_iter().all(|f| {
             let (x, y) = (self.subst(f, &xs), self.subst(f, &ys));
             self.takes_never(x, y)
-        })
+        });
+        if seen {
+            self.never_seen.insert(a);
+        }
+        seen
     }
 
     /// Is `y` the type `x`, or a function type (or an optional one) that differs only in what it
