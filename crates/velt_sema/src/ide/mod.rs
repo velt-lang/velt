@@ -169,7 +169,7 @@ fn analyze(
         }
         if let Some(o) = &overloaded {
             cx.has_overloads = true;
-            cx.overloaded_methods = o.methods.clone();
+            cx.overloaded_methods = o.found.methods.clone();
         }
         if let Some(c) = &closures {
             cx.diags.extend(c.diags.iter().cloned());
@@ -186,7 +186,11 @@ fn analyze(
             crate::global_this::drop_site_errors(&mut cx);
         }
         if let Some(o) = &overloaded {
-            crate::overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);
+            crate::overloads::report_misfits(
+                &mut cx.diags,
+                &o.found.sig_spans,
+                &o.found.generic_sigs,
+            );
         }
         crate::std_load::report_added(&mut cx);
         cx

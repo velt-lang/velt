@@ -279,7 +279,7 @@ fn rewrite(b: StdBatch) -> Batch {
     let has_overloads = overloaded.is_some();
     let (mut sig_spans, mut methods, mut adapted) = Default::default();
     if let Some(o) = overloaded {
-        (sig_spans, methods, adapted) = (o.sig_spans, o.methods, o.adapted);
+        (sig_spans, methods, adapted) = (o.found.sig_spans, o.found.methods, o.found.adapted);
         modules = o.modules;
     }
     let (aliased, blocked) = crate::recursive_aliases::rewrite(&modules);
