@@ -40,7 +40,6 @@
 //! is one in a field of the object viewed.
 //!
 //! The fields of a view of a record are its entries (`crate::record_cast_views`).
-//!
 //! **The writes.** A write to a field of the same type works as in a program without views. A
 //! write to one of the others must store a value of the object's own field's type
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. A write through a
