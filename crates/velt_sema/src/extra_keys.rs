@@ -22,6 +22,8 @@ use crate::hir::{
 use crate::key_order::{plan_parts, PlanPart};
 use crate::visit_ref;
 
+mod alike;
+
 /// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
 const FILL_DEPTH: u32 = 4;
 
@@ -66,8 +68,9 @@ pub(crate) fn twin_of(cx: &Ctx, d: DefId) -> Option<DefId> {
 }
 
 /// The types `keepers`, and those of the objects the program spreads one of them into (`{ ...t }`,
-/// `const { a, ...rest } = t`), which take its keys (`SpreadLit::kept`).
-fn with_spreads(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
+/// `const { a, ...rest } = t`), which take its keys (`SpreadLit::kept`); with each, those that are
+/// one with it once lowered ([`alike`]).
+fn with_spreads(cx: &mut Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
     if keepers.is_empty() {
         return keepers;
     }
@@ -88,17 +91,39 @@ fn with_spreads(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
             }
         });
     }
-    let mut more = true;
-    while more {
-        more = false;
+    let alike = alike::Alike::new(cx);
+    let mut todo: Vec<DefId> = keepers.iter().copied().collect();
+    loop {
+        while let Some(d) = todo.pop() {
+            let new = alike.of(cx, d);
+            todo.extend(new.into_iter().filter(|&d| keepers.insert(d)));
+        }
         for (d, from) in &spreads {
             let has = |s: &DefId| {
                 keepers.contains(s) || twin_of(cx, *s).is_some_and(|t| keepers.contains(&t))
             };
-            more |= from.iter().any(has) && keepers.insert(*d);
+            if from.iter().any(has) && keepers.insert(*d) {
+                todo.push(*d);
+            }
+        }
+        if todo.is_empty() {
+            return keepers;
         }
     }
-    keepers
+}
+
+/// The object types of the program that can keep extra keys ([`keeps`]).
+fn program_objects(cx: &Ctx) -> Vec<DefId> {
+    // Of a finished unit, std's (`crate::units`), only the shapes the program has too: reading
+    // each of its definitions to be told it is std's would decode it.
+    let base = cx.unit_base;
+    let mut defs: Vec<DefId> = (cx.shared_shapes.iter().copied())
+        .filter(|d| d.0 < base)
+        .collect();
+    defs.sort_unstable();
+    defs.extend((base..cx.info.len() as u32).map(DefId));
+    defs.retain(|&d| keeps(cx, d));
+    defs
 }
 
 /// May a conversion of an `any` to `t` build an object whose type keeps extra keys: an object
@@ -186,16 +211,7 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
 /// ([`keeps`]) among them and their fields, every one of the program's where any may be.
 fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
     if targets.any {
-        // Of a finished unit, std's (`crate::units`), only the shapes the program has too: reading
-        // each of its definitions to be told it is std's would decode it.
-        let base = cx.unit_base;
-        let mut defs: Vec<DefId> = (cx.shared_shapes.iter().copied())
-            .filter(|d| d.0 < base)
-            .collect();
-        defs.sort_unstable();
-        defs.extend((base..cx.info.len() as u32).map(DefId));
-        defs.retain(|&d| keeps(cx, d));
-        return defs;
+        return program_objects(cx);
     }
     let mut out: Vec<DefId> = vec![];
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
