@@ -1,0 +1,50 @@
+// check: no leaks
+// Cycles of arrays and plain objects, with and without a named object on them: each is given back,
+// also where only one of its arrays was handed out. Expected output: Node's.
+type G = { v: number; deps: G[] };
+
+interface Bag {
+  items: Bag[];
+  tag: string;
+}
+
+function ring(i: number): number {
+  const a: G = { v: i, deps: [] };
+  const b: G = { v: i, deps: [a] };
+  a.deps.push(b);
+  const bag: Bag = { items: [], tag: "b" + i };
+  const again = bag;
+  again.items.push(bag, bag);
+  const list: Bag[] = [bag];
+  const same = list;
+  same.push(bag);
+  bag.items = same;
+  return b.deps[0].v + bag.items[0].items.length;
+}
+
+function part(i: number): Bag[] {
+  const bag: Bag = { items: [], tag: "p" + i };
+  bag.items.push(bag);
+  return bag.items;
+}
+
+function nums(i: number): number {
+  const a: number[] = [i, 2];
+  const b = a;
+  b.push(3);
+  return a.length;
+}
+
+function main() {
+  const kept: Bag = { items: [], tag: "kept" };
+  kept.items.push(kept);
+  let s = 0;
+  for (let i = 0; i < 8000; i++) {
+    s += ring(i) + nums(i);
+    const p = part(i);
+    s += p[0].items.length;
+  }
+  console.log(s, kept.items[0].items[0].tag, kept.items[0] === kept);
+}
+
+main();

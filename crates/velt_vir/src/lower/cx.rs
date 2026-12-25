@@ -27,6 +27,8 @@ pub(super) struct Cx<'h> {
     pub(super) keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
     /// The types of the pairs whose parts convert where they are read (lazy_parts.rs).
     pub(super) lazy_tuples: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::TyId>>,
+    /// `Cx::own_code_in_drops`.
+    pub(super) code_in_drops: std::cell::OnceCell<bool>,
     /// Each class hierarchy's `Disposed`-table link slot (`Cx::disposed_link_slot`), by root;
     /// none for one with a generic class. Found in one pass on first use.
     pub(super) link_slots: std::cell::OnceCell<FxHashMap<DefId, Option<i128>>>,

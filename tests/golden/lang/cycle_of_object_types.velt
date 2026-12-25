@@ -1,0 +1,106 @@
+// check: no leaks
+// Cycles of plain objects alone, typed by `type` and `interface`, closed in every way a program can
+// write a link after the objects were made: each is given back, and what is still held stays whole.
+// Expected output: Node's.
+type Node = { id: number; next: Node | null; kids: Node[] };
+
+interface Pt {
+  x: number;
+  other?: Pt;
+}
+
+interface Tail {
+  next: Node | null;
+}
+
+function mk(id: number): Node {
+  return { id, next: null, kids: [] };
+}
+
+function link<T extends { next: T | null }>(a: T, b: T): void {
+  a.next = b;
+}
+
+const ways: ((a: Node, b: Node) => void)[] = [
+  (a, b) => {
+    a.next = b;
+  },
+  (a, b) => {
+    a["next"] = b;
+  },
+  (a, b) => {
+    a.next ??= b;
+  },
+  (a, b) => {
+    Object.assign(a, { next: b });
+  },
+  (a, b) => {
+    Reflect.set(a, "next", b);
+  },
+  (a, b) => {
+    const x: any = a;
+    x.next = b;
+  },
+  (a, b) => {
+    const p = new Proxy(a, {});
+    p.next = b;
+  },
+  (a, b) => {
+    [a.next] = [b];
+  },
+  (a, b) => {
+    const t: Tail = a;
+    t.next = b;
+  },
+  (a, b) => {
+    link(a, b);
+  },
+  (a, b) => {
+    a.kids.push(b);
+    a.next = b;
+  },
+  (a, b) => {
+    a.kids = [b, ...a.kids];
+    a.next = a.kids[0];
+  },
+  (a, b) => {
+    for (const x of [a]) {
+      x.next = b;
+    }
+  },
+];
+
+function ring(close: (a: Node, b: Node) => void, i: number): number {
+  const a = mk(i);
+  const b = mk(i + 1);
+  close(a, b);
+  close(b, a);
+  return a.next!.next!.id + a.next!.id;
+}
+
+function self(i: number): number {
+  const p: Pt = { x: i };
+  p.other = p;
+  return p.other.other!.x;
+}
+
+function main(): void {
+  const kept = mk(7);
+  kept.next = mk(8);
+  kept.next.next = kept;
+  kept.kids.push(kept.next);
+  for (const way of ways) {
+    let n = 0;
+    for (let i = 0; i < 300; i++) {
+      n += ring(way, i);
+    }
+    console.log(n);
+  }
+  let n = 0;
+  for (let i = 0; i < 9000; i++) {
+    n += self(i);
+  }
+  console.log(n, kept.next.next === kept, kept.kids[0].id, kept.next.next!.id);
+}
+
+main();

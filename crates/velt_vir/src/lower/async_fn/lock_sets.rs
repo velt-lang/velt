@@ -138,7 +138,7 @@ fn is_borrowed(c: &hir::Capture) -> bool {
 }
 
 impl Cx<'_> {
-    /// May a value of type `t` lead to an object of a class the collector tracks? Through a
+    /// May a value of type `t` lead to an object the collector tracks? Through a
     /// function, an interface value, an `any` or a promise it may.
     fn reaches_tracked(&mut self, t: TyId) -> bool {
         let mut seen = FxHashSet::default();
@@ -146,6 +146,9 @@ impl Cx<'_> {
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
+            }
+            if self.cycle_class(t) {
+                return true;
             }
             match self.kind(t) {
                 // Another lock's value, or a number or text: reached by no callback but its own.
@@ -158,7 +161,7 @@ impl Cx<'_> {
                 | TyKind::Op(..) => return true,
                 TyKind::Array(e) => work.push(e),
                 TyKind::Adt(_, args) => {
-                    if self.is_class(t) && self.cycle_class(t) || self.is_generator_obj(t) {
+                    if self.is_generator_obj(t) {
                         return true;
                     }
                     // What a class of std's keeps elsewhere for its type arguments (a weak map).

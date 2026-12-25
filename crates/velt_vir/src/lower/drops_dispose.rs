@@ -5,6 +5,31 @@ use velt_sema::hir::{self, DefId, TyId, TyKind};
 use super::Cx;
 
 impl Cx<'_> {
+    /// May a drop run code the program wrote: has it a type with a dispose, or a generator, whose
+    /// `finally` a drop runs? What [`Self::drops_dispose`] says of a function value, a promise or an
+    /// `any`, which may hold one, is of no account in a program that has none.
+    pub(super) fn own_code_in_drops(&self) -> bool {
+        super::record::answer("own_code_in_drops", (), |o| {
+            let hir = self.hir;
+            let own = |d: DefId| match hir.def(d) {
+                hir::Def::Fn(f) => {
+                    !(f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX)
+                }
+                _ => true,
+            };
+            *self.code_in_drops.get_or_init(|| {
+                (0..hir.all_defs(o).len()).any(|i| {
+                    let d = DefId(i as u32);
+                    match hir.def(d) {
+                        hir::Def::Adt(a) => a.dispose.is_some_and(own),
+                        hir::Def::Fn(f) => f.is_generator && own(d),
+                        _ => false,
+                    }
+                })
+            })
+        })
+    }
+
     pub(super) fn find_drops_dispose(&mut self, t: TyId) -> bool {
         if let Some(&d) = self.dispose_types.get(&t) {
             return d;

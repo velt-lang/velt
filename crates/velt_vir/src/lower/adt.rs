@@ -216,6 +216,7 @@ impl FnLower<'_, '_> {
             false => self.assign(Place::local(t), Rvalue::Aggregate(a, ops)),
         }
         if self.cx.boxed(ty) {
+            self.cycle_safepoint_literal(ty);
             let v = self.box_value(Operand::Copy(Place::local(t)), ty);
             return self.own_value(v, ty);
         }

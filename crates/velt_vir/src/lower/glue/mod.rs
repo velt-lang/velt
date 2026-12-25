@@ -17,6 +17,7 @@
 //! | CycleDispose | `(obj: ptr)`                    | a cycle-capable class object's `[Symbol.dispose]()` hook, alone (a collection's second pass, cycle_desc.rs) |
 //! | CycleFields | `(obj: ptr)`                     | its fields dropped, the block kept (the third pass) |
 //! | CycleGone | `(obj: ptr)`                       | the weak references to it cleared, for a class they may refer to |
+//! | TrackedBoxDrop | `(b: ptr)`                    | the last release of box `b` of a tracked array or object type: value dropped, block freed |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
 //! | ObjClone  | `(obj: ptr) -> ptr`                | deep copy of a class object              |
@@ -151,6 +152,8 @@ pub(crate) enum Glue {
     CycleFields,
     /// `(obj)`: the weak references to it cleared, for its descriptor.
     CycleGone,
+    /// `(b)`: the last release of a box of a tracked array or object type (cycle_desc.rs).
+    TrackedBoxDrop,
     QueuedDrop,
     /// `(b)`: the `any[]` box `b`, its last reference, dropped in a loop (any_array_drop.rs).
     AnyArrayLoop,
@@ -369,6 +372,7 @@ impl Glue {
             Glue::CycleDispose => "cycledispose",
             Glue::CycleFields => "cyclefields",
             Glue::CycleGone => "cyclegone",
+            Glue::TrackedBoxDrop => "trackedboxdrop",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",
             Glue::ExtrasDrop => "extrasdrop",
@@ -478,6 +482,7 @@ impl Glue {
             | Glue::ObjDrop
             | Glue::ObjDropDisposed
             | Glue::QueuedDrop
+            | Glue::TrackedBoxDrop
             | Glue::AnyArrayLoop
             | Glue::ExtrasDrop
             | Glue::DynDrop
@@ -607,6 +612,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::CycleDispose | Glue::CycleFields | Glue::CycleGone => {
                 lw.cycle_part_body(g, args[0], ty);
             }
+            Glue::TrackedBoxDrop => lw.tracked_box_drop_body(args[0], ty),
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
             Glue::ExtrasDrop => lw.extras_drop_body(args[0], ty),
@@ -749,7 +755,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let out_of_line = matches!(g, Glue::AnyArrayLoop)
             || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
                 && lw.cx.tracked_class(ty)
-                && lw.cx.reaches_itself_typed(ty));
+                && lw.cx.reaches_itself_typed(ty))
+            || matches!(g, Glue::TrackedBoxDrop);
         let mut f = lw.finish(sym, params, ret);
         // Out of line, so the drop glue that calls it inlines as it did without it.
         if out_of_line {
