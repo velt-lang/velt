@@ -54,6 +54,7 @@ impl<'m> Ctx<'m> {
             def_spans: DefTable::default(),
             units: false,
             unit_base: 0,
+            app_modules: 0,
             both_std_end: 0,
             program_walk: false,
             copies_checked: false,
