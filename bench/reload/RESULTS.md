@@ -80,3 +80,28 @@ until it gave up.
 - `views` spends eight times as long in the JIT as `large`, which has more than twice its lines, and
   `app` more: the fingerprints spell the type of the whole module state, which holds every
   component. At 100 modules (`--features 100`) that alone is 5.4 s of a save.
+
+## Every kind of edit, 2026-12-25
+
+From writing the file until the running program shows the new code, median of 5 in ms: `loop` and `app` of
+`measure.mjs`, `velt` in release, Linux x86_64, 4 vCPUs, nothing else running. "All open parts" is batch 8
+with #7018, #7187, #6969, #7257, #7289, #7222, #7227, #7194 and #7318 merged.
+
+| Program | Edit | main, 24 Dec | batch 8 (77c93750f8) | with all open parts | to 30 ms |
+|---|---|---:|---:|---:|---:|
+| one file, 20 lines | text or number in a function, same length | 316 | 234 | **28** | reached |
+| | the same, longer | 988 | 256 | **27** | reached |
+| | a line added | 933 | 235 | **189** | 159 |
+| | a number constant | 824 | 884 | **187** | 157 |
+| | an object constant | 843 | 844 | **194** | 164 |
+| | a field added to a type | 924, restarts | 880, restarts | **981, restarts** | 951 |
+| 20 packages, 9,900 lines | text or number in a component, same length | 3384 | 512 | **133** | 103 |
+| | the same, longer | 3395 | 506 | **141** | 111 |
+| | a line added | 3472 | 504 | **500** | 470 |
+| | a number constant | 3613 | 2145 | **458** | 428 |
+| | an object constant | 3812 | 2225 | **481** | 451 |
+| | a field added to a type | 3511, restarts | 2619, restarts | **2520, restarts** | 2490 |
+| | a file of a package all others use | 3555 | 536 | **124** | 94 |
+
+An edit of a text or a number skips the passes over the whole program, which are 150 of the 189 ms of an
+added line in the small program and 350 of 500 in the larger one.

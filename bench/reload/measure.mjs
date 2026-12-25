@@ -2,7 +2,7 @@
 // the new code, for programs that keep running and the edits people make most.
 //
 //   node bench/reload/measure.mjs --velt target/release/velt [--runs 5] [--programs loop,server,large,views,app]
-//     [--edits same,longer,constant,table] [--warm 1|off] [--json out.json]
+//     [--edits same,longer,line,constant,table,type,package] [--warm 1|off] [--json out.json]
 //
 // - `loop`: a program with a frame loop (a timer of 1 ms), one file.
 // - `server`: an HTTP server on the package http-server, asked until it answers with the new text.
@@ -15,8 +15,9 @@
 //   `--features` sets the number of modules of the last three.
 //
 // Edits of a function that runs in every frame (or request): `same` keeps the text's length,
-// `longer` changes it, `constant` changes a top-level number, `table` a top-level constant that
-// holds an array.
+// `longer` changes it, `line` adds a line, `constant` changes a top-level number, `table` a top-level constant that
+// holds an array, `type` adds a field to a type (and changes the text, to be seen); `package`, of `app`
+// alone, edits a function in a file of the package that all others use.
 //
 // The phases are those of `velt dev -v`; `visible` is the whole time as a user sees it, `other` what no
 // phase accounts for: noticing the change, reading it, handing over, the program's next frame, and
@@ -26,7 +27,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const opts = { velt: "target/release/velt", runs: "5", programs: "loop,server,large,views,app", edits: "same,longer,constant,table", warm: "1", json: "", features: "50" };
+const opts = { velt: "target/release/velt", runs: "5", programs: "loop,server,large,views,app", edits: "same,longer,line,constant,table,type,package", warm: "1", json: "", features: "50" };
 for (let i = 2; i < process.argv.length; i += 2) {
   const name = process.argv[i].replace(/^--/, "");
   if (!(name in opts)) throw new Error(`unknown option ${process.argv[i]}`);
@@ -210,6 +211,12 @@ export function component<P>(setup: (props: P) => () => Element): Component<P> {
 }
 `;
 
+/** A function of the package that all others use, whose text the program shows last. */
+const MARK = `export function mark(): string {
+  return " mark0";
+}
+`;
+
 const manifest = (name, needs) => `import type { Package } from "velt/package";
 
 export const pkg: Package = {
@@ -302,7 +309,7 @@ ${LOOP.replace("const text", "sum += pages[ticks % pages.length](ticks);\n  cons
     return { files, edited: "frame.velt" };
   },
   app: () => {
-    const files = { "ui/package.velt": manifest("ui", []).replace(/ {2}jsx.*\n/, ""), "ui/src/lib.velt": `export * from "./jsx-runtime";\n`, "ui/src/jsx-runtime.velt": UI };
+    const files = { "ui/package.velt": manifest("ui", []).replace(/ {2}jsx.*\n/, ""), "ui/src/lib.velt": `export * from "./jsx-runtime";\nexport * from "./mark";\n`, "ui/src/mark.velt": MARK, "ui/src/jsx-runtime.velt": UI };
     const packages = [...Array(PACKAGES).keys()];
     const pages = [...Array(Math.max(1, Math.round(FEATURES / PACKAGES))).keys()];
     for (const p of packages) {
@@ -316,6 +323,7 @@ ${LOOP.replace("const text", "sum += pages[ticks % pages.length](ticks);\n  cons
 ${FRAME.replace("function frame(tick: number): string {", "export const Frame = component<{ tick: number }>((props) => {\n  const tick = props.tick;\n  return () => (\n    <view style={{ gap: 2 }}>")
       .replace(/ {2}return "text (\w+) " \+ (.*);\n}/, "      <text>{\"text $1 \" + $2}</text>\n    </view>\n  );\n});").replaceAll("\nfunction ", "\nexport function ")}`;
     files["app/main.velt"] = `import { after, Frame } from "./frame";
+import { mark } from "ui";
 ${packages.map((p) => `import { rise${p}, ${pages.map((i) => `Page${p}_${i}`).join(", ")} } from "kit${p}";`).join("\n")}
 const items = ["one", "two"];
 const pages: ((tick: number) => string)[] = [${packages.flatMap((p) => pages.map((i) => `(tick) => (<Page${p}_${i} title="t" tick={tick} items={items} />).shown()`)).join(", ")}];
@@ -323,10 +331,10 @@ const y: f32[] = [1, 2];
 ${packages.map((p) => `rise${p}(y, [1, 1], 0.5);`).join("\n")}
 let sum = y.length;
 function frame(tick: number): string {
-  return (<Frame tick={tick} />).shown();
+  return (<Frame tick={tick} />).shown() + mark();
 }
 ${LOOP.replace("const text", "sum += pages[ticks % pages.length](ticks).length;\n  const text")}`;
-    return { files, edited: "app/frame.velt", main: "app/main.velt" };
+    return { files, edited: "app/frame.velt", main: "app/main.velt", packaged: "ui/src/mark.velt" };
   },
 };
 
@@ -334,8 +342,11 @@ ${LOOP.replace("const text", "sum += pages[ticks % pages.length](ticks).length;\
 const EDITS = {
   same: (text, n) => [text.replace(/text \w+/, `text ${String.fromCharCode(66 + (n % 20)).repeat(4)}`)],
   longer: (text, n) => [text.replace(/text \w+/, `text ${"L".repeat(5 + (n % 20))}`)],
+  line: (text, n) => [EDITS.same(text, n)[0].replace(/\n( *)return (?=\(\) =>|"text|node\()/, (all, pad) => `\n${pad}if (tick < -${n + 1}) console.log("line ${n}");${all}`)],
   constant: (text, n) => [text.replace(/SPEED: number = \d+/, `SPEED: number = ${1001 + n}`)],
   table: (text, n) => [text.replace(/gap: \d+,/, `gap: ${2001 + n},`)],
+  type: (text, n) => [EDITS.same(text, n)[0].replace(/names: string\[\][^}]*}/, `names: string[]; more${n}?: number }`)],
+  package: (text, n) => [text.replace(/mark\d+/, `mark${n + 1}`)],
 };
 
 /** What `frame` returns for the edited text. */
@@ -396,7 +407,11 @@ function start(dir, main) {
 
 async function measure(program, edit) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "velt-reload-"));
-  const { files, edited, main = "main.velt" } = PROGRAMS[program]();
+  const { files, edited, main = "main.velt", packaged } = PROGRAMS[program]();
+  const saved = edit === "package" ? packaged : edited;
+  if (saved === undefined) return null;
+  const mark = () => files[packaged]?.match(/" mark\d+"/)[0].slice(1, -1) ?? "";
+  const seen = () => shows(files[edited]) + mark();
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
     fs.writeFileSync(path.join(dir, name), text);
@@ -404,7 +419,6 @@ async function measure(program, edit) {
   const dev = start(dir, main);
   const results = [];
   try {
-    let text = files[edited];
     let ask = null;
     if (program === "server") {
       const line = await dev.until((l) => l.startsWith("listening on "), 0);
@@ -415,18 +429,18 @@ async function measure(program, edit) {
         }
         throw new Error(`the server doesn't answer with ${want}`);
       };
-      await ask(shows(text));
+      await ask(seen());
     } else {
-      await dev.until((l) => l === `shows ${shows(text)}`, 0);
+      await dev.until((l) => l === `shows ${seen()}`, 0);
     }
     await dev.until((l) => l.startsWith("velt dev: started"), 0);
     for (let n = 0; n < Number(opts.runs) + 1; n++) {
       await sleep(400);
-      [text] = EDITS[edit](text, n);
+      [files[saved]] = EDITS[edit](files[saved], n);
       const from = dev.lines.length;
-      const saved = performance.now();
-      fs.writeFileSync(path.join(dir, edited), text);
-      const seen = ask ? await ask(shows(text)) : (await dev.until((l) => l === `shows ${shows(text)}`, from)).at;
+      const began = performance.now();
+      fs.writeFileSync(path.join(dir, saved), files[saved]);
+      const at = ask ? await ask(seen()) : (await dev.until((l) => l === `shows ${seen()}`, from)).at;
       const end = await dev.until((l) => /^velt dev: (hot-swapped|restarted)/.test(l), from);
       const phases = {};
       let why = "";
@@ -437,7 +451,7 @@ async function measure(program, edit) {
         if (cold) why = cold[1];
       }
       // The first save fills what later ones reuse.
-      if (n > 0) results.push({ visible: seen - saved, phases, why, how: end.line.replace(/ in \d+ ms$/, "") });
+      if (n > 0) results.push({ visible: at - began, phases, why, how: end.line.replace(/ in \d+ ms$/, "") });
     }
   } finally {
     dev.stop();
@@ -461,6 +475,7 @@ for (const program of opts.programs.split(",")) {
       process.exitCode = 1;
       continue;
     }
+    if (runs === null) continue;
     all.push({ program, edit, runs });
     const seen = runs.map((r) => r.visible);
     const phase = (name) => median(runs.map((r) => r.phases[name] ?? 0));
