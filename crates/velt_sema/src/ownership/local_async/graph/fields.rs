@@ -219,7 +219,7 @@ impl Walk<'_, '_> {
             let Some(from) = variable(self.cx, &args[0]) else {
                 return;
             };
-            let from = self.local(from);
+            let from = self.local(from, args[0].ty);
             let n = self.g.node(Node::Local(c, l), ty);
             self.g.srcs[n].push((from, None));
             self.g.parts.insert(n);
