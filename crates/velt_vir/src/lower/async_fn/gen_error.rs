@@ -68,6 +68,15 @@ impl FnLower<'_, '_> {
         lw.finish(sym, vec![Ty::Ptr; 2], Ty::Unit)
     }
 
+    /// The error type the function's result slot is laid out by: a generator's as in every
+    /// generator ([`Cx::gen_slot_error`]).
+    pub(in crate::lower) fn out_error(&mut self) -> Option<TyId> {
+        match self.in_generator() {
+            true => Some(self.cx.gen_slot_error(self.throws)),
+            false => self.throws,
+        }
+    }
+
     /// Where the error a `Generator<t, e>` threw is in its `state`.
     pub(super) fn gen_error_slot(&mut self, state: Operand, (t, e): (TyId, TyId)) -> Place {
         let rty = self.cx.intern(TyKind::Result(t, e));
