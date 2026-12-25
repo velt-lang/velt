@@ -481,6 +481,9 @@ impl FnCx<'_, '_> {
             return;
         }
         self.f.moved_elements.remove(&fact.local());
+        if let Some(&at) = self.f.token_tests.get(&fact.local()) {
+            self.innermost_scope().tested_at.push((fact.local(), at));
+        }
         match fact {
             Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
             Fact::Excludes(l, crate::hir::Nothing::Both) => {

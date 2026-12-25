@@ -40,6 +40,11 @@ pub(crate) struct SigQueries<'m> {
     /// The name spans of the parameters declared with a read-only array type (`xs: readonly
     /// string[]`): an argument for one may be a copy (`widen_fresh::readonly_array_arg`).
     pub readonly_params: rustc_hash::FxHashSet<velt_common::Span>,
+    /// The name spans of the parameters with a default of their own (`key = f`, not `key?`,
+    /// `key = null` or a rest parameter): the
+    /// function may make values of a type parameter that only its default names
+    /// (`FnCx::default_slots`).
+    pub defaulted_params: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolving the argument of `ReturnType` or `Parameters`: as in TypeScript, `typeof f` of a
     /// generic `f` is its signature with each type parameter at its constraint, else `unknown`.
     pub erase_generics: bool,
