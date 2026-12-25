@@ -73,13 +73,16 @@ impl Cx<'_> {
         t
     }
 
-    /// `any`, or the one error type of a program that has one, when a promise of the canonical type
-    /// `value` rejects with it whatever its own error type is (module docs).
+    /// `any`, when a promise of the canonical type `value` rejects with it whatever its own error
+    /// type is (module docs), or the one error type every promise has.
     fn rejects_with(&mut self, value: TyId) -> Option<TyId> {
         let one = self.rejecting.all
             || !self.rejecting.is_empty()
                 && (self.rejecting.types).contains(&self.held_in_the_end(value));
-        one.then(|| (self.hir.types().one_error).unwrap_or_else(|| self.any_ty()))
+        one.then(|| match self.hir.types().one_error {
+            Some(e) => e,
+            None => self.any_ty(),
+        })
     }
 
     /// The canonical type of a promise of the canonical types `value` and `error`.
@@ -112,6 +115,11 @@ impl Cx<'_> {
 
     /// What the type of `f<targs>` says it throws at most, whether it does or not (can_throw/).
     pub(super) fn type_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        // A generated body is what runs, and says for itself what it throws.
+        let (d, targs) = match self.generated_body(d, targs) {
+            Some(body) => (body, &[][..]),
+            None => (d, targs),
+        };
         let t = self.fn_def(d).throws.map(|e| self.subst(e, targs));
         self.error_ty(t)
     }

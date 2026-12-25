@@ -426,7 +426,8 @@ impl FnLower<'_, '_> {
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, r.clone(), cint(GEN_YIELDED + shift, Ty::U32)),
         );
-        if let Some(e) = self.cx.error_ty(Some(e)) {
+        let e = self.cx.error_ty(Some(e));
+        if let Some(e) = e.filter(|_| shift != 0 || self.cx.value_throws(gty)) {
             let threw = self.rvalue_temp(
                 Ty::Bool,
                 Rvalue::Binary(BinOp::Eq, r, cint(GEN_THREW + shift, Ty::U32)),
@@ -507,7 +508,9 @@ impl FnLower<'_, '_> {
         if explicit {
             let gty = self.sub(g.ty);
             let te = self.cx.gen_value_args(gty);
-            self.raise_close_error(&gr, &r, te);
+            if self.cx.value_throws(gty) {
+                self.raise_close_error(&gr, &r, te);
+            }
         }
         r
     }

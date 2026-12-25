@@ -54,7 +54,7 @@ impl FnLower<'_, '_> {
         let Some((_, te)) = self.type_error_def() else {
             return false;
         };
-        let to = (self.innermost_catch()).unwrap_or_else(|| self.own_error(Some(te)));
+        let to = (self.innermost_catch()).unwrap_or_else(|| self.may_leave(Some(te)));
         to.is_some_and(|to| self.takes_error(to, te))
     }
 
