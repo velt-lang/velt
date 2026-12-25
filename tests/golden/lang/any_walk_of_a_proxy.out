@@ -1,0 +1,33 @@
+map true Method Map.prototype.entries called on incompatible receiver #<Map> []
+map spread true Method Map.prototype.entries called on incompatible receiver #<Map>
+set true Method Set.prototype.values called on incompatible receiver #<Set> []
+set spread true Method Set.prototype.values called on incompatible receiver #<Set>
+keys true Method Map Iterator.prototype.next called on incompatible receiver [object Map Iterator] []
+keys spread true Method Map Iterator.prototype.next called on incompatible receiver [object Map Iterator]
+values true Method Set Iterator.prototype.next called on incompatible receiver [object Set Iterator] []
+values spread true Method Set Iterator.prototype.next called on incompatible receiver [object Set Iterator]
+a proxy of a proxy true Method Map.prototype.entries called on incompatible receiver #<Map> []
+a proxy of a proxy spread true Method Map.prototype.entries called on incompatible receiver #<Map>
+another trap true Method Set.prototype.values called on incompatible receiver #<Set> []
+another trap spread true Method Set.prototype.values called on incompatible receiver #<Set>
+array [ 1, 2 ]
+array spread [ 1, 2 ]
+no proxy [ [ 'a', 1 ], [ 'b', 2 ] ]
+no proxy spread [ [ 'a', 1 ], [ 'b', 2 ] ]
+own iterator [ 'a', 'b' ]
+own iterator spread [ 'a', 'b' ]
+own iterator, behind a proxy [ 'a', 'b' ]
+own iterator, behind a proxy spread [ 'a', 'b' ]
+[
+  'Symbol(Symbol.iterator)',
+  'Symbol(Symbol.iterator)',
+  'Symbol(Symbol.iterator)',
+  'Symbol(Symbol.iterator)'
+]
+on the proxy true
+a method with a this [ 1, 2 ]
+on the proxy true
+a method with a this spread [ 1, 2 ]
+no method true
+RangeError: trap
+[ 1, 2, 3 ]
