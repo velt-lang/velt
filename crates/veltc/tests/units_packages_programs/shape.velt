@@ -1,0 +1,12 @@
+import { area, Shape, sum, opt } from "lib";
+const s: Shape[] = [
+  { kind: "a", a: 1 },
+  { kind: "b", b: "x" },
+];
+console.log(
+  s.map(area).join(),
+  sum(1, 2, 3),
+  opt({ a: 1 }),
+  opt({ a: 1, b: undefined }),
+  opt({ a: 1, b: 2 }),
+);

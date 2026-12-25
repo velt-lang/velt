@@ -272,6 +272,7 @@ pub use std_load::{EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoad
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use type_walk::Walked;
+pub use units::at::UnitPackages;
 pub use units::at::{units_auto, units_on_disk, units_say};
 pub use units::codec::content::{Aside, Contents, Near};
 pub use units::{

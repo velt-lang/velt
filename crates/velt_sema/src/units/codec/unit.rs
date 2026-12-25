@@ -120,7 +120,7 @@ unit_fields! {
         unit_objects,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, app_modules, both_std_end, program_walk, copies_checked, members_asked, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, app_modules, package_var_sets, both_std_end, program_walk, copies_checked, members_asked, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,

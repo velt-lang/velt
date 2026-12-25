@@ -23,6 +23,7 @@ pub(crate) mod at;
 pub(crate) mod body_facts;
 pub(crate) mod codec;
 pub(crate) mod disk;
+pub(crate) mod fit;
 pub(crate) mod glue;
 pub(crate) mod imports;
 pub(crate) mod modes;
@@ -606,6 +607,11 @@ impl Order {
             key(a).cmp(&key(b))
         });
         Order { std, app, root }
+    }
+
+    /// Are packages of the program in the unit with std (`at::first_unit`)?
+    pub(crate) fn has_packages(&self, modules: &[crate::SourceModule]) -> bool {
+        self.std.iter().any(|&m| !modules[m].is_std)
     }
 
     /// std's modules, which std's unit is checked over.

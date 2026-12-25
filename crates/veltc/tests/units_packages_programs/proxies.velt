@@ -1,0 +1,22 @@
+import { Conf, portText, rawPort, setPort } from "lib";
+
+const c: Conf = new Proxy({ port: 1, name: "n" } as Conf, {
+  get(t: any, k: any): any {
+    if (k === "port" && t.port > 5) {
+      throw new RangeError("trap");
+    }
+    return t[k];
+  },
+  set(t: any, k: any, v: any) {
+    t[k] = v * 2;
+    return true;
+  },
+});
+console.log(portText(c), rawPort(c));
+setPort(c, 4);
+console.log(portText(c));
+try {
+  rawPort(c);
+} catch (e) {
+  console.log("app", String(e));
+}

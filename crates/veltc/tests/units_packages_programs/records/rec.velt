@@ -1,0 +1,4 @@
+import { sizes } from "lib";
+const o = { a: 1, b: 2 };
+const r = o as unknown as Record<string, number>;
+console.log(sizes(r), JSON.stringify(o), sizes({ z: 1 }));

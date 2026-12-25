@@ -175,6 +175,20 @@ impl Ctx<'_> {
         }
     }
 
+    /// The program stores what throws more at `site`, a type written without its errors
+    /// (`throws::fn_types`). When a package wrote it that is in the unit with std, the unit has the
+    /// type and all code that calls through it without them: this check is made again with the
+    /// packages out of the unit (`units::at`).
+    pub(crate) fn note_package_site(&self, site: velt_common::Span) {
+        if self.units_stage == crate::units::Stage::App
+            && (self.modules[..self.app_modules].iter()).any(|m| m.file == site.file && !m.is_std)
+        {
+            crate::units::at::check_again(format_args!(
+                "it stores what throws in a function type of one"
+            ));
+        }
+    }
+
     /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?
     pub(crate) fn is_frozen(&self, d: DefId) -> bool {
         self.info.is_frozen(d.0 as usize)

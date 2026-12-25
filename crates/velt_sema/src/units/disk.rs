@@ -37,9 +37,6 @@ pub(crate) fn path(
 /// `None` for a check whose unit is std's alone.
 fn packages_key(modules: &[SourceModule]) -> Option<u128> {
     use std::hash::{Hash, Hasher};
-    if !super::at::packages() {
-        return None;
-    }
     let first = super::at::first_unit(modules);
     let mut packages: Vec<&SourceModule> = (modules.iter().zip(first))
         .filter(|(m, first)| *first && !m.is_std)

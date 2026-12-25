@@ -79,6 +79,20 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    /// Does it say nothing a check doesn't begin with? (`told` only says of `types` how they were
+    /// found.)
+    pub(crate) fn is_none(&self) -> bool {
+        let Found {
+            types,
+            functions,
+            partials,
+            told: _,
+        } = self;
+        types.is_empty() && functions.is_empty() && partials.is_empty()
+    }
+}
+
+impl Found {
     /// The next check has callers leave out parameters of the functions `taken`: where one is in a
     /// field's initializer, it finds the types of the fields again.
     pub(crate) fn left_out(&mut self, taken: &[Span]) {
