@@ -29,6 +29,16 @@ pub(super) struct UndefinedUnions {
 }
 
 impl Cx<'_> {
+    /// Is `d` a class no value is of: by units, one of a std module the program doesn't have
+    /// (`AdtDef::absent`)?
+    pub(super) fn absent_class(&mut self, d: hir::DefId) -> bool {
+        super::record::answer(
+            "absent_class",
+            d,
+            |_| matches!(self.hir.def(d), hir::Def::Adt(a) if a.absent),
+        )
+    }
+
     fn undefined_unions(&mut self, o: Overview<'_>) -> Rc<UndefinedUnions> {
         if let Some(u) = &self.undefined_unions {
             return u.clone();
@@ -103,13 +113,23 @@ impl FnLower<'_, '_> {
     }
 
     /// The arms of a match over a value of type `t` that a value can take: without the one for
-    /// `undefined` where `t` never holds it.
+    /// `undefined` where `t` never holds it, and by units those for std's classes the program
+    /// doesn't have (`AdtDef::absent`): which they are isn't known while the bodies are checked, so
+    /// a match over every class (`Object.getPrototypeOf` of an `any`) has an arm for each.
     pub(super) fn live_arms<'a>(&mut self, arms: &'a [hir::Arm], t: TyId) -> Vec<&'a hir::Arm> {
         let u = self.present_ty(t);
         let keep = arms.iter().any(|a| self.takes_undefined(&a.pat, t)) && self.holds_undefined(u);
         (arms.iter())
-            .filter(|a| keep || !self.takes_undefined(&a.pat, t))
+            .filter(|a| (keep || !self.takes_undefined(&a.pat, t)) && !self.absent_class(&a.pat))
             .collect()
+    }
+
+    /// Does `p` test for a class no value is of?
+    fn absent_class(&mut self, p: &hir::Pat) -> bool {
+        match p.kind {
+            hir::PatKind::InstanceOf(d) => self.cx.absent_class(d),
+            _ => false,
+        }
     }
 
     /// Is `p` the pattern of the arm only `undefined` takes (velt_sema maybe_undefined.rs
