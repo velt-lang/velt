@@ -496,7 +496,7 @@ impl FnCx<'_, '_> {
         }
         // A record made by `Object.create(null)` inherits nothing (`hir::Program::null_proto_records`).
         let (key, r) = (ty::Str::of(key), ty::Record::of(r.clone()));
-        match self.cx.objects.null_proto_records {
+        match self.cx.has_null_prototypes() {
             true => hooks::record_in_maybe_null_proto(vec![], key, r),
             false => hooks::record_in(vec![], key, r),
         }

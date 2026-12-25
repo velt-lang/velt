@@ -53,6 +53,12 @@ pub(crate) enum Question {
     HiddenKeys,
     /// Which string keys does the program give `Object.defineProperty` (`Ctx::adds_props`)?
     AddedKeys,
+    /// Does the program call a generator's `throw` (`Ctx::throws_into_generators`)?
+    GeneratorThrow,
+    /// Does the program call `Object.create(null)` (`Ctx::has_null_prototypes`)?
+    NullPrototype,
+    /// Does the program read a `constructor` (`Ctx::reads_constructors`)?
+    Constructor,
     /// Asked by a pass over the program after the bodies: such an answer is no part of a body, and
     /// each check runs its passes itself.
     Pass,
@@ -69,6 +75,9 @@ crate::units::codec::enums! {
         6 => Pass,
         7 => HiddenKeys,
         8 => AddedKeys,
+        9 => GeneratorThrow,
+        10 => NullPrototype,
+        11 => Constructor,
     }
 }
 
@@ -90,6 +99,9 @@ impl Question {
             Question::AddedKeys => {
                 (cx.objects.brands.added.iter()).any(|(m, _)| !cx.in_first_unit(*m))
             }
+            Question::GeneratorThrow => cx.gen_throw,
+            Question::NullPrototype => cx.objects.null_proto_records,
+            Question::Constructor => cx.objects.ctor_reads,
             Question::Pass => false,
         }
     }
@@ -206,6 +218,24 @@ impl Ctx<'_> {
     pub(crate) fn impls_asked(&self, q: Question) -> &[crate::hir::ImplDef] {
         self.ask(q);
         &self.impls
+    }
+
+    /// Does the program call a generator's `throw`, by which a `yield` of any may throw?
+    pub(crate) fn throws_into_generators(&self) -> bool {
+        self.ask(Question::GeneratorThrow);
+        self.gen_throw
+    }
+
+    /// May a record have no prototype: does the program call `Object.create(null)`?
+    pub(crate) fn has_null_prototypes(&self) -> bool {
+        self.ask(Question::NullPrototype);
+        self.objects.null_proto_records
+    }
+
+    /// Does the program read a `constructor`?
+    pub(crate) fn reads_constructors(&self) -> bool {
+        self.ask(Question::Constructor);
+        self.objects.ctor_reads
     }
 
     /// The object types and interfaces that aren't std's ([`Ctx::own_types`]), for the answer to

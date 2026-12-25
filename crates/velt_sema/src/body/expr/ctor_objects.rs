@@ -99,7 +99,7 @@ impl FnCx<'_, '_> {
             return Ok(hooks::any_constructor(ty::Any::of(s)).emit(self, any, span));
         }
         // A program that reads no `constructor` never calls the helper: no class objects.
-        if !self.cx.objects.ctor_reads {
+        if !self.cx.reads_constructors() {
             return Ok(self.dynamic_nothing(hir::Nothing::Undefined, any, span));
         }
         // The kinds' objects, for a value that holds no class instance (`anyCtor`).

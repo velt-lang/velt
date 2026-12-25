@@ -18,7 +18,7 @@ use crate::{CheckOptions, SourceModule};
 /// `modules` are the check's, after the source rewrites.
 pub(crate) fn path(
     opts: CheckOptions,
-    found: [bool; 5],
+    found: [bool; 2],
     modules: &[SourceModule],
 ) -> Option<PathBuf> {
     let std_key = opts.std_key?;
