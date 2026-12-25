@@ -25,6 +25,8 @@ mod concat_operands;
 mod held_stores;
 #[path = "scaling/held_types.rs"]
 mod held_types;
+#[path = "scaling/kept_scans.rs"]
+mod kept_scans;
 #[path = "scaling/keyed_stores.rs"]
 mod keyed_stores;
 #[path = "scaling/left_out_fields.rs"]
@@ -51,6 +53,8 @@ mod run_time_accessors;
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
 mod struct_tuples;
+#[path = "scaling/wide_types.rs"]
+mod wide_types;
 #[path = "scaling/worker_held.rs"]
 mod worker_held;
 #[path = "scaling/wrapper_args.rs"]

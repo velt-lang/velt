@@ -13,7 +13,7 @@ pub(super) fn unit() -> Operand {
 }
 
 pub(super) fn cint(v: i128, ty: Ty) -> Operand {
-    Operand::Const(Const::Int(v), ty)
+    Operand::Const(Const::int(v), ty)
 }
 
 pub(super) fn cfunc(f: FuncId) -> Operand {

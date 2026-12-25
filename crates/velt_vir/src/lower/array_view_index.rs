@@ -86,7 +86,7 @@ impl FnLower<'_, '_> {
         if !store || !self.cx.tuple_view(bty) {
             return self.field_place(bp, bty, index);
         }
-        let at = Operand::Const(vir::Const::Int(i128::from(index)), Ty::U64);
+        let at = Operand::Const(vir::Const::int(i128::from(index)), Ty::U64);
         let value = self.content_with(bp, bty, ViewSync::Store(at));
         proj(&value, Proj::Field(self.cx.vir_field(bty, index)))
     }

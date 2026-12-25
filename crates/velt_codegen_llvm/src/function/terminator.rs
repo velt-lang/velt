@@ -392,7 +392,7 @@ impl Emitter<'_> {
                 Some(e) => (e.params.clone(), e.ret),
                 None => bail!("unknown extern #{}", id.0),
             },
-            Callee::Ptr { params, ret, .. } => (params.clone(), *ret),
+            Callee::Ptr(through) => (through.params.clone(), through.ret),
         })
     }
 
@@ -485,7 +485,7 @@ impl Emitter<'_> {
         let symbol = match callee {
             Callee::Extern(id) => &self.program.externs.get(id.0 as usize)?.symbol,
             Callee::Func(id) => &self.program.func(*id).symbol,
-            Callee::Ptr { .. } => return None,
+            Callee::Ptr(_) => return None,
         };
         if let Some((name, def)) =
             string_compare::literal_compare(self.function, symbol, params, ret, args)
@@ -511,8 +511,8 @@ impl Emitter<'_> {
         Ok(match callee {
             Callee::Func(id) => global_name(&self.program.func(*id).symbol),
             Callee::Extern(id) => global_name(&self.program.ext(*id).symbol),
-            Callee::Ptr { target, .. } => {
-                let (target, ty) = self.scalar(target)?;
+            Callee::Ptr(through) => {
+                let (target, ty) = self.scalar(&through.target)?;
                 if ty != Ty::Ptr {
                     bail!("indirect call target must be Ptr, found {ty:?}");
                 }

@@ -162,7 +162,7 @@ fn releases(program: &Program, roots: [Option<FuncId>; 2]) -> (Vec<bool>, bool) 
             };
             match callee {
                 Callee::Func(g) => callers[g.0 as usize].push(i),
-                Callee::Ptr { .. } if !out[i] => {
+                Callee::Ptr(_) if !out[i] => {
                     out[i] = true;
                     work.push(i);
                 }
@@ -239,7 +239,7 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
         };
         let releases = match callee {
             Callee::Func(f) => lookups.releases.get(f.0 as usize) == Some(&true),
-            Callee::Ptr { .. } => lookups.indirect_releases,
+            Callee::Ptr(_) => lookups.indirect_releases,
             _ => false,
         };
         if releases {
@@ -277,7 +277,7 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
                                 sites.push(Site {
                                     block: bi,
                                     desc: Const::Func(*f),
-                                    slot: *s,
+                                    slot: s.get(),
                                     dest: dest.clone(),
                                     ty,
                                 });
@@ -306,7 +306,7 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
                 sites.push(Site {
                     block: bi,
                     desc,
-                    slot: *slot,
+                    slot: slot.get(),
                     dest: dest.clone(),
                     ty,
                 })
@@ -585,7 +585,7 @@ fn read_covers(
 }
 
 fn int(v: i128, ty: Ty) -> Operand {
-    Operand::Const(Const::Int(v), ty)
+    Operand::Const(Const::int(v), ty)
 }
 
 fn new_local(func: &mut Function, ty: Ty, name: &str) -> Local {

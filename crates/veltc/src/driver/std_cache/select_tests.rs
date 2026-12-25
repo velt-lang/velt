@@ -17,7 +17,7 @@ fn func(name: &str, stmts: usize, calls: &[u32], extra: Option<Rvalue>) -> Funct
     let set = |v: i128| {
         Stmt::Assign(
             Place::local(Local(0)),
-            Rvalue::Use(Operand::Const(Const::Int(v), Ty::I64)),
+            Rvalue::Use(Operand::Const(Const::int(v), Ty::I64)),
         )
     };
     let mut stmts: Vec<Stmt> = (0..stmts as i128).map(set).collect();
@@ -177,11 +177,7 @@ fn statics_with_identity_are_served_by_name_unless_two_are_alike() {
 fn callback_callers_stay_in_the_program() {
     let mut f = func("each", 50, &[], None);
     f.blocks[0].term = Terminator::Call {
-        callee: Callee::Ptr {
-            target: Operand::Copy(Place::local(Local(1))),
-            params: vec![],
-            ret: Ty::I64,
-        },
+        callee: Callee::ptr(Operand::Copy(Place::local(Local(1))), vec![], Ty::I64),
         args: vec![],
         dest: Some(Place::local(Local(0))),
         next: vir::BlockId(1),

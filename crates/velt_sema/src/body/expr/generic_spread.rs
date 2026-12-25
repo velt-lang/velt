@@ -273,15 +273,7 @@ impl FnCx<'_, '_> {
         {
             return Err(h);
         }
-        let site = self.cx.type_level.converts.len() as u32;
-        let convert = TyKind::Op(TyOp::Convert(site), vec![h.ty, exp]);
-        let op = self.cx.ty.intern(convert);
-        self.cx.type_level.op_sites.entry(op).or_insert(h.span);
-        self.cx
-            .type_level
-            .op_modules
-            .entry(op)
-            .or_insert(self.module);
+        let (site, op) = (self.cx).convert_op(vec![h.ty, exp], self.module, h.span);
         let span = h.span;
         // A spread used as its target type (`return { ...x, ...patch }` as a `T`) is built as
         // that type, as a concrete spread with an expected type is: a present `undefined` over

@@ -1,5 +1,7 @@
 //! Types as diagnostics write them: `Ctx::display` and `Ctx::display_in`.
 
+use std::rc::Rc;
+
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, TyId, TyKind};
@@ -24,13 +26,28 @@ impl Ctx<'_> {
     /// [`Self::display`], or `…` for a type whose text has more parts than anyone reads
     /// ([`LONG`]): object types that each mention the one before twice double it at every step
     /// (#5969). For the names of definitions, which no diagnostic needs in full.
-    pub(crate) fn display_short(&self, t: TyId) -> String {
-        let mut left = LONG;
-        self.count_shown(t, None, &mut left);
-        match left {
-            0 => "…".into(),
-            _ => self.display(t),
+    ///
+    /// Remembered for a type that says all itself: the same one is in many definitions, and
+    /// substitution makes thousands of them.
+    pub(crate) fn display_short(&self, t: TyId) -> Rc<str> {
+        let written = || {
+            let mut left = LONG;
+            self.count_shown(t, None, &mut left);
+            match left {
+                0 => "…".into(),
+                _ => self.display(t).into(),
+            }
+        };
+        if self.ty.mentions_param(t) {
+            return written();
         }
+        // An alias declared since may name a part of it.
+        let aliases = self.alias_names.len();
+        let mut kept = self.short_texts.borrow_mut();
+        if kept.0 != aliases {
+            *kept = (aliases, Default::default());
+        }
+        (kept.1.entry(t).or_insert_with(written)).clone()
     }
 
     /// Takes one from `left` for each type writing `t` out takes, down to 0; `bound`: the
@@ -186,7 +203,7 @@ impl Ctx<'_> {
             TyKind::Option(t, n) => format!("{}{}", self.display_in(*t, names), n.suffix()),
             TyKind::Result(a, b) => with_args(self, "Result", &[*a, *b]),
             // A variable is shown as written: nothing (`throws::vars`).
-            TyKind::Promise(t, e) if *e == self.ty.never || self.only_err_vars(*e) => {
+            TyKind::Promise(t, e) if self.no_errors(*e) || self.only_err_vars(*e) => {
                 with_args(self, "Promise", &[*t])
             }
             TyKind::Promise(t, e) => with_args(self, "Promise", &[*t, *e]),
@@ -218,7 +235,7 @@ impl Ctx<'_> {
                     };
                     return format!("({}) => {ret}", ps.join(", "));
                 }
-                let th = if *throws == self.ty.never {
+                let th = if self.no_errors(*throws) {
                     String::new()
                 } else {
                     format!(" throws {}", self.display_in(*throws, names))

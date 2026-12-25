@@ -50,11 +50,7 @@ pub(crate) fn vtables() -> TestProgram {
         out.fb.assign(cur, fp, load(slot, Ptr));
         out.cur = out.fb.call(
             cur,
-            Callee::Ptr {
-                target: copy_local(fp),
-                params: vec![I64, I64],
-                ret: I64,
-            },
+            Callee::ptr(copy_local(fp), vec![I64, I64], I64),
             vec![int(6, I64), int(7, I64)],
             Some(Place::local(r)),
         );
@@ -65,11 +61,7 @@ pub(crate) fn vtables() -> TestProgram {
     out.fb.assign(cur, fp, load(slot, Ptr));
     out.cur = out.fb.call(
         cur,
-        Callee::Ptr {
-            target: copy_local(fp),
-            params: vec![U32, I64],
-            ret: Unit,
-        },
+        Callee::ptr(copy_local(fp), vec![U32, I64], Unit),
         vec![int(1, U32), int(-5, I64)],
         None,
     );

@@ -331,7 +331,7 @@ fn local_append(at: usize) -> (Program, usize) {
     let xs = fb.local(Ty::Agg(hdr));
     let a = fb.local(Ty::Ptr);
     let [b0, b1] = [(); 2].map(|_| fb.block());
-    let zero = |t| Operand::Const(velt_vir::vir::Const::Int(0), t);
+    let zero = |t| Operand::Const(velt_vir::vir::Const::int(0), t);
     let empty = Rvalue::Aggregate(hdr, vec![zero(Ty::Ptr), zero(Ty::U64), zero(Ty::U64)]);
     fb.assign(b0, xs, empty);
     let addr = Rvalue::AddrOf(Place::local(xs));
@@ -404,8 +404,8 @@ fn header_loop(pad: usize, inner: Option<(Ty, bool)>) -> (Program, usize) {
     let t = fb.local(inner.map_or(u, |(ty, _)| ty));
     let c = fb.local(Ty::Bool);
     let [b0, head, body, app, latch, exit] = [(); 6].map(|_| fb.block());
-    let zero = |t| Operand::Const(velt_vir::vir::Const::Int(0), t);
-    let three = Operand::Const(velt_vir::vir::Const::Int(3), u);
+    let zero = |t| Operand::Const(velt_vir::vir::Const::int(0), t);
+    let three = Operand::Const(velt_vir::vir::Const::int(3), u);
     fb.assign(
         b0,
         h,

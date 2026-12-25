@@ -172,7 +172,7 @@ fn start(rv: &Rvalue, l: Local) -> Option<(Local, f64)> {
 fn constant(c: &Const) -> Option<f64> {
     match c {
         Const::Float(x) if x.is_finite() => Some(*x),
-        Const::Int(v) => Some(*v as f64),
+        Const::Int(v) => Some(v.get() as f64),
         _ => None,
     }
 }

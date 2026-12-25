@@ -31,7 +31,7 @@
 //! functions the errors come from ([`Ctx::without_any_calls`], `any_call_fns`).
 
 use rustc_hash::FxHashSet;
-use velt_common::std_modules::{calls_any_for_caller, PROXY_FN_KEYS};
+use velt_common::std_modules::{calls_any_for_caller, is_any_builtin, PROXY_FN_KEYS};
 use velt_common::Span;
 
 use crate::body::FnCx;
@@ -84,8 +84,10 @@ impl FnCx<'_, '_> {
         let path = self.cx.modules[self.module].path.as_str();
         if user || calls_any_for_caller(path) || calls_any_for_caller(&self.fn_name) {
             // Such a module's calls are the program's own (a program that loads `ThisFn`
-            // calls through `any` with its helpers).
-            self.cx.fn_sites.any_calls = true;
+            // calls through `any` with its helpers). A built-in method's of an `any` are not: the
+            // program has those by holding one, and runs one by a call that counts itself.
+            self.cx.fn_sites.any_calls |=
+                user || !(is_any_builtin(path) || is_any_builtin(&self.fn_name));
             // The keys glue is called with (`instantiation_cycles::any_growth`), as lowering
             // notes them: a literal key by its text, any other key as every name.
             if matches!(i, hir::Intrinsic::AnyCall) {
@@ -275,15 +277,14 @@ impl Ctx<'_> {
     /// without the flag found throwing keeps its error type: it is the compile error it is there
     /// ([`Ctx::without_any_calls`]).
     pub(crate) fn kept_errors(&mut self, d: hir::DefId, t: Option<TyId>) -> Option<TyId> {
-        let any = self.any_type();
-        if t.is_none() || any.is_none() || !self.any_calls_flagged() {
+        let sets = super::common::common().sets;
+        if t.is_none() || self.any_type().is_none() || !(sets || self.any_calls_flagged()) {
             return t;
         }
-        if !crate::hooks::cannot_throw(self, d) {
-            return t;
-        }
-        if super::common::common().sets {
-            return self.certain_error(d);
+        match crate::hooks::cannot_throw(self, d) {
+            false => return t,
+            true if sets => return self.certain_error(d),
+            true => {}
         }
         let at = self.fn_info(d).name_span;
         // `found` holds the seeds' and what this check's inference without the flag found.

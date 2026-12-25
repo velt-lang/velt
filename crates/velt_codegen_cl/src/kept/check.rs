@@ -4,6 +4,7 @@
 use cranelift_codegen::binemit::Reloc;
 
 use super::{Code, Target};
+use crate::debug_info::unit::check;
 
 impl Code {
     /// `Err`: what is wrong. It says nothing about the code being right for a program
@@ -52,8 +53,9 @@ impl Code {
         }
         super::into::unwind(self)?;
         if let Some(lines) = &self.lines {
-            for part in [&lines.sequence, &lines.entry] {
-                crate::debug_info::kept::check(part, lines.files.len())?;
+            let (files, types) = (lines.files.len(), lines.types.len());
+            for part in [&lines.sequence, &lines.entry, &lines.ranges] {
+                check(part, files, types, lines.ranges.bytes.len())?;
             }
         }
         Ok(())
@@ -67,6 +69,7 @@ impl Code {
             Target::Data(n) => index(*n, data),
             Target::Shared(n) => index(*n, self.shared.len()),
             Target::Table(n) => index(*n, self.tables.len()),
+            Target::Position(n) => index(*n, self.positions.len()),
             Target::Lib(name) => (name.parse::<cranelift_codegen::ir::LibCall>().map(drop))
                 .map_err(|()| format!("no function `{name}`")),
             Target::Known(name) => (name.parse::<cranelift_codegen::ir::KnownSymbol>().map(drop))

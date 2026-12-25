@@ -189,11 +189,14 @@ impl FnCx<'_, '_> {
         let common = crate::throws::common::common().catch && read;
         let common = common
             && self.cx.common_module(self.module)
-            && !self.catches_nothing(&srcs)
-            && (!crate::throws::common::common().by_value || self.cx.calls_by_value(&srcs));
+            && (calls.widens && crate::throws::common::common().types
+                || !self.catches_nothing(&srcs)
+                    && (!crate::throws::common::common().by_value
+                        || self.cx.calls_by_value(&srcs)));
         if common {
             if let Some(t) = self.cx.common_error() {
-                return self.handler(srcs, pat, blk, (t, false), span);
+                let fault = self.catches_nothing(&srcs);
+                return self.handler(srcs, pat, blk, (t, fault), span);
             }
         }
         let thrown = self.catch_type(srcs.clone(), span);
@@ -238,7 +241,7 @@ impl FnCx<'_, '_> {
                 let l = self.declare_local(n, ety, LocalKind::Const);
                 let c = crate::throws::common::common();
                 let rethrown = only_rethrown(blk, &n.name)
-                    || c.catch && c.keep && !fault && self.cx.is_common_error(ety);
+                    || c.catch && c.keep && !c.types && !fault && self.cx.is_common_error(ety);
                 let std = self.cx.scopes[self.module].is_std;
                 if rethrown || !std && !self.cx.fn_sites.user_vars {
                     self.f.caught.push((l, srcs, rethrown));

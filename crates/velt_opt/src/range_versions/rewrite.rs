@@ -98,7 +98,7 @@ pub(super) fn copy_block(func: &mut Function, decided: &[Decided], map: &[Option
 /// its first block.
 fn check(func: &mut Function, plan: &Plan, fast: BlockId) -> BlockId {
     let slow = BlockId(plan.head as u32);
-    let u64c = |v: u64| Operand::Const(Const::Int(v.into()), Ty::U64);
+    let u64c = |v: u64| Operand::Const(Const::int(v.into()), Ty::U64);
     let copy = |l: Local| Operand::Copy(Place::local(l));
     let mut cx = Chain::new(func);
     let gap = u64c(plan.gap);
@@ -121,7 +121,7 @@ fn check(func: &mut Function, plan: &Plan, fast: BlockId) -> BlockId {
     for r in &plan.ranges {
         if let Limit::Length(array) = r.limit {
             let ok = cx.local(Ty::Bool);
-            let null = Operand::Const(Const::Int(0), Ty::Ptr);
+            let null = Operand::Const(Const::int(0), Ty::Ptr);
             cx.test(vec![bin(ok, BinOp::Ne, copy(array), null)], ok);
         }
         let mut stmts = vec![];

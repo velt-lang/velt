@@ -6,7 +6,7 @@ use std::hash::{Hash, Hasher};
 use rustc_hash::FxHasher;
 use velt_vir::vir::{Function, Program, Ty};
 
-use super::Code;
+use super::{Code, Extent};
 
 /// A number for `f`'s parameters and result, the same in every program where they are laid out
 /// the same, and never 0. Of one compiler: another may number them otherwise. All a caller's code
@@ -51,8 +51,9 @@ fn hash_ty(program: &Program, ty: Ty, h: &mut FxHasher) {
 
 impl Code {
     /// Whether this can be `func` in `program`: called the same way, and compiled for the CPU
-    /// `func` is for. A reader asks before it leaves out the function's VIR, and compares
-    /// [`Code::callees`] with the program's functions.
+    /// `func` is for. A reader asks before it leaves out the function's VIR; it also compares
+    /// [`Code::callees`] with the program's functions, and looks that the program describes every
+    /// type its variables name (`CodeLines::types`).
     pub fn fits(&self, program: &Program, func: &Function) -> Result<(), String> {
         if self.shape != call_shape(program, func) {
             return Err("compiled with another signature".into());
@@ -65,6 +66,16 @@ impl Code {
             .into());
         }
         Ok(())
+    }
+
+    /// Whether its lines are right for a definition at `extent` ([`super::KeptCode::extent`]). One
+    /// that doesn't move holds only where it was made; whether all it was made from is where it
+    /// was too, the reader knows.
+    pub fn is_in_place(&self, extent: Option<Extent>) -> bool {
+        match extent {
+            Some(e) => self.moves || e.start.line == self.line,
+            None => !self.moves,
+        }
     }
 
     /// The functions of the program it calls or takes the address of: symbol and [`call_shape`].

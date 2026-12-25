@@ -61,15 +61,9 @@ impl FnCx<'_, '_> {
                 .filter(|&e| self.cx.iface(e).is_some() && self.cx.iface_extends_def(e, d, 0)),
         );
         for &a in &defs {
-            if let Some(adt) = self.cx.adt(a) {
-                if !self.cx.scopes[adt.module].is_std {
-                    continue;
-                }
-                let class = adt.kind == crate::hir::AdtKind::Class;
-                for &h in &held {
-                    if self.implements(a, h) || (class && self.holds_class(a, h)) {
-                        return false;
-                    }
+            if self.cx.adt(a).is_some() {
+                if self.std_values(a) && held.iter().any(|&h| self.implements(a, h)) {
+                    return false;
                 }
                 continue;
             }
@@ -82,6 +76,26 @@ impl FnCx<'_, '_> {
             }
         }
         true
+    }
+
+    /// May a value of a type std makes be an `a`: is `a` std's, or a class that extends one of
+    /// std's? As [`Self::holds_class`] of each of std's classes says, but told from `a`'s side:
+    /// that goes through all definitions for each of them.
+    fn std_values(&self, a: DefId) -> bool {
+        let std = |d: DefId| {
+            let adt = self.cx.adt(d);
+            adt.is_some_and(|x| self.cx.scopes[x.module].is_std)
+        };
+        let mut cur = Some(a);
+        for _ in 0..64 {
+            let Some(d) = cur else { break };
+            if std(d) {
+                return true;
+            }
+            let base = self.cx.adt(d).and_then(|x| x.base);
+            cur = base.and_then(|t| self.cx.class_of(t)).map(|(b, _)| b);
+        }
+        false
     }
 
     /// Does type `t` hold a value of one of the interfaces `held` (in a union, an array, a

@@ -357,14 +357,14 @@ fn index(
                     Rvalue::Binary(BinOp::Add, Operand::Copy(b), Operand::Const(Const::Int(k), t)),
                 )) => {
                     let b = whole(b)?;
-                    (*t == ty(func, src) && ty(func, b) == *t).then_some((b, *k, si))
+                    (*t == ty(func, src) && ty(func, b) == *t).then_some((b, k.get(), si))
                 }
                 Some(_) => None,
             }
         }
         Rvalue::Binary(BinOp::Add, Operand::Copy(b), Operand::Const(Const::Int(k), Ty::U64)) => {
             let b = whole(b)?;
-            (ty(func, b) == Ty::U64).then_some((b, *k, di))
+            (ty(func, b) == Ty::U64).then_some((b, k.get(), di))
         }
         Rvalue::Use(Operand::Copy(src)) => {
             let src = whole(src)?;
@@ -424,7 +424,7 @@ fn rewrite(func: &mut Function, chain: &[(usize, Option<Check>)]) {
         new(func, Ty::Bool),
     );
     let copy = |l: Local| Operand::Copy(Place::local(l));
-    let int = |v: u64| Operand::Const(Const::Int(i128::from(v)), Ty::U64);
+    let int = |v: u64| Operand::Const(Const::int(i128::from(v)), Ty::U64);
     let base = match ty(func, first.base) {
         Ty::U64 => Rvalue::Use(copy(first.base)),
         _ => Rvalue::Cast(copy(first.base), Ty::U64),
