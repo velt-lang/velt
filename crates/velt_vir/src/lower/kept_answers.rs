@@ -160,6 +160,8 @@ pub(in crate::lower) enum About {
     Stores(u32),
     /// `Cx::fn_writes_of` this function.
     Writes(DefId, bool),
+    /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
+    Body(DefId),
 }
 
 impl Cx<'_> {
@@ -320,7 +322,7 @@ impl Cx<'_> {
         if self.no_await_steps && self.observers() > asked.observers {
             return Err("the edit makes `await` steps observable".into());
         }
-        self.same_whole(asked.whole)
+        self.same_whole(asked.whole, &asked.files)
     }
 
     /// How many of the jobs that observe `await` steps (async_fn/await_order.rs) the program does:
@@ -335,7 +337,11 @@ impl Cx<'_> {
     /// The whole-program answers, computed again from the new program, are the old ones.
     /// Where what a function stores is another, who reads it is known: those functions, to build
     /// again (`Cx::readers`).
-    fn same_whole(&mut self, was: Whole) -> Result<Vec<vir::FuncId>, String> {
+    fn same_whole(
+        &mut self,
+        was: Whole,
+        files: &[velt_common::FileId],
+    ) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if was.refs.differs(&self.refs) {
@@ -394,18 +400,23 @@ impl Cx<'_> {
             self.value_params = Some(now);
         }
         for (callee, was) in was.callee_stores {
-            let now = self.summary_of(replaceable::CalleeId::of(callee));
+            let now = self.find_summary_of(replaceable::CalleeId::of(callee));
             if now.as_deref() != was.as_deref() {
                 changed.push(About::Stores(callee));
             }
         }
+        let bodies = self.readers.keys().filter(|about| match about {
+            About::Body(d) => edited(hir.program(), files, *d),
+            _ => false,
+        });
+        changed.extend(bodies);
         let mut readers = FxHashSet::default();
         for about in changed {
             for reader in self.readers.get(&about).into_iter().flatten() {
                 let Some(f) = reader else {
                     let d = match about {
                         About::Stores(callee) => self.callees[callee as usize].0,
-                        About::Writes(d, _) => d,
+                        About::Writes(d, _) | About::Body(d) => d,
                     };
                     let name = self.fn_def(d).name.clone();
                     return differs(&format!("what `{name}` stores"));

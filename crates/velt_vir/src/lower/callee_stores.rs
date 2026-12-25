@@ -126,12 +126,13 @@ impl Cx<'_> {
 
     /// The same with the arguments it calls (`Stores::params`). Memoized.
     pub(super) fn summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+        self.note_reader(About::Stores(callee.0));
         let of = record::on().then(|| self.callees[callee.0 as usize].clone());
         record::answer("stores", of, || self.find_summary_of(callee))
     }
 
-    fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
-        self.note_reader(About::Stores(callee.0));
+    /// [`Self::summary_of`], asked for no function being built.
+    pub(super) fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
         if let Some(s) = self.callee_stores.get(&callee.0) {
             return s.clone();
         }
