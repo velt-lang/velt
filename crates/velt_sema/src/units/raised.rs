@@ -264,6 +264,10 @@ pub(crate) fn apply(cx: &mut Ctx) {
         a.vtable = entries;
         a.vslots = slots;
     }
+    // The calls of the packages' bodies aren't written again as std's are.
+    if !raised.added.is_empty() || !raised.added_fills.is_empty() {
+        super::at::check_again(format_args!("it overrides a method of one"));
+    }
     super::std_calls::redispatch(cx, &raised.added, &raised.added_fills);
     for (d, modes) in fns {
         write_modes(cx, d, &modes);

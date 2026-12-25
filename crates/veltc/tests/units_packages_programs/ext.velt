@@ -1,0 +1,12 @@
+import { Point, Counter } from "lib";
+
+extend Point {
+  dist(): number {
+    return Math.sqrt(this.x * this.x + this.y * this.y);
+  }
+  toString(): string {
+    return "P" + this.x;
+  }
+}
+
+console.log(new Point(3, 4).dist(), `${new Point(3, 4)}`);

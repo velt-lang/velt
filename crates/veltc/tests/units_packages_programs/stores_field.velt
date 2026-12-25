@@ -1,0 +1,18 @@
+import { Kept } from "lib";
+const k = new Kept();
+k.run = () => {
+  throw new RangeError("field");
+};
+try {
+  k.call();
+} catch (e) {
+  console.log(e.name, e.message);
+}
+k.later = async () => {
+  throw new URIError("field later");
+};
+try {
+  await k.wait();
+} catch (e) {
+  console.log(e.name, e.message);
+}

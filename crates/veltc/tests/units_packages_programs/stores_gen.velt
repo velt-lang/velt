@@ -1,0 +1,13 @@
+import { each } from "lib";
+try {
+  for (const x of each((n) => {
+    if (n > 0) {
+      throw new RangeError("gen");
+    }
+    return n;
+  })) {
+    console.log(x);
+  }
+} catch (e) {
+  console.log(e.name, e.message);
+}

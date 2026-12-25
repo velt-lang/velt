@@ -277,6 +277,34 @@ impl PackageGraph {
         Ok(out)
     }
 
+    /// The names of the packages from the package store that nothing edited is a part of: fetched
+    /// ones (their files stay as the lock has them) whose dependencies all are such packages. A
+    /// workspace member, a path dependency or a link is none, and neither is what depends on one.
+    /// Told by the graph alone, before a file is loaded. A name two packages have is left out.
+    pub fn stored(&self) -> std::collections::BTreeSet<String> {
+        let mut is: Vec<bool> = self.packages.iter().map(|p| p.fetched).collect();
+        let at = |root: &Path| {
+            (self.packages.iter()).position(|p| p.root == root || p.key == canonical(root))
+        };
+        let needs: Vec<Vec<Option<usize>>> = (self.packages.iter())
+            .map(|p| p.dependencies.values().map(|root| at(root)).collect())
+            .collect();
+        loop {
+            let before = is.clone();
+            for (i, needs) in needs.iter().enumerate() {
+                is[i] &= needs.iter().all(|n| n.is_some_and(|n| before[n]));
+            }
+            if is == before {
+                break;
+            }
+        }
+        let named = |name: &str| self.packages.iter().filter(|p| p.name == name).count();
+        (self.packages.iter().zip(is))
+            .filter(|(p, is)| *is && named(&p.name) == 1)
+            .map(|(p, _)| p.name.clone())
+            .collect()
+    }
+
     /// All packages, in insertion order (root package first when built by [`crate::record`]).
     pub fn packages(&self) -> &[GraphPackage] {
         &self.packages
@@ -444,6 +472,34 @@ mod tests {
             p.c_libraries.insert("lib".into(), lib);
         }
         g
+    }
+
+    /// Only fetched packages whose dependencies all are such ones: not a path dependency, not what
+    /// depends on one (through another too), nor one of a dependency the graph doesn't have.
+    /// Fetched packages that depend on each other are.
+    #[test]
+    fn stored_packages_have_no_part_that_can_be_edited() {
+        let root = |name: &str| std::env::temp_dir().join(format!("stored-{name}"));
+        let graph = |packages: &[(&str, bool, &[&str])]| {
+            let mut g = PackageGraph::default();
+            for (name, fetched, needs) in packages {
+                let needs = needs.iter().map(|n| (n.to_string(), root(n))).collect();
+                g.add(name, &root(name), needs).fetched = *fetched;
+            }
+            g.stored().into_iter().collect::<Vec<_>>()
+        };
+        let mixed = graph(&[
+            ("app", false, &["a", "uses-local", "far"]),
+            ("a", true, &["b"]),
+            ("b", true, &["a"]),
+            ("local", false, &["a"]),
+            ("uses-local", true, &["local"]),
+            ("far", true, &["uses-local"]),
+            ("lost", true, &["not-there"]),
+        ]);
+        assert_eq!(mixed, ["a", "b"]);
+        assert_eq!(graph(&[("app", false, &["a"]), ("a", true, &[])]), ["a"]);
+        assert!(graph(&[("app", false, &[])]).is_empty());
     }
 
     /// The root's `nativeThreads` over the packages' `threads`; two packages giving one library

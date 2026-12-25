@@ -1,7 +1,8 @@
 //! The packages of a program checked with std in one unit, before the program
-//! (`VELT_UNITS_PACKAGES=1`, velt_sema `units::at::packages`, #7066 part B): the program prints
-//! and reports what a whole-program build of it does, and the unit kept on disk serves an edit of
-//! the program and no edit of a package or of what the program changes in one.
+//! (`VELT_UNITS_PACKAGES`, velt_sema `units::at`, #7066 part B): the program prints and reports
+//! what a whole-program build of it does, and the unit kept on disk serves an edit of the program
+//! and no edit of a package or of what the program changes in one. `all` puts packages in the unit
+//! whose files can be edited, as these are; `1` only those of the package store.
 
 mod no_window;
 mod test_dir;
@@ -90,30 +91,47 @@ fn write(dir: &Path, name: &str, helper: &str, app: &str) {
     put("app/main.velt", app);
 }
 
+/// How a program is run: whole, or by units with `VELT_UNITS_PACKAGES` and whether a unit that
+/// isn't on disk is made.
+#[derive(Clone, Copy)]
+enum How {
+    Whole,
+    Units { packages: &'static str, make: bool },
+}
+
+const ALL: How = How::Units {
+    packages: "all",
+    make: true,
+};
+
 struct Ran {
     out: String,
     /// What it says besides the `velt-units:` lines.
     err: String,
-    loaded: bool,
+    /// How many times a unit came from disk.
+    loaded: usize,
     ok: bool,
     said: String,
 }
 
 /// `velt run` of the program, whole or with its packages in std's unit.
-fn run(dir: &Path, by_units: bool) -> Ran {
+fn run(dir: &Path, how: How) -> Ran {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(["run", "main.velt"])
         .current_dir(dir.join("app"))
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         .env_remove("VELT_UNITS")
+        .env_remove("VELT_UNITS_MAKE")
         .env_remove("VELT_UNITS_DECODE_TRACE")
         // A write to the finished unit fails the build instead of being counted.
         .env("VELT_UNITS_FREEZE", "panic");
-    if by_units {
+    if let How::Units { packages, make } = how {
         cmd.env("VELT_UNITS", "2")
-            .env("VELT_UNITS_PACKAGES", "1")
-            .env("VELT_UNITS_DISK", dir.join("units"))
-            .env("VELT_UNITS_MAKE", "1");
+            .env("VELT_UNITS_PACKAGES", packages)
+            .env("VELT_UNITS_DISK", dir.join("units"));
+        if make {
+            cmd.env("VELT_UNITS_MAKE", "1");
+        }
     }
     let out = cmd.output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -121,16 +139,16 @@ fn run(dir: &Path, by_units: bool) -> Ran {
     Ran {
         out: String::from_utf8_lossy(&out.stdout).into_owned(),
         err: err.collect::<Vec<_>>().join("\n"),
-        loaded: said.contains("std's unit loaded from disk"),
+        loaded: said.matches("std's unit loaded from disk").count(),
         ok: out.status.success(),
         said,
     }
 }
 
 /// Runs the program both ways: the same output and errors. Gives the run by units.
-fn same(dir: &Path) -> Ran {
-    let whole = run(dir, false);
-    let units = run(dir, true);
+fn same(dir: &Path, how: How) -> Ran {
+    let whole = run(dir, How::Whole);
+    let units = run(dir, how);
     assert_eq!(
         (whole.out, whole.err, whole.ok),
         (units.out.clone(), units.err.clone(), units.ok),
@@ -150,8 +168,8 @@ fn the_unit_with_the_packages_serves_edits_of_the_program_alone() {
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
     write(dir, "a", "n + 1", APP);
-    let first = same(dir);
-    assert!(first.ok && !first.loaded, "{}", first.said);
+    let first = same(dir, ALL);
+    assert!(first.ok && first.loaded == 0, "{}", first.said);
     assert_eq!(first.out, "a2 2 13\n");
 
     // The program's edit: the unit serves it.
@@ -161,18 +179,18 @@ fn the_unit_with_the_packages_serves_edits_of_the_program_alone() {
         "n + 1",
         &APP.replace("new Square(2)", "new Square(3)"),
     );
-    let edited = same(dir);
-    assert!(edited.loaded, "{}", edited.said);
+    let edited = same(dir, ALL);
+    assert!(edited.loaded == 1, "{}", edited.said);
     assert_eq!(edited.out, "a2 2 20\n");
 
     // An edit of the package, and one of the constant the program defines in it.
     write(dir, "a", "n + 2", APP);
-    let package = same(dir);
-    assert!(!package.loaded, "{}", package.said);
+    let package = same(dir, ALL);
+    assert!(package.loaded == 0, "{}", package.said);
     assert_eq!(package.out, "a3 2 13\n");
     write(dir, "b", "n + 2", APP);
-    let defined = same(dir);
-    assert!(!defined.loaded, "{}", defined.said);
+    let defined = same(dir, ALL);
+    assert!(defined.loaded == 0, "{}", defined.said);
     assert_eq!(defined.out, "b3 2 13\n");
 }
 
@@ -184,14 +202,14 @@ fn a_package_s_closure_that_leaves_its_task_is_refused_by_units_too() {
     let dir = dir.path();
     let app = "import { counter } from \"lib\";\n\nconst count = counter();\nconst task = spawn(count());\nconsole.log(await count(), await task);\n";
     write(dir, "a", "n", app);
-    let refused = same(dir);
+    let refused = same(dir, ALL);
     assert!(!refused.ok, "{}", refused.out);
     let message = "this async closure modifies captured `box`, so it must stay on the task";
     assert!(refused.err.contains(message), "{}", refused.err);
     // From the unit on disk too.
-    let again = same(dir);
+    let again = same(dir, ALL);
     assert!(
-        again.loaded && again.err.contains(message),
+        again.loaded > 0 && again.err.contains(message),
         "{}",
         again.said
     );
@@ -205,6 +223,137 @@ fn a_program_that_names_a_package_s_file_by_its_path_is_checked_with_std_s_unit_
     let dir = dir.path();
     let app = "import { helper } from \"../lib/src/helper\";\nimport { named } from \"lib\";\n\nconsole.log(named(), helper(4));\n";
     write(dir, "a", "n * 2", app);
-    let first = same(dir);
+    let first = same(dir, ALL);
     assert_eq!(first.out, "a2 8\n", "{}", first.said);
+}
+
+/// The unit files there are, with when each was written.
+fn units(dir: &Path) -> Vec<(String, std::time::SystemTime)> {
+    let mut all: Vec<_> = (std::fs::read_dir(dir.join("units")).unwrap().flatten())
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.metadata()))
+        .filter(|(name, _)| name.ends_with(".unit"))
+        .map(|(name, m)| (name, m.unwrap().modified().unwrap()))
+        .collect();
+    all.sort();
+    all
+}
+
+/// A package whose files can be edited (here a path dependency) is never in the unit: it is
+/// checked with the program over std's unit, which an edit of it leaves as it is.
+#[test]
+fn a_package_that_can_be_edited_is_checked_with_the_program_over_std_s_unit() {
+    let stored = |make| How::Units {
+        packages: "1",
+        make,
+    };
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(dir, "a", "n + 1", APP);
+    let first = same(dir, stored(true));
+    assert_eq!((first.ok, first.loaded), (true, 0), "{}", first.said);
+    let made = units(dir);
+    assert_eq!(made.len(), 1, "{made:?}");
+
+    write(dir, "a", "n + 2", APP);
+    let edited = same(dir, stored(false));
+    assert_eq!(edited.loaded, 1, "{}", edited.said);
+    assert_eq!(edited.out, "a3 2 13\n");
+    // An error in it is reported as in a whole check.
+    write(dir, "a", "n.nothing", APP);
+    let refused = same(dir, stored(false));
+    assert!(!refused.ok && refused.loaded == 1, "{}", refused.said);
+    assert!(refused.err.contains("helper.velt"), "{}", refused.err);
+    assert_eq!(units(dir), made);
+}
+
+/// No check waits for the unit with the packages to be made: until it is there they are checked
+/// with the program over std's unit, and nothing is written.
+#[test]
+fn a_check_without_the_packages_unit_on_disk_goes_on_with_std_s() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(dir, "a", "n + 1", APP);
+    let std_alone = How::Units {
+        packages: "0",
+        make: true,
+    };
+    assert!(same(dir, std_alone).ok);
+    let made = units(dir);
+    let waits_not = How::Units {
+        packages: "all",
+        make: false,
+    };
+    let ran = same(dir, waits_not);
+    assert_eq!((ran.ok, ran.loaded), (true, 1), "{}", ran.said);
+    let said = "no unit on disk with the program's packages: checked over std's unit";
+    assert!(ran.said.contains(said), "{}", ran.said);
+    assert_eq!(units(dir), made);
+}
+
+/// The programs of `units_packages_programs/` over the package `lib.velt` there, each asking the
+/// package's code for something only the whole program knows, with why its packages are checked
+/// with it instead of in std's unit (`units::fit`). Those without a reason change nothing there.
+const PROGRAMS: &[(&str, Option<&str>)] = &[
+    ("anyf", Some("makes an `any` of a function that throws")),
+    ("del", Some("deletes a property")),
+    ("ext", None),
+    ("freeze", Some("freezes a type")),
+    ("genthrow", None),
+    ("getset", Some("has a literal with accessors as data")),
+    ("overrides", Some("overrides a method of one")),
+    ("proxies", Some("makes proxies")),
+    ("shape", None),
+    ("sink", None),
+    ("stores_async", STORES),
+    ("stores_caught", STORES),
+    ("stores_clean", None),
+    ("stores_field", STORES),
+    ("stores_gen", STORES),
+    ("stores_generic", STORES),
+    ("stores_iface", None),
+    ("stores_map", STORES),
+    ("stores_narrow", STORES),
+    ("stores_stored", STORES),
+    ("stores_sync", STORES),
+    ("stores_wait", STORES),
+    ("task", None),
+];
+
+const STORES: Option<&str> = Some("stores what throws in a function type of one");
+
+/// Runs the programs of `folder` whole and by units: the same output, errors and exit, and the
+/// packages left out of the unit for the reason expected alone.
+fn check_programs(folder: &str, programs: &[(&str, Option<&str>)]) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
+    let files = (std::fs::read_dir(&from).unwrap())
+        .filter(|e| e.as_ref().unwrap().path().is_file())
+        .count();
+    assert_eq!(files, programs.len() + 1, "a program without its reason");
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(dir, "a", "n", "");
+    std::fs::copy(from.join("lib.velt"), dir.join("lib/src/lib.velt")).unwrap();
+    for (name, why) in programs {
+        let program = from.join(format!("{name}.velt"));
+        std::fs::copy(program, dir.join("app/main.velt")).unwrap();
+        let ran = same(dir, ALL);
+        assert!(!ran.out.is_empty() || !ran.ok, "{name}: {}", ran.said);
+        let left_out: Vec<&str> = (ran.said.lines())
+            .filter_map(|l| l.split_once("are checked with the program: it "))
+            .map(|(_, why)| why)
+            .collect();
+        assert_eq!(left_out, Vec::from_iter(*why), "{name}: {}", ran.said);
+    }
+}
+
+#[test]
+fn what_a_program_changes_for_a_package_is_as_in_a_whole_check() {
+    check_programs("tests/units_packages_programs", PROGRAMS);
+}
+
+/// A package that writes to a record, which an object of the program refuses.
+#[test]
+fn an_object_that_refuses_a_package_s_write_does_by_units_too() {
+    let why = Some("has records that refuse a write");
+    check_programs("tests/units_packages_programs/records", &[("rec", why)]);
 }
