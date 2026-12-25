@@ -85,8 +85,10 @@ fn a_function_value_given_on_is_taken_over_without_a_promise_in_the_program() {
     let l = common::programs::load_src(include_str!(
         "../../../tests/golden/lang/kept_fn_passed_on.velt"
     ));
-    let mut opts = velt_sema::CheckOptions::default();
-    opts.check_only = true;
+    let opts = velt_sema::CheckOptions {
+        check_only: true,
+        ..Default::default()
+    };
     let (_, d) = velt_sema::check_with(&l.modules, l.root, opts);
     assert!(!d.iter().any(|d| d.is_error()), "{}", l.render(&d));
 }
