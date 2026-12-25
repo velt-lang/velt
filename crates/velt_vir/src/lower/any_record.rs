@@ -477,6 +477,18 @@ impl FnLower<'_, '_> {
         Some((v, plain))
     }
 
+    /// [`Self::record_get_ready`] of the record type `ty`, where nothing else answers a read: no
+    /// property defined on a record ([`Self::record_defined`]). `None` for another type.
+    pub(super) fn record_get_direct(&mut self, ty: TyId) -> Option<Ready> {
+        self.prelude_record(ty)?;
+        let hook =
+            &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
+        if self.cx.std_hook_if_loaded(&hook.qualified()).is_some() {
+            return None;
+        }
+        self.record_get_ready(ty)
+    }
+
     /// The record type `ty`'s `[RECORD_GET]`, ready to call from glue, when its keys are strings.
     fn record_get_ready(&mut self, ty: TyId) -> Option<Ready> {
         let (k, _) = self

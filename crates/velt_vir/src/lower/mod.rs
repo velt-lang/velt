@@ -103,6 +103,7 @@ mod field_absent;
 mod frozen_mark;
 mod kept;
 mod passes;
+mod view_record;
 pub use boxing::CountedSeed;
 pub use kept::{Delta, KeptLowering, Refused};
 use passes::lower_program_kept;

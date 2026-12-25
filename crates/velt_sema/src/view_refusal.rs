@@ -266,8 +266,9 @@ impl Ctx<'_> {
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
         // A spread lists the type's fields, where Node lists the object's own keys.
         let record = self.view_record(from);
+        let array = self.is_list(from);
         let more = record.is_some()
-            || self.is_list(from)
+            || array
             || (self.view_fields(from))
                 .is_some_and(|fs| fs.iter().any(|f| !names.contains(&f.0.as_str())));
         if more && self.spread_at(to) {

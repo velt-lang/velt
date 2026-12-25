@@ -146,6 +146,9 @@ impl Casts<'_, '_> {
         let Some(w) = self.calls.iter().find(|w| w.at == at) else {
             return false;
         };
+        if self.defines {
+            return false;
+        }
         if self.before_shared(w) {
             return true;
         }
@@ -159,7 +162,7 @@ impl Casts<'_, '_> {
         // the initializers of its constants.
         let once = |f: DefId| {
             f == CONSTANTS
-                || matches!(&cx.info[f.0 as usize], DefInfo::Fn(i) if {
+                || matches!(cx.info.get(f.0 as usize), Some(DefInfo::Fn(i)) if {
                     let name = i.name.rsplit("::").next().unwrap_or("");
                     let made = i.name_span.lo == i.name_span.hi;
                     made && ["main", velt_syntax::SCRIPT_MAIN].contains(&name)
@@ -192,9 +195,7 @@ impl Casts<'_, '_> {
             E::Call { args, .. } => {
                 // The record whose entry is read or written.
                 let of = args.first().filter(|a| self.cx.view_record(a.ty).is_some());
-                let std = matches!(&e.kind, E::Call { callee: Callee::Def(d, _), .. }
-                    if std_def(self.cx, *d));
-                if let Some(a) = of.filter(|_| std) {
+                if let Some(a) = of.filter(|_| self.entry_method(e)) {
                     self.receivers.insert((self.f, a.span));
                 }
                 return;
@@ -214,6 +215,44 @@ impl Casts<'_, '_> {
         if record && !self.receivers.contains(&(self.f, e.span)) {
             self.shared.push((var, self.f, e.span));
         }
+    }
+
+    /// The method of `Record` `e` calls.
+    fn record_method<'e>(&'e self, e: &Expr) -> Option<&'e str> {
+        let E::Call {
+            callee: Callee::Def(d, _),
+            ..
+        } = &e.kind
+        else {
+            return None;
+        };
+        let Some(DefInfo::Fn(i)) = self.cx.info.get(d.0 as usize) else {
+            return None;
+        };
+        let (class, method) = i.name.rsplit_once('.')?;
+        (std_def(self.cx, *d) && class.ends_with("::Record")).then_some(method)
+    }
+
+    /// Is `e` a read, a write or a delete of an entry of a record? What another function of std's is
+    /// given may hold it.
+    fn entry_method(&self, e: &Expr) -> bool {
+        self.record_method(e).is_some_and(|m| {
+            [
+                velt_common::std_key!(record_get),
+                velt_common::std_key!(record_at),
+                velt_common::std_key!(record_set),
+                velt_common::std_key!(record_delete),
+            ]
+            .contains(&m)
+        })
+    }
+
+    /// Notes a call that defines a property on a record: its reads and writes may run code of the
+    /// program then (`defines`).
+    pub(super) fn note_defined(&mut self, e: &Expr) {
+        self.defines |= self
+            .record_method(e)
+            .is_some_and(|m| m.contains("recordDefine"));
     }
 
     /// May code of the program run in the call `callee(args)`: any but of std's functions on

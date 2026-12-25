@@ -64,6 +64,8 @@ struct Casts<'a, 'm> {
     receivers: FxHashSet<(DefId, Span)>,
     /// What each function returns.
     returned: FxHashMap<DefId, Vec<Source>>,
+    /// The program defines a property on a record.
+    defines: bool,
     /// A record is held as an `any` that is no part of a cast: a write through `any` may reach it.
     held: bool,
     /// The types of the objects whose fields the program writes.
@@ -317,6 +319,7 @@ impl Visit for Casts<'_, '_> {
 
     fn expr(&mut self, e: &Expr) {
         self.note_shared(e);
+        self.note_defined(e);
         match &e.kind {
             E::Await(_) | E::Closure(_) => {
                 self.busy.insert(self.f);
@@ -570,6 +573,7 @@ impl Ctx<'_> {
             shared: vec![],
             receivers: FxHashSet::default(),
             returned: FxHashMap::default(),
+            defines: false,
             held: false,
             wrote: vec![],
             made: vec![],
