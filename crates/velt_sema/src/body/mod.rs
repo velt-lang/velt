@@ -54,6 +54,7 @@ pub(crate) mod closure_group;
 mod comma;
 mod const_borrow;
 mod consume;
+mod copied_locals;
 mod ctor;
 mod ctor_first_write;
 pub(crate) use ctor_first_write::first_writes as ctor_first_writes;
