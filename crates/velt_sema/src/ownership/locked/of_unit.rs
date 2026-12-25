@@ -32,6 +32,13 @@ pub(crate) struct Settled {
     /// The functions of the unit the body runs or gives as a value.
     pub(super) runs: Vec<DefId>,
     /// The classes a subclass with a shared value of its own would change it through.
+    ///
+    /// No test shows a program where this counts, as none is known. Of the 1,075 summaries of std's
+    /// that ask about a class, 28 come out otherwise when it holds a shared value: JSON's writers
+    /// (`StringBuilder`), the URL parser's and a generator's `throw`. The first are internal to
+    /// std, whose functions that call them come out the same either way in every program tried,
+    /// and `Generator` can't be extended. A public one that joins them would make a wrong answer
+    /// without this.
     pub(super) classes: Vec<DefId>,
 }
 
