@@ -81,6 +81,28 @@ fn a_second_debug_build_lowers_the_program_once() {
     assert_eq!(run(dir, SHARED), ("1 1\n".into(), 1));
 }
 
+/// Nothing of it is counted, and nothing observes its `await` steps: a first build finds that in a
+/// second pass.
+#[test]
+fn a_program_that_counts_nothing_starts_without_its_await_steps() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let src = "async function main(): Promise<void> {
+  await sleep(1);
+  console.log(\"done\");
+}\n";
+    assert_eq!(run(dir, src), ("done\n".into(), 2));
+    assert_eq!(run(dir, src), ("done\n".into(), 1));
+    // An edit that observes them: the program is lowered with the steps.
+    let seen = src.replace(
+        "await sleep(1);",
+        "Promise.resolve().then(() => console.log(1)); await null;",
+    );
+    let first = run(test_dir::TestDir::new().path(), &seen).0;
+    assert_eq!(run(dir, &seen).0, first);
+    assert_eq!(run(dir, src).0, "done\n");
+}
+
 #[test]
 fn a_damaged_entry_costs_a_pass_and_is_replaced() {
     let dir = test_dir::TestDir::new();
