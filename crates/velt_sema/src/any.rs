@@ -385,6 +385,7 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                 // `Error`'s `message` accessor and its overrides (`crate::error_message`): no
                 // program can name the key, and `message` through `any` calls the hook.
                 .filter(|(k, _)| k.as_str() != crate::error_message::KEY)
+                .filter(|(_, m)| !crate::names_cause::unwritable(cx, m.def))
                 .map(|(k, m)| (k.clone(), m.def))
                 .collect();
             own.sort();
