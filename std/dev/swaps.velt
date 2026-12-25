@@ -36,11 +36,14 @@ export function swaps(): number {
 }
 
 /**
- * Has `velt dev` call `wake` after each swap, once `swaps()` counts it: for a program that sleeps
- * until something happens, which draws again only when it is woken. `wake` runs on a thread of
- * `velt dev`'s, so it is a function that captures nothing and reads no module state (a
- * `CFunction`): it wakes the program's own loop (posts an event, say), which then reads `swaps()`.
- * `velt dev` waits for it, so it must not wait for anything itself.
+ * Has `velt dev` call `wake` after each swap, once every function of the swap is in place and
+ * `swaps()` counts it: for a program that sleeps until something happens, which draws again only
+ * when it is woken. What it draws from then on is drawn by the new functions.
+ *
+ * `wake` runs on a thread of `velt dev`'s, so it is a function that captures nothing and reads no
+ * module state (a `CFunction`): it wakes the program's own loop (posts an event, say), which then
+ * reads `swaps()`. It may call C functions (`declare c`), the program's own and a package's, that
+ * any thread may call. `velt dev` waits for it, so it must not wait for anything itself.
  *
  * A program and its libraries can each add functions: they are called one after the other, in the
  * order they were added. The function `onSwap` returns takes `wake` off again. One added or taken
