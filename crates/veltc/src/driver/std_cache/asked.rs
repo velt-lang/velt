@@ -11,11 +11,12 @@
 //! compiled: it looks at a function's callers and callees too, which no question covers.
 //! For a compiler built with debug assertions or with the cargo feature `asked`; any other refuses.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
 use velt_vir::fingerprint::{fingerprint, Canon, Mode};
-use velt_vir::{vir, AskedProgram};
+use velt_vir::{vir, AskedProgram, FnAsked};
 
 use super::key;
 
@@ -23,7 +24,10 @@ pub(in crate::driver) fn wanted() -> bool {
     velt_vir::RECORDS_ASKED && std::env::var_os("VELT_ASKED").is_some()
 }
 
-pub(in crate::driver) fn write(program: &vir::Program, asked: AskedProgram) -> Result<(), String> {
+pub(in crate::driver) fn write(
+    program: &vir::Program,
+    mut asked: AskedProgram,
+) -> Result<(), String> {
     let Some(dir) = std::env::var_os("VELT_ASKED") else {
         return Ok(());
     };
@@ -46,7 +50,9 @@ pub(in crate::driver) fn write(program: &vir::Program, asked: AskedProgram) -> R
     // A table that is one per program is meant by what it is, not by what it holds here.
     let mut meant = program.clone();
     if std::env::var_os("VELT_ASKED_OPTIMIZED").is_some() {
-        velt_opt::optimize(&mut meant, velt_opt::OptLevel::None);
+        let mut timings = velt_opt::PassTimings::new();
+        let inlined = velt_opt::optimize_debug_noting(&mut meant, &mut timings);
+        hand_on(&mut asked.functions, &inlined);
     }
     for (i, role) in &asked.statics {
         if let Some(s) = meant.statics.get_mut(*i as usize) {
@@ -57,7 +63,7 @@ pub(in crate::driver) fn write(program: &vir::Program, asked: AskedProgram) -> R
     meant.aggs.iter_mut().for_each(|a| a.name.clear());
     let program = &meant;
     let canon = Canon::new(program, Mode::Link);
-    let by: std::collections::HashMap<&str, &vir::Function> = (program.funcs.iter())
+    let by: HashMap<&str, &vir::Function> = (program.funcs.iter())
         .map(|f| (f.symbol.as_str(), f))
         .collect();
     let mut lines = String::new();
@@ -84,4 +90,44 @@ pub(in crate::driver) fn write(program: &vir::Program, asked: AskedProgram) -> R
         Err(_) => format!("{:032x}.asked", fingerprint(&lines)),
     };
     std::fs::write(dir.join(name), lines).map_err(said)
+}
+
+/// A caller's code depends on what each function inlined into it asked, and on what those had
+/// inlined: their questions are the caller's too, after its own, and one that is never kept makes
+/// the caller so.
+fn hand_on(functions: &mut [FnAsked], inlined: &[(String, Vec<String>)]) {
+    let at: HashMap<String, usize> = (functions.iter().enumerate())
+        .map(|(i, f)| (f.symbol.clone(), i))
+        .collect();
+    let mut into: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (caller, callees) in inlined {
+        let Some(&caller) = at.get(caller) else {
+            continue;
+        };
+        let callees = callees.iter().filter_map(|c| at.get(c).copied());
+        into.entry(caller).or_default().extend(callees);
+    }
+    let own: Vec<_> = functions.iter().map(|f| f.own.clone()).collect();
+    let questions: Vec<_> = functions.iter().map(|f| f.questions.clone()).collect();
+    for &caller in into.keys() {
+        let (mut seen, mut work) = (HashSet::from([caller]), into[&caller].clone());
+        // In the order they were inlined.
+        work.reverse();
+        let mut has: HashSet<String> = questions[caller].iter().cloned().collect();
+        while let Some(f) = work.pop() {
+            if !seen.insert(f) {
+                continue;
+            }
+            work.extend(into.get(&f).into_iter().flatten().rev());
+            let into = &mut functions[caller];
+            if let (None, Some(why)) = (&into.own, &own[f]) {
+                into.own = Some(format!("one inlined is never kept: {why}"));
+            }
+            for q in &questions[f] {
+                if has.insert(q.clone()) {
+                    into.questions.push(q.clone());
+                }
+            }
+        }
+    }
 }
