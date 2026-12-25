@@ -1,0 +1,62 @@
+0
+text | ThrownValue | text
+true false
+1
+ | ThrownValue | 
+true true
+2
+7 | ThrownValue | 7
+true false
+3
+null | ThrownValue | null
+true false
+4
+undefined | ThrownValue | undefined
+true false
+5
+10 | ThrownValue | 10
+true false
+6
+Symbol(s) | ThrownValue | Symbol(s)
+true false
+7
+true false
+8
+P! | ThrownValue | P!
+true false
+9
+asked
+from getter | ThrownValue | [object Object]
+asked
+asked
+true false
+10
+1,2 | ThrownValue | 1,2
+true false
+11
+a function | ThrownValue | a function
+true false
+12
+a function | ThrownValue | a function
+true false
+13
+0,0 | ThrownValue | 0,0
+true false
+14
+http://a/b | ThrownValue | http://a/b
+true false
+15
+a value without a text | ThrownValue | a value without a text
+true false
+16
+m | N | [object Object]
+true false
+17
+[object Object] | ThrownValue | [object Object]
+true false
+18
+own | ThrownValue | own
+true false
+19
+[object Map] | ThrownValue | [object Map]
+true false

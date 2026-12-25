@@ -1,0 +1,33 @@
+// A `Proxy` around an error, thrown and caught: its traps answer for it (#7066).
+class Failure extends Error {
+  code = 41;
+}
+
+const p: any = new Proxy(new Failure("m"), {});
+try {
+  throw p;
+} catch (e) {
+  console.log(e.message, e.name);
+}
+try {
+  throw p;
+} catch (e: unknown) {
+  if (e instanceof Failure) {
+    console.log("caught", e.code, e.message, e === p);
+  }
+}
+const q: any = new Proxy(new Error("m"), {
+  get(t: any, k: any) {
+    return k === "message" ? "trapped" : t[k];
+  },
+});
+try {
+  throw q;
+} catch (e) {
+  console.log(e.message);
+}
+try {
+  throw q;
+} catch (e: any) {
+  console.log(e.message);
+}

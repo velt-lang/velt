@@ -7,7 +7,7 @@
 import { anyString } from "velt/lang/hooks/any_text";
 import { ERROR_NAME } from "velt/lang/hooks/error";
 import { INSPECT } from "velt/lang/hooks/keys";
-import { anyProxyTarget, noteStdUse, stdUsed } from "velt/lang/intrinsics";
+import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
 
 /** What everything that throws throws. */
 export type Thrown = Error;
@@ -91,12 +91,9 @@ function ownText(value: any, key: string): string | null {
   }
 }
 
-/**
- * The error that `throw value` throws: `value` when it is one. A `Proxy` around an error is carried
- * as any other value: it has no class of its own for a `catch` to test, and its traps answer for it.
- */
+/** The error that `throw value` throws: `value` when it is one. */
 export function thrownError(value: any): Thrown {
-  if (value instanceof Error && anyProxyTarget(value) === value) {
+  if (value instanceof Error) {
     return value;
   }
   noteStdUse("thrownValue");
