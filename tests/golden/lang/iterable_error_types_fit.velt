@@ -1,5 +1,5 @@
 // A generator method that throws nothing may give an `Iterator<i64>` where the interface is
-// implemented with an error type (#6614).
+// implemented by a method that throws (#6614).
 class Read extends Error {
   constructor(msg: string) {
     super(msg);

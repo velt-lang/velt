@@ -84,7 +84,7 @@ function throwing(f: File) {
   }
 }
 
-function count<E>(xs: Iterable<string>): i64 throws E {
+function count(xs: Iterable<string>): i64 {
   let n = 0;
   for (const _ of xs) {
     n += 1;

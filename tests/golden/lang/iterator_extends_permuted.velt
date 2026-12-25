@@ -1,7 +1,7 @@
 // check: no leaks
 // An interface extending `Iterator` / `Iterable` with its type parameters in another order:
-// what `next()` throws is `Iterator`'s `E`, which is `Swapped`'s `X`. Calls through the
-// interface value, through a bound and through `for...of` all see the right error type. So
+// calls through the interface value, through a bound and through `for...of` all pass on what
+// `next()` throws. So
 // does a call through `Pull.next`, an unrelated interface without a `throws` clause that
 // `Lines.next` implements too.
 class Read extends Error {

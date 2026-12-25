@@ -1,5 +1,5 @@
 // check: no leaks
-// Generator methods implementing `Iterable<T, E>` / `AsyncIterable<T, E>` with an error type:
+// Generator methods implementing `Iterable<T>` / `AsyncIterable<T>` that throw:
 // each class keeps its own `E`, calls through the interface see the value's `E`.
 class Oops extends Error {
   constructor(m: string) {

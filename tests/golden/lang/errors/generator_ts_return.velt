@@ -1,8 +1,8 @@
-// TypeScript's `TReturn` in a protocol type: a second type argument that is no error type can
-// only be TypeScript's return type (Velt's second argument is the error type), and a third
-// argument makes the second one `TReturn`. Errors are located at the annotation, never in the
-// prelude; `void` as an error type is reported where it is written. `return(): void` does not
-// implement `Iterator.return()`.
+// The second type argument of a generator's or an iterator's type is TypeScript's `TReturn`. A type
+// that says more than "nothing" isn't kept yet, and an error is not named there. Errors are located
+// at the annotation, never in the prelude; `void` in a `throws` clause is reported where it is
+// written. `return(): void` does not implement `Iterator.return()`.
+//
 class User {
   name: string = "";
 }

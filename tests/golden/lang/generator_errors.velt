@@ -1,6 +1,6 @@
 // check: no leaks
 // Errors thrown by a generator's body come out of `next()` (and out of `for...of` over it),
-// typed: `Generator<T, E>` throws `E`, inferred from the body or written. The call that
+// with a `throws` clause or without one. The call that
 // creates the generator never throws. After an error the generator is done.
 class ParseError extends Error {
   line: i64;

@@ -1,7 +1,7 @@
 // check: no leaks
 // A generator `[Symbol.iterator]` / `[Symbol.asyncIterator]` method in an `extend` block makes
-// the type an `Iterable` (`AsyncIterable`), whether its result is written `Generator<T, E>` or
-// `Iterator<T, E>` (#424): it converts to the interface and satisfies an `Iterable<T>` bound.
+// the type an `Iterable` (`AsyncIterable`), whether its result is written `Generator<T>` or
+// `Iterator<T>` (#424): it converts to the interface and satisfies an `Iterable<T>` bound.
 type Trio = { a: i64; b: i64; c: i64 };
 
 extend Trio {

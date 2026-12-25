@@ -1,6 +1,6 @@
 // check: no leaks
-// An async generator's errors are typed: `AsyncGenerator<T, E>` (inferred from the body when
-// not written, awaited calls included) rejects `next()` with `E`, and a `for await` over it
+// What an async generator's body throws, awaited calls included, rejects `next()`, with a `throws`
+// clause or without one, and a `for await` over it
 // rethrows it, before or after the body's first `await`. A generator that threw is finished.
 class Oops extends Error {}
 

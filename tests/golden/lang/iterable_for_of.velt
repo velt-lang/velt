@@ -1,6 +1,6 @@
 // check: no leaks
 // `for...of` over user iterables: a class implementing `Iterable<T>` through a separate iterator
-// class, iterated twice, nested, through an `Iterable<T, E>` value in a generic function, and
+// class, iterated twice, nested, through an `Iterable<T>` value in a generic function, and
 // through a class whose `[Symbol.iterator]()` returns its concrete iterator class. Destructuring
 // and `let` bindings work as over arrays.
 class RangeIter implements Iterator<i64> {
@@ -77,7 +77,7 @@ class Inventory {
   }
 }
 
-function sum<E>(xs: Iterable<i64>): i64 throws E {
+function sum(xs: Iterable<i64>): i64 {
   let total = 0;
   for (const x of xs) {
     total += x;
