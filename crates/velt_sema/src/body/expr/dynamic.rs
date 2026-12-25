@@ -536,7 +536,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         self.note_cast_fault();
-        self.note_any_as_param(exp);
+        self.note_any_as_param(&h, exp);
         // A union on the way that no test tells apart, where every value would throw
         // (any_nested_unions.rs).
         self.note_nested_unions(exp, span);

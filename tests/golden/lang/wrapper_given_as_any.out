@@ -24,3 +24,4 @@ names 2
 names caught RangeError: as any
 before chain
 true 5 2
+true 3

@@ -149,3 +149,12 @@ function same<T extends AnyFn>(f: T): T {
 }
 
 console.log(same(inc) === inc, same(inc)(4), seen.length);
+
+// `x!` of a `T` makes no wrapper of it.
+function taken<T>(f: T): T {
+  const m = new Map([[1, f]]);
+  const r = m.get(1);
+  return r!;
+}
+
+console.log(taken(inc) === inc, taken(3));

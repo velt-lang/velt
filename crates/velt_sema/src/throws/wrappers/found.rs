@@ -20,7 +20,7 @@ use velt_common::Span;
 
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::{DefId, TyId};
+use crate::hir::{self, DefId, TyId};
 use crate::types;
 
 /// What stands for the parameter of a function that isn't known: a call through a value.
@@ -116,9 +116,17 @@ impl Ctx<'_> {
 }
 
 impl FnCx<'_, '_> {
-    /// The body checked converts an `any` to type `t`.
-    pub(crate) fn note_any_as_param(&mut self, t: TyId) {
-        self.note_given_back(None, t);
+    /// The body checked converts `h`, an `any`, to type `t`. Not a wrapper: a value that was no
+    /// function before it was made an `any` here, as a `T` itself or the `null` of `x!`.
+    pub(crate) fn note_any_as_param(&mut self, h: &hir::Expr, t: TyId) {
+        let holds = match &h.kind {
+            hir::ExprKind::ToDyn { expr, .. } => self.cx.holds_fn(expr.ty),
+            hir::ExprKind::Lit(_) => false,
+            _ => true,
+        };
+        if holds {
+            self.note_given_back(None, t);
+        }
     }
 
     /// The body checked gives type `t` to a type parameter in the type of the parameter whose
