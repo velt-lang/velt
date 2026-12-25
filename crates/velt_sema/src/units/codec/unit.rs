@@ -521,6 +521,7 @@ pub(crate) unsafe fn decode_unit<'m>(
     if !done {
         return None;
     }
+    crate::any::give_one_error(&mut cx);
     cx.freeze_defs();
     Some(cx)
 }

@@ -93,11 +93,19 @@ pub(crate) fn add_impl(cx: &mut Ctx) {
         held_text: false,
         concat: false,
     });
+    give_one_error(cx);
+    if crate::throws::common::common().types {
+        // What a call through a value throws is boxed as one.
+        cx.any_impl();
+    }
+}
+
+/// With one error type for all, the types made from now on have it (`TyTable::one_error`): once the
+/// prelude is declared, or read back with std's unit, whose types have it already.
+pub(crate) fn give_one_error(cx: &mut Ctx) {
     if crate::throws::common::common().types {
         cx.ty.table.one_error = cx.common_error();
         cx.ty.table.iterators = cx.iterator_defs();
-        // What a call through a value throws is boxed as one.
-        cx.any_impl();
     }
 }
 
