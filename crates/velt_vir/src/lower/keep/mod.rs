@@ -18,6 +18,7 @@ mod names_tests;
 mod places;
 mod statics;
 mod take;
+mod unfit;
 mod unsay;
 mod versions;
 mod works;

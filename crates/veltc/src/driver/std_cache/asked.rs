@@ -51,8 +51,16 @@ pub(in crate::driver) fn write(
     let mut meant = program.clone();
     if std::env::var_os("VELT_ASKED_OPTIMIZED").is_some() {
         let mut timings = velt_opt::PassTimings::new();
+        let passed = velt_opt::Passed::by(&meant);
+        // What callers pass a function is a question too, which lowering doesn't ask.
+        for f in &mut asked.functions {
+            let said = passed.said(&f.symbol);
+            if !said.is_empty() {
+                f.questions.push(format!("passed {said:?}"));
+            }
+        }
         let inlined =
-            velt_opt::optimize_debug_noting(&mut meant, &Default::default(), &mut timings);
+            velt_opt::optimize_debug_noting(&mut meant, &Default::default(), passed, &mut timings);
         hand_on(&mut asked.functions, &inlined);
     }
     for (i, role) in &asked.statics {

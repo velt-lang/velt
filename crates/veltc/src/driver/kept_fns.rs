@@ -297,7 +297,7 @@ pub(super) fn lowered(
 pub(super) fn optimize(
     sess: &mut Session,
     program: &mut vir::Program,
-    passes: &mut velt_opt::PassTimings,
+    times: &mut velt_opt::PassTimings,
 ) -> Result<bool, String> {
     let Some(l) = sess.kept_fns.as_mut().and_then(|b| b.lowered.as_mut()) else {
         return Ok(false);
@@ -310,8 +310,6 @@ pub(super) fn optimize(
         if extra.get(2).is_some_and(|t| !t.is_empty()) {
             calls.trivial.insert(symbol.clone());
         }
-        let passes = extra.get(3).map_or(vec![], |p| p.to_vec());
-        calls.passes.insert(symbol.clone(), passes);
         let of = of
             .calls
             .into_iter()
@@ -346,7 +344,8 @@ pub(super) fn optimize(
         }
     }
     drop((found, taken, named));
-    l.passes = kept_passed::before_optimizing(l, program, &calls)?;
+    let (passed, passes) = kept_passed::before_optimizing(l, program)?;
+    l.passes = passes;
     let inlined = velt_opt::debug_inlined(&program.funcs, &calls);
     l.trivial = (program.funcs.iter())
         .filter(|f| velt_opt::trivial_std(f))
@@ -356,7 +355,7 @@ pub(super) fn optimize(
         .filter(|(_, inlined)| *inlined)
         .map(|(f, _)| f.symbol.clone())
         .collect();
-    let into = velt_opt::optimize_debug_noting(program, &calls, passes);
+    let into = velt_opt::optimize_debug_noting(program, &calls, passed, times);
     let inlined: HashSet<&str> = (into.iter())
         .flat_map(|(_, callees)| callees.iter().map(String::as_str))
         .collect();

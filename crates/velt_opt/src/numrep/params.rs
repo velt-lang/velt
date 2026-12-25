@@ -16,7 +16,7 @@ pub(crate) type ParamFacts = FxHashMap<String, Vec<Option<Fact>>>;
 /// The parameter facts of `funcs`' internal functions whose every call passes constants.
 pub(crate) fn of(funcs: &[Function], statics: &[StaticData]) -> ParamFacts {
     let parts: Vec<Calls> = funcs.iter().map(calls_of).collect();
-    merge(funcs, statics, &parts)
+    merge(funcs, statics, parts.iter())
 }
 
 /// One function's part of [`of`]: the functions whose address it takes, and per function it
@@ -69,10 +69,10 @@ pub(crate) fn calls_of(f: &Function) -> Calls {
 }
 
 /// [`of`] from each function's [`calls_of`].
-pub(crate) fn merge<F: std::borrow::Borrow<Function>>(
+pub(crate) fn merge<'c, F: std::borrow::Borrow<Function>>(
     funcs: &[F],
     statics: &[StaticData],
-    parts: &[Calls],
+    parts: impl Iterator<Item = &'c Calls>,
 ) -> ParamFacts {
     let n = funcs.len();
     let mut taken = vec![false; n];
@@ -124,7 +124,7 @@ pub(crate) fn merge_rounded(
     statics: &[StaticData],
     parts: &[Calls],
 ) -> ParamFacts {
-    let mut out = merge(funcs, statics, parts);
+    let mut out = merge(funcs, statics, parts.iter());
     for f in funcs {
         if let Some(facts) = out.get_mut(&f.symbol) {
             for (fact, ty) in facts.iter_mut().zip(&f.params) {

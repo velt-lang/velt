@@ -162,6 +162,26 @@ function main() { console.log(first()); }
     );
 }
 
+/// Were a function taken that is passed something else than its code was made for, the build starts
+/// over without the store and says so.
+#[test]
+fn a_function_passed_something_else_is_not_let_through() {
+    const SRC: &str = "function sum(n: number): number { let s = 0; for (let i = 0; i < n; i++) { s += i; } return s; }
+function main() { console.log(sum(10)); }
+";
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    assert_eq!(run(dir, SRC).0, "45\n");
+    std::fs::write(dir.join("main.velt"), SRC.replace("sum(10)", "sum(3.5)")).unwrap();
+    let said = build_with(dir, &[("VELT_KEPT_SPOIL", "passed")]);
+    let why = "built without the functions kept from earlier builds: `_V3sum` is called with other constants";
+    assert!(said.contains(why), "{said}");
+    let ran = no_window::command(dir.join("checked.exe"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "6\n");
+}
+
 /// Builds `first`, then each of `then` from what the builds before it left: what each prints, and
 /// that each function kept is what compiling it anew gives.
 fn after_edits(first: (&str, &str), then: &[(&String, &str)]) {

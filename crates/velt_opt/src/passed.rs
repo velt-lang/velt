@@ -8,7 +8,7 @@
 //! kept code was made for ([`Passed::said`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_vir::vir::{Const, Function, Operand, StaticData, StaticId};
+use velt_vir::vir::{Const, Function, Operand, Program, StaticData, StaticId};
 
 use crate::numrep::fact::Fact;
 use crate::numrep::params::{self, Calls, ParamFacts};
@@ -19,27 +19,22 @@ pub struct Passed {
 }
 
 impl Passed {
-    /// Of the program of `funcs`, those of `kept` with what they pass by symbol: such a one's body
-    /// is a stand-in.
-    pub fn of(
-        funcs: &[&Function],
-        statics: &[StaticData],
-        kept: &FxHashMap<String, Vec<u8>>,
-    ) -> Passed {
-        let mut at: FxHashMap<&str, Vec<u32>> = FxHashMap::default();
-        if !kept.is_empty() {
-            for (i, f) in funcs.iter().enumerate() {
-                at.entry(f.symbol.as_str()).or_default().push(i as u32);
-            }
-        }
-        let parts: Vec<Calls> = (funcs.iter())
-            .map(|f| match kept.get(&f.symbol) {
-                Some(said) => read_calls(said, &at),
-                None => params::calls_of(f),
-            })
+    /// Of `program`, as it is before inlining, which leaves a caller's constants as they are.
+    pub fn by(program: &Program) -> Passed {
+        let funcs: Vec<&Function> = program.funcs.iter().collect();
+        Passed::of(&funcs, &program.statics, &KeptPasses::default())
+    }
+
+    /// Of the program of `funcs`, those of `kept` as said there: such a one's body is a stand-in.
+    pub fn of(funcs: &[&Function], statics: &[StaticData], kept: &KeptPasses) -> Passed {
+        let there = |i: usize| kept.calls.get(i).and_then(Option::as_ref);
+        let made: Vec<Calls> = (funcs.iter().enumerate())
+            .filter(|(i, _)| there(*i).is_none())
+            .map(|(_, f)| params::calls_of(f))
             .collect();
+        let parts = kept.calls.iter().flatten().chain(&made);
         Passed {
-            facts: params::merge(funcs, statics, &parts),
+            facts: params::merge(funcs, statics, parts),
         }
     }
 
@@ -51,6 +46,41 @@ impl Passed {
             put_facts(facts, &mut out);
         }
         out
+    }
+}
+
+/// What the kept functions of a program pass ([`passes`]), read.
+#[derive(Default)]
+pub struct KeptPasses {
+    /// By function; `None`: one with a body.
+    calls: Vec<Option<Calls>>,
+}
+
+impl KeptPasses {
+    /// `said`: what each of `funcs` that is kept passes.
+    pub fn read(funcs: &[&Function], said: &FxHashMap<&str, &[u8]>) -> KeptPasses {
+        if said.is_empty() {
+            return KeptPasses::default();
+        }
+        let mut at = Symbols::default();
+        at.one.reserve(funcs.len());
+        for (i, f) in funcs.iter().enumerate() {
+            if let Some(before) = at.one.insert(&f.symbol, i as u32) {
+                let all = at.several.entry(&f.symbol).or_insert_with(|| vec![before]);
+                all.push(i as u32);
+            }
+        }
+        let mut calls: Vec<(&Function, Option<Calls>)> = funcs.iter().map(|f| (*f, None)).collect();
+        crate::parallel::for_each(
+            &mut calls,
+            || (),
+            |(), (f, calls)| {
+                *calls = (said.get(f.symbol.as_str())).map(|said| read_calls(said, &at));
+            },
+        );
+        KeptPasses {
+            calls: calls.into_iter().map(|(_, calls)| calls).collect(),
+        }
     }
 }
 
@@ -178,20 +208,31 @@ impl<'b> Read<'b> {
     }
 }
 
-/// [`passes`] of a kept function, its functions by where they are in the program: `at`, by symbol. Of
-/// two of one symbol nobody can say which is called: nothing is known of either.
-fn read_calls(said: &[u8], at: &FxHashMap<&str, Vec<u32>>) -> Calls {
+/// Where the functions of a program are, by symbol.
+#[derive(Default)]
+struct Symbols<'f> {
+    one: FxHashMap<&'f str, u32>,
+    /// All of a symbol that more than one has.
+    several: FxHashMap<&'f str, Vec<u32>>,
+}
+
+/// [`passes`] of a kept function, its functions by where they are in the program. Of two of one
+/// symbol nobody can say which is called: nothing is known of either.
+fn read_calls(said: &[u8], at: &Symbols) -> Calls {
     let mut out = Calls::default();
     let mut r = Read(said);
-    let of = |symbol: &str| at.get(symbol).map_or(&[][..], |all| all.as_slice());
     for _ in 0..r.num().unwrap_or_default() {
         let Some(symbol) = r.text() else { break };
-        out.taken.extend(of(symbol));
+        match at.several.get(symbol) {
+            Some(all) => out.taken.extend(all),
+            None => out.taken.extend(at.one.get(symbol)),
+        }
     }
     while let Some((symbol, facts)) = r.call() {
-        match of(symbol) {
-            [one] => out.calls.push((*one, facts)),
-            several => out.taken.extend(several),
+        match (at.several.get(symbol), at.one.get(symbol)) {
+            (Some(all), _) => out.taken.extend(all),
+            (None, Some(one)) => out.calls.push((*one, facts)),
+            (None, None) => {}
         }
     }
     out

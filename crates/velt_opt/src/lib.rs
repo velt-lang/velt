@@ -196,7 +196,7 @@ pub use inline::helpers::trivial_std;
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
 pub use numrep::{Unnarrowed, Why as UnnarrowedWhy};
-pub use passed::{passes, Passed};
+pub use passed::{passes, KeptPasses, Passed};
 pub use timings::PassTimings;
 
 /// The `number` variables inside loops of the (optimized) `program` that stay doubles, with
@@ -323,7 +323,8 @@ pub fn optimize_served(
 fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings, served: Served) {
     match level {
         OptLevel::None => {
-            debug::optimize_debug(program, &KeptCalls::default(), t);
+            let passed = t.time("numrep", || Passed::by(program));
+            debug::optimize_debug(program, &KeptCalls::default(), passed, t);
         }
         OptLevel::Speed => {
             t.time("dead_funcs", || dead_funcs::run(program));
