@@ -1,0 +1,171 @@
+// check: no leaks
+// A destructuring assignment reads each part of its value when its turn comes, so a part read
+// after a write to the same object sees what was written, as in Node.
+type P = { a: number; b: number };
+type Deep = { a: number; r: { a: number; b: number }; s?: string };
+
+class Name {
+  constructor(public first: string, public last: string) {}
+}
+
+class Loud {
+  private n = 1;
+  constructor(readonly log: string[]) {}
+  get a(): number {
+    this.log.push("get a");
+    return this.n;
+  }
+  get b(): number {
+    this.log.push("get b");
+    return this.n * 10;
+  }
+  set a(v: number) {
+    this.log.push("set a");
+    this.n = v;
+  }
+}
+
+function at(log: string[], i: number): number {
+  log.push("at " + i);
+  return i;
+}
+
+function first<T>(xs: T[]): void {
+  [xs[1], xs[0]] = xs;
+}
+
+async function later(i: number): Promise<number> {
+  await Promise.resolve();
+  return i;
+}
+
+function fields(): void {
+  const o: P = { a: 1, b: 2 };
+  ({ a: o.b, b: o.a } = o);
+  console.log(o);
+
+  const p = new Name("solo", "?");
+  ({ first: p.last, last: p.first } = p);
+  console.log(p);
+
+  const q: P = { a: 3, b: 4 };
+  let seen = 0;
+  ({ a: q.b, b: seen } = q);
+  console.log(q, seen);
+  // Nothing is written to an object before the last read.
+  ({ a: seen, b: q.a } = q);
+  console.log(q, seen);
+
+  const other: P = { a: 0, b: 0 };
+  ({ a: other.b, b: other.a } = q);
+  console.log(other, q);
+}
+
+function elements(): void {
+  const xs = [1, 2, 3];
+  [xs[1], xs[2], xs[0]] = xs;
+  console.log(xs);
+  const ys = [1, 2, 3, 4];
+  [, ys[2], ys[3]] = ys;
+  console.log(ys);
+  const names = ["a", "b"];
+  first(names);
+  console.log(names);
+  const t: [number, string, number] = [1, "x", 3];
+  [t[2], , t[0]] = t;
+  console.log(t);
+  const objects: P[] = [
+    { a: 1, b: 1 },
+    { a: 2, b: 2 },
+  ];
+  first(objects);
+  console.log(objects, objects[0] === objects[1]);
+  const zs = [1, 2, 3];
+  let rest: number[] = [];
+  [zs[1], ...rest] = zs;
+  console.log(zs, rest);
+}
+
+function nested(): void {
+  const o: Deep = { a: 1, r: { a: 5, b: 6 } };
+  ({ a: o.r.a, r: { a: o.r.b, b: o.a } } = o);
+  console.log(o);
+  // Taken apart from a literal, whose parts are the objects written.
+  const p: P = { a: 1, b: 2 };
+  let n = 0;
+  [n, { a: p.b, b: p.a }] = [9, p];
+  console.log(n, p);
+  ({ v: { a: p.b, b: p.a }, w: n } = { v: p, w: 7 });
+  console.log(n, p);
+  p.a = 5;
+  ({ v: [p.a, p.b] } = { v: [p.b, p.a] });
+  console.log(n, p);
+  const xs = [1, 2];
+  [[xs[0], xs[1]], [n]] = [[xs[1], xs[0]], xs];
+  console.log(xs, n);
+}
+
+function defaults(): void {
+  const o: { a?: number; b?: number; c?: number } = { a: 1 };
+  ({ a: o.b, b: o.c = 5, c: o.a = 6 } = o);
+  console.log(o);
+  const s: Deep = { a: 1, r: { a: 2, b: 3 } };
+  ({ a: s.r.a, r: s.r = { a: 0, b: 0 }, s: s.s = `r${s.r.a}` } = s);
+  console.log(s);
+}
+
+function rests(): void {
+  const o: { a: number; b: number; c: number; r?: { b: number; c: number } } = { a: 1, b: 2, c: 3 };
+  let r: { b: number; c: number };
+  ({ a: o.b, r: o.r, ...r } = o);
+  console.log(o, r);
+}
+
+function order(): void {
+  const log: string[] = [];
+  const l = new Loud(log);
+  const xs = [0, 0];
+  ({ a: xs[0], b: xs[1] } = l);
+  console.log(xs, log.splice(0));
+  let n = 0;
+  ({ a: l.a, b: n } = l);
+  console.log(n, log.splice(0));
+  const ys = [1, 2, 3];
+  [ys[at(log, 1)], ys[at(log, 2)]] = ys;
+  console.log(ys, log);
+  // A generator is one iterator: it is read as before.
+  [ys[0], ys[1]] = new Set([8, 9]);
+  console.log(ys);
+}
+
+async function awaits(): Promise<void> {
+  const xs = [1, 2, 3];
+  [xs[await later(1)], xs[await later(2)]] = xs;
+  console.log(xs);
+  const o: P = { a: 1, b: 2 };
+  ({ a: o.b, b: o.a } = await Promise.resolve(o));
+  console.log(o);
+}
+
+function loops(): void {
+  const o: P = { a: 1, b: 2 };
+  const list: P[] = [o, { a: 5, b: 6 }];
+  for ({ a: o.b, b: o.a } of list) {
+    console.log(o);
+  }
+  const xs = [1, 2];
+  for ([xs[1], xs[0]] of [xs, [3, 4]]) {
+    console.log(xs);
+  }
+}
+
+async function main(): Promise<void> {
+  fields();
+  elements();
+  nested();
+  defaults();
+  rests();
+  order();
+  await awaits();
+  loops();
+}

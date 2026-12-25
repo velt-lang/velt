@@ -1,0 +1,22 @@
+// A handler that takes a new encoder from a captured `Encoding` for each request changes nothing
+// it captured: `encoder()`, called through the interface, gives a new value each time.
+import { serve } from "http-server";
+import { DeflateEncoding, Encoding, gunzip } from "velt/compress";
+
+async function main() {
+  const encodings: Encoding[] = [new DeflateEncoding("gzip")];
+  const server = await serve({ port: 0 }, async (req: Request) => {
+    const encoder = encodings[0].encoder();
+    const out = encoder.write([104, 105], 0, 2).concat(encoder.finish());
+    return Response.json(out);
+  });
+  const url = `http://127.0.0.1:${server.port}/`;
+  for (let i = 0; i < 2; i++) {
+    const res = await fetch(url);
+    const sent = JSON.parse<u8[]>(await res.text());
+    console.log(gunzip(sent).join());
+  }
+  await server.shutdown();
+}
+
+await main();
