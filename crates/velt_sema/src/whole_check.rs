@@ -313,6 +313,7 @@ fn check_renaming(
                   last: bool,
                   views: &union_views::Families| {
         timings::note_round();
+        crate::round_bodies::round(round);
         let from_std = match stage.get() {
             units::Stage::App => timings::pass("units: copy std", || {
                 match (std_bytes.borrow().as_ref(), &order) {
@@ -381,6 +382,7 @@ fn check_renaming(
         }
         let cx_root = cx.root;
         let entry = timings::pass(round, || analyze(&mut cx, cx_root, root_mod, opts));
+        crate::round_bodies::note(&cx, "end");
         global_this::drop_site_errors(&mut cx);
         if let Some(o) = &overloaded {
             overloads::report_misfits(&mut cx.diags, &o.sig_spans, &o.generic_sigs);

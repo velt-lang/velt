@@ -193,6 +193,7 @@ mod replaced_holders;
 mod resolve;
 mod resolve_typed_arrays;
 mod rest_tuples;
+mod round_bodies;
 mod rounds;
 mod script_locals;
 mod script_tdz;

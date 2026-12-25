@@ -103,6 +103,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
         return;
     }
     timings::pass("body::check_bodies", || body::check_bodies(cx));
+    crate::round_bodies::note(cx, "bodies");
 }
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
