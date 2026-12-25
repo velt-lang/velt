@@ -302,6 +302,7 @@ impl Ctx<'_> {
             // already: a report of it may be base's or theirs ([`note`]).
             if self.fn_sites.any_now.live && Some(m) == self.any_type() {
                 self.fn_sites.any_now.unclear = true;
+                self.fn_sites.any_now.unclear_report = true;
             }
             self.fn_sites.found.base_reported.insert(key);
             return false;
@@ -372,6 +373,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
         if cx.fn_sites.any_now.live {
             // What this check found rests on the types committed with the `any`.
             cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
+            cx.fn_sites.found.early_lasts = true;
             cx.fn_sites.grew = true;
             crate::timings::mark("mark: any_calls found early, wrongly");
         }
@@ -402,6 +404,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     // finding it after inference only, as before.
     if cx.fn_sites.any_now.unclear && !cx.fn_sites.is_last() {
         cx.fn_sites.found = super::FnTypeSeeds::without_early(&cx.fn_sites.seeds);
+        cx.fn_sites.found.early_lasts = cx.fn_sites.any_now.unclear_report;
         cx.fn_sites.grew = true;
         crate::timings::mark("mark: any_calls checked again (an unclear report)");
         return false;
