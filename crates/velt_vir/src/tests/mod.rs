@@ -77,6 +77,7 @@ mod static_address;
 mod statics_table;
 mod std_defs;
 pub(crate) mod std_src;
+mod table_marks;
 mod transfer_passes;
 mod transfer_sites;
 mod unknown_call_shares;

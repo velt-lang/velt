@@ -100,6 +100,9 @@ pub(super) struct Layouts {
     pub(super) value_wraps: FxHashMap<(DefId, Vec<TyId>), (AggId, u32)>,
     /// Vtable statics (glue/vtable.rs).
     pub(super) vtables: FxHashMap<super::VtableKey, crate::vir::StaticId>,
+    /// The `any` tables code has only compared an address with (`Cx::table_mark`): empty statics,
+    /// which become the tables where a value of the type is held as `any` after all.
+    pub(super) marks: FxHashMap<TyId, crate::vir::StaticId>,
     /// Instantiation tables of generic interface methods, per (impl, concrete type, slot), and
     /// the type argument lists of each slot (glue/generic_slots.rs).
     pub(super) slot_tables: FxHashMap<(u32, TyId, u32), crate::vir::StaticId>,
