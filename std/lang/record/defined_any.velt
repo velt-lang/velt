@@ -1,6 +1,6 @@
 // velt/lang/record (internal): a read, a write and a `delete` of a string key through `any` on a
 // record, in a program that can define properties on records (velt_vir `any_record.rs`,
-// `any_set.rs`, `any_delete.rs`): the accessor `Object.defineProperty` defined for the key, which the
+// `any_set.rs`, `any_delete.rs`, `any_has.rs`): the accessor `Object.defineProperty` defined for the key, which the
 // record's plain methods don't look for (`in` does: `[RECORD_IN_ANY]`). Loaded by
 // std/prelude/global/record_defined.velt.
 
@@ -11,6 +11,7 @@ import {
   RECORD_SET_KEYED,
   RECORD_SPREAD_TAKES,
 } from "velt/lang/hooks/keys";
+import { OWN_ASKED } from "velt/lang/hooks/record";
 import { cold, inline } from "velt/lang/intrinsics/decorators";
 import "velt/lang/record/spread_takes";
 import "velt/lang/record/symbols";
@@ -28,6 +29,17 @@ export function recordDefines<V>(r: Record<string, V>): bool {
 @cold
 export function recordDefinedGet<V>(r: Record<string, V>, key: string): any {
   return r[RECORD_GET_KEYED](key);
+}
+
+/**
+ * `key in r` of an `any` holding the record `r` where `key` is `OWN_ASKED` and a name: did
+ * `Object.defineProperty` define a property of that name, which isn't enumerable? (`Object.hasOwn` of
+ * a name every object inherits, velt/lang/hooks/any_object.)
+ */
+@cold
+export function recordDefinedOwn<V>(r: Record<string, V>, key: string): bool {
+  return key.startsWith(OWN_ASKED) &&
+    r[RECORD_ACCESSOR](key.slice(OWN_ASKED.length as i64)) != null;
 }
 
 /** `r.k = value` of an `any` holding the record `r`. */

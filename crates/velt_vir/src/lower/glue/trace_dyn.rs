@@ -4,9 +4,7 @@
 //!
 //! - **Classes with a vtable.** Each built class's table has its own trace glue in
 //!   `SLOT_TRACE` (`Glue::ObjTrace`, the walk of exactly its fields), put there in a program
-//!   with weak references or the cycle collector when the class refers to anything the walk visits.
-//!   Of a class the collector tracks the slot has the descriptor, whose first word is that glue, and
-//!   an object of it is visited with its own class's glue, which the collector knows it by. The glue of a
+//!   with weak references when the class refers to anything the walk visits. The glue of a
 //!   value of such a class, counted or not, dispatches on the object's table. A class table
 //!   never holds the slot's other use (a value struct's `BitsEq`, in interface tables only).
 //! - **Interface values.** An interface table has no free slot (a value struct's uses them),
@@ -20,8 +18,8 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::vtable::{VtableKey, SLOT_TRACE};
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, FnLower};
-use crate::vir::{self, BinOp, BlockId, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::lower::{unit, FnLower};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// Body of `Glue::ObjTrace`: the fields of an object of exactly the class `ty`.
@@ -42,7 +40,8 @@ impl FnLower<'_, '_> {
         if !self.cx.object_refers(ty) {
             return;
         }
-        let f = self.table_trace(obj.clone(), ty);
+        let vt = self.obj_vtable(obj.clone(), ty);
+        let f = self.dispatch(vt, SLOT_TRACE);
         let done = self.new_block();
         let nn = self.non_null(f.clone());
         self.when(nn, done);
@@ -54,65 +53,6 @@ impl FnLower<'_, '_> {
         self.call_entry(f, args, vec![Ty::Ptr; 3], Ty::Unit);
         self.goto(done);
         self.switch_to(done);
-    }
-
-    /// The trace glue the table of the object `obj` (non-null) of a class `ty` with a vtable has for
-    /// its own class; null: none.
-    fn table_trace(&mut self, obj: Operand, ty: TyId) -> Operand {
-        let vt = self.obj_vtable(obj, ty);
-        let f = self.dispatch(vt, SLOT_TRACE);
-        match self.cx.tracked_class(ty) {
-            true => self.first_word(f),
-            false => f,
-        }
-    }
-
-    fn first_word(&mut self, at: Operand) -> Operand {
-        let first = proj(&self.operand_place(at, Ty::Ptr), Proj::Deref(Ty::Ptr));
-        self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(first)))
-    }
-
-    /// The object `data` a dynamic value holds, whose `any` table's weak word is `word`: one of a
-    /// tracked class with a table (`WeakSlot::Table`) is visited with its own class's glue, then on
-    /// at `done`; any other falls through. Every object of such a class starts with its table.
-    pub(in crate::lower) fn visit_by_table(
-        &mut self,
-        word: Operand,
-        data: Operand,
-        tv: (Local, Local),
-        done: BlockId,
-    ) {
-        let is = Rvalue::Binary(BinOp::Eq, word, cint(2, Ty::Ptr));
-        let is = self.rvalue_temp(Ty::Bool, is);
-        let (tabled, other) = (self.new_block(), self.new_block());
-        self.branch(is, tabled, other);
-        self.switch_to(tabled);
-        let table = self.first_word(data.clone());
-        let desc = self.dispatch(table, SLOT_TRACE);
-        let tf = self.first_word(desc);
-        self.call_visit(tv, data, tf);
-        self.goto(done);
-        self.switch_to(other);
-    }
-
-    /// The glue to visit the object `obj` (non-null) of the counted type `ty` with: its type's, or of
-    /// a tracked class with a vtable its own class's.
-    pub(super) fn visit_glue(&mut self, obj: Operand, ty: TyId) -> Operand {
-        match self.cx.is_class(ty) && !self.cx.traceable(ty) && self.cx.tracked_class(ty) {
-            true => self.table_trace(obj, ty),
-            false => self.trace_fn(ty),
-        }
-    }
-
-    /// The descriptor of the object `obj` of the tracked class `ty`: its class's, or with a vtable
-    /// the one its table has.
-    pub(in crate::lower) fn cycle_desc_of(&mut self, obj: Operand, ty: TyId) -> Operand {
-        if self.cx.traceable(ty) {
-            let desc = self.cx.cycle_desc(ty);
-            return super::static_addr(desc);
-        }
-        let vt = self.obj_vtable(obj, ty);
-        self.dispatch(vt, SLOT_TRACE)
     }
 
     /// The interface value of interface `iface` at `place`: its object, visited with its class's
@@ -139,7 +79,7 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);
-            let tf = self.visit_glue(data.clone(), c);
+            let tf = self.trace_fn(c);
             self.call_visit(tv, data.clone(), tf);
             self.goto(done);
             self.switch_to(no);
