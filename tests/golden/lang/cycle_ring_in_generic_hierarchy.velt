@@ -1,0 +1,28 @@
+// check: no leaks
+// Rings of a generic hierarchy with an abstract base, some with a weak reference to them (#3119).
+abstract class Nd<T> {
+  next: Nd<T> | null = null;
+  abstract get(): T;
+}
+class Lit<T> extends Nd<T> {
+  constructor(public v: T) { super(); }
+  get(): T { return this.v; }
+}
+class Pair<T> extends Nd<T> {
+  constructor(public l: Nd<T>, public r: Nd<T>) { super(); l.next = this; r.next = this; }
+  get(): T { return this.l.get(); }
+}
+function mk(i: number): WeakRef<Pair<string>> {
+  const p = new Pair<string>(new Lit("l" + i), new Lit("r" + i));
+  if (p.get() !== "l" + i) console.log("wrong");
+  const q = new Pair<number>(new Lit(i), new Pair<number>(new Lit(1), new Lit(2)));
+  if (q.get() !== i) console.log("wrong");
+  return new WeakRef(p);
+}
+function main() {
+  const live = new Pair<string>(new Lit("x"), new Lit("y"));
+  const w = new WeakRef(live);
+  for (let i = 0; i < 20000; i++) mk(i);
+  console.log(w.deref() === live, live.r.next === live, live.r.get());
+}
+main();
