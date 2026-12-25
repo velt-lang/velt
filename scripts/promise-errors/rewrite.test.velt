@@ -1,0 +1,117 @@
+// scripts/promise-errors (tests): what becomes of the types (rewrite.velt).
+import { describe, expect, it } from "velt/test";
+import { codeOnly } from "./code_text";
+import { dropErrors } from "./rewrite";
+
+function rewritten(text: string): string {
+  return dropErrors(text).text;
+}
+
+describe("dropErrors", () => {
+  it("moves the error of an async function to its clause", () => {
+    expect(rewritten("async function f(): Promise<i64, IoError> {}")).toBe(
+      "async function f(): Promise<i64> throws IoError {}",
+    );
+    expect(rewritten("const f = async (x: i64): Promise<i64, A | B> => x;")).toBe(
+      "const f = async (x: i64): Promise<i64> throws A | B => x;",
+    );
+    expect(rewritten("class C { private async m<K, V>(f: (k: K) => V): Promise<V, A> {} }")).toBe(
+      "class C { private async m<K, V>(f: (k: K) => V): Promise<V> throws A {} }",
+    );
+    expect(rewritten("export async function* g(): Promise<i64, A> {}")).toBe(
+      "export async function* g(): Promise<i64> {}",
+    );
+  });
+
+  it("drops an error that says no more than `Error`", () => {
+    for (const e of ["Error", "any", "unknown", "never", "IoError | Error"]) {
+      expect(rewritten(`async function f(): Promise<i64, ${e}> {}`)).toBe(
+        "async function f(): Promise<i64> {}",
+      );
+    }
+  });
+
+  it("drops the argument of every other type", () => {
+    expect(rewritten("type L = (id: string) => Promise<string, NotFound>;")).toBe(
+      "type L = (id: string) => Promise<string>;",
+    );
+    expect(rewritten("function f(p: Promise<i64, A>): Promise<i64, A> { return p; }")).toBe(
+      "function f(p: Promise<i64>): Promise<i64> { return p; }",
+    );
+    expect(rewritten("const p = new Promise<i64, A>((r) => r(1));")).toBe(
+      "const p = new Promise<i64>((r) => r(1));",
+    );
+    expect(rewritten("h: (r: Req) => Promise<void, E> throws E,")).toBe(
+      "h: (r: Req) => Promise<void> throws E,",
+    );
+    expect(rewritten("const x: Promise<i64, A>[] = [];")).toBe("const x: Promise<i64>[] = [];");
+  });
+
+  it("does the other types that named errors", () => {
+    expect(rewritten("function f(r: PromiseSettledResult<i64, A>[]) {}")).toBe(
+      "function f(r: PromiseSettledResult<i64>[]) {}",
+    );
+    expect(
+      rewritten(
+        "const w: PromiseWithResolvers<void, never> = Promise.withResolvers<void, never>();",
+      ),
+    ).toBe("const w: PromiseWithResolvers<void> = Promise.withResolvers<void>();");
+    expect(rewritten("await taskScope<i64, A>(async (s: TaskScope<A>) => 1);")).toBe(
+      "await taskScope<i64>(async (s: TaskScope) => 1);",
+    );
+  });
+
+  it("reads arguments that hold commas, arrows and promises", () => {
+    expect(rewritten("let a: Promise<Map<string, i64>>;")).toBe(
+      "let a: Promise<Map<string, i64>>;",
+    );
+    expect(rewritten("let a: Promise<[i64, string], A>;")).toBe("let a: Promise<[i64, string]>;");
+    expect(rewritten("let a: Promise<(x: i64, y: i64) => void, A>;")).toBe(
+      "let a: Promise<(x: i64, y: i64) => void>;",
+    );
+    expect(rewritten("let a: Promise<Promise<i64, A>, B>;")).toBe("let a: Promise<Promise<i64>>;");
+    expect(rewritten("let a: Promise<\n  i64,\n  A | B,\n>;")).toBe("let a: Promise<\n  i64>;");
+  });
+
+  it("leaves texts, comments and types of the program's own alone", () => {
+    for (const s of [
+      "// a Promise<i64, A>\nlet x = 1;",
+      "/* Promise<i64, A> */ let x = 1;",
+      "let s = 'Promise<i64, A>' + \"Promise<i64, A>\" + `Promise<i64, A>`;",
+      "let r = /[\"'`]/; let s = 'Promise<i64, A>';",
+      "class TaskScope<E> {}",
+      "let x = a / b; let y = 'Promise<i64, A>' / c;",
+      "type MyPromise<T, E> = T | E; let x: MyPromise<i64, A>;",
+      "let x: Promise<i64>;",
+    ]) {
+      expect(rewritten(s)).toBe(s);
+    }
+  });
+
+  it("reads the code inside a template", () => {
+    expect(rewritten("let s = `a ${f<Promise<i64, A>>({ b: `${1}` })} Promise<i64, A>`;")).toBe(
+      "let s = `a ${f<Promise<i64>>({ b: `${1}` })} Promise<i64, A>`;",
+    );
+  });
+
+  it("counts, says where a type parameter went, and changes nothing the second time", () => {
+    const r = dropErrors(
+      "\nfunction f<T, E>(p: Promise<T, E>): i64 { return 1; }\nclass A extends Error {}\nlet x: Promise<i64, A>;",
+    );
+    expect(r.changed).toBe(2);
+    expect(r.parameters.join(",")).toBe("2");
+    expect(dropErrors(r.text).changed).toBe(0);
+  });
+});
+
+describe("codeOnly", () => {
+  it("keeps every place", () => {
+    const s = "let a = \"x\\\"y\"; // c\nlet b = /a\\/[/]b/g.test('q') ? 1 / 2 : `t${a}u`;";
+    const code = codeOnly(s);
+    expect(code.length).toBe(s.length);
+    expect(code.split("\n").length).toBe(2);
+    expect(code.includes("test(")).toBe(true);
+    expect(code.includes("${")).toBe(false);
+    expect(code.includes("// c")).toBe(false);
+  });
+});
