@@ -84,9 +84,10 @@ impl Cache {
     }
 
     /// Note that `used`, versions of `kept`, were used now. Written at most once per
-    /// [`NOTE_EVERY`] for a version, so most builds write nothing.
-    pub fn note_uses(&self, kept: &Kept, used: &[VersionId]) {
-        let now = crate::minutes(std::time::SystemTime::now());
+    /// [`NOTE_EVERY`] for a version, so most builds write nothing. `later`: as many minutes from now
+    /// (a test's).
+    pub fn note_uses(&self, kept: &Kept, used: &[VersionId], later: u32) {
+        let now = crate::minutes(std::time::SystemTime::now()).saturating_add(later);
         for (scope, writer) in kept.uses_to_note(used, now) {
             self.keep_versions(&scope, &writer);
         }

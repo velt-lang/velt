@@ -458,7 +458,7 @@ fn a_merge_keeps_what_was_used_last() {
     let a = kept
         .all()
         .find(|v| code_of(&kept, *v).as_deref() == Some(b"a"));
-    cache.note_uses(&kept, &[a.unwrap()]);
+    cache.note_uses(&kept, &[a.unwrap()], 0);
     drop(kept);
     let files = version_files(&dir_of(&cache)).len();
     assert_eq!(files, 2);
@@ -472,6 +472,7 @@ fn a_merge_keeps_what_was_used_last() {
                 .find(|v| code_of(&kept, **v).as_deref() == Some(b"a"))
                 .unwrap()
         }),
+        0,
     );
     drop(kept);
     assert_eq!(version_files(&dir_of(&cache)).len(), files);

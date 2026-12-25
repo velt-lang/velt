@@ -527,9 +527,16 @@ impl Lowered {
             .collect();
         if let Some(fits) = &self.store.check {
             self.check(made, fits);
-        } else if !(made.is_empty() && self.out.never.is_empty()) {
+        } else {
             // Beside the link (`finish`): the next build needs them, this one doesn't.
-            *writing = Some(std::thread::spawn(move || self.write(made)));
+            *writing = Some(std::thread::spawn(move || {
+                let start = Instant::now();
+                self.note_uses();
+                if !(made.is_empty() && self.out.never.is_empty()) {
+                    self.write(made);
+                }
+                start.elapsed()
+            }));
         }
         Ok(done)
     }
@@ -654,9 +661,20 @@ impl Lowered {
         Some(joined(own.into_iter().chain(&code.tables)))
     }
 
-    /// Leave the functions made, by symbol, for later builds: the time it took.
-    fn write(self, made: Vec<(String, Code)>) -> Duration {
-        let start = Instant::now();
+    /// Note which versions were taken: those that no build takes go first when the store is full.
+    /// `VELT_KEPT_LATER`: as a build so many minutes from now does.
+    fn note_uses(&self) {
+        let later = std::env::var("VELT_KEPT_LATER").ok();
+        let later = later.and_then(|l| l.parse().ok()).unwrap_or(0);
+        let found = lock(&self.store.found);
+        let used: Vec<VersionId> = (self.out.taken.iter())
+            .map(|(_, n)| found[*n as usize])
+            .collect();
+        (self.cache).note_uses(&self.store.kept, &used, later);
+    }
+
+    /// Leave the functions made, by symbol, for later builds.
+    fn write(self, made: Vec<(String, Code)>) {
         let of: HashMap<&str, _> = (self.out.made.iter())
             .map(|m| (m.symbol.as_str(), m))
             .collect();
@@ -708,7 +726,6 @@ impl Lowered {
             });
         }
         self.cache.keep_versions(&self.scope, &writer);
-        start.elapsed()
     }
 }
 

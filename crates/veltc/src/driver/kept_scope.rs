@@ -28,6 +28,7 @@ const ONLY_SHOWN: &[&str] = &[
     "VELT_KEPT_SPOIL",
     "VELT_KEPT_CHECK",
     "VELT_KEPT_RETRY",
+    "VELT_KEPT_LATER",
 ];
 
 /// What is the same for all scopes of a build.
