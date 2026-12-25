@@ -9,9 +9,11 @@
 mod again;
 mod beside;
 mod frame;
+mod heads;
 mod names;
 #[cfg(test)]
 mod names_tests;
+mod places;
 mod statics;
 mod take;
 mod unsay;

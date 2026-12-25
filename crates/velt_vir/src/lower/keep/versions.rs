@@ -14,14 +14,16 @@ use std::time::{Duration, Instant};
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{FileId, Span};
 
-use super::names::{get_bytes, get_text, put_bytes, Names};
+use super::heads::{read_head, write_head};
+use super::names::{get_text, put_bytes, Names};
+use super::places::files_named;
 use crate::lower::marks::Mark;
 use crate::lower::record::{self, Records, Said, Say as _};
 use crate::lower::{work_defs::work_def, Cx, FuncId, Work};
 use crate::notes::FnNotes;
 use crate::vir::{
-    BasicBlock, Const, Extent, ExternFn, ExternId, Function, Inline, Linkage, Local, LocalDecl,
-    Operand, ParamAttrs, Place, Rvalue, SrcLoc, StaticId, Stmt, Terminator, Ty,
+    BasicBlock, Const, Extent, ExternFn, ExternId, Function, Local, LocalDecl, Operand, Place,
+    Rvalue, StaticId, Stmt, Terminator, Ty,
 };
 
 /// The functions kept from earlier builds. Names, questions and answers are bytes
@@ -613,190 +615,6 @@ impl Texts {
         self.by_bytes.insert(text, n);
         n
     }
-}
-
-impl Cx<'_> {
-    /// The text of `file`, by its fingerprint; std's is the same in every program.
-    pub(super) fn file_text(&self, file: FileId) -> Said {
-        let of = (self.locs.as_deref()).and_then(|l| l.text_of(file));
-        of.map(|t| (t as u64, (t >> 64) as u64)).say()
-    }
-}
-
-/// The files `f`, whose code is `code`, has places in that don't move with its definition: another
-/// file's, and those of its own file outside the definition (`Cx::extent`), or that a question
-/// names by their offset. Its version is right while their texts are the same. Not std's files.
-fn files_named(
-    cx: &Cx,
-    f: FuncId,
-    code: &Function,
-    (records, questions, facts): (&Records, &[u32], &[u32]),
-) -> Vec<FileId> {
-    let Some(locs) = cx.locs.as_deref() else {
-        return vec![];
-    };
-    let mut files: Vec<FileId> = vec![];
-    let mut add = |file: FileId| {
-        if !files.contains(&file) && !locs.is_std(Span::new(file, 0, 0)) {
-            files.push(file);
-        }
-    };
-    let work = cx.works.as_ref().and_then(|w| w.get(&f));
-    let extent = work.and_then(work_def).and_then(|d| cx.extent(d));
-    let moves = |at: &SrcLoc| {
-        extent
-            .is_some_and(|e| e.start.file == at.file && (e.start.line..=e.last).contains(&at.line))
-    };
-    let mut place = |at: &SrcLoc| {
-        if !moves(at) && at.file != u32::MAX {
-            add(FileId(at.file));
-        }
-    };
-    code.locs.iter().flatten().flatten().for_each(&mut place);
-    for d in code.locals.iter().filter_map(|l| l.debug.as_deref()) {
-        place(&d.decl);
-        d.end.iter().for_each(&mut place);
-    }
-    let notes = FnNotes::of(code);
-    for s in &notes.statics {
-        cx.statics[s.0 as usize].place.iter().for_each(&mut place);
-    }
-    // One whose name has the place of a call.
-    let called = notes.functions().filter_map(|c| cx.works.as_ref()?.get(&c));
-    for at in called.chain(work).filter_map(work_place) {
-        add(FileId(at.file));
-    }
-    let questions = questions.iter().map(|q| &records.questions[*q as usize]);
-    let facts = facts.iter().map(|t| &records.facts[*t as usize]);
-    for mark in questions.chain(facts) {
-        for said in [&mark.of, &mark.is] {
-            said.each(&mut |s| {
-                if let Said::At(at) = s {
-                    // A file as a whole is at its start.
-                    if (at.lo, at.hi) != (0, 0) {
-                        add(at.file);
-                    }
-                }
-            });
-        }
-    }
-    files
-}
-
-/// The place in the name of a function built for `work`.
-fn work_place(work: &Work) -> Option<SrcLoc> {
-    let at = match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => return work_place(w),
-        Work::Tracked(.., at) | Work::Frozen(.., Some(at), _) => at,
-        _ => return None,
-    };
-    (at.file != u32::MAX).then_some(*at)
-}
-
-/// The scalar types a signature has (`Ty::Agg` is never in one).
-const TYPES: [Ty; 14] = [
-    Ty::I8,
-    Ty::I16,
-    Ty::I32,
-    Ty::I64,
-    Ty::U8,
-    Ty::U16,
-    Ty::U32,
-    Ty::U64,
-    Ty::F32,
-    Ty::F64,
-    Ty::Bool,
-    Ty::Ptr,
-    Ty::V128,
-    Ty::Unit,
-];
-
-/// `f`'s symbol and signature, as [`read_head`] reads them; `None`: it is of a kind that is
-/// lowered in every build (called from C, or for CPUs with an extension).
-fn write_head(f: &Function) -> Option<Vec<u8>> {
-    if f.c_abi.is_some() || f.target != crate::simd::ExtSet::NONE || f.linkage == Linkage::Import {
-        return None;
-    }
-    let ty = |t: &Ty| TYPES.iter().position(|x| x == t).map(|at| at as u8);
-    let mut out = vec![];
-    put_bytes(f.symbol.as_bytes(), &mut out);
-    let flags = [
-        f.linkage == Linkage::Export,
-        f.is_poll,
-        f.cold,
-        f.rare,
-        f.stops_unwind,
-        f.inline == Inline::Always,
-        f.inline == Inline::Never,
-        !f.param_attrs.is_empty(),
-    ];
-    let bits = flags.iter().enumerate();
-    out.push(bits.fold(0, |all, (i, on)| all | u8::from(*on) << i));
-    out.push(ty(&f.ret)?);
-    let mut params = vec![];
-    for (i, p) in f.params.iter().enumerate() {
-        params.push(ty(p)?);
-        let name = f.locals.get(i).and_then(|l| l.name.as_deref());
-        put_bytes(name.unwrap_or("").as_bytes(), &mut params);
-        if let Some(a) = f.param_attrs.get(i) {
-            let flags = [a.noalias, a.readonly, a.frozen, a.nonnull];
-            let bits = flags.iter().enumerate();
-            params.push(bits.fold(0, |all, (i, on)| all | u8::from(*on) << i));
-            params.extend(a.dereferenceable.to_le_bytes());
-        }
-    }
-    put_bytes(&params, &mut out);
-    Some(out)
-}
-
-/// The function of [`write_head`], without a block.
-fn read_head(mut from: &[u8]) -> Option<Function> {
-    let mut f = Function::new(
-        get_text(&mut from)?.to_string(),
-        vec![],
-        Ty::Unit,
-        Linkage::Internal,
-    );
-    let (&flags, rest) = from.split_first()?;
-    let (&ret, mut rest) = rest.split_first()?;
-    let has = |i: u8| flags & (1 << i) != 0;
-    if has(0) {
-        f.linkage = Linkage::Export;
-    }
-    (f.is_poll, f.cold, f.rare, f.stops_unwind) = (has(1), has(2), has(3), has(4));
-    f.inline = match (has(5), has(6)) {
-        (true, _) => Inline::Always,
-        (_, true) => Inline::Never,
-        _ => Inline::Default,
-    };
-    f.ret = *TYPES.get(usize::from(ret))?;
-    let mut params = get_bytes(&mut rest)?;
-    while let Some((&ty, after)) = params.split_first() {
-        params = after;
-        let ty = *TYPES.get(usize::from(ty))?;
-        let name = get_text(&mut params)?;
-        let name = (!name.is_empty()).then(|| name.to_string());
-        f.params.push(ty);
-        f.locals.push(LocalDecl::new(ty, name));
-        if has(7) {
-            let (&bits, after) = params.split_first()?;
-            let (bytes, after) = after.split_first_chunk()?;
-            params = after;
-            let has = |i: u8| bits & (1 << i) != 0;
-            f.param_attrs.push(ParamAttrs {
-                noalias: has(0),
-                readonly: has(1),
-                frozen: has(2),
-                nonnull: has(3),
-                dereferenceable: u64::from_le_bytes(*bytes),
-            });
-        }
-    }
-    Some(f)
 }
 
 /// A fact beside those a function told: it calls, or takes the address of, the function of this
