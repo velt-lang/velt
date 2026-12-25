@@ -313,7 +313,7 @@ pub(super) struct Cx<'h> {
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
-    pub(super) generated_canon: Option<FxHashMap<(DefId, Vec<TyId>), DefId>>,
+    pub(super) generated_canon: Option<super::generated_bodies::Generated>,
     /// The function whose instance is being built (for `nothing_clashes`).
     pub(super) cur_def: Option<DefId>,
     /// The read mode of the function being built (`Work::Checked`, `Work::Read`).

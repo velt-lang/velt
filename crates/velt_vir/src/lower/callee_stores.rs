@@ -257,9 +257,11 @@ impl Cx<'_> {
         }
     }
 
-    /// One function's own scan; `None` when it runs code the scan can't see.
+    /// One function's own scan; `None` when it runs code the scan can't see. A generated function
+    /// is what was generated for the instance ([`Self::code_of`]).
     fn scan_callee(&mut self, callee: CalleeId) -> Option<Node> {
         let (def, targs) = self.callees[callee.0 as usize].clone();
+        let (def, targs) = self.code_of(def, targs)?;
         // The types made are of that function's code: what may hold both nothings depends on it
         // (`Cx::keeps_nothings_apart`).
         let caller = self.cur_def.replace(def);
