@@ -402,8 +402,12 @@ export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
   }
 }
 
-/** After a write of element `i` of a view: that element written back to the original. */
-export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize) {
+/**
+ * After a write of element `i` of a view: that element written back to the original. One given a
+ * value (`stored`, or a string, a number, `null`, which can't be written into) goes back also when
+ * the original has the same, since a proxy's `set` trap sees that too (#6772).
+ */
+export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize, stored: bool) {
   const t = v.target;
   const seen = v.seen;
   if (i >= seen.length) {
@@ -434,6 +438,12 @@ export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize) {
   // Here and not a call: a write by index of an element that owns nothing is a hot path (7 to 10 %
   // of its time).
   t[k] = now;
+}
+
+/** Is `x` something that can be written into (an object, an array, a function)? */
+function isReference(x: any): bool {
+  const kind = typeof x;
+  return (kind === "object" && x !== null) || kind === "function";
 }
 
 /**

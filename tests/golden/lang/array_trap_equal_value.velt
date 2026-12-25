@@ -1,0 +1,155 @@
+// check: no leaks
+// Every write of an element of a proxied array runs its `set` trap once, also when the element is
+// given the value it has (#6772).
+type P = { x: number };
+
+function traps(first: any[]): any {
+  return new Proxy(first, {
+    set(t: any, k: any, v: any): boolean {
+      console.log("set", k, v);
+      t[k] = v;
+      return true;
+    },
+  });
+}
+
+function strings() {
+  const s: string[] = traps(["a"]);
+  s[0] = "b";
+  s[0] = "b";
+  s[0] += "";
+  s[0] = s[0];
+}
+
+function numbers() {
+  const n: number[] = traps([1]);
+  n[0] = 1;
+  n[0] = 0;
+  n[0] = 0;
+  n[0] = -0;
+  n[0] = -0;
+  n[0] *= 1;
+}
+
+function nans() {
+  const n: number[] = traps([NaN]);
+  n[0] = NaN;
+  n[0] = NaN;
+}
+
+function bools() {
+  const b: boolean[] = traps([true]);
+  b[0] = true;
+  b[0] = true;
+}
+
+function maybe() {
+  const m: (string | null)[] = traps([null]);
+  m[0] = null;
+  m[0] = "a";
+  m[0] = "a";
+  m[0] = null;
+}
+
+function undef() {
+  const m: (string | undefined)[] = traps([undefined]);
+  m[0] = undefined;
+  m[0] = "a";
+  m[0] = undefined;
+  m[0] = undefined;
+}
+
+function mixed() {
+  const m: (string | number)[] = traps([1]);
+  m[0] = 1;
+  m[0] = "1";
+  m[0] = "1";
+  m[0] = 0;
+  m[0] = 0;
+  m[0] = -0;
+}
+
+function objects() {
+  const p: P = { x: 1 };
+  const o: P[] = traps([p]);
+  o[0] = p;
+  o[0] = p;
+  o[0].x = 2;
+  o[0] = o[0];
+}
+
+function arrays() {
+  const p = [1];
+  const o: number[][] = traps([p]);
+  o[0] = p;
+  o[0][0] = 2;
+  o[0].push(3);
+}
+
+function compound() {
+  const n: number[] = traps([1]);
+  n[0] += 1;
+  n[0]++;
+  n[0] *= 0;
+  n[0] -= 0;
+}
+
+function nested() {
+  const o: number[][] = traps([[1]]);
+  o[0][0] += 1;
+  o[0][0] = 2;
+  console.log(o[0][0]);
+}
+
+function anys() {
+  const a: any[] = traps(["a"]);
+  a[0] = "a";
+  a[0] = "a";
+}
+
+function swap() {
+  const s: string[] = traps(["a", "a"]);
+  [s[0], s[1]] = [s[1], s[0]];
+}
+
+function fns() {
+  const f = () => 1;
+  const o: (() => number)[] = traps([f]);
+  o[0] = f;
+  o[0] = f;
+}
+
+const all: [string, () => void][] = [
+  ["strings", strings],
+  ["numbers", numbers],
+  ["nans", nans],
+  ["bools", bools],
+  ["maybe", maybe],
+  ["undef", undef],
+  ["mixed", mixed],
+  ["objects", objects],
+  ["arrays", arrays],
+  ["compound", compound],
+  ["nested", nested],
+  ["anys", anys],
+  ["swap", swap],
+  ["fns", fns],
+];
+for (const [name, f] of all) {
+  console.log("--", name);
+  f();
+}
+
+// A write into an element is not one over it: the original's own object stays, extra keys too.
+const raw: any[] = [{ x: 1, extra: "k" }, { x: 2 }];
+const own = raw[0];
+const view = raw as P[];
+view[0] = view[0];
+view[0].x = 5;
+[view[0], view[1]] = [view[1], view[0]];
+console.log(raw[1] === own, raw);
+const zeros: any[] = [-0, 0];
+const z = zeros as number[];
+z[0] = z[0];
+[z[0], z[1]] = [z[1], z[0]];
+console.log(zeros);

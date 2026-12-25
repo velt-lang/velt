@@ -1,0 +1,11 @@
+// velt/net/http (internal): `BodyTooLarge`, a request's body beyond a server's limit.
+
+/**
+ * For a server: the body a handler collects (`body()`) is larger than the server's `maxBodySize`.
+ * Uncaught in a task of its own it ends only that task, as `ClientGoneError` does.
+ */
+export class BodyTooLarge extends Error {
+  constructor(limit: i64) {
+    super(`request body larger than ${limit} bytes`);
+  }
+}

@@ -156,7 +156,8 @@ spread, a rest pattern and `Object.assign` copy its symbol keys (`lang/record_sh
 Lowering calls `recordUnshape` where it brings a record view's mirror up to date.
 
 Only the *shaped types* pay for this, as only view types pay for views: the record types such a
-literal builds, found as facts while lowering. In any other record type the shape intrinsics are
+literal builds, found as facts while lowering, which starts from the literals' types where it
+doesn't compute the types that form cycles. In any other record type the shape intrinsics are
 `false` or no code, so a program without such literals compiles to the same code as before. A
 type can be both: field 4 then holds a view's source (an object's address, bit 0 clear), a shape
 or 0.

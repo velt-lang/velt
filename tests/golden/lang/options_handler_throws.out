@@ -1,0 +1,20 @@
+#1
+E1 400 neg
+s1
+E1 401 sync
+n1
+other named
+m1
+E1 402 method
+ok1
+ok-1
+true
+Error neg
+true
+c neg
+TypeError rej
+true
+c rej
+RangeError always-1
+c always-2
+3

@@ -92,6 +92,11 @@ export class ClientWatch {
     return false;
   }
 
+  /// Whether the handler reads the body itself.
+  handlerReads(): bool {
+    return this.bodyBusy;
+  }
+
   /// The request's body was read to its end.
   bodyEnded(target: ClientEnd) {
     this.bodyBusy = false;

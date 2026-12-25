@@ -1,0 +1,112 @@
+// What the handler of an options object throws reaches the call's `catch` where its method returns
+// `R | Promise<R>` (sigx's `serverFn`): an `async` arrow, a method, a sync arrow, a named function,
+// each with an error of its own, and through an interface and a function property.
+class E1 extends Error {
+  constructor(public status: number, m: string) {
+    super(m);
+  }
+}
+
+class E2 extends Error {}
+
+interface Opt<S, R> {
+  id?: string;
+  handler(a: { input: S }): R | Promise<R>;
+  after?(r: R): void | Promise<void>;
+}
+
+function mk<S, R>(o: Opt<S, R>): (i: S) => Promise<R> {
+  return async (i: S) => {
+    const r = await o.handler({ input: i });
+    return r;
+  };
+}
+
+const a = mk({
+  handler: async ({ input }: { input: number }): Promise<string> => {
+    if (input < 0) {
+      throw new E1(400, "neg");
+    }
+    return `#${input}`;
+  },
+});
+const b = mk({
+  handler: ({ input }: { input: number }): string => {
+    if (input < 0) {
+      throw new E1(401, "sync");
+    }
+    return `s${input}`;
+  },
+});
+
+async function named({ input }: { input: number }): Promise<string> {
+  if (input < 0) {
+    throw new E2("named");
+  }
+  return `n${input}`;
+}
+
+const c = mk({ handler: named });
+const d = mk({
+  async handler({ input }: { input: number }): Promise<string> {
+    if (input < 0) {
+      throw new E1(402, "method");
+    }
+    return `m${input}`;
+  },
+});
+const ok = mk({ handler: async ({ input }: { input: number }): Promise<string> => `ok${input}` });
+
+async function main() {
+  for (const f of [a, b, c, d, ok]) {
+    console.log(await f(1));
+    try {
+      console.log(await f(-1));
+    } catch (x) {
+      console.log(x instanceof E1 ? `E1 ${x.status}` : "other", (x as Error).message);
+    }
+  }
+}
+
+void main().then(second);
+
+interface Run {
+  run(n: number): number | Promise<number>;
+}
+
+const first: Run = {
+  run: async (n) => {
+    if (n < 0) {
+      throw new Error("neg");
+    }
+    return n;
+  },
+};
+const p: Run = { run: (n) => n < 0 ? Promise.reject(new TypeError("rej")) : n };
+const os: Run[] = [
+  first,
+  p,
+  {
+    run: async (n) => {
+      throw new RangeError("always" + n);
+    },
+  },
+];
+
+async function second() {
+  for (const q of os) {
+    const r = q.run(-1);
+    console.log(r instanceof Promise);
+    try {
+      console.log(await r);
+    } catch (e) {
+      console.log((e as Error).name, (e as Error).message);
+    }
+    Promise.resolve(q.run(-2)).catch((e) => console.log("c", (e as Error).message));
+  }
+  let sum = 0;
+  for (let i = 0; i < 3; i++) {
+    sum += await first.run(i);
+  }
+  console.log(sum);
+}

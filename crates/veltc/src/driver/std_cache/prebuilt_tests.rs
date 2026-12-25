@@ -131,7 +131,7 @@ fn a_stale_pin_directory_is_swept() {
 #[test]
 fn the_sweep_runs_at_most_once_an_hour() {
     let tmp = tempfile::tempdir().unwrap();
-    let swept = tmp.path().join("warm/hooks").join(SWEPT);
+    let swept = velt_build_cache::hooks_swept(&velt_build_cache::hooks_dir(tmp.path()));
     let now = std::time::SystemTime::now();
     assert!(sweep_due(&swept, now));
     assert!(!sweep_due(&swept, now));

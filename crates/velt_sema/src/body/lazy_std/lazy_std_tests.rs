@@ -160,7 +160,8 @@ fn every_std_definition_lowering_names_is_a_root() {
     // a live regex's `[INSPECT]()` returns, format_inspect.rs; a foreign loop's `runReady` and
     // `letGo`: velt_opt's module_state.rs finds the functions that may hand the module lock over
     // by their calls of them; `sliceWide` and `cutWide`: velt_opt's char_cursor.rs lets a loop
-    // keep its cursor across calls of them), never looks up: a call of one is checked code calling
+    // keep its cursor across calls of them; `ClientGoneError` and `BodyTooLarge`: the classes of an
+    // uncaught error that ends only its task, async_fn/client_gone.rs), never looks up: a call of one is checked code calling
     // a checked function.
     const RECOGNIZED: &[(&str, &str)] = &[
         ("std/lang/string/positions", "sliceWide"),
@@ -171,6 +172,8 @@ fn every_std_definition_lowering_names_is_a_root() {
         ("std/math/bigint", "BigInt"),
         ("std/lang/hooks/sched_foreign_loop_turn", "runReady"),
         ("std/lang/hooks/sched_foreign_loop", "letGo"),
+        ("std/net/http/client_gone", "ClientGoneError"),
+        ("std/net/http/body_too_large", "BodyTooLarge"),
     ];
     let missing: Vec<_> = (names.iter())
         .filter(|(m, name)| !INTERFACES.contains(&(m.as_str(), name.as_str())))
@@ -258,7 +261,11 @@ fn every_hook_lowering_calls_is_marked_lowered() {
         hook_uses(&crates.join(c).join("src"), &mut names);
     }
     assert!(names.iter().any(|n| n == "any_loose_eq"), "{names:?}");
+    // Looked for among the calls of the checked code, which keep it live (record_shaped.rs
+    // `shaped_literals`), and not called by lowering.
+    const RECOGNIZED: &[&str] = &["record_shaped_new"];
     let unmarked: Vec<&String> = (names.iter())
+        .filter(|n| !RECOGNIZED.contains(&n.as_str()))
         .filter(|n| {
             !velt_common::std_hooks::HOOKS.iter().any(|h| {
                 let decorator = h.sig == velt_common::hook_sig::Sig::Decorator;

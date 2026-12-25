@@ -32,7 +32,7 @@ fn bundle_of(package: &GraphPackage, target: &str) -> Result<NativeLib, String> 
     match &package.c_bundle {
         Some(CBundle::Prebuilt(lib)) => Ok((**lib).clone()),
         Some(CBundle::FromSource(out)) => {
-            let manifest = Manifest::from_dir(&package.root)?;
+            let manifest = Manifest::installed_at(&package.root)?;
             c_build::build(CBuildRequest {
                 root: &package.root,
                 manifest: &manifest,
@@ -40,6 +40,19 @@ fn bundle_of(package: &GraphPackage, target: &str) -> Result<NativeLib, String> 
                 out,
                 origin: NativeOrigin::BuiltFromSource,
                 velt_h: velt_h_dir().as_deref(),
+                // Nobody asked for this build, and it can take half a minute.
+                compiling: &|| {
+                    if package.fetched {
+                        let version = &manifest.package.version;
+                        crate::style::status(
+                            "Building",
+                            &format!(
+                                "native library of `{}` {version} for {target}",
+                                package.name
+                            ),
+                        );
+                    }
+                },
             })
         }
         None => Err(format!(

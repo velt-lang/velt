@@ -1,0 +1,2 @@
+a made b; a sees undefined; b made a; b sees undefined 10000
+true,true

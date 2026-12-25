@@ -90,11 +90,19 @@ find_velt() {
   command -v velt || { echo "no velt compiler: set VELT" >&2; exit 1; }
 }
 
+# The compiler, with what fetches the postgres package.
+velt_build() {
+  local velt
+  velt="$(find_velt)"
+  . "$ROOT/bench/velt_cli.sh" "$velt"
+  "$velt" build --release "$@"
+}
+
 build() {
   case "$1" in
-    velt | velt-stealing | velt-per-core) "$(find_velt)" build --release "$HERE/velt/server.velt" -o "$WORK/velt-server" ;;
-    velt-tsx) "$(find_velt)" build --release "$HERE/velt-tsx/server.velt" -o "$WORK/velt-tsx-server" ;;
-    velt-native) "$(find_velt)" build --release "$HERE/velt-native/server.velt" -o "$WORK/velt-native-server" ;;
+    velt | velt-stealing | velt-per-core) velt_build "$HERE/velt/server.velt" -o "$WORK/velt-server" ;;
+    velt-tsx) velt_build "$HERE/velt-tsx/server.velt" -o "$WORK/velt-tsx-server" ;;
+    velt-native) velt_build "$HERE/velt-native/server.velt" -o "$WORK/velt-native-server" ;;
     node | node-cluster)
       [ -d "$HERE/node/node_modules" ] || (cd "$HERE/node" && npm ci --no-audit --no-fund) ;;
     bun) ;;

@@ -1,5 +1,6 @@
-//! A copy of a tested element (velt_sema `moved_elements.rs`) shares its string once, however
-//! often it is read. Where the function the array was handed to only reads it, the element is
+//! A copy of a tested element (velt_sema `moved_elements.rs`) takes no share of its string where
+//! nothing writes the array while the copy is used, and one, however often it is read, where the
+//! element is replaced. Where the function the array was handed to only reads it, the element is
 //! checked once too, where it is copied, as if it had not been handed over. Where it may put
 //! another element there, each read of the copy is checked, in place (velt_vir
 //! `checked_place.rs`).
@@ -33,7 +34,16 @@ function afterMove(q: Q): number {
   }
   return t;
 }
-console.log(afterLook(['abc', null]), afterMove(['abc', null]));
+function replaced(q: Q): number {
+  let t = 0;
+  if (q[0] !== null) {
+    const v = q[0];
+    q[0] = null;
+    for (let i = 0; i < v.length; i++) t += v.charCodeAt(i);
+  }
+  return t;
+}
+console.log(afterLook(['abc', null]), afterMove(['abc', null]), replaced(['abc', null]));
 ";
 
 /// The body of the function whose header line contains `name`, through its closing brace.
@@ -46,7 +56,7 @@ fn body(v: &str, name: &str) -> String {
 }
 
 #[test]
-fn a_checked_copy_is_shared_once() {
+fn a_checked_copy_is_shared_only_where_its_element_is_replaced() {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), SRC).unwrap();
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -58,7 +68,11 @@ fn a_checked_copy_is_shared_once() {
     assert!(out.status.success(), "{err}");
     let v = String::from_utf8_lossy(&out.stdout);
     let copies = |f: &str| f.matches("strClone(").count() + f.matches("_Gshare_").count();
-    for (name, copied, checked) in [("_V9afterLook(", 1, 1), ("_V9afterMove(", 1, 2)] {
+    for (name, copied, checked) in [
+        ("_V9afterLook(", 0, 1),
+        ("_V9afterMove(", 0, 2),
+        ("_V8replaced(", 1, 2),
+    ] {
         let f = body(&v, name);
         assert_eq!(copies(&f), copied, "{name} copies the string:\n{f}");
         let panics = f.matches("panicExit").count();
