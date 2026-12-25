@@ -1,0 +1,93 @@
+// vpm (internal): a rename over a file that is open, on Windows: with POSIX semantics the name goes to
+// the new file at once, and who has the old one open goes on reading it.
+
+import { wide, win32Path } from "./win32_path";
+import { Ptr } from "velt/ffi";
+
+declare c("c") function CreateFileW(
+  name: readonly u16[],
+  access: u32,
+  share: u32,
+  security: readonly usize[],
+  disposition: u32,
+  flags: u32,
+  template: Ptr<void> | null,
+): usize;
+declare c("c") function SetFileInformationByHandle(
+  handle: usize,
+  infoClass: i32,
+  info: readonly u64[],
+  size: u32,
+): i32;
+declare c("c") function CloseHandle(handle: usize): i32;
+declare c("c") function GetLastError(): u32;
+
+const INVALID_HANDLE: usize = 0xffffffffffffffff;
+const DELETE: u32 = 0x10000;
+/** FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE. */
+const SHARE_ALL: u32 = 7;
+const OPEN_EXISTING: u32 = 3;
+/** A directory too, and a link as itself: FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT. */
+const FLAGS: u32 = 0x02200000;
+/** `FileRenameInfoEx` of `FILE_INFO_BY_HANDLE_CLASS`. */
+const RENAME_INFO_EX: i32 = 22;
+/** FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS. */
+const REPLACE_POSIX: u16 = 0x1 | 0x2;
+
+/**
+ * FILE_RENAME_INFO for `name` (UTF-16, a 0 at its end): the flags (u32) and 4 bytes of padding, the
+ * root directory (a handle, 0: none), the name's length in bytes without the 0 (u32), the name.
+ */
+function renameInfo(name: u16[]): u64[] {
+  const bytes = (name.length as i64 - 1) * 2;
+  const units: u16[] = [
+    REPLACE_POSIX,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    (bytes & 0xffff) as u16,
+    (bytes >> 16) as u16,
+    ...name,
+  ];
+  while (units.length % 4 != 0) {
+    units.push(0);
+  }
+  const out: u64[] = [];
+  for (let i: usize = 0; i < units.length; i += 4) {
+    out.push(
+      (units[i] as u64) |
+        (units[i + 1] as u64) << 16 |
+        (units[i + 2] as u64) << 32 |
+        (units[i + 3] as u64) << 48,
+    );
+  }
+  return out;
+}
+
+/** Renames `from` to `to`, also over an open file: 0, or the Win32 error. */
+export function posixRename(from: string, to: string): u32 {
+  const info = renameInfo(wide(win32Path(to)));
+  // SAFETY: the name is NUL-terminated; no security attributes (an empty one is 0 bytes long) and no
+  // template.
+  const h = unsafe {
+    CreateFileW(wide(win32Path(from)), DELETE, SHARE_ALL, [24, 0, 0], OPEN_EXISTING, FLAGS, null)
+  };
+  if (h == INVALID_HANDLE) {
+    // SAFETY: no precondition.
+    return unsafe { GetLastError() };
+  }
+  const size = (info.length * 8) as u32;
+  // SAFETY: `h` is open, and `info` holds the `size` bytes of a FILE_RENAME_INFO, aligned to 8.
+  const done = unsafe { SetFileInformationByHandle(h, RENAME_INFO_EX, info, size) };
+  // SAFETY: no precondition; read before CloseHandle can change it.
+  const error = done != 0 ? 0 : unsafe { GetLastError() };
+  // SAFETY: opened above, closed once.
+  unsafe {
+    CloseHandle(h);
+  }
+  return error;
+}

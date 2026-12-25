@@ -92,26 +92,71 @@ describe("retryBusy", () => {
   });
 });
 
+/** `p` as PowerShell takes it. */
+function quoted(p: string): string {
+  return `'${p.replaceAll("'", "''")}'`;
+}
+
+/** A program that has a file open: its exit code when it is done. */
+class Reader {
+  readonly code: Promise<i64, Error>;
+
+  private constructor(code: Promise<i64, Error>) {
+    this.code = code;
+  }
+
+  /** Opens `path`, sharing `share`, until `until` (a statement) is done; returns once it is open. */
+  static async start(path: string, share: string, until: string): Promise<Reader, Error> {
+    const open = `${path}.open`;
+    const command = `$f = [IO.File]::Open(${quoted(path)}, 'Open', 'Read', '${share}'); Set-Content ${quoted(open)} x; ${until}; $f.Close()`;
+    const reader = new Reader(ended(command));
+    while (!existsSync(open)) {
+      // timing: asks again until the program has it open, however long that takes.
+      await sleep(10);
+    }
+    return reader;
+  }
+}
+
+/** Runs `command` in PowerShell; its exit code. */
+async function ended(command: string): Promise<i64, Error> {
+  const ran = await exec("powershell", ["-NoProfile", "-Command", command]);
+  return ran.code as i64;
+}
+
 describe("writeAtomic on Windows", () => {
-  it("waits for another program that reads the file", async () => {
+  it("replaces a file that another program goes on reading", async () => {
     if (platform() != "win32") {
       return;
     }
     const dir = tempDir();
-    const [path, open] = [join(dir, "index.json"), join(dir, "open")];
+    const [path, done] = [join(dir, "index.json"), join(dir, "done")];
     writeFileSync(path, "old");
-    const quoted = (p: string): string => `'${p.replaceAll("'", "''")}'`;
-    const reading = exec("powershell", [
-      "-NoProfile",
-      "-Command",
-      `$f = [IO.File]::Open(${quoted(path)}, 'Open', 'Read', 'ReadWrite, Delete'); Set-Content ${quoted(open)} x; Start-Sleep -Milliseconds 300; $f.Close()`,
-    ]);
-    // timing: the reader holds the file for 300 ms from here on, a fifth of what is waited at most.
-    while (!existsSync(open)) {
-      await sleep(10);
+    // Open until this test says so, which is after it was replaced.
+    const reader = await Reader.start(
+      path,
+      "ReadWrite, Delete",
+      `while (-not (Test-Path ${quoted(done)})) { Start-Sleep -Milliseconds 20 }`,
+    );
+    try {
+      writeAtomic(path, "new");
+      expect(readFileSync(path)).toBe("new");
+    } finally {
+      writeFileSync(done, "");
     }
+    expect(await reader.code).toBe(0);
+  });
+
+  it("waits for a program that lets nobody delete the file it reads", async () => {
+    if (platform() != "win32") {
+      return;
+    }
+    const path = join(tempDir(), "index.json");
+    writeFileSync(path, "old");
+    // timing: the file is held for 300 ms, a fifth of what is waited at most.
+    const reader = await Reader.start(path, "ReadWrite", "Start-Sleep -Milliseconds 300");
     writeAtomic(path, "new");
     expect(readFileSync(path)).toBe("new");
-    expect((await reading).code).toBe(0);
+    expect(await reader.code).toBe(0);
   });
 });
