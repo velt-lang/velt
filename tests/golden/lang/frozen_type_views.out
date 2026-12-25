@@ -1,0 +1,11 @@
+{ tag: 'b', n: 1 }
+{ n: 1 } false 1
+Cannot assign to read only property 'tag' of object '#<Object>'
+Cannot delete property 'tag' of #<Object>
+{ tag: 'l', n: 2 } true true false
+Cannot assign to read only property 'x' of object '#<Object>'
+{"a":{"x":1,"y":2},"b":{"x":9,"y":4},"name":"l"}
+Cannot assign to read only property 'x' of object '#<Object>'
+[{"x":11,"y":1},{"x":2,"y":2}]
+Cannot assign to read only property 'y' of object '#<Object>'
+{ x: 5, y: 6 }

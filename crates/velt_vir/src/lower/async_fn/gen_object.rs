@@ -154,6 +154,11 @@ impl Cx<'_> {
             let trace = self.func(Work::GenTrace(def, targs.to_vec()));
             relocs.push((super::TABLE_TRACE as u32, Const::Func(trace)));
         }
+        let (_, e) = self.gen_args(self.fn_def(def), targs);
+        if self.error_ty(Some(e)).is_some() && self.hir.any_generator_casts() {
+            let error = self.func(Work::GenError(def, targs.to_vec()));
+            relocs.push((super::gen_error::TABLE_ERROR as u32, Const::Func(error)));
+        }
         let len = relocs.iter().map(|r| r.0 as usize + 8).max().unwrap_or(0);
         let bytes = vec![0; len];
         self.statics.push(StaticData {

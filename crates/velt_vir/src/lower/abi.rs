@@ -54,6 +54,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             unset_exempt: None,
             changed: None,
             scope_stores: None,
+            refers: FxHashMap::default(),
             known_fns: FxHashMap::default(),
             frozen_binds: false,
             read_target: false,
@@ -66,6 +67,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             any_write: false,
             any_exact_args: false,
             keeps_members: false,
+            first_items: 0,
             any_fn_code: None,
             view_loops: Default::default(),
             str_datas: vec![],
@@ -101,9 +103,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             binds_copy: false,
             ref_binds: Default::default(),
             part_written: false,
+            part_private: 0,
             part_stores: None,
             instance: None,
-            transfer_args: false,
             transfer_call: false,
             proxy_recv: None,
             super_call: false,
@@ -124,6 +126,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
             closure_assigned: None,
+            closure_changed: None,
             self_env: None,
             in_reflect: false,
             ref_loads: false,
@@ -156,6 +159,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             element: None,
             any_memo: None,
             items_up: None,
+            fits_depth: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
@@ -216,6 +220,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::AsyncCloseStart(def, targs) => Self::build_close_start(cx, *def, targs),
             Work::GenThrow(def, targs) => Self::build_gen_throw(cx, *def, targs),
             Work::GenReturn(def, targs) => Self::build_gen_return(cx, *def, targs),
+            Work::GenError(def, targs) => Self::build_gen_error(cx, *def, targs),
             Work::ValuePoll(def, targs) => Self::build_value_poll(cx, *def, targs),
             Work::ValueDrop(def, targs) => Self::build_value_drop(cx, *def, targs),
             Work::AllPoll(t) => Self::build_all_poll(cx, *t),
@@ -745,7 +750,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn out_place(&mut self) -> Place {
         let out = self.out_ptr.unwrap_or_else(|| ice("no out pointer"));
         let ret = self.ret_ty.unwrap_or_else(|| ice("ret"));
-        match self.throws {
+        match self.out_error() {
             Some(e) => {
                 let r = self.cx.intern(TyKind::Result(ret, e));
                 let rv = self.cx.ty(r);

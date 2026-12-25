@@ -10,7 +10,7 @@ use std::rc::Rc;
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::drops::Carried;
-use super::error_exits::ErrorTo;
+use super::error_exits::ExitTo;
 use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
@@ -46,14 +46,14 @@ impl FnLower<'_, '_> {
                 return;
             }
             self.store(Place::local(slot), err);
-            if self.error_exit(depth + 1, ErrorTo::Handler(handler)) {
-                return;
-            }
             let carried = Carried {
                 place: Place::local(slot),
                 ty,
                 tag: None,
             };
+            if self.error_exit(depth + 1, ExitTo::Block(handler), &carried) {
+                return;
+            }
             self.emit_exit(depth + 1, Some(carried));
             self.goto(handler);
             return;
@@ -96,17 +96,13 @@ impl FnLower<'_, '_> {
         };
         let err = self.widen_error(err, from, to);
         let carried = self.write_err(err, to);
-        if self.error_exit(0, ErrorTo::Caller) {
+        if self.error_exit(0, ExitTo::Caller(None), &carried) {
             return;
         }
         let saved = self.save_throw_loc(0);
         self.emit_exit(0, Some(carried));
         self.restore_throw_loc(saved);
-        if self.asyncx.is_some() && !self.dead() {
-            self.finish_poll_err();
-        } else {
-            self.exit_return(unit());
-        }
+        self.error_return();
     }
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
@@ -324,7 +320,7 @@ impl FnLower<'_, '_> {
     /// per-thread slot holds only the last throw). `None` when no `finally` runs or without
     /// source locations. The saved location is a local, so it survives an `await` in the
     /// `finally`, after which the task may run on another thread.
-    fn save_throw_loc(&mut self, depth: usize) -> Option<vir::Local> {
+    pub(super) fn save_throw_loc(&mut self, depth: usize) -> Option<vir::Local> {
         if self.cx.locs.is_none() || self.dead() {
             return None;
         }
@@ -335,7 +331,7 @@ impl FnLower<'_, '_> {
     }
 
     /// After the `finally` blocks: put back the location [`FnLower::save_throw_loc`] saved.
-    fn restore_throw_loc(&mut self, saved: Option<vir::Local>) {
+    pub(super) fn restore_throw_loc(&mut self, saved: Option<vir::Local>) {
         if let Some(p) = saved {
             if !self.dead() {
                 self.set_thrown_at(Operand::Copy(Place::local(p)));

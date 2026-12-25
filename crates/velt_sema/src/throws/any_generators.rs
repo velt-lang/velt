@@ -8,12 +8,48 @@
 //! with the hook (`FnTypeSeeds::any_generators`), as other seeds are found.
 
 use rustc_hash::FxHashSet;
+use velt_common::Span;
 
 use super::any_calls::{larger_than, std_class, subst, MAX_NESTING, MAX_TYPES, MAX_TYPE_SIZE};
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind};
 
 impl Ctx<'_> {
+    /// An `any` is converted to `to`, which is or holds the generator types `gens`: a generator it
+    /// holds may throw anything, so a type written without an error type takes `any`'s errors as
+    /// for a promise ([`Self::seed_any_promise`]). `cast`: the type of the assertion that converts
+    /// it, whose own sites take them.
+    pub(crate) fn seed_any_generators(&mut self, to: TyId, gens: &[TyId], cast: Option<Span>) {
+        let Some(any) = self.any_type() else {
+            return;
+        };
+        self.fn_sites.any_promises = true;
+        if !self.any_calls_now() {
+            return;
+        }
+        let whole = self.promise_part(to);
+        for &g in gens {
+            let had = self.rejection_error(g);
+            if self.error_outside(had, Some(any)).is_none() {
+                continue;
+            }
+            if let Some(site) = cast.and_then(|c| self.promise_site_in(c, g)) {
+                self.seed_site_with(site, any);
+                continue;
+            }
+            let from = self.with_rejection_error(g, any);
+            if whole != Some(g) || !self.seed_promise_site(from, g) {
+                let closure = self.fn_sites.closure_return;
+                self.fn_sites.any_loose.push((closure, g));
+            }
+        }
+    }
+
+    /// Is `d` the async generator class, in a program that takes a generator out of an `any`?
+    pub(super) fn casts_async_generators(&self, d: DefId) -> bool {
+        self.any_generator_casts && self.async_generator_class() == Some(d)
+    }
+
     /// May a value the program converts to `any` hold a generator (`Program::any_generators`)?
     /// Only a program that destructures or spreads an `any` asks.
     pub(crate) fn any_generators(&mut self) -> bool {
@@ -55,6 +91,33 @@ impl Ctx<'_> {
     /// type arguments and union members, what its methods and accessors return, the
     /// implementations of an interface it is held as?
     fn may_hold_generator(&mut self, held: Vec<TyId>) -> bool {
+        (self.generators_in_held(held, true)).is_none_or(|found| !found.is_empty())
+    }
+
+    /// May the program hold as `any` a generator of the class of `to`, a generator type, with other
+    /// values, given or taken, than `to`'s? Another error type alone makes no difference
+    /// (velt_vir `async_fn/gen_error.rs`).
+    pub(crate) fn holds_generator_of_others(&mut self, to: TyId) -> bool {
+        let TyKind::Adt(d, args) = self.ty.kind(to).clone() else {
+            return true;
+        };
+        if self.has_type_params(to) {
+            return true;
+        }
+        let held = crate::any_iface_sites::held_types(self);
+        let Some(found) = self.generators_in_held(held, false) else {
+            return true;
+        };
+        found.into_iter().any(|g| match self.ty.kind(g) {
+            TyKind::Adt(c, a) => *c == d && (a[0] != args[0] || a[2..] != args[2..]),
+            _ => true,
+        })
+    }
+
+    /// The generator types a value of one of the types `held` may hold as said there, or the
+    /// `first` one found; `None` where there is more than is looked at.
+    fn generators_in_held(&mut self, held: Vec<TyId>, first: bool) -> Option<Vec<TyId>> {
+        let mut found = vec![];
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
         // Each type with how many generic classes and object types deep it was reached.
         let mut work: Vec<(TyId, u32)> = held.into_iter().map(|t| (t, 0)).collect();
@@ -66,11 +129,16 @@ impl Ctx<'_> {
                 continue;
             }
             if seen.len() > MAX_TYPES || n > MAX_NESTING || larger_than(self, t, MAX_TYPE_SIZE) {
-                return true;
+                return None;
             }
             let k = self.ty.kind(t).clone();
             match &k {
-                TyKind::Adt(d, _) if self.is_generator_class(*d) => return true,
+                TyKind::Adt(d, _) if self.is_generator_class(*d) => {
+                    found.push(t);
+                    if first {
+                        return Some(found);
+                    }
+                }
                 TyKind::FnPtr { ret, .. } => todo.push(*ret),
                 TyKind::Closure(d) => todo.push(self.fn_info(*d).ret),
                 TyKind::Adt(d, args) if !std_class(self, *d) => match self.adt(*d) {
@@ -102,6 +170,6 @@ impl Ctx<'_> {
             work.extend(todo.drain(..).map(|c| (c, n)));
             work.extend(deeper.drain(..).map(|c| (c, n + 1)));
         }
-        false
+        Some(found)
     }
 }

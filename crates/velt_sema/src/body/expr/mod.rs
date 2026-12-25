@@ -15,7 +15,7 @@ mod any_promise_members;
 mod any_record_cast;
 pub(crate) mod any_text;
 mod arg_order;
-mod args;
+pub(crate) mod args;
 mod args_rounds;
 mod array_arg_infer;
 mod array_callback_arg;
@@ -39,7 +39,9 @@ mod atomic;
 mod bigint_call;
 mod bound_values;
 pub(crate) mod catch_any;
+pub(crate) mod catch_as_written;
 pub(crate) mod catch_kept;
+mod catch_throws;
 pub(super) mod concat_hint;
 mod left_out_slots;
 mod lit_members;
@@ -56,6 +58,7 @@ mod surrounded_defaults;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
 mod attempt;
+pub(crate) mod await_cleared;
 mod await_union;
 mod brand_members;
 mod builtins;
@@ -69,6 +72,7 @@ mod callables;
 mod callback;
 mod callback_sig;
 mod callback_wrap;
+mod called_field;
 mod cast_errors;
 mod cast_literal;
 mod cast_member;
@@ -240,9 +244,11 @@ mod late_let_update;
 mod lit;
 mod literal_iface;
 mod literal_keys;
+mod literal_receiver;
 mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
+mod protected;
 mod species;
 mod timer_task;
 mod tuple_to_array;
@@ -315,6 +321,7 @@ mod overload_parts;
 mod param_member;
 mod param_present;
 mod param_promise;
+mod past_end;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -322,7 +329,7 @@ mod process;
 mod promise_array;
 mod promise_new;
 mod promise_same;
-mod promise_then;
+pub(crate) mod promise_then;
 mod promise_then_union;
 mod promise_tuple;
 mod promise_union;
@@ -377,6 +384,7 @@ mod spread_posts;
 mod spread_proxy;
 mod spread_reads;
 mod spread_symbols;
+mod static_accessor;
 pub(crate) mod static_copy;
 pub(super) mod str_index;
 pub(super) mod str_index_uses;
@@ -427,7 +435,7 @@ pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
-mod written_literals;
+pub(crate) mod written_literals;
 mod written_order;
 
 use velt_common::Span;
@@ -440,7 +448,7 @@ pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{callable_writes, PendingWrites};
-pub(crate) use cast_member::{is_cast_member, CastTest};
+pub(crate) use cast_member::CastTest;
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
 pub(crate) use key_tests::decide as key_reads_decide;
 pub use key_tests::{KeyBodies, KeyBody, KeyUse};
@@ -572,6 +580,9 @@ impl FnCx<'_, '_> {
             push_rule::push_calls(e, &mut pushes);
         }
         self.void_pushes.extend(pushes);
+        if matches!(e.kind, A::Call { .. } | A::New { .. } | A::Assign { .. }) {
+            self.note_effect();
+        }
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }
@@ -764,7 +775,10 @@ impl FnCx<'_, '_> {
             }
             A::StructLit { name, props } => self.struct_lit(name, props, exp, span),
             A::Spread(_) => self.unsupported_expr("spread arguments (`f(...xs)`)", span),
-            A::Await(inner) => self.await_expr(inner, exp, span),
+            A::Await(inner) => {
+                self.await_asks(inner, exp, span);
+                self.await_expr(inner, exp, span)
+            }
             A::Yield { arg, delegate } => self.yield_expr(arg.as_deref(), *delegate, span),
             // `xs as const`: TS narrows the type to literals and `readonly`; the value is the
             // same (`readonly_arrays::as_const`).
@@ -776,7 +790,10 @@ impl FnCx<'_, '_> {
                 self.this_cast_spans.insert(h.span);
                 h
             }
-            A::Cast { expr, ty } => self.cast(expr, ty, want, span),
+            A::Cast { expr, ty } => {
+                self.cast_asks(expr, ty);
+                self.cast(expr, ty, want, span)
+            }
             A::InstanceOf { expr, ty } => self.instanceof(expr, ty, span),
             A::Paren(inner) => self.expr(inner, exp, want),
             A::Unsafe(inner) => self.unsafe_expr(inner, exp, want),

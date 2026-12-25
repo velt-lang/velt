@@ -1,3 +1,4 @@
+// check: no leaks
 // A sigx-like reactive proxy of an array (sigx's signal.ts): its `set` trap compares the value
 // and the length before and after `Reflect.set`, so `pop`, `shift` and `splice` must keep the
 // length until they write `length`, and its `deleteProperty` trap sees the element go.
@@ -97,4 +98,3 @@ console.log(typeof push, push, push === Reflect.get(arr, "pop"));
 const ctor = Reflect.get(arr, "constructor");
 console.log(typeof ctor, ctor);
 console.log({ m: Reflect.get(arr, "map") });
-// check: no leaks
