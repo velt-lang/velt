@@ -202,7 +202,7 @@ fn check_renaming(
     let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
     // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
-        .and_then(|_| units::disk::path(opts, found, modules))
+        .and_then(|_| units::disk::path(opts, voids, modules))
         .filter(|_| {
             !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
         });
@@ -214,6 +214,20 @@ fn check_renaming(
     // The bytes of std's unit when it is on disk (loaded or kept): the app's first round takes
     // `std_snap` itself, and a later one decodes these again instead of copying it.
     let std_bytes: std::cell::RefCell<Option<units::disk::Bytes>> = Default::default();
+    // What the program calls and reads that a body of a unit before it asks (`units::asked`): in the
+    // unit's own check nothing.
+    let ask_of_program = |cx: &mut ctx::Ctx| {
+        #[cfg(test)]
+        let all = units::codec::hook::program_facts();
+        #[cfg(not(test))]
+        let all = false;
+        let of = |found: bool| all || found && cx.units_stage != units::Stage::Std;
+        cx.gen_throw = of(gen_throw);
+        cx.void_members_kept = of(voids);
+        cx.objects.null_proto_records = of(null_proto);
+        cx.objects.record_accessors = of(record_accessors);
+        cx.objects.ctor_reads = of(ctor_reads);
+    };
     // What every context of this check holds of the program, which a unit does not save
     // (`units::codec::unit`'s `skip`): the rewrites' facts, the generator, the loads. Installed in
     // a fresh context and in std's unit loaded from disk.
@@ -233,8 +247,8 @@ fn check_renaming(
         cx.for_reload.source_facts = facts.clone();
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
-        cx.gen_throw = gen_throw;
-        (cx.void_members_kept, cx.in_keys) = (voids, in_keys.clone());
+        ask_of_program(cx);
+        cx.in_keys = in_keys.clone();
         cx.alias_blocked = alias_blocked.clone();
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();
@@ -242,9 +256,6 @@ fn check_renaming(
             cx.unsafe_arrow_fns = l.unsafe_fns.clone();
         }
         overloads::note(cx, overloaded.as_ref(), std_facts.as_ref());
-        cx.objects.null_proto_records = null_proto;
-        cx.objects.record_accessors = record_accessors;
-        cx.objects.ctor_reads = ctor_reads;
         cx.objects.brands = brands.clone();
         cx.global_props = global_props.clone();
         cx.recovered = (recovered.iter())
@@ -352,6 +363,7 @@ fn check_renaming(
             if let Some(o) = &order {
                 o.add_app(&mut cx, modules);
                 let base = o.app_base(&cx);
+                ask_of_program(&mut cx);
                 cx.global_props = global_props.clone();
                 cx.objects.brands = brands.clone();
                 cx.ns_private = ns_private.clone();

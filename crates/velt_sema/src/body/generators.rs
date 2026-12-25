@@ -95,7 +95,7 @@ impl FnCx<'_, '_> {
         };
         // In a program that calls `throw()`, a `yield` in a `try` with a `catch` may throw
         // what `throw()` passes in, as an `any` (`ts_protocol::calls_throw`).
-        if self.cx.gen_throw && self.f.catch_depth > 0 && !self.f.is_async {
+        if self.cx.throws_into_generators() && self.f.catch_depth > 0 && !self.f.is_async {
             if let Some(any) = self.any_ty() {
                 self.cx.any_impl();
                 self.throw_src(ThrowSrc::Direct(any, span));
@@ -196,7 +196,7 @@ impl FnCx<'_, '_> {
     /// `src` is a `Generator` of the same `T` (and `N`, or none): `next(value)`, `throw(e)` and
     /// closing reach the inner generator (module docs). `None`: the plain loop below.
     fn yield_delegate(&mut self, src: &ast::Expr, t: TyId, span: Span) -> Option<hir::Expr> {
-        if self.f.is_async || (self.f.next_ty.is_none() && !self.cx.gen_throw) {
+        if self.f.is_async || (self.f.next_ty.is_none() && !self.cx.throws_into_generators()) {
             return None;
         }
         let mark = crate::body::recheck::Mark::here(self.cx);
@@ -233,7 +233,7 @@ impl FnCx<'_, '_> {
         }
         // Like a `yield`, it may throw what `throw()` passes in when it is in a `try` with a
         // `catch` (the inner generator did not catch it).
-        if self.cx.gen_throw && self.f.catch_depth > 0 && !self.f.is_async {
+        if self.cx.throws_into_generators() && self.f.catch_depth > 0 && !self.f.is_async {
             if let Some(any) = self.any_ty() {
                 self.cx.any_impl();
                 self.throw_src(ThrowSrc::Direct(any, span));
