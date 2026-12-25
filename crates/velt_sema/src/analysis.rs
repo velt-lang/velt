@@ -106,6 +106,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
         return;
     }
     timings::pass("body::check_bodies", || body::check_bodies(cx));
+    crate::field_inference::converted_partials(cx);
 }
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
