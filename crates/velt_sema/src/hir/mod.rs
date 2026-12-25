@@ -155,11 +155,11 @@ pub enum TyKind {
 /// (`Program::entries`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Entry {
-    /// A plain function (`velt_obj_…`).
+    /// A plain function (`velt_obj_â€¦`).
     Plain,
     /// One that takes its caller's site as its last parameter.
     Sites,
-    /// A prebuilt hook (`velt_hook_…`), in a check by units, whose std has the hook itself.
+    /// A prebuilt hook (`velt_hook_â€¦`), in a check by units, whose std has the hook itself.
     Hook,
 }
 
