@@ -459,6 +459,8 @@ impl TypeFacts {
                 }
                 E::New { args: xs, .. } => {
                     if let Some((unit, made)) = dispatch.ctor_call_types(e.span) {
+                        // They are of the call and its first argument, which no node here has.
+                        all.extend([unit, made]);
                         calls.push(unit);
                         args.push(made);
                         args.extend(xs.iter().map(|x| x.ty));

@@ -89,6 +89,16 @@ function main() {
 main();
 "#;
 
+/// Values with iterators a lock's callback goes through: the functions it runs there are read in the
+/// program, though most of std's come with what the unit keeps of them, and a `new` in one makes an
+/// object of the type its constructor gives `this`, which no other expression read need have. A
+/// program each: one of them would tell the next.
+const ITERATES_UNDER_A_LOCK: [(&str, &str); 3] = [
+    ("Map<string, number>([[\"a\", 1]])", "find((x) => x > 0) ?? 0"),
+    ("Map<string, number>([[\"a\", 1]])", "reduce((a, x) => a + x, 0)"),
+    ("Set<number>([1])", "some((x) => x > 0) ? 1 : 0"),
+];
+
 #[test]
 fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
     let tmp = test_dir::TestDir::new();
@@ -113,6 +123,15 @@ fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
     let extends = tmp.path().join("extends.velt");
     std::fs::write(&extends, EXTENDS_UNDER_A_LOCK).unwrap();
     programs.push(extends);
+    for (i, (value, call)) in ITERATES_UNDER_A_LOCK.into_iter().enumerate() {
+        let iterates = tmp.path().join(format!("iterates{i}.velt"));
+        let text = format!(
+            "const m = new Mutex(new {value});\nlet got = 0;\n\
+             m.with((v) => {{ got = v.values().{call}; }});\nconsole.log(got);\n"
+        );
+        std::fs::write(&iterates, text).unwrap();
+        programs.push(iterates);
+    }
     assert!(programs.len() > 60, "{}", programs.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let served = std::sync::atomic::AtomicUsize::new(0);
