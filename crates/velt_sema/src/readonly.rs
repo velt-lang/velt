@@ -325,6 +325,27 @@ impl Ctx<'_> {
         }
     }
 
+    /// Function `f`, checked before [`erase`], as it would have left it.
+    pub(crate) fn erase_fn(&mut self, f: &mut crate::hir::FnDef) {
+        let Some(e) = &mut self.erasure else {
+            return;
+        };
+        let ty = &mut self.ty;
+        crate::union_layouts::renumber_block(&mut f.body.block, ty, &e.merged);
+        let never = ty.never;
+        let mut m = |t: TyId| erase_ty(ty, &e.twins, &mut e.cache, t);
+        for p in &mut f.params {
+            p.ty = m(p.ty);
+        }
+        f.ret = m(f.ret);
+        f.self_ty = f.self_ty.map(&mut m);
+        f.throws = f.throws.map(&mut m).filter(|t| *t != never);
+        for l in &mut f.body.locals {
+            l.ty = m(l.ty);
+        }
+        visit::map_block_types(&mut f.body.block, &mut m);
+    }
+
     /// The types of `x`, checked before [`erase`], as it left them in the program.
     pub(crate) fn erase_expr(&mut self, x: &mut crate::hir::Expr) {
         let Some(e) = &mut self.erasure else {

@@ -521,7 +521,6 @@ pub(crate) fn reanalyze(
     before: usize,
     mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
-    let root = cx.root;
     // The kept context checked the generated code for the instances the code demanded then.
     if let Some(kept) = cx.for_reload.kept_demand.take() {
         if kept != crate::demanded(&mut cx) {
@@ -532,6 +531,7 @@ pub(crate) fn reanalyze(
         return Err("other key orders or methods called through `any`".into());
     }
     crate::analyze_after_phase(&mut cx);
+    let root = cx.root;
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
     crate::lock_copies::check(&mut cx, entry);

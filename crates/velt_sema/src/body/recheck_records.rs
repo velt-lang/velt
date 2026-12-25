@@ -196,51 +196,10 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     renumber(cx, &own_closures, &kept);
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
-    let place = |d: DefId| match cx.global(d) {
-        Some(g) => g.src.init.map_or(g.src.span, |e| e.span),
-        None => match cx.fn_info(d).source.get() {
-            Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
-            _ => cx.fn_info(d).span,
-        },
-    };
-    let places: Vec<velt_common::Span> = defs.iter().map(|&d| place(d)).collect();
-    // But for a function or class declared in one: a definition of its own, whose bodies aren't
-    // checked again and record nothing anew.
-    let mut declared = Declared(vec![]);
-    for &d in defs {
-        match (cx.global(d), cx.try_fn(d).map(|f| f.source.get())) {
-            (Some(g), _) => {
-                (g.src.init.iter()).for_each(|e| velt_syntax::visit::walk_expr(e, &mut declared))
-            }
-            (_, Some(Some(crate::defs::FnSource::Decl(decl)))) => {
-                velt_syntax::visit::walk_fn(decl, &mut declared)
-            }
-            _ => {}
-        }
-    }
-    let within = |s: &velt_common::Span, places: &[velt_common::Span]| {
-        (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
-    };
-    let inside = |s: &velt_common::Span| within(s, &places) && !within(s, &declared.0);
-    cx.offer_converts(inside);
-    cx.fn_shapes.retain(|s, _| !inside(s));
-    cx.frozen_elems.retain(|s| !inside(s));
-    cx.loop_roots.retain(|s, _| !inside(s));
-    cx.late_consts.retain(|s| !inside(s));
-    cx.widening_values.retain(|s, _| !inside(s));
-    cx.default_throws.retain(|s, _| !inside(s));
-    cx.generic_defaults.retain(|s, _| !inside(s));
-    cx.delegate_closes.retain(|s, _| !inside(s));
-    cx.super_calls.retain(|s| !inside(s));
-    cx.catch_spans.retain(|s| !inside(s));
-    cx.any_off_catches.retain(|s| !inside(s));
+    let bodies = Bodies::of(cx, defs);
+    forget_places(cx, &bodies);
     for (def, r) in &records {
-        cx.literal_types.remove(def);
-        cx.any_uses.remove(def);
-        cx.fn_sites.wraps.by.remove(def);
-        cx.late_returns.forget(*def);
-        cx.flat_bodies.forget(*def);
-        cx.key_bodies.forget(*def);
+        forget_notes(cx, *def);
         if let Some((name, count)) = &r.closures {
             match count {
                 Some(n) => cx.closure_counts.insert(name.clone(), *n),
@@ -290,6 +249,86 @@ impl<'a> velt_syntax::visit::Visit<'a> for Declared {
     fn item(&mut self, item: &'a velt_syntax::ast::Item) {
         self.0.push(item.span);
     }
+}
+
+/// The functions a generator is as a value (`gen_value.rs`) that the check of function `d`'s body
+/// made, in order.
+pub(crate) fn generator_values_in(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    let body = Bodies::of(cx, &[d]);
+    let mut out: Vec<DefId> = (cx.generator_values.values().map(|(c, _)| *c))
+        .filter(|&c| body.holds(&cx.fn_info(c).span))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Where the bodies of some functions and variables are, without the functions and classes declared
+/// in them: definitions of their own, whose bodies aren't checked again with them.
+pub(crate) struct Bodies {
+    places: Vec<velt_common::Span>,
+    declared: Vec<velt_common::Span>,
+}
+
+impl Bodies {
+    pub fn of(cx: &Ctx, defs: &[DefId]) -> Bodies {
+        let place = |d: DefId| match cx.global(d) {
+            Some(g) => g.src.init.map_or(g.src.span, |e| e.span),
+            None => match cx.fn_info(d).source.get() {
+                Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
+                _ => cx.fn_info(d).span,
+            },
+        };
+        let mut declared = Declared(vec![]);
+        for &d in defs {
+            match (cx.global(d), cx.try_fn(d).map(|f| f.source.get())) {
+                (Some(g), _) => (g.src.init.iter())
+                    .for_each(|e| velt_syntax::visit::walk_expr(e, &mut declared)),
+                (_, Some(Some(crate::defs::FnSource::Decl(decl)))) => {
+                    velt_syntax::visit::walk_fn(decl, &mut declared)
+                }
+                _ => {}
+            }
+        }
+        Bodies {
+            places: defs.iter().map(|&d| place(d)).collect(),
+            declared: declared.0,
+        }
+    }
+
+    /// Is `s` a place in one of the bodies?
+    pub fn holds(&self, s: &velt_common::Span) -> bool {
+        let within = |places: &[velt_common::Span]| {
+            (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
+        };
+        within(&self.places) && !within(&self.declared)
+    }
+}
+
+/// Forgets what the checks of the `bodies` recorded by the place of an expression.
+pub(crate) fn forget_places(cx: &mut Ctx, bodies: &Bodies) {
+    let inside = |s: &velt_common::Span| bodies.holds(s);
+    cx.offer_converts(inside);
+    cx.fn_shapes.retain(|s, _| !inside(s));
+    cx.frozen_elems.retain(|s| !inside(s));
+    cx.loop_roots.retain(|s, _| !inside(s));
+    cx.late_consts.retain(|s| !inside(s));
+    cx.widening_values.retain(|s, _| !inside(s));
+    cx.default_throws.retain(|s, _| !inside(s));
+    cx.generic_defaults.retain(|s, _| !inside(s));
+    cx.delegate_closes.retain(|s, _| !inside(s));
+    cx.super_calls.retain(|s| !inside(s));
+    cx.catch_spans.retain(|s| !inside(s));
+    cx.any_off_catches.retain(|s| !inside(s));
+}
+
+/// Forgets what the check of `def`'s body noted of it.
+pub(crate) fn forget_notes(cx: &mut Ctx, def: DefId) {
+    cx.literal_types.remove(&def);
+    cx.any_uses.remove(&def);
+    cx.fn_sites.wraps.by.remove(&def);
+    cx.late_returns.forget(def);
+    cx.flat_bodies.forget(def);
+    cx.key_bodies.forget(def);
 }
 
 /// When `def`'s recorded check started, in the order bodies were checked (how many were done
