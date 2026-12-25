@@ -380,7 +380,7 @@ impl FnLower<'_, '_> {
         let Some(view) = self.cx.view_fn() else {
             super::ice("a view of null without `Proxy`")
         };
-        let f = self.cx.func_for_direct(view, vec![], self.mode);
+        let f = self.cx.calm_fn(view, vec![], self.mode);
         let arg = self.addr(p);
         let r = self.temp(Ty::Ptr);
         self.call(Callee::Func(f), vec![arg], Some(Place::local(r)), false);

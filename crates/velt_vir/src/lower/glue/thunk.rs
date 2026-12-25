@@ -188,7 +188,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             let adapt = if let Some(reg) = reg {
                 Incoming::Reg(reg)
-            } else if p.mode == PassMode::Owned && lw.cx.tracked(pty) {
+            } else if p.mode == PassMode::Owned
+                && lw.cx.tracked(pty)
+                // A closure with an environment takes its own references.
+                && !matches!(kind, ThunkKind::Closure(_))
+            {
                 Incoming::Owned
             } else {
                 Incoming::Pass

@@ -126,7 +126,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let arg = self.addr(p.clone());
-        let f = self.cx.func_for(view, vec![]);
+        let f = self.cx.calm_fn(view, vec![], self.mode);
         let v = self.finish_call(Callee::Func(f), vec![arg], ty, None);
         let v = self.take_owned(v);
         self.assign(out.clone(), Rvalue::Use(v));
