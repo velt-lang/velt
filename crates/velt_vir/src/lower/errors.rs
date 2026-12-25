@@ -86,9 +86,11 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
-            // C, or glue, takes no error.
+            // C takes no error, and neither does glue, where any function may throw the one error
+            // type of all. (In a function's own code a wrong answer of can_throw/ stopped above.)
             let ends = |d: hir::DefId| self.cx.hir.ends_uncaught().contains(&d);
-            if self.cx.cur_def.is_some_and(ends) {
+            let glue = self.never_throws.is_none() && self.cx.hir.types().one_error.is_some();
+            if glue || self.cx.cur_def.is_some_and(ends) {
                 return self.uncaught_error(err, from);
             }
             let name = match self

@@ -2,8 +2,8 @@
 //! makes values.
 
 use velt_sema::hir::{
-    Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I, Pat, PatKind,
-    Program, StmtKind as S, TyId, TyKind,
+    Block, Callee, Def, DefId, DynMemberKind, Expr, ExprKind as E, Intrinsic as I, Mentions, Pat,
+    PatKind, Program, StmtKind as S, TyId, TyKind,
 };
 
 use super::super::frame_envs::children;
@@ -59,6 +59,8 @@ pub(super) struct Scan<'p, 'v> {
     pub closures: Vec<(DefId, TyId)>,
     /// The functions whose address is taken.
     pub addresses: Vec<DefId>,
+    /// The function types whose values go into memory as they are, or come out of it.
+    pub raw: Vec<TyId>,
     /// Does a `finally` block have a source, or is another generator embedded?
     finally_throws: bool,
     /// In how many `try` blocks with a `catch` this is.
@@ -83,6 +85,7 @@ impl<'p> Scan<'p, '_> {
             made: vec![],
             closures: vec![],
             addresses: vec![],
+            raw: vec![],
             caught: 0,
             finally_throws: false,
         }
@@ -335,6 +338,15 @@ impl<'p> Scan<'p, '_> {
                 }
             }
             Callee::Intrinsic(i) => {
+                let of = match i {
+                    I::SlotTake => Some(ret),
+                    I::SlotPut | I::SlotStore | I::SlotTransfer => args.last().map(|a| a.ty),
+                    _ => None,
+                };
+                self.raw.extend(of.filter(|&t| {
+                    let own = self.p.types.may_mention(t, Mentions::PARAM);
+                    !own && matches!(self.p.types.kind(t), TyKind::FnPtr { .. })
+                }));
                 self.finally_throws |= matches!(i, I::GeneratorEmbed | I::YieldDelegate);
                 for a in args {
                     self.called(a.ty);

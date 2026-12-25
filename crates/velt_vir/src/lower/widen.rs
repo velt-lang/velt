@@ -429,10 +429,39 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
         }
         if !(self.awaited_error && self.mistyped_reason(&Place::local(src), any, (dst, to), join)) {
-            self.uncaught_error(Operand::Copy(Place::local(src)), any);
+            match self.as_thrown(&Place::local(src), to) {
+                Some(w) => {
+                    self.assign(Place::local(dst), Rvalue::Use(w));
+                    self.goto(join);
+                }
+                None => self.uncaught_error(Operand::Copy(Place::local(src)), any),
+            }
         }
         self.switch_to(join);
         Operand::Copy(Place::local(dst))
+    }
+
+    /// The `any` at `p` that is no `Error` as the `Error` a `throw` of it throws
+    /// (std/lang/hooks/thrown.velt), where `to` is the one error type of all, in a program that
+    /// throws such a value.
+    fn as_thrown(&mut self, p: &Place, to: TyId) -> Option<Operand> {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        if self.cx.hir.types().one_error != Some(to) || self.dead() {
+            return None;
+        }
+        let hook = self
+            .cx
+            .std_hook_if_loaded(&HOOKS[hook_index::thrown_error].qualified())?;
+        let hir = self.cx.hir;
+        let live = hir.live().as_ref().is_none_or(|l| l.contains(&hook));
+        if !live || hir.unchecked().contains(&hook) {
+            return None;
+        }
+        let v = self.addr(p.clone());
+        let w = self.call_std_hook(hook, vec![], vec![v]);
+        let any = self.cx.any_ty();
+        self.drop_glue(p.clone(), any);
+        Some(w)
     }
 
     /// The body of `Glue::AnyErrorInto` for error type `to`.

@@ -1,2 +1,0 @@
-async_generator_finally_throws.velt:13:5: error: a `finally` block in an async generator cannot throw, but this one may throw `Boom`
-write a `try`/`catch` inside the `finally` block

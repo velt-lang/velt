@@ -97,6 +97,11 @@ pub(super) struct CanThrow {
     closures: FxHashMap<DefId, TyId>,
     /// The functions that may throw and are made values.
     made: Vec<Made>,
+    /// The function types whose values std's prebuilt objects (velt_common `std_hooks/prebuilt.rs`)
+    /// take out of memory the program puts them in, or the other way round: with one error type for
+    /// all, they throw, in the program and in the object, which know nothing of each other's
+    /// functions.
+    raw: Vec<TyId>,
     /// The function types asked about so far.
     values: RefCell<FxHashMap<TyId, bool>>,
 }
@@ -113,6 +118,11 @@ impl CanThrow {
 
     fn throws(&self, d: DefId) -> bool {
         self.fns.get(d.0 as usize).copied().unwrap_or(true)
+    }
+
+    /// May a value of type `t` be one that crosses between a program and an object ([`Self::raw`])?
+    fn crosses(&self, p: &Program, types: &TyTable, t: TyId) -> bool {
+        (self.raw.iter()).any(|&r| alike(p, types, r, t, &mut vec![]))
     }
 
     /// Does a value of function type `t` (of lowering's types) throw?
@@ -144,6 +154,9 @@ impl CanThrow {
         }
         if !seen.insert(t) {
             return false;
+        }
+        if self.crosses(p, types, t) {
+            return true;
         }
         self.made.iter().any(|m| {
             let mut binds = vec![];
@@ -184,6 +197,7 @@ impl CanThrow {
             && self.bodies == new.bodies
             && self.closures == new.closures
             && self.made == new.made
+            && self.raw == new.raw
     }
 }
 

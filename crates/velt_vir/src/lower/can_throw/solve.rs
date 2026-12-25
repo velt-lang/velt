@@ -104,10 +104,22 @@ impl<'p, 't> Solver<'p, 't> {
                     #[cfg(debug_assertions)]
                     super::stored::check(p, self.types, f);
                     let traps = traps && is_std(&f.name);
+                    // (A module of entries may be compiled into an object of its own.)
+                    let shared = (p.types.one_error.is_some())
+                        .then(|| f.name.split("::").next())
+                        .flatten()
+                        .is_some_and(velt_common::std_hooks::prebuilt::entry_module);
+                    let mut raw = vec![];
                     let found = self.body(|w| {
                         w.traps = traps;
                         w.block(&f.body.block);
+                        raw = std::mem::take(&mut w.raw);
                     });
+                    for t in raw.into_iter().filter(|_| shared) {
+                        if !self.out.raw.contains(&t) {
+                            self.out.raw.push(t);
+                        }
+                    }
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
                         self.fixed.insert(d);
@@ -539,7 +551,7 @@ impl<'p, 't> Solver<'p, 't> {
         }
         // What `throw(e)` of a generator gives it comes back out of it.
         let given = self.p.generator_throw && matches!(self.types.kind(t), TyKind::Adt(..));
-        if chain > CHAIN || given {
+        if chain > CHAIN || given || self.out.crosses(self.p, self.types, t) {
             return self.yes(Node::Value(t));
         }
         for i in 0..self.out.made.len() {
