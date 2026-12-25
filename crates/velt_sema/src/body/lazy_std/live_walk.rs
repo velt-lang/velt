@@ -16,6 +16,7 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
     }
     let i = d.0 as usize;
     let ty = &cx.ty;
+    w.program = super::program_code(cx, d);
     if let DefInfo::Fn(f) = &cx.info[i] {
         w.async_host |= f.host.is_some() && f.is_async;
         w.host_text |= f.host.as_ref().is_some_and(|h| {
@@ -254,6 +255,10 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.targs.extend(targs);
         }
         E::Global(d) | E::Closure(d) => w.refs.push(*d),
+        // It may be a key an object is given ([`super::own_json`]).
+        E::Lit(hir::Lit::Str(s)) if w.program && s == crate::hooks::TO_JSON => {
+            w.std_noted.push(super::OWN_TO_JSON.to_string());
+        }
         E::AdtLit { type_args, .. } | E::Variant { type_args, .. } | E::New { type_args, .. } => {
             w.types.extend(type_args);
             w.targs.extend(type_args);
@@ -293,7 +298,8 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             w.formats.extend(glued);
         }
         E::Call {
-            callee: Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText)),
+            callee:
+                Callee::Intrinsic(i @ (I::Inspect | I::InspectNested | I::ErrorText | I::Uncaught)),
             args,
         } => {
             w.formats.extend(args.iter().map(|a| a.ty));

@@ -1,5 +1,6 @@
 // velt-cli: `velt publish`, the current package copied into a directory registry or uploaded to a
-// server, with a prebuilt library for every target its `native` promises.
+// server, with a prebuilt library for every target its `native` promises; without targets, whoever
+// installs the package builds its sources.
 
 import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
@@ -12,6 +13,7 @@ import {
   below,
   Bundles,
   checkPublic,
+  FROM_SOURCE_VAR,
   isFile,
   Locations,
   manifestAt,
@@ -66,6 +68,9 @@ export async function publishCommand(args: PublishArgs): Promise<void> throws Vp
   for (const target of bundles.keys()) {
     status("Native", `prebuilt library for ${target}`);
   }
+  if (promisedTargets(manifest)?.length == 0) {
+    status("Native", `sources only: who installs it builds them with ${FROM_SOURCE_VAR}=1`);
+  }
   const url = loc.remote;
   if (url != null && !nativeOnly) {
     await sendReadme(root, url, manifest.name, entry.version);
@@ -88,6 +93,11 @@ async function collectBundles(
       throw new VpmError(`package \`${manifest.name}\` has no \`native\` in package.velt`);
     }
     return bundles;
+  }
+  if (targets.length == 0 && args.artifacts != null) {
+    throw new VpmError(
+      `package \`${manifest.name}\` has no \`native.targets\` in package.velt (list the targets the native libraries are for)`,
+    );
   }
   const given = args.artifacts == null ? null : below(currentDirectory(), args.artifacts);
   for (const target of targets) {

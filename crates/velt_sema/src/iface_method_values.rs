@@ -38,10 +38,16 @@
 //! when Node calls it without the program writing the call (`toString`, `valueOf`, `toJSON`,
 //! `then`). A property only destructured or read and called as a function is no difference.
 //!
+//! And nothing is refused by a method the program never reads as a value (`crate::detached_methods`):
+//! one that is only called is no function a variable, a parameter or a property could hold. The
+//! callback a component keeps (`button(id, onClick)` returning `{ id, onClick }`) may then have
+//! the type of any class's method. Where the program does read one that uses `this`, the types of
+//! those read count, and the names of all, as before: a value read through `any` has lost its type.
+//!
 //! The fact is the whole program's: std's stage of a separate check (`crate::units`) and a kept
 //! check's reload (`crate::kept_reload`) keep the reads for the check that sees every body.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_syntax::ast;
 
@@ -49,6 +55,7 @@ use crate::body::FnCx;
 use crate::collect::static_this::uses_this;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
+use crate::detached_methods::Detached;
 use crate::hir::{self, DefId, TyId, TyKind};
 
 /// What this check gathers while bodies are checked (`ObjectImpls::method_values`).
@@ -65,6 +72,12 @@ pub(crate) struct MethodValues {
     /// The program calls a property whose name isn't written (`o[k]()` of a value that is no
     /// array): any property may be called as a method.
     pub called_computed: bool,
+    /// The program reads a function, or a value that may be one, by a key that isn't written
+    /// (`o[k]` of no array): any method may be read as a value (`crate::detached_methods`).
+    pub read_computed: bool,
+    /// The same of a record (`r[k]`), which holds an object literal's methods at most: a class's
+    /// are no properties of its objects.
+    pub record_read_computed: bool,
 }
 
 /// A function not written in an object literal, stored as its property `name`
@@ -110,7 +123,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     let (copied, stored) = reads.into_iter().partition(|r| r.partial_of.is_some());
     reads = stored;
     check_copied(cx, copied);
-    let (names, sigs) = this_methods(cx);
+    let (names, mut sigs) = this_methods(cx);
     if names.is_empty() {
         return;
     }
@@ -123,6 +136,14 @@ pub(crate) fn check(cx: &mut Ctx) {
             || mv.called.contains(&r.name)
             || IMPLICIT_CALLS.contains(&r.name.as_str())
     });
+    if reads.is_empty() {
+        return;
+    }
+    let detached = Detached::of(cx);
+    if !names.iter().any(|(n, &literal)| detached.has(n, literal)) {
+        return;
+    }
+    sigs.retain(|(n, ..)| detached.has(n, names.get(n).is_some_and(|l| *l)));
     // In source order, not the order the bodies were checked in, which a check by units changes.
     reads.sort_by_key(|r| (r.span.file, r.span.lo, r.span.hi));
     let mut seen = FxHashSet::default();
@@ -132,7 +153,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
         let named = std::iter::once(&r.name)
             .chain(&r.methods)
-            .find(|n| names.contains(n.as_str()));
+            .find(|n| names.contains_key(n.as_str()));
         // The first method (in source order) of the value's function type.
         let typed = match &r.sig {
             Some(sig) => sigs.iter().find(|(_, _, s)| s == sig).map(|(n, _, _)| n),
@@ -225,15 +246,57 @@ impl FnCx<'_, '_> {
         if matches!(&index.kind, ast::ExprKind::Lit(ast::Lit::Str(_))) {
             return;
         }
-        let element = match &f.kind {
+        if !self.is_element(f) {
+            self.cx.object_impls.method_values.called_computed = true;
+        }
+    }
+
+    /// `h`, a value read from `object` by the key `index`: when the key isn't written and `h` may
+    /// be a function, unless it is an array's or tuple's element, any method may be read as a
+    /// value, or an object literal's when `object` is a record.
+    pub(crate) fn note_keyed_read(&mut self, object: &ast::Expr, index: &ast::Expr, h: &hir::Expr) {
+        if self.cx.object_impls.method_values.read_computed
+            || matches!(&index.kind, ast::ExprKind::Lit(_))
+            || self.cx.scopes[self.module].is_std
+            || !self.may_hold_fn(h.ty)
+            || self.is_element(h)
+        {
+            return;
+        }
+        let record = self.peek_ty(object).is_some_and(|t| {
+            let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+            self.record_args(t).is_some()
+        });
+        let mv = &mut self.cx.object_impls.method_values;
+        match record {
+            true => mv.record_read_computed = true,
+            false => mv.read_computed = true,
+        }
+    }
+
+    /// May a value of type `t` be a function?
+    fn may_hold_fn(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        match self.cx.union_members(t) {
+            Some(members) => members.into_iter().any(|m| self.may_hold_fn(m)),
+            None => {
+                self.cx.dynamic(t).is_some()
+                    || matches!(
+                        self.cx.ty.kind(t),
+                        TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Param(_)
+                    )
+            }
+        }
+    }
+
+    /// Is `h` an array's or tuple's element?
+    fn is_element(&self, h: &hir::Expr) -> bool {
+        match &h.kind {
             hir::ExprKind::Index { base, .. } => {
                 let t = self.cx.ty.opt_payload(base.ty).unwrap_or(base.ty);
                 matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_))
             }
             _ => false,
-        };
-        if !element {
-            self.cx.object_impls.method_values.called_computed = true;
         }
     }
 
@@ -251,7 +314,7 @@ impl FnCx<'_, '_> {
 }
 
 /// `e` without the wrappers that keep a method call one (`(o.f)()`, `o.f!()`, `(o.f as F)()`).
-fn unwrapped(e: &ast::Expr) -> &ast::Expr {
+pub(crate) fn unwrapped(e: &ast::Expr) -> &ast::Expr {
     match &e.kind {
         ast::ExprKind::Paren(x) | ast::ExprKind::NonNull(x) => unwrapped(x),
         ast::ExprKind::Cast { expr, .. } => unwrapped(expr),
@@ -262,17 +325,21 @@ fn unwrapped(e: &ast::Expr) -> &ast::Expr {
 /// A function signature: parameter and result types.
 type Sig = (Vec<TyId>, TyId);
 
-/// The names of the methods that may read `this` (module docs), and the parameter and result
+/// Method names, each with whether an object literal or an interface has one.
+type MethodNames = FxHashMap<String, bool>;
+
+/// The names of the methods that may read `this` (module docs), each with whether an object
+/// literal's or an interface's own is among them (not only classes'), and the parameter and result
 /// types of each that isn't generic, with its name and place, in source order. Any interface's
 /// counts, not only the one a value was read from: an adapter fills one interface's slot with
 /// another interface's method, and a class's subclasses implement its interfaces' methods too.
-fn this_methods(cx: &Ctx) -> (FxHashSet<String>, Vec<(String, Span, Sig)>) {
-    let mut names = FxHashSet::default();
+fn this_methods(cx: &Ctx) -> (MethodNames, Vec<(String, Span, Sig)>) {
+    let mut names = FxHashMap::default();
     let mut sigs = vec![];
     let params = |ps: &[crate::defs::ParamSig]| ps.iter().map(|p| p.ty).collect::<Vec<_>>();
     for &(d, slot) in &cx.object_impls.method_values.this_slots {
         if let Some(m) = cx.iface(d).and_then(|i| i.methods.get(slot as usize)) {
-            names.insert(m.name.clone());
+            names.insert(m.name.clone(), true);
             if m.generics.names.is_empty() {
                 sigs.push((m.name.clone(), m.span, (params(&m.params), m.ret)));
             }
@@ -290,7 +357,7 @@ fn this_methods(cx: &Ctx) -> (FxHashSet<String>, Vec<(String, Span, Sig)>) {
             DefInfo::Iface(i) if !std(i.module) => {
                 for m in &i.methods {
                     if m.default.is_some_and(|d| uses_this(cx, d)) {
-                        names.insert(m.name.clone());
+                        names.insert(m.name.clone(), true);
                         if m.generics.names.is_empty() {
                             sigs.push((m.name.clone(), m.span, (params(&m.params), m.ret)));
                         }
@@ -302,7 +369,7 @@ fn this_methods(cx: &Ctx) -> (FxHashSet<String>, Vec<(String, Span, Sig)>) {
                     if !uses_this(cx, m.def) {
                         continue;
                     }
-                    names.insert(name.clone());
+                    names.entry(name.clone()).or_insert(false);
                     if let DefInfo::Fn(f) = &cx.info[m.def.0 as usize] {
                         if f.generics.names.is_empty() {
                             sigs.push((name.clone(), f.span, (params(&f.params), f.ret)));
@@ -320,6 +387,6 @@ fn this_methods(cx: &Ctx) -> (FxHashSet<String>, Vec<(String, Span, Sig)>) {
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
-    MethodValues { this_slots, reads, called, called_computed }
+    MethodValues { this_slots, reads, called, called_computed, read_computed, record_read_computed }
     StoredRead { name, read, span, methods, sig, dynamic, plain, partial_of }
 }
