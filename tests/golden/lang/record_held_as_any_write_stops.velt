@@ -59,3 +59,51 @@ const p = e as Out;
 e = { other: 1 };
 p.n = 9;
 console.log(p.n, e);
+
+// Each of these uses may see the entry written: by a key known only at run time, in a closure, in
+// the next turn of a loop, by another cast, as a whole.
+function said(e: unknown): void {
+  console.log(e instanceof TypeError ? "stopped" : e);
+}
+
+function seen(k: string): void {
+  const v: any = JSON.parse('{"list":[1],"n":1}');
+  try {
+    (v as Out).n = 2;
+  } catch (e) {
+    said(e);
+  }
+  console.log(v[k]);
+  const w: any = JSON.parse('{"list":[1],"n":1}');
+  const read = () => w.n;
+  try {
+    (w as Out).n = 2;
+  } catch (e) {
+    said(e);
+  }
+  console.log(read());
+  const x: any = JSON.parse('{"list":[1],"n":1}');
+  try {
+    for (let i = 0; i < 2; i++) {
+      const o = x as Out;
+      o.n += 1;
+    }
+  } catch (e) {
+    said(e);
+  }
+  const y: any = JSON.parse('{"list":[1],"n":1}');
+  try {
+    (y as Out).n = 2;
+  } catch (e) {
+    said(e);
+  }
+  console.log((y as Out).n);
+  const z: any = JSON.parse('{"list":[1],"n":1}');
+  try {
+    (z as Out).n = 2;
+  } catch (e) {
+    said(e);
+  }
+  console.log(JSON.stringify(z));
+}
+seen("n");

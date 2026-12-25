@@ -9,17 +9,18 @@
 //!
 //! A type no view of a record works for (one with an array in a field, say) gets a copy too. A write
 //! to a field of it stops with a `TypeError` where the program shows that it is lost: the value
-//! cast is what a variable holds, or a part of it, and the variable is used again after the write
-//! ([`Ctx::lost_held_writes`]).
+//! cast is what a variable holds, or a part of it, and a use of the variable that may see the entry
+//! written ([`super::looks`]) comes after the write ([`Ctx::lost_held_writes`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
+use super::looks::{self, Keys, Look};
 use crate::any_iface_sites::{held_types, std_def};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId, TyKind,
 };
 use crate::object_copies::holders::Holders;
 use crate::visit_ref::{self as visit, Visit};
@@ -45,17 +46,30 @@ struct Sites<'a, 'm> {
     /// variable of the record's own type; where each is declared, and where any is used.
     records: FxHashMap<Var, Option<LocalId>>,
     declared: FxHashMap<Var, Span>,
-    used: FxHashMap<Var, Vec<Span>>,
-    captured: FxHashSet<Var>,
+    used: FxHashMap<Var, Vec<Look>>,
+    /// What those uses do that do less than take the whole value, by the variable's span.
+    looks: FxHashMap<Span, Look>,
+    /// The variables closures capture, with what they are there.
+    captured: FxHashMap<Var, Vec<Var>>,
     /// The variables given another value, or into whose value the program puts one through `any`,
     /// which may be an object with a view of its own.
     changed: FxHashSet<Var>,
     loops: Vec<(DefId, Span)>,
     /// The casts of what such a variable holds, or of a part of it, by the span of the value; the
     /// variables the results are given to, and the writes to a field of one.
-    of: FxHashMap<Span, (Var, TyId)>,
+    of: FxHashMap<Span, (Var, Keys, TyId)>,
     results: FxHashMap<Var, Span>,
-    writes: Vec<(Span, Span)>,
+    writes: Vec<FieldWrite>,
+}
+
+/// A write to a field of what a cast gives.
+struct FieldWrite {
+    /// The span of the value cast.
+    cast: Span,
+    at: Span,
+    field: String,
+    /// `y.n += 1`: it reads the field first.
+    reads: bool,
 }
 
 /// The cast from an `any` that `e` is: the span of its value.
@@ -82,6 +96,75 @@ fn root(e: &Expr) -> Option<LocalId> {
 }
 
 impl Sites<'_, '_> {
+    /// The name of field `index` of object type `t`.
+    fn field(&self, t: TyId, index: u32) -> Option<String> {
+        match self.cx.ty.kind(self.cx.ty.opt_payload(t).unwrap_or(t)) {
+            TyKind::Adt(d, _) => {
+                let fields = &self.cx.adt(*d)?.fields;
+                fields.get(index as usize).map(|f| f.name.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The loops around `at` that `v` is declared outside of.
+    fn loops_around(&self, v: Var, at: Span) -> impl Iterator<Item = Span> + '_ {
+        let inside = |l: Span, x: Span| l.file == x.file && l.lo <= x.lo && x.hi <= l.hi;
+        let declared = self.declared.get(&v).copied();
+        (self.loops.iter())
+            .filter(move |(f, l)| {
+                *f == v.0 && inside(*l, at) && declared.is_none_or(|d| !inside(*l, d))
+            })
+            .map(|(_, l)| *l)
+    }
+
+    /// May a use of `v` see the write `w` to the entry at `to` once it is over? `views` as in
+    /// [`Look::sees`].
+    fn seen(&self, v: Var, w: &FieldWrite, to: &Keys, views: &dyn Fn(TyId) -> bool) -> bool {
+        let uses = self.used.get(&v).map_or(&[][..], Vec::as_slice);
+        let sees = |u: &&Look| u.sees(self.cx, to, views);
+        let after = |u: &Look| u.at.file == w.at.file && u.at.lo >= w.at.hi;
+        if uses.iter().filter(sees).any(after) {
+            return true;
+        }
+        // The next turn of a loop. The cast itself takes the same member there where its key is
+        // known, and only a write that reads the field first tells.
+        let again = |l: Span, u: &Look| {
+            let own = w.cast.lo <= u.at.lo && u.at.hi <= w.cast.hi;
+            let inside = l.file == u.at.file && l.lo <= u.at.lo && u.at.hi <= l.hi;
+            inside && (!own || w.reads && to.iter().all(Option::is_some))
+        };
+        let mut loops = self.loops_around(v, w.at);
+        if loops.any(|l| uses.iter().filter(sees).any(|u| again(l, u))) {
+            return true;
+        }
+        // A closure may run at any time.
+        let mut inner = self
+            .captured
+            .get(&v)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>();
+        while let Some(v) = inner.pop() {
+            if self
+                .used
+                .get(&v)
+                .is_some_and(|u| u.iter().any(|u| sees(&u)))
+            {
+                return true;
+            }
+            inner.extend(self.captured.get(&v).into_iter().flatten());
+        }
+        false
+    }
+
+    /// Is `v` given another value, or one put into its value, also in a closure?
+    fn may_change(&self, v: Var) -> bool {
+        self.changed.contains(&v)
+            || (self.captured.get(&v).into_iter().flatten()).any(|&v| self.may_change(v))
+    }
+
     /// Is `e` a call of `JSON.parse`?
     fn is_parse(&self, e: &Expr) -> bool {
         match &e.kind {
@@ -135,13 +218,20 @@ impl Visit for Sites<'_, '_> {
             if let Some(Some(Def::Fn(f))) = self.cx.defs.get(c.0 as usize) {
                 for k in &f.captures {
                     *self.named.entry((self.f, k.outer)).or_default() += 1;
-                    self.captured.insert((self.f, k.outer));
+                    let inner = self.captured.entry((self.f, k.outer)).or_default();
+                    inner.push((*c, k.inner));
                 }
             }
         }
+        // The outermost comes first: all that is done with the member read.
+        for look in looks::looks(self.cx, e) {
+            self.looks.entry(look.at).or_insert(look);
+        }
         match &e.kind {
             E::Local(l, _) => {
-                self.used.entry((self.f, *l)).or_default().push(e.span);
+                let look = self.looks.get(&e.span).cloned();
+                let look = look.unwrap_or_else(|| Look::whole(e.span));
+                self.used.entry((self.f, *l)).or_default().push(look);
             }
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::AnySet),
@@ -154,12 +244,18 @@ impl Visit for Sites<'_, '_> {
                 if let E::Local(l, _) = &place.kind {
                     self.changed.insert((self.f, *l));
                 }
-                if let E::Field { base, .. } = &place.kind {
+                if let E::Field { base, index, .. } = &place.kind {
                     let of = match &base.kind {
                         E::Local(l, _) => self.results.get(&(self.f, *l)).copied(),
                         _ => cast_at(base),
                     };
-                    self.writes.extend(of.map(|c| (c, place.span)));
+                    let write = of.zip(self.field(base.ty, *index));
+                    self.writes.extend(write.map(|(cast, field)| FieldWrite {
+                        cast,
+                        at: place.span,
+                        field,
+                        reads: matches!(e.kind, E::CompoundAssign { .. }),
+                    }));
                 }
             }
             _ => {}
@@ -180,8 +276,8 @@ impl Visit for Sites<'_, '_> {
         let of = super::variable(value).map(|l| (self.f, l));
         let to = self.cx.ty.opt_payload(e.ty).unwrap_or(e.ty);
         self.casts.push((value.span, to, of));
-        if let Some(l) = root(value) {
-            self.of.insert(value.span, ((self.f, l), to));
+        if let Some((l, _, keys)) = looks::path(self.cx, value) {
+            self.of.insert(value.span, ((self.f, l), keys, to));
         }
     }
 }
@@ -211,8 +307,11 @@ impl Ctx<'_> {
         let sites = self.dynamic_casts();
         let unseen: FxHashSet<Span> = (sites.casts.iter())
             .filter(|(at, _, of)| {
-                let alone = |v: &(DefId, LocalId)| {
-                    sites.holds.contains(v) && sites.named.get(v) == Some(&2)
+                // In a loop it is cast again, with what was written before.
+                let alone = |v: &Var| {
+                    sites.holds.contains(v)
+                        && sites.named.get(v) == Some(&2)
+                        && sites.loops_around(*v, *at).next().is_none()
                 };
                 sites.parsed.contains(at) || of.as_ref().is_some_and(alone)
             })
@@ -253,27 +352,22 @@ impl Ctx<'_> {
             .collect();
         let sites = self.dynamic_casts();
         let before = lost.len();
-        for &(cast, at) in &sites.writes {
-            let Some(&(held, to)) = sites.of.get(&cast) else {
+        for w in &sites.writes {
+            let Some((held, keys, to)) = sites.of.get(&w.cast) else {
                 continue;
             };
-            let Some(&record) = sites.records.get(&held) else {
+            let Some(&record) = sites.records.get(held) else {
                 continue;
             };
-            if sites.changed.contains(&held) {
+            if sites.may_change(*held) || accepted.contains(to) || lost.contains(&w.at) {
                 continue;
             }
-            let seen = |v: (DefId, LocalId)| {
-                let again = |u: &Span| u.file == at.file && u.lo >= at.hi;
-                let inside = |l: &Span, x: &Span| l.file == x.file && l.lo <= x.lo && x.hi <= l.hi;
-                let outside = |l: &Span| sites.declared.get(&v).is_none_or(|d| !inside(l, d));
-                sites.captured.contains(&v)
-                    || sites.used.get(&v).is_some_and(|u| u.iter().any(again))
-                    || (sites.loops.iter()).any(|(f, l)| *f == v.0 && inside(l, &at) && outside(l))
-            };
-            let seen = seen(held) || record.is_some_and(|r| seen((held.0, r)));
-            if seen && !accepted.contains(&to) && self.view_object(to) && !lost.contains(&at) {
-                lost.push(at);
+            let mut entry = keys.clone();
+            entry.push(Some(w.field.clone()));
+            let seen = |v: Var| sites.seen(v, w, &entry, &|t| accepted.contains(&t));
+            let seen = seen(*held) || record.is_some_and(|r| seen((held.0, r)));
+            if seen && self.view_object(*to) {
+                lost.push(w.at);
             }
         }
         lost.len() > before
@@ -304,7 +398,8 @@ impl Ctx<'_> {
             records: FxHashMap::default(),
             declared: FxHashMap::default(),
             used: FxHashMap::default(),
-            captured: FxHashSet::default(),
+            looks: FxHashMap::default(),
+            captured: FxHashMap::default(),
             changed: FxHashSet::default(),
             loops: vec![],
             of: FxHashMap::default(),
