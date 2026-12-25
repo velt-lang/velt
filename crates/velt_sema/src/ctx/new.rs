@@ -77,6 +77,7 @@ impl<'m> Ctx<'m> {
             entry_facts: vec![],
             kept_entries: Default::default(),
             entries_off: vec![],
+            executor_hooks: vec![],
             ext_lookup: Default::default(),
             impls: vec![],
             iface_writes: Default::default(),

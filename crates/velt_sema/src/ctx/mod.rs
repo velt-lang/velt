@@ -105,6 +105,9 @@ pub(crate) struct Ctx<'m> {
     /// In a check by units: the objects whose functions the program doesn't call though the build
     /// could link them (`crate::entries::conflict`).
     pub(crate) entries_off: Vec<&'static str>,
+    /// In a check by units: the hooks of the executor's object lowering may call, once the program
+    /// calls one of it (`crate::entries::take_from_unit`).
+    pub(crate) executor_hooks: Vec<crate::hir::DefId>,
     /// `CheckOptions::entry_world`.
     pub(crate) entry_world: bool,
     /// Method lookup through `extend` blocks (`extension_lookup.rs`).
