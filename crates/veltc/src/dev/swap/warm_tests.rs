@@ -19,6 +19,7 @@ mod generators;
 mod lazy_return;
 mod literals;
 mod plain_tuples;
+mod readers;
 mod same_types;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
@@ -466,10 +467,11 @@ export async function work(): Promise<number> {
 
 /// What an edited callee stores is read where callers in other files were lowered: the base of
 /// `rows[0][idx(0)]` is held across the index's call when that call may replace it (#1527). A
-/// callee that already ran user code (`note()`) and now stores lowers the program whole, and the
-/// program is the cold build's (once the kept caller read without the hold).
+/// callee that already ran user code (`note()`) and now stores has the functions that read what it
+/// stores lowered again, and the program is the cold build's (once the kept caller read without
+/// the hold).
 #[test]
-fn an_edit_changing_what_a_callee_stores_lowers_whole() {
+fn an_edit_changing_what_a_callee_stores_lowers_its_readers_again() {
     let cases = [
         (
             "import { rows, always, idx } from \"./util\";
@@ -532,8 +534,9 @@ export function peek(): number { note(); return 0; }
         d.interfaces = None;
         assert!(matches!(d.reload(&[("util.velt", util)]), Reload::Warm));
     }
-    // The array element's case: what `idx` stores is all that changes for lowering.
-    assert!(reasons[0].contains("stores"), "{reasons:?}");
+    // The array element's case: what `idx` stores is all that changes for lowering, and `tick` alone
+    // reads it. (The others assign what no code assigned before, which the whole program reads.)
+    assert_eq!(reasons[0], "", "{reasons:?}");
 }
 
 /// A closure that captures something more gets another environment: the splice lowers the
