@@ -33,6 +33,8 @@ mod keyed_stores;
 mod left_out_fields;
 #[path = "scaling/literal_receivers.rs"]
 mod literal_receivers;
+#[path = "scaling/lock_summaries.rs"]
+mod lock_summaries;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]

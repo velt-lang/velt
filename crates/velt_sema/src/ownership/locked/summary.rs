@@ -23,7 +23,7 @@ use velt_common::Span;
 use super::dispatch::{dispatched, Dispatch};
 use super::facts::Asked;
 use super::gives::{thrown, Sums};
-use super::links::{given, link_of, sources, Followed, Link, Links};
+use super::links::{given, link_of, sources, Link, Links};
 use super::of_unit::Holding;
 use super::regions::{pat_locals, reach, Facts, TypeFacts};
 use crate::body::places::{is_place, place_root};
@@ -310,7 +310,6 @@ fn summarize<F: Facts + ?Sized>(
         bits: FxHashMap::default(),
         alias: FxHashMap::default(),
         links: Links::default(),
-        followed: Followed::default(),
         names_fns: s.dispatch.names_fns(d),
         out: Summary::default(),
         changed: false,
@@ -348,7 +347,6 @@ struct Walk<'a, 's, F: Facts + ?Sized> {
     alias: FxHashMap<LocalId, u64>,
     /// What the locals may be a part of, or hold (`super::links`).
     links: Links<LocalId>,
-    followed: Followed<LocalId>,
     /// May the body name a function as a value ([`passed_fns`])?
     names_fns: bool,
     out: Summary,
@@ -446,10 +444,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             for &h in held {
                 self.changed |= self.links.add(l, Link::Holds, h);
             }
-            if !self.followed.tells_more(&self.links, l, part, b) {
-                continue;
-            }
-            for t in self.links.stored(l, part) {
+            for t in self.links.given(l, part, b) {
                 // What a parameter gets is told by the flows.
                 if self.alias.get(&t).is_none_or(|&a| a == 0) {
                     self.add(t, b);

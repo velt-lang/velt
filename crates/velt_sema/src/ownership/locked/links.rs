@@ -30,44 +30,18 @@ pub(super) enum Link {
 /// The links of the variables `K`.
 pub(super) struct Links<K> {
     of: FxHashMap<K, FxHashSet<(K, Link)>>,
-    /// How many there are.
-    made: usize,
+    /// What [`Links::given`] was followed with, per variable and `part`: the parameters what was
+    /// stored reaches. No link was made since from any of these variables, so what each leads to
+    /// was followed with the same.
+    followed: FxHashMap<(K, bool), u64>,
 }
 
 impl<K> Default for Links<K> {
     fn default() -> Self {
         Links {
             of: FxHashMap::default(),
-            made: 0,
+            followed: FxHashMap::default(),
         }
-    }
-}
-
-/// What [`Links::stored`] was already followed for: a store into a variable, or into a part of it,
-/// of what reaches the parameters `u64`, with how many links there were then.
-pub(super) struct Followed<K>(FxHashMap<(K, bool), (u64, usize)>);
-
-impl<K> Default for Followed<K> {
-    fn default() -> Self {
-        Followed(FxHashMap::default())
-    }
-}
-
-impl<K: Copy + Eq + Hash> Followed<K> {
-    /// May a store of what reaches `b` into `k` (`part`: into a part of it) tell more than those
-    /// followed before? Not when it reaches nothing, nor when the same was stored there and no
-    /// link was made since.
-    pub(super) fn tells_more(&mut self, links: &Links<K>, k: K, part: bool, b: u64) -> bool {
-        if b == 0 {
-            return false;
-        }
-        let (was, at) = self.0.entry((k, part)).or_default();
-        if *at != links.made {
-            (*was, *at) = (0, links.made);
-        }
-        let more = b & !*was != 0;
-        *was |= b;
-        more
     }
 }
 
@@ -75,7 +49,14 @@ impl<K: Copy + Eq + Hash> Links<K> {
     /// `k` is `link` of `of`; `true` when that is new.
     pub(super) fn add(&mut self, k: K, link: Link, of: K) -> bool {
         let new = k != of && self.of.entry(k).or_default().insert((of, link));
-        self.made += usize::from(new);
+        if new
+            && [false, true]
+                .map(|p| (k, p))
+                .iter()
+                .any(|n| self.followed.contains_key(n))
+        {
+            self.followed.clear();
+        }
         new
     }
 
@@ -92,17 +73,37 @@ impl<K: Copy + Eq + Hash> Links<K> {
             if !seen.contains(&(k, !part)) {
                 out.push(k);
             }
-            for &(to, link) in self.of.get(&k).into_iter().flatten() {
-                match link {
-                    Link::Same => todo.push((to, part)),
-                    Link::Part => todo.push((to, true)),
-                    Link::Holds if part => todo.push((to, true)),
-                    Link::Holds => {}
-                }
-            }
+            todo.extend(self.next(k, part));
         }
-        crate::check_work::add_lock_steps(seen.len() as u64);
         out
+    }
+
+    /// The variables among [`Links::stored`]'s that a store into `k` of what reaches the
+    /// parameters `b` tells something new of: not those an earlier one of the same led to.
+    pub(super) fn given(&mut self, k: K, part: bool, b: u64) -> Vec<K> {
+        let mut todo = vec![(k, part)];
+        let mut out = vec![];
+        while let Some((k, part)) = todo.pop() {
+            crate::check_work::add_lock_steps(1);
+            let was = self.followed.entry((k, part)).or_insert(0);
+            if b & !*was == 0 {
+                continue;
+            }
+            *was |= b;
+            out.push(k);
+            todo.extend(self.next(k, part));
+        }
+        out
+    }
+
+    /// Where a store into `k` (`part`: into a part of what it holds) leads by one link.
+    fn next(&self, k: K, part: bool) -> impl Iterator<Item = (K, bool)> + '_ {
+        let links = self.of.get(&k).into_iter().flatten();
+        links.filter_map(move |&(to, link)| match link {
+            Link::Same => Some((to, part)),
+            Link::Part => Some((to, true)),
+            Link::Holds => part.then_some((to, true)),
+        })
     }
 }
 
