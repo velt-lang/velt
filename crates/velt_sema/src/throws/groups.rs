@@ -28,6 +28,8 @@ use crate::ctx::Ctx;
 use crate::defs::{DeclaredThrows, DefInfo};
 use crate::hir::{DefId, TyId};
 
+mod gain;
+
 /// A node of the union-find: a function, or an interface method slot.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Node {
@@ -77,6 +79,14 @@ pub(crate) struct Groups {
     /// Each vtable entry that replaces another one: its slot, the overridden method and the
     /// override.
     pub overrides: Vec<(u32, DefId, DefId)>,
+    known: Known,
+}
+
+/// How much of the program the groups were made of ([`gain`]).
+#[derive(Clone, Copy, Debug, Default)]
+struct Known {
+    defs: usize,
+    impls: usize,
 }
 
 impl Groups {
@@ -93,6 +103,29 @@ impl Groups {
     /// The group of interface method `slot` of `iface`.
     pub fn slot_group(&self, iface: DefId, slot: u32) -> Option<usize> {
         self.slots.get(&(iface, slot)).copied()
+    }
+}
+
+impl Groups {
+    /// TEMPORARY
+    pub fn shape(&self) -> Vec<String> {
+        let one = |g: usize| {
+            let g = &self.list[g];
+            let mut m: Vec<u32> = g.members.iter().map(|d| d.0).collect();
+            m.sort_unstable();
+            format!(
+                "{m:?} {} {:?} {:?}",
+                g.promise,
+                g.owner.as_ref().map(|o| &o.name),
+                g.bound.as_ref().map(|b| &b.owner)
+            )
+        };
+        let mut out: Vec<String> = (self.of.iter())
+            .map(|(d, g)| format!("{d:?} {}", one(*g)))
+            .chain((self.slots.iter()).map(|(d, g)| format!("{d:?} {}", one(*g))))
+            .collect();
+        out.sort();
+        out
     }
 }
 
@@ -140,7 +173,13 @@ pub(crate) fn build(cx: &mut Ctx) -> Groups {
     };
     let mut bounds: Vec<(Node, GroupBound)> = vec![];
     link_interfaces(cx, &mut uf, &mut bounds);
-    let mut groups = Groups::default();
+    let mut groups = Groups {
+        known: Known {
+            defs: cx.info.len(),
+            impls: cx.impls.len(),
+        },
+        ..Groups::default()
+    };
     let roots = link_vtables(cx, &mut uf, &mut bounds, &mut groups.overrides);
     let mut by_root: FxHashMap<usize, usize> = FxHashMap::default();
     for i in 0..uf.nodes.len() {

@@ -679,8 +679,8 @@ impl Ctx<'_> {
             .collect();
         self.note_setters(index, srcs);
         self.note_method_sources(index, msrcs);
-        // The dispatch groups gain the new methods (`throws/groups.rs`): built again on next use.
-        self.groups = None;
+        // The dispatch groups gain the new methods (`throws/groups.rs`).
+        self.groups_gain(index);
         index
     }
 }

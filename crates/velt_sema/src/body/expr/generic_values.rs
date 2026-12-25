@@ -231,7 +231,7 @@ impl FnCx<'_, '_> {
         });
         let impl_index = (self.cx.impls.len() - 1) as u32;
         // The closure joins the slot's dispatch group (its error type is the ABI).
-        self.cx.groups = None;
+        self.cx.groups_gain(impl_index);
         let span = h.span;
         let value = self.mk(H::Closure(def), closure_ty, span);
         let to = self.cx.ty.intern(TyKind::Dyn(iface, args));
