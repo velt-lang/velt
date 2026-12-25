@@ -218,7 +218,7 @@ impl Ctx<'_> {
         if let Some(e) = self.array_rest_key(t, k, key.span) {
             return e;
         }
-        if let Some(f) = self.class_member_type(t, k) {
+        if let Some(f) = self.class_member_type(t, k, key.span) {
             return f;
         }
         if let Some(e) = self.element_type(t, k, key.span) {
@@ -561,16 +561,22 @@ impl Ctx<'_> {
 
 impl Ctx<'_> {
     /// The type of the `private` field (not a `#name`) or the getter of class type `t` that key
-    /// type `k` names: an indexed access type reaches those too, as in TypeScript.
-    fn class_member_type(&mut self, t: TyId, k: TyId) -> Option<TyId> {
+    /// type `k` names: an indexed access type reaches those too, as in TypeScript. A `#name` only
+    /// where the key, at `at`, is the field's own name: the parser's, for a setter's parameter
+    /// (velt_syntax `setter_types`).
+    fn class_member_type(&mut self, t: TyId, k: TyId, at: Span) -> Option<TyId> {
         let TyKind::Literal(LitValue::Str(name)) = self.ty.kind(k).clone() else {
             return None;
         };
         let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
             return None;
         };
-        self.class_of(t).filter(|_| !name.starts_with('#'))?;
+        self.class_of(t)?;
         let fields = self.fields_now(d).ok()?;
+        if name.starts_with(ast::PRIVATE_NAME_PREFIX) {
+            let mut own = self.adt(d)?.fields.iter();
+            own.find(|f| f.name == name && f.span == at)?;
+        }
         let private = (fields.into_iter()).find(|(f, public)| !public && f.name == name);
         let Some((f, _)) = private else {
             let found = crate::collect::lookup_method(self, d, &args, &name)?;
