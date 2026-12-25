@@ -33,11 +33,11 @@ impl Builder<'_, '_> {
             _ => return None,
         };
         let id = StructId(self.program.structs.len());
-        let numbers = self.program.in_struct(&made);
+        let forms = self.program.in_struct(&made);
         self.program.structs.push(ir::Struct {
             name,
             fields: made,
-            numbers,
+            forms,
             span,
         });
         self.structs.insert(t, Some(id));
@@ -77,7 +77,7 @@ impl Builder<'_, '_> {
     /// `gpuCode` describes the structs that the marked function `d` takes as bytes a library copies:
     /// an error for one with a `bool`, which is a byte here and has no place in a block there.
     pub(super) fn no_bool_in_block(&mut self, d: DefId, func: FuncId) -> R<()> {
-        if !self.cx.gpu.calls.contains(&d) {
+        if !self.cx.gpu.calls.iter().any(|c| c.0 == d) {
             return Ok(());
         }
         let Some(Def::Fn(def)) = &self.cx.defs[d.0 as usize] else {
@@ -184,15 +184,14 @@ impl Builder<'_, '_> {
             // The language evaluates what is made of constants while it makes the program, and
             // refuses an overflow there, which the check of a constant expression has to see.
             Expr::Make(_, mut xs) if !xs.iter().any(Expr::has_call) => {
-                match xs.swap_remove(index as usize) {
-                    Expr::Store(_, x) => *x,
-                    x => x,
-                }
+                xs.swap_remove(index as usize)
             }
-            base => {
-                let numbers = self.program.structs[s.0].numbers[index as usize];
-                loaded(ty, numbers, Expr::Field(Box::new(base), s, index))
+            // One field of what lies in memory: not all of it for this.
+            Expr::Load(of, form, base) => {
+                let form = self.program.field_form(of, index as usize, ty, form);
+                loaded(ty, form, Expr::Field(base, s, index))
             }
+            base => Expr::Field(Box::new(base), s, index),
         };
         let known = match &e {
             Expr::Lit(l) => Some(*l),
@@ -272,7 +271,7 @@ impl Builder<'_, '_> {
     }
 
     /// `e`, a struct or a field of one, of literals and constants; `None` for anything else.
-    fn written_out(&mut self, e: &hir::Expr, depth: u32) -> R<Option<Val>> {
+    pub(super) fn written_out(&mut self, e: &hir::Expr, depth: u32) -> R<Option<Val>> {
         // Constants may be made of each other.
         if depth > 16 {
             return Ok(None);
@@ -281,6 +280,9 @@ impl Builder<'_, '_> {
             return Ok(None);
         };
         if !ty.has_fields() {
+            if let H::Local(l, _) = &e.kind {
+                return Ok(self.written.get(l).cloned());
+            }
             let value = self.value(e).and_then(|v| v.to(ty));
             return value.map(|l: Lit| self.lit(l, e.span)).transpose();
         }
@@ -306,6 +308,27 @@ impl Builder<'_, '_> {
                 },
                 _ => Ok(None),
             },
+            // Fields in another order than the struct's, worked out in the one they are written in.
+            H::Block(b) => {
+                for s in &b.stmts {
+                    let hir::StmtKind::Let {
+                        local,
+                        init: Some(init),
+                    } = &s.kind
+                    else {
+                        return Ok(None);
+                    };
+                    match self.written_out(init, depth + 1)? {
+                        Some(v) => self.written.insert(*local, v),
+                        None => return Ok(None),
+                    };
+                }
+                match &b.value {
+                    Some(v) => self.written_out(v, depth + 1),
+                    None => Ok(None),
+                }
+            }
+            H::Local(l, _) => Ok(self.written.get(l).cloned()),
             H::Upcast(x) => self.written_out(x, depth + 1),
             // `vec3f(0, -9.8, 0)`.
             H::Call {

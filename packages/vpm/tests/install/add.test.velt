@@ -12,6 +12,7 @@ import {
   describeDependency,
   latestVersion,
   Format,
+  removeDependency,
 } from "../../src/install/add";
 import { NO_FIELDS } from "../../src/manifest/dependencies";
 import { manifestAt } from "../../src/manifest/manifest_at";
@@ -37,6 +38,41 @@ describe("velt add", () => {
     expect(formatted).toEqual([join(w.app, "package.velt")]);
     expect(manifestAt(w.app).dependencies.get("lib")?.simple).toBe("1.2");
     expect(installed.lockfile.get("lib")?.version).toBe("1.2.0");
+  });
+
+  it("refuses a scoped name, which no registry has", async () => {
+    const w = new World();
+    w.depends("");
+    const before = readFileSync(join(w.app, "package.velt"));
+    const why = "`@acme/db` can't come from a registry: names there are `acme/db`";
+    expect(await fails(() => latestVersion(w.loc, "@acme/db", PLAIN))).toBe(why);
+    const added = await fails(
+      async () => await addDependency(w.app, "@acme/db", version("1"), w.loc, PLAIN, noFormat),
+    );
+    expect(added).toBe(why);
+    expect(readFileSync(join(w.app, "package.velt"))).toBe(before);
+  });
+
+  it("is undone by velt remove, with what only it needed", async () => {
+    const w = new World();
+    await w.publish("util", "1.0.0");
+    await w.publish("lib", "1.0.0", `dependencies: { util: "1" }`);
+    await w.publish("other", "1.0.0");
+    w.depends(`lib: "1", other: "1"`);
+    await w.install();
+    const installed = await removeDependency(w.app, "lib", w.loc, PLAIN, noFormat);
+    expect([...manifestAt(w.app).dependencies.keys()]).toEqual(["other"]);
+    expect(installed.lockfile.packages.map((p) => p.name)).toEqual(["other"]);
+    const before = readFileSync(join(w.app, "package.velt"));
+    const remove = (name: string, format: Format): Promise<string> => fails(
+      async () => await removeDependency(w.app, name, w.loc, PLAIN, format),
+    );
+    expect(await remove("lib", noFormat)).toContain("`lib` is not in the `dependencies`");
+    const broken: Format = (path: string): void => {
+      throw new VpmError("not formatted");
+    };
+    expect(await remove("other", broken)).toBe("not formatted");
+    expect(readFileSync(join(w.app, "package.velt"))).toBe(before);
   });
 
   it("leaves the manifest as it was when the install or the formatting fails", async () => {
@@ -65,17 +101,21 @@ describe("velt add", () => {
     for (const v of ["1.0.0", "1.1.0", "2.0.0-rc.1"]) {
       await w.publish("lib", v);
     }
-    expect(await latestVersion(w.loc, "lib")).toBe("1.1.0");
+    expect(await latestVersion(w.loc, "lib", PLAIN)).toBe("1.1.0");
     await yank(w.loc, "lib", "1.1.0", true);
-    expect(await latestVersion(w.loc, "lib")).toBe("1.0.0");
+    expect(await latestVersion(w.loc, "lib", PLAIN)).toBe("1.0.0");
     await yank(w.loc, "lib", "1.0.0", true);
-    expect(await latestVersion(w.loc, "lib")).toBe("2.0.0-rc.1");
+    expect(await latestVersion(w.loc, "lib", PLAIN)).toBe("2.0.0-rc.1");
     await yank(w.loc, "lib", "2.0.0-rc.1", true);
-    expect(await fails(() => latestVersion(w.loc, "lib"))).toBe(
+    expect(await fails(() => latestVersion(w.loc, "lib", PLAIN))).toBe(
       "every version of package `lib` is yanked",
     );
-    expect(await fails(() => latestVersion(w.loc, "none"))).toBe(
+    expect(await fails(() => latestVersion(w.loc, "none", PLAIN))).toBe(
       `package \`none\` is not in the registry \`${w.loc.registry}\``,
+    );
+    // A database by its old name.
+    expect(await fails(() => latestVersion(w.loc, "sqlite", PLAIN))).toBe(
+      `package \`sqlite\` is not in the registry \`${w.loc.registry}\`: the package is \`velt/db/sqlite\``,
     );
   });
 

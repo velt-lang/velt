@@ -271,7 +271,9 @@ pub struct Program {
     pub dyn_members: Option<HashMap<DefId, Vec<DynMember>>>,
     /// The program can hold an array method under another name (`proxy_method_values.rs`).
     pub array_methods_open: bool,
-    /// The literal names the program's own code calls through `any`, where lowering starts.
+    /// The literal names the program's own code calls through `any`, where lowering starts, and,
+    /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides
+    /// (`lazy_std::own_json_used`).
     pub any_call_names: Vec<String>,
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a
     /// generator's resume function then also handles an error thrown in at each `yield`;
@@ -299,6 +301,9 @@ pub struct Program {
     /// others may hold it, so it is closed where the outer generator is closed, not where that
     /// one is dropped. Leaving a loop over an embedded generator then closes it. Additive.
     pub closes_delegates: bool,
+    /// The program may give an error a `cause` (sema's `names_cause.rs` `gives_cause`). Without it
+    /// what an error keeps of one is always `null`, and no edge of the cycle graph. Additive.
+    pub gives_cause: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.

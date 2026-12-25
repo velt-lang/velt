@@ -1,0 +1,38 @@
+true The "callback" argument must be of type function. Received undefined
+true The "callback" argument must be of type function. Received null
+true The "callback" argument must be of type function. Received type number (5)
+true The "callback" argument must be of type function. Received type string ("it's")
+true The "callback" argument must be of type function. Received type string ('a text of more than 28 ch...')
+true The "callback" argument must be of type function. Received type boolean (true)
+true The "callback" argument must be of type function. Received an instance of Object
+true The "callback" argument must be of type function. Received an instance of Array
+true The "callback" argument must be of type function. Received an instance of Date
+true The "callback" argument must be of type function. Received an instance of Clock
+true The "callback" argument must be of type function. Received type bigint (5n)
+true The "callback" argument must be of type function. Received type symbol (Symbol(s))
+ERR_INVALID_ARG_TYPE
+ERR_INVALID_ARG_TYPE
+void
+void expression
+alias
+number
+returns
+function
+optional undefined
+default 7
+tick 1
+end
+later after
+later made
+counted made
+later no
+later element
+later any
+loaded
+loaded
+saved
+saved
+inside
+interval 1
+interval 2
+immediate

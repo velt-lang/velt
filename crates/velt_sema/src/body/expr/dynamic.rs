@@ -529,7 +529,7 @@ impl FnCx<'_, '_> {
         self.overload_any.unboxed.push(span);
         // `Partial<I>` of an interface with methods: the value would be copied into a new
         // object, where JavaScript keeps the one value (`utility_partial.rs`).
-        if let Some(iface) = self.cx.partial_target(exp) {
+        if let Some(iface) = self.cx.partial_target(exp).filter(|_| !self.literal_view) {
             let f = self.cx.display(h.ty);
             let d = self.cx.partial_limit_error(&f, exp, iface, span);
             self.cx.error(d);
@@ -600,7 +600,9 @@ impl FnCx<'_, '_> {
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
         let h = self.share_if_place(h);
-        self.any_to_kept(h, exp, span)
+        let h = self.any_to_kept(h, exp, span);
+        self.note_list_view(&h);
+        h
     }
 
     /// `AnyTo` the type `t` of the owned `h`: where a number is kept or stops (`Frame::keep_ints`)

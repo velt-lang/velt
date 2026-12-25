@@ -549,7 +549,7 @@ impl FnCx<'_, '_> {
             let v = self.payload_expr(&read, None, Want::Borrow);
             self.cx.diags.truncate(mark);
             // `(xs[i] ??= 1)` is the present value, as for a variable.
-            let v = self.nullish_assigned_read(op, &a, v, span);
+            let v = self.nullish_assigned_read(op, &a, v, value, span);
             stmts.push(stmt(hir::StmtKind::Expr(a), span));
             v
         };

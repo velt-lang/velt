@@ -1,0 +1,42 @@
+// Set and delete in a Map, first in first out, one kind of key per run: string, number, object,
+// or (any other word) string keys with null values.
+class Key {
+  readonly id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+function churn<K, V>(keys: K[], value: V): number {
+  const m = new Map<K, V>();
+  let seen = 0;
+  for (let round = 0; round < 20; round++) {
+    for (const k of keys) {
+      m.set(k, value);
+    }
+    seen += m.size;
+    for (const k of keys) {
+      m.delete(k);
+    }
+  }
+  return seen + m.size;
+}
+
+const which = process.argv[2] ?? "null";
+const names: string[] = [];
+const numbers: number[] = [];
+const objects: Key[] = [];
+for (let i = 0; i < 20000; i++) {
+  names.push("key" + i);
+  numbers.push(i);
+  objects.push(new Key(i));
+}
+if (which === "string") {
+  console.log(churn<string, number>(names, 1));
+} else if (which === "number") {
+  console.log(churn<number, number>(numbers, 1));
+} else if (which === "object") {
+  console.log(churn<Key, number>(objects, 1));
+} else {
+  console.log(churn<string, number | null>(names, null));
+}

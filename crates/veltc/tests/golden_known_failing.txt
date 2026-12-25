@@ -19,7 +19,6 @@ tests/golden/lang/any_to_union_object_member_panics.velt           #2943 units=1
 tests/golden/lang/assign_target_optional_callbacks.velt            #2943 units=1
 tests/golden/lang/assign_target_replaced_holder_fix.velt           #2943 units=1
 tests/golden/lang/class_objects.velt                               #2943 units=1
-tests/golden/lang/iface_any_args_write_check.velt                  #2943 units=1
 tests/golden/std/console_format.velt                               #2943 units=1
 tests/golden/std/regex_species_copy.velt                           #2943 units=1
 tests/golden/std/regexp_print.velt                                 #2943 units=1
@@ -38,6 +37,7 @@ tests/golden/lang/errors/closure_in_rest_branch.velt               #5128 units=1
 # a closure is refused as one that must stay on its task, though it doesn't cross (the same
 # decision about `ArrayMethod`'s `#self`):
 tests/golden/std/closure_any_call_keeps_task.velt                  #5128 units=1
+tests/golden/lang/error_sent_no_cause.velt                         #5128 units=1
 tests/golden/std/closure_beside_sent_dynamic_element.velt          #5128 units=1
 tests/golden/std/closure_beside_sent_dynamic_field.velt            #5128 units=1
 tests/golden/std/closure_in_other_class_field.velt                 #5128 units=1

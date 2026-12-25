@@ -62,6 +62,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    throwing call's `Result`, split into one local per slot its variants use), `sroa`, `dce`,
    `thread_tags` (a jump into the test of an inlined callee's `Result` tag that the jumping
    block just set goes where the tag sends it) and `simplify_cfg`; then `dead_funcs`,
+   `box_parts` (a function that is left and returns a counted object it has just made, such as a
+   tuple of a type the program changes in place, gives its parts to a caller that only reads them:
+   the caller makes the object, which `heap_sroa` then replaces) and a last `heap_sroa`;
    `fits_pair` (two `fits` tests of one index as one test) and the counted part of
    `borrowed_copies` (below); then
    `module_state` (a function asks the runtime for the module state block once per call, not
@@ -156,8 +159,8 @@ The **runtime** is std: native programs have no Rust runtime since #2196 M5, onl
 `velt_support`'s archive (mimalloc, which std's heap hooks call, and the compiler helpers). The
 standard library does its own I/O (file system, sockets, timers, processes) on its executor's
 reactor (`std/lang/hooks/reactor_*.velt`). TLS (`std/net/tls`) and HTTP are
-written in Velt (`std/net/http`), and the database drivers are packages (`packages/sqlite`,
-`packages/postgres`, `packages/redis`). On native targets the executor that runs tasks, microtasks
+written in Velt (`std/net/http`), and the database drivers are packages in a repository
+of their own ([velt-lang/db](https://github.com/velt-lang/db)). On native targets the executor that runs tasks, microtasks
 and timers is written in Velt (`std/lang/hooks/sched.velt`): lowering calls its hooks where it would
 call the runtime's executor (`crates/velt_vir/src/lower/sched.rs`); no runtime has a future of its
 own. WebAssembly has no runtime crate: its programs run on the same executor in Velt, on their one
@@ -291,8 +294,7 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [Source generators](design/source-generators.md): Velt code that generates Velt code at
   build time.
 - [The JSON engine](design/json-engine.md),
-  [the regular expression engine](design/regex-engine.md),
-  [a SQLite engine in Velt](design/sqlite-engine.md) and [HTTP/2](design/http2.md).
+  [the regular expression engine](design/regex-engine.md) and [HTTP/2](design/http2.md).
 - [Known HTTP security problems](design/http-security.md): each kind, what Velt does about it and
   its test.
 - [Velt on Cloudflare Workers](design/cloudflare-workers.md).

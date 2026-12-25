@@ -210,7 +210,7 @@ impl Builder<'_, '_> {
                 Ty::Mat(n) => Ty::Vec(n),
                 ty => ty,
             },
-            Expr::Load(t, _) | Expr::Store(t, _) => *t,
+            Expr::Load(t, ..) | Expr::Store(t, ..) => *t,
             Expr::Ints(n, _) => Ty::Ints(*n),
             Expr::Bools(n, _) => Ty::Bools(*n),
             Expr::Texture(op, ..) => match op {
@@ -227,6 +227,7 @@ impl Builder<'_, '_> {
                 (_, n) => Ty::Vec(*n),
             },
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
+            Expr::AtomicAdd(b, _) => self.program.buffers[b],
         }
     }
 
