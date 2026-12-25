@@ -152,7 +152,7 @@ pub(crate) fn rewrite(
     modules: &[SourceModule],
     std_names: Option<&rustc_hash::FxHashSet<String>>,
 ) -> (Option<Vec<SourceModule>>, Vec<Diagnostic>) {
-    let fn_bases = function_names(modules, std_names);
+    let fn_bases = std::sync::Arc::new(function_names(modules, std_names));
     // The names are the program's (`function_names`): a std interface that extends one of std's
     // own interfaces of the same name (`Arithmetic<T> extends Add<T>`) is not a function.
     let is_callable = |d: &ast::InterfaceDecl, std: bool| {
@@ -165,12 +165,13 @@ pub(crate) fn rewrite(
     if !(modules.iter()).any(|m| m.ast.items.iter().any(|i| callable(i, m.is_std))) {
         return (None, vec![]);
     }
-    // Each module on its own (`crate::par`), the errors in module order.
-    let done = crate::par::map(modules, crate::par::module_weight(modules), |m| {
+    // Each module that has one on its own (`crate::kept_scans`), the errors in module order.
+    let work: Vec<_> = (modules.iter().enumerate())
+        .filter(|(_, m)| m.ast.items.iter().any(|i| callable(i, m.is_std)))
+        .map(|(i, m)| (i, m, fn_bases.clone()))
+        .collect();
+    let done = crate::kept_scans::map("call_sigs", &work, |(_, m, _)| {
         let mut diags = vec![];
-        if !m.ast.items.iter().any(|i| callable(i, m.is_std)) {
-            return (m.clone(), diags);
-        }
         let items = (m.ast.items.iter())
             .map(|item| match &item.kind {
                 ast::ItemKind::Interface(d) if is_callable(d, m.is_std) => ast::Item {
@@ -185,16 +186,14 @@ pub(crate) fn rewrite(
                 _ => item.clone(),
             })
             .collect();
-        let m = m.with_items(items);
-        (m, diags)
+        (m.with_items(items), diags)
     });
-    let mut diags = vec![];
-    let out = (done.into_iter())
-        .map(|(m, d)| {
-            diags.extend(d);
-            m
-        })
-        .collect();
+    let at: Vec<usize> = work.iter().map(|w| w.0).collect();
+    let (mut out, mut diags) = (modules.to_vec(), vec![]);
+    for (i, made) in at.into_iter().zip(done) {
+        out[i] = made.0.clone();
+        diags.extend(made.1.iter().cloned());
+    }
     (Some(out), diags)
 }
 
