@@ -1,0 +1,52 @@
+// A `const` type parameter: a literal the call passes for it is typed as if written with
+// `as const`, a mixed array as a tuple (#6287).
+function call<const K extends readonly unknown[], T>(key: () => K, f: (k: K) => T): T {
+  return f(key());
+}
+console.log(call(() => ["obj", { id: 7 }], (k) => k[1].id));
+
+function id<const K>(k: K): K {
+  return k;
+}
+const t = id(["obj", { id: 7 }]);
+console.log(t[1].id + 1, t[0].toUpperCase(), t.length);
+
+// In a property, and in an array.
+interface Query<K, T> {
+  key: K;
+  fetch: (k: K) => T;
+}
+function query<const K extends readonly unknown[], T>(q: Query<K, T>): T {
+  return q.fetch(q.key);
+}
+console.log(query({ key: ["user", { id: 3 }], fetch: (k) => k[0] + k[1].id }));
+function first<const K>(ks: K[]): K {
+  return ks[0];
+}
+console.log(first([["a", 1]])[1].toFixed(1));
+
+const conf = id({ mode: "dark", size: [1, "x"], deep: { at: [true, 2] } });
+console.log(conf.mode, conf.size[1].length, conf.deep.at[1] + 1);
+const plain = { size: [1, "x"], list: [1, 2] } as const;
+console.log(plain.size[1].length, plain.list.length);
+
+// A class's, and a method's.
+class Store<const K extends readonly unknown[]> {
+  constructor(public key: K) {}
+  with<const L extends readonly unknown[]>(l: L): [K, L] {
+    return [this.key, l];
+  }
+}
+const s = new Store(["s", 3]);
+console.log(s.key[1].toFixed(1), s.with([true, "m"])[1][1].length);
+
+// A literal alone has its own type.
+function mode<const M extends string>(m: M): M {
+  return m;
+}
+const dark: "dark" = mode("dark");
+console.log(dark);
+
+// A variable keeps its type, and what is written `as const` too.
+const list = [1, 2];
+console.log(id(list).map((x) => x + 1).join(), id(["x", 1] as const)[1] + 1);

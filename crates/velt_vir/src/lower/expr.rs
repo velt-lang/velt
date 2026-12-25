@@ -505,27 +505,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The test `g(x)` of a condition `g(x) && MayHoldPrimitive(x)` whose `MayHoldPrimitive`
-    /// is `false` in this instantiation (sema `primitive_guard`).
-    pub(super) fn ruled_out_guard<'e>(&mut self, cond: &'e hir::Expr) -> Option<&'e hir::Expr> {
-        let hir::ExprKind::Logical {
-            op: hir::LogicOp::And,
-            lhs,
-            rhs,
-        } = &cond.kind
-        else {
-            return None;
-        };
-        let guard = matches!(
-            rhs.kind,
-            hir::ExprKind::Call {
-                callee: hir::Callee::Intrinsic(hir::Intrinsic::MayHoldPrimitive),
-                ..
-            }
-        );
-        (guard && self.const_cond(rhs) == Some(false)).then_some(&**lhs)
-    }
-
     /// Value-producing `if` (ternary): each branch stores its (owned) value into a join temp.
     fn if_expr(
         &mut self,
@@ -747,24 +726,7 @@ impl FnLower<'_, '_> {
                 .zip(&db.fields)
                 .all(|(f, g)| f.name == g.name);
         // Only a view: the target's call takes only `never` (sema's `never_call`).
-        same_names && self.call_takes_only_never(to)
-    }
-
-    /// Does callable object type `t`'s call (its first field, a function type) take only
-    /// `never`?
-    fn call_takes_only_never(&mut self, t: TyId) -> bool {
-        let Some(&f) = self.cx.adt_field_tys(t).first() else {
-            return false;
-        };
-        match self.cx.kind(f).clone() {
-            hir::TyKind::FnPtr { params, .. } => {
-                !params.is_empty()
-                    && params
-                        .iter()
-                        .all(|&p| matches!(self.cx.kind(p), hir::TyKind::Never))
-            }
-            _ => false,
-        }
+        same_names && self.cx.never_call(to)
     }
 
     /// Is the `Upcast` of a `from` to a `to` a copy of some of `from`'s fields (both object

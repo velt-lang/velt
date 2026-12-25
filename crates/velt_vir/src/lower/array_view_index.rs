@@ -153,7 +153,7 @@ impl FnLower<'_, '_> {
             false => given,
         };
         let prev = self.enter_span(span);
-        let p = match self.view_index_elem(arr, t, index, given.clone(), reach) {
+        let p = match self.view_index_elem(arr, t, index, given.clone(), reach, None) {
             Some(p) => p,
             None => {
                 self.restore_loc(prev);
@@ -173,6 +173,8 @@ impl FnLower<'_, '_> {
     /// for any other array type.
     /// A view's own header has length 0, so an index below the header's length is a plain
     /// array's element, reached as in any array; only past it is the view bit tested.
+    /// An index equal to the array's length (a view's: its original's) goes to `at_len`, when
+    /// given (`assign_at_length`, #5902).
     pub(super) fn view_index_elem(
         &mut self,
         arr: &Place,
@@ -180,6 +182,7 @@ impl FnLower<'_, '_> {
         index: &hir::Expr,
         given: Option<Operand>,
         reach: Reach,
+        at_len: Option<vir::BlockId>,
     ) -> Option<Place> {
         if !self.cx.array_view(t) {
             return None;
@@ -210,7 +213,29 @@ impl FnLower<'_, '_> {
         if reach.mark().is_some() {
             self.undefined_set_at(&hdr, t, i.clone(), ity);
         }
-        let m = self.view_inline(hdr, t, reach.sync(iu));
+        let m = self.view_inline(hdr, t, reach.sync(iu.clone()));
+        if let Some(at_len) = at_len {
+            // The mirror now holds each element up to `i` the original has: only an index it
+            // doesn't hold may be the length, which a view asks its original for.
+            let len = Operand::Copy(proj(&m, Proj::Field(1)));
+            let held = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, iu.clone(), len));
+            let (inside, out) = (self.new_block(), self.new_block());
+            self.branch(held, inside, out);
+            self.switch_to(inside);
+            let p = self.elem_place(&m, iu.clone(), e);
+            let a = self.addr(p);
+            self.assign(ep.clone(), Rvalue::Use(a));
+            self.goto(done);
+            self.switch_to(out);
+            // `arr` is retained above, where a hop is.
+            let hops = std::mem::replace(&mut self.retain_hops, false);
+            let n = self.view_len(arr, t);
+            self.retain_hops = hops;
+            let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, iu, n));
+            let past = self.new_block();
+            self.branch(eq, at_len, past);
+            self.switch_to(past);
+        }
         let p = match reach.mark().is_none() && self.undefined_past_end(t) {
             true => self.elem_or_undefined(&m, t, i, ity),
             false => self.elem_place_checked(&m, t, i, ity),

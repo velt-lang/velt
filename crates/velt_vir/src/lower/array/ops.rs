@@ -1,5 +1,5 @@
 //! Array intrinsics: `length`, `push` (amortized growth), `pop`, `reserve` (exact growth), and the `std/` helpers
-//! `arrayWithCapacity`, `arraySwap`, `arrayRemove`, `arrayTruncate`, `arrayMove`,
+//! `arrayWithCapacity`, `arraySwap`, `arrayRemove`, `arrayTake`, `arrayTruncate`, `arrayMove`,
 //! `arrayCopyBytes` and `arraySetLen` (velt/lang/intrinsics).
 
 use crate::lower::async_fn::BoxHold;
@@ -260,6 +260,7 @@ impl FnLower<'_, '_> {
                 self.swap_elems(&arr, aty, (ia, ta), (ib, tb))
             }
             (I::ArrayRemove, [idx]) => self.remove(&arr, aty, idx),
+            (I::ArrayTake, [idx]) => self.take_elem(&arr, aty, idx),
             (I::ArrayTruncate, [n]) => {
                 let (nv, nt) = (self.expr(n), self.vty(n.ty));
                 let nv = self.cast_to(nv, nt, Ty::U64);
@@ -715,6 +716,20 @@ impl FnLower<'_, '_> {
             Ty::Bool => self.assign(res, Rvalue::Use(super::FnLower::ctrue())),
             _ => self.assign(res, Rvalue::Use(v)),
         }
+    }
+
+    /// `arrayTake(xs, i)`: element `i`, whose slot is left all zeros.
+    fn take_elem(&mut self, arr: &Place, aty: TyId, idx: &hir::Expr) -> Operand {
+        let elem = self.elem_ty(aty);
+        let (iv, it) = (self.expr(idx), self.vty(idx.ty));
+        let p = self.elem_place_checked(arr, aty, iv, it);
+        let vt = self.cx.ty(elem);
+        if vt == Ty::Unit {
+            return unit();
+        }
+        let res = self.copy_to_temp(Operand::Copy(p.clone()), vt);
+        self.zero_slot(&p, vt);
+        self.owned_result(Some(res), elem)
     }
 
     fn remove(&mut self, arr: &Place, aty: TyId, idx: &hir::Expr) -> Operand {
