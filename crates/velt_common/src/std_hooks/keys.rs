@@ -123,6 +123,7 @@ keys! {
     record_key_step => "RECORD_KEY_STEP", "recordKeyStep";
     record_key_at => "RECORD_KEY_AT", "recordKeyAt";
     record_mark_null_proto => "RECORD_MARK_NULL_PROTO", "recordMarkNullProto";
+    record_map => "RECORD_MAP", "recordMap";
     record_perm => "RECORD_PERM", "recordPerm";
     record_positions => "RECORD_POSITIONS", "recordPositions";
     record_set => "RECORD_SET", "recordSet";

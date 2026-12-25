@@ -283,9 +283,7 @@ impl FnLower<'_, '_> {
         if self.prelude_record(ty).is_some() && self.cx.hir.null_proto_records() {
             // A record made by `Object.create(null)` has no `toString` or `valueOf`: Node's
             // `TypeError` (its map is marked, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`).
-            let map_ty = self.cx.adt_field_tys(ty)[0];
-            let map = self.field_place(place, ty, 0);
-            let np = self.null_proto_mark(&map, map_ty);
+            let np = self.record_null_proto(place, ty);
             let (bad, ok) = (self.new_block(), self.new_block());
             self.branch(np, bad, ok);
             self.switch_to(bad);

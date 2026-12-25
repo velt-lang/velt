@@ -83,15 +83,16 @@ export function mapSegmentOf<K, V>(m: Map<K, V>, e: usize): i64 {
 
 /** Segment `k`'s offset (`segmentOf`'s result). */
 export function mapSegmentOff<K, V>(m: Map<K, V>, k: i64): usize {
-  return k < 0 ? 0 : m.seqOff![k as usize];
+  const seqOff = m.seqOff;
+  return k < 0 || seqOff === null ? 0 : seqOff[k as usize];
 }
 
 /** Where segment `k` ends: the next breakpoint, or past every position. */
 export function mapSegmentEnd<K, V>(m: Map<K, V>, k: i64): usize {
-  if (k < 0) {
+  const seqPos = m.seqPos;
+  if (k < 0 || seqPos === null) {
     return MAX_ENTRIES;
   }
-  const seqPos = m.seqPos!;
   const n = (k + 1) as usize;
   return n < seqPos.length ? seqPos[n] : MAX_ENTRIES;
 }
