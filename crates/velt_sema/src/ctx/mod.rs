@@ -632,9 +632,6 @@ pub(crate) struct Ctx<'m> {
     pub ret_checks: Vec<crate::defs::RetCheck>,
     /// Uses of functions whose return types are being inferred (`body::recursion`).
     pub rec: crate::body::recursion::RecState,
-    /// Methods some subclass overrides (`collect::ret_infer`): a result inferred from JS-number
-    /// integers is a `number` (`f64`) there, which an override may return a fraction in.
-    pub overridden: FxHashSet<DefId>,
     /// The names of the program's `protected` members (`ctx/protected.rs`).
     pub protected_names: FxHashSet<String>,
     /// The address of a local near the bottom of the checking thread's stack, and how much of

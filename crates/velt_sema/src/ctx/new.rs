@@ -304,7 +304,6 @@ impl<'m> Ctx<'m> {
             checking: vec![],
             ret_checks: vec![],
             rec: Default::default(),
-            overridden: FxHashSet::default(),
             protected_names: FxHashSet::default(),
             stack_base: crate::stack_address(),
             stack_budget: crate::SEMA_STACK_BUDGET,
