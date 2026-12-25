@@ -114,7 +114,7 @@ pub(super) fn declare_generated(cx: &mut Ctx, ms: &[usize], items: &mut ItemDefs
 pub(super) fn generic_names(gs: &[ast::GenericParam]) -> Generics {
     let mut g = Generics::default();
     for p in gs {
-        g.push(&p.name.name);
+        g.push_param(p);
     }
     g
 }
