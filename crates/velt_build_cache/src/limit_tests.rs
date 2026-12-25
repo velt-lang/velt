@@ -442,6 +442,53 @@ fn the_cache_at_home_needs_no_proof() {
     assert!(!tmp.path().join("v4").exists());
 }
 
+/// What every kind of writer stores is in the count: it says no less than the directory takes, but
+/// for the partly used blocks of the packs and their indexes.
+#[test]
+fn every_writer_counts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("cache");
+    let src = tmp.path().join("std.o");
+    std::fs::write(&src, block(7)).unwrap();
+    // Each a build of its own.
+    type Write = fn(&Cache, u8, &Path);
+    let writers: [(&str, Write); 6] = [
+        ("small", |c, n, _| c.put("small", &[n], &vec![n; 12_000])),
+        ("large", |c, n, _| c.put("large", &[n], &block(n.into()))),
+        ("replaced", |c, n, _| {
+            assert!(c.replace_key("replaced", &Key([n; 32]), &block(n.into())));
+        }),
+        ("file", |c, n, src| {
+            assert!(c.put_file("file", &Key([n; 32]), src));
+        }),
+        ("own", |c, n, _| {
+            let dir = c.own_dir_for_write("own-files").unwrap();
+            std::fs::write(dir.join(n.to_string()), block(n.into())).unwrap();
+        }),
+        ("host", |c, n, _| {
+            let dir = c.root.join(HOSTS).join(host_name(&n.to_string()));
+            let before = Cache::host_bytes(&dir);
+            host(&c.root, &n.to_string(), 64 << 10, 0);
+            c.host_built(&dir, before);
+        }),
+    ];
+    let mut counted = 0;
+    let mut taken = 0;
+    for (what, write) in writers {
+        for n in 0..8u8 {
+            let build = Cache::new(&root, u64::MAX);
+            write(&build, n, &src);
+            build.collect_garbage_if_due();
+        }
+        let text = std::fs::read_to_string(root.join(LAYOUT).join("size")).unwrap();
+        let count: u64 = text.split_whitespace().next().unwrap().parse().unwrap();
+        let usage = Cache::new(&root, u64::MAX).usage().bytes;
+        let (more, took) = (count - counted, usage - taken);
+        assert!(more * 10 >= took * 6, "{what}: {more} counted of {took}");
+        (counted, taken) = (count, usage);
+    }
+}
+
 /// Hosts go by their last use, as entries do; not one that runs, nor one just used.
 #[test]
 fn generator_hosts_are_collected_by_their_last_use() {

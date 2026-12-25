@@ -137,7 +137,11 @@ fn executable(
     };
     let mut sess = Session::new();
     sess.generator_build = true;
+    let before = velt_build_cache::Cache::host_bytes(&home);
     let built = stamp::required(|| driver::build(&mut sess, &opts));
+    if let Some(cache) = crate::build_cache::cache() {
+        cache.host_built(&home, before);
+    }
     let exe = match built {
         Ok(Artifact::Executable(p)) => p,
         Ok(_) => return Some(Err("the generator host is not an executable".into())),

@@ -257,6 +257,18 @@ impl Cache {
         self.stored(value.len() as u64, stored)
     }
 
+    /// What the host in `dir` (one of [`HOSTS`]) takes on disk, for [`Cache::host_built`].
+    pub fn host_bytes(dir: &Path) -> u64 {
+        files::disk_bytes(dir)
+    }
+
+    /// The host in `dir`, which took `before`, was built: what it takes more counts. Its builder
+    /// writes there itself.
+    pub fn host_built(&self, dir: &Path, before: u64) {
+        let grown = Cache::host_bytes(dir).saturating_sub(before);
+        self.grown.fetch_add(grown, Ordering::Relaxed);
+    }
+
     /// Notes an entry of `len` bytes that took `grown` more on disk (`None`: it could not be
     /// stored); whether it was stored.
     fn stored(&self, len: u64, grown: Option<u64>) -> bool {
