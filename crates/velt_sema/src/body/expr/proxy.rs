@@ -444,7 +444,9 @@ impl FnCx<'_, '_> {
     /// May a value be a typed proxy: one the program constructs, or a view of an object of
     /// another layout (`crate::object_view_demand`)?
     pub(crate) fn program_makes_proxies(&mut self) -> bool {
-        self.cx.object_impls.views.expected && self.uses_proxy() || self.constructs_proxies()
+        self.constructs_proxies()
+            || crate::view_refusal::early::expected(self.cx, "mark: views asked: proxies")
+                && self.uses_proxy()
     }
 }
 
