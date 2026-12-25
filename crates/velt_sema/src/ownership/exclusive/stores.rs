@@ -567,6 +567,9 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
         closures: vec![],
     };
     visit_ref::block(&f.body.block, &mut s);
-    let own = s.known.then_some((s.paths, s.calls));
+    // Before it copies its captures a collection of the cycle collector may run any dispose, as at a
+    // `new` (velt_vir `cycle_safepoint_copying`).
+    let known = s.known && !crate::transfer_starts::copies_captures(f);
+    let own = known.then_some((s.paths, s.calls));
     (own, s.runs, s.closures)
 }

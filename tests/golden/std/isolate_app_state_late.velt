@@ -1,0 +1,45 @@
+// E2 (#5224): the app's module state changes after a value is installed on the workers, which
+// read it. Each worker copied the state at the install, so the change would never reach them,
+// where Node, with one copy for the process, sees it. Changes after the install in `main`, in a
+// function it calls after it, in a callback a collection's method runs after it, and in a
+// callback it registered before the install (a timer runs later) are errors; changes before the
+// install, and to variables the workers don't read, are not.
+import { installOnWorkers } from "velt/task";
+
+class Tally {
+  count: number = 0;
+}
+
+let config = "a";
+const log: string[] = [];
+const tally = new Tally();
+const names: string[] = [];
+const early: string[] = [];
+const unread: string[] = [];
+const sorted: string[] = [];
+
+function rename(): void {
+  names.push("late");
+}
+
+async function main() {
+  early.push("before");
+  log.push("before");
+  // timing: a callback that runs later, which the check reports; the program is not run
+  setTimeout(() => {
+    tally.count++;
+  }, 0);
+  const inst = installOnWorkers((k: string): string => {
+    return `${config} ${log.length} ${tally.count} ${names.length} ${early.length} ${sorted.length} ${k}`;
+  });
+  config = "b";
+  log.push("after");
+  rename();
+  ["s"].forEach((x: string) => {
+    sorted.push(x);
+  });
+  unread.push("after");
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();

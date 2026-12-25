@@ -188,9 +188,38 @@ impl Cx<'_> {
         next.class_instances.extend(built);
     }
 
+    /// Record that function type `t` is looked for in values held as `any` (any_same_fn.rs).
+    pub(in crate::lower) fn note_fn_asked(&mut self, t: TyId) {
+        self.facts.fns_asked.insert(t);
+    }
+
+    /// Fill `Boxing::direct_fns` from the tables this pass built.
+    pub(super) fn close_direct_fns(&self, next: &mut super::Boxing) {
+        let held = &self.facts.dyn_types;
+        let asked = self.facts.fns_asked.iter().copied();
+        next.direct_fns.extend(asked.filter(|t| held.contains(t)));
+    }
+
     /// Record that the function of overload set type `t` is held as `any`.
     pub(in crate::lower) fn note_set_fn(&mut self, t: TyId) {
         self.facts.set_fns.insert(t);
+    }
+
+    /// Do this pass's facts have wrappers, and functions with properties (callable objects, velt_sema
+    /// `callables.rs`) and function values held as `any` (`Boxing::callable_anys`)? A function made
+    /// from an `any` that holds one with properties is that one, held as `any` again: `"k" in f`
+    /// asks it so (velt_sema `expr/fn_keys.rs`).
+    pub(super) fn holds_callables(&self) -> bool {
+        let callable = |t: &TyId| match self.kind(*t) {
+            TyKind::Adt(d, _) => {
+                let fields = &self.adt_def(d).fields;
+                fields.first().is_some_and(|f| f.name == "#call")
+            }
+            _ => false,
+        };
+        let function = |t: &TyId| matches!(self.kind(*t), TyKind::FnPtr { .. });
+        let held = &self.facts.dyn_types;
+        self.facts.fn_wrapper.get() && held.iter().any(callable) && held.iter().any(function)
     }
 
     /// Do closures need an identity of their own (see [`Boxing::fn_identity`])?
@@ -358,12 +387,29 @@ impl Cx<'_> {
 
     /// Display names of the counted types (`VELT_DEBUG_COUNTED=1`, bench/rc_stats.ps1).
     pub(in crate::lower) fn counted_names(&self) -> Vec<String> {
-        let roots = self.boxing.roots.all().map(|d| match self.hir.def(*d) {
+        self.names_of(&self.boxing)
+    }
+
+    /// The names of the types counted in `next` and not in `before` (`VELT_LOWER_PROFILE`).
+    pub(in crate::lower) fn found_names(
+        &self,
+        before: &super::Boxing,
+        next: &super::Boxing,
+    ) -> Vec<String> {
+        let before = self.names_of(before);
+        let mut found = self.names_of(next);
+        found.retain(|n| !before.contains(n));
+        found
+    }
+
+    /// The counted types of `boxing`, by name.
+    fn names_of(&self, boxing: &super::Boxing) -> Vec<String> {
+        let roots = boxing.roots.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
             _ => "?".into(),
         });
-        let boxes = self.boxing.boxes.all().map(|&t| self.type_name(t));
-        let recursive = self.boxing.recursive.all().map(|d| match self.hir.def(*d) {
+        let boxes = boxing.boxes.all().map(|&t| self.type_name(t));
+        let recursive = boxing.recursive.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
             _ => "?".into(),
         });

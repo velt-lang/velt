@@ -65,6 +65,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cast_fail: Default::default(),
             any_write: false,
             any_exact_args: false,
+            keeps_members: false,
             any_fn_code: None,
             view_loops: Default::default(),
             str_datas: vec![],
@@ -85,6 +86,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            raw_leaf: false,
+            awaited_error: false,
             lazy_returns: vec![],
             awaited_call: false,
             awaited_result: None,
@@ -130,6 +133,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cancelling: false,
             proxy_routes: false,
             held_orders: vec![],
+            kept_now: FxHashMap::default(),
+            named_again: FxHashMap::default(),
             spread_reads: None,
             spreads_late: vec![],
             spread_vars: vec![],
@@ -345,6 +350,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
         lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
+        lw.call_same_fn(def, f);
         lw.lower_body(f);
         lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
@@ -784,6 +790,7 @@ impl LInfo {
             cursor: None,
             fate: super::flags::GOES,
             held: false,
+            some: None,
         }
     }
 }

@@ -1,0 +1,5 @@
+gpu_checked_refused.velt:14:36: error: `gpuCode`'s options are written `{ checked: true }`
+  = note: the code is made while compiling, so what they say must be known then
+
+gpu_checked_refused.velt:15:36: error: `gpuCode`'s options are written `{ checked: true }`
+  = note: the code is made while compiling, so what they say must be known then

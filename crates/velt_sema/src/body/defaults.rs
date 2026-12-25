@@ -585,7 +585,8 @@ fn inherited_iface_defaults(cx: &mut Ctx, d: DefId) {
         let Some((mut args, params)) = declaring else {
             continue;
         };
-        args.push(cx.ty.param(n));
+        // `d`'s implementor and the method's own parameters, as `collect::iface_extends` numbers them.
+        args.extend((0..=m.generics.len() as u32).map(|k| cx.ty.param(n + k)));
         for (k, p) in params.into_iter().enumerate() {
             let Some(mut h) = p.default else { continue };
             crate::visit::map_expr_types(&mut h, &mut |t| cx.subst(t, &args));

@@ -19,7 +19,10 @@ export struct GpuType {
   stored: string;
   /** The bytes of a `stored`. */
   size: i64;
-  /** What its place in a buffer is a multiple of: 4, or 16 for one that holds a `vec4<f32>`. */
+  /**
+   * What its place in a buffer is a multiple of: 4, or 8 or 16 for one that holds a vector of the text's
+   * own, a `vec2<f32>` or a `vec3<f32>`.
+   */
   align: i64;
   /** The bytes from one element of an array to the next. */
   stride: i64;
@@ -62,6 +65,11 @@ export function typeOf(text: string): GpuType {
   return words.length == 1 ? numberType(text) : structOf(words, 0).type;
 }
 
+/** What the place of a `stored` is a multiple of, by itself. */
+function ownAlign(stored: string): i64 {
+  return stored.startsWith("vec2<") ? 8 : stored.startsWith("vec") ? 16 : 4;
+}
+
 struct Read {
   type: GpuType;
   /** The place of the word behind it. */
@@ -74,7 +82,7 @@ function structOf(words: string[], at: i64): Read {
   const fields: GpuField[] = [];
   let next = at + 3;
   let size: i64 = 0;
-  let align: i64 = words[at + 1].startsWith("vec4<") ? 16 : 4;
+  let align = ownAlign(words[at + 1]);
   for (let k = 0; k < count; k++) {
     const [name, symbol, of] = [words[next], words[next + 1], words[next + 2]];
     const isNumber = ["f32", "i32", "u32"].includes(of);
