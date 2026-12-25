@@ -152,6 +152,11 @@ impl LocMap {
             .unwrap_or(false)
     }
 
+    /// The path of `file` as texts of the program show it.
+    pub(super) fn shown_path(&self, file: velt_common::FileId) -> Option<&str> {
+        self.shown.get(file.0 as usize).map(String::as_str)
+    }
+
     /// Whether `loc` lies in a standard-library file.
     pub(super) fn is_std_loc(&self, loc: SrcLoc) -> bool {
         self.std_files

@@ -235,6 +235,10 @@ pub struct Session {
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
     pub units_unserved: Option<usize>,
+    /// The globals the program's load left out ([`velt_loader::LaterGlobals`]), and those of them
+    /// the code its generators wrote uses, which `sema_stage` loads up front.
+    pub(crate) later_globals: velt_loader::LaterGlobals,
+    pub(crate) globals_wanted: Vec<String>,
     /// All loaded source files.
     pub sm: SourceMap,
     /// Diagnostics from every stage so far.
@@ -388,14 +392,13 @@ impl Session {
     }
 }
 
-/// Front end only: load + parse + sema → typed HIR (what `velt check` runs). Stops after the
-/// first stage with errors. Everything but `velt check` requires `main` and has no extra roots.
-fn check_program(
+/// The checked program of `loaded`, loaded in `scope`.
+fn check_loaded(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &CheckScope,
+    mut loaded: loader::Loaded,
 ) -> Result<hir::Program, BuildError> {
-    let mut loaded = load_stage(sess, opts, scope)?;
     let hir = sema_stage(sess, opts, scope, &mut loaded);
     // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
     if let Some(h) = sess.pending_kept.take() {
@@ -416,7 +419,7 @@ fn check_program(
 }
 
 /// A kept check (`velt_sema::PendingKept`) and the modules it borrows besides the parsed ones,
-/// until [`check_program`] hands them over.
+/// until [`check_loaded`] hands them over.
 pub(crate) struct KeptHandover {
     pub pending: velt_sema::PendingKept,
     /// The modules the check was given when they are a copy of the parsed ones (generated code
@@ -501,18 +504,12 @@ fn compile_to_vir_linking(
         jit: dest == VirFor::Jit,
         ..CheckScope::default()
     };
-    // A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects
-    // are built from the whole-program check's std, so such a build compiles std with the program.
-    // A source generator's host is built apart, as a check by units builds it (`all_std`).
     let whole = scope.clone();
-    if all_std::by_units() && !sess.generator_build {
-        scope = all_std::for_units(scope, opts)?;
-        scope.prebuilt = false;
-    }
-    let units = scope.units;
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
-    let checked = check_program(sess, opts, &scope)?;
+    let loaded = units_lowering::load(sess, opts, &mut scope)?;
+    let units = scope.units;
+    let checked = check_loaded(sess, opts, &scope, loaded)?;
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
     match refused {

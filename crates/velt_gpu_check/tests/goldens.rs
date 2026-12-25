@@ -158,19 +158,24 @@ fn in_uniform(wgsl: &str, line: &str) -> String {
     wgsl.lines().map(change).collect()
 }
 
-/// Each struct of the program has its fields one behind the other, as Velt's memory has them.
+/// Each struct of the program that lies in memory has its fields one behind the other, as Velt's memory
+/// has them. One that is only a value may have any.
 fn without_gaps(module: &naga::Module) -> Result<(), String> {
-    for (_, ty) in module.types.iter() {
-        let naga::TypeInner::Struct { members, span } = &ty.inner else {
-            continue;
+    let mut within: Vec<_> = module.global_variables.iter().map(|(_, v)| v.ty).collect();
+    while let Some(ty) = within.pop() {
+        let ty = &module.types[ty];
+        let (members, span) = match &ty.inner {
+            naga::TypeInner::Struct { members, span } => (members, *span),
+            naga::TypeInner::Array { base, .. } => {
+                within.push(*base);
+                continue;
+            }
+            _ => continue,
         };
+        within.extend(members.iter().map(|m| m.ty));
         let name = ty.name.clone().unwrap_or_default();
-        let has_bool = members.iter().any(|m| {
-            let scalar = module.types[m.ty].inner.scalar_kind();
-            scalar == Some(naga::ScalarKind::Bool)
-        });
-        // The library's own, and one that lies in no memory.
-        if name.starts_with("gpu_") || has_bool {
+        // The library's own.
+        if name.starts_with("gpu_") {
             continue;
         }
         let mut end = 0;
@@ -181,7 +186,7 @@ fn without_gaps(module: &naga::Module) -> Result<(), String> {
             }
             end += module.types[m.ty].inner.size(module.to_ctx());
         }
-        if *span != end {
+        if span != end {
             return Err(format!("{name} has {span} bytes, not {end}"));
         }
     }
@@ -233,7 +238,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 77, "only {checked} texts were found");
+    assert!(checked >= 100, "only {checked} texts were found");
 }
 
 #[test]
@@ -241,8 +246,11 @@ fn a_text_with_a_mistake_is_refused() {
     assert!(validate("fn move(x: f32) {}").is_err());
     assert!(validate("fn f(x: i32) -> i32 { return x / 0i; }").is_err());
     assert!(validate("fn f(x: i32) -> u32 { return x; }").is_err());
-    let gap = validate("struct S { a: f32, b: vec3<f32> }");
-    assert_eq!(gap, Err("S.b lies at 16, not at 4".into()));
+    let gap = "struct S { a: f32, b: vec3<f32> }
+        @group(0) @binding(0) var<storage, read> xs: array<S>;";
+    assert_eq!(validate(gap), Err("S.b lies at 16, not at 4".into()));
+    // No memory holds it.
+    assert_eq!(validate("struct S { a: f32, b: vec3<f32> }"), Ok(()));
     // What `gpuUniformArray` refuses.
     let late =
         "struct I { a: vec4<f32> } struct V { x: f32, y: f32, z: f32 } struct S { a: f32, v: V }

@@ -71,10 +71,40 @@ pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
         "whether records have accessors": objects.record_accessors,
         "whether constructors are read": objects.ctor_reads,
         "whether records are filled": objects.record_fills,
+        "the writes that reach key orders": dynamic_orders,
+        "the methods called through any": any_called_methods,
+        "whether a generator is cast to any": any_generator_casts,
         "whether any is iterated": method_facts.any_iterated,
         "whether a proxy's reads throw": fn_sites.proxy_fields,
     };
-    changed(&sets).or_else(|| changed(&flags))
+    changed(&sets)
+        .or_else(|| changed(&flags))
+        .or_else(|| answers(cx, done))
+}
+
+/// What a check asks once of all the program's bodies: asked again in a context whose bodies are
+/// about to change.
+pub(super) fn forget_answers(cx: &mut Ctx) {
+    cx.cause_given.take();
+    cx.any_reasons.take();
+    cx.element_movers.take();
+}
+
+/// Of the answers [`forget_answers`] forgets that the kept check asked for, one that is another now.
+fn answers(cx: &Ctx, done: &Ctx) -> Option<&'static str> {
+    let cause = crate::names_cause::gives_cause;
+    if done.cause_given.get().is_some_and(|c| *c != cause(cx)) {
+        return Some("whether an error has a cause");
+    }
+    let reasons = |c: &Ctx| crate::names_errors::reasons(c).cloned();
+    if done.any_reasons.get().is_some_and(|r| *r != reasons(cx)) {
+        return Some("what Promise.any may be rejected with");
+    }
+    (done
+        .element_movers
+        .get()
+        .is_some_and(|m| m != cx.element_movers()))
+    .then_some("the functions that move elements")
 }
 
 /// Takes the facts of the edited functions' own places into the program `out`, whose others are
@@ -91,6 +121,7 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
         key_orders,
         arrow_defaults,
         literal_orders,
+        live,
         // The definitions and types, put in place by the caller.
         types: _,
         defs: _,
@@ -140,7 +171,6 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
         lock_free_callbacks: _,
         unchecked: _,
         hooks_demanded: _,
-        live: _,
         any_fn_views: _,
         object_views: _,
         generated: _,
@@ -152,6 +182,8 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
         any_rejecting: _,
         source_members: _,
         symbol_members: _,
+        any_generator_casts: _,
+        gives_cause: _,
     } = out;
     let inside =
         |s: &Span| (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi);
@@ -164,6 +196,10 @@ pub(super) fn adopt(cx: &mut Ctx, out: &mut Program, places: &[Span]) {
     into(fresh_closures, &cx.generic_fns.fresh);
     into(fn_wrappers, &cx.generic_fns.wrappers);
     into(decorators, &cx.decorator_uses);
+    // Std code the edited functions reach that the kept check checked for something else.
+    if let Some(live) = live {
+        live.extend(crate::body::lazy_std::live_now(cx));
+    }
     if key_orders.len() != cx.key_orders.len() {
         let mut k = std::mem::take(&mut cx.key_orders);
         k.extend(std::mem::take(key_orders));

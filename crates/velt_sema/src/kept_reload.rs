@@ -73,10 +73,19 @@ pub(crate) fn hash_of(x: &dyn Debug) -> u64 {
     w.hash.finish()
 }
 
+/// The hash of a module's syntax tree, by its exact encoding (`velt_syntax::codec`), every field
+/// and span of it: a reload hashes every module of the program, and this takes a fraction of the
+/// time of its `Debug` output.
+pub(crate) fn hash_of_module(m: &SourceModule) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(&velt_syntax::encode_module(&m.ast, m.file));
+    h.finish()
+}
+
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
         Facts {
-            modules: modules.iter().map(|m| hash_of(&m.ast)).collect(),
+            modules: modules.iter().map(hash_of_module).collect(),
             rest: hash_of(&rest),
         }
     }
@@ -299,6 +308,9 @@ pub(crate) struct Signature {
     /// What a function throws, and whether it takes its `this` from around it.
     thrown: Option<TyId>,
     inherits_this: bool,
+    /// What tells whether a function may give back a wrapper as the type of a function it is given,
+    /// which decides what the function it gives back throws (`throws::wrappers`).
+    wraps: (bool, Vec<String>),
     /// Of a variable: kept in the module state, or evaluated where it is used, and then its
     /// value, which the code that uses it holds a copy of.
     stored: bool,
@@ -363,6 +375,7 @@ pub(crate) fn signature(cx: &mut Ctx, def: DefId) -> Signature {
             ty: g.ty,
             thrown: None,
             inherits_this: false,
+            wraps: Default::default(),
             stored: g.stored,
             value: (!g.stored).then(|| value_of(g.init.as_ref())),
             widening: (g.src.init).and_then(|e| cx.widening_values.get(&e.span).copied()),
@@ -371,10 +384,15 @@ pub(crate) fn signature(cx: &mut Ctx, def: DefId) -> Signature {
         _ => {
             let f = cx.fn_info(def);
             let (ty, inherits_this) = (f.ret, f.inherits_this);
+            let wraps = match f.source.get() {
+                Some(FnSource::Decl(d)) => crate::throws::gives_wrappers(&d.sig, &d.body),
+                _ => Default::default(),
+            };
             Signature {
                 ty,
                 thrown: thrown(cx, def),
                 inherits_this,
+                wraps,
                 stored: false,
                 value: None,
                 widening: None,
@@ -421,6 +439,9 @@ pub(crate) fn reanalyze(
             return Err("other generated code".into());
         }
     }
+    if crate::analysis::before_generated_differs(&mut cx) {
+        return Err("other key orders or methods called through `any`".into());
+    }
     crate::analyze_after_phase(&mut cx);
     let root = cx.root;
     let root_mod = cx.modules[root];
@@ -453,7 +474,8 @@ pub(crate) fn reanalyze(
 
 #[cfg(test)]
 mod tests {
-    use super::hash_of;
+    use super::{hash_of, hash_of_module};
+    use crate::SourceModule;
     use velt_syntax::ast::NodeId;
 
     #[test]
@@ -464,5 +486,41 @@ mod tests {
         assert_ne!(hash_of(&("NodeId", 1)), hash_of(&("NodeId", 2)));
         assert_ne!(hash_of(&"NodeId"), hash_of(&"NodeI"));
         assert_ne!(hash_of(&("NodeId", "(", 1)), hash_of(&("NodeId", "(", 2)));
+    }
+    fn hash(src: &str) -> u64 {
+        let file = velt_common::FileId(1);
+        let (ast, diags) = velt_syntax::parse_file(file, src);
+        assert!(diags.is_empty(), "{diags:?}");
+        hash_of_module(&SourceModule {
+            path: "main".into(),
+            is_std: false,
+            package: None,
+            worker_class: Default::default(),
+            extra: false,
+            file,
+            ast,
+            imports: vec![],
+            jsx_runtime: None,
+            lazy_bodies: Default::default(),
+        })
+    }
+
+    /// What a reload compares: a literal, a name, a type, and where each of them is.
+    #[test]
+    fn a_module_s_hash_tells_every_change_of_its_tree() {
+        let base = "function f(a: number): number { return a + 1; }";
+        let edits = [
+            "function f(a: number): number { return a + 2; }",
+            "function f(b: number): number { return b + 1; }",
+            "function f(a: number): any    { return a + 1; }",
+            "function f(a: number): number {  return a + 1;}",
+            "function f(a: number): number { return a + 1; }\nf(1);",
+        ];
+        assert_eq!(hash(base), hash(base));
+        let mut seen: Vec<u64> = edits.iter().map(|e| hash(e)).collect();
+        seen.push(hash(base));
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), edits.len() + 1);
     }
 }

@@ -54,6 +54,7 @@ pub(crate) fn check<'m>(
             (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)
         })
     });
+    facts::forget_answers(cx);
     crate::body::recheck::forget_places(cx, &places);
     let inside = |s: &velt_common::Span| {
         (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi)

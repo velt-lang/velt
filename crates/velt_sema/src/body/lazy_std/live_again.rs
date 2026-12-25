@@ -1,7 +1,7 @@
 //! The live set walked again after a kept check's reload (crate `kept`).
 
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{BodyState, DefInfo};
 use crate::hir::DefId;
 
 /// A kept check's reload (crate `kept`) checked the bodies of `defs` again, which the live set
@@ -32,22 +32,15 @@ fn reach_these(cx: &mut Ctx, defs: &[DefId], mut todo: Vec<DefId>) -> bool {
     let state = |cx: &Ctx| {
         let l = &cx.lazy.live;
         let late = &l.late;
-        let std_code = |d: DefId| match &cx.info[d.0 as usize] {
-            DefInfo::Fn(f) => cx.modules[f.module].is_std,
-            DefInfo::Global(g) => cx.modules[g.module].is_std,
-            _ => false,
-        };
-        let std_live = (l.live.iter()).filter(|&&d| std_code(d)).count();
         (
             (
-                std_live,
                 l.present,
                 l.demanded,
                 l.prints_float,
                 l.prints_containers,
                 l.waiting.len(),
             ),
-            (cx.info.len(), cx.loads_added, cx.lazy.record_hooks),
+            (cx.info.len(), cx.loads_added.clone(), cx.lazy.record_hooks),
             (late.defs.len(), late.constructs, late.record_conversion),
             (
                 late.tasks,
@@ -58,6 +51,7 @@ fn reach_these(cx: &mut Ctx, defs: &[DefId], mut todo: Vec<DefId>) -> bool {
             ),
         )
     };
+    let was = cx.lazy.live.live.clone();
     let before = state(cx);
     todo.extend(defs.iter().copied());
     todo.sort_unstable_by_key(|d| d.0);
@@ -68,8 +62,29 @@ fn reach_these(cx: &mut Ctx, defs: &[DefId], mut todo: Vec<DefId>) -> bool {
     }
     super::super::reach(cx);
     let after = state(cx);
+    // Std code newly live that the kept check checked for something else is in its program as
+    // it is; any other has only a stub there.
+    let missing = (cx.lazy.live.live.iter()).find(|d| {
+        !was.contains(d)
+            && match &cx.info[d.0 as usize] {
+                DefInfo::Fn(f) => cx.modules[f.module].is_std && f.state != BodyState::Done,
+                DefInfo::Global(g) => cx.modules[g.module].is_std && g.state != BodyState::Done,
+                _ => false,
+            }
+    });
+    if let Some(d) = missing {
+        if std::env::var_os("VELT_WARM_UNIT").is_some() {
+            eprintln!("unit: live code: {:?}", cx.try_fn(*d).map(|f| &f.name));
+        }
+        return true;
+    }
     if std::env::var_os("VELT_WARM_UNIT").is_some() && after != before {
         eprintln!("unit: live code: {before:?} then {after:?}");
     }
     after != before || cx.std_missed
+}
+
+/// The live set as it is.
+pub(crate) fn live_now<'a>(cx: &'a Ctx) -> impl Iterator<Item = DefId> + 'a {
+    cx.lazy.live.live.iter().copied()
 }

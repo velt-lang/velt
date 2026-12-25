@@ -127,6 +127,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     };
     drop_own(&mut cx.diags, &own(&|l| l.diags));
     drop_own(&mut cx.throw_checks, &own(&|l| l.throw_checks));
+    drop_own(&mut cx.fn_sites.value_stores, &own(&|l| l.value_stores));
     drop_own(&mut cx.fresh_checks, &own(&|l| l.fresh_checks));
     drop_own(&mut cx.fn_hiding, &own(&|l| l.fn_hiding));
     let copies = |i: usize| own(&move |l: &Lens| l.object_copies[i]);

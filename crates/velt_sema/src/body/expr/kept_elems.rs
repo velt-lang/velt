@@ -83,7 +83,9 @@ impl FnCx<'_, '_> {
                 h
             }
             // A narrowed module variable or field is read as it is (`mixed_elem`).
-            _ if hint.is_some() && self.as_is_source(e) => self.as_is_expr(e, hint, Want::Move),
+            _ if hint.is_some() && self.as_is_source(e) && !self.names_element_copy(e) => {
+                self.as_is_expr(e, hint, Want::Move)
+            }
             _ => self.expr(e, lit.or(hint), Want::Move),
         };
         let keeps = self.cx.widened(h.ty) != h.ty && !self.widening_expr(e);
@@ -217,6 +219,17 @@ impl FnCx<'_, '_> {
         }
         self.cx.note_kept_candidate(e.span, vec![v]);
         None
+    }
+
+    /// The value of `"c" as const` when it keeps its literal type in this round.
+    pub(super) fn kept_tag(&mut self, e: &ast::Expr) -> Option<hir::LitValue> {
+        let ast::ExprKind::Cast { expr, ty } = &strip_parens(e).kind else {
+            return None;
+        };
+        let lit = strip_parens(expr);
+        let kept = is_as_const(ty) && self.cx.keeps_literals(lit.span);
+        self.cx
+            .lit_value_of(&literal_of(lit).filter(|_| kept)?, lit.span)
     }
 
     /// The union of the literal types `tys`.

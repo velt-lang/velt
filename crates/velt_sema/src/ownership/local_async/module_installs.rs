@@ -39,6 +39,7 @@ pub(super) fn named_installs(
                 at,
                 label: "is installed on the workers here".to_string(),
                 made_dyn: None,
+                given: None,
                 installed: true,
                 held: None,
             });

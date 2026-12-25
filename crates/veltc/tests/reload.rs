@@ -238,6 +238,92 @@ fn a_body_edit_reloads_warm() {
     let case = root().join("tests/reload/hello_server");
     let log = run_case_with(&case, Mode::Jit, &["-v"], &[]).unwrap_or_else(|e| panic!("{e}"));
     assert!(log.contains("sema (warm)"), "no warm reload:\n{log}");
+    // What was lowered again is said with every save: a splice names its functions.
+    let lowered = |l: &&str| l.starts_with("velt dev: lowered ");
+    let said: Vec<&str> = log.lines().filter(lowered).collect();
+    assert!(
+        said.iter()
+            .any(|l| l.contains(" functions again: ") && !l.contains("lowered all")),
+        "no spliced save said:\n{log}"
+    );
+}
+
+/// The save after one that failed lowers every function again, and `-v` says why.
+#[test]
+fn the_save_after_a_failed_one_says_why_it_lowers_everything() {
+    let case = root().join("tests/reload/compile_error");
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "1")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let last = (log.lines()).rfind(|l| l.starts_with("velt dev: lowered "));
+    let why = "functions again: the save before failed";
+    assert!(last.is_some_and(|l| l.contains(why)), "{last:?}:\n{log}");
+}
+
+/// With warm reloads off every function is lowered again, and `-v` says why.
+#[test]
+fn a_save_that_lowers_everything_says_why() {
+    let case = root().join("tests/reload/hello_server");
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "off")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let all = |l: &str| l.starts_with("velt dev: lowered all ") && l.contains("reloads are off");
+    assert!(log.lines().any(all), "no reason said:\n{log}");
+}
+
+/// Files saved just before the start, as the first build read them, are no change: the first
+/// reload is the first edit's (a large program's edit waited for a reload that changed nothing).
+#[test]
+fn a_start_is_followed_by_no_reload_of_its_own() {
+    let dir = TestDir::new();
+    let case = root().join("tests/reload/hello_server/1");
+    apply(&case, dir.path());
+    let main = std::fs::read_to_string(case.join("main.velt")).unwrap();
+    // Beside the program, where nothing is watched before the first build has read it.
+    let lib = dir.path().join("lib");
+    std::fs::create_dir(&lib).unwrap();
+    save(&lib.join("word.velt"), "export const word = \"v1\";\n");
+    let main = main.replace("\"v1\"", "word + \"\"");
+    let main = format!("import {{ word }} from \"./lib/word\";\n{main}");
+    save(&dir.path().join("main.velt"), &main);
+    let dev = Dev::start(dir.path(), &["-v"]);
+    let ok = |r: Result<Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: started"));
+    save(&dir.path().join("main.velt"), main.replace("\"\"", "\"!\""));
+    ok(dev.wait_stderr(Mark::default(), "velt dev: hot-swapped"));
+    let log = dev.stderr_since(Mark::default());
+    let changed: Vec<_> = (log.iter())
+        .filter(|l| l.contains("velt dev: changed: ") || l.contains("no change to the program"))
+        .collect();
+    assert_eq!(changed.len(), 1, "{log:?}");
+    assert!(changed[0].ends_with("main.velt"), "{log:?}");
+}
+
+/// A module moved away and back with the text it had: the save that failed without it runs once
+/// it is there again.
+#[test]
+fn a_module_that_comes_back_unchanged_reloads() {
+    let dir = TestDir::new();
+    manifest(dir.path());
+    let word = dir.path().join("word.velt");
+    save(&word, "export const word = \"a\";\n");
+    let main = |mark: &str| {
+        format!(
+            "import {{ word }} from \"./word\";\nfunction show(): string {{ return word + \"{mark}\"; }}\n\
+             async function main() {{\n  let last = \"\";\n  while (true) {{\n    const now = show();\n    \
+             if (now !== last) console.log(now);\n    last = now;\n    await sleep(5);\n  }}\n}}\n"
+        )
+    };
+    save(&dir.path().join("main.velt"), main("1"));
+    let dev = Dev::start(dir.path(), &[]);
+    dev.wait_stdout(Mark::default(), "a1")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let away = dir.path().join("word.away");
+    std::fs::rename(&word, &away).unwrap();
+    save(&dir.path().join("main.velt"), main("2"));
+    let failed = dev.wait_stderr(Mark::default(), "build failed");
+    failed.unwrap_or_else(|e| panic!("{e}"));
+    std::fs::rename(&away, &word).unwrap();
+    dev.wait_stdout(Mark::default(), "a2")
+        .unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// `VELT_DEV_WARM=off` checks every version from its sources.
@@ -383,6 +469,7 @@ reload_goldens! {
     struct_field
     type_changes
     view_shapes
+    views_beside_literals
 }
 
 /// The names of the cases in tests/reload, sorted.

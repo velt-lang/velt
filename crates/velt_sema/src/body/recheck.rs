@@ -275,6 +275,7 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
     cx.type_level.expanded.types.clear(); // Resolved again, what they note is noted again.
     drop_from!(cx.diags, |l: &Lens| l.diags);
     drop_from!(cx.throw_checks, |l: &Lens| l.throw_checks);
+    drop_from!(cx.fn_sites.value_stores, |l: &Lens| l.value_stores);
     drop_from!(cx.thread_local_uses, |l: &Lens| l.thread_local_uses);
     drop_from!(cx.fresh_checks, |l: &Lens| l.fresh_checks);
     drop_from!(cx.fn_hiding, |l: &Lens| l.fn_hiding);

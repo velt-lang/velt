@@ -1,0 +1,76 @@
+// A `const` that holds an element of an array and is only written back, or read number by number, holds
+// it as it lies in memory: a swap and a filter change nothing over.
+import { gpu, gpuBlock, gpuCode, index, Vec2f, vec2f, Vec3f, vec3f } from "velt/gpu";
+import type { GpuCode } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+struct Body {
+  at: Vec3f;
+  speed: Vec3f;
+  kind: u32;
+}
+
+struct Pair {
+  weight: f32;
+  one: Body;
+  size: Vec2f;
+}
+
+@gpu
+function swapped(all: Body[], @index i: u32): void {
+  const a = all[i * 2];
+  const b = all[i * 2 + 1];
+  if (a.speed.y > b.speed.y || a.kind > b.kind) {
+    all[i * 2] = b;
+    all[i * 2 + 1] = a;
+  }
+}
+
+/** A struct of the element, and one of its fields. */
+@gpu
+function taken(out: Body[], pairs: readonly Pair[], least: f32): void {
+  for (let i = 0; i < out.length; i++) {
+    const pair = pairs[i];
+    if (pair.weight * pair.size.x > least) {
+      out[i] = pair.one;
+    }
+  }
+}
+
+/** A vector of it is calculated with, or it is changed: a value. */
+@gpu
+function moved(out: Body[], all: readonly Body[], @index i: u32): void {
+  const a = all[i];
+  const b = all[i + 1];
+  let last = all[i];
+  last = b;
+  out[i] = a.kind == 1 ? { ...a, at: a.at + a.speed } : last;
+}
+
+function text<F>(code: GpuCode<F>): void {
+  show(code);
+  const { fields, ...block } = gpuBlock(code.params.filter((p) => p.kind == "value" && !p.index));
+  const values = fields.map((f) => f.value);
+  console.log(
+    JSON.stringify({ block: code.name, variable: "gpu_block", ...block, fields: values }),
+  );
+}
+
+const body = (k: u32): Body => {
+  const x = k as f32;
+  return { at: vec3f(x, 1, 2), speed: vec3f(0, 5 - x, 1), kind: k % 3 };
+};
+const all = [body(0), body(1), body(5), body(4)];
+swapped(all, 0);
+swapped(all, 1);
+console.log(all.map((b) => `${b.at.x} ${b.speed.y} ${b.kind}`));
+const pairs: Pair[] = all.map((one, i) => ({ weight: i as f32, one, size: vec2f(2, 0) }));
+const out = [body(7), body(7), body(7), body(7)];
+taken(out, pairs, 3);
+console.log(out.map((b) => `${b.at.x} ${b.speed.y} ${b.kind}`));
+moved(out, all, 0);
+moved(out, all, 1);
+console.log(out.map((b) => `${b.at.x} ${b.at.y} ${b.kind}`));
+text(gpuCode(swapped));
+text(gpuCode(taken));
+text(gpuCode(moved));

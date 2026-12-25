@@ -2,7 +2,7 @@
 //! function — or of a function value returning a promise — whose promise is kept as a value
 //! (stored, put in an array, passed on, returned) is started at once with `schedStart`:
 //! its body runs until its first suspension, like calling an async function in JS, and the
-//! current task drives it from then on. So is a rejecting `Promise.all` / `race` kept as a
+//! current task drives it from then on. So is a `Promise.all` / `race` kept as a
 //! value (kept.rs), and the promise inside one widened to a wider error type (widen.rs).
 //!
 //! The zero-cost forms never get here: `await f()` embeds `f`'s state in the caller's state and
@@ -108,6 +108,15 @@ impl FnLower<'_, '_> {
             let (quiet_bb, loud_bb) = (lw.new_block(), lw.new_block());
             lw.branch(quiet, quiet_bb, loud_bb);
             lw.switch_to(quiet_bb);
+            lw.drop_glue(ep.clone(), err);
+            lw.terminate(Terminator::Return(unit()));
+            lw.switch_to(loud_bb);
+        }
+        // A client that left ends what was written to it, not the program (client_gone.rs).
+        if let Some(gone) = lw.client_gone_test(&ep, err) {
+            let (gone_bb, loud_bb) = (lw.new_block(), lw.new_block());
+            lw.branch(gone, gone_bb, loud_bb);
+            lw.switch_to(gone_bb);
             lw.drop_glue(ep.clone(), err);
             lw.terminate(Terminator::Return(unit()));
             lw.switch_to(loud_bb);

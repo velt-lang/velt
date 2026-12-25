@@ -15,8 +15,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 
-use super::program::work_def;
 use super::whole::Whole;
+use super::work_defs::work_def;
 use super::{Cx, Work};
 use crate::vir;
 use crate::LowerOptions;
@@ -242,8 +242,9 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
 }
 
 impl Cx<'_> {
-    /// Lower the functions defined in `files` again and those at `holds`, then what they reach that is not lowered
-    /// yet, and the functions built from everything else (`velt_main`, the function tables).
+    /// Lower the functions defined in `files` again and those at `holds`, then what they reach that
+    /// is not lowered yet, and the functions built from everything else (`velt_main`, the function
+    /// tables).
     fn relower(&mut self, files: &[FileId], holds: &FxHashSet<u32>) -> Result<Vec<usize>, String> {
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {
@@ -288,6 +289,7 @@ impl Cx<'_> {
         // reference (module_state.rs, static_atomic.rs): both decided once per program.
         let (sched, statics) = (self.module_sched(), self.statics_used());
         let counted = self.boxing.clone();
+        let sites = self.facts.take_sites();
         let facts = self.facts.clone();
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
@@ -317,9 +319,12 @@ impl Cx<'_> {
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
+        let new_sites = self.facts.take_sites();
         if self.facts != facts {
             return Err("the edit tells lowering something new of the program".into());
         }
+        self.facts.keep_sites(&sites, files);
+        self.facts.keep_sites(&new_sites, &[]);
         let next = self.close_boxing();
         if next != counted {
             return Err(format!(
