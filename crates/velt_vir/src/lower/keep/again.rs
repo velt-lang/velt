@@ -133,6 +133,13 @@ impl<'h> Cx<'h> {
                 };
                 return Some(self.number_of(kind, id).say());
             }
+            ("generic_slot", _) => {
+                let (iface, iargs, slot, margs) = Unsay::unsay(of)?;
+                self.dyn_call_lookup = true;
+                let i = self.generic_slot_index((iface, iargs, slot), margs);
+                self.dyn_call_lookup = false;
+                return Some(i.say());
+            }
             ("entry", Said::Def(d)) => return Some(self.hir.is_entry(*d).say()),
             _ => {}
         }

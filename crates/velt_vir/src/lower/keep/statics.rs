@@ -85,7 +85,13 @@ impl Cx<'_> {
                 self.gen_table(def, &targs, &info)
             }
             "cycle_desc" => self.cycle_desc(TyId::unsay(key)?),
-            "string" => self.static_str_object(&String::unsay(key)?),
+            "string" => {
+                let text = String::unsay(key)?;
+                match text.strip_prefix(crate::lower::program::POSITION) {
+                    Some(at) => self.position_object(at),
+                    None => self.static_str_object(&text),
+                }
+            }
             "shape" => self.shape_static(<Vec<String>>::unsay(key)?),
             "atomic" => {
                 crate::lower::FnLower::bare(self, vec![]).static_atomic_data(DefId::unsay(key)?)?

@@ -73,28 +73,44 @@ pub(super) struct Asked {
     /// lowering the function would have asked.
     pub questions: Questions,
     /// What it told the counted types (tell.rs): `(which fact, about what)`.
-    pub told: FxHashSet<(&'static str, Said)>,
+    pub told: InOrder<(&'static str, Said)>,
     /// Why the function is the program's own, when it is.
     pub own: Option<(&'static str, &'static std::panic::Location<'static>)>,
 }
 
 /// Questions in the order asked, each once.
-#[derive(Default, Clone, Debug)]
-pub(super) struct Questions {
-    list: Vec<Question>,
-    seen: FxHashSet<Question>,
-}
+pub(super) type Questions = InOrder<Question>;
 
 pub(super) type Question = (&'static str, Said, Said);
 
-impl Questions {
-    fn insert(&mut self, q: Question) {
-        if self.seen.insert(q.clone()) {
-            self.list.push(q);
+/// What was noted, in the order it was, each once.
+#[derive(Clone, Debug)]
+pub(super) struct InOrder<T> {
+    list: Vec<T>,
+    seen: FxHashSet<T>,
+}
+
+impl<T> Default for InOrder<T> {
+    fn default() -> Self {
+        InOrder {
+            list: vec![],
+            seen: FxHashSet::default(),
+        }
+    }
+}
+
+impl<T: Clone + Eq + std::hash::Hash> InOrder<T> {
+    fn insert(&mut self, x: T) {
+        if self.seen.insert(x.clone()) {
+            self.list.push(x);
         }
     }
 
-    pub(super) fn iter(&self) -> std::slice::Iter<'_, Question> {
+    pub(super) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, T> {
         self.list.iter()
     }
 }
@@ -185,7 +201,7 @@ pub(super) fn leave(f: FuncId) {
                 .list
                 .into_iter()
                 .for_each(|q| all.questions.insert(q));
-            all.told.extend(asked.told);
+            asked.told.list.into_iter().for_each(|t| all.told.insert(t));
             all.own = all.own.or(asked.own);
         });
     }
@@ -288,7 +304,7 @@ fn note_told(at: usize, of: Said) {
 #[inline(always)]
 pub(super) fn called(f: FuncId) {
     if on() {
-        note(|a| _ = a.told.insert(("callee", Said::Func(f))));
+        note(|a| a.told.insert(("callee", Said::Func(f))));
     }
 }
 
@@ -303,7 +319,7 @@ pub(super) fn named(what: &'static str, of: impl FnOnce() -> Said) {
 #[cold]
 #[inline(never)]
 fn note_named(what: &'static str, of: Said) {
-    note(|a| _ = a.told.insert((what, of)));
+    note(|a| a.told.insert((what, of)));
 }
 
 /// A table worked out once for the program, whose readers ask it one question at a time. What

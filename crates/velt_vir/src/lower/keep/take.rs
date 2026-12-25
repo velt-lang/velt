@@ -36,6 +36,10 @@ pub(in crate::lower) enum Why {
     Code(String),
 }
 
+/// The questions that number what they are asked about, in the order it is asked: asking is what
+/// puts it there.
+const COUNTED: &[&str] = &["generic_slot", "number"];
+
 /// Does an answer name something by a number of the context it was given in?
 fn numbered(is: &Said) -> bool {
     match is {
@@ -47,8 +51,8 @@ fn numbered(is: &Said) -> bool {
 
 impl Cx<'_> {
     /// Takes over the function `fid` from its record: asks what it asked, in its order, up to the
-    /// first answer that differs, then tells the pass what it told. With an error nothing was told,
-    /// and it has to be lowered; what asking made (a layout, a frame) is what lowering it asks for
+    /// first answer that differs, then tells the pass what it told. With an error it has to be lowered:
+    /// it tells the same again where a part was told already; what asking made (a layout, a frame) is what lowering it asks for
     /// too. `one_program`: the record is of this very pass of this program.
     pub(in crate::lower) fn take_over(
         &mut self,
@@ -63,7 +67,7 @@ impl Cx<'_> {
         for (what, of, is) in asked.questions.iter() {
             // Two contexts of one pass know the same of the program, so another answer than there is
             // none; what the layouts and functions it names are here is asked.
-            if one_program && !numbered(is) {
+            if one_program && !numbered(is) && !COUNTED.contains(what) {
                 continue;
             }
             let of = ids.here(self, of).ok_or(Why::Asks(what))?;
@@ -74,7 +78,7 @@ impl Cx<'_> {
         }
         // All of it has to have a name here before the first is told.
         let mut told = Vec::with_capacity(asked.told.len());
-        for (what, of) in &asked.told {
+        for (what, of) in asked.told.iter() {
             told.push((*what, ids.here(self, of).ok_or(Why::Tells(what))?));
         }
         for (what, of) in told {

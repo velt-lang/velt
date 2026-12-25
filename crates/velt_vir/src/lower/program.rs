@@ -15,7 +15,7 @@ use super::{ice, Cx, Work};
 use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId, Ty};
 
 /// Before a position's text in `Cx::str_objects`, apart from an ordinary string of that text.
-const POSITION: char = '\u{0}';
+pub(super) const POSITION: char = '\u{0}';
 
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
@@ -345,6 +345,18 @@ impl<'h> Cx<'h> {
         id
     }
 
+    /// How many errors the functions built so far have, of those only lowering finds. Nothing a
+    /// function told says them, so one with an error is lowered wherever it is needed.
+    fn errors_found(&self) -> usize {
+        self.atomic_copies.len()
+            + self.instance_errors.len()
+            + self.c_clashes.len()
+            + self.nothing_clashes.len()
+            + self.too_large.len()
+            + self.unavailable.len()
+            + self.unreduced.len()
+    }
+
     /// Build the function for `work` now unless it is already built or being built (in which
     /// case the caller sees no result: recursion through eagerly built poll functions).
     pub(super) fn build_now(&mut self, fid: FuncId, work: &Work) {
@@ -365,6 +377,7 @@ impl<'h> Cx<'h> {
         }
         self.glue_slots.enter(fid);
         super::record::enter();
+        let errors = self.errors_found();
         if let Some(d) = work_def(work) {
             // One of the program makes the function the program's own.
             record::asked("def", || d.say(), || Said::Content(d));
@@ -436,6 +449,9 @@ impl<'h> Cx<'h> {
             log.push(fid);
         }
         self.building.remove(&fid);
+        if self.errors_found() != errors {
+            record::own("an error of its own");
+        }
         super::record::leave(fid);
         self.glue_slots.leave();
         self.claim_deferred(fid, deferred_mark);
