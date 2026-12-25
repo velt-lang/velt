@@ -239,6 +239,8 @@ pub(super) fn lower_program_kept<'h>(
                     eprintln!("velt-lower: pass {pass} kept: {n} functions lowered again for what is borrowed inside counted objects");
                 }
                 (next, counted) = (complete.clone(), complete);
+            } else if let Some(why) = cx.late.not_kept.take().filter(|_| profile) {
+                eprintln!("velt-lower: pass {pass} not kept: {why}");
             }
         }
         if cx.late.on && next != counted {

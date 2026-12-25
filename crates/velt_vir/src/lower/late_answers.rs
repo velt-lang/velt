@@ -59,6 +59,8 @@ pub(super) struct Late {
     keyed: RefCell<BTreeSet<TyId>>,
     /// Whether the maker of views was asked for (`Cx::late_view_maker`).
     views: bool,
+    /// Why a pass that only learned of borrowed types was not kept (`VELT_LOWER_PROFILE`).
+    pub not_kept: Option<String>,
     /// The functions lowered again (`VELT_LOWER_PROFILE`).
     pub again: usize,
 }
@@ -240,7 +242,11 @@ impl Cx<'_> {
             return None;
         }
         let new = self.boxing.new_interior(next);
-        if new.iter().any(|t| self.late.keyed.borrow().contains(t)) {
+        if let Some(t) = (new.iter()).find(|t| self.late.keyed.borrow().contains(t)) {
+            self.late.not_kept = Some(format!(
+                "a shared body's key holds `{}`",
+                self.type_name(*t)
+            ));
             return None;
         }
         let asked =
@@ -250,7 +256,8 @@ impl Cx<'_> {
         let left = |(f, work, _): &(FuncId, Work, Vec<No>)| {
             polls(work) || self.shapes.insts.contains_key(f)
         };
-        if stale.iter().any(left) {
+        if let Some((_, work, _)) = stale.iter().find(|a| left(a)) {
+            self.late.not_kept = Some(format!("a function of its own kind asked: {work:?}"));
             self.late.askers = rest;
             self.late.askers.extend(stale);
             return None;
@@ -267,6 +274,11 @@ impl Cx<'_> {
         self.build_fn_tables();
         self.shapes_close();
         let now = self.close_boxing();
-        (now == self.boxing && !self.sketches()).then_some(now)
+        if now != self.boxing || self.sketches() {
+            let found = self.boxing.changes(&now);
+            self.late.not_kept = Some(format!("the functions lowered again found more: {found}"));
+            return None;
+        }
+        Some(now)
     }
 }
