@@ -277,7 +277,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         }
     }
     let leaves = !p.roots.is_empty() || p.flags.iter().any(|f| f & CROSSES != 0);
-    record::record_closure_changes(cx, &g, leaves);
+    record::record_closure_changes(cx, &g, &p.flags, leaves);
     let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
     for &c in &g.skipped {
         finish(cx, c, true, None);
