@@ -380,7 +380,9 @@ pub(crate) fn in_use(cx: &Ctx) -> bool {
 /// objects do more than hold their fields has them loaded: hooks work on values held as `any`.
 pub(crate) fn unneeded(cx: &Ctx, h: &velt_common::std_hooks::Hook) -> bool {
     let same = |l: Loads| l.known.is_some() && l.same.is_some_and(|same| same(&h.module()));
-    cx.std_known.on && !cx.std_known.plain_only && cx.loads.is_some_and(same)
+    // Std's unit is of all of std's modules, as they are.
+    let unit = cx.units_stage == crate::units::Stage::App;
+    cx.std_known.on && !cx.std_known.plain_only && (unit || cx.loads.is_some_and(same))
 }
 
 /// Can the check do without std function `d`'s body?

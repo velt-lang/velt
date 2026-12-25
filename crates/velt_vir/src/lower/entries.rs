@@ -157,7 +157,7 @@ pub(super) fn hooks_to_externs(
                         Some(&e) => *callee = Callee::Extern(e),
                         None => *f = number[f.0 as usize],
                     },
-                    Callee::Ptr { target, .. } => op(target),
+                    Callee::Ptr(through) => op(&mut through.target),
                     Callee::Extern(_) => {}
                 }
                 args.iter_mut().for_each(op);
