@@ -1,0 +1,22 @@
+// velt/lang/hooks (internal): `xs.with(i, v)` and `new Array(n).fill(v)` where a `catch` of the
+// calling function takes a `RangeError` (velt_common `std_hooks/range_faults.rs`, #4186): each
+// throws Node's error where the operation stops the program. The compiler calls them.
+
+import { arrayFilled } from "velt/lang/hooks/array";
+
+/** `xs.with(index, value)`, throwing for an index outside the array. */
+export function arrayWithOrThrow<T>(xs: T[], index: i64, value: T): T[] {
+  const i = index < 0 ? index + (xs.length as i64) : index;
+  if (i < 0 || i >= (xs.length as i64)) {
+    throw new RangeError(`Invalid index : ${index}`);
+  }
+  return xs.with(index, value);
+}
+
+/** `new Array<T>(n).fill(v)`, throwing for an `n` that is no length. */
+export function arrayFilledOrThrow<T>(n: number, v: T): T[] {
+  if (!(n >= 0 && Math.trunc(n) === n && n <= 4294967295)) {
+    throw new RangeError("Invalid array length");
+  }
+  return arrayFilled(n, v);
+}

@@ -1,0 +1,106 @@
+// registry-core: `native-libraries.json`, which `velt publish` puts into a package whose prebuilt
+// libraries are in its author's release (`native.prebuilt`, #2473): the checksum of the library for each
+// target, and of the release's file itself. It is one of the package's files, so the checksum of the package, which the index and
+// `velt.lock.json` have, covers it. A library's checksum is of the files in its bundle
+// (`contentChecksum`), not of the archive the release has. Fields velt doesn't know are ignored: one a
+// reader must not miss needs another format.
+
+import { ArchiveError } from "../archive_error";
+import { ArchiveEntry, NATIVE_LIBRARIES_FILE } from "../archive";
+import { isSha256 } from "../manifest/url_fields";
+import { jsonField, jsonObject, jsonString } from "../server/json_text";
+import { utf8Decode } from "velt/encoding";
+
+/** The file's format; another one is refused. */
+const FORMAT: i64 = 1;
+const SHA256 = "sha256:";
+
+/** What a package says of its library for one target. */
+export type ReleasedLibrary = {
+  /** The checksum of the files in the bundle (`contentChecksum`): what the cache is checked with. */
+  checksum: string;
+  /** The SHA-256 of the release's file, which is compared before anything in it is read. */
+  archive: string;
+};
+type FormatJson = { format: i64 };
+type LibrariesJson = { libraries: Record<string, ReleasedLibrary> };
+
+/** The file for `libraries`, target triple to checksum. */
+export function nativeLibrariesJson(libraries: Map<string, ReleasedLibrary>): string {
+  const entries: string[] = [];
+  for (const target of [...libraries.keys()].sort()) {
+    const library = libraries.get(target);
+    if (library != null) {
+      const hashes = [
+        jsonField("checksum", jsonString(library.checksum)),
+        jsonField("archive", jsonString(library.archive)),
+      ];
+      entries.push(jsonField(target, jsonObject(hashes, 2)));
+    }
+  }
+  const fields = [jsonField("format", `${FORMAT}`), jsonField("libraries", jsonObject(entries, 1))];
+  return `${jsonObject(fields, 0)}\n`;
+}
+
+/** The checksums in the file `text`; throws `ArchiveError` for one that isn't `velt publish`'s. */
+export function parseNativeLibraries(text: string): Map<string, ReleasedLibrary> {
+  let json: LibrariesJson;
+  try {
+    // The format first: another one may have anything else in it.
+    const { format } = JSON.parse<FormatJson>(text);
+    if (format != FORMAT) {
+      throw new ArchiveError(
+        `${NATIVE_LIBRARIES_FILE} has the format ${format}, which this velt doesn't know: update velt`,
+      );
+    }
+    json = JSON.parse<LibrariesJson>(text);
+  } catch (e) {
+    if (e instanceof ArchiveError) {
+      throw e;
+    }
+    throw new ArchiveError(`invalid ${NATIVE_LIBRARIES_FILE}: ${(e as Error).message}`);
+  }
+  const libraries = new Map<string, ReleasedLibrary>();
+  for (const [target, { checksum, archive }] of Object.entries(json.libraries)) {
+    for (const hash of [checksum, archive]) {
+      if (!hash.startsWith(SHA256) || !isSha256(hash.slice(SHA256.length))) {
+        throw new ArchiveError(
+          `${NATIVE_LIBRARIES_FILE}: ${jsonString(hash)} of ${target} is not a checksum this velt knows (\`sha256:…\`): update velt`,
+        );
+      }
+    }
+    libraries.set(target, { checksum, archive });
+  }
+  return libraries;
+}
+
+/**
+ * The checksums the package of `entries` has for exactly `targets`; throws `ArchiveError` when it has
+ * none, or for other targets.
+ */
+export function librariesOf(
+  entries: ArchiveEntry[],
+  targets: string[],
+): Map<string, ReleasedLibrary> {
+  const file = entries.find((e: ArchiveEntry): bool => e.path == NATIVE_LIBRARIES_FILE);
+  if (file == null) {
+    throw new ArchiveError(
+      `the package has no ${NATIVE_LIBRARIES_FILE}, the checksums of its prebuilt libraries (\`velt publish\` writes it)`,
+    );
+  }
+  let text = "";
+  try {
+    text = utf8Decode(file.bytes);
+  } catch (e) {
+    throw new ArchiveError(`${NATIVE_LIBRARIES_FILE} is not UTF-8`);
+  }
+  const libraries = parseNativeLibraries(text);
+  const listed = [...libraries.keys()].sort().join(", ");
+  const wanted = [...new Set(targets)].sort().join(", ");
+  if (listed != wanted) {
+    throw new ArchiveError(
+      `${NATIVE_LIBRARIES_FILE} has libraries for ${listed == "" ? "no target" : listed}, and \`native.targets\` in package.velt lists ${wanted}`,
+    );
+  }
+  return libraries;
+}

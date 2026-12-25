@@ -2,8 +2,9 @@
 //! stored, returned or put in an array) are started at once like any stored promise (start.rs),
 //! so a rejection of the combinator itself is reported as uncaught when nobody awaits it. The
 //! combinator marks its inputs as handled when it is built (tasks.rs); without the start, a
-//! combinator nobody awaits would hide its inputs' rejections and report nothing. An awaited or
-//! spawned combinator (`await Promise.race(…)`) stays lazy and costs nothing extra.
+//! combinator nobody awaits would hide its inputs' rejections and report nothing. An awaited
+//! combinator (`await Promise.race(…)`) stays lazy and costs nothing extra; a spawned one is
+//! started by the task that made it, whose promises it waits on (`spawned_value`).
 //!
 //! The start (`schedStart`) only starts compiled heap futures. A `Promise.all` value already is
 //! one (tasks.rs); the race's future (`schedRace`) is boxed in a small compiled wrapper first,
@@ -13,6 +14,7 @@
 
 use velt_sema::hir::{self, Intrinsic, TyId};
 
+use crate::lower::hook_calls::{self as hooks, ty, HookTy};
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
@@ -67,23 +69,91 @@ impl<'c, 'h> FnLower<'c, 'h> {
         Some(if race { self.box_race(v, t) } else { v })
     }
 
-    /// On the executor in Velt, `spawn(Promise.race(ps))`: the race future `fut` (promise type
-    /// `t`) is boxed and started here, so this task drives it and the transfer of its result
-    /// (`schedTransfer`, set next) runs here as it finishes, before the spawned task sees
-    /// it (#160, #2854). The runtime's executor hands the transfer to the race's children instead,
-    /// which it can do with its own nodes only. Anything else is `fut` as it is.
-    pub(super) fn spawned_race(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
-        if !is_race(p) || self.dead() {
+    /// The promise `fut` (type `t`) that `spawn(p)` hands to a new task, started first when it is
+    /// this task's (`made_here`), as any promise handed over is (glue/transfer.rs
+    /// `transfer_promise`): a combinator, boxed first if it is a race, or a lazy `Promise.all`
+    /// kept as a value. This task then drives it, and the promises it waits on: the transfer of
+    /// its result (`schedTransfer`, set next) runs here as it finishes, before the spawned task
+    /// sees objects this one may still use (#160, #2854, #4163).
+    pub(super) fn spawned_value(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
+        if self.dead() || !self.made_here(p) {
             return fut;
         }
-        let v = Operand::Copy(Place::local(self.box_race_future(fut, t)));
+        let v = match is_race(p) {
+            true => Operand::Copy(Place::local(self.box_race_future(fut, t))),
+            false => fut,
+        };
         self.start_kept(v.clone(), t);
         v
     }
 
+    /// `spawn(Promise.all(ps))` whose inputs give nothing counted (promise type `t`): the new task
+    /// drives the join, and the inputs that run on here are handed over to it (`schedAllHand`);
+    /// where one can't be, the join starts here (`spawned_value`). `None` for any other promise.
+    pub(super) fn spawned_all(&mut self, p: &hir::Expr, t: TyId) -> Option<Operand> {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(Intrinsic::PromiseAll),
+            args,
+        } = &p.kind
+        else {
+            return None;
+        };
+        let [ps] = &args[..] else { return None };
+        // The array of the results is made for the new task; what the inputs gave may be held here.
+        let arr = self.sub(ps.ty);
+        let input = self.elem_ty(arr);
+        let slot = self.cx.promise_slot(input);
+        if self.cx.promise_error(t).is_some() || self.cx.root_holds_counted(slot) {
+            return None;
+        }
+        let Some((w, elem)) = self.all_join(ps) else {
+            return Some(unit());
+        };
+        let join = Operand::Copy(proj(&Place::local(w), Proj::Field(1)));
+        let join = self.as_usize(join);
+        let handed = hooks::sched_all_hand(self, ty::USize::arg(join))
+            .emit(self)
+            .op();
+        let v = self.all_boxed(w, elem, p.ty);
+        let v = self.take_owned(v);
+        let (start, on) = (self.new_block(), self.new_block());
+        self.branch(handed, on, start);
+        self.switch_to(start);
+        self.start_kept(v.clone(), t);
+        self.goto(on);
+        self.switch_to(on);
+        Some(v)
+    }
+
+    /// Is the promise `p` this task's to drive when it is spawned: anything but a call that
+    /// returns it unstarted (start.rs), which the new task runs from its start?
+    fn made_here(&mut self, p: &hir::Expr) -> bool {
+        let hir::ExprKind::Call { callee, args } = &p.kind else {
+            return true;
+        };
+        match callee {
+            hir::Callee::Intrinsic(
+                Intrinsic::PromiseAll | Intrinsic::PromiseRace | Intrinsic::PromiseAny,
+            ) => true,
+            hir::Callee::Intrinsic(Intrinsic::PromiseWiden | Intrinsic::PromiseSame) => {
+                args.last().is_some_and(|p| self.made_here(p))
+            }
+            hir::Callee::Def(d, _) => {
+                !(self.cx.is_async_fn(*d) || self.cx.is_async_host(*d) || self.cx.returns_lazy(*d))
+            }
+            _ => false,
+        }
+    }
+
     /// Starts the promise `v` of type `t`, kept as a value. One that can reject is watched for a
     /// rejection its owner has not claimed by the next microtask checkpoint, reported then as in Node.
+    ///
+    /// A program with a function type that returns a promise and no promise at all (an optional
+    /// `load?: () => Promise<T>` nobody gives) has no executor, and never gets here.
     pub(super) fn start_kept(&mut self, v: Operand, t: TyId) {
+        if !self.cx.executor_loaded() {
+            return;
+        }
         let drop = self.unclaimed_drop_fn(t);
         let start = match self.cx.promise_error(t) {
             Some(_) => Job::FutStartRejecting,

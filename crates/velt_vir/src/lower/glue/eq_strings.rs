@@ -148,10 +148,14 @@ impl FnLower<'_, '_> {
                 self.switch_to(done);
             }
             TyKind::Dyn(..) => {
-                let tag = self.any_tag_of(Operand::Copy(proj(place, Proj::Field(1))));
+                let (text, rest, done) = (self.new_block(), self.new_block(), self.new_block());
+                // The key of a deleted entry is all zeros (`hash_unless_zero`): no table to read.
+                let desc = Operand::Copy(proj(place, Proj::Field(1)));
+                let there = self.non_null(desc.clone());
+                self.when(there, done);
+                let tag = self.any_tag_of(desc);
                 let string = cint(TAG_STRING as i128, Ty::U64);
                 let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, string));
-                let (text, rest, done) = (self.new_block(), self.new_block(), self.new_block());
                 self.branch(is, text, rest);
                 self.switch_to(text);
                 let data = Operand::Copy(proj(place, Proj::Field(0)));

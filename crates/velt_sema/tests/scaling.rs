@@ -643,6 +643,63 @@ fn nested_arrow_trials_grow_polynomially() {
     }
 }
 
+/// Two types that name themselves and don't convert end in an error after a bounded number of
+/// wrappers, where each one's result needs another (#6357): a generic type that grows in itself,
+/// with one or two ways on, and two cycles of types of which one pair differs.
+#[test]
+fn conversions_that_never_end_are_given_up() {
+    let grows = |ways: &str| {
+        let of = |n: &str| format!("interface {n}<T> {{ v: T; {} }}\n", ways.replace('@', n));
+        let f = "function f(x: F<number>): G<number> { return x; }\nfunction main() {}\n";
+        of("F") + &of("G") + f
+    };
+    let cycle = |n: usize| {
+        let mut out = String::new();
+        for (name, last) in [("A", "number"), ("B", "string")] {
+            for i in 0..n {
+                let v = if i + 1 < n { "number" } else { last };
+                let next = (i + 1) % n;
+                out +=
+                    &format!("interface {name}{i} {{ v: {v}; next: () => {name}{next} | null }}\n");
+            }
+        }
+        out + "function f(x: A0): B0 { return x; }\nfunction main() {}\n"
+    };
+    let _serial = serial();
+    for program in [
+        grows("next: () => @<T[]> | null"),
+        grows("next: () => @<T[]>; prev: () => @<T[]>"),
+        cycle(8),
+        cycle(16),
+        cycle(100),
+    ] {
+        let loaded = load_src(&program);
+        let before = check_work().closure_checks;
+        assert!(loaded.check().0.is_none(), "accepted:\n{program}");
+        let c = check_work().closure_checks - before;
+        eprintln!("{c} arrows checked");
+        assert!(c < 20_000, "{c} arrows checked for\n{program}");
+    }
+}
+
+/// Types that end are converted however many functions they hold: the bound above is for those
+/// that name themselves.
+#[test]
+fn conversions_of_types_that_end_are_all_made() {
+    let holder = |name: &str, ret: &str| {
+        let ms: String = (0..200)
+            .map(|i| format!("  m{i}: (x: number) => {ret};\n"))
+            .collect();
+        format!("interface {name} {{\n{ms}}}\n")
+    };
+    let _serial = serial();
+    ok_src(&format!(
+        "{}{}function f(x: () => A): () => B {{ return x; }}\nfunction main() {{}}\n",
+        holder("A", "number"),
+        holder("B", "number | string")
+    ));
+}
+
 /// Each shape that tries an argument before checking it, nested `n` deep.
 fn nested_argument_trials(n: usize) -> Vec<String> {
     let nest = |head: &str, open: &str, close: &str| {
@@ -667,6 +724,9 @@ fn nested_argument_trials(n: usize) -> Vec<String> {
             "const [h, ...r] = id((): [number, number] => {\n".repeat(n),
             " return [1, 2]; });".repeat(n),
         ),
+        // An arrow called where it is written, its parameter typed by the argument (#6287).
+        nest("", "((x) => x + 1)(", ")"),
+        nest("", "((f) => f(1))((y: number) => y + ", ")"),
     ]
 }
 
