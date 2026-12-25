@@ -22,3 +22,9 @@ undef undefined
 9 d d
 other
 undefined undefined
+1 false false true false
+2 false false true
+3 false false 
+4 false false false z
+1 false q true
+2 c

@@ -323,7 +323,7 @@ impl FnCx<'_, '_> {
         &mut self,
         op: ast::BinaryOp,
         l: hir::Expr,
-        r: hir::Expr,
+        mut r: hir::Expr,
         span: Span,
     ) -> Result<hir::Expr, Box<(hir::Expr, hir::Expr)>> {
         use ast::BinaryOp as B;
@@ -357,8 +357,16 @@ impl FnCx<'_, '_> {
             B::Lt | B::LtEq => !(op == B::LtEq && empty(&l)),
             _ => op == B::GtEq && empty(&r),
         };
-        // (A read bound first stays what it was; a variable may change.)
-        let moves = left && matches!(l.kind, H::Local(..)) && crate::effects::may_change_memory(&r);
+        // (A read bound first stays what it was; a variable may change. One that holds a group does
+        // so only by an assignment written here: none that a closure assigns holds one.)
+        let moves = left
+            && match l.kind {
+                H::Local(x, _) if self.holds_group(&l) => {
+                    super::hand_back::assigns(std::slice::from_mut(&mut r), x)
+                }
+                H::Local(..) => crate::effects::may_change_memory(&r),
+                _ => false,
+            };
         let (read, other) = if left { (&l, &r) } else { (&r, &l) };
         let shown = bop == hir::BinOp::Eq
             && (shows_text(other) || self.known_inside(other) || self.known_inside(read));

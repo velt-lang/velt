@@ -108,13 +108,26 @@ impl FnCx<'_, '_> {
     pub(super) fn groups_equal(
         &mut self,
         l: hir::Expr,
-        r: hir::Expr,
+        mut r: hir::Expr,
         not: bool,
         span: Span,
     ) -> hir::Expr {
         let b = self.cx.ty.bool_;
         let mut stmts = vec![];
-        let (l_missing, mut l) = self.group_and_text(l, &mut stmts);
+        let changes = matches!(l.kind, H::Local(x, _)
+            if super::hand_back::assigns(std::slice::from_mut(&mut r), x));
+        let (mut l_missing, mut l) = self.group_and_text(l, &mut stmts);
+        if changes {
+            // `mo === (mo = x)`: what it held before.
+            let str_ = self.cx.ty.str_;
+            let text = self.share_if_place(l);
+            let name = format!("#was{}", self.f.locals.len());
+            let text = self.bind_temp(&name, text, &mut stmts);
+            l = self.read_temp(text, str_, span);
+            let name = format!("#was{}", self.f.locals.len());
+            let missing = self.bind_temp(&name, l_missing, &mut stmts);
+            l_missing = self.read_temp(missing, b, span);
+        }
         let (r_missing, mut r) = self.group_and_text(r, &mut stmts);
         for h in [&mut l, &mut r] {
             set_place_mode(h, UseMode::Borrow);
@@ -136,7 +149,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
         let str_ = self.cx.ty.str_;
-        if s.ty != str_ || !self.holds_group(&s) || self.trial_type(rhs) != Some(str_) {
+        if s.ty != str_ || !self.holds_group(&s) || !self.gives_text(rhs) {
             return Err(s);
         }
         let mut stmts = vec![];
@@ -148,6 +161,24 @@ impl FnCx<'_, '_> {
             span,
             ..self.with_temps_value(stmts, e)
         })
+    }
+
+    /// Is `e` a text? The sides of a `??` are asked one by one: a trial of the whole would try its
+    /// right side again, twice as often at each level of `a ?? (b ?? (c ?? d))`.
+    fn gives_text(&mut self, e: &ast::Expr) -> bool {
+        let e = super::object_builtins::strip_parens(e);
+        let str_ = self.cx.ty.str_;
+        if let ast::ExprKind::Binary {
+            op: ast::BinaryOp::Nullish,
+            lhs,
+            rhs,
+        } = &e.kind
+        {
+            let left = self.trial_type(lhs);
+            let text = left.is_some_and(|t| t == str_ || self.present_payload(t) == Some(str_));
+            return text && self.gives_text(rhs);
+        }
+        self.trial_type(e) == Some(str_)
     }
 
     /// Whether `h`, which holds a group ([`holds_group`](Self::holds_group)), is missing, and its text,
