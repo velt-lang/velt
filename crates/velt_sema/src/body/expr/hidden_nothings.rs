@@ -166,13 +166,12 @@ impl FnCx<'_, '_> {
     /// (module docs): `T | string | undefined` at `T = number | null` becomes
     /// `number | string | null | undefined`. A place is read as a share.
     pub(crate) fn flatten_hidden_nothings(&mut self, mut h: hir::Expr) -> hir::Expr {
-        let std = self.cx.scopes[self.module].is_std;
-        if std && self.hidden_nothing(h.ty).is_none() {
-            return h;
-        }
         let Some(flat) = self.written_out(h.ty, h.span) else {
             return h;
         };
+        if !self.written_here() && self.hidden_nothing(h.ty).is_none() {
+            return h;
+        }
         if is_place(&h) {
             set_place_mode(&mut h, UseMode::Borrow);
         }
@@ -181,13 +180,19 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// [`Self::written_out`] of the type of a variable or a field path of the program. Not in
-    /// std's code: what it generates for a union (`writeJson`) goes by the members as they are.
+    /// [`Self::written_out`] of the type of a variable or a field path of the program.
     pub(crate) fn flat_type(&mut self, t: TyId, span: Span) -> Option<TyId> {
-        match self.cx.scopes[self.module].is_std {
-            true => None,
-            false => self.written_out(t, span),
-        }
+        let flat = self.written_out(t, span)?;
+        self.written_here().then_some(flat)
+    }
+
+    /// Is this code the program's, neither std's nor generated? What a generator makes for a union
+    /// (std's `writeJson`) goes by the members as they are.
+    pub(crate) fn written_here(&self) -> bool {
+        let generated = self.cx.modules[self.module]
+            .path
+            .starts_with("<generated>/");
+        !generated && !self.cx.scopes[self.module].is_std
     }
 
     /// The written-out form of `t`, a union with a member that is a union or may be nothing

@@ -142,7 +142,7 @@ impl FnCx<'_, '_> {
         }
         // What a test found of a `OneOrMore<string | null>` is of that type written out.
         let h = match want {
-            _ if want == Want::BorrowMut || self.cx.scopes[self.module].is_std => h,
+            _ if want == Want::BorrowMut || !self.written_here() => h,
             _ => self.flatten_hidden_nothings(h),
         };
         let payload = self.present_payload(h.ty);
