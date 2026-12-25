@@ -110,19 +110,6 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `AsyncGenerator<t>` / `Generator<t>`: the result of a generator expression yielding `t`
-    /// with no result type written.
-    fn inferred_gen_result(&mut self, t: TyId, is_async: bool) -> TyId {
-        let never = self.cx.ty.never;
-        if is_async {
-            return self.cx.async_generator_ty(t, never);
-        }
-        match self.cx.generator_class() {
-            Some(g) => self.cx.ty.intern(TyKind::Adt(g, vec![t, never, never])),
-            None => self.cx.ty.error,
-        }
-    }
-
     /// Type parameters and rest parameters are errors (module docs).
     fn gen_closure_sig_ok(&mut self, sig: &ast::FnSig) -> bool {
         if let Some(g) = sig.generics.first() {
@@ -166,7 +153,7 @@ impl FnCx<'_, '_> {
         frame.escaping = true;
         frame.is_async = sig.is_async;
         frame.yield_ty = Some(t);
-        frame.infer_yields = infer.then(Vec::new);
+        frame.infer_yields = infer.then(Default::default);
         frame.type_guards = self.f.type_guards.clone();
         let n = self.cx.generator_next_ty(ret);
         frame.next_ty = (!self.cx.ty.is_bottom(n)).then_some(n);
@@ -202,7 +189,7 @@ impl FnCx<'_, '_> {
             true => {
                 let t = self.finish_inferred_yields(&mut block, span);
                 self.f.yield_ty = Some(t);
-                self.inferred_gen_result(t, sig.is_async)
+                self.cx.inferred_generator(t, sig.is_async)
             }
             false => ret,
         };
