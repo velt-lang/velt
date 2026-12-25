@@ -1,0 +1,40 @@
+// velt/lang/map (internal): the walk of a loop over a `Map` held as an `any`
+// (std/lang/hooks/any_walk.velt), which steps it by the methods it steps an iterator by.
+
+import { ANY_NEXT, ANY_VALUE } from "velt/lang/hooks/keys";
+import { share } from "velt/lang/intrinsics";
+import { IteratorCursor, iteratorCursor, iteratorStep } from "velt/lang/map/cursor";
+import { mapEntries } from "velt/lang/map/live";
+import { sharedValue } from "velt/lang/map/slots";
+
+/**
+ * The entries of a map, read live: what a `MapIterator` over them does, on the map itself, where
+ * an iterator asks a `MapWalk` for each step and each value.
+ */
+export class AnyEntries<K, V> {
+  private map: Map<K, V>;
+  private at: IteratorCursor;
+
+  /** A walk before the first entry of `map`. */
+  constructor(map: Map<K, V>) {
+    this.at = iteratorCursor(map);
+    this.map = map;
+  }
+
+  /** Moves to the next entry; false past the last. */
+  [ANY_NEXT](): bool {
+    return iteratorStep(this.map, this.at);
+  }
+
+  /** The `[key, value]` pair it is at. */
+  [ANY_VALUE](): any {
+    const at = this.at.place.at;
+    const pair: [K, V] = [share(this.map.entryKeys[at]), sharedValue(this.map.entryValues[at])];
+    return pair;
+  }
+
+  /** Every entry, for a spread. */
+  toArray(): [K, V][] {
+    return mapEntries(this.map);
+  }
+}

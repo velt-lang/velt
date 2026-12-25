@@ -1,5 +1,8 @@
 // velt/lang/map (internal): a live walk's place in a prelude `Map` (std/prelude/map.velt), shared
-// by the compiler's `for...of` over a map and the iterator of a `Set` (velt/collections).
+// by the compiler's `for...of` over a map or a `Set` (velt/collections), and that of an iterator.
+
+import { inline } from "velt/lang/intrinsics";
+import { mapPlace, mapStep, MapPlace } from "velt/lang/map/place";
 
 /**
  * A live `for...of` loop's place in a map (`Map.[MAP_ADVANCE]`), which `[MAP_ADVANCE]` moves in
@@ -19,14 +22,66 @@ export type MapCursor = {
   segEnd: usize;
 };
 
-/** A cursor at the place `c` is at, which `[MAP_ADVANCE]` moves without moving `c`. */
-export function cursorCopy(c: MapCursor): MapCursor {
-  return {
+/** Moves a loop's cursor `c` to the next entry of `m`; false at the end (`Map.[MAP_ADVANCE]`). */
+@inline("always")
+export function cursorStep<K, V>(m: Map<K, V>, c: MapCursor): bool {
+  const p = mapStep(m, {
     pos: c.pos,
     at: c.at,
     next: c.next,
     renumbers: c.renumbers,
     off: c.off,
     segEnd: c.segEnd,
+    found: false,
+  });
+  c.pos = p.pos;
+  c.at = p.at;
+  c.next = p.next;
+  c.renumbers = p.renumbers;
+  c.off = p.off;
+  c.segEnd = p.segEnd;
+  return p.found;
+}
+
+/**
+ * An iterator's place in a map (`MapIterator`, `SetIterator`, an `IteratorHelper`): a type apart
+ * from `MapCursor`, since an iterator lives on the heap and may be held as an `any`, which would
+ * put the cursor of every loop over a map in the program there too.
+ */
+export type IteratorCursor = { place: MapPlace };
+
+/** An iterator's cursor before the first entry of `m`. */
+export function iteratorCursor<K, V>(m: Map<K, V>): IteratorCursor {
+  return { place: mapPlace(m) };
+}
+
+/** Moves `c` to the next entry of `m`; false past the last (`Map.[MAP_ADVANCE]`). */
+export function iteratorStep<K, V>(m: Map<K, V>, c: IteratorCursor): bool {
+  const p = mapStep(m, c.place);
+  c.place = p;
+  return p.found;
+}
+
+/** The cursor `c` of a loop that walks an iterator's map, put where the iterator is. */
+export function loadCursor(c: MapCursor, at: IteratorCursor) {
+  const p = at.place;
+  c.pos = p.pos;
+  c.at = p.at;
+  c.next = p.next;
+  c.renumbers = p.renumbers;
+  c.off = p.off;
+  c.segEnd = p.segEnd;
+}
+
+/** The iterator put where the loop's cursor `c` is. */
+export function storeCursor(at: IteratorCursor, c: MapCursor) {
+  at.place = {
+    pos: c.pos,
+    at: c.at,
+    next: c.next,
+    renumbers: c.renumbers,
+    off: c.off,
+    segEnd: c.segEnd,
+    found: true,
   };
 }
