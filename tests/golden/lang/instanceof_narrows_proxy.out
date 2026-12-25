@@ -1,0 +1,15 @@
+fields 2 a name long enough to be on the heap get id, get name
+method a name long enough to be on the heap (2) get name, get id
+written another name, long enough as well set name, get name
+as a variable 2 2 set next, get id, get next
+the same object true 
+early return another name, long enough as well, a name long enough to be on the heap, no item, no item get name
+returned another name, long enough as well get name
+type guard another name, long enough as well get name
+object 2 get id, get id
+task another name, long enough as well get name
+subclass a name long enough to be on the heap (2) for 5 get name, get id, get price
+its own 5 get price
+in an array 2 2 2 get id, get id
+caught 41 a message long enough to be on the heap get code, get message
+no traps 2 a name long enough to be on the heap (2) 

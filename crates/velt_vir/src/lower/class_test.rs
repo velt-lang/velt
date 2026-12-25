@@ -269,10 +269,14 @@ impl FnLower<'_, '_> {
         }
         let to = self.sub(to);
         let p = self.place_of(v, from);
+        let table = self.narrowed_table(&p, from, to);
         let data = match owned {
             true => self.owned_through_adapters(p, from),
             false => Operand::Copy(proj(&self.through_adapters(&p, from), Proj::Field(0))),
         };
+        if let Some(table) = table {
+            return self.narrowed_proxy(data, table);
+        }
         if !self.in_dyn_box(to) {
             return data;
         }
@@ -282,6 +286,38 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(to);
         let dp = self.operand_place(data, Ty::Ptr);
         Operand::Copy(proj(&dp, Proj::Deref(vt)))
+    }
+
+    /// The table of the dynamic value at `p` (an `any`) narrowed to the class `to`, where it may be
+    /// the `Proxy` class's: `instanceof` asks a proxy's target (proxy_union.rs), so what passed it
+    /// may be a proxy, as after a conversion (`any_holds_own`). An interface value's data is a
+    /// tagged proxy already.
+    fn narrowed_table(&mut self, p: &Place, from: TyId, to: TyId) -> Option<Operand> {
+        let TyKind::Adt(class, _) = self.cx.kind(to) else {
+            return None;
+        };
+        if !self.cx.is_class(to) || self.cx.boxing.proxy_class.get() == Some(class) {
+            return None;
+        }
+        self.cx.note_proxy_target(to);
+        if !self.cx.is_dynamic(from) || !self.cx.proxiable(to) {
+            return None;
+        }
+        let table = proj(&self.through_adapters(p, from), Proj::Field(1));
+        Some(self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(table))))
+    }
+
+    /// The object `data` of an `any` with the table `table` as a proxiable class: a proxy is
+    /// tagged (proxy_typed.rs).
+    fn narrowed_proxy(&mut self, data: Operand, table: Operand) -> Operand {
+        let out = Place::local(self.temp(Ty::Ptr));
+        let (no, done) = (self.new_block(), self.new_block());
+        self.proxy_unbox(data.clone(), table, &out, done, no);
+        self.switch_to(no);
+        self.assign(out.clone(), Rvalue::Use(data));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
     }
 
     /// Is a value of type `to` an interface value's box's contents (`value_to_dyn`), not its
@@ -297,7 +333,12 @@ impl FnLower<'_, '_> {
         if !matches!(self.cx.kind(from), TyKind::Dyn(..)) {
             return p;
         }
+        let table = self.narrowed_table(&p, from, to);
         let data = proj(&self.through_adapters(&p, from), Proj::Field(0));
+        if let Some(table) = table {
+            let v = self.narrowed_proxy(Operand::Copy(data), table);
+            return Place::local(self.copy_to_temp(v, Ty::Ptr));
+        }
         match self.in_dyn_box(to) {
             true => proj(&data, Proj::Deref(self.cx.ty(to))),
             false => data,
