@@ -40,19 +40,6 @@ fn value_def(work: &Work) -> Option<(DefId, bool)> {
     }
 }
 
-/// The type arguments of the function whose code `work` is ([`value_def`]).
-fn value_args(work: &Work) -> &[TyId] {
-    match work {
-        Work::Checked(w)
-        | Work::Read(w)
-        | Work::ReadOwn(w)
-        | Work::ByMode(w)
-        | Work::Deferred(w) => value_args(w),
-        Work::Thunk(_, _, args) | Work::Fn(_, args) | Work::Frozen(_, args, ..) => args,
-        _ => &[],
-    }
-}
-
 impl Cx<'_> {
     /// The glue `g` (`FnLength` or `FnName`), built last.
     fn fn_table(&mut self, g: Glue) -> FuncId {
@@ -71,7 +58,7 @@ impl Cx<'_> {
     }
 
     /// The glue `g` of type `ty`, built last.
-    pub(super) fn fn_table_of(&mut self, g: Glue, ty: TyId) -> FuncId {
+    fn fn_table_of(&mut self, g: Glue, ty: TyId) -> FuncId {
         let work = Work::Glue(g, ty);
         if let Some(&f) = self.work_map.get(&work) {
             return f;
@@ -128,40 +115,6 @@ impl Cx<'_> {
             }
         }
         out.sort_by_key(|e| e.0 .0);
-        out
-    }
-
-    /// The code of each function that may be a value and takes a value where a function of the
-    /// parameters `params` takes `never`, in a fixed order.
-    pub(super) fn codes_taking_values(&mut self, params: &[TyId]) -> Vec<FuncId> {
-        let values: Vec<(FuncId, DefId, Vec<TyId>, bool)> = (self.work_map.iter())
-            .filter_map(|(work, &fid)| {
-                let (d, thunk) = value_def(work)?;
-                Some((fid, d, value_args(work).to_vec(), thunk))
-            })
-            .collect();
-        let mut out = vec![];
-        for (fid, d, targs, thunk) in values {
-            let hir::Def::Fn(f) = self.hir.def(d) else {
-                continue;
-            };
-            if !thunk && f.captures.is_empty() {
-                continue;
-            }
-            let own = &f.params[usize::from(f.self_ty.is_some()).min(f.params.len())..];
-            let tys: Vec<TyId> = own.iter().map(|p| p.ty).collect();
-            let takes = (params.iter().zip(tys)).any(|(&p, t)| {
-                let t = self.subst(t, &targs);
-                self.is_never(p) && !self.is_never(t)
-            });
-            if takes {
-                out.push(fid);
-            }
-        }
-        out.sort_by(|a, b| {
-            let symbol = |f: &FuncId| self.funcs[f.0 as usize].as_ref().map(|f| f.symbol.as_str());
-            (symbol(a), a.0).cmp(&(symbol(b), b.0))
-        });
         out
     }
 
@@ -470,7 +423,7 @@ impl FnLower<'_, '_> {
 
     /// The block for code `code` equal to `f`'s (the current block when it is), the other
     /// returned.
-    pub(super) fn on_code(&mut self, code: vir::Local, f: FuncId) -> vir::BlockId {
+    fn on_code(&mut self, code: vir::Local, f: FuncId) -> vir::BlockId {
         let same = Rvalue::Binary(BinOp::Eq, Operand::Copy(Place::local(code)), cfunc(f));
         let same = self.rvalue_temp(Ty::Bool, same);
         let (yes, no) = (self.new_block(), self.new_block());
