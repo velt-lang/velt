@@ -237,7 +237,7 @@ impl Ctx<'_> {
     /// Has an object of type `t`, or one within it, code of its own: a class instance's methods and
     /// accessors, a literal's accessors, an interface's, a function in a field? What it writes through `this`, and
     /// what an accessor answers, a copy doesn't show. `own`: what is known of others.
-    fn runs_own_code(&mut self, t: TyId, own: &mut Holders) -> bool {
+    pub(crate) fn runs_own_code(&mut self, t: TyId, own: &mut Holders) -> bool {
         own.holds(self, t, &mut |cx, x| cx.has_own_code(x))
     }
 
