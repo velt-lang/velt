@@ -415,35 +415,24 @@ export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize, stored: bool) {
   }
   const k = i as number;
   const now: any = seen[i];
-  // The element was just written, and goes back unless it is the original's own (as
-  // `Object.is` tells it, so the other zero goes back, #3248). A plain one (a number) is
-  // compared only when it is a zero, with the original's zero as the mirror holds it: an
-  // integer view's `0` over an original `-0` is that `-0` read and written back (`v[0] = v[0]`,
-  // a swap). One that owns something is compared with `===` first (`v[i].x = 1` writes into the
-  // element, not over it).
   if (needsDrop(seen[i])) {
-    return writeOther(t, k, now);
+    return writeOther(t, k, now, stored);
   }
-  if (typeof now === "number" && (now as number) === 0) {
-    if (k < (t.length as number)) {
-      const was: any = t[k];
-      if (was === 0) {
-        const held: any = was as T;
-        if (Object.is(now, held)) {
-          return;
-        }
+  if (typeof now === "number" && (now as number) === 0 && k < (t.length as number)) {
+    // An integer view's `0` over an original `-0` is that `-0` read and written back (`v[0] =
+    // v[0]`, a swap): the original's zero goes back when the mirror holds it as `now` (#3248).
+    const was: any = t[k];
+    if (was === 0) {
+      const held: any = was as T;
+      if (Object.is(now, held)) {
+        t[k] = was;
+        return;
       }
     }
   }
   // Here and not a call: a write by index of an element that owns nothing is a hot path (7 to 10 %
   // of its time).
   t[k] = now;
-}
-
-/** Is `x` something that can be written into (an object, an array, a function)? */
-function isReference(x: any): bool {
-  const kind = typeof x;
-  return (kind === "object" && x !== null) || kind === "function";
 }
 
 /**

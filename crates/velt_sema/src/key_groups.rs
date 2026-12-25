@@ -62,16 +62,25 @@ pub(crate) fn keys_in(cx: &mut Ctx, t: TyId, memo: &mut FxHashMap<TyId, Vec<TyId
 }
 
 /// How large type arguments `args` are: the number of types written in them, counted up to
-/// [`MAX_SIZE`] (a bound on the work; growth past it is still growth by a later instance).
+/// [`MAX_SIZE`] (a bound on the work; growth past it is still growth by a later instance). An
+/// object type or a union is a definition of its own without arguments (`{ x: X }` at a type), so
+/// what it is made of counts, once: `N<{ x: X }>` in `N<X>` grows by it.
 fn args_size(cx: &Ctx, args: &[TyId]) -> u32 {
     let mut n = 0;
     let mut todo = args.to_vec();
+    let mut met: rustc_hash::FxHashSet<DefId> = rustc_hash::FxHashSet::default();
     while let Some(t) = todo.pop() {
         n += 1;
         if n >= MAX_SIZE {
             break;
         }
-        todo.extend(children(cx.ty.kind(t)));
+        let kind = cx.ty.kind(t);
+        todo.extend(children(kind));
+        if let TyKind::Adt(d, _) = kind {
+            if cx.expansive_member(*d) && met.insert(*d) {
+                todo.extend(member_types(cx, *d));
+            }
+        }
     }
     n
 }
