@@ -1,6 +1,7 @@
 //! Errors of functions called through `any` (#1938, #2353; hir_encodings.md "Member reads and
 //! calls"). A call through `any` (`AnyApply`, `AnyApplyThis`, `AnyCall`) runs whatever function the value holds,
-//! which may throw, as in JavaScript. Sema can't tell which, so in a program that converts to
+//! which may throw, as in JavaScript. A read (`AnyGet`) runs a getter, which may too: counted in a
+//! program with a getter that may throw ([`FnCx::count_any_read`]). Sema can't tell which, so in a program that converts to
 //! `any` a value holding a function that throws (a function value, a closure, a method or
 //! accessor of a class or object, in the value itself or in its fields, elements and options),
 //! every such call in a user module throws `any` ([`FnCx::any_call_op`], a
@@ -28,7 +29,7 @@
 //! an `any` now), the program is checked again without the flag, and then with it but for the
 //! functions the errors come from ([`Ctx::without_any_calls`], `any_call_fns`).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use velt_common::std_modules::ANY_CALL_MODULES;
 use velt_common::Span;
 
@@ -36,6 +37,11 @@ use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;
 use crate::hir::{self, TyId, TyKind};
+
+pub(crate) use super::type_sizes::{larger_than, type_size, MAX_TYPE_SIZE};
+
+/// The class of an iterator helper.
+const HELPER: &str = velt_common::std_item!(lang_map_iterator_helper, "IteratorHelper");
 
 /// How many types the search looks at, at most: a program past it counts as converting a
 /// throwing function (a call through `any` throws `any`, which is always sound).
@@ -46,50 +52,6 @@ pub(crate) const MAX_TYPES: usize = 1 << 14;
 /// deeper type at each step, and each costs more to make (#4883). A program past it counts as
 /// [`MAX_TYPES`] does.
 pub(crate) const MAX_NESTING: u32 = 64;
-
-/// How large, written out, a type the search reaches may be ([`larger_than`]): a method of
-/// `T<X>` that returns a `T<[X, X]>`, `T<[X, X, X]>` or `T<{ a: X; b: X }>` multiplies its type
-/// at each step, and the walks over a type's parts (substitution's canonical object types, which
-/// are named by their written form; `has_error`) take time in its written-out size (#4906). A
-/// program past it counts as [`MAX_TYPES`] does.
-pub(crate) const MAX_TYPE_SIZE: usize = 1 << 12;
-
-/// Is `t`, written out, made of more than `most` types? Its parts are its type arguments,
-/// elements and payloads, and an object type's fields (an object type made by substitution holds
-/// its parts there, `{ a: X; b: X }` at a deeper `X`). Each type is measured once, so the count
-/// costs a visit per distinct type, however often a part appears; a type that reaches itself
-/// (a recursive object type) counts no more through itself.
-pub(crate) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
-    type_size(cx, t, most) > most
-}
-
-/// How many types `t`, written out, is made of ([`larger_than`]); `most + 1` for one of more.
-pub(crate) fn type_size(cx: &Ctx, t: TyId, most: usize) -> usize {
-    fn size(cx: &Ctx, t: TyId, most: usize, memo: &mut FxHashMap<TyId, usize>) -> usize {
-        if let Some(&s) = memo.get(&t) {
-            return s;
-        }
-        memo.insert(t, 0);
-        let k = cx.ty.kind(t);
-        let mut parts = crate::types::children(k);
-        if let TyKind::Adt(d, _) = k {
-            if let Some(a) = cx.adt(*d).filter(|a| a.kind == hir::AdtKind::Anon) {
-                parts.extend(a.fields.iter().map(|f| f.ty));
-            }
-        }
-        let mut s = 1usize;
-        for p in parts {
-            s = s.saturating_add(size(cx, p, most, memo));
-            if s > most {
-                break;
-            }
-        }
-        let s = s.min(most + 1);
-        memo.insert(t, s);
-        s
-    }
-    size(cx, t, most, &mut FxHashMap::default())
-}
 
 impl FnCx<'_, '_> {
     /// Is `h` a promise that rejects with the `any` of calls through `any`, where a promise of the
@@ -117,6 +79,12 @@ impl FnCx<'_, '_> {
         ty: TyId,
         span: Span,
     ) -> hir::Expr {
+        self.count_any_call(i, &args, span);
+        self.any_op(i, args, ty, span)
+    }
+
+    /// Operation `i` through an `any` throws `any`, where it does ([`Self::any_call_op`]).
+    pub(super) fn count_any_call(&mut self, i: hir::Intrinsic, args: &[hir::Expr], span: Span) {
         let user = !self.cx.scopes[self.module].is_std;
         let path = self.cx.modules[self.module].path.as_str();
         if user || ANY_CALL_MODULES.contains(&path) {
@@ -145,8 +113,7 @@ impl FnCx<'_, '_> {
             // compiles as it does there.
             // So is it in a function or a `try` whose calls through `any` are off
             // (`throws::any_call_fns`).
-            let kept =
-                (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here();
+            let kept = self.any_errors_kept();
             let off = self.cx.fn_sites.seeds.any_calls_off;
             if !off && !kept && self.cx.any_type().is_some() {
                 // One source per list: a body's calls through `any` throw the same `any`, or
@@ -160,7 +127,12 @@ impl FnCx<'_, '_> {
                 self.note_any_off();
             }
         }
-        self.any_op(i, args, ty, span)
+    }
+
+    /// Do the errors of calls through `any` stay in what is being checked: a closure whose function
+    /// type can take none, or a function or `try` where such calls are off?
+    pub(crate) fn any_errors_kept(&self) -> bool {
+        (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here()
     }
 
     /// Does the error type `t` a closure is checked against leave out `any` (a function type
@@ -591,6 +563,23 @@ fn holds(cx: &mut Ctx, held: &[TyId], now: bool, what: Holds) -> bool {
             // can reach its methods through `any` and one of them may throw (`generator_throws`).
             TyKind::Adt(d, args) if cx.generator_class() == Some(*d) => {
                 if !rejecting && generator_throws(cx, args) {
+                    return true;
+                }
+                work.extend(args.iter().map(|&a| (a, n)));
+                continue;
+            }
+            // An async generator, in a program that takes one out of an `any`: its `next()`
+            // rejects with what its body throws (`Ctx::seed_any_generators`).
+            TyKind::Adt(d, args) if cx.casts_async_generators(*d) => {
+                if known_throwing(cx, args.get(1).copied(), now) {
+                    return true;
+                }
+                work.extend(args.iter().map(|&a| (a, n)));
+                continue;
+            }
+            // An iterator helper runs the program's callbacks, which throw its `E` (#6787).
+            TyKind::Adt(d, args) if cx.prelude_adt(HELPER) == Some(*d) => {
+                if !rejecting && known_throwing(cx, args.get(1).copied(), now) {
                     return true;
                 }
                 work.extend(args.iter().map(|&a| (a, n)));

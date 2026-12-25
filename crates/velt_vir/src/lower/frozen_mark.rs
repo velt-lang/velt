@@ -250,15 +250,19 @@ impl FnLower<'_, '_> {
             let _ = self.expr(a);
             return no;
         }
-        let place = self.place_expr(a);
+        // An object in a field of a view or a typed proxy has no place there: it is read.
+        let v = match self.proxied(t) || self.proxy_field_root(a) {
+            true => self.expr(a),
+            false => Operand::Copy(self.place_expr(a)),
+        };
         if self.dead() {
             return no;
         }
         if !self.proxied(t) {
-            let p = self.count_ptr(Operand::Copy(place), t);
+            let p = self.count_ptr(v, t);
             return self.has_frozen(p);
         }
-        let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
+        let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
         let out = Place::local(self.temp(Ty::Bool));
         self.assign(out.clone(), Rvalue::Use(no));
         let into = |lw: &mut Self, p: Operand| {

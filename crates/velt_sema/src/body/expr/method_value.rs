@@ -386,6 +386,8 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<(ast::Expr, TyId)> {
         let sig = self.method_sig(t, prop, span)?;
+        // An optional method or `F | undefined` expects the function.
+        let exp = self.hint(exp);
         let expected = exp.and_then(|e| match self.cx.ty.kind(e) {
             TyKind::FnPtr { params, ret, .. } => Some((params.clone(), *ret)),
             _ => None,

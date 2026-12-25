@@ -1,0 +1,42 @@
+// velt/net/http (tests): `HomeValue`: the value in the task that made it, null elsewhere and once it was cleared.
+import { HomeValue } from "velt/net/http";
+import { describe, expect, it } from "velt/test";
+
+class Notes {
+  lines: string[] = [];
+}
+
+function note(h: HomeValue<Notes>, line: string): string {
+  const notes = h.get();
+  notes?.lines.push(line);
+  return notes == null ? "none" : "written";
+}
+
+async function elsewhere(h: HomeValue<Notes>): Promise<string> {
+  const first = note(h, "elsewhere");
+  // Not this task's to clear.
+  h.clear();
+  await yieldNow();
+  return `${first} ${note(h, "elsewhere")}`;
+}
+
+async function here(h: HomeValue<Notes>): Promise<string> {
+  await yieldNow();
+  return note(h, "here");
+}
+
+describe("HomeValue", () => {
+  it("gives the value only in the task that made it", async () => {
+    const notes = new Notes();
+    const h = new HomeValue<Notes>(notes);
+    expect(note(h, "one")).toBe("written");
+    expect(await spawn(elsewhere(h))).toBe("none none");
+    // A promise of this task, not a task.
+    expect(await here(h)).toBe("written");
+    expect(notes.lines).toEqual(["one", "here"]);
+    h.clear();
+    h.clear();
+    expect(note(h, "late")).toBe("none");
+    expect(notes.lines).toEqual(["one", "here"]);
+  });
+});
