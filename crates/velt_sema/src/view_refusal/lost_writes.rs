@@ -1,8 +1,8 @@
 //! Which writes a copy would lose where the program could see it (#6861): a view's field gets a
 //! value the object's own field can't hold (`w.v = "x"` of a `w: { v: number | string }`, the
 //! object made as a `{ v: number }`). No copy is right then. The field of a literal held as an `any`
-//! takes the value (view_refusal/open_fields.rs); any other object keeps the
-//! copy. Only where the program
+//! takes the value (view_refusal/open_fields.rs); any other object can't: the pair is a view all
+//! the same, whose write is a `TypeError` as one through an `any` is. Both only where the program
 //! also reads a field written that way of the object, or looks at the object whole
 //! ([`Ctx::sees_write`]), or writes the object after a conversion, which the copy lacks; elsewhere a
 //! copy shows nothing. A read of the same object at yet another type isn't looked for: it can't be

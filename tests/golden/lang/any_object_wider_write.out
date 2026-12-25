@@ -1,0 +1,10 @@
+text { v: 'text' }
+2 { v: 2, w: true }
+{ v: '2 more', w: true }
+f3 f f4 f
+0
+loop 0
+1
+loop 1
+6
+7

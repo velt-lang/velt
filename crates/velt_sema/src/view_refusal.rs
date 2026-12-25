@@ -43,8 +43,9 @@
 //! **The writes.** A write to a field of the same type works as in a program without views. A
 //! write to one of the others must store a value of the object's own field's type
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. One of another type
-//! makes the field of a literal held as an `any` hold anything, where the program could see that the
-//! object never got it (view_refusal/open_fields.rs); elsewhere the pair is no view. A write through a
+//! makes the field of a literal held as an `any` hold anything (view_refusal/open_fields.rs), and is
+//! a `TypeError` where the program could see that the object never got it
+//! (view_refusal/lost_writes.rs); elsewhere the pair is no view. A write through a
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
 //! the view's type may have become one, has no such value.
 //!
@@ -129,6 +130,8 @@ struct Known {
     /// fields written through an `any` that may be such a view.
     misfit: bool,
     dynamic_writes: Vec<(TyId, String)>,
+    /// The pair looked at is one an interface's getter reads.
+    getter: bool,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -274,6 +277,7 @@ impl Ctx<'_> {
             reads: None,
             misfit: false,
             dynamic_writes: vec![],
+            getter: false,
         };
         sources.retain(|&s| !self.declared_by_std(s));
         pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
@@ -303,6 +307,7 @@ impl Ctx<'_> {
                 && !self.may_hold_frozen(s, &mut known)
                 && !self.may_hold_frozen(t, &mut known);
             known.opens.clear();
+            known.getter = getter;
             known.misfit = false;
             known.dynamic_writes.clear();
             let mut fits = may && self.views_as(s, t, (&uses, &mut known, false), &mut seen);
@@ -457,7 +462,10 @@ impl Ctx<'_> {
                     parts.extend(open);
                     continue;
                 }
-                return false;
+                // The view's write is a `TypeError`.
+                if known.getter {
+                    return false;
+                }
             }
             parts.extend(part);
         }
