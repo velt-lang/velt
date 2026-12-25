@@ -1,5 +1,5 @@
-//! `hir::Program::kept_closures`: the closure literals a callee may keep though it borrows them
-//! (`super::kept_fns`, `const on = (h) => { hs.push(h); … }`). Where
+//! `hir::Program::kept_closures`: the closure literals a callee may keep though it borrows them,
+//! in a program with [`super::kept_fns`]'s rules on (`const on = (h) => { hs.push(h); … }`). Where
 //! functions are compared, lowering has all kept copies of one share an environment (#1417), for
 //! which each call prepares a slot (velt_vir `closure/kept_copy.rs`). So only those that may reach
 //! a parameter some callee keeps ([`keepers`]) are listed: a literal given to a function value or a dynamic method, at the
@@ -28,6 +28,9 @@ struct Keeper {
 
 pub(crate) fn kept_closures(cx: &Ctx) -> std::collections::HashSet<DefId> {
     let mut out = std::collections::HashSet::new();
+    if !cx.kept_fns.on {
+        return out;
+    }
     let keepers = keepers(cx);
     for (d, f) in bodies(cx) {
         if super::kept_fns::creates_no_closure(cx, d) {

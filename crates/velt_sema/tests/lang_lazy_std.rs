@@ -76,15 +76,24 @@ fn std_s_object_literals_are_checked_where_they_are_live() {
     assert!(!iterated.contains(&next), "{iterated:?}");
 }
 
-/// What a function may be given does not depend on which of std's bodies are checked. A function
-/// value given on to one that may keep it is taken over (`ownership::kept_fns`), as in a program
-/// that std's promises are checked in; borrowed, it would meet the object beside it in the call.
-/// `velt check` checks no promise here.
+/// What a program with std's promises may do does not depend on whether it reaches the functions
+/// that settle one, which are kept (`ownership::kept_fns`): `f`, given on to one that may keep it, is
+/// taken over; borrowed, it would meet the object beside it in the call.
 #[test]
-fn a_function_value_given_on_is_taken_over_without_a_promise_in_the_program() {
-    let l = common::programs::load_src(include_str!(
-        "../../../tests/golden/lang/kept_fn_passed_on.velt"
-    ));
+fn a_function_value_given_on_is_taken_over_where_no_promise_is_settled() {
+    let l = common::programs::load_src(
+        "type Put = (to: any, value: any) => void;
+class Box { items: string[] = []; }
+const later: ((to: any, f: Put) => void)[] = [];
+class Writer {
+  box = new Box();
+  put(to: any, f: Put): void { f(to, this.box); later[1](to, f); }
+}
+function main() {
+  later.push((to: any, f: Put): void => { new Writer().put(to, f); });
+  later[0]({ n: 1 }, (to: any, value: any): void => { to[\"n\"] = value; });
+}",
+    );
     let opts = velt_sema::CheckOptions {
         check_only: true,
         ..Default::default()

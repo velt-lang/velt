@@ -34,7 +34,29 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
         .collect();
     let dispatch = super::mutation::Dispatch::new(cx);
     super::kept_fns::find_parents(cx, &fns);
-    fixpoint(cx, &fns, &dispatch);
+    fixpoint(cx, &fns, &dispatch, None);
+    // A program that keeps borrowed function values runs again under the rules that make
+    // keeping them sound (`super::kept_fns`); modes only grow, so the second run continues
+    // from the first one's. It starts from the bodies the rules may visit differently: every
+    // other body is at the first run's fixpoint, and is visited again only when what it reads
+    // changes.
+    if super::kept_fns::any_kept(cx, &fns) || super::kept_fns::settlers_wait(cx) {
+        cx.kept_fns.on = true;
+        let before = cx.diags.len();
+        let ruled = super::kept_fns::ruled(cx, &fns);
+        fixpoint(cx, &fns, &dispatch, Some(&ruled));
+        // What the first run reported is reported once.
+        let again: Vec<Diagnostic> = cx.diags.drain(before..).collect();
+        for e in again {
+            let seen = cx.diags[..before].iter().any(|o| {
+                o.message == e.message
+                    && o.labels.first().map(|l| l.span) == e.labels.first().map(|l| l.span)
+            });
+            if !seen {
+                cx.diags.push(e);
+            }
+        }
+    }
     super::finish::demote_fn_values(cx);
     for &d in &fns {
         with_body(cx, d, |cx, f| {
@@ -47,9 +69,15 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
     }
 }
 
-/// Visit the bodies of `fns` until no mode changes.
-fn fixpoint(cx: &mut Ctx, fns: &[DefId], dispatch: &super::mutation::Dispatch) {
-    let mut work = super::worklist::Worklist::new(cx, fns, dispatch);
+/// Visit the bodies of `fns` until no mode changes, starting from those of `from` (`None`:
+/// all of them).
+fn fixpoint(
+    cx: &mut Ctx,
+    fns: &[DefId],
+    dispatch: &super::mutation::Dispatch,
+    from: Option<&FxHashSet<DefId>>,
+) {
+    let mut work = super::worklist::Worklist::new(cx, fns, dispatch, from);
     let position: FxHashMap<DefId, usize> = fns.iter().copied().zip(0..).collect();
     let mut reported = FxHashSet::default();
     // Errors found while patching, reported in definition order (not visiting order).
@@ -80,7 +108,13 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], dispatch: &super::mutation::Dispatch) {
         let mut forced = vec![];
         let mut flipped = false;
         let body_changed = with_body(cx, d, |cx, f| {
-            let patched = super::patch::patch_calls(cx, &mut f.body.block, &mut reported);
+            let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
+            let patched = super::patch::patch_calls(
+                cx,
+                (&mut f.body.block, f.is_async),
+                &borrowed,
+                &mut reported,
+            );
             let inferred = infer_body(cx, d, f, &disposes, &mut flipped) | patched;
             forced = super::kept_fns::force_roots(cx, d, f);
             inferred

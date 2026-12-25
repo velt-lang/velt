@@ -6,10 +6,8 @@
 //! error (`super::fn_values`) unless every value that can reach the parameter is a closure
 //! with an environment of its own.
 //!
-//! Ownership inference makes that so with two rules, in every program: std's own promises keep
-//! theirs. A program where nothing keeps one could do without, but whether one does is known only
-//! after the inference, and what a function may be given must not depend on which of std's bodies
-//! are checked.
+//! When a program keeps such a parameter (or a captured function variable that reaches one),
+//! [`KeptFns::on`] is set and ownership inference runs again under two extra rules:
 //! - every closure literal passed to a callee with fixed modes escapes, including one that
 //!   forwards a borrowed function (`super::patch`), so it captures by value and owns a heap
 //!   environment;
@@ -21,9 +19,10 @@
 //!   callee too.
 //!
 //! A type parameter may stand for a function type: a closure literal passed to a parameter of
-//! a generic type always escapes (`super::patch`), and a function variable passed to one counts as
-//! passed to a callee that may keep it. So a generic variable never holds a closure living in a
-//! frame.
+//! a generic type always escapes (`super::patch`), a function variable passed to one counts as
+//! passed to a callee that may keep it, and a function with fixed modes keeping a borrowed
+//! variable of a generic type (`put(t: T) { this.items.push(t); }`) turns the rules on. So a
+//! generic variable never holds a closure living in a frame.
 //!
 //! An escaping closure passed as a borrowed argument may still get a frame environment when it
 //! owns nothing; one holding shared cells (a captured variable assigned later) gets a heap
@@ -41,7 +40,8 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::body::LocalKind;
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Item};
+use crate::defs::BodyState;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, PassMode, UseMode,
 };
@@ -50,6 +50,8 @@ use crate::visit;
 /// Program-wide state of the rules above.
 #[derive(Clone, Default)]
 pub(crate) struct KeptFns {
+    /// Some function with fixed modes keeps a borrowed function value.
+    pub on: bool,
     /// Borrowed parameters of functions with inferred modes that must own their closure.
     pub forced: FxHashSet<(DefId, LocalId)>,
     /// The function creating each closure.
@@ -120,13 +122,13 @@ pub(super) fn root(cx: &Ctx, d: DefId, f: &FnDef, l: LocalId) -> Option<(DefId, 
 }
 
 /// May `f` (body of `d`) keep a share of its borrowed function variable `l`? Yes when `l`
-/// comes from a local of the function that created it, or from a
+/// comes from a local of the function that created it, or (with [`KeptFns::on`]) from a
 /// parameter with fixed modes or an owned parameter.
 pub(super) fn sharable(cx: &Ctx, d: DefId, f: &FnDef, l: LocalId) -> bool {
     let Some((rd, rl)) = root(cx, d, f, l) else {
         return true;
     };
-    if cx.fn_info(rd).local_kinds.get(rl.0 as usize) != Some(&LocalKind::Param) {
+    if !cx.kept_fns.on || cx.fn_info(rd).local_kinds.get(rl.0 as usize) != Some(&LocalKind::Param) {
         return false;
     }
     if cx.has_fixed_modes(rd) || cx.kept_fns.forced.contains(&(rd, rl)) {
@@ -207,9 +209,80 @@ pub(super) fn local_of(e: &Expr) -> Option<LocalId> {
     }
 }
 
-/// The parameters of functions with inferred modes that `f` (body of
+/// Does some function with fixed modes keep a borrowed function variable (the errors
+/// `super::validate` would report otherwise)?
+pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
+    for &d in fns {
+        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
+            continue;
+        };
+        // A parameter of a function with inferred modes that the body keeps is owned (the HIR
+        // params get their inferred modes only after inference).
+        let fixed = cx.has_fixed_modes(d);
+        let kinds = &cx.fn_info(d).local_kinds;
+        // A variable of a generic type may hold a function too (`put(t: T) { this.items.push(t);
+        // }` in a class implementing `Sink<T>`).
+        let borrowed: FxHashSet<LocalId> = super::fn_values::borrowed_fn_locals(cx, d, &f)
+            .into_iter()
+            .chain(borrowed_generic_locals(cx, d, &f))
+            .filter(|l| fixed || kinds.get(l.0 as usize) != Some(&LocalKind::Param))
+            .collect();
+        let kept = !borrowed.is_empty() && !exposed(cx, &f, &borrowed, false).is_empty();
+        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        if kept {
+            return true;
+        }
+    }
+    false
+}
+
+/// Does the program have std's promises, whose `resolve` and `reject` keep borrowed functions, though
+/// nothing in it makes one so and they are not checked (`body::lazy_std`)? The rules are on for it:
+/// what a program may do must not depend on whether something in it reaches them.
+pub(super) fn settlers_wait(cx: &Ctx) -> bool {
+    let name = velt_common::std_item!(prelude_promise, "promiseWithResolvers");
+    let Some(Item::Def(d)) = cx.std_def(name) else {
+        return false;
+    };
+    (cx.try_fn(d)).is_some_and(|f| f.state == BodyState::Unchecked)
+}
+
+/// The functions of `fns` whose bodies the rules of [`KeptFns::on`] may visit differently:
+/// those creating a closure (a closure literal argument may now escape, `super::patch`) and
+/// those with a function-typed parameter or capture (which the body may keep or pass on,
+/// [`force_roots`], and whose copies may now be shares, [`sharable`]). The others read nothing
+/// the rules change: they are visited again only when what they read changes (a callee's
+/// modes, a parameter forced to be owned), as the fixpoint's work list sees.
+///
+/// A closure that a body escapes in the first run is visited once there, before its creator
+/// (callees first), and a run seeded with these functions does not visit it again unless it is
+/// one of them or something it reads changes. That is sound: the escape changes what the
+/// creator does with the closure, not anything the closure's own body reads, so visiting it
+/// again would give the same answers.
+pub(super) fn ruled(cx: &Ctx, fns: &[DefId]) -> FxHashSet<DefId> {
+    (fns.iter().copied())
+        .filter(|d| {
+            if !cx.kept_fns.closure_free.contains(d) {
+                return true;
+            }
+            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+                return false;
+            };
+            let kinds = &cx.fn_info(*d).local_kinds;
+            (f.body.locals.iter().enumerate()).any(|(i, l)| {
+                matches!(kinds.get(i), Some(LocalKind::Param | LocalKind::Capture))
+                    && super::fn_values::is_fn(cx, l.ty)
+            })
+        })
+        .collect()
+}
+
+/// With [`KeptFns::on`]: the parameters of functions with inferred modes that `f` (body of
 /// `d`) keeps or passes to a callee with fixed modes, newly forced to be owned.
 pub(super) fn force_roots(cx: &mut Ctx, d: DefId, f: &mut FnDef) -> Vec<DefId> {
+    if !cx.kept_fns.on {
+        return vec![];
+    }
     let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
     if borrowed.is_empty() {
         return vec![];
@@ -225,6 +298,13 @@ pub(super) fn force_roots(cx: &mut Ctx, d: DefId, f: &mut FnDef) -> Vec<DefId> {
         }
     }
     changed
+}
+
+/// The borrowed parameters and captures of `f` (body of `d`) whose type mentions a type
+/// parameter: instantiated with a function type, they may hold a closure in a caller's frame
+/// (`forward<T>(reg: (t: T) => void, t: T) { reg(t); }`).
+fn borrowed_generic_locals(cx: &Ctx, d: DefId, f: &FnDef) -> FxHashSet<LocalId> {
+    borrowed_locals(cx, d, f, |ty| cx.has_type_params(ty))
 }
 
 /// The borrowed parameters and captures of `f` (body of `d`) whose type satisfies `is`.
@@ -253,11 +333,14 @@ pub(super) fn borrowed_locals(
 }
 
 /// May the callee of a call keep its arguments? A function value or interface method can
-/// (`super::patch::fixed_callee`), and so can any method with fixed modes
+/// (`super::patch::fixed_callee`), and with [`KeptFns::on`] so can any method with fixed modes
 /// (an override reached through `super` or a class type).
 pub(super) fn may_keep_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
-    super::patch::fixed_callee(cx, callee, args)
-        || matches!(
+    if super::patch::fixed_callee(cx, callee, args) {
+        return true;
+    }
+    cx.kept_fns.on
+        && matches!(
             super::patch::call_target(cx, callee, args),
             Some(super::patch::Target::Fn(m)) if cx.has_fixed_modes(m)
         )
@@ -294,6 +377,6 @@ pub(super) fn generic_param_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Ve
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     KeptFns {
-        forced, parents, closure_free,
+        on, forced, parents, closure_free,
     }
 }
