@@ -519,6 +519,13 @@ fn note_named(what: &'static str, of: Said) {
     note_fact(kind, of);
 }
 
+/// Works out what the function being built goes by, whose questions it asks itself: none of those
+/// on the way is noted.
+pub(super) fn aside<T>(find: impl FnOnce() -> T) -> T {
+    let _apart = on().then(apart_answer);
+    find()
+}
+
 /// A table worked out once for the program, whose readers ask it one question at a time. What
 /// making it asks and tells is no function's that happens to need it first.
 pub(super) fn table<T>(make: impl FnOnce(Overview<'_>) -> T) -> T {

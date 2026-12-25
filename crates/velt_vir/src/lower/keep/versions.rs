@@ -134,6 +134,8 @@ struct Times {
     /// other functions has their time too.
     kinds: BTreeMap<String, (usize, [Duration; 3])>,
     telling: Duration,
+    /// Why versions whose answers all fit so far were not taken, and how often.
+    not_taken: BTreeMap<String, usize>,
     all: Duration,
     /// How many functions are being asked about, one in the other.
     deep: usize,
@@ -175,6 +177,15 @@ impl Keeper {
         taken
     }
 
+    /// `of`, noted as why a version is not taken where it is `None`.
+    fn or_note<T>(&self, of: Option<T>, why: &str, what: &str) -> Option<T> {
+        if of.is_none() {
+            let not_taken = &mut self.times.borrow_mut().not_taken;
+            *not_taken.entry(format!("{why} {what}")).or_default() += 1;
+        }
+        of
+    }
+
     fn take_it(&self, cx: &mut Cx, fid: FuncId, work: &Work) -> Option<Function> {
         let mut function = vec![];
         (self.names.borrow()).write(cx, &Said::Func(fid), &mut function)?;
@@ -190,7 +201,8 @@ impl Keeper {
                 self.told.borrow_mut().insert(at, fact.clone());
                 fact
             });
-            told.push((at, fact?));
+            let kind = || String::from_utf8_lossy(&text[..text.len().min(24)]).into_owned();
+            told.push((at, self.or_note(fact, "told", &kind())?));
         }
         let mut statics = Vec::with_capacity(found.statics.len());
         for &name in &found.statics {
@@ -198,14 +210,15 @@ impl Keeper {
             let id = match known {
                 Some(id) => id,
                 None => {
-                    let id = self.static_named(cx, name)?;
+                    let id = self.static_named(cx, name);
+                    let id = self.or_note(id, "static", &String::from_utf8_lossy(name))?;
                     self.statics.borrow_mut().insert(name.to_vec(), id);
                     id
                 }
             };
             statics.push(id);
         }
-        let mut code = read_head(found.head)?;
+        let mut code = self.or_note(read_head(found.head), "head", "")?;
         let state = match (found.frame, work) {
             (Some(frame), Work::Poll(def, targs)) => {
                 let frame = self.names.borrow_mut().read(cx, &mut &frame[..])?;
@@ -227,12 +240,12 @@ impl Keeper {
                 }
                 Told::Known => continue,
                 Told::Name(of) => {
-                    let id = cx.static_of(&of.0, &of.1)?;
+                    let id = self.or_note(cx.static_of(&of.0, &of.1), "names", &of.0)?;
                     lowered.push(id);
                     Told::Static(id)
                 }
                 Told::Fact(of) => {
-                    cx.tell_again(fid, &of.0, &of.1)?;
+                    self.or_note(cx.tell_again(fid, &of.0, &of.1), "tells", &of.0)?;
                     if EACH.contains(&of.0.as_str()) {
                         continue;
                     }
@@ -289,9 +302,10 @@ impl Keeper {
     fn answer(&self, cx: &mut Cx, mut question: &[u8]) -> Option<Vec<u8>> {
         let what = get_text(&mut question)?;
         let start = Instant::now();
-        let of = self.names.borrow_mut().read(cx, &mut question)?;
+        let of = self.names.borrow_mut().read(cx, &mut question);
+        let of = self.or_note(of, "asks", what)?;
         let read = Instant::now();
-        let is = cx.ask_again(what, &of)?;
+        let is = self.or_note(cx.ask_again(what, &of), "no answer", what)?;
         let asked = Instant::now();
         let mut out = vec![];
         let named = self.names.borrow().write(cx, &is, &mut out);
@@ -305,7 +319,8 @@ impl Keeper {
             times[1] += asked - read;
             times[2] += asked.elapsed();
         }
-        named.map(|()| out)
+        self.or_note(named, "answer without a name", what)?;
+        Some(out)
     }
 
     /// The static of `name`, made here where nobody asked for it yet.
@@ -377,6 +392,7 @@ impl Keeper {
             ms(times.telling),
             ms(times.names),
         );
+        eprintln!("velt-lower: pass {pass} not taken: {:?}", times.not_taken);
         let mut kinds: Vec<_> = times.kinds.iter().collect();
         kinds.sort_by_key(|(_, (_, t))| std::cmp::Reverse(t.iter().sum::<Duration>()));
         for (what, (n, [read, ask, write])) in kinds.into_iter().take(16) {
