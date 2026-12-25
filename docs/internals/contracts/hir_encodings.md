@@ -167,6 +167,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Await` takes it: a call of an async function or of a function value yields its boxed promise
   not started, and the intrinsic's result is not started when it is kept as a value either. Any
   other operand is passed through. Additive (#4535).
+- `Intrinsic::PromisesHandled` (`promisesHandled(ps)`, standard library only, `ps` borrowed) marks
+  the promises of an array as a combinator's inputs, as `PromiseRace` does with its own: a
+  rejection nobody takes is dropped quietly. Additive (#6410).
 - Error and value text (standard library only; `velt/test` and `assertEq` use them):
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
