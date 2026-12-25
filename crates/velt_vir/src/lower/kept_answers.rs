@@ -10,6 +10,8 @@
 //!   (async_fn/lazy_return.rs), from its body and its callees'.
 //! - `cpu_checks.known`: whether a call is a CPU check this build answers (cpu_checks.rs), from
 //!   the body of a function that only returns checks; transitive, so the whole map is compared.
+//! - `plain_returns`: whether a function only returns tuples it has just made (plain_tuples.rs),
+//!   from its body and its callees'; transitive as well.
 //! - `asyncs`: an async function's state (async_fn/), from its body.
 //! - `lay.envs`: a closure's environment (layout.rs), from its captures.
 //! - `by_ref_params`: the closures whose scalar params are passed by pointer (async_fn/sync.rs).
@@ -105,6 +107,7 @@ pub(super) struct Asked {
     envs: Vec<((DefId, Vec<TyId>), Shape)>,
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
     cpu_checks: FxHashMap<DefId, Option<bool>>,
+    plain_returns: FxHashMap<DefId, bool>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
     whole: Whole,
@@ -200,6 +203,7 @@ impl Cx<'_> {
             .collect();
         self.by_ref_params.retain(|(d, _)| !edited(*d));
         let cpu_checks = std::mem::take(&mut self.cpu_checks.known);
+        let plain_returns = std::mem::take(&mut self.plain_returns);
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
@@ -220,6 +224,7 @@ impl Cx<'_> {
             envs,
             by_ref,
             cpu_checks,
+            plain_returns,
             observers,
             whole,
             files: files.to_vec(),
@@ -271,6 +276,14 @@ impl Cx<'_> {
                 let name = name(self, d);
                 return Err(format!(
                     "the edit changes whether `{name}` is a known CPU check"
+                ));
+            }
+        }
+        for (d, was) in asked.plain_returns {
+            if self.returns_plain_tuples(d) != was {
+                let name = name(self, d);
+                return Err(format!(
+                    "the edit changes whether `{name}` only returns tuples it made"
                 ));
             }
         }

@@ -103,7 +103,7 @@ fn protected_members() {
         .collect();
     assert_eq!(
         fields,
-        [("x", true), ("k", true), ("p", true), ("q", false)]
+        [("p", true), ("q", false), ("x", true), ("k", true)]
     );
     let methods: Vec<(&str, bool)> = (c.methods.iter())
         .map(|m| (m.decl.sig.name.name.as_str(), m.is_protected))

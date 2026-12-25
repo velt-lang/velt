@@ -168,7 +168,10 @@ export function jsxAsyncComponent<P>(
 
 // The component's promise with its error turned into a `RenderError` (an Element holds one error
 // type).
-async function settle(p: Promise<Element, Error>, name: string): Promise<Element, RenderError> {
+async function settle(
+  p: Promise<Element, Error>,
+  name: string,
+): Promise<Element> throws RenderError {
   try {
     return await p;
   } catch (e) {

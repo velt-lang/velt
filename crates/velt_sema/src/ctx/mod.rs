@@ -18,11 +18,13 @@ mod extension_lookup;
 mod new;
 mod protected;
 mod scope;
+mod scope_items;
 mod slots;
 
 pub(crate) use classes::ClassesBelow;
 pub(crate) use def_table::DefTable;
 pub(crate) use scope::{Item, ModuleScope};
+pub(crate) use scope_items::ScopeItems;
 
 /// The state of a check. `Clone` for the dev host's kept checking context: what a clone shares with
 /// the original is in `ctx/new.rs`.
@@ -66,6 +68,9 @@ pub(crate) struct Ctx<'m> {
     /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
     /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
     pub copies_checked: bool,
+    /// Something other than a conversion that may stop gives this round's program the member slots
+    /// (`AnyDefs::members`): code of its own, or the views it expects (`Ctx::fills_stopped`).
+    pub members_asked: bool,
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
     /// all of std is.
@@ -254,6 +259,7 @@ pub(crate) struct Ctx<'m> {
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
     pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
+    pub closure_changes: FxHashMap<DefId, (bool, Vec<(String, Span)>)>, // `hir::Program::closure_changes`
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
@@ -782,8 +788,8 @@ pub(crate) struct Ctx<'m> {
     pub unit_imports: Vec<Vec<(&'m str, &'m str, bool)>>,
     /// The driver's load callback and what it served in this check (`std_load`).
     pub loads: Option<crate::std_load::Loads<'m>>,
-    /// How many of those batches this `Ctx` holds.
-    pub loads_added: usize,
+    /// The batches of those this `Ctx` holds, in the order it added them.
+    pub loads_added: Vec<usize>,
     /// How many instances of generic recursive unions have a definition (`recursive_unions`).
     pub recursive_union_instances: usize,
     /// The ranges of definitions added with them, which count as collected (`Ctx::collected`).

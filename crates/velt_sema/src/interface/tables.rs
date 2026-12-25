@@ -23,6 +23,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        closure_changes: _,     // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
         code_writes_values,     // "declarations" (with `code_written`)
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
@@ -244,7 +245,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let objects: Vec<(u64, u64)> = (object_views.pairs.iter())
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
-    let views = (views, objects);
+    let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
+    let extended = h.sorted_names(object_views.extended.iter().copied());
+    let views = (views, objects, uncopied, extended);
     let dynamic = finish((
         members,
         array_methods_open,

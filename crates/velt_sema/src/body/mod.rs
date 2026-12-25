@@ -316,6 +316,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The member of a union of function types each arrow (by span) was typed by, for the
     /// members it was tried against and the types of the locals it names (`expr/closure.rs`).
     pub member_choices: FxHashMap<(Span, Vec<TyId>, Vec<NamedLocal>), TyId>,
+    /// The type arguments each call that may give back a wrapper had when its arguments were checked
+    /// again (`expr/wrapped_args.rs`).
+    pub wrapper_calls: FxHashMap<expr::wrapped_args::WrapperCall, Vec<Option<TyId>>>,
     /// While an arrow (by span) is tried against a `void` member of a union of function types:
     /// whether its expression body gave a promise, which that member would drop (#3644).
     pub dropped_promise: Option<(Span, bool)>,
@@ -518,6 +521,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A conditional in a branch of another, whose expected type is only what the other branch is:
     /// it may have another (`expr/ternary.rs`).
     pub soft_cond: Option<Span>,
+    /// A conditional returned from an async function, and the function's result: its branches are
+    /// returned too (`FnCx::async_returned`).
+    returned_cond: Option<(Span, TyId)>,
     /// Checking code under a condition that is `false` while compiling (`false && e`, `true ||
     /// e`, a branch of `false ? a : b` or `if (false)`; a package's `define`, `__DEV__: "false"`,
     /// makes one): it never runs, so what only its compiled code would refuse ("cannot tell")
@@ -646,6 +652,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             kept_arms: None,
             kept_plain_arms: false,
             soft_cond: None,
+            returned_cond: None,
             dead: 0,
             in_as_const: false,
             fresh_call: false,
@@ -680,6 +687,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             method_hide: None,
             task_callback: None,
             member_choices: FxHashMap::default(),
+            wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
             null_set: vec![],

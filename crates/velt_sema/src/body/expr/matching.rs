@@ -608,6 +608,7 @@ impl FnCx<'_, '_> {
             return self.always_nullish(s, rhs, exp, span);
         }
         let (l, mode) = self.option_binding(&s, payload, "<nullish>", !keep);
+        self.note_std_ints(l, &s);
         if mode == UseMode::Move {
             self.force_move(&mut s);
         }
