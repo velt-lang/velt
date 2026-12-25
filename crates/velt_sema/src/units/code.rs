@@ -16,6 +16,8 @@ use crate::hir::{DefId, TyId};
 pub(crate) struct StdCode {
     /// What the live walk finds (`lazy_std::live::kept`), where it is the same in every program.
     pub(crate) walk: Option<Walk>,
+    /// The functions it names as values (`generic_fns::mark_shared_values`).
+    pub(crate) refs: Option<Vec<DefId>>,
     /// What it replaces and runs (`exclusive::stores`).
     pub(crate) stores: Option<crate::ownership::BodyStores>,
     /// The types it writes of what it only borrows (`exclusive::runs_code`).
@@ -34,6 +36,7 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
             let d = DefId(i as u32);
             StdCode {
                 walk,
+                refs: crate::generic_fns::refs(cx, d),
                 stores: crate::ownership::body_stores(cx, d),
                 borrowed: crate::ownership::borrowed_written(cx, d),
                 value_writes: crate::ownership::value_writes(cx, d),
@@ -77,5 +80,5 @@ impl Ctx<'_> {
 }
 
 super::codec::sparse::sparse! {
-    StdCode { walk, stores, borrowed, value_writes, passes }
+    StdCode { walk, refs, stores, borrowed, value_writes, passes }
 }

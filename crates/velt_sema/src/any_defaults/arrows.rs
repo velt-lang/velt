@@ -21,7 +21,12 @@ pub(crate) fn default_fns(cx: &mut Ctx) {
         return;
     }
     let fns = crate::body::lazy_std::defs_of(cx, crate::units::kind::FN);
-    for d in fns.into_iter().map(|i| DefId(i as u32)) {
+    // None of std's unit is the program's: what it is isn't read (reading decodes it).
+    let std = match cx.units_stage {
+        crate::units::Stage::App => cx.unit_base,
+        _ => 0,
+    };
+    for d in (fns.into_iter().map(|i| DefId(i as u32))).filter(|d| d.0 >= std) {
         let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             continue;
         };
