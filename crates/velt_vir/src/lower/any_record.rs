@@ -55,7 +55,7 @@ impl FnLower<'_, '_> {
         if !self.cx.hir.record_fills()
             || self.record_fill >= FILL_DEPTH
             || self.cx.is_class(ty)
-            || a.fields.is_empty()
+            || (a.fields.is_empty() && self.cx.extras_slot(ty).is_none())
         {
             return;
         }

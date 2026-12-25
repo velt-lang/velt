@@ -417,6 +417,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The source of the spread just read, where its type has no field for the plan to name it by
     /// but its objects may keep other keys (`FnCx::plan_sources`).
     pub fieldless_source: Option<hir::Expr>,
+    /// The source of the spread just read (`FnCx::spread_fields`), to read again; none for one that may
+    /// be missing.
+    pub spread_base: Option<hir::Expr>,
     /// The literal being checked is such a `...rest`: it leaves fields out on purpose.
     pub making_rest: bool,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
@@ -731,6 +734,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             literal_view: false,
             rest_taken: vec![],
             fieldless_source: None,
+            spread_base: None,
             making_rest: false,
             unsafe_depth: 0,
             explicit_type_spans: None,

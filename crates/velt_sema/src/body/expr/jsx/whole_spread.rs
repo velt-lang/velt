@@ -1,0 +1,69 @@
+//! The keys of an object spread into a component element that the props' type doesn't name
+//! (`<K {...t} />` with `t: { id: string; z: number }` and `K(p: { id: string })`), and those of a
+//! `Record`, which no type names (#6973). In JavaScript the props have them all.
+//!
+//! The props' type has no room for them, so they are left out where nothing shows it. Where the
+//! program could tell (`crate::object_copies::left_out`: it lists, prints or serializes the props, or
+//! spreads what is left of them), it is checked again and the element takes them as keys its props'
+//! type lacks (`crate::extra_keys`): the object is spread twice, first as an `{}` that keeps every
+//! key, `t as any as {}`, and then its fields as before. So a key that both give has its typed value,
+//! in the place the object lists it at.
+
+use velt_common::Span;
+
+use super::super::key_order_sites::PlanItem;
+use super::key::KEY;
+use crate::body::FnCx;
+use crate::hir::{self, TyId};
+use crate::hook_calls::{self as hooks, ty, HookTy};
+
+impl FnCx<'_, '_> {
+    /// The plan's parts for all keys of the spread source `base`, which the props are given before its
+    /// fields. The names in `taken` go to the JSX provider, not to the props.
+    pub(super) fn whole_spread(
+        &mut self,
+        base: hir::Expr,
+        taken: &[String],
+        lets: &mut Vec<hir::Stmt>,
+    ) -> Vec<PlanItem> {
+        let Some(any) = self.any_ty() else {
+            return vec![];
+        };
+        let span = base.span;
+        let record = self.record_args(base.ty).is_some();
+        let named = self.field_names(base.ty).unwrap_or_default();
+        let shared = self.share_if_place(base);
+        let held = self.coerce(shared, any);
+        let empty = self.cx.anon_type(&[], self.module);
+        let whole = self.cast_dynamic(held, empty);
+        let whole = self.temp("<spread>", whole, lets);
+        for name in std::iter::once(KEY).chain(taken.iter().map(String::as_str)) {
+            if !record && !named.iter().any(|n| n == name) {
+                continue;
+            }
+            let object = self.share_if_place(whole.clone());
+            let object = self.coerce(object, any);
+            let name = self.str_lit(name, span);
+            let name = self.coerce(name, any);
+            let gone = hooks::any_delete_fault(ty::Any::of(object), ty::Any::of(name));
+            let gone = gone.emit(self, self.cx.ty.bool_, span);
+            lets.push(hir::Stmt {
+                kind: hir::StmtKind::Expr(gone),
+                span,
+            });
+        }
+        let own = self.fieldless_source.replace(whole);
+        let items = self.plan_sources(&[]);
+        self.fieldless_source = own;
+        items
+    }
+
+    /// Notes for each of `lost`, a spread and what it gives, that an element's props of type `props`
+    /// are made without those names.
+    pub(super) fn note_lost_props(&mut self, props: TyId, lost: Vec<(Span, Vec<String>)>) {
+        let kept = self.field_names(props).unwrap_or_default();
+        for (at, gone) in lost {
+            (self.cx.object_copies.left_out).note(props, (kept.clone(), gone), at);
+        }
+    }
+}

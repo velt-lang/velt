@@ -10,10 +10,11 @@ use velt_syntax::ast;
 
 use super::super::args::as_arrow;
 use super::super::key_order_sites::PlanItem;
+use super::super::spread::Src;
 use super::attrs::attr_name;
 use super::children::{child_span, real_children};
 use super::component::{Component, TypeParams};
-use super::key::is_key;
+use super::key::{is_key, KEY};
 use super::provider::Provider;
 use crate::body::FnCx;
 use crate::hir::{self, DefId, TyId};
@@ -36,6 +37,8 @@ struct Filled {
     /// The keys each attribute adds, with its index, for those an object spread here has and its
     /// type lacks (`SpreadLit::kept`).
     plan: Vec<(usize, Vec<PlanItem>)>,
+    /// The spreads that give names the props' type lacks, with those ([`super::whole_spread`]).
+    lost: Vec<(Span, Vec<String>)>,
     /// Fields given by a written attribute (a second one is an error).
     written: Vec<usize>,
     /// The component's type arguments inferred so far.
@@ -155,6 +158,7 @@ impl FnCx<'_, '_> {
             fields,
             given: vec![],
             plan: vec![],
+            lost: vec![],
             written: vec![],
             slots,
             common,
@@ -209,6 +213,7 @@ impl FnCx<'_, '_> {
             })
             .collect();
         let mut props = self.finish_struct(d, slots, values, None, el.span);
+        self.note_lost_props(props.ty, std::mem::take(&mut filled.lost));
         if el.attrs.iter().any(is_spread) {
             filled.plan.sort_by_key(|(seq, _)| *seq);
             let plan: Vec<PlanItem> = filled.plan.into_iter().flat_map(|p| p.1).collect();
@@ -478,6 +483,38 @@ impl FnCx<'_, '_> {
         filled.seq[i] = Some(seq);
     }
 
+    /// What the spread at `span`, of `fields`, gives that the props' type doesn't name: all its keys
+    /// for the plan where the program shows them, else noted (`whole_spread.rs`).
+    fn lost_names(
+        &mut self,
+        span: Span,
+        fields: &[(String, hir::Expr, Src)],
+        filled: &mut Filled,
+        lets: &mut Vec<hir::Stmt>,
+    ) -> Vec<PlanItem> {
+        let Some(base) = self.spread_base.take() else {
+            return vec![];
+        };
+        let common = filled.common.iter().flat_map(|c| &c.1);
+        let taken: Vec<String> = common.map(|f| f.name.clone()).collect();
+        let named = |n: &String| filled.fields.iter().any(|(f, _)| f == n) || taken.contains(n);
+        let mut lost: Vec<String> = (fields.iter().map(|f| f.0.clone()))
+            .filter(|n| n != KEY && !named(n))
+            .collect();
+        if self.record_args(base.ty).is_some() {
+            // Whatever keys it has.
+            lost.push(String::new());
+        }
+        if lost.is_empty() || self.cx.scopes[self.module].is_std {
+            return vec![];
+        }
+        if self.cx.object_copies.left_out.has_own(span) {
+            return self.whole_spread(base, &taken, lets);
+        }
+        filled.lost.push((span, lost));
+        vec![]
+    }
+
     /// One attribute or spread source (the element's attribute `seq`) of a component element.
     fn prop_attr(
         &mut self,
@@ -495,7 +532,8 @@ impl FnCx<'_, '_> {
                 // spread.
                 let mut lets = vec![];
                 let fields = self.spread_fields(expr, None, &mut lets, true);
-                let items = self.plan_sources(&fields);
+                let mut items = self.lost_names(expr.span, &fields, filled, &mut lets);
+                items.extend(self.plan_sources(&fields));
                 filled.plan.push((seq, items));
                 for (name, h, optional) in self.held_fields(fields, &mut lets) {
                     if let Some(i) = filled.fields.iter().position(|(n, _)| *n == name) {
