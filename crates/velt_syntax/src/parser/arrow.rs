@@ -1,8 +1,9 @@
 //! Arrow functions: `x => e`, `(a, b: T): R => { ... }`, `(a): R throws E => e`, `async (x) => e`,
 //! defaults and optional parameters (`(x: T = 1, y?: U) => …`),
 //! and generic arrows `<T>(x: T) => x` (also `<T,>`, as `.tsx` requires). A `<` where an
-//! expression starts is a generic arrow if `<T,`, `<T extends` or `<T =` follow, or if type
-//! parameters, a parameter list and `=>` parse; otherwise the primary parser makes it JSX.
+//! expression starts is a generic arrow if `<T,`, `<T extends` or `<T =` follow (or these with
+//! `const` before the name), or if type parameters, a parameter list and `=>` parse; otherwise the
+//! primary parser makes it JSX.
 //!
 //! `(`-started arrows are recognized by speculatively parsing a parameter list followed by `=>`;
 //! on failure the parser rewinds and the `(` is parsed as a parenthesized expression.
@@ -86,9 +87,10 @@ impl<'a> Parser<'a> {
     /// those commit, so a broken arrow gets arrow diagnostics.
     fn try_generic_arrow(&mut self, lo: u32, is_async: bool) -> PResult<Option<Expr>> {
         let off = usize::from(is_async);
-        let committed = Self::is_ident_like(self.nth(off + 1))
+        let name = self.first_type_param(off);
+        let committed = Self::is_ident_like(self.nth(name))
             && matches!(
-                self.nth(off + 2),
+                self.nth(name + 1),
                 Tok::Comma | Tok::Kw(Kw::Extends) | Tok::Eq
             );
         if committed {
@@ -120,13 +122,22 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Where the name of the first type parameter is, if the `<` at `pos + off` starts any: after
+    /// the `const` of `<const T>`.
+    fn first_type_param(&mut self, off: usize) -> usize {
+        let constant =
+            self.nth(off + 1) == Tok::Kw(Kw::Const) && Self::is_ident_like(self.nth(off + 2));
+        off + 1 + usize::from(constant)
+    }
+
     /// Cheap pre-check before speculating on a `<` at `pos + off` that did not commit: the only
-    /// type parameter lists left are `<T>` and `<>`, and a parameter list must follow. So an
+    /// type parameter lists left are `<T>`, `<const T>` and `<>`, and a parameter list must follow. So an
     /// element (`<p>text`, `<div class=…>`, `<a>{x}`) is ruled out without parsing anything.
     fn may_start_uncommitted_generic_arrow(&mut self, off: usize) -> bool {
-        let gt = match self.nth(off + 1) {
-            Tok::Gt => off + 1,
-            t if Self::is_ident_like(t) && self.nth(off + 2) == Tok::Gt => off + 2,
+        let name = self.first_type_param(off);
+        let gt = match self.nth(name) {
+            Tok::Gt => name,
+            t if Self::is_ident_like(t) && self.nth(name + 1) == Tok::Gt => name + 1,
             _ => return false,
         };
         self.nth(gt + 1) == Tok::LParen

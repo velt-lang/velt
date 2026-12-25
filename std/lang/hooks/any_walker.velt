@@ -1,0 +1,66 @@
+// velt/lang/hooks (internal): the walk of a `for...of` through `any`, which `anyWalk`
+// (std/lang/hooks/any_walk.velt) makes. A step may run the program's code: a helper's callback, the
+// `get` trap of a proxied array. What it throws reaches the loop's `catch`
+// (`velt_common::std_modules::ANY_CALL_MODULES` and `PROXY_MODULES`).
+
+import { MAP_ADVANCE, MAP_ENTRY_AT, MAP_STEP, MAP_VALUE_AT } from "velt/lang/hooks/keys";
+
+/** A loop's walk over the value held in an `any` (`anyWalk`). */
+export class AnyWalk {
+  // The value walked.
+  private src: any;
+  // An array (walked by index), else a `Map` or an iterator (walked on its cursor).
+  private array: bool;
+  // Of those, a `Map`, whose cursor gives entries.
+  private entries: bool;
+  // The cursor, from the `[MAP_CURSOR]()` of what is walked; unused for an array.
+  private cursor: any;
+  // How many of the array's elements were visited.
+  private index: usize = 0;
+
+  /** A walk over `src`: an array when `array`, a `Map` when `entries`, else an iterator. */
+  constructor(src: any, array: bool, entries: bool, cursor: any) {
+    this.src = src;
+    this.array = array;
+    this.entries = entries;
+    this.cursor = cursor;
+  }
+
+  /** Moves to the next value; false once there is none. */
+  next(): bool {
+    if (this.array) {
+      const length = this.src.length as number;
+      if (this.index >= length) {
+        return false;
+      }
+      this.index++;
+      return true;
+    }
+    return this.src[MAP_ADVANCE](this.cursor) as bool;
+  }
+
+  /** The value `next()` moved to. */
+  value(): any {
+    if (this.array) {
+      return this.src[this.index - 1];
+    }
+    return this.atCursor();
+  }
+
+  // The value the cursor is at, out of the code of a loop over an array.
+  private atCursor(): any {
+    if (this.entries) {
+      return this.src[MAP_ENTRY_AT](this.cursor);
+    }
+    return this.src[MAP_VALUE_AT](this.cursor);
+  }
+
+  /** Closes the helper walked (a loop over it was left early, as `for...of` calls `return()`). */
+  close() {
+    // `IteratorHelper.return` throws nothing. The `catch` tells the check so: the loop closes the
+    // helper in a `finally`, which must not throw in a generator.
+    try {
+      this.src[MAP_STEP](true);
+    } catch {}
+  }
+}

@@ -3,7 +3,15 @@
 
 import { Reader } from "velt/encoding/json/reader";
 import { jsonFlags, jsonMaxDepth } from "velt/encoding/json/options";
-import { JSON_FROM_READER, JSON_INSPECT, JSON_WRITE } from "velt/lang/hooks/keys";
+import {
+  JSON_FROM_READER,
+  JSON_INSPECT,
+  JSON_KIND,
+  JSON_NUMBER,
+  JSON_OF_PRIMITIVE,
+  JSON_TEXT,
+  JSON_WRITE,
+} from "velt/lang/hooks/keys";
 import { parseTape } from "velt/encoding/json/tape_parse";
 import {
   T_ARRAY,
@@ -197,6 +205,21 @@ export class JsonValue {
     writeTree(out, tree);
   }
 
+  /** The value of a number, or a boolean's as 1 or 0. */
+  [JSON_NUMBER](): f64 {
+    return this.asNumber() ?? (this.asBool() == true ? 1 : 0);
+  }
+
+  /** The text of a string. */
+  [JSON_TEXT](): string {
+    return this.asString() ?? "";
+  }
+
+  /** The value of an `any` that holds a primitive: `kind` is `TREE_*`, `num` a boolean's too. */
+  static [JSON_OF_PRIMITIVE](kind: u32, num: f64, text: string): JsonValue {
+    return new JsonValue(kind == TREE_STRING ? JsonTree.string(text) : JsonTree.scalar(kind, num));
+  }
+
   /** Sets object member `key` (an existing key keeps its position); false if not an object. */
   set(key: string, value: JsonValue): bool {
     if (!this.isObject()) {
@@ -290,8 +313,8 @@ export class JsonValue {
     return treeLen(this.#tree!);
   }
 
-  // The kind as trees number them (`TREE_*`).
-  private kind(): u32 {
+  /** This value's kind, as trees number them (`TREE_*`): what it is as an `any`. */
+  [JSON_KIND](): u32 {
     const t = this.#tape;
     if (t != null) {
       const k = t.kind(this.#node);
@@ -315,32 +338,32 @@ export class JsonValue {
 
   /** Whether this value is JSON `null`. */
   isNull(): bool {
-    return this.kind() == TREE_NULL;
+    return this[JSON_KIND]() == TREE_NULL;
   }
 
   /** Whether this value is a boolean. */
   isBool(): bool {
-    return this.kind() == TREE_BOOL;
+    return this[JSON_KIND]() == TREE_BOOL;
   }
 
   /** Whether this value is a number. */
   isNumber(): bool {
-    return this.kind() == TREE_NUMBER;
+    return this[JSON_KIND]() == TREE_NUMBER;
   }
 
   /** Whether this value is a string. */
   isString(): bool {
-    return this.kind() == TREE_STRING;
+    return this[JSON_KIND]() == TREE_STRING;
   }
 
   /** Whether this value is an array. */
   isArray(): bool {
-    return this.kind() == TREE_ARRAY;
+    return this[JSON_KIND]() == TREE_ARRAY;
   }
 
   /** Whether this value is an object. */
   isObject(): bool {
-    return this.kind() == TREE_OBJECT;
+    return this[JSON_KIND]() == TREE_OBJECT;
   }
 
   /** The value if it is a number, else null. */

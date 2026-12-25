@@ -1,0 +1,98 @@
+// `async` functions that throw, stored where a function type with `T | Promise<T>` as its result is
+// written inside another type: in tables at the top of a module, in class fields, by assignments,
+// and under `as` and `satisfies` (#6611). What they reject with reaches the caller's `catch`.
+type Handler = (n: number) => string | Promise<string>;
+
+class Refused extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+const routes: Record<string, Handler> = {
+  a: async (n) => {
+    if (n > 1) {
+      throw new Refused(403, "a");
+    }
+    return "a" + n;
+  },
+  plain: (n) => "plain" + n,
+};
+const list: Handler[] = [
+  async (n) => {
+    await null;
+    if (n > 1) {
+      throw new RangeError("list");
+    }
+    return "list" + n;
+  },
+  (n) => {
+    if (n > 1) {
+      throw new TypeError("sync");
+    }
+    return "sync" + n;
+  },
+];
+const pair: [string, Handler] = ["pair", async (n) => fail("pair", n)];
+const nested: Handler[][] = [[async (n) => fail("nested", n)]];
+const some: (Handler | undefined)[] = [undefined, async (n) => fail("some", n)];
+const frozen: Readonly<Record<string, Handler>> = { f: async (n) => fail("frozen", n) };
+const map = new Map<string, Handler>([["m", async (n) => fail("map", n)]]);
+const cast = [async (n) => fail("cast", n)] as Handler[];
+const checked = { c: async (n) => fail("checked", n) } satisfies Record<string, Handler>;
+const pushed: Handler[] = [];
+pushed.push(async (n) => fail("pushed", n));
+let replaced: Handler[] = [];
+replaced = [async (n) => fail("replaced", n)];
+const keyed: Record<string, Handler> = {};
+keyed["k"] = async (n) => fail("keyed", n);
+
+class Router {
+  static all: Handler[] = [async (n) => fail("static", n)];
+  table: Record<string, Handler> = { t: async (n) => fail("table", n) };
+  list: Handler[];
+
+  constructor() {
+    this.list = [async (n) => fail("field", n)];
+  }
+}
+
+function fail(name: string, n: number): string {
+  if (n > 1) {
+    throw new Refused(500, name);
+  }
+  return name + n;
+}
+
+async function call(h: Handler): Promise<void> {
+  for (const n of [1, 2]) {
+    try {
+      console.log(await h(n));
+    } catch (e) {
+      console.log(e instanceof Refused ? e.status : (e as Error).name, (e as Error).message);
+    }
+  }
+}
+
+async function main() {
+  const r = new Router();
+  const local: Handler[] = [];
+  local[0] = async (n) => fail("local", n);
+  for (const h of [routes.a!, routes.plain!, ...list, pair[1], nested[0][0], some[1]!]) {
+    await call(h);
+  }
+  for (const h of [frozen.f!, map.get("m")!, cast[0], checked.c!, pushed[0], replaced[0]]) {
+    await call(h);
+  }
+  for (const h of [keyed["k"]!, Router.all[0], r.table["t"]!, r.list[0], local[0]]) {
+    await call(h);
+  }
+  // Called where it is, not passed on.
+  try {
+    console.log(await routes.a(1), await routes.a(2));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+void main();

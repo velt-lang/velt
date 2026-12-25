@@ -132,6 +132,10 @@ impl FnCx<'_, '_> {
                 return h;
             }
         }
+        // `C.f(args)` of a static getter `f`: what it returns, called.
+        if let Some(f) = self.static_getter_read(d, this_class, prop, span) {
+            return self.getter_called(f, prop, args, span);
+        }
         self.note_reflect_call(d, &prop.name, args, span);
         let cname = self.cx.adt(d).expect("ICE: adt").name.clone();
         // `JSON.parse(text)` with its type from the context (`as T`, an annotated variable):

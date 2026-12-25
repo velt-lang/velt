@@ -247,7 +247,7 @@ impl Builder<'_, '_> {
         if elem.is_some() && changes {
             let does = format!("reads `{name}`, an array that may change");
             return Err(self.refuse_with(&does, span, |d| {
-                d.with_label(at, "the program writes to it, or passes or keeps it as a whole")
+                d.with_label(at, "it isn't `readonly`, so the program may write to it")
                     .with_note("the graphics card has the elements that are written out here: declare it `readonly T[]`, or pass the array as a parameter")
             }));
         }
@@ -276,7 +276,7 @@ impl Builder<'_, '_> {
         for e in &elems {
             if plain.has_fields() {
                 match self.written_out(e, 0)? {
-                    Some(v) => made.push(self.held(v.e)),
+                    Some(v) => made.push(v.e),
                     None => return Err(self.not_written_out(&name, e.span)),
                 }
                 continue;
