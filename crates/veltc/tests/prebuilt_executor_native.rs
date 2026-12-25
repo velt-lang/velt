@@ -317,6 +317,9 @@ fn a_program_links_cached_functions_and_the_object() {
     }
 }
 
+/// A program without the executor.
+const NO_EXECUTOR: &str = "console.log(\"a-b\".split(\"-\"));\n";
+
 /// A program without the executor links none of its object, though std's plain functions are in it:
 /// its executable stays as small.
 #[test]
@@ -324,7 +327,7 @@ fn a_program_without_the_executor_links_no_object_of_it() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     fill(dir);
-    let (err, ran) = velt(dir, "console.log(\"a-b\".split(\"-\"));\n", &[], &[]);
+    let (err, ran) = velt(dir, NO_EXECUTOR, &[], &[]);
     assert_eq!(text(&ran.stdout), "[ 'a', 'b' ]\n");
     assert!(!linked(&err), "{err}");
 }
@@ -495,4 +498,11 @@ fn a_build_from_std_s_unit_calls_the_objects() {
             "{with} functions from the unit, {without} whole-program:\n{src}"
         );
     }
+    // Nor is the executor's object looked for where the program has no use for it.
+    let env = [disk, ("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "2")];
+    let (err, ran) = velt(dir, NO_EXECUTOR, &[], &env);
+    assert_eq!(text(&ran.stdout), "[ 'a', 'b' ]\n");
+    assert!(err.contains("std's unit loaded from disk"), "{err}");
+    assert!(!err.contains("whole-program"), "{err}");
+    assert!(!linked(&err), "{err}");
 }
