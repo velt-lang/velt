@@ -6,9 +6,9 @@ import { UrlError } from "velt/net/url/errors";
 import { parseHost } from "velt/net/url/host";
 import { parsePath } from "velt/net/url/path";
 import { parseUrl, removeTabNewline } from "velt/net/url/parse";
-import { UrlRecord, serialize } from "velt/net/url/record";
+import { UrlRecord, serializeStart } from "velt/net/url/record";
 import { defaultPort, isSpecial, validScheme } from "velt/net/url/scheme";
-import { URLSearchParams, pairsInit } from "velt/net/url/search_params";
+import { URLSearchParams } from "velt/net/url/search_params";
 import { hostInput, portColon, setPort, userinfoOrPort } from "velt/net/url/setters";
 import { setFileHost } from "velt/net/url/authority";
 import { urlText } from "velt/net/url/inspect";
@@ -18,12 +18,13 @@ import { NamedInspect } from "velt/lang/typed_array/named_inspect";
 /** A parsed absolute URL (JS `URL`). */
 export class URL {
   private rec: UrlRecord;
-  // What `searchParams` gave, once asked for: it writes to `rec`, and follows it.
-  private params: URLSearchParams | null = null;
+  // `searchParams`, which holds the URL's query; the record's is only what was parsed.
+  private params: URLSearchParams = new URLSearchParams();
 
   /** Parses `input`, resolved against `base` when it is relative; throws `UrlError`. */
   constructor(input: string, base: string | null = null) {
     this.rec = parseOrThrow(input, base);
+    this.params.setQuery(this.rec.query.clone(), this.rec.hasQuery);
   }
 
   /** Like the constructor, but null instead of throwing (JS `URL.parse`). */
@@ -42,12 +43,12 @@ export class URL {
 
   /** The whole URL; assigning reparses it (throws `UrlError` if invalid). */
   get href(): string {
-    return serialize(this.rec);
+    return this.full();
   }
 
   set href(v: string) {
     this.rec = parseOrThrow(v, null);
-    this.queryChanged();
+    this.params.setQuery(this.rec.query.clone(), this.rec.hasQuery);
   }
 
   /** The scheme with its colon, e.g. `https:`. */
@@ -173,14 +174,18 @@ export class URL {
 
   /** `?` + the query, or "" when the query is absent or empty. */
   get search(): string {
-    return this.rec.query.length == 0 ? "" : `?${this.rec.query}`;
+    const query = this.params.withQuery("");
+    return query.length > 1 ? query : "";
   }
 
   set search(v: string) {
-    this.rec.hasQuery = v.length > 0;
+    if (v.length == 0) {
+      this.params.setQuery("", false);
+      return;
+    }
     const set = isSpecial(this.rec.scheme) ? SPECIAL_QUERY : QUERY;
-    this.rec.query = encodeSet(removeTabNewline(v.startsWith("?") ? v.slice(1) : v.clone()), set);
-    this.queryChanged();
+    const text = encodeSet(removeTabNewline(v.startsWith("?") ? v.slice(1) : v.clone()), set);
+    this.params.setQuery(text, true);
   }
 
   /** `#` + the fragment, or "" when it is absent or empty. */
@@ -212,39 +217,22 @@ export class URL {
    * new `search` or `href` shows in it.
    */
   get searchParams(): URLSearchParams {
-    const held = this.params;
-    if (held != null) {
-      return held;
-    }
-    const made = new URLSearchParams(pairsInit(this.rec));
-    made.url = this.rec;
-    this.params = made;
-    return made;
+    return this.params;
   }
 
-  /** Replaces the query with `p` serialized (no query if `p` is empty). */
+  /** Replaces the pairs with a copy of `p`'s (no query if `p` is empty). */
   set searchParams(p: URLSearchParams) {
-    this.rec.query = p.toString();
-    this.rec.hasQuery = this.rec.query.length > 0;
-    this.queryChanged();
-  }
-
-  // The query was replaced: what `searchParams` gave shows the new one.
-  private queryChanged() {
-    const held = this.params;
-    if (held != null) {
-      held.follow(this.rec);
-    }
+    this.params.list = p.pairs().clone();
   }
 
   /** The whole URL, as `href` gives it (a subclass's `href` getter is not read, as in JS). */
   toString(): string {
-    return serialize(this.rec);
+    return this.full();
   }
 
   /** The whole URL (JS `toJSON`), from the record like `toString`. */
   toJSON(): string {
-    return serialize(this.rec);
+    return this.full();
   }
 
   /**
@@ -255,7 +243,7 @@ export class URL {
   [INSPECT](): NamedInspect {
     const values = [this.href, this.origin, this.protocol, this.username, this.password];
     values.push(this.host, this.hostname, this.port, this.pathname, this.search, this.hash);
-    return { text: urlText(values, this.searchParams.pairsText()), cut: " {}" };
+    return { text: urlText(values, this.searchParams.inspected()), cut: " {}" };
   }
 
   // Sets the (non-file) host from `text`, which has no port; false (URL unchanged) if it is
@@ -273,6 +261,16 @@ export class URL {
     this.rec.hasHost = true;
     this.rec.host = host;
     return true;
+  }
+
+  // The URL's text ("URL serializer").
+  private full(): string {
+    let out = this.params.withQuery(serializeStart(this.rec));
+    if (this.rec.hasFragment) {
+      out += "#";
+      out += this.rec.fragment;
+    }
+    return out;
   }
 
   private canHaveCredentials(): bool {
