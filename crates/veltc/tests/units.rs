@@ -113,22 +113,9 @@ fn a_check_by_units_accepts_what_a_whole_program_check_does() {
     assert_eq!(whole.status.code(), units.status.code());
 }
 
-/// `Object.defineProperty` of an `any` is accepted where all the program holds as one is plain data.
-/// By units std's walks of a map are there too, which hold a key of a type their interface doesn't
-/// name: that says nothing of what the program holds.
-#[test]
-fn a_type_std_s_own_calls_leave_open_is_not_held_as_an_any() {
-    let src = "const box: any = { tag: \"box\" };\n\
-               Object.defineProperty(box, \"hidden\", { value: 42 });\nconsole.log(box.hidden);\n";
-    for units in [None, Some("2")] {
-        let out = check_in(units, src);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "{units:?}: {stderr}");
-    }
-}
-
 /// The type a class holds as an `any` where only its interface is called, which doesn't name it, is
-/// told where the instance is made: `Object.defineProperty` of an `any` is refused for a tuple there.
+/// told where the instance is made: `Object.defineProperty` of an `any` is refused for a tuple there
+/// and accepted for a string, by units and in a check of the whole program.
 #[test]
 fn a_type_an_interface_doesn_t_name_is_held_where_its_class_is_made() {
     let walk = "interface Source<V> { read(): V; note(): string }\n\
@@ -138,21 +125,24 @@ fn a_type_an_interface_doesn_t_name_is_held_where_its_class_is_made() {
                 function show(s: Source<number>): void { console.log(s.read(), s.note()); }\n\
                 MADE\nconst box: any = { tag: \"box\" };\n\
                 Object.defineProperty(box, \"hidden\", { value: 42 });\n";
-    let check = |made: &str| {
-        let out = check_in(Some("2"), &walk.replace("MADE", made));
+    let check = |units: Option<&str>, made: &str| {
+        let out = check_in(units, &walk.replace("MADE", made));
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
-    for tuple in [
-        "show(new Walk<[number, string], number>([1, \"a\"], 2));",
-        "show(made<[number, string]>([1, \"a\"]));",
-    ] {
-        let stderr = check(tuple);
-        assert!(
-            stderr.contains("holds a `[f64, string]`"),
-            "{tuple}: {stderr}"
-        );
+    for units in [None, Some("2")] {
+        for tuple in [
+            "show(new Walk<[number, string], number>([1, \"a\"], 2));",
+            "show(made<[number, string]>([1, \"a\"]));",
+        ] {
+            let stderr = check(units, tuple);
+            assert!(
+                stderr.contains("holds a `[f64, string]`"),
+                "{units:?} {tuple}: {stderr}"
+            );
+        }
+        let plain = "show(new Walk<string, number>(\"k\", 2));";
+        assert_eq!(check(units, plain), "", "{units:?}");
     }
-    assert_eq!(check("show(new Walk<string, number>(\"k\", 2));"), "");
 }
 
 /// An override of a std method that has no slot gives std's class a slot: the program's slot is
