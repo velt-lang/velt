@@ -7,13 +7,13 @@
 //! `const v = K`, or, when it can't be (it holds a promise), reported as those are. A function that is
 //! a part of one (`bus.on(api.load)`) has nothing to write, but is told from another by `===`,
 //! wherever it is passed on to (`bus.off(api.load)`, #6832): one used as a value, not called, keeps
-//! the constant too, but where std only calls it (`xs.sort(cmp.by)`).
+//! the constant too, but where it is only called (`xs.sort(cmp.by)`).
 
 use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::FnCx;
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, PassMode, TyId, TyKind};
 
 use super::assign_paths::strip_parens;
 
@@ -68,10 +68,29 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Is a parameter declared `t` a function (or none), not a `T` that may be one?
-    pub(super) fn is_callback(&self, t: TyId) -> bool {
-        let core = self.cx.ty.core(t).unwrap_or(t);
-        matches!(self.cx.ty.kind(core), crate::hir::TyKind::FnPtr { .. })
+    /// [`Self::per_use_fn`] of an argument for parameter `p` (`std`: of a function of the standard
+    /// library), but one that only calls it: std's `sort` or `map`, which borrow it as a function,
+    /// and `pick` with `f(a, 1)` in its body and no other `f` (`crate::called_params`).
+    pub(super) fn per_use_callback(
+        &mut self,
+        e: &ast::Expr,
+        ty: TyId,
+        p: &crate::defs::ParamSig,
+        std: bool,
+    ) {
+        let core = self.cx.ty.core(ty).unwrap_or(ty);
+        if !self.cx.is_function_ty(core) {
+            return;
+        }
+        let declared = self.cx.ty.core(p.ty).unwrap_or(p.ty);
+        let callback = matches!(self.cx.ty.kind(declared), TyKind::FnPtr { .. });
+        let called = match std {
+            true => callback && p.mode == PassMode::Borrow,
+            false => self.cx.only_called(p.span),
+        };
+        if !called {
+            self.per_use_fn(e, ty);
+        }
     }
 
     /// `e`, of type `ty`, used as a value: when it is a function that is a part of a module
