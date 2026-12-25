@@ -283,8 +283,7 @@ impl FnLower<'_, '_> {
             let depth = Place::local(self.temp(Ty::U32));
             self.xfer_suspend(depth.clone());
             // A copy has no one to hand an error to: one out of it is uncaught, as out of a drop.
-            let copy = self.call_std_hook(m, targs, vec![this]);
-            self.assign(Place::local(out), vir::Rvalue::Use(copy));
+            self.call_plain(m, targs, vec![this], Some(Place::local(out)));
             self.xfer_resume(Operand::Copy(depth));
             self.terminate(Terminator::Return(Operand::Copy(Place::local(out))));
             return;

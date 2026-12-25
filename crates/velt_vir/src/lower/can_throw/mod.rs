@@ -54,7 +54,7 @@ enum Source {
     Getter,
     /// The text of an object, which its `toString` may write.
     Text,
-    /// A call through a slot of an interface.
+    /// A call through a slot of an interface, or of a class (of the class that has it first).
     Slot(DefId, u32),
     /// What gives the class's fields their first values, for these type arguments (`None`: the
     /// class's own parameters).
@@ -193,9 +193,10 @@ impl std::fmt::Display for CanThrow {
         let known = self.values.borrow();
         write!(
             f,
-            "{} of {} functions, {} of {} function types called, {} made values",
+            "{} of {} functions, {} slots, {} of {} function types called, {} made values",
             self.fns.iter().filter(|y| **y).count(),
             self.fns.len(),
+            self.slots.len(),
             known.values().filter(|y| **y).count(),
             known.len(),
             self.made.len(),

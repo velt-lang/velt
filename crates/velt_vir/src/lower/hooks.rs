@@ -107,6 +107,10 @@ impl FnLower<'_, '_> {
             if nowhere {
                 self.scopes.pop();
             }
+            // The caller moves or drops the result, as one of a hook that throws nothing.
+            if let Operand::Copy(p) = &v {
+                self.take_temp(&p.clone());
+            }
             return (self.place_of(v, ret), ret);
         }
         let abi = self.cx.ret_abi(ret, None);

@@ -50,6 +50,9 @@ pub(super) fn views(p: &Program) -> Views {
 pub(super) struct Scan<'p, 'v> {
     p: &'p Program,
     pub views: Option<&'v Views>,
+    /// May a field read here run a proxy's trap that throws, with nothing of velt_sema's at the
+    /// place to say so (std's code)?
+    pub traps: bool,
     pub found: Vec<Source>,
     /// The named functions made values, and the closures, each with the value's type.
     pub made: Vec<(DefId, Vec<TyId>, TyId)>,
@@ -75,6 +78,7 @@ impl<'p> Scan<'p, '_> {
         Scan {
             p,
             views: None,
+            traps: false,
             found: vec![],
             made: vec![],
             closures: vec![],
@@ -265,6 +269,10 @@ impl<'p> Scan<'p, '_> {
 
     /// A read or a write of a field of a value of type `t` (`None`: any), which may be a view.
     fn viewed(&mut self, t: Option<TyId>) {
+        let object = |t| matches!(self.p.types.kind(t), TyKind::Adt(..) | TyKind::Dyn(..));
+        if self.traps && t.is_none_or(object) {
+            self.source(Source::Getter);
+        }
         for (view, found) in self.views.into_iter().flatten() {
             let may = match (t, view) {
                 (Some(t), Some(v)) => viewable(self.p, &self.p.types, t, *v),
@@ -287,6 +295,10 @@ impl<'p> Scan<'p, '_> {
             Callee::Indirect(f) => self.called(f.ty),
             Callee::Virtual { slot } => {
                 let of = args.first().map(|r| self.p.types.kind(r.ty));
+                if let (Some(TyKind::Adt(d, _)), true) = (of, self.p.types.one_error.is_some()) {
+                    let class = super::solve::slot_class(self.p, *d, *slot);
+                    return self.source(Source::Slot(class, *slot));
+                }
                 let m = match of {
                     Some(TyKind::Adt(d, _)) => match self.p.def(*d) {
                         Def::Adt(a) => a.vtable.get(*slot as usize).copied(),

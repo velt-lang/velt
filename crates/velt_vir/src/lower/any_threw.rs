@@ -14,6 +14,7 @@
 use velt_sema::hir::{self, Nothing, TyId};
 
 use super::any_member::{ST_NOT_FN, ST_OK, ST_THREW};
+use super::any_ready::Ready;
 use super::any_reflect::THREW;
 use super::{cint, FnLower, ScopeKind};
 use crate::vir::{BinOp, Operand, Place, Rvalue, Terminator, Ty};
@@ -35,6 +36,26 @@ impl FnLower<'_, '_> {
     pub(super) fn getter_catches(&mut self, throws: Option<TyId>) -> Option<TyId> {
         self.cx.hir.types().one_error?;
         self.slot_catches(throws)
+    }
+
+    /// [`any_invoke`](Self::any_invoke) in a slot of what may run an accessor
+    /// ([`getter_catches`](Self::getter_catches)): what `r` throws goes to the `any` at `err`, with
+    /// the status [`ST_THREW`].
+    pub(super) fn any_invoke_handing(
+        &mut self,
+        r: &Ready,
+        this: Operand,
+        args: Vec<(Place, TyId)>,
+        out: &Place,
+        err: &Place,
+    ) {
+        match self.getter_catches(r.throws) {
+            Some(e) => {
+                let v = self.call_catching(e, err, vec![], |s| s.invoke_ready(r, this, args));
+                self.any_box_result(v, r, out);
+            }
+            None => self.any_invoke(r, this, args, out),
+        }
     }
 
     /// In a slot writing its result to the `any` at `out`: `call` (a call that throws `throws`)

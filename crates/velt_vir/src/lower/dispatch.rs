@@ -75,14 +75,15 @@ impl super::Cx<'_> {
     }
 
     /// Error type of a call through interface method `slot` of `iface<args>`: sema's
-    /// `InterfaceMethodDef::throws` (in the interface's type params) with the `Dyn`'s args. A
-    /// promise slot never throws: its implementations reject the promise instead.
+    /// `InterfaceMethodDef::throws` (in the interface's type params) with the `Dyn`'s args, or the
+    /// one error type of all. A promise's slot has one only then: what an implementation that isn't
+    /// async throws before it has a promise leaves the call.
     pub(super) fn slot_throws(&mut self, iface: DefId, slot: u32, args: &[TyId]) -> Option<TyId> {
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("interface call on a non-interface")
         };
         let m = &idef.methods[slot as usize];
-        let t = match self.hir.types().one_error.filter(|_| !m.promise) {
+        let t = match self.hir.types().one_error {
             Some(e) => e,
             None => self.subst(m.throws?, args),
         };
@@ -158,7 +159,7 @@ impl FnLower<'_, '_> {
         let modes = method_modes(self.cx.fn_def(method));
         // It may be a base class's, which has type arguments of its own.
         let targs = self.cx.method_targs(method, cls);
-        let throws = self.cx.call_sig(method, &targs).1;
+        let throws = self.cx.class_slot_throws((d, slot), (method, &targs));
         // The method or an argument may replace or free the receiver where it was read from
         // (`XS[0].m(clear())` where `clear` empties a module array, `this.items[0].m(reset())`),
         // so it is stabilized as a class method's receiver is (`lower_args`): a receiver read

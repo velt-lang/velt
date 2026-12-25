@@ -93,13 +93,21 @@ impl<'p, 't> Solver<'p, 't> {
     /// What each body has.
     fn read(&mut self) {
         let p = self.p;
+        let traps = p.proxy_field_errors && p.types.one_error.is_some();
         for (i, def) in p.defs.iter().enumerate() {
             let d = DefId(i as u32);
             match def {
                 Def::Fn(f) => {
+                    if p.types.one_error.is_some() && BARE_CALLS.contains(&f.name.as_str()) {
+                        self.out.plain.insert(d);
+                    }
                     #[cfg(debug_assertions)]
                     super::stored::check(p, self.types, f);
-                    let found = self.body(|w| w.block(&f.body.block));
+                    let traps = traps && is_std(&f.name);
+                    let found = self.body(|w| {
+                        w.traps = traps;
+                        w.block(&f.body.block);
+                    });
                     if f.is_async || f.is_generator {
                         // Its errors are its promise's or its generator's, whose types say so.
                         self.fixed.insert(d);
@@ -135,7 +143,7 @@ impl<'p, 't> Solver<'p, 't> {
                     if !found.is_empty() {
                         self.sources.push((Node::Inits(d), found));
                     }
-                    self.table(a);
+                    self.table(d, a);
                 }
                 Def::Global(g) => _ = self.body(|w| w.value(&g.init)),
                 _ => {}
@@ -164,9 +172,10 @@ impl<'p, 't> Solver<'p, 't> {
             };
             for (s, &m) in imp.methods.iter().enumerate() {
                 self.fixed.insert(m);
-                // A generator's errors are its own, and a promise slot's the promise's.
-                let own = matches!(p.def(m), Def::Fn(f) if f.is_generator || f.is_async);
-                if !own && i.methods.get(s).is_some_and(|m| !m.promise) {
+                // With an error type of its own for each function, one that isn't async throws
+                // nothing in a promise's slot: velt_sema refuses it.
+                let one = p.types.one_error.is_some();
+                if !quiet_call(p, m) && i.methods.get(s).is_some_and(|m| one || !m.promise) {
                     self.same(Node::Slot(imp.iface, s as u32), Node::Fn(m));
                 }
             }
@@ -281,8 +290,20 @@ impl<'p, 't> Solver<'p, 't> {
         self.out.closures.entry(*e).or_insert(t);
     }
 
-    /// The methods of a class's table and those they override.
-    fn table(&mut self, a: &hir::AdtDef) {
+    /// The methods of a class's table (`d`) and those they override. With one error type for all a
+    /// slot may have async functions and others that throw: it has an answer of its own, under the
+    /// class that has it first ([`slot_class`]).
+    fn table(&mut self, d: DefId, a: &hir::AdtDef) {
+        if self.p.types.one_error.is_some() {
+            for (s, &m) in a.vtable.iter().enumerate() {
+                self.fixed.insert(m);
+                if !quiet_call(self.p, m) {
+                    let s = s as u32;
+                    self.same(Node::Slot(slot_class(self.p, d, s), s), Node::Fn(m));
+                }
+            }
+            return;
+        }
         let base = match a.base.map(|b| self.p.types.kind(b)) {
             Some(TyKind::Adt(b, _)) => match self.p.def(*b) {
                 Def::Adt(b) => b.vtable.as_slice(),
@@ -618,4 +639,38 @@ impl<'p, 't> Solver<'p, 't> {
         self.out.made = made;
         self.out
     }
+}
+
+/// The functions of std that lowering calls at places of its own choosing (a function's start and
+/// its ways out, a loop's version), where no error can go anywhere.
+const BARE_CALLS: &[&str] = &[
+    super::super::epoch_sections::PIN,
+    super::super::epoch_sections::UNPIN,
+    super::super::tuple_view::VIEWS_LIVE,
+    velt_common::std_hook!(view_cold),
+];
+
+/// Does a call of `d` throw nothing by itself: is it a generator, whose errors come out of its
+/// steps, or an async function, whose errors are its promise's?
+fn quiet_call(p: &Program, d: DefId) -> bool {
+    matches!(p.def(d), Def::Fn(f) if f.is_generator || f.is_async)
+}
+
+/// The class highest above `d` whose table has the slot `slot` of `d`'s.
+pub(super) fn slot_class(p: &Program, d: DefId, slot: u32) -> DefId {
+    let mut at = d;
+    while let Def::Adt(a) = p.def(at) {
+        let Some(TyKind::Adt(b, _)) = a.base.map(|b| p.types.kind(b)) else {
+            break;
+        };
+        if !matches!(p.def(*b), Def::Adt(b) if (slot as usize) < b.vtable.len()) {
+            break;
+        }
+        at = *b;
+    }
+    at
+}
+
+fn is_std(name: &str) -> bool {
+    name.starts_with(velt_common::std_modules::CANONICAL_PREFIX)
 }
