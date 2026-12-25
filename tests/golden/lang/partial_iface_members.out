@@ -1,0 +1,19 @@
+5 3 ab,c
+6 30 a
+1 undefined undefined
+undefined undefined undefined
+no
+u 3
+go w
+w
+a 1
+class w
+w
+o undefined
+w
+w
+true { request: Req { url: 'x' }, locals: {} } { request: Req { url: 'y' }, locals: {} }
+lit 3
+true
+lit 4
+false request,locals,status
