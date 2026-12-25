@@ -58,14 +58,12 @@ impl Cx<'_> {
     }
 
     fn find_tracks_caller(&mut self, def: DefId) -> bool {
-        if let Some(&t) = self.tracked.get(&def) {
-            return t;
-        }
         if let Some(sites) = self.hir.entry_of(def) {
             return sites;
         }
-        // Provisionally false: breaks recursion cycles.
-        self.tracked.insert(def, false);
+        if let Some(untracked) = self.untracked.begin(def) {
+            return !untracked;
+        }
         let hir_prog = self.hir;
         let tracked = match (hir_prog.def(def), self.locs.as_ref()) {
             (hir::Def::Fn(f), Some(m))
@@ -94,8 +92,7 @@ impl Cx<'_> {
             }
             _ => false,
         };
-        self.tracked.insert(def, tracked);
-        tracked
+        !self.untracked.end(!tracked)
     }
 
     /// Whether calls of `def` (caller-tracking) pass their location as a parameter: it is

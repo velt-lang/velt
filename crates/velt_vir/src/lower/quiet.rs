@@ -54,10 +54,8 @@ impl Cx<'_> {
         self.quiet_as(def, Quiet::Borrows)
     }
 
-    /// Memoized; a function reached again while it is being decided (recursion) counts as not
-    /// quiet. So does every function decided while a cycle is open, even one that would be
-    /// quiet once the cycle resolves: its `false` is memoized too. That is conservative (a
-    /// call shares where it could have borrowed), never unsound.
+    /// Memoized. Functions that call each other in a circle are quiet when all of them are
+    /// (cyclic.rs): what runs then is their bodies alone, again and again.
     pub(super) fn quiet_as(&mut self, def: DefId, level: Quiet) -> bool {
         // What the definition alone rules out is no question of its own.
         let may = matches!(self.hir.def(def), hir::Def::Fn(f)
@@ -68,18 +66,16 @@ impl Cx<'_> {
     }
 
     fn find_quiet_as(&mut self, def: DefId, level: Quiet) -> bool {
-        if let Some(&q) = self.quiet.get(&(def, level)) {
-            return q;
-        }
-        self.quiet.insert((def, level), false);
         let hir::Def::Fn(f) = self.hir.def(def) else {
             return false;
         };
+        if let Some(q) = self.quiet.begin((def, level)) {
+            return q;
+        }
         // A method is asked about only at a direct call (`call_def`), where its body is the one
         // that runs; `this` is a param like any other.
         let q = self.quiet_block(&f.body.block, level);
-        self.quiet.insert((def, level), q);
-        q
+        self.quiet.end(q)
     }
 
     /// Are these statements and this value, the rest of a block, quiet?

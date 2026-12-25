@@ -210,12 +210,12 @@ pub(super) struct Cx<'h> {
     pub(super) locs: Option<srcloc::LocMap>,
     /// Debug types of source variables (`LowerOptions::debug_info`, debug_vars.rs).
     pub(super) debug: Option<debug_vars::DebugTypes>,
-    /// Memoized `tracks_caller` answers.
-    pub(super) tracked: FxHashMap<DefId, bool>,
+    /// The functions whose calls don't report their call site (`tracks_caller`).
+    pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
     /// Memoized `quiet` answers, per level (quiet.rs).
-    pub(super) quiet: FxHashMap<(DefId, quiet::Quiet), bool>,
+    pub(super) quiet: cyclic::Cyclic<(DefId, quiet::Quiet)>,
     /// Memoized `returns_lazy` answers (async_fn/lazy_return.rs).
     pub(super) lazy_returns: FxHashMap<DefId, bool>,
     /// The fields written after their object was made, once asked (replaceable.rs).
@@ -230,7 +230,7 @@ pub(super) struct Cx<'h> {
     /// What direct callees write, once asked (callee_stores.rs).
     pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// Whether each tuple a function returns is one it just made, once asked (plain_tuples.rs).
-    pub(super) plain_returns: FxHashMap<DefId, bool>,
+    pub(super) plain_returns: cyclic::Cyclic<DefId>,
     /// Whether a function returns nothing but tuple literals, once asked (apart_returns.rs).
     pub(super) literal_returns: FxHashMap<DefId, bool>,
     /// Direct callees asked about, by `replaceable::CalleeId`.

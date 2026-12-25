@@ -173,25 +173,23 @@ fn returned(b: &hir::Block, see: &mut dyn FnMut(&hir::Expr)) {
 }
 
 impl Cx<'_> {
-    /// Is each tuple function `d` returns one it has just made? One that returns what a call of
-    /// itself gives is taken not to be.
+    /// Is each tuple function `d` returns one it has just made? What a call of itself gives was
+    /// made by the call that returned a tuple it made (cyclic.rs).
     pub(super) fn returns_plain_tuples(&mut self, d: DefId) -> bool {
         super::record::answer("returns_plain", d, |_| self.find_returns_plain(d))
     }
 
     fn find_returns_plain(&mut self, d: DefId) -> bool {
-        if let Some(&known) = self.plain_returns.get(&d) {
+        if let Some(known) = self.plain_returns.begin(d) {
             return known;
         }
-        self.plain_returns.insert(d, false);
         let hir = self.hir;
         let calls = match hir.def(d) {
             hir::Def::Fn(f) if !(f.is_async || f.is_generator) => Body::of(f).calls(),
             _ => None,
         };
         let plain = calls.is_some_and(|c| c.into_iter().all(|d| self.returns_plain_tuples(d)));
-        self.plain_returns.insert(d, plain);
-        plain
+        self.plain_returns.end(plain)
     }
 }
 
