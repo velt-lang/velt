@@ -451,6 +451,7 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod update;
 mod value_of;
 mod viewed_elements;
 pub(crate) mod virtual_defaults;
