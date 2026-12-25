@@ -143,7 +143,8 @@ impl Cx<'_> {
             Some(m) => m,
             None => {
                 let name = velt_common::std_hook!(sched_isolate_ask);
-                let m = self.std_hook_if_loaded(name);
+                // The pass's question, once, not the function's being built.
+                let m = record::aside(|| self.std_hook_if_loaded(name));
                 self.isolate_mark = Some(m);
                 m
             }
