@@ -150,8 +150,7 @@ pub(crate) fn build_module_cached<M: Module>(
     let seh = crate::eh_seh::applies(module);
     let mut stopper = None;
     let mut described = Unit::of(program);
-    let types = Types::new(program, kept.is_some());
-    let mut handed = rustc_hash::FxHashSet::default();
+    let types = Types::new(program);
     let mut giving = kept.map(|k| Giving::new(program, &decls, k));
     let names = kept.map(|k| Names::new(program, &decls, k));
     let defined: Vec<(FuncId, &vir::Function, vir::FuncId)> = (program.funcs.iter().enumerate())
@@ -220,13 +219,6 @@ pub(crate) fn build_module_cached<M: Module>(
                         pads,
                         lines,
                     );
-                    let named = compiled.lines.iter().flat_map(|l| &l.types);
-                    crate::kept::out::hand_types(
-                        kept,
-                        &types,
-                        named.copied().collect(),
-                        &mut handed,
-                    );
                     kept.made(at, code);
                 }
                 (compiled.unwind, sites, rets, compiled.lines)
@@ -266,10 +258,7 @@ pub(crate) fn build_module_cached<M: Module>(
         }
         if let Some(lines) = rows {
             let function = Described { id, size, func: at };
-            described.place(function, &lines, &|key| {
-                let known = types.describe(key);
-                known.or_else(|| kept.and_then(|k| k.debug_type(key)).cloned())
-            })?;
+            described.place(function, &lines, &types)?;
         }
         Ok(())
     };

@@ -166,6 +166,7 @@ impl FnLower<'_, '_> {
             ty: names,
         };
         let ty = self.cx.add_debug_ty(vir::DebugTy {
+            key: 0,
             name: "$types".into(),
             kind: vir::DebugKind::Class {
                 obj,

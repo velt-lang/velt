@@ -10,7 +10,7 @@
 //!
 //! `out` makes a [`Code`] of a function just compiled; `into` defines one in a module.
 
-use velt_vir::vir::{ExternFn, FuncId, StaticId};
+use velt_vir::vir::{self, ExternFn, FuncId, StaticId};
 
 mod check;
 pub(crate) mod into;
@@ -38,10 +38,6 @@ pub trait KeptCode: Sync {
     fn table_name(&self, table: StaticId) -> Option<Vec<u8>>;
     /// `func`'s code, or why it can't be kept. In the functions' order, on the calling thread.
     fn made(&self, func: FuncId, code: Result<Code, String>);
-    /// A type the debug information of kept code names, or one such a type does.
-    fn debug_type(&self, key: u128) -> Option<&CodeType>;
-    /// A type that code handed to [`KeptCode::made`] names, once per build, before that code.
-    fn made_type(&self, key: u128, ty: CodeType);
 }
 
 /// A compiled function, free of the module it was compiled in.
@@ -145,16 +141,17 @@ pub struct CodeLines {
     pub entry: Placed,
     /// The lists of code ranges its variables' blocks have.
     pub ranges: Placed,
-    /// The types of its variables, by key ([`KeptCode::debug_type`]).
-    pub types: Vec<u128>,
+    /// The types of its variables, which the program describes (`vir::Program::debug_types`).
+    pub types: Vec<TypeName>,
 }
 
-/// A type as debug information, finished, under a key that means the same in every program.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CodeType {
-    pub entry: Placed,
-    /// The types it refers to, by key.
-    pub types: Vec<u128>,
+/// A debug type, by a name that means the same in every program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TypeName {
+    /// `vir::DebugTy::key`.
+    pub key: u128,
+    /// The VIR type that holds the value, for a scalar or an enum.
+    pub held: Option<vir::Ty>,
 }
 
 /// Bytes that are placed as they are, but for what only the object knows.

@@ -10,7 +10,8 @@ use velt_vir::vir;
 use super::bytes::{abbreviations, width, Bytes, Kind, FILE_BYTES};
 use super::dwarf_str;
 use super::finished::{LINE_BASE, LINE_RANGE, OPCODE_BASE};
-use crate::kept::{CodeLines, CodeType, Hole, Placed};
+use super::types::{Node, Types};
+use crate::kept::{CodeLines, Hole, Placed};
 use crate::CodegenResult;
 
 /// The operands of the line program's standard opcodes, 1 to 12.
@@ -73,7 +74,7 @@ pub(crate) struct Unit {
     files: FxHashMap<String, u32>,
     paths: Vec<String>,
     /// Where each type is in `entries`.
-    types: FxHashMap<u128, u32>,
+    types: FxHashMap<Node, u32>,
     /// What the root entry says, as the size of what comes before `entries` depends on it.
     root: Root,
 }
@@ -100,9 +101,6 @@ impl Root {
     }
 }
 
-/// The type of a key.
-pub(crate) type TypeOf<'a> = dyn Fn(u128) -> Option<CodeType> + 'a;
-
 impl Unit {
     /// The unit of `program`.
     pub(crate) fn of(program: &vir::Program) -> Unit {
@@ -118,7 +116,7 @@ impl Unit {
         &mut self,
         function: Described,
         lines: &CodeLines,
-        type_of: &TypeOf,
+        types: &Types<'_>,
     ) -> CodegenResult<()> {
         let mut numbers = Vec::with_capacity(lines.files.len());
         for path in &lines.files {
@@ -136,10 +134,9 @@ impl Unit {
         if self.paths.len() >= MAX_FILES {
             return Err(format!("codegen: more than {MAX_FILES} source files"));
         }
-        self.place_types(&lines.types, type_of)?;
-        let types: Option<Vec<u32>> = (lines.types.iter())
-            .map(|t| self.types.get(t).copied())
-            .collect();
+        let nodes: Vec<Node> = lines.types.iter().map(|t| Node::Named(*t)).collect();
+        self.place_types(&nodes, types)?;
+        let types: Option<Vec<u32>> = nodes.iter().map(|n| self.types.get(n).copied()).collect();
         let known = Known {
             function: self.functions.len() as u32,
             files: &numbers,
@@ -154,19 +151,20 @@ impl Unit {
         Ok(())
     }
 
-    /// Place the types of `keys` and all they are made of that aren't there yet.
-    fn place_types(&mut self, keys: &[u128], type_of: &TypeOf) -> CodegenResult<()> {
-        let mut todo: Vec<u128> = keys.iter().rev().copied().collect();
+    /// Place `nodes` and all they are made of that aren't there yet.
+    fn place_types(&mut self, nodes: &[Node], types: &Types<'_>) -> CodegenResult<()> {
+        let mut todo: Vec<Node> = nodes.iter().rev().copied().collect();
         // References to types that come later: where, and to which.
-        let mut later: Vec<(usize, u128)> = vec![];
+        let mut later: Vec<(usize, Node)> = vec![];
         let before = self.root.size() as u32;
-        while let Some(key) = todo.pop() {
-            if self.types.contains_key(&key) {
+        while let Some(node) = todo.pop() {
+            if self.types.contains_key(&node) {
                 continue;
             }
-            let ty = type_of(key).ok_or("codegen: a variable's type isn't there")?;
+            let ty = types.describe(node);
+            let ty = ty.ok_or("codegen: the program doesn't describe a kept variable's type")?;
             let start = self.entries.bytes.len();
-            self.types.insert(key, before + start as u32);
+            self.types.insert(node, before + start as u32);
             let known = Known {
                 function: 0,
                 files: &[],

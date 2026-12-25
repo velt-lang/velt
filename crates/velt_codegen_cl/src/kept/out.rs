@@ -2,14 +2,13 @@
 
 use cranelift_codegen::CompiledCode;
 use cranelift_module::{DataId, FuncId, ModuleDeclarations, ModuleReloc, ModuleRelocTarget};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use velt_vir::tls::TlsCall;
 use velt_vir::vir::{self, ExternFn, StaticId};
 
 use super::{
     call_shape, Code, CodeData, CodeLines, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target,
 };
-use crate::debug_info::Types;
 use crate::function::LibFunction;
 use crate::module::Declarations;
 use crate::unwind::{FunctionUnwind, Unwind};
@@ -83,6 +82,9 @@ pub(crate) fn take(
     lines: Option<&CodeLines>,
 ) -> Result<Code, String> {
     known_by_name(&func.symbol)?;
+    if !lines.iter().all(|l| l.types.iter().all(|t| t.lasts())) {
+        return Err("a variable's type is this program's alone".into());
+    }
     let mut m = Making {
         names,
         declared,
@@ -267,24 +269,6 @@ impl Making<'_> {
             relocs,
         });
         Ok(Target::Data(self.code.data.len() as u32 - 1))
-    }
-}
-
-/// Hand `kept` the types of `keys` and all they are made of, but for those in `handed`.
-pub(crate) fn hand_types(
-    kept: &dyn KeptCode,
-    types: &Types<'_>,
-    mut keys: Vec<u128>,
-    handed: &mut FxHashSet<u128>,
-) {
-    while let Some(key) = keys.pop() {
-        if !handed.insert(key) {
-            continue;
-        }
-        if let Some(ty) = types.describe(key) {
-            keys.extend(&ty.types);
-            kept.made_type(key, ty);
-        }
     }
 }
 

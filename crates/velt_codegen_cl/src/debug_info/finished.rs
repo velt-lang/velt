@@ -11,7 +11,7 @@ use super::bytes::{Bytes, Kind};
 use super::types::{number, Types};
 use super::{end_key, holds, nested_scopes, scope_range_budget, scope_ranges, ScopeCode};
 use super::{FunctionLines, Variable};
-use crate::kept::{CodeLines, Hole, Placed};
+use crate::kept::{CodeLines, Hole, Placed, TypeName};
 
 /// The line program's parameters, in its header and in how [`sequence`] steps.
 pub(super) const LINE_BASE: i64 = -5;
@@ -81,7 +81,7 @@ fn variables(
     e: &mut Bytes,
     lines: &FunctionLines,
     types: &Types<'_>,
-    keys: &mut Vec<u128>,
+    names: &mut Vec<TypeName>,
     files: &mut Files,
 ) -> Placed {
     let mut lists = Bytes::default();
@@ -123,7 +123,7 @@ fn variables(
         if !scope.param {
             open.push((scope, ranges.is_some()));
         }
-        variable(e, v, types, keys, files);
+        variable(e, v, types, names, files);
     }
     while let Some(last) = open.pop() {
         close(e, last);
@@ -135,7 +135,7 @@ fn variable(
     e: &mut Bytes,
     v: &Variable,
     types: &Types<'_>,
-    keys: &mut Vec<u128>,
+    names: &mut Vec<TypeName>,
     files: &mut Files,
 ) {
     e.kind(match v.debug.param {
@@ -146,8 +146,8 @@ fn variable(
     // A local holding the variable by reference holds a pointer: the value is the pointee, in
     // its natural representation.
     let held = (!v.debug.by_ref).then_some(v.ty);
-    let key = types.key(v.debug.ty, held);
-    e.hole(Hole::Type(number(keys, key)));
+    let name = types.name(v.debug.ty, held);
+    e.hole(Hole::Type(number(names, name)));
     let mut location = Bytes::default();
     location.byte(gimli::DW_OP_fbreg.0);
     location.sleb(v.fp_offset);

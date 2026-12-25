@@ -11,7 +11,7 @@ use velt_vir::vir::*;
 use super::jit::run_keeping;
 use super::objects::TARGETS;
 use super::{programs, static_atomic};
-use crate::{emit_object_keeping, Code, CodeTarget, CodeType, CodegenOptions, KeptCode};
+use crate::{emit_object_keeping, Code, CodeTarget, CodegenOptions, KeptCode};
 
 /// Kept code by function symbol. A static's name is its number.
 #[derive(Default)]
@@ -23,9 +23,6 @@ pub(super) struct Store {
     /// Whether statics whose address counts have a name.
     names: bool,
     made: Mutex<BTreeMap<String, Result<Code, String>>>,
-    /// The types of the variables, for every store: what [`Store::made`] took along.
-    pub(super) types: BTreeMap<u128, CodeType>,
-    made_types: Mutex<BTreeMap<u128, CodeType>>,
 }
 
 impl Store {
@@ -34,22 +31,17 @@ impl Store {
             has,
             symbols: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
             names: true,
-            ..Store::default()
+            made: Mutex::default(),
         }
     }
 
     pub(super) fn made(self) -> BTreeMap<String, Code> {
-        self.made_with_types().0
-    }
-
-    pub(super) fn made_with_types(self) -> (BTreeMap<String, Code>, BTreeMap<u128, CodeType>) {
-        let types = self.made_types.into_inner().unwrap();
         let made = self.made.into_inner().unwrap();
         let made = made.into_iter().map(|(name, code)| match code {
             Ok(code) => (name, code),
             Err(why) => panic!("`{name}` can't be kept: {why}"),
         });
-        (made.collect(), types)
+        made.collect()
     }
 }
 
@@ -70,13 +62,6 @@ impl KeptCode for Store {
         let name = self.symbols[func.0 as usize].clone();
         assert!(self.made.lock().unwrap().insert(name, code).is_none());
     }
-    fn debug_type(&self, key: u128) -> Option<&CodeType> {
-        self.types.get(&key)
-    }
-    fn made_type(&self, key: u128, ty: CodeType) {
-        ty.check().unwrap();
-        assert!(self.made_types.lock().unwrap().insert(key, ty).is_none());
-    }
 }
 
 pub(super) fn emit(program: &Program, target: &str, optimize: bool, store: &Store) -> Vec<u8> {
@@ -91,7 +76,7 @@ pub(super) fn emit(program: &Program, target: &str, optimize: bool, store: &Stor
 }
 
 /// [`emit`] in a debug build, where it may fail.
-fn try_emit(program: &Program, target: &str, store: &Store) -> Result<Vec<u8>, String> {
+pub(super) fn try_emit(program: &Program, target: &str, store: &Store) -> Result<Vec<u8>, String> {
     let opts = CodegenOptions {
         target: target.into(),
         optimize: false,
@@ -360,6 +345,24 @@ fn a_numbered_duplicate_is_not_kept() {
         .map(|(name, _)| name.as_str())
         .collect();
     assert_eq!(refused, ["answer$dup2", "main"]);
+}
+
+/// A variable of a type lowering made up, which has no name elsewhere, keeps its function from
+/// being kept.
+#[test]
+fn a_type_without_a_key_is_not_kept() {
+    let mut program = super::kept_lines::typed(0, 24);
+    program.debug_types[0].key = 0;
+    let store = Store::of(&program, BTreeMap::new());
+    emit(&program, "x86_64-unknown-linux-gnu", false, &store);
+    let made = store.made.into_inner().unwrap();
+    for (name, code) in made {
+        assert_eq!(
+            code.unwrap_err(),
+            "a variable's type is this program's alone",
+            "{name}"
+        );
+    }
 }
 
 /// Code that calls a function the program doesn't have is an error that names both.

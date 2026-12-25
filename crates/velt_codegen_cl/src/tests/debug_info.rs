@@ -204,6 +204,7 @@ fn objects_carry_line_tables() {
 fn fib_with_variables() -> Program {
     let mut program = located_fib();
     program.debug_types = vec![vir::DebugTy {
+        key: 0,
         name: "number".into(),
         kind: vir::DebugKind::Scalar(Ty::I64),
     }];
@@ -411,7 +412,7 @@ fn ranges_size(function: crate::debug_info::FunctionLines) -> usize {
     use crate::debug_info::{finished, unit, Types};
     use gimli::write::{Address, EndianVec, Sections};
     let program = fib_with_variables();
-    let types = Types::new(&program, false);
+    let types = Types::new(&program);
     let frame = Some(gimli::X86_64::RBP);
     let lines = finished(&function, &program.files, &types, frame);
     let mut unit = unit::Unit::of(&program);
@@ -420,8 +421,7 @@ fn ranges_size(function: crate::debug_info::FunctionLines) -> usize {
         size: function.size,
         func: FuncId(0),
     };
-    unit.place(described, &lines, &|key| types.describe(key))
-        .unwrap();
+    unit.place(described, &lines, &types).unwrap();
     let mut sections = Sections::new(EndianVec::new(gimli::LittleEndian));
     unit.write(&mut sections, &|_| Address::Constant(0x1000))
         .unwrap();

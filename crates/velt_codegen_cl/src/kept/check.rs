@@ -3,7 +3,7 @@
 
 use cranelift_codegen::binemit::Reloc;
 
-use super::{Code, CodeType, Target};
+use super::{Code, Target};
 use crate::debug_info::unit::check;
 
 impl Code {
@@ -74,17 +74,6 @@ impl Code {
             Target::Known(name) => (name.parse::<cranelift_codegen::ir::KnownSymbol>().map(drop))
                 .map_err(|()| format!("no linker symbol `{name}`")),
         }
-    }
-}
-
-impl CodeType {
-    /// [`Code::check`] of a type.
-    pub fn check(&self) -> Result<(), String> {
-        let open = |h: &super::Hole| matches!(h, super::Hole::Address(_) | super::Hole::File(_));
-        if self.entry.bytes.is_empty() || self.entry.holes.iter().any(|(_, h)| open(h)) {
-            return Err("a type of nothing or of code".into());
-        }
-        check(&self.entry, 0, self.types.len(), 0)
     }
 }
 

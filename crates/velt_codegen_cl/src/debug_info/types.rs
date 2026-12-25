@@ -18,174 +18,83 @@
 //!   `shared<T>`: a typedef of a pointer to `{ count, value }`;
 //! - anything else: its raw words.
 //!
-//! A type is a [`CodeType`]: finished bytes that name the types they refer to by key, so that a
-//! kept function's types and the program's are one where they are the same.
-
-use std::hash::{Hash, Hasher};
-use std::sync::{Mutex, OnceLock, PoisonError};
+//! A function names the types of its variables by [`TypeName`], which means the same in every
+//! program; what each is made of is the program's to say ([`Types::describe`]). So a kept
+//! function's variables show the types as they are now, and changing a class touches no function
+//! that only holds a pointer to one.
 
 use cranelift_codegen::gimli;
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::FxHashMap;
 use velt_vir::vir::{self, AggId, DebugField, DebugKind, DebugTyId, Ty};
 
 use super::bytes::{Bytes, Kind};
-use crate::kept::{CodeType, Hole};
+use crate::kept::{Hole, Placed, TypeName};
 
-/// What a key stands for in this program.
+/// A type of the unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Node {
-    /// A debug type; for a scalar or enum with the VIR type holding the value.
-    Debug(DebugTyId, Option<Ty>),
+pub(super) enum Node {
+    /// A debug type.
+    Named(TypeName),
     /// A raw VIR value.
     Raw(Ty),
 }
 
-/// The types of one program, asked from every thread that compiles its functions.
-pub(crate) struct Types<'p> {
-    program: &'p vir::Program,
-    /// Keys mean the same in every program: kept functions have them too.
-    lasting: bool,
-    prints: OnceLock<Vec<u128>>,
-    nodes: Mutex<FxHashMap<u128, Node>>,
+/// A type as finished bytes.
+pub(super) struct Description {
+    pub entry: Placed,
+    /// The types it refers to, by the number its holes have.
+    pub types: Vec<Node>,
 }
 
-/// How far below a type what it is made of still makes it another one ([`Types::prints`]).
-const DEPTH: usize = 12;
+/// The types of one program.
+pub(crate) struct Types<'p> {
+    program: &'p vir::Program,
+    by_key: FxHashMap<u128, DebugTyId>,
+}
 
 impl<'p> Types<'p> {
-    pub(crate) fn new(program: &'p vir::Program, lasting: bool) -> Self {
-        Types {
-            program,
-            lasting,
-            prints: OnceLock::new(),
-            nodes: Mutex::default(),
+    pub(crate) fn new(program: &'p vir::Program) -> Self {
+        let mut by_key = FxHashMap::default();
+        for i in 0..program.debug_types.len() as u32 {
+            by_key
+                .entry(key(program, DebugTyId(i)))
+                .or_insert(DebugTyId(i));
         }
+        Types { program, by_key }
     }
 
-    /// The key of a value of debug type `id`; `held` is the VIR type of the local or field
+    /// The name of a value of debug type `id`; `held` is the VIR type of the local or field
     /// holding it (the encoding of a scalar or enum, which optimizations may narrow), `None` for
     /// its natural one.
-    pub(super) fn key(&self, id: DebugTyId, held: Option<Ty>) -> u128 {
+    pub(super) fn name(&self, id: DebugTyId, held: Option<Ty>) -> TypeName {
         let held = match self.program.debug_ty(id).kind {
             DebugKind::Scalar(natural) => Some(held.unwrap_or(natural)),
             DebugKind::Enum { .. } => Some(held.unwrap_or(Ty::I64)),
             _ => None,
         };
-        self.key_of(Node::Debug(id, held))
+        let key = key(self.program, id);
+        TypeName { key, held }
     }
 
-    fn raw(&self, ty: Ty) -> u128 {
-        self.key_of(Node::Raw(ty))
+    fn named(&self, id: DebugTyId, held: Option<Ty>) -> Of {
+        Of::Type(Node::Named(self.name(id, held)))
     }
 
-    fn key_of(&self, node: Node) -> u128 {
-        let key = match (self.lasting, node) {
-            (false, _) => hash_twice(|h| node.hash(h)),
-            (true, Node::Debug(id, held)) => {
-                let print = self.prints().get(id.0 as usize).copied().unwrap_or(0);
-                hash_twice(|h| (print, held).hash(h))
-            }
-            (true, Node::Raw(ty)) => hash_twice(|h| {
-                1u8.hash(h);
-                self.hash_raw(ty, h);
-            }),
-        };
-        let mut nodes = self.nodes.lock().unwrap_or_else(PoisonError::into_inner);
-        nodes.entry(key).or_insert(node);
-        key
+    fn raw(&self, ty: Ty) -> Of {
+        Of::Type(Node::Raw(ty))
     }
 
-    /// Per debug type: its name and layout, and those of the types it is made of, [`DEPTH`] deep
-    /// (types contain themselves, and a class reaches most of a program's). Two that differ only
-    /// further down would be shown as one of them.
-    fn prints(&self) -> &[u128] {
-        self.prints.get_or_init(|| {
-            let types = &self.program.debug_types;
-            let mut prints = vec![0u128; types.len()];
-            for _ in 0..DEPTH {
-                let next = types.iter().map(|t| {
-                    hash_twice(|h| {
-                        t.name.hash(h);
-                        self.hash_kind(&t.kind, &prints, h);
-                    })
-                });
-                prints = next.collect();
-            }
-            prints
-        })
-    }
-
-    fn hash_kind(&self, kind: &DebugKind, prints: &[u128], h: &mut FxHasher) {
-        let print = |t: &DebugTyId| prints.get(t.0 as usize);
-        std::mem::discriminant(kind).hash(h);
-        let fields = |agg: &AggId, fields: &[DebugField], h: &mut FxHasher| {
-            self.hash_layout(*agg, h);
-            for f in fields {
-                (&f.name, f.index, print(&f.ty)).hash(h);
-            }
-        };
-        match kind {
-            DebugKind::Scalar(ty) | DebugKind::Opaque(ty) => self.hash_raw(*ty, h),
-            DebugKind::Str => {}
-            DebugKind::Array { elem } => print(elem).hash(h),
-            DebugKind::Struct { agg, fields: f }
-            | DebugKind::Class {
-                obj: agg,
-                fields: f,
-            } => fields(agg, f, h),
-            DebugKind::Enum { members } => members.hash(h),
-            DebugKind::Tagged { agg, variants } => {
-                self.hash_layout(*agg, h);
-                for v in variants {
-                    v.name.hash(h);
-                    fields(&v.view, &v.fields, h);
-                }
-            }
-            DebugKind::Option { inner, repr } => {
-                print(inner).hash(h);
-                self.hash_raw(*repr, h);
-            }
-            DebugKind::Shared { boxed, inner } => {
-                print(inner).hash(h);
-                self.hash_layout(*boxed, h);
-            }
-        }
-    }
-
-    /// An aggregate as its numbers' own program has it; nested ones by their layout only.
-    fn hash_layout(&self, agg: AggId, h: &mut FxHasher) {
-        let layout = self.program.agg(agg);
-        (layout.size, layout.fields.len()).hash(h);
-        for (ty, at) in &layout.fields {
-            at.hash(h);
-            match ty {
-                Ty::Agg(a) => self.program.agg(*a).size.hash(h),
-                scalar => scalar.hash(h),
-            }
-        }
-    }
-
-    fn hash_raw(&self, ty: Ty, h: &mut FxHasher) {
-        match ty {
-            Ty::Agg(a) => {
-                self.program.agg(a).name.hash(h);
-                self.hash_layout(a, h);
-            }
-            scalar => scalar.hash(h),
-        }
-    }
-
-    /// The type of `key`, if this program has it.
-    pub(crate) fn describe(&self, key: u128) -> Option<CodeType> {
-        let nodes = self.nodes.lock().unwrap_or_else(PoisonError::into_inner);
-        let node = *nodes.get(&key)?;
-        drop(nodes);
+    /// The type of `node`; `None`: the program has none of that name.
+    pub(super) fn describe(&self, node: Node) -> Option<Description> {
         let mut b = Entry::default();
         match node {
             Node::Raw(ty) => self.raw_type(&mut b, ty),
-            Node::Debug(id, held) => self.debug_type(&mut b, id, held),
+            Node::Named(name) => {
+                let id = *self.by_key.get(&name.key)?;
+                self.debug_type(&mut b, id, name.held);
+            }
         }
-        Some(CodeType {
+        Some(Description {
             entry: b.bytes.0,
             types: b.types,
         })
@@ -196,15 +105,13 @@ impl<'p> Types<'p> {
         let name = &t.name;
         match &t.kind {
             // A typedef carries the source name: debuggers show C base types by their C names.
-            DebugKind::Scalar(natural) => {
-                b.typedef(name, Of::Key(self.raw(held.unwrap_or(*natural))))
-            }
+            DebugKind::Scalar(natural) => b.typedef(name, self.raw(held.unwrap_or(*natural))),
             // Its three words, which the LLDB formatters decode.
             DebugKind::Str => {
                 b.structure(name, 24);
                 let w = self.raw(Ty::U64);
                 for (i, n) in ["w0", "w1", "w2"].into_iter().enumerate() {
-                    b.member(n, Of::Key(w), 8 * i as u32);
+                    b.member(n, w, 8 * i as u32);
                 }
                 b.bytes.end();
             }
@@ -212,11 +119,11 @@ impl<'p> Types<'p> {
                 b.structure(name, 24);
                 let data = b.member_later("data", 0);
                 let w = self.raw(Ty::U64);
-                b.member("len", Of::Key(w), 8);
-                b.member("cap", Of::Key(w), 16);
+                b.member("len", w, 8);
+                b.member("cap", w, 16);
                 b.bytes.end();
                 b.here(data);
-                b.pointer(Of::Key(self.key(*elem, None)));
+                b.pointer(self.named(*elem, None));
             }
             DebugKind::Struct { agg, fields } => {
                 b.structure(name, self.program.agg(*agg).size);
@@ -230,7 +137,7 @@ impl<'p> Types<'p> {
                 b.bytes.kind(Kind::Enumeration);
                 b.bytes.string(name);
                 b.bytes.uleb(repr.scalar_size().unwrap_or(8).into());
-                b.of(Of::Key(self.raw(repr)));
+                b.of(self.raw(repr));
                 for (n, v) in members {
                     b.bytes.kind(Kind::Enumerator);
                     b.bytes.string(n);
@@ -258,7 +165,7 @@ impl<'p> Types<'p> {
         b.structure(&format!("{name} object"), layout.size);
         // The object's fields are the described ones, after a vtable pointer if any.
         if layout.fields.len() == fields.len() + 1 {
-            b.member("$vtable", Of::Key(self.raw(Ty::Ptr)), 0);
+            b.member("$vtable", self.raw(Ty::Ptr), 0);
         }
         self.fields(b, obj, fields);
         b.bytes.end();
@@ -273,7 +180,7 @@ impl<'p> Types<'p> {
         let layout = self.program.agg(agg);
         b.structure(&format!("{name} $tagged"), layout.size);
         if let Some(&(tag, _)) = layout.fields.first() {
-            b.member("tag", Of::Key(self.raw(tag)), 0);
+            b.member("tag", self.raw(tag), 0);
         }
         let union = b.bytes.len();
         b.bytes.kind(Kind::Union);
@@ -307,12 +214,12 @@ impl<'p> Types<'p> {
                 b.here(s);
                 let layout = self.program.agg(a);
                 b.structure(&format!("{name} $option"), layout.size);
-                b.member("some", Of::Key(self.raw(Ty::Bool)), 0);
+                b.member("some", self.raw(Ty::Bool), 0);
                 self.value(b, layout, inner);
                 b.bytes.end();
             }
-            Ty::Bool => b.typedef(name, Of::Key(self.raw(Ty::Bool))),
-            _ => b.typedef(name, Of::Key(self.key(inner, Some(repr)))),
+            Ty::Bool => b.typedef(name, self.raw(Ty::Bool)),
+            _ => b.typedef(name, self.named(inner, Some(repr))),
         }
     }
 
@@ -331,7 +238,7 @@ impl<'p> Types<'p> {
         b.here(object);
         let layout = self.program.agg(boxed);
         b.structure(boxed_name, layout.size);
-        b.member("count", Of::Key(self.raw(Ty::U64)), 0);
+        b.member("count", self.raw(Ty::U64), 0);
         self.value(b, layout, inner);
         b.bytes.end();
     }
@@ -339,7 +246,7 @@ impl<'p> Types<'p> {
     /// The member `value` of a box of `inner`, its second field.
     fn value(&self, b: &mut Entry, layout: &vir::AggLayout, inner: DebugTyId) {
         if let Some(&(held, at)) = layout.fields.get(1) {
-            b.member("value", Of::Key(self.key(inner, Some(held))), at);
+            b.member("value", self.named(inner, Some(held)), at);
         }
     }
 
@@ -353,7 +260,7 @@ impl<'p> Types<'p> {
             }
             scalar => {
                 b.structure(name, scalar.scalar_size().unwrap_or(8));
-                b.member("w0", Of::Key(self.raw(scalar)), 0);
+                b.member("w0", self.raw(scalar), 0);
                 b.bytes.end();
             }
         }
@@ -364,7 +271,7 @@ impl<'p> Types<'p> {
         let layout = self.program.agg(agg);
         for f in fields {
             let (held, at) = layout.fields[f.index as usize];
-            b.member(&f.name, Of::Key(self.key(f.ty, Some(held))), at);
+            b.member(&f.name, self.named(f.ty, Some(held)), at);
         }
     }
 
@@ -373,7 +280,7 @@ impl<'p> Types<'p> {
         let layout = self.program.agg(agg);
         b.structure(name, layout.size);
         for (i, &(ty, at)) in layout.fields.iter().enumerate() {
-            b.member(&format!("w{i}"), Of::Key(self.raw(ty)), at);
+            b.member(&format!("w{i}"), self.raw(ty), at);
         }
         b.bytes.end();
     }
@@ -399,15 +306,19 @@ impl<'p> Types<'p> {
     }
 }
 
-/// 128 bits of what `f` hashes.
-fn hash_twice(f: impl Fn(&mut FxHasher)) -> u128 {
-    let one = |seed: u64| {
-        let mut h = FxHasher::default();
-        seed.hash(&mut h);
-        f(&mut h);
-        h.finish()
-    };
-    u128::from(one(0x5eed)) << 64 | u128::from(one(0xfeed_beef))
+/// What names debug type `id`: its key, or for one without its number, which no key is as small as.
+fn key(program: &vir::Program, id: DebugTyId) -> u128 {
+    match program.debug_ty(id).key {
+        0 => id.0.into(),
+        key => key,
+    }
+}
+
+impl TypeName {
+    /// Whether it means the same type in every program.
+    pub(crate) fn lasts(&self) -> bool {
+        self.key > u128::from(u32::MAX)
+    }
 }
 
 /// The type an attribute names.
@@ -415,7 +326,7 @@ fn hash_twice(f: impl Fn(&mut FxHasher)) -> u128 {
 enum Of {
     /// This offset in the same bytes.
     Own(u32),
-    Key(u128),
+    Type(Node),
 }
 
 /// A reference to an entry that comes later in the same bytes: the hole's number.
@@ -425,14 +336,14 @@ struct Later(usize);
 #[derive(Default)]
 struct Entry {
     bytes: Bytes,
-    types: Vec<u128>,
+    types: Vec<Node>,
 }
 
 impl Entry {
     fn of(&mut self, of: Of) {
         let hole = match of {
             Of::Own(at) => Hole::Own(at),
-            Of::Key(key) => Hole::Type(number(&mut self.types, key)),
+            Of::Type(node) => Hole::Type(number(&mut self.types, node)),
         };
         self.bytes.hole(hole);
     }
@@ -492,11 +403,11 @@ impl Entry {
     }
 }
 
-/// The number of `key` in `types`, added if it is new.
-pub(super) fn number(types: &mut Vec<u128>, key: u128) -> u32 {
-    let known = types.iter().position(|t| *t == key);
+/// The number of `ty` in `types`, added if it is new.
+pub(super) fn number<T: PartialEq>(types: &mut Vec<T>, ty: T) -> u32 {
+    let known = types.iter().position(|t| *t == ty);
     known.unwrap_or_else(|| {
-        types.push(key);
+        types.push(ty);
         types.len() - 1
     }) as u32
 }

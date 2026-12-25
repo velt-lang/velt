@@ -8,7 +8,7 @@ use cranelift_codegen::gimli;
 use object::{Object, ObjectSection, ObjectSymbol};
 use velt_vir::vir::*;
 
-use super::kept::{emit, Store};
+use super::kept::{emit, try_emit, Store};
 use super::objects::TARGETS;
 
 type Slice<'a> = gimli::EndianSlice<'a, gimli::LittleEndian>;
@@ -265,7 +265,7 @@ fn kept_lines_say_what_a_fresh_build_says() {
 /// `main` with a parameter or variable of each kind of debug type, some in blocks of their own; `pad`
 /// types nothing uses come first, so that every number is another one. `at`: where the class's
 /// second field is.
-fn typed(pad: u32, at: u32) -> Program {
+pub(super) fn typed(pad: u32, at: u32) -> Program {
     let mut program = super::debug_info::located_fib();
     let base = pad;
     let agg = |program: &mut Program, name: &str, size, fields: &[(Ty, u32)]| {
@@ -373,6 +373,7 @@ fn typed(pad: u32, at: u32) -> Program {
     ];
     for i in 0..pad {
         program.debug_types.push(DebugTy {
+            key: (1 << 64) + u128::from(i),
             name: format!("nothing{i}"),
             kind: DebugKind::Scalar(Ty::I32),
         });
@@ -381,6 +382,7 @@ fn typed(pad: u32, at: u32) -> Program {
     program
         .debug_types
         .extend(kinds.map(|(name, kind)| DebugTy {
+            key: velt_vir::fingerprint::fingerprint(name),
             name: name.into(),
             kind,
         }));
@@ -424,8 +426,9 @@ fn typed(pad: u32, at: u32) -> Program {
 }
 
 /// A kept function's variables, their blocks and types are a fresh build's: in the same program, in
-/// one that numbers everything otherwise and has no type of its own, and beside compiled functions,
-/// with which it shares them. A type laid out anew is described as it is now.
+/// one that numbers everything otherwise, and beside compiled functions, with which it shares
+/// them. A type laid out anew is described as it is now, and one the program doesn't describe is
+/// an error.
 #[test]
 fn kept_variables_are_described_as_in_a_fresh_build() {
     for (target, ..) in TARGETS {
@@ -444,24 +447,14 @@ fn kept_variables_are_described_as_in_a_fresh_build() {
             assert!(main.contains(part), "{target}: no {part} in {main}");
         }
         assert!(main.contains("<"), "{target}: a type of itself: {main}");
-        let (kept, types) = first.made_with_types();
+        let kept = first.made();
         for compiled in [None, Some("velt_main")] {
-            let mut other = typed(3, 24);
+            let other = typed(3, 24);
             let mut kept = kept.clone();
-            match compiled {
-                None => {
-                    other.debug_types.clear();
-                    other
-                        .funcs
-                        .iter_mut()
-                        .for_each(|f| f.locals.truncate(f.params.len()));
-                    (other.funcs.iter_mut().flat_map(|f| &mut f.locals))
-                        .for_each(|l| l.debug = None);
-                }
-                Some(name) => drop(kept.remove(name)),
+            if let Some(name) = compiled {
+                kept.remove(name);
             }
-            let mut store = Store::of(&other, kept);
-            store.types = types.clone();
+            let store = Store::of(&other, kept);
             let again = emit(&other, target, false, &store);
             assert_eq!(want, view(&again), "{target}, compiled: {compiled:?}");
             let size = |object: &[u8]| {
@@ -481,6 +474,18 @@ fn kept_variables_are_described_as_in_a_fresh_build() {
             false,
             &Store::of(&moved, BTreeMap::new()),
         ));
-        assert_ne!(want.variables, fresh.variables);
+        let again = view(&emit(
+            &moved,
+            target,
+            false,
+            &Store::of(&moved, kept.clone()),
+        ));
+        assert_eq!(fresh.variables, again.variables, "{target}");
+        assert_ne!(want.variables, again.variables, "{target}");
+
+        let mut other = typed(0, 24);
+        other.debug_types.clear();
+        let e = try_emit(&other, target, &Store::of(&other, kept)).unwrap_err();
+        assert!(e.contains("doesn't describe a kept variable's type"), "{e}");
     }
 }
