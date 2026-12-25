@@ -16,7 +16,7 @@ use crate::ctx::Ctx;
 use crate::defs::FnKind;
 use crate::hir::{Def, DefId, Expr, PassMode};
 
-use super::patch::{call_reads, modes_of};
+use super::patch::{call_reads, getter_read, modes_of};
 
 /// The std functions raised so far for what they call.
 #[derive(Default)]
@@ -25,8 +25,9 @@ pub(super) struct StdCallers {
     seen: FxHashMap<DefId, Vec<PassMode>>,
     /// The same of its interfaces' slots, as `units::raised` keeps them.
     slots: FxHashMap<(DefId, u32), (bool, Vec<PassMode>)>,
-    /// Per function or interface: the std functions that call it, found when first asked for.
-    callers: Option<FxHashMap<DefId, Vec<DefId>>>,
+    /// The program's implementations of std's interfaces, by the function that reads a field: the
+    /// std functions that read it, found when first asked for ([`Calls::fields`]).
+    added: Option<FxHashMap<DefId, Vec<DefId>>>,
 }
 
 impl StdCallers {
@@ -41,13 +42,16 @@ impl StdCallers {
         if work.is_empty() {
             return out;
         }
-        if self.callers.is_none() {
-            self.callers = Some(callers_in_std(cx));
+        if self.added.is_none() {
+            crate::body::lazy_std::prepare_walk(cx);
+            let added = added(cx);
+            if crate::body::lazy_std::kept_check() {
+                check_kept(cx, &added);
+            }
+            self.added = Some(added);
         }
         while let Some(d) = work.pop() {
-            let callers = (self.callers.iter())
-                .flat_map(|c| c.get(&d).into_iter().flatten().copied())
-                .collect::<Vec<_>>();
+            let callers = callers_in_std(cx, self.added.as_ref(), d);
             for c in callers {
                 cx.unit_sums.raised.callers.insert(c);
                 let Some(modes) = grown(cx, c) else {
@@ -95,19 +99,95 @@ pub(super) fn called_by(cx: &Ctx, d: DefId) -> Vec<DefId> {
     out
 }
 
-/// By what they call: std's functions that the program has.
-fn callers_in_std(cx: &mut Ctx) -> FxHashMap<DefId, Vec<DefId>> {
-    crate::body::lazy_std::prepare_walk(cx);
-    let mut out: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    for c in cx.std_code() {
-        if cx.of_unit(c) {
+/// What the calls of a finished unit's functions read, kept with the unit.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Calls {
+    /// By function or interface: the unit's functions that call it.
+    callers: FxHashMap<DefId, Vec<DefId>>,
+    /// By interface: the slots its fields are read through, each with the function that does.
+    fields: FxHashMap<DefId, Vec<(u32, DefId)>>,
+}
+
+/// [`Calls`] of the unit `cx` is.
+pub(crate) fn of_unit(cx: &Ctx) -> Calls {
+    let mut out = Calls::default();
+    for &c in &cx.fn_defs {
+        if cx.fn_info(c).state != crate::defs::BodyState::Done {
             continue;
         }
         for d in called_by(cx, c) {
-            out.entry(d).or_default().push(c);
+            out.callers.entry(d).or_default().push(c);
+        }
+        if let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] {
+            crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+                if let Some((d, slot)) = getter_read(cx, e) {
+                    let fields = out.fields.entry(d).or_default();
+                    if fields.last() != Some(&(slot, c)) {
+                        fields.push((slot, c));
+                    }
+                }
+            });
         }
     }
     out
+}
+
+/// [`StdCallers::added`].
+fn added(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
+    let mut out: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    let fields = &cx.unit_sums.calls.get().fields;
+    for i in cx.impls.iter().skip(cx.unit_sums.impls as usize) {
+        for &(slot, c) in fields.get(&i.iface).into_iter().flatten() {
+            if let Some(&m) = i.methods.get(slot as usize) {
+                out.entry(m).or_default().push(c);
+            }
+        }
+    }
+    out
+}
+
+/// The std functions that call `d`: of those the program has, as std's unit has them.
+fn callers_in_std(cx: &Ctx, added: Option<&FxHashMap<DefId, Vec<DefId>>>, d: DefId) -> Vec<DefId> {
+    let mut out: Vec<DefId> = (cx.unit_sums.calls.get().callers.get(&d).into_iter())
+        .chain(added.and_then(|a| a.get(&d)))
+        .flatten()
+        .copied()
+        .filter(|&c| crate::body::lazy_std::walks(cx, c) && !cx.of_unit(c))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// `VELT_UNITS_KEPT_CHECK`: [`callers_in_std`] are those reading std's bodies finds.
+fn check_kept(cx: &Ctx, added: &FxHashMap<DefId, Vec<DefId>>) {
+    let mut found: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for c in cx.std_code() {
+        if !cx.of_unit(c) {
+            for d in called_by(cx, c) {
+                found.entry(d).or_default().push(c);
+            }
+        }
+    }
+    let kept = cx.unit_sums.calls.get().callers.keys();
+    let all: FxHashSet<DefId> = kept
+        .chain(added.keys())
+        .chain(found.keys())
+        .copied()
+        .collect();
+    for d in all {
+        let mut read = found.remove(&d).unwrap_or_default();
+        read.sort_unstable();
+        let kept = callers_in_std(cx, Some(added), d);
+        assert_eq!(
+            kept, read,
+            "ICE: std's unit keeps other callers of {d:?} than its bodies have"
+        );
+    }
+}
+
+crate::units::codec::structs! {
+    Calls { callers, fields }
 }
 
 /// Once the freeze lifts (`units::raised::apply`): the calls in the body of `d`, which calls

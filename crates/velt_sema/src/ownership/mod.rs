@@ -67,4 +67,5 @@ pub(crate) use locked::{
 pub(crate) use many::{check_closure as check_copied_closure, check_many_threads, Copied};
 pub(crate) use shares::soften_moves;
 pub(crate) use soft::clone_reused;
+pub(crate) use std_callers::{of_unit as std_calls_of_unit, Calls as StdCalls};
 pub(crate) use validate::validate_moves;
