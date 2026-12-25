@@ -86,7 +86,10 @@ pub(crate) fn run(cx: &mut Ctx) {
     // The instances whose types each module's code names, read once.
     let mut named: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
     let mut builder = model::Builder::new();
-    crate::type_level::instances::reach_spreads(cx);
+    // Only the models read what it finds, before `analyze_after_phase` asks the same.
+    if !demand::none(cx) {
+        crate::type_level::instances::reach_spreads(cx);
+    }
     // The demand and its keys, computed again only once checked code may have added to them:
     // the modules generated for a demand are demanded by it.
     let mut known: Option<(Vec<demand::Instance>, Vec<Key>)> = None;
