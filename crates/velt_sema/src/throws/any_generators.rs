@@ -79,6 +79,21 @@ impl Ctx<'_> {
         }
     }
 
+    /// Is each generator of type `from` one of type `to`, which takes `any`'s errors: of the same
+    /// class and values, given and taken (velt_vir `async_fn/gen_error.rs`)?
+    pub(crate) fn one_generator(&mut self, from: TyId, to: TyId) -> bool {
+        let (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) =
+            (self.ty.kind(from).clone(), self.ty.kind(to).clone())
+        else {
+            return false;
+        };
+        d == e
+            && self.any_generator_casts
+            && self.is_generator_class(d)
+            && ys.get(1).copied() == self.any_type()
+            && (xs.iter().zip(&ys).enumerate()).all(|(i, (x, y))| i == 1 || self.one_type(*x, *y))
+    }
+
     fn is_generator_type(&self, t: TyId) -> bool {
         matches!(self.ty.kind(t), TyKind::Adt(d, _) if self.is_generator_class(*d))
     }

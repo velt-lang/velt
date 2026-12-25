@@ -93,7 +93,7 @@ impl Ctx<'_> {
 
     /// May an object of type `from` be one of object type `to`: has it each field that isn't
     /// optional?
-    fn may_be(&self, from: TyId, to: TyId) -> bool {
+    pub(crate) fn may_be(&self, from: TyId, to: TyId) -> bool {
         match self.ty.kind(to) {
             TyKind::Adt(d, _) => (self.adt(*d)).is_some_and(|a| {
                 (a.fields.iter()).all(|f| f.optional || self.has_field(from, &f.name))

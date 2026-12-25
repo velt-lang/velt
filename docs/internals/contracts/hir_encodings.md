@@ -2452,7 +2452,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
-  slot, every conversion to a proxiable type makes a view instead (typed proxies).
+  slot, every conversion to a proxiable type makes a view instead (typed proxies). At a type of
+  `uncopied` an object that becomes no view is not copied either: the conversion fails, as a write
+  to the copy would be lost.
 - `Program::any_fn_views` (additive, #1935) lists functions `(f: any) => F` (one `Owned`
   parameter), one per function type `F`, their result type, with no other function of that
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`

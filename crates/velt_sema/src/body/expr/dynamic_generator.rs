@@ -107,14 +107,24 @@ impl Ctx<'_> {
         self.any_generator_casts = true;
         self.seed_any_generators(exp, &gens, cast);
         let own = self.ty.core(exp).unwrap_or(exp);
+        let mut held = false;
         for g in gens {
             // In a member of an object type, one whose errors are taken: no object held as `any`
             // has that type, so it is built from the members of the one held, which lowering reads
             // by name (velt_vir `any_object_fill.rs`).
             if g != own && self.generator_takes_errors(g) {
                 self.note_dyn_members(body);
+                held = true;
             }
             self.note_fn_views_in(g, module, span);
+        }
+        if held {
+            for t in self.objects_in(exp) {
+                let holders = &mut self.object_impls.views.generator_holders;
+                if !holders.contains(&t) {
+                    holders.push(t);
+                }
+            }
         }
     }
 }

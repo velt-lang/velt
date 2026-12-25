@@ -160,6 +160,14 @@ impl Ctx<'_> {
         self.converted_in(t, Parts::Promises)
     }
 
+    /// The object types a value of type `t` holds one of when it is converted from `any`: `t`
+    /// itself, and those among its members.
+    pub(super) fn objects_in(&mut self, t: TyId) -> Vec<TyId> {
+        let mut out = self.converted_in(t, Parts::Objects);
+        out.retain(|t| self.view_object(*t));
+        out
+    }
+
     /// The types among `t` and its members that `parts` asks for.
     fn converted_in(&mut self, t: TyId, parts: Parts) -> Vec<TyId> {
         let promises = parts == Parts::Promises;
@@ -202,6 +210,7 @@ impl Ctx<'_> {
                 }
                 TyKind::Adt(d, args) => match &self.info[d.0 as usize] {
                     DefInfo::Adt(a) if a.kind != AdtKind::Class => {
+                        out.extend((parts == Parts::Objects).then_some(t));
                         // Not a constructor type's (`new () => T`): a class is no function that is
                         // called through `any`, and its own fields aren't read by a name.
                         let fields: Vec<TyId> = (a.fields.iter())
@@ -243,6 +252,8 @@ enum Parts {
     /// Functions, and generators.
     Generators,
     Promises,
+    /// Object types, with what they hold.
+    Objects,
 }
 
 /// The function types of the program the conversion functions are made by.

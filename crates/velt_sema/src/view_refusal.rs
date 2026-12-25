@@ -12,6 +12,8 @@
 //!   `x: T`);
 //! - of literals of the type of the object's (`"a" | "b"` for a `string`), or an array of them
 //!   for its array, which no write names;
+//! - of a generator type for a generator of the same values, whatever it throws: the generator
+//!   itself, as in a cast of one (`throws/any_generators.rs`);
 //! - an optional field the object lacks, which no write names (at least one isn't);
 //! - of a type that holds the object's among others, where a copy could be told from the object
 //!   (view_refusal/wide.rs).
@@ -380,8 +382,9 @@ impl Ctx<'_> {
             (false, true) if wo && !ho && self.undefined_option(want) => true,
             _ => return None,
         };
-        // Each value of the view's type is one of the object's: `"a" | "b"` of a `string`.
-        if self.holds_literals_of(h, w) {
+        // Each value of the view's type is one of the object's: `"a" | "b"` of a `string`. So is a
+        // generator, whatever it throws.
+        if self.holds_literals_of(h, w) || self.one_generator(h, w) {
             return Some(match self.view_writes(have) {
                 true => Fit::Checked(None),
                 false => Fit::Read,

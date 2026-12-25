@@ -316,7 +316,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         c
     };
     // Which writes there are decides which objects may be views (`Ctx::views_changed`).
-    if cx.object_impls.views.asked() {
+    let views = &cx.object_impls.views;
+    if views.asked() || !views.generator_holders.is_empty() {
         let std: FxHashSet<_> = (cx.modules.iter().filter(|m| m.is_std))
             .map(|m| m.file)
             .collect();
@@ -325,6 +326,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             .map(|w| (w.ty, w.name.clone(), w.dynamic || w.view))
             .collect();
         cx.note_looked(&seen);
+        cx.note_uncopied();
         if !cx.object_impls.views.elements.is_empty() {
             cx.object_impls.views.element_writes = crate::element_flow::element_writes(cx, &writes);
         }
