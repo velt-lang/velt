@@ -1,0 +1,131 @@
+//! Answers that turn out wrong within a pass (`lower_program`).
+//!
+//! A pass starts with what the one before found. Some of it are answers that choose what a
+//! function's code is: whether code of std that notes its use is reached (`Cx::std_used`), whether
+//! a method is called by a name through `any`, whether a record type has shapes. A function that
+//! got a "no" and would get a "yes" by the end of the same pass leaves out code, and with it what
+//! that code shares, which the next pass would find and take a pass more for: the constructor of
+//! `Error` keeps its options only where some code reads a `cause`, which is lowered later.
+//!
+//! So a pass that is not the last keeps which functions got such a "no" ([`Late`]), and lowers
+//! these again once it knows better ([`Cx::again_late`]), for their facts alone. Nothing depends on
+//! it being complete: the last pass is still the one that finds nothing new.
+
+use std::cell::RefCell;
+
+use velt_sema::hir::TyId;
+
+use super::boxing::Boxing;
+use super::{Cx, Work};
+use crate::vir::FuncId;
+
+/// How often a pass goes over its late answers: what the functions lowered again reach may bring
+/// another one. What is left after that takes a pass, as before.
+const TIMES: usize = 4;
+
+/// A question answered with "no".
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum No {
+    /// Is it called by this name through `any`, or, with U+0001 in front, used in std?
+    Name(String),
+    /// Has this record type shapes, or is it the class that holds one?
+    Shaped(TyId),
+}
+
+/// Who got a "no" in this pass.
+#[derive(Default)]
+pub(super) struct Late {
+    /// Whether the pass keeps them: one that may be followed by another.
+    pub on: bool,
+    /// Those of the function being built.
+    noes: RefCell<Vec<No>>,
+    askers: Vec<(FuncId, Work, Vec<No>)>,
+    /// The functions lowered again (`VELT_LOWER_PROFILE`).
+    pub again: usize,
+}
+
+impl Late {
+    /// The question `no` was answered with "no".
+    pub(super) fn note(&self, no: impl FnOnce() -> No) {
+        if self.on {
+            let (mut noes, no) = (self.noes.borrow_mut(), no());
+            if !noes.contains(&no) {
+                noes.push(no);
+            }
+        }
+    }
+
+    /// A function's build starts; gives what [`Late::leave`] takes.
+    pub(super) fn enter(&self) -> Vec<No> {
+        self.noes.take()
+    }
+
+    /// The build of `f` for `work`, started with `outer`, is done.
+    pub(super) fn leave(&mut self, f: FuncId, work: &Work, outer: Vec<No>) {
+        let noes = self.noes.replace(outer);
+        if !noes.is_empty() {
+            self.askers.push((f, work.clone(), noes));
+        }
+    }
+}
+
+/// Is `work` a poll function? Its state is part of what builds it: left to the next pass.
+fn polls(work: &Work) -> bool {
+    match work {
+        Work::Checked(w)
+        | Work::Read(w)
+        | Work::ReadOwn(w)
+        | Work::ByMode(w)
+        | Work::Deferred(w) => polls(w),
+        w => matches!(w, Work::Poll(..) | Work::ValuePoll(..)),
+    }
+}
+
+impl Cx<'_> {
+    /// Is the answer to `no` "yes" by now?
+    fn is_yes(&mut self, no: &No) -> bool {
+        match no {
+            No::Name(n) if n.starts_with('\u{1}') => self.boxing.any_call_keys.contains(n),
+            No::Name(n) => self.any_called(n),
+            No::Shaped(t) => self.record_shaped(*t) || self.is_record_shaped(*t),
+        }
+    }
+
+    /// Lowers the functions again that got a "no" which is a "yes" in `next`, what the pass
+    /// closed with, and gives what it closes with then.
+    pub(super) fn again_late(&mut self, mut next: Boxing) -> Boxing {
+        let started = self.boxing.clone();
+        for _ in 0..TIMES {
+            // These answers alone: how values are held stays as it was for the whole pass, which
+            // its layouts are made for.
+            (self.boxing.any_call_keys).clone_from(&next.any_call_keys);
+            (self.boxing.record_shaped).clone_from(&next.record_shaped);
+            self.boxing.cycles.clone_from(&next.cycles);
+            let mut stale = vec![];
+            self.late.on = false;
+            for (f, work, noes) in std::mem::take(&mut self.late.askers) {
+                // Nor a body shared by shape, whose types are told apart by this pass's answers.
+                let left = polls(&work) || self.shapes.insts.contains_key(&f);
+                match !left && noes.iter().any(|no| self.is_yes(no)) {
+                    true => stale.push((f, work)),
+                    false => self.late.askers.push((f, work, noes)),
+                }
+            }
+            self.late.on = true;
+            if stale.is_empty() {
+                break;
+            }
+            self.late.again += stale.len();
+            for (f, work) in stale {
+                self.funcs[f.0 as usize] = None;
+                self.build_now(f, &work);
+            }
+            self.drain(true);
+            self.build_iface_glues();
+            self.build_fn_tables();
+            next = self.close_boxing();
+        }
+        self.boxing = started;
+        next
+    }
+}
