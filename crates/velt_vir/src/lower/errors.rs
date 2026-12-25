@@ -135,6 +135,23 @@ impl FnLower<'_, '_> {
         self.exit_uncaught();
     }
 
+    /// `uncaught(e)` (`Intrinsic::Uncaught`): [`Self::uncaught_error`] of `e`, by the glue of its
+    /// type, and nothing after it.
+    pub(super) fn uncaught_value(&mut self, e: &hir::Expr) -> Operand {
+        let v = self.consume(e);
+        if self.dead() {
+            return unit();
+        }
+        let t = self.sub(e.ty);
+        let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
+        self.uncaught_error(v, t);
+        self.uncaught_glue = via;
+        if !self.dead() {
+            self.terminate(vir::Terminator::Unreachable);
+        }
+        unit()
+    }
+
     /// Write `Err(err)` through the out-pointer (`ret_ty` is the declared or implied Result), an
     /// error of type `ty`: where it is now.
     fn write_err(&mut self, err: Operand, ty: TyId) -> Carried {

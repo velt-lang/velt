@@ -14,6 +14,8 @@ mod zig_env;
 
 #[path = "c_headers/fn_pointers.rs"]
 mod fn_pointers;
+#[path = "c_headers/tests_aside.rs"]
+mod tests_aside;
 
 /// A package `bind` (manifest fields `native` after its version; `lib`, its source; `files`,
 /// more files) and a program `app` that depends on it and allows its native code.

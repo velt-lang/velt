@@ -7,8 +7,9 @@
 //!   goes to the enclosing code (or is inferred into the function's `throws`), and when the
 //!   block is left by an error, one the hook throws too leaves as a `SuppressedError` holding
 //!   both (`dispose_after`). A value something else still holds keeps its hook for its last
-//!   drop (the drop glue, where an error is uncaught), as before. In a generator, whose
-//!   `finally` cannot throw, the hook stays the drop glue's.
+//!   drop (the drop glue, where an error is uncaught), as before. So does one of a generator that
+//!   is closed or dropped at a `yield`, where an error has nowhere to go; everywhere else a
+//!   generator disposes as a function does (`generators.rs` `unless_stopped`).
 //! - `await using x = e;` with `[Symbol.asyncDispose]()` is desugared the same way: the rest of
 //!   the block becomes the body of a `try` whose `finally` awaits `x[Symbol.asyncDispose]()`
 //!   (skipped when `x` is `null`), with the same `SuppressedError` when the body threw. The
@@ -79,15 +80,15 @@ impl FnCx<'_, '_> {
     }
 
     /// Is a `using` value of type `ty` disposed by calling its `[Symbol.dispose]()` (`sync_using`):
-    /// a class object (or `null`) with the hook, outside a generator, whose `finally` cannot throw
-    /// (`generators.rs`); there the drop glue runs the hook at the end of the block.
+    /// a class object (or `null`) with the hook? The drop glue runs any other's at the end of the
+    /// block.
     fn disposes_by_method(&mut self, ty: TyId, is_await: bool) -> bool {
         let inner = self.cx.ty.core(ty).unwrap_or(ty);
         let class = match self.cx.ty.kind(inner) {
             TyKind::Adt(d, _) => self.is_class_def(*d),
             _ => false,
         };
-        class && self.f.yield_ty.is_none() && self.disposal_of(ty, is_await) == Some(Disposal::Sync)
+        class && self.disposal_of(ty, is_await) == Some(Disposal::Sync)
     }
 
     /// `using` or `await using` declaration `v` followed by the rest of its block (`rest`).
@@ -127,6 +128,7 @@ impl FnCx<'_, '_> {
             return self.stmts_into(rest, out);
         }
         self.f.using_disposes.push((v.span, local));
+        self.f.using_finallies.push(span);
         let nullable = self.cx.ty.opt_payload(ty).is_some();
         let cleanup = || dispose_stmt(name, nullable, false, v.span);
         self.dispose_after(rest, cleanup, span, out);
@@ -167,6 +169,7 @@ impl FnCx<'_, '_> {
                 return self.stmts_into(rest, out);
             }
             self.f.using_disposes.push((v.span, local));
+            self.f.using_finallies.push(span);
             let cleanup = || dispose_stmt(name, nullable, false, v.span);
             return self.dispose_after(rest, cleanup, span, out);
         }

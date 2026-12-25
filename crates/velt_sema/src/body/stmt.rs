@@ -324,6 +324,7 @@ impl FnCx<'_, '_> {
         });
         self.restore_marks(unmarked);
         self.exit_guards(guards);
+        let c = self.tested_guard(cond, c, &t);
         then_facts.iter().for_each(|f| self.narrow(f));
         let after_then = self.narrow_state();
         self.restore_narrowing(&before);

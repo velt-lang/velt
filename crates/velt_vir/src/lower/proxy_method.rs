@@ -28,37 +28,45 @@ use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cfunc, cint, Cx, FnLower, Glue, ScopeKind, ThunkKind, Work};
 use crate::vir::{
-    BinOp, Callee, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
+    self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
 
 impl Cx<'_> {
-    /// The function type of the method `def<targs>` read as a value (its parameters after
-    /// `this`), or `None` when no such value is made (generic, a generator). Of one that throws
-    /// too: the value only tells which method it is, and its code never calls it (module docs).
+    /// The function type of the method `def<targs>` read as a value, or `None` when no such value is
+    /// made (generic, a generator). The value only tells which method it is, and its code never calls it
+    /// (module docs), so it doesn't have the method's own type: that one's parameters and result would
+    /// all get the glue of what an `any` holds, for every method of every class an `any` may reach.
+    /// It is `() => void` for all.
     pub(super) fn method_value_ty(&mut self, def: DefId, targs: &[TyId]) -> Option<TyId> {
         let f = self.fn_def(def);
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
             return None;
         }
         let (ret, _) = self.call_sig(f);
-        let params: Vec<TyId> = f.params[1..]
-            .iter()
-            .map(|p| p.ty)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|t| self.subst(t, targs))
-            .collect();
         let ret = self.subst(ret, targs);
         if !self.any_boxable(ret) {
             return None;
         }
-        let throws = self.intern(TyKind::Never);
+        let (ret, throws) = (self.intern(TyKind::Unit), self.intern(TyKind::Never));
         Some(self.intern(TyKind::FnPtr {
-            params,
+            params: vec![],
             ret,
             throws,
             rest: false,
         }))
+    }
+
+    /// The code of a method read as a value (`ThunkKind::Unbound`), of the type every one has
+    /// ([`Self::method_value_ty`]): one of its own for each method, as its address tells which it is.
+    /// It stops, as there is no `this`, and takes its env only: a call has none of the method's arguments.
+    pub(super) fn unbound_thunk(&mut self, def: DefId, targs: &[TyId]) -> vir::Function {
+        let name = self.fn_def(def).name.clone();
+        let mut lw = FnLower::bare(self, targs.to_vec());
+        lw.new_local(Ty::Ptr, Some("env".into()));
+        let sym = format!("_Gthunk_unbound_{}", lw.cx.instance_symbol(&name, targs));
+        lw.panic_msg("TypeError: calling a method read as a value is not supported yet (#823)");
+        lw.terminate(Terminator::Unreachable);
+        lw.finish(sym, vec![Ty::Ptr], Ty::Unit)
     }
 
     /// The method instances a virtual call at `slot` on a value of class `cls` may run: the
@@ -206,7 +214,7 @@ impl FnLower<'_, '_> {
     /// Before the text of the object `obj` of class `ty` from its `toString()` or `valueOf()`, `def`:
     /// the `get` trap's read of the method when `obj` is a proxy (of a proxy typed as a base class,
     /// whose own type has no such method, #6073).
-    pub(super) fn proxy_text_get(&mut self, obj: crate::vir::Local, def: DefId, ty: TyId) {
+    pub(super) fn proxy_text_get(&mut self, obj: vir::Local, def: DefId, ty: TyId) {
         if !self.cx.proxiable(ty) || self.cx.fn_def(def).self_ty.is_none() {
             return;
         }

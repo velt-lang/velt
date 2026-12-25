@@ -204,6 +204,8 @@ export struct GpuBlock {
   size: i64;
   /** What stands between the braces of the block's struct: a line for each member. */
   members: string;
+  /** Writes `value`, that of the parameter `fields[k]`, to its place in `bytes`. */
+  write<T>(bytes: u8[], k: u32, value: T): void;
 }
 ```
 
@@ -373,7 +375,8 @@ which order its turns ran. These are errors, each at its line with what to write
   be split, see below), or of `i` itself;
 - `break` and `return` in it. Loops inside it have theirs;
 - a statement before the loop that isn't a declaration, a second loop beside it, and anything after
-  it. What is declared before it, each run works out for itself;
+  it. What is declared before it, each run works out for itself, so it may write to no array, also not
+  in a function it calls;
 - a loop that doesn't count from 0, by one, to an array's length or a parameter: `i < y.length`,
   `i < n`, or a `const` made of either.
 
@@ -406,6 +409,38 @@ or a plain `=` beside them, each of which shows the order; and `f32`, whose sums
 error suggests whole numbers, `(x * 1024.0) as i32`. With an `@index` the same arrays are atomic, as two
 runs that added to one element would lose one of the two; where the uses don't fit, the function
 stays as it is written, since its author numbers the runs.
+
+**Taking a place.** The value of `counts[k]++` depends on the order of the runs, so it is an error.
+`atomicAdd(xs, i, by)` says by its name that it does: it adds to an element of a `u32[]` and gives the
+number before, as WGSL's function of that name. With `by` 1 no two runs get the same, so each has a place
+in a list of its own:
+
+```ts
+@gpu
+function spawn(born: u32[], out: Particle[], seeds: readonly Seed[]): void {
+  for (let i = 0; i < seeds.length; i++) {
+    const slot = atomicAdd(born, 0, 1);
+    if (slot < out.length) {
+      out[slot] = start(seeds[i]);
+    }
+  }
+}
+```
+
+On the processor the runs come one after another, and it is a plain addition. The list there has the
+same elements in the order of the runs; on the graphics card the order is open. That is the one thing a
+marked function may do whose result differs from that without the mark.
+
+- The array is an atomic one, as for `+=`, and only added to. Anything else done with it is an error, with
+  an `@index` too, as WGSL has no plain use of an atomic number.
+- In a split loop `out[slot]` is the turn's own element where that can be seen: `slot` is a `const`, `by`
+  is 1 and the element of `born` a constant, both written out, only such calls change that element, and
+  `out` is used at places from it only. The error names what is missing. `slot` may be passed to a helper.
+  Such an array has `perRun` 0. With an `@index` the author numbers the runs, and any place may be written.
+- Setting the count to 0 before a run is the library's or the program's, as is comparing `slot` with the
+  length.
+- A function for pixels can't take a number: it may run twice for a pixel, or for one beside it that is
+  never seen. Nor can one without runs.
 
 **`let i = 0` is a `number`**, an `f64`, and the run's number is a `u32`. They mean the same as an
 index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
@@ -594,7 +629,8 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
   `Vec4f`: 36 and 64 bytes. `m * v` and `m * n`, `transpose()`, `Mat4f.identity()`, and
   `mat4f(c0, c1, c2, c3)` to make one.
 - **`normalize` of a zero vector** is `NaN` in each part on the processor, and undefined there.
-- **`clamp` with `low` above `high`** gives `high`.
+- **`clamp` with `low` above `high`** gives `high`; in the text it may give the one in the middle, unless the
+  compiler knows both ("`Math`").
 
 **In the text** a vector is the graphics card's own type, and its operators and methods are its
 operators and functions. In a buffer and in a field of a struct it is its numbers, so `Body[]` and
@@ -668,7 +704,7 @@ at a multiple of it in the block. A function may return a vector, a colour.
 
 | | Text |
 |---|---|
-| `a.clamp(low, high)` | `min(max(a, low), high)`: WGSL's `clamp` may give the one in the middle where `low` is above `high` |
+| `a.clamp(low, high)` | `clamp(a, low, high)`, and `min(max(a, low), high)` where a part of `low` is known to be above that of `high` ("`Math`") |
 | `a.pow(b)` | each part by the rules of `Math.pow` below |
 | `a == b` | `all(a == b)` |
 | `a.withComponent(i, x)` | `select(a, vec3<f32>(x), vec3<i32>(0i, 1i, 2i) == vec3<i32>(i))` |
@@ -990,9 +1026,9 @@ A pixel that is discarded has to go on where one beside it still needs it for th
 - Constants of the module that are a number, a `bool`, a vector, a matrix, a struct, or an array of
   these, written out: `const PRIMES: readonly u32[] = [2, 3, 5]`, `const TAPS: readonly Tap[] = [{ at:
   vec2f(0, 1), weight: 0.5 }, …]`. An array prints as `const …: array<u32, 3>`, with the numbers of a
-  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. An array that the
-  program writes to, or passes or keeps as a whole, is an error unless it is declared `readonly`: the text
-  has the elements it began with. A constant
+  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. An array that isn't
+  declared `readonly` is an error where the program writes to it, or passes or keeps it as a whole, and always
+  if it holds structs or vectors: the text has the elements it began with. A constant
   or expression that is `NaN` or infinite is an error: WGSL can't write either.
 - A field of a constant object (`GRID.width`, `GRID.cell.size as f32`) and a member of an enum of
   numbers (`Kind.Wall as u32`), printed as the value. The program may do nothing with the object that
@@ -1080,19 +1116,17 @@ at worst; a device may do better. One ULP is one step of the last digit.
 So a test compares `sin` and `cos` with an absolute tolerance, and a program brings a large angle,
 such as a growing time, into that range first. `exp` and `pow` need a relative tolerance.
 
-**`fract`, `clamp` and `mix`** aren't in JavaScript's `Math`. velt/gpu has `fract(x)`. The others are
-short as ordinary functions, which print as arithmetic; that is how the specification defines WGSL's
-own, so those would be no more exact:
+**`fract`, `clamp`, `mix` and `smoothstep`** aren't in JavaScript's `Math`. velt/gpu has them for
+numbers (std/gpu/fract.velt, blend.velt), and they print as the card's own words, as `clamp` and `mix`
+of the vectors do. The specification defines `mix(a, b, t)` as `a * (1 - t) + b * t`, and
+`smoothstep(low, high, x)` as `t * t * (3 - 2 * t)` with `t = clamp((x - low) / (high - low), 0, 1)`:
+what the processor computes, with the same errors. Two things are different:
 
-```ts
-function clamp(x: f32, low: f32, high: f32): f32 {
-  return Math.min(Math.max(x, low), high);
-}
-
-function mix(a: f32, b: f32, t: f32): f32 {
-  return a * (1 - t) + b * t;
-}
-```
+- **`clamp` with `low` above `high`** gives `high` on the processor; WGSL's may give the one of the three
+  in the middle, and refuses two such constants. Where the compiler knows both and `low` is above, the
+  text has `min(max(x, low), high)`.
+- **`smoothstep` with `low` equal to `high`** divides 0 by 0 at `x = low`. Two such constants are an
+  error; `low` above `high` is fine and falls from 1 to 0.
 
 ### Two more examples
 
@@ -1255,4 +1289,7 @@ These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
 - **An array written pixel by pixel** in a loop over a texture.
-- **Atomics, workgroup memory and barriers.**
+- **Workgroup memory and barriers**, and atomic numbers beyond `+=` and `atomicAdd`: the largest, the
+  smallest, an exchange.
+- **A ring of places**, `out[slot % out.length]`, and a block of several places taken at once, in a split
+  loop: two turns meet where the loop takes more places than the array has.

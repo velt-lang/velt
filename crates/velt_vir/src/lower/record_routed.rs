@@ -179,6 +179,45 @@ impl FnLower<'_, '_> {
         Some((fid, argv.get(..3)?.to_vec(), throws))
     }
 
+    /// The `delete` or the `Object.assign` that std's method `def` makes with `argv` on a record that
+    /// may be a view (a write has an arm for a view: record_view_caught.rs), by the function of std/lang/hooks/any_record.velt that throws the
+    /// `TypeError` of one the view's source refuses (#379), as
+    /// [`refusable_set`](Self::refusable_set) gives it. Where that error reaches a `catch`; `None`
+    /// elsewhere, where the refusal stops the program.
+    pub(super) fn caught_write(
+        &mut self,
+        def: DefId,
+        modes: &[PassMode],
+        args: &[hir::Expr],
+        argv: &[Operand],
+    ) -> Option<(FuncId, Vec<Operand>, Option<TyId>)> {
+        let hir::Def::Fn(f) = self.cx.hir.def(def) else {
+            return None;
+        };
+        let hook = match f.name.rsplit_once("Record.")?.1 {
+            velt_common::std_key!(record_delete) => velt_common::std_hook!(record_delete_caught),
+            velt_common::std_key!(record_extend) => velt_common::std_hook!(record_extend_caught),
+            _ => return None,
+        };
+        let rty = self.sub(args.first()?.ty);
+        let (k, value) = self.prelude_record(rty)?;
+        if !self.cx.record_view(rty)
+            || !matches!(self.cx.kind(k), TyKind::Str)
+            || !self.routes_view_refusal()
+        {
+            return None;
+        }
+        let h = self.cx.std_hook_if_loaded(hook)?;
+        let own: Vec<PassMode> = self.cx.fn_def(h).params.iter().map(|p| p.mode).collect();
+        if own != modes {
+            return None;
+        }
+        let throws = self.cx.call_sig(self.cx.fn_def(h)).1;
+        let fid = self.cx.func_for(h, vec![value]);
+        // (Without where the caller is, which std's method takes last.)
+        Some((fid, argv.get(..own.len())?.to_vec(), throws))
+    }
+
     /// After std's call gave `v`: joined with the proxy's arm, the result of either, owned.
     pub(super) fn record_routed_join(
         &mut self,

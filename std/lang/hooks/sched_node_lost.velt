@@ -475,6 +475,11 @@ export function leaveOnHandOver(n: usize, fl: u32): void {
   if (e === 0 || m.ld(e + t.E_CURRENT) !== task) {
     return;
   }
+  leaveList(task, n, fl);
+}
+
+/** Listed node `n` (flags `fl`) of task `task` leaves its list, on the task's thread. */
+export function leaveList(task: usize, n: usize, fl: u32): void {
   m.and32(n + nd.N_FLAGS, ~(lt.LISTED | lt.NLINKED));
   lt.unlist(task, n, fl);
 }
