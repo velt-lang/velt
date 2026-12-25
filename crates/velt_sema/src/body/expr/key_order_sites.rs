@@ -59,14 +59,14 @@ impl FnCx<'_, '_> {
     }
 
     /// The source of the spread just read, to read again, and whether it is there where it may be
-    /// missing, when its type's objects may have keys the type lacks (`extra_keys::keeps`).
+    /// missing, when its type's objects may have keys the type lacks (`Ctx::spreads_extra_keys`).
     pub(super) fn extra_source(&mut self) -> Option<(hir::Expr, Option<hir::Expr>)> {
         self.spread_read.fieldless = None;
         let (base, there) = self.spread_read.base.take()?;
         let TyKind::Adt(d, _) = *self.cx.ty.kind(base.ty) else {
             return None;
         };
-        crate::extra_keys::keeps(self.cx, d).then_some((base, there))
+        self.cx.spreads_extra_keys(d).then_some((base, there))
     }
 
     /// Where the place `e` is ([`SourceAt`]).
