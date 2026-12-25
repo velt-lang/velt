@@ -13,6 +13,7 @@ import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
 import { Out } from "velt/ffi/out";
 import { exportedAddress, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
+import * as dbg from "velt/lang/hooks/sched_debug";
 import * as end from "velt/lang/hooks/sched_end";
 import * as m from "velt/lang/hooks/sched_mem";
 import * as t from "velt/lang/hooks/sched_task";
@@ -46,7 +47,11 @@ export async function signaled(h: usize): Promise<bool> {
       const left = done.give(true);
     });
   }
-  end.keepAcquire(t.main());
+  // Held until the callback is done, and counted in worker 0's `E_BLOCKING` until then, as a job of
+  // the blocking pool is (std/lang/hooks/sched_blocking.velt `submit`).
+  const g = t.main();
+  m.inc(g + t.E_BLOCKING);
+  end.keepAcquire(g);
   const w = new Out<Ptr<void> | null>(null);
   let registered: i32 = 0;
   // SAFETY: `h` is a handle the caller keeps open until this returns; `exited` has the C
@@ -65,7 +70,8 @@ export async function signaled(h: usize): Promise<bool> {
     // SAFETY: put above, and no callback can take it.
     const job = unsafe { slotTake<() => void>(n) };
     m.release(n, slotSize<() => void>());
-    end.keepRelease(t.main());
+    m.dec(g + t.E_BLOCKING);
+    end.keepRelease(g);
     return false;
   }
   await parkAfterWake<bool>(done);
@@ -85,13 +91,28 @@ function exited(context: Ptr<u8> | null, timedOut: u8): void {
   fire(m.addr(context));
 }
 
-/** Gives the waiter its item (the closure at `n`, freed), then the keep-alive reference back. */
+/**
+ * Gives the waiter its item, then the wait's count and its keep-alive reference back. `main` may
+ * have returned since the give, while this thread still dropped what it held: the program's end
+ * waits for the count.
+ */
 function fire(n: usize): void {
+  give(n);
+  const g = t.main();
+  m.dec(g + t.E_BLOCKING);
+  end.keepRelease(g);
+  wk.unpark(g);
+}
+
+/**
+ * Runs the closure at `n` (freed), which gives the waiter its item. A function of its own:
+ * the closure and its share of the hand-off are dropped as it returns, before `fire` gives the
+ * count back.
+ */
+function give(n: usize): void {
   // SAFETY: `signaled` put a closure there; this callback runs once.
   const job = unsafe { slotTake<() => void>(n) };
   m.release(n, slotSize<() => void>());
   job();
-  const g = t.main();
-  end.keepRelease(g);
-  wk.unpark(g);
+  dbg.handlePause(dbg.EXITED);
 }
