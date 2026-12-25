@@ -251,6 +251,10 @@ fn field_info<'m>(
     place: WeakPlace,
 ) -> FieldInfo {
     cx.decl_spelling += 1;
+    if f.is_protected {
+        let key = cx.member_key(env.module, &f.name);
+        cx.protected_names.insert(key);
+    }
     let untyped = crate::field_inference::unstated(f)
         || (f.default.as_ref())
             .is_some_and(|e| crate::field_inference::lacks_args(cx, env.module, &f.ty, e));

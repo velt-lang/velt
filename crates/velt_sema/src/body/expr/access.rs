@@ -243,6 +243,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn check_field_private(&mut self, t: TyId, index: u32, name: &ast::Ident) {
         let private_to = self.field_private_to(t, index);
         self.check_private(private_to, &name.name, name.span);
+        self.check_field_protected(t, name);
     }
 
     /// The type field `index` of struct/class values of type `t` is private to, if any.
@@ -257,6 +258,12 @@ impl FnCx<'_, '_> {
     pub(crate) fn fn_private_to(&self, def: DefId) -> Option<DefId> {
         let f = self.cx.fn_info(def);
         f.owner.filter(|_| f.is_private)
+    }
+
+    /// `private` and `protected` check for static method or accessor `def`.
+    pub(crate) fn check_static_access(&mut self, def: DefId, name: &str, span: Span) {
+        self.check_private(self.fn_private_to(def), name, span);
+        self.check_protected(self.cx.protected_fn(def), None, name, span);
     }
 
     /// The type a resolved method is private to, if it is `private`.
@@ -371,6 +378,8 @@ impl FnCx<'_, '_> {
             .filter(|g| g.src.is_private)
             .and_then(|g| g.src.owner);
         self.check_private(private_to, &prop.name, prop.span);
+        let owner = self.cx.protected_static(d, &prop.name).then_some(d);
+        self.check_protected(owner, None, &prop.name, prop.span);
         Some(self.global_read(g, want, span))
     }
 
@@ -410,8 +419,7 @@ impl FnCx<'_, '_> {
         }
         let (m, owner_generics, owner_args) = self.find_static(d, &prop.name).ok()?;
         self.cx.rec_ref(prop.span, Target::Def(m.def));
-        let private_to = self.fn_private_to(m.def);
-        self.check_private(private_to, &prop.name, prop.span);
+        self.check_static_access(m.def, &prop.name, prop.span);
         let cname = self.cx.adt(d).map(|a| a.name.clone()).unwrap_or_default();
         let what = format!("{cname}.{}", prop.name);
         if self.cx.static_this.contains_key(&m.def) {

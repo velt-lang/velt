@@ -42,8 +42,7 @@ impl FnCx<'_, '_> {
         };
         (self.cx).rec_ref(key.span, crate::ide::record::Target::Def(m.def));
         let name = key.name.strip_prefix("set ").unwrap_or(&key.name);
-        let private_to = self.fn_private_to(m.def);
-        self.check_private(private_to, name, key.span);
+        self.check_static_access(m.def, name, key.span);
         let def = self.static_def_for(m.def, this_class);
         let cname = self.cx.adt(d).map(|a| a.name.clone()).unwrap_or_default();
         let mut c = self.fn_callable(def, format!("`{cname}.{name}`"), span);

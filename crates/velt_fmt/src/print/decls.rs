@@ -220,6 +220,9 @@ impl<'a> Printer<'a> {
                 if m.is_private && !m.decl.sig.name.is_private_name() {
                     mods.push_str("private ");
                 }
+                if m.is_protected {
+                    mods.push_str("protected ");
+                }
                 if m.is_static {
                     mods.push_str("static ");
                 }
@@ -284,6 +287,8 @@ impl<'a> Printer<'a> {
         }
         let private = if f.is_private && !f.name.is_private_name() {
             "private "
+        } else if f.is_protected {
+            "protected "
         } else {
             ""
         };
