@@ -115,3 +115,19 @@ const held = {
     ]
 };
 console.log(held.n("o"), held.k[0]("k", "x"));
+class Fields {
+    one = (x = 3)=>x ?? -1;
+    two = (s, t = "z")=>s + t;
+}
+const fields = new Fields();
+console.log(fields.one(), fields.one(null), fields.one(5), fields.two("a"), fields.two("a", null));
+const step = (x)=>x.go(x.by);
+console.log(step({
+    kind: "up",
+    by: 1,
+    go: (n)=>n + 1
+}), step({
+    kind: "down",
+    by: 2,
+    go: (n)=>-n
+}));

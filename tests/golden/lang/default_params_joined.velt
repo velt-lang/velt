@@ -68,3 +68,29 @@ const m = n;
 console.log(m("a"), m("a", "b"), m("a", undefined, null), m("a", null, 4));
 const held = { n, k: [n] };
 console.log(held.n("o"), held.k[0]("k", "x"));
+
+class Fields {
+  one = (x: number | null = 3): number => x ?? -1;
+  two = (s: string, t: string | null = "z") => s + t;
+}
+
+const fields = new Fields();
+console.log(fields.one(), fields.one(null), fields.one(5), fields.two("a"), fields.two("a", null));
+
+interface Up {
+  kind: "up";
+  by: number;
+  go: (n: number) => number;
+}
+
+interface Down {
+  kind: "down";
+  by: number;
+  go: (n: number) => number;
+}
+
+const step = (x: Up | Down): number => x.go(x.by);
+console.log(
+  step({ kind: "up", by: 1, go: (n) => n + 1 }),
+  step({ kind: "down", by: 2, go: (n) => -n }),
+);

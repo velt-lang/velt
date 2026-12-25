@@ -46,9 +46,9 @@ impl FnCx<'_, '_> {
             .try_fold(first, |one, &m| self.join_promises(one, m))
     }
 
-    /// `recv.prop(args)` on a union value whose members all have a field `prop` holding a
-    /// function, where [`Self::one_fn_of`] those is one: a call of the field as it is read.
-    /// `Err(recv)` for any other.
+    /// `recv.prop(args)` on a union value whose members all have a field `prop` holding a function,
+    /// of the same parameters or where [`Self::one_fn_of`] those is one: a call of the field as it
+    /// is read. `Err(recv)` for any other.
     pub(super) fn union_field_call(
         &mut self,
         recv: hir::Expr,
@@ -63,13 +63,20 @@ impl FnCx<'_, '_> {
         let fields = (members.iter())
             .map(|&m| self.field_of(m, &prop.name).map(|(_, t)| t))
             .collect::<Option<Vec<TyId>>>();
-        match fields.and_then(|f| self.one_fn_of(&f)) {
-            Some(_) => {
-                let f = self.union_field(recv, prop, Want::Borrow, span)?;
-                Ok(self.call_value(f, args, span))
-            }
-            None => Err(recv),
+        let one = fields.is_some_and(|f| {
+            let params = |&t: &TyId| match self.cx.ty.kind(t) {
+                TyKind::FnPtr { params, .. } => Some(params),
+                _ => None,
+            };
+            let first = f.first().and_then(params);
+            let same = first.is_some() && f.iter().all(|t| params(t) == first);
+            same || self.one_fn_of(&f).is_some()
+        });
+        if !one {
+            return Err(recv);
         }
+        let f = self.union_field(recv, prop, Want::Borrow, span)?;
+        Ok(self.call_value(f, args, span))
     }
 
     /// `f(args)` when `f` is a union of function types whose parameter lists are prefixes of
