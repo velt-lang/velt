@@ -80,11 +80,11 @@ impl TyTable {
                 }
             }
             TyKind::Dyn(d, args) | TyKind::Adt(d, args)
-                if args.len() > 1 && self.iterators.contains(d) =>
+                if args.len() > 1
+                    && self.iterators.contains(d)
+                    && !matches!(self.kinds[args[1].0 as usize], TyKind::Error) =>
             {
-                if !matches!(self.kinds[args[1].0 as usize], TyKind::Error) {
-                    args[1] = e;
-                }
+                args[1] = e;
             }
             _ => {}
         }

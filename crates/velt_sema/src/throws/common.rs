@@ -139,14 +139,19 @@ impl Ctx<'_> {
                 .all(|m| m == common || self.is_err_var(m) || known.contains(&m))
     }
 
-    /// With `types`: what a type parameter `k` is that none of the types `tys` of the parameters
-    /// has but as an error, the common type.
-    pub(crate) fn common_error_param(&mut self, tys: &[TyId], k: u32) -> Option<TyId> {
+    /// With `types`: gives type parameter `k` the common error type when none of the types `tys` of
+    /// the parameters has it but as an error; whether it did.
+    pub(crate) fn give_common_error(
+        &mut self,
+        slot: &mut Option<TyId>,
+        tys: &[TyId],
+        k: u32,
+    ) -> bool {
         let plain = |cx: &mut Self, t: TyId| crate::body::expr::error_slots::occurs_plain(cx, t, k);
-        match common().types && !tys.iter().any(|t| plain(self, *t)) {
-            true => self.common_error(),
-            false => None,
+        if common().types && !tys.iter().any(|t| plain(self, *t)) {
+            *slot = self.common_error();
         }
+        slot.is_some()
     }
 
     /// With `types`: the type `expected` of an argument for a parameter of type `param`, as far as the
@@ -168,6 +173,17 @@ impl Ctx<'_> {
             true => self.ty.without_error_types(expected),
             false => expected,
         }
+    }
+
+    /// The types [`Ctx::is_iteration`] and [`Ctx::is_generator_class`] name.
+    pub(crate) fn iterator_defs(&self) -> Vec<crate::hir::DefId> {
+        (crate::known::SYNC_RESULTS
+            .iter()
+            .chain(&crate::known::ASYNC_RESULTS))
+        .filter_map(|n| self.prelude_iface(n))
+        .chain(self.generator_class())
+        .chain(self.async_generator_class())
+        .collect()
     }
 
     /// With `types`: a written clause takes what calls through values throw too, the common type.

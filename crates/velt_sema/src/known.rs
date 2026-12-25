@@ -30,10 +30,12 @@ pub(crate) enum PreludeClass {
 pub(crate) struct PreludeClasses([std::cell::OnceCell<DefId>; 4]);
 
 /// The interfaces a generator may be declared to return (`Generator<T, E>` implements them).
-const SYNC_RESULTS: [&str; 4] = ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
+pub(crate) const SYNC_RESULTS: [&str; 4] =
+    ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
 
-/// The interfaces an async generator may be declared to return.
-const ASYNC_RESULTS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncIterableIterator"];
+/// Those of an async generator.
+pub(crate) const ASYNC_RESULTS: [&str; 3] =
+    ["AsyncIterator", "AsyncIterable", "AsyncIterableIterator"];
 
 /// How many levels of fields, elements and payloads the searches for a resource look through: a
 /// generic type that grows as it recurses (`class A<T> { next: A<T[]> }`) has no end.
@@ -320,15 +322,6 @@ impl Ctx<'_> {
     pub(crate) fn is_iteration(&self, d: DefId) -> bool {
         let named = |n: &&str| self.prelude_iface(n) == Some(d);
         SYNC_RESULTS.iter().any(named) || ASYNC_RESULTS.iter().any(named)
-    }
-
-    /// The types [`Self::is_iteration`] and [`Self::is_generator_class`] name.
-    pub(crate) fn iterator_defs(&self) -> Vec<DefId> {
-        (SYNC_RESULTS.iter().chain(&ASYNC_RESULTS))
-            .filter_map(|n| self.prelude_iface(n))
-            .chain(self.generator_class())
-            .chain(self.async_generator_class())
-            .collect()
     }
 
     /// `(def, [T, E])` when `t` is a type a generator may be declared to return:

@@ -86,11 +86,8 @@ impl FnCx<'_, '_> {
                         self.cx.sigq.defaulted_params.contains(&p.span)
                             && union_member_only(self.cx, p.ty, k as u32) == Some(true)
                     }));
-            if !constrained(k) {
-                *slot = self.cx.common_error_param(&tys, k as u32);
-                if slot.is_some() {
-                    continue;
-                }
+            if !constrained(k) && self.cx.give_common_error(slot, &tys, k as u32) {
+                continue;
             }
             // Set here, for a default below that names it (`<A, B = A[]>`).
             *slot = match unconstrained_error || member && !made {
