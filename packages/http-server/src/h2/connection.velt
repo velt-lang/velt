@@ -232,6 +232,7 @@ export class H2Connection {
   /// every handler waited for, then the socket closed.
   private async finish() {
     this.done = true;
+    this.waits.close();
     const open: H2Stream[] = [];
     for (const s of this.streams.values()) {
       open.push(s);
