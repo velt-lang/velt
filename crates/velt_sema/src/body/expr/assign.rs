@@ -495,6 +495,10 @@ impl FnCx<'_, '_> {
             }
             self.narrow_after_assign(&place, target, value, &v);
             let (mut place, mut stmts) = (place, Vec::new());
+            let v = match place.kind {
+                H::Local(l, _) => self.group_assign(l, v, &mut stmts),
+                _ => v,
+            };
             self.hoist_checked_object(&mut place, &v, &mut stmts);
             let kind = H::Assign {
                 place: Box::new(place),
