@@ -82,14 +82,14 @@ impl<'a> Giving<'a> {
         }
     }
 
-    /// Defines `func` (declared as `id`) with `code`; its definition starts at `start`.
+    /// Defines `func` (declared as `id`) with `code`, its lines counted from `line`.
     pub(crate) fn define<M: Module>(
         &mut self,
         module: &mut M,
         id: FuncId,
         func: &vir::Function,
         code: &Code,
-        start: Option<vir::SrcLoc>,
+        line: u32,
     ) -> CodegenResult<()> {
         let at = |what: String| format!("codegen: the kept code of `{}`: {what}", func.symbol);
         let mut found = Found {
@@ -97,9 +97,6 @@ impl<'a> Giving<'a> {
             ..Found::default()
         };
         code.fits(self.program, func).map_err(at)?;
-        if code.moves && start.is_none() {
-            return Err(at("the program doesn't say where it is".into()));
-        }
         for (name, &shape) in code.symbols.iter().zip(&code.shapes) {
             let known = module.declarations().get_name(name);
             let known = known.ok_or_else(|| at(format!("the program has no `{name}`")))?;
@@ -128,7 +125,7 @@ impl<'a> Giving<'a> {
             found.shared.push((false, id.as_u32()));
         }
         for p in &code.positions {
-            let line = start.map_or(0, |s| i64::from(s.line)) + i64::from(p.below);
+            let line = i64::from(line) + i64::from(p.below);
             let text = format!("{}:{line}:{}", p.before, p.column);
             let id = self.position(module, &text).map_err(at)?;
             found.positions.push((false, id.as_u32()));

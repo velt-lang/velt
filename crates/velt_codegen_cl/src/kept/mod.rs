@@ -30,9 +30,10 @@ pub trait KeptCode: Sync {
     /// linkage and `stops_unwind` are read. What it calls is in `program.funcs` too. It passed
     /// [`Code::check`] and [`Code::fits`]: without its VIR there is nothing to fall back to here.
     fn code(&self, func: FuncId) -> Option<&Code>;
-    /// Where `func`'s definition starts in this program, asked when its code is made and when it is
-    /// taken: lines in that file move with it. `None`: it stays where it was made.
-    fn start(&self, func: FuncId) -> Option<vir::SrcLoc>;
+    /// Where `func`'s definition is in this program, asked when its code is made and when it is
+    /// taken: a function all of whose lines in that file are its definition's moves with it
+    /// ([`Code::moves`]). `None`: it has no definition, or it isn't known.
+    fn extent(&self, func: FuncId) -> Option<Extent>;
     /// The program's static of this name ([`KeptCode::table_name`]).
     fn table(&self, name: &[u8]) -> Option<StaticId>;
     /// Whether to hand `func`'s code to [`KeptCode::made`] once it is compiled.
@@ -44,6 +45,21 @@ pub trait KeptCode: Sync {
     fn made(&self, func: FuncId, code: Result<Code, String>);
 }
 
+/// Where a function's definition is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extent {
+    pub start: vir::SrcLoc,
+    /// The last line of it.
+    pub last: u32,
+}
+
+impl Extent {
+    /// Whether `at` is in the definition or in another file, which doesn't move with it.
+    pub(crate) fn has(&self, at: vir::SrcLoc) -> bool {
+        at.file != self.start.file || (self.start.line..=self.last).contains(&at.line)
+    }
+}
+
 /// A compiled function, free of the module it was compiled in.
 #[derive(Clone, Debug, Default)]
 pub struct Code {
@@ -51,8 +67,13 @@ pub struct Code {
     pub shape: u32,
     /// Compiled for the baseline CPU, as start-up code (`vir::Function::baseline`).
     pub baseline: bool,
-    /// Its lines are counted from where its definition starts ([`KeptCode::start`]).
+    /// It holds wherever its definition is in its file ([`KeptCode::extent`]). A function with
+    /// lines of the file that aren't its definition's (a constructor's of the class's fields, a
+    /// default argument of a function it calls) doesn't, nor one that calls a function with the
+    /// place of the call in its name: it is right only where all it was made from is in place.
     pub moves: bool,
+    /// The line its own are counted from, where it was made.
+    pub line: u32,
     pub bytes: Vec<u8>,
     pub align: u32,
     pub relocs: Vec<CodeReloc>,

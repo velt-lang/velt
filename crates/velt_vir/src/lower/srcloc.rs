@@ -276,6 +276,16 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// This location as text, as a pointer to its `Str`, for a hook's stops: known when lowering,
+    /// so not in an instance that takes its caller's location at run time.
+    pub(super) fn site_text(&mut self) -> Operand {
+        let place = self.panic_place().filter(|&l| l != ARG_LOC);
+        let text = (self.cx.locs.as_ref().zip(place)).map(|(m, l)| m.describe(l));
+        let text = text.unwrap_or_else(|| "an unknown location".into());
+        let id = self.cx.position_object(&text, place);
+        Operand::Const(vir::Const::Static(id), Ty::Ptr)
+    }
+
     /// The place [`Self::panic_suffix`] names.
     fn panic_place(&self) -> Option<SrcLoc> {
         self.panic_loc().filter(|&l| l != UNKNOWN_LOC)

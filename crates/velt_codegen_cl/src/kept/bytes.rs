@@ -216,6 +216,7 @@ impl Item for Code {
             shape,
             baseline,
             moves,
+            line,
             bytes,
             align,
             relocs,
@@ -234,6 +235,7 @@ impl Item for Code {
         shape.put(out)?;
         baseline.put(out)?;
         moves.put(out)?;
+        line.put(out)?;
         put_raw(bytes, out)?;
         align.put(out)?;
         relocs.put(out)?;
@@ -255,6 +257,7 @@ impl Item for Code {
             shape: Item::get(from)?,
             baseline: Item::get(from)?,
             moves: Item::get(from)?,
+            line: Item::get(from)?,
             bytes: Raw::get(from)?.0,
             align: Item::get(from)?,
             relocs: Item::get(from)?,

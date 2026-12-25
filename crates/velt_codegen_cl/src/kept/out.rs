@@ -6,7 +6,8 @@ use velt_vir::tls::TlsCall;
 use velt_vir::vir::{self, ExternFn, StaticId};
 
 use super::{
-    call_shape, Code, CodeData, CodePosition, CodeReloc, CodeUnwind, KeptCode, SharedStatic, Target,
+    call_shape, Code, CodeData, CodePosition, CodeReloc, CodeUnwind, Extent, KeptCode,
+    SharedStatic, Target,
 };
 use crate::compile::Compiled;
 use crate::function::LibFunction;
@@ -64,8 +65,9 @@ impl<'a> Names<'a> {
 struct Making<'a> {
     names: &'a Names<'a>,
     declared: &'a ModuleDeclarations,
-    /// Where the function's definition starts.
-    start: Option<vir::SrcLoc>,
+    /// Where its lines are counted from.
+    start: vir::SrcLoc,
+    extent: Option<Extent>,
     code: Code,
     symbols: FxHashMap<String, u32>,
     statics: FxHashMap<u32, Target>,
@@ -80,7 +82,7 @@ pub(crate) fn take(
     declared: &ModuleDeclarations,
     func: &vir::Function,
     compiled: &Compiled,
-    start: Option<vir::SrcLoc>,
+    extent: Option<Extent>,
 ) -> Result<Code, String> {
     known_by_name(&func.symbol)?;
     let mut types = compiled.lines.iter().flat_map(|l| &l.types);
@@ -90,11 +92,13 @@ pub(crate) fn take(
     let mut m = Making {
         names,
         declared,
-        start,
+        start: compiled.start,
+        extent,
         code: Code {
             shape: call_shape(names.program, func),
             baseline: func.baseline,
-            moves: start.is_some(),
+            moves: extent.is_some_and(|_| compiled.contained),
+            line: compiled.start.line,
             bytes: compiled.code.bytes.clone(),
             align: compiled.code.align,
             unwind: (compiled.unwind.as_ref())
@@ -198,6 +202,8 @@ impl Making<'_> {
     fn symbol(&mut self, name: String, shape: Option<u32>) -> Target {
         let n = self.code.symbols.len() as u32;
         let n = *self.symbols.entry(name).or_insert_with_key(|name| {
+            // The place of the call moves with the caller, and the name with it.
+            self.code.moves &= !velt_vir::mangle::names_a_place(name);
             self.code.symbols.push(name.clone());
             self.code.shapes.push(shape.unwrap_or(0));
             n
@@ -228,17 +234,18 @@ impl Making<'_> {
     }
 
     /// The text of `data`, if that names a place in the function's own file.
-    fn moves(&self, data: &vir::StaticData) -> Option<CodePosition> {
-        let (at, start) = data.place.zip(self.start)?;
+    fn moves(&mut self, data: &vir::StaticData) -> Option<CodePosition> {
+        let at = data.place.filter(|at| at.file == self.start.file)?;
         let Some((_, vir::Const::Static(text))) = data.relocs.first() else {
             return None;
         };
         let text = &self.names.program.statics.get(text.0 as usize)?.bytes;
         let place = format!(":{}:{}", at.line, at.col);
         let before = std::str::from_utf8(text).ok()?.strip_suffix(&place)?;
-        (at.file == start.file).then(|| CodePosition {
+        self.code.moves &= self.extent.is_some_and(|e| e.has(at));
+        Some(CodePosition {
             before: before.into(),
-            below: (i64::from(at.line) - i64::from(start.line)) as i32,
+            below: (i64::from(at.line) - i64::from(self.start.line)) as i32,
             column: at.col,
         })
     }

@@ -18,7 +18,7 @@ use velt_vir::vir;
 use crate::abi::{make_signature, validate_aggregates};
 use crate::bodies::Program;
 use crate::cache::{CacheStats, CodeCache};
-use crate::compile::{baseline_isa, compile_function, define_code, Compiling, Outcome, NOWHERE};
+use crate::compile::{baseline_isa, compile_function, define_code, Compiling, Outcome};
 use crate::debug_info::unit::{Described, Unit};
 use crate::debug_info::Types;
 use crate::eh_pads;
@@ -170,12 +170,8 @@ pub(crate) fn build_module_cached<M: Module>(
         let body = bodies.take(i);
         let func = body.as_ref().unwrap_or(func);
         let outcome = {
-            let start = match kept {
-                Some(kept) => kept.start(at),
-                None => func.first_loc(),
-            };
-            let at = (id, start.unwrap_or(NOWHERE));
-            compile_function(target_of(func), &with, at, func, builder_ctx)
+            let extent = kept.and_then(|k| k.extent(at));
+            compile_function(target_of(func), &with, id, extent, func, builder_ctx)
         };
         if matches!(outcome, Ok(Outcome::NeedsLib(_))) {
             bodies.put_back(i, body);
@@ -209,14 +205,14 @@ pub(crate) fn build_module_cached<M: Module>(
         let (info, sites, rets, rows) = match outcome {
             Outcome::Compiled(compiled) => {
                 size = compiled.code.bytes.len() as u32;
-                line = compiled.line;
+                line = compiled.start.line;
                 define_code(module, id, &compiled.code, &func.symbol)?;
                 stats.add(CacheStats::of(&[compiled.hit]));
                 if let (Some(kept), Some(names)) = (kept.filter(|k| k.wants(at)), &names) {
                     let declared = module.declarations();
                     kept.made(
                         at,
-                        crate::kept::out::take(names, declared, func, &compiled, kept.start(at)),
+                        crate::kept::out::take(names, declared, func, &compiled, kept.extent(at)),
                     );
                 }
                 let c = *compiled;
@@ -226,9 +222,15 @@ pub(crate) fn build_module_cached<M: Module>(
                 let Some(giving) = &mut giving else {
                     unreachable!("ICE: kept code without a store");
                 };
-                let start = kept.and_then(|k| k.start(at));
-                line = start.map_or(0, |s| s.line);
-                giving.define(module, id, func, code, start)?;
+                let extent = kept.and_then(|k| k.extent(at));
+                if !code.is_in_place(extent) {
+                    bail!(
+                        "codegen: the kept code of `{}` is from another line",
+                        func.symbol
+                    );
+                }
+                line = extent.map_or(code.line, |e| e.start.line);
+                giving.define(module, id, func, code, line)?;
                 size = code.bytes.len() as u32;
                 let info = crate::kept::into::unwind(code)?.map(|u| (id, size, u));
                 let sites = code.sites.iter().map(|&(ret_addr, pad)| crate::eh::Site {

@@ -129,7 +129,7 @@ pub(super) const FILE_BYTES: usize = 3;
 
 /// A line number, and a step between two, take this many.
 pub(super) const LINE_BYTES: usize = 4;
-pub(super) const STEP_BYTES: usize = 5;
+pub(super) const STEP_BYTES: usize = 4;
 
 /// The bytes that `hole` takes.
 pub(super) fn width(hole: &Hole) -> usize {

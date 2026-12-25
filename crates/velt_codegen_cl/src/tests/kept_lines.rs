@@ -10,6 +10,7 @@ use velt_vir::vir::*;
 
 use super::kept::{emit, try_emit, Store};
 use super::objects::TARGETS;
+use crate::Extent;
 
 type Slice<'a> = gimli::EndianSlice<'a, gimli::LittleEndian>;
 
@@ -493,10 +494,15 @@ fn kept_variables_are_described_as_in_a_fresh_build() {
 /// `typed` with every line of its file `by` further down, two functions that name a place (one in
 /// that file, one in another, where nothing moves), and rows in the other file.
 fn moved(by: u32) -> Program {
+    placed(by, 90)
+}
+
+/// [`moved`], where `here` starts at line 90 and names line `line`.
+fn placed(by: u32, line: u32) -> Program {
     let mut program = typed(0, 24);
     program.files.push("lib/other.velt".into());
     let place = |file, line| SrcLoc { file, line, col: 9 };
-    for (name, file, at) in [("here", 0, 95 + by), ("there", 1, 95)] {
+    for (name, file, at) in [("here", 0, line + by), ("there", 1, 95)] {
         let at = place(file, at);
         let shown = &program.files[file as usize];
         let text = format!("no way at {shown}:{}:{}", at.line, at.col);
@@ -578,8 +584,64 @@ fn lines_added_above_make_nothing_anew() {
             assert!(fresh == again, "{target}, {by} lines");
         }
         let mut lost = Store::of(&before, kept);
-        lost.starts.clear();
+        lost.extents.clear();
         let e = try_emit(&before, target, &lost).unwrap_err();
-        assert!(e.contains("doesn't say where it is"), "{e}");
+        assert!(e.contains("is from another line"), "{e}");
+    }
+}
+
+/// What isn't the definition's own doesn't move with it: a place above it in the same file (a
+/// constructor names those of its class's fields), and a callee named after the place of its call.
+/// Such a function is right only at the line it was made at, and is refused elsewhere, as is one
+/// whose definition isn't known.
+#[test]
+fn lines_of_another_definition_hold_a_function_in_place() {
+    let target = "x86_64-unknown-linux-gnu";
+    let kept = |program: &Program| {
+        let first = Store::of(program, BTreeMap::new());
+        emit(program, target, false, &first);
+        first.made()
+    };
+    let before = moved(10);
+    let free = kept(&before);
+    assert!(free.values().all(|code| code.moves));
+
+    let above = placed(10, 89);
+    let mut called = before.clone();
+    let fib = called.funcs.iter().position(|f| f.symbol == "fib").unwrap();
+    called.funcs[fib].symbol = "_V3fib_L2f_13_4".into();
+    for (program, held) in [(above, "here"), (called, "velt_main")] {
+        let code = kept(&program);
+        let still: Vec<_> = code
+            .iter()
+            .filter(|(_, c)| !c.moves)
+            .map(|(n, _)| n)
+            .collect();
+        assert!(still.iter().any(|n| *n == held), "{held}: {still:?}");
+        assert!(still.len() < code.len(), "{still:?}");
+        // In place it is as good as any.
+        let store = Store::of(&program, code.clone());
+        let fresh = emit(
+            &program,
+            target,
+            false,
+            &Store::of(&program, BTreeMap::new()),
+        );
+        assert!(fresh == emit(&program, target, false, &store));
+        let code = &code[held];
+        let at = |line| {
+            let start = SrcLoc {
+                file: 0,
+                line,
+                col: 1,
+            };
+            Some(Extent { start, last: line })
+        };
+        assert!(code.is_in_place(at(code.line)) && !code.is_in_place(at(code.line + 1)));
+        assert!(code.is_in_place(None) && !free[held].is_in_place(None));
+        let mut lower = Store::of(&program, BTreeMap::from([(held.to_string(), code.clone())]));
+        lower.extents = vec![at(code.line + 1); program.funcs.len()];
+        let e = try_emit(&program, target, &lower).unwrap_err();
+        assert!(e.contains("is from another line"), "{e}");
     }
 }
