@@ -286,9 +286,18 @@ function chooseGrams(prog: Program, lits: string[], min: usize): bool {
   if (chosen.length == 0) {
     return false;
   }
-  // The scan reads the offsets in order, and the tuples' bytes with them.
+  // The scan reads the offsets in order, and the tuples' bytes with them (sorted here, without a
+  // function given to `sort`: see `distinct` in classify.velt).
   const size = chosen.length;
-  chosen.sort((x, y) => (x as i64) - (y as i64));
+  for (let i: usize = 1; i < size; i++) {
+    const offset = chosen[i];
+    let j = i;
+    while (j > 0 && chosen[j - 1] > offset) {
+      chosen[j] = chosen[j - 1];
+      j--;
+    }
+    chosen[j] = offset;
+  }
   const count = tuples(lits, chosen, size, prog.grams);
   for (let j: usize = 0; j < size && count == 3; j++) {
     prog.grams.push(prog.grams[j]);

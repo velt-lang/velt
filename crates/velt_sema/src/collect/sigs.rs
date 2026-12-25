@@ -150,6 +150,10 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
         if crate::body::is_readonly_array(&p.ty) {
             cx.sigq.readonly_params.insert(p.name.span);
         }
+        let own_default = (p.default.as_ref()).is_some_and(|d| !crate::body::gives_nothing(d));
+        if own_default && !p.optional && !p.rest {
+            cx.sigq.defaulted_params.insert(p.name.span);
+        }
         cx.note_written_type(p.name.span, p.ty.span);
         out.push(ParamSig {
             name: p.name.name.clone(),
@@ -484,7 +488,11 @@ fn adt_methods(cx: &mut Ctx, d: DefId) {
     }
     // A parameter property's field has the parameter's span (velt_syntax `param_props`).
     cx.sigq.param_props = decl.fields.iter().map(|f| f.span).collect();
-    let ctor = decl.constructor.as_ref().map(|c| ctor_def(cx, &owner, c));
+    let ctor = decl.constructor.as_ref().map(|c| {
+        let def = ctor_def(cx, &owner, c);
+        super::ctor_defaults::after_fields(cx, def, module, decl, c);
+        def
+    });
     cx.sigq.param_props.clear();
     let a = cx.adt_mut(d);
     a.methods = methods;
