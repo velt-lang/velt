@@ -1,8 +1,6 @@
-// Where an object converted from `any` differs from Node's, in which it is the source itself
-// (#5360): a conversion copies the fields its type has, and a key its type lacks that is written
-// or deleted through the converted object is its own from then on, the source keeping its value.
-// An object sent to another task shares nothing with the sender's source. No Node twin: Node
-// prints the source's value in each.
+// An object literal held as an `any` in a program that adds a key to it, converted to an object type:
+// the literal itself, as in Node, so what is written or deleted through either is seen through the
+// other (#6579; a conversion gave a copy before, #5360). No Node twin: `spawn`.
 
 type P = { a: number; name?: string };
 

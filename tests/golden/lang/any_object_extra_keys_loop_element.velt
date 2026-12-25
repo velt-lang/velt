@@ -1,7 +1,7 @@
 // check: no leaks
 // The element of a loop converted from `any` to a type that keeps the keys it lacks (#5360): the
 // object made takes over the loop's reference to it. With a `continue`, a `break` and a `return`
-// before and after the conversion, one that fails, the element used again, and a nested loop.
+// before and after the conversion, one without a required field, the element used again, and a nested loop.
 
 type P = { a: number; d: string };
 
@@ -99,6 +99,6 @@ console.log(plain(xs), leaving(xs, 9), "|", leaving(xs, 3), "|", leaving(also, 4
 console.log(nested(xs), again(xs));
 for (const p of kept({ xs: make(3) })) console.log(p.a, p.d, extra(p));
 console.log(failing(xs));
-// Without its string the conversion fails, where Node's has no check.
+// One without its string is converted, too: the literal may still get one, and nothing reads it.
 xs.push({ a: 1 });
 console.log(failing(xs));
