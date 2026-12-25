@@ -158,6 +158,13 @@ fn std_dispatches_over_the_program_s_classes() {
     ]);
 }
 
+/// A std body with a `catch` that only the program's generated code reaches (`ownToJSON` of
+/// `JSON.stringify`) asks what the functions it calls throw for the program (`glue::before_throws`).
+#[test]
+fn a_catch_generated_code_reaches_has_the_program_s_errors() {
+    run_by_units(&["lang/proxy_throws_reason_one"]);
+}
+
 /// std's calls through an interface the program implements reject with what the program's
 /// implementations throw: a `Promise<T, E>` std's unit typed without those is typed again.
 #[test]
@@ -348,6 +355,17 @@ fn std_s_types_are_not_the_program_s() {
     ]);
 }
 
+/// std's members that a program's class inherits and implements an interface with keep their modes
+/// beside std's frozen unit (`units::raised`, `Ctx::fix_modes`): the unit is not written.
+#[test]
+fn a_class_implements_an_interface_with_std_s_members() {
+    run_by_units(&[
+        "lang/iface_inherited_std_members",
+        "std/error_own_keys",
+        "std/set_map_return_this",
+    ]);
+}
+
 /// The passes over a unit's bodies run on std's bodies checked again for the program: without
 /// the moves of one, an object's rest was freed twice. (The second golden's std unit is loaded
 /// from disk, as the first one's check left it.)
@@ -509,4 +527,13 @@ fn the_generators_know_the_types_that_keep_keys() {
         "lang/any_object_extra_keys_spread",
         "lang/any_object_extra_keys_written",
     ]);
+}
+
+/// The symbol constants that name the program's members (`Ctx::symbol_members`) are found with the
+/// program's code: std's check asked first, found none, and `{ ...o }` of an `any` lost them.
+#[test]
+fn a_spread_of_an_any_keeps_the_members_symbols_name() {
+    let golden = ["lang/any_spread_symbol_keys"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
 }

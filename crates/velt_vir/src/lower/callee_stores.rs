@@ -55,6 +55,8 @@ pub(super) struct Stores {
     tuples: bool,
     /// It calls a closure whose body is known, which may assign a variable it captures.
     closures: bool,
+    /// It runs code that isn't known, which may write what loose code does (loose.rs).
+    unknown: bool,
     /// The arguments of its own it calls, by position.
     params: u64,
 }
@@ -64,7 +66,7 @@ impl Say for Stores {
         let mut names: Vec<&String> = self.names.iter().collect();
         names.sort();
         let flags = (self.tuples, self.closures, self.params);
-        Said::List(vec![names.say(), flags.say()])
+        Said::List(vec![names.say(), flags.say(), self.unknown.say()])
     }
 }
 
@@ -78,16 +80,22 @@ impl Stores {
     }
 
     pub(super) fn closures(&self) -> bool {
-        self.closures
+        self.closures || self.unknown
+    }
+
+    pub(super) fn unknown(&self) -> bool {
+        self.unknown
     }
 
     /// Add what a callee writes; its arguments are the call's to tell.
     fn add(&mut self, other: &Stores) -> bool {
-        let before = (self.names.len(), self.tuples, self.closures);
+        let flags = |s: &Stores| (s.names.len(), s.tuples, s.closures, s.unknown);
+        let before = flags(self);
         self.names.extend(other.names.iter().cloned());
         self.tuples |= other.tuples;
         self.closures |= other.closures;
-        before != (self.names.len(), self.tuples, self.closures)
+        self.unknown |= other.unknown;
+        before != flags(self)
     }
 }
 
@@ -304,7 +312,7 @@ impl Cx<'_> {
             let made = !taken(i) && matches!(self.raw_kind(l.ty), TyKind::FnPtr { .. });
             if !made && !lent.contains(&(i as u32)) {
                 let t = self.subst(l.ty, &s.targs);
-                s.opaque |= self.drops_dispose(t);
+                s.unknown |= self.drops_dispose(t);
             }
         }
         self.scan_block(&f.body.block, &mut s);
@@ -323,6 +331,7 @@ impl Cx<'_> {
                 names: s.names.into_iter().chain(s.moved).collect(),
                 tuples: s.tuples,
                 closures: s.closures,
+                unknown: s.unknown,
                 params: s.params,
             },
             calls,

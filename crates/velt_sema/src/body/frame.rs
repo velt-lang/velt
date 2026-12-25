@@ -168,6 +168,9 @@ pub(crate) struct Frame {
     /// The spans of the `try` statements of `using` desugarings: one whose body throws nothing
     /// gets no handler (`errors.rs` `try_stmt`).
     pub using_tries: Vec<Span>,
+    /// The spans of the `finally` blocks that dispose of a `using` value (`using.rs`): in a
+    /// generator they run nothing where it is closed or dropped (`generators.rs`).
+    pub using_finallies: Vec<Span>,
     /// The places of the destructuring assignments being lowered, by the hidden name their
     /// pattern binds (`expr/assign_pattern.rs`), with their defaults: a pattern taking a
     /// generator held as `any` apart assigns each in its turn (`any_take.rs`).
@@ -286,6 +289,8 @@ pub(crate) struct Frame {
     /// Conversions out of a dynamic value that may fail with a `TypeError` (`AnyTo`), in user
     /// modules: a runtime fault a `catch` of the same function takes (#4712), as `frozen_faults`.
     pub cast_faults: u32,
+    /// Calls of std's methods that may raise a `RangeError` (`expr::range_faults`), in the same way.
+    pub range_faults: u32,
     /// How many members and elements were read or written through `any` (`catch_any`).
     pub any_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
@@ -356,15 +361,17 @@ pub(crate) struct Frame {
     /// The checked copies of elements, which are read as what the test left unless they are used
     /// as they are (`moved_elements`).
     pub element_copies: rustc_hash::FxHashSet<LocalId>,
+    /// Where the last test (or assignment) of each field path token is.
+    pub token_tests: rustc_hash::FxHashMap<LocalId, u32>,
     /// Variables a cast to `T | undefined` initialized that a test told apart from `undefined`,
     /// which a `null` passes (`expr::cast_null`).
     pub null_kept: rustc_hash::FxHashSet<LocalId>,
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, super::assign_ends::Assigns>,
-    /// The variables whose every value is an `s[i]` of a string, `""` where it is past the end
+    /// Where variables hold an `s[i]` of a string, `""` where it is past the end
     /// (`expr/str_index.rs`).
-    pub index_reads: rustc_hash::FxHashSet<LocalId>,
+    pub index_reads: FxHashMap<LocalId, Vec<super::expr::index_locals::Held>>,
     /// In a method returning `this`, the names its body assigns something other than `this`
     /// (`assigned::assigned_but_this`): a `let` of `this` not among them holds `this`.
     pub assigned_but_this: Option<rustc_hash::FxHashSet<String>>,
@@ -498,6 +505,7 @@ impl Frame {
             using_drops: vec![],
             using_hook: false,
             using_tries: vec![],
+            using_finallies: vec![],
             any_places: Default::default(),
             local_marks: Default::default(),
             assign_hint: None,
@@ -535,6 +543,7 @@ impl Frame {
             frozen_faults: 0,
             json_calls: 0,
             cast_faults: 0,
+            range_faults: 0,
             any_reads: 0,
             uncaught: vec![],
             keep_ints: false,
@@ -563,6 +572,7 @@ impl Frame {
             asserted_paths: Default::default(),
             nullable_paths: Default::default(),
             element_copies: Default::default(),
+            token_tests: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),

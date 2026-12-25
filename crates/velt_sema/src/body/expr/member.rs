@@ -1,6 +1,7 @@
 //! Member access (fields, `length`, unit enum variants) and indexing; `as` casts are in
 //! `member_cast.rs`.
 
+use super::cast_literal::{At, FieldRead};
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -152,7 +153,8 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         if matches!(object.kind, ast::ExprKind::Super) {
-            if let Some(h) = self.super_error_message(prop, span) {
+            let read = self.super_error_message(prop, span);
+            if let Some(h) = read.or_else(|| self.super_property(prop, span)) {
                 return h;
             }
         }
@@ -281,6 +283,14 @@ impl FnCx<'_, '_> {
                     }
                 }
             }
+        }
+        let read = FieldRead {
+            object,
+            at: At::Prop(prop),
+            optional,
+        };
+        if let Some(h) = self.cast_literal_read(read, exp, want, span) {
+            return h;
         }
         let cast = self.cast_member_read(object, prop, optional, want, span);
         if let (true, None) = (optional, &cast) {
@@ -421,6 +431,14 @@ impl FnCx<'_, '_> {
         if let Some((o, i)) = self.enum_index(object, index) {
             return self.index_expr(&o, &i, optional, exp, want, span);
         }
+        let read = FieldRead {
+            object,
+            at: At::Index(index),
+            optional,
+        };
+        if let Some(h) = self.cast_literal_read(read, exp, want, span) {
+            return h;
+        }
         if optional {
             if let Some(h) = self.any_as_record_index(object, (index, true), exp, want, span) {
                 return h;
@@ -467,7 +485,7 @@ impl FnCx<'_, '_> {
         }
         let obj = self.receiver_expr(object);
         let obj = self.widen_str_literals(obj);
-        let obj = self.record_present_index(obj, index);
+        let obj = self.record_present_index(obj, index, false);
         if want != Want::BorrowMut {
             self.array_used_in_place(&obj);
         }
@@ -584,6 +602,7 @@ impl FnCx<'_, '_> {
                 };
                 let args = std::slice::from_ref(index);
                 let read = self.method_call_on(obj, &prop, &[], args, None, span);
+                let read = self.whole_index(read, index);
                 self.note_index_read(&read);
                 read
             }

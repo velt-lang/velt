@@ -14,6 +14,7 @@
 //! every body is checked, [`make_dynamic_iface_adapters`] makes the adapter of each target.
 //! Lowering instantiates it for each type an `any` holds that implements the interface at
 //! other arguments (velt_vir `any_iface.rs`). A program without such a conversion is unchanged.
+//! One for a value made at `never` is made too (`iface_adapt_never.rs`).
 
 use velt_common::Span;
 
@@ -45,6 +46,27 @@ impl FnCx<'_, '_> {
         self.cx
             .dyn_iface_targets
             .push((iface, args, self.module, span));
+    }
+
+    /// [`Self::note_dynamic_iface`] of a union's member `m`. With a generic method, only for the
+    /// objects made at `never` where an argument is dynamic: another adapter may be unable to pass
+    /// that method's call on, an error (`Ctx::adapter_uses`) in a program that may convert no object
+    /// that needs it.
+    pub(super) fn note_dynamic_member(&mut self, m: TyId, span: Span) {
+        let TyKind::Dyn(iface, args) = self.cx.ty.kind(m).clone() else {
+            return;
+        };
+        let generic = (self.cx.iface(iface))
+            .is_some_and(|i| i.methods.iter().any(|m| !m.generics.names.is_empty()));
+        if !generic || !args.iter().any(|t| is_dynamic_arg(self.cx, *t)) {
+            return self.note_dynamic_iface(m, span);
+        }
+        // No argument is dynamic in this one.
+        let target = (iface, vec![self.cx.ty.never; args.len()], self.module, span);
+        let mut known = self.cx.dyn_iface_targets.iter();
+        if !known.any(|(i, a, ..)| (i, a) == (&target.0, &target.1)) {
+            self.cx.dyn_iface_targets.push(target);
+        }
     }
 
     /// The generic adapter to `iface<to>` (module docs), made on first use: over one type
@@ -98,11 +120,19 @@ impl FnCx<'_, '_> {
 /// Make the adapter of every recorded target (module docs).
 pub(crate) fn make_dynamic_iface_adapters(cx: &mut Ctx) {
     let mut done = 0;
+    let at_never = match cx.dyn_iface_targets.is_empty() {
+        true => vec![],
+        false => cx.types_at_never(),
+    };
     while done < cx.dyn_iface_targets.len() {
         let (iface, to, module, span) = cx.dyn_iface_targets[done].clone();
+        let first = !(cx.dyn_iface_targets[..done].iter()).any(|(i, ..)| *i == iface);
         done += 1;
         let env = TyEnv::new(module, &[]);
         let mut g = FnCx::new(cx, module, env, Frame::new(FnKind::Free, None));
         g.dynamic_adapter(iface, &to, span);
+        if first {
+            g.never_adapters(iface, &at_never, span);
+        }
     }
 }

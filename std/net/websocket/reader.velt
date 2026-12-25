@@ -27,18 +27,7 @@ import {
   validCloseCode,
 } from "velt/net/websocket/frame";
 import { textOf, utf8Prefix } from "velt/net/websocket/text";
-import {
-  BINARY,
-  CLOSE,
-  CLOSED,
-  FAIL,
-  PING,
-  READ,
-  RELEASED,
-  Step,
-  TEXT,
-  WAIT,
-} from "velt/net/websocket/step";
+import { BINARY, CLOSE, CLOSED, FAIL, PING, READ, Step, TEXT, WAIT } from "velt/net/websocket/step";
 
 /** Largest message accepted (64 MiB, as most servers). */
 export const MAX_MESSAGE: i64 = 67108864;
@@ -76,11 +65,6 @@ export class Reader {
    * that fails then is the connection's end, as the peer's close is.
    */
   cut: bool = false;
-  /**
-   * The connection broke (the peer reset it) and its handle was given back then, before
-   * `close()`: every `receive` until that call gives null, as after the peer's close.
-   */
-  lost: bool = false;
   /** Why the messages ended (`WebSocket.closeCode`, `closeReason`); 0 while they have not. */
   code: i64 = 0;
   reason: string = "";
@@ -121,11 +105,10 @@ export class Reader {
     return new Step(FAIL, what, [], code);
   }
 
-  /** The next message in the buffer, or what stands in the way. `first`: the caller's first step. */
-  next(first: bool): Step {
+  /** The next message in the buffer, or what stands in the way. */
+  next(): Step {
     if (this.released) {
-      // A receive that was waiting when the handle was released sees the connection end.
-      return new Step(first && !this.lost ? RELEASED : CLOSED);
+      return new Step(CLOSED);
     }
     while (true) {
       if (this.done) {

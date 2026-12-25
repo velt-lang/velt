@@ -47,6 +47,25 @@ describe("publishing to a directory", () => {
     expect((await readIndex(loc, "open"))?.versions.length).toBe(1);
   });
 
+  it(
+    "refuses file names a client could not unpack faithfully, before it writes anything",
+    async () => {
+      const loc = new Locations(tempDir());
+      const dir = makePackage("lib", "1.0.0", "");
+      put(dir, "src/caf\u00e9.velt", "");
+      expect(await fails(async () => await publish(dir, loc))).toBe(
+        "cannot publish `lib`: the archive has `src/caf\u00e9.velt`, whose name has `\u00e9` (U+00E9): the files of a published package have printable ASCII names",
+      );
+      expect(await readIndex(loc, "lib")).toBe(null);
+      expect(existsSync(join(loc.registry, "lib/1.0.0"))).toBe(false);
+      // What isn't published doesn't count.
+      const other = makePackage("other", "1.0.0", "");
+      put(other, "docs/caf\u00e9.md", "");
+      await publish(other, loc);
+      expect((await readIndex(loc, "other"))?.versions.length).toBe(1);
+    },
+  );
+
   it("needs a requirement for every dependency", async () => {
     const loc = new Locations(tempDir());
     const refusal = async (dep: string): Promise<string> => await fails(
@@ -63,6 +82,22 @@ describe("publishing to a directory", () => {
     expect(await refusal(`"workspace"`)).toContain("dependency `u` is `\"workspace\"`");
     expect(await readIndex(loc, "lib")).toBe(null);
     expect(existsSync(join(loc.registry, "lib"))).toBe(false);
+  });
+
+  it("refuses a scoped name, a dependency's too", async () => {
+    const loc = new Locations(tempDir());
+    const scoped = makePackage("@acme/db", "1.0.0");
+    expect(await fails(async () => await publish(scoped, loc))).toBe(
+      "`@acme/db` can't come from a registry: names there are `acme/db`",
+    );
+    const user = makePackage(
+      "app",
+      "1.0.0",
+      `dependencies: { "@s/x": { version: "1", path: "../x" } }`,
+    );
+    expect(await fails(async () => await publish(user, loc))).toBe(
+      "`@s/x` can't come from a registry: names there are `s/x`",
+    );
   });
 
   it("takes names that differ only in - and _ for one", async () => {
