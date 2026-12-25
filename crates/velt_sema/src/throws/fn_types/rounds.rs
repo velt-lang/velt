@@ -136,6 +136,16 @@ impl FnTypeSeeds {
         s
     }
 
+    /// The seeds of a check that starts over for another reason than those here: with the errors that
+    /// the checks before gave up still off.
+    pub(crate) fn given_up(&self) -> Self {
+        FnTypeSeeds {
+            any_calls_off: self.any_calls_off,
+            any_calls_from: self.any_calls_from.clone(),
+            ..Self::kept_of(self)
+        }
+    }
+
     /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of
     /// calls through `any` off.
     fn kept_of(now: &FnTypeSeeds) -> Self {
