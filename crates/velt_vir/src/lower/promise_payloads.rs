@@ -115,6 +115,11 @@ impl Cx<'_> {
 
     /// What the type of `f<targs>` says it throws at most, whether it does or not (can_throw/).
     pub(super) fn type_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        // A generated body is what runs, and says for itself what it throws.
+        let (d, targs) = match self.generated_body(d, targs) {
+            Some(body) => (body, &[][..]),
+            None => (d, targs),
+        };
         let t = self.fn_def(d).throws.map(|e| self.subst(e, targs));
         self.error_ty(t)
     }

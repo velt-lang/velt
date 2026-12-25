@@ -244,8 +244,12 @@ impl<'p> Scan<'p> {
     /// What steps a generator of type `t` throws its errors.
     fn generator(&mut self, t: TyId) {
         if let TyKind::Adt(d, args) = self.p.types.kind(t) {
-            let named = matches!(self.p.def(*d), Def::Adt(a) if a.name.ends_with("Generator"));
-            if named && args.get(1).is_some_and(|&e| !self.never(e)) {
+            if !args.get(1).is_some_and(|&e| !self.never(e)) {
+                return;
+            }
+            if super::is_generator(self.p, *d) {
+                self.source(Source::Value(t));
+            } else if matches!(self.p.def(*d), Def::Adt(a) if a.name.ends_with("AsyncGenerator")) {
                 self.source(Source::Always);
             }
         }

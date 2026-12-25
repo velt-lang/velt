@@ -44,6 +44,10 @@ impl Alike<'_> {
             // class's objects as one of a related class's: the same value.
             (TyKind::Never, _) | (_, TyKind::Never) => true,
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) => match d == e {
+                // What a generator throws isn't compared, as a function's isn't.
+                true if super::is_generator(self.p, *d) => {
+                    self.all(&xs[..1], &ys[..1], binds, depth)
+                }
                 true => self.all(xs, ys, binds, depth),
                 // Objects of one shape are one type, whichever definition names it.
                 false => {

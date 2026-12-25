@@ -63,10 +63,13 @@ impl super::Cx<'_> {
                     rest: b,
                 },
             ) => {
+                // With one error type for all, whether its values throw is found, not written.
+                let written = self.hir.types().one_error.is_none()
+                    || matches!(self.raw_kind(*t), TyKind::Param(_));
                 a == b
                     && self.match_all(p, q, binds)
                     && self.match_ty(*r, *s, binds)
-                    && self.match_ty(*t, *u, binds)
+                    && (!written || self.match_ty(*t, *u, binds))
             }
             _ => pat == ty,
         }

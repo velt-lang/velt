@@ -15,7 +15,9 @@ enum Node {
     Fn(DefId),
     Slot(DefId, u32),
     Inits(DefId),
-    /// A value of this function type.
+    /// The body of a generator function: what its steps throw.
+    Steps(DefId),
+    /// A value of this function type, or a generator of this type.
     Value(TyId),
 }
 
@@ -31,6 +33,10 @@ pub(super) struct Solver<'p, 't> {
     by: FxHashMap<Node, Vec<TyId>>,
     /// The functions made values, those named with their type arguments.
     made: Vec<(TyId, DefId, Option<Vec<TyId>>)>,
+    /// The generator functions, with the type of what each gives.
+    generated: Vec<(TyId, DefId)>,
+    /// The class of generators.
+    generators: Option<DefId>,
     /// Who throws when the node does.
     then: FxHashMap<Node, Vec<Node>>,
     /// The function types asked about.
@@ -49,6 +55,10 @@ impl<'p, 't> Solver<'p, 't> {
             fixed: FxHashSet::default(),
             by: FxHashMap::default(),
             made: vec![],
+            generated: vec![],
+            generators: (0..p.defs.len() as u32)
+                .map(DefId)
+                .find(|&d| super::is_generator(p, d)),
             then: FxHashMap::default(),
             values: FxHashSet::default(),
             yes: FxHashSet::default(),
@@ -79,6 +89,10 @@ impl<'p, 't> Solver<'p, 't> {
                         // Its errors are its promise's or its generator's, whose types say so.
                         self.fixed.insert(d);
                         self.yes(Node::Fn(d));
+                        if f.is_generator && !f.is_async {
+                            self.sources.push((Node::Steps(d), found));
+                            self.steps(d, f);
+                        }
                     } else if self.type_throws(f) {
                         self.sources.push((Node::Fn(d), found));
                     }
@@ -129,6 +143,18 @@ impl<'p, 't> Solver<'p, 't> {
         for (&(d, _), &made) in &p.generated {
             self.same(Node::Fn(d), Node::Fn(made));
             self.fixed.extend([d, made]);
+        }
+    }
+
+    /// The generator function `d` gives a generator of the class's type, whatever its result says.
+    fn steps(&mut self, d: DefId, f: &hir::FnDef) {
+        let args = match self.types.kind(f.ret) {
+            TyKind::Adt(_, args) | TyKind::Dyn(_, args) => args.clone(),
+            _ => return,
+        };
+        if let Some(class) = self.generators {
+            let ty = self.types.intern(TyKind::Adt(class, args));
+            self.generated.push((ty, d));
         }
     }
 
@@ -202,7 +228,7 @@ impl<'p, 't> Solver<'p, 't> {
     fn per_instance(&self, n: Node) -> bool {
         match n {
             Node::Fn(d) => !self.fixed.contains(&d),
-            Node::Inits(_) => true,
+            Node::Inits(_) | Node::Steps(_) => true,
             _ => false,
         }
     }
@@ -293,10 +319,26 @@ impl<'p, 't> Solver<'p, 't> {
                     .map(|t| self.filled(t, d, &targs))
                     .collect(),
             };
-            let made = Made { ty, of: d, by };
+            let made = Made {
+                ty,
+                of: d,
+                generator: false,
+                throws: false,
+                by,
+            };
             if !self.out.made.contains(&made) {
                 self.out.made.push(made);
             }
+        }
+        for (ty, of) in std::mem::take(&mut self.generated) {
+            let by = self.by.get(&Node::Steps(of)).cloned().unwrap_or_default();
+            self.out.made.push(Made {
+                ty,
+                of,
+                generator: true,
+                throws: false,
+                by,
+            });
         }
     }
 
@@ -347,7 +389,9 @@ impl<'p, 't> Solver<'p, 't> {
         if !self.values.insert(t) {
             return;
         }
-        if chain > CHAIN {
+        // What `throw(e)` of a generator gives it comes back out of it.
+        let given = self.p.generator_throw && matches!(self.types.kind(t), TyKind::Adt(..));
+        if chain > CHAIN || given {
             return self.yes(Node::Value(t));
         }
         for i in 0..self.out.made.len() {
@@ -356,8 +400,12 @@ impl<'p, 't> Solver<'p, 't> {
             if !alike(self.p, self.types, m.ty, t, &mut binds) {
                 continue;
             }
-            let (of, by) = (m.of, m.by.clone());
-            self.edge(Node::Fn(of), Node::Value(t));
+            let by = m.by.clone();
+            let of = match m.generator {
+                true => Node::Steps(m.of),
+                false => Node::Fn(m.of),
+            };
+            self.edge(of, Node::Value(t));
             for by in by {
                 let by = fill(self.types, by, &binds);
                 if may_throw(self.types, by) {
@@ -412,7 +460,13 @@ impl<'p, 't> Solver<'p, 't> {
         self.out.values.borrow_mut().extend(known);
         // One that throws nothing makes no value throw.
         let mut made = std::mem::take(&mut self.out.made);
-        made.retain(|m| self.out.throws(m.of) || !m.by.is_empty());
+        for m in &mut made {
+            m.throws = self.yes.contains(&match m.generator {
+                true => Node::Steps(m.of),
+                false => Node::Fn(m.of),
+            });
+        }
+        made.retain(|m| m.throws || !m.by.is_empty());
         self.out.made = made;
         self.out
     }

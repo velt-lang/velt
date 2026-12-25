@@ -26,7 +26,7 @@ use crate::lower::module_state::Access;
 use crate::lower::operand::proj;
 use crate::lower::record::{self, Say as _};
 use crate::lower::rw_calls::LockCall;
-use crate::lower::{cint, ice, FnLower, ScopeKind};
+use crate::lower::{cint, ice, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// When a read of a `shared<T>` in its box retains the box for the statement. While the value or
@@ -454,7 +454,12 @@ impl FnLower<'_, '_> {
         // A panic in the callback, or in the walk after it, unwinds through this frame with the
         // lock held: a program that catches it would wait for the lock at its next `with` for
         // good (#2438). Its cleanup pads unlock, as the end of the `with` does.
-        let unlock_key = self.cx.unwind_pads().then(|| {
+        // So does an error the callback throws: on its way out the lock is released.
+        let throws = match self.cx.kind(fty) {
+            TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
+            _ => None,
+        };
+        let unlock_key = (self.cx.unwind_pads() || throws.is_some()).then(|| {
             let key = self.temp(Ty::U8);
             let (lock, how, took) = (lock.clone(), how.clone(), module_took.clone());
             let unlock: Awaited = Rc::new(move |lw| {
@@ -490,12 +495,6 @@ impl FnLower<'_, '_> {
             _ if by_ref => (self.addr(value.clone()), Ty::Ptr),
             s => (Operand::Copy(value.clone()), s),
         };
-        // The callback throws nothing (velt_sema refuses one that may), but its type may be one of
-        // functions that do: its result comes back as theirs, and an error would be uncaught.
-        let throws = match self.cx.kind(fty) {
-            TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
-            _ => None,
-        };
         let abi = self.cx.ret_abi(ret, throws);
         let mut params = vec![Ty::Ptr, pt];
         if abi.out.is_some() {
@@ -506,12 +505,7 @@ impl FnLower<'_, '_> {
             params,
             ret: abi.ret,
         };
-        self.push_scope(ScopeKind::Uncaught);
         let r = self.finish_call(callee, vec![env, arg], ret, throws);
-        let owned = self.scopes.pop().map(|s| s.drops).unwrap_or_default();
-        if let Some(s) = self.scopes.last_mut() {
-            s.drops.extend(owned);
-        }
         // The callback's environment, holding what it took along, is released under the lock;
         // released after it, it would race the next holder.
         if let Some((key, p)) = env_key {

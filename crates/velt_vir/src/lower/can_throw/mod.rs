@@ -17,9 +17,12 @@
 //!   parameters (`map` its callback's): an instance throws where a value of one of them does. A
 //!   closure made in a generic function likewise: what `compose(f, g)` gives throws where `f` or
 //!   `g` does.
+//! - A generator's errors come out of the steps of who reads it: a generator type is as a
+//!   function type, its values the generators of the functions that give it.
 
 mod ask;
 mod scan;
+mod shapes;
 mod solve;
 #[cfg(debug_assertions)]
 mod stored;
@@ -33,6 +36,7 @@ use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
 use types::{alike, fill};
 
 pub(super) use scan::finally_may_throw;
+pub(super) use shapes::AnsweredShapes;
 
 /// How long a chain of functions given to functions is followed.
 const CHAIN: u32 = 12;
@@ -49,15 +53,18 @@ enum Source {
     /// What gives the class's fields their first values, for these type arguments (`None`: the
     /// class's own parameters).
     Inits(DefId, Option<Vec<TyId>>),
-    /// A call of a value of this function type.
+    /// A call of a value of this function type, or a step of a generator of this type.
     Value(TyId),
 }
 
-/// A function made a value.
+/// A function made a value, or the generator a generator function's call gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Made {
     ty: TyId,
     of: DefId,
+    generator: bool,
+    /// It throws whatever its type arguments are.
+    throws: bool,
     /// The function types it throws by, in the type parameters `ty` is written with.
     by: Vec<TyId>,
 }
@@ -110,7 +117,8 @@ impl CanThrow {
         if let Some(&known) = self.values.borrow().get(&t) {
             return known;
         }
-        if chain > CHAIN {
+        let given = p.generator_throw && matches!(types.kind(t), TyKind::Adt(..));
+        if chain > CHAIN || given {
             return true;
         }
         if !seen.insert(t) {
@@ -121,7 +129,7 @@ impl CanThrow {
             if !alike(p, types, m.ty, t, &mut binds) {
                 return false;
             }
-            self.throws(m.of)
+            m.throws
                 || m.by.iter().any(|&by| {
                     let by = fill(types, by, &binds);
                     may_throw(types, by) && self.value_in(p, types, by, seen, chain + 1)
@@ -137,7 +145,7 @@ impl CanThrow {
             if alike(p, types, m.ty, t, &mut binds) {
                 if let velt_sema::hir::Def::Fn(f) = p.def(m.of) {
                     let by: Vec<TyId> = m.by.iter().map(|&b| fill(types, b, &binds)).collect();
-                    out += &format!("{} {} by {by:?}; ", f.name, self.throws(m.of));
+                    out += &format!("{} {} by {by:?}; ", f.name, m.throws);
                 }
             }
         }
@@ -170,9 +178,16 @@ impl std::fmt::Display for CanThrow {
     }
 }
 
-/// Does the function type `t` say that its values may throw?
+/// Is `d` the prelude's class of sync generators?
+fn is_generator(p: &Program, d: DefId) -> bool {
+    matches!(p.def(d), velt_sema::hir::Def::Adt(a)
+        if a.name == velt_common::std_item!(prelude_iter, "Generator"))
+}
+
+/// Does the function type or generator type `t` say that its values may throw?
 fn may_throw(types: &TyTable, t: TyId) -> bool {
     match types.kind(t) {
+        TyKind::Adt(_, args) if args.len() > 1 => !matches!(types.kind(args[1]), TyKind::Never),
         TyKind::FnPtr { throws, .. } => !matches!(types.kind(*throws), TyKind::Never),
         _ => true,
     }

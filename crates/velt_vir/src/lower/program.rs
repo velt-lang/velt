@@ -26,6 +26,7 @@ impl<'h> Cx<'h> {
             numbered: Default::default(),
             hir,
             can_throw: None,
+            answered_shapes: Default::default(),
             instances_throw: FxHashMap::default(),
             prelude_proxy: None,
             view_fn: None,
