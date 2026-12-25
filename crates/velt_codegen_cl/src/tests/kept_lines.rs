@@ -8,7 +8,7 @@ use cranelift_codegen::gimli;
 use object::{Object, ObjectSection, ObjectSymbol};
 use velt_vir::vir::*;
 
-use super::kept::{emit, Store};
+use super::kept::{emit, try_emit, Store};
 use super::objects::TARGETS;
 
 type Slice<'a> = gimli::EndianSlice<'a, gimli::LittleEndian>;
@@ -19,10 +19,94 @@ type Function = (String, u64, u64, Option<(String, u64)>);
 /// What a debugger reads: the functions by linkage name; the rows; the units' ranges.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct View {
+    /// Per function: its parameters, variables and blocks, their types spelled out ([`Reader`]).
+    variables: BTreeMap<String, String>,
     functions: BTreeMap<String, Function>,
     /// Address, file, line, column, whether the body starts here, whether a sequence ends here.
     rows: BTreeSet<(u64, String, u64, u64, bool, bool)>,
     ranges: BTreeSet<(u64, u64)>,
+}
+
+/// Entries as text.
+struct Reader<'a, 'b> {
+    dwarf: &'b gimli::Dwarf<Slice<'a>>,
+    unit: &'b gimli::Unit<Slice<'a>>,
+}
+
+impl<'a> Reader<'a, '_> {
+    /// The children of the entry at `at`, each with its attributes and children.
+    fn children(&self, at: gimli::UnitOffset, out: &mut String) {
+        let mut tree = self.unit.entries_tree(Some(at)).unwrap();
+        self.of_node(tree.root().unwrap(), &mut vec![], out);
+    }
+
+    fn of_node(
+        &self,
+        node: gimli::EntriesTreeNode<Slice<'a>>,
+        path: &mut Vec<gimli::UnitOffset>,
+        out: &mut String,
+    ) {
+        let mut children = node.children();
+        while let Some(child) = children.next().unwrap() {
+            out.push_str(" (");
+            self.entry(child.entry(), path, out);
+            self.of_node(child, path, out);
+            out.push(')');
+        }
+    }
+
+    fn entry(
+        &self,
+        e: &gimli::DebuggingInformationEntry<Slice<'a>>,
+        path: &mut Vec<gimli::UnitOffset>,
+        out: &mut String,
+    ) {
+        use std::fmt::Write;
+        let tag = e.tag().to_string();
+        out.push_str(tag.trim_start_matches("DW_TAG_"));
+        for a in e.attrs() {
+            let name = a.name().to_string();
+            write!(out, " {}=", name.trim_start_matches("DW_AT_")).unwrap();
+            match a.value() {
+                gimli::AttributeValue::UnitRef(ty) => self.ty(ty, path, out),
+                gimli::AttributeValue::RangeListsRef(_) => {
+                    let mut ranges = self.dwarf.die_ranges(self.unit, e).unwrap();
+                    while let Some(r) = ranges.next().unwrap() {
+                        write!(out, "{:x}-{:x},", r.begin, r.end).unwrap();
+                    }
+                }
+                gimli::AttributeValue::Exprloc(x) => write!(out, "{:x?}", x.0.slice()).unwrap(),
+                gimli::AttributeValue::FileIndex(n) => {
+                    let lines = self.unit.line_program.as_ref().unwrap().header();
+                    let path = lines.file(n).unwrap().path_name();
+                    let path = self.dwarf.attr_string(self.unit, path).unwrap();
+                    out.push_str(&path.to_string_lossy());
+                }
+                value => match self.dwarf.attr_string(self.unit, value) {
+                    Ok(s) => write!(out, "{:?}", s.to_string_lossy()).unwrap(),
+                    Err(_) => {
+                        let n = value.sdata_value().map(|n| n.to_string());
+                        out.push_str(&n.unwrap_or_else(|| format!("{value:?}")));
+                    }
+                },
+            }
+        }
+    }
+
+    /// The type at `at`, spelled out; one it is inside of by how far out it is.
+    fn ty(&self, at: gimli::UnitOffset, path: &mut Vec<gimli::UnitOffset>, out: &mut String) {
+        if let Some(known) = path.iter().rev().position(|p| *p == at) {
+            return out.push_str(&format!("<{known}"));
+        }
+        path.push(at);
+        let mut tree = self.unit.entries_tree(Some(at)).unwrap();
+        let node = tree.root().unwrap();
+        out.push('{');
+        self.entry(node.entry(), path, out);
+        self.of_node(node, path, out);
+        out.push('}');
+        path.pop();
+    }
 }
 
 /// Section `id` of `file` with the functions' addresses written in, as they are in the object.
@@ -95,6 +179,13 @@ fn view(object: &[u8]) -> View {
             let line = get(gimli::DW_AT_decl_line).map(|l| l.udata_value().unwrap());
             let name = text(get(gimli::DW_AT_name).unwrap());
             let symbol = text(get(gimli::DW_AT_linkage_name).unwrap());
+            let reader = Reader {
+                dwarf: &dwarf,
+                unit: &unit,
+            };
+            let mut children = String::new();
+            reader.children(e.offset(), &mut children);
+            out.variables.insert(symbol.clone(), children);
             let function = (name, low, high, decl.zip(line));
             assert!(out.functions.insert(symbol, function).is_none());
         }
@@ -168,5 +259,233 @@ fn kept_lines_say_what_a_fresh_build_says() {
             let got = view(&emit(&program, target, false, &store));
             assert_eq!(want, got, "{target}, compiled: {fresh:?}");
         }
+    }
+}
+
+/// `main` with a parameter or variable of each kind of debug type, some in blocks of their own; `pad`
+/// types nothing uses come first, so that every number is another one. `at`: where the class's
+/// second field is.
+pub(super) fn typed(pad: u32, at: u32) -> Program {
+    let mut program = super::debug_info::located_fib();
+    let base = pad;
+    let agg = |program: &mut Program, name: &str, size, fields: &[(Ty, u32)]| {
+        program.aggs.push(AggLayout {
+            name: name.into(),
+            size,
+            align: 8,
+            fields: fields.to_vec(),
+        });
+        AggId(program.aggs.len() as u32 - 1)
+    };
+    for _ in 0..pad {
+        agg(&mut program, "nothing", 8, &[(Ty::I64, 0)]);
+    }
+    let point = agg(&mut program, "Point", 16, &[(Ty::F64, 0), (Ty::I32, 8)]);
+    let object = agg(
+        &mut program,
+        "Node",
+        at + 8,
+        &[(Ty::Ptr, 0), (Ty::Agg(point), 8), (Ty::Ptr, at)],
+    );
+    let option = agg(&mut program, "option", 16, &[(Ty::Bool, 0), (Ty::F64, 8)]);
+    let either = agg(&mut program, "either", 16, &[(Ty::I32, 0)]);
+    let view = agg(&mut program, "view", 16, &[(Ty::I32, 0), (Ty::F64, 8)]);
+    let cell = agg(&mut program, "cell", 16, &[(Ty::U64, 0), (Ty::F64, 8)]);
+    let id = |n: u32| DebugTyId(base + n);
+    let field = |name: &str, index, ty| DebugField {
+        name: name.into(),
+        index,
+        ty: id(ty),
+    };
+    let kinds = [
+        ("number", DebugKind::Scalar(Ty::F64)),
+        ("string", DebugKind::Str),
+        ("Node[]", DebugKind::Array { elem: id(4) }),
+        (
+            "Point",
+            DebugKind::Struct {
+                agg: point,
+                fields: vec![field("x", 0, 0), field("y", 1, 0)],
+            },
+        ),
+        (
+            "Node",
+            DebugKind::Class {
+                obj: object,
+                fields: vec![field("at", 1, 3), field("next", 2, 5)],
+            },
+        ),
+        (
+            "Node | null",
+            DebugKind::Option {
+                inner: id(4),
+                repr: Ty::Ptr,
+            },
+        ),
+        (
+            "number | null",
+            DebugKind::Option {
+                inner: id(0),
+                repr: Ty::Agg(option),
+            },
+        ),
+        (
+            "Color",
+            DebugKind::Enum {
+                members: vec![("Red".into(), 0), ("Green".into(), -5)],
+            },
+        ),
+        (
+            "Either",
+            DebugKind::Tagged {
+                agg: either,
+                variants: vec![
+                    DebugVariant {
+                        name: "None".into(),
+                        view: either,
+                        fields: vec![],
+                    },
+                    DebugVariant {
+                        name: "Some".into(),
+                        view,
+                        fields: vec![field("value", 1, 0)],
+                    },
+                ],
+            },
+        ),
+        (
+            "shared<number>",
+            DebugKind::Shared {
+                boxed: cell,
+                inner: id(0),
+            },
+        ),
+        ("() => void", DebugKind::Opaque(Ty::Agg(cell))),
+        ("Map", DebugKind::Opaque(Ty::Ptr)),
+        (
+            "nothing | null",
+            DebugKind::Option {
+                inner: id(0),
+                repr: Ty::Bool,
+            },
+        ),
+        ("void", DebugKind::Opaque(Ty::Unit)),
+    ];
+    for i in 0..pad {
+        program.debug_types.push(DebugTy {
+            key: (1 << 64) + u128::from(i),
+            name: format!("nothing{i}"),
+            kind: DebugKind::Scalar(Ty::I32),
+        });
+    }
+    let n = kinds.len() as u32;
+    program
+        .debug_types
+        .extend(kinds.map(|(name, kind)| DebugTy {
+            key: velt_vir::fingerprint::fingerprint(name),
+            name: name.into(),
+            kind,
+        }));
+    for f in &mut program.funcs {
+        let (first, last) = (
+            f.first_loc().unwrap(),
+            f.locs.iter().flatten().flatten().max(),
+        );
+        let (first, last) = (first, *last.unwrap());
+        let params = f.params.len();
+        for i in 0..n {
+            // One in two is held as a pointer to it, some end with a block before the function's.
+            let mut l = LocalDecl::new(Ty::I64, Some(format!("v{i}")));
+            l.debug = Some(Box::new(LocalDebug {
+                decl: SrcLoc {
+                    line: first.line + i,
+                    ..first
+                },
+                end: (i % 3 == 1).then_some(SrcLoc {
+                    line: last.line - i.min(last.line - first.line),
+                    ..last
+                }),
+                ty: id(i),
+                by_ref: i % 2 == 1,
+                param: false,
+            }));
+            f.locals.push(l);
+        }
+        for l in &mut f.locals[..params] {
+            l.name = Some("p".into());
+            l.debug = Some(Box::new(LocalDebug {
+                decl: first,
+                end: None,
+                ty: id(0),
+                by_ref: false,
+                param: true,
+            }));
+        }
+    }
+    program
+}
+
+/// A kept function's variables, their blocks and types are a fresh build's: in the same program, in
+/// one that numbers everything otherwise, and beside compiled functions, with which it shares
+/// them. A type laid out anew is described as it is now, and one the program doesn't describe is
+/// an error.
+#[test]
+fn kept_variables_are_described_as_in_a_fresh_build() {
+    for (target, ..) in TARGETS {
+        let program = typed(0, 24);
+        let first = Store::of(&program, BTreeMap::new());
+        let fresh = emit(&program, target, false, &first);
+        let want = view(&fresh);
+        let main = &want.variables["velt_main"];
+        for part in [
+            "$tagged",
+            "$option",
+            "enumerator",
+            "Node object",
+            "lexical_block",
+        ] {
+            assert!(main.contains(part), "{target}: no {part} in {main}");
+        }
+        assert!(main.contains("<"), "{target}: a type of itself: {main}");
+        let kept = first.made();
+        for compiled in [None, Some("velt_main")] {
+            let other = typed(3, 24);
+            let mut kept = kept.clone();
+            if let Some(name) = compiled {
+                kept.remove(name);
+            }
+            let store = Store::of(&other, kept);
+            let again = emit(&other, target, false, &store);
+            assert_eq!(want, view(&again), "{target}, compiled: {compiled:?}");
+            let size = |object: &[u8]| {
+                let file = object::File::parse(object).unwrap();
+                section(&file, gimli::SectionId::DebugInfo).len()
+            };
+            assert_eq!(
+                size(&fresh),
+                size(&again),
+                "{target}: each type is there once"
+            );
+        }
+        let moved = typed(0, 32);
+        let fresh = view(&emit(
+            &moved,
+            target,
+            false,
+            &Store::of(&moved, BTreeMap::new()),
+        ));
+        let again = view(&emit(
+            &moved,
+            target,
+            false,
+            &Store::of(&moved, kept.clone()),
+        ));
+        assert_eq!(fresh.variables, again.variables, "{target}");
+        assert_ne!(want.variables, again.variables, "{target}");
+
+        let mut other = typed(0, 24);
+        other.debug_types.clear();
+        let e = try_emit(&other, target, &Store::of(&other, kept)).unwrap_err();
+        assert!(e.contains("doesn't describe a kept variable's type"), "{e}");
     }
 }

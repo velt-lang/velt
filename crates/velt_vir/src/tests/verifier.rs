@@ -218,6 +218,7 @@ fn verify_rejects_dangling_debug_descriptions() {
     let mut p = base_program();
     p.files.push("main.velt".into());
     p.debug_types.push(DebugTy {
+        key: 0,
         name: "Point".into(),
         kind: DebugKind::Struct {
             agg: STR_AGG,

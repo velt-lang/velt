@@ -12,6 +12,7 @@ use super::jit::run_keeping;
 use super::objects::TARGETS;
 use super::{programs, static_atomic};
 use crate::{emit_object_keeping, Code, CodeTarget, CodegenOptions, KeptCode};
+use crate::{CodeLines, Hole, Placed, TypeName};
 
 /// Kept code by function symbol. A static's name is its number.
 #[derive(Default)]
@@ -37,12 +38,11 @@ impl Store {
 
     pub(super) fn made(self) -> BTreeMap<String, Code> {
         let made = self.made.into_inner().unwrap();
-        (made.into_iter())
-            .map(|(name, code)| match code {
-                Ok(code) => (name, code),
-                Err(why) => panic!("`{name}` can't be kept: {why}"),
-            })
-            .collect()
+        let made = made.into_iter().map(|(name, code)| match code {
+            Ok(code) => (name, code),
+            Err(why) => panic!("`{name}` can't be kept: {why}"),
+        });
+        made.collect()
     }
 }
 
@@ -77,7 +77,7 @@ pub(super) fn emit(program: &Program, target: &str, optimize: bool, store: &Stor
 }
 
 /// [`emit`] in a debug build, where it may fail.
-fn try_emit(program: &Program, target: &str, store: &Store) -> Result<Vec<u8>, String> {
+pub(super) fn try_emit(program: &Program, target: &str, store: &Store) -> Result<Vec<u8>, String> {
     let opts = CodegenOptions {
         target: target.into(),
         optimize: false,
@@ -106,6 +106,7 @@ fn all() -> Vec<(&'static str, Program)> {
     let named = static_atomic::named_program(1, false, Some("velt_word_x"));
     all.push(("named word", named));
     all.push(("lines", super::debug_info::located_fib()));
+    all.push(("variables", super::kept_lines::typed(0, 24)));
     all
 }
 
@@ -380,6 +381,24 @@ fn a_numbered_duplicate_is_not_kept() {
     assert_eq!(refused, ["answer$dup2", "main"]);
 }
 
+/// A variable of a type lowering made up, which has no name elsewhere, keeps its function from
+/// being kept.
+#[test]
+fn a_type_without_a_key_is_not_kept() {
+    let mut program = super::kept_lines::typed(0, 24);
+    program.debug_types[0].key = 0;
+    let store = Store::of(&program, BTreeMap::new());
+    emit(&program, "x86_64-unknown-linux-gnu", false, &store);
+    let made = store.made.into_inner().unwrap();
+    for (name, code) in made {
+        assert_eq!(
+            code.unwrap_err(),
+            "a variable's type is this program's alone",
+            "{name}"
+        );
+    }
+}
+
 /// Code that calls a function the program doesn't have is an error that names both.
 #[test]
 fn a_missing_function_is_named() {
@@ -566,6 +585,24 @@ fn every_kind() -> Code {
             bytes: vec![0; 8],
             align: 8,
         }],
+        lines: Some(CodeLines {
+            files: vec!["a.velt".into()],
+            entry: Placed {
+                bytes: vec![0; 64],
+                holes: vec![
+                    (0, Hole::Address(u32::MAX)),
+                    (8, Hole::File(0)),
+                    (11, Hole::Own(1)),
+                    (15, Hole::Type(0)),
+                    (19, Hole::Ranges(300)),
+                ],
+            },
+            types: vec![TypeName {
+                key: u128::MAX - 1,
+                held: Some(Ty::F64),
+            }],
+            ..CodeLines::default()
+        }),
         ..Code::default()
     }
 }
