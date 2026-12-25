@@ -20,7 +20,6 @@ mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
-mod last_counted;
 pub(crate) mod memory;
 mod optimize;
 mod options;
@@ -411,9 +410,7 @@ fn lower_checked(
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
     let located = pipeline::Located(&sm);
-    let last = last_counted::LastCounted::of(sess, opts, dest);
     let seed_in = sess.counted_seed.take();
-    let start = last.as_ref().and_then(|l| l.seed());
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
     let lower_opts = velt_vir::LowerOptions {
@@ -434,7 +431,7 @@ fn lower_checked(
         // Generic instances shared by shape: debug builds only, for now (shape-sharing.md).
         shapes: !opts.release,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
-        counted_seed: seed_in.as_ref().or(start),
+        counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
@@ -475,13 +472,7 @@ fn lower_checked(
                             p
                         })
                     }
-                    Some(hir) => match &last {
-                        Some(last) => velt_vir::lower_started(hir, &lower_opts).map(|(p, seed)| {
-                            last.keep(seed);
-                            p
-                        }),
-                        None => velt_vir::lower_checked(hir, &lower_opts),
-                    },
+                    Some(hir) => velt_vir::lower_checked(hir, &lower_opts),
                     None => return Err(BuildError::Ice("no checked program".into())),
                 },
                 Err(diags) => Err(diags),
