@@ -416,7 +416,7 @@ mod tests {
         let shown = |path: &str| {
             let mut sm = SourceMap::new();
             sm.add(path, "x");
-            let m = LocMap::new(&sm, None);
+            let m = LocMap::new(&sm, None, false);
             let at = m.loc(Span::new(FileId(0), 0, 0)).unwrap();
             (m.shown_path(FileId(0)).map(String::from), m.describe(at))
         };

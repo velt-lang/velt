@@ -94,8 +94,8 @@ impl KeptFunctions for Store {
             lock(check).insert(function.to_vec(), id);
             return None;
         }
-        let (head, extra, _) = self.kept.outside(id)?;
-        let extra = list(extra.unwrap_or_default())?;
+        let of = self.kept.outside(id)?;
+        let extra = list(of.frame.unwrap_or_default())?;
         let [frame, externs, _trivial, statics @ ..] = extra.as_slice() else {
             return None;
         };
@@ -104,7 +104,7 @@ impl KeptFunctions for Store {
         Some(KeptVersion {
             id: found.len() as u32 - 1,
             told: self.kept.told(id, 0)?,
-            head,
+            head: of.signature,
             frame: (!frame.is_empty()).then_some(frame),
             statics: statics.to_vec(),
             externs: velt_codegen_cl::externs_from_bytes(externs)?,
@@ -255,12 +255,13 @@ pub(super) fn optimize(
     let mut calls = velt_opt::KeptCalls::default();
     let found = lock(&l.store.found);
     for (symbol, n) in &l.out.taken {
-        let (_, extra, of) = (l.store.kept.outside(found[*n as usize])).unwrap_or_default();
-        let extra = extra.and_then(list).unwrap_or_default();
+        let of = (l.store.kept.outside(found[*n as usize])).unwrap_or_default();
+        let extra = of.frame.and_then(list).unwrap_or_default();
         if extra.get(2).is_some_and(|t| !t.is_empty()) {
             calls.trivial.insert(symbol.clone());
         }
         let of = of
+            .calls
             .into_iter()
             .map(|c| String::from_utf8_lossy(c).into_owned());
         calls.calls.insert(symbol.clone(), of.collect());
@@ -280,11 +281,7 @@ pub(super) fn optimize(
         let Some(id) = taken.get(f.symbol.as_str()) else {
             continue;
         };
-        let extra = l
-            .store
-            .kept
-            .outside(*id)
-            .and_then(|(_, extra, _)| list(extra?));
+        let extra = l.store.kept.outside(*id).and_then(|of| list(of.frame?));
         let statics = extra.unwrap_or_default().into_iter().skip(3);
         let to = vir::Local(f.locals.len() as u32 - 1);
         for b in &mut f.blocks {

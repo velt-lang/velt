@@ -104,9 +104,13 @@ struct Record {
     own: Option<(&'static str, &'static std::panic::Location<'static>)>,
 }
 
+/// A function with why it is never kept, its questions and its facts, by their numbers in
+/// [`Records`].
+pub(super) type FunctionRecord<'r> = (FuncId, Option<&'static str>, &'r [u32], &'r [u32]);
+
 impl Records {
-    /// Each function with why it is never kept, its questions and its facts, in the order made.
-    pub(super) fn functions(&self) -> Vec<(FuncId, Option<&'static str>, &[u32], &[u32])> {
+    /// Each function's, in the order made.
+    pub(super) fn functions(&self) -> Vec<FunctionRecord<'_>> {
         let part = |all: &'_ [u32], (a, b): (u32, u32)| a as usize..(b as usize).min(all.len());
         let mut out: Vec<_> = (self.functions.iter())
             .map(|(f, r)| {

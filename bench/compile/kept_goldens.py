@@ -88,7 +88,8 @@ def differ(plain, kept, cwd):
         return f'REACHES {plain.reaches} / {kept.reaches}'
     x, y = run(plain.exe, cwd), run(kept.exe, cwd)
     # One that prints something else each time says nothing.
-    if x != y and all(run(plain.exe, cwd) == x for _ in range(3)):
+    # So does one whose threads end it in one order or the other: the kept one does what the plain one did, some time.
+    if x != y and all(run(plain.exe, cwd) == x for _ in range(3)) and not any(run(kept.exe, cwd) == x for _ in range(20)):
         return f'OUTPUT {x} / {y}'
     a, b = plain.parts(), kept.parts()
     if a != b:

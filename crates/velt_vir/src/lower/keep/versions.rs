@@ -321,15 +321,17 @@ impl Keeper {
         let asked = Instant::now();
         let mut out = vec![];
         let named = self.names.borrow().write(cx, &is, &mut out);
-        let kinds = &mut self.times.borrow_mut().kinds;
-        if !kinds.contains_key(what) {
-            kinds.insert(what.to_string(), Default::default());
-        }
-        if let Some((n, times)) = kinds.get_mut(what) {
-            *n += 1;
-            times[0] += read - start;
-            times[1] += asked - read;
-            times[2] += asked.elapsed();
+        {
+            let times = &mut *self.times.borrow_mut();
+            if !times.kinds.contains_key(what) {
+                times.kinds.insert(what.to_string(), Default::default());
+            }
+            if let Some((n, times)) = times.kinds.get_mut(what) {
+                *n += 1;
+                times[0] += read - start;
+                times[1] += asked - read;
+                times[2] += asked.elapsed();
+            }
         }
         self.or_note(named, "answer without a name", what)?;
         Some(out)
@@ -373,8 +375,9 @@ impl Keeper {
         for (f, e) in externs {
             if let Some(func) = &mut cx.funcs[f.0 as usize] {
                 let to = Local(func.locals.len() as u32 - 1);
-                let first = func.blocks.first_mut();
-                first.map(|b| b.stmts.push(names(to, Const::Extern(e))));
+                if let Some(b) = func.blocks.first_mut() {
+                    b.stmts.push(names(to, Const::Extern(e)));
+                }
             }
         }
         for (f, t) in taken.iter() {
@@ -382,8 +385,9 @@ impl Keeper {
                 let to = Local(func.locals.len() as u32 - 1);
                 let calls = t.calls.iter().filter_map(|c| at[*c as usize]);
                 let calls = calls.map(|f| names(to, Const::Func(f)));
-                let first = func.blocks.first_mut();
-                first.map(|b| b.stmts.extend(calls)).unwrap_or_default();
+                if let Some(b) = func.blocks.first_mut() {
+                    b.stmts.extend(calls);
+                }
             }
         }
     }

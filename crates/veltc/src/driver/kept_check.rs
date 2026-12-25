@@ -89,12 +89,12 @@ impl Lowered {
                     .or_default()
                     .push(what.to_string())
             };
-            let (head, extra, _) = kept.outside(id).unwrap_or_default();
-            if head != m.head {
+            let of = kept.outside(id).unwrap_or_default();
+            if of.signature != m.head {
                 says("signature");
             }
             let own = self.extra(m, &symbol, &code).unwrap_or_default();
-            let (own, was) = (list(&own), extra.and_then(list));
+            let (own, was) = (list(&own), of.frame.and_then(list));
             let part = |of: &Option<Vec<&[u8]>>, i: usize| -> Vec<Vec<u8>> {
                 let all = of.iter().flatten().skip(i);
                 all.take(if i < 3 { 1 } else { usize::MAX })

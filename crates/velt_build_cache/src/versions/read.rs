@@ -141,7 +141,7 @@ impl Kept {
     }
 
     /// The signature and the frame of `id`, and what it calls.
-    pub fn outside(&self, id: VersionId) -> Option<(&[u8], Option<&[u8]>, Vec<&[u8]>)> {
+    pub fn outside(&self, id: VersionId) -> Option<Outside<'_>> {
         let file = self.files.get(id.file as usize)?;
         let (mut words, ..) = file.record(id.version)?;
         let signature = file.text(words.next()?)?;
@@ -150,7 +150,11 @@ impl Kept {
             f => Some(file.text(f - 1)?),
         };
         let calls = words.list()?.map(|t| file.text(t));
-        Some((signature, frame, calls.collect::<Option<_>>()?))
+        Some(Outside {
+            signature,
+            frame,
+            calls: calls.collect::<Option<_>>()?,
+        })
     }
 
     /// What `id` told in pass `pass`.
@@ -636,6 +640,15 @@ impl Answers {
             *place = Some(answer.into_boxed_slice());
         }
     }
+}
+
+/// What others go by of a version ([`Kept::outside`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outside<'k> {
+    pub signature: &'k [u8],
+    /// Of an `async` function.
+    pub frame: Option<&'k [u8]>,
+    pub calls: Vec<&'k [u8]>,
 }
 
 /// What [`Answers::step`] came to.
