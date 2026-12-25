@@ -100,23 +100,10 @@ impl<'a> Parser<'a> {
     pub(super) fn at_readonly_type(&mut self) -> bool {
         self.at(Tok::Kw(Kw::Readonly))
             && (Self::is_ident_like(self.nth(1))
-                || matches!(
-                    self.nth(1),
-                    Tok::LBracket | Tok::LParen | Tok::LBrace | Tok::Minus | Tok::Template(..)
-                )
-                || matches!(self.nth(1), Tok::Str(_) | Tok::Int(_) | Tok::Float(_))
-                || matches!(
-                    self.nth(1),
-                    Tok::Kw(
-                        Kw::Void
-                            | Kw::Null
-                            | Kw::Import
-                            | Kw::True
-                            | Kw::False
-                            | Kw::This
-                            | Kw::Typeof
-                    )
-                ))
+                || matches!(self.nth(1), Tok::LBracket | Tok::LParen | Tok::LBrace)
+                || self.nth(1) == Tok::Kw(Kw::Void)
+                || self.nth(1) == Tok::Kw(Kw::Null)
+                || self.nth(1) == Tok::Kw(Kw::Import))
     }
 
     /// `readonly T[]` (TypeScript's `ReadonlyArray<T>`, which it is parsed as) or

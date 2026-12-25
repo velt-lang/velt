@@ -162,7 +162,7 @@ impl<'h> Cx<'h> {
 
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
-    fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
+    pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
         super::record::answer("loose_may_write", (base, index), || {
             self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
         })
