@@ -2,8 +2,10 @@
 //! "Cycle collector") needs of a cycle-capable class: its descriptor, six words of static data
 //! (its trace glue, dispose glue, field drop glue and free glue, each taking the object as one
 //! word, whether it may hold what trace glue does not report, and the glue that clears the weak
-//! references to the object), the glue behind them, and the program's table of `(trace glue, descriptor)`
-//! pairs that std's `cycleTableSet` copies and sorts at the start (`entry.rs`).
+//! references to the object), the glue behind them, and the program's table of `(trace glue,
+//! descriptor)` pairs that std's first collection copies and sorts (`entry.rs`).
+//! The collector finds a type by its trace glue's address, so no link may fold identical functions
+//! into one (velt_codegen_llvm `Target::function_sections`).
 //!
 //! A collection frees its garbage in passes (std's cycles_collect.velt): every object's dispose
 //! first, then every object's fields, then every block, so no dispose sees a field another
@@ -16,6 +18,7 @@ use super::super::{cint, unit, FnLower, Glue, Work};
 use crate::vir::{
     self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator,
 };
+use rustc_hash::FxHashSet;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 impl FnLower<'_, '_> {
@@ -216,7 +219,7 @@ impl super::super::Cx<'_> {
     /// captures, what an `any`, an interface value or a promise holds, `shared` values and a record
     /// view's source? An object of another counted class is reported, and asked for itself.
     fn hides(&mut self, ty: TyId) -> bool {
-        let mut seen: rustc_hash::FxHashSet<TyId> = Default::default();
+        let mut seen = FxHashSet::default();
         let mut work = self.adt_edge_tys(ty);
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
@@ -301,7 +304,9 @@ impl super::super::Cx<'_> {
     }
 
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
-    /// made: in the order of their types' names, which std's `cycleTableSet` sorts by address.
+    /// made: in the order of their types' names, which the first collection sorts by address. Then
+    /// the blocks to look through in the same order, each with the word 1 (std's `BLOCK`) for a
+    /// descriptor.
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
             return;
@@ -315,8 +320,17 @@ impl super::super::Cx<'_> {
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
-        let mut bytes = vec![0u8; 8 + descs.len() * 16];
-        bytes[..8].copy_from_slice(&(descs.len() as u64).to_le_bytes());
+        let (mut blocks, _) = self.ways_to_tracked(descs.iter().map(|(t, _)| *t).collect());
+        blocks.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        let n = descs.len() + blocks.len();
+        let mut bytes = vec![0u8; 8 + n * 16];
+        bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        for (i, t) in blocks.into_iter().enumerate() {
+            let at = 8 + (descs.len() + i) * 16;
+            let trace = self.func(Work::Glue(Glue::Trace, t));
+            relocs.push((at as u32, Const::Func(trace)));
+            bytes[at + 8] = 1;
+        }
         let data = &mut self.statics[table.0 as usize];
         data.bytes = bytes;
         data.relocs = relocs;
