@@ -164,6 +164,7 @@ impl<'h> Cx<'h> {
             never_taken: |()| () => cx.lw().never_taken();
             cpu_check: |d| DefId => cx.cpu_check(d);
             debug_info: |()| () => cx.debug.is_some();
+            debug_std: |()| () => cx.debug_std;
             entry_no_steps: |()| () => cx.entry_takes_no_steps();
             has_primitives: |()| () => cx.has_primitives();
             no_await_steps: |()| () => cx.takes_no_steps();

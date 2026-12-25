@@ -297,6 +297,16 @@ impl Cx<'_> {
     }
 }
 
+impl Cx<'_> {
+    /// Whether the variables of code at `span` are described. Std's aren't, unless
+    /// `LowerOptions::debug_std` asks: they are most of a program's, and people debug their own
+    /// code and their packages'.
+    fn describes_variables(&self, span: Span) -> bool {
+        self.debug.is_some()
+            && (self.debug_std || !self.locs.as_ref().is_some_and(|m| m.is_std(span)))
+    }
+}
+
 impl FnLower<'_, '_> {
     /// With debug info, record where block `b` ends for the variables its statements declare
     /// (`LocalDebug::end`): `let` and destructuring bindings, and the bindings of a `for … of`
@@ -308,7 +318,10 @@ impl FnLower<'_, '_> {
     /// compiling, code after a `return`) still declares its variables, and one left without an
     /// end would be in scope to the end of the function, across the blocks around it.
     pub(super) fn note_scope_ends(&mut self, b: &hir::Block, body: bool) {
-        let Some(locs) = self.cx.locs.as_ref().filter(|_| self.cx.debug.is_some()) else {
+        if !self.cx.describes_variables(b.span) {
+            return;
+        }
+        let Some(locs) = self.cx.locs.as_ref() else {
             return;
         };
         let end_of = |span: Span| locs.loc(Span::new(span.file, span.hi, span.hi));
@@ -325,7 +338,7 @@ impl FnLower<'_, '_> {
     /// params, captures and named locals, as they are bound once the prologue is done. Locals
     /// sema made up (`#arg0`, `<nullish>`: names no identifier starts with) stay undescribed.
     pub(super) fn describe_locals(&mut self, f: &FnDef, params: usize) {
-        if self.cx.debug.is_none() {
+        if !self.cx.describes_variables(f.span) {
             return;
         }
         for (i, ld) in f.body.locals.iter().enumerate() {
