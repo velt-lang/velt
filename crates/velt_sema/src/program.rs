@@ -267,7 +267,7 @@ fn build(
     // which write down what lowering reads of the code, have nothing to go through.
     let declared_only = cx.lazy.check_only && std::env::var_os("VELT_STD_SUMMARY").is_none();
     if declared_only {
-        cx.defs.leave_out_code();
+        body::lazy_std::leave_out_code(&mut cx);
     }
     cx.pair_literal_views();
     let instances: Vec<_> = generated.keys().cloned().collect();
