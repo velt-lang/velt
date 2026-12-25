@@ -18,11 +18,13 @@ mod extension_lookup;
 mod new;
 mod protected;
 mod scope;
+mod scope_items;
 mod slots;
 
 pub(crate) use classes::ClassesBelow;
 pub(crate) use def_table::DefTable;
 pub(crate) use scope::{Item, ModuleScope};
+pub(crate) use scope_items::ScopeItems;
 
 /// The state of a check. `Clone` for the dev host's kept checking context: what a clone shares with
 /// the original is in `ctx/new.rs`.
