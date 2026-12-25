@@ -2,8 +2,8 @@
 // of Node, Deno and Bun: `fetch` (HTTP/1.1, and HTTP/2 where the origin offers it), `Request`,
 // `Response`, `Headers` and their bodies; and what a server written in Velt needs of them
 // (`RequestSource`, `RequestController`, `BodyTooLarge`, `ClientGoneError`, `HomeTask`, `HomeValue`,
-// `responseParts`,
-// `statusText`; packages/http-server is one). HTTP/2's wire format is velt/net/http/h2.
+// `LentValue`, `responseParts`, `statusText`; packages/http-server is one). HTTP/2's wire format is
+// velt/net/http/h2.
 // https://veltlang.com/docs/std/net/http/.
 
 export {
@@ -24,6 +24,7 @@ export { ClientGoneError, clientGone } from "velt/net/http/client_gone";
 export { RequestSource, requestSource, serverRequest } from "velt/net/http/fetch/source";
 export { HomeTask } from "velt/net/http/home_task";
 export { HomeValue } from "velt/net/http/home_value";
+export { LentValue } from "velt/net/http/lent_value";
 export { RequestController } from "velt/net/http/request_controller";
 export { statusText } from "velt/net/http/fetch/status";
 export {
