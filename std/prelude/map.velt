@@ -53,7 +53,7 @@ import {
   mapLivePositions,
   mapValues,
 } from "velt/lang/map/live";
-import { MapCursor } from "velt/lang/map/cursor";
+import { iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { mapStep } from "velt/lang/map/place";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
@@ -285,7 +285,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * keys added while it runs and skips deleted ones (`[...m.keys()]` makes an array of them).
    */
   keys(): MapIterator<K> {
-    return new MapIterator<K>(keyWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<K>(keyWalk(share(this)), iteratorCursor(this));
   }
 
   /** Marks this map as the entries of a record that `mark` describes (`NULL_PROTO`, `DEFINES`). */
@@ -323,7 +323,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** An iterator over the values, in insertion order, which walks the map live, as `keys()`. */
   values(): MapIterator<V> {
-    return new MapIterator<V>(valueWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<V>(valueWalk(share(this)), iteratorCursor(this));
   }
 
   /**
@@ -331,7 +331,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * `keys()` does; so does `for (const [k, v] of m)`.
    */
   entries(): MapIterator<[K, V]> {
-    return new MapIterator<[K, V]>(entryWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<[K, V]>(entryWalk(share(this)), iteratorCursor(this));
   }
 
   /**

@@ -13,7 +13,7 @@ import {
   MAP_KEY_AT,
   MAP_STEP,
 } from "velt/lang/hooks/keys";
-import { MapCursor } from "velt/lang/map/cursor";
+import { IteratorCursor } from "velt/lang/map/cursor";
 import { iteratorDone } from "velt/lang/iterator/done";
 
 /**
@@ -100,12 +100,14 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
   // step it through these; the cursor is not used.
 
   /** A cursor for the walk (unused: the helper keeps its place). */
-  [MAP_CURSOR](): MapCursor {
-    return { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0 };
+  [MAP_CURSOR](): IteratorCursor {
+    return {
+      place: { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0, found: false },
+    };
   }
 
   /** Moves to the next value for `[MAP_KEY_AT]`; false once done. */
-  [MAP_ADVANCE](c: MapCursor): bool throws E {
+  [MAP_ADVANCE](c: IteratorCursor): bool throws E {
     return this.step();
   }
 
@@ -121,7 +123,7 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
   }
 
   /** The value the last `[MAP_ADVANCE]` moved to (read once). */
-  [MAP_KEY_AT](c: MapCursor): T {
+  [MAP_KEY_AT](c: IteratorCursor): T {
     return this.read();
   }
 

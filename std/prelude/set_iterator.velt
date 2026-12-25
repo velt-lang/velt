@@ -8,9 +8,11 @@ import {
   MAP_ADVANCE,
   MAP_CURSOR,
   MAP_KEY_AT,
+  MAP_LOAD,
   MAP_STEP,
+  MAP_STORE,
 } from "velt/lang/hooks/keys";
-import { cursorCopy, MapCursor } from "velt/lang/map/cursor";
+import { IteratorCursor, loadCursor, MapCursor, storeCursor } from "velt/lang/map/cursor";
 import { IteratorShown, MapWalk } from "velt/lang/map/walk";
 import { iteratorDone } from "velt/lang/iterator/done";
 
@@ -24,11 +26,11 @@ import { iteratorDone } from "velt/lang/iterator/done";
  */
 export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
   private walk: MapWalk<T>;
-  private at: MapCursor;
+  private at: IteratorCursor;
   private finished: bool = false;
 
   /** An iterator reading `walk` from `at` (std only: a set's methods make these). */
-  constructor(walk: MapWalk<T>, at: MapCursor) {
+  constructor(walk: MapWalk<T>, at: IteratorCursor) {
     this.walk = walk;
     this.at = at;
   }
@@ -71,12 +73,12 @@ export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
   // does (`velt_sema` `for_map.rs`): its own cursor, so the loop moves the iterator.
 
   /** The iterator's cursor (the same object: moving it moves the iterator). */
-  [MAP_CURSOR](): MapCursor {
+  [MAP_CURSOR](): IteratorCursor {
     return this.at;
   }
 
   /** Moves `c` (the iterator's cursor) to the next value; false once done. */
-  [MAP_ADVANCE](c: MapCursor): bool {
+  [MAP_ADVANCE](c: IteratorCursor): bool {
     if (this.finished) {
       return false;
     }
@@ -87,24 +89,33 @@ export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
     return true;
   }
 
-  /**
-   * One step of a loop over the iterator that walks its set directly (`velt_sema`
-   * `for_map.rs`): `more` is whether the set's `[MAP_ADVANCE]` moved the iterator's cursor
-   * to another value. False once the iterator is done (also when the loop body's `next()` finished
-   * it), which leaves it done, as `[MAP_ADVANCE]` does.
-   */
-  [MAP_STEP](more: bool): bool {
+  // A loop over the iterator that walks its set directly (`velt_sema` `for_map.rs`) moves a cursor of
+  // its own, which each step brings to where the iterator is (the body may call `next()`) and back.
+
+  /** Puts `c` where the iterator is; false once it is done. */
+  [MAP_LOAD](c: MapCursor): bool {
     if (this.finished) {
       return false;
     }
+    loadCursor(c, this.at);
+    return true;
+  }
+
+  /** Leaves the iterator done unless `more`, whether the set's `[MAP_ADVANCE](c)` found a value. */
+  [MAP_STEP](more: bool): bool {
     if (!more) {
       this.finished = true;
     }
     return more;
   }
 
-  // A loop through `any` steps it by these (std/lang/hooks/any_walk.velt): without the cursor, whose
-  // type every loop over a map in the program shares.
+  /** Puts the iterator where `c` found a value. */
+  [MAP_STORE](c: MapCursor) {
+    storeCursor(this.at, c);
+  }
+
+  // A loop through `any` steps it by these (std/lang/hooks/any_walk.velt), which take
+  // no cursor.
 
   /** Moves the iterator to its next value; false once done. */
   [ANY_NEXT](): bool {
@@ -125,7 +136,7 @@ export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
   }
 
   /** The value `c` is at. */
-  [MAP_KEY_AT](c: MapCursor): T {
+  [MAP_KEY_AT](c: IteratorCursor): T {
     return this.walk.read(c);
   }
 
@@ -134,7 +145,7 @@ export class SetIterator<T> implements IterableIterator<T>, IteratorObject<T> {
    * what is left to visit, without moving it (velt_vir's format glue prints it).
    */
   [INSPECT](): IteratorShown<T> {
-    const items = this.finished ? [] : this.walk.rest(cursorCopy(this.at));
+    const items = this.finished ? [] : this.walk.rest({ place: this.at.place });
     const shown: IteratorShown<T> = { pairs: this.walk.pairs(), items: items };
     return shown;
   }

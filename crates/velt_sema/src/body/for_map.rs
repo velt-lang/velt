@@ -34,15 +34,17 @@
 //!
 //! A loop over a `const` iterator made by such a call on a map that cannot change
 //! (`const it = m.keys(); for (const k of it)`, `m` a `const` variable, `this` or a module
-//! `const`) walks that map directly too, as the call's loop does, but on the iterator's own
-//! cursor, with the iterator's `[MAP_STEP]` minding its `done` (a body's `it.next()` moves the
-//! same cursor; once done it stays done): the iterator's own walk costs two indirect calls a
-//! value.
+//! `const`) walks that map directly too, as the call's loop does: each step brings the loop's
+//! cursor to where the iterator is (`[MAP_LOAD]`, false once it is done; a body's `it.next()` moves
+//! the iterator) and takes the iterator where the step went (`[MAP_STORE]`), or leaves it done
+//! (`[MAP_STEP]`): the iterator's own walk costs two indirect calls a value.
 //!
 //! ```text
 //! {
-//!   let <cursor@N> = it.[MAP_CURSOR]();                         // the iterator's cursor
-//!   label: while (it.[MAP_STEP](m.[MAP_ADVANCE](<cursor@N>))) {
+//!   let <cursor@N> = m.[MAP_CURSOR]();
+//!   label: while (it.[MAP_LOAD](<cursor@N>)
+//!       && it.[MAP_STEP](m.[MAP_ADVANCE](<cursor@N>))) {
+//!     it.[MAP_STORE](<cursor@N>);
 //!     kind pattern = m.[MAP_KEY_AT](<cursor@N>);
 //!     { body }
 //!   }
@@ -276,8 +278,8 @@ struct CursorLoop<'e> {
     hold: String,
     /// Whether the loop uses `hold` (otherwise the map expression itself).
     held: bool,
-    /// A held iterator the loop walks on its map (module docs): its cursor is the iterator's,
-    /// and each step goes through the iterator's `[MAP_STEP]`.
+    /// A held iterator the loop walks on its map (module docs): each step goes
+    /// through the iterator's `[MAP_LOAD]`, `[MAP_STEP]` and `[MAP_STORE]`.
     step: Option<&'e ast::Expr>,
     map: &'e ast::Expr,
     /// The iterated expression: where the value reads point (a diagnostic about them is one
@@ -305,10 +307,7 @@ impl<'e> CursorLoop<'e> {
 
     /// The block of the module docs; `read` is the cursor method giving each value.
     fn desugar(&self, p: &ForOfParts<'_>, read: &str) -> ast::Block {
-        let start = match self.step {
-            Some(it) => self.call(it.clone(), velt_common::std_key!(map_cursor), vec![]),
-            None => self.on_map(velt_common::std_key!(map_cursor), vec![]),
-        };
+        let start = self.on_map(velt_common::std_key!(map_cursor), vec![]);
         let cursor = self.var(ast::VarKind::Let, self.ident_pat(&self.cursor), start);
         let value = ast::Expr {
             span: self.iter,
@@ -321,11 +320,23 @@ impl<'e> CursorLoop<'e> {
         };
         let mut cond = self.on_map(velt_common::std_key!(map_advance), vec![self.name()]);
         if let Some(it) = self.step {
-            cond = self.call(it.clone(), velt_common::std_key!(map_step), vec![cond]);
+            let load = velt_common::std_key!(map_load);
+            let step = velt_common::std_key!(map_step);
+            cond = self.expr(ast::ExprKind::Binary {
+                op: ast::BinaryOp::And,
+                lhs: Box::new(self.call(it.clone(), load, vec![self.name()])),
+                rhs: Box::new(self.call(it.clone(), step, vec![cond])),
+            });
+        }
+        let mut each = vec![bind, body];
+        if let Some(it) = self.step {
+            let store = velt_common::std_key!(map_store);
+            let stored = self.call(it.clone(), store, vec![self.name()]);
+            each.insert(0, self.stmt(ast::StmtKind::Expr(stored)));
         }
         let mut lp = self.stmt(ast::StmtKind::While {
             cond,
-            body: self.block(vec![bind, body]),
+            body: self.block(each),
         });
         if let Some(l) = p.label {
             lp = self.stmt(ast::StmtKind::Labeled {

@@ -80,7 +80,9 @@ keys! {
     map_live_at => "MAP_LIVE_AT", "mapLiveAt";
     // MapIterator, SetIterator: a step of a loop over a held iterator that walks its map
     // directly (`velt_sema` `for_map.rs`).
+    map_load => "MAP_LOAD", "mapLoad";
     map_step => "MAP_STEP", "mapStep";
+    map_store => "MAP_STORE", "mapStore";
     // A step of a loop through `any` over an iterator (std/lang/hooks/any_walk.velt).
     any_next => "ANY_NEXT", "anyNext";
     any_value => "ANY_VALUE", "anyValue";

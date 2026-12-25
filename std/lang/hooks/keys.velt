@@ -53,8 +53,12 @@ export const MAP_VALUE_AT = Symbol("mapValueAt");
 export const MAP_ENTRY_AT = Symbol("mapEntryAt");
 /** `Map`: is the entry at a position live? */
 export const MAP_LIVE_AT = Symbol("mapLiveAt");
-/** `MapIterator`, `SetIterator`: one step of a loop that walks the iterator's map directly. */
+/** `MapIterator`, `SetIterator`: brings the cursor of a loop that walks the iterator's map to it. */
+export const MAP_LOAD = Symbol("mapLoad");
+/** The same: leaves the iterator done after its last value; closes an iterator helper. */
 export const MAP_STEP = Symbol("mapStep");
+/** The same: takes the iterator where that cursor moved. */
+export const MAP_STORE = Symbol("mapStore");
 /** The same and iterator helpers: the next step of a loop through `any`; false once done. */
 export const ANY_NEXT = Symbol("anyNext");
 /** The same: the value `ANY_NEXT` moved to, as an `any`. */
