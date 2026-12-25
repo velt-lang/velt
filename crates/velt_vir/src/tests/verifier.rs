@@ -45,8 +45,8 @@ fn verify_rejects_binary_type_mismatch_and_missing_main() {
         Place::local(l),
         Rvalue::Binary(
             BinOp::Add,
-            Operand::Const(Const::Int(1), Ty::I64),
-            Operand::Const(Const::Int(1), Ty::I32),
+            Operand::Const(Const::int(1), Ty::I64),
+            Operand::Const(Const::int(1), Ty::I32),
         ),
     ));
     expect_err(&p, "operand types differ");
@@ -77,7 +77,7 @@ fn verify_rejects_conditional_init() {
             BasicBlock {
                 stmts: vec![Stmt::Assign(
                     Place::local(Local(1)),
-                    Rvalue::Use(Operand::Const(Const::Int(1), Ty::I64)),
+                    Rvalue::Use(Operand::Const(Const::int(1), Ty::I64)),
                 )],
                 term: Terminator::Goto(BlockId(2)),
             },
@@ -136,7 +136,7 @@ fn block(stmts: Vec<Stmt>, term: Terminator) -> BasicBlock {
 fn set_x(v: i128) -> Stmt {
     Stmt::Assign(
         Place::local(Local(1)),
-        Rvalue::Use(Operand::Const(Const::Int(v), Ty::I64)),
+        Rvalue::Use(Operand::Const(Const::int(v), Ty::I64)),
     )
 }
 
@@ -175,7 +175,7 @@ fn verify_checks_loop_carried_reads() {
         Rvalue::Binary(
             BinOp::Add,
             Operand::Copy(Place::local(Local(1))),
-            Operand::Const(Const::Int(1), Ty::I64),
+            Operand::Const(Const::int(1), Ty::I64),
         ),
     );
     let looped = |entry: Vec<Stmt>| {
@@ -212,12 +212,13 @@ fn verify_rejects_dangling_debug_descriptions() {
     };
     let mut p = base_program();
     p.files.push("main.velt".into());
-    p.funcs[0].locals[0].debug = Some(described(DebugTyId(3)));
+    p.funcs[0].locals[0].debug = Some(Box::new(described(DebugTyId(3))));
     expect_err(&p, "unknown debug type #3");
 
     let mut p = base_program();
     p.files.push("main.velt".into());
     p.debug_types.push(DebugTy {
+        key: 0,
         name: "Point".into(),
         kind: DebugKind::Struct {
             agg: STR_AGG,
@@ -303,7 +304,7 @@ fn the_entry_may_be_declared() {
     p.funcs[main].linkage = Linkage::Internal;
     p.funcs[main].blocks.push(BasicBlock {
         stmts: vec![],
-        term: Terminator::Return(Operand::Const(Const::Int(0), Ty::I32)),
+        term: Terminator::Return(Operand::Const(Const::int(0), Ty::I32)),
     });
     expect_err(&p, "velt_main must be");
     p.funcs.remove(main);
@@ -375,7 +376,7 @@ fn verify_checks_intrinsics() {
     let two = Operand::Const(Const::Float(2.0), Ty::F64);
     assert_eq!(crate::verify(&with_sqrt(two.clone(), true)), Ok(()));
     expect_err(&with_sqrt(two, false), "without its runtime function");
-    let int = Operand::Const(Const::Int(2), Ty::I64);
+    let int = Operand::Const(Const::int(2), Ty::I64);
     expect_err(
         &with_sqrt(int, true),
         "intrinsic math.sqrt takes [F64], got [I64]",
@@ -388,8 +389,8 @@ fn verify_rejects_a_direct_call_of_a_math_operation() {
     let h = Local(2);
     let two_ten = || {
         vec![
-            Operand::Const(Const::Int(2), Ty::U64),
-            Operand::Const(Const::Int(10), Ty::U64),
+            Operand::Const(Const::int(2), Ty::U64),
+            Operand::Const(Const::int(10), Ty::U64),
         ]
     };
     let call = |p: &vir::Program| {
@@ -451,7 +452,7 @@ fn variadic_calls_pass_promoted_further_arguments() {
         });
         let f = p.funcs.last_mut().expect("test fn");
         f.locals.push(LocalDecl::new(Ty::I32, None));
-        let i32_ = |v| Operand::Const(Const::Int(v), Ty::I32);
+        let i32_ = |v| Operand::Const(Const::int(v), Ty::I32);
         f.blocks = vec![
             block(
                 vec![set_x(0)],
@@ -467,10 +468,10 @@ fn variadic_calls_pass_promoted_further_arguments() {
         ];
         p
     };
-    crate::verify(&call(true, Operand::Const(Const::Int(1), Ty::I32))).unwrap();
+    crate::verify(&call(true, Operand::Const(Const::int(1), Ty::I32))).unwrap();
     crate::verify(&call(true, Operand::Const(Const::Float(1.0), Ty::F64))).unwrap();
     expect_err(
-        &call(true, Operand::Const(Const::Int(1), Ty::I8)),
+        &call(true, Operand::Const(Const::int(1), Ty::I8)),
         "variadic call arg 2: I8 is not a promoted C type",
     );
     expect_err(
@@ -478,7 +479,7 @@ fn variadic_calls_pass_promoted_further_arguments() {
         "variadic call arg 2: F32 is not a promoted C type",
     );
     expect_err(
-        &call(false, Operand::Const(Const::Int(1), Ty::I32)),
+        &call(false, Operand::Const(Const::int(1), Ty::I32)),
         "call passes 3 args, callee takes 2",
     );
 }
@@ -503,7 +504,7 @@ fn verify_rejects_a_velt_arch_instruction_outside_its_gate() {
         let f = p.funcs.last_mut().expect("test fn");
         f.target = target;
         f.locals.push(LocalDecl::new(Ty::U64, None));
-        let u64_ = |v| Operand::Const(Const::Int(v), Ty::U64);
+        let u64_ = |v| Operand::Const(Const::int(v), Ty::U64);
         f.blocks = vec![
             block(
                 vec![set_x(0)],

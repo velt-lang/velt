@@ -23,7 +23,7 @@ use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty, UnOp, STR_AGG};
 
 /// `w1` of a static string holding `text`: its UTF-16 length in the high half and its byte
 /// length in the low half.
-pub(super) fn str_w1(text: &str) -> u64 {
+pub(crate) fn str_w1(text: &str) -> u64 {
     let Ok(len) = i32::try_from(text.len()) else {
         ice("a string literal of 2 GiB or more")
     };

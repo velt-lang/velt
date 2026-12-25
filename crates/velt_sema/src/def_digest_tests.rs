@@ -101,7 +101,7 @@ fn a_definition_has_one_digest_in_two_programs() {
         }
         assert!(same > 1000, "std's prelude is compared: {same}");
         assert!(
-            apart > 0,
+            apart > 5,
             "the programs say something else of some: {apart}"
         );
         // What the other program's classes and interfaces change: a dispatch over every class.

@@ -3,39 +3,38 @@
 //!
 //! The translator tags every instruction with the location of its VIR statement (a Cranelift
 //! `SourceLoc` indexing a per-function table); after compilation, Cranelift reports which code
-//! ranges carry which location, and [`FunctionLines`] keeps them as rows. [`build_unit`] turns
-//! the functions into one DWARF 4 compile unit: a `DW_TAG_subprogram` per function (name,
-//! linkage name, code range, declaration line) and a line program. Debug builds also describe
+//! ranges carry which location, and [`FunctionLines`] keeps them as rows. The object has one DWARF 4
+//! compile unit: a `DW_TAG_subprogram` per function (name, linkage name, code range, declaration
+//! line) and a line program. Debug builds also describe
 //! source variables (`vir::LocalDecl::debug`): each has a stack slot keyed by its local
 //! (function/mod.rs; its storage, or for a scalar a shadow that every write updates), found in
 //! the compiled frame and located relative to the frame pointer, which Cranelift always keeps;
 //! `types` builds their DWARF types.
 //!
+//! - `finished`: a function's part as finished bytes, made by the thread that compiles it;
+//! - `unit`: the compile unit those parts are placed in;
 //! - `object`: the sections of ELF, Mach-O and COFF objects, with relocations against the
 //!   function symbols;
 //! - `jit`: an in-memory ELF image with absolute addresses for `velt dev`'s JIT code, announced
 //!   to GDB and LLDB through the GDB JIT interface.
 
-use std::cmp::Reverse;
-
-use cranelift_codegen::gimli::write::{
-    Address, AttributeValue, DwarfUnit, Expression, FileId, LineProgram, LineString, Range,
-    RangeList, UnitEntryId,
-};
-use cranelift_codegen::gimli::{self, Encoding, Format, LineEncoding};
-use cranelift_module::FuncId;
-use cranelift_object::object::Architecture;
+use cranelift_codegen::gimli;
 use velt_vir::vir::{self, SrcLoc};
 
+mod bytes;
+mod finished;
 #[cfg(unix)]
 pub(crate) mod jit;
 pub(crate) mod object;
 mod stretches;
 mod types;
+pub(crate) mod unit;
+
+pub(crate) use finished::finished;
+pub(crate) use types::Types;
 
 /// The line information of one compiled function.
 pub(crate) struct FunctionLines {
-    pub id: FuncId,
     /// Mangled symbol (`DW_AT_linkage_name`).
     pub symbol: String,
     /// Source-level name (`DW_AT_name`).
@@ -68,7 +67,6 @@ impl FunctionLines {
     /// The lines of `function`, compiled to `code` from a translation whose source location
     /// table is `srclocs`.
     pub(crate) fn new(
-        id: FuncId,
         function: &vir::Function,
         code: &cranelift_codegen::CompiledCode,
         srclocs: &[SrcLoc],
@@ -116,7 +114,7 @@ impl FunctionLines {
                     let fp_offset = i64::from(slot.offset) - i64::from(frame.frame_to_fp_offset);
                     let var = Variable {
                         name: name.clone(),
-                        debug: debug.clone(),
+                        debug: (**debug).clone(),
                         ty: local.ty,
                         fp_offset,
                     };
@@ -126,7 +124,6 @@ impl FunctionLines {
         }
         vars.sort_by_key(|(k, _)| *k);
         Some(FunctionLines {
-            id,
             symbol: function.symbol.clone(),
             name: velt_vir::mangle::demangle(&function.symbol),
             external: function.linkage == vir::Linkage::Export,
@@ -139,6 +136,15 @@ impl FunctionLines {
     }
 }
 
+impl FunctionLines {
+    /// Every place it names.
+    pub(crate) fn locs(&self) -> impl Iterator<Item = SrcLoc> + '_ {
+        let rows = self.rows.iter().filter_map(|r| r.1);
+        let vars = self.vars.iter();
+        rows.chain(self.decl).chain(vars.map(|v| v.debug.decl))
+    }
+}
+
 /// Append a row, merging it with the previous one when it changes nothing.
 fn push_row(rows: &mut Vec<(u32, Option<SrcLoc>)>, offset: u32, loc: Option<SrcLoc>) {
     match rows.last_mut() {
@@ -148,208 +154,24 @@ fn push_row(rows: &mut Vec<(u32, Option<SrcLoc>)>, offset: u32, loc: Option<SrcL
     }
 }
 
-/// DWARF 4, 64-bit addresses: what the LLVM backend emits outside Windows.
-pub(crate) const ENCODING: Encoding = Encoding {
-    format: Format::Dwarf32,
-    version: 4,
-    address_size: 8,
-};
-
 /// Whether code for `triple` gets DWARF variables: its objects carry DWARF (ELF, Mach-O and
 /// COFF, `object::add_debug_info`) and its frame pointer has a DWARF number
-/// ([`frame_register`]). Only then do described locals need shadow slots.
+/// ([`frame_of`]). Only then do described locals need shadow slots.
 pub(crate) fn describes_variables(triple: &target_lexicon::Triple) -> bool {
     use target_lexicon::{Architecture as A, BinaryFormat as F};
     matches!(triple.binary_format, F::Elf | F::Macho | F::Coff)
         && matches!(triple.architecture, A::X86_64 | A::Aarch64(_))
 }
 
-/// The DWARF number of the frame pointer register, which variables are located from; `None`
+/// The DWARF number of `triple`'s frame pointer register, which variables are located from; `None`
 /// for other architectures (no variables).
-pub(crate) fn frame_register(arch: Architecture) -> Option<gimli::Register> {
-    match arch {
-        Architecture::X86_64 => Some(gimli::X86_64::RBP),
-        Architecture::Aarch64 => Some(gimli::AArch64::X29),
+pub(crate) fn frame_of(triple: &target_lexicon::Triple) -> Option<gimli::Register> {
+    use target_lexicon::Architecture as A;
+    match triple.architecture {
+        A::X86_64 => Some(gimli::X86_64::RBP),
+        A::Aarch64(_) => Some(gimli::AArch64::X29),
         _ => None,
     }
-}
-
-/// One compile unit describing `functions` of `program`; `address(i)` is the start of
-/// `functions[i]` (a symbol for objects, a constant for JIT code), and `frame` the frame
-/// pointer register (variables are described only with one).
-pub(crate) fn build_unit(
-    program: &vir::Program,
-    functions: &[FunctionLines],
-    address: impl Fn(usize) -> Address,
-    frame: Option<gimli::Register>,
-) -> DwarfUnit {
-    let files = &program.files;
-    let mut types = types::Types::new(program);
-    let cwd = std::env::current_dir()
-        .map(|p| p.display().to_string().replace('\\', "/"))
-        .unwrap_or_default();
-    let line_string = |s: &str| LineString::String(dwarf_str(s).into_bytes());
-    let (main_name, _) = file_and_directory(files.first().map_or("<velt>", |f| f), &cwd);
-    let mut program = LineProgram::new(
-        ENCODING,
-        LineEncoding::default(),
-        line_string(&cwd),
-        None,
-        line_string(&main_name),
-        None,
-    );
-    let file_ids: Vec<_> = files
-        .iter()
-        .map(|path| {
-            let (name, dir) = file_and_directory(path, &cwd);
-            let dir = program.add_directory(line_string(&dir));
-            program.add_file(line_string(&name), dir, None)
-        })
-        .collect();
-    let file_of = |loc: SrcLoc| file_ids.get(loc.file as usize).copied();
-
-    for (i, f) in functions.iter().enumerate() {
-        program.begin_sequence(Some(address(i)));
-        for &(offset, loc) in &f.rows {
-            let row = program.row();
-            row.address_offset = u64::from(offset);
-            row.prologue_end = offset == f.body && offset > 0;
-            match loc.and_then(|l| Some((file_of(l)?, l))) {
-                Some((file, l)) => {
-                    row.file = file;
-                    row.line = u64::from(l.line);
-                    row.column = u64::from(l.col);
-                }
-                None => {
-                    row.line = 0;
-                    row.column = 0;
-                }
-            }
-            program.generate_row();
-        }
-        program.end_sequence(u64::from(f.size));
-    }
-
-    let mut dwarf = DwarfUnit::new(ENCODING);
-    dwarf.unit.line_program = program;
-    let ranges = RangeList(
-        functions
-            .iter()
-            .enumerate()
-            .map(|(i, f)| Range::StartLength {
-                begin: address(i),
-                length: u64::from(f.size),
-            })
-            .collect(),
-    );
-    let ranges = dwarf.unit.ranges.add(ranges);
-    let producer = dwarf.strings.add("velt (cranelift)");
-    let name = dwarf
-        .strings
-        .add(dwarf_str(files.first().map_or("<velt>", |f| f.as_str())));
-    let comp_dir = dwarf.strings.add(dwarf_str(&cwd));
-    let root = dwarf.unit.root();
-    let cu = dwarf.unit.get_mut(root);
-    cu.set(gimli::DW_AT_producer, AttributeValue::StringRef(producer));
-    cu.set(
-        gimli::DW_AT_language,
-        AttributeValue::Language(gimli::DW_LANG_C),
-    );
-    cu.set(gimli::DW_AT_name, AttributeValue::StringRef(name));
-    cu.set(gimli::DW_AT_comp_dir, AttributeValue::StringRef(comp_dir));
-    cu.set(
-        gimli::DW_AT_low_pc,
-        AttributeValue::Address(Address::Constant(0)),
-    );
-    cu.set(gimli::DW_AT_ranges, AttributeValue::RangeListRef(ranges));
-
-    for (i, f) in functions.iter().enumerate() {
-        let name = dwarf.strings.add(dwarf_str(&f.name));
-        let linkage_name = dwarf.strings.add(dwarf_str(&f.symbol));
-        let sub_id = dwarf.unit.add(root, gimli::DW_TAG_subprogram);
-        let sub = dwarf.unit.get_mut(sub_id);
-        sub.set(gimli::DW_AT_name, AttributeValue::StringRef(name));
-        sub.set(
-            gimli::DW_AT_linkage_name,
-            AttributeValue::StringRef(linkage_name),
-        );
-        sub.set(gimli::DW_AT_low_pc, AttributeValue::Address(address(i)));
-        sub.set(
-            gimli::DW_AT_high_pc,
-            AttributeValue::Udata(u64::from(f.size)),
-        );
-        if f.external {
-            sub.set(gimli::DW_AT_external, AttributeValue::Flag(true));
-        }
-        if let Some(decl) = f.decl {
-            if let Some(file) = file_of(decl) {
-                sub.set(
-                    gimli::DW_AT_decl_file,
-                    AttributeValue::FileIndex(Some(file)),
-                );
-                sub.set(
-                    gimli::DW_AT_decl_line,
-                    AttributeValue::Udata(u64::from(decl.line)),
-                );
-            }
-        }
-        if let (Some(frame), false) = (frame, f.vars.is_empty()) {
-            let mut base = Expression::new();
-            base.op_reg(frame);
-            sub.set(gimli::DW_AT_frame_base, AttributeValue::Exprloc(base));
-            // A variable is in scope from its declaration to the end of its block: source
-            // ranges that nest (blocks do), so each variable's lexical block goes inside the one
-            // of the innermost variable whose range holds its own. Debuggers expect sibling
-            // blocks not to overlap.
-            let mut vars: Vec<&Variable> = f.vars.iter().collect();
-            vars.sort_by_key(|v| {
-                (
-                    !v.debug.param,
-                    v.debug.decl.line,
-                    Reverse(end_key(&v.debug)),
-                )
-            });
-            let scopes = nested_scopes(vars.iter().map(|v| &v.debug));
-            let mut open: Vec<(&vir::LocalDebug, UnitEntryId)> = vec![];
-            let code = ScopeCode::new(f);
-            let mut budget = scope_range_budget(f);
-            for (v, scope) in vars.into_iter().zip(&scopes) {
-                while open.last().is_some_and(|(o, _)| !holds(o, scope)) {
-                    open.pop();
-                }
-                let parent = open.last().map_or(sub_id, |(_, e)| *e);
-                let ranges = scope_ranges(&code, scope).filter(|r| r.len() <= budget);
-                let parent = match ranges {
-                    None => parent,
-                    // No code is in its scope (its block was left out of the code: a branch of
-                    // a condition known when compiling): nowhere to show it.
-                    Some(ranges) if ranges.is_empty() => continue,
-                    Some(ranges) => {
-                        budget -= ranges.len();
-                        let ranges = ranges
-                            .into_iter()
-                            .map(|(begin, end)| Range::StartLength {
-                                begin: offset(address(i), begin),
-                                length: u64::from(end - begin),
-                            })
-                            .collect();
-                        let ranges = dwarf.unit.ranges.add(RangeList(ranges));
-                        let block = dwarf.unit.add(parent, gimli::DW_TAG_lexical_block);
-                        dwarf
-                            .unit
-                            .get_mut(block)
-                            .set(gimli::DW_AT_ranges, AttributeValue::RangeListRef(ranges));
-                        block
-                    }
-                };
-                if !scope.param {
-                    open.push((scope, parent));
-                }
-                add_variable(&mut dwarf, &mut types, parent, v, file_of(v.debug.decl));
-            }
-        }
-    }
-    dwarf
 }
 
 /// The scopes of `vars` (sorted by declaration, a scope that ends later first) as source scopes
@@ -525,55 +347,11 @@ fn holds(outer: &vir::LocalDebug, inner: &vir::LocalDebug) -> bool {
         && end_key(inner) <= end_key(outer)
 }
 
-/// `a` plus `by` bytes.
-fn offset(a: Address, by: u32) -> Address {
-    match a {
-        Address::Constant(c) => Address::Constant(c + u64::from(by)),
-        Address::Symbol { symbol, addend } => Address::Symbol {
-            symbol,
-            addend: addend + i64::from(by),
-        },
-    }
-}
-
-/// A `DW_TAG_variable` (or `DW_TAG_formal_parameter`) for `v` under `parent` (its subprogram or
-/// lexical block).
-fn add_variable(
-    dwarf: &mut DwarfUnit,
-    types: &mut types::Types<'_>,
-    parent: UnitEntryId,
-    v: &Variable,
-    file: Option<FileId>,
-) {
-    // A local holding the variable by reference holds a pointer: the value is the pointee, in
-    // its natural representation.
-    let held = (!v.debug.by_ref).then_some(v.ty);
-    let ty = types.ty(dwarf, v.debug.ty, held);
-    let tag = match v.debug.param {
-        true => gimli::DW_TAG_formal_parameter,
-        false => gimli::DW_TAG_variable,
-    };
-    let name = dwarf.strings.add(dwarf_str(&v.name));
-    let mut location = Expression::new();
-    location.op_fbreg(v.fp_offset);
-    if v.debug.by_ref {
-        location.op_deref();
-    }
-    let var = dwarf.unit.add(parent, tag);
-    let var = dwarf.unit.get_mut(var);
-    var.set(gimli::DW_AT_name, AttributeValue::StringRef(name));
-    var.set(gimli::DW_AT_type, AttributeValue::UnitRef(ty));
-    var.set(gimli::DW_AT_location, AttributeValue::Exprloc(location));
-    if let Some(file) = file {
-        var.set(
-            gimli::DW_AT_decl_file,
-            AttributeValue::FileIndex(Some(file)),
-        );
-        var.set(
-            gimli::DW_AT_decl_line,
-            AttributeValue::Udata(u64::from(v.debug.decl.line)),
-        );
-    }
+/// Where the compiler runs, as the units' compilation directory.
+fn current_dir() -> String {
+    std::env::current_dir()
+        .map(|p| p.display().to_string().replace('\\', "/"))
+        .unwrap_or_default()
 }
 
 /// `(file name, directory)` of a source path: relative paths are relative to the current

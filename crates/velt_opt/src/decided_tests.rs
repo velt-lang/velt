@@ -120,7 +120,7 @@ fn decided(
                 (a, Operand::Const(Const::Int(k), _)) | (Operand::Const(Const::Int(k), _), a)
                     if reads(a) =>
                 {
-                    *k
+                    k.get()
                 }
                 _ => return None,
             };

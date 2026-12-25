@@ -184,6 +184,7 @@ pub mod field;
 pub mod fingerprint;
 pub mod heap;
 mod lower;
+mod plain_places;
 
 /// The argument types of lowering's typed hook builders (`lower/hook_calls.rs`), generated from
 /// velt_common's hook table: public only so that this doctest can show a call with the wrong
@@ -192,7 +193,7 @@ mod lower;
 /// ```
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::Str::arg(op()), ty::I64::arg(op()));
 /// ```
 ///
@@ -201,14 +202,14 @@ mod lower;
 /// ```compile_fail,E0308
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::I64::arg(op()), ty::Str::arg(op()));
 /// ```
 ///
 /// ```compile_fail,E0308
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::Str::arg(op()), ty::F64::arg(op()));
 /// ```
 #[doc(hidden)]
@@ -247,8 +248,10 @@ pub fn working_on(doing: &'static str, f: &vir::Function) -> velt_common::ice::P
     }
 }
 
+pub use plain_places::plain_places;
 pub use velt_common::ice::noting;
 pub mod math;
+pub mod notes;
 pub mod parallel;
 mod refusing;
 pub use refusing::{refusing, Refusal};
@@ -283,6 +286,8 @@ pub struct LowerOptions<'a> {
     /// Describe source variables for debuggers (`Program::debug_types`, `LocalDecl::debug`;
     /// vir/debug.rs). Needs `source_map`. Off, the program is the same without them.
     pub debug_info: bool,
+    /// Std's functions too: without it their variables are left out.
+    pub debug_std: bool,
     /// The target triple: C calls follow its conventions (where `errno` is, [`c_abi`]).
     /// `None`: the host's.
     pub target: Option<&'a str>,
@@ -428,7 +433,9 @@ pub fn lower_with_cycle_sites(
 }
 
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
-pub use lower::{AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED};
+pub use lower::{
+    other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+};
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
 /// (internal bugs may panic with a clear "ICE:" message).

@@ -74,6 +74,8 @@ pub struct CountedSeed {
     /// A cycle collection looks into dynamic values, and the `any` tables say how
     /// (`CycleCapable::any_walked`).
     any_walked: bool,
+    /// A cycle collection may run code of the program (`CycleCapable::runs_code`).
+    collections_run_code: bool,
     any_call_keys: BTreeSet<String>,
     any_write_keys: BTreeSet<String>,
     /// The proxy sets, of a program that makes proxies and has no lock value (module docs).
@@ -135,13 +137,19 @@ const TYPE_SETS: [Option<&str>; 8] = [
     Some("an overload set with its function"),
 ];
 
+/// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
+const CYCLE_CAPABLE: usize = 4;
+
 /// Likewise for [`CountedSeed::defs`].
-const DEF_SETS: [&str; 5] = [
+const DEF_SETS: [&str; 6] = [
     "counted",
     "counted (recursive)",
     "carrying its `any` table",
     "counted under an `RwLock`",
     "cycle-capable (released through the cycle collector)",
+    // What its fields hold may be replaced through one: code that lends them without a count, in a
+    // function of the old version that waits, would use what the new one's write frees.
+    "held as an `any`, in a program that writes through one",
 ];
 
 /// Likewise for [`CountedSeed::unseeded_types`] and [`CountedSeed::unseeded_defs`] (the last has
@@ -193,7 +201,7 @@ impl CountedSeed {
     /// Is the class hierarchy `name` cycle-capable?
     #[cfg(test)]
     pub(crate) fn cycle_capable(&self, name: &str) -> bool {
-        self.defs.last().is_some_and(|s| s.contains(name))
+        self.defs[CYCLE_CAPABLE].contains(name)
     }
 
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
@@ -346,7 +354,6 @@ impl Cx<'_> {
             class_instances: _,
             gen_types: _,
             dyn_types: _,
-            // Seeded, but not compared: it decides counts, no representation.
             any_held,
             direct_fns,
             dyn_to_any,
@@ -449,6 +456,7 @@ impl Cx<'_> {
             ],
             flags: flags.to_vec(),
             any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
+            collections_run_code: cycles.0.as_ref().is_some_and(|c| c.runs_code),
             any_call_keys: any_call_keys.all(o).cloned().collect(),
             any_write_keys: any_write_keys.all(o).cloned().collect(),
             proxies: proxies.then(|| ProxySeed {
@@ -537,13 +545,14 @@ impl Cx<'_> {
         b.dyn_to_any.extend(d(2));
         b.lock_roots.extend(d(3));
         b.any_held.extend(d(5));
-        let cycle_roots: Vec<_> = d(4).collect();
+        let cycle_roots: Vec<_> = d(CYCLE_CAPABLE).collect();
         if !cycle_roots.is_empty() {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
             cycles.any_walked |= seed.any_walked;
             // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
             cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
+            cycles.runs_code |= seed.collections_run_code;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,

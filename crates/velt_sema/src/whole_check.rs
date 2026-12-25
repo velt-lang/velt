@@ -307,12 +307,13 @@ fn check_renaming(
             None
         }
     };
+    let rounds = timings::Rounds::default();
     let new_cx = |round: &'static str,
                   held_borrows: bool,
                   seeds: &throws::FnTypeSeeds,
                   last: bool,
                   views: &union_views::Families| {
-        timings::note_round();
+        rounds.start(round);
         let from_std = match stage.get() {
             units::Stage::App => timings::pass("units: copy std", || {
                 match (std_bytes.borrow().as_ref(), &order) {

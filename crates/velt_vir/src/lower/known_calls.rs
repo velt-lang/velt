@@ -39,6 +39,13 @@ pub(super) struct KnownCalls {
     by_expr: FxHashMap<usize, Held>,
     /// The same by place, as a function's questions name them (keep/again.rs).
     at: FxHashMap<velt_common::Span, Held>,
+    /// The address of the program they were found in, which alone they are asked of.
+    program: usize,
+}
+
+/// Which program `hir` is: nothing of it is read.
+fn address(hir: Whole<'_>) -> usize {
+    super::record::table(|o| std::ptr::from_ref(hir.program(o)) as usize)
 }
 
 impl KnownCalls {
@@ -48,6 +55,12 @@ impl KnownCalls {
 
     pub(super) fn at(&self, at: velt_common::Span) -> Option<Held> {
         self.at.get(&at).copied()
+    }
+
+    /// Are these the calls of `hir`? A reload replaces the program, and the expressions of another
+    /// may lie at the addresses of the old one's.
+    pub(super) fn is_of(&self, hir: Whole<'_>) -> bool {
+        self.program == address(hir)
     }
 
     pub(super) fn of(hir: Whole<'_>, o: Overview<'_>) -> KnownCalls {
@@ -64,7 +77,10 @@ impl KnownCalls {
         let mut w = Walk {
             hir,
             globals,
-            out: KnownCalls::default(),
+            out: KnownCalls {
+                program: address(hir),
+                ..KnownCalls::default()
+            },
         };
         for def in hir.all_defs(o) {
             if let hir::Def::Fn(f) = def {

@@ -93,11 +93,7 @@ fn a_declaration_may_write_through_what_it_is_given() {
     fb.assign(b, p, Rvalue::AddrOf(Place::local(c)));
     b = fb.call(b, Callee::Func(ext), vec![copy_local(p)], None);
     fb.assign(b, code, Rvalue::Use(copy_place(field(c, 0))));
-    let through = Callee::Ptr {
-        target: copy_local(code),
-        params: vec![Ty::Ptr],
-        ret: Ty::I64,
-    };
+    let through = Callee::ptr(copy_local(code), vec![Ty::Ptr], Ty::I64);
     b = fb.call(b, through, vec![int(0, Ty::Ptr)], Some(r));
     fb.assign(b, out, Rvalue::Cast(copy_local(r), Ty::I32));
     fb.ret(b, copy_local(out));
@@ -113,7 +109,7 @@ fn a_declaration_may_write_through_what_it_is_given() {
             matches!(
                 &b.term,
                 Terminator::Call {
-                    callee: Callee::Ptr { .. },
+                    callee: Callee::Ptr(_),
                     ..
                 }
             )
@@ -223,7 +219,7 @@ fn a_declaration_may_call_back() {
         assert!(
             !g.blocks.iter().any(|b| matches!(
                 &b.term,
-                Terminator::Return(Operand::Const(Const::Int(15), _))
+                Terminator::Return(Operand::Const(Const::Int(n), _)) if *n == 15
             )),
             "{level:?}: specialized for its direct caller\n{p}"
         );

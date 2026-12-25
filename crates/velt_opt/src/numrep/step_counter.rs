@@ -347,7 +347,7 @@ impl Reads {
 }
 
 fn int(v: i64) -> Operand {
-    Operand::Const(Const::Int(v as i128), Ty::I64)
+    Operand::Const(Const::int(v as i128), Ty::I64)
 }
 
 /// The double `twin` counts: `min(twin, 2^53)` (`max(twin, -2^53)` down), computed into new

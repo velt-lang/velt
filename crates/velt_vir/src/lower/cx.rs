@@ -99,6 +99,8 @@ pub(super) struct Cx<'h> {
     pub(super) may_sketch: bool,
     /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
     pub(super) sketched: usize,
+    /// Who got an answer in this pass that turned since (late_answers.rs).
+    pub(super) late: super::late_answers::Late,
     /// The pass works the cycle-capable set out (boxing/cycles.rs). The facts the
     /// analysis reads (closure environments by key, interface tables, generator states)
     /// are recorded in every pass (`Boxing::cycles`).
@@ -210,6 +212,8 @@ pub(super) struct Cx<'h> {
     pub(super) locs: Option<srcloc::LocMap>,
     /// Debug types of source variables (`LowerOptions::debug_info`, debug_vars.rs).
     pub(super) debug: Option<debug_vars::DebugTypes>,
+    /// `LowerOptions::debug_std`.
+    pub(super) debug_std: bool,
     /// The functions whose calls don't report their call site (`tracks_caller`).
     pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
@@ -270,6 +274,8 @@ pub(super) struct Cx<'h> {
     /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
     /// (`drop_may_dispose`, disposes.rs), found on first use.
     pub(super) program_disposes: Option<bool>,
+    /// The tags one error union's members have in another, where only these differ (widen.rs).
+    pub(super) new_tags: FxHashMap<(TyId, TyId), Option<Rc<[u32]>>>,
     /// Memoized `reaches_dispose` answers per type (disposes.rs).
     pub(super) reaches_dispose_memo: FxHashMap<TyId, bool>,
     /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue

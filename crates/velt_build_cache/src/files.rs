@@ -258,6 +258,14 @@ fn mark_used(path: &Path) {
 
 /// Write `bytes` to a temporary file beside `path`, then rename it into place.
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomically_with(path, |f| f.write_all(bytes))
+}
+
+/// [`write_atomically`] of what `write` writes.
+pub(crate) fn write_atomically_with(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
@@ -267,7 +275,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // Not synced: a power loss can leave the renamed file empty, cut short or zeroed, which the
     // header's length and checksum make a miss. A sync per entry (`F_FULLFSYNC` on macOS) cost
     // a first build that stores a few dozen entries a fifth of its time.
-    let written = fs::File::create(&tmp).and_then(|mut f| f.write_all(bytes));
+    let written = fs::File::create(&tmp).and_then(|mut f| write(&mut f));
     let renamed = written.and_then(|()| fs::rename(&tmp, path));
     if renamed.is_err() {
         let _ = fs::remove_file(&tmp);

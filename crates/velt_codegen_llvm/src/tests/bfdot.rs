@@ -12,7 +12,7 @@ fn sample() -> Program {
     let lane = pb.ext("velt_simd_u32x4_lane", &[V128, U64], U32, false);
     let mut fb = FuncBuilder::export("velt_main", &[], I32);
     let (v, r, w) = (fb.local(V128), fb.local(U32), fb.local(I32));
-    let zero = Operand::Const(Const::Int(0), V128);
+    let zero = Operand::Const(Const::int(0), V128);
     let b = fb.block();
     let b = fb.call(b, Callee::Extern(bfdot), vec![zero; 3], Some(v));
     let b = fb.call(

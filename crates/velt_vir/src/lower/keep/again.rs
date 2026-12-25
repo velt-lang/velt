@@ -189,6 +189,7 @@ impl<'h> Cx<'h> {
             never_taken: |()| () => cx.lw().never_taken();
             cpu_check: |d| DefId => cx.cpu_check(d);
             debug_info: |()| () => cx.debug.is_some();
+            debug_std: |()| () => cx.debug_std;
             entry_no_steps: |()| () => cx.entry_takes_no_steps();
             has_primitives: |()| () => cx.has_primitives();
             no_await_steps: |()| () => cx.takes_no_steps();
@@ -247,6 +248,7 @@ impl<'h> Cx<'h> {
             literal_order: |at| velt_common::Span => cx.literal_entry(at);
             module_hook: |n| String => cx.lw().module_hook_live(&n);
             needs_drop: |t| TyId => cx.needs_drop(t);
+            new_tags: |from, to| TyId, TyId => cx.lw().new_tags(from, to);
             tracked: |t| TyId => cx.tracked(t);
             object: |t| TyId => cx.obj_agg(t);
             own_clone: |t| TyId => cx.own_clone(t);

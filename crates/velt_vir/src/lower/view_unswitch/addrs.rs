@@ -146,8 +146,8 @@ impl HolderUses {
             }
             match term {
                 Some(Terminator::Call { callee, args, .. }) => {
-                    if let vir::Callee::Ptr { target, .. } = callee {
-                        u.escape(target);
+                    if let vir::Callee::Ptr(through) = callee {
+                        u.escape(&through.target);
                     }
                     args.iter().for_each(|o| u.escape(o));
                 }

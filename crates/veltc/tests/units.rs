@@ -113,6 +113,52 @@ fn a_check_by_units_accepts_what_a_whole_program_check_does() {
     assert_eq!(whole.status.code(), units.status.code());
 }
 
+/// The type a class holds as an `any` where only its interface is called, which doesn't name it, is
+/// told where the instance is made: `Object.defineProperty` of an `any` is refused for a tuple there
+/// and accepted for a string, by units and in a check of the whole program.
+#[test]
+fn a_type_an_interface_doesn_t_name_is_held_where_its_class_is_made() {
+    let walk = "interface Source<V> { read(): V; note(): string }\n\
+                class Walk<K, V> implements Source<V> {\n  constructor(private k: K, private v: V) {}\n  \
+                read(): V { return this.v; }\n  note(): string { const a: any = this.k; return typeof a; }\n}\n\
+                function made<K>(k: K): Source<number> { return new Walk<K, number>(k, 2); }\n\
+                function show(s: Source<number>): void { console.log(s.read(), s.note()); }\n\
+                MADE\nconst box: any = { tag: \"box\" };\n\
+                Object.defineProperty(box, \"hidden\", { value: 42 });\n";
+    let check = |units: Option<&str>, made: &str| {
+        let out = check_in(units, &walk.replace("MADE", made));
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    for units in [None, Some("2")] {
+        for tuple in [
+            "show(new Walk<[number, string], number>([1, \"a\"], 2));",
+            "show(made<[number, string]>([1, \"a\"]));",
+        ] {
+            let stderr = check(units, tuple);
+            assert!(
+                stderr.contains("holds a `[f64, string]`"),
+                "{units:?} {tuple}: {stderr}"
+            );
+        }
+        let plain = "show(new Walk<string, number>(\"k\", 2));";
+        assert_eq!(check(units, plain), "", "{units:?}");
+    }
+}
+
+/// `console.log` of an interface value is refused where one of its classes may hold a lock. Of std's
+/// classes only those the program loads count: by units std's streams, which implement
+/// `AsyncIterable` and hold one, are there in every program.
+#[test]
+fn an_iterable_prints_where_only_std_s_unused_classes_hold_a_lock() {
+    let src = "async function* items(): AsyncGenerator<number> {\n  yield 1;\n}\n\
+               const held: AsyncIterable<number> = items();\nconsole.log(held);\n";
+    for units in [None, Some("2")] {
+        let out = check_in(units, src);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{units:?}: {stderr}");
+    }
+}
+
 /// An override of a std method that has no slot gives std's class a slot: the program's slot is
 /// kept beside std's frozen class (`units::raised`'s `vtables`, #3684), not written into it.
 #[test]

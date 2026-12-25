@@ -490,8 +490,8 @@ impl<'a> Scan<'a> {
                 Terminator::Call {
                     callee, args, dest, ..
                 } => {
-                    if let vir::Callee::Ptr { target, .. } = callee {
-                        operand(target, Access::Operand);
+                    if let vir::Callee::Ptr(through) = callee {
+                        operand(&through.target, Access::Operand);
                     }
                     args.iter().for_each(|a| operand(a, Access::Operand));
                     if let Some(d) = dest {

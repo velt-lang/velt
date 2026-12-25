@@ -419,6 +419,7 @@ fn lower_checked(
         // information (they refer to its files); release builds with `-g` keep line information
         // only, and their optimizations stay as they are.
         debug_info: !opts.release && opts.debug_vars && line_info,
+        debug_std: opts.debug_std || std::env::var_os("VELT_DEBUG_STD").is_some_and(|v| v == "1"),
         target: Some(&target),
         // Generic instances shared by shape: debug builds only, for now (shape-sharing.md).
         shapes: !opts.release,
@@ -501,6 +502,7 @@ fn lower_checked(
     sess.kept_lowering = kept;
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
     drop(hir);
+    memory::give_back();
     if !line_info && !opts.report_numbers {
         // Panic messages already carry their locations; only debug info needs these.
         program.files.clear();
