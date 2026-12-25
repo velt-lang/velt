@@ -1,7 +1,7 @@
 //! When a build computes the cycle-capable set: on request, or on every pass of a program with
 //! the cycle collector.
 
-use super::{has, has_closures, vir_and_stderr};
+use super::{has, has_closures, vir_and_stderr, vir_out};
 
 #[test]
 fn only_a_build_that_asks_for_the_set_computes_it_and_the_program_is_the_same() {
@@ -75,9 +75,8 @@ fn a_program_with_the_collector_computes_the_set_on_every_build() {
 }
 
 #[test]
-fn a_class_only_on_cycles_the_collector_cannot_walk_is_not_tracked() {
-    // The object holds a closure that holds it: a cycle by the types, but a collection does not
-    // look into closures, so the class's releases stay plain ones.
+fn a_class_on_a_cycle_through_a_closure_is_tracked() {
+    // The object holds a closure that holds it, in a field written after the object was made.
     let closure = "class Held { f: (() => number) | null = null; n = 1; }
                    function main() {
                      const h = new Held();
@@ -91,10 +90,10 @@ fn a_class_only_on_cycles_the_collector_cannot_walk_is_not_tracked() {
         .unwrap_or_else(|| panic!("no cycle-capable types reported:\n{err}"));
     assert!(line.contains("Held"), "{line}");
     assert!(
-        !vir.contains("cycleAdopt"),
-        "a class held by a closure only is tracked"
+        vir.contains("cycleAdopt"),
+        "a class held by its own closure is not tracked"
     );
-    // With a class whose cycle runs through its own field, that class is tracked, and only it.
+    // With a class whose cycle runs through its own field, both are.
     let both = closure
         .replace(
             "class Held",
@@ -109,8 +108,8 @@ fn a_class_only_on_cycles_the_collector_cannot_walk_is_not_tracked() {
         vir.contains("cycleAdopt"),
         "a class on a cycle of fields is not tracked"
     );
-    let frees = vir.matches("internal _Gcyclefree_").count();
-    assert_eq!(frees, 1, "a class held by a closure only is tracked");
+    let tracked = vir.matches("internal _Gcyclefields_").count();
+    assert_eq!(tracked, 2, "one of the two classes is not tracked");
 }
 
 #[test]
@@ -132,12 +131,12 @@ fn a_proxy_is_tracked_only_where_what_it_wraps_may_hold_it() {
     };
     let (vir, _) = vir_and_stderr(&src("", ""), &[]);
     assert!(
-        !vir.contains("_Gcyclefree_"),
+        !vir.contains("_Gcyclefields_"),
         "a proxy of a plain object is tracked"
     );
     let (vir, _) = vir_and_stderr(&src("me: Item | null = null;", "a.me = p;"), &[]);
     for class in ["Item(", "Proxy("] {
-        let free = |l: &str| l.contains("internal _Gcyclefree_") && l.contains(class);
+        let free = |l: &str| l.contains("internal _Gcyclefields_") && l.contains(class);
         assert!(vir.lines().any(free), "{class} is not tracked");
     }
 }
@@ -147,4 +146,47 @@ fn passes(err: &str, what: &str) -> usize {
     (err.lines())
         .filter(|l| l.starts_with("velt-lower: pass ") && l.ends_with(what))
         .count()
+}
+
+#[test]
+fn only_older_links_close_no_cycle() {
+    // Fields only the constructor sets and values a closure captures lead to objects that were
+    // there before: no object of the class is on a cycle.
+    let src = |more: &str| {
+        format!(
+            "class Chain {{
+               note = 0;
+               constructor(public before: Chain | null, public get: () => number) {{}}
+             }}
+             function main() {{
+               let c: Chain | null = null;
+               for (let i = 0; i < 3; i++) {{
+                 const last: Chain | null = c;
+                 c = new Chain(last, () => i + (last === null ? 0 : last.get()));
+               }}
+               if (c !== null) {{
+                 c.note = c.get();
+                 {more}
+                 console.log(c.note);
+               }}
+             }}"
+        )
+    };
+    assert!(
+        !vir_out(&src("")).contains("cycleAdopt"),
+        "a chain is tracked"
+    );
+    for later in ["c.before = c;", "const d = c; d.get = () => d.note;"] {
+        let vir = vir_out(&src(later));
+        assert!(vir.contains("cycleAdopt"), "`{later}` closes a cycle");
+    }
+    // The helpers of an iterator, whose class only sets them in its constructor.
+    let vir = vir_out(
+        "function main() {
+           const m = new Map<number, string>([[1, \"a\"], [2, \"b\"]]);
+           const h = m.keys().map((k) => k + 1).filter((k) => k > 2);
+           for (const k of h) console.log(k, m.size);
+         }",
+    );
+    assert!(!vir.contains("cycleAdopt"), "an iterator helper is tracked");
 }

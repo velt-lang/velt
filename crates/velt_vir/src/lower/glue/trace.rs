@@ -130,6 +130,7 @@ impl FnLower<'_, '_> {
     /// `TraceIn`.
     fn trace_value(&mut self, place: Place, ty: TyId, tv: (vir::Local, vir::Local)) {
         match self.cx.kind(ty) {
+            TyKind::FnPtr { .. } => self.trace_fn_value(&place, ty, tv),
             TyKind::Array(e) => {
                 if self.refers(e) {
                     let k = self.temp(Ty::U64);
@@ -232,7 +233,9 @@ impl FnLower<'_, '_> {
         t: TyId,
         tv: (vir::Local, vir::Local),
     ) {
-        if matches!(self.cx.kind(t), TyKind::FnPtr { .. }) {
+        // A function value: in the function type's own glue, one for every place that holds one,
+        // as it asks for each closure of the type.
+        if matches!(self.cx.kind(t), TyKind::FnPtr { .. }) && self.cx.weak_graph() {
             self.trace_fn_value(&place, t, tv);
             return;
         }

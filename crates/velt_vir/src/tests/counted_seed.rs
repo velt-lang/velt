@@ -7,6 +7,8 @@ use crate::{lower_seeded, CountedSeed, LowerOptions};
 
 use super::std_src::check_src;
 
+mod envs;
+
 /// Objects shared through a closure and a second binding: their classes are counted, which a
 /// lowering without a seed finds in its first pass and builds again in a second one.
 const V1: &str = "class Node { v: number = 0; next: Node | null = null; }
