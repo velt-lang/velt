@@ -69,7 +69,12 @@ export declare decorator function index(): ParamDecorator;
 export type GpuTarget = "wgsl";
 
 /** The code of the `@gpu` function `f` for `target`, a constant of the program. */
-export function gpuCode<F>(f: F, target: GpuTarget = "wgsl"): GpuCode<F>;
+export function gpuCode<F>(f: F, target: GpuTarget = "wgsl", options: GpuCodeOptions = {}): GpuCode<F>;
+
+export struct GpuCodeOptions {
+  /** For a debug run: the text notes the first index outside an array ("Checked indices"). */
+  checked: bool = false;
+}
 
 /** The items of several codes as one module: each once, where it first appears. */
 export function gpuText(codes: readonly (readonly GpuItem[])[]): string;
@@ -94,10 +99,25 @@ export struct GpuCode<F> {
   items: GpuItem[];
   /** The loop whose turns are the runs, for a function that has one and no `@index`. */
   loop: GpuLoop | null;
+  /** Its indices are checked: the library declares `velt_faults` and reads it after the run. */
+  checked: bool;
   /** The function, to be called on the processor: a library runs either with the same arguments. */
   call: F;
   /** `gpuText([this.items])`. */
   get text(): string;
+  /** What the numbers in `velt_faults` say; `null` if no index was outside. */
+  faultOf(numbers: readonly u32[]): GpuFault | null;
+}
+
+/** The first index outside its array that a checked code came to. */
+export struct GpuFault {
+  /** The array's name in Velt; of a small one that a function made, that in the text. */
+  array: string;
+  index: i64;
+  length: u32;
+  /** Where the statement with the index begins in Velt. */
+  file: string;
+  line: u32;
 }
 
 /** One function, struct or constant of the text. */
@@ -184,11 +204,13 @@ export struct GpuBlock {
   size: i64;
   /** What stands between the braces of the block's struct: a line for each member. */
   members: string;
+  /** Writes `value`, that of the parameter `fields[k]`, to its place in `bytes`. */
+  write<T>(bytes: u8[], k: u32, value: T): void;
 }
 ```
 
 `gpuCode` is known to the compiler; its first argument is the name of a `@gpu` function, its
-second, when given, a literal. Anything else is an error: the code is made while compiling. A
+second and its options, when given, are written out. Anything else is an error: the code is made while compiling. A
 further target is one more member of `GpuTarget`, printed from the same checked function, and
 `gpuCode(f, "metal")` asks for it. The types stay as they are; `stored`, `size`, `align`, `stride`
 and `offset` are the target's.
@@ -279,6 +301,30 @@ it starts, in 64 bits, which also keeps `i * N` within 32 bits. A buffer that is
 places only is a table (0) and may have any length, and so may one that the runs add to together
 ("Adding to one element").
 
+**Checked indices.** `gpuCode(f, "wgsl", { checked: true })` gives another text, for debug runs, in
+which the indices go through a function: `xs[velt_at(793061837u, 0u, bitcast<u32>(i), arrayLength(&xs))]`.
+Only those written out, in an array whose length is known, don't. It notes the first index outside
+and goes on with the last element. The library declares the memory for the note once for each module,
+fills it with zeros and reads it after the run:
+
+```wgsl
+@group(1) @binding(0) var<storage, read_write> velt_faults: array<atomic<u32>, 5>;
+```
+
+`code.faultOf(numbers)` says what the five numbers mean: `null`, or a `GpuFault` with the array, the
+index, its length and the file and line in Velt. The numbers are 1, which function of the text it was
+(a hash of its symbol), which of its indices, the index and the length, so two codes in one module
+share the memory, and each knows its own faults. "First" is the first to be noted, as the runs have
+no order. The checked text has names of its own, and the text without checks stays as it is.
+
+- `options` is written out, as the text is made while compiling. A library that wants both makes both
+  codes and takes one: the program then holds two texts. There is no switch by the build's kind, since
+  a library may well want the checks in a release build, or none in a debug one.
+- The function for vertices can't have checks, as it can't write a buffer; nor can an array lie in
+  uniform memory, whose length the text can't ask for (`gpuUniformArray` refuses it).
+- The index is given as an `i32`: a `u32` that fell below 0 reads -1, as it was meant.
+- The line is that of the statement. An index of a vector's part is none of an array.
+
 **`bool`** can't lie in a buffer in WGSL. A `bool` parameter is a `u32` in the block, 0 or 1
 (`stored`), and the entry point passes `gpu_block.on != 0u`. A `bool[]` parameter is an error that
 suggests `u32[]`: in Velt's memory a `bool` is one byte, so the two would never be the same array.
@@ -329,7 +375,8 @@ which order its turns ran. These are errors, each at its line with what to write
   be split, see below), or of `i` itself;
 - `break` and `return` in it. Loops inside it have theirs;
 - a statement before the loop that isn't a declaration, a second loop beside it, and anything after
-  it. What is declared before it, each run works out for itself;
+  it. What is declared before it, each run works out for itself, so it may write to no array, also not
+  in a function it calls;
 - a loop that doesn't count from 0, by one, to an array's length or a parameter: `i < y.length`,
   `i < n`, or a `const` made of either.
 
@@ -362,6 +409,38 @@ or a plain `=` beside them, each of which shows the order; and `f32`, whose sums
 error suggests whole numbers, `(x * 1024.0) as i32`. With an `@index` the same arrays are atomic, as two
 runs that added to one element would lose one of the two; where the uses don't fit, the function
 stays as it is written, since its author numbers the runs.
+
+**Taking a place.** The value of `counts[k]++` depends on the order of the runs, so it is an error.
+`atomicAdd(xs, i, by)` says by its name that it does: it adds to an element of a `u32[]` and gives the
+number before, as WGSL's function of that name. With `by` 1 no two runs get the same, so each has a place
+in a list of its own:
+
+```ts
+@gpu
+function spawn(born: u32[], out: Particle[], seeds: readonly Seed[]): void {
+  for (let i = 0; i < seeds.length; i++) {
+    const slot = atomicAdd(born, 0, 1);
+    if (slot < out.length) {
+      out[slot] = start(seeds[i]);
+    }
+  }
+}
+```
+
+On the processor the runs come one after another, and it is a plain addition. The list there has the
+same elements in the order of the runs; on the graphics card the order is open. That is the one thing a
+marked function may do whose result differs from that without the mark.
+
+- The array is an atomic one, as for `+=`, and only added to. Anything else done with it is an error, with
+  an `@index` too, as WGSL has no plain use of an atomic number.
+- In a split loop `out[slot]` is the turn's own element where that can be seen: `slot` is a `const`, `by`
+  is 1 and the element of `born` a constant, both written out, only such calls change that element, and
+  `out` is used at places from it only. The error names what is missing. `slot` may be passed to a helper.
+  Such an array has `perRun` 0. With an `@index` the author numbers the runs, and any place may be written.
+- Setting the count to 0 before a run is the library's or the program's, as is comparing `slot` with the
+  length.
+- A function for pixels can't take a number: it may run twice for a pixel, or for one beside it that is
+  never seen. Nor can one without runs.
 
 **`let i = 0` is a `number`**, an `f64`, and the run's number is a `u32`. They mean the same as an
 index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
@@ -550,7 +629,8 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
   `Vec4f`: 36 and 64 bytes. `m * v` and `m * n`, `transpose()`, `Mat4f.identity()`, and
   `mat4f(c0, c1, c2, c3)` to make one.
 - **`normalize` of a zero vector** is `NaN` in each part on the processor, and undefined there.
-- **`clamp` with `low` above `high`** gives `high`.
+- **`clamp` with `low` above `high`** gives `high`; in the text it may give the one in the middle, unless the
+  compiler knows both ("`Math`").
 
 **In the text** a vector is the graphics card's own type, and its operators and methods are its
 operators and functions. In a buffer and in a field of a struct it is its numbers, so `Body[]` and
@@ -624,7 +704,7 @@ at a multiple of it in the block. A function may return a vector, a colour.
 
 | | Text |
 |---|---|
-| `a.clamp(low, high)` | `min(max(a, low), high)`: WGSL's `clamp` may give the one in the middle where `low` is above `high` |
+| `a.clamp(low, high)` | `clamp(a, low, high)`, and `min(max(a, low), high)` where a part of `low` is known to be above that of `high` ("`Math`") |
 | `a.pow(b)` | each part by the rules of `Math.pow` below |
 | `a == b` | `all(a == b)` |
 | `a.withComponent(i, x)` | `select(a, vec3<f32>(x), vec3<i32>(0i, 1i, 2i) == vec3<i32>(i))` |
@@ -934,17 +1014,22 @@ A pixel that is discarded has to go on where one beside it still needs it for th
 
 - `f32`, `i32`, `u32` and `bool`, and structs of them (above); `T[]` of these but `bool`, as a
   parameter only.
-- `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue` of the
-  innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
+- `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue`, also of an
+  outer loop by its name (a variable says so behind the inner one, `if (leaves) { break; }`),
+  `return`, `switch` over whole numbers (a `case` that runs on into the next is an
   error), the operators, conversions with `as` between these types, and calls of functions that keep
   to the same rules, generic ones included. One with overloads isn't: nothing there tells the types
   of a value apart. velt/gpu's own are known.
 - `Math` on `f32` (below), `**` on `f32`, `x.toBits()` and `f32.fromBits(n)`.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
-- Constants of the module that are a number, a `bool`, a struct, or an array of numbers or `bool`s
-  written out (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const …: array<u32, 3>`. A
-  constant or expression that is `NaN` or infinite is an error: WGSL can't write either.
+- Constants of the module that are a number, a `bool`, a vector, a matrix, a struct, or an array of
+  these, written out: `const PRIMES: readonly u32[] = [2, 3, 5]`, `const TAPS: readonly Tap[] = [{ at:
+  vec2f(0, 1), weight: 0.5 }, …]`. An array prints as `const …: array<u32, 3>`, with the numbers of a
+  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. An array that isn't
+  declared `readonly` is an error where the program writes to it, or passes or keeps it as a whole, and always
+  if it holds structs or vectors: the text has the elements it began with. A constant
+  or expression that is `NaN` or infinite is an error: WGSL can't write either.
 - A field of a constant object (`GRID.width`, `GRID.cell.size as f32`) and a member of an enum of
   numbers (`Kind.Wall as u32`), printed as the value. The program may do nothing with the object that
   could change it: write to it, or pass or keep it as a whole. A `struct` never changes.
@@ -977,7 +1062,7 @@ The text means what the function means on the processor, except where WGSL can't
 | `+`, `-`, `*`, `/` of `f32` | rounded to the nearest | rounded up or down, `/` less exact; `a * b + c` may be rounded once |
 | `%` of `f32` | exact | `a - b * trunc(a / b)`, rounded at each step: far off where `a / b` is large (`-2147483648.0 % 3.0` gives 64) |
 | `NaN`, infinity | as in JavaScript | may be taken not to occur; the sign of a zero may be lost |
-| An index outside the array | stops the program | some other element, or nothing, is read or written |
+| An index outside the array | stops the program | some other element, or nothing, is read or written; in a checked text it is noted |
 | The order of the runs | the caller's | none |
 | Order inside an expression, `&&`, `||`, `?:` | left to right; only what is needed is evaluated | the same |
 
@@ -1031,19 +1116,17 @@ at worst; a device may do better. One ULP is one step of the last digit.
 So a test compares `sin` and `cos` with an absolute tolerance, and a program brings a large angle,
 such as a growing time, into that range first. `exp` and `pow` need a relative tolerance.
 
-**`fract`, `clamp` and `mix`** aren't in JavaScript's `Math`. velt/gpu has `fract(x)`. The others are
-short as ordinary functions, which print as arithmetic; that is how the specification defines WGSL's
-own, so those would be no more exact:
+**`fract`, `clamp`, `mix` and `smoothstep`** aren't in JavaScript's `Math`. velt/gpu has them for
+numbers (std/gpu/fract.velt, blend.velt), and they print as the card's own words, as `clamp` and `mix`
+of the vectors do. The specification defines `mix(a, b, t)` as `a * (1 - t) + b * t`, and
+`smoothstep(low, high, x)` as `t * t * (3 - 2 * t)` with `t = clamp((x - low) / (high - low), 0, 1)`:
+what the processor computes, with the same errors. Two things are different:
 
-```ts
-function clamp(x: f32, low: f32, high: f32): f32 {
-  return Math.min(Math.max(x, low), high);
-}
-
-function mix(a: f32, b: f32, t: f32): f32 {
-  return a * (1 - t) + b * t;
-}
-```
+- **`clamp` with `low` above `high`** gives `high` on the processor; WGSL's may give the one of the three
+  in the middle, and refuses two such constants. Where the compiler knows both and `low` is above, the
+  text has `min(max(x, low), high)`.
+- **`smoothstep` with `low` equal to `high`** divides 0 by 0 at `x = low`. Two such constants are an
+  error; `low` above `high` is fine and falls from 1 to 0.
 
 ### Two more examples
 
@@ -1205,8 +1288,8 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
-- **Leaving an outer loop** from an inner one or a `switch`.
 - **An array written pixel by pixel** in a loop over a texture.
-- **Atomics, workgroup memory and barriers.**
-- **Indices checked in debug builds:** the text notes the first bad index and its line in a small
-  buffer the library reads. That buffer is one more name beginning with `velt_`, given in `GpuCode`.
+- **Workgroup memory and barriers**, and atomic numbers beyond `+=` and `atomicAdd`: the largest, the
+  smallest, an exchange.
+- **A ring of places**, `out[slot % out.length]`, and a block of several places taken at once, in a split
+  loop: two turns meet where the loop takes more places than the array has.

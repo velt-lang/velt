@@ -22,9 +22,9 @@ use crate::tree_stamp::{Fetched, TreeCheck, TreeKind};
 use crate::workspace::{self, WorkspaceFile, WORKSPACE_FILE};
 
 /// The format this reads (`RECORD_FORMAT` of record.velt).
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
-/// The environment variable that allows building registry packages' C sources here.
+/// The environment variable that says which fetched packages' libraries may be built here.
 pub const FROM_SOURCE_VAR: &str = "VELT_NATIVE_FROM_SOURCE";
 
 #[derive(Deserialize)]
@@ -35,7 +35,8 @@ struct Record {
     target: Option<String>,
     registry: String,
     cache: String,
-    from_source: bool,
+    /// `$VELT_NATIVE_FROM_SOURCE`, "" when it isn't set.
+    from_source: String,
     /// Whether `--locked` accepts the lockfile as it is.
     locked: bool,
     workspace: Option<String>,
@@ -136,7 +137,7 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
     }
     let mut graph = PackageGraph::default();
     for (i, package) in record.packages.iter().enumerate() {
-        let manifest = Manifest::from_dir(&path(&package.root)).ok()?;
+        let manifest = Manifest::installed_at(&path(&package.root)).ok()?;
         if i == 0 {
             let allowed: Vec<String> = (manifest.allow_native.iter())
                 .map(|a| a.name.clone())
@@ -172,10 +173,20 @@ impl Record {
             && self.target.as_deref() == opts.target
             && same_place(&self.registry, &loc.describe())
             && path(&self.cache) == path(&loc.cache.to_string_lossy())
-            && self.from_source == from_source_allowed()
+            && self.from_source == from_source_setting()
             && (self.locked || !opts.locked)
+            && self.is_of(root)
             && self.in_same_workspace(root)
             && (self.inputs.iter()).all(|(file, hash)| hash_of(&path(file)) == *hash)
+    }
+
+    /// Whether the record is of the package at `root`: a copied directory brings the original's.
+    fn is_of(&self, root: &Path) -> bool {
+        let Some(recorded) = self.packages.first().map(|p| path(&p.root)) else {
+            return false;
+        };
+        recorded == root
+            || matches!((recorded.canonicalize(), root.canonicalize()), (Ok(a), Ok(b)) if a == b)
     }
 
     /// Whether the package is below the same workspace as before, with the same members: a new
@@ -202,8 +213,10 @@ fn same_place(a: &str, b: &str) -> bool {
     a == b || path(a) == path(b)
 }
 
-fn from_source_allowed() -> bool {
-    std::env::var(FROM_SOURCE_VAR).is_ok_and(|v| v == "1")
+/// `$VELT_NATIVE_FROM_SOURCE`, which says whether fetched packages' libraries are built here
+/// (`packages/vpm/src/install/native_libraries.velt` reads it and refuses what isn't a setting).
+fn from_source_setting() -> String {
+    std::env::var(FROM_SOURCE_VAR).unwrap_or_default()
 }
 
 /// The SHA-256 of the file at `path`, or "" without one.

@@ -258,7 +258,8 @@ impl FnCx<'_, '_> {
         let named = self.outer[j].fn_consts.get(&prev).cloned();
         let value = self.outer[j].fn_values.get(&prev).copied();
         let method = self.outer[j].method_values.contains(&prev);
-        let index_read = self.outer[j].index_reads.contains(&prev);
+        // (A closure may run after what a variable is assigned later.)
+        let index_read = self.outer[j].index_reads.get(&prev) == Some(&u32::MAX);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
         let marks = self.outer[j].local_marks.get(&prev).copied();
@@ -284,7 +285,7 @@ impl FnCx<'_, '_> {
                 f.method_values.insert(prev);
             }
             if index_read {
-                f.index_reads.insert(prev);
+                f.index_reads.insert(prev, u32::MAX);
             }
             if let Some(m) = marks {
                 f.local_marks.insert(prev, m);
@@ -328,7 +329,7 @@ impl FnCx<'_, '_> {
             self.f.method_values.insert(inner);
         }
         if index_read {
-            self.f.index_reads.insert(inner);
+            self.f.index_reads.insert(inner, u32::MAX);
         }
         if let Some(m) = marks {
             self.f.local_marks.insert(inner, m);
@@ -480,6 +481,9 @@ impl FnCx<'_, '_> {
             return;
         }
         self.f.moved_elements.remove(&fact.local());
+        if let Some(&at) = self.f.token_tests.get(&fact.local()) {
+            self.innermost_scope().tested_at.push((fact.local(), at));
+        }
         match fact {
             Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
             Fact::Excludes(l, crate::hir::Nothing::Both) => {
