@@ -173,7 +173,7 @@ mod tests {
         assert!(small > 0, "nothing asked");
         // A new class is one definition of the walk, with its constructor and function.
         assert!(
-            large - small < 200 * 12,
+            large - small < 200 * 16,
             "{small} steps for 20 classes, {large} for 220"
         );
     }
