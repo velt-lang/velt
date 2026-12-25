@@ -190,7 +190,7 @@ impl FnCx<'_, '_> {
         let pred = |cx: &Ctx, t: TyId| cx.typeof_tag(t) == tag;
         let null_is_object = |n: Nothing| tag == "object" && n == Nothing::Null;
         let test = self.type_test(s, &pred, &null_is_object, span);
-        if let Some(what) = test.never_msg {
+        if let Some(what) = test.never_msg.filter(|_| !self.cast_null_has(tag)) {
             self.cx.err(
                 format!("this `typeof` test is always false: no member of {what} is a \"{tag}\""),
                 span,
@@ -338,6 +338,7 @@ impl FnCx<'_, '_> {
             .instanceof_value(e, ty, span)
             .or_else(|| self.shared_buffer_test(e, ty, span))
             .or_else(|| self.dom_instance_test(e, ty, span))
+            .or_else(|| self.cast_null_instance(e, ty, span))
         {
             return h;
         }

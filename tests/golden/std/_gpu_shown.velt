@@ -19,7 +19,9 @@ export function show<F>(code: GpuCode<F>): void {
   const all = JSON.stringify({ target, name, symbol, params, loop, result, items });
   // A field is mostly called the same in the text.
   const field = /"name":"(\w+)","symbol":"(\w+)","type"/g;
-  console.log(all.replace(field, (f, n, symbol) => (n == symbol ? `"name":"${n}","type"` : f)));
+  const said = all.replace(field, (f, n, symbol) => (n == symbol ? `"name":"${n}","type"` : f));
+  // Few structs lack some.
+  console.log(said.replaceAll(',"missingBytes":0', ""));
 }
 
 /** Most loops are over one thing, and the others have mostly no layers. */

@@ -1,0 +1,79 @@
+// check: no leaks
+// A value converted to a type with an array's `length` in a field, and only read: at once, or by a
+// function that could see the array change before it reads. What Node prints.
+type Shape = { items: { length: number }; n: number };
+
+const v: any = { items: [1, 2], n: 1 };
+
+function grow(): number {
+  v.items.push(0);
+  return 0;
+}
+
+function size(s: Shape): number {
+  return s.items.length + s.n;
+}
+
+function sizeAfter(s: Shape): number {
+  grow();
+  return s.items.length;
+}
+
+function sizeAnd(s: Shape, n: number): number {
+  return s.items.length + n;
+}
+
+async function sizeLater(s: Shape): Promise<number> {
+  await null;
+  return s.items.length;
+}
+
+function reader(s: Shape): () => number {
+  return () => s.items.length;
+}
+
+function part(s: Shape): { length: number } {
+  return s.items;
+}
+
+function sum(s: Shape): number {
+  let total = 0;
+  for (let i = 0; i < 3; i++) {
+    total += s.items.length;
+    v.items.push(i);
+  }
+  return total;
+}
+
+function mark(s: Shape): void {
+  s.n = 5;
+}
+
+console.log((v as Shape).items.length, size(v as Shape));
+console.log(sizeAfter(v as Shape), sizeAnd(v as Shape, grow()));
+sizeLater(v as Shape).then((n) => console.log(n));
+const read = reader(v as Shape);
+const items = part(v as Shape);
+grow();
+console.log(read(), items.length, sum(v as Shape), items.length);
+mark(v as Shape);
+console.log(v.n, size(v as Shape));
+
+// A field that may be `null` or `undefined`.
+type Maybe = { items: { length: number } | null; more?: { length: number } | null };
+const u: any = { items: [1], more: ["a"] };
+const maybe = u as Maybe;
+u.items.push(2);
+u.more.length = 0;
+console.log(maybe.items?.length, maybe.more?.length);
+
+class List {
+  items: number[] | null = [1];
+}
+
+const list = new List();
+const seen = list as unknown as { items: { length: number } | null };
+list.items?.push(5);
+console.log(seen.items?.length, seen.items, seen);
+list.items = null;
+console.log(seen.items);
