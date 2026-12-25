@@ -12,7 +12,7 @@
 
 use rustc_hash::FxHashMap;
 use velt_common::{FileId, Span};
-use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind, TyOp};
 use velt_sema::map_children;
 
 use super::Unsay;
@@ -49,6 +49,8 @@ pub(in crate::lower) struct Names {
     defs: FxHashMap<String, Option<DefId>>,
     /// `None`: several files are shown as it.
     files: FxHashMap<String, Option<FileId>>,
+    /// The type aliases that have a name (`Program::alias_names`).
+    aliases: FxHashMap<String, u32>,
     /// By what [`Names::write`] writes of one, made when the first is read.
     imps: Option<FxHashMap<Vec<u8>, Option<u32>>>,
     /// The texts of the pass's layouts so far.
@@ -71,6 +73,10 @@ impl Names {
                 .and_modify(|known| *known = None)
                 .or_insert(Some(FileId(i as u32)));
         }
+        let aliases = cx.hir.alias_names().iter().zip(0..);
+        names.aliases = (aliases.filter(|(name, _)| !name.is_empty()))
+            .map(|(name, i)| (name.clone(), i))
+            .collect();
         names
     }
 
@@ -222,8 +228,16 @@ impl Names {
             parts.push(part);
             TyId(parts.len() as u32 - 1)
         });
-        let bytes = velt_sema::kind_to_bytes(&with_def(numbered, DefId(0)));
+        let alias = alias_of(kind);
+        let bytes = velt_sema::kind_to_bytes(&with_alias(with_def(numbered, DefId(0)), 0));
         put_bytes(&bytes, out);
+        if let Some(a) = alias {
+            let name = cx.hir.alias_names().get(a as usize)?;
+            if name.is_empty() {
+                return None;
+            }
+            put_bytes(name.as_bytes(), out);
+        }
         if let Some(d) = def {
             self.write_def(cx, d, out)?;
         }
@@ -310,6 +324,10 @@ impl Names {
             Some(_) => self.read_def(from)?,
             None => DefId(0),
         };
+        let kind = match alias_of(&kind) {
+            Some(_) => with_alias(kind, *self.aliases.get(get_text(from)?)?),
+            None => kind,
+        };
         let mut n = 0;
         map_children(&kind, &mut |part| {
             n += 1;
@@ -346,11 +364,13 @@ impl Names {
 }
 
 /// The definition `kind` names, if it names one; `None` for a kind without a name in another
-/// program: what sema puts off (`TyOp` holds numbers of its own), an error.
+/// program: what sema puts off but for an alias ([`alias_of`]), whose numbers are its own, an
+/// error.
 fn def_of(kind: &TyKind) -> Option<Option<DefId>> {
     // Each kind by name: a new one is decided on here.
     match kind {
         TyKind::Adt(d, _) | TyKind::Dyn(d, _) | TyKind::Closure(d) => Some(Some(*d)),
+        TyKind::Op(TyOp::Alias(_), _) => Some(None),
         TyKind::Op(..) | TyKind::Error => None,
         TyKind::Int(_)
         | TyKind::Float(_)
@@ -371,6 +391,22 @@ fn def_of(kind: &TyKind) -> Option<Option<DefId>> {
         | TyKind::Symbol
         | TyKind::Ptr(_)
         | TyKind::Simd(_) => Some(None),
+    }
+}
+
+/// The type alias `kind` applies, if it is one.
+fn alias_of(kind: &TyKind) -> Option<u32> {
+    match kind {
+        TyKind::Op(TyOp::Alias(a), _) => Some(*a),
+        _ => None,
+    }
+}
+
+/// `kind`, applying `alias` where it applies one.
+fn with_alias(kind: TyKind, alias: u32) -> TyKind {
+    match kind {
+        TyKind::Op(TyOp::Alias(_), args) => TyKind::Op(TyOp::Alias(alias), args),
+        kind => kind,
     }
 }
 

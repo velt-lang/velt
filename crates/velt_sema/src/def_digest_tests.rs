@@ -152,6 +152,26 @@ fn a_definition_has_one_digest_in_two_programs() {
     });
 }
 
+/// A type put off until its arguments are known is told by its alias's name, not by its number; one
+/// of two names is not told.
+#[test]
+fn an_alias_put_off_is_its_name() {
+    const ASKED: &str = "type Asked<U> = U extends number | string ? undefined : null;
+function isFlat<U>(): boolean { const flat: any = undefined as Asked<U>; return flat === undefined; }
+console.log(isFlat<number>());
+";
+    let of = |src: &str| {
+        let p = programs::ok_src(src);
+        on_sema_stack(|| digests(&p).of(named(&p)["isFlat"]).map(|o| o.digest))
+    };
+    let was = of(ASKED);
+    assert!(was.is_some());
+    let before = "type Aa<T> = T extends string ? number : T; const aa: Aa<string> = 1;";
+    assert_eq!(of(&ASKED.replace("type Asked", &format!("{before} type Asked"))), was);
+    let renamed = of(&ASKED.replace("Asked", "Other"));
+    assert!(renamed.is_some() && renamed != was);
+}
+
 /// Every set, table and part beside a definition moves its digest.
 #[test]
 fn what_is_said_beside_a_definition_counts() {

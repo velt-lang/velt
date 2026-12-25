@@ -547,6 +547,27 @@ function main() { console.log(add(1), late(), add(1, 5), late(4)); }
     assert_eq!(run(dir, SRC).0, printed);
 }
 
+/// A function whose types have a conditional one of its own type parameter is kept: also where the
+/// program's aliases have other numbers, and not where the alias says something else.
+#[test]
+fn a_type_put_off_is_kept_by_its_name() {
+    const SRC: &str = "type Asked<U> = U extends number | string ? undefined : null;
+function isFlat<U>(): boolean { const flat: any = undefined as Asked<U>; return flat === undefined; }
+function main() { console.log(isFlat<number>()); }
+";
+    let moved = SRC.replace(
+        "type Asked<U>",
+        "type Aa<T> = T extends string ? number : T; type Asked<U>",
+    );
+    let moved = moved.replace("console.log(", "const a: Aa<string> = 1; console.log(a, ");
+    let other = SRC.replace("undefined : null", "null : undefined");
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let said = build(dir, SRC);
+    assert!(!said.contains("\"a definition without a digest\""), "{said}");
+    after_edits((SRC, "true\n"), &[(&moved, "1 true\n"), (&other, "false\n")]);
+}
+
 /// The drop of an `async` function's state and the program's entry know a poll function from the
 /// answer that gives them its state: what only that function reaches stays in the program (here
 /// the transfer of the error it rejects with, an entry of the class's table).

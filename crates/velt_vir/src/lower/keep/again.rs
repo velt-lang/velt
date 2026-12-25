@@ -141,6 +141,7 @@ impl<'h> Cx<'h> {
                 self.dyn_call_lookup = false;
                 return Some(i.say());
             }
+            ("canon", Said::Ty(t)) => return self.canon_again(*t).map(|t| t.say()),
             ("file_text", Said::At(at)) => return Some(self.file_text(at.file)),
             ("path_shown", Said::At(at)) => {
                 return Some(self.path_shown(at.file)?.say());
@@ -155,6 +156,20 @@ impl<'h> Cx<'h> {
             return Some(a);
         }
         self.ask_method(what, of)
+    }
+
+    /// [`Self::canon`], where the program has a type for `t`: one put off that it never comes to is
+    /// an error only where a function of the program has it.
+    fn canon_again(&mut self, t: TyId) -> Option<TyId> {
+        let before = self.unreduced.len();
+        let canon = self.canon(t);
+        if self.unreduced.len() == before {
+            return Some(canon);
+        }
+        self.unreduced.truncate(before);
+        // Its parts too: asked again in earnest, they are errors.
+        self.anon.memo = Default::default();
+        None
     }
 
     fn ask_method(&mut self, what: &str, of: &Said) -> Option<Said> {
@@ -191,7 +206,6 @@ impl<'h> Cx<'h> {
             views_arrays: |t| TyId => cx.views_arrays(t);
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
-            canon: |t| TyId => cx.canon(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
             collected: |d| DefId => cx.collected_root(d);

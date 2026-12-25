@@ -352,6 +352,12 @@ impl<'h> Whole<'h> {
         self.0.live.as_ref().map(|s| SetOf("live", s))
     }
 
+    /// The names of the program's type aliases, by sema's number: of what has a number, as
+    /// [`Self::digests`] are.
+    pub(super) fn alias_names(self) -> &'h [String] {
+        &self.0.alias_names
+    }
+
     /// `Program::c_exports[index]`.
     pub(super) fn c_export(self, index: u32) -> &'h CExport {
         let e = &self.0.c_exports[index as usize];

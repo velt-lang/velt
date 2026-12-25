@@ -380,6 +380,9 @@ pub struct Program {
     pub source_members: Vec<(DefId, ThisUse)>,
     /// The key names of members, each with the symbol constant naming it (with `record_fills`).
     pub symbol_members: Vec<(String, DefId)>,
+    /// The name of each type alias of sema's (`TyOp::Alias` has its number), with its module's;
+    /// empty for one that isn't told by it (several of the name, or one of a function's body).
+    pub alias_names: Vec<String>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when
