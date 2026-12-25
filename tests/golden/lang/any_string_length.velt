@@ -1,0 +1,44 @@
+// check: no leaks
+// A string held as `any` at a type with its `length`: its length, where the program only reads members
+// of the result: at once, through a variable, or in a function called by name (#5410).
+type Len = { length: number };
+const s: any = "héllo😀";
+const v = s as { length: number };
+console.log(v.length);
+console.log((s as { length: number }).length, (s as Len).length + 1);
+function len(x: { length: number }): number {
+  return x.length;
+}
+console.log(len(s), len(s as Len));
+const us: any[] = ["ab", [1], { length: 9 }, "", new Uint8Array(3)];
+for (const u of us) {
+  console.log(len(u), (u as Len).length);
+}
+class Box {
+  constructor(public value: any) {}
+  size(): number {
+    const l = this.value as Len;
+    if (l.length > 3) {
+      return l.length;
+    }
+    return -l.length;
+  }
+  static of(x: Len, by: number): number {
+    return x.length * by;
+  }
+}
+console.log(new Box("abcd").size(), new Box("ab").size(), new Box([1, 2, 3, 4, 5]).size(), Box.of(s, 2));
+function empty(x: unknown): boolean {
+  return (x as Len).length === 0;
+}
+console.log(empty(""), empty("a"), empty([]), empty({ length: 0 }));
+const wide = s as { length: number; size?: number };
+console.log(wide.size ?? "none", wide.length);
+async function later(x: any): Promise<number> {
+  const h = x as Len;
+  await null;
+  return h.length;
+}
+console.log(await later("abc"));
+const m = us.map((u) => (u as Len).length).join();
+console.log(m);

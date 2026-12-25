@@ -15,7 +15,7 @@ pub(crate) struct DynFnState {
     /// In a conversion function lowering calls (`dynamic_fn_views.rs`): the function types the
     /// program widens a value of. A closure made there as one of them gets a rest entry
     /// (`hidden_entry.rs` `dynamic_entry`).
-    pub widened: std::rc::Rc<[TyId]>,
+    pub widened: std::rc::Rc<crate::fn_hiding::Widened>,
     /// The last closure made has one.
     pub entered: bool,
 }
