@@ -46,6 +46,7 @@
 //! glue/transfer_env.rs), and a local closure that becomes callable from several threads at
 //! once panics in the many-threads check (glue/many.rs).
 
+mod as_error;
 mod call_sites;
 mod callbacks;
 mod change_messages;
@@ -371,6 +372,13 @@ fn lit_matches(cx: &Ctx, wrapped: Option<TyId>, sync: bool, l: TyId, t: TyId) ->
 /// (a closure in `Job[]` or `Box<Job>` too). The type in an instantiation that is unknown (no
 /// call gives the type arguments) stays generic, and the parameter may carry any closure.
 fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &mut usize) {
+    for (f, ty, w) in std::mem::take(&mut p.error_hits) {
+        for t in instances(cx, g, f, ty) {
+            if !as_error::no_error(cx, t) {
+                push_instance(cx, p, t, w);
+            }
+        }
+    }
     while let Some(&(f, ty, w)) = p.hits.get(*done) {
         *done += 1;
         // A method a dispatched call may reach has instantiations no direct call shows (a
@@ -522,6 +530,10 @@ struct Propagation {
     /// function, the type and why, to resolve through the function's instantiations
     /// ([`resolve_hits`]).
     hits: Vec<(DefId, TyId, Why)>,
+    /// The generic values that cross as an error alone, with why, and those of them of unknown
+    /// origin as `hits`, for the instances that can be one (`as_error`).
+    as_error: FxHashMap<usize, Why>,
+    error_hits: Vec<(DefId, TyId, Why)>,
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
     /// it (`Graph::dynamic`).
     dynamic: Vec<Why>,
@@ -574,6 +586,8 @@ impl Propagation {
             roots: g.roots.clone(),
             wild: vec![],
             hits: g.generic_roots.clone(),
+            as_error: FxHashMap::default(),
+            error_hits: vec![],
             dynamic,
             thrown,
             untraced: vec![],
@@ -647,6 +661,9 @@ impl Propagation {
                 match why {
                     Some(w) => {
                         if let Some(w) = w.step(matches!(g.nodes[m], Node::Ret(_)), site) {
+                            if f == CROSSES && self.passes_error(cx, g, (m, n), (site, w)) {
+                                continue;
+                            }
                             self.set(m, f, Some(w));
                         }
                     }
