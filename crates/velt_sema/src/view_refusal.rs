@@ -43,8 +43,9 @@
 //! **The writes.** A write to a field of the same type works as in a program without views. A
 //! write to one of the others must store a value of the object's own field's type
 //! ([`Ctx::takes_write`]): `c.x = v`, or an interface's or a bound's setter. One of another type
-//! makes the field of a literal held as an `any` hold anything, where the program could see that the
-//! object never got it (view_refusal/open_fields.rs); elsewhere the pair is no view. A write through a
+//! makes the field of a literal held as an `any` hold anything (view_refusal/open_fields.rs), and is
+//! a `TypeError` where the program could see that the object never got it
+//! (view_refusal/lost_writes.rs); elsewhere the pair is no view. A write through a
 //! key known only at run time (`c[k] = v` in a generic body), or through `any` where a value of
 //! the view's type may have become one, has no such value.
 //!
@@ -492,6 +493,7 @@ impl Ctx<'_> {
                     parts.extend(open);
                     continue;
                 }
+                // The view's write is a `TypeError` (view_refusal/tested.rs).
                 if !tested {
                     return false;
                 }
