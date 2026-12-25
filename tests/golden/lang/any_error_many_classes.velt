@@ -6,9 +6,13 @@ class A1 extends Error {
     super(`a${code}`);
   }
 }
+
 class B2 extends Error {}
+
 class C3 extends A1 {}
+
 class D4 extends RangeError {}
+
 class E5 extends Error {
   list: number[] = [1, 2];
 }
