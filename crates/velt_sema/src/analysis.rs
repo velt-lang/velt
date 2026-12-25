@@ -127,6 +127,10 @@ fn before_generated(cx: &mut ctx::Ctx) {
     crate::any_defaults::method_calls::generic_entries(cx);
     // Before generated code reads the key orders.
     key_order_writes::note_dynamic_writes(cx);
+    // Before what reads which types keep keys they lack.
+    timings::pass("whole_copies::find", || {
+        object_copies::whole_copies::find(cx, &[])
+    });
     body::expr::kept_lists::fill(cx);
 }
 
@@ -135,6 +139,7 @@ pub(crate) fn before_generated_differs(cx: &mut ctx::Ctx) -> bool {
     crate::any_defaults::method_calls::called(cx) != cx.for_reload.any_called_methods
         || key_order_writes::dynamic_orders(cx) != cx.for_reload.dynamic_orders
         || body::expr::kept_lists::differ(cx)
+        || object_copies::whole_copies::differ(cx)
 }
 
 /// The generated code collected, checked and bound ([`generated::phase`]).

@@ -24,6 +24,9 @@
 //! `const { id, ...rest } = x` is such a spread too (`object_rest.rs`), of the keys the pattern
 //! didn't take: as in JavaScript, no trap runs for a key it took (`SpreadRead::taken`).
 
+#[path = "spread_class.rs"]
+mod spread_class;
+
 use velt_common::Span;
 
 use super::spread::Src;

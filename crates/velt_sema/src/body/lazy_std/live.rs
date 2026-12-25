@@ -769,7 +769,7 @@ mod dynamic;
 mod extra_keys;
 #[path = "live_impls.rs"]
 mod impls;
-pub(crate) use again::reach_again;
+pub(crate) use again::{mark_live, reach_again};
 pub(crate) use class_methods::by_owner as methods_by_owner;
 #[path = "live_methods.rs"]
 mod class_methods;

@@ -363,6 +363,11 @@ pub struct Program {
     /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
     /// a conversion fills with the source's other keys and the `any` slots read. Additive.
     pub extra_keys: Vec<DefId>,
+    /// Per class whose instances a literal of such a type spreads (`{ ...p }`), though its type hides
+    /// some of their keys (a `private` field, one a subclass adds; #6860): the method copying them all
+    /// into a new object, an `any`, whether an instance of just that class has a hidden one, and the names of
+    /// those. Additive.
+    pub whole_copies: HashMap<DefId, (DefId, bool, Vec<String>)>,
     /// The object and record types held as `any`, which objects of those types may come from.
     pub extra_sources: Vec<TyId>,
     /// Value types whose promises, whatever they reject with, are one type (a type parameter: all).

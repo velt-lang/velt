@@ -511,6 +511,8 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_taken",
             // Those spread into a record (`Construct::SpreadRecord`).
             "extra_into",
+            "extra_after",
+            "extra_whole",
             "extra_claims",
             "extra_claim",
             "extra_delete",

@@ -284,6 +284,7 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
     drop_from!(cx.thread_local_uses, |l: &Lens| l.thread_local_uses);
     drop_from!(cx.fresh_checks, |l: &Lens| l.fresh_checks);
     drop_from!(cx.fn_hiding, |l: &Lens| l.fn_hiding);
+    drop_from!(cx.whole.into, |l: &Lens| l.whole_into);
     let c = &mut cx.object_copies;
     drop_from!(c.copies, |l: &Lens| l.object_copies[0]);
     drop_from!(c.writes, |l: &Lens| l.object_copies[1]);

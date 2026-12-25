@@ -152,6 +152,7 @@ questions! {
         type_names: TyId => String,
         fresh_closures: DefId => FreshClosure,
         fn_wrappers: DefId => FnWrapped,
+        whole_copies: DefId => (DefId, bool, Vec<String>),
         dyn_bounds: DefId => Vec<(DefId, Vec<TyId>)>,
         generated: (DefId, Vec<TyId>) => DefId,
         decorators: DecoratorTarget => Vec<Decorator>,

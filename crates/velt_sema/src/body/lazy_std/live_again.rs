@@ -1,4 +1,5 @@
-//! The live set walked again after a kept check's reload (crate `kept`).
+//! The live set walked again after a kept check's reload (crate `kept`), and with a definition made
+//! late.
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -57,4 +58,11 @@ pub(crate) fn reach_again(cx: &mut Ctx, defs: &[DefId]) -> bool {
     }
     super::super::reach(cx);
     state(cx) != before || cx.std_missed
+}
+
+/// Make `d` live, a definition made once the bodies are checked: [`super::super::reach`] walks it.
+pub(crate) fn mark_live(cx: &mut Ctx, d: DefId) {
+    if !cx.lazy.modules.is_empty() {
+        super::mark(cx, d);
+    }
 }

@@ -31,6 +31,7 @@ pub(super) fn each_list(cx: &mut Ctx, f: &mut impl PerList) {
     f.list(&mut cx.fn_sites.value_stores, &|l| l.value_stores);
     f.list(&mut cx.fresh_checks, &|l| l.fresh_checks);
     f.list(&mut cx.fn_hiding, &|l| l.fn_hiding);
+    f.list(&mut cx.whole.into, &|l| l.whole_into);
     let c = &mut cx.object_copies;
     f.list(&mut c.copies, &|l| l.object_copies[0]);
     f.list(&mut c.writes, &|l| l.object_copies[1]);

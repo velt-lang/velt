@@ -324,6 +324,7 @@ impl<'m> Ctx<'m> {
             delegate_closes: Default::default(),
             fn_hiding: Default::default(),
             kept_lists: Default::default(),
+            whole: Default::default(),
             object_copies: Default::default(),
             method_facts: Default::default(),
             param_field_writes: vec![],
