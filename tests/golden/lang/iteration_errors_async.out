@@ -1,0 +1,38 @@
+plain 1 1
+plain 1 end
+arrow 1 1
+arrow 1 end
+made 1 1
+made 1 end
+passed 1 10
+passed 1 end
+literal 1 1
+literal 1 end
+typed 1 1
+typed 1 end
+feed 1 1
+feed 1 end
+plain 2 2
+plain 2 caught after 2
+arrow 2 2
+arrow 2 caught after 2
+made 2 2
+made 2 caught after 2
+passed 2 20
+passed 2 caught after 2
+literal 2 2
+literal 2 caught after 2
+typed 2 2
+typed 2 caught after 2
+feed 2 2
+feed 2 caught after 2
+plain 3 caught big
+arrow 3 caught big
+made 3 caught big
+passed 3 caught big
+literal 3 caught big
+typed 3 caught big
+feed 3 caught big
+2
+next after 2
+left at 2

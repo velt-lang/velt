@@ -75,7 +75,7 @@ pub(crate) use live::{
     ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
     has_keyed_types, live_defs, live_keepers, methods_by_owner, prepare_walk, program_walk,
     reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws, walks,
-    Assumed, UnitsWalked,
+    Assumed, UnitsWalk,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -145,6 +145,7 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_keys),
     velt_common::std_key!(map_live_at),
     velt_common::std_key!(proxy_plain),
+    velt_common::std_key!(record_map),
     velt_common::std_key!(record_positions),
     velt_common::std_key!(record_set),
     velt_common::std_key!(proxy_target),
