@@ -104,6 +104,12 @@ impl Movers {
         self.any || self.other.contains(name) || self.fns.get(name).copied().unwrap_or(true)
     }
 
+    /// May a function of the program called `name` put another element at an index or another
+    /// object in a field, itself, in the closures in it or by what it calls?
+    pub(crate) fn may_replace(&self, name: &str) -> bool {
+        self.any || self.fns.get(name).copied().unwrap_or(true)
+    }
+
     fn of(cx: &Ctx) -> Self {
         let mut names = Names::default();
         for (m, scope) in cx.modules.iter().zip(&cx.scopes) {
