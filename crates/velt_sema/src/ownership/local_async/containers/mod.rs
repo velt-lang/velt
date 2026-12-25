@@ -23,6 +23,7 @@ use super::{instances, types};
 
 mod calls;
 mod flow;
+mod intrinsics;
 
 pub(super) use calls::{given_elements, given_parts, keeps_elements};
 

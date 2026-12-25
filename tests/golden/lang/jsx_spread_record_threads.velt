@@ -1,0 +1,49 @@
+// @jsxImportSource ./_jsx_record
+// The props of an element go to another task: with an object spread into them they hold that
+// object's keys, and not whatever closure the program keeps as an `any` (`h`, `reset`).
+type Label = { label: string };
+type Titled = { label: string; title?: string };
+
+class Row {
+  constructor(public label: Label) {}
+}
+
+function keys(r: Record<string, any>): string {
+  return Object.keys(r).map((k) => `${k}=${r[k]}`).join(",");
+}
+
+function titled(title: string): Titled {
+  return { label: "t", title };
+}
+
+/** An object with a key its type lacks. */
+function noted(label: string, extra: number): Label {
+  const o: any = { label, extra };
+  return o as Label;
+}
+
+async function main(): Promise<void> {
+  let count = 0;
+  const h: any = async () => {
+    count += 1;
+  };
+  const reset: any = async () => {
+    count = 0;
+  };
+  const plain: Label = { label: "a" };
+  const row = new Row(plain);
+  const whole = <box {...plain} />;
+  const more = <box {...plain} tone="x" />;
+  const given = <box tone="y" {...titled("b")} />;
+  const field = <box {...row.label} />;
+  const other = <box {...noted("p", 1)} />;
+  for (const node of [whole, more, given, field, other]) {
+    console.log(node.type, await spawn(async () => keys(node.props)));
+  }
+  await h();
+  console.log(count);
+  await reset();
+  console.log(count);
+}
+
+main();

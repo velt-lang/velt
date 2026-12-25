@@ -1,0 +1,32 @@
+// @jsxImportSource ./_jsx_record
+// A closure that changes a variable, behind the type of an object that a function gives, goes to
+// another task with the props it is spread into.
+// The compiler doesn't follow the object to the `any` it was made from; the run time stops the
+// program, which would lose the change.
+type Label = { label: string };
+
+async function run(r: Record<string, any>): Promise<void> {
+  for (const k of Object.keys(r)) {
+    const v = r[k];
+    if (typeof v === "function") {
+      await v();
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  let count = 0;
+  const inc = async () => {
+    count += 1;
+  };
+  const o: any = { label: "a", go: inc };
+  const hidden = (): Label => o as Label;
+  const node = <box {...hidden()} />;
+  await spawn(async () => {
+    await run(node.props);
+  });
+  await inc();
+  console.log(count);
+}
+
+main();
