@@ -140,8 +140,16 @@ fn build(dir: &Path, file: &str, src: &str) -> (String, u64, usize) {
         .output()
         .unwrap();
     let passes = lowerings(&out);
-    let ran = no_window::command(&exe).output().unwrap();
-    assert!(ran.status.success(), "{src}");
+    // The checking allocator: a block used after its last reference ends the program.
+    let ran = no_window::command(&exe)
+        .env("VELT_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        ran.status.success(),
+        "{file:?}, {passes} passes:\n{err}{src}"
+    );
     let size = std::fs::metadata(&exe).unwrap().len();
     (String::from_utf8(ran.stdout).unwrap(), size, passes)
 }
@@ -202,7 +210,8 @@ fn a_part_of_std_the_program_has_left_stays_for_one_build() {
         let (printed, large, _) = build(dir, &app, to);
         let (first, size, passes) = build(dir, &format!("new{i}"), to);
         assert_eq!(printed, first);
-        assert!(large > size * 11 / 10, "{large} for {size}: nothing to end");
+        // In bytes: how large the rest is depends on the support library's debug information.
+        assert!(large > size + 50_000, "{large} for {size}: nothing to end");
         assert_eq!(build(dir, &app, to), (first.clone(), size, passes));
         // And that build leaves a start again.
         assert_eq!(build(dir, &app, to), (first, size, 1));
@@ -219,6 +228,71 @@ fn an_edit_that_uses_any_as_before_keeps_the_start() {
         let edited = HELD.replace("self", name);
         build(dir, "app", &edited);
         assert_eq!(build(dir, "app", &edited).2, 1, "{name}");
+    }
+}
+
+/// An object literal seen through `Partial`, whose method's code is `body`: a struct where it doesn't
+/// use `this`, a class where it does, and both are "a `Ctx` literal".
+fn literal(name: &str, body: &str) -> String {
+    format!(
+        "const {name}: Ctx = {{ n: 1, locals: {{ a: 1 }}, status(code) {{ {body} }} }};
+console.log(use({name}), seen === {name}, {name}.n);\n"
+    )
+}
+
+/// What [`literal`] needs, and what follows it: the cycle collector goes through what it left.
+fn with_literals(literals: &[String]) -> String {
+    format!(
+        "import {{ cycles }} from \"velt/mem\";
+interface Ctx {{ n: number; readonly locals: Record<string, unknown>; status(code: number): number; }}
+let seen: unknown = null;
+function use(p: Partial<Ctx>): number {{ seen = p; return p.status?.(3) ?? -1; }}
+function run(): void {{
+{}}}
+for (let i = 0; i < 3; i++) {{ run(); cycles.collect(); }}\n",
+        literals.concat()
+    )
+}
+
+const PLAIN: &str = "return code * 2;";
+const OWN: &str = "this.n += code; return this.n;";
+
+/// Two literals of one interface, a struct and a class: the second build counts each as the first
+/// did, and lowers the program once.
+#[test]
+fn literals_of_one_interface_are_counted_each_as_its_kind() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    for (app, bodies) in [("ab", [PLAIN, OWN]), ("ba", [OWN, PLAIN])] {
+        let src = with_literals(&[literal("one", bodies[0]), literal("two", bodies[1])]);
+        let first = build(dir, app, &src);
+        assert!(
+            first.0.contains("true 4") && first.0.contains("true 1"),
+            "{}",
+            first.0
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                build(dir, app, &src),
+                (first.0.clone(), first.1, 1),
+                "{app}"
+            );
+        }
+    }
+}
+
+/// An edit after which the literal is a class, and the edit back: what the build before counted
+/// under its name is of the other kind.
+#[test]
+fn an_edit_that_changes_what_a_literal_is_prints_what_a_first_build_prints() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let versions = [PLAIN, OWN].map(|body| with_literals(&[literal("one", body)]));
+    let first: Vec<String> = (versions.iter().enumerate())
+        .map(|(i, src)| build(dir, &format!("first{i}"), src).0)
+        .collect();
+    for i in [0, 1, 0, 1, 1, 0, 0] {
+        assert_eq!(build(dir, "app", &versions[i]).0, first[i]);
     }
 }
 
