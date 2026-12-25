@@ -57,3 +57,65 @@ function groups<T, K>(xs: T[], key?: (x: T) => K): Map<unknown, T[]> {
 }
 
 console.log(groups([1, 2, 1]), groups(["aa", "b"], (s) => s.length));
+
+// Directly the parameter's type, beside `undefined`, `null` or another type; a constrained one keeps its
+// default (`z`).
+function z<T extends string>(k: T | number = 3): string {
+  return typeof k;
+}
+
+console.log(z(), z("a"), z(4));
+
+function opt<K>(n: number, k?: K): string {
+  const v = k ?? (n as unknown as K);
+  return typeof v;
+}
+
+const none: undefined = undefined;
+console.log(opt(1), opt(1, undefined), opt(1, none), opt(1, "s"));
+
+function nul<K>(n: number, k: K | null): string {
+  return typeof (k ?? (n as unknown as K));
+}
+
+console.log(nul(1, null), nul(1, "x"));
+
+function two<A, B>(a?: A, b?: B): string {
+  return typeof (a ?? (1 as unknown as A)) + typeof (b ?? ("b" as unknown as B));
+}
+
+console.log(two(), two("x"), two(undefined, 5), two(true, false));
+
+function many<K>(n: number, ...ks: (K | undefined)[]): string {
+  return ks.map((k) => typeof (k ?? (n as unknown as K))).join();
+}
+
+console.log(many(1, undefined), many(1));
+
+class S {
+  static mk<M>(id: number, meta?: M): string {
+    return typeof (meta ?? (id as unknown as M));
+  }
+}
+
+console.log(S.mk(1), S.mk(1, { a: 1 }));
+
+function ts<T>(x?: T | string): string {
+  return typeof x;
+}
+
+console.log(ts(), ts("s"), ts(1));
+
+function pair<T>(a: T | string, b?: T): string {
+  return typeof a + typeof b;
+}
+
+console.log(pair("s"), pair("s", 1), pair(2));
+
+function none2<T extends (string | boolean)>(k: T | null = null): string {
+  return String(k);
+}
+
+console.log(none2(), none2("a"), none2(true));
+const args: [number] = [1];
+console.log(opt(...args));

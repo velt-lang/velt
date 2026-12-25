@@ -21,6 +21,18 @@ use crate::body::FnCx;
 use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
+    /// Does no argument (`given`: their types) say anything of type parameter `k`: is each parameter
+    /// whose type mentions it left out, or given nothing but `null` and `undefined`?
+    fn left_out(&mut self, c: &Callable, given: &[TyId], k: u32) -> bool {
+        c.params.iter().enumerate().all(|(i, p)| {
+            let nothing = given.get(i).is_none_or(|&t| {
+                let t = self.cx.ty.array_elem(t).unwrap_or(t);
+                t == self.cx.ty.unit || self.cx.ty.core(t) == Some(self.cx.ty.never)
+            });
+            nothing || nested_member_only(self.cx, p.ty, k) == Some(false)
+        })
+    }
+
     /// Slots nothing inferred take their defaults (while the slots before them are known); an
     /// error type parameter nothing fixed (it appears only as a promise's or function's error
     /// type) is `never`. `given`: the types of the arguments.
@@ -53,13 +65,17 @@ impl FnCx<'_, '_> {
                 any_member
             };
             let member = !unconstrained_error && member_only();
-            // One with a default of its own (`k: K | undefined = n as unknown as K`) holds what
-            // that gives: left open here for `nothing_inferred` below.
+            // Not where the function makes values of it: by a default of the parameter (`k: K |
+            // undefined = n as unknown as K`), or in its body where every such parameter is left
+            // out (`k ?? (n as unknown as K)`). It is `unknown` then (below).
+            let constrained = c.constraints.get(k).copied().flatten().is_some();
             let made = member
-                && (c.params.iter()).any(|p| {
-                    self.cx.sigq.defaulted_params.contains(&p.span)
-                        && union_member_only(self.cx, p.ty, k as u32) == Some(true)
-                });
+                && !constrained
+                && (self.left_out(c, given, k as u32)
+                    || (c.params.iter()).any(|p| {
+                        self.cx.sigq.defaulted_params.contains(&p.span)
+                            && union_member_only(self.cx, p.ty, k as u32) == Some(true)
+                    }));
             if unconstrained_error || member && !made {
                 *slot = Some(self.cx.ty.never);
             }
@@ -136,12 +152,7 @@ impl FnCx<'_, '_> {
                 continue;
             }
             let constrained = c.constraints.get(k).copied().flatten().is_some();
-            let left_out = c.params.iter().enumerate().all(|(i, p)| {
-                let nothing = given.get(i).is_none_or(|t| {
-                    *t == self.cx.ty.unit || self.cx.ty.core(*t) == Some(self.cx.ty.never)
-                });
-                nothing || nested_member_only(self.cx, p.ty, k as u32) == Some(false)
-            });
+            let left_out = self.left_out(c, given, k as u32);
             *slot = match in_result.contains(&(k as u32)) {
                 _ if left_out && !constrained => unknown,
                 false => Some(self.cx.ty.never),
