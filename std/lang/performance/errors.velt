@@ -1,4 +1,4 @@
-// velt/lang/performance (internal): the `TypeError`s perf_hooks throws, with Node's `code`.
+// velt/lang/performance (internal): the `TypeError`s std throws (perf_hooks, `TextDecoder`), with Node's `code`.
 
 /** A `TypeError` with Node's error `code` (`ERR_PERFORMANCE_INVALID_TIMESTAMP`). */
 export class CodedTypeError extends TypeError {
@@ -8,5 +8,10 @@ export class CodedTypeError extends TypeError {
   constructor(code: string, message: string) {
     super(message);
     this.code = code;
+  }
+
+  /** As Node prints it: `<name> [<code>]: <message>`. */
+  toString(): string {
+    return `${this.name} [${this.code}]: ${this.message}`;
   }
 }
