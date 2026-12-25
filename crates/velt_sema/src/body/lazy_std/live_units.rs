@@ -15,7 +15,8 @@ mod check;
 #[path = "live_loaded.rs"]
 mod loaded;
 pub(in crate::body::lazy_std) use check::note_stubbed;
-use check::{check_erased, check_same, check_surplus, walk_check};
+pub(crate) use check::walk_check;
+use check::{check_erased, check_same, check_surplus};
 pub(crate) use loaded::{first_loaded, units_loaded_modules};
 use loaded::{import_closure, units_loaded_more};
 

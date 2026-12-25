@@ -81,7 +81,7 @@ pub(crate) use live::{
     ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
     has_keyed_types, hold_bodies, live_defs, live_keepers, methods_by_owner, prepare_walk,
     program_walk, reach_again, std_then_program, too_late, types_erased, units_live_set, walk_base,
-    walk_bodies_again, walk_throws, walks, Assumed, UnitsWalk,
+    walk_bodies_again, walk_check, walk_throws, walks, Assumed, UnitsWalk,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a

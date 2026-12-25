@@ -54,6 +54,8 @@ pub struct Summaries {
     /// What each body and initializer of the unit does with module state
     /// (`module_state::check_locked_access`).
     pub(crate) state_facts: codec::lazy_value::LazyValue<crate::module_state::StateFacts>,
+    /// What the `with` checks find of the unit's functions alone (`ownership::locked::of_unit`).
+    pub(crate) locked: codec::lazy_value::LazyValue<crate::ownership::LockedOfUnit>,
     /// The modules each module of the unit names in its code (`crate::linked`).
     pub(crate) module_edges: crate::linked::ModuleEdges,
     /// The unit's functions that hand a parameter to a channel, with those parameters
@@ -264,7 +266,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, installers, shared_readers, asked, impls, member_readers, typed_throws,
+        json_needs, state_facts, locked, module_edges, senders, installers, shared_readers, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
         generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
@@ -468,9 +470,11 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     crate::generated::demand::kept_calls::keep(cx);
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
-    codec::unit::clear_memos(cx);
     (cx.made, cx.checked) = Default::default();
     cx.freeze_defs();
+    let locked = crate::ownership::locked_of_unit(cx);
+    cx.unit_sums.locked = codec::lazy_value::LazyValue::ready(locked);
+    codec::unit::clear_memos(cx);
     cx.unit_base = cx.defs.len() as u32;
 }
 

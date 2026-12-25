@@ -61,7 +61,9 @@ pub(crate) use local_async::{
     infer_local_async, record_changed_captures, subclasses_from, Crossing, ValueInstall,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
-pub(crate) use locked::{check_locked, WeakCrossings};
+pub(crate) use locked::{
+    check_locked, of_unit as locked_of_unit, OfUnit as LockedOfUnit, WeakCrossings,
+};
 pub(crate) use many::{check_closure as check_copied_closure, check_many_threads, Copied};
 pub(crate) use shares::soften_moves;
 pub(crate) use soft::clone_reused;
