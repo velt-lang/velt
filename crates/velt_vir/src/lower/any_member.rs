@@ -311,6 +311,8 @@ impl FnLower<'_, '_> {
                 // A union (`Cx::any_boxable`): the member it holds.
                 let vt = self.cx.ty(t);
                 let p = Place::local(self.copy_to_temp(v, vt));
+                let after =
+                    self.when_undefined(&p, t, |lw| lw.any_nothing_into(Nothing::Undefined, out));
                 self.for_each_variant_total(&p, t, |lw, v, parts| match parts.as_slice() {
                     // A program running no async code holds no promise, and can't build the
                     // table of one (its glue is the executor's): that member never comes.
@@ -339,6 +341,7 @@ impl FnLower<'_, '_> {
                     },
                     _ => ice(format_args!("a union member without one payload boxed")),
                 });
+                self.unset_join(after);
             }
             // The object an interface value holds, as `ToDyn` of one.
             TyKind::Dyn(..) => {

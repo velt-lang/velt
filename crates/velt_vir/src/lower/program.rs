@@ -2,7 +2,6 @@
 //! functions to build ([`Work`] → [`FuncId`], each built exactly once, in request order).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::VecDeque;
 
 use velt_sema::hir::{self, DefId, TyId};
 
@@ -12,8 +11,7 @@ use super::record::{self, Said, Say};
 use super::rt::Rt;
 use super::whole::Whole;
 use super::{ice, Cx, Work};
-use crate::vir::Ty;
-use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
+use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId, Ty};
 
 impl<'h> Cx<'h> {
     /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
@@ -105,10 +103,11 @@ impl<'h> Cx<'h> {
             prelude_type_error: None,
             tla_mark: None,
             static_map: FxHashMap::default(),
+            undefined_unions: None,
             tables: FxHashMap::default(),
             funcs: vec![],
             work_map: FxHashMap::default(),
-            queue: VecDeque::new(),
+            queue: Default::default(),
             iface_glues: vec![],
             fn_tables: vec![],
             unique_params: vec![],

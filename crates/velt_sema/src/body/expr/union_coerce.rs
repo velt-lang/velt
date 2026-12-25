@@ -319,7 +319,17 @@ impl FnCx<'_, '_> {
             scrutinee: Box::new(h),
             arms,
         };
-        Ok(self.mk(kind, exp, span))
+        let e = self.mk(kind, exp, span);
+        // The `undefined` of an unset field (#4191), as an `any` holds it, or a wider union.
+        if self.any_ty() == Some(exp) {
+            let undefined = |s: &mut Self| s.dynamic_nothing(hir::Nothing::Undefined, exp, span);
+            return Ok(self.undefined_arm(e, undefined));
+        }
+        let wide = self.cx.union_members(exp).unwrap_or_default();
+        Ok(match src.iter().all(|m| wide.contains(m)) {
+            true => self.undefined_arm(e, |s| s.mk(H::Lit(hir::Lit::Null), exp, span)),
+            false => e,
+        })
     }
 
     /// The payload pattern and value of a union member of type `m` in a re-tagging arm.

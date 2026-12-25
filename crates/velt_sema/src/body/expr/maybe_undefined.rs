@@ -14,15 +14,53 @@ use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, TyId, TyKind, UseMode};
 
 impl FnCx<'_, '_> {
-    /// `mayBeUndefined(s)` where `s` is an array path, which the test reads again.
+    /// `mayBeUndefined(s)` where `s` is a path of an array or a union (or a member of one), which the test reads again.
     pub(crate) fn maybe_undefined_test(&mut self, s: &hir::Expr, span: Span) -> Option<hir::Expr> {
-        if !matches!(self.cx.ty.kind(s.ty), TyKind::Array(_)) || !tested_path(s) {
+        // Also a member flow narrowing took out of a union, which `undefined` is not told from by
+        // the tests of the others (`typeof x.u === "string" ? … : x.u instanceof Box`).
+        let held = match &s.kind {
+            H::UnwrapVariant { expr, .. } => self.object_union(expr.ty),
+            _ => matches!(self.cx.ty.kind(s.ty), TyKind::Array(_)) || self.object_union(s.ty),
+        };
+        if !held || !tested_path(s) {
             return None;
         }
         let mut held = s.clone();
         set_place_mode(&mut held, hir::UseMode::Borrow);
         let b = self.cx.ty.bool_;
         Some(self.intrinsic(hir::Intrinsic::MayBeUndefined, vec![held], b, span))
+    }
+
+    /// The match `e` over the members of a union with an arm for the `undefined` of an unset field
+    /// (#4191), `body`: a wildcard of type `never`, which only that value takes. Lowering leaves
+    /// the arm out where the union never holds it (velt_vir undefined_union.rs). `e` itself for
+    /// a union without such a value, or no match.
+    pub(crate) fn undefined_arm(
+        &mut self,
+        mut e: hir::Expr,
+        body: impl FnOnce(&mut Self) -> hir::Expr,
+    ) -> hir::Expr {
+        let H::Match { scrutinee, arms } = &mut e.kind else {
+            return e;
+        };
+        let union = self.cx.ty.core(scrutinee.ty).unwrap_or(scrutinee.ty);
+        if !self.object_union(union) {
+            return e;
+        }
+        let pat = self.pat(hir::PatKind::Wildcard, self.cx.ty.never, e.span);
+        let body = body(self);
+        // Before the arm that takes every value flow narrowing ruled out.
+        let wild = |a: &hir::Arm| matches!(a.pat.kind, hir::PatKind::Wildcard);
+        let at = arms.iter().position(wild).unwrap_or(arms.len());
+        let guard = None;
+        arms.insert(at, hir::Arm { pat, guard, body });
+        e
+    }
+
+    /// Is `t` a union with a member that is no primitive: one an unset field may hold as
+    /// `undefined` (velt_vir undefined_union.rs, #4191)?
+    fn object_union(&mut self, t: TyId) -> bool {
+        (self.cx.union_members(t)).is_some_and(|ms| ms.into_iter().any(|m| !self.primitive_ty(m)))
     }
 
     /// `mayBeUndefined(s) ? if_undefined : fold` where `s` is an array path, else `fold`. Also

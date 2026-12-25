@@ -188,7 +188,7 @@ impl FnLower<'_, '_> {
             Ty::Bool => Operand::Const(Const::Bool(false), Ty::Bool),
             Ty::Agg(a) => {
                 let TyKind::Option(inner, _) = self.cx.kind(opt) else {
-                    ice("null of a non-option type")
+                    return self.undefined_of(opt);
                 };
                 let vt = self.cx.ty(inner);
                 let payload = self.zero_value(vt);

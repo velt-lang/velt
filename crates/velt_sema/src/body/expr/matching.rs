@@ -82,7 +82,12 @@ impl FnCx<'_, '_> {
         }
         if self.never_nullish(s.ty) {
             if self.parts_may_hold_nothing(s.ty) {
-                return self.nothing_compare(other, s, (word, strict, is_eq), span);
+                let held = s.clone();
+                let test = self.nothing_compare(other, s, (word, strict, is_eq), span);
+                return match strict && word == "null" {
+                    true => test,
+                    false => self.bool_if_undefined(&held, is_eq, test),
+                };
             }
             // TS accepts a test of a value that is never nullish (a defensive check). An array
             // may be the `undefined` box of an unset field (maybe_undefined.rs).

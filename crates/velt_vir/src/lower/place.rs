@@ -318,7 +318,11 @@ impl FnLower<'_, '_> {
         if at == VariantAt::Whole {
             return;
         }
-        if unwrap_root(inner).is_some() || self.dead() {
+        if self.dead() {
+            return;
+        }
+        self.test_member(p, ety);
+        if unwrap_root(inner).is_some() {
             return;
         }
         let fail = self.new_block();

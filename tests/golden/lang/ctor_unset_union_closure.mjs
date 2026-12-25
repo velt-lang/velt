@@ -11,7 +11,6 @@ class R {
   u;
   constructor() {
     const read = () => (typeof this.u === "string" ? this.u : "box" + this.u.v);
-    console.log("start");
     console.log(read());
     this.u = "s";
   }

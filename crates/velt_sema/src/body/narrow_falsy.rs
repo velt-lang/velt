@@ -6,11 +6,12 @@
 //! - the value of `a || b` / `a && b` (any `a`, also a chain `s || t || "c"`): the left side's
 //!   value is taken only when it is truthy / falsy, so it is narrowed to those members.
 
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::FnCx;
-use crate::hir::{self, LitValue, TyId};
+use crate::hir::{self, LitValue, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// The facts of `e` being truthy / falsy when it is a union local, or a field path of one,
@@ -90,10 +91,17 @@ impl FnCx<'_, '_> {
             _ => self.cx.union_of(&kept, false, h.span),
         };
         let back = h.clone();
-        self.map_members_in(h, target, Some(keep), &mut |s, value| {
+        let kept = self.map_members_in(h, target, Some(keep), &mut |s, value| {
             s.try_coerce(value, target).ok()
-        })
-        .unwrap_or(back)
+        });
+        match kept {
+            Ok(e) => match self.falsy_value(target, truthy, e.span) {
+                // `undefined` from an unset field, no value of `target`: its falsy value (#4191).
+                Some(falsy) => self.undefined_arm(e, |_| falsy),
+                None => e,
+            },
+            Err(_) => back,
+        }
     }
 
     /// `h`, a falsy value of a union `core` or a nothing, as the members and nothings it can be.
@@ -115,6 +123,19 @@ impl FnCx<'_, '_> {
         let nothing = self.cx.ty.nothing_of(h.ty);
         let target = self.cx.union_with(&kept, nothing, h.span);
         self.by_state(h.clone(), target, Some(&keep)).unwrap_or(h)
+    }
+
+    /// The falsy value of the primitive type `t`, unless a `truthy` one is asked for.
+    fn falsy_value(&self, t: TyId, truthy: bool, span: Span) -> Option<hir::Expr> {
+        let ty = &self.cx.ty;
+        let lit = match ty.kind(t) {
+            _ if truthy => return None,
+            TyKind::Str => hir::Lit::Str(String::new()),
+            TyKind::Float(_) => hir::Lit::Float(0.0),
+            TyKind::Bool => hir::Lit::Bool(false),
+            _ => return None,
+        };
+        Some(self.mk(hir::ExprKind::Lit(lit), t, span))
     }
 
     /// Is `t` a literal type of a falsy value (`""`, `0`, `-0`, `NaN`, `false`)?

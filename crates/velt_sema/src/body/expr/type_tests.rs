@@ -81,7 +81,9 @@ impl FnCx<'_, '_> {
         }
         let inner = self.cx.ty.core(sty).unwrap_or(sty);
         if self.may_hold_nothing(sty) && self.cx.typeof_tag(sty) == "object" {
-            return self.nothing_typeof(s, span);
+            let held = s.clone();
+            let tag = self.nothing_typeof(s, span);
+            return self.or_if_undefined(&held, |cx| cx.str_lit("undefined", span), tag);
         }
         if inner == sty && self.cx.union_def(sty).is_none() {
             let tag = self.str_lit(self.cx.typeof_tag(sty), span);
@@ -122,7 +124,8 @@ impl FnCx<'_, '_> {
             scrutinee: Box::new(s),
             arms,
         };
-        self.mk(kind, str_, span)
+        let tag = self.mk(kind, str_, span);
+        self.undefined_arm(tag, |s| s.str_lit("undefined", span))
     }
 
     /// `typeof s === tag` of the checked operand `s` (unset_tests.rs `typeof_test`).
@@ -400,8 +403,12 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
-        self.class_test(s, class, span)
-            .unwrap_or_else(|| self.error_expr(span))
+        let held = s.clone();
+        match (self.class_test(s, class, span), &held.kind) {
+            // A union's member may be the `undefined` of an unset field (maybe_undefined.rs).
+            (Some(test), H::UnwrapVariant { .. }) => self.bool_if_undefined(&held, false, test),
+            (test, _) => test.unwrap_or_else(|| self.error_expr(span)),
+        }
     }
 
     /// `Promise` after `instanceof`, when no class of that name is in scope: the built-in

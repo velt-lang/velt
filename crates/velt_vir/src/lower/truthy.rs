@@ -133,6 +133,9 @@ impl FnLower<'_, '_> {
         }
         let TyKind::Option(e, n) = self.cx.kind(t) else {
             // A union with a member that may be a nothing.
+            let after = self.when_undefined(p, t, |lw| {
+                lw.assign(out.clone(), Rvalue::Use(bool_const(loose)));
+            });
             self.assign(out.clone(), Rvalue::Use(bool_const(false)));
             self.for_each_variant(p, t, |lw, _, parts| {
                 if let [(pp, pt)] = parts.as_slice() {
@@ -141,7 +144,7 @@ impl FnLower<'_, '_> {
                     }
                 }
             });
-            return;
+            return self.unset_join(after);
         };
         let counts = loose || n.has_null();
         let nested = self.may_be_null(e, loose);
@@ -188,10 +191,11 @@ impl FnLower<'_, '_> {
             TyKind::Unit => loose,
             TyKind::Adt(d, _) if self.cx.is_union(t) => {
                 let n = self.cx.enum_def(d).variants.len() as u32;
-                (0..n).any(|v| {
-                    let tys = self.cx.variant_tys(t, v);
-                    tys.into_iter().any(|m| self.may_be_null(m, loose))
-                })
+                (loose && self.may_be_undefined(t))
+                    || (0..n).any(|v| {
+                        let tys = self.cx.variant_tys(t, v);
+                        tys.into_iter().any(|m| self.may_be_null(m, loose))
+                    })
             }
             _ => self.holds_view(t) || self.iface_holds_view(t),
         }
@@ -304,7 +308,9 @@ impl FnLower<'_, '_> {
 
     /// The member the union holds: a literal member by its value, a value member by its test.
     fn union_truthy_into(&mut self, out: &Place, p: &Place, t: TyId) {
-        self.assign(out.clone(), Rvalue::Use(bool_const(true)));
+        // `undefined` (undefined_union.rs) is falsy and has no member below.
+        let object = !self.may_be_undefined(t);
+        self.assign(out.clone(), Rvalue::Use(bool_const(object)));
         self.for_each_variant(p, t, |lw, v, parts| match lw.variant_literal(t, v) {
             Some(l) => lw.assign(out.clone(), Rvalue::Use(bool_const(lit_truthy(&l)))),
             None => match parts.as_slice() {

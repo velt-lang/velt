@@ -1,0 +1,42 @@
+before unset true 0 0
+false false false true
+undefined undefined false true
+true false true true
+string true string true
+neither
+true undefined true undefined false
+undefined undefined [ undefined, undefined ] { held: undefined } R { u: undefined, copy: undefined }
+string set false 1 1
+false false true true
+string string false false
+false true false false
+string false string false
+and
+a string of 1
+false s true string false
+s string [ 's', 's' ] { held: 's' } R { u: 's', copy: 's' }
+box set false 1 1
+true true false true
+object object true true
+false true false false
+object false object false
+and
+an object
+false Box { v: 3 } true object false
+Box { v: 3 } object [ Box { v: 3 }, Box { v: 3 } ] { held: Box { v: 3 } } R { u: Box { v: 3 }, copy: Box { v: 3 } }
+empty unset true 0 0
+false false false true
+string string false false
+false true false false
+string false string true
+a string of 0
+false  true string false
+ string [ '', '' ] { held: '' } R { u: '', copy: '' }
+unset undefined false
+set string false
+set function false
+set object true
+unset undefined true
+set string false
+unset undefined true
+set object false

@@ -9,8 +9,8 @@
 //! constructor assigns it`. A store to the field (`unset_exempt`) isn't a read. A field of a type
 //! parameter is tested only where it is instantiated with one of the slot types
 //! ([`FnLower::unset_slot_ty`]: a class, a `Map`, a function, an interface, `object`, `Function`).
-//! A union with a member of such a type (`Box | string`) starts as that member with an empty
-//! slot, which no value is ([`FnLower::unset_member`], #4191).
+//! A union with a member of such a type (`Box | string`) starts with the tag of `undefined`, and
+//! its reads pass that on: its uses test it (undefined_union.rs, #4191).
 
 use velt_sema::hir::{self, TyId, TyKind, UseMode};
 
@@ -80,7 +80,8 @@ impl FnLower<'_, '_> {
             let fty = self.cx.member_ty(bty, index);
             // A field holding the `undefined` box isn't: every use of an array that may be the
             // box tests it (undefined_array.rs).
-            if self.cx.may_be_undefined_array(fty) {
+            // Nor is a union, whose uses test it (undefined_union.rs).
+            if self.cx.may_be_undefined_array(fty) || self.undefined_tag(fty).is_some() {
                 return false;
             }
             self.unset_stops(fty) || self.unset_used(base, index) || self.unset_derefed(base, index)
@@ -142,7 +143,7 @@ impl FnLower<'_, '_> {
             return false;
         }
         let fty = self.cx.member_ty(bty, index);
-        self.unset_slot_ty(fty) || self.unset_member(fty).is_some()
+        self.unset_slot_ty(fty) || self.undefined_tag(fty).is_some()
     }
 
     /// Is `t` a type whose set value never has 0 in its first word, so a zero there is a slot a
@@ -161,25 +162,8 @@ impl FnLower<'_, '_> {
         match self.cx.kind(t) {
             TyKind::Map(..) | TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
             TyKind::Dyn(..) => self.unset_slot_ty(t),
-            _ => self.unset_member(t).is_some(),
+            _ => false,
         }
-    }
-
-    /// The member of the union `t` (its index and type) that an unset field of type `t` starts as,
-    /// its slot empty: the first of a slot type (`unset_slot_ty`). `None` for a union without one,
-    /// whose zero is a value (`""` of `string | number`), and for any other type.
-    pub(super) fn unset_member(&mut self, t: TyId) -> Option<(u32, TyId)> {
-        if !self.cx.is_union(t) {
-            return None;
-        }
-        let TyKind::Adt(d, _) = self.cx.kind(t) else {
-            return None;
-        };
-        let n = self.cx.enum_def(d).variants.len() as u32;
-        (0..n).find_map(|v| match self.cx.variant_tys(t, v)[..] {
-            [p] if self.unset_slot_ty(p) => Some((v, p)),
-            _ => None,
-        })
     }
 
     pub(super) fn unset_slot_ty(&mut self, t: TyId) -> bool {
@@ -586,26 +570,11 @@ impl FnLower<'_, '_> {
         if self.cx.may_be_undefined_array(t) {
             return self.is_undefined_array(Operand::Copy(p));
         }
-        let Some((v, member)) = self.unset_member(t) else {
-            return self.first_word_empty(p, t);
-        };
-        // The union holds that member, and the member's slot is empty: tested first, as the
-        // payload of another may be shorter.
-        let view = self.cx.view(t, v);
-        let tag = Operand::Copy(proj(&p, Proj::Field(0)));
-        let is = Rvalue::Binary(BinOp::Eq, tag, cint(i128::from(v), Ty::U32));
-        let is = self.rvalue_temp(Ty::Bool, is);
-        let out = Place::local(self.temp(Ty::Bool));
-        self.assign(out.clone(), Rvalue::Use(is.clone()));
-        let (held, done) = (self.new_block(), self.new_block());
-        self.branch(is, held, done);
-        self.switch_to(held);
-        let payload = proj(&proj(&p, Proj::Cast(view)), Proj::Field(1));
-        let empty = self.first_word_empty(payload, member);
-        self.assign(out.clone(), Rvalue::Use(empty));
-        self.goto(done);
-        self.switch_to(done);
-        Operand::Copy(out)
+        if let Some(tag) = self.undefined_tag(t) {
+            let held = Operand::Copy(proj(&p, Proj::Field(0)));
+            return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, held, tag));
+        }
+        self.first_word_empty(p, t)
     }
 
     /// [`Self::slot_empty`] of a type that is no union, nor an array holding the `undefined` box.
@@ -634,10 +603,11 @@ impl FnLower<'_, '_> {
         let bty = self.sub(base.ty);
         let fty = self.cx.member_ty(bty, *index);
         // An array that may be the `undefined` box is printed and converted as one wherever it
-        // comes from (undefined_array.rs).
+        // comes from (undefined_array.rs), and so is a union (undefined_union.rs).
         self.unset_tested(bty, *index)
             && !self.unset_stops(fty)
             && !self.cx.may_be_undefined_array(fty)
+            && self.undefined_tag(fty).is_none()
     }
 
     /// Goes on where the slot at `p`, of type `t`, holds a value, after running `unset` where it

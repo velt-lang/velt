@@ -247,19 +247,10 @@ impl FnLower<'_, '_> {
                 self.assign(fp, Rvalue::Use(u));
                 continue;
             }
-            // A union: its member of a slot type, the slot empty (unset_reads.rs, #4191).
-            // The empty slot is written as well: a tag alone counts as the whole union to what
-            // drops the object's zero fill (velt_opt `dead_fills`).
-            if let Some((v, member)) = self.unset_member(fty).filter(|(v, _)| *v != 0) {
+            // A union: the tag of `undefined` (undefined_union.rs, #4191).
+            if let Some(tag) = self.undefined_tag(fty) {
                 let fp = self.field_place(obj, ty, i);
-                let view = self.cx.view(fty, v);
-                let slot = proj(&proj(&fp, Proj::Cast(view)), Proj::Field(1));
-                let vt = self.cx.ty(member);
-                self.zero_slot(&slot, vt);
-                self.assign(
-                    proj(&fp, Proj::Field(0)),
-                    Rvalue::Use(cint(i128::from(v), Ty::U32)),
-                );
+                self.assign(proj(&fp, Proj::Field(0)), Rvalue::Use(tag));
                 continue;
             }
             if !self.cx.is_dynamic(fty) || self.cx.is_narrow_dynamic(fty) {
