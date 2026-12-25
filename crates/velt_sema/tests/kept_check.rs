@@ -288,6 +288,35 @@ fn assert_warm_reload_matches_spans(edited: &str, functions: &[&str], spans: boo
     assert_warm_reload_from(BODIES, edited, functions, spans);
 }
 
+/// The copy made ahead for the next reload (`KeptCheck::prepare`) is the kept context: reloads
+/// from it give what one from a copy made then gives, and each uses its own.
+#[test]
+fn a_reload_from_the_copy_made_ahead_gives_the_same_program() {
+    let edits = [
+        ("bad ${text}", "BAD ${text}"),
+        ("sum + m.size", "sum - m.size"),
+    ];
+    let (_, kept) = program_and_kept(BODIES);
+    assert!(!kept.is_prepared());
+    for ((from, to), name) in edits.into_iter().zip(["parse", "total"]) {
+        let l = load_src(&BODIES.replace(from, to));
+        let names = [("main".to_string(), name.to_string())];
+        let reload = || {
+            let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+            canonical(r.unwrap_or_else(|e| panic!("{e}")).0)
+        };
+        let copied_then = reload();
+        kept.prepare();
+        assert!(kept.is_prepared());
+        assert!(reload() == copied_then, "{to}: from the copy made ahead");
+        assert!(!kept.is_prepared(), "used once");
+    }
+    // The kept context itself is as it was.
+    kept.prepare();
+    assert!(kept.borrows_only_what_it_owns());
+    drop(kept);
+}
+
 /// [`assert_warm_reload_matches_spans`] from the kept check of `base`.
 fn assert_warm_reload_from(base: &str, edited: &str, functions: &[&str], spans: bool) {
     let (_, kept) = program_and_kept(base);

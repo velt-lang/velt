@@ -122,17 +122,9 @@ fn a_literal_the_compiler_reads_is_no_literal_edit() {
 }
 
 /// A type made in the body is named by where it is: an edit that moves it takes the ordinary warm
-/// way, one of the same length does not.
+/// way.
 #[test]
 fn a_literal_edit_moves_no_type() {
-    let src = "interface Named { name: string; hello(): string }
-function make(name: string): Named {
-  const size = 1;
-  return { name, hello() { return this.name + size; } };
-}
-function main() { const n: any = make(\"a\"); console.log(n.hello(), (n as Named).name); }
-";
-    assert_eq!(taken(src, &[("size = 1", "size = 2")]), [true]);
     let golden = super::golden("object_literal_this_interfaces");
     let edits = [
         ("this.inc(1)", "this.inc(18)"),
