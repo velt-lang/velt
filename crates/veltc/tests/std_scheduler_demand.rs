@@ -12,7 +12,9 @@ use no_window::command;
 mod no_window;
 mod test_dir;
 
-/// `src` built and run: its stdout, and its binary.
+/// `src` built and run: its stdout, and its binary. All of std's code it needs is compiled with it:
+/// std's prebuilt objects, in a warmed build cache, bring more functions than the program reaches,
+/// whose names [`check`] would find.
 fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
     let file = dir.join(format!("{name}.velt"));
     std::fs::write(&file, src).unwrap();
@@ -26,6 +28,7 @@ fn build_and_run(dir: &Path, name: &str, src: &str) -> (String, Vec<u8>) {
         .arg("-o")
         .arg(&exe)
         .current_dir(dir)
+        .env("VELT_STD_OBJECT", "0")
         .output()
         .unwrap();
     assert!(
