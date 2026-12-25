@@ -108,7 +108,7 @@ macro_rules! with_any_hooks {
             extra_taken => lang_hooks_extra_keys, "extraTaken", sig((&mut ExtraKeys, &[string], &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
             /// `(r, e, own, have)`: the keys `extra_key_names` gives set in the record `r`, in their
             /// order: those that aren't of the type to their values.
-            extra_into => lang_hooks_extra_keys, "extraInto", sig((&mut Record(string, any), &ExtraKeys, &[string], &[string]) -> void), lowered, constructs(ExtraKeys);
+            extra_into => lang_hooks_extra_into, "extraInto", sig((&mut Record(string, any), &ExtraKeys, &[string], &[string]) -> void), lowered, constructs(SpreadRecord);
             /// `(e, key)`: whether a key taken gives that field of the new type its value.
             extra_claims => lang_hooks_extra_keys, "extraClaims", sig((&ExtraKeys, &string) -> bool), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that value, which is the field's now.

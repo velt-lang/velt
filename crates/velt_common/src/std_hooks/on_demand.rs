@@ -142,6 +142,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The keys an object has that its type lacks (#5360), demanded where the program's code
     // converts an `any` to an object type (`Construct::ExtraKeys`).
     "std/lang/hooks/extra_keys",
+    // Those of an object spread into a record (`Construct::SpreadRecord`).
+    "std/lang/hooks/extra_into",
     // The static members of a class held as `any` (#5478), demanded where the program uses such a
     // class as a plain value.
     "std/lang/hooks/class_statics",
