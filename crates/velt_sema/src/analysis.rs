@@ -191,6 +191,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     generated::bind::fix_modes(cx);
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
+    cx.body_errors = crate::rounds::plain_errors(&cx.diags);
     timings::pass("ownership_passes", || ownership_passes(cx));
     if cx.fn_sites.again() {
         return;
