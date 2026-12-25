@@ -56,8 +56,9 @@ export function isCopying(): bool {
 }
 
 /**
- * The next pinned spawn of this thread is in its worker's isolate, with the copy of module state
- * made from snapshot `gen` (velt/task's `Installed`: its install's).
+ * This thread's next spawn, a pinned one that must follow at once, is in its worker's isolate,
+ * with the copy of module state made from snapshot `gen`, of which the caller holds a need for it
+ * (sched_isolate.velt `next`).
  */
 export function next(gen: u64): void {
   NEXT.set(gen);
@@ -85,14 +86,13 @@ export function joins(e: usize, k: usize, w: usize, inIso: bool): bool {
   if (isOutside()) {
     return false;
   }
-  const own = inIso ? m.ld(m.ld(e + t.E_CURRENT) + t.T_GEN) : 0;
   const asked = takeNext() as usize;
-  const s = asked !== 0 ? asked : own;
-  if (s === 0) {
-    return false;
+  if (asked !== 0) {
+    ib.joinsClaimed(k, asked, w);
+  } else if (inIso) {
+    ib.joins(k, m.ld(m.ld(e + t.E_CURRENT) + t.T_GEN), w, w === m.ld(e + t.E_INDEX));
   }
-  ib.joins(k, s, w, s === own && w === m.ld(e + t.E_INDEX));
-  return true;
+  return asked !== 0 || inIso;
 }
 
 /**

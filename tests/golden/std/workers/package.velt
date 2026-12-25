@@ -14,6 +14,8 @@ export const pkg: Package = {
       "install_after_copy.velt",
       "install_nested.velt",
       "module_state.velt",
+      "spawn_outside.velt",
+      "spawn_refused.velt",
       "tasks_share_cells.velt",
     ],
   },
