@@ -33,18 +33,35 @@ use crate::visit::VisitMut;
 /// passes that follow.
 pub(crate) type Bodies = FxHashMap<DefId, FnDef>;
 
-/// The bodies that differ from the kept check's in the versions made since, as checked.
+/// A version made since the kept check.
+#[derive(Clone, Default)]
+pub(crate) struct Version {
+    /// The bodies that differ from the kept check's, as checked.
+    pub bodies: Bodies,
+    /// Its diagnostics, where they aren't the kept check's.
+    pub said: Option<velt_common::Diagnostics>,
+}
+
+impl Version {
+    pub fn of(bodies: Bodies, said: &[velt_common::Diagnostic]) -> Version {
+        Version {
+            bodies,
+            said: Some(said.to_vec()),
+        }
+    }
+}
+
 pub(crate) struct Versions {
-    /// Those of the version the finished program at hand is of; `None` when that isn't known.
-    pub last: Option<Bodies>,
-    /// Those of the last reload, until its version is taken in ([`KeptCheck::taken`]).
-    pub next: Option<Bodies>,
+    /// The one the finished program at hand is of; `None` when that isn't known.
+    pub last: Option<Version>,
+    /// That of the last reload, until it is taken in ([`KeptCheck::taken`]).
+    pub next: Option<Version>,
 }
 
 impl Default for Versions {
     fn default() -> Self {
         Versions {
-            last: Some(Bodies::default()),
+            last: Some(Version::default()),
             next: None,
         }
     }
@@ -96,6 +113,15 @@ pub(crate) fn bodies(cx: &Ctx, defs: impl IntoIterator<Item = DefId>) -> Option<
         out.insert(d, f.clone());
     }
     Some(out)
+}
+
+/// Is one of the diagnostics `said` about code in one of the `places`? An edit of literals alone there
+/// gives it anew, while it leaves those of the code around as they were.
+pub(crate) fn said_in(said: &[velt_common::Diagnostic], places: &[Span]) -> bool {
+    let inside =
+        |s: &Span| (places.iter()).any(|p| p.file == s.file && p.lo <= s.lo && s.hi <= p.hi);
+    said.iter()
+        .any(|d| d.labels.iter().any(|l| inside(&l.span)))
 }
 
 /// Is one of `changed` (each with its place) a `@gpu` function or one that such a function may
@@ -182,8 +208,9 @@ pub(crate) fn between(cx: &Ctx, old: &Bodies, new: &Bodies, types: usize) -> Opt
 pub enum Reloaded {
     /// The program, checked and finished, with its diagnostics.
     Program(Box<Program>, velt_common::Diagnostics),
-    /// The edit changes literals alone: what it changes of the last version's finished program.
-    Literals(LiteralEdit),
+    /// The edit changes literals alone: what it changes of the last version's finished program, and
+    /// the program's diagnostics.
+    Literals(LiteralEdit, velt_common::Diagnostics),
 }
 
 impl LiteralEdit {
