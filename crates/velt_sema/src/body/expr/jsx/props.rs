@@ -9,12 +9,12 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::super::args::as_arrow;
+use super::super::key_order_sites::PlanItem;
 use super::attrs::attr_name;
 use super::children::{child_span, real_children};
 use super::component::{Component, TypeParams};
 use super::key::is_key;
 use super::provider::Provider;
-use super::super::key_order_sites::PlanItem;
 use crate::body::FnCx;
 use crate::hir::{self, DefId, TyId};
 use crate::ide::record::Target;
