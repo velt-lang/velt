@@ -25,6 +25,8 @@ pub(crate) struct UnitKnown {
     /// Of the packages in the unit: whether one brings code std runs without naming it, and the
     /// classes of std theirs extend.
     brings: bool,
+    /// The unit holds packages too.
+    packages: bool,
     extended: FxHashSet<String>,
 }
 
@@ -33,7 +35,7 @@ const PLAIN_ONE: u32 = 2;
 const SET_BITS: u32 = 2;
 
 crate::units::codec::structs! {
-    UnitKnown { skips, classes, brings, extended, }
+    UnitKnown { skips, classes, brings, packages, extended, }
 }
 
 impl UnitKnown {
@@ -45,6 +47,7 @@ impl UnitKnown {
     ) -> UnitKnown {
         let mut out = UnitKnown {
             brings: brings_code(cx),
+            packages: cx.modules.iter().any(|m| !m.is_std),
             extended: extended(cx),
             ..UnitKnown::default()
         };
@@ -65,6 +68,17 @@ impl UnitKnown {
         }
         out.skips = skips.into();
         out
+    }
+
+    /// May a check do without the body of the unit's function `d`?
+    #[cfg(test)]
+    pub(crate) fn may_leave_out(&self, d: DefId) -> bool {
+        self.left_out(d, false).is_some()
+    }
+
+    /// Does the unit hold packages beside std?
+    pub(crate) fn packages(&self) -> bool {
+        self.packages
     }
 
     /// The set of classes of function `d` when a program can do without its body: all of them

@@ -18,6 +18,7 @@
 //! generates code writes into the generator std's stage and the other rounds use, as rounds of
 //! one check already share the driver's. That is where a leak between rounds would come from.
 
+pub(crate) mod asked;
 pub(crate) mod at;
 pub(crate) mod codec;
 pub(crate) mod disk;
@@ -68,10 +69,11 @@ pub struct Summaries {
     /// make it throw more (`throws::std_callers`), and the function is then checked again
     /// ([`glue`]).
     pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<TypedThrow>>,
-    /// The unit's functions whose bodies asked whether the program has `Proxy`: std's stage
-    /// checks most as a program that doesn't load it has them (`FnCx::uses_proxy`), and a
-    /// program whose answer differs checks them again ([`glue`]).
-    pub(crate) proxy_bodies: rustc_hash::FxHashSet<crate::hir::DefId>,
+    /// What the body of each of the unit's functions asked of the whole program when it was checked
+    /// (`asked`): one whose answer is another for the program is checked again ([`glue`]).
+    pub(crate) asked: rustc_hash::FxHashMap<crate::hir::DefId, Vec<asked::Question>>,
+    /// How many implementations the unit has (`Ctx::impls`): the program's come after them.
+    pub(crate) impls: u32,
     /// The unit's code that reads, calls or writes a member of an `any` (`AnyDefs::members`,
     /// `lazy_std`'s walk).
     pub(crate) member_readers: Users,
@@ -262,7 +264,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, installers, shared_readers, proxy_bodies, member_readers, typed_throws,
+        json_needs, state_facts, module_edges, senders, installers, shared_readers, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
         generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
@@ -314,6 +316,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // Asked for by std's bodies, before the program's constants had types.
         cx.symbol_members = None;
         cx.unit_sums.places = cx.info.iter().map(place).collect();
+        cx.unit_sums.impls = cx.impls.len() as u32;
         cx.unit_sums.slots = slots(cx);
         cx.freeze_defs();
         #[cfg(test)]
@@ -424,6 +427,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.value_of_classes = cx.classes_declaring("valueOf", None);
     cx.unit_sums.gives_options = crate::names_cause::giving_options(cx);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
+    cx.unit_sums.impls = cx.impls.len() as u32;
     cx.unit_sums.slots = slots(cx);
     // Its declared functions and constants as `finalize::build_defs` makes them, which depends
     // on their records alone: built here, the app's stage reads none of the records.

@@ -9,6 +9,7 @@ use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
 use crate::hir::{self, AdtKind, DefId, IntTy, TyId, TyKind};
 use crate::type_reach::Look;
+use crate::units::asked::Question;
 use velt_common::std_hooks::Hook;
 use velt_common::Span;
 
@@ -426,7 +427,8 @@ impl Ctx<'_> {
     pub(crate) fn has_subclass(&self, d: DefId) -> bool {
         let is_class = |s: DefId| self.adt(s).is_some_and(|a| a.kind == AdtKind::Class);
         is_class(d)
-            && (self.adt_defs().iter()).any(|&s| s != d && is_class(s) && self.class_extends(s, d))
+            && (self.classes_asked(Question::Subclasses(d)).iter())
+                .any(|&s| s != d && is_class(s) && self.class_extends(s, d))
     }
 
     /// Does a value of type `t` hold a function value (in a field, element or payload)?

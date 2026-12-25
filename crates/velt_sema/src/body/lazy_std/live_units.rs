@@ -600,7 +600,13 @@ fn add_slots(cx: &Ctx, set: &mut FxHashSet<DefId>) {
         place.is_some_and(|(_, m)| cx.lazy.units_loaded_memo.get(m as usize) == Some(&true))
     };
     let base = program_base(cx);
-    set.extend(cx.unit_sums.slots.iter().filter(|d| d.0 < base).filter(loaded));
+    set.extend(
+        cx.unit_sums
+            .slots
+            .iter()
+            .filter(|d| d.0 < base)
+            .filter(loaded),
+    );
 }
 
 /// `VELT_UNITS_WALK_CHECK`: every units walk that goes on from an earlier one is compared with a

@@ -13,6 +13,7 @@
 use super::any_text::Hint;
 use crate::body::FnCx;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
     /// The text of `h`, which [`Self::printable`] refused (`what` names the site in errors):
@@ -198,7 +199,7 @@ impl FnCx<'_, '_> {
         }
         let parts: Vec<TyId> = match self.cx.ty.kind(t).clone() {
             // Not by a class of std's that the program doesn't load: by units they are all there.
-            TyKind::Dyn(d, _) => (self.cx.impls.iter())
+            TyKind::Dyn(d, _) => (self.cx.impls_asked(Question::Implementers(d)).iter())
                 .filter(|i| i.iface == d || self.cx.iface_extends_def(i.iface, d, 0))
                 .filter(|i| match self.cx.ty.kind(i.ty) {
                     TyKind::Adt(c, _) => self.cx.loads_def(*c),

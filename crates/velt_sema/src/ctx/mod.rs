@@ -792,6 +792,8 @@ pub(crate) struct Ctx<'m> {
     pub export_memo: std::cell::RefCell<crate::collect::exports::Memo>,
     /// The last units walk in the app's stage of a check by units.
     pub units_walk: crate::body::lazy_std::UnitsWalk,
+    /// What the body being checked asked of the whole program (`units::asked`).
+    pub(crate) asking: crate::units::asked::Asking,
     /// For each module, the module each of its import specifiers resolved to
     /// (`exports::import_target`).
     pub import_targets: Vec<FxHashMap<&'m str, usize>>,

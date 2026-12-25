@@ -41,6 +41,7 @@ impl<'m> Ctx<'m> {
             gen: Default::default(),
             export_memo: Default::default(),
             units_walk: Default::default(),
+            asking: Default::default(),
             import_targets,
             unit_imports: Vec::new(),
             loads: None,
