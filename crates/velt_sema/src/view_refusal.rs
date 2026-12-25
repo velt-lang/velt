@@ -196,6 +196,19 @@ impl Ctx<'_> {
         false
     }
 
+    /// Does the conversion of an object of type `s` given at type `t` without a cast stop where it
+    /// would make a copy ([`Views::fills`]), as the program could tell the copy from the object? Not
+    /// where something else gives the member slots, with which it makes the copy
+    /// ([`Self::fills_stopped`]).
+    ///
+    /// [`Views::fills`]: crate::object_view_demand::Views::fills
+    fn conversion_stops(&mut self, s: TyId, t: TyId, known: &mut Known) -> bool {
+        !self.members_asked
+            && self.object_impls.views.fills.contains(&t)
+            && self.may_be(s, t)
+            && self.cast_told(s, t, known)
+    }
+
     /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
     /// the member slots only [`Views::fills`] gave it? Not where anything else gives them
     /// ([`Ctx::members_asked`]): the next round would be this one again. What std's code asks for
@@ -324,6 +337,12 @@ impl Ctx<'_> {
             // A copy, which costs less, does where the object can't hold what is written and the
             // program sees no write to either (view_refusal/lost_writes.rs).
             fits &= !known.misfit || getter || self.sees_write(t, &seen, &uses, &mut known);
+            // Where the conversion of a value given without a cast stops today it goes on doing so
+            // (`Views::stopped`): the `catch` around it takes that, and not a later write's error.
+            fits &= !known.misfit
+                || getter
+                || !known.opens.is_empty()
+                || !self.conversion_stops(s, t, &mut known);
             if fits && !getter && !known.opens.is_empty() {
                 self.open_fields(std::mem::take(&mut known.opens));
             } else if fits && known.opens.is_empty() {
@@ -332,9 +351,7 @@ impl Ctx<'_> {
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
-                if self.object_impls.views.fills.contains(&t) && self.may_be(s, t) {
-                    self.object_impls.views.stopped |= self.cast_told(s, t, &mut known);
-                }
+                self.object_impls.views.stopped |= self.conversion_stops(s, t, &mut known);
             }
         }
         let extended = self.extended_by(&out, &uses, &mut known);

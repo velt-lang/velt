@@ -62,11 +62,13 @@ impl FnCx<'_, '_> {
     /// Notes that an object with other fields may be converted to `types`: not where the program
     /// could tell the copy from an object that can't be a view (`Ctx::fills_stopped`).
     fn note_wider_fill(&mut self, types: Vec<TyId>) {
-        if self.cx.object_impls.views.no_fills || types.is_empty() {
+        if types.is_empty() {
             return;
         }
         self.cx.object_impls.views.fills.extend(types);
-        self.cx.note_dyn_members(self.body_def);
+        if !self.cx.object_impls.views.no_fills {
+            self.cx.note_dyn_members(self.body_def);
+        }
     }
 
     /// Is `t` a tuple, or an array whose elements an array literal's own may differ from: an

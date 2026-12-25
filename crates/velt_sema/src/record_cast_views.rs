@@ -548,7 +548,8 @@ impl Ctx<'_> {
         let views = &self.object_impls.views;
         // What only conversions of objects with more fields brought (`Views::fills`) is no such
         // program's.
-        let built = views.built || !views.fills.is_empty() || !self.any.is_some_and(|a| a.members);
+        let fills = !views.no_fills && !views.fills.is_empty();
+        let built = views.built || fills || !self.any.is_some_and(|a| a.members);
         if !self.copies_checked || views.records.is_empty() || !built {
             return false;
         }
