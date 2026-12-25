@@ -36,7 +36,7 @@ async function attempt(what: string, run: () => Promise<string>): Promise<void> 
   try {
     console.log(what, await catchPanic(run));
   } catch (e) {
-    console.log(what, e instanceof PanicError ? `panic: ${e.message}` : `${e}`);
+    console.log(what, e instanceof PanicError ? `panic: ${e.message.split(" at ")[0]}` : `${e}`);
   }
 }
 
