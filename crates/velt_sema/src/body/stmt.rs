@@ -662,6 +662,12 @@ impl FnCx<'_, '_> {
         self.note_index_local(local, v, init.as_ref());
         if let (LocalKind::Const, Some(h)) = (kind, &init) {
             self.note_const_init(local, v, h);
+            if ann.is_none() {
+                self.note_origins(local, h);
+            }
+        }
+        if let (LocalKind::Let, None, Some(h)) = (kind, ann, &init) {
+            self.note_let_store(local, h);
         }
         if v.kind == ast::VarKind::AwaitUsing {
             self.f.await_using.insert(local);

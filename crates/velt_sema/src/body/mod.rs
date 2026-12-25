@@ -159,7 +159,7 @@ pub(crate) mod returns;
 mod scopes;
 mod shown_objects;
 mod stmt;
-mod stmt_shapes;
+pub(crate) mod stmt_shapes;
 mod stored_all;
 pub(crate) mod tag_tests;
 mod this_patterns;

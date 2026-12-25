@@ -487,6 +487,7 @@ impl FnCx<'_, '_> {
             };
             self.unnarrow_fields(target);
             if let H::Local(l, _) = place.kind {
+                self.note_let_store(l, &v);
                 self.check_capture_assign(l, target.span);
                 self.unnarrow_assigned(l);
                 self.note_index_assign(l, value, &v, span.hi);
