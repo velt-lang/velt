@@ -53,7 +53,9 @@ const DEF_LEN: usize = 40;
 const MODE: usize = 48;
 /** The transfer suspended before this one (`SUSPENDED`), or 0. */
 const NEXT: usize = 56;
-const BLOCK: usize = 64;
+/** Not 0: a watched object is among the deferred (`WATCHED`). */
+const WATCHES: usize = 64;
+const BLOCK: usize = 72;
 
 /** Started by `xferKeepBegin`. */
 const KEEPS_CALLERS: usize = 1;
@@ -185,12 +187,22 @@ function clearMap(t: usize): void {
 const WATCHED: usize = 1;
 
 /**
- * Asks the watched objects of the `n` pairs at `list`, whose other references are released. The
- * glue gives back one nothing else holds and clears its slot. One watched object may hold another,
- * so this goes on, there and back, until none is given back; then the first one left is asked
- * without the mark, and its glue reports it.
+ * Releases the `n` pairs at `list`, watched objects among them, and then asks these. The glue
+ * gives back one nothing else holds and clears its slot. One watched object may hold another, so
+ * this goes on, there and back, until none is given back; then what is left is asked without the
+ * mark, and its glue reports it.
  */
-function askWatched(list: usize, n: usize): void {
+@noInline
+function releaseWatched(list: usize, n: usize): void {
+  for (let i: usize = 0; i < n; i++) {
+    const at = list + i * 2 * W;
+    if ((ld(at) & WATCHED) == 0) {
+      // SAFETY: as in `releaseDeferred`.
+      unsafe {
+        stateDrop(ld(at + W), at);
+      }
+    }
+  }
   let freed = true;
   let up = true;
   while (freed) {
@@ -235,21 +247,18 @@ function releaseDeferred(t: usize): void {
   st(t + DEF, 0);
   st(t + DEF_CAP, 0);
   st(t + DEF_LEN, 0);
-  let watched = false;
-  for (let i: usize = 0; i < n; i++) {
-    // The pair's first word is a slot holding the object, as drop glue takes it.
-    const at = list + i * 2 * W;
-    if ((ld(at) & WATCHED) != 0) {
-      watched = true;
-      continue;
+  if (ld(t + WATCHES) != 0) {
+    st(t + WATCHES, 0);
+    releaseWatched(list, n);
+  } else {
+    for (let i: usize = 0; i < n; i++) {
+      // The pair's first word is a slot holding the object, as drop glue takes it.
+      const at = list + i * 2 * W;
+      // SAFETY: `xferDefer` stored the object and its drop glue, a reference the transfer owns.
+      unsafe {
+        stateDrop(ld(at + W), at);
+      }
     }
-    // SAFETY: `xferDefer` stored the object and its drop glue, a reference the transfer owns.
-    unsafe {
-      stateDrop(ld(at + W), at);
-    }
-  }
-  if (watched) {
-    askWatched(list, n);
   }
   if (cap <= KEEP && ld(t + DEF) == 0) {
     st(t + DEF, list);
@@ -391,6 +400,9 @@ export function xferDefer(object: usize, drop: usize): u8 {
     st(t + DEF, list);
     st(t + DEF_CAP, bigger);
     cap = bigger;
+  }
+  if ((object & WATCHED) != 0) {
+    st(t + WATCHES, 1);
   }
   const at = ld(t + DEF) + n * 2 * W;
   st(at, object);
