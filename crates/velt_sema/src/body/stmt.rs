@@ -684,6 +684,9 @@ impl FnCx<'_, '_> {
                 self.f.built_locals.insert(local);
             }
         }
+        if let (LocalKind::Const, Some(e)) = (kind, &v.init) {
+            self.note_misses(name.span, e);
+        }
         if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
             if let Some(shape) = self.regex_const_shape(e, h.ty) {
                 self.f.regex_consts.insert(local, shape);

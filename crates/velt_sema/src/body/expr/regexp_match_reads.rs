@@ -44,8 +44,14 @@ impl FnCx<'_, '_> {
         Some(self.method_call_on(recv, &at, &[], std::slice::from_ref(index), None, span))
     }
 
-    /// Is `h` the checked read `m[n]` of a match, in the program's own code?
+    /// Is `h` the checked read `m[n]` of a match, in the program's own code, of a group that may be
+    /// missing?
     pub(super) fn is_group_read(&self, h: &hir::Expr) -> bool {
+        self.is_any_group_read(h) && self.may_be_missing_group(h)
+    }
+
+    /// The same of a group that may be missing or not.
+    pub(super) fn is_any_group_read(&self, h: &hir::Expr) -> bool {
         let hir::ExprKind::Call {
             callee: hir::Callee::Def(read, _),
             args,
@@ -53,8 +59,13 @@ impl FnCx<'_, '_> {
         else {
             return false;
         };
-        args.first().is_some_and(|a| self.is_std_class(a.ty, REGEXP_MATCH))
-            && self.cx.fn_info(*read).name.ends_with(velt_syntax::operators::INDEX)
+        args.first()
+            .is_some_and(|a| self.is_std_class(a.ty, REGEXP_MATCH))
+            && self
+                .cx
+                .fn_info(*read)
+                .name
+                .ends_with(velt_syntax::operators::INDEX)
             && !self.cx.modules[self.module].is_std
     }
 

@@ -24,6 +24,8 @@ use crate::hir::{self, ExprKind as H, LocalId, Nothing, TyId};
 pub(crate) struct IndexReads {
     /// Those checked so far.
     reads: FxHashSet<Span>,
+    /// A group of a match was read (`regexp_match_reads.rs`).
+    pub(super) groups: bool,
     /// Those known to be inside the string (`body/inside.rs`), which are never `""`.
     inside: FxHashSet<Span>,
     /// The `JSON.stringify(s[i])` that are `""` where `s[i]` is missing, which no text of one is.
@@ -83,9 +85,9 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Has the function being checked an `s[i]` so far?
+    /// Has the function being checked an `s[i]`, or a group of a match, so far?
     pub(super) fn any_index_read(&self) -> bool {
-        !self.index_reads.reads.is_empty()
+        !self.index_reads.reads.is_empty() || self.index_reads.groups
     }
 
     /// Is the `s[i]` `read` one of a string whose declaration says `string`? Every other `s[k]`
@@ -331,10 +333,11 @@ impl FnCx<'_, '_> {
             B::LtEq => hir::BinOp::LtEq,
             B::Gt => hir::BinOp::Gt,
             B::GtEq => hir::BinOp::GtEq,
-            B::Eq | B::NotEq if self.only_missing(&l) && empty(&r) => {
+            // (A group may have matched `""`.)
+            B::Eq | B::NotEq if self.only_missing(&l) && !self.holds_group(&l) && empty(&r) => {
                 return Ok(self.constant_test(l, op == B::NotEq, span));
             }
-            B::Eq | B::NotEq if self.only_missing(&r) && empty(&l) => {
+            B::Eq | B::NotEq if self.only_missing(&r) && !self.holds_group(&r) && empty(&l) => {
                 return Ok(self.constant_test(r, op == B::NotEq, span));
             }
             // Two that are both missing are equal.

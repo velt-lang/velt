@@ -123,6 +123,10 @@ impl FnCx<'_, '_> {
                     Some(h) => h,
                     None => self.expr(&elems[first], member.or(first_hint), Want::Move),
                 };
+                let h = match raw_elem {
+                    None => self.group_in_literal(h),
+                    Some(_) => h,
+                };
                 // `[c.kind, "x"]` is a `string[]`: literal types widen for inference.
                 let t = match member {
                     Some(m) if h.ty == m => m,
@@ -413,6 +417,7 @@ impl FnCx<'_, '_> {
         let dynamic = self.hint(exp).is_some_and(|t| self.cx.dynamic(t).is_some());
         for (name, value) in &ps {
             let h = self.prop_value_site(name, *value, dynamic, (fields.len(), &mut ms));
+            let h = if dynamic { h } else { self.group_in_literal(h) };
             let h = if dynamic { h } else { self.held_to_first(h) };
             let (h, field) = self.deletable_field(name, h, dynamic);
             fields.push(field);

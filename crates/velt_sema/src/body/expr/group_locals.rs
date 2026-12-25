@@ -18,6 +18,13 @@
 //! An assignment to the variable sets the other too. A variable that a closure assigns has none, nor
 //! has one that is assigned and read in a closure: they hold `""`. So does what a group is written to
 //! where a type is written: `const mo: string = m[3]`, a field of a class.
+//!
+//! A value of an object or array literal whose type isn't given (`{ mo: m[3] }`, `[m[1], m[3]]`) is a
+//! `string | undefined` instead ([`FnCx::group_in_literal`]), as is a `let mo;` that is assigned one:
+//! a program that needs a text there has an error then, and is checked again with the `string`
+//! (`kept_literals`), so it compiles as before.
+//!
+//! None of this is made for a group that can't be missing (`group_misses.rs`).
 
 use std::rc::Rc;
 
@@ -62,11 +69,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Whether the `string | undefined` `h` is missing, and its text where it is not.
-    fn option_parts(
-        &mut self,
-        h: hir::Expr,
-        stmts: &mut Vec<hir::Stmt>,
-    ) -> (hir::Expr, hir::Expr) {
+    fn option_parts(&mut self, h: hir::Expr, stmts: &mut Vec<hir::Stmt>) -> (hir::Expr, hir::Expr) {
         let (ty, span, b) = (h.ty, h.span, self.cx.ty.bool_);
         let name = format!("#unit{}", self.f.locals.len());
         let l = self.bind_temp(&name, h, stmts);
@@ -118,21 +121,50 @@ impl FnCx<'_, '_> {
             && self.f.locals[local.0 as usize].ty == self.cx.ty.str_
             && !self.cx.modules[self.module].is_std
             && !name.name.starts_with('#');
-        if !plain || self.f.closure_assigned.contains_key(&name.name) || !self.holds_group(&init) {
+        // One that is assigned later may be missing then (`let x = m[1]; x = m[3];`).
+        let later = self.assigned_later(&name.name);
+        let holds = self.holds_group(&init) || later && self.is_any_group_read(&init);
+        if !plain || !holds || self.f.closure_assigned.contains_key(&name.name) {
             return init;
         }
+        let kind = match later {
+            true => LocalKind::Let,
+            false => LocalKind::Const,
+        };
+        self.flagged(local, init, (kind, name.span), out)
+    }
+
+    /// `init`, the value of the compiler's variable `local`: as for one of the program's.
+    pub(super) fn group_temp(
+        &mut self,
+        local: LocalId,
+        init: hir::Expr,
+        out: &mut Vec<hir::Stmt>,
+    ) -> hir::Expr {
+        self.f.group_flags.remove(&local);
+        if init.ty != self.cx.ty.str_ || !self.holds_group(&init) {
+            return init;
+        }
+        let at = init.span;
+        self.flagged(local, init, (LocalKind::Const, at), out)
+    }
+
+    /// The text of `init`, after the variable that says for `local` whether it is missing.
+    fn flagged(
+        &mut self,
+        local: LocalId,
+        init: hir::Expr,
+        (kind, at): (LocalKind, Span),
+        out: &mut Vec<hir::Stmt>,
+    ) -> hir::Expr {
         let span = init.span;
         let mut stmts = vec![];
         let (test, value) = self.group_and_text(init, &mut stmts);
         out.append(&mut stmts);
-        let flag: Rc<str> = format!("#missing{}", name.span.lo).into();
+        let flag: Rc<str> = format!("#missing{}_{}", at.lo, local.0).into();
         let id = ast::Ident {
             name: flag.to_string(),
-            span: name.span,
-        };
-        let kind = match self.assigned_later(&name.name) {
-            true => LocalKind::Let,
-            false => LocalKind::Const,
+            span: at,
         };
         let l = self.declare_local(&id, self.cx.ty.bool_, kind);
         out.push(hir::Stmt {
@@ -143,7 +175,21 @@ impl FnCx<'_, '_> {
             span,
         });
         self.f.group_flags.insert(local, flag);
+        self.index_reads.groups = true;
         value
+    }
+
+    /// `h`, a value in an object or array literal whose own type is not given: a `string | undefined`
+    /// where it is a group that may be missing, unless the program needs a text there: its errors ask
+    /// for that (`kept_literals`), and it is checked again with `""`.
+    pub(in crate::body) fn group_in_literal(&mut self, h: hir::Expr) -> hir::Expr {
+        if h.ty != self.cx.ty.str_
+            || !self.holds_group(&h)
+            || !self.cx.objects.kept_literals.group_kept(h.span)
+        {
+            return h;
+        }
+        self.missing_option(h)
     }
 
     /// Does the function assign a variable `name` after its declaration?

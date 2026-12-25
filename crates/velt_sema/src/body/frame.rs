@@ -380,6 +380,9 @@ pub(crate) struct Frame {
     /// The variables that hold a group of a match, each with the name of the hidden one that says
     /// whether it is missing (`expr/group_locals.rs`).
     pub group_flags: FxHashMap<LocalId, std::rc::Rc<str>>,
+    /// Which groups may be missing in the matches of the variables declared at each place, and of the
+    /// regexes they hold (`expr/group_misses.rs`).
+    pub misses: FxHashMap<velt_common::Span, super::expr::group_misses::Misses>,
     /// The compiler's variables that hold a number made of standard library integers, or nothing
     /// (`expr/std_ints.rs`).
     pub std_int_temps: FxHashMap<LocalId, super::expr::std_ints::StdInts>,
@@ -590,6 +593,7 @@ impl Frame {
             assign_ends: FxHashMap::default(),
             index_reads: Default::default(),
             group_flags: Default::default(),
+            misses: Default::default(),
             std_int_temps: Default::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
