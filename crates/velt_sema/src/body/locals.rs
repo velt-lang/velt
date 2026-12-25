@@ -18,6 +18,7 @@ pub(crate) type NarrowState = Vec<(
 
 /// What a local is narrowed to: non-null, union members, a subclass (or string literals).
 pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<Known>);
+use super::scopes::{add_known_keys, keep_known_keys, known_keys};
 use super::{CaptureCx, Excluded, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
 use crate::hir::{LocalDef, LocalId, TyId};
@@ -99,6 +100,7 @@ fn add_capture(f: &mut Frame, name: &str, outer: LocalId, ty: TyId, span: Span) 
         replaced: false,
         narrowed: false,
         start: (false, None, None),
+        keys: vec![],
     });
     f.scopes[0].names.insert(name.to_string(), inner);
     inner
@@ -269,9 +271,14 @@ impl FnCx<'_, '_> {
         let key_read = self.outer[j].key_locals.get(&prev).cloned();
         let key_const = self.outer[j].key_consts.get(&prev).cloned();
         let late = super::expr::catch_any::late_in(&self.outer[j], prev);
+        let keys = match assigned {
+            true => vec![],
+            false => known_keys(&self.outer[j].scopes, prev),
+        };
         for idx in j + 1..self.outer.len() {
             let f = &mut self.outer[idx];
             prev = add_narrowed_capture(f, name, prev, ty, span, narrowing);
+            add_known_keys(f, prev, &keys);
             f.locals[prev.0 as usize].weak = weak;
             if let Some(c) = closure {
                 f.closure_consts.insert(prev, c);
@@ -310,6 +317,7 @@ impl FnCx<'_, '_> {
             };
         }
         let inner = add_narrowed_capture(&mut self.f, name, prev, ty, span, narrowing);
+        add_known_keys(&mut self.f, inner, &keys);
         self.f.locals[inner.0 as usize].weak = weak;
         if late {
             self.f.unset_lets.insert(inner);
@@ -503,6 +511,10 @@ impl FnCx<'_, '_> {
                 }
             }
             Fact::NotBool(l, b) => self.exclude_bool(*l, *b),
+            Fact::HasKey(l, k) => {
+                let known = (*l, Excluded::Lacks(*k));
+                self.innermost_scope().excluded.push(known);
+            }
             Fact::Members(l, vs) => {
                 let vs = match self.allowed_members(*l) {
                     Some(cur) => vs.iter().copied().filter(|v| cur.contains(v)).collect(),
@@ -652,6 +664,7 @@ impl FnCx<'_, '_> {
         let Some(root) = f.scopes.first_mut() else {
             return;
         };
+        keep_known_keys(root, &f.captures);
         for c in f.captures.iter().filter(|c| c.narrowed) {
             let (non_null, members, class) = &c.start;
             if *non_null && !root.narrowed.contains(&c.inner) {

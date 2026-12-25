@@ -187,9 +187,6 @@ pub(crate) enum Glue {
     AnyNumber,
     AnyHash,
     AnyGet,
-    /// `AnyGet` of a record with string keys, the key one of `Object.prototype`'s names: out of line,
-    /// so a read of any other key saves nothing around it (any_record.rs).
-    AnyGetNamed,
     AnyIndex,
     AnyCall,
     AnyApply,
@@ -205,6 +202,9 @@ pub(crate) enum Glue {
     AnyDelete,
     /// `(data, key: *string) -> u8`: what a key of the type is (extra_members.rs).
     AnyMember,
+    /// `(data, key: *string, setter: bool, out: *any) -> u8`: an accessor as a function
+    /// (any_receiver.rs).
+    AnyAccessor,
     /// A promise held as `any`: the promise that awaits it (any_await.rs).
     AnyAwait,
     AnyKeys,
@@ -221,9 +221,6 @@ pub(crate) enum Glue {
     /// [`Glue::AnyIface`] as a member of a union told apart by literals: not from an object whose
     /// own field of such a name may hold another value later (any_iface.rs `union_iface`).
     AnyIfaceMember,
-    /// `(code) -> bool`: does the function with that code take a value where the function type
-    /// takes `never` (never_seen.rs)?
-    FnTakesValue,
     /// `(data, desc, out) -> bool`: a number of another numeric type in an `any`, converted
     /// (any_number.rs).
     AnyNumeric,
@@ -261,6 +258,9 @@ pub(crate) enum Glue {
     /// `(any, up) -> ok`: does the element type take each element of the array, or entry of the
     /// object, the `any` at `any` holds (any_fits.rs)? `up`: the calls it is asked from.
     AnyItemsFit,
+    /// `(any, depth) -> ok`: does the object or tuple the `any` at `any` holds have what the type
+    /// requires, `depth` objects in objects looked into (any_union_object.rs)?
+    AnyMembersFit,
     /// `(value)`: the array, tuple and record views in the value keep their numbers, or stop with
     /// the `TypeError` where a read reaches one the integer type can't hold (any_kept.rs).
     AnyNumbersKept,
@@ -351,7 +351,6 @@ impl Glue {
             Glue::AnyNumber => "anynumber",
             Glue::AnyHash => "anyhash",
             Glue::AnyGet => "anyget",
-            Glue::AnyGetNamed => "anygetnamed",
             Glue::AnyIndex => "anyindex",
             Glue::AnyCall => "anycall",
             Glue::AnyApply => "anyapply",
@@ -365,13 +364,13 @@ impl Glue {
             Glue::AnyAwait => "anyawait",
             Glue::AnyKeys => "anykeys",
             Glue::AnyReflect => "anyreflect",
+            Glue::AnyAccessor => "anyaccessor",
             Glue::ProxyGet => "proxyget",
             Glue::ProxyGetTry => "proxygettry",
             Glue::SpreadCopy => "spreadcopy",
             Glue::ProxySet => "proxyset",
             Glue::AnyIface => "anyiface",
             Glue::AnyIfaceMember => "anyifacemember",
-            Glue::FnTakesValue => "fntakesvalue",
             Glue::FnLength => "fnlength",
             Glue::FnName => "fnname",
             Glue::FnKind => "fnkind",
@@ -389,6 +388,7 @@ impl Glue {
             Glue::AnyUnboxKept => "anyunboxkept",
             Glue::AnyUnboxTryKept => "anyunboxtrykept",
             Glue::AnyItemsFit => "anyitemsfit",
+            Glue::AnyMembersFit => "anymembersfit",
             Glue::AnyNumbersKept => "anynumberskept",
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
@@ -459,7 +459,7 @@ impl Glue {
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
             Glue::AnyNumber => (vec![Ptr], F64),
             Glue::AnyHash => (vec![Ptr], U64),
-            Glue::AnyGet | Glue::AnyGetNamed => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnyGet => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnyIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyApply => (vec![Ptr, Ptr, U64, Ptr], U8),
@@ -470,6 +470,7 @@ impl Glue {
             Glue::AnyDelete | Glue::AnyMember | Glue::AnyKeys | Glue::AnyAwait => {
                 (vec![Ptr, Ptr], U8)
             }
+            Glue::AnyAccessor => (vec![Ptr, Ptr, Ty::Bool, Ptr], U8),
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
@@ -479,7 +480,6 @@ impl Glue {
             | Glue::AnyNumeric
             | Glue::AnyNumericFits
             | Glue::AnyNeverCall => (vec![Ptr, Ptr, Ptr], Bool),
-            Glue::FnTakesValue => (vec![Ptr], Bool),
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
@@ -491,6 +491,7 @@ impl Glue {
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
             Glue::AnyUnboxTry | Glue::AnyUnboxTryKept => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
+            Glue::AnyMembersFit => (vec![Ptr, U64], Bool),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -563,7 +564,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyGet | Glue::AnyIndex | Glue::AnyCall | Glue::AnyApply => {
                 lw.any_member_glue(g, &args, ty)
             }
-            Glue::AnyGetNamed => lw.any_get_named_body(args[0], args[1], args[2], ty),
             Glue::AnyApplyThis => {
                 lw.push_scope(super::ScopeKind::Block);
                 lw.any_apply_this_body(&args, ty);
@@ -575,6 +575,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyMember => lw.any_kept_member_glue(args[0], args[1], ty),
             Glue::AnyAwait => lw.any_await_glue(args[0], args[1], ty),
             Glue::AnyKeys => lw.any_keys_glue(args[0], args[1], ty),
+            Glue::AnyAccessor => lw.any_accessor_body((args[0], args[1], args[2], args[3]), ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
             Glue::ProxyGetTry => lw.proxy_get_try_glue([args[0], args[1], args[2], args[3]], ty),
@@ -584,7 +585,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::ProxySet => lw.proxy_set_glue(args[0], args[1], args[2], ty),
             Glue::AnyIface => lw.any_iface_body(args[0], args[1], args[2], ty, false),
             Glue::AnyIfaceMember => lw.any_iface_body(args[0], args[1], args[2], ty, true),
-            Glue::FnTakesValue => lw.fn_takes_value_body(args[0], ty),
             Glue::AnyNeverCall => lw.any_never_call_body(args[0], args[1], args[2], ty),
             Glue::FnLength => lw.fn_length_body(args[0]),
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
@@ -612,6 +612,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.any_unbox_try_body(&args, ty)
             }
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
+            Glue::AnyMembersFit => lw.members_fit_body(args[0], args[1], ty),
             Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
@@ -651,12 +652,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if matches!(g, Glue::AnyUnboxTry | Glue::AnyUnboxTryKept) {
             f.inline = vir::Inline::Never;
         }
-        // Run for a proxy alone, out of the code that spreads a plain object (#5711), for an object
-        // with kept keys alone (#5360), and for a key named as an inherited member (#6516).
-        if matches!(
-            g,
-            Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy | Glue::AnyGetNamed
-        ) {
+        // Run for a proxy alone, out of the code that spreads a plain object (#5711), and for an
+        // object with kept keys alone (#5360).
+        if matches!(g, Glue::SpreadCopy | Glue::ExtrasDrop | Glue::KeptCopy) {
             f.inline = vir::Inline::Never;
             f.rare = true;
         }

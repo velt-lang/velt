@@ -65,6 +65,15 @@ pub(crate) fn run<'m>(
     run.expect("ICE: only a check with everything off ends early")
 }
 
+/// In a round that is followed by another once the sets are settled: the fills that stop
+/// (`Ctx::fills_stopped`) stop in that one, not in one more. They still would after it: more types
+/// that may be frozen make fewer views, and records' views are of no object types.
+fn stop_fills(cx: &Ctx, object_views: bool, assumed: &mut Assumed) {
+    if !object_views {
+        cx.fills_stopped(assumed);
+    }
+}
+
 /// The rounds of [`run`], or with `all_off` those of a check in which everything a check with
 /// errors is started over without is off from the first round: for the errors given, which may
 /// last ([`lasting_errors`]). `None` when none does: it ends there, and says nothing about the
@@ -118,6 +127,12 @@ fn run_from<'m>(
                 (cx, entry) = new_cx("round: field types", held, &seeds, last, &views);
                 continue;
             }
+            // A literal with accessors where data is expected: checked again as a view.
+            if cx.literal_views_asked(&mut assumed.borrow_mut()) {
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: literals with accessors", held, &seeds, last, &views);
+                continue;
+            }
             // Views of new families (`union_views`) are checked again together with the growth of
             // the throws sets, in one round.
             let grown_views = cx.union_views_grown().filter(|_| view_rounds < VIEW_ROUNDS);
@@ -129,7 +144,9 @@ fn run_from<'m>(
             let object_views =
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             if object_views && assumed.borrow().no_views {
+                let literal_views = assumed.borrow().literal_views;
                 *assumed.borrow_mut() = Assumed::without_views();
+                assumed.borrow_mut().literal_views = literal_views;
                 (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
                 (view_rounds, rounds, held) = (0, 0, true);
                 (first, kept_first) = (None, false);
@@ -174,6 +191,7 @@ fn run_from<'m>(
             } else if crate::freezable::grown(&mut cx, &mut assumed.borrow_mut().frozen) {
                 // Types whose values may be frozen at run time, known once every body was
                 // checked (`crate::freezable`): their writes are checked against the mark.
+                stop_fills(&cx, object_views, &mut assumed.borrow_mut());
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
             } else if crate::object_copies::record_views::grown(
@@ -182,6 +200,7 @@ fn run_from<'m>(
             ) {
                 // Records passed as records of a wider value type, whose copy a write or an
                 // identity test may tell from them: views of them from the next round on.
+                stop_fills(&cx, object_views, &mut assumed.borrow_mut());
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: record views", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
@@ -222,6 +241,15 @@ fn run_from<'m>(
         // its own errors.
         if error_count(&cx) == 0 {
             cx.upcast_writes();
+        }
+        // With the `catch`es that took a check's error as written given it by the strict rule
+        // alone: first, as each step below gives up errors that a `catch` could take.
+        if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
+            (seeds, views) = Default::default();
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
+            continue 'check;
         }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";
@@ -458,6 +486,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
+    body::expr::catch_as_written::assume(cx, a.strict_catches);
     crate::field_inference::assume(cx, &a.field_types);
 }
 

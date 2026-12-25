@@ -95,7 +95,22 @@ function others(): void {
   }
 }
 
+// An object pattern reads its member from the element.
+function members(): void {
+  const rows: any = [{ x: 1 }, { x: 2 }];
+  const p: any = { a: null, b: null };
+  [{ x: p.a }, { x: p.b }] = rows;
+  console.log(p.a, p.b);
+  const v: any = [{ length: 7 }, { length: 8, r: { y: 9 } }];
+  const o: any = { a: 0, b: 0 };
+  [{ length: o.a }, { length: o.b }] = v;
+  console.log(o);
+  [{ length: v[1].length }, { r: { y: o.a }, length: o.b }] = v;
+  console.log(o, v);
+}
+
 async function main(): Promise<void> {
+  members();
   typed();
   dynamic();
   others();

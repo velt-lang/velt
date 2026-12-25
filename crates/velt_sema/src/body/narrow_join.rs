@@ -13,7 +13,7 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         for fa in a {
             match fa {
-                Fact::NonNull(_) | Fact::Excludes(..) | Fact::NotBool(..) => {
+                Fact::NonNull(_) | Fact::Excludes(..) | Fact::NotBool(..) | Fact::HasKey(..) => {
                     if b.contains(fa) && !out.contains(fa) {
                         out.push(fa.clone());
                     }

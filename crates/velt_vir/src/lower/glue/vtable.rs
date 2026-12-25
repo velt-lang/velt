@@ -219,6 +219,12 @@ impl Cx<'_> {
             Some(_) => n.max(super::super::any::SLOT_TAG + HIDDEN + 1),
             None => n,
         };
+        // The slot of the accessors, null in a table without them (any_receiver.rs).
+        let any = tag.is_some() || matches!(key, VtableKey::Nothing(_));
+        let n = match any && self.asks_accessors() {
+            true => n.max(super::super::any_receiver::SLOT_LENGTHS + HIDDEN + 1),
+            false => n,
+        };
         // The weak slot of every `any` table when `object` is a weak key (weak_object.rs).
         let weak = match key {
             VtableKey::Impl(index, ty) if self.is_any_impl(index) && self.weak_object() => {
@@ -245,6 +251,10 @@ impl Cx<'_> {
             let at = (8 * (super::super::any::SLOT_TAG + HIDDEN)) as usize;
             let word = tag | self.any_tag_extra(ty);
             bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        if let (Some(_), VtableKey::Impl(_, ty), true) = (tag, key, self.asks_accessors()) {
+            let at = (8 * (super::super::any_receiver::SLOT_LENGTHS + HIDDEN)) as usize;
+            bytes[at..at + 8].copy_from_slice(&self.accessor_lengths(ty).to_le_bytes());
         }
         if let Some(WeakSlot::Opaque) = weak {
             let at = (8 * (slot_weak + HIDDEN)) as usize;
@@ -521,5 +531,17 @@ impl FnLower<'_, '_> {
             proj: vec![Proj::Deref(Ty::Ptr)],
         };
         self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(entry)))
+    }
+
+    /// The integer in slot `slot` of `vtable`.
+    pub(in crate::lower) fn dispatch_word(&mut self, vtable: Operand, slot: i128) -> Operand {
+        let off = cint(8 * (slot + HIDDEN), Ty::U64);
+        let p = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, vtable, off));
+        let pp = self.operand_place(p, Ty::Ptr);
+        let entry = Place {
+            local: pp.local,
+            proj: vec![Proj::Deref(Ty::U64)],
+        };
+        self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(entry)))
     }
 }

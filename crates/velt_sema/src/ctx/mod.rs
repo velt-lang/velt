@@ -300,6 +300,9 @@ pub(crate) struct Ctx<'m> {
     /// checked inside the module constant being checked: a read of the constant there runs
     /// later, once it is initialized (`body::driver::ensure_global`).
     pub fn_value_depth: u32,
+    /// The program converts an `any` to a type that is or holds a generator type
+    /// (`body::expr::dynamic_generator`).
+    pub any_generator_casts: bool,
     /// The type written in the assertion being checked, whose value is converted from `any`
     /// (`crate::throws` `promise_sites.rs`).
     pub cast_range: Option<velt_common::Span>,
@@ -443,7 +446,7 @@ pub(crate) struct Ctx<'m> {
     pub literal_display: std::cell::RefCell<Vec<DefId>>,
     /// By module: the array literals whose elements the program may write through `any`
     /// (`body::expr::written_literals`), found on first use.
-    pub(crate) written_literals: FxHashMap<usize, FxHashSet<Span>>,
+    pub(crate) written_literals: FxHashMap<usize, crate::body::expr::written_literals::Written>,
     /// How many types the message being written shows so far (`display.rs`).
     pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments
@@ -719,6 +722,10 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
+    pub cause_given: std::cell::OnceCell<bool>,
+    /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
+    pub any_reasons: std::cell::OnceCell<Option<Vec<TyId>>>,
     /// The program's functions that may move elements (`body::element_movers`): found when first
     /// asked.
     pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
@@ -731,6 +738,10 @@ pub(crate) struct Ctx<'m> {
     /// The unions of the object literals a function of the program returns, in which a field one of
     /// them leaves out reads as `undefined`.
     pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
+    /// The `catch`es that take a check's error as the program is written.
+    pub(crate) catches_as_written: crate::body::expr::catch_as_written::AsWritten,
+    /// The tests of members that may be tags of a union (`body::tag_tests`).
+    pub(crate) tag_tests: crate::body::tag_tests::TagTests,
     /// The `f32`s joined with numbers (`body::number_reads`).
     pub number_joins: crate::body::number_reads::NumberJoins,
     /// What the last check of a body found about those locals.

@@ -375,8 +375,7 @@ impl FnLower<'_, '_> {
         if self.cx.extras_slot(ty).is_none() {
             self.unless_frozen(&frozen, |s| s.any_set_refuse(v, ST_FROZEN_ADD));
         }
-        self.any_set_proto(key, v);
-        for name in OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__") {
+        for name in OBJECT_PROTO {
             let next = self.on_key(key, name);
             self.any_set_refuse(v, ST_UNSUPPORTED);
             self.switch_to(next);
@@ -544,7 +543,6 @@ impl FnLower<'_, '_> {
             let st = lw.direct_glue(Glue::AnySetIndex, ty, vec![arg(data), i, arg(v)]);
             lw.terminate(Terminator::Return(st));
         };
-        self.any_set_proto(key, v);
         let no_index = |lw: &mut Self| lw.any_set_refuse(v, ST_UNSUPPORTED);
         self.on_index_key(key, super::any_get_builtin::ARRAY_INDEX_MAX, at, no_index);
         self.any_set_refuse(v, ST_UNSUPPORTED);
@@ -744,6 +742,9 @@ impl FnLower<'_, '_> {
                 // A literal member (`"a" | "b"`, a key type known per instantiation): the value
                 // held is that one.
                 TyKind::Literal(l) => self.any_holds_literal_member(p, &l),
+                // One that may be missing itself (`R | R[]` at `R = string | undefined`): no value has
+                // its descriptor, but its nothing and what it takes do.
+                TyKind::Option(..) | TyKind::Unit => self.value_accepts(p, pt),
                 _ => {
                     let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));

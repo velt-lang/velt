@@ -376,8 +376,10 @@ impl Ctx<'_> {
 
     /// The type of function `d` from its declaration alone, before signatures are resolved
     /// (`typeof f` in an interface field): a function with a written result and plain
-    /// parameters, not generic, async or a generator, with no `throws` written (its function
-    /// type allows no error, as one written out would). `None` for any other.
+    /// parameters, not async or a generator, with no `throws` written (its function type allows
+    /// no error, as one written out would), and generic only in the errors of its callbacks
+    /// (`setTimeout`, #6796), which `ReturnType` and `Parameters` leave out. `None` for any
+    /// other.
     fn declared_fn_type(&mut self, d: DefId) -> Option<TyId> {
         let f = self.fn_info(d);
         let (module, Some(FnSource::Decl(decl))) = (f.module, f.source.get()) else {
@@ -388,14 +390,16 @@ impl Ctx<'_> {
             .params
             .iter()
             .all(|p| !p.rest && !p.optional && p.default.is_none());
-        if !sig.generics.is_empty() || sig.is_async || sig.is_generator || !plain {
+        let generic = !sig.generics.is_empty();
+        if generic && !self.sigq.erase_generics || sig.is_async || sig.is_generator || !plain {
             return None;
         }
         if sig.throws.is_some() || sig.this_param.is_some() {
             return None;
         }
         let ret = sig.ret.as_ref()?;
-        let env = TyEnv::new(module, &[]);
+        let names: Vec<String> = (sig.generics.iter()).map(|g| g.name.name.clone()).collect();
+        let env = TyEnv::new(module, &names);
         let params: Vec<TyId> = sig
             .params
             .iter()
@@ -405,7 +409,14 @@ impl Ctx<'_> {
         if params.contains(&self.ty.error) || ret == self.ty.error {
             return None;
         }
+        let mut types = params.iter().chain([&ret]);
+        if generic && types.any(|&t| self.mentions_beyond_errors(t, 0)) {
+            return None;
+        }
         let throws = self.ty.never;
+        let errors = vec![throws; names.len()];
+        let params = params.iter().map(|&p| self.subst(p, &errors)).collect();
+        let ret = self.subst(ret, &errors);
         Some(self.ty.intern(TyKind::FnPtr {
             params,
             ret,

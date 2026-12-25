@@ -11,6 +11,12 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, Nothing, TyId};
 
 impl FnCx<'_, '_> {
+    /// Is `t` `string`, `number` or `boolean`?
+    fn plain_type(&self, t: TyId) -> bool {
+        let ty = &self.cx.ty;
+        t == ty.str_ || t == ty.f64 || t == ty.bool_
+    }
+
     pub(crate) fn ternary(
         &mut self,
         cond: &ast::Expr,
@@ -35,6 +41,8 @@ impl FnCx<'_, '_> {
         let outer = exp;
         // The branch a condition constant while compiling never takes (`dead_code.rs`).
         let known = crate::body::dead_code::const_bool(cond);
+        // The branches of plain types, before they became the type expected.
+        let plain_arms = std::cell::RefCell::new(Vec::<(*const ast::Expr, hir::Expr)>::new());
         let branch = |s: &mut Self,
                       e: &ast::Expr,
                       narrow: &[crate::body::narrow::Fact],
@@ -55,7 +63,12 @@ impl FnCx<'_, '_> {
             let h = s.dead_if(dead, |s| {
                 s.expr(lit.as_ref().unwrap_or(e), hint, Want::Move)
             });
-            let mut narrowed = None;
+            if outer.is_some_and(|t| h.ty != t) && s.plain_type(h.ty) {
+                (plain_arms.borrow_mut()).push((std::ptr::from_ref(e), h.clone()));
+            }
+            // A local the condition narrowed to some members of its union converts to the
+            // expected type as those members, which only holds here (`s ? s : "c"` with
+            // `s: "" | "a" | "b"` against `"a" | "b" | "c"`, #3370).
             let h = match outer {
                 // Each branch converts to a C function pointer on its own (`c ? up : down`
                 // where a `CFunction<F>` is expected), as each is checked against it in TS.
@@ -63,21 +76,12 @@ impl FnCx<'_, '_> {
                     s.try_coerce(h.clone(), t).unwrap_or(h)
                 }
                 Some(t) if !narrow.is_empty() && h.ty != t => {
-                    narrowed = s.try_coerce(h.clone(), t).ok().map(|n| (n, t));
-                    h
+                    s.try_coerce(h.clone(), t).unwrap_or(h)
                 }
                 _ => h,
             };
             s.pop_scope();
-            // A local the condition narrowed to some members of its union converts to the
-            // expected type as those members, which only holds in there (`s ? s : "c"` with
-            // `s: "" | "a" | "b"` against `"a" | "b" | "c"`, #3370). A branch that converts out
-            // here too keeps its own type, as under a condition that narrows nothing: two
-            // strings are a string, not the wider type expected.
-            match narrowed {
-                Some((n, t)) if s.try_coerce(h.clone(), t).is_err() => n,
-                _ => h,
-            }
+            h
         };
         let open = exp.is_none_or(|t| self.cx.ty.has_error(t));
         let late = |e: &ast::Expr| {
@@ -141,6 +145,16 @@ impl FnCx<'_, '_> {
             // Each is a member of the union expected.
             apart |= exp.is_some_and(|e| self.members_apart((e, span), (then, t.ty), (els, f.ty)));
             (t, f)
+        };
+        // Two texts are a text, as under a condition that narrows nothing, not two values of the
+        // wider type expected (a child in TSX: a node for each).
+        let mut own = plain_arms.into_inner();
+        let (t, f) = match (own.pop(), own.pop()) {
+            (Some((a, x)), Some((_, y))) if x.ty == y.ty => match std::ptr::eq(a, then) {
+                true => (x, y),
+                false => (y, x),
+            },
+            _ => (t, f),
         };
         // A declaration's `c ? ("a" as const) : ("b" as const)`, and a `const`'s `c ? "a" :
         // "b"`, keep their literals (`"a" | "b"`), as in TypeScript, where other branches of
@@ -227,7 +241,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The `any` an arm `h` converts to the expected type (`AnyTo(x)` with `x` an `any`), unless
-    /// the arm is written as a conversion (`a.v as string`); else `h` itself.
+    /// the arm is written as a conversion (`a.v as string`) or is an object literal with
+    /// accessors, whose view that conversion is; else `h` itself.
     pub(in crate::body) fn unconverted_any(&self, h: hir::Expr, e: &ast::Expr) -> hir::Expr {
         if matches!(
             super::object_builtins::strip_parens(e).kind,
@@ -239,9 +254,13 @@ impl FnCx<'_, '_> {
             H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyTo),
                 mut args,
-            } if args.len() == 1 && self.is_any(args[0].ty) => args
-                .pop()
-                .unwrap_or_else(|| unreachable!("ICE: AnyTo of one operand without it")),
+            } if args.len() == 1
+                && self.is_any(args[0].ty)
+                && !self.cx.object_impls.views.is_literal(&args[0]) =>
+            {
+                args.pop()
+                    .unwrap_or_else(|| unreachable!("ICE: AnyTo of one operand without it"))
+            }
             kind => hir::Expr { kind, ..h },
         }
     }

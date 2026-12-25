@@ -93,7 +93,7 @@ impl FnLower<'_, '_> {
     /// `transfer` (the call starts a spawned task): the receiver is a deep copy for the task
     /// (through the vtable's clone glue when the static type is a base class or an interface),
     /// which the caller releases before the task starts, as for the arguments (transfer.rs).
-    fn receiver(&mut self, recv: &hir::Expr, transfer: bool) -> Operand {
+    pub(super) fn receiver(&mut self, recv: &hir::Expr, transfer: bool) -> Operand {
         let v = if super::moved_args::is_moved(recv) {
             let v = self.consume(recv);
             let ty = self.sub(recv.ty);
@@ -113,7 +113,12 @@ impl FnLower<'_, '_> {
     /// method on the object read before, so the receiver gets a reference of its own for the
     /// call, as a class method's receiver does (`lower_args`). Arguments that run no code that
     /// can change memory or write a local leave the receiver as it was read.
-    fn hold_receiver(&mut self, rv: Operand, args: &[hir::Expr], transfer: bool) -> Operand {
+    pub(super) fn hold_receiver(
+        &mut self,
+        rv: Operand,
+        args: &[hir::Expr],
+        transfer: bool,
+    ) -> Operand {
         // A frozen receiver changes for nobody, and is not counted (frozen.rs).
         if transfer || self.frozen_root(&args[0]) {
             return rv;
@@ -167,6 +172,24 @@ impl FnLower<'_, '_> {
         };
         let rv = self.hold_receiver(rv, args, transfer);
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(rv));
+        if self.cx.proxiable(cls) && !transfer {
+            if let Some(name) = self.accessor_name(method, args.len()) {
+                let ret = self.sub(ty);
+                let at = (obj.clone(), cls, slot);
+                return match args.get(1) {
+                    // (A vtable's code borrows what it is given.)
+                    Some(v) => {
+                        let value = (&*name, v, PassMode::Borrow);
+                        self.proxy_setter_write(&obj, value, |lw, value| {
+                            lw.accessor_entry_call(at, value, (ret, throws))
+                        })
+                    }
+                    None => self.proxy_getter_read(&obj, (&name, ret), |lw| {
+                        lw.accessor_entry_call(at, vec![], (ret, throws))
+                    }),
+                };
+            }
+        }
         let entry = match self.cx.proxiable(cls) {
             true => {
                 let member = self.slot_method_name(cls, slot);

@@ -235,6 +235,35 @@ fn a_body_edit_reloads_warm_when_turned_on() {
     let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "1")])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(log.contains("sema (warm)"), "no warm reload:\n{log}");
+    // What was lowered again is said with every save: a splice names its functions.
+    let lowered = |l: &&str| l.starts_with("velt dev: lowered ");
+    let said: Vec<&str> = log.lines().filter(lowered).collect();
+    assert!(
+        said.iter()
+            .any(|l| l.contains(" functions again: ") && !l.contains("lowered all")),
+        "no spliced save said:\n{log}"
+    );
+}
+
+/// The save after one that failed lowers every function again, and `-v` says why.
+#[test]
+fn the_save_after_a_failed_one_says_why_it_lowers_everything() {
+    let case = root().join("tests/reload/compile_error");
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "1")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let last = (log.lines()).rfind(|l| l.starts_with("velt dev: lowered "));
+    let why = "functions again: the save before failed";
+    assert!(last.is_some_and(|l| l.contains(why)), "{last:?}:\n{log}");
+}
+
+/// With warm reloads off every function is lowered again, and `-v` says why.
+#[test]
+fn a_save_that_lowers_everything_says_why() {
+    let case = root().join("tests/reload/hello_server");
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "off")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let all = |l: &str| l.starts_with("velt dev: lowered all ") && l.contains("reloads are off");
+    assert!(log.lines().any(all), "no reason said:\n{log}");
 }
 
 impl Run<'_> {

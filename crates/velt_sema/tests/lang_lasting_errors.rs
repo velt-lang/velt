@@ -41,7 +41,7 @@ fn an_error_that_lasts_starts_the_check_over_once() {
         .map(|d| d.message.as_str())
         .collect();
     assert_eq!(errors, ["mismatched types"]);
-    assert_eq!(rounds, 6, "10 when each is turned off by itself");
+    assert_eq!(rounds, 5, "more when each is turned off by itself");
 
     // Without the error, and with one that only the first round reports (a class no error set
     // holds before the rounds find what the trap throws): no check with everything off.
@@ -53,7 +53,7 @@ fn an_error_that_lasts_starts_the_check_over_once() {
     // An error about what is thrown lasts too, until the calls through `any` are off: nor for it.
     let before = velt_sema::check_rounds();
     ok_src(include_str!(
-        "../../../tests/golden/lang/any_call_generator_proxy.velt"
+        "../../../tests/golden/lang/any_call_fn_type_named.velt"
     ));
     assert_eq!(velt_sema::check_rounds() - before, 3);
 

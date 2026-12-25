@@ -115,9 +115,9 @@ impl FnCx<'_, '_> {
         facts.chain(class.map(|t| Fact::Class(l, t))).collect()
     }
 
-    /// The path `target` is, or was written, with the object it is a member of held in a
-    /// temporary, as reading that twice could run a proxy's trap twice (`read_twice`): what is
-    /// known of the member there (`facts`) is known of the path as it is written.
+    /// The path `target` is, with the object it is a member of held in a temporary, as reading that
+    /// twice could run a proxy's trap twice (`read_twice`): `facts`, known of it as it was, are
+    /// known of it.
     pub(super) fn narrow_as(&mut self, target: &ast::Expr, facts: &[Fact]) {
         if facts.is_empty() {
             return;
@@ -128,6 +128,19 @@ impl FnCx<'_, '_> {
         facts.iter().for_each(|f| self.narrow(&f.about(l)));
     }
 
+    /// `target` was written as [`Self::narrow_as`] says, and is not null if `facts` say so: where
+    /// only that will do, as after a cast (`cast_narrowed`). Something else may replace the object
+    /// meanwhile, and a read that takes any value (`const z = x.a.b`) gives what is there then.
+    pub(super) fn narrow_written(&mut self, target: &ast::Expr, facts: &[Fact]) {
+        let not_null = facts.iter().any(|f| matches!(f, Fact::NonNull(_)));
+        if !not_null || !self.held_in_fields(target) {
+            return;
+        }
+        if let Some(l) = self.field_token(target) {
+            self.narrow(&Fact::Excludes(l, hir::Nothing::Both));
+        }
+    }
+
     /// What is known here about the variable or path `f` is about, as a fact of the same kind.
     fn known_fact(&self, f: &Fact) -> Option<Fact> {
         match f {
@@ -136,6 +149,7 @@ impl FnCx<'_, '_> {
                 (self.is_narrowed(*l) || self.excludes(*l, *n)).then(|| f.clone())
             }
             Fact::NotBool(l, b) => self.not_bool(*l, *b).then(|| f.clone()),
+            Fact::HasKey(l, k) => self.knows_key(*l, *k).then(|| f.clone()),
             Fact::Members(l, _) => (self.allowed_members(*l)).map(|vs| Fact::Members(*l, vs)),
             Fact::Class(l, _) => self.narrowed_class(*l).map(|t| Fact::Class(*l, t)),
             Fact::Literals(l, _) => match scope_known(&self.f.scopes, *l) {

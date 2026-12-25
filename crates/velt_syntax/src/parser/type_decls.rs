@@ -124,6 +124,12 @@ impl<'a> Parser<'a> {
                     p.error(msg, m.decl.sig.name.span);
                 }
             }
+            if let (Some(at), None) = (p.override_field.take(), &decl.extends) {
+                p.error(
+                    "`override` is not allowed on fields of a class that does not extend another (TypeScript's TS4112)",
+                    at,
+                );
+            }
             p.add_type_member(&mut decl, member);
             if let Some(setter) = p.abstract_setter.take() {
                 p.add_type_member(&mut decl, Member::Method(setter));
@@ -133,7 +139,7 @@ impl<'a> Parser<'a> {
         self.class_type = outer;
         self.no_super = no_super;
         members?;
-        self.type_setters(&mut decl.methods, &decl.fields);
+        self.type_setters(&mut decl.methods, &decl.fields, &decl.name.name);
         Ok(decl)
     }
 
@@ -373,7 +379,7 @@ impl<'a> Parser<'a> {
             p.error("`extend` blocks can only add methods", span);
             Ok(())
         })?;
-        self.type_setters(&mut methods, &[]);
+        self.type_setters(&mut methods, &[], "");
         Ok(ExtendDecl {
             generics,
             target,
