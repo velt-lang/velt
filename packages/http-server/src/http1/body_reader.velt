@@ -8,6 +8,8 @@
 
 import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
+import { ClientGoneError, clientGone } from "velt/net/http";
+import { ended } from "../body_ask";
 import { BodyTooLarge } from "../errors";
 import { areExtensions, isFieldLine } from "./chunk_line";
 import { BODY_BUFFERED, BODY_CHUNKED, BODY_LENGTH, BODY_NONE, Head } from "./head";
@@ -53,6 +55,8 @@ export class BodyReader {
   private deadline: i64 = 0;
   /// The body did not arrive in time (answered 408).
   late: bool = false;
+  /// Counts the requests, and their ends (`over`).
+  turn: i64 = 0;
 
   constructor(head: Head, parser: Parser, conn: TcpStream, idle: i64, requestMs: i64) {
     this.head = head;
@@ -62,8 +66,22 @@ export class BodyReader {
     this.requestMs = requestMs;
   }
 
+  /// The request is over: a read that still waits takes nothing more from the connection, which may
+  /// have the next request's bytes by then.
+  over() {
+    this.turn++;
+  }
+
+  /// Throws in a read that began in an earlier `turn`.
+  still(turn: i64) {
+    if (turn != this.turn) {
+      throw ended();
+    }
+  }
+
   /// A new request's head was parsed into `head`.
   begin(now: i64) {
+    this.turn++;
     const h = this.head;
     this.overLimit = false;
     this.malformed = false;
@@ -84,7 +102,7 @@ export class BodyReader {
   }
 
   /// The next piece of the body (as it arrives, decoded when chunked), or null at its end.
-  async read(): Promise<u8[] | null> {
+  async read(turn: i64 = this.turn): Promise<u8[] | null> {
     const h = this.head;
     if (this.ended) {
       return null;
@@ -98,12 +116,13 @@ export class BodyReader {
       if (piece != null || this.ended) {
         return piece;
       }
-      await this.fill();
+      await this.fill(turn);
     }
   }
 
   /// The whole body (what `read()` has not taken yet); `BodyTooLarge` beyond `maxBodySize`.
   async all(): Promise<u8[]> {
+    const turn = this.turn;
     const h = this.head;
     const limit = this.parser.maxBodySize();
     const declared = h.bodyMode == BODY_BUFFERED ? h.bodyEnd - h.bodyStart : h.bodyLength;
@@ -118,7 +137,7 @@ export class BodyReader {
     // The pieces are kept and copied once at the end.
     const pieces: u8[][] = [];
     let total: i64 = 0;
-    let piece = await this.read();
+    let piece = await this.read(turn);
     while (piece != null) {
       total += piece.length as i64;
       if (total > limit) {
@@ -126,7 +145,7 @@ export class BodyReader {
         throw new BodyTooLarge(limit);
       }
       pieces.push(piece);
-      piece = await this.read();
+      piece = await this.read(turn);
     }
     if (pieces.length == 1) {
       return pieces[0];
@@ -235,17 +254,14 @@ export class BodyReader {
     this.excess = this.excess + n > 0 ? this.excess + n : 0;
     if (this.excess > MAX_EXCESS) {
       this.overLimit = true;
-      throw new IoError(
-        "EMSGSIZE",
-        "the request body's chunk extensions or trailers are too large",
-      );
+      throw clientGone("EMSGSIZE", "the request body's chunk extensions or trailers are too large");
     }
   }
 
   /// The error for a body not framed as RFC 9112 §7.1 says (answered 400).
   private bad(what: string): IoError {
     this.malformed = true;
-    return new IoError("EINVAL", `invalid chunked request body: ${what}`);
+    return clientGone("EINVAL", `invalid chunked request body: ${what}`);
   }
 
   /// Takes the line ending at LF index `lf`.
@@ -286,30 +302,41 @@ export class BodyReader {
   }
 
   /// Reads more of the body from the connection (sending 100 Continue first if asked for).
-  private async fill() {
-    // A response the handler wrote is still in the connection's buffer (a streamed one sent its
-    // 100 before its head): the 100 goes out ahead of it.
-    const h = this.head;
-    if (h.expectsContinue && !h.continueSent) {
-      this.head.continueSent = true;
-      await this.conn.write("HTTP/1.1 100 Continue\r\n\r\n");
-    }
-    while (true) {
-      const n = this.parser.readFrom(this.conn);
-      if (n == null) {
-        this.malformed = true;
-        throw new IoError("ECONNRESET", "the client ended the request body early");
+  private async fill(turn: i64) {
+    try {
+      // A response the handler wrote is still in the connection's buffer (a streamed one sent its
+      // 100 before its head): the 100 goes out ahead of it.
+      const h = this.head;
+      if (h.expectsContinue && !h.continueSent) {
+        this.head.continueSent = true;
+        await this.conn.write("HTTP/1.1 100 Continue\r\n\r\n");
+        this.still(turn);
       }
-      if (n > 0) {
-        return;
+      while (true) {
+        const n = this.parser.readFrom(this.conn);
+        if (n == null) {
+          this.malformed = true;
+          throw clientGone("ECONNRESET", "the client ended the request body early");
+        }
+        if (n > 0) {
+          return;
+        }
+        // The idle timeout, but no later than the request's deadline.
+        const left = this.deadline - Date.now();
+        const wait = left < this.idle ? left : this.idle;
+        const input = wait > 0 && (await this.conn.readableWithin(wait as number));
+        this.still(turn);
+        if (!input) {
+          this.late = true;
+          throw clientGone("ETIMEDOUT", "the request body did not arrive in time");
+        }
       }
-      // The idle timeout, but no later than the request's deadline.
-      const left = this.deadline - Date.now();
-      const wait = left < this.idle ? left : this.idle;
-      if (wait <= 0 || !(await this.conn.readableWithin(wait as number))) {
-        this.late = true;
-        throw new IoError("ETIMEDOUT", "the request body did not arrive in time");
+    } catch (e) {
+      // The system's error for a connection that is gone, as the one above.
+      if (e instanceof IoError && !(e instanceof ClientGoneError)) {
+        throw clientGone(e.code, e.message);
       }
+      throw e;
     }
   }
 }

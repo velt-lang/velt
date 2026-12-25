@@ -17,6 +17,7 @@ use velt_sema::hir::{self, LocalId, TyId, TyKind};
 use velt_sema::spread_sources::{self, Reads};
 
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind, Work};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -405,8 +406,53 @@ impl FnLower<'_, '_> {
         }
         // Takes the values over.
         let v = self.build_agg(ty, ops);
+        let n = self.cx.adt_field_tys(ty).len() as i128;
+        self.spread_entries(&v, (fields, &list), 2 * n, ty);
         self.scopes.pop();
         self.terminate(Terminator::Return(v));
+    }
+
+    /// The new object `v` of type `ty` given the keys its type lacks (extra_keys.rs), where the
+    /// `list` at `fields` goes on after its first `n` elements: all the entries follow then.
+    fn spread_entries(
+        &mut self,
+        v: &Operand,
+        (fields, list): (vir::Local, &Place),
+        n: i128,
+        ty: TyId,
+    ) {
+        let Some(slot) = self.cx.extras_slot(ty) else {
+            return;
+        };
+        let len = self.rvalue_temp(
+            Ty::U64,
+            Rvalue::Use(Operand::Copy(proj(list, Proj::Field(1)))),
+        );
+        let more = Rvalue::Binary(BinOp::Gt, len, cint(n, Ty::U64));
+        let more = self.rvalue_temp(Ty::Bool, more);
+        let (take, done) = (self.new_block(), self.new_block());
+        self.branch(more, take, done);
+        self.switch_to(take);
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let own = self.own_names(ty);
+        let names = ty::Array::<ty::Str>::arg(self.array_arg(&own, sa));
+        let any = self.cx.any_ty();
+        let anys = self.cx.intern(TyKind::Array(any));
+        let entries = self.deref_param(fields, anys);
+        let entries = ty::Array::<ty::Any>::arg(self.array_arg(&entries, anys));
+        self.push_scope(ScopeKind::Block);
+        let from = ty::U64::arg(cint(n, Ty::U64));
+        let e = hooks::extra_entries(self, Construct::ExtraKeys, entries, from, names)
+            .emit(self)
+            .op();
+        self.pop_scope();
+        self.drop_glue(own, sa);
+        let at = self.place_of(v.clone(), ty);
+        let at = proj(&self.content(&at, ty), Proj::Field(slot));
+        self.assign(at, Rvalue::Use(e));
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// The field `i`, where the proxy `has` it, into the key order `word` at the place the number

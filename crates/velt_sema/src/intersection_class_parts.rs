@@ -146,7 +146,7 @@ impl Ctx<'_> {
             return None;
         }
         // As a slot of an interface takes it.
-        self.fn_info_mut(get).fixed_modes = true;
+        self.fix_modes(get);
         let callee = match self.vslot(d, name) {
             Some(slot) => Callee::Virtual { slot },
             None => Callee::Def(get, owner.clone()),

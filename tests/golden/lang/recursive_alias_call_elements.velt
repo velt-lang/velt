@@ -1,0 +1,44 @@
+// check: no leaks
+// An array literal with calls and operators in it, where a recursive union alias with several
+// array members is expected, is made as the member its elements fit (#6084).
+type A = string | (A | number)[] | boolean[];
+
+let calls = 0;
+
+function g(): number {
+  calls++;
+  return calls;
+}
+
+function s(): string {
+  return "s" + calls;
+}
+
+class P {
+  constructor(public n: number) {}
+  twice(): number {
+    return this.n * 2;
+  }
+}
+
+const p = new P(4);
+const yes = true;
+const a: A = [g(), "x", [g() + 1]];
+const b: A = [s(), [p.twice(), [`t${p.n}`, -p.n]], p.n > 3 ? "big" : "small"];
+const c: A = [g() > 0, !yes];
+
+console.log(a, b, c, calls);
+
+function nested(x: A): number {
+  if (typeof x === "string") {
+    return 1;
+  }
+  let n = 0;
+
+  for (const e of x) {
+    n += typeof e === "number" || typeof e === "boolean" ? 1 : nested(e);
+  }
+  return n;
+}
+
+console.log(nested([g(), [s(), [g() * 2, s()]]]), nested(a), nested(b), nested(c), calls);

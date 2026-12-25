@@ -48,11 +48,12 @@ describe("a WebSocket whose peer reset the connection", () => {
 
   // Closing with input unread resets the connection; where the system only says so when something
   // is written later, the sends find out.
-  async function reset(ws: WebSocket, peer: TcpStream): Promise<void> {
+  async function reset(ws: WebSocket, stream: TcpStream, peer: TcpStream): Promise<void> {
     await ws.send("unread");
     await peer.readable();
     peer.close();
-    while ((await code(ws.send("more"))) == "") {
+    while ((await code(stream.writeBytes([]))) == "") {
+      await ws.send("more");
       await yieldNow();
     }
   }
@@ -63,16 +64,18 @@ describe("a WebSocket whose peer reset the connection", () => {
     await peer.writeBytes([0x81, 0x81, 0, 0, 0, 0, 97, 0x81, 0x81, 0, 0, 0, 0, 98]);
     expect((await ws.receive())?.text).toBe("a");
     const rest = count(ws);
-    await reset(ws, peer);
+    await reset(ws, stream, peer);
     expect(await rest).toBe(1);
     // The stream is given back already.
     expect(await code(stream.writeBytes([1u8]))).toBe("EBADF");
     // As after the peer's close: no message, no send, and closing does no harm, twice.
     expect(await ws.receive()).toBeNull();
-    expect(await code(ws.send("late"))).toBe("EPIPE");
-    expect(await code(ws.subscribe("late"))).toBe("EPIPE");
+    expect(await code(ws.send("late"))).toBe("");
+    expect(await code(ws.subscribe("late"))).toBe("");
+    expect(publish("late", "x")).toBe(0);
     await ws.close();
-    expect(await code(ws.send("closed"))).toBe("EBADF");
+    expect(await code(ws.send("closed"))).toBe("");
+    expect(await ws.receive()).toBeNull();
     await ws.close();
   });
 
@@ -83,18 +86,18 @@ describe("a WebSocket whose peer reset the connection", () => {
     // An unmasked text frame, as a server sends it.
     await peer.writeBytes([0x81, 1, 97]);
     const all = count(ws);
-    await reset(ws, peer);
+    await reset(ws, stream, peer);
     expect(await all).toBe(1);
     expect(await code(stream.writeBytes([1u8]))).toBe("EBADF");
     await ws.close();
   });
 
   it("leaves its topics", async () => {
-    const [ws, _, peer] = await pair();
+    const [ws, stream, peer] = await pair();
     await ws.subscribe("reset");
     expect(publish("reset", "x")).toBe(1);
     const all = count(ws);
-    await reset(ws, peer);
+    await reset(ws, stream, peer);
     expect(await all).toBe(0);
     expect(publish("reset", "x")).toBe(0);
   });
@@ -111,7 +114,7 @@ describe("a WebSocket whose peer reset the connection", () => {
     await peer.readable();
     peer.close();
     expect(await all).toBe(0);
-    expect((await Promise.all(sends)).at(-1) !== "").toBe(true);
+    expect((await Promise.all(sends)).join("")).toBe("");
     // The write in flight and the read may learn of the reset in either order.
     while ((await code(stream.writeBytes([1u8]))) !== "EBADF") {
       await yieldNow();
@@ -121,19 +124,19 @@ describe("a WebSocket whose peer reset the connection", () => {
   it("keeps no descriptor, however many are reset", async () => {
     const before = descriptors();
     for (let i = 0; i < 1000; i++) {
-      const [ws, _, peer] = await pair();
+      const [ws, stream, peer] = await pair();
       const all = count(ws);
-      await reset(ws, peer);
+      await reset(ws, stream, peer);
       expect(await all).toBe(0);
     }
     expect(descriptors()).toBe(before);
   });
 
   it("says 1006, and no reason", async () => {
-    const [ws, _, peer] = await pair();
+    const [ws, stream, peer] = await pair();
     expect(ws.closeCode).toBe(0);
     const all = count(ws);
-    await reset(ws, peer);
+    await reset(ws, stream, peer);
     await all;
     expect(ws.closeCode).toBe(1006);
     expect(ws.closeReason).toBe("");
@@ -142,7 +145,7 @@ describe("a WebSocket whose peer reset the connection", () => {
   it("ends the messages of the tasks that wait while another closes", async () => {
     // Rounds, as which of the read, the writes and the close learns of the peer first differs.
     for (let i = 0; i < 100; i++) {
-      const [ws, _, peer] = await pair();
+      const [ws, stream, peer] = await pair();
       await ws.subscribe("race");
       const [all, second] = [count(ws), count(ws)];
       const sends = [code(ws.send("x".repeat(3000000))), code(ws.send("y"))];
@@ -158,7 +161,7 @@ describe("a WebSocket whose peer reset the connection", () => {
   });
 
   it("tells the code and the reason this side closed it with", async () => {
-    const [ws, _, peer] = await pair();
+    const [ws, stream, peer] = await pair();
     const all = count(ws);
     await ws.close(1001, "going away");
     expect(await all).toBe(0);
