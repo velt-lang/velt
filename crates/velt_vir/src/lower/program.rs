@@ -169,6 +169,7 @@ impl<'h> Cx<'h> {
             cur_own: false,
             cur_own_deep: false,
             by_mode_target: None,
+            asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
@@ -194,7 +195,8 @@ impl<'h> Cx<'h> {
         // An async main is reached through its poll function (entry.rs), not its constructor.
         match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
-            Some(e) => self.func(Work::Fn(e, vec![])),
+            // In the version its entry calls (entry.rs `call_main`).
+            Some(e) => self.func_direct(Work::Fn(e, vec![]), super::LkMode::Plain),
             None => return,
         };
         if self.entries {
@@ -346,6 +348,18 @@ impl<'h> Cx<'h> {
         let id = FuncId(self.funcs.len() as u32);
         self.funcs.push(None);
         self.work_map.insert(work.clone(), id);
+        if let Work::Checked(w) = &work {
+            // A program's function is called in its caller's mode; one of std's that asks calls
+            // the program's code through a pointer. Glue runs a dispose at most.
+            let runs = match **w {
+                Work::Fn(..) => false,
+                Work::Glue(_, ty) => self.drops_dispose(ty),
+                _ => true,
+            };
+            if runs {
+                self.asks_mode.insert(id);
+            }
+        }
         if self.user_site != velt_common::Span::DUMMY {
             self.fn_sites.insert(id, self.user_site);
             self.inst.outer_sites.insert(id, self.inst.site);

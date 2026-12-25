@@ -219,6 +219,7 @@ impl FnLower<'_, '_> {
 
     /// A zeroed object of class `ty` with its vtable pointer set, owned by the caller.
     pub(super) fn alloc_object_raw(&mut self, ty: TyId) -> Place {
+        self.note_made_in_read(ty);
         let oa = self.cx.obj_agg(ty);
         let size = self.cx.size_align(Ty::Agg(oa)).0;
         let ptr = self.object_alloc(ty);
