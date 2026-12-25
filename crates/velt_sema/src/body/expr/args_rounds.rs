@@ -59,11 +59,7 @@ impl FnCx<'_, '_> {
             }
             // `twice(f, (f, n) => f(n))`, `on(f, { call: (f) => f(1) })`: the arrow's `f` has the
             // wrapper's errors too.
-            let literal = matches!(
-                args[i].kind,
-                ast::ExprKind::Object(_) | ast::ExprKind::Array(_)
-            );
-            if literal || as_arrow(&args[i]).is_some() {
+            if takes_wrapped(&args[i]) {
                 self.wrapper_slots(c, &mut known);
             }
             // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
@@ -312,5 +308,16 @@ impl FnCx<'_, '_> {
                 slots[s] = Some(*t);
             }
         }
+    }
+}
+
+/// May `e` be a literal with an arrow whose parameters get their types from the call: an arrow, an
+/// object or an array, or a conditional with one (`x ? (f) => f(1) : (f) => f(2)`)?
+fn takes_wrapped(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Object(_) | ast::ExprKind::Array(_) => true,
+        ast::ExprKind::Paren(x) => takes_wrapped(x),
+        ast::ExprKind::Cond { then, els, .. } => takes_wrapped(then) || takes_wrapped(els),
+        _ => as_arrow(e).is_some(),
     }
 }

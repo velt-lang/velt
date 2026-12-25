@@ -87,7 +87,7 @@ impl FnCx<'_, '_> {
 
     /// The cast type `target` (a promise, or an optional one) rejecting with `unknown` (module
     /// docs).
-    pub(super) fn open_promise_error(&mut self, target: TyId) -> TyId {
+    pub(crate) fn open_promise_error(&mut self, target: TyId) -> TyId {
         let Some(defs) = self.cx.any else {
             return target;
         };

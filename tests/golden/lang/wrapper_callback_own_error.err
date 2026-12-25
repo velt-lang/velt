@@ -1,0 +1,1 @@
+wrapper_callback_own_error.velt:15:7: error: this function throws `RangeError`, but the function type it is used as does not allow throwing

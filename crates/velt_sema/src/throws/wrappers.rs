@@ -361,6 +361,8 @@ impl FnCx<'_, '_> {
             return None;
         }
         let throws = self.cx.any_type()?;
+        // The promise of an async wrapper rejects with its errors.
+        let ret = self.open_promise_error(ret);
         Some(self.cx.ty.intern(TyKind::FnPtr {
             params,
             ret,
