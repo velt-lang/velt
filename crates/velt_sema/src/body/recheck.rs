@@ -506,6 +506,9 @@ fn done(cx: &mut Ctx, node: Node) {
     // A try outside every body cuts the lists to what they were, and unchecks these.
     cx.checked.push(node.bare());
     node.write_out(cx);
+    // What types say stands behind it, in no body's notes.
+    let orders = std::mem::take(&mut cx.rec.type_orders);
+    cx.key_orders.extend(orders);
     cx.places_done();
 }
 
