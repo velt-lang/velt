@@ -47,3 +47,17 @@ try {
 } catch (e) {
   console.log("here", String(e));
 }
+
+// One that doesn't fit where a closure gives it back, beside one that does.
+const composed = <T extends (...a: any[]) => any>(...ws: ((f: T) => T)[]) => (f: T): T => ws.reduce(
+  (g, w) => w(g),
+  f,
+);
+console.log(composed<typeof inc>(limited, (f) => f)(inc)(1));
+const good = limited(inc);
+try {
+  good(1);
+  good(2);
+} catch (e) {
+  console.log("good", String(e));
+}
