@@ -1,0 +1,25 @@
+run 2
+run false TypeError: three
+run true RangeError: big
+made 2
+made false TypeError: three
+made true RangeError: big
+own 2
+own false TypeError: three
+own true RangeError: big
+arrow 2
+arrow false TypeError: three
+arrow true RangeError: big
+all 2
+all false TypeError: three
+all true RangeError: big
+plain 2
+plain false TypeError: three
+plain 10
+below 4
+below false TypeError: three
+below true RangeError: big
+direct TypeError: three
+direct RangeError: big
+2
+async RangeError: late
