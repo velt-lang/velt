@@ -9,7 +9,7 @@
 //! which will read the slot when it is called, is no reader: a component stays the one it is when a
 //! style it uses changes. Which function an indirect call reaches isn't known, so with one in what
 //! an initializer runs, every function of that signature counts as called that any initializer names,
-//! itself or in what it runs.
+//! itself or in what it runs, but for one that gives a result of another size (`results`).
 //!
 //! The program runs them at its first access of module state through the new version's descriptor,
 //! under the module lock (std/lang/hooks/module_blocks.velt `takeOver`), from the [`Record`] made
@@ -241,8 +241,9 @@ struct Does {
     names: Vec<usize>,
     /// Slots it reads; `None` in it: one that isn't known.
     reads: Vec<Option<u32>>,
-    /// The signatures of the function values it calls.
-    indirect: Vec<Signature>,
+    /// The signatures of the function values it calls, each with the size of what its arguments
+    /// point at.
+    indirect: Vec<(Signature, Vec<Option<u64>>)>,
 }
 
 type Signature = (Vec<Ty>, Ty);
@@ -329,8 +330,13 @@ impl<'p> Readers<'p> {
             }
             let does = self.does(f);
             todo.extend(&does.calls);
-            for s in does.indirect.clone() {
-                todo.extend(self.named.get(&s).into_iter().flatten());
+            for (s, sizes) in does.indirect.clone() {
+                let may_be = |f: &&usize| {
+                    let written = super::results::written(self.program, **f);
+                    let given = written.map(|(at, n)| (sizes.get(at).copied().flatten(), n));
+                    given.is_none_or(|(given, n)| given.is_none_or(|given| given == n))
+                };
+                todo.extend(self.named.get(&s).into_iter().flatten().filter(may_be));
             }
         }
         seen
@@ -380,6 +386,7 @@ impl<'p> Readers<'p> {
             return out;
         }
         // Dropping a value runs no initializer's code.
+        let pointed = super::results::Pointed::of(self.program, func);
         let drops = func.symbol.starts_with("_Gdrop") || func.symbol.starts_with("_Gdyndrop");
         for b in &func.blocks {
             let Terminator::Call { callee, args, .. } = &b.term else {
@@ -407,7 +414,11 @@ impl<'p> Readers<'p> {
                     }
                 }
                 Callee::Ptr { params, ret, .. } if !drops => {
-                    out.indirect.push((params.clone(), *ret));
+                    let sizes = pointed.sizes(args);
+                    let call = ((params.clone(), *ret), sizes);
+                    if !out.indirect.contains(&call) {
+                        out.indirect.push(call);
+                    }
                 }
                 Callee::Ptr { .. } => {}
             }
