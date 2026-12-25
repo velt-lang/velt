@@ -100,7 +100,7 @@ export interface NavigatorLanguage {
   readonly language: string;
 }
 
-export type NodeFilter = (node: Node) => number throws unknown;
+export type NodeFilter = (node: Node) => number;
 export type NodeList = ReadonlyArray<Node>;
 
 export interface Range extends AbstractRange {
