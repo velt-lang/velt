@@ -157,6 +157,15 @@ impl KeptFunctions for Store {
     }
 }
 
+/// The symbols that two functions of `program` have. They are told apart by a number, in the order
+/// this program made them (velt_vir `keys::disambiguate`): kept code can't say which it is, or
+/// calls.
+fn twice(program: &vir::Program) -> HashSet<String> {
+    (program.funcs.iter())
+        .filter_map(|f| Some(f.symbol.rsplit_once("$dup")?.0.to_string()))
+        .collect()
+}
+
 /// `names` as one text: each after its length.
 fn joined<'a>(names: impl Iterator<Item = &'a Vec<u8>>) -> Vec<u8> {
     let mut out = vec![];
@@ -521,8 +530,16 @@ impl Lowered {
             eprintln!("velt: versions with another answer to: {:?}", lock(others));
         }
         let made = std::mem::take(&mut *lock(&codes.made));
+        let twice = twice(program);
+        let of_two = |symbol: &str| {
+            let first = symbol.rsplit_once("$dup").map_or(symbol, |s| s.0);
+            twice.contains(first)
+        };
         let made: Vec<_> = (made.into_iter())
             .map(|(f, code)| (program.funcs[f.0 as usize].symbol.clone(), code))
+            .filter(|(symbol, code)| {
+                twice.is_empty() || !of_two(symbol) && !code.callees().any(|(s, _)| of_two(s))
+            })
             .collect();
         if let Some(fits) = &self.store.check {
             self.check(made, fits);
@@ -584,11 +601,8 @@ impl Lowered {
                 has[i] = Some(code);
             }
         }
-        // Two functions of one symbol are told apart by a number, in the order this program made
-        // them (velt_vir `keys::disambiguate`): kept code can't say which it is, or calls.
-        let twice: HashSet<&str> = (program.funcs.iter())
-            .filter_map(|f| Some(f.symbol.rsplit_once("$dup")?.0))
-            .collect();
+        // None is left in the store (`write`), but the second may be new.
+        let twice = twice(program);
         if let Some(i) = (0..has.len())
             .find(|&i| has[i].is_some() && twice.contains(program.funcs[i].symbol.as_str()))
         {

@@ -528,6 +528,25 @@ fn a_build_notes_what_it_took() {
     assert_eq!(files(), before + 1, "noted already");
 }
 
+/// Two functions of one symbol (a number that is the first parameter's default, and the second's), and who calls them, are
+/// made in every build; the others are kept.
+#[test]
+fn functions_of_one_symbol_are_not_kept() {
+    const SRC: &str = "const add: any = (x: number, y = 2) => x + y;
+const late: any = (x = 3) => x;
+function main() { console.log(add(1), late(), add(1, 5), late(4)); }
+";
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let printed = "3 3 6 4\n";
+    assert_eq!(run(dir, SRC).0, printed);
+    for _ in 0..3 {
+        let said = build_env(dir, SRC, &[("VELT_KEPT_STRICT", "1")]);
+        assert!(taken_in(&said) > 100, "{said}");
+    }
+    assert_eq!(run(dir, SRC).0, printed);
+}
+
 /// The drop of an `async` function's state and the program's entry know a poll function from the
 /// answer that gives them its state: what only that function reaches stays in the program (here
 /// the transfer of the error it rejects with, an entry of the class's table).
