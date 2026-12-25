@@ -1,0 +1,20 @@
+reads [ 'a string that is long enough', 28 ]
+peek [ 'a string that is long enough', 28, 1 ]
+{ v: null } [ null, 'z' ]
+advance 1
+{ v: null } [ null, 'z' ]
+indirect 1
+{ v: null } [ null, 'z' ]
+byArg 1
+{ v: null } [ null, 'z' ]
+viaParam 1
+{ v: null } [ null, 'z' ]
+deep 1
+{ v: null } [ null, 'z' ]
+named 1
+{ v: null } [ null, 'z' ]
+dflt 1
+{ v: null } [ null, 'z' ]
+table 1
+{ v: null } [ null, 'z' ]
+later 1

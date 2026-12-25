@@ -31,6 +31,17 @@ impl Ctx<'_> {
     pub(crate) fn alias_written(&mut self, a: u32, args: Vec<TyId>, t: &ast::TypeExpr) -> TyId {
         let body = self.aliases[a as usize].decl.ty.span;
         self.fn_sites.alias_written.insert(t.span, body);
+        let ty = self.alias_expanded(a, args, t, body);
+        // A file with only imported aliases has no site of its own: what is stored into a type
+        // written there goes to the sites in the alias's body.
+        if self.fn_sites.by_file.contains_key(&body.file) {
+            self.fn_sites.by_file.entry(t.span.file).or_default();
+        }
+        ty
+    }
+
+    /// [`Self::alias_written`] of an alias whose type is written at `body`.
+    fn alias_expanded(&mut self, a: u32, args: Vec<TyId>, t: &ast::TypeExpr, body: Span) -> TyId {
         // Its C pointers' pointees are checked at the outermost use, where the type arguments
         // were chosen: an alias in another alias's body, or a conditional one, is expanded
         // with them, and its own span is in the alias's file. An alias without type arguments

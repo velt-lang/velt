@@ -48,9 +48,13 @@ impl FnCx<'_, '_> {
         self.push_scope();
         let mut stmts = vec![];
         let bound = self.read_twice(target, &mut stmts);
-        let r = bound.map(|t| self.assign_as(op, &t, value, as_value, span));
+        let r = bound.map(|t| {
+            let (h, valued) = self.assign_as(op, &t, value, as_value, span);
+            (h, valued, self.facts_about(&t))
+        });
         self.pop_scope();
-        if let Some((h, valued)) = r {
+        if let Some((h, valued, facts)) = r {
+            self.narrow_written(target, &facts);
             return Some((self.with_temps_value(stmts, h), valued));
         }
         if is_pure_place(target) {

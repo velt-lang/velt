@@ -163,7 +163,10 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
                 .flatten()
                 .map(|(l, p)| (*l, p.clone())),
         );
-        let held = crate::ownership::held_closures(cx, &f.body.block);
+        let held = match crate::ownership::creates_no_closure(cx, d) {
+            true => Default::default(),
+            false => crate::ownership::held_closures(cx, &f.body.block),
+        };
         let col = Collector {
             cx,
             locals: &f.body.locals,
@@ -470,6 +473,10 @@ impl Checker<'_, '_> {
             let ty = self.locals[l.0 as usize].ty;
             self.cx.class_of(ty).is_some() || matches!(self.cx.ty.kind(ty), TyKind::Array(_))
         };
+        let iface = |l: LocalId| {
+            let ty = self.locals[l.0 as usize].ty;
+            matches!(self.cx.ty.kind(ty), TyKind::Dyn(..))
+        };
         let objects = share_object_captures(&mut uses, by_reference);
         let shared = share_borrowed_captures(&mut uses);
         let stored = match callee {
@@ -509,16 +516,15 @@ impl Checker<'_, '_> {
         if let Some(d) = &conflict {
             // A closure capturing an object another argument lends the callee to change shares
             // it, as a `const` bound to it first would (`changed`).
-            let object = |l: LocalId| {
-                let ty = self.locals[l.0 as usize].ty;
-                by_reference(l) || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..))
-            };
+            let object = |l: LocalId| by_reference(l) || iface(l);
             let kept = callee.is_some_and(|c| keeps_closure(self.cx, c));
             let mut tried = uses.clone();
             if let Some(caps) = changed::share_changed_captures(&mut tried, kept, object) {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
-                        let inside = kept && by_reference(outer);
+                        // The closure may call the interface value's own methods, which change it
+                        // (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517).
+                        let inside = kept || !by_reference(outer);
                         changed_shares.push((c, outer, Some(d.clone()), inside, true));
                     }
                     uses = tried;
@@ -568,15 +574,18 @@ impl Checker<'_, '_> {
                 uses[i].0.push(u);
             }
             if let Some(err) = first_conflict(&uses, &skip) {
+                // A closure may change an interface value the callee only reads, as one bound to a
+                // `const` first may (`ctx.run(() => ctx.add(2))`, #6517).
                 for (_, c, outer) in shared {
+                    let inside = iface(outer);
                     self.shares
-                        .push((c, outer, Some(err.clone()), false, false));
+                        .push((c, outer, Some(err.clone()), inside, inside));
                 }
                 // A closure the call only keeps runs after it, so it may change the object it
                 // captured (`this.subs.push(() => { this.n++; })`, #5850), as one bound to a
                 // `const` first may.
                 for (c, outer) in taken {
-                    let inside = by_reference(outer);
+                    let inside = by_reference(outer) || iface(outer);
                     self.shares
                         .push((c, outer, Some(err.clone()), inside, false));
                 }

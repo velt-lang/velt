@@ -337,6 +337,7 @@ fn methods(
                 decl: signature_fn(sig, k, &name, true, &m.decl.sig),
                 is_static: m.is_static,
                 is_private: m.is_private,
+                is_protected: m.is_protected,
                 is_getter: false,
                 is_setter: false,
                 is_override,

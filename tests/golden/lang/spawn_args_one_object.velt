@@ -1,0 +1,130 @@
+// check: no leaks
+// What one spawned call gives its task is copied as a whole (#6555): an object two arguments reach,
+// or an argument and the receiver, or two captures, is one object in the task too, as in Node. The
+// arguments are evaluated first, so a later one's change is in the copy of both.
+class C {
+  n = 0;
+  add(): C {
+    this.n++;
+    return this;
+  }
+  async with(o: C): Promise<string> {
+    this.n += 5;
+    return `${this === o} ${o.n}`;
+  }
+}
+
+interface Step {
+  n: number;
+  run(o: Step): Promise<string>;
+}
+
+class One implements Step {
+  n = 0;
+  async run(o: Step): Promise<string> {
+    this.n += 1;
+    return `${this === o} ${o.n}`;
+  }
+}
+
+class Two extends One {
+  override async run(o: Step): Promise<string> {
+    this.n += 2;
+    return `${this === o} ${o.n}`;
+  }
+}
+
+async function both(a: C, b: C): Promise<string> {
+  a.n += 1;
+  return `${a === b} ${b.n}`;
+}
+
+async function within(a: C, list: C[], m: Map<string, C>, o: { c: C }): Promise<string> {
+  a.n += 1;
+  return `${list[0] === a} ${m.get("a") === a} ${o.c === a} ${o.c.n}`;
+}
+
+async function boxed(a: any, b: C): Promise<string> {
+  a.n = 4;
+  return `${a === b} ${b.n}`;
+}
+
+async function same<T>(a: T[], b: T[], x: T): Promise<string> {
+  a.push(x);
+  return `${a === b} ${b.length}`;
+}
+
+async function keep(f: () => C, c: C): Promise<string> {
+  return `${f() === c}`;
+}
+
+class Holder {
+  constructor(public c: C) {}
+}
+
+async function holds(h: Holder, c: C): Promise<string> {
+  c.n += 1;
+  return `${h.c === c} ${h.c.n}`;
+}
+
+async function count(c: C): Promise<number> {
+  return c.add().n;
+}
+
+async function after(n: number, c: C): Promise<string> {
+  return `${n} ${c.n}`;
+}
+
+async function main(): Promise<void> {
+  const a = new C();
+  console.log("arguments", await spawn(both(a, a)), await spawn(both(new C(), new C())));
+  const b = new C();
+  console.log("within", await spawn(within(b, [b], new Map([["a", b]]), { c: b })));
+  const c = new C();
+  console.log("receiver", await spawn(new C().with(new C())), await spawn(c.with(c)));
+  const d = new C();
+  console.log("any", await spawn(boxed(d, d)));
+  const xs = [1];
+  console.log("generic", await spawn(same(xs, xs, 2)));
+  const f = new C();
+  console.log("closure", await spawn(keep(() => f, f)));
+
+  for (const s of [new One(), new Two()] as Step[]) {
+    console.log("interface", await spawn(s.run(s)));
+  }
+  for (const s of [new One(), new Two()] as One[]) {
+    console.log("method", await spawn(s.run(s)));
+  }
+  const fs = [both, async (a: C, b: C): Promise<string> => `${a === b}`];
+  for (const f of fs) {
+    const c = new C();
+    console.log("function value", await spawn(f(c, c)));
+  }
+
+  // Of one class and not one object, and one object by two types.
+  const one = new C();
+  const other = new C();
+  console.log("two objects", await spawn(fs[0](one, other)), await spawn(fs[0](other, other)));
+  const parts = [holds, async (h: Holder, c: C): Promise<string> => `${h.c === c}`];
+  for (const p of parts) {
+    const c = new C();
+    console.log("held", await spawn(p(new Holder(c), c)), await spawn(p(new Holder(new C()), c)));
+  }
+
+  const g = f;
+  console.log("captures", await spawn(async () => `${f === g}`));
+  const go = async (): Promise<string> => `${f === g}`;
+  console.log("closure value", await go(), await spawn(go()), await spawn(go()));
+
+  // Evaluated before anything is copied, and an inner call's argument is not copied for the task.
+  const h = new C();
+  console.log("evaluated", await spawn(both(h, h.add())));
+  const k = new C();
+  console.log("evaluated", await spawn(fs[0](k, k.add())));
+  const m = new C();
+  console.log("inner call", await spawn(after(await count(m), m)), m.n);
+  let v = new C();
+  console.log("assigned", await spawn(both(v, (v = new C()))), v.n);
+}
+
+main();

@@ -1,0 +1,4 @@
+13:3: error: field `size` takes the place of an accessor of the base class (TypeScript's TS2610)
+16:3: error: field `step` does not have the type of the base class's method it takes the place of (TypeScript's TS2416)
+19:3: error: field `step` does not have the type of the base class's method it takes the place of (TypeScript's TS2416)
+22:3: error: field `step` does not have the type of the base class's method it takes the place of (TypeScript's TS2416)
