@@ -239,9 +239,11 @@ fn has_overloads(item: &ast::Item) -> bool {
     }
 }
 
-/// Per class name, the number of signatures of each of its overloaded methods, and the name
-/// of its base class.
-type Classes = FxHashMap<String, (FxHashMap<String, usize>, Option<String>)>;
+/// Per class name, what [`Class`] says of it.
+type Classes = FxHashMap<String, Class>;
+
+/// The number of signatures of each of a class's overloaded methods, and the name of its base class.
+type Class = (FxHashMap<String, usize>, Option<String>);
 
 /// What one module has of overloads and of what may bring them.
 struct Own {
@@ -250,7 +252,7 @@ struct Own {
     /// Its overloaded functions: the name, the number of signatures, and is it exported?
     fns: Vec<(String, usize, bool)>,
     /// Its classes, for [`Classes`].
-    classes: Vec<(String, (FxHashMap<String, usize>, Option<String>))>,
+    classes: Vec<(String, Class)>,
     /// Where its imports are.
     imports: Vec<usize>,
 }

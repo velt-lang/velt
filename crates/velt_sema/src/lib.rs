@@ -151,6 +151,7 @@ mod json;
 mod kept;
 mod kept_const_reads;
 mod kept_consts;
+mod kept_probe;
 mod kept_reload;
 mod kept_scans;
 mod key_groups;
