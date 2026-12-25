@@ -75,7 +75,11 @@ impl Differential {
     fn start(files: &[(&str, &str)]) -> Option<Differential> {
         let dir = tempfile::tempdir().expect("a temporary directory");
         write(dir.path(), files);
+        // With a manifest, the program is a package, its dependencies directories beside it.
+        let packages = (files.iter().any(|(name, _)| *name == "package.velt"))
+            .then(|| vpm::local::graph(dir.path(), None).expect("the packages"));
         let opts = BuildOptions {
+            packages,
             input: dir.path().join("main.velt"),
             ..BuildOptions::default()
         };
