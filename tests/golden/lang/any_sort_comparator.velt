@@ -1,0 +1,95 @@
+// `sort` with a comparator, of an array held as `any`: short and long ones, elements of each kind,
+// results that are no number, and a comparator that throws, which leaves the array as it was
+// (#6950).
+// check: no leaks
+
+class K {
+  constructor(public n: number, public s: string) {}
+}
+
+const ks: K[] = [];
+for (let i = 0; i < 50; i++) {
+  ks.push(new K((i * 37) % 11, "s" + i));
+}
+const a: any = ks;
+const first = ks[0];
+a.sort((x: any, y: any) => x.n - y.n);
+console.log(ks.map((k) => k.n + k.s).join(" "), ks.includes(first), a === ks);
+const few: any = [new K(3, "c"), new K(1, "a"), new K(3, "b"), new K(2, "z")];
+few.sort((x: any, y: any) => x.n - y.n);
+console.log(few.map((k: any) => k.s).join(""));
+const lits: any = [
+  { v: 2, t: ["b"] },
+  { v: 1, t: ["a"] },
+];
+lits.sort((x: any, y: any) => {
+  x.t.push("seen");
+  return x.v - y.v;
+});
+console.log(JSON.stringify(lits));
+const un: any = [3, undefined, 1, null, "2", undefined];
+un.sort((x: any, y: any) => (x > y ? 1 : -1));
+console.log(un);
+const un2: any = Array.from({ length: 30 }, (_, i) => (i % 7 === 3 ? undefined : 30 - i));
+un2.sort((x: any, y: any) => x - y);
+console.log(un2.length, un2[0], un2[25], un2[26], un2[29]);
+for (const n of [0, 1, 2, 6, 7, 20, 21, 300]) {
+  const src = Array.from({ length: n }, (_, i) => "k" + ((i * 7919) % 1000));
+  const v: any = src.slice();
+  v.sort((x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0));
+  const w = src.slice().sort();
+  console.log(n, v.join() === w.join());
+  let k = 0;
+  const t: any = src.slice();
+  let msg = "none";
+  try {
+    t.sort((x: string, y: string) => {
+      if (++k === Math.max(1, n - 2)) {
+        throw new RangeError("at " + k);
+      }
+      return x < y ? -1 : 1;
+    });
+  } catch (e) {
+    msg = String(e);
+  }
+  console.log(msg, t.join() === src.join());
+}
+const r: any = [5, 4, 3, 2, 1];
+console.log(
+  r.sort(() => NaN),
+  r.sort(() => "x"),
+  r.sort((x: any, y: any) => String(x - y)),
+  r.sort((x: any, y: any) => x < y),
+);
+const big: any = Array.from({ length: 40 }, (_, i) => i);
+big.sort((x: any, y: any) => {
+  return y - x;
+});
+console.log(big[0], big[39]);
+const own: any = [3, 1, 2];
+own.sort((x: number, y: number) => {
+  own.length;
+  return x - y;
+});
+console.log(own);
+const nest: any = [
+  [3, 1, 2],
+  [9, 8],
+];
+nest.sort((x: any, y: any) => {
+  x.sort((p: any, q: any) => p - q);
+  y.sort((p: any, q: any) => p - q);
+  return x.length - y.length;
+});
+console.log(nest);
+try {
+  ([1, 2] as any).sort((x: any, y: any) => {
+    try {
+      throw new Error("in");
+    } catch {
+      return y - x;
+    }
+  });
+} catch (e) {
+  console.log("no");
+}

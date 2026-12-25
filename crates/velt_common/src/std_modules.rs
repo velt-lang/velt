@@ -494,6 +494,7 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
     "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_array_sort",
     "std/lang/hooks/any_methods",
     "std/lang/hooks/any_string_patterns",
     "std/collections/set::anySet_forEach",

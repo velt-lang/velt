@@ -1,0 +1,107 @@
+// velt/lang/hooks (internal): `sort()` and `sort(cmp)` of an array held as `any` (any_array_methods.velt). The
+// comparator is called through `any` and may throw: the error is the call's
+// (`ANY_CALL_MODULES`), and the array is as it was, as in Node.
+
+import { anyString } from "./any_text";
+import { arrayReorder, sortOwned } from "velt/lang/sort/stable";
+import { arraySwap, arrayWithCapacity, noInline } from "velt/lang/intrinsics";
+
+/**
+ * Sorts `a` by the comparator `f`, or in the default order when it is `undefined`: first the places of its elements, by a sort that arrays of every
+ * type share, then `a` itself, once no call can throw any more.
+ */
+export function anySort<T>(a: T[], f: any) {
+  if (a.length <= FEW) {
+    anySortFew(a, f);
+    return;
+  }
+  const keys: any[] = arrayWithCapacity(a.length);
+  for (const x of a) {
+    keys.push(x);
+  }
+  // An error of the comparator leaves here.
+  arrayReorder(a, anySortOrder(keys, f));
+}
+
+/** `f(x, y)` as Node's `SortCompare`: `undefined` goes last without a call. */
+function anyCompare(x: any, y: any, f: any): number {
+  if (x === undefined || y === undefined) {
+    return anySortDefault(x, y);
+  }
+  // The comparator's result is `ToNumber`ed; `NaN` counts as equal.
+  const c: number = +f(x, y);
+  return c !== c ? 0 : c;
+}
+
+// Arrays at most this long are sorted without a list of their elements as `any`.
+const FEW: usize = 6;
+
+/** Sorts a short `a` by the comparator `f`, which may throw: on a copy, as `a` stays as it was then. */
+function anySortFew<T>(a: T[], f: any) {
+  const n = a.length;
+  const work = a.slice();
+  const byText = f === undefined;
+  for (let i: usize = 1; i < n; i++) {
+    const x: any = work[i];
+    for (let j = i; j > 0; j--) {
+      const y: any = work[j - 1];
+      if (!((byText ? anySortDefault(x, y) : anyCompare(x, y, f)) < 0)) {
+        break;
+      }
+      arraySwap(work, j, j - 1);
+    }
+  }
+  // The comparator may have cut `a` shorter.
+  for (let i: usize = 0; i < n; i++) {
+    if (i < a.length) {
+      a[i] = work[i];
+    } else {
+      a.push(work[i]);
+    }
+  }
+}
+
+/** The places of `keys` in the order the comparator `f` gives, which may throw. */
+function anySortOrder(keys: any[], f: any): usize[] {
+  const n = keys.length;
+  const order: usize[] = arrayWithCapacity(n);
+  for (let i: usize = 0; i < n; i++) {
+    order.push(i);
+  }
+  // The sort can't stop halfway: the first error ends the comparing.
+  const caught: any[] = [];
+  const byText = f === undefined;
+  sortOwned(
+    order,
+    (i, j): number => {
+      if (caught.length > 0) {
+        return 0;
+      }
+      try {
+        return byText ? anySortDefault(keys[i], keys[j]) : anyCompare(keys[i], keys[j], f);
+      } catch (e) {
+        caught.push(e);
+        return 0;
+      }
+    },
+    (c) => c < 0,
+  );
+  if (caught.length > 0) {
+    throw caught[0];
+  }
+  return order;
+}
+
+/** `sort`'s default order: by `ToString`, `undefined` last. */
+@noInline
+function anySortDefault(x: any, y: any): number {
+  if (x === undefined) {
+    return y === undefined ? 0 : 1;
+  }
+  if (y === undefined) {
+    return -1;
+  }
+  const sx = anyString(x, "");
+  const sy = anyString(y, "");
+  return sx < sy ? -1 : sx > sy ? 1 : 0;
+}

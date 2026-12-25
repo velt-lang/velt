@@ -4,6 +4,7 @@
 
 import { anyArg, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
+import { anySort } from "./any_array_sort";
 import { anyToKept } from "velt/lang/intrinsics";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
@@ -90,41 +91,13 @@ export function anyArr_fill<T>(a: T[], args: any[]): any {
 
 export function anyArr_sort<T>(a: T[], args: any[]): any {
   const f = anyArg(args, 0);
-  if (f === undefined) {
-    a.sort((x: T, y: T): number => anySortDefault(x, y));
-    return a;
-  }
-  if (typeof f !== "function") {
+  if (f !== undefined && typeof f !== "function") {
     panic(
       `TypeError: The comparison function must be either a function or undefined: ${anyText(f, "")}`,
     );
   }
-  // An error of the comparator leaves the array as it was and reaches the caller.
-  a.sortDynamic((x: T, y: T): number => {
-    const ex: any = x;
-    const ey: any = y;
-    // `SortCompare` puts `undefined` last before it calls the comparator.
-    if (ex === undefined || ey === undefined) {
-      return anySortDefault(ex, ey);
-    }
-    // The comparator's result is `ToNumber`ed; `NaN` counts as equal.
-    const n: number = +f(ex, ey);
-    return n !== n ? 0 : n;
-  });
+  anySort(a, f);
   return a;
-}
-
-/** `sort`'s default order: by `ToString`, `undefined` last. */
-function anySortDefault(x: any, y: any): number {
-  if (x === undefined) {
-    return y === undefined ? 0 : 1;
-  }
-  if (y === undefined) {
-    return -1;
-  }
-  const sx = anyString(x, "");
-  const sy = anyString(y, "");
-  return sx < sy ? -1 : sx > sy ? 1 : 0;
 }
 
 export function anyArr_concat<T>(a: T[], args: any[]): any {
