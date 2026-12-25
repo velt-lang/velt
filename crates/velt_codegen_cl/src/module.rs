@@ -5,6 +5,9 @@
 //! A `velt dev` version ([`Naming::Dev`]) declares references and code under different names:
 //! calls and addresses go to a function's trampoline, and only the functions that changed are
 //! translated (dev/).
+//!
+//! Code is translated against names of its own and gets the module's ids when it is defined
+//! (ids.rs), so translating a function needs nothing of the module.
 
 use std::time::{Duration, Instant};
 
@@ -23,6 +26,7 @@ use crate::debug_info::unit::{Described, Unit};
 use crate::debug_info::Types;
 use crate::eh_pads;
 use crate::function::Target;
+use crate::ids::Ids;
 use crate::kept::{into::Giving, out::Names, Code, KeptCode};
 use crate::parallel;
 use crate::statics::{define_static, RelocTargets};
@@ -64,9 +68,6 @@ pub(crate) struct Declarations {
     /// has thread-local storage (tls.rs).
     pub tls: FxHashMap<u64, DataId>,
     pub call_conv: CallConv,
-    /// `velt_eh_try` and what catching needs in the object (eh.rs), with their unwind info.
-    pub eh: Option<crate::eh::EhSymbols>,
-    pub eh_unwind: Vec<FunctionUnwind>,
     /// Calls with an unwind edge are `try_call`s (vir.rs invariant 14): an object for a target
     /// with the Itanium unwinder (eh.rs `catches`). Then `_Unwind_Resume`, which
     /// `velt_eh_resume` calls, if the program has cleanup pads.
@@ -74,6 +75,16 @@ pub(crate) struct Declarations {
     pub unwind_resume: Option<FuncId>,
     /// Calls with an unwind edge are plain calls and a check (Windows x64, eh_pads.rs).
     pub seh_pads: Option<crate::eh_pads::SehPads>,
+}
+
+/// What [`declare_all`] made.
+pub(crate) struct Declared {
+    pub decls: Declarations,
+    /// The ids of the function code this module defines.
+    pub defs: Vec<Option<FuncId>>,
+    /// `velt_eh_try` and what catching needs in the object (eh.rs), with their unwind info.
+    pub eh: Option<crate::eh::EhSymbols>,
+    pub eh_unwind: Vec<FunctionUnwind>,
 }
 
 /// How `build_module` names and links the program's functions.
@@ -128,14 +139,22 @@ pub(crate) fn build_module_cached<M: Module>(
     let start = Instant::now();
     validate_aggregates(program.get())?;
     let more = kept.map_or_else(Vec::new, |k| crate::kept::into::externs(program.get(), k));
-    let (mut decls, defs) = declare_all(module, program.get(), naming, &more)?;
+    let Declared {
+        decls,
+        defs,
+        mut eh,
+        eh_unwind: mut unwind,
+    } = declare_all(module, program.get(), naming, &more)?;
     // What is kept, taken or given, reads the statics to the end.
     let (program, bodies) = program.split(&defs, kept.is_some());
-    let target = Target::of(isa, module);
+    // Code is translated with ids of its own (ids.rs), which `ids` resolves when it is defined.
+    let ids = Ids::new(program, &decls);
+    let named = ids.provisional(program);
+    let target = Target::of(isa, module, &ids);
     // The code that runs before std's start-up check of the CPU (`vir::Function::baseline`):
     // translated and compiled for the baseline CPU, whatever `--cpu` says.
     let base_isa = baseline_isa(isa, program, naming)?;
-    let base_target = base_isa.as_deref().map(|i| Target::of(i, module));
+    let base_target = base_isa.as_deref().map(|i| Target::of(i, module, &ids));
     let target_of = |func: &vir::Function| match (func.baseline, &base_target) {
         (true, Some(base)) => base,
         _ => &target,
@@ -148,8 +167,6 @@ pub(crate) fn build_module_cached<M: Module>(
     let start = Instant::now();
     let mut defining = Duration::ZERO;
     let mut stats = CacheStats::default();
-    let mut unwind = std::mem::take(&mut decls.eh_unwind);
-    let mut eh = decls.eh.clone();
     let seh = crate::eh_seh::applies(module);
     let mut stopper = None;
     let mut described = Unit::of(program);
@@ -161,49 +178,40 @@ pub(crate) fn build_module_cached<M: Module>(
         .collect();
     let with = Compiling {
         program,
-        decls: &decls,
+        decls: &named,
         cache,
         types: &types,
     };
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
-        let (id, func, at) = defined[i];
+        let (_, func, at) = defined[i];
         let body = bodies.take(i);
         let func = body.as_ref().unwrap_or(func);
-        let outcome = {
-            let extent = kept.and_then(|k| k.extent(at));
-            compile_function(target_of(func), &with, id, extent, func, builder_ctx)
-        };
-        if matches!(outcome, Ok(Outcome::NeedsLib(_))) {
-            bodies.put_back(i, body);
-        }
-        outcome
+        let extent = kept.and_then(|k| k.extent(at));
+        let compiled = compile_function(target_of(func), &with, at, extent, func, builder_ctx)?;
+        Ok(Outcome::Compiled(Box::new(compiled)))
     };
-    let mut own_builder_ctx = FunctionBuilderContext::new();
+    // The ids of the C library functions, each declared for the first function that calls it (in
+    // the functions' order, so that they don't depend on the workers).
+    let mut libs: FxHashMap<&str, FuncId> = FxHashMap::default();
     let mut define = |i: usize, outcome: CodegenResult<Outcome>| -> CodegenResult<()> {
         let (id, func, at) = defined[i];
-        let mut outcome = outcome?;
-        // A function calling a C library function the module has not declared: declare it here
-        // (in the functions' order, so its id does not depend on the workers either) and
-        // compile the function again.
-        while let Outcome::NeedsLib(lib) = outcome {
-            if target.lib(lib).is_none() {
-                let ty = lib.ty();
-                let sig = make_signature(decls.call_conv, &[ty, ty], ty)?;
-                let id = module
-                    .declare_function(lib.name(), Linkage::Import, &sig)
-                    .map_err(|e| format!("codegen: declaring `{}`: {e}", lib.name()))?;
-                if let Some(base) = &base_target {
-                    base.add_lib(lib, id, sig.clone());
-                }
-                target.add_lib(lib, id, sig);
-            }
-            outcome = compile(&mut own_builder_ctx, i)?;
-        }
+        let outcome = outcome?;
         let start = Instant::now();
         // The code in the module, with what the object says about it.
         let (size, line);
         let (info, sites, rets, rows) = match outcome {
-            Outcome::Compiled(compiled) => {
+            Outcome::Compiled(mut compiled) => {
+                ids.resolve(id, &mut compiled.code.relocs, |lib| {
+                    if let Some(&id) = libs.get(lib.name()) {
+                        return Ok(id);
+                    }
+                    let sig = lib.signature(decls.call_conv);
+                    let id = module
+                        .declare_function(lib.name(), Linkage::Import, &sig)
+                        .map_err(|e| format!("codegen: declaring `{}`: {e}", lib.name()))?;
+                    libs.insert(lib.name(), id);
+                    Ok(id)
+                })?;
                 size = compiled.code.bytes.len() as u32;
                 line = compiled.start.line;
                 define_code(module, id, &compiled.code, &func.symbol)?;
@@ -216,7 +224,12 @@ pub(crate) fn build_module_cached<M: Module>(
                     );
                 }
                 let c = *compiled;
-                (c.unwind, c.sites, c.seh_rets, c.lines)
+                (
+                    c.unwind.map(|(_, size, u)| (id, size, u)),
+                    c.sites,
+                    c.seh_rets,
+                    c.lines,
+                )
             }
             Outcome::Kept(code) => {
                 let Some(giving) = &mut giving else {
@@ -240,9 +253,6 @@ pub(crate) fn build_module_cached<M: Module>(
                 });
                 let rows = code.lines.clone().filter(|_| !program.files.is_empty());
                 (info, sites.collect(), code.pad_returns.clone(), rows)
-            }
-            Outcome::NeedsLib(_) => {
-                unreachable!("ICE: a function still needs a C library function")
             }
         };
         // Its cleanup pads: an LSDA (and the personality, once).
@@ -313,14 +323,14 @@ pub(crate) fn build_module_cached<M: Module>(
     })
 }
 
-/// Declarations of everything, plus the ids of the function code this module defines. `more`:
+/// Declarations of everything. `more`:
 /// externs beyond the program's, which kept code uses.
 pub(crate) fn declare_all<M: Module>(
     module: &mut M,
     program: &vir::Program,
     naming: &Naming,
     more: &[vir::ExternFn],
-) -> CodegenResult<(Declarations, Vec<Option<FuncId>>)> {
+) -> CodegenResult<Declared> {
     let call_conv = module.isa().default_call_conv();
     let (funcs, defs) = match naming {
         Naming::Program => {
@@ -537,13 +547,16 @@ pub(crate) fn declare_all<M: Module>(
         statics,
         tls,
         call_conv,
-        eh,
-        eh_unwind,
         unwinds: crate::eh::catches(module),
         unwind_resume,
         seh_pads,
     };
-    Ok((decls, defs))
+    Ok(Declared {
+        decls,
+        defs,
+        eh,
+        eh_unwind,
+    })
 }
 
 /// Every function under its symbol, with its VIR linkage (an imported one as an import).

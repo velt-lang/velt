@@ -121,9 +121,6 @@ struct Translator<'a, 'b> {
     module: &'a Target<'a>,
     program: &'a vir::Program,
     decls: &'a Declarations,
-    /// A C library function the module has not declared yet, which the function calls (the
-    /// translation then fails, see `Translation::NeedsLib`).
-    needs: Option<LibFunction>,
     function: &'a vir::Function,
     builder: FunctionBuilder<'b>,
     frontend_config: TargetFrontendConfig,
@@ -174,16 +171,9 @@ struct Shadows {
     pointers: FxHashMap<u32, (ir::StackSlot, ir::StackSlot, i32)>,
 }
 
-/// The outcome of [`translate_function`].
-pub(crate) enum Translation {
-    /// The source locations the instructions carry (Cranelift `SourceLoc` *n* is entry *n*;
-    /// empty without debug info).
-    Done(Vec<SrcLoc>),
-    /// The function calls this C library function, which the module must declare first.
-    NeedsLib(LibFunction),
-}
-
-/// Translate `function` into `func` (whose signature and name are already set).
+/// Translate `function` into `func` (whose signature and name are already set). The source
+/// locations the instructions carry: Cranelift `SourceLoc` *n* is entry *n*; empty without debug
+/// info.
 pub(crate) fn translate_function(
     module: &Target,
     program: &vir::Program,
@@ -191,7 +181,7 @@ pub(crate) fn translate_function(
     function: &vir::Function,
     func: &mut ir::Function,
     builder_ctx: &mut FunctionBuilderContext,
-) -> CodegenResult<Translation> {
+) -> CodegenResult<Vec<SrcLoc>> {
     check_shape(function)?;
     let mut in_memory = memory_locals(function)?;
     let split = fields::split(program, function);
@@ -224,16 +214,9 @@ pub(crate) fn translate_function(
             // the builder's context dirty: the next function on this thread must not see it.
             *builder_ctx = FunctionBuilderContext::new();
         })?;
-        let (demote, srclocs) = match attempt {
-            Ok(done) => done,
-            Err(lib) => {
-                // The builder stopped half-way: its context is not reusable as it is.
-                *builder_ctx = FunctionBuilderContext::new();
-                return Ok(Translation::NeedsLib(lib));
-            }
-        };
+        let (demote, srclocs) = attempt;
         if demote.is_empty() {
-            return Ok(Translation::Done(srclocs));
+            return Ok(srclocs);
         }
         for local in demote {
             single[local as usize] = false;
@@ -248,8 +231,7 @@ pub(crate) fn translate_function(
 type Attempt = (Vec<u32>, Vec<SrcLoc>);
 
 /// One translation attempt; returns the single-assignment locals that must become variables
-/// (then `func` holds a finished but meaningless body), and the source location table; or the
-/// C library function it needs declared.
+/// (then `func` holds a finished but meaningless body), and the source location table.
 #[allow(clippy::too_many_arguments)]
 fn translate_once(
     module: &Target,
@@ -261,7 +243,7 @@ fn translate_once(
     in_memory: &[bool],
     split: &fields::Split,
     single: &[bool],
-) -> CodegenResult<Result<Attempt, LibFunction>> {
+) -> CodegenResult<Attempt> {
     let frontend_config = module.target_config();
     let triple = module.isa().triple();
     let far_addresses = matches!(triple.architecture, Architecture::Aarch64(_))
@@ -283,7 +265,6 @@ fn translate_once(
         module,
         program,
         decls,
-        needs: None,
         function,
         builder,
         frontend_config,
@@ -305,19 +286,13 @@ fn translate_once(
         landings: FxHashMap::default(),
         try_refs: FxHashMap::default(),
     };
-    if let Err(e) = translator.run() {
-        // Not an error of the function: the module declares the function and translates again.
-        if let Some(lib) = translator.needs {
-            return Ok(Err(lib));
-        }
-        return Err(e);
-    }
+    translator.run()?;
     translator.builder.seal_all_blocks();
     translator.builder.finalize();
     let mut demote = translator.demote;
     demote.sort_unstable();
     demote.dedup();
-    Ok(Ok((demote, translator.srclocs)))
+    Ok((demote, translator.srclocs))
 }
 
 fn check_shape(function: &vir::Function) -> CodegenResult<()> {

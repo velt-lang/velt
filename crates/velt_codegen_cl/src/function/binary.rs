@@ -7,6 +7,7 @@ use velt_vir::vir::{BinOp, Operand, Ty};
 
 use super::{LibFunction, Translator};
 use crate::abi::{as_int, scalar_type};
+use crate::ids::Func;
 use crate::CodegenResult;
 
 /// Integer comparison condition for `op`, or `None` if `op` is not a comparison.
@@ -109,7 +110,7 @@ impl Translator<'_, '_> {
             BinOp::Mul => self.builder.ins().fmul(x, y),
             BinOp::Div => self.builder.ins().fdiv(x, y),
             BinOp::Rem => {
-                let fmod = self.fmod_ref(ty)?;
+                let fmod = self.fmod_ref(ty);
                 let call = self.builder.ins().call(fmod, &[x, y]);
                 self.builder.inst_results(call)[0]
             }
@@ -165,21 +166,13 @@ impl Translator<'_, '_> {
         }
     }
 
-    /// `fmod`/`fmodf` from the C library (Cranelift has no float remainder instruction). Workers
-    /// translate functions in parallel against a module they cannot declare into, so a function
-    /// needing one not yet declared stops: the module declares it and translates it again.
-    fn fmod_ref(&mut self, ty: Ty) -> CodegenResult<ir::FuncRef> {
+    /// `fmod`/`fmodf` from the C library (Cranelift has no float remainder instruction).
+    fn fmod_ref(&mut self, ty: Ty) -> ir::FuncRef {
         let lib = if ty == Ty::F32 {
             LibFunction::Fmodf
         } else {
             LibFunction::Fmod
         };
-        match self.module.lib(lib) {
-            Some(id) => Ok(self.func_ref(id)),
-            None => {
-                self.needs = Some(lib);
-                bail!("`{}` is not declared yet", lib.name())
-            }
-        }
+        self.func_ref(Func::Lib(lib).id())
     }
 }

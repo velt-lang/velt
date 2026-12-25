@@ -63,13 +63,6 @@ impl Bodies {
         let slot = self.0.get(i)?;
         slot.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
-
-    /// Give back the body of function `i`, which has to be compiled again.
-    pub(crate) fn put_back(&self, i: usize, body: Option<vir::Function>) {
-        if let Some(slot) = self.0.get(i) {
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = body;
-        }
-    }
 }
 
 /// Take `func` out of its program, leaving what the compilation of other functions and the

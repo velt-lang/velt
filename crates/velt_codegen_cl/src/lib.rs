@@ -50,6 +50,7 @@ mod entry;
 mod externs;
 mod function;
 mod hook_libraries;
+mod ids;
 mod isa;
 mod jit_memory;
 mod kept;

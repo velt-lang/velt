@@ -101,10 +101,12 @@ fn a_refused_call_leaves_the_builder_context_reusable() {
     let isa = crate::isa::make_isa("x86_64-unknown-linux-gnu", None, false, false).unwrap();
     let builder = ObjectBuilder::new(isa.clone(), "velt", default_libcall_names()).unwrap();
     let mut module = ObjectModule::new(builder);
-    let (decls, _) =
+    let declared =
         crate::module::declare_all(&mut module, &program, &crate::module::Naming::Program, &[])
             .unwrap();
-    let target = crate::function::Target::of(&*isa, &module);
+    let ids = crate::ids::Ids::new(&program, &declared.decls);
+    let decls = ids.provisional(&program);
+    let target = crate::function::Target::of(&*isa, &module, &ids);
     let mut builder_ctx = FunctionBuilderContext::new();
     // `f` (refused) first, then `main` on the same context.
     for (i, f) in program.funcs.iter().enumerate() {
@@ -168,10 +170,12 @@ fn apple_arm64_pads_x0_to_x7_besides_a_struct_results_slot() {
     let isa = crate::isa::make_isa("aarch64-apple-darwin", None, false, false).unwrap();
     let builder = ObjectBuilder::new(isa.clone(), "velt", default_libcall_names()).unwrap();
     let mut module = ObjectModule::new(builder);
-    let (decls, _) =
+    let declared =
         crate::module::declare_all(&mut module, &program, &crate::module::Naming::Program, &[])
             .unwrap();
-    let target = crate::function::Target::of(&*isa, &module);
+    let ids = crate::ids::Ids::new(&program, &declared.decls);
+    let decls = ids.provisional(&program);
+    let target = crate::function::Target::of(&*isa, &module, &ids);
     let f = &program.funcs[0];
     let mut func = ir::Function::new();
     func.signature = crate::abi::make_signature(decls.call_conv, &f.params, f.ret).unwrap();
