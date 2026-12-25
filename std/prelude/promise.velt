@@ -157,7 +157,7 @@ function trapUncaught<E>(e: E): never {
 }
 
 // Rejects with `e`.
-async function rethrow<E>(e: E): Promise<void, E> {
+async function rethrow<E>(e: E): Promise<void> throws E {
   throw e;
 }
 
