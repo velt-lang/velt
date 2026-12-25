@@ -1,6 +1,7 @@
 // A request or a response that a function of the program still has after its handler returned (a
 // promise nobody awaited) stays that request's: the connection's next one is not read or answered
 // through it.
+// timing: the pauses only vary what the server finds in a read; each result is awaited
 import { connect, TcpStream } from "velt/net";
 import { channel, Channel } from "velt/sync";
 import { timeout } from "velt/task";
