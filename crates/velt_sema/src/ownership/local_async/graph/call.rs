@@ -17,6 +17,8 @@ impl Walk<'_, '_> {
         loop {
             match &f.kind {
                 E::UnwrapSome(x, _) | E::Cast(x) | E::UnwrapVariant { expr: x, .. } => f = x,
+                // A constant's own local (`Self::local`) is no variable of the program's.
+                E::Local(..) if !self.g.consts.is_empty() => return false,
                 E::Local(l, _) => {
                     let name = &self.f.body.locals[l.0 as usize].name;
                     return crate::defined_accessors::is_accessor_cell(name);
