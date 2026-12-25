@@ -119,7 +119,7 @@ impl Ctx<'_> {
                 Some(v) => self.lit_type(v),
                 None => self.ty.error,
             },
-            ast::TypeExprKind::Object(fields) => self.resolve_object(fields, env),
+            ast::TypeExprKind::Object(fields) => self.resolve_object_place(fields, env),
             ast::TypeExprKind::IndexSig {
                 fields, key, value, ..
             } => self.resolve_index_sig(fields, &key.ty, value, env),
