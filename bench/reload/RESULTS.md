@@ -45,9 +45,9 @@ All three runs on 2026-10-01, compiler commit not recorded:
 `node bench/reload/measure.mjs --velt target/release/velt` (its header says what the programs and
 the edits are): the median time in ms from writing the file until the running program shows the new
 code, and what `velt dev -v` says each phase took. Main e4593ea1c6, release `velt`, Linux x86_64, 4
-vCPUs, nothing else running, `VELT_DEV_WARM=1`; 5 saves each (`large` and `views`: 3) after a first
+vCPUs, nothing else running, `VELT_DEV_WARM=1`; 5 saves each (`large`, `views` and `app`: 3) after a first
 one that isn't counted. The phases left out (interfaces, verify, optimize) are what a row lacks to its
-sum: 6 to 111 ms. "Outside the phases" includes, before a cold build, what the warm front end took
+sum: 6 to 140 ms. "Outside the phases" includes, before a cold build, what the warm front end took
 until it gave up.
 
 | Program (lines) | Edit | Visible | sema | lower | jit | parse | outside the phases | Front end |
@@ -68,9 +68,15 @@ until it gave up.
 | | other length | 3139 | 1377 | 521 | 899 | 51 | 221 | cold |
 | | constant | 2812 | 1272 | 458 | 823 | 47 | 152 | cold |
 | | constant with an array | 3090 | 1387 | 484 | 986 | 47 | 122 | cold |
+| app, 20 packages of components with their own JSX (9,900) | same length | 4685 | 1670 | 1026 | 1491 | 72 | 286 | cold |
+| | other length | 4358 | 1661 | 874 | 1421 | 66 | 218 | cold |
+| | constant | 4199 | 1578 | 858 | 1409 | 62 | 159 | cold |
+| | constant with an array | 4752 | 1772 | 917 | 1661 | 71 | 206 | cold |
 
 - One kind of edit takes the warm front end: the same length, in a function with a name. A
   component is an arrow function given to a call at module level, which never does.
 - A warm save's sema is 22 passes over the whole program and the std code it uses: 211 of 270 ms for
   the 20 lines of `loop`, in one save with `VELT_SEMA_TIMINGS=1`.
-- `views` spends eight times as long in the JIT as `large`, which has more than twice its lines.
+- `views` spends eight times as long in the JIT as `large`, which has more than twice its lines, and
+  `app` more: the fingerprints spell the type of the whole module state, which holds every
+  component. At 100 modules (`--features 100`) that alone is 5.4 s of a save.
