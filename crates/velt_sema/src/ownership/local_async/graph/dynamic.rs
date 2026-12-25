@@ -212,7 +212,6 @@ pub(in crate::ownership::local_async) fn inspects_only(i: crate::hir::Intrinsic)
         Intrinsic::AnyTypeof
             | Intrinsic::AnyTruthy
             | Intrinsic::AnyUnboundMethod
-            | Intrinsic::AnyHasAccessor
             | Intrinsic::AnyStrictEq
             | Intrinsic::AnyLooseEq
             | Intrinsic::AnyHas

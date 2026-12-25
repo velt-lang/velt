@@ -18,8 +18,6 @@
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
 //! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
-//! | 21 | `AnyAccessor` (any_receiver.rs), when `Reflect` passes a receiver |
-//! | 22 | the lengths of the names slot 21 has, an integer (any_receiver.rs) |
 //!
 //! Tables are built per concrete type and memoized, so two values of one type have the same
 //! table: a checked conversion compares one pointer.
@@ -222,7 +220,6 @@ impl Cx<'_> {
             e.push((super::any_reflect::SLOT_REFLECT, f));
         }
         e.extend(self.any_await_entry(ty));
-        e.extend(self.accessor_entry(ty));
         e
     }
 }

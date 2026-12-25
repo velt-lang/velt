@@ -26,8 +26,8 @@ macro_rules! with_outside_hooks {
             this_fn => lang_this_fn, "ThisFn", class, lowered;
             /// The one `ThisFn` of a declared function with a `this: any` parameter (`this_fn_expr.rs`).
             this_fn_of => lang_this_fn_declared, "thisFnOf", sig((move string, &Fn(() -> ThisFn)) -> ThisFn);
-            /// An object literal's method read as a value through `any`: it, its name, its `length`, whether it takes any `this`.
-            literal_method => lang_this_fn_literal_method, "literalMethod", sig((move any, move any, move any, bool) -> any), lowered;
+            /// An object literal's method read as a value through `any`: it, its name, its `length`.
+            literal_method => lang_this_fn_literal_method, "literalMethod", sig((move any, move any, move any) -> any), lowered;
 
             // collections/set.velt: the adapter of `Set<unknown>` (not exported).
             /// The `Set<unknown>` copy of a set an interface adapter passes (`velt_sema` `iface_adapt.rs`).

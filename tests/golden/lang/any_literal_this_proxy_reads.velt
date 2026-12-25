@@ -1,6 +1,8 @@
-// An object literal's method using `this` called through a proxy runs with `this` the proxy, as in
-// Node: its read of `this.n` runs the `get` trap ("get n" before 10). So does a method written as
-// `function (this: any)`.
+// An object literal's method using `this` called through a proxy runs on the object the proxy's
+// `get` trap read it from (#4678): its `this` is of the literal's own type, so its reads of
+// `this.n` go to that object and skip the trap. Node passes the proxy as `this` and runs the trap
+// for `n` as well ("get n" before 10); typed proxies of object literals would (#823). Written as
+// `function (this: any)`, the method gets the proxy as in Node.
 const typed: any = new Proxy(
   {
     n: 5,

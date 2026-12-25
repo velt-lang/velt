@@ -154,7 +154,6 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::AnyTruthy
             | Intrinsic::AnyTag
             | Intrinsic::AnyUnboundMethod
-            | Intrinsic::AnyHasAccessor
             | Intrinsic::AnyToNumber
             | Intrinsic::Identity
             | Intrinsic::ToAny
@@ -178,7 +177,6 @@ fn reads_receiver(i: Intrinsic) -> bool {
     matches!(
         i,
         Intrinsic::AnyGet
-            | Intrinsic::AnyAccessor
             | Intrinsic::AnyIndex
             | Intrinsic::AnyHas
             | Intrinsic::AnyKeys

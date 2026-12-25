@@ -353,13 +353,10 @@ fn hole_records_whenever_an_algorithm_can_run() {
 }
 
 #[test]
-fn accessors_only_where_a_type_has_one() {
-    // `Reflect.get` with a receiver asks for an accessor: no code in a program without any.
-    for name in ["accessorOf", "anyaccessor"] {
-        assert!(!release_ir(READ).contains(name), "`{name}` for `p.a`");
-    }
-    let getter = include_str!("../../../tests/golden/lang/proxy_getter_receiver.velt");
-    assert!(release_ir(getter).contains("anyaccessor"));
+fn getter_reads_only_with_a_brand_getter() {
+    assert!(!release_ir(READ).contains("classGetterValue"));
+    let brand = include_str!("../../../tests/golden/lang/proxy_getter_receiver.velt");
+    assert!(release_ir(brand).contains("classGetterValue"));
 }
 
 #[test]

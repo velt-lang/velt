@@ -162,8 +162,6 @@ impl FnCx<'_, '_> {
             return self.iface_setter_call(obj, m, arg, span);
         }
         self.abstract_in_ctor(&obj, &prop.name, true, prop.span);
-        // On a proxy typed as the class the `set` trap runs, and may throw.
-        self.proxy_field_src(obj.ty, true, span);
         self.method_call_on(obj, &key, &[], args, None, span)
     }
 

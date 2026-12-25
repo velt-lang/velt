@@ -27,8 +27,6 @@ mod held_types;
 mod keyed_stores;
 #[path = "scaling/left_out_fields.rs"]
 mod left_out_fields;
-#[path = "scaling/literal_receivers.rs"]
-mod literal_receivers;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]

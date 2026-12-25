@@ -37,6 +37,7 @@ import { anyTrySet, noteStdUse, share, stdUsed } from "velt/lang/intrinsics";
 import {
   PROXY_DELETE,
   PROXY_GET,
+  PROXY_GET_GETTER,
   PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
   PROXY_HAS,
   PROXY_HAS_OWN,
@@ -132,12 +133,13 @@ export function anyEntriesProxy(o: any): [string, any][] {
 
 /**
  * `o.key` of a class getter `key` on a class instance brand that holds a typed proxy (velt_sema
- * `proxy_getters.rs`): the `get` trap's answer.
+ * `proxy_getters.rs`): the `get` trap's answer, where a trap that forwards the getter with
+ * `Reflect.get(target, key, receiver)` stops (#1732).
  */
 export function brandGetterRead(o: any, key: string): any {
+  noteStdUse("brandGetter");
   if (stdUsed("proxy") && o instanceof Proxy) {
-    const recv: any = o;
-    return o[PROXY_GET](key, recv);
+    return o[PROXY_GET_GETTER](key);
   }
   return o[key];
 }

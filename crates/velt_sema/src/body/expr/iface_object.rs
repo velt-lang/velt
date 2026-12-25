@@ -29,7 +29,6 @@ use crate::defs::ParamSig;
 use crate::hir::{self, DefId, ExprKind as H, ImplDef, PassMode, TyId, TyKind};
 
 /// How a literal property is written.
-#[derive(Clone, Copy)]
 pub(super) enum Written<'e> {
     /// `k: v`, or `{ k }` (`None`).
     Value(Option<&'e ast::Expr>),
@@ -365,9 +364,6 @@ impl FnCx<'_, '_> {
                 }
             }
             this_values.resize(values.len(), takes);
-            let stored = values.last().filter(|_| takes && ok).map(|v| v.1.ty);
-            values.extend(stored.and_then(|t| self.receiver_member(&key.name, w, t)));
-            this_values.resize(values.len(), false);
         }
         // An optional field given only a setter reads as `undefined` (#4000).
         let at = (iface, dyn_ty, n_methods);

@@ -85,20 +85,6 @@ export declare function anyIsList(value: any): bool;
 @intrinsic
 export declare function anyRecordSymbols<V>(value: any, like: Record<string, V>): bool;
 
-/**
- * May the property `key` of `value` be a getter (`setter`: a setter) of the program's? Whether it is
- * for a string, for any other key whether the type of `value` has accessors.
- */
-@intrinsic
-export declare function anyHasAccessor(value: any, key: any, setter: bool): bool;
-
-/**
- * The getter (`setter`: the setter) of the string `key` of `value`, as a function that takes its
- * `this` first; `undefined` where the property has none, `null` for one that doesn't use `this`.
- */
-@intrinsic
-export declare function anyAccessor(value: any, key: any, setter: bool): any;
-
 /** The target of the `Proxy` `value` holds, else `value` itself. */
 @intrinsic
 export declare function anyProxyTarget(value: any): any;

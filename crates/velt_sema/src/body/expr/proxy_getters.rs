@@ -5,8 +5,9 @@
 //! `obj.twice` gives. So in a program that makes proxies, `obj.twice` on such a brand is
 //! `IsTypedProxy(obj) ? brandGetterRead(obj, "twice") as T : obj.<twice getter>()`: a plain
 //! instance calls its getter as before, and a proxy answers through its trap, checked as the
-//! getter's type. A trap that forwards the getter with `Reflect.get(target, key, receiver)` runs
-//! it with `this` the proxy, and one that forwards without the receiver on the target, as in Node.
+//! getter's type. A trap that forwards the getter with `Reflect.get(target, key, receiver)`
+//! stops there with a `TypeError` (#1732: Node runs it with `this` the proxy). Typed proxies
+//! without a brand keep their getter calls as they were.
 
 use velt_common::Span;
 use velt_syntax::ast;

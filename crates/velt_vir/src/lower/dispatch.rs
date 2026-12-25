@@ -170,24 +170,6 @@ impl FnLower<'_, '_> {
         let rv = self.hold_receiver(rv, args);
         let on = self.spawned_on(&rv, cls, transfer);
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(rv));
-        if self.cx.proxiable(cls) && !transfer {
-            if let Some(name) = self.accessor_name(method, args.len()) {
-                let ret = self.sub(ty);
-                let at = (obj.clone(), cls, slot);
-                return match args.get(1) {
-                    // (A vtable's code borrows what it is given.)
-                    Some(v) => {
-                        let value = (&*name, v, PassMode::Borrow);
-                        self.proxy_setter_write(&obj, value, |lw, value| {
-                            lw.accessor_entry_call(at, value, (ret, throws))
-                        })
-                    }
-                    None => self.proxy_getter_read(&obj, (&name, ret), |lw| {
-                        lw.accessor_entry_call(at, vec![], (ret, throws))
-                    }),
-                };
-            }
-        }
         let entry = match self.cx.proxiable(cls) {
             true => {
                 let member = self.slot_method_name(cls, slot);
