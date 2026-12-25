@@ -205,7 +205,7 @@ impl FnCx<'_, '_> {
             true => crate::body::expr::CastTest::Truthy,
             false => crate::body::expr::CastTest::AsIs,
         };
-        let test = crate::body::expr::is_cast_member(inner).then_some((inner.span, test));
+        let test = self.is_cast_member(inner).then_some((inner.span, test));
         let outer = std::mem::replace(&mut self.cast_member_test, test);
         let tested = (exp == Some(self.cx.ty.bool_)).then_some(inner.span);
         let outer_test = std::mem::replace(&mut self.test_span, tested);
