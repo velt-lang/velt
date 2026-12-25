@@ -1,6 +1,7 @@
 // check: no leaks
 // A function wrapped for a call is given back after it, also where the call is its variable's last
-// use, in a branch, a loop, before a `throw`, or where it was never in a variable (#6778).
+// use, or it is lent more than once, in a branch, a loop, before a `throw`, or where it was never in
+// a variable (#6778).
 class Sender {
   sent = 0;
 
@@ -31,6 +32,17 @@ function lastUse(count: number): number {
     const base = [i];
     const look = (id: number) => id + base[0];
     sum += sender.update(look);
+  }
+  return sum;
+}
+
+function lentTwice(count: number): number {
+  let sum = 0;
+  for (let i = 1; i <= count; i++) {
+    const base = [i];
+    const look = (id: number) => id + base[0];
+    sum += sender.update(look);
+    sum += sender.update(look) + sender.update(look);
   }
   return sum;
 }
@@ -84,7 +96,14 @@ function beforeThrow(count: number): number {
   return caught;
 }
 
-console.log(lastUse(100), inBranch(100), others(100), given(add(5)), beforeThrow(100));
+console.log(
+  lastUse(100),
+  lentTwice(100),
+  inBranch(100),
+  others(100),
+  given(add(5)),
+  beforeThrow(100),
+);
 
 // A caller whose function throws.
 let caught = 0;

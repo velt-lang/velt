@@ -108,7 +108,11 @@ const strict: Test = (id) => {
   }
   return true;
 };
-for (const run of [() => ask(strict, 3), () => passOn(strict, 2), () => askAfter(strict, () => {})]) {
+for (const run of [
+  () => ask(strict, 3),
+  () => passOn(strict, 2),
+  () => askAfter(strict, () => {}),
+]) {
   try {
     console.log(run());
   } catch (e) {
