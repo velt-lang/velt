@@ -53,7 +53,7 @@ impl Ctx<'_> {
     ) -> Vec<TyId> {
         let mut out = vec![];
         for &(from, to) in pairs {
-            let fits = (self.view_fits(from, to, Some(&mut *known))).unwrap_or_default();
+            let fits = (self.view_fits(from, to, (&mut *known, true))).unwrap_or_default();
             let missing: Vec<&str> = (fits.iter().filter(|f| matches!(f.2, Fit::Missing)))
                 .map(|f| f.0.as_str())
                 .collect();
