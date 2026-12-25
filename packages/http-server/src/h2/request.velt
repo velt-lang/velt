@@ -4,6 +4,7 @@
 // no `host` field came), the body as DATA frames arrive, giving their window back as it reads.
 
 import { IoError } from "velt/io";
+import { clientGone } from "velt/net/http";
 import { BodyTooLarge } from "../errors";
 import { HttpRequest } from "../request";
 import { H2Connection } from "./connection";
@@ -176,11 +177,11 @@ export class H2Request extends HttpRequest {
         return null;
       }
       if (s.late) {
-        throw new IoError("ETIMEDOUT", "the request body did not arrive in time");
+        throw clientGone("ETIMEDOUT", "the request body did not arrive in time");
       }
       if (s.reset) {
         this.cut = true;
-        throw new IoError("ECONNRESET", "the client reset the stream before the end of its body");
+        throw clientGone("ECONNRESET", "the client reset the stream before the end of its body");
       }
       this.sendContinue();
       await s.waitForWake();

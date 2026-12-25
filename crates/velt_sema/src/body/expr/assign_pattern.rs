@@ -17,6 +17,15 @@
 //! assignment has no value: used as one, it is an error (`value_use_message`). A hole
 //! (`[a, , b] = xs`) is an element the pattern skips.
 //!
+//! A write to a field or an element may change what the pattern reads after it
+//! (`({ a: o.b, b: o.a } = o)`, `[xs[1], xs[0]] = xs`). There each part of the value is read when
+//! its turn comes, from a hidden variable that holds the value, by a declaration of its own where it
+//! has a default or a pattern (`({ a: o.b, b: o.a = 0 } = o)`, `assign_in_turn`):
+//!
+//! ```text
+//! { const <d> = o; o.b = <d>.a; const { b: <d1> = undefined } = <d>; o.a = #undefined_or(<d1>, 0); }
+//! ```
+//!
 //! `{ a = 1 }` (TypeScript's shorthand property initializer) parses as `a: a = 1` with the
 //! assignment starting at the key; outside an assignment pattern it is an error (TS1312).
 
@@ -45,7 +54,89 @@ pub(super) fn cover_init(p: &ast::ObjectProp) -> Option<(&ast::Ident, &ast::Expr
     }
 }
 
+/// Can a place `t` writes be one that `t` reads after it? In JavaScript each part of the value is
+/// read when its turn comes, so in `({ a: o.b, b: o.a } = o)` the second read sees the first
+/// write. A write to a variable changes no object, one to a field or an element may.
+fn reads_after_write(t: &ast::Expr) -> bool {
+    let mut places = vec![];
+    if !writes_objects(t, &mut places) {
+        return false;
+    }
+    places.pop();
+    places.contains(&true)
+}
+
+/// Adds to `out`, for each place `t` writes in order, whether it is a field or an element. False
+/// for a target with a part that is no place.
+fn writes_objects(t: &ast::Expr, out: &mut Vec<bool>) -> bool {
+    use ast::ExprKind as E;
+    match &t.kind {
+        E::Paren(x) | E::Spread(x) => return writes_objects(x, out),
+        E::Assign {
+            op: None, target, ..
+        } => return writes_objects(target, out),
+        E::Ident(_) => out.push(false),
+        E::Member { .. } | E::Index { .. } => out.push(true),
+        E::Array(items) => return items.iter().all(|x| is_hole(x) || writes_objects(x, out)),
+        E::Object(props) => {
+            return props.iter().all(|p| match p {
+                ast::ObjectProp::KeyValue(_, v) => writes_objects(v, out),
+                ast::ObjectProp::Shorthand(_) => {
+                    out.push(false);
+                    true
+                }
+                ast::ObjectProp::Spread(r) => match computed_key(r) {
+                    Some((_, v)) => writes_objects(v, out),
+                    None => writes_objects(r, out),
+                },
+                _ => false,
+            });
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The value of element `i` or property `key` of the literal `value`, when it is one that
+/// names it.
+fn literal_part<'e>(value: Option<&'e ast::Expr>, at: Part) -> Option<&'e ast::Expr> {
+    match (&without_parens(value?).kind, at) {
+        (ast::ExprKind::Array(xs), Part::Element(i)) => {
+            let before = xs.get(..=i)?;
+            let spread = |x: &ast::Expr| matches!(x.kind, ast::ExprKind::Spread(_));
+            (!before.iter().any(spread)).then(|| &before[i])
+        }
+        (ast::ExprKind::Object(ps), Part::Property(key)) => ps.iter().rev().find_map(|p| match p {
+            ast::ObjectProp::KeyValue(k, v) if k.name == key => Some(v),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
+/// Which part of a value (`literal_part`).
+enum Part<'a> {
+    Element(usize),
+    Property(&'a str),
+}
+
+/// Is `value` an array or object literal, a new value no place of the target is part of?
+fn is_literal(value: &ast::Expr) -> bool {
+    matches!(
+        without_parens(value).kind,
+        ast::ExprKind::Array(_) | ast::ExprKind::NumArray(_) | ast::ExprKind::Object(_)
+    )
+}
+
+fn without_parens(mut e: &ast::Expr) -> &ast::Expr {
+    while let ast::ExprKind::Paren(x) = &e.kind {
+        e = x;
+    }
+    e
+}
+
 /// One place a destructuring assignment writes, in order (module docs).
+#[derive(Clone)]
 struct Step {
     /// The hidden variable holding the value for the place.
     name: String,
@@ -91,16 +182,39 @@ impl Split {
         }
     }
 
-    /// The pattern for target `t`, or `None` for a target no pattern can express.
-    fn pattern(&mut self, t: &ast::Expr) -> Option<ast::Pattern> {
+    /// The pattern for a target `t` inside another: one that may read what it, or a place before
+    /// it, wrote is taken apart when its turn comes, like one with a default. `value` is what it is given, when a
+    /// literal shows it.
+    fn nested(&mut self, t: &ast::Expr, value: Option<&ast::Expr>) -> Option<ast::Pattern> {
+        let t = without_parens(t);
+        let pattern = matches!(
+            t.kind,
+            ast::ExprKind::Array(_) | ast::ExprKind::NumArray(_) | ast::ExprKind::Object(_)
+        );
+        if pattern && !value.is_some_and(is_literal) {
+            let wrote = |s: &Step| {
+                let mut places = vec![];
+                writes_objects(&s.place, &mut places);
+                places.contains(&true)
+            };
+            if reads_after_write(t) || self.steps.iter().any(wrote) {
+                return Some(self.hidden(t, None));
+            }
+        }
+        self.pattern(t, value)
+    }
+
+    /// The pattern for target `t`, or `None` for a target no pattern can express. `value` as in
+    /// `nested`.
+    fn pattern(&mut self, t: &ast::Expr, value: Option<&ast::Expr>) -> Option<ast::Pattern> {
         use ast::ExprKind as E;
         let kind = match &t.kind {
-            E::Paren(inner) => return self.pattern(inner),
+            E::Paren(inner) => return self.pattern(inner, value),
             E::Ident(_) | E::Member { .. } | E::Index { .. } => return Some(self.hidden(t, None)),
             E::Assign {
                 op: None,
                 target,
-                value,
+                value: default,
             } => {
                 let mut inner = &**target;
                 while let E::Paren(x) = &inner.kind {
@@ -112,7 +226,7 @@ impl Split {
                     | E::Index { .. }
                     | E::Array(_)
                     | E::NumArray(_)
-                    | E::Object(_) => Some(self.hidden(inner, Some(value))),
+                    | E::Object(_) => Some(self.hidden(inner, Some(default))),
                     _ => None,
                 };
             }
@@ -127,7 +241,7 @@ impl Split {
                         _ if is_hole(x) => {
                             elems.push(pattern_of(ast::PatternKind::Wildcard, x.span))
                         }
-                        _ => elems.push(self.pattern(x)?),
+                        _ => elems.push(self.nested(x, literal_part(value, Part::Element(i)))?),
                     }
                 }
                 ast::PatternKind::Array { elems, rest }
@@ -138,12 +252,13 @@ impl Split {
                 for (i, p) in props.iter().enumerate() {
                     match p {
                         _ if cover_init(p).is_some() => {
-                            let (k, value) = cover_init(p)?;
+                            let (k, default) = cover_init(p)?;
                             let place = expr_of(E::Ident(k.clone()), k.span);
-                            fields.push((k.clone(), self.hidden(&place, Some(value))));
+                            fields.push((k.clone(), self.hidden(&place, Some(default))));
                         }
                         ast::ObjectProp::KeyValue(k, v) => {
-                            fields.push((k.clone(), self.pattern(v)?))
+                            let part = literal_part(value, Part::Property(&k.name));
+                            fields.push((k.clone(), self.nested(v, part)?))
                         }
                         ast::ObjectProp::Shorthand(k) => {
                             let place = expr_of(E::Ident(k.clone()), k.span);
@@ -165,7 +280,7 @@ impl Split {
                                     ident(velt_syntax::REPORTED_KEY, k.span)
                                 }
                             };
-                            fields.push((key, self.pattern(v)?));
+                            fields.push((key, self.nested(v, None)?));
                         }
                         ast::ObjectProp::Spread(r) if i + 1 == props.len() => {
                             rest = Some(self.rest(r)?);
@@ -182,7 +297,7 @@ impl Split {
 
     /// `...r`: a hidden rest variable, assigned to `r` afterwards.
     fn rest(&mut self, r: &ast::Expr) -> Option<ast::Ident> {
-        let p = self.pattern(r)?;
+        let p = self.pattern(r, None)?;
         match p.kind {
             ast::PatternKind::Ident(id) => Some(id),
             _ => None,
@@ -246,6 +361,125 @@ fn expr_of(kind: ast::ExprKind, span: Span) -> ast::Expr {
     }
 }
 
+/// `place = value;`.
+fn assign_stmt(place: &ast::Expr, value: ast::Expr) -> ast::Stmt {
+    let at = place.span;
+    let assign = ast::ExprKind::Assign {
+        op: None,
+        target: Box::new(place.clone()),
+        value: Box::new(value),
+    };
+    ast::Stmt {
+        kind: ast::StmtKind::Expr(expr_of(assign, at)),
+        span: at,
+    }
+}
+
+/// `const pattern = value`.
+fn const_decl(pattern: ast::Pattern, value: ast::Expr, span: Span) -> ast::Stmt {
+    ast::Stmt {
+        kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::VarKind::Const,
+            pattern,
+            ty: None,
+            init: Some(value),
+            span,
+            c_const: false,
+            c_global: None,
+        }),
+        span,
+    }
+}
+
+/// `pattern` as one pattern for each part it reads, in order; the rest's last. One of an element
+/// without a default comes with its index, which is read alone. An array pattern is left whole
+/// unless `indexed`.
+fn in_turn(pattern: ast::Pattern, indexed: bool) -> Vec<(ast::Pattern, Option<usize>)> {
+    use ast::PatternKind as P;
+    let span = pattern.span;
+    let hole = |at: Span| pattern_of(P::Wildcard, at);
+    let mut out = vec![];
+    match pattern.kind {
+        P::Object { fields, rest } => {
+            let named = fields.iter().map(|(k, p)| (k.clone(), hole(p.span)));
+            let all: Vec<_> = named.collect();
+            for field in fields {
+                let kind = P::Object {
+                    fields: vec![field],
+                    rest: None,
+                };
+                out.push((pattern_of(kind, span), None));
+            }
+            if rest.is_some() {
+                out.push((pattern_of(P::Object { fields: all, rest }, span), None));
+            }
+        }
+        P::Array { elems, rest } if indexed => {
+            let holes: Vec<_> = elems.iter().map(|p| hole(p.span)).collect();
+            for (i, p) in elems.into_iter().enumerate() {
+                match p.kind {
+                    P::Wildcard => {}
+                    P::Default { .. } => {
+                        let mut elems = holes[..i].to_vec();
+                        elems.push(p);
+                        out.push((pattern_of(P::Array { elems, rest: None }, span), None));
+                    }
+                    _ => out.push((p, Some(i))),
+                }
+            }
+            if rest.is_some() {
+                out.push((pattern_of(P::Array { elems: holes, rest }, span), None));
+            }
+        }
+        kind => out.push((pattern_of(kind, span), None)),
+    }
+    out
+}
+
+/// `source[i]`.
+fn element_of(source: ast::Expr, i: usize) -> ast::Expr {
+    let span = source.span;
+    let index = ast::Lit::Int {
+        value: i as _,
+        suffix: None,
+    };
+    let kind = ast::ExprKind::Index {
+        object: Box::new(source),
+        index: Box::new(expr_of(ast::ExprKind::Lit(index), span)),
+        optional: false,
+        more: vec![],
+    };
+    expr_of(kind, span)
+}
+
+/// `source.key`, for a key that is a name.
+fn member_of(source: &ast::Expr, key: &ast::Ident) -> Option<ast::Expr> {
+    let named = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    if !key.name.chars().all(named) || key.name.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let kind = ast::ExprKind::Member {
+        object: Box::new(source.clone()),
+        prop: key.clone(),
+        optional: false,
+    };
+    Some(expr_of(kind, source.span))
+}
+
+/// The variables `p` declares.
+fn pattern_names(p: &ast::Pattern) -> Vec<&str> {
+    use ast::PatternKind as P;
+    let (parts, rest): (Vec<&ast::Pattern>, _) = match &p.kind {
+        P::Ident(id) => return vec![&id.name],
+        P::Wildcard => return vec![],
+        P::Object { fields, rest } => (fields.iter().map(|(_, p)| p).collect(), rest),
+        P::Array { elems, rest } => (elems.iter().collect(), rest),
+        P::Default { pattern, .. } => return pattern_names(pattern),
+    };
+    let names = parts.into_iter().flat_map(pattern_names);
+    names.chain(rest.iter().map(|r| &*r.name)).collect()
+}
+
 impl FnCx<'_, '_> {
     /// `target = value` with an array or object literal as the target (module docs); `None`
     /// for any other target.
@@ -273,7 +507,7 @@ impl FnCx<'_, '_> {
             at: span.lo,
             bad_keys: vec![],
         };
-        let pattern = match split.pattern(inner) {
+        let pattern = match split.pattern(inner, Some(value)) {
             Some(p) => p,
             None => {
                 self.cx.error(
@@ -290,31 +524,104 @@ impl FnCx<'_, '_> {
                 *k,
             );
         }
-        let decl = ast::Stmt {
-            kind: ast::StmtKind::Var(ast::VarDecl {
-                kind: ast::VarKind::Const,
-                pattern,
-                ty: None,
-                init: Some(value.clone()),
-                span,
-                c_const: false,
-                c_global: None,
-            }),
-            span,
-        };
         let mut out = vec![];
         self.push_scope();
+        if !is_literal(value) && reads_after_write(inner) {
+            self.assign_in_turn(pattern, &split, value, span, &mut out);
+        } else {
+            self.assign_steps(pattern, value.clone(), &split.steps, span, &mut out);
+        }
+        self.pop_scope();
+        let block = hir::Block {
+            stmts: out,
+            value: None,
+            span,
+        };
+        Some(self.mk(H::Block(block), self.cx.ty.unit, span))
+    }
+
+    /// `pattern = value` with each part of the value read when its turn comes (module docs). An
+    /// array pattern takes only an array or a tuple apart so: what else can be iterated is read
+    /// by one iterator.
+    fn assign_in_turn(
+        &mut self,
+        pattern: ast::Pattern,
+        split: &Split,
+        value: &ast::Expr,
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        let name = format!("<destructured {}>", split.at);
+        let whole = pattern_of(
+            ast::PatternKind::Ident(ident(&name, value.span)),
+            value.span,
+        );
+        self.stmt(&const_decl(whole, value.clone(), span), out);
+        let source = expr_of(ast::ExprKind::Ident(ident(&name, value.span)), value.span);
+        let of = self.lookup_local(&name, value.span);
+        let of = of.map(|l| self.f.locals[l.0 as usize].ty);
+        let indexed = of.is_some_and(|t| {
+            self.cx.ty.array_elem(t).is_some()
+                || matches!(self.cx.ty.kind(t), hir::TyKind::Tuple(_))
+        });
+        let object = of.is_some_and(|t| self.object_members(t).is_some());
+        for (one, index) in in_turn(pattern, indexed) {
+            let part = match index {
+                Some(i) => element_of(source.clone(), i),
+                None => source.clone(),
+            };
+            let names = pattern_names(&one);
+            let steps = split.steps.iter().filter(|s| names.contains(&&*s.name));
+            let steps: Vec<Step> = steps.cloned().collect();
+            // One place given one part as it is: no variable between them.
+            if let [Step {
+                place,
+                default: None,
+                ..
+            }] = steps.as_slice()
+            {
+                let read = match &one.kind {
+                    ast::PatternKind::Ident(_) if index.is_some() => Some(part.clone()),
+                    ast::PatternKind::Object { fields, rest: None } if object => {
+                        match fields.as_slice() {
+                            [(k, p)] if matches!(p.kind, ast::PatternKind::Ident(_)) => {
+                                member_of(&source, k)
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(read) = read {
+                    self.stmt(&assign_stmt(place, read), out);
+                    continue;
+                }
+            }
+            self.assign_steps(one, part, &steps, span, out);
+        }
+    }
+
+    /// Declares the hidden variables of `pattern` from `value` and assigns the places of `steps`,
+    /// which they are for, in order (module docs).
+    fn assign_steps(
+        &mut self,
+        pattern: ast::Pattern,
+        value: ast::Expr,
+        steps: &[Step],
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) {
         // A pattern taking a generator held as `any` apart assigns each place in its turn
         // (`any_take.rs`), leaving its hidden variable undeclared, so it is skipped below.
-        for s in &split.steps {
+        for s in steps {
             let place = (s.place.clone(), s.default.clone());
             self.f.any_places.insert(s.name.clone(), place);
         }
-        self.stmt(&decl, &mut out);
-        for s in &split.steps {
+        self.stmt(&const_decl(pattern, value, span), out);
+        for s in steps {
             self.f.any_places.remove(&s.name);
         }
-        for step in &split.steps {
+        for step in steps {
             // The pattern did not take the value apart (reported): nothing to assign.
             if !self.declares_here(&step.name) {
                 continue;
@@ -343,24 +650,8 @@ impl FnCx<'_, '_> {
                     at,
                 );
             }
-            let assign = ast::ExprKind::Assign {
-                op: None,
-                target: Box::new(step.place.clone()),
-                value: Box::new(read),
-            };
-            let s = ast::Stmt {
-                kind: ast::StmtKind::Expr(expr_of(assign, at)),
-                span: at,
-            };
-            self.stmt(&s, &mut out);
+            self.stmt(&assign_stmt(&step.place, read), out);
         }
-        self.pop_scope();
-        let block = hir::Block {
-            stmts: out,
-            value: None,
-            span,
-        };
-        Some(self.mk(H::Block(block), self.cx.ty.unit, span))
     }
 
     /// `{ a = 1 }` outside an assignment pattern (module docs): TypeScript's TS1312. The

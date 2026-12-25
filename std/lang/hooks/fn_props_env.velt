@@ -52,6 +52,9 @@ declare c("c") function getenv$fnprops(name: readonly u8[]): Ptr<u8> | null;
 /** An environment holding nothing: its count, then the three header words. */
 const EMPTY_BLOCK: usize = 32;
 
+/** An identity's block: an environment holding nothing, then the word `isOwned` reads. */
+const IDENTITY_BLOCK: usize = 40;
+
 /** Word `i` of environment `env`'s header (drop, clone, transfer), 8 bytes each. */
 function word(env: usize, i: usize): u64 {
   return ld64(env + 8 * i);
@@ -64,6 +67,19 @@ function setWord(env: usize, i: usize, w: u64): void {
 /** Whether `env` is a declared function's identity: its clone entry says so, and never changes. */
 export function isIdentity(env: usize): bool {
   return word(env, 1) === (fnAddress(identityClone) as u64);
+}
+
+/**
+ * Whether identity `env` is a worker's of a function whose properties are the app's
+ * (fn_props_late.velt).
+ */
+export function isOwned(env: usize): bool {
+  return word(env, 3) !== 0;
+}
+
+/** Makes it one. */
+export function setOwned(env: usize): void {
+  setWord(env, 3, 1);
 }
 
 /** Whether `env` may have properties: an identity, or an environment `adopt` took. */
@@ -212,9 +228,10 @@ function transferWithProps(env: usize): usize {
 
 /** A new identity environment: an environment holding nothing whose entries change no count. */
 export function identityEnv(): usize {
-  const p = rawAlloc(EMPTY_BLOCK);
+  const p = rawAlloc(IDENTITY_BLOCK);
   st64(p, 1);
   const env = p + 8;
+  setWord(env, 3, 0);
   setWord(env, 0, (fnAddress(identityDrop) as u64));
   setWord(env, 1, (fnAddress(identityClone) as u64));
   setWord(env, 2, (fnAddress(identityTransfer) as u64));
@@ -340,7 +357,7 @@ export function releaseIdentities(field: usize, props: usize): void {
     }
     // SAFETY: an identity's block, which nothing uses any more.
     unsafe {
-      rawFree(rcWord(env), EMPTY_BLOCK);
+      rawFree(rcWord(env), IDENTITY_BLOCK);
     }
   }
 }
