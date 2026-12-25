@@ -17,9 +17,7 @@ import {
   ZEROS,
   originalItem,
   originalLength,
-  originalZero,
   writeBack,
-  writeItem,
   writeLength,
   writeOther,
   writeZero,
@@ -423,13 +421,19 @@ export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize) {
     return writeOther(t, k, now);
   }
   if (typeof now === "number" && (now as number) === 0) {
-    const was = originalZero(t, k);
-    if (was !== undefined) {
-      const held: any = was as T;
-      return writeZero(t, k, now, held);
+    if (k < (t.length as number)) {
+      const was: any = t[k];
+      if (was === 0) {
+        const held: any = was as T;
+        if (Object.is(now, held)) {
+          return;
+        }
+      }
     }
   }
-  writeItem(t, k, now);
+  // Here and not a call: a write by index of an element that owns nothing is a hot path (7 to 10 %
+  // of its time).
+  t[k] = now;
 }
 
 /**

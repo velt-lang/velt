@@ -67,21 +67,3 @@ export function writeOther(target: any, k: number, now: any) {
   }
   target[k] = now;
 }
-
-/** The original's element `k` if it has one that is a zero, else `undefined`. */
-@noInline
-export function originalZero(target: any, k: number): any {
-  if (k < (target.length as number)) {
-    const was: any = target[k];
-    if (was === 0) {
-      return was;
-    }
-  }
-  return undefined;
-}
-
-/** Element `k` of the original set to `now`. */
-@noInline
-export function writeItem(target: any, k: number, now: any) {
-  target[k] = now;
-}
