@@ -125,6 +125,14 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             None => return Err(def),
         }
     }
+    // Defaults that one of them was the first to use are checked by the cold check.
+    for (def, r) in &records {
+        let own =
+            |i: usize| !(r.segments.iter()).any(|(a, b)| (a.once_done..b.once_done).contains(&i));
+        if (r.start.once_done..r.end.once_done).any(own) {
+            return Err(*def);
+        }
+    }
     // What the generated-code demand walked of the bodies (`generated::demand::Walked`) holds
     // these bodies' calls as they were: walked again.
     cx.gen.binding.walked = Default::default();
