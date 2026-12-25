@@ -1,0 +1,4 @@
+exit 1
+n4.velt:2:20: error: the function passed to `read` may use module state: it calls a function value
+  = note: `read` blocks the thread while it waits for the lock, so module-level `let`s and kept constants cannot be used under it: two tasks could wait for each other
+  = note: read what you need before `read` and pass it in, and store what it returns after

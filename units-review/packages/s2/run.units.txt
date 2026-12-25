@@ -1,0 +1,3 @@
+exit 1
+p1 1
+Uncaught RangeError: trap at main.velt:1:169

@@ -1,0 +1,6 @@
+exit 1
+main.velt:2:13: error: the error type here is not known yet: it is nothing, found through a recursive call
+  = note: add a `throws` clause to the functions in the recursion (`function f(): T throws E`)
+
+main.velt:3:19: error: the error type here is not known yet: it is nothing, found through a recursive call
+  = note: add a `throws` clause to the functions in the recursion (`function f(): T throws E`)

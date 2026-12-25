@@ -1,0 +1,4 @@
+exit 0
+P3 . err b3 .
+2
+TypeError: c

@@ -1,0 +1,4 @@
+const m = new Mutex([3, 1]);
+const cbs: ((n: number) => number)[] = [(n) => n];
+m.with((x) => { x.push(cbs[0](1)); });
+if (Date.now() < 0) await fetch("http://localhost:1/");

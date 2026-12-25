@@ -1,0 +1,4 @@
+exit 1
+n1.velt:1:25: error: the function passed to `with` may use module state: it calls a function value
+  = note: `with` blocks the thread while it waits for the lock, so module-level `let`s and kept constants cannot be used under it: two tasks could wait for each other
+  = note: read what you need before `with` and pass it in, and store what it returns after

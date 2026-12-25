@@ -1,0 +1,1 @@
+export async function later<T>(f: () => Promise<T>): Promise<T> { return await f(); }

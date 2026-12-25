@@ -1,0 +1,8 @@
+exit 1
+main.velt:3:25: error: mismatched types
+  = note: expected () => Promise<f64>, found () => Promise<f64, URIError>
+  = note: they differ in what a function in them throws: the `() => Promise<f64, URIError>` found throws `URIError`, the one expected throws nothing (a function type written without `throws` throws what is stored into it)
+
+main.velt:4:19: error: mismatched types
+  = note: expected () => Promise<f64>, found () => Promise<f64, URIError>
+  = note: they differ in what a function in them throws: the `() => Promise<f64, URIError>` found throws `URIError`, the one expected throws nothing (a function type written without `throws` throws what is stored into it)

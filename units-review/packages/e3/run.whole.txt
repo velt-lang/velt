@@ -1,0 +1,7 @@
+exit 0
+1 2 ok1 caught RangeError: step 2
+w a
+sent sink TypeError: w
+[tt] [5] a1 q
+EvalError: held 4
+each trueRangeError: e done

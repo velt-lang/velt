@@ -1,0 +1,1 @@
+export class Plugin { get l(): string { return "P"; } show(): string { return this.l; } }

@@ -1,0 +1,5 @@
+exit 0
+p1 1
+lib RangeError: trap
+app RangeError: trap
+true

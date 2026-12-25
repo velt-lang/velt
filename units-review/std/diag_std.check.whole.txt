@@ -1,0 +1,39 @@
+exit 1
+diag_std.velt:1:302: error: cannot convert to or from JSON: `() => void` has no JSON form
+  = note: JSON supports numbers, boolean, string, literal types, enums, arrays, tuples, `T | null`, `Map<string, T>`, structs, classes and object literals of those, and `JsonValue`
+
+diag_std.velt:1:42: error: mismatched types
+  = note: expected string, found f64
+
+diag_std.velt:1:94: error: mismatched types
+  = note: expected string, found f64
+
+diag_std.velt:1:129: error: mismatched types
+  = note: expected string[], found f64[]
+
+diag_std.velt:1:146: error: mismatched types
+  = note: expected () => Promise<void>, found string
+
+diag_std.velt:1:228: error: no field `foo` on type `string`
+
+diag_std.velt:1:248: error: `Object.entries` needs an object, found `f64`
+  = note: they take an object, a class or struct instance or a `Record`; a `Map` has `m.values()` and `m.entries()`
+
+diag_std.velt:1:337: error: mismatched types
+  = note: expected string | Request | URL, found f64
+
+diag_std.velt:1:351: error: mismatched types
+  = note: expected string, found f64
+
+diag_std.velt:1:366: error: mismatched types
+  = note: expected f64, found string
+
+diag_std.velt:1:379: error: mismatched types
+  = note: expected i64, found string
+
+diag_std.velt:1:398: error: mismatched types
+  = note: expected f64, found string
+
+diag_std.velt:1:179: error: the function passed to `with` may use module state: it calls a function value
+  = note: `with` blocks the thread while it waits for the lock, so module-level `let`s and kept constants cannot be used under it: two tasks could wait for each other
+  = note: read what you need before `with` and pass it in, and store what it returns after
