@@ -153,6 +153,7 @@ impl Ctx<'_> {
     /// or its promise type (`promise_sites`).
     pub(crate) fn site_in(&self, range: Span, t: TyId) -> Option<Span> {
         let t = self.site_core(t);
+        let t = self.promise_member(t).unwrap_or(t);
         if !matches!(self.ty.kind(t), TyKind::FnPtr { .. }) && !self.takes_rejections(t) {
             return None;
         }
@@ -174,6 +175,22 @@ impl Ctx<'_> {
                 (self.site_in(body, t)).or_else(|| self.promise_site_in(body, t))
             }
             _ => best,
+        }
+    }
+
+    /// The one promise (or generator) among the members of the written union `t` (`T |
+    /// Promise<T>`), as [`Ctx::promise_part`] has it: what is stored into such a place rejects
+    /// there.
+    fn promise_member(&self, t: TyId) -> Option<TyId> {
+        let (d, args) = self.union_def(t)?;
+        if !args.is_empty() {
+            return None;
+        }
+        let members = self.enum_info(d)?.variants.iter().map(|v| v.payload[0]);
+        let mut promises = members.filter(|m| self.takes_rejections(*m));
+        match (promises.next(), promises.next()) {
+            (Some(p), None) => Some(p),
+            _ => None,
         }
     }
 
@@ -209,9 +226,23 @@ impl Ctx<'_> {
         // A `Promise<T>` written within the target's type: a generic parameter's, a tuple
         // element's, a union member (`promise_sites`).
         match self.takes_rejections(to) {
-            true => self.promise_site_in(s, to),
+            true => self.promise_site_named(s, to),
             false => None,
         }
+    }
+
+    /// [`Ctx::promise_site_in`] of the type written at `range`, or of the body of the alias it
+    /// names (`type MaybeP<T> = T | Promise<T>`, `const v: MaybeP<number> = f()`).
+    fn promise_site_named(&self, range: Span, to: TyId) -> Option<Span> {
+        let mut at = range;
+        // An alias may name another.
+        for _ in 0..16 {
+            if let Some(s) = self.promise_site_in(at, to) {
+                return Some(s);
+            }
+            at = *(self.fn_sites.alias_written.get(&at)).filter(|&&body| body != at)?;
+        }
+        None
     }
 
     /// A closure created at `span` where a value of type `exp` is stored into the current
