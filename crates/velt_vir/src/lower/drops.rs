@@ -16,6 +16,8 @@ pub(super) struct Carried {
     pub place: Place,
     pub ty: TyId,
     pub tag: Option<(Place, i128)>,
+    /// It is an error.
+    pub error: bool,
 }
 
 impl FnLower<'_, '_> {
@@ -46,7 +48,9 @@ impl FnLower<'_, '_> {
         }
         self.pads.popped.truncate(base);
         if let ScopeKind::Finally(Some(b)) = s.kind {
+            let outer = std::mem::replace(&mut self.leaving_by_error, false);
             self.finally_body(&b);
+            self.leaving_by_error = outer;
         }
     }
 
@@ -145,10 +149,13 @@ impl FnLower<'_, '_> {
         // The edge has left the scopes from `i` on (their drops are emitted): an error thrown in
         // the block goes past them, to a `catch` outside the `try` (`left_by_edge`).
         self.finally_left.push((i, self.scopes.len()));
+        let error = carried.is_some_and(|c| c.error);
+        let outer = std::mem::replace(&mut self.leaving_by_error, error);
         match carried.filter(|_| !self.dead()) {
             Some(c) => self.finally_carrying(&b, c),
             None => self.finally_body(&b),
         }
+        self.leaving_by_error = outer;
         self.finally_left.pop();
         self.scopes[i].kind = ScopeKind::Finally(Some(b));
     }

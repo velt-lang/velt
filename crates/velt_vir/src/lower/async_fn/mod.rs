@@ -33,6 +33,7 @@ mod client_gone;
 mod context;
 mod ctor;
 mod foreign_promise;
+mod gen_close;
 mod gen_error;
 mod gen_object;
 mod gen_send;

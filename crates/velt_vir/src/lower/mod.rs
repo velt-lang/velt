@@ -734,6 +734,8 @@ struct FnLower<'c, 'h> {
     finally_left: Vec<(usize, usize)>,
     /// How many exits that carry a value or an error were emitted (drops.rs `emit_exit`).
     carrying_exits: u32,
+    /// The `finally` block being lowered runs on the way of an error (drops.rs `run_finally`).
+    leaving_by_error: bool,
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,

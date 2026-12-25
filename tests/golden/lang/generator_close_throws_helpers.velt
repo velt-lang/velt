@@ -1,0 +1,55 @@
+// Iterator helpers over a generator whose `finally` throws.
+function* g(n: number, bad: boolean): Generator<number> {
+  try {
+    for (let i = 0; i < n; i++) {
+      yield i;
+    }
+  } finally {
+    console.log("closed");
+    if (bad) {
+      throw new RangeError("close");
+    }
+  }
+}
+
+function tell(name: string, run: () => unknown): void {
+  try {
+    console.log(name, run());
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+for (const bad of [false, true]) {
+  tell("take", () => g(5, bad).take(2).toArray());
+  tell("map all", () => g(2, bad).map((x) => x * 2).toArray());
+  tell(
+    "map throws",
+    () => g(3, bad)
+      .map((x) => {
+        if (x === 1) {
+          throw new RangeError("cb");
+        }
+        return x;
+      })
+      .toArray(),
+  );
+  tell("some", () => g(3, bad).some((x) => x === 1));
+  tell("find", () => g(3, bad).find((x) => x === 1));
+  tell("every", () => g(3, bad).every((x) => x < 1));
+  tell("reduce", () => g(3, bad).reduce((a, x) => a + x, 0));
+  tell(
+    "each throws",
+    () => g(3, bad).forEach((x) => {
+      if (x === 1) {
+        throw new RangeError("each");
+      }
+    }),
+  );
+  tell("filter loop", () => {
+    for (const x of g(4, bad).filter((x) => x > 1)) {
+      return x;
+    }
+  });
+  tell("spread", () => [...g(2, bad)]);
+}

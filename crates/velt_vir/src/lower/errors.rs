@@ -50,6 +50,7 @@ impl FnLower<'_, '_> {
                 place: Place::local(slot),
                 ty,
                 tag: None,
+                error: true,
             };
             if self.error_exit(depth + 1, ExitTo::Block(handler), &carried) {
                 return;
@@ -208,6 +209,7 @@ impl FnLower<'_, '_> {
             place,
             ty,
             tag: Some((tag, 1)),
+            error: true,
         }
     }
 

@@ -11,7 +11,8 @@
 //! - The methods one table slot may hold have one answer.
 //! - A function type has one answer: whether a function that throws is made a value of a type
 //!   that may be it (`types.rs`). A closure's code is called through its type, so its answer is
-//!   its type's.
+//!   its type's. That holds because a function value never changes its type: a conversion makes
+//!   a closure of the new one (`stored.rs` checks it).
 //! - A generic function has the types of the functions it is given and calls, in its own type
 //!   parameters (`map` its callback's): an instance throws where a value of one of them does. A
 //!   closure made in a generic function likewise: what `compose(f, g)` gives throws where `f` or
@@ -20,6 +21,8 @@
 mod ask;
 mod scan;
 mod solve;
+#[cfg(debug_assertions)]
+mod stored;
 mod types;
 
 use std::cell::RefCell;
@@ -28,6 +31,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
 
 use types::{alike, fill};
+
+pub(super) use scan::finally_may_throw;
 
 /// How long a chain of functions given to functions is followed.
 const CHAIN: u32 = 12;

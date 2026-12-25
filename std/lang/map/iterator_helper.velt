@@ -28,11 +28,11 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
   private read: () => T;
   // Closes what it reads (its source's `return()`), as `return()` does; `null` for a join's arm
   // over a map's iterator or an array, which has no `return()`: it stays open, as they do.
-  private close: (() => void) | null;
+  private close: (() => void throws E) | null;
   private finished: bool = false;
 
   /** A helper stepped by `pull` and `read`, closed by `close` (std only: the helpers make these). */
-  constructor(pull: () => bool throws E, read: () => T, close: (() => void) | null) {
+  constructor(pull: () => bool throws E, read: () => T, close: (() => void throws E) | null) {
     this.pull = pull;
     this.read = read;
     this.close = close;
@@ -63,7 +63,7 @@ export class IteratorHelper<T, E = never> implements IterableIterator<T, E>, Ite
    * has its answer: it is done, and what it reads is closed too (a helper; a map's iterator has
    * nothing to close), as in Node.
    */
-  return(): IteratorResult<T> {
+  return(): IteratorResult<T> throws E {
     const close = this.close;
     if (close != null && !this.finished) {
       this.finished = true;

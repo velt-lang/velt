@@ -154,6 +154,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             slot_catch: false,
             finally_left: vec![],
             carrying_exits: 0,
+            leaving_by_error: false,
             held_targets: vec![],
             for_heads: vec![],
             loop_conds: 0,
