@@ -8,8 +8,9 @@
 //! - **Made from** an array literal, each element checked against the type at its position and
 //!   converted to it before it becomes a `U` (so the array holds the member of `U` the read
 //!   tests for); from an existing tuple, or another tuple with an array rest, a view of it, as
-//!   where a read-only array is expected (`tuple_to_array.rs`). An array is refused: it may have
-//!   fewer elements.
+//!   where a read-only array is expected (`tuple_to_array.rs`), and in generic code one with a
+//!   spread of a type parameter (`tuple_rest_reads.rs` `tuple_rest_by_position`). An array is
+//!   refused: it may have fewer elements.
 //! - **Converts to** read-only arrays. Not to or from an `any` or `unknown`, which says nothing
 //!   of the positions.
 
@@ -328,6 +329,9 @@ impl FnCx<'_, '_> {
         let parts = parts.clone();
         let elem = self.cx.ty.array_elem(to).expect("ICE: an array rest");
         let wide = self.cx.ty.array(elem);
+        if self.tuple_rest_by_position(h.ty, &parts, elem) {
+            return self.through_any(h, wide);
+        }
         // The types by position of `h`, and the one past them when it has an array rest.
         let from = match (
             self.cx.ty.array_rest_of(h.ty).cloned(),
@@ -386,16 +390,6 @@ impl FnCx<'_, '_> {
         let Some((fixed, rest)) = self.cx.ty.array_rest_of(core).cloned() else {
             return self.array_rest_inside_error(expected, found);
         };
-        if let TyKind::Tuple(xs) = self.cx.ty.kind(found.ty).clone() {
-            let parts = (fixed.clone(), rest);
-            let want: Vec<TyId> = (0..xs.len())
-                .map(|k| Ctx::array_rest_at(&parts, k))
-                .collect();
-            if let Some(off) = self.never_call_element(&xs, &want) {
-                self.never_call_element_error(expected, found, off);
-                return true;
-            }
-        }
         let (e, f) = (self.cx.display(core), self.cx.display(found.ty));
         let mut d = Diagnostic::error(
             format!("mismatched types: expected `{e}`, found `{f}`"),
