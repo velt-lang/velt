@@ -235,6 +235,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        self.asks_for_element(operand);
         let value = self.expr(operand, None, Want::Borrow);
         let undefined = self.undefined_lit(exp, span);
         if undefined.ty == self.cx.ty.error {

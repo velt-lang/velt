@@ -118,6 +118,9 @@ impl FnLower<'_, '_> {
         let at = self.owner_write_down(write, base, bty);
         let v = self.projection_base(base, hold);
         let bp = self.place_of(v, bty);
+        if bp.proj.is_empty() && matches!(base.kind, hir::ExprKind::Call { .. }) {
+            self.note_plain_tuple(bp.local, base, bty);
+        }
         self.owner_write_barrier(at, &bp, bty);
         let p = self.field_place(&bp, bty, index);
         if mode == UseMode::Move && self.take_temp(&bp) {

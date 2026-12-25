@@ -164,14 +164,28 @@ pub(super) fn of_all(
     }
     let reads = (uses.iter().enumerate()).flat_map(|(i, (_, u))| u.reads().map(move |d| (i, d)));
     let mut rounds = Rounds::new(uses.len(), reads);
+    // Per unit, how many of each callee's types its calls were carried already: a visit after the
+    // first carries the new ones only.
+    let mut carried: Vec<Vec<usize>> = vec![vec![]; uses.len()];
     let mut work = 0u64;
     while let Some(i) = rounds.pop() {
         let (f, u) = &uses[i];
         let calls = (u.calls.iter().chain(&u.dyn_calls)).map(|(d, a, _)| (*d, &a[..]));
         let mut grew = false;
-        for (d, args) in calls.chain(u.closures.iter().map(|c| (*c, &[][..]))) {
-            for t in needs.get(&d).cloned().unwrap_or_default() {
+        let calls = calls.chain(u.closures.iter().map(|c| (*c, &[][..])));
+        for (k, (d, args)) in calls.enumerate() {
+            let Some(ns) = needs.get(&d) else {
+                continue;
+            };
+            let done = &mut carried[i];
+            if done.len() <= k {
+                done.resize(k + 1, 0);
+            }
+            let new = ns[done[k]..].to_vec();
+            done[k] = ns.len();
+            for t in new {
                 work += 1;
+                crate::check_work::add_boxed_type();
                 let s = match args {
                     [] => t,
                     _ => cx.subst(t, args),

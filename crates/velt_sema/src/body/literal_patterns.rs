@@ -15,7 +15,8 @@
 //!
 //! A pattern taking apart an `any` (`const [a, b] = v`, `const { p, q = 1 } = v`) reads each
 //! element or property through the `any` (`v[0]`, `v.p`), each an `any`, as TypeScript types
-//! them; a default applies where the read gives `undefined` (`v.q === undefined ? 1 : v.q`).
+//! them (an array pattern from what `anyElements` gives for `v`: a `Set`'s values, a string's
+//! characters); a default applies where the read gives `undefined` (`v.q === undefined ? 1 : v.q`).
 //!
 //! An object pattern with a computed key (`const { [k]: v } = r`, the parser's `[k]` key) reads
 //! each property the same way: `r[k]` for a key naming a variable, the member a `[KEY]` naming
@@ -23,10 +24,13 @@
 
 use std::borrow::Cow;
 
+use velt_common::std_hooks::{hook_index as ix, HOOKS};
+use velt_common::Span;
 use velt_syntax::ast::{self, Expr, ExprKind as E, PatternKind as P, VarDecl, VarKind};
 
+use super::consume::Synth;
 use super::pattern_defaults::{ident, mk, pat};
-use super::FnCx;
+use super::{FnCx, Want};
 use crate::any::Dynamic;
 use crate::hir;
 use crate::hook_calls::{self as hooks, ty, HookTy};
@@ -193,6 +197,69 @@ impl FnCx<'_, '_> {
         self.read_pattern_decls(kind, pattern, tmp, true, out);
     }
 
+    /// The arguments `x, n, proxied` of `anyElements` and `anyTake`: `proxied` tests for a proxy of
+    /// an array, in a program with proxies.
+    pub(super) fn any_elements_args(&self, syn: &Synth, x: &Expr, n: usize) -> Vec<Expr> {
+        let proxied = match self.uses_proxy() && !self.cx.scopes[self.module].is_std {
+            true => hooks::any_is_array_proxy(ty::Any::of(x.clone())).ast(syn.at),
+            false => syn.expr(E::Lit(ast::Lit::Bool(false))),
+        };
+        vec![x.clone(), syn.int(n), proxied]
+    }
+
+    /// Before the hook call at `span` that takes an `any` apart by an array pattern: does the
+    /// `TypeError` of a value that isn't iterable count as thrown here? It is never a compile
+    /// error, as what a proxy's trap throws ([`Self::proxy_field_src`]): where a function type
+    /// allows none (`rows.sort(([a], [b]) => a - b)`), it is uncaught.
+    pub(super) fn pattern_errors_count(&mut self, span: Span) -> bool {
+        let counts = self.proxy_errors_count();
+        if counts {
+            self.cx.fn_sites.proxy_fields = true;
+            self.proxy_field_spans.insert(span);
+        }
+        counts
+    }
+
+    /// `const <elements> = Array.isArray(tmp) ? tmp : anyElements(tmp, n, proxied)` into `out`: what an array pattern of `n`
+    /// elements reads by index from the `any` `tmp`, where that may hold a `Set`, a string or
+    /// another iterable (std/lang/hooks/any_elements.velt). The name; `tmp` where the hook cannot
+    /// be loaded, and in std, whose patterns take arrays apart.
+    fn any_elements_local(
+        &mut self,
+        tmp: &Expr,
+        n: usize,
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) -> Expr {
+        if self.cx.scopes[self.module].is_std {
+            return tmp.clone();
+        }
+        let hook = match self.pattern_errors_count(span) {
+            true => &HOOKS[ix::any_elements],
+            false => &HOOKS[ix::any_elements_uncaught],
+        };
+        let Some(d) = self.cx.hook_fn(hook, span) else {
+            return tmp.clone();
+        };
+        let syn = Synth::new(span, self.f.locals.len());
+        let args = self.any_elements_args(&syn, tmp, n);
+        let call = self.fn_call(d, hook.item, &[], &args, None, span);
+        // An array, the usual value, without a call.
+        let (read, b) = (self.expr(tmp, None, Want::Borrow), self.cx.ty.bool_);
+        let is_array = self.intrinsic(hir::Intrinsic::AnyIsArray, vec![read], b, span);
+        let array = self.expr(tmp, None, Want::Move);
+        let ty = array.ty;
+        let kind = hir::ExprKind::If {
+            cond: Box::new(is_array),
+            then: Box::new(array),
+            els: Box::new(self.coerce(call, ty)),
+        };
+        let elements = self.mk(kind, ty, span);
+        let name = format!("<elements@{}>", self.f.locals.len());
+        self.hidden_local(syn.ident(&name), elements, false, out);
+        syn.name(&name)
+    }
+
     /// `kind pattern = tmp`, each element or property read from `tmp` (an index, a member, or
     /// `tmp[k]` for a computed key); `dynamic`: `tmp` is an `any` (module docs).
     fn read_pattern_decls(
@@ -207,6 +274,13 @@ impl FnCx<'_, '_> {
         if dynamic && self.any_take_decls(kind, pattern, tmp, out) {
             return;
         }
+        let elements = match &pattern.kind {
+            P::Array { elems, .. } if dynamic => {
+                Some(self.any_elements_local(tmp, elems.len(), pattern.span, out))
+            }
+            _ => None,
+        };
+        let tmp = elements.as_ref().unwrap_or(tmp);
         let reads: Vec<(&ast::Pattern, Expr)> = match &pattern.kind {
             P::Array { elems, rest } => {
                 if let Some(r) = rest {

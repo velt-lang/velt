@@ -402,7 +402,14 @@ reaches it through one of the places above, never through a runtime hook of its 
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call
   site (`crossing_params`), and a crossing value whose type mentions a type parameter crosses
   with that parameter's instantiations, so one spawn helper does not make every closure of its
-  function type cross. Where the analysis does not follow a path, the transfer at the boundary
+  function type cross. What a thrown or rejected value of a dynamic type holds (`catch (e)`, the
+  error of a `Promise<T, any>`) isn't followed, as it may be anything the program throws: when
+  the transfer ends, a closure in it that changes a captured variable, itself or through a
+  closure it captured, panics while the task that made it still holds the closure or the variable
+  (`Program::closure_changes`, velt_vir `lower/glue/closure_left.rs`). Held is enough, also where
+  the task doesn't use it again. An arrow in a class field given to the program's own `spawn`, by itself or in its
+  object, isn't reported for changing `this`: the two hold each other, so the counts don't tell
+  whether anything else holds them. Where the analysis does not follow a path, the transfer at the boundary
   still copies what is shared, and the many-threads check (`lower/glue/many.rs`) panics on the
   rest; a captured variable's cell that crosses through a spawn of a function value is guarded
   only by the analysis.
@@ -508,7 +515,10 @@ Valid TypeScript that shares objects, arrays, maps and closures behaves as in No
 - `struct` values have no identity;
 - `using x` of a value that is also shared elsewhere disposes at the last reference, not at the
   block end (unless the program also disposes of its class explicitly);
-- deep copies at `spawn` and handler boundaries do not preserve aliasing inside the copied graph;
+- a value a task gets is a copy while the program still holds it. What one spawned call gives its
+  task, its arguments, the receiver and the captures, is copied as one, so an object reached twice
+  is one object there too (`lower/spawn_args.rs`); a function value or a resource with a `clone()`
+  of its own reached twice is two;
 - `Map` and `Set` keys of tuple type compare part by part (JavaScript compares arrays by
   identity).
 

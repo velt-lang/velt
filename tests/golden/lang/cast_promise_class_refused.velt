@@ -1,0 +1,16 @@
+// A promise of a class asserted to a promise of one that inherits from it: tsc allows it, but the
+// value it settles with keeps its type. Refused, pointing at the conversion where it is awaited.
+class Animal {
+  legs = 4;
+}
+
+class Dog extends Animal {
+  name = "Rex";
+}
+
+async function find(): Promise<Animal> {
+  return new Dog();
+}
+
+const dog = find() as Promise<Dog>;
+console.log(dog instanceof Promise);

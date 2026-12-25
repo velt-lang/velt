@@ -79,10 +79,10 @@ fn fillable(cx: &Ctx, def: DefId) -> Vec<usize> {
 }
 
 /// The default of parameter `k` of method `def` as written.
-fn written_default<'m>(cx: &Ctx<'m>, def: DefId, k: usize) -> Option<&'m ast::Expr> {
+pub(super) fn written_default<'m>(cx: &Ctx<'m>, def: DefId, k: usize) -> Option<&'m ast::Expr> {
     let src = cx.fn_info(def).source.get()?;
     let p = crate::body::defaults::fn_sig_ast(src).params.get(k)?;
-    p.default.as_ref().filter(|_| !p.optional)
+    p.default.as_ref().filter(|_| !p.optional && !p.rest)
 }
 
 /// The parameters of method `def` (introduced by its class, key `key`) that an override gives
@@ -187,7 +187,7 @@ pub(super) fn fill_method(
 }
 
 /// Are defaults `a` and `b` the same literal (`= 1` in both)?
-fn same_literal(a: &ast::Expr, b: &ast::Expr) -> bool {
+pub(super) fn same_literal(a: &ast::Expr, b: &ast::Expr) -> bool {
     match (&a.kind, &b.kind) {
         (ast::ExprKind::Paren(x), _) => same_literal(x, b),
         (_, ast::ExprKind::Paren(y)) => same_literal(a, y),

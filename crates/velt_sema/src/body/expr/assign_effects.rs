@@ -412,8 +412,8 @@ impl FnCx<'_, '_> {
         runs || calls.into_iter().flatten().any(|t| !self.holds_no_code(t))
     }
 
-    /// Is the object that `target` is a member of held in a variable or in fields, so that only a
-    /// proxy's trap may run as it is read? A getter may give another object each time, whose
+    /// Is the object that `target` is a member of held in a variable, in fields or in records, so
+    /// that only a proxy's trap may run as it is read? A getter may give another object each time, whose
     /// member is not what was written.
     pub(super) fn held_in_fields(&mut self, target: &ast::Expr) -> bool {
         let (ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. }) =
@@ -425,7 +425,15 @@ impl FnCx<'_, '_> {
         let mut fields = true;
         visit_ref::exprs_in(&h, &mut |e| {
             fields &= match &e.kind {
-                H::Call { callee, .. } => matches!(callee, Callee::Intrinsic(_)),
+                H::Call { callee, .. } => match callee {
+                    Callee::Intrinsic(_) => true,
+                    // std's read of a record's entry; the path has no call of the program's.
+                    Callee::Def(d, _) => {
+                        let module = self.cx.try_fn(*d).map(|f| f.module);
+                        module.is_some_and(|m| self.cx.scopes[m].is_std)
+                    }
+                    _ => false,
+                },
                 H::Await(_) | H::New { .. } | H::Closure(_) => false,
                 _ => true,
             }

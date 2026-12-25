@@ -106,3 +106,35 @@ fn the_objects_held_as_any_are_listed_once_for_all_fields() {
     assert!(small > 0);
     assert_eq!(small, large, "lists made at 5 and at 40 fields");
 }
+
+/// An object copied into a type with fewer fields, in a program that writes through `any` and
+/// converts `n` object types to `any`, each holding the one before.
+fn looks(n: usize) -> String {
+    let mut out = String::from(
+        "interface Wide { a: number; b: number }\ninterface Part { a: number }\n\
+         function part(w: Wide): Part { return w; }\n\
+         function write(x: any): void { x.a = 2; }\n",
+    );
+    for i in 0..n {
+        let within = match i {
+            0 => "string".to_string(),
+            _ => format!("L{}", i - 1),
+        };
+        out += &format!("interface L{i} {{ l{i}: number; in{i}: {within} | null; }}\n");
+    }
+    out += "function main() {\n  console.log(part({ a: 1, b: 2 }).a);\n";
+    for i in 0..n {
+        out += &format!("  const l{i}: L{i} = {{ l{i}: {i}, in{i}: null }};\n  write(l{i});\n");
+    }
+    out + "}\n"
+}
+
+/// Whether what became an `any` may be the copy, or its original, is asked of each of those types
+/// (`velt_sema` `object_copies`, `Dynamic::holds`): the walk of what each holds took half a second
+/// of every full check of sigx's runtime-core (#5671).
+#[test]
+fn what_a_look_at_a_copy_holds_is_looked_at_once() {
+    let steps = || [check_work().held_types];
+    let program = |n| load_src(&looks(n));
+    assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
+}

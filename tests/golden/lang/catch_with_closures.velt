@@ -1,0 +1,175 @@
+// check: no leaks
+// A `catch` whose body makes a function takes a check's `TypeError` as any other does: a member of
+// `null`, a call of something that is no function, a symbol as text.
+type Step = () => void;
+
+const nothing: any = null;
+const one: any = { f: 1 };
+const symbol: any = Symbol("s");
+
+function text(e: unknown): string {
+  return e instanceof TypeError ? e.message : "no TypeError";
+}
+
+function read(a: any): string {
+  try {
+    return a.b.c;
+  } catch (e) {
+    return ["x", "y"].map((l) => l + text(e).length).join();
+  }
+}
+
+function each(): void {
+  const steps: Step[] = [
+    () => {
+      try {
+        nothing.b.c();
+      } catch (e) {
+        const g = function (n: number): string {
+          return n + ": " + (e as Error).message;
+        };
+        console.log(g(1));
+      }
+    },
+    () => {
+      try {
+        one.f();
+      } catch (e) {
+        function twice(x: number): number {
+          return x * 2;
+        }
+        console.log(twice(4), text(e));
+      }
+    },
+    () => {
+      try {
+        console.log(`${symbol}`);
+      } catch (e) {
+        const words = (e as Error).message.split(" ").sort((p, q) => (p < q ? -1 : 1));
+        console.log(words.join());
+      } finally {
+        console.log([1, 2].map((x) => x * 2));
+      }
+    },
+    () => {
+      try {
+        console.log([1].map((x) => x + 1));
+        nothing.x.y = 1;
+      } catch {
+        console.log([1].filter((x) => x > 0));
+      }
+    },
+  ];
+  for (const s of steps) {
+    s();
+  }
+}
+
+function outer(): void {
+  let n = 1;
+  let last: string | undefined;
+  const log: string[] = [];
+  const long = ["x".repeat(40)];
+  let keep: () => string[] = () => [];
+  for (const k of ["b", "c", "d"]) {
+    try {
+      if (k === "c") {
+        continue;
+      }
+      console.log(nothing[k].x);
+    } catch (e) {
+      [1, 2].forEach((x) => {
+        n += x;
+        log.push(k + x + text(e).slice(0, 6));
+      });
+      last = k;
+      keep = () => long;
+      if (k === "d") {
+        break;
+      }
+    }
+  }
+  console.log(n, last, log, keep().length, long.length);
+}
+
+function made(): () => string {
+  try {
+    nothing.b.c();
+    return () => "not made";
+  } catch (e) {
+    return () => text(e);
+  }
+}
+
+function both(k: number): void {
+  try {
+    if (k > 0) {
+      throw new RangeError("own");
+    }
+    console.log(nothing.b.c);
+  } catch (e) {
+    console.log([k].map((x) => x + 1), e instanceof RangeError, (e as Error).message);
+  }
+}
+
+function fill<V>(v: V, x: any): V[] {
+  try {
+    x.y.z();
+    return [];
+  } catch (e) {
+    return [1, 2].map(() => v).concat(text(e).length > 3 ? [v] : []);
+  }
+}
+
+function* numbers(a: any): Generator<number> {
+  try {
+    yield 1;
+    yield a.b.c;
+  } catch (e) {
+    yield* [1, 2].map((x) => x + text(e).length);
+  }
+}
+
+class Runner {
+  #log: string[] = [];
+  factor = 5;
+
+  run(a: any): string[] {
+    for (const k of [1, 2]) {
+      try {
+        a.f();
+      } catch (e) {
+        [k].forEach((x) => this.#log.push(x * this.factor + (e as Error).name));
+      }
+    }
+    return this.#log;
+  }
+}
+
+async function later(): Promise<void> {
+  try {
+    await null;
+    console.log(nothing.b.c);
+  } catch (e) {
+    const g = async (): Promise<string> => {
+      await null;
+      return text(e);
+    };
+    console.log(await g());
+    await Promise.resolve(1).then((x) => console.log(x, text(e)));
+  }
+}
+
+async function main(): Promise<void> {
+  console.log(read(null), read({ b: { c: "there" } }));
+  each();
+  outer();
+  console.log(made()());
+  both(0);
+  both(1);
+  console.log(fill("s", null), fill(1, { y: 3 }));
+  console.log([...numbers(null)]);
+  console.log(new Runner().run(one));
+  await later();
+  console.log("goes on");
+}

@@ -3,10 +3,30 @@ class A {
   field = 1;
 
   get computed() {
-    return this.field * 2;
+    return [this.field];
   }
 
   set computed(n) {}
 
   set alone(n) {}
+}
+
+// A static field whose type is inferred, and one of two literals (`1 | 2`).
+function two(): number {
+  return 2;
+}
+class B {
+  static s = two();
+
+  static get v() {
+    return B.s;
+  }
+
+  static set v(n) {}
+
+  get sign() {
+    return B.s > 1 ? -1 : +2;
+  }
+
+  set sign(n) {}
 }

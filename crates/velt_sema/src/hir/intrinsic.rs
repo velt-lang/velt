@@ -284,6 +284,7 @@ pub enum Intrinsic {
     /// `spawn(p: Promise<T>): Promise<T>` — start now on the runtime, returns a join handle.
     Spawn,
     SpawnHandled, // `spawnHandled(p)` (std): `spawn(p)`, its rejection the caller's to handle.
+    PromisesHandled, // `promisesHandled(ps)` (std): marks a combinator's inputs (hir_encodings.md).
     PromiseLazy, // `lazyPromise(p)` (std): `p` as `await` takes it, not started (hir_encodings.md).
     /// `sleep(ms: i64): Promise<void>`
     Sleep,
@@ -293,8 +294,7 @@ pub enum Intrinsic {
     PromiseAll,
     /// `Promise.race(ps: Promise<T, E>[]): Promise<T, E>`: the first to settle; others still run.
     PromiseRace,
-    /// std only: `firstFulfilled(ps: Promise<T, E>[]): Promise<T, E>` — the first to fulfill, or
-    /// the last rejection when all reject (std/prelude/promise.velt `promiseAny`).
+    /// std only, `firstFulfilled(ps)`: the first to fulfill, or the last rejection (`promiseAny`).
     PromiseAny,
     /// Compiler-internal (no source syntax): the location of the call's span as a string,
     /// `"path:line:col"` (the site of a `new Promise`, std/prelude/promise.velt).
@@ -718,11 +718,11 @@ pub enum Intrinsic {
     /// std only: `(x: borrow any) -> bool`: does `x` hold an `any[]` itself (not a view, a proxy or
     /// another array)? A comparison of its descriptor.
     AnyIsList,
-    /// std only: `(x: borrow any, like: borrow Record<string, V>) -> bool`: velt_vir `any_exact.rs`.
-    AnyRecordSymbols,
-    AnySymbolField, // `(x: borrow any, name: string) -> bool`: velt_vir `any_symbol_fields.rs`.
-    /// std only: `(x: borrow any) -> any`: the target of the `Proxy` `x` holds, else `x` (shared).
-    AnyProxyTarget,
+    AnyRecordSymbols, // std only: `(x: borrow any, like: borrow Record<string, V>) -> bool`: any_exact.rs
+    AnySymbolField,   // `(x: borrow any, name: string) -> bool`: velt_vir `any_symbol_fields.rs`.
+    AnyProxyTarget, // std only: `(x: borrow any) -> any`: the target of the `Proxy` `x`, else `x`.
+    AnyAccessor, // std only: `(x, key: borrow any, setter: bool) -> any`: velt_vir `any_receiver.rs`.
+    AnyHasAccessor, // The same `-> bool`: may it have one?
     AnyZeroSign, // std only: `(x: borrow any) -> i32`: `1` for a `0`, `-1` for a `-0`, else `0`.
     /// std only: `(name: string literal)`: nothing runs. Where it is lowered, the program can reach
     /// this code, so `StdUsed(name)` is true for the whole program.

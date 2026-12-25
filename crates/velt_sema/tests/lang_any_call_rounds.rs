@@ -119,10 +119,45 @@ fn flagged_in_one_round_when_converted_first() {
     let load = "async function load(x: number): Promise<number> {\n  return check(x);\n}\n";
     let chains = [2, 8, 30].map(|n| rounds(&format!("{load}{}", promise_chain(n, "load(1)"))).0);
     assert_eq!(chains, [2; 3]);
+    // So does what goes on through a `then`, and through a closure that returns it, a `catch` that
+    // rejects with what it caught, a `let` and an object (`throws::value_origins`).
+    let stores = [THEN_STEP, CAUGHT_STEP];
+    for step in stores {
+        for first in ["load(-1)", "api.load(-1) as Promise<number>"] {
+            let chains = [2, 8, 30].map(|n| rounds(&store_chain(n, step, first)).0);
+            assert_eq!(chains, [3; 3], "{step}");
+        }
+    }
     // Also from a check whose error-set variables hand their sets to the next one: that starts
     // from what the promises of the async calls bring as well.
     let overloaded = "const n: any = 4;\nasync function pr(x: string): Promise<string>;\nasync function pr(x: number): Promise<number>;\nasync function pr(x: any): Promise<any> {\n  return x;\n}\npr(n).then((v) => console.log(v));\n";
     assert_eq!(rounds(overloaded), (2, true));
+}
+
+/// The promise `q` of a step of [`store_chain`] from the one in `c.p`.
+const THEN_STEP: &str = "  const q = c.p.then((v) => v + 1);\n";
+const CAUGHT_STEP: &str = "  const f: () => Promise<number> = () => c.p;\n  let q: Promise<number>;\n  try {\n    q = f();\n  } catch (e) {\n    q = Promise.reject(e);\n  }\n";
+
+/// `n` functions, each taking an object with a promise to one with another (`step`); the first
+/// holds `first`, and the last one's is awaited.
+fn store_chain(n: usize, step: &str, first: &str) -> String {
+    let mut out = String::from(
+        "const api: any = { load: async (x: number) => check(x) };\nasync function load(x: number): Promise<number> {\n  return check(x);\n}\ninterface C0 {\n  p: Promise<number>;\n}\n",
+    );
+    for i in 1..=n {
+        let from = i - 1;
+        out += &format!(
+            "interface C{i} {{\n  p: Promise<number>;\n}}\nfunction next{i}(c: C{from}): C{i} {{\n{step}  return {{ p: q }};\n}}\n"
+        );
+    }
+    out +=
+        &format!("async function main(): Promise<void> {{\n  const c0: C0 = {{ p: {first} }};\n");
+    for i in 1..=n {
+        out += &format!("  const c{i} = next{i}(c{});\n", i - 1);
+    }
+    out + &format!(
+        "  try {{\n    console.log(await c{n}.p);\n  }} catch (e) {{\n    console.log(\"caught\");\n  }}\n}}\nmain();\n"
+    )
 }
 
 /// `n` async functions, each awaiting the promise in one class's field and stored in the next

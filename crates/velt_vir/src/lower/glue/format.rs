@@ -25,7 +25,7 @@ use super::{Glue, SLOT_FORMAT};
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::hooks::Hook;
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, FnLower};
+use crate::lower::{cint, unit, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Node's `util.inspect` default `depth` (std's `openPlain` and `inspectArray` cut at it too): a
@@ -398,7 +398,7 @@ impl FnLower<'_, '_> {
                 let inner = proj(&proj(place, Proj::Deref(Ty::Agg(bx))), Proj::Field(1));
                 self.format_nested(buf, &inner, e, depth);
             }
-            TyKind::FnPtr { .. } if self.class_object_tag(ty).is_some() => {
+            TyKind::FnPtr { .. } if self.cx.class_object_tag(ty).is_some() => {
                 self.format_class_object(buf, place, ty)
             }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => self.format_fn(buf, place),
@@ -664,34 +664,36 @@ impl FnLower<'_, '_> {
     }
 }
 
-impl FnLower<'_, '_> {
+impl Cx<'_> {
     /// The tag of a class object's function type (velt_sema's `ctor_objects.rs`): its rest
     /// parameter is `ClassMarker<T>[]`, `T` the tag (std/lang/hooks/class_object.velt).
     pub(in crate::lower) fn class_object_tag(&self, ty: TyId) -> Option<TyId> {
         let TyKind::FnPtr {
             params, rest: true, ..
-        } = self.cx.kind(ty)
+        } = self.kind(ty)
         else {
             return None;
         };
-        let TyKind::Array(m) = self.cx.kind(*params.last()?) else {
+        let TyKind::Array(m) = self.kind(*params.last()?) else {
             return None;
         };
-        let TyKind::Adt(d, args) = self.cx.kind(m) else {
+        let TyKind::Adt(d, args) = self.kind(m) else {
             return None;
         };
-        if self.cx.adt_def(d).name != velt_common::std_hook!(class_marker) {
+        if self.adt_def(d).name != velt_common::std_hook!(class_marker) {
             return None;
         }
         args.first().copied()
     }
+}
 
+impl FnLower<'_, '_> {
     /// The class object at `place`, of type `ty`, as Node prints it: the `Number` kind's
     /// `[Function: Number]`; one the hook `classObject` made by the text it keeps (its
     /// closure's first capture: `[class A]`, `[Function: Map]`); one `classObjectStatics` made
     /// stops, as its static fields are not supported yet.
     fn format_class_object(&mut self, buf: &Operand, place: &Place, ty: TyId) {
-        let Some(tag) = self.class_object_tag(ty) else {
+        let Some(tag) = self.cx.class_object_tag(ty) else {
             return;
         };
         match self.cx.kind(tag) {

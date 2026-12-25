@@ -176,6 +176,9 @@ const REGEXP_PROTO: &[&str] = &[
 /// An error's own `stack` and `message`, and `Error.prototype`.
 const ERROR_PROTO: &[&str] = &["stack", "message", "name"];
 
+/// An `AggregateError`'s, with its own `errors`.
+const AGGREGATE_ERROR_PROTO: &[&str] = &["errors", "stack", "message", "name"];
+
 pub(super) const PROMISE_PROTO: &[&str] = &["then", "catch", "finally", "[Symbol.toStringTag]"];
 
 const ARRAY_BUFFER_PROTO: &[&str] = &[
@@ -249,6 +252,7 @@ fn builtin_proto(short: &str) -> Option<&'static [&'static str]> {
         "Date" => DATE_PROTO,
         "RegExp" => REGEXP_PROTO,
         "Error" => ERROR_PROTO,
+        "AggregateError" => AGGREGATE_ERROR_PROTO,
         "ArrayBuffer" => ARRAY_BUFFER_PROTO,
         "DataView" => DATA_VIEW_PROTO,
         "TypedArray" => TYPED_ARRAY_PROTO,
