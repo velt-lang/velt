@@ -29,7 +29,7 @@ class R {
 
   look(at) {
     const u = this.u;
-    console.log(at, this.u ? "set" : "unset", !this.u, u ? 1 : 0, this.get() ? 1 : 0);
+    console.log(at, this.u ? "set" : "unset", !this.u, u ? 1 : 0, typeof this.get());
     console.log(this.u instanceof Box, u instanceof Box, this.u === "s", this.u === u);
     console.log(typeof this.u, typeof u, typeof this.u === "object", typeof u !== "string");
     console.log(this.u === undefined, u !== undefined, u == null, typeof u === "undefined");
