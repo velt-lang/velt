@@ -228,11 +228,12 @@ fn the_js_host_s_turns_are_in_the_executor_s_object_on_a_js_host_only() {
 }
 /// Facts an object's code reads that no program linking it notes, so its object is right to
 /// leave their paths out: `foreignLoop` is noted only by the foreign loop's native modules
-/// (std/lang/hooks/foreign_loop_*.velt `prepare`), and the executor's object is WebAssembly's
-/// ([`for_target`]), where `#foreign-loop` is the variant that notes nothing; `isolates` only by
+/// (std/lang/hooks/foreign_loop_*.velt `prepare`); on WebAssembly `#foreign-loop` is the variant
+/// that notes nothing, and natively the object is compiled with it on (veltc
+/// `std_cache/prebuilt_entries.rs` `FACTS`); `isolates`, on there too, only by
 /// `installOnWorkers` (std/task/install.velt), whose module imports the executor's private
-/// sched_isolate_pin.velt, so a program that notes it compiles the executor and calls none of
-/// its object (module docs of `prebuilt.rs`, "State").
+/// sched_isolate_pin.velt, so a WebAssembly program that notes it compiles the executor and calls
+/// none of its object (module docs of `prebuilt.rs`, "State").
 const NEVER_ON: &[(&str, &[&str])] = &[(EXECUTOR, &["foreignLoop", "isolates"])];
 
 /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted
@@ -335,4 +336,18 @@ fn pure_hooks_throw_nothing_and_keep_no_state() {
     }
     let marked = HOOKS.iter().filter(|h| pure(h)).count();
     assert_eq!(marked, PURE.len());
+}
+
+/// Every module with entries is a file of std, named once.
+#[test]
+fn entry_modules_are_std_s() {
+    let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let mut seen = std::collections::HashSet::new();
+    for m in super::entry_modules::all() {
+        assert!(seen.insert(m), "{m} twice");
+        let file = std.join(format!("{}.velt", m.trim_start_matches("std/")));
+        assert!(file.is_file(), "{m} is no std module");
+        assert!(entry_module(m));
+    }
+    assert!(!entry_module("std/lang/hooks/no_such"));
 }

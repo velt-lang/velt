@@ -163,6 +163,7 @@ mod dispatch;
 mod disposes;
 mod drops;
 mod drops_dispose;
+pub(crate) mod entries;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
