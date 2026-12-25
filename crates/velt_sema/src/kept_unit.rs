@@ -139,7 +139,9 @@ pub(crate) fn check<'m>(
     if let Some(d) = cx.diags.get(from) {
         return Err(format!("it reports something: {}", d.message));
     }
-    if cx.key_orders.len() > orders {
+    // The same ones are found again, which the program has once.
+    let (kept_orders, found) = cx.key_orders.split_at(orders);
+    if found.iter().any(|o| !kept_orders.contains(o)) {
         return Err("the edit adds a key order".into());
     }
     if let Some(what) = raised(cx, kept) {
