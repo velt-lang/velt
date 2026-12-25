@@ -20,12 +20,20 @@ function make(n: number): Kept[] {
   ];
 }
 
+function gen<T>(x: T): (() => string)[] {
+  return [() => `G ${x}`, () => `H ${x}`];
+}
+
 async function main() {
   const before = make(1);
+  const others = gen(1);
   while (true) {
     const said: string[] = [];
     for (const k of before) {
       said.push(await k.f());
+    }
+    for (const f of others) {
+      said.push(f());
     }
     console.log(said.join(", "));
     await sleep(20);

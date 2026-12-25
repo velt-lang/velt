@@ -260,8 +260,10 @@ fn unnumbered(
 ) -> Fingerprint {
     let name = roles::display(closure);
     let mut own = text.replace(closure, "itself").replace(&name, "itself");
+    // Its layouts are those of every instance, named without the type arguments.
+    let plain = roles::closure_name(closure);
     let captured = deref_agg(func).filter(|a| {
-        let layout = program.aggs[a.0 as usize].name.strip_prefix(&name);
+        let layout = program.aggs[a.0 as usize].name.strip_prefix(&plain);
         matches!(layout, Some(" env" | " state"))
     });
     if let Some(a) = captured {
