@@ -29,6 +29,9 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     // what it loaded; a module live code reaches into is loaded then too (`Ctx::demand_std`).
     let loaded = units_loaded_modules(cx);
     cx.lazy.live.units_loaded = loaded.clone();
+    for hook in cx.lazy.asked_hooks.clone() {
+        super::constructs::mark_hook(cx, hook);
+    }
     note_std_subclasses(cx, &loaded);
     // The module state of the modules loaded: a std module lazy std does not load has none
     // (`module_state::build` keeps the live slots). A std module that is only imported by one of
