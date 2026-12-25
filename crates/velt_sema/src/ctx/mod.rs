@@ -434,6 +434,8 @@ pub(crate) struct Ctx<'m> {
     /// The closures with a call through `any` whose error their function type can't take
     /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
     pub any_kept_fns: FxHashSet<DefId>,
+    /// The functions of the program that may give back a wrapper (`throws::wrappers`).
+    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
     /// The generators whose errors end the program, and where a promise held in a type parameter's
     /// value may throw (`throws::any_endings`).
     pub any_endings: Vec<crate::throws::any_endings::AnyEnding>,
