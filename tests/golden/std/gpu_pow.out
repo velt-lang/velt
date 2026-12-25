@@ -1,0 +1,50 @@
+Infinity 19.095 -5.375 Infinity 31.670 -3.125 Infinity 40.514 -3.125 1042.822 13.002 -11.000 1058.530 16.657 -17.000 1073.303 19.000 -17.000 26.078 16.103 3.578 26.458 17.137 3.250 43.233 22.079 8.828 Infinity 15.625 -2.255 58.734 25.477 8.828 38.031 23.071 -4.000 47.445 29.485 -1.000 112.557 61.873 18.000 Infinity 22.319 -6.000 174.860 85.971 18.000
+fn from0_kake7a(x: f32, by: f32, v: vec3<f32>, n: u32, i: u32) {
+  let base: f32 = max(x, 0.0f);
+  var sum: f32 = select(pow(base, by), 1.0f, by == 0.0f) + select(pow(abs(x), by), 1.0f, by == 0.0f) + select(pow(clamp(x, 0.0f, 1.0f), by), 1.0f, by == 0.0f);
+  sum += select(pow(min(max(x, 0.0f), 1.0f), by), 1.0f, by == 0.0f) + select(pow(x * x, by), 1.0f, by == 0.0f) + select(pow(sqrt(base), by), 1.0f, by == 0.0f);
+  sum += select(pow(length(v), by), 1.0f, by == 0.0f) + select(pow(smoothstep(0.0f, 1.0f, x), by), 1.0f, by == 0.0f) + select(pow(f32(n), by), 1.0f, by == 0.0f);
+  sum += pow(base, 3.0f) + pow(base * 0.5f, 4.0f) + pow(0.5f * (max(v, vec3<f32>(0.0f)).x + base), -5.0f);
+  let t_2: f32 = sum;
+  let t: vec3<f32> = max(v, vec3<f32>(0.0f));
+  let t_1: vec3<f32> = abs(v);
+  sum = t_2 + (dot(vec3<f32>(select(pow(t.x, by), 1.0f, by == 0.0f), select(pow(t.y, by), 1.0f, by == 0.0f), select(pow(t.z, by), 1.0f, by == 0.0f)), vec3<f32>(1.0f)) + dot(vec3<f32>(pow(t_1.x, 3.0f), pow(t_1.y, 3.0f), pow(t_1.z, 3.0f)), vec3<f32>(1.0f)));
+  from0_kake7a_out[i] = sum;
+}
+
+{"target":"wgsl","name":"from0","symbol":"from0_kake7a","params":[{"name":"out","symbol":"from0_kake7a_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"x","symbol":"x","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"by","symbol":"by","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"v","symbol":"v","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec3<f32>","stored":"velt_vec3f","size":12,"align":4,"stride":12,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8}]}},{"name":"n","symbol":"n","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"from0","symbol":"from0_kake7a","text":"fn from0_kake7a(x: f32, by: f32, v: vec3<f32>, n: u32, i: u32) {\n  let base: f32 = max(x, 0.0f);\n  var sum: f32 = select(pow(base, by), 1.0f, by == 0.0f) + select(pow(abs(x), by), 1.0f, by == 0.0f) + select(pow(clamp(x, 0.0f, 1.0f), by), 1.0f, by == 0.0f);\n  sum += select(pow(min(max(x, 0.0f), 1.0f), by), 1.0f, by == 0.0f) + select(pow(x * x, by), 1.0f, by == 0.0f) + select(pow(sqrt(base), by), 1.0f, by == 0.0f);\n  sum += select(pow(length(v), by), 1.0f, by == 0.0f) + select(pow(smoothstep(0.0f, 1.0f, x), by), 1.0f, by == 0.0f) + select(pow(f32(n), by), 1.0f, by == 0.0f);\n  sum += pow(base, 3.0f) + pow(base * 0.5f, 4.0f) + pow(0.5f * (max(v, vec3<f32>(0.0f)).x + base), -5.0f);\n  let t_2: f32 = sum;\n  let t: vec3<f32> = max(v, vec3<f32>(0.0f));\n  let t_1: vec3<f32> = abs(v);\n  sum = t_2 + (dot(vec3<f32>(select(pow(t.x, by), 1.0f, by == 0.0f), select(pow(t.y, by), 1.0f, by == 0.0f), select(pow(t.z, by), 1.0f, by == 0.0f)), vec3<f32>(1.0f)) + dot(vec3<f32>(pow(t_1.x, 3.0f), pow(t_1.y, 3.0f), pow(t_1.z, 3.0f)), vec3<f32>(1.0f)));\n  from0_kake7a_out[i] = sum;\n}\n","file":"gpu_pow.velt","lines":[8,10,11,12,14,15,16,16,16,16,17,8]}]}
+{"block":"from0","variable":"gpu_block","size":24,"members":"  x: f32,\n  by: f32,\n  gpu_v_0: f32,\n  gpu_v_1: f32,\n  gpu_v_2: f32,\n  n: u32,\n","fields":["gpu_block.x","gpu_block.by","vec3<f32>(gpu_block.gpu_v_0, gpu_block.gpu_v_1, gpu_block.gpu_v_2)","gpu_block.n"]}
+fn above0_6d1wqa(x: f32, by: f32, i: u32) {
+  let base: f32 = max(x, 0.001f);
+  let shine: f32 = max(by, 1.0f);
+  var sum: f32 = pow(base, by) + pow(abs(x) + 1.0f, by) + pow(2.0f, by);
+  sum += pow(max(x, 0.0f), shine) + pow(abs(x), 0.5f + abs(by));
+  sum += pow(base, by) + pow(abs(x), 2.5f) + 9.0f + 1.0f;
+  above0_6d1wqa_out[i] = sum;
+}
+
+{"target":"wgsl","name":"above0","symbol":"above0_6d1wqa","params":[{"name":"out","symbol":"above0_6d1wqa_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"x","symbol":"x","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"by","symbol":"by","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"above0","symbol":"above0_6d1wqa","text":"fn above0_6d1wqa(x: f32, by: f32, i: u32) {\n  let base: f32 = max(x, 0.001f);\n  let shine: f32 = max(by, 1.0f);\n  var sum: f32 = pow(base, by) + pow(abs(x) + 1.0f, by) + pow(2.0f, by);\n  sum += pow(max(x, 0.0f), shine) + pow(abs(x), 0.5f + abs(by));\n  sum += pow(base, by) + pow(abs(x), 2.5f) + 9.0f + 1.0f;\n  above0_6d1wqa_out[i] = sum;\n}\n","file":"gpu_pow.velt","lines":[21,23,24,25,26,27,28,21]}]}
+{"block":"above0","variable":"gpu_block","size":8,"members":"  x: f32,\n  by: f32,\n","fields":["gpu_block.x","gpu_block.by"]}
+fn any_wap1t0(x: f32, by: f32, k: i32, i: u32) {
+  var turned: f32 = max(x, 0.0f);
+  turned = x;
+  let t: f32 = pow(abs(turned), by);
+  let t_3: f32 = select(select(t, -t, (turned < 0.0f) && (abs(by) % 2.0f == 1.0f)), 1.0f, by == 0.0f);
+  let t_1: f32 = min(x, 1.0f);
+  let t_2: f32 = pow(abs(t_1), by);
+  let t_4: f32 = -abs(x);
+  let t_5: f32 = pow(abs(t_4), 3.0f);
+  var sum: f32 = t_3 + select(select(t_2, -t_2, (t_1 < 0.0f) && (abs(by) % 2.0f == 1.0f)), 1.0f, by == 0.0f) + select(t_5, -t_5, t_4 < 0.0f);
+  let t_12: f32 = sum;
+  let t_6: f32 = f32(k);
+  let t_7: f32 = pow(abs(t_6), by);
+  let t_8: f32 = max(x, 0.0f) - 1.0f;
+  let t_9: f32 = pow(abs(t_8), by);
+  let t_10: f32 = clamp(x, 0.0f, by);
+  let t_11: f32 = pow(abs(t_10), 3.0f);
+  sum = t_12 + (select(select(t_7, -t_7, (t_6 < 0.0f) && (abs(by) % 2.0f == 1.0f)), 1.0f, by == 0.0f) + select(select(t_9, -t_9, (t_8 < 0.0f) && (abs(by) % 2.0f == 1.0f)), 1.0f, by == 0.0f) + select(t_11, -t_11, t_10 < 0.0f));
+  any_wap1t0_out[i] = sum;
+}
+
+{"target":"wgsl","name":"any","symbol":"any_wap1t0","params":[{"name":"out","symbol":"any_wap1t0_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"x","symbol":"x","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"by","symbol":"by","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"k","symbol":"k","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"any","symbol":"any_wap1t0","text":"fn any_wap1t0(x: f32, by: f32, k: i32, i: u32) {\n  var turned: f32 = max(x, 0.0f);\n  turned = x;\n  let t: f32 = pow(abs(turned), by);\n  let t_3: f32 = select(select(t, -t, (turned < 0.0f) && (abs(by) % 2.0f == 1.0f)), 1.0f, by == 0.0f);\n  let t_1: f32 = min(x, 1.0f);\n  let t_2: f32 = pow(abs(t_1), by);\n  let t_4: f32 = -abs(x);\n  let t_5: f32 = pow(abs(t_4), 3.0f);\n  var sum: f32 = t_3 + select(select(t_2, -t_2, (t_1 < 0.0f) && (abs(by) % 2.0f == 1.0f)), 1.0f, by == 0.0f) + select(t_5, -t_5, t_4 < 0.0f);\n  let t_12: f32 = sum;\n  let t_6: f32 = f32(k);\n  let t_7: f32 = pow(abs(t_6), by);\n  let t_8: f32 = max(x, 0.0f) - 1.0f;\n  let t_9: f32 = pow(abs(t_8), by);\n  let t_10: f32 = clamp(x, 0.0f, by);\n  let t_11: f32 = pow(abs(t_10), 3.0f);\n  sum = t_12 + (select(select(t_7, -t_7, (t_6 < 0.0f) && (abs(by) % 2.0f == 1.0f)), 1.0f, by == 0.0f) + select(select(t_9, -t_9, (t_8 < 0.0f) && (abs(by) % 2.0f == 1.0f)), 1.0f, by == 0.0f) + select(t_11, -t_11, t_10 < 0.0f));\n  any_wap1t0_out[i] = sum;\n}\n","file":"gpu_pow.velt","lines":[32,34,35,36,36,36,36,36,36,36,37,37,37,37,37,37,37,37,38,32]}]}
+{"block":"any","variable":"gpu_block","size":12,"members":"  x: f32,\n  by: f32,\n  k: i32,\n","fields":["gpu_block.x","gpu_block.by","gpu_block.k"]}

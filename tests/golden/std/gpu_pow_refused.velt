@@ -1,0 +1,7 @@
+// velt/gpu's `pow` is for a base from 0 on.
+import { gpu, pow } from "velt/gpu";
+
+@gpu
+function shine(by: f32): f32 {
+  return pow(-2, by);
+}

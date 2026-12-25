@@ -53,6 +53,8 @@ export const JSON_OF_PRIMITIVE = Symbol("jsonOfPrimitive");
 export const MAP_CURSOR = Symbol("mapCursor");
 /** `Map`: moves a cursor to the next live entry. */
 export const MAP_ADVANCE = Symbol("mapAdvance");
+/** `Set`: the iterator a loop over one held as `any` walks, a subclass's own if it has one. */
+export const SET_WALK = Symbol("setWalk");
 /** `Map`: the key of the entry a cursor is at. */
 export const MAP_KEY_AT = Symbol("mapKeyAt");
 /** `Map`: the value of the entry a cursor is at. */

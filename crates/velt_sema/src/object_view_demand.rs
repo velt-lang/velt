@@ -11,7 +11,7 @@
 //! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
 //! is without views, down to the std modules it loads.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_common::Span;
@@ -45,6 +45,9 @@ pub(crate) struct Views {
     pub no_fills: bool,
     /// The program's own code deletes a key through an `any` (`delete a.k`).
     pub deletes: bool,
+    /// The program writes, through an `any`, a key known only at run time, other than the index
+    /// of an array's element (`o.list[i] = v`, `FnCx::is_element_index`): it may be any field.
+    pub unknown_keys: bool,
     /// Those of `members` and the `targets` with fields of wider types that the program looks at
     /// as a whole (`Ctx::note_looked`), once its bodies are checked.
     pub looked: Vec<TyId>,
@@ -67,6 +70,21 @@ pub(crate) struct Views {
     pub expected: bool,
     /// A round before found that the program can't have views (`Ctx::views_changed`).
     pub refused: bool,
+    /// An object literal with getters or setters stands where an object type is expected, in a
+    /// program that makes no proxy (`body::expr::literal_iface`): it needs a view of its own
+    /// object. Reported as an error; the round after this one takes it (`Ctx::literal_views_asked`).
+    pub literals: bool,
+    /// Bodies are checked with such literals as views: the program counts as one that makes
+    /// proxies (`Assumed::literal_views`).
+    pub literals_taken: bool,
+    /// Those literals, by their own interfaces, with the types they are views at (`None`: one known
+    /// only per instantiation, or whose fields convert), and where they are converted.
+    pub literal_views: Vec<(DefId, Option<TyId>)>,
+    pub literal_casts: Vec<Span>,
+    /// The pairs of `literal_views`, by the literals' object types (`Ctx::pair_literal_views`).
+    pub literal_pairs: Vec<(TyId, TyId)>,
+    /// One of them is at a type known only per instantiation (`hir::ObjectViews::anywhere`).
+    pub literals_anywhere: bool,
     /// The pairs (field type, interface's field type) `Ctx::field_views` was asked about.
     pub pairs: Vec<(TyId, TyId)>,
     /// The names of the fields of those getters.
@@ -108,21 +126,32 @@ enum Target {
 }
 
 impl Views {
+    /// Is `h` an object literal with accessors, about to become a view (`literal_casts`)?
+    pub(crate) fn is_literal(&self, h: &hir::Expr) -> bool {
+        self.literal_casts.contains(&h.span)
+    }
+
     /// What lowering makes views of; `strings`: `Ctx::string_sites`.
     pub(crate) fn into_program(mut self, strings: Vec<Span>) -> hir::ObjectViews {
         // Types that are one once lowered need no view.
         self.accepted.retain(|(s, t)| s != t);
         if self.accepted.is_empty() {
+            (self.casts, self.getters) = Default::default();
+        }
+        if self.accepted.is_empty() && self.literal_casts.is_empty() {
             return hir::ObjectViews {
                 strings,
                 ..hir::ObjectViews::default()
             };
         }
+        self.accepted.append(&mut self.literal_pairs);
+        self.casts.append(&mut self.literal_casts);
         self.casts.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
         hir::ObjectViews {
             pairs: self.accepted,
             casts: self.casts,
             getters: self.getters,
+            anywhere: self.literals_anywhere,
             strings,
         }
     }
@@ -140,7 +169,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, given, fills, stopped, no_fills, deletes, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, assigned }
+    Views { targets, members, given, fills, stopped, no_fills, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads, assigned }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -158,7 +187,7 @@ pub(crate) fn proxy_module(path: &str) -> bool {
 
 /// Does the check expect views, and so demand `Proxy` (module docs, [`demand_proxy`])?
 pub(crate) fn proxy_demanded(cx: &Ctx) -> bool {
-    cx.any.is_some() && cx.object_impls.views.expected
+    cx.any.is_some() && (cx.object_impls.views.expected || cx.object_impls.views.literals_taken)
 }
 
 /// Load `Proxy`'s module in a check that expects views. The modules an earlier round demanded
@@ -206,6 +235,49 @@ impl Ctx<'_> {
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;
+        self.object_impls.views.literals_taken = assumed.literal_views;
+    }
+
+    /// The pairs of the literals that are views (`Views::literal_pairs`), once every body is
+    /// checked: a literal's struct is made after its members, which may pass `this` on as a view.
+    pub(crate) fn pair_literal_views(&mut self) {
+        let views = std::mem::take(&mut self.object_impls.views.literal_views);
+        if views.is_empty() {
+            return;
+        }
+        let mut structs: FxHashMap<DefId, DefId> = FxHashMap::default();
+        for &d in &self.literal_structs {
+            for b in self.adt(d).into_iter().flat_map(|a| &a.implements) {
+                structs.insert(b.iface, d);
+            }
+        }
+        for (iface, target) in views {
+            // One of a trial has no struct: it isn't in the program.
+            let Some(&d) = structs.get(&iface) else {
+                continue;
+            };
+            let plain = self.adt(d).is_some_and(|a| a.generics.names.is_empty());
+            match target.filter(|_| plain) {
+                Some(t) => {
+                    let from = self.ty.intern(TyKind::Adt(d, vec![]));
+                    if !self.object_impls.views.literal_pairs.contains(&(from, t)) {
+                        self.object_impls.views.literal_pairs.push((from, t));
+                    }
+                }
+                None => self.object_impls.views.literals_anywhere = true,
+            }
+        }
+    }
+
+    /// Did this round find the first literal that needs a view of its own object
+    /// (`Views::literals`)? Then the next one takes such literals.
+    pub(crate) fn literal_views_asked(
+        &mut self,
+        assumed: &mut crate::body::lazy_std::Assumed,
+    ) -> bool {
+        let asked = self.object_impls.views.literals && !assumed.literal_views;
+        assumed.literal_views |= asked;
+        asked
     }
 
     /// A dynamic value cast to object type `t` (`x as Holder` of an `x: unknown`).

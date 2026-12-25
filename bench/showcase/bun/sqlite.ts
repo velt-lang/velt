@@ -1,12 +1,15 @@
-// The SQLite workloads of bench/db (README.md there) on bun:sqlite, Bun's built-in driver: the
-// same SQL, sizes, parameters and checksums as bench/db/node/sqlite.mjs (better-sqlite3, a
+// The SQLite workloads of velt-lang/db's bench/db (README.md there) on bun:sqlite, Bun's built-in
+// driver: the same SQL, sizes, parameters and checksums as its node/sqlite.mjs (better-sqlite3, a
 // native addon, is Node's driver). A file database in the temp directory with WAL and
-// synchronous = NORMAL. Usage: bun sqlite.ts [quick]
+// synchronous = NORMAL. Usage: VELT_DB=$(bench/velt_db.sh) bun sqlite.ts [quick]
 import { Database } from "bun:sqlite";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
-import { now, scale, report, Row, rowChecksum } from "../../db/node/common.mjs";
+
+const { now, scale, report, Row, rowChecksum } = await import(
+  `${process.env.VELT_DB}/bench/db/node/common.mjs`
+);
 
 type Raw = { id: number; name: string; score: number };
 const toRow = (r: Raw) => new Row(r.id, r.name, r.score);

@@ -45,6 +45,7 @@ mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod callable_later;
 mod cast_narrowed;
 mod checked_copies;
 pub(crate) mod closure_arrays;
@@ -160,6 +161,7 @@ mod shown_objects;
 mod stmt;
 mod stmt_shapes;
 mod stored_all;
+pub(crate) mod tag_tests;
 mod this_patterns;
 mod tuple_cast_reads;
 mod tuple_length;
@@ -398,6 +400,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The compound assignment or update being checked has an asserted target
     /// (`crate::asserted_targets`), until its read uses the mark (`expr/asserted_rmw.rs`).
     pub asserted_target: bool,
+    /// The keys `"k" in x` found in an `object` (`Fact::HasKey`).
+    pub known_keys: Vec<String>,
     /// The call about to be checked is of a host or C function: its buffer parameters take
     /// views too (`system_args.rs`).
     pub system_args: bool,
@@ -411,6 +415,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The `any` being converted is an object literal with accessors, which its object type views
+    /// (`object_view_cast.rs`): no copy of it is made, so a `Partial<I>` takes it too.
+    pub literal_view: bool,
     /// The keys the spread being checked leaves out, those an object pattern took before its
     /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
     pub rest_taken: Vec<String>,
@@ -714,11 +721,13 @@ impl<'a, 'm> FnCx<'a, 'm> {
             weak_key_args: false,
             species_ctor: false,
             asserted_target: false,
+            known_keys: vec![],
             system_args: false,
             c_args: expr::CCall::No,
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            literal_view: false,
             rest_taken: vec![],
             fieldless_source: None,
             unsafe_depth: 0,
