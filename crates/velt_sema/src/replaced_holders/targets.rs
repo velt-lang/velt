@@ -41,9 +41,18 @@ pub(super) fn candidate(
     }
     let mut path = Vec::new();
     let h = peel(cx, base, &mut path);
-    let E::Field { base: parent, .. } = &h.kind else {
+    let E::Field {
+        base: parent,
+        index: at,
+        ..
+    } = &h.kind
+    else {
         return None;
     };
+    // Its object is there for good: nothing to search for, nor to count.
+    if !scan.ctor && is_readonly(cx, parent, *at) {
+        return None;
+    }
     let fx = effects_of(scan, value);
     if !fx.runs_code() || contains_itself(cx, d) {
         return None;
@@ -183,6 +192,10 @@ fn holders(scan: &Scan<'_, '_>, mut e: &Expr, path: &mut Vec<Layer>, arrays: boo
         let start = path.len();
         let inner = peel(cx, e, path);
         match &inner.kind {
+            E::Field { base, index, .. } if !scan.ctor && is_readonly(cx, base, *index) => {
+                path.truncate(start);
+                break;
+            }
             E::Field { base, .. } => e = base,
             E::Index { base, .. } if arrays => e = base,
             &E::Local(l, _) => {
@@ -199,6 +212,21 @@ fn holders(scan: &Scan<'_, '_>, mut e: &Expr, path: &mut Vec<Layer>, arrays: boo
             _ => break,
         }
     }
+}
+
+/// Is field `index` of `base` a `readonly` field of a class? Only a constructor of the class gives
+/// it a value: a subclass can't, and a write through `any` stops the program. `Object.defineProperty`
+/// of an `any` can, with a value that an `any` holds, whose type lowering counts for that. An object
+/// type's field may be written through another type that lacks the `readonly`.
+fn is_readonly(cx: &Ctx, base: &Expr, index: u32) -> bool {
+    let TyKind::Adt(d, _) = cx.ty.kind(base.ty) else {
+        return false;
+    };
+    is_class(cx, base.ty)
+        && cx
+            .adt(*d)
+            .and_then(|a| a.fields.get(index as usize))
+            .is_some_and(|f| f.readonly)
 }
 
 /// `e` without the narrowing around it (`o.inner!`).

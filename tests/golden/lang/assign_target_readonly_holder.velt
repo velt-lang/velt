@@ -1,0 +1,50 @@
+// An assignment into an object literal in a `readonly` field of a class is valid whatever the
+// right-hand side runs, also where it makes other objects of the class: only a constructor gives
+// the field its object. `Object.defineProperty` can put another there; the value then goes into the
+// one of before, as in Node.
+type Stats = { sent: number; more: { n: number } };
+
+class Renderer {
+  readonly stats: Stats;
+  constructor(n: number) {
+    this.stats = { sent: n, more: { n } };
+    this.stats.sent = this.twice(n) + 1;
+  }
+  twice(n: number): number {
+    return n * 2;
+  }
+  draw(): void {
+    this.stats.sent = new Renderer(4).stats.sent + 1;
+    this.stats.more.n += new Renderer(5).stats.more.n;
+  }
+}
+
+class Wide extends Renderer {
+  paint(): void {
+    this.stats.sent = new Wide(20).stats.sent;
+  }
+}
+
+class Held {
+  readonly stats: { sent: number } = { sent: 0 };
+  draw(k: number): void {
+    this.stats.sent = k + define(this);
+  }
+}
+
+function define(o: any): number {
+  const other: { sent: number } = { sent: 100 };
+  Object.defineProperty(o, "stats", { value: other });
+  return 1;
+}
+
+const r = new Renderer(1);
+console.log(r.stats.sent, r.stats.more.n);
+r.draw();
+console.log(r.stats.sent, r.stats.more.n);
+const w = new Wide(3);
+w.paint();
+console.log(w.stats.sent, w.stats.more.n);
+const h = new Held();
+h.draw(3);
+console.log(h.stats.sent);
