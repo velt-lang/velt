@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-use super::{fmt_tys, Callee, Linkage, Program, Terminator};
+use super::display::fmt_tys;
+use super::{Callee, Linkage, Program, Terminator};
 
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
