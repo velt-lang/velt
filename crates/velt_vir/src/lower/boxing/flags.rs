@@ -46,7 +46,8 @@ impl Cx<'_> {
 
     /// What this pass asked for of the things that bring a part of std with them, for the program's
     /// next build ([`outgrown`]): what the program's own code did, which can't be there for a seed
-    /// alone, as what std's code and glue do can; then the flags that anything asked for.
+    /// alone, as what std's code and glue do can; the flags that anything asked for; and whether there
+    /// is an `RwLock`, for which functions are built a second time (read mode).
     pub(in crate::lower) fn asks(&mut self) -> Vec<bool> {
         let mut own = Boxing::initial(self.hir);
         self.close_flags(&mut own);
@@ -74,6 +75,7 @@ impl Cx<'_> {
         ];
         (asks.iter().map(|a| a.by_own_code()))
             .chain(flags(&own))
+            .chain([!self.facts.lock_values.is_empty()])
             .collect()
     }
 }
