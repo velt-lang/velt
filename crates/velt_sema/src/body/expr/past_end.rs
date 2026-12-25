@@ -64,6 +64,18 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The type to test `lhs` as in `bools[i] || b`, a `bool`: it is `b` where there is no element,
+    /// as where that is `false`.
+    pub(super) fn bool_element(
+        &mut self,
+        is_and: bool,
+        lhs: &ast::Expr,
+        exp: Option<TyId>,
+    ) -> Option<TyId> {
+        let b = self.cx.ty.bool_;
+        (!is_and && exp.is_none() && self.element_type(lhs) == Some(b)).then_some(b)
+    }
+
     /// `xs[i] as T | undefined` says that the element may be missing.
     pub(super) fn cast_asks(&mut self, e: &ast::Expr, ty: &ast::TypeExpr) {
         use ast::TypeExprKind as T;
@@ -136,7 +148,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The element type of the array that `e` reads an element of.
-    pub(super) fn element_type(&mut self, e: &ast::Expr) -> Option<TyId> {
+    fn element_type(&mut self, e: &ast::Expr) -> Option<TyId> {
         let E::Index { object, .. } = &strip_parens(e).kind else {
             return None;
         };

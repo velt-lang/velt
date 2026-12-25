@@ -401,9 +401,7 @@ impl FnCx<'_, '_> {
         // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
         self.null_kept_by_and = is_and && hint.is_none();
         self.left_asks(is_and, lhs, exp, span);
-        // `bools[i] || b` is `b` where there is no element, as where it is `false`.
-        let as_bool = !is_and && exp.is_none() && self.element_type(lhs) == Some(b);
-        let hint = if as_bool { Some(b) } else { hint };
+        let hint = self.bool_element(is_and, lhs, exp).or(hint);
         let l = self.only_tested(lhs, |s| {
             s.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow))
         });
