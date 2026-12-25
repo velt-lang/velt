@@ -136,8 +136,7 @@ impl FnCx<'_, '_> {
             return true;
         };
         self.cx
-            .diags
-            .iter()
+            .all_diags()
             .any(|d| d.message == *message && d.labels.first().is_some_and(|l| l.span == *span))
     }
 

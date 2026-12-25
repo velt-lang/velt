@@ -248,7 +248,9 @@ fn set_bound(cx: &mut Ctx, g: &mut Group, b: GroupBound) {
 /// made (`throws::infer_all`), and a first build may already have seen the same bounds.
 fn report(cx: &mut Ctx, d: Diagnostic) {
     let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
-    let seen = (cx.diags.iter()).any(|e| e.message == d.message && at(e) == at(&d));
+    let seen = cx
+        .all_diags()
+        .any(|e| e.message == d.message && at(e) == at(&d));
     if !seen {
         cx.error(d);
     }

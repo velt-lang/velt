@@ -30,12 +30,12 @@ pub(crate) struct RecState {
     pub(super) reported: Vec<DefId>,
     /// Checking a `return` expression of a body whose return type is inferred.
     pub in_return: bool,
-    /// Bodies checked so far, in order, and whether their return type was inferred.
-    pub(super) completed: Vec<(DefId, bool)>,
+    /// How many bodies and module constants (and `let`s) were checked so far.
+    pub(super) done: usize,
+    /// How many checks kept their notes apart so far (`recheck::Frame::id`).
+    pub(super) frames: u32,
     /// How many tries are being checked whose bodies are kept (`Mark::rollback_keeping_bodies`).
     pub keeping_tries: u32,
-    /// Module constants and `let`s checked so far, in order.
-    pub(super) globals_done: Vec<DefId>,
 }
 
 /// The first use of a function before its return type is known (preferring one in a `return`
@@ -60,11 +60,6 @@ pub(crate) fn placeholder(cx: &mut Ctx, d: DefId, at: Span) {
     if p.in_return && !e.in_return {
         *e = p;
     }
-}
-
-/// A body was checked (`inferred`: its return type was inferred).
-pub(crate) fn completed(cx: &mut Ctx, d: DefId, inferred: bool) {
-    cx.rec.completed.push((d, inferred));
 }
 
 /// After the first check of `d`'s body: whether it must be checked again (its return type,
@@ -96,6 +91,7 @@ fn report_cycle(cx: &mut Ctx, d: DefId, p: &Pending) {
         return;
     }
     cx.rec.reported.push(d);
+    cx.made.reported.push(d);
     let mut chain: Vec<String> = p
         .chain
         .iter()
@@ -191,14 +187,9 @@ pub(crate) fn short_name(cx: &Ctx, d: DefId) -> String {
 #[cfg(test)]
 impl crate::units::codec::unit::Fresh for RecState {
     fn shape(&self) -> String {
-        let (p, r, c, g) = (
-            self.pending.len(),
-            self.reported.len(),
-            self.completed.len(),
-            self.globals_done.len(),
-        );
+        let (p, r, done) = (self.pending.len(), self.reported.len(), self.done);
         format!(
-            "{p} pending, {r} reported, {} returning, {c} completed, {g} globals",
+            "{p} pending, {r} reported, {} returning, {done} done",
             self.in_return
         )
     }

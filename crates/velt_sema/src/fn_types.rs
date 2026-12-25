@@ -177,6 +177,12 @@ impl Ctx<'_> {
 
     /// Forgets class values made by a check that was undone (`body::recheck`): nothing reads
     /// their constants, which leave the module state as `()`; the next check makes them again.
+    /// A class's (or kind's) value `key` is module state `g`, made at its first use.
+    pub(crate) fn add_class_value(&mut self, key: (DefId, TyId), g: DefId) {
+        self.objects.class_values.push((key, g));
+        self.made.values.push(g);
+    }
+
     pub(crate) fn drop_class_values(&mut self, dropped: Vec<((DefId, TyId), DefId)>) {
         let unit = self.ty.unit;
         for (_, d) in dropped {

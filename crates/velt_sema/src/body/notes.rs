@@ -1,0 +1,393 @@
+//! What a body's check notes for the passes after it (#7066): each body's in lists of its own.
+//!
+//! While a body is checked, the lists of `Ctx` below hold what that body noted, and nothing else:
+//! [`super::recheck::enter`] takes the ones of the body around it out ([`Lists::take`]), and
+//! `leave` puts them back and hands what the body noted to the body around it as one [`Node`], with
+//! those of the bodies it checked meanwhile. So taking a body back is dropping its node, whatever
+//! was checked before or after it, and no list has to be searched for whose entries are whose.
+//! A look at such a list during a check sees the body's own only; [`Ctx::all_diags`] has them all.
+//!
+//! When the outermost check ends, its node is written out into the lists of `Ctx`
+//! ([`Node::write_out`]), each body's at the place where it was checked, for the passes to read.
+//!
+//! What has to be found by other bodies while it is made (every function, the values of classes,
+//! the constants kept in the module state) is not in such a list; which of it a body made is
+//! ([`Made`]).
+
+use crate::ctx::Ctx;
+use crate::hir::{DefId, TyId};
+
+/// The lists: a field for each, its type, and where `Ctx` has it.
+macro_rules! lists {
+    ($($name:ident: $of:ty = $($at:ident).+;)*) => {
+        /// The lists one body notes in.
+        #[derive(Clone, Default)]
+        pub(crate) struct Lists {
+            $(pub(super) $name: Vec<$of>,)*
+            pub(super) made: Made,
+            pub(super) ide: Option<Ide>,
+        }
+
+        /// How long each list is.
+        #[derive(Clone, Copy, Default, PartialEq, Debug)]
+        pub(crate) struct Lens {
+            $(pub(super) $name: usize,)*
+            pub(super) made: MadeLens,
+            pub(super) ide: [usize; 3],
+        }
+
+        impl Lists {
+            /// The lists as they are in `cx`, which are empty then.
+            pub(super) fn take(cx: &mut Ctx) -> Lists {
+                Lists {
+                    $($name: std::mem::take(&mut cx.$($at).+),)*
+                    made: std::mem::take(&mut cx.made),
+                    ide: cx.ide.as_mut().map(|r| Ide {
+                        refs: std::mem::take(&mut r.refs),
+                        types: std::mem::take(&mut r.types),
+                        scopes: std::mem::take(&mut r.scopes),
+                    }),
+                }
+            }
+
+            /// Puts them back.
+            pub(super) fn put(self, cx: &mut Ctx) {
+                $(cx.$($at).+ = self.$name;)*
+                cx.made = self.made;
+                if let (Some(r), Some(ide)) = (cx.ide.as_mut(), self.ide) {
+                    (r.refs, r.types, r.scopes) = (ide.refs, ide.types, ide.scopes);
+                }
+            }
+
+            /// Takes what was added to the lists of `cx` since they were `at` long.
+            pub(super) fn since(cx: &mut Ctx, at: &Lens) -> Lists {
+                fn tail<T>(v: &mut Vec<T>, at: usize) -> Vec<T> {
+                    v.split_off(at.min(v.len()))
+                }
+                Lists {
+                    $($name: tail(&mut cx.$($at).+, at.$name),)*
+                    made: cx.made.since(&at.made),
+                    ide: cx.ide.as_mut().map(|r| Ide {
+                        refs: tail(&mut r.refs, at.ide[0]),
+                        types: tail(&mut r.types, at.ide[1]),
+                        scopes: tail(&mut r.scopes, at.ide[2]),
+                    }),
+                }
+            }
+
+            fn is_empty(&self) -> bool {
+                $(self.$name.is_empty())&&* && self.made.lens() == MadeLens::default()
+            }
+
+            /// Adds these to the lists of `cx`, with what `children` noted at the places where they
+            /// were checked.
+            fn write_out(self, children: Vec<Node>, cx: &mut Ctx) {
+                let mut rest = Rest {
+                    $($name: self.$name.into_iter(),)*
+                    fns: self.made.fns.into_iter(),
+                    consts: self.made.consts.into_iter(),
+                    values: self.made.values.into_iter(),
+                    reported: self.made.reported.into_iter(),
+                };
+                let mut ide = self.ide.unwrap_or_default();
+                if let Some(r) = cx.ide.as_mut() {
+                    r.refs.append(&mut ide.refs);
+                    r.types.append(&mut ide.types);
+                    r.scopes.append(&mut ide.scopes);
+                }
+                let mut from = Lens::default();
+                for c in children {
+                    $(cx.$($at).+.extend(rest.$name.by_ref().take(c.at.$name - from.$name));)*
+                    cx.made.fns.extend(rest.fns.by_ref().take(c.at.made.fns - from.made.fns));
+                    from = c.at;
+                    c.write_out(cx);
+                }
+                $(cx.$($at).+.extend(rest.$name);)*
+                cx.made.fns.extend(rest.fns);
+                cx.made.consts.extend(rest.consts);
+                cx.made.values.extend(rest.values);
+                cx.made.reported.extend(rest.reported);
+            }
+        }
+
+        /// What [`Lists::write_out`] has not written yet.
+        struct Rest {
+            $($name: std::vec::IntoIter<$of>,)*
+            fns: std::vec::IntoIter<DefId>,
+            consts: std::vec::IntoIter<DefId>,
+            values: std::vec::IntoIter<DefId>,
+            reported: std::vec::IntoIter<DefId>,
+        }
+
+        impl Lens {
+            /// How long the lists of `cx` are now.
+            pub(crate) fn now(cx: &Ctx) -> Lens {
+                Lens {
+                    $($name: cx.$($at).+.len(),)*
+                    made: cx.made.lens(),
+                    ide: cx.ide.as_ref().map_or([0; 3], |r| {
+                        [r.refs.len(), r.types.len(), r.scopes.len()]
+                    }),
+                }
+            }
+
+            fn of(l: &Lists) -> Lens {
+                Lens {
+                    $($name: l.$name.len(),)*
+                    made: l.made.lens(),
+                    ide: l.ide.as_ref().map_or([0; 3], |r| {
+                        [r.refs.len(), r.types.len(), r.scopes.len()]
+                    }),
+                }
+            }
+
+            fn each(self, o: Lens, f: fn(usize, usize) -> usize) -> Lens {
+                Lens {
+                    $($name: f(self.$name, o.$name),)*
+                    made: self.made.each(o.made, f),
+                    ide: std::array::from_fn(|i| f(self.ide[i], o.ide[i])),
+                }
+            }
+        }
+    };
+}
+
+lists! {
+    diags: velt_common::Diagnostic = diags;
+    throw_checks: crate::throws::ThrowCheck = throw_checks;
+    value_stores: crate::throws::ValueStore = fn_sites.value_stores;
+    thread_local_uses: (Option<DefId>, velt_common::Span) = thread_local_uses;
+    fresh_checks: crate::fresh_returns::FreshCheck = fresh_checks;
+    fn_hiding: crate::fn_hiding::Event = fn_hiding;
+    copies: crate::object_copies::Copy = object_copies.copies;
+    writes: crate::object_copies::Write = object_copies.writes;
+    seen: (TyId, velt_common::Span, crate::object_copies::Seen) = object_copies.seen;
+    in_optional: (String, TyId, velt_common::Span) = object_copies.in_optional;
+    null_literals: (String, velt_common::Span) = object_copies.null_literals;
+    record_writes: (TyId, velt_common::Span) = object_copies.record_writes;
+    view_casts: crate::object_copies::ViewCast = object_copies.view_casts;
+    frozen: crate::object_copies::Frozen = object_copies.frozen;
+    defines: crate::object_copies::Define = object_copies.defines;
+    left_out: crate::object_copies::Copy = object_copies.left_out.made;
+    fn_values: (DefId, Vec<TyId>, velt_common::Span) = fn_values;
+    part_sites: (DefId, usize, velt_common::Span) = iface_writes.part_sites;
+    write_sites: (DefId, velt_common::Span) = iface_writes.write_sites;
+    setterless: (u32, Option<(velt_common::Span, String)>) = iface_writes.setterless;
+    closures: DefId = closure_defs;
+}
+
+/// What an editor reads (`ide::record`). Its display contexts are one list for all.
+#[derive(Clone, Default)]
+pub(super) struct Ide {
+    refs: Vec<(velt_common::Span, crate::ide::record::Target)>,
+    types: Vec<(velt_common::Span, TyId, u32)>,
+    scopes: Vec<crate::ide::record::ScopeEntry>,
+}
+
+/// Which of what every body can find a check made.
+#[derive(Clone, Default)]
+pub(crate) struct Made {
+    /// Of `Ctx::fn_defs`.
+    pub fns: Vec<DefId>,
+    /// Of `Ctx::kept_consts`.
+    pub consts: Vec<DefId>,
+    /// Of `ObjectState::class_values`.
+    pub values: Vec<DefId>,
+    /// Of the functions reported to need a return type (`recursion`).
+    pub reported: Vec<DefId>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(super) struct MadeLens {
+    fns: usize,
+    consts: usize,
+    values: usize,
+    reported: usize,
+}
+
+impl MadeLens {
+    fn each(self, o: MadeLens, f: fn(usize, usize) -> usize) -> MadeLens {
+        MadeLens {
+            fns: f(self.fns, o.fns),
+            consts: f(self.consts, o.consts),
+            values: f(self.values, o.values),
+            reported: f(self.reported, o.reported),
+        }
+    }
+}
+
+impl Made {
+    fn lens(&self) -> MadeLens {
+        MadeLens {
+            fns: self.fns.len(),
+            consts: self.consts.len(),
+            values: self.values.len(),
+            reported: self.reported.len(),
+        }
+    }
+
+    fn since(&mut self, at: &MadeLens) -> Made {
+        let tail = |v: &mut Vec<DefId>, at: usize| v.split_off(at.min(v.len()));
+        Made {
+            fns: tail(&mut self.fns, at.fns),
+            consts: tail(&mut self.consts, at.consts),
+            values: tail(&mut self.values, at.values),
+            reported: tail(&mut self.reported, at.reported),
+        }
+    }
+
+    pub(super) fn add(&mut self, o: &Made) {
+        self.fns.extend(&o.fns);
+        self.consts.extend(&o.consts);
+        self.values.extend(&o.values);
+        self.reported.extend(&o.reported);
+    }
+}
+
+impl Lens {
+    /// These lengths, where the list they are of was cut to `to`.
+    pub(super) fn cut(self, to: Lens) -> Lens {
+        self.each(to, usize::min)
+    }
+
+    pub(super) fn plus(self, o: Lens) -> Lens {
+        self.each(o, |a, b| a + b)
+    }
+}
+
+/// What was checked as one: its notes, with those of what it checked meanwhile.
+#[derive(Clone)]
+pub(crate) struct Node {
+    pub(super) of: Of,
+    /// Of its frame.
+    pub(super) id: u32,
+    /// How long the lists of the check around it were.
+    pub(super) at: Lens,
+    /// It read something whose type was not known yet (`recheck::read_open`).
+    pub(super) open: bool,
+    pub(super) lists: Lists,
+    pub(super) children: Vec<Node>,
+}
+
+/// What a [`Node`] is of.
+#[derive(Clone)]
+pub(super) enum Of {
+    /// A function's body.
+    Body(DefId, Checked),
+    /// The initializer of a module constant or static field.
+    Global(DefId, Checked),
+    /// Something made once per program (`recheck::made_once`).
+    Once,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Checked {
+    /// How many bodies and constants were checked when its check started.
+    pub(super) started: usize,
+    /// Its result was inferred.
+    pub(super) inferred: bool,
+    /// Its function's name, and how many closures of it were numbered before.
+    pub(super) closures: Option<(String, Option<u32>)>,
+}
+
+impl Node {
+    pub(super) fn is_empty(&self) -> bool {
+        self.children.is_empty() && self.lists.is_empty()
+    }
+
+    /// What it is of, without its notes.
+    pub(super) fn bare(&self) -> Node {
+        Node {
+            of: self.of.clone(),
+            id: self.id,
+            at: self.at,
+            open: self.open,
+            lists: Lists::default(),
+            children: self.children.iter().map(Node::bare).collect(),
+        }
+    }
+
+    /// Adds what it noted to the lists of `cx`.
+    pub(super) fn write_out(self, cx: &mut Ctx) {
+        self.lists.write_out(self.children, cx);
+    }
+
+    /// How long the lists it is written out as are.
+    pub(super) fn len(&self) -> Lens {
+        (self.children.iter()).fold(Lens::of(&self.lists), |n, c| n.plus(c.len()))
+    }
+
+    /// `f` of it and all in it, in the order they were done.
+    pub(super) fn each<'a>(&'a self, f: &mut dyn FnMut(&'a Node)) {
+        self.children.iter().for_each(|c| c.each(f));
+        f(self);
+    }
+
+    /// `f` of each body and constant in it (itself too), with where its notes start and end when
+    /// the outermost node is written out from `at` on.
+    pub(super) fn places(&self, at: Lens, f: &mut dyn FnMut(&Node, Lens, Lens)) {
+        let mut before = Lens::default();
+        for c in &self.children {
+            c.places(at.plus(c.at).plus(before), f);
+            before = before.plus(c.len());
+        }
+        f(self, at, at.plus(self.len()));
+    }
+}
+
+/// Where a diagnostic is: the number of the check whose list it is in (0: none, outside every
+/// body), and its place there.
+pub(crate) type Place = (u32, usize);
+
+impl Ctx<'_> {
+    /// Every diagnostic so far, with its place: those of the check that runs, of the ones around
+    /// it, and of what they checked meanwhile.
+    pub(crate) fn placed_diags(&self) -> Vec<(Place, &velt_common::Diagnostic)> {
+        fn add<'a>(
+            out: &mut Vec<(Place, &'a velt_common::Diagnostic)>,
+            id: u32,
+            list: &'a [velt_common::Diagnostic],
+        ) {
+            out.extend(list.iter().enumerate().map(|(i, d)| ((id, i), d)));
+        }
+        let (mut out, mut id) = (vec![], 0);
+        for f in &self.rechecks {
+            add(&mut out, id, &f.saved.diags);
+            id = f.id;
+            for c in &f.children {
+                c.each(&mut |n| add(&mut out, n.id, &n.lists.diags));
+            }
+        }
+        add(&mut out, id, &self.diags);
+        out
+    }
+
+    /// [`Self::placed_diags`] without the places.
+    pub(crate) fn all_diags(&self) -> impl Iterator<Item = &velt_common::Diagnostic> {
+        self.placed_diags().into_iter().map(|(_, d)| d)
+    }
+
+    /// Where the next diagnostic goes.
+    pub(crate) fn next_place(&self) -> Place {
+        (self.rechecks.last().map_or(0, |f| f.id), self.diags.len())
+    }
+
+    /// Is the diagnostic put at `at` still reported: `same` holds for the one there now, or its
+    /// check is done and written out ([`Node::write_out`])?
+    pub(crate) fn still_at(
+        &self,
+        at: Place,
+        same: impl Fn(&velt_common::Diagnostic) -> bool,
+    ) -> bool {
+        match self.placed_diags().into_iter().find(|(p, _)| *p == at) {
+            Some((_, d)) => same(d),
+            None => {
+                let mut done = false;
+                for n in &self.checked {
+                    n.each(&mut |n| done |= n.id == at.0);
+                }
+                done
+            }
+        }
+    }
+}

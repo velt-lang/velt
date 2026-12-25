@@ -2,31 +2,6 @@
 
 use super::*;
 
-fn lens(completed: usize) -> Lens {
-    Lens {
-        diags: 0,
-        throw_checks: 0,
-        value_stores: 0,
-        thread_local_uses: 0,
-        fresh_checks: 0,
-        fn_hiding: 0,
-        object_copies: [0; 10],
-        fn_values: 0,
-        part_sites: 0,
-        write_sites: 0,
-        setterless: 0,
-        fn_defs: 0,
-        closures: 0,
-        reported: 0,
-        completed,
-        globals_done: 0,
-        kept: 0,
-        class_values: 0,
-        defs: 0,
-        ide: None,
-    }
-}
-
 #[test]
 fn a_closure_name_gives_its_function_and_number() {
     assert_eq!(closure_number("main::{closure#0}"), Some(("main", 0)));
@@ -42,36 +17,57 @@ fn a_closure_name_gives_its_function_and_number() {
     assert_eq!(closure_number("f::{closure#x}"), None);
 }
 
-/// A body checked after a mark inside the body (`Mark::here`) that checks nothing else ends
-/// with as many completed bodies as the mark saw: its rollback still drops its part, and
-/// keeps the one recorded before the mark.
-#[test]
-fn rollback_drops_the_parts_after_a_mark_inside_a_body() {
-    let body = |at: usize| Part::new(lens(at), lens(at), PartOf::Body, false);
-    let mut frame = Frame::default();
-    frame.parts.push(body(0));
-    // Mark::here: one part so far, one completed body (the first one's).
-    let at = frame.parts.len();
-    // A body checked during the try: its part ends before it is completed.
-    frame.parts.push(body(1));
-    frame.truncate_parts(at);
-    assert_eq!(frame.parts.len(), 1);
-    assert_eq!(frame.parts[0].whole_end().completed, 1);
+/// Notes with the closures `ids`.
+fn closures(ids: &[u32]) -> Lists {
+    Lists {
+        closures: ids.iter().map(|&i| DefId(i)).collect(),
+        ..Lists::default()
+    }
 }
 
-/// What is made once holds the bodies checked for it: the outermost parts are a body, and
-/// one made thing with the body inside it, each with the bodies' own entries.
+/// How long the lists are when `n` closures were noted.
+fn at(n: usize) -> Lens {
+    Lens {
+        closures: n,
+        ..Lens::default()
+    }
+}
+
+fn node(d: u32, from: usize, own: &[u32], children: Vec<Node>) -> Node {
+    Node {
+        of: Of::Body(DefId(d), Checked::default()),
+        id: d,
+        at: at(from),
+        open: false,
+        lists: closures(own),
+        children,
+    }
+}
+
+/// `1` notes 10, checks `2` (which notes 20, checks `3` and notes 21), notes 11, checks `4` and
+/// notes 12.
+fn nested() -> Node {
+    let three = node(3, 1, &[30, 31], vec![]);
+    let two = node(2, 1, &[20, 21], vec![three]);
+    node(1, 0, &[10, 11, 12], vec![two, node(4, 2, &[40], vec![])])
+}
+
+/// What was noted meanwhile lies where it was checked, and each body's own is the rest.
 #[test]
-fn a_part_inside_another_is_not_an_outermost_one() {
-    let body = |s: usize, e: usize| Part::new(lens(s), lens(e), PartOf::Body, false);
-    let once = Part::new(lens(1), lens(3), PartOf::Once(1), false);
-    let parts = [body(0, 0), body(1, 2), once];
-    let found: Vec<(usize, usize)> = (outermost(&parts).iter())
-        .map(|(s, e)| (s.completed, e.completed))
-        .collect();
-    assert_eq!(found, [(0, 1), (1, 3)]);
-    // With what lay between them gone, a later one moves down.
-    let keep = [(lens(2), lens(4))];
-    assert_eq!(lens(3).moved(&lens(1), &keep).completed, 2);
-    assert_eq!(lens(4).moved(&lens(1), &keep).completed, 3);
+fn the_places_of_nested_bodies_are_those_they_were_checked_at() {
+    // 10 [20 [30 31] 21] 11 [40] 12, from 5 on.
+    let mut found = vec![];
+    nested().places(at(5), &mut |n, start, end| {
+        let Of::Body(d, _) = n.of else { return };
+        found.push((d.0, start.closures, end.closures));
+    });
+    assert_eq!(found, [(3, 7, 9), (2, 6, 10), (4, 11, 12), (1, 5, 13)]);
+    assert_eq!(nested().len(), at(8));
+}
+
+/// Where the list a check stands in was cut, it stands at the cut.
+#[test]
+fn a_kept_check_stands_where_its_list_was_cut() {
+    assert_eq!(at(7).cut(at(3)), at(3));
+    assert_eq!(at(2).cut(at(3)), at(2));
 }
