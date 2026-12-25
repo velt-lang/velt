@@ -145,7 +145,9 @@ fn on_cycle(cx: &Ctx, held_by: &Implementers, done: &mut FxHashSet<DefId>, d: De
 /// class std marks `@acyclic()`, nor for what holds an error's `cause` in a program that gives none:
 /// every error class has that field, and its `unknown` may hold any object.
 fn held_classes(cx: &Ctx, held_by: &Implementers, d: DefId) -> (Vec<DefId>, bool) {
-    if crate::decorators::acyclic::marked(cx, d) || crate::names_cause::holds_no_cause(cx, d) {
+    if crate::decorators::acyclic::marked(cx, d)
+        || crate::names_cause::holds_no_written_cause(cx, d)
+    {
         return (vec![], false);
     }
     let mut tys: Vec<TyId> = vec![];
