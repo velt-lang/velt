@@ -1,62 +1,66 @@
 0
 text | ThrownValue | text
-true false
+true true
 1
  | ThrownValue | 
 true true
 2
 7 | ThrownValue | 7
-true false
+true true
 3
 null | ThrownValue | null
-true false
+true true
 4
 undefined | ThrownValue | undefined
-true false
+true true
 5
 10 | ThrownValue | 10
-true false
+true true
 6
 Symbol(s) | ThrownValue | Symbol(s)
-true false
+true true
 7
-true false
+true true
 8
 P! | ThrownValue | P!
-true false
+true true
 9
 asked
 from getter | ThrownValue | [object Object]
 asked
 asked
-true false
+asked
+true true
 10
 1,2 | ThrownValue | 1,2
-true false
+true true
 11
 a function | ThrownValue | a function
-true false
+true true
 12
 a function | ThrownValue | a function
-true false
+true true
 13
 0,0 | ThrownValue | 0,0
-true false
+true true
 14
 http://a/b | ThrownValue | http://a/b
-true false
+true true
 15
 a value without a text | ThrownValue | a value without a text
-true false
+true true
 16
 m | N | [object Object]
-true false
+true true
 17
 [object Object] | ThrownValue | [object Object]
-true false
+true true
 18
 own | ThrownValue | own
-true false
+true true
 19
 [object Map] | ThrownValue | [object Map]
-true false
+true true
+other Mine
+text
+1,t ThrownValue

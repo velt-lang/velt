@@ -35,6 +35,11 @@ export class ThrownValue extends Error {
     return assigned == "" ? ownText(this.value, "name") ?? "ThrownValue" : assigned;
   }
 
+  /** Sets the name, as on any error. */
+  override set name(value: string) {
+    super.name = value;
+  }
+
   /** `String(value)`. */
   override toString(): string {
     return thrownText(this.value);
@@ -78,9 +83,9 @@ function thrownText(value: unknown): string {
   }
 }
 
-/** The text in the property `key` of `value`, `null` when it is an object without one. */
+/** The text in the property `key` of the object `value`, `null` where it has none (an array never does). */
 function ownText(value: any, key: string): string | null {
-  if (typeof value !== "object" || value === null) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
   }
   try {
