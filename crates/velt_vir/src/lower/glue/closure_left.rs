@@ -43,6 +43,10 @@ const WATCHED: i128 = 1;
 /// captured is among what crosses: no object's address, nor one with [`WATCHED`].
 const WATCHING: i128 = 3;
 
+/// The key that says the transfer makes copies by design: the snapshot an install takes of module
+/// state, and each worker's copy of it (std's sched_isolate.velt `COPIED`).
+const COPIED: i128 = 5;
+
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The captured variables closure `def` changes itself (`Program::closure_changes`);
     /// one it changes through another closure it captured is that closure's to report.
@@ -154,11 +158,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if alone.is_some_and(|(alone, _)| *alone) {
             return f(self);
         }
-        let found = self.temp(Ty::Ptr);
-        self.xfer_find(cint(WATCHING, Ty::Ptr), Place::local(found));
-        let n = self.cast_to(Operand::Copy(Place::local(found)), Ty::Ptr, Ty::U64);
-        let marked = Rvalue::Binary(BinOp::Gt, n, cint(NO_TRANSFER, Ty::U64));
-        let marked = self.rvalue_temp(Ty::Bool, marked);
+        let marked = self.recorded(cint(WATCHING, Ty::Ptr));
         let (yes, done) = (self.new_block(), self.new_block());
         self.branch(marked, yes, done);
         self.switch_to(yes);
@@ -203,20 +203,27 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.sub(f.body.locals[c.inner.0 as usize].ty)
     }
 
+    /// Is `key` in the map of the transfer under way?
+    fn recorded(&mut self, key: Operand) -> Operand {
+        let found = self.temp(Ty::Ptr);
+        self.xfer_find(key, Place::local(found));
+        let n = self.cast_to(Operand::Copy(Place::local(found)), Ty::Ptr, Ty::U64);
+        let is = Rvalue::Binary(BinOp::Gt, n, cint(NO_TRANSFER, Ty::U64));
+        self.rvalue_temp(Ty::Bool, is)
+    }
+
     /// Holds `p` until the transfer ends and asks then, once for each object.
     fn watch(&mut self, def: DefId, targs: &[TyId], p: Operand, w: Watched) {
         let key = self.rvalue_temp(
             Ty::Ptr,
             Rvalue::Binary(BinOp::PtrAdd, p.clone(), cint(WATCHED, Ty::I64)),
         );
-        let found = self.temp(Ty::Ptr);
-        self.xfer_find(key.clone(), Place::local(found));
-        let n = self.cast_to(Operand::Copy(Place::local(found)), Ty::Ptr, Ty::U64);
-        let seen = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Gt, n, cint(NO_TRANSFER, Ty::U64)),
-        );
         let (first, done, now) = (self.new_block(), self.new_block(), self.new_block());
+        let ask = self.new_block();
+        let copied = self.recorded(cint(COPIED, Ty::Ptr));
+        self.branch(copied, done, ask);
+        self.switch_to(ask);
+        let seen = self.recorded(key.clone());
         self.branch(seen, done, first);
         self.switch_to(first);
         match w {

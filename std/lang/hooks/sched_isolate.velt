@@ -112,6 +112,13 @@ function tooLate(): never {
 }
 
 /**
+ * The key in the transfer map that says a transfer makes copies by design, so a closure whose
+ * variable stays in use where it was made isn't reported (velt_vir glue/closure_left.rs
+ * `COPIED`): no object's address.
+ */
+const COPIED: usize = 5;
+
+/**
  * Takes the snapshot of block `p` of `desc` (the module lock held: nothing changes it meanwhile):
  * its initialized slots copied with copy glue `copy`, in one transfer. Under the lock of the
  * copies (`MAKING`): a worker making its copy reads the snapshot this replaces, and one that began
@@ -135,6 +142,7 @@ function snapshot(desc: usize, copy: usize, p: usize): void {
   const n = mod.readyOf(desc);
   const s = ib.newBlock(desc);
   hookCall("xfer_begin");
+  hookCall("xfer_record", COPIED, COPIED);
   // SAFETY: `copy` is the descriptor's copy glue, `(dst, src, n)`: `s` a zeroed block of its size
   // and alignment, `p` its block, initialized below `n`.
   unsafe {
@@ -172,6 +180,7 @@ function ensure(e: usize, desc: usize): void {
   // the transfer's end releases what it replaced.
   copying(true);
   hookCall("xfer_begin");
+  hookCall("xfer_record", COPIED, COPIED);
   // SAFETY: as in `snapshot`; the snapshot is a block of `desc` initialized below `n`.
   unsafe {
     addressCall3(ib.SNAP_COPY.load("relaxed") as usize, b, s, n as usize);
