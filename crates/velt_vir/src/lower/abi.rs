@@ -85,7 +85,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
             kept_drops: vec![],
             read_info: Default::default(),
             lock_callback: None,
-            lent_capture: None,
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
