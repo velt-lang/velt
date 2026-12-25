@@ -157,6 +157,7 @@ impl<'h> Cx<'h> {
             reaches_fn_memo: FxHashMap::default(),
             program_disposes: None,
             reaches_dispose_memo: FxHashMap::default(),
+            new_tags: FxHashMap::default(),
             fn_replaceable_memo: FxHashMap::default(),
             reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
