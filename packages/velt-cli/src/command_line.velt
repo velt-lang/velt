@@ -8,7 +8,14 @@ import { createPackage, initPackage, parseInit, parseNew } from "./create/create
 import { completionScript } from "./help/completions";
 import { commandHelp, overview } from "./help/render";
 import { COMMAND_NAMES, helpOf } from "./help/commands";
-import { addCommand, installCommand, parseAdd, parseInstall } from "./package/install_command";
+import {
+  addCommand,
+  installCommand,
+  parseAdd,
+  parseInstall,
+  parseRemove,
+  removeCommand,
+} from "./package/install_command";
 import { currentDirectory } from "./package/current";
 import { locatedMistake } from "./package/refused_manifest";
 import { parsePublish, publishCommand } from "./package/publish_command";
@@ -89,6 +96,9 @@ async function run(name: string, args: string[]): Promise<i32> {
       return 0;
     case "add":
       await addCommand(parseAdd(args));
+      return 0;
+    case "remove":
+      await removeCommand(parseRemove(args));
       return 0;
     case "install":
       await installCommand(parseInstall(args), false);

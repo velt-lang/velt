@@ -1,0 +1,112 @@
+// An error a `using` value's `[Symbol.dispose]()` throws in a generator goes to the code that runs
+// the generator on, as in Node: from `next()`, from a loop, into the body's own `catch`, and with
+// the body's error as a `SuppressedError`.
+class Res {
+  constructor(public name: string, public bad: boolean) {}
+  [Symbol.dispose](): void {
+    console.log("dispose", this.name);
+    if (this.bad) {
+      throw new Error("dispose " + this.name);
+    }
+  }
+}
+
+function text(e: unknown): string {
+  const s: any = e;
+  if (s.name != "SuppressedError") {
+    return s.message;
+  }
+  return `[${text(s.error)} | ${text(s.suppressed)}]`;
+}
+
+function* atEnd(n: number): Generator<number> {
+  using a = new Res("a", true);
+  for (let i = 0; i < n; i++) {
+    yield i + a.name.length;
+  }
+}
+
+function* both(): Generator<number> {
+  using b = new Res("b", true);
+  yield 1;
+  throw new Error("body " + b.name);
+}
+
+function* perTurn(): Generator<string> {
+  for (let i = 0; i < 3; i++) {
+    try {
+      using c = new Res("c" + i, i == 1);
+      yield c.name;
+    } catch (e) {
+      yield "caught " + text(e);
+    }
+  }
+}
+
+function* returns(): Generator<number> {
+  using d = new Res("d", true);
+  using e = new Res("e", true);
+  yield 1;
+  if (d.name == e.name) {
+    return;
+  }
+}
+
+function* good(): Generator<string> {
+  using f = new Res("f", false);
+  yield f.name;
+  yield f.name + "2";
+}
+
+async function* later(): AsyncGenerator<number> {
+  using g = new Res("g", true);
+  yield 1;
+  await Promise.resolve();
+  yield g.name.length + 1;
+}
+
+try {
+  for (const v of atEnd(2)) {
+    console.log(v);
+  }
+} catch (e) {
+  console.log("loop:", text(e));
+}
+const g = both();
+console.log(g.next().value);
+try {
+  g.next();
+} catch (e) {
+  console.log("next:", text(e));
+}
+console.log(g.next().done);
+for (const v of perTurn()) {
+  console.log(v);
+}
+const r = returns();
+r.next();
+try {
+  r.next();
+} catch (e) {
+  console.log("return:", text(e));
+}
+for (const v of good()) {
+  console.log(v);
+  break;
+}
+const h = good();
+h.next();
+h.return(undefined);
+console.log([...good()].join());
+
+async function main(): Promise<void> {
+  try {
+    for await (const v of later()) {
+      console.log(v);
+    }
+  } catch (e) {
+    console.log("async:", text(e));
+  }
+}
+
+main();

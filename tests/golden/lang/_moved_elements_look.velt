@@ -1,0 +1,6 @@
+// Used by moved_elements_modules.velt.
+type Q = (string | null)[];
+
+export function look(q: Q): number {
+  return q.length;
+}
