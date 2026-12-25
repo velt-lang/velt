@@ -51,7 +51,7 @@ impl Ctx<'_> {
         if let Some(parts) = self.element_parts(h, w) {
             return Some(parts);
         }
-        if let Some(parts) = self.entry_parts(h, w) {
+        if let Some(parts) = (self.entry_parts(h, w)).or_else(|| self.tuple_parts(h, w)) {
             return Some(parts);
         }
         let of = self.union_members(h).unwrap_or_else(|| vec![h]);
@@ -152,6 +152,21 @@ impl Ctx<'_> {
             }
         }
         Some(parts)
+    }
+
+    /// Where an array or a tuple of type `have` is a view at `want`, a tuple of strings, numbers and
+    /// the like (velt_vir `tuple_view.rs`): nothing within must fit.
+    fn tuple_parts(&mut self, have: TyId, want: TyId) -> Option<Vec<(TyId, TyId)>> {
+        let TyKind::Tuple(to) = self.ty.kind(want).clone() else {
+            return None;
+        };
+        let of = match self.ty.kind(have).clone() {
+            TyKind::Array(h) => vec![h],
+            TyKind::Tuple(hs) if hs.len() == to.len() => hs,
+            _ => return None,
+        };
+        let plain = |cx: &mut Self, t: TyId| cx.only_primitives(t) || cx.dynamic(t).is_some();
+        (of.into_iter().chain(to).all(|t| plain(self, t))).then(Vec::new)
     }
 
     /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?
