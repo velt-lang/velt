@@ -141,6 +141,7 @@ impl FnTypeSeeds {
     fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             any_loose_off: now.any_loose_off,
+            record_views: now.record_views,
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             any_calls_off_in: now.any_calls_off_in.clone(),
@@ -235,6 +236,12 @@ impl FnSites {
     /// (`Ctx::without_proxy_fields`)?
     pub(crate) fn proxy_fields_on(&self) -> bool {
         self.proxy_fields && !self.seeds.proxy_fields_off
+    }
+
+    /// The program makes views of objects as records: the next check counts what they refuse.
+    pub(crate) fn find_record_views(&mut self) {
+        self.found.record_views = true;
+        self.grew = true;
     }
 
     /// Is this the last check, whatever it finds?
