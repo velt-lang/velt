@@ -237,7 +237,9 @@ impl Rounds {
     ) -> Option<Rounds> {
         // As it was asked before the load.
         let whole = scope.whole.as_deref().unwrap_or(scope);
-        let asked = all_std::auto() || all_std::by_default(opts, whole);
+        let asked = all_std::auto()
+            || all_std::by_default(opts, whole)
+            || all_std::check_by_default(opts, whole);
         let asked = asked && !all_std::always() && velt_sema::units_kept_any();
         (asked && !sess.generator_build).then(|| Rounds {
             check_only: scope.check_only,
