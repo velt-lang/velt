@@ -230,6 +230,7 @@ fn own_now(cx: &mut Ctx, d: DefId, visited: &mut Visited) -> Option<TyId> {
     let in_progress = cx.try_fn(d)?.state == crate::defs::BodyState::InProgress;
     if in_progress {
         crate::body::recheck::read_throws(cx, d);
+        common::note_open();
     }
     crate::units::glue::before_throws(cx, d);
     crate::body::ensure_body(cx, d);
