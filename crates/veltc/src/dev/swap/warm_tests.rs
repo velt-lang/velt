@@ -17,6 +17,7 @@ mod differential;
 mod found;
 mod generators;
 mod lazy_return;
+mod literals;
 mod plain_tuples;
 mod same_types;
 

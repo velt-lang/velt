@@ -349,7 +349,8 @@ pub fn located_since(
             }
         }
     }
-    users::with_users(new, found)
+    let before: Vec<&Snapshot> = [base].into_iter().chain(last).collect();
+    users::with_users(&before, new, found)
 }
 
 /// What the interface summaries (velt_sema `interface`, design step 3 "B") of the running and
