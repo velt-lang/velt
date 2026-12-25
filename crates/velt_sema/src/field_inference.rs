@@ -67,6 +67,20 @@ enum Kept {
 #[derive(Clone, Default)]
 pub(crate) struct Found {
     types: Rc<FxHashMap<Span, Kept>>,
+    /// Those fields, by the place of their initializer.
+    inits: Rc<FxHashMap<Span, Span>>,
+}
+
+impl Found {
+    /// The types of the fields that the arrows at `arrows` initialize are to be found again: their
+    /// callers may leave a parameter out from the next check on (`body::asked_defaults`).
+    pub(crate) fn forget(&mut self, arrows: &[Span]) {
+        for at in arrows {
+            if let Some(field) = self.inits.get(at) {
+                Rc::make_mut(&mut self.types).remove(field);
+            }
+        }
+    }
 }
 
 // std's unit is saved without: its classes have no such field.
@@ -115,6 +129,15 @@ pub(crate) fn unstated(f: &ast::Field) -> bool {
     f.default.as_ref().is_some_and(|d| {
         d.span == f.ty.span && matches!(&f.ty.kind, ast::TypeExprKind::Query(p) if p.is_empty())
     })
+}
+
+/// The arrow function that `e` is, out of its parentheses.
+pub(crate) fn arrow(e: &ast::Expr) -> Option<&ast::Expr> {
+    match &e.kind {
+        ast::ExprKind::Paren(inner) => arrow(inner),
+        ast::ExprKind::Arrow { .. } => Some(e),
+        _ => None,
+    }
 }
 
 /// Is `ty`, the type of a field of `module` with initializer `init`, the class of a `new C(…)`
@@ -192,11 +215,17 @@ pub(crate) fn infer(cx: &mut Ctx) {
     let pending = std::mem::take(&mut cx.field_inference.pending);
     let mut checked = std::mem::take(&mut cx.field_inference.checked);
     let mut types: FxHashMap<Span, Kept> = (*cx.field_inference.found.types).clone();
+    let mut inits = (*cx.field_inference.found.inits).clone();
     let had = types.len();
     let mut open = vec![];
     for p in &pending {
         match checked.remove(&p.field.name.span) {
-            Some(Checked::Found(k)) => drop(types.insert(p.field.name.span, k)),
+            Some(Checked::Found(k)) => {
+                if let Some(e) = &p.field.default {
+                    inits.insert(e.span, p.field.name.span);
+                }
+                types.insert(p.field.name.span, k);
+            }
             Some(Checked::Open(errors)) => open.push((p, errors)),
             Some(Checked::Now) | None => open.push((p, vec![])),
         }
@@ -205,6 +234,7 @@ pub(crate) fn infer(cx: &mut Ctx) {
     if types.len() > had {
         cx.field_inference.next = Some(Found {
             types: Rc::new(types),
+            inits: Rc::new(inits),
         });
         return;
     }

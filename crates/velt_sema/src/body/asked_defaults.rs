@@ -1,5 +1,6 @@
 //! The functions in object literals whose callers leave out a parameter written with only a default
-//! (`const tools = { tag(x: number, s = "z") { … } }; tools.tag(1)`). TypeScript types that
+//! (`const tools = { tag(x: number, s = "z") { … } }; tools.tag(1)`), and the arrows held as values
+//! whose callers leave out one with a default (`const g = add; g(1)`, #6766). TypeScript types that
 //! parameter `s?: string`; with it a `string | undefined`, the function no longer is a `(x: number,
 //! s: string) => …`, which the program may use it as. So it is a `string` until the program needs the
 //! other: each such function is noted ([`Ctx::defaults_left_out`]), and so is each call and each
@@ -9,6 +10,7 @@
 //! here.
 
 use velt_common::Span;
+use velt_syntax::ast;
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
@@ -77,6 +79,15 @@ impl Ctx<'_> {
             l.candidates.push(Candidate { at, params, first });
         }
         false
+    }
+
+    /// [`Self::defaults_left_out`] of an arrow at `at` with parameters `params`: `false` too where
+    /// none of the last ones has a default.
+    pub(crate) fn arrow_defaults_left_out(&mut self, at: Span, params: &[ast::ArrowParam]) -> bool {
+        let given = |p: &ast::ArrowParam| p.default.is_none() && !p.optional && !p.rest;
+        let first = params.iter().rposition(given).map_or(0, |i| i + 1);
+        let defaults = (params[first..].iter()).any(|p| p.default.is_some() && !p.optional);
+        defaults && self.defaults_left_out(at, params.len(), first)
     }
 
     /// A function of `params` parameters is called with `given` arguments.

@@ -1,8 +1,8 @@
 default_params_missing.velt:16:3: error: field `q` of class `C` has no default value
 default_params_missing.velt:20:3: error: field `q` of class `D` has no default value
-default_params_missing.velt:5:13: error: this function takes 1 to 2 arguments but 0 arguments were supplied
+default_params_missing.velt:5:13: error: this function takes 2 arguments but 0 arguments were supplied
 default_params_missing.velt:6:18: error: mismatched types
-default_params_missing.velt:7:13: error: this function takes 1 to 2 arguments but 3 arguments were supplied
+default_params_missing.velt:7:13: error: this function takes 2 arguments but 3 arguments were supplied
 default_params_missing.velt:9:13: error: this function takes 2 arguments but 1 argument was supplied
 default_params_missing.velt:11:13: error: this function takes 2 arguments but 1 argument was supplied
 default_params_missing.velt:13:13: error: this function takes 2 arguments but 1 argument was supplied

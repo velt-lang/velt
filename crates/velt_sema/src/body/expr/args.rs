@@ -140,6 +140,13 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.failed_call(c, &slots);
         }
+        // `f(undefined)` leaves it out as well, where its type takes no `undefined`.
+        let refused = |(a, p): (&ast::Expr, &ParamSig)| {
+            crate::body::defaults::is_undefined(a) && !self.cx.takes_undefined(p.ty)
+        };
+        if let Some(i) = args.iter().zip(&c.params).position(refused) {
+            self.cx.ask_left_out(c.params.len(), i);
+        }
         // The expected result type is a lower-priority inference source, as in TS: it types
         // the arguments of slots no argument has fixed yet (`const y: i32 = id(1)` checks `1`
         // as an `i32`), but the arguments' own types decide the slots. Error types are not

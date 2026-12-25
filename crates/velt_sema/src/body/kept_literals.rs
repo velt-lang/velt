@@ -309,6 +309,13 @@ pub(crate) fn reported(before: Diagnostics, with: Diagnostics) -> Diagnostics {
     }
 }
 
+impl Kept {
+    /// The functions whose callers may leave out a parameter (`asked_defaults`).
+    pub(crate) fn left_out(&self) -> &[Span] {
+        &self.left_out
+    }
+}
+
 /// Start a round with what [`retries`] gave for it (nothing: the first).
 pub(crate) fn assume(cx: &mut Ctx, kept: &Kept) {
     super::number_reads::assume(cx, &kept.literals);

@@ -222,6 +222,7 @@ fn analyze(
             let Some((_, k)) = next else {
                 break;
             };
+            fields.borrow_mut().forget(k.left_out());
             *kept.borrow_mut() = k;
             let c = new_cx(!retried, &seeds, rounds == crate::FN_SITE_ROUNDS);
             before_kept = Some((std::mem::replace(&mut cx, c), retried));

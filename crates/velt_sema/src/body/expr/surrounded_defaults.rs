@@ -5,7 +5,7 @@
 //! see a `T | undefined`. For a parameter with a written type the parser says so
 //! (`applied_in_callee`); here is what a parameter without one needs.
 
-use velt_common::Diagnostic;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 use velt_syntax::visit::{walk_expr, Visit};
 
@@ -74,11 +74,20 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The types `ptys` of the parameters `params` of an arrow used as a value whose type nothing
-    /// gives (`const g = add`, `return add`, a class field): one with a default may be left out by
-    /// a call through the value, which knows only the type, so it takes `undefined` and the arrow
-    /// applies the default itself, as TypeScript types it (`b?: number` of `b = 10`, #6766).
-    pub(super) fn left_out_defaults(&mut self, params: &[ast::ArrowParam], ptys: &mut [TyId]) {
+    /// The types `ptys` of the parameters `params` of the arrow at `at`, used as a value whose type
+    /// nothing gives (`const g = add`, `return add`, a class field). Where the program needs it
+    /// (`body::asked_defaults`), one with a default may be left out by a call through the value,
+    /// which knows only the type: it takes `undefined` and the arrow applies the default itself, as
+    /// TypeScript types it (`b?: number` of `b = 10`, #6766).
+    pub(super) fn left_out_defaults(
+        &mut self,
+        at: Span,
+        params: &[ast::ArrowParam],
+        ptys: &mut [TyId],
+    ) {
+        if !self.cx.arrow_defaults_left_out(at, params) {
+            return;
+        }
         for (p, ty) in params.iter().zip(ptys) {
             let plain = !p.optional
                 && !p.rest

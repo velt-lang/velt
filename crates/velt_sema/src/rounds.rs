@@ -227,7 +227,10 @@ pub(crate) fn run<'m>(
                 }
             });
             if let Some((round, kept)) = next {
-                assumed.borrow_mut().kept_literals = kept;
+                let mut a = assumed.borrow_mut();
+                a.field_types.forget(kept.left_out());
+                a.kept_literals = kept;
+                drop(a);
                 (first, kept_first) = (None, false);
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx(round, held, &seeds, last, &views);

@@ -112,6 +112,15 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
         let mut throws = vec![];
         let default = match &ast_field.default {
             Some(e) => {
+                // One typed by this arrow (`field_inference`).
+                if let Some(ast::ExprKind::Arrow { params, .. }) =
+                    (crate::field_inference::arrow(e))
+                        .filter(|_| crate::field_inference::unstated(ast_field))
+                        .map(|a| &a.kind)
+                {
+                    let at = crate::field_inference::arrow(e).map_or(e.span, |a| a.span);
+                    cx.arrow_defaults_left_out(at, params);
+                }
                 let init = (e, f.ty, f.span, ast_field.name.span);
                 let h;
                 (h, throws) = field_init(cx, d, module, format!("{qual}.{}", f.name), init);

@@ -116,9 +116,6 @@ console.log(next());
         1,
         2
     ].map((x)=>as2(x))));
-    const mid = (a = 1, b)=>a * 10 + b;
-    const mid2 = mid;
-    console.log(mid2(undefined, 5), mid2(3, 4), mid(undefined, 2));
     const rec = (n, acc = 1)=>n < 2 ? acc : rec(n - 1, acc * n);
     const rr = rec;
     console.log(rr(5), rec(4), rr(3, 10));
