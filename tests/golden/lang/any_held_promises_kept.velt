@@ -1,6 +1,6 @@
 // check: no leaks
-// Beside a promise that rejects held as `any` (#5937): a rejection of another kind than a written
-// error type is the `TypeError` of its conversion, `extend<V> Promise<V>` is found, and a
+// Beside a promise that rejects held as `any` (#5937): a rejection with a text is an `Error` of
+// that text in a plain `catch`, `extend<V> Promise<V>` is found, and a
 // `const` read before its declaration throws its `ReferenceError` to the `catch` around it.
 interface Kind {
   kind(): string;
