@@ -24,7 +24,7 @@ use super::{instances, types};
 mod calls;
 mod flow;
 
-pub(super) use calls::given_elements;
+pub(super) use calls::{given_elements, given_parts, keeps_elements};
 
 /// A place a container can be in.
 #[derive(Clone, PartialEq, Eq, Hash)]

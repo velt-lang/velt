@@ -1,0 +1,78 @@
+// check: no leaks
+// A field of the type of what a timer function returns: a class that keeps its timer, an
+// interface's field and an alias (#6796).
+class Debounced {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  runs = 0;
+
+  constructor(private readonly task: (n: number) => void) {}
+
+  schedule(n: number): void {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+    }
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        this.runs++;
+        this.task(n);
+      },
+      5,
+    );
+  }
+
+  cancel(): boolean {
+    if (this.timer === null) {
+      return false;
+    }
+    clearTimeout(this.timer);
+    this.timer = null;
+    return true;
+  }
+}
+
+type Tick = ReturnType<typeof setInterval>;
+
+interface Clock {
+  tick: Tick | null;
+  soon?: ReturnType<typeof setImmediate>;
+  count: number;
+}
+
+class Later {
+  readonly at: ReturnType<typeof setTimeout>;
+
+  constructor(done: () => void) {
+    this.at = setTimeout(done, 1);
+  }
+}
+
+const ran: string[] = [];
+const d = new Debounced((n) => ran.push("run " + n));
+d.schedule(1);
+d.schedule(2);
+const gone = new Debounced((n) => ran.push("never " + n));
+gone.schedule(3);
+console.log(gone.cancel(), gone.cancel());
+
+await new Promise<void>((done) => {
+  const clock: Clock = { tick: null, count: 0 };
+  clock.soon = setImmediate(() => ran.push("soon"));
+  clock.tick = setInterval(
+    () => {
+      clock.count++;
+      if (clock.count === 3 && clock.tick !== null) {
+        clearInterval(clock.tick);
+        clock.tick = null;
+        ran.push("ticks " + clock.count + " " + (clock.tick === null));
+        done();
+      }
+    },
+    4,
+  );
+});
+const l = new Later(() => ran.push("never"));
+clearTimeout(l.at);
+await new Promise<void>((done) => setTimeout(done, 10));
+// The timers of different objects may be due in either order.
+console.log(ran.sort().join(", "), d.runs, gone.runs);

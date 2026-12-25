@@ -229,7 +229,7 @@ impl FnLower<'_, '_> {
                 };
                 let v = self.index_base(base, index, hold, frozen);
                 let arr = self.place_of(v, bty);
-                if let Some(p) = self.view_index_elem(&arr, bty, index, None, Reach::Read) {
+                if let Some(p) = self.view_index_elem(&arr, bty, index, None, Reach::Read, None) {
                     return Operand::Copy(p);
                 }
                 let (arr, i) = self.index_content(&arr, bty, index, None, Reach::Read);

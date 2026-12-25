@@ -40,8 +40,11 @@ pub(super) fn own_json_root(cx: &mut Ctx, from: usize) {
 }
 
 /// [`OWN_TO_JSON`] when it was noted, as lowering keeps the `stdUsed` names among those called
-/// through `any` (`Program::any_call_names`).
+/// through `any` (`Program::any_call_names`). By units it is the walk of the program's code that
+/// notes it (`units_live_set`), whose state is its own.
 pub(crate) fn own_json_used(cx: &Ctx) -> Option<String> {
-    let noted = cx.lazy.live.std_noted.contains(OWN_TO_JSON);
+    let walked = cx.units_walked.as_ref().map(|w| &w.lazy.live);
+    let noted =
+        (walked.into_iter().chain([&cx.lazy.live])).any(|l| l.std_noted.contains(OWN_TO_JSON));
     noted.then(|| format!("\u{1}{OWN_TO_JSON}"))
 }

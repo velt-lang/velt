@@ -1,5 +1,4 @@
-// `Object.freeze` of a part of what would be a view: its type is the program's frozen one, so
-// there is no view (velt_sema `view_refusal.rs`).
+// `Object.freeze` of a part of a view freezes the object's own part (velt_sema `freezable.rs`).
 interface I {
   url: string;
 }

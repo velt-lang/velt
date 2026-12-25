@@ -1,0 +1,47 @@
+// check: no leaks
+// `for...of` over iterators held as `any`: each step moves the iterator, a loop left early leaves
+// the rest, one that is done stays done, and one started before goes on where it was.
+const m = new Map<string, number>([["a", 1], ["b", 2], ["c", 3], ["d", 4]]);
+const s = new Set<string>(["x", "y", "z"]);
+
+const values: any = m.values();
+for (const v of values) {
+  console.log("first", v);
+  if (v === 2) {
+    break;
+  }
+}
+for (const v of values) {
+  console.log("rest", v);
+}
+for (const v of values) {
+  console.log("never", v);
+}
+
+const entries = m.entries();
+console.log(entries.next().value);
+const held: any = entries;
+for (const e of held) {
+  console.log(e[0], e[1]);
+  if (e[0] === "b") {
+    m.set("e", 5);
+    m.delete("c");
+  }
+}
+
+const keys: any = s.keys();
+for (const k of keys) {
+  console.log(k);
+  if (k === "x") {
+    s.add("w");
+  }
+}
+
+const helper: any = m.keys().filter((k) => k !== "a").map((k) => k + "!");
+for (const k of helper) {
+  console.log(k);
+}
+const list: any = [1, "two", null];
+for (const x of list) {
+  console.log(x);
+}

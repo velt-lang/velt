@@ -350,6 +350,9 @@ impl FnLower<'_, '_> {
                     }
                     false => self.place_of(v, ty),
                 };
+                if !frozen {
+                    self.refers_to_place(pat, (!shared).then_some(init));
+                }
                 self.bind_frozen(frozen, pat, &p, ty);
             }
             return;
@@ -362,8 +365,11 @@ impl FnLower<'_, '_> {
         let at = shared_place(init).unwrap_or(init);
         let by_ref = binds_by_ref(pat);
         let (how, written) = if by_ref && local_place(at) {
-            let others =
-                self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at);
+            // A counted object is held to the end of the scope (`own_rest`), whatever happens to
+            // the place: a part stays unless something writes a field on the way to it.
+            let held = self.cx.counted(ty) && self.init_locals.is_none();
+            let others = !held
+                && (self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at));
             match others {
                 true => (RefBinds::Share, true),
                 false => (RefBinds::Proven, false),
@@ -414,7 +420,9 @@ impl FnLower<'_, '_> {
         }
         let outer_copy = std::mem::replace(&mut self.binds_copy, !in_place);
         let stores = self.stores_while_bound(pat, None);
+        self.part_private = if in_place || whole { 0 } else { 2 };
         self.bind_declared((pat, how, written), stores, &sp, ty, true);
+        self.part_private = 0;
         self.binds_copy = outer_copy;
         if whole {
             self.take_temp(&sp);
