@@ -516,6 +516,9 @@ fn method_def<'m>(cx: &mut Ctx<'m>, o: &Owner, m: &'m ast::Method, key: &str) ->
     let mut info = fn_placeholder(full, name.span, m.decl.sig.span, o.module, kind, src);
     info.owner = Some(o.d);
     info.is_private = m.is_private;
+    if m.is_protected {
+        cx.protected_names.insert(name.name.clone());
+    }
     info.is_getter = m.is_getter;
     let resumable = m.decl.sig.is_async || m.decl.sig.is_generator;
     info.this = (!m.is_static).then(|| method_this(o.self_ty, always_mutates(m), resumable));
