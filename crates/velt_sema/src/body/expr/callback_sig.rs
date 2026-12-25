@@ -35,7 +35,7 @@ impl FnSig {
 
 /// How many of `params` must be passed: those before the first with a default or the rest
 /// parameter.
-fn required(params: &[crate::defs::ParamSig], rest: bool) -> usize {
+pub(super) fn required(params: &[crate::defs::ParamSig], rest: bool) -> usize {
     let fixed = params.len() - usize::from(rest && !params.is_empty());
     params[..fixed]
         .iter()

@@ -3,10 +3,12 @@
 //! only reads before the declaration differ (`undefined` for `var`, which Velt reports as a read
 //! before assignment). In a nested block, a loop or a `switch`, a `var` still belongs to the
 //! whole function, which `let` does not express: that is reported (not supported yet).
+//!
+//! `using` declarations, and the type and initializer of a variable of any kind.
 
 use super::{PResult, Parser};
 use crate::ast::*;
-use crate::lexer::Tok;
+use crate::lexer::{Kw, Tok};
 
 impl<'a> Parser<'a> {
     /// At `var name`, `var [a, b]` or `var { a }` (`var` is a reserved word, so never a name).
@@ -37,5 +39,73 @@ impl<'a> Parser<'a> {
             )
             .with_note("a `var` belongs to the whole function, not to the block it is written in; declare it with `let` (or `const`), or move it to the top of the function body"),
         );
+    }
+
+    /// Is the cursor at `using x` or `await using x` (a declaration, not an expression that
+    /// mentions a variable named `using`)?
+    pub(super) fn at_using_decl(&mut self) -> bool {
+        let at =
+            |p: &mut Self, n: usize| p.nth_word(n, "using") && Self::is_ident_like(p.nth(n + 1));
+        at(self, 0) || (self.at_kw(Kw::Await) && at(self, 1))
+    }
+
+    /// `[await] using name [: T] = init` (without the trailing `;`; the caller checked
+    /// [`Self::at_using_decl`]). Like TS, the binding is a plain name and the initializer is
+    /// required.
+    pub(super) fn parse_using_decl(&mut self) -> PResult<VarDecl> {
+        let lo = self.cur_lo();
+        let kind = if self.eat_kw(Kw::Await) {
+            VarKind::AwaitUsing
+        } else {
+            VarKind::Using
+        };
+        self.bump(); // using
+        let name = self.parse_binding_ident()?;
+        let span = name.span;
+        let pattern = self.mk_pat(PatternKind::Ident(name), span);
+        let decl = self.finish_var_decl(lo, kind, pattern)?;
+        if decl.init.is_none() {
+            self.error("a `using` declaration must be initialized", decl.span);
+        }
+        if self.speculating == 0 {
+            self.using_decl = true;
+        }
+        Ok(decl)
+    }
+
+    /// Type annotation and initializer after the pattern of a variable declaration.
+    pub(super) fn finish_var_decl(
+        &mut self,
+        lo: u32,
+        kind: VarKind,
+        pattern: Pattern,
+    ) -> PResult<VarDecl> {
+        // `let x!: T`: TypeScript's definite assignment assertion (`x` is assigned before it
+        // is read, in a way its checks cannot see); Velt checks the reads where it can.
+        if self.at(Tok::Bang) && self.nth(1) == Tok::Colon {
+            self.bump();
+        }
+        let ty = if self.eat(Tok::Colon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        let init = if self.eat(Tok::Eq) {
+            Some(self.parse_assign()?)
+        } else {
+            None
+        };
+        if let (PatternKind::Ident(name), Some(init)) = (&pattern.kind, &init) {
+            self.name_fn(&name.name, init);
+        }
+        Ok(VarDecl {
+            kind,
+            pattern,
+            ty,
+            init,
+            span: self.span_from(lo),
+            c_const: false,
+            c_global: None,
+        })
     }
 }

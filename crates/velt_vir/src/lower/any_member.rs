@@ -349,6 +349,7 @@ impl FnLower<'_, '_> {
             }
             // An enum of numbers or strings: the member's (param_any.rs).
             _ if self.any_unboxes_enum(t).is_some() => self.any_enum_into(v, t, out),
+            _ if self.cx.is_json_value(t) => self.any_json_value_into(v, t, out),
             _ => self.any_box_raw(v, t, out),
         }
     }
@@ -378,7 +379,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
     }
 
-    fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
+    pub(super) fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
         // A program running no async code holds no promise, and can't build the table of one
         // (its glue is the executor's): an option's promise payload never comes.
         if matches!(self.cx.kind(t), TyKind::Promise(..)) && !self.cx.executor_loaded() {
@@ -565,8 +566,12 @@ impl FnLower<'_, '_> {
             data,
             desc,
             |lw, obj, pty, r| {
-                let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
-                lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                let any = lw.cx.any_ty();
+                let args = [Operand::Copy(Place::local(obj)), key.clone(), out.clone()];
+                if !r.throws.is_some_and(|e| lw.proxy_get_try(e, args, any)) {
+                    let k = lw.copy_to_temp(key.clone(), Ty::Ptr);
+                    lw.proxy_get_direct((obj, pty, r), ProxyKey::Str(k), out.clone());
+                }
             },
         );
         let args = vec![data.clone(), key.clone(), out.clone()];
