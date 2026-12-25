@@ -87,8 +87,11 @@ fn warm_inner(
         };
         let t = Instant::now();
         match reparsed(sess, kept, cold_files, &edited, sema_opts) {
-            Fast::Checked(checked, edited_files) => {
+            Fast::Checked(checked, edited_files, edited) => {
                 sess.record("sema (warm)", t);
+                if other_interfaces(sess, &checked, &edited) {
+                    return Ok(None);
+                }
                 sess.splice_files = Some(edited_files);
                 sess.keep_lowering = true;
                 let lowered = lower_checked(sess, opts, VirFor::Jit, *checked, None);
@@ -168,11 +171,49 @@ fn warm_inner(
             }
         };
         sess.record("sema (warm)", t);
+        if other_interfaces(sess, &checked, &edited) {
+            return Ok(None);
+        }
         sess.splice_files = Some(edited_files);
         sess.keep_lowering = true;
         let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
         warm_lowered(sess, lowered)
     }
+}
+
+/// The interface summary of `checked`, where the session asks for one and has none yet.
+pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
+    if (sess.interfaces.as_ref()).is_some_and(|s| *s == Default::default()) {
+        let t = Instant::now();
+        sess.interfaces = Some(velt_sema::interface::Summary::of(checked));
+        sess.record("interfaces", t);
+    }
+}
+
+/// Does the warm check of an edit of the bodies `edited` (module and name) differ from the running
+/// version in more than those functions: a fact of the whole program, or the interface of another
+/// function? Then the save is checked cold (`sess.warm_refused`). An edit seldom does that, and the
+/// warm check, whose passes read what the bodies' checks left them, seldom is wrong; where it was,
+/// such a fact had changed.
+fn other_interfaces(
+    sess: &mut Session,
+    checked: &hir::Program,
+    edited: &[(String, String)],
+) -> bool {
+    summarize(sess, checked);
+    let (Some(running), Some(now)) = (&sess.running, &sess.interfaces) else {
+        return false;
+    };
+    let edited: Vec<&str> = (edited.iter())
+        .map(|(_, name)| name.strip_prefix("const ").unwrap_or(name))
+        .collect();
+    let mut left = running.changes(now);
+    left.retain(|c| !c.is_in(&edited));
+    let Some(first) = left.first() else {
+        return false;
+    };
+    sess.warm_refused = Some(format!("the edit changes {first}"));
+    true
 }
 
 /// The warm path's lowering, or the cold front end when it failed: an internal error there (a
@@ -306,8 +347,12 @@ pub(super) fn optimize_kept(
 
 /// What [`reparsed`] made of a reload.
 enum Fast {
-    /// The program checked, and the files of its edited functions.
-    Checked(Box<hir::Program>, Vec<velt_common::FileId>),
+    /// The program checked, the files of its edited functions, and those by module and name.
+    Checked(
+        Box<hir::Program>,
+        Vec<velt_common::FileId>,
+        Vec<(String, String)>,
+    ),
     /// Not a reload the kept check takes: why.
     Refused(String),
     /// The program is to be loaded again (a file this way cannot parse as the load would).
@@ -401,7 +446,7 @@ fn reparsed(
         Ok((checked, diags)) => {
             // The warnings of the code the edit left alone, as the cold front end reports them.
             sess.diagnostics.extend(diags);
-            Fast::Checked(checked, edited_files)
+            Fast::Checked(checked, edited_files, named)
         }
         Err(why) => Fast::Refused(why),
     }

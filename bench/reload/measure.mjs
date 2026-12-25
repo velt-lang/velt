@@ -1,0 +1,328 @@
+// What a save costs in `velt dev`, by phase: from writing the file until the running program shows
+// the new code, for programs that keep running and the edits people make most.
+//
+//   node bench/reload/measure.mjs --velt target/release/velt [--runs 5] [--programs loop,server,large,views]
+//     [--edits same,longer,constant,table] [--warm 1|off] [--json out.json]
+//
+// - `loop`: a program with a frame loop (a timer of 1 ms), one file.
+// - `server`: an HTTP server on the package http-server, asked until it answers with the new text.
+// - `large`: the frame loop over 50 modules of about 200 lines (10,000 lines), one of them edited.
+//
+// - `views`: components in 50 modules, each an arrow function in a call at module level that gives a
+//   tree of nodes, drawn in every frame; one of them edited.
+//   `--features` sets the number of modules of the last two.
+//
+// Edits of a function that runs in every frame (or request): `same` keeps the text's length,
+// `longer` changes it, `constant` changes a top-level number, `table` a top-level constant that
+// holds an array.
+//
+// The phases are those of `velt dev -v`; `visible` is the whole time as a user sees it, `other` what no
+// phase accounts for: noticing the change, reading it, handing over, the program's next frame.
+// `warm try` is what the warm front end took before it left the save to the cold one.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const opts = { velt: "target/release/velt", runs: "5", programs: "loop,server,large,views", edits: "same,longer,constant,table", warm: "1", json: "", features: "50" };
+for (let i = 2; i < process.argv.length; i += 2) {
+  const name = process.argv[i].replace(/^--/, "");
+  if (!(name in opts)) throw new Error(`unknown option ${process.argv[i]}`);
+  opts[name] = process.argv[i + 1];
+}
+
+const FRAME = `const SPEED: number = 1000;
+const LOOK: { gap: number; names: string[] } = { gap: 1000, names: ["a", "b"] };
+
+function frame(tick: number): string {
+  return "text AAAA " + (tick >= 0 ? SPEED + LOOK.gap : 0);
+}
+
+function after(n: number): number {
+  return n + 1;
+}
+`;
+
+const LOOP = `
+let ticks = 0;
+let shown = "";
+setInterval(() => {
+  ticks = after(ticks);
+  const text = frame(ticks);
+  if (text !== shown) {
+    shown = text;
+    console.log("shows " + text);
+  }
+}, 1);
+`;
+
+const SERVER = `
+import { serve } from "http-server";
+
+let requests = 0;
+async function main() {
+  const server = await serve({ port: 0 }, async (): Promise<Response> => {
+    requests = after(requests);
+    return new Response(frame(requests));
+  });
+  console.log("listening on " + server.port);
+  await sleep(1000000000);
+}
+`;
+
+const PACKAGE = `import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "server",
+  version: "0.1.0",
+  dependencies: { "http-server": { path: ${JSON.stringify(path.resolve(import.meta.dirname, "../../packages/http-server"))} } },
+};
+`;
+
+/** One module of the large program: types, classes, generic and async functions, about 200 lines. */
+function feature(i) {
+  const out = [`// Feature ${i}: a small store with its views and rules.`];
+  out.push(`export interface Item${i} { id: number; name: string; tags: string[]; price: number; done: boolean }`);
+  out.push(`export class Store${i} {\n  items: Item${i}[] = [];\n  byName = new Map<string, Item${i}>();\n  constructor(public label: string) {}`);
+  out.push(`  add(name: string, price: number): Item${i} {\n    const item: Item${i} = { id: this.items.length, name, tags: [], price, done: false };\n    this.items.push(item);\n    this.byName.set(name, item);\n    return item;\n  }`);
+  out.push(`  total(): number {\n    let sum = 0;\n    for (const item of this.items) {\n      sum += item.done ? 0 : item.price;\n    }\n    return sum;\n  }\n}`);
+  for (let k = 0; k < 13; k++) {
+    out.push(`export function rule${i}_${k}(store: Store${i}, limit: number): string[] {
+  const out: string[] = [];
+  for (const item of store.items) {
+    if (item.price > limit + ${k}) {
+      out.push(item.name + ":" + item.tags.join("|"));
+    } else if (item.done) {
+      item.tags.push("t${k}");
+    }
+  }
+  const found = store.byName.get("n${k}");
+  if (found !== undefined) {
+    found.price += ${k};
+  }
+  return out.map((s) => s + "${k}").filter((s) => s.length > ${k % 5});
+}`);
+  }
+  out.push(`export function run${i}(tick: number): number {
+  const store = new Store${i}("f${i}");
+  store.add("n" + (tick % 7), tick % 11);
+  let n = store.total();`);
+  for (let k = 0; k < 13; k++) out.push(`  n += rule${i}_${k}(store, tick % 5).length;`);
+  out.push(`  return n;\n}`);
+  return out.join("\n") + "\n";
+}
+
+const TREE = `export type Node = { tag: string; text: string; size: number; kids: Node[] };
+export type View<P> = { name: string; draw: (props: P) => Node };
+
+export function component<P>(name: string, draw: (props: P) => Node): View<P> {
+  return { name, draw };
+}
+
+export function node(tag: string, size: number, kids: Node[]): Node {
+  return { tag, text: "", size, kids };
+}
+
+export function text(of: string): Node {
+  return { tag: "#text", text: of, size: of.length, kids: [] };
+}
+
+export function measure(n: Node): number {
+  let sum = n.size;
+  for (const kid of n.kids) {
+    sum += measure(kid);
+  }
+  return sum;
+}
+`;
+
+/** One module of components: arrows given to `component`, with handlers and a style constant each. */
+function views(i) {
+  const out = [`import { component, node, text } from "./tree";`, `import type { Node } from "./tree";`, `export interface Props${i} { title: string; tick: number; items: string[] }`];
+  for (let k = 0; k < 8; k++) {
+    out.push(`const STYLE${k} = { gap: ${k}.5, pad: ${k + 1}, names: ["n${i}", "k${k}"] };
+export const Part${i}_${k} = component<Props${i}>("Part${i}_${k}", (props) => {
+  const rows: Node[] = props.items.map((item, at) => node("row", at + STYLE${k}.gap, [text(item + ${k}), text(props.title)]));
+  const press = (n: number) => {
+    if (n > STYLE${k}.pad) {
+      rows.push(text(STYLE${k}.names.join(" ")));
+    }
+  };
+  press(props.tick % 9);
+  return node("column", STYLE${k}.pad, [text(props.title + "${k}"), ...rows]);
+});`);
+  }
+  out.push(`export const View${i} = component<Props${i}>("View${i}", (props) => node("page", ${i}, [${[...Array(8).keys()].map((k) => `Part${i}_${k}.draw(props)`).join(", ")}]));`);
+  return out.join("\n") + "\n";
+}
+
+const FEATURES = Number(opts.features);
+const PROGRAMS = {
+  loop: () => ({ files: { "main.velt": FRAME + LOOP }, edited: "main.velt" }),
+  server: () => ({ files: { "package.velt": PACKAGE, "main.velt": SERVER.replace("\nlet requests", `\n${FRAME}\nlet requests`) }, edited: "main.velt" }),
+  large: () => {
+    const files = { "frame.velt": FRAME.replaceAll("\nfunction ", "\nexport function ") };
+    const names = [...Array(FEATURES).keys()];
+    for (const i of names) files[`feature${i}.velt`] = feature(i);
+    files["main.velt"] = `import { after, frame } from "./frame";\n${names.map((i) => `import { run${i} } from "./feature${i}";`).join("\n")}
+const runs: ((tick: number) => number)[] = [${names.map((i) => `run${i}`).join(", ")}];
+let sum = 0;
+${LOOP.replace("const text", "sum += runs[ticks % runs.length](ticks);\n  const text")}`;
+    return { files, edited: "frame.velt" };
+  },
+  views: () => {
+    const arrow = FRAME.replace("function frame(tick: number): string {", "export const Frame = component<number>(\"Frame\", (tick) => {")
+      .replace('return "text', 'return node("page", 1, [text("text').replace(": 0);\n}", ": 0))]);\n});").replaceAll("\nfunction ", "\nexport function ");
+    const names = [...Array(FEATURES).keys()];
+    const files = { "tree.velt": TREE, "frame.velt": `import { component, node, text } from "./tree";\n${arrow}` };
+    for (const i of names) files[`views${i}.velt`] = views(i);
+    files["main.velt"] = `import { measure } from "./tree";\nimport { after, Frame } from "./frame";\n${names.map((i) => `import { View${i} } from "./views${i}";`).join("\n")}
+const items = ["one", "two"];
+const pages: ((tick: number) => number)[] = [${names.map((i) => `(tick) => measure(View${i}.draw({ title: "t", tick, items }))`).join(", ")}];
+let sum = 0;
+function frame(tick: number): string {
+  return Frame.draw(tick).kids[0].text;
+}
+${LOOP.replace("const text", "sum += pages[ticks % pages.length](ticks);\n  const text")}`;
+    return { files, edited: "frame.velt" };
+  },
+};
+
+/** The text of the edited file after edit `n` of a kind, and what the program shows then. */
+const EDITS = {
+  same: (text, n) => [text.replace(/text \w+/, `text ${String.fromCharCode(66 + (n % 20)).repeat(4)}`)],
+  longer: (text, n) => [text.replace(/text \w+/, `text ${"L".repeat(5 + (n % 20))}`)],
+  constant: (text, n) => [text.replace(/SPEED: number = \d+/, `SPEED: number = ${1001 + n}`)],
+  table: (text, n) => [text.replace(/gap: \d+,/, `gap: ${2001 + n},`)],
+};
+
+/** What `frame` returns for the edited text. */
+function shows(text) {
+  const num = (re) => Number(text.match(re)[1]);
+  return `text ${text.match(/text (\w+)/)[1]} ${num(/SPEED: number = (\d+)/) + num(/gap: (\d+),/)}`;
+}
+
+/** How long to wait for an answer, in ms. */
+const LIMIT = 600000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** `velt dev -v` on the program in `dir`, its output by lines with their times. */
+function start(dir) {
+  const env = { ...process.env, VELT_DEV_WARM: opts.warm };
+  const child = spawn(path.resolve(opts.velt), ["dev", "-v", "main.velt"], { cwd: dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const lines = [];
+  const waiting = new Set();
+  for (const stream of [child.stdout, child.stderr]) {
+    let rest = "";
+    stream.on("data", (data) => {
+      const at = performance.now();
+      const parts = (rest + data).split("\n");
+      rest = parts.pop();
+      for (const line of parts) lines.push({ at, line });
+      for (const check of waiting) check();
+    });
+  }
+  child.on("exit", (code) => {
+    lines.push({ at: performance.now(), line: `(velt dev ended: ${code})` });
+    for (const check of waiting) check();
+  });
+  /** The first line from index `from` that `test` takes. */
+  const until = (test, from, limit = LIMIT) =>
+    new Promise((resolve, reject) => {
+      const check = () => {
+        const i = lines.findIndex((l, i) => i >= from && test(l.line));
+        const dead = lines.findIndex((l, i) => i >= from && /velt dev ended|^ICE/.test(l.line));
+        if (i < 0 && dead < 0) return;
+        waiting.delete(check);
+        clearTimeout(timer);
+        if (i < 0) reject(new Error(lines.slice(from).map((l) => l.line).join("\n")));
+        else resolve({ ...lines[i], index: i });
+      };
+      const timer = setTimeout(() => reject(new Error(`no answer in ${limit} ms:\n${lines.slice(from).map((l) => l.line).join("\n")}`)), limit);
+      waiting.add(check);
+      check();
+    });
+  const stop = () => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (e) {
+      if (e.code !== "ESRCH") throw e; // Ended by itself.
+    }
+  };
+  return { lines, until, stop };
+}
+
+async function measure(program, edit) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "velt-reload-"));
+  const { files, edited } = PROGRAMS[program]();
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+  const dev = start(dir);
+  const results = [];
+  try {
+    let text = files[edited];
+    let ask = null;
+    if (program === "server") {
+      const line = await dev.until((l) => l.startsWith("listening on "), 0);
+      const url = `http://127.0.0.1:${line.line.slice(13)}/`;
+      ask = async (want) => {
+        for (const end = performance.now() + LIMIT; performance.now() < end; await sleep(1)) {
+          if ((await (await fetch(url)).text()) === want) return performance.now();
+        }
+        throw new Error(`the server doesn't answer with ${want}`);
+      };
+      await ask(shows(text));
+    } else {
+      await dev.until((l) => l === `shows ${shows(text)}`, 0);
+    }
+    await dev.until((l) => l.startsWith("velt dev: started"), 0);
+    for (let n = 0; n < Number(opts.runs) + 1; n++) {
+      await sleep(400);
+      [text] = EDITS[edit](text, n);
+      const from = dev.lines.length;
+      const saved = performance.now();
+      fs.writeFileSync(path.join(dir, edited), text);
+      const seen = ask ? await ask(shows(text)) : (await dev.until((l) => l === `shows ${shows(text)}`, from)).at;
+      const end = await dev.until((l) => /^velt dev: (hot-swapped|restarted)/.test(l), from);
+      const phases = {};
+      let why = "";
+      for (const { line } of dev.lines.slice(from, end.index + 1)) {
+        const phase = line.match(/^velt: (.+?)\s+([\d.]+) ms$/);
+        if (phase) phases[phase[1]] = (phases[phase[1]] ?? 0) + Number(phase[2]);
+        const cold = line.match(/^velt dev: the cold front end: (.*)$/);
+        if (cold) why = cold[1];
+      }
+      // The first save fills what later ones reuse.
+      if (n > 0) results.push({ visible: seen - saved, phases, why, how: end.line.replace(/ in \d+ ms$/, "") });
+    }
+  } finally {
+    dev.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return results;
+}
+
+const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+const all = [];
+const NAMES = ["warm try", "parse", "sema", "sema (warm)", "interfaces", "lower", "verify", "optimize", "jit"];
+console.log(`| Program | Edit | Visible, median (least to most) | ${NAMES.join(" | ")} | other | how |`);
+console.log(`|---|---|---:|${NAMES.map(() => "---:").join("|")}|---:|---|`);
+for (const program of opts.programs.split(",")) {
+  for (const edit of opts.edits.split(",")) {
+    let runs;
+    try {
+      runs = await measure(program, edit);
+    } catch (e) {
+      console.log(`| ${program} | ${edit} | failed: ${e.message.split("\n").slice(-3).join(" / ")} |`);
+      process.exitCode = 1;
+      continue;
+    }
+    all.push({ program, edit, runs });
+    const seen = runs.map((r) => r.visible);
+    const phase = (name) => median(runs.map((r) => r.phases[name] ?? 0));
+    const cells = NAMES.map((name) => (phase(name) ? phase(name).toFixed(1) : ""));
+    const other = median(seen) - NAMES.reduce((sum, name) => sum + phase(name), 0);
+    const last = runs[runs.length - 1];
+    console.log(`| ${program} | ${edit} | **${median(seen).toFixed(0)}** (${Math.min(...seen).toFixed(0)} to ${Math.max(...seen).toFixed(0)}) | ${cells.join(" | ")} | ${other.toFixed(1)} | ${last.how.replace("velt dev: ", "")}${last.why ? `; cold: ${last.why}` : ""} |`);
+  }
+}
+if (opts.json) fs.writeFileSync(opts.json, JSON.stringify(all, null, 1));

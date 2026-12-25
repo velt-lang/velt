@@ -414,6 +414,7 @@ pub(crate) fn reanalyze(
     mut cx: Ctx,
     opts: crate::CheckOptions,
     before: usize,
+    mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
     // The kept context checked the generated code for the instances the code demanded then.
@@ -421,6 +422,9 @@ pub(crate) fn reanalyze(
         if kept != crate::demanded(&mut cx) {
             return Err("other generated code".into());
         }
+    }
+    if crate::analysis::before_generated_differs(&mut cx) {
+        return Err("other key orders or methods called through `any`".into());
     }
     crate::analyze_after_phase(&mut cx);
     let root_mod = cx.modules[root];
@@ -433,15 +437,8 @@ pub(crate) fn reanalyze(
             d.map_or("", |d| &d.message)
         ));
     }
-    if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
-        return Err("another round".into());
-    }
-    if cx.held_borrows && crate::retry_sharing(&cx) {
-        return Err("the sharing retry".into());
-    }
-    let mut assumed = crate::body::lazy_std::Assumed::default();
-    if crate::body::lazy_std::too_late(&mut cx, &mut assumed) {
-        return Err("std it now needs".into());
+    if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
+        return Err(why.into());
     }
     crate::union_views::finish(&mut cx);
     cx.upcast_writes();

@@ -9,7 +9,8 @@ use std::path::Path;
 use crate::dev::edits::{located, located_since, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
-use super::warm_harness::{by_content, lines, mutate, Rng};
+use super::compare::comparable;
+use super::warm_harness::{lines, mutate, Rng};
 
 mod bodies;
 mod lazy_return;
@@ -29,6 +30,8 @@ struct Differential {
     spliced: usize,
     /// Why the last warm reload lowered the program whole, if it did.
     whole: Option<String>,
+    /// The running version's interfaces (`Carried::interfaces`).
+    interfaces: Option<velt_sema::interface::Summary>,
     /// The running version's sources (`Carried::own`): a body edited back to the kept check's
     /// text is still lowered again (`edits::located_since`).
     last_own: Option<Snapshot>,
@@ -85,6 +88,7 @@ impl Differential {
             let mut sess = Session::new();
             sess.keep_check = true;
             sess.keep_lowering = true;
+            sess.interfaces = Some(Default::default());
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
             let built = driver::compile_for_jit(&mut sess, &opts).ok();
             if built.is_none() {
@@ -111,6 +115,7 @@ impl Differential {
             last,
             spliced: 0,
             whole: None,
+            interfaces: sess.interfaces.take(),
             last_own: None,
             roomless: false,
         })
@@ -128,6 +133,8 @@ impl Differential {
             warm.dev_program = Some(program);
             warm.debug_kept = Some(kept);
         }
+        warm.interfaces = Some(Default::default());
+        warm.running = self.interfaces.clone();
         warm.counted_seed = Some(velt_vir::CountedSeed::default());
         let (base, input) = (self.base.clone(), self.opts.input.clone());
         let last_own = self.last_own.clone();
@@ -164,9 +171,12 @@ impl Differential {
         self.whole = whole;
         // What the next version starts from, as `swap::reload_with` carries it.
         self.lowering = warm.kept_lowering.take();
+        self.interfaces = warm.interfaces.take();
         self.last = warm.debug_kept.take().map(|k| (program.clone(), k));
         self.last_own = Some(Snapshot::of_build(&warm, &self.opts.input));
         let mut cold = Session::new();
+        // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
+        cold.keep_lowering = true;
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
         if !self.roomless {
             cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
@@ -179,16 +189,21 @@ impl Differential {
             warm_diags, diags,
             "{files:?}: the warm diagnostics, then the cold ones"
         );
-        // A kept program keeps the functions nothing reaches any more (the ids are the kept
-        // lowering's), and numbers new static data after the kept data: compared without them.
-        let comparable = |mut p: velt_vir::vir::Program| {
+        let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
+            .then(|| (program.to_string(), built.to_string()));
+        let lines_of = |mut p: velt_vir::vir::Program| {
             velt_opt::remove_unused_functions(&mut p);
-            (by_content(&p.to_string()), lines(&p))
+            lines(&p)
         };
-        let ((warm, warm_lines), (cold, cold_lines)) = (comparable(program), comparable(built));
+        let (warm_lines, cold_lines) = (lines_of(program.clone()), lines_of(built.clone()));
+        let (warm, cold) = (comparable(program), comparable(built));
         if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
                 let dir = std::path::PathBuf::from(dir);
+                if let Some((w, c)) = &whole {
+                    std::fs::write(dir.join("warm.whole.vir"), w).expect("written");
+                    std::fs::write(dir.join("cold.whole.vir"), c).expect("written");
+                }
                 std::fs::write(dir.join("warm.vir"), &warm).expect("written");
                 std::fs::write(dir.join("cold.vir"), &cold).expect("written");
             }
@@ -292,6 +307,60 @@ function later(): Promise<number> {
 fn a_body_edit_reaching_std_code_first_refuses() {
     for (src, from, to) in FIRST_STD_USES {
         refused(&edit(src, from, to), "std");
+    }
+}
+
+/// Which array literals an `any` writes later is told from the module's text, by where they are
+/// in it: found again when an edit moves them, and an edit that changes it for a literal
+/// elsewhere refuses, as the body with that literal was checked before.
+#[test]
+fn arrays_written_through_any_are_found_again() {
+    let moved = "function main() { console.log(\"a\"); const d: any = [1]; d.push(\"x\"); console.log(d); }\n";
+    let out = edit(moved, "\"a\"", "\"abc\"");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+    let elsewhere = "function make(): any { const d: any = [1]; return d; }
+const first: any = [make()];
+function main() { const d: any = make(); first.push(1); console.log(d.length); }
+";
+    refused(
+        &edit(
+            elsewhere,
+            "console.log(d.length)",
+            "d.push(\"x\"); console.log(d)",
+        ),
+        "written through `any`",
+    );
+}
+
+/// A type declared in a function is a definition its body's first check made: an edit that changes
+/// one, or moves it, refuses, and one after it reloads.
+#[test]
+fn an_edit_of_a_type_declared_in_a_function_refuses() {
+    for (types, from, to) in [
+        ("class W { i = 1; } const n = new W().i;", "i = 1", "i = 2"),
+        (
+            "const W = class { i = 1; }; const n = new W().i;",
+            "i = 1",
+            "i = 2",
+        ),
+        (
+            "enum E { A = 1, B } const n = E.B as number;",
+            "A = 1",
+            "A = 4",
+        ),
+        (
+            "console.log(\"a\"); class W { i = 1; } const n = new W().i;",
+            "\"a\"",
+            "\"ab\"",
+        ),
+    ] {
+        let src = format!("function main() {{ {types} console.log(n, \"end\"); }}\n");
+        refused(
+            &edit(&src, from, to),
+            "a type declared in the body of `main`",
+        );
+        let out = edit(&src, "\"end\"", "\"END\"");
+        assert!(matches!(out[0], Reload::Warm), "{src}: {out:?}");
     }
 }
 
@@ -446,6 +515,61 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
     // The comparison means something only if some reloads were warm, and spliced.
     assert!(warm > 0, "{warm} warm, {refused} refused");
     assert!(spliced > 0, "{warm} warm, none spliced");
+}
+
+/// [`random_body_edits_reload_warm_to_the_cold_program`] over the `lang` goldens: every one whose
+/// place in the sorted list is `VELT_WARM_SHARD` (`<k>/<n>`, all without it), `VELT_WARM_EDITS`
+/// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
+/// `VELT_WARM_GUARD=off` leaves out the interface summaries, which send a warm check that is wrong
+/// about the whole program to the cold one: what the check itself misses shows then.
+#[test]
+#[ignore = "long: the nightly runs a shard of it"]
+fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
+    let var = |name: &str| std::env::var(name).ok();
+    let shard = var("VELT_WARM_SHARD").and_then(|s| {
+        let (k, n) = s.split_once('/')?;
+        Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
+    });
+    let (k, n) = shard.unwrap_or((0, 1));
+    let guard = var("VELT_WARM_GUARD").is_none_or(|v| v != "off");
+    let edits: usize = (var("VELT_WARM_EDITS").and_then(|e| e.parse().ok())).unwrap_or(6);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let mut names: Vec<_> = (std::fs::read_dir(dir).expect("the goldens"))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("out").exists())
+        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
+    for (at, name) in names.iter().enumerate().filter(|(i, _)| i % n == k) {
+        let run = std::panic::AssertUnwindSafe(|| {
+            let src = golden(name);
+            let mut d = Differential::start(&[("main.velt", &src)])?;
+            let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((at as u64 + 1) * 0x1234_5678));
+            let (mut now, mut done) = (src.clone(), (0, 0));
+            for _ in 0..edits {
+                let Some(next) = mutate(&now, &mut rng) else {
+                    continue;
+                };
+                now = next;
+                d.interfaces = d.interfaces.take().filter(|_| guard);
+                match d.reload(&[("main.velt", &now)]) {
+                    Reload::Warm => done.0 += 1,
+                    Reload::Refused(_) => done.1 += 1,
+                }
+            }
+            Some((done, d.spliced))
+        });
+        match std::panic::catch_unwind(run) {
+            Ok(Some(((w, r), s))) => {
+                (warm, refused, spliced) = (warm + w, refused + r, spliced + s)
+            }
+            Ok(None) => {}
+            Err(_) => bad.push(name.clone()),
+        }
+    }
+    println!("{warm} warm reloads ({spliced} spliced), {refused} refused; wrong: {bad:?}");
+    assert!(bad.is_empty(), "{bad:?}");
 }
 
 /// A generator with an `any` default used as a value goes through a wrapper made by the reading
@@ -659,9 +783,13 @@ export function peek(): number { note(); return 0; }
             .expect("the program builds");
         assert!(util.contains(from), "{from}");
         // Compared with the cold build (`Differential::reload`): warm, spliced or lowered whole.
+        // Without the summary, which says that the program's declarations changed (a field is
+        // assigned now) and leaves the save to the cold front end: this is about the lowering.
+        d.interfaces = None;
         let out = d.reload(&[("util.velt", &util.replacen(from, to, 1))]);
         assert!(matches!(out, Reload::Warm), "{out:?}");
         reasons.push(d.whole.clone().unwrap_or_default());
+        d.interfaces = None;
         assert!(matches!(d.reload(&[("util.velt", util)]), Reload::Warm));
     }
     // The array element's case: what `idx` stores is all that changes for lowering.
