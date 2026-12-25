@@ -122,9 +122,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The type of what token or local `l` stands for: a module variable's, or the local's own.
+    /// The type of what token or local `l` stands for: a module variable's, a field path's as a
+    /// test last found it, or the local's own.
     pub(super) fn narrowable_ty(&self, l: LocalId) -> TyId {
-        self.token_global_ty(l).unwrap_or_else(|| self.local_ty(l))
+        (self.token_global_ty(l).or_else(|| self.token_path_ty(l)))
+            .unwrap_or_else(|| self.local_ty(l))
     }
 
     /// The members a read of module variable `d` can hold here, when narrowed.
@@ -355,6 +357,23 @@ impl FnCx<'_, '_> {
             }
         };
         Some(Left { members, ty })
+    }
+
+    /// `read`, a value that field or module variable `name` with token `t` gave, as one of the
+    /// members tests left of it, checked; `None` when all of them are left, or none.
+    pub(super) fn checked_left(
+        &mut self,
+        t: LocalId,
+        read: hir::Expr,
+        name: &str,
+    ) -> Option<hir::Expr> {
+        let span = read.span;
+        let left = self.global_members(t, read.ty, span)?;
+        let read = match self.cx.is_copy(read.ty) {
+            true => read,
+            false => self.share_if_place(read),
+        };
+        Some(self.taken_members(read, left, name, span))
     }
 
     /// The value of `read`, a union value of its own (another reference to what module variable

@@ -71,6 +71,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   An Owned capture with `Capture::share` stores a share (`Intrinsic::Share` semantics) and
   leaves the enclosing local initialized (a shared value still used after the closure is created;
   see "Sharing"). A capture whose local is `LocalDef::boxed` stores the cell pointer instead.
+  `Capture::counted`: a class instance the closure changes and may be called again under
+  (`ownership/exclusive/reentrant.rs`); its class is counted, as if the capture were a share.
   Closure bodies take the env pointer as a hidden first param; `code` has that signature.
   Members of a recursive closure group (nested functions calling each other, sema
   `nested_closures`) capture the same variables in the same order, so their envs have one
@@ -165,11 +167,16 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Await` takes it: a call of an async function or of a function value yields its boxed promise
   not started, and the intrinsic's result is not started when it is kept as a value either. Any
   other operand is passed through. Additive (#4535).
+- `Intrinsic::PromisesHandled` (`promisesHandled(ps)`, standard library only, `ps` borrowed) marks
+  the promises of an array as a combinator's inputs, as `PromiseRace` does with its own: a
+  rejection nobody takes is dropped quietly. Additive (#6410).
 - Error and value text (standard library only; `velt/test` and `assertEq` use them):
   `Intrinsic::ErrorText` (`errorText(e)`, `e` borrowed, any type) is what an
   uncaught report writes for `e` between `Uncaught ` and the location; `Intrinsic::ThrowLoc`
   (`throwLoc()`) is that location, ` at <path>:<line>:<col>` of the last `throw`
   on the thread (std's `thrownAt`), or `""` (also when lowering emits no locations);
+  `Intrinsic::Uncaught` (`uncaught(e)`, `e` moved, `never`) makes the whole report and ends the
+  process with 1, as a `throw` nothing catches does;
   `Intrinsic::Inspect` (`inspect(x)`, borrowed) is `x` as Node's `util.inspect`
   writes it. Each yields an owned string.
 - Catching a Velt panic that unwinds (std only, unsafe; std/lang/intrinsics/unwind.velt,
@@ -254,7 +261,10 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - Type predicates on a type parameter (issue #1251): `if (g(x)) A else B`, where `g` is a type
   predicate `v is P` whose `P` has only primitive members and `x` has the type of a type
   parameter `T`, has the condition `Logical { And, g(x), Call { Intrinsic(MayHoldPrimitive),
-  [x] } }`. `MayHoldPrimitive` is a constant per instantiation: `false` when `T` is a struct,
+  [x] } }`. So has a condition that holds only for a primitive as it is written: `x === null`,
+  `typeof x === "string"`, `typeof x !== "object" && typeof x !== "function"`, and those joined
+  with `!`, `&&` and `||`, but only where `A` calls its own function with a type made of `T`
+  (sema `primitive_tests.rs`). `MayHoldPrimitive` is a constant per instantiation: `false` when `T` is a struct,
   class, object type, array, tuple, map or function type. Where it is `false`, the `if` evaluates
   `g(x)`, stops with a `TypeError` if that returned `true` (the predicate was wrong), and runs
   only `B`; `A` is not lowered for that instantiation (a generic function that calls itself as
@@ -810,11 +820,21 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   its result at `+16` as `Result<T, E>` when it can reject, else `T` — also for spawned tasks'
   join handles and the value form of `Promise.all` (which settles to `Result<T[], E>`: the first
   rejection, as soon as it happens). A `spawn(...)` in statement position (its handle is dropped
-  at once) reports a rejection as uncaught.
+  at once) reports a rejection as uncaught. In a program that may hold as `any` a promise that
+  rejects, the promises of each value type in `Program::any_rejecting` (those inside the types an
+  `any` is converted to, #5937) are one type, `Promise<T, any>`, whatever they reject with: the
+  object an `any` holds is of the type it is cast to and stays that object. Sema replaces them in
+  the finished program (`throws/one_promise.rs`, with the types that differ only in `readonly`), lowering
+  in the instances of generic code (`promise_payloads.rs`), where the async functions that make
+  them leave a `Result<T, any>` too; an `any` error that reaches a `catch` or a function of a
+  narrower error type goes on as that type (`awaited_reason.rs`). A type parameter among them (a
+  cast in a generic function) stands for every type. The futures the executor makes itself
+  (`sleep`, `promiseAt`, the async externs) leave a plain `T`: awaited in place they are read as
+  such, elsewhere wrapped (`foreign_promise.rs`). Another program has none of this.
 - `Intrinsic::Attempt` (`attempt(f)`): see `hir/intrinsic.rs`; lowering calls `f` with the Result
   ABI and converts `Ok(v)` / `Err(e)` into the call's type by widening (`T | E`), or `null` / the
   error for `E | null`.
-- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook (outside generators) is
+- `using x = e; rest` of a class value with a `[Symbol.dispose]()` hook is
   desugared by sema (`body/using.rs`, #3902): `rest` is a `Try` whose `catch` keeps the error
   leaving it (rethrown with its own type, or wrapped with the hook's as a `SuppressedError`, of
   std/lang/suppressed_error, which the parser imports as `__SuppressedError` into a module outside
@@ -990,6 +1010,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   (#4320): its reads aren't tested, and every use of an array that may be that box (its length,
   an element, `push`, iteration, element destructuring, a std method, printing, `any`) tests
   the array.
+  A constructor's `this.f ??= v` / `||=` on a field of any other type, which code before it may
+  have left unassigned, tests a flag (velt_sema `set_flags`): a private `boolean` field named `#f is
+  set` that sema gives the class beside `f`. No store of it is in the HIR: lowering sets it wherever
+  it stores `f` (velt_vir `Cx::written_slot`). `Intrinsic::FieldUnset` of `f` is its negation; no
+  other read of `f` looks at it.
   Lowering tests the slot (its first word is zero, as `Intrinsic::FieldUnset` does; for an
   `any` or `unknown` its descriptor word, as its first word may hold a primitive) at every
   read of such a field, each place formed through it and each destructuring of it, but not at
@@ -1819,6 +1844,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   thenable is not adopted (#3412). `Intrinsic::AnyIsPromise(x)` (`x instanceof Promise`, and
   the promise member test of a union) borrows `x` of any type `T`: the table test for a dynamic
   `T`, else a constant (`true` for a promise type), with no conversion to a dynamic type.
+  With a literal `true` after a boxed variable of a type parameter it is `false` in the instantiations
+  where what the promise settles with is not of that type (sema `param_promise.rs`: the `return r` of
+  an `R` in an async function, #6259). Additive.
 - The table of `any_impl` for a concrete type is its type descriptor (velt_vir `lower/any.rs`).
   Besides the hidden slots of every interface table it holds, at slot 0, the `typeof` tag (an
   integer: 0 `undefined`, 1 `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7
@@ -1961,7 +1989,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
   outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
-  uncaught as in another program. A program that converts an `any` to a promise type is one too when a
+  uncaught as in another program. So does an `AnyGet` there, in a program with a getter that may throw by
+  what is written in it (`FnCx::count_any_read`, #3926); a typed value that is a view of an object
+  with accessors throws what they do as a typed proxy throws what its traps do. A program that converts an `any` to a promise type is one too when a
   value converted to `any` holds a promise that rejects; the `Promise<T>` written without an
   error type an `any` is stored into then takes `any`'s errors (`Ctx::seed_any_promise`,
   #5489). Where the type that takes the promise is not known (a field of a returned object, the
@@ -1970,7 +2000,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
   (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
-  slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
+  slots, and `AnyGet` and `AnySet` of an accessor, then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
   call in a user function throws as `throw` does and any other caller reports as uncaught. In
   another program the slots run a throwing function so that its error ends the process with
   Node's `Uncaught …` report. These errors are never a compile error: an `any` leaving for an error type
@@ -1985,7 +2015,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
   makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
   is set when a body counted one, and velt_vir then routes those reads' and writes' errors
-  (`lower/proxy_routed.rs`). Without it they run through the glue, as before. An operation on a
+  (`lower/proxy_routed.rs`; a read calls `Glue::ProxyGetTry`, which gives back what the trap
+  threw). Without it they run through the glue, as before. An operation on a
   record that may be a view of a proxy counts the same way ("Record views", below). A function
   whose written `throws` clause doesn't allow such an error loses those of its own reads only
   (`throws/proxy_field_fns.rs`).
@@ -2188,6 +2219,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   conversions keep a proxy's identity: `AdtLit` has `converted` ("Object conversions" below),
   and a converted literal whose source has a proxiable type gives the source's proxy when it
   holds one (and makes the target type proxiable, as `Upcast` does).
+  Accessors (velt_vir `lower/proxy_getter.rs`): a class's getter read, or setter written, on a
+  receiver that holds a proxy is `[PROXY_GET]` or `[PROXY_SET]` of its name, as a field's is.
+  `Reflect.get` and `Reflect.set` with a receiver run the target's accessor with `this` the
+  receiver (velt_vir `lower/any_receiver.rs`, std/lang/proxy/receiver.velt): `Intrinsic::AnyAccessor`,
+  `(x: borrow any, key: borrow any, setter: bool) -> any`, gives it from slot 21 of the `any`
+  table as a function that takes its `this` first (of type `bool`: whether there may be one). For
+  another `this` than the literal, a literal stores each member that uses `this` a second time, in a
+  hidden field (`#get k`, `#set k`, `#call k`) with `this` an `any` (velt_sema `literal_receiver.rs`).
 - Views (#1485, velt_vir `lower/any_view.rs`): in a program with typed proxies, `AnyTo` to a
   proxiable object type (not a class) of an `any` holding an object or function of another type
   (and not a proxy) is the tagged result of the prelude's `Proxy[PROXY_VIEW](x)`, a `Proxy`
@@ -2203,6 +2242,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type read a tagged value through its traps (`JSON` as the `any` it converts to). The
   prelude's `proxyKeysOf`, `proxyHas`, `proxyHasOwnOf` and `proxyAny`, which sema calls behind
   `IsTypedProxy`, take such a value (not a proxy once in an `any`) as a plain one.
+  A program with views and no `new Proxy` (nor an array method of `Array.prototype` called through
+  `any`) compiles none of the code that runs traps: `new Proxy` in the program's own code is a
+  block that notes `noteStdUse("proxy")` before it, std's code that runs a trap is behind
+  `stdUsed("proxy")`, and the `Proxy` methods go to the object viewed (std/lang/proxy/view.velt).
 - Array views (#1485, velt_vir `lower/array_view.rs`, std/lang/hooks; additive): the
   array types that `AnyTo` targets in the program's own code (also as a union's array member),
   and the arrays their elements hold, are boxed *view types*. `AnyTo` to a view type of an `any`
@@ -2242,9 +2285,16 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   in place leaves the table first). Sema writes a cast `xs as U[]` of an `S[]` with comparable
   element types (or to a union with one array member `U[]`) as `AnyTo(U[], xs as any)`, upcast to
   the union. An existing tuple where a read-only array is expected (`body/expr/tuple_to_array.rs`:
-  a place or a call's result, each element converting, and read out of an `any` as its own type: `taken_twice` there has the
-  tests of a union's members) is
-  the same `AnyTo(U[], t as any)`. The
+  a place or a call's result, each element converting, or read as the new type by a view of its
+  own, and read out of an `any` as its own type: `taken_twice` there has the tests of a union's
+  members) is the same `AnyTo(U[], t as any)`. The elements with a view of their own
+  (`body/expr/viewed_elements.rs`, #5408) are arrays and tuples as a wider read-only array, and
+  objects of an object literal type and records as a record with string keys, at any depth
+  (`[string, { id: number }]` as `readonly Json[]`); so are those of an existing array. A function
+  with properties read as the same shape whose call takes only `never` (`never_call.rs`, #5373) is
+  the one box: `AnyTo` such a type, alone or in a union, takes an `any` of every callable object
+  type with the same fields (`Glue::AnyNeverCall`, built once those are known), and `===` of two
+  `any`s holding one box at two such types is true (`Boxing::any_never_calls`). The
   tuple types such an `AnyTo` reads from, with the tuple types of their elements, are boxed, so the
   `any` holds the tuple itself and a later write to the tuple shows through the view. Where a
   mutable array is expected, a fresh tuple is rebuilt as an array literal and an existing one is
@@ -2417,6 +2467,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
   slot, every conversion to a proxiable type makes a view instead (typed proxies).
+  An object literal with accessors where an object type or a fields-only interface is expected is
+  such a pair too, of the literal's struct and that type, accepted without `view_refusal.rs`
+  (velt_sema `object_view_cast.rs`): the check counts its program as one that makes proxies
+  (`Assumed::literal_views`), lowering tests only the types of the pairs. `anywhere`: the type is
+  known only per instantiation, so every conversion may make a view.
 - `Program::any_fn_views` (additive, #1935) lists functions `(f: any) => F` (one `Owned`
   parameter), one per function type `F`, their result type, with no other function of that
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`
@@ -2430,7 +2485,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
   closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
   (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
-  type. Empty in a program without such conversions.
+  type. `F` may be a `Generator<T, E>` or an `AsyncGenerator<T, E>` itself (#5864): a cast of an
+  `any` to it, or to a type holding it, passes a generator of another type through the same
+  function, or through `anyGeneratorPlain` or `anyAsyncGeneratorPlain`
+  (any_generator_plain.velt) where `E` is `never`; a value that is no generator is the cast's
+  `TypeError`. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 
@@ -2503,6 +2562,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   the field index of `x`'s `k`-th key (the absent declared fields after the present keys, the
   field count past the end). It also takes a class whose objects order their declared fields
   (a class's order record ranks any number of them, so it has no fixed nibble layout).
+- `Intrinsic::WorkerInstall(value)` (additive, #5224), `(owned T) -> T`, std only (velt/task
+  `installOnWorkers`): each worker gets its own copy of `value`, made with its isolate's copy of
+  module state. A boundary of its own for the ownership passes (`local_async`, `boundary`).
+
 - `Intrinsic::KeyOrderSet(x, w)` (additive, #1593), `(borrow T, u64) -> void`: generated code's
   `__setKeyOrder(x, w)`, which stores `w` as the word of `x` (encoded as `KeyOrderWord` gives
   it); nothing for a type whose objects carry none. `JSON.parse<T>`'s reader sets the order of
@@ -2679,6 +2742,10 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
   closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
   statement, which an explicit close then runs for a generator that has not started.
+  Compiler-internal with an operand, `GeneratorClosing(true)`: also true where the generator is
+  dropped at a `yield`. The `finally` of a `using` is `[If { cond: GeneratorClosing(true), then: [],
+  els: dispose }]`: it may throw where the body goes on; where the generator stops, the value's
+  drop disposes of it.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if

@@ -8,7 +8,7 @@ use super::{Builder, Reported, Val, R};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::gpu::fold;
-use crate::gpu::ir::{BinOp, Builtin, Expr, FuncId, Lit, StmtKind, Ty};
+use crate::gpu::ir::{Array, BinOp, Builtin, Expr, FuncId, Lit, StmtKind, Ty};
 use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
 /// A call that is checked and not yet made.
@@ -156,6 +156,9 @@ impl Builder<'_, '_> {
         if let Some(v) = self.texture_call(d, args) {
             return v.map(Made::Value);
         }
+        if let Some(v) = self.atomic_add(d, args, e.span) {
+            return v.map(Made::Value);
+        }
         if let Some(v) = self.vector_call(d, args, e.span) {
             return v.map(Made::Value);
         }
@@ -173,7 +176,9 @@ impl Builder<'_, '_> {
         if let Some(k) = self.frames.iter().position(|f| f.def == d) {
             return Err(self.recursion(k, e.span));
         }
-        if let Some(v) = self.math_hook(d, args, e.span) {
+        if let Some(v) =
+            (self.card_word(d, args, e.span)).or_else(|| self.math_hook(d, args, e.span))
+        {
             return v.map(Made::Value);
         }
         let type_args: Vec<TyId> = type_args.iter().map(|t| self.sub(*t)).collect();
@@ -191,7 +196,10 @@ impl Builder<'_, '_> {
         let (mut arrays, mut rest) = (vec![], vec![]);
         for (a, ty) in args.iter().zip(&params) {
             match self.is_bound(*ty) {
-                true => arrays.push(self.array(a)?),
+                true => match self.array(a)? {
+                    Array::Local(v) => return Err(self.passes_array(v, d, &name, a.span)),
+                    array => arrays.push(array),
+                },
                 false => rest.push(a),
             }
         }
@@ -367,7 +375,7 @@ impl Builder<'_, '_> {
                 [x] => return self.expr(x),
                 _ => return Err(Reported),
             },
-            I::ArrayPush | I::ArrayPop | I::ArrayRemove | I::ArrayTruncate => {
+            I::ArrayPush | I::ArrayPop | I::ArrayRemove | I::ArrayTake | I::ArrayTruncate => {
                 return Err(self.refuse_with("changes an array's length", e.span, |d| {
                     d.with_note("an array has the length there that it came with")
                 }))

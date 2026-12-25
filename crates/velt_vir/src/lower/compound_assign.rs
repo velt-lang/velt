@@ -73,7 +73,8 @@ impl FnLower<'_, '_> {
                 if owns {
                     self.drop_glue(p.clone(), ty);
                 }
-                self.assign(p, Rvalue::Use(v));
+                self.assign(p.clone(), Rvalue::Use(v));
+                self.mark_written(place, &p);
             }
         }
         unit()
@@ -93,7 +94,12 @@ impl FnLower<'_, '_> {
         self.assign_target_indices(place, value, &mut pre);
         let later = self.later_of(value);
         let pin = self.pin_target(place, &pre, (&[value], later));
+        // This place is only read: a view is written back for the one stored to, once.
+        let mark = self.view_writes_mark();
         let first = self.place_expr_with(place, &mut pre.clone());
+        if let Some(w) = &mut self.view_writes {
+            w.truncate(mark);
+        }
         let l = self.share_value(Operand::Copy(first), ty);
         let l = self.own_value(l, ty);
         let r = self.expr(value);
@@ -109,7 +115,8 @@ impl FnLower<'_, '_> {
         let unstored = v.clone();
         let write = |this: &mut Self, p: Place| {
             let old = this.copy_to_temp(Operand::Copy(p.clone()), vt);
-            this.assign(p, Rvalue::Use(v));
+            this.assign(p.clone(), Rvalue::Use(v));
+            this.mark_written(place, &p);
             this.drop_glue(Place::local(old), ty);
         };
         self.write_pinned(pin, p, write, |this| this.drop_unstored(&unstored, ty));

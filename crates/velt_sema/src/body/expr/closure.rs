@@ -54,6 +54,7 @@ impl FnCx<'_, '_> {
         escaping: bool,
     ) -> hir::Expr {
         self.note_closure_shape(e);
+        self.note_key_uses(e, None);
         if self.memo_trials > 0 {
             return self.closure_in_trial(e, exp, escaping);
         }
@@ -152,7 +153,9 @@ impl FnCx<'_, '_> {
         if void_task {
             self.void_task = None;
         }
-        let (ret, is_async, span) = (ret.as_ref(), *is_async || void_task, e.span);
+        // The `void` a timer's callback may be declared with is what its promise gives.
+        let ret = ret.as_ref().filter(|_| !void_task);
+        let (is_async, span) = (*is_async || void_task, e.span);
         let Expected {
             params: exp_params,
             ret: exp_ret,
@@ -247,8 +250,10 @@ impl FnCx<'_, '_> {
         // Lowered in the same instantiation, so under the same type tests.
         frame.type_guards = self.f.type_guards.clone();
         self.cx.note_written_params(params);
-        // A JS API callback returning a number (a comparator) may return any integer.
-        frame.int_returns_number = std_callback.is_some() && ret_ty == Some(self.cx.ty.f64);
+        // A JS API callback returning a number (a comparator) may return any integer. (An `async`
+        // one gives a promise.)
+        frame.int_returns_number =
+            std_callback.is_some() && !is_async && ret_ty == Some(self.cx.ty.f64);
         // A JS API predicate's result is tested like a condition (`xs.filter((n) => n)`).
         frame.truthy_returns =
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
@@ -393,6 +398,11 @@ impl FnCx<'_, '_> {
         // Throwing only a typed proxy's trap errors where the expected type allows none: typed
         // by its body, and converted through the adapter (`proxy_trap_adapt`).
         let adapts = throws.is_none() && !open && self.trap_only_closure(declared_err, exp, &frame);
+        if adapts {
+            if let Some(err) = self.body_error_now(&frame) {
+                self.sort_cmp_throws(span, err);
+            }
+        }
         let declared_err = declared_err.filter(|_| !adapts);
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
@@ -452,7 +462,7 @@ impl FnCx<'_, '_> {
         let e = p.default.as_ref().expect("ICE: a defaulted parameter");
         // A `T | undefined` parameter whose default the arrow applies itself is a `T` once it
         // is applied (`default_prologue`), unless the default may be `undefined`.
-        let inner = crate::body::defaults::without_undefined(self.cx, ty)
+        let inner = crate::body::defaults::undefined_only(self.cx, ty)
             .filter(|_| crate::body::defaults::in_callee(self.cx, e, ty) && !p.optional);
         let (init, ty) = match inner {
             Some(inner) => match self.own_default(e, ty, inner, p.ty.as_ref()) {
@@ -531,6 +541,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Block {
         match body {
             ast::ArrowBody::Expr(e) => {
+                let voided = self.f.ret == Some(self.cx.ty.unit) && void_op(e).is_some();
                 let h = match self.f.ret {
                     Some(_) if self.f.discards_value => {
                         let h = self.expr_stmt(e);
@@ -538,9 +549,7 @@ impl FnCx<'_, '_> {
                         h
                     }
                     // `(): void => void e` is `e;`, as in TypeScript.
-                    Some(r) if r == self.cx.ty.unit && void_op(e).is_some() => {
-                        self.expr_stmt(void_op(e).unwrap_or(e))
-                    }
+                    Some(_) if voided => self.expr_stmt(void_op(e).unwrap_or(e)),
                     Some(r) => {
                         // A result of `void | undefined` from context takes no length: the `push`
                         // calls in it give nothing, as in an inferred result. (A `void` result
@@ -560,6 +569,7 @@ impl FnCx<'_, '_> {
                         self.inferred_result(e);
                         let shape = self.result_shape(e);
                         let h = self.expr(e, shape, Want::Move);
+                        let h = self.void_read_result(h);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }
@@ -584,7 +594,7 @@ impl FnCx<'_, '_> {
                 }
                 let hs = h.span;
                 let adopt = std::mem::take(&mut self.f.adopt_stmt);
-                let kind = if h.ty == self.cx.ty.unit || self.f.discards_value || adopt {
+                let kind = if h.ty == self.cx.ty.unit || self.f.discards_value || adopt || voided {
                     S::Expr(h)
                 } else {
                     S::Return(Some(h))

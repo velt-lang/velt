@@ -104,6 +104,14 @@ pub const PACKAGE: &[Field] = &[
               (default `\"src/main.velt\"`).",
     },
     Field {
+        key: "private",
+        kind: Kind::Bool,
+        ty: "boolean",
+        required: false,
+        doc: "`true` for a package that must never be published: `velt publish` refuses it, \
+              whichever registry it would go to.",
+    },
+    Field {
         key: "registry",
         kind: Kind::Str,
         ty: "string",
@@ -237,6 +245,45 @@ pub const PACKAGE: &[Field] = &[
         ty: "Build",
         required: false,
         doc: "How the package's program is built. Only the root package's applies.",
+    },
+    Field {
+        key: "workers",
+        kind: Kind::Object(WORKERS),
+        ty: "Workers",
+        required: false,
+        doc: "Where the module state of the package's own modules lives once a value is installed \
+              on the workers (`serve`, `installOnWorkers`): `{ process: [\"src/store.ts\"] }`. \
+              Only the root package's applies.",
+    },
+];
+
+/// `workers`.
+pub const WORKERS: &[Field] = &[
+    Field {
+        key: "process",
+        kind: Kind::StrArray { values: &[] },
+        ty: "string[]",
+        required: false,
+        doc: "Modules whose state the whole process shares, as one Node process does: \
+              `/`-separated file paths relative to the package root. Request handlers take \
+              turns on it.",
+    },
+    Field {
+        key: "perWorker",
+        kind: Kind::StrArray { values: &[] },
+        ty: "string[]",
+        required: false,
+        doc: "Modules whose state each worker keeps a copy of, such as a cache: `/`-separated \
+              file paths relative to the package root. A change one worker makes is not seen by \
+              the others.",
+    },
+    Field {
+        key: "checked",
+        kind: Kind::StrArray { values: &[] },
+        ty: "string[]",
+        required: false,
+        doc: "Dependencies whose module state is checked as the package's own (code a team owns \
+              in a monorepo), by name. Other dependencies keep a copy per worker.",
     },
 ];
 
@@ -472,6 +519,17 @@ pub const BUILD: &[Field] = &[Field {
           precedence; a CPU of another architecture does not apply to a build for this one.",
 }];
 
+/// `native.prebuilt`.
+pub const PREBUILT: &[Field] = &[Field {
+    key: "url",
+    kind: Kind::Str,
+    ty: "string",
+    required: true,
+    doc:
+        "The address of the library for one version and target, with `{version}` and `{triple}` in \
+          it: a file `velt native build --archive` made. `https` only.",
+}];
+
 /// `native`.
 pub const NATIVE: &[Field] = &[
     Field {
@@ -483,6 +541,14 @@ pub const NATIVE: &[Field] = &[
         required: false,
         doc: "The targets `velt publish` publishes the libraries of the package's C `sources` \
               and Rust crates for.",
+    },
+    Field {
+        key: "prebuilt",
+        kind: Kind::Object(PREBUILT),
+        ty: "Prebuilt",
+        required: false,
+        doc: "Where the package's release has the libraries for `targets`. `velt publish` puts \
+              their checksums into the package, and an install downloads the one it needs.",
     },
     Field {
         key: "c",

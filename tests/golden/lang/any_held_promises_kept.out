@@ -1,0 +1,4 @@
+held
+true the value is not an Error (it is a string)
+promise promise anything 1
+caught ReferenceError: Cannot access 'x' before initialization

@@ -17,7 +17,7 @@ use velt_syntax::ast;
 
 use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, FnSource, RetSource};
-use crate::hir::{AdtKind, DefId, LitValue, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, TyId, TyKind};
 use crate::resolve::TyEnv;
 
 #[path = "default_queries.rs"]
@@ -40,6 +40,11 @@ pub(crate) struct SigQueries<'m> {
     /// The name spans of the parameters declared with a read-only array type (`xs: readonly
     /// string[]`): an argument for one may be a copy (`widen_fresh::readonly_array_arg`).
     pub readonly_params: rustc_hash::FxHashSet<velt_common::Span>,
+    /// The name spans of the parameters with a default of their own (`key = f`, not `key?`,
+    /// `key = null` or a rest parameter): the
+    /// function may make values of a type parameter that only its default names
+    /// (`FnCx::default_slots`).
+    pub defaulted_params: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolving the argument of `ReturnType` or `Parameters`: as in TypeScript, `typeof f` of a
     /// generic `f` is its signature with each type parameter at its constraint, else `unknown`.
     pub erase_generics: bool,
@@ -196,6 +201,9 @@ impl Ctx<'_> {
                 }
                 crate::body::ensure_global(self, d);
                 self.global(d).map_or(self.ty.error, |g| g.ty)
+            }
+            DefInfo::Enum(_) if self.declared_enum(d).is_some() => {
+                self.enum_object_type(d).unwrap_or(self.ty.error)
             }
             DefInfo::Adt(_) | DefInfo::Enum(_) => {
                 self.error(
@@ -368,8 +376,10 @@ impl Ctx<'_> {
 
     /// The type of function `d` from its declaration alone, before signatures are resolved
     /// (`typeof f` in an interface field): a function with a written result and plain
-    /// parameters, not generic, async or a generator, with no `throws` written (its function
-    /// type allows no error, as one written out would). `None` for any other.
+    /// parameters, not async or a generator, with no `throws` written (its function type allows
+    /// no error, as one written out would), and generic only in the errors of its callbacks
+    /// (`setTimeout`, #6796), which `ReturnType` and `Parameters` leave out. `None` for any
+    /// other.
     fn declared_fn_type(&mut self, d: DefId) -> Option<TyId> {
         let f = self.fn_info(d);
         let (module, Some(FnSource::Decl(decl))) = (f.module, f.source.get()) else {
@@ -380,14 +390,16 @@ impl Ctx<'_> {
             .params
             .iter()
             .all(|p| !p.rest && !p.optional && p.default.is_none());
-        if !sig.generics.is_empty() || sig.is_async || sig.is_generator || !plain {
+        let generic = !sig.generics.is_empty();
+        if generic && !self.sigq.erase_generics || sig.is_async || sig.is_generator || !plain {
             return None;
         }
         if sig.throws.is_some() || sig.this_param.is_some() {
             return None;
         }
         let ret = sig.ret.as_ref()?;
-        let env = TyEnv::new(module, &[]);
+        let names: Vec<String> = (sig.generics.iter()).map(|g| g.name.name.clone()).collect();
+        let env = TyEnv::new(module, &names);
         let params: Vec<TyId> = sig
             .params
             .iter()
@@ -397,7 +409,14 @@ impl Ctx<'_> {
         if params.contains(&self.ty.error) || ret == self.ty.error {
             return None;
         }
+        let mut types = params.iter().chain([&ret]);
+        if generic && types.any(|&t| self.mentions_beyond_errors(t, 0)) {
+            return None;
+        }
         let throws = self.ty.never;
+        let errors = vec![throws; names.len()];
+        let params = params.iter().map(|&p| self.subst(p, &errors)).collect();
+        let ret = self.subst(ret, &errors);
         Some(self.ty.intern(TyKind::FnPtr {
             params,
             ret,
@@ -618,19 +637,11 @@ impl Ctx<'_> {
                 };
                 let mut names: Vec<String> = fields.into_iter().map(|f| f.name).collect();
                 names.extend(self.public_methods(d));
-                names.retain(|n| !crate::property_order::is_hidden_key(n));
-                let mut keys: Vec<TyId> = vec![];
-                for n in names {
-                    let k = self.lit_type(LitValue::Str(n));
-                    if !keys.contains(&k) {
-                        keys.push(k);
-                    }
-                }
-                match keys.len() {
-                    0 => self.ty.never,
-                    1 => keys[0],
-                    _ => self.union_of(&keys, false, t.span),
-                }
+                self.member_keys(names, t.span)
+            }
+            // An interface with methods (`interface Ctx { url: string; status(c: number): void }`).
+            TyKind::Dyn(d, args) if self.dynamic(ty).is_none() && self.iface(d).is_some() => {
+                self.iface_keys(d, &args, t.span)
             }
             _ => {
                 self.err(
