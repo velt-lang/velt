@@ -93,6 +93,7 @@ impl FnCx<'_, '_> {
             return;
         }
         let core = self.cx.ty.core(to).unwrap_or(to);
+        self.f.written_paths.remove(&token);
         if self.may_be_cleared(token) {
             if self.cx.ty.nothing_of(to).is_none() && self.cx.ty.core(ty).is_some() {
                 self.narrow(&Fact::Excludes(token, Nothing::Both));

@@ -406,7 +406,8 @@ impl FnCx<'_, '_> {
     /// field path is read as it is (the local is a checked copy, `note_checked_copy`). A hidden
     /// `#dN` that a pattern takes apart (`pattern_defaults`) holds the payload.
     pub(crate) fn copy_init(&mut self, e: &ast::Expr, name: &ast::Ident, want: Want) -> hir::Expr {
-        if name.name.starts_with('#') {
+        let whole = name.name.starts_with("#e") && self.written_source(e);
+        if name.name.starts_with('#') && !whole {
             if !self.has_breakable_narrowing() || !self.may_read_cleared(e) {
                 return self.expr(e, None, want);
             }

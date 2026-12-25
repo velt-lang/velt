@@ -350,6 +350,10 @@ pub(crate) struct Frame {
     /// asked for where that is needed, as a value that `!` gives has the declared type
     /// (`cast_narrowed`).
     pub asserted_paths: rustc_hash::FxHashSet<LocalId>,
+    /// The tokens of paths that a write through a temporary narrowed (`x.a.b ??= v`,
+    /// `expr/logical_write.rs`): read as after a cast, and as they are too in an inferred result
+    /// and in a pattern that binds them whole (`cast_narrowed::written_source`).
+    pub written_paths: rustc_hash::FxHashSet<LocalId>,
     /// The tokens of tested paths of a nullable type: where tests ruled out every member, the
     /// `null` or `undefined` is left (`exhausted_union_local`).
     pub nullable_paths: rustc_hash::FxHashSet<LocalId>,
@@ -561,6 +565,7 @@ impl Frame {
             checked_copies: Default::default(),
             moved_elements: Default::default(),
             asserted_paths: Default::default(),
+            written_paths: Default::default(),
             nullable_paths: Default::default(),
             element_copies: Default::default(),
             null_kept: Default::default(),

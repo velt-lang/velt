@@ -137,6 +137,7 @@ impl FnCx<'_, '_> {
         }
         if let Some(l) = self.field_token(target) {
             self.narrow(&Fact::Excludes(l, hir::Nothing::Both));
+            self.f.written_paths.insert(l);
         }
     }
 

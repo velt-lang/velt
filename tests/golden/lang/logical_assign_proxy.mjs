@@ -51,6 +51,28 @@ function cleared(x) {
         again: x.next.key
     });
 }
+function result(x) {
+    if (x.next === null) {
+        return "none";
+    }
+    x.next.key ??= "set";
+    const same = x.next;
+    same.key = null;
+    return x.next.key;
+}
+function pattern(x) {
+    x.next = new N(1);
+    x.next.key ??= "set";
+    const same = x.next;
+    same.key = null;
+    const [key, { again }] = [
+        x.next.key,
+        {
+            again: x.next.key
+        }
+    ];
+    return `${key} ${again}`;
+}
 function getter(x) {
     x.fresh.key ??= 5;
     const key = x.fresh.key;
@@ -71,6 +93,10 @@ console.log(chain(root), chain(root));
 console.log(names(new N(1)));
 console.log(loop(new N(1)));
 console.log(cleared(new N(1)));
+const held = new N(1);
+console.log(result(held));
+held.next = new N(2);
+console.log(result(held), pattern(new N(1)));
 console.log(getter(new N(1)));
 const seen = watched(new N(1));
 console.log(chain(seen));
