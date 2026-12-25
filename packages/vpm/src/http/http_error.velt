@@ -8,9 +8,12 @@ export class HttpError extends Error {
    * that can't be read.
    */
   readonly unanswered: bool;
+  /** Whether the answer was longer than the request takes. */
+  readonly tooLarge: bool;
 
-  constructor(message: string, unanswered: bool = false) {
+  constructor(message: string, unanswered: bool = false, tooLarge: bool = false) {
     super(message);
     this.unanswered = unanswered;
+    this.tooLarge = tooLarge;
   }
 }
