@@ -670,6 +670,7 @@ fn demanded(src: &str, known: &StdKnown, same: bool) -> Vec<String> {
         run: &run,
         kept: &kept,
         prebuilt: None,
+        serves: true,
         known: Some(known),
         same: Some(&same),
         entries: None,
