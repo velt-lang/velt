@@ -330,6 +330,8 @@ impl<'m> Ctx<'m> {
             deferred_ts_returns: vec![],
             diags: vec![],
             rechecks: vec![],
+            made: Default::default(),
+            checked: vec![],
             for_reload: Default::default(),
             body_records: None,
             std_missed: false,

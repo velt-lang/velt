@@ -176,7 +176,7 @@ impl FnCx<'_, '_> {
                 ),
             ),
         };
-        let seen = (self.cx.diags.iter())
+        let seen = (self.cx.all_diags())
             .any(|d| d.message == msg && d.labels.first().map(|l| l.span) == Some(at));
         if !seen {
             self.cx.error(Diagnostic::warning(msg, at).with_note(note));

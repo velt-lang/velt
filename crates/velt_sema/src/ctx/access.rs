@@ -35,6 +35,7 @@ impl<'m> Ctx<'m> {
     /// Define the closure of a rolled-back check again as `info` (`body::recheck`).
     pub(crate) fn redefine_closure(&mut self, id: DefId, span: Span, info: DefInfo<'m>) {
         self.fn_defs.push(id);
+        self.made.fns.push(id);
         self.defs[id.0 as usize] = None;
         self.info[id.0 as usize] = info;
         self.def_spans[id.0 as usize] = span;
@@ -44,6 +45,7 @@ impl<'m> Ctx<'m> {
         if let Some(id) = self.taken_again(&info) {
             if matches!(info, DefInfo::Fn(_)) && !self.fn_defs.contains(&id) {
                 self.fn_defs.push(id);
+                self.made.fns.push(id);
             }
             self.defs[id.0 as usize] = None;
             self.info[id.0 as usize] = info;
@@ -53,6 +55,7 @@ impl<'m> Ctx<'m> {
         let id = DefId(self.defs.len() as u32);
         if matches!(info, DefInfo::Fn(_)) {
             self.fn_defs.push(id);
+            self.made.fns.push(id);
         }
         self.defs.push(None);
         self.info.push(info);

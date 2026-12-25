@@ -676,8 +676,7 @@ pub(crate) struct Ctx<'m> {
     pub object_copies: crate::object_copies::Copies,
     /// What bodies do that lets a program hold an array method under another name.
     pub(crate) method_facts: crate::body::expr::proxy_method_values::MethodFacts,
-    /// The functions that write a field of a type parameter, and that parameter
-    /// (`struct_tuples::check_field_writes`).
+    /// Functions that write a type parameter's field (`struct_tuples::check_field_writes`).
     pub param_field_writes: Vec<(DefId, TyId)>,
     /// The functions that make a `Proxy` of a type parameter, and that parameter
     /// (`struct_tuples::check_proxy_targets`).
@@ -689,9 +688,12 @@ pub(crate) struct Ctx<'m> {
     /// Protocol types' second arguments written before base classes were known (`ts_protocol`).
     pub deferred_ts_returns: Vec<crate::ts_protocol::TsReturnCheck>,
     pub diags: Diagnostics,
-    /// Per body being checked (innermost last): what the bodies it checked meanwhile added,
-    /// and closures to create again (`body::recheck`).
+    /// The checks under way, innermost last (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,
+    /// Which of what every body can find the body being checked made (`body::notes`).
+    pub made: crate::body::Made,
+    /// The bodies and constants checked, without their notes (`body::recheck::done`).
+    pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
     /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`

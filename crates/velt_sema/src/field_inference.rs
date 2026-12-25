@@ -385,7 +385,7 @@ pub(crate) fn report_errors(cx: &mut Ctx) {
             let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
             x.message == d.message && at(x) == at(&d)
         };
-        if !cx.diags.iter().any(same) {
+        if !cx.all_diags().any(same) {
             cx.diags.push(d);
         }
     }
