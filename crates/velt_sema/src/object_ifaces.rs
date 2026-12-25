@@ -323,6 +323,11 @@ impl Ctx<'_> {
         if self.dynamic(t).is_some() || !args.iter().any(|a| self.has_type_params(*a)) {
             return false;
         }
+        // An object may fit one only with the fields a cast adds to it (`object_widen`), and is
+        // known as a source once it has them.
+        if !self.object_impls.widen.asks.is_empty() {
+            return true;
+        }
         (self.object_impls.sources.iter()).any(|s| match self.ty.kind(*s) {
             TyKind::Adt(d, _) => self.may_fill(*d, *iface),
             _ => true,

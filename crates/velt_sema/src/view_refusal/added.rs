@@ -29,12 +29,12 @@ impl Ctx<'_> {
         }
     }
 
-    /// Has object type `to` a field the object of type `from` lacks?
-    pub(super) fn lacks_field_of(&mut self, from: TyId, to: TyId) -> bool {
-        let (Some(have), Some(want)) = (self.view_fields(from), self.view_fields(to)) else {
-            return false;
-        };
-        (want.iter()).any(|w| !have.iter().any(|h| h.0 == w.0))
+    /// Has object type `to` a field the object of type `from` lacks: `Some`, whether a required one?
+    pub(super) fn lacks_field_of(&mut self, from: TyId, to: TyId) -> Option<bool> {
+        let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
+        let mut lacks = (want.iter()).filter(|w| !have.iter().any(|h| h.0 == w.0));
+        let first = lacks.next()?;
+        Some(!first.2 || lacks.any(|w| !w.2))
     }
 
     /// How a view's field of type `want` fits an object of type `from` that lacks it; `required`: it
