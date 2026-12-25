@@ -102,7 +102,7 @@ async function main() { console.log(first(new First(1), [2])); await main_(); }
             match names.read(cx, &mut from) {
                 Some(said) => {
                     assert!(from.is_empty());
-                    names.know_functions(cx);
+                    cx.works = Some(cx.work_map.iter().map(|(w, f)| (*f, w.clone())).collect());
                     assert_eq!(name(cx, names, &said).as_ref(), Some(w), "{said:?}");
                 }
                 None => lost.push(String::from_utf8_lossy(w).into_owned()),
