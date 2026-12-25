@@ -448,7 +448,7 @@ async function measure(program, edit) {
 
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 const all = [];
-const NAMES = ["parse", "sema", "sema (warm)", "interfaces", "lower", "verify", "optimize", "jit"];
+const NAMES = ["warm try", "parse", "sema", "sema (warm)", "interfaces", "lower", "verify", "optimize", "jit"];
 console.log(`| Program | Edit | Visible, median (least to most) | ${NAMES.join(" | ")} | other | how |`);
 console.log(`|---|---|---:|${NAMES.map(() => "---:").join("|")}|---:|---|`);
 for (const program of opts.programs.split(",")) {
