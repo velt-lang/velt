@@ -473,7 +473,9 @@ impl FnLower<'_, '_> {
         self.goto(cond_bb);
         self.switch_to(cond_bb);
         self.push_scope(ScopeKind::Temps);
+        self.loop_conds += 1;
         let c = self.expr(cond);
+        self.loop_conds -= 1;
         let c = self.pop_temps(c, Ty::Bool);
         self.branch(c, body_bb, exit);
         self.switch_to(body_bb);

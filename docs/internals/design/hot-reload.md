@@ -295,14 +295,20 @@ slot. `velt build` and `velt run` never use them.
 
 - Code that is already running keeps running old code: a future in flight (by design), `main`'s
   remaining body, an endless loop inside one async function. The functions they call do swap.
-- Editing an async function that `main` awaits directly restarts (`main changed`): `main`'s
-  state embeds the child's, so `main::$poll` refers to the child's pinned `poll` and is
+- Editing an async function that `main` awaits directly, outside a loop, restarts (`main changed`):
+  `main`'s state embeds the child's, so `main::$poll` refers to the child's pinned `poll` and is
   recompiled with it. Swapping instead would be useless: the running `main` future and the
   child's state inside it stay pinned to their version, and `main` never creates the child again,
   so the edit would reach only other callers. Migrating the in-flight child's state to the new
   layout is not possible in general (the layout comes from liveness analysis). The restart is
-  therefore the behavior that makes the edit take effect; the user documentation says to move
-  work that should swap into functions the long-running one calls.
+  therefore the behavior that makes the edit take effect.
+- In a loop (`while (true) { draw(await frame()); }`) the child is called again, so lowering for
+  `velt dev` calls the program's own async functions there through their entry, as a promise value
+  with a state of its own, instead of embedding it (velt_vir `awaits_anew`): the running loop holds
+  neither the child's layout nor its code, and its next round starts the new version. It costs an
+  allocation a round, in `velt dev` alone.
+- Where a script declares `main` and starts it itself (`main();`), its statements are what
+  `velt_main` starts, and `main` counts with them: an edit of its body restarts too.
 - Edits to functions that ran only during startup are swapped but do not run again.
 - Out of scope: browser-side hot module replacement for frontends, and production zero-downtime
   deploys.

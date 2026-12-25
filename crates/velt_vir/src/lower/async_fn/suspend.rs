@@ -13,7 +13,8 @@
 //! ```
 //!
 //! - a direct call of a compiled async function embeds the child state (a VIR local that the
-//!   spill pass moves into this state) — no allocation;
+//!   spill pass moves into this state) — no allocation, except in a loop of a program `velt dev`
+//!   runs (`awaits_anew`);
 //! - `yieldNow()` calls the executor's `schedYield(cx)` and
 //!   suspends once; the record it returns (its token) is kept across the suspension, handed to
 //!   `schedYieldReady(cx, record)` when it resumes, and to `schedYieldDrop` by its cancel
@@ -34,6 +35,7 @@ use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::record::{self, Say as _};
 use crate::lower::sequence::Later;
+use crate::lower::state::{Scope, ScopeKind};
 use crate::lower::{cint, unit, FnLower, Work};
 use crate::vir::{self, BinOp, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -70,7 +72,8 @@ impl FnLower<'_, '_> {
                     if self.cx.is_async_fn(*d) && !self.proxiable_receiver(*d, args) =>
                 {
                     let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-                    if let Some(info) = self.cx.async_info(*d, &targs) {
+                    let embeds = !self.awaits_anew(*d);
+                    if let Some(info) = embeds.then(|| self.cx.async_info(*d, &targs)).flatten() {
                         return self.await_child(*d, targs, info, args);
                     }
                 }
@@ -288,6 +291,18 @@ impl FnLower<'_, '_> {
             }
             _ => Some(self.expr_held(a, later)),
         }
+    }
+
+    /// Is a call of the program's async function `def` here made through its entry, as a promise
+    /// value, rather than embedded? In a loop of a program that `velt dev` runs: the caller, which
+    /// may never return (`main`'s `while (true)`), then holds neither the state's layout nor the
+    /// address of its code, and the next round starts what an edit made of the function (#6897).
+    pub(super) fn awaits_anew(&self, def: DefId) -> bool {
+        let in_loop = |s: &Scope| matches!(s.kind, ScopeKind::Loop { .. });
+        self.cx.jit
+            && (self.loop_conds > 0 || self.scopes.iter().any(in_loop))
+            && !self.cx.in_std(self.cx.fn_def(def))
+            && !self.in_std()
     }
 
     /// `await f(args)` with `f` compiled: the child state is embedded in this state.
