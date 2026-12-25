@@ -48,6 +48,7 @@ pub(crate) fn grown(cx: &mut Ctx, assumed: &mut Vec<Span>) -> bool {
     let before = assumed.len();
     for s in found {
         if !assumed.contains(&s) {
+            eprintln!("TRACE record view {s:?}");
             assumed.push(s);
         }
     }

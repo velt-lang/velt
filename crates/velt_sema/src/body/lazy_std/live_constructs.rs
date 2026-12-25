@@ -192,6 +192,11 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
     let new_defs: Vec<_> = (late.defs.into_iter())
         .filter(|(_, name)| !assumed.defs.iter().any(|(_, n)| n == name))
         .collect();
+    eprintln!(
+        "TRACE late defs {:?} constructs {:?}->{:?} rc {} tasks {} ms {} pr {} ht {} hooks {:?}",
+        new_defs, assumed.constructs, late.constructs, late.record_conversion, late.tasks,
+        late.module_state, late.promises, late.host_text, late.hooks
+    );
     // One assumed already and late again stays a stub, which lowering refuses: no further round.
     let mut added = !new_defs.is_empty()
         || assumed.constructs | late.constructs != assumed.constructs

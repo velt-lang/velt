@@ -174,6 +174,9 @@ impl Ctx<'_> {
     /// [`Views::fills`]: crate::object_view_demand::Views::fills
     pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
         let stopped = self.object_impls.views.stopped && !assumed.no_fills;
+        if stopped {
+            eprintln!("TRACE fills stopped");
+        }
         assumed.no_fills |= stopped;
         stopped
     }

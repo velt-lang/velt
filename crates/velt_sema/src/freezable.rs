@@ -332,6 +332,7 @@ pub(crate) fn grown(cx: &mut Ctx, assumed: &mut Vec<String>) -> bool {
     if new.is_empty() {
         return false;
     }
+    eprintln!("TRACE freezable {new:?}");
     assumed.extend(new);
     assumed.sort();
     true
