@@ -1,6 +1,7 @@
 //! The answers of a program, by what calls what.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable};
 
 use super::super::any_proxy::PRELUDE_PROXY;
@@ -47,6 +48,8 @@ pub(super) struct Solver<'p, 't> {
     generators: Option<DefId>,
     /// The types of views of objects with accessors, and what those throw.
     views: scan::Views,
+    /// std's `anyLooseEq` (`Scan::loose_eq`).
+    loose_eq: Option<DefId>,
     /// Does the program have std's `Proxy`?
     proxies: bool,
     /// Who throws when the node does.
@@ -59,6 +62,7 @@ pub(super) struct Solver<'p, 't> {
 
 impl<'p, 't> Solver<'p, 't> {
     pub(super) fn new(p: &'p Program, types: &'t mut TyTable) -> Self {
+        let loose_eq = HOOKS[hook_index::any_loose_eq].qualified();
         Solver {
             p,
             types,
@@ -72,6 +76,13 @@ impl<'p, 't> Solver<'p, 't> {
                 .map(DefId)
                 .find(|&d| super::is_generator(p, d)),
             views: scan::views(p),
+            loose_eq: (p.types.one_error)
+                .and_then(|_| {
+                    p.defs
+                        .iter()
+                        .position(|d| matches!(d, Def::Fn(f) if f.name == loose_eq))
+                })
+                .map(|i| DefId(i as u32)),
             proxies: (p.defs.iter())
                 .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
             then: FxHashMap::default(),
@@ -98,7 +109,11 @@ impl<'p, 't> Solver<'p, 't> {
             let d = DefId(i as u32);
             match def {
                 Def::Fn(f) => {
-                    if p.types.one_error.is_some() && BARE_CALLS.contains(&f.name.as_str()) {
+                    // (An entry of std's prebuilt object is one function in every program.)
+                    if p.types.one_error.is_some()
+                        && (BARE_CALLS.contains(&f.name.as_str())
+                            || velt_sema::entries::is_entry(p, d))
+                    {
                         self.out.plain.insert(d);
                     }
                     #[cfg(debug_assertions)]
@@ -138,7 +153,7 @@ impl<'p, 't> Solver<'p, 't> {
                         // velt_sema says of some of std's functions that what they do with an
                         // `any` throws nothing: it throws what code of the program throws that
                         // it runs.
-                        if !self.says_throws(f) {
+                        if !self.says_throws(f) && is_std(&f.name) {
                             for s in &mut found {
                                 if *s == Source::Always {
                                     *s = Source::Getter;
@@ -232,6 +247,7 @@ impl<'p, 't> Solver<'p, 't> {
     fn body(&mut self, read: impl FnOnce(&mut scan::Scan<'_, '_>)) -> Vec<Source> {
         let mut w = scan::Scan::new(self.p);
         w.views = Some(&self.views);
+        w.loose_eq = self.loose_eq;
         read(&mut w);
         let (made, closures, found) = (w.made, w.closures, w.found);
         self.out.plain.extend(w.addresses);
@@ -473,12 +489,18 @@ impl<'p, 't> Solver<'p, 't> {
                 }
             }
         }
+        let any_text =
+            [hook_index::any_string, hook_index::any_concat_text].map(|h| HOOKS[h].qualified());
         for (i, def) in self.p.defs.iter().enumerate() {
             let texts = |f: &hir::FnDef| {
                 let name = f.name.rsplit('.').next().unwrap_or_default();
                 name == "toString" || name == "valueOf" || name.contains("toPrimitive")
             };
             if matches!(def, Def::Fn(f) if f.self_ty.is_some() && texts(f)) {
+                self.runs(DefId(i as u32), Node::Text);
+            }
+            // An object in a list, or one with a `toPrimitive`, is written as an `any` holding it.
+            if matches!(def, Def::Fn(f) if any_text.contains(&f.name)) {
                 self.runs(DefId(i as u32), Node::Text);
             }
         }
@@ -616,6 +638,7 @@ impl<'p, 't> Solver<'p, 't> {
             _ => false,
         });
         self.out.held = self.held();
+        self.out.texts = self.yes.contains(&Node::Text);
         for d in self.out.plain.clone() {
             self.yes.remove(&Node::Fn(d));
         }
