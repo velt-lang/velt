@@ -7,7 +7,7 @@
 //! Only what is certain counts ([`Flow::always`]): a change the task makes, and a read of the same
 //! part that follows the `spawn`, on every way through the body. A loop is taken to run.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
@@ -18,6 +18,10 @@ use super::touched::{Into, Touch, ELEMENT};
 use super::{unshared, Whose};
 
 mod build;
+mod later;
+mod same;
+
+pub(super) use later::Later;
 
 use build::build;
 
@@ -37,8 +41,10 @@ struct Access {
     fields: Vec<String>,
     /// What reads it is a function it is given to, or a closure that captures it.
     into: Option<Into>,
-    /// `into` is a method called on it.
+    /// `into` is a method called on it; of a change, a library's method makes it.
     method: bool,
+    /// The assignment, the call, or what reads it.
+    span: Span,
 }
 
 /// A place read, or a call made ([`Flow::places`]).
@@ -58,6 +64,8 @@ pub(super) struct Part {
     pub sure: bool,
     /// It only adds to what is there.
     pub adds: bool,
+    /// It may give it the value it has.
+    pub same: bool,
 }
 
 /// The call that starts a task, and the change the task makes.
@@ -119,6 +127,12 @@ pub(super) struct Flow {
     /// library's method that changes it.
     /// `true` for one that only adds to what is there (`c.n += 1`, `xs.push(x)`).
     stores: Vec<(Whose, Access, bool)>,
+    /// The assignments of these that may give a field the value it has ([`build`]'s `same`).
+    same: FxHashSet<Span>,
+    /// The calls that change how many elements an array has.
+    lengths: FxHashSet<Span>,
+    /// The expressions that are statements: nothing takes their value.
+    dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
     /// Does it wait for something, so that what it changes may change after the call returned?
@@ -168,31 +182,21 @@ impl Flow {
     /// function it gives the value to.
     pub fn changes(&self, l: LocalId, ask: &mut dyn FnMut(Into) -> Vec<Part>) -> Vec<Part> {
         let v = Whose::Local(l);
-        // From `l` on, also by the name of a part.
-        let from = |w: Whose, fields: &[String]| -> Option<Vec<String>> {
-            let (mut w, mut out) = (w, fields.to_vec());
-            for _ in 0..8 {
-                if w == v {
-                    return Some(out);
-                }
-                let Whose::Local(x) = w else { return None };
-                let (of, before) = self.parts.get(&x)?;
-                out.splice(0..0, before.iter().cloned());
-                w = *of;
-            }
-            None
-        };
         let mut found: Vec<Part> = vec![];
         for (w, a, adds) in &self.stores {
-            if let Some(fields) = from(*w, &a.fields) {
+            if let Some(fields) = self.from(v, *w, &a.fields) {
                 let sure = self.runs(a.at);
-                let adds = *adds;
-                found.push(Part { fields, sure, adds });
+                found.push(Part {
+                    fields,
+                    sure,
+                    adds: *adds,
+                    same: self.same.contains(&a.span),
+                });
             }
         }
         for (w, list) in &self.reads {
             for a in list {
-                let (Some(into), Some(p)) = (a.into, from(*w, &a.fields)) else {
+                let (Some(into), Some(p)) = (a.into, self.from(v, *w, &a.fields)) else {
                     continue;
                 };
                 // Of a function that isn't a method, only that it may.
@@ -202,11 +206,27 @@ impl Flow {
                         fields: p.iter().cloned().chain(x.fields).collect(),
                         sure: sure && x.sure,
                         adds: x.adds,
+                        same: x.same,
                     });
                 }
             }
         }
         found
+    }
+
+    /// The fields from `v` on to `fields` of `w`, where `w` is `v` or the name of a part of it.
+    fn from(&self, v: Whose, mut w: Whose, fields: &[String]) -> Option<Vec<String>> {
+        let mut out = fields.to_vec();
+        for _ in 0..8 {
+            if w == v {
+                return Some(out);
+            }
+            let Whose::Local(x) = w else { return None };
+            let (of, before) = self.parts.get(&x)?;
+            out.splice(0..0, before.iter().cloned());
+            w = *of;
+        }
+        None
     }
 
     /// May `fields` of `v` be set again after the call at `at`?
@@ -220,6 +240,17 @@ impl Flow {
             cut: &[],
         });
         self.written(v, fields, ask).into_iter().any(|n| seen[n])
+    }
+
+    /// Is what holds `fields` of `v` given another value among the operands of the call at `at`
+    /// (`spawn(both(v, (v = new C())))`)? The call may have the value of before.
+    pub fn replaced_within(&self, v: Whose, at: Span, fields: &[String]) -> bool {
+        let writes = self.writes.get(&v).into_iter().flatten();
+        self.calls.get(&at).is_some_and(|c| {
+            let mut holds = writes.filter(|(w, _)| w.fields.len() < fields.len());
+            holds
+                .any(|(w, declared)| !declared && w.meets(fields) && c.before < w.at && w.at < c.at)
+        })
     }
 
     /// Is a part of `v` that `fields` is in, or is, set somewhere?

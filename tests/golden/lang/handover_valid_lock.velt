@@ -1,0 +1,206 @@
+// The copy a `Mutex` gives back is the program's to work with: a change whose result is used, or that
+// gives a field the value it has, is no lost one (#6554). Node prints the same.
+
+class C {
+  n = 0;
+  id = 1;
+  tag = "t";
+  xs: number[] = [];
+  sub: Sub = new Sub();
+  reset(): void {
+    this.n = 0;
+  }
+}
+
+class Sub {
+  k = 0;
+}
+
+class A {
+  m = shared(new Mutex(new C()));
+}
+
+class Q {
+  n = 1;
+  next(): number {
+    this.n += 1;
+    return this.n;
+  }
+}
+
+async function mutexFieldCase(): Promise<void> {
+  async function f(a: A): Promise<number> {
+    await sleep(5);
+    return a.m.with((v) => v.n);
+  }
+  async function main(): Promise<void> {
+    const a = new A();
+    const t = spawn(f(a));
+    a.m.with((v) => {
+      v.n = 4;
+    });
+    console.log(await t);
+  }
+  await main();
+}
+
+async function withNewCase(): Promise<void> {
+  async function main(): Promise<void> {
+    const m = shared(new Mutex(new C()));
+    const d = m.with((v) => {
+      const c = new C();
+      c.n = v.n;
+      return c;
+    });
+    d.n = 4;
+    console.log(m.with((v) => v.n));
+  }
+  await main();
+}
+
+async function withUnusedCase(): Promise<void> {
+  function touch(c: C): void {
+    console.log(c.n);
+  }
+  async function main(): Promise<void> {
+    const m = shared(new Mutex(new C()));
+    const d = m.with((v) => v);
+    d.n = 4;
+    touch(d);
+  }
+  await main();
+}
+
+async function withReturnedCase(): Promise<void> {
+  function snap(m: shared<Mutex<C>>): C {
+    const d = m.with((v) => v);
+    d.id = 9;
+    return d;
+  }
+  async function main(): Promise<void> {
+    const m = shared(new Mutex(new C()));
+    console.log(snap(m).id);
+  }
+  await main();
+}
+
+async function mutexDeadCopyCase(): Promise<void> {
+  async function main(): Promise<void> {
+    const m = shared(new Mutex(new C()));
+    const d = m.with((v) => v);
+    d.n = 0;
+    console.log(m.with((v) => v.n));
+  }
+  await main();
+}
+
+async function mutexResetLocalCase(): Promise<void> {
+  function total(m: shared<Mutex<number[]>>): number {
+    const xs = m.with((v) => v);
+    let t = 0;
+    while (xs.length > 0) {
+      t += xs.pop()!;
+    }
+    return t;
+  }
+  async function main(): Promise<void> {
+    const m = shared(new Mutex([1, 2, 3]));
+    console.log(total(m));
+  }
+  await main();
+}
+
+async function mutexShiftLoopCase(): Promise<void> {
+  async function main(): Promise<void> {
+    const m = shared(new Mutex(["a", "b"]));
+    const q = m.with((v) => v);
+    for (let i = 0; i < 2; i++) {
+      console.log(q.shift());
+    }
+  }
+  await main();
+}
+
+async function mutexSortIterCase(): Promise<void> {
+  async function main(): Promise<void> {
+    const m = shared(new Mutex([2, 1]));
+    const q = m.with((v) => v);
+    for (const x of q.sort()) {
+      console.log(x);
+    }
+  }
+  await main();
+}
+
+async function mutexPopUsedCase(): Promise<void> {
+  async function main(): Promise<void> {
+    const m = shared(new Mutex([2, 1]));
+    const q = m.with((v) => v);
+    const last = q.pop();
+    console.log(last);
+  }
+  await main();
+}
+
+async function mutexSpliceUsedCase(): Promise<void> {
+  async function main(): Promise<void> {
+    const m = shared(new Mutex([2, 1, 5]));
+    const q = m.with((v) => v);
+    console.log(q.splice(0, 2).join());
+  }
+  await main();
+}
+
+async function mutexSortChainCase(): Promise<void> {
+  async function main(): Promise<void> {
+    const m = shared(new Mutex([2, 1, 5]));
+    const q = m.with((v) => v);
+    console.log(q.reverse().join());
+  }
+  await main();
+}
+
+async function mutexMapDeleteCase(): Promise<void> {
+  async function main(): Promise<void> {
+    const m = shared(new Mutex(new Map([["a", 1]])));
+    const q = m.with((v) => v);
+    console.log(q.delete("a"));
+  }
+  await main();
+}
+
+async function mutexMethodResultCase(): Promise<void> {
+  async function main(): Promise<void> {
+    const m = shared(new Mutex(new Q()));
+    const q = m.with((v) => v);
+    console.log(q.next());
+  }
+  await main();
+}
+
+console.log("mutexField:");
+await mutexFieldCase();
+console.log("withNew:");
+await withNewCase();
+console.log("withUnused:");
+await withUnusedCase();
+console.log("withReturned:");
+await withReturnedCase();
+console.log("mutexDeadCopy:");
+await mutexDeadCopyCase();
+console.log("mutexResetLocal:");
+await mutexResetLocalCase();
+console.log("mutexShiftLoop:");
+await mutexShiftLoopCase();
+console.log("mutexSortIter:");
+await mutexSortIterCase();
+console.log("mutexPopUsed:");
+await mutexPopUsedCase();
+console.log("mutexSpliceUsed:");
+await mutexSpliceUsedCase();
+console.log("mutexSortChain:");
+await mutexSortChainCase();
+console.log("mutexMapDelete:");
+await mutexMapDeleteCase();
+console.log("mutexMethodResult:");
+await mutexMethodResultCase();
