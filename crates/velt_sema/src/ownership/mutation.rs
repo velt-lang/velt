@@ -392,7 +392,8 @@ fn group_join<'g>(
     }
 }
 
-/// Every interface method slot with its implementations (in impl order) and default.
+/// Every interface method slot with its implementations (in impl order) and default. By units those
+/// of the std classes the program doesn't have too: std's bodies are settled with all of them.
 fn iface_slots(cx: &Ctx) -> Vec<Group> {
     let mut impls: FxHashMap<DefId, Vec<&[DefId]>> = FxHashMap::default();
     for im in &cx.impls {

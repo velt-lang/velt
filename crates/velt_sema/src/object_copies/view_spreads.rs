@@ -402,7 +402,7 @@ fn every_field(cx: &mut Ctx, casts: &mut [ViewCast]) {
         match *cx.ty.kind(v.from) {
             TyKind::Adt(d, _) => fields_below(cx, d, &mut lost),
             TyKind::Dyn(i, _) => {
-                let types: Vec<TyId> = (cx.impls.iter().filter(|m| m.iface == i))
+                let types: Vec<TyId> = (cx.impls.iter().filter(|m| m.iface == i && cx.has_impl(m)))
                     .map(|m| m.ty)
                     .collect();
                 if types.iter().all(|&t| cx.class_of(t).is_some()) {

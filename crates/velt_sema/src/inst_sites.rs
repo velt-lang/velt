@@ -597,7 +597,9 @@ pub(crate) fn resolve_param_calls(
         // The call may run the method of an instance of a generic implementation found later
         // (`type_level::instances`, which reports it as a change of the class).
         if let TyKind::Dyn(i, _) = cx.ty.kind(p.recv).clone() {
-            for imp in cx.impls.iter().filter(|m| m.iface == i && m.generics > 0) {
+            for imp in
+                (cx.impls.iter()).filter(|m| m.iface == i && m.generics > 0 && cx.has_impl(m))
+            {
                 if let TyKind::Adt(d, _) = cx.ty.kind(imp.ty) {
                     rounds.read(at, *d);
                 }
