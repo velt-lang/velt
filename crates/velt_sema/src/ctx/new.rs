@@ -290,6 +290,7 @@ impl<'m> Ctx<'m> {
             moved_consts: Default::default(),
             borrow_pass_errors: false,
             body_errors: vec![],
+            throws_errors: 0,
             fresh_checks: vec![],
             delegate_closes: Default::default(),
             fn_hiding: Default::default(),
