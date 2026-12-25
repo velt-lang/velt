@@ -436,7 +436,9 @@ impl FnCx<'_, '_> {
             at: At::Index(index),
             optional,
         };
-        if let Some(h) = self.cast_literal_read(read, exp, want, span) {
+        let cast = self.cast_literal_read(read, exp, want, span);
+        if let Some(h) = cast.or_else(|| self.cast_index_read(object, index, optional, want, span))
+        {
             return h;
         }
         if optional {
