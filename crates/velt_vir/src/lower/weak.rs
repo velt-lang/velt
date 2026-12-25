@@ -157,7 +157,7 @@ impl FnLower<'_, '_> {
                     return self.weakref_deref_dyn(r, t, obj);
                 }
                 if let TyKind::Option(e, _) = self.cx.kind(t) {
-                    self.cx.note_weak_seed(e);
+                    self.cx.note_weak_target(e);
                 }
                 let d = self.weakref_deref_ptr(r);
                 if self.cx.ty(t) != Ty::Ptr {
@@ -182,7 +182,10 @@ impl FnLower<'_, '_> {
         let kt = self.sub(key.ty);
         self.cx.note_identity(kt);
         self.cx.note_share(kt);
-        self.cx.note_weak_seed(kt);
+        match untag {
+            true => self.cx.note_weak_seed(kt),
+            false => self.cx.note_weak_target(kt),
+        }
         let k = self.expr(key);
         if self.cx.counted(kt) && self.cx.ty(kt) == Ty::Ptr {
             if !self.cx.proxiable(kt) {
