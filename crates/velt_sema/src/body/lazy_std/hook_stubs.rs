@@ -291,14 +291,16 @@ fn executor_there(cx: &mut Ctx) -> bool {
     }
     cx.lazy.stubs.executor_looked = now;
     let object = prebuilt::EXECUTOR;
-    cx.lazy.stubs.entries_linked =
-        !cx.lazy.stubs.not_linked.iter().any(|o| o == object) && called_objects_linked(cx, object);
     if !cx.lazy.stubs.executor_there {
         let declared = (cx.lazy.stubs.declared.iter()).any(|(&i, d)| {
             d.is_some() && prebuilt::object_of(HOOKS[i].module_entry, cx.wasm32) == object
         });
         cx.lazy.stubs.executor_there = declared || private_loaded(cx, object);
     }
+    // Not asked without the executor: what a build asks for, it has found and links.
+    cx.lazy.stubs.entries_linked = cx.lazy.stubs.executor_there
+        && !cx.lazy.stubs.not_linked.iter().any(|o| o == object)
+        && called_objects_linked(cx, object);
     cx.lazy.stubs.executor_there
 }
 
