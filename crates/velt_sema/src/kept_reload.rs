@@ -235,6 +235,9 @@ pub(crate) fn reanalyze(
             return Err("other generated code".into());
         }
     }
+    if crate::analysis::before_generated_differs(&mut cx) {
+        return Err("other key orders or methods called through `any`".into());
+    }
     crate::analyze_after_phase(&mut cx);
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
