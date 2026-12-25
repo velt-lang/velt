@@ -418,6 +418,7 @@ mod system_args;
 pub(crate) mod tasks;
 mod ternary;
 mod thenable_test;
+mod thrown_values;
 mod this_closures;
 mod this_fn_call;
 mod this_fn_expr;

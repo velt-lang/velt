@@ -123,6 +123,7 @@ table! {
     lang_hooks_stack => "lang/hooks/stack",
     lang_hooks_many_walk => "lang/hooks/many_walk",
     lang_hooks_error => "lang/hooks/error",
+    lang_hooks_thrown => "lang/hooks/thrown",
     lang_hooks_fn_props => "lang/hooks/fn_props",
     lang_hooks_added_props => "lang/hooks/added_props",
     lang_hooks_extra_keys => "lang/hooks/extra_keys",

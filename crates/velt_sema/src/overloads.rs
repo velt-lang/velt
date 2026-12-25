@@ -147,6 +147,8 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
                 items,
                 span: m.ast.span,
                 jsx_import_source: m.ast.jsx_import_source.clone(),
+                typescript: m.ast.typescript,
+                value_catches: m.ast.value_catches.clone(),
                 fn_names: m.ast.fn_names.clone(),
             },
             imports: m.imports.clone(),

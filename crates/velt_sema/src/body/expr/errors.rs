@@ -25,6 +25,7 @@ impl FnCx<'_, '_> {
             _ => None,
         };
         let h = self.expr(e, exp, Want::Move);
+        let h = self.thrown_value(h, span);
         if h.ty == self.cx.ty.unit {
             self.cx.err("cannot throw a `void` value", h.span);
         }
@@ -186,6 +187,17 @@ impl FnCx<'_, '_> {
             ast::PatternKind::Ident(n) => !only_rethrown(blk, &n.name),
             _ => true,
         });
+        if self.error_rules() && read && !self.catches_nothing(&srcs) {
+            if let Some(t) = self.cx.common_error() {
+                return match pat.and_then(|p| Some((p, self.catches_value(p)?))) {
+                    Some((p, ty)) => {
+                        let (whole, blk) = value_bound(p, ty, blk);
+                        self.handler(srcs, Some(&whole), &blk, (t, false), span)
+                    }
+                    None => self.handler(srcs, pat, blk, (t, false), span),
+                };
+            }
+        }
         let common = crate::throws::common::common().catch && read;
         let common = common
             && self.cx.common_module(self.module)
@@ -369,6 +381,31 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     };
     velt_syntax::visit::walk_expr(&wrapped, &mut u);
     u.uses == u.thrown
+}
+
+/// `catch (<caught>) { const <pattern>: <ty> = <caught>; … }`.
+fn value_bound(
+    p: &ast::Pattern,
+    ty: ast::TypeExpr,
+    blk: &ast::Block,
+) -> (ast::Pattern, ast::Block) {
+    let name = ast::Ident {
+        name: "<caught>".into(),
+        span: p.span,
+    };
+    let mut bound = destructured(p, name.clone());
+    if let ast::StmtKind::Var(v) = &mut bound.kind {
+        v.ty = Some(ty);
+        v.kind = ast::VarKind::Let;
+    }
+    let mut stmts = vec![bound];
+    stmts.extend(blk.stmts.iter().cloned());
+    let whole = ast::Pattern {
+        kind: ast::PatternKind::Ident(name),
+        ..p.clone()
+    };
+    let span = blk.span;
+    (whole, ast::Block { stmts, span })
 }
 
 /// `const <pattern> = <name>;`

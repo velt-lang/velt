@@ -1,0 +1,47 @@
+// velt/lang/hooks (internal): a thrown value that is no `Error` (#7066). Every error of a program is
+// an `Error`: a value of another type, thrown where the compiler can't see it (an `any`) or can't
+// refuse it (a `.ts` file), travels in a `ThrownValue`, and is itself again wherever the `Error`
+// becomes an `unknown` or `any` (velt_sema `thrown_values.rs`): `catch (e: unknown)` gets the value,
+// as in JavaScript.
+
+import { ERROR_NAME } from "velt/lang/hooks/error";
+import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
+
+/** What a plain `catch (e)` gets for a thrown value that is not an `Error`. */
+export class ThrownValue extends Error {
+  /** The value that was thrown. */
+  readonly value: unknown;
+
+  /** The error that carries `value`. */
+  constructor(value: unknown) {
+    super(thrownText(value));
+    this.value = value;
+    this[ERROR_NAME]("ThrownValue");
+  }
+}
+
+/** `String(value)`; a value that has no text of its own keeps its error from hiding the thrown one. */
+function thrownText(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return "a value without a text";
+  }
+}
+
+/** The error that `throw value` throws: `value` when it is one. */
+export function thrownError(value: any): Error {
+  if (value instanceof Error) {
+    return value;
+  }
+  noteStdUse("thrownValue");
+  return new ThrownValue(value);
+}
+
+/** The thrown value that `e` stands for, where it becomes an `any`. */
+export function thrownInside(e: Error): any {
+  if (stdUsed("thrownValue") && e instanceof ThrownValue) {
+    return e.value;
+  }
+  return e;
+}

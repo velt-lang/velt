@@ -635,6 +635,9 @@ impl FnCx<'_, '_> {
         if let Some(n) = note {
             d = d.with_note(n);
         }
+        if self.is_plain_error(inner) {
+            d = d.with_note("a thrown value that is no `Error` is itself only in `catch (e: unknown)`");
+        }
         self.cx.error(d);
     }
 }

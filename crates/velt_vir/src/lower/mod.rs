@@ -333,6 +333,7 @@ mod tell;
 mod template;
 mod this_fn;
 mod thread_local;
+mod thrown_value;
 mod too_large;
 mod track_caller;
 mod tracked;

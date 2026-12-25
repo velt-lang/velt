@@ -29,6 +29,8 @@ pub(crate) struct Common {
     unknown: bool,
     /// The common type is the class `Error`.
     error: bool,
+    /// Only an `Error` is thrown, and `e` is one (`body/expr/thrown_values.rs`).
+    pub rules: bool,
 }
 
 /// What `rule` stands for: rule 1 of #7066.
@@ -48,7 +50,8 @@ pub(crate) fn common() -> Common {
             catch: has("catch"),
             keep: has("keep"),
             unknown: has("unknown"),
-            error: has("error"),
+            error: has("error") || has("rules"),
+            rules: has("rules"),
             anycalls: has("anycalls"),
             nonparam: has("nonparam"),
             by_value: has("byvalue"),
