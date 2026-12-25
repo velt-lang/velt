@@ -272,6 +272,14 @@ impl FnSites {
         self.proxy_fields && !self.seeds.proxy_fields_off
     }
 
+    /// Does this check count errors of proxies' fields or views, which one with errors is started
+    /// over without (`Ctx::without_proxy_fields`)? With one error type none is.
+    pub(crate) fn counts_proxy_fields(&self) -> bool {
+        !super::super::common::common().types
+            && (self.proxy_fields || self.view_refusals)
+            && !self.seeds.proxy_fields_off
+    }
+
     /// Is this the last check, whatever it finds?
     pub fn is_last(&self) -> bool {
         self.last
