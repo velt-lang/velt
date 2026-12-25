@@ -36,6 +36,7 @@ impl FnCx<'_, '_> {
         let anon = (self.cx.adt(d)).is_some_and(|a| a.kind == crate::hir::AdtKind::Anon);
         let bare = fields.is_empty() && anon;
         if fill || bare {
+            self.cx.members_asked |= !self.cx.modules[self.module].is_std;
             self.cx.note_dyn_members(self.body_def);
         } else if fields.iter().any(|f| self.array_of_wider(f.ty)) {
             self.note_wider_fill(vec![exp]);
