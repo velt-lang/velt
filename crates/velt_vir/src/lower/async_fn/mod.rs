@@ -146,6 +146,13 @@ pub(super) struct AsyncCx {
     awaited: Vec<Local>,
 }
 
+impl AsyncCx {
+    /// Is a generator's close path being lowered?
+    pub(super) fn closing(&self) -> bool {
+        self.closing
+    }
+}
+
 impl Cx<'_> {
     /// The awaited result type `T` of an async function (`ret` is `Promise<T>`, or `T`).
     pub(super) fn async_result(&self, f: &FnDef) -> TyId {

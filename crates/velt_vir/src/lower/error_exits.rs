@@ -65,7 +65,9 @@ impl FnLower<'_, '_> {
         to: ExitTo,
         carried: Option<&Carried>,
     ) -> bool {
-        if !self.may_share_exit() || !self.exit_runs_finally(depth) {
+        // Lowering such a write or call changes how the code in it is lowered, the block too.
+        let special = self.refusing || self.slot_catch || self.any_write;
+        if special || !self.may_share_exit() || !self.exit_runs_finally(depth) {
             return false;
         }
         self.carrying_exits += u32::from(carried.is_some());
@@ -110,7 +112,7 @@ impl FnLower<'_, '_> {
             }
             None => self.end_link(to),
         };
-        let _ = write!(key, "{to:?}:{:?}:{}:", self.mode, self.cancelling);
+        let _ = write!(key, "{to:?}:{}:", self.exit_mode());
         if self.cx.unwind_pads() {
             // A drop that panics unwinds through what the scopes outside own too.
             key.push_str(&self.owned_key(0, fin.map_or(depth, |f| f + 1)));
@@ -166,10 +168,9 @@ impl FnLower<'_, '_> {
         let place = carried.map(|c| format!("{:?}:{}:{}", c.place, c.ty.0, c.tag.is_some()));
         let left: Vec<usize> = (0..f).filter(|&i| self.left_by_edge(i)).collect();
         let key = format!(
-            "F{:p}:{to:?}:{place:?}:{:?}:{}:{left:?}:{}",
+            "F{:p}:{to:?}:{place:?}:{}:{left:?}:{}",
             Rc::as_ptr(&block),
-            self.mode,
-            self.cancelling,
+            self.exit_mode(),
             self.owned_key(0, f + 1)
         );
         if let Some(&b) = self.pads.exits.get(&key) {
@@ -195,12 +196,19 @@ impl FnLower<'_, '_> {
         start
     }
 
+    /// What else the code of an exit depends on, for a key: a generator being closed ends in
+    /// another way (`async_fn::AsyncCx::closing`), and a cancelled function runs other code.
+    fn exit_mode(&self) -> String {
+        let closing = self.asyncx.as_ref().is_some_and(|a| a.closing());
+        format!("{:?}:{}:{closing}", self.mode, self.cancelling)
+    }
+
     /// The block that ends an exit: it goes where `to` says.
     fn end_link(&mut self, to: &ExitTo) -> BlockId {
         if let ExitTo::Block(b) = to {
             return *b;
         }
-        let key = format!("{to:?}:{:?}", self.mode);
+        let key = format!("{to:?}:{}", self.exit_mode());
         if let Some(&b) = self.pads.exits.get(&key) {
             return b;
         }
