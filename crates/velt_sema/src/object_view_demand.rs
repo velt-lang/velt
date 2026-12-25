@@ -112,6 +112,11 @@ pub(crate) struct Views {
     pub getters: Vec<DefId>,
     /// The pairs (object type, view type) a view works for (`Ctx::accepted_views`).
     pub accepted: Vec<(TyId, TyId)>,
+    /// The fields of those that a write is tested at (`view_refusal/tested.rs`).
+    pub tested: Vec<(TyId, TyId, String)>,
+    /// A round before found them (`Assumed::view_tests`): each such write counts as one that throws
+    /// (`FnCx::tested_write_src`).
+    pub tests: Vec<String>,
     /// The object types an `any` is converted to that hold a generator type which takes `any`'s
     /// errors (`Ctx::note_generators_of`): one that is no view would be a copy.
     pub generator_holders: Vec<TyId>,
@@ -191,6 +196,7 @@ impl Views {
         self.casts.sort_unstable_by_key(|s| (s.file.0, s.lo, s.hi));
         hir::ObjectViews {
             pairs: self.accepted,
+            tested: self.tested,
             casts: self.casts,
             getters: self.getters,
             uncopied,
@@ -213,7 +219,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, generator_holders, uncopied, extended, extends, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
+    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, tested, tests, generator_holders, uncopied, extended, extends, classes, ifaces, frozen, spreads, assigned, records, lost, late, built, record_stopped }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -255,6 +261,12 @@ pub(crate) fn demand_proxy(cx: &mut Ctx) {
     cx.hook_fn(&HOOKS[hook_index::any_concat_text], Span::default());
     cx.note_dyn_members(None);
     cx.members_asked = true;
+    if !cx.object_impls.views.tests.is_empty() {
+        cx.write_refusals = true;
+        cx.set_refusal(Span::default());
+        // Does an array fit: its elements are asked (velt_vir any_fits.rs).
+        cx.hook_fn(&HOOKS[hook_index::record_view_items], Span::default());
+    }
 }
 
 impl Ctx<'_> {
@@ -280,6 +292,12 @@ impl Ctx<'_> {
         self.object_impls.views.built = assumed.records_built;
         self.object_impls.views.record_stopped = assumed.record_stopped.clone();
         self.object_impls.views.extends = assumed.view_extends && !assumed.no_views;
+        if self.object_impls.views.expected {
+            self.object_impls
+                .views
+                .tests
+                .clone_from(&assumed.view_tests);
+        }
         self.object_impls.views.no_fills = assumed.no_fills;
         self.object_impls.views.absent = assumed.deleted.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
