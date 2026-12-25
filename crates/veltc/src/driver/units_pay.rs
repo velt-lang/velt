@@ -37,6 +37,9 @@ const FEW_FOR_CHECK: usize = 320;
 /// The most rounds a check takes by the unit for less than whole.
 const MOST_ROUNDS: usize = 3;
 
+/// How many whole checks after one by the unit that took too many rounds the unit is tried again.
+const TRY_AGAIN: usize = 20;
+
 /// The bytes of a program's own source, without its packages', above which its first build is whole.
 const LARGE_PROGRAM: usize = 40_000;
 
@@ -116,7 +119,7 @@ fn own_size(sess: &Session, loaded: &Loaded) -> usize {
 const KIND: &str = "rounds";
 
 /// What the builds of a program leave for its next one, where that tells it something: a file for
-/// each root file, one for its builds and one for its checks, `<rounds by the unit> <rounds whole> <first load>` with `-` for what isn't known.
+/// each root file, one for its builds and one for its checks, `<rounds by the unit> <rounds whole> <whole checks> <first load>` with `-` for what isn't known.
 /// Another edit or compiler reads an old one, and one cut short tells something wrong: either costs
 /// one build the dearer way.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -125,6 +128,8 @@ pub(super) struct Note {
     unit: Option<usize>,
     /// How many rounds a whole check of that program took.
     whole: Option<usize>,
+    /// How many whole checks of it there were since the one by the unit.
+    since: usize,
     /// The load the program wants, for the unit or not, where its text doesn't tell.
     first: Option<bool>,
 }
@@ -155,7 +160,7 @@ impl Note {
     }
 
     fn parse(text: &str) -> Option<Note> {
-        let [unit, whole, first] = text.split_whitespace().collect::<Vec<_>>()[..] else {
+        let [unit, whole, since, first] = text.split_whitespace().collect::<Vec<_>>()[..] else {
             return None;
         };
         let rounds = |t: &str| match t {
@@ -171,6 +176,7 @@ impl Note {
         Some(Note {
             unit: rounds(unit)?,
             whole: rounds(whole)?,
+            since: since.parse().ok()?,
             first,
         })
     }
@@ -182,7 +188,8 @@ impl Note {
             Some(true) => "unit",
             Some(false) => "whole",
         };
-        format!("{} {} {first}\n", rounds(self.unit), rounds(self.whole))
+        let (unit, whole) = (rounds(self.unit), rounds(self.whole));
+        format!("{unit} {whole} {} {first}\n", self.since)
     }
 
     /// The rounds the unit would take: what it took, else what a whole check did.
@@ -197,17 +204,24 @@ impl Note {
 
     /// The note after a check that took `rounds`, `by_unit` or whole. The two ways may take
     /// different numbers for one program, so a whole check takes back what one by the unit said only
-    /// when it takes fewer than the first whole check after it did: the program is another then.
+    /// when it takes fewer than the first whole check after it did: the program is another then. One
+    /// whose whole check takes a single round can't show that, so after [`TRY_AGAIN`] whole checks
+    /// the unit is asked once more.
     fn after(&self, by_unit: bool, rounds: usize) -> Note {
-        let (unit, whole) = match (by_unit, self.unit, self.whole) {
-            (true, ..) => (Some(rounds), None),
-            (false, Some(unit), None) => (Some(unit), Some(rounds)),
-            (false, Some(unit), Some(before)) if rounds >= before => (Some(unit), Some(before)),
-            (false, ..) => (None, Some(rounds)),
+        let since = self.since + 1;
+        let (unit, whole, since) = match (by_unit, self.unit, self.whole) {
+            (true, ..) => (Some(rounds), None, 0),
+            (false, Some(_), _) if since >= TRY_AGAIN => (None, None, 0),
+            (false, Some(unit), None) => (Some(unit), Some(rounds), since),
+            (false, Some(unit), Some(before)) if rounds >= before => {
+                (Some(unit), Some(before), since)
+            }
+            (false, ..) => (None, Some(rounds), 0),
         };
         Note {
             unit,
             whole,
+            since,
             first: None,
         }
     }
@@ -303,7 +317,7 @@ pub(super) fn runs_tasks(loaded: &Loaded) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Note;
+    use super::{Note, TRY_AGAIN};
 
     fn after(steps: &[(bool, usize)]) -> Note {
         let start = Note::default();
@@ -334,16 +348,35 @@ mod tests {
     }
 
     #[test]
+    fn the_unit_is_tried_again_after_some_whole_checks() {
+        let steps = |whole: usize| [vec![(true, 4)], vec![(false, 1); whole]].concat();
+        assert_eq!(after(&steps(TRY_AGAIN - 1)).many_rounds(), Some(4));
+        let again = after(&steps(TRY_AGAIN));
+        assert_eq!(again.rounds(), None);
+        // As many again when nothing changed.
+        assert_eq!(again.after(true, 4).after(false, 1).many_rounds(), Some(4));
+    }
+
+    #[test]
     fn a_note_reads_back_and_a_damaged_one_is_none() {
         for first in [None, Some(true), Some(false)] {
             let note = Note {
                 unit: Some(12),
                 whole: None,
+                since: 3,
                 first,
             };
             assert_eq!(Note::parse(&note.text()), Some(note));
         }
-        for text in ["", "4", "4 3", "4 x -", "4 3 later", "4 3 - -"] {
+        for text in [
+            "",
+            "4",
+            "4 3",
+            "4 x 0 -",
+            "4 3 0 later",
+            "4 3 - -",
+            "4 3 0 - -",
+        ] {
             assert_eq!(Note::parse(text), None, "{text}");
         }
     }
