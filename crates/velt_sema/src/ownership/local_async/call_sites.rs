@@ -465,6 +465,7 @@ pub(super) fn keeps_result(node: &Node) -> bool {
     matches!(
         node,
         Node::Local(..)
+            | Node::ConstLocal(..)
             | Node::Callee(_)
             | Node::Dyn(_)
             | Node::Scrut(_)
@@ -554,7 +555,7 @@ fn fn_values_all(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> Vec<(DefId, Ty
 /// The type of function `d`'s value, with declared parameters `params`: what it returns (a
 /// promise of it for an async function, rejecting with what the body throws) and what it throws
 /// (`throws::throws_now`), as a call through a function value of that type sees it.
-fn fn_value_type(cx: &mut Ctx, d: DefId, params: Vec<TyId>) -> TyId {
+pub(super) fn fn_value_type(cx: &mut Ctx, d: DefId, params: Vec<TyId>) -> TyId {
     let (ret, is_async) = match &cx.defs[d.0 as usize] {
         Some(Def::Fn(f)) => (f.ret, f.is_async),
         _ => (cx.ty.unit, false),

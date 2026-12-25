@@ -1,0 +1,172 @@
+// velt/net/websocket (tests): a connection that broke (its peer reset it) ends as one its peer
+// closed: the messages end, and the stream and the topics are given back at that point.
+import { readDirSync } from "velt/fs";
+import { IoError } from "velt/io";
+import { connect, listen, TcpListener, TcpStream } from "velt/net";
+import { publish, WebSocket, webSocketOver } from "velt/net/websocket";
+import { platform } from "velt/os";
+import { afterAll, beforeAll, describe, expect, it } from "velt/test";
+
+/** The open descriptors of this process, where the system lists them (Linux), else 0. */
+function descriptors(): i64 {
+  return platform() === "linux" ? readDirSync("/proc/self/fd").length as i64 : 0;
+}
+
+async function code(p: Promise<void, IoError>): Promise<string> {
+  try {
+    await p;
+    return "";
+  } catch (e) {
+    return e.code;
+  }
+}
+
+// Every message until the connection ends.
+async function count(ws: WebSocket): Promise<i64> {
+  let n: i64 = 0;
+  for await (const _ of ws) {
+    n++;
+  }
+  return n;
+}
+
+describe("a WebSocket whose peer reset the connection", () => {
+  let listener: TcpListener;
+  beforeAll(async () => {
+    listener = await listen("127.0.0.1:0");
+  });
+  afterAll(() => {
+    listener.close();
+  });
+
+  // A server's socket, its stream, and the peer's raw stream.
+  async function pair(): Promise<[WebSocket, TcpStream, TcpStream]> {
+    const peer = await connect(`127.0.0.1:${listener.port}`);
+    const stream = await listener.accept();
+    return [webSocketOver(stream, true), stream, peer];
+  }
+
+  // Closing with input unread resets the connection; where the system only says so when something
+  // is written later, the sends find out.
+  async function reset(ws: WebSocket, stream: TcpStream, peer: TcpStream): Promise<void> {
+    await ws.send("unread");
+    await peer.readable();
+    peer.close();
+    while ((await code(stream.writeBytes([]))) == "") {
+      await ws.send("more");
+      await yieldNow();
+    }
+  }
+
+  it("ends the messages, without an exception", async () => {
+    const [ws, stream, peer] = await pair();
+    // Two masked text frames, "a" and "b".
+    await peer.writeBytes([0x81, 0x81, 0, 0, 0, 0, 97, 0x81, 0x81, 0, 0, 0, 0, 98]);
+    expect((await ws.receive())?.text).toBe("a");
+    const rest = count(ws);
+    await reset(ws, stream, peer);
+    expect(await rest).toBe(1);
+    // The stream is given back already.
+    expect(await code(stream.writeBytes([1u8]))).toBe("EBADF");
+    // As after the peer's close: no message, no send, and closing does no harm, twice.
+    expect(await ws.receive()).toBeNull();
+    expect(await code(ws.send("late"))).toBe("");
+    expect(await code(ws.subscribe("late"))).toBe("");
+    expect(publish("late", "x")).toBe(0);
+    await ws.close();
+    expect(await code(ws.send("closed"))).toBe("");
+    expect(await ws.receive()).toBeNull();
+    await ws.close();
+  });
+
+  it("ends the messages of a client too", async () => {
+    const peer = await connect(`127.0.0.1:${listener.port}`);
+    const stream = await listener.accept();
+    const ws = webSocketOver(stream, false);
+    // An unmasked text frame, as a server sends it.
+    await peer.writeBytes([0x81, 1, 97]);
+    const all = count(ws);
+    await reset(ws, stream, peer);
+    expect(await all).toBe(1);
+    expect(await code(stream.writeBytes([1u8]))).toBe("EBADF");
+    await ws.close();
+  });
+
+  it("leaves its topics", async () => {
+    const [ws, stream, peer] = await pair();
+    await ws.subscribe("reset");
+    expect(publish("reset", "x")).toBe(1);
+    const all = count(ws);
+    await reset(ws, stream, peer);
+    expect(await all).toBe(0);
+    expect(publish("reset", "x")).toBe(0);
+  });
+
+  it("drops what waits to be sent, and wakes a send waiting for room", async () => {
+    const [ws, stream, peer] = await pair();
+    const all = count(ws);
+    const big = "x".repeat(1 << 20);
+    const sends: Promise<string>[] = [];
+    // The peer reads nothing: far past what the system buffers and the high-water mark.
+    for (let i = 0; i < 16; i++) {
+      sends.push(code(ws.send(big)));
+    }
+    await peer.readable();
+    peer.close();
+    expect(await all).toBe(0);
+    expect((await Promise.all(sends)).join("")).toBe("");
+    // The write in flight and the read may learn of the reset in either order.
+    while ((await code(stream.writeBytes([1u8]))) !== "EBADF") {
+      await yieldNow();
+    }
+  });
+
+  it("keeps no descriptor, however many are reset", async () => {
+    const before = descriptors();
+    for (let i = 0; i < 1000; i++) {
+      const [ws, stream, peer] = await pair();
+      const all = count(ws);
+      await reset(ws, stream, peer);
+      expect(await all).toBe(0);
+    }
+    expect(descriptors()).toBe(before);
+  });
+
+  it("says 1006, and no reason", async () => {
+    const [ws, stream, peer] = await pair();
+    expect(ws.closeCode).toBe(0);
+    const all = count(ws);
+    await reset(ws, stream, peer);
+    await all;
+    expect(ws.closeCode).toBe(1006);
+    expect(ws.closeReason).toBe("");
+  });
+
+  it("ends the messages of the tasks that wait while another closes", async () => {
+    // Rounds, as which of the read, the writes and the close learns of the peer first differs.
+    for (let i = 0; i < 100; i++) {
+      const [ws, stream, peer] = await pair();
+      await ws.subscribe("race");
+      const [all, second] = [count(ws), count(ws)];
+      const sends = [code(ws.send("x".repeat(3000000))), code(ws.send("y"))];
+      const closing = ws.close();
+      await peer.readable();
+      peer.close();
+      await closing;
+      expect(await all).toBe(0);
+      expect(await second).toBe(0);
+      await Promise.all(sends);
+      expect(ws.closeCode).not.toBe(0);
+    }
+  });
+
+  it("tells the code and the reason this side closed it with", async () => {
+    const [ws, stream, peer] = await pair();
+    const all = count(ws);
+    await ws.close(1001, "going away");
+    expect(await all).toBe(0);
+    expect(ws.closeCode).toBe(1001);
+    expect(ws.closeReason).toBe("going away");
+    peer.close();
+  });
+});

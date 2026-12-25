@@ -13,6 +13,11 @@ export type InstallOptions = {
   target: string | null;
   /** The version of this toolchain, which a new lockfile records. */
   toolchain: string;
+  /**
+   * The directory of its standard library: a package that std has taken over isn't installed. None
+   * when it is left out.
+   */
+  std?: string;
 };
 
 /** The package others are dependencies of. */

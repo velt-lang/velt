@@ -134,6 +134,9 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.any_has_own(args, span) {
                 return Some(h);
             }
+            if self.any_key_of_record(args) {
+                return Some(self.has_own(args, "Object.hasOwn", span));
+            }
         }
         if name == "getPrototypeOf" && self.first_arg_dynamic(args) {
             return Some(self.get_prototype_of(args, span));
@@ -714,7 +717,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         // `in`, printing and `structuredClone` test the mark only when the scan of the modules
-        // (`calls_object_create_null`) found this call.
+        // (`source_scans`) found this call.
         // A form the scan doesn't see would make a record those don't tell apart.
         if !self.cx.objects.null_proto_records && !self.cx.scopes[self.module].is_std {
             self.cx.err(

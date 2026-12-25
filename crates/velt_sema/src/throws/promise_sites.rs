@@ -151,6 +151,84 @@ impl Ctx<'_> {
         }
     }
 
+    /// An `any` is converted to `to` in a user module: the promises among `to`'s members (`{ p:
+    /// Promise<T> }`, `Record<string, Promise<T>>`, `Promise<T> | T`) may reject with anything, as
+    /// one that is `to` itself may ([`Self::seed_any_promise`]). Those written in the assertion
+    /// that converts it, or in the type of the place it is stored into, take `any`'s errors.
+    /// `whole`: `to` itself too. Only in a program that may hold as `any` a promise that rejects
+    /// ([`Self::note_held_promises`]), whose promises of these value types are then one type once
+    /// lowered (`throws/one_promise.rs`).
+    pub(crate) fn seed_held_promises(&mut self, to: TyId, whole: bool) {
+        let Some(any) = self.any_type() else {
+            return;
+        };
+        let itself = match self.union_members(to) {
+            None if !whole => self.promise_part(to),
+            _ => None,
+        };
+        let mut held = self.promises_in(to);
+        held.retain(|&p| Some(p) != itself);
+        if held.is_empty() || self.fn_sites.seeds.any_loose_off {
+            return;
+        }
+        let known = self.fn_sites.seeds.any_rejects;
+        if known {
+            self.fn_sites.any_promises = true;
+            let values: Vec<TyId> = (held.iter())
+                .filter_map(|&p| self.ty.promise_payload(p))
+                .collect();
+            self.add_rejecting(&values);
+            if !self.any_calls_now() {
+                return;
+            }
+        }
+        let range = self.cast_range.or(self.fn_sites.target);
+        for p in held {
+            let had = self.rejection_error(p);
+            if self.error_outside(had, Some(any)).is_none() {
+                continue;
+            }
+            let sites = range.map_or(vec![], |r| self.promise_sites_in(r, p));
+            let closure = self.fn_sites.closure_return;
+            self.fn_sites.held_promises.push((sites, closure, p));
+        }
+        if known {
+            self.seed_held_sites();
+        }
+    }
+
+    /// Gives the sites of the promises [`Self::seed_held_promises`] found `any`'s errors.
+    pub(super) fn seed_held_sites(&mut self) {
+        let held = std::mem::take(&mut self.fn_sites.held_promises);
+        let Some(any) = self.any_type() else {
+            return;
+        };
+        for (sites, closure, p) in held {
+            if sites.is_empty() {
+                self.fn_sites.any_loose.push((closure, p));
+            }
+            for s in sites {
+                self.seed_site_with(s, any);
+                // Without them where they give errors (`Ctx::without_any_calls`).
+                self.fn_sites.found.any_loose = true;
+            }
+        }
+    }
+
+    /// May the program hold as `any` a promise that rejects ([`Self::note_held_promises`])?
+    pub(crate) fn any_rejects(&self) -> bool {
+        self.fn_sites.seeds.any_rejects
+    }
+
+    /// Adds `values` to `hir::Program::any_rejecting`.
+    pub(crate) fn add_rejecting(&mut self, values: &[TyId]) {
+        for &t in values {
+            if !self.fn_sites.rejecting.contains(&t) {
+                self.fn_sites.rejecting.push(t);
+            }
+        }
+    }
+
     /// The promises held as `any` that this check converted to a `Promise<T>` with no site known
     /// for it (a field of an object that is returned, the right side of `??`, a closure in a
     /// field or an array: [`Self::seed_any_promise`]): every `Promise<T>` of that type written
@@ -172,8 +250,17 @@ impl Ctx<'_> {
             .filter(|(c, _)| !c.is_some_and(|c| self.fn_sites.any_bound.contains(&c)))
             .map(|(_, p)| p)
             .collect();
+        // One written with a type parameter (`type Loader<T> = { ready: Promise<T> }`), for a type
+        // no site has as it is.
+        let generic: Vec<TyId> = (types.iter().copied())
+            .filter(|t| !self.fn_sites.sites.iter().any(|(_, g)| g == t))
+            .collect();
         let sites: Vec<Span> = (self.fn_sites.sites.iter())
-            .filter(|(_, g)| types.contains(g))
+            .filter(|(_, g)| {
+                types.contains(g)
+                    || self.takes_rejections(*g)
+                        && generic.iter().any(|&t| self.site_matches(*g, t, 0))
+            })
             .map(|(s, _)| *s)
             .collect();
         for s in sites {
@@ -523,13 +610,7 @@ impl crate::body::FnCx<'_, '_> {
         }
         // The receiver's site, or where its type is written (`new Box<Promise<T>>()`: a
         // parameter typed by a type argument of the receiver's class).
-        let site = self.site_of_value(recv).or_else(|| match &recv.kind {
-            crate::hir::ExprKind::Local(l, _) => {
-                let def = self.f.locals.get(l.0 as usize)?;
-                self.cx.written_range(def.span)
-            }
-            _ => None,
-        })?;
+        let site = self.place_site(recv)?;
         Some((arg.span, site))
     }
 
@@ -623,9 +704,18 @@ impl Ctx<'_> {
     /// matched by shape, since the site's type may be generic (`() => T | Promise<T>`) or have
     /// another error type.
     pub(crate) fn promise_site_in(&self, range: Span, promise: TyId) -> Option<Span> {
-        let ids = self.fn_sites.by_file.get(&range.file)?;
-        (ids.iter().map(|&i| self.fn_sites.sites[i]))
-            .find(|(s, g)| {
+        self.matching_sites(range, promise).next()
+    }
+
+    /// All of them.
+    fn promise_sites_in(&self, range: Span, promise: TyId) -> Vec<Span> {
+        self.matching_sites(range, promise).collect()
+    }
+
+    fn matching_sites(&self, range: Span, promise: TyId) -> impl Iterator<Item = Span> + '_ {
+        let ids = self.fn_sites.by_file.get(&range.file).into_iter().flatten();
+        (ids.map(|&i| self.fn_sites.sites[i]))
+            .filter(move |(s, g)| {
                 s.lo >= range.lo
                     && s.hi <= range.hi
                     && self.takes_rejections(*g)

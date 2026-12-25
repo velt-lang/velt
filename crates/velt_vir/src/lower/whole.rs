@@ -12,6 +12,8 @@ use velt_sema::hir::{
     FreshClosure, ImplBound, ImplDef, ModuleState, ObjectViews, Program, ThisUse, TyId, TyTable,
 };
 
+use super::ask::ask_set;
+use super::keep::Unsay;
 use super::record::{self, Said, Say};
 
 #[derive(Clone, Copy)]
@@ -72,6 +74,30 @@ macro_rules! questions {
             pub(super) fn $list(self) -> ListOf<'h, $item> {
                 ListOf(stringify!($list), &self.0.$list)
             })*
+
+            /// The answer of the fact, set, table or list `what` about `of`, asked again
+            /// (again.rs).
+            pub(super) fn ask_table(self, what: &str, of: &Said) -> Option<Said> {
+                match what {
+                    $(stringify!($fact) => <()>::unsay(of).map(|()| self.$fact().say()),)*
+                    $(stringify!($set) => self.$set().ask(of),)*
+                    $(stringify!($table) => self.$table().ask(of),)*
+                    $(stringify!($list) => self.$list().ask(of),)*
+                    "any_impl" => <()>::unsay(of).map(|()| Said::List(
+                        self.0.any_impl.iter().map(|i| Said::Imp(*i)).collect(),
+                    )),
+                    "live" => self.live().and_then(|s| s.ask(of)),
+                    "c_export" => {
+                        let (name, def) = <(String, DefId)>::unsay(of)?;
+                        let mut all = self.0.c_exports.iter();
+                        let e = all.find(|e| e.name == name && e.def == def)?;
+                        Some(format!("{:?} {:?}", e.params, e.ret).say())
+                    }
+                    "upcast_impls" => self.upcast_impls().ask(of),
+                    "extension_impls" => self.extension_impls().ask(of),
+                    _ => None,
+                }
+            }
         }
     };
 }
@@ -131,7 +157,9 @@ questions! {
         added_keys: String,
         extra_keys: DefId,
         extra_sources: TyId,
+        any_rejecting: TyId,
         source_members: (DefId, ThisUse),
+        symbol_members: (String, DefId),
         any_fn_views: DefId,
         c_exports: CExport,
         key_orders: (DefId, Vec<u32>),
@@ -218,7 +246,7 @@ impl<'h> Whole<'h> {
 
     pub(super) fn dyn_members(self) -> Option<TableOf<'h, DefId, Vec<DynMember>>> {
         let some = self.0.dyn_members.is_some();
-        record::asked("dyn_members", || ().say(), || some.say());
+        record::asked("dyn_members_known", || ().say(), || some.say());
         self.0
             .dyn_members
             .as_ref()
@@ -370,5 +398,33 @@ impl Hooks<'_> {
         let yes = self.0.contains(index);
         record::asked("hooks_demanded", || index.say(), || yes.say());
         yes
+    }
+}
+
+// Asked again (again.rs): what a table has is the program's, so only that it has none is said.
+impl<T: Eq + Hash + Unsay> SetOf<'_, T> {
+    fn ask(self, of: &Said) -> Option<Said> {
+        ask_set(of, self.1.is_empty(), |t| self.1.contains(t))
+    }
+}
+
+impl<K: Eq + Hash + Unsay, V> TableOf<'_, K, V> {
+    fn ask(self, of: &Said) -> Option<Said> {
+        ask_set(of, self.1.is_empty(), |t| self.1.contains_key(t))
+    }
+}
+
+impl<V> ImplTable<'_, V> {
+    fn ask(self, of: &Said) -> Option<Said> {
+        match of {
+            Said::Imp(i) => Some(self.1.contains_key(i).say()),
+            _ => <()>::unsay(of).map(|()| self.1.is_empty().say()),
+        }
+    }
+}
+
+impl<T: PartialEq + Unsay> ListOf<'_, T> {
+    fn ask(self, of: &Said) -> Option<Said> {
+        ask_set(of, self.1.is_empty(), |t| self.1.contains(t))
     }
 }

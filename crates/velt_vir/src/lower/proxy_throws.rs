@@ -215,7 +215,8 @@ impl FnLower<'_, '_> {
                 self.own_place(p, t);
             }
         }
-        let v = self.finish_call(Callee::Func(fid), argv, r.ret, r.throws);
+        let v =
+            self.trap_error_reported(|lw| lw.finish_call(Callee::Func(fid), argv, r.ret, r.throws));
         if let Operand::Copy(p) = &v {
             self.take_temp(&p.clone());
         }
@@ -277,13 +278,12 @@ impl FnLower<'_, '_> {
     }
 
     /// Node's `TypeError` for a write of the key at address `key` that the proxy `obj` refused, as
-    /// [`Self::proxy_set_direct`] throws it. In a program that freezes objects std tells whether a
-    /// trap or the frozen target refused it. Ends the block.
+    /// [`Self::proxy_set_direct`] throws it. In a program that freezes objects or has a key with
+    /// only a getter, std tells whether a trap or the target refused it. Ends the block.
     pub(super) fn proxy_set_refused(&mut self, obj: vir::Local, pty: TyId, key: &Operand) {
         let saved = std::mem::replace(&mut self.refusing, true);
-        let frozen = !self.cx.hir.freezable().is_empty()
-            && (self.cx).std_hook_callable(velt_common::std_hook!(proxy_set_refused));
-        if frozen {
+        let hook = velt_common::std_hook!(proxy_set_refused);
+        if self.cx.write_refusals() && self.cx.std_hook_callable(hook) {
             let any = self.cx.any_ty();
             let p = self.proxy_receiver(obj, pty);
             let k = self.copy_to_temp(key.clone(), Ty::Ptr);

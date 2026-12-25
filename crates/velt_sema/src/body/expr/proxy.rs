@@ -101,6 +101,12 @@ impl FnCx<'_, '_> {
         if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
             self.f.any_reads += 1;
         }
+        if i == hir::Intrinsic::AnyIndex && !std {
+            // What `o[i]` is where `o` holds a string (velt_vir `any_index_body`).
+            let hook = &velt_common::std_hooks::HOOKS
+                [velt_common::std_hooks::hook_index::any_string_index];
+            self.cx.hook_fn(hook, span);
+        }
         if i == hir::Intrinsic::AnyGet {
             match args.get(1).map(|k| &k.kind) {
                 Some(H::Lit(hir::Lit::Str(name))) => self.note_named_read(&name.clone()),
@@ -342,6 +348,10 @@ impl FnCx<'_, '_> {
         let Some(impl_index) = self.cx.any_impl() else {
             return h;
         };
+        // What names a refused write through it, where the target may have a getter alone.
+        if self.program_getter_only() {
+            self.cx.set_refusal(span);
+        }
         // No write is noted here: every write that reaches the target through a proxy starts
         // at a write the program's own code makes (`p.k = v`, `Reflect.set`), noted there.
         self.cx.note_dyn_members(self.body_def);
@@ -351,7 +361,20 @@ impl FnCx<'_, '_> {
             expr: Box::new(h),
             impl_index,
         };
-        self.mk(kind, any, span)
+        let made = self.mk(kind, any, span);
+        // The proxy may have traps: std compiles what runs them (std/lang/proxy/index.velt). A
+        // program with views alone has none, though its views are `Proxy` objects too.
+        let name = vec![self.str_lit("proxy", span)];
+        let note = self.intrinsic(hir::Intrinsic::NoteStdUse, name, self.cx.ty.unit, span);
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(note),
+                span,
+            }],
+            value: Some(Box::new(made)),
+            span,
+        };
+        self.mk(H::Block(block), any, span)
     }
 
     /// A call of the static method `name` of class `d`: `Reflect.*` in the program's own code
@@ -383,7 +406,18 @@ impl FnCx<'_, '_> {
                 "preventExtensions",
             ];
             if changes.contains(&name) {
-                self.note_dynamic_write("", span);
+                // `Reflect.set(o, "k", v)` writes that field, any other one the call may name. (A
+                // delete needs no room for its key in the object: as one of any key.)
+                let key = match args {
+                    [o, k, _] if name == "set" && !matches!(o.kind, ast::ExprKind::Spread(_)) => {
+                        match &k.kind {
+                            ast::ExprKind::Lit(ast::Lit::Str(k)) => k.as_str(),
+                            _ => "",
+                        }
+                    }
+                    _ => "",
+                };
+                self.note_dynamic_write(key, span);
             }
         }
     }

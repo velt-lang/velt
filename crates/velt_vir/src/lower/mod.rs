@@ -48,6 +48,7 @@ mod any_has_builtin;
 mod any_iface;
 mod any_index_key;
 mod any_index_match;
+mod any_json_value;
 mod any_kept;
 mod any_keys;
 mod any_known_source;
@@ -66,15 +67,18 @@ mod any_record;
 mod any_record_misfit;
 mod any_reflect;
 mod any_rest;
+mod any_same_fn;
 mod any_set;
 mod any_set_site;
 mod any_subclass;
+mod any_symbol_fields;
 mod any_threw;
 mod any_to_record;
 mod any_try_set;
 mod any_tuple;
 mod any_unbox_slow;
 mod any_view;
+mod app_fn_values;
 mod append;
 mod array;
 mod array_view;
@@ -90,6 +94,7 @@ mod atomic_held;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
+mod awaited_reason;
 mod bigint_eq;
 mod bits;
 mod boxes;
@@ -126,6 +131,7 @@ mod callers_own;
 mod cell_fields;
 mod cells;
 mod cfg;
+mod checked_place;
 mod class_ids;
 mod class_order;
 mod class_test;
@@ -149,6 +155,8 @@ mod drops;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
+mod error_exits;
+mod error_keys;
 mod error_message;
 mod errors;
 mod expr;
@@ -159,11 +167,13 @@ mod for_of_shared;
 mod foreign;
 mod frame_envs;
 mod keep_pretest;
+mod known_branch;
 mod known_calls;
 mod lent_read;
 mod lent_variant;
 mod loop_cells;
 mod loop_element;
+mod loose;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
@@ -181,12 +191,15 @@ mod arg_moves;
 mod compound_assign;
 mod extern_args;
 mod extra_keys;
+mod extra_lists;
 mod extra_members;
+mod extra_spread;
 mod extra_tags;
 mod fn_rest_tuple;
 mod fn_shapes;
 mod fresh_fns;
 mod frozen;
+mod generated_bodies;
 mod generic_lock_store;
 mod glue;
 mod half;
@@ -203,6 +216,7 @@ mod intrinsics;
 mod job;
 mod js_string;
 mod json;
+mod keep;
 mod key_any;
 mod key_order;
 mod key_order_names;
@@ -217,6 +231,7 @@ mod literal_moves;
 mod match_switch;
 mod matching;
 mod math;
+mod module_copy;
 mod module_lock;
 mod module_state;
 mod narrowed_paths;
@@ -228,7 +243,9 @@ mod param_any;
 mod param_attrs;
 mod pattern;
 mod place;
+mod primitive_guard;
 mod program;
+mod promise_payloads;
 mod proxy_apply;
 mod proxy_array;
 mod proxy_call;
@@ -242,6 +259,7 @@ mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
+mod rc_tracked;
 mod receiver;
 mod record;
 mod record_routed;
@@ -312,6 +330,7 @@ mod upcast;
 mod view_options;
 mod view_table;
 mod view_unswitch;
+mod void_fields;
 mod weak;
 mod weak_captures;
 mod weak_fields;
@@ -321,6 +340,7 @@ mod weak_view;
 mod whole;
 mod widen;
 mod work;
+mod work_defs;
 mod write_effects;
 mod zero;
 
@@ -448,6 +468,9 @@ struct FnLower<'c, 'h> {
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).
     any_exact_args: bool,
+    /// Converting a value a write or an argument passes: an object built from another's members
+    /// keeps their numbers, or stops (any_kept.rs).
+    keeps_members: bool,
     /// The code of the function value called, whose arrow's defaults its missing arguments take
     /// (fn_shapes.rs `arrow_default_into`).
     any_fn_code: Option<Operand>,
@@ -500,6 +523,11 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The next call of the executor's own promises leaves its plain result (`awaited_leaf`).
+    raw_leaf: bool,
+    /// The error routed is what an awaited promise rejected with (any_promise_cast.rs
+    /// `mistyped_reason`).
+    awaited_error: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
     /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
@@ -572,6 +600,8 @@ struct FnLower<'c, 'h> {
     /// from this index on (`consume_detached`). Those locals (the temporaries of a `Record`
     /// literal, ...) belong to no function body: declared at their `let` (`declare_init_local`).
     init_locals: Option<u32>,
+    /// By local, those of that expression that need a drop flag (`FlagScan::flagged_in`).
+    init_flagged: Vec<bool>,
     /// While lowering a class's constructor: the (concrete) class type, whose field
     /// initializers the constructor runs (ctor_init.rs).
     ctor_self: Option<TyId>,
@@ -619,8 +649,20 @@ struct FnLower<'c, 'h> {
     proxy_routes: bool,
     /// The spread sources whose key order was read early (held_order.rs).
     held_orders: Vec<held_order::HeldOrder>,
+    /// The copy of a spread's source that has the keys it kept where it stands, or null, by its
+    /// variable (held_order.rs).
+    kept_now: FxHashMap<hir::LocalId, Place>,
+    /// The sources that variables of the compiler's name again (held_order.rs).
+    named_again: FxHashMap<hir::LocalId, hir::Expr>,
     /// How the spread source the next statement declares is read (spread_source.rs).
     spread_reads: Option<velt_sema::spread_sources::Reads>,
+    /// The spread literals whose kept keys an `Intrinsic::SpreadClaims` of the same span takes
+    /// (extra_spread.rs), each with its sources' hidden fields or-ed where those were read before.
+    spreads_late: Vec<(
+        velt_common::Span,
+        velt_sema::hir::spread_lit::SpreadLit,
+        Option<Operand>,
+    )>,
     /// The spreads' source variables declared so far.
     spread_vars: Vec<spread_source::SourceVar>,
     /// The body of a function of a user module or of a standard library module that calls
@@ -659,6 +701,11 @@ struct FnLower<'c, 'h> {
     /// Converting the members of an object copied into another layout (`any_object_fill`): no
     /// value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
+    /// The conversion being made takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    string_site: bool,
+    /// The object `any_object_fill` makes is of a string.
+    string_fill: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,

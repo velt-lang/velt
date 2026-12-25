@@ -80,10 +80,10 @@ fn flagged_in_one_round_when_converted_first() {
     // flag stays.
     let clause = "const f: any = check;\nfunction via(x: number): number throws string {\n  if (x > 9) throw \"big\";\n  return f(x) as number;\n}\nconsole.log(via(1));\n";
     assert_eq!(rounds(clause), (1, true));
-    // A generator held as an `Iterator` can't throw an `any`: checked without the flag, then with
-    // it but for the generator (`throws::any_call_fns`).
+    // A generator held as an `Iterator`, which can't throw an `any`, is put in an iterator that
+    // throws nothing (`throws::any_endings`), where it is given to it: no other round.
     let held = "const f: any = check;\nfunction* g(): Generator<number> {\n  yield f(1) as number;\n}\nconst it: Iterator<number> = g();\nconsole.log(it.next().value);\n";
-    assert_eq!(rounds(held), (3, true));
+    assert_eq!(rounds(held), (1, true));
     // A callback under a lock may not throw, whatever else has its shape: the flag stays
     // (`checks::clause_violation`).
     let golden = |name: &str| {
@@ -119,6 +119,10 @@ fn flagged_in_one_round_when_converted_first() {
     let load = "async function load(x: number): Promise<number> {\n  return check(x);\n}\n";
     let chains = [2, 8, 30].map(|n| rounds(&format!("{load}{}", promise_chain(n, "load(1)"))).0);
     assert_eq!(chains, [2; 3]);
+    // Also from a check whose error-set variables hand their sets to the next one: that starts
+    // from what the promises of the async calls bring as well.
+    let overloaded = "const n: any = 4;\nasync function pr(x: string): Promise<string>;\nasync function pr(x: number): Promise<number>;\nasync function pr(x: any): Promise<any> {\n  return x;\n}\npr(n).then((v) => console.log(v));\n";
+    assert_eq!(rounds(overloaded), (2, true));
 }
 
 /// `n` async functions, each awaiting the promise in one class's field and stored in the next

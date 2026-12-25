@@ -27,9 +27,8 @@ pub struct NodeId(pub u32);
 pub use crate::ast_names::{
     is_method_this, COMPUTED_KEY_FN, IMPORT_META, IMPORT_META_CLASS, IMPORT_META_FIELDS,
     IMPORT_META_MODULE, METHOD_THIS, NATIVE_CALL_FN, NATIVE_CALL_MODULE, OBJECT_GET_FN,
-    OBJECT_SET_FN, RUN_TIME_ACCESSOR, RUN_TIME_ACCESSOR_NOTE, SUPPRESSED_ERROR_CLASS,
-    SUPPRESSED_ERROR_MODULE, SYMBOL_ASYNC_DISPOSE, SYMBOL_ASYNC_ITERATOR, SYMBOL_DISPOSE,
-    SYMBOL_ITERATOR, TC39_NOT_SUPPORTED,
+    OBJECT_SET_FN, SUPPRESSED_ERROR_CLASS, SUPPRESSED_ERROR_MODULE, SYMBOL_ASYNC_DISPOSE,
+    SYMBOL_ASYNC_ITERATOR, SYMBOL_DISPOSE, SYMBOL_ITERATOR, TC39_NOT_SUPPORTED,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +139,8 @@ pub struct ImportName {
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: Ident,
+    /// `const T`: the literals a call passes for `T` are typed as written with `as const`.
+    pub constant: bool,
     /// `T extends A & B`
     pub bounds: Vec<TypeExpr>,
     /// `T = Default` (used where a call, `new` or type annotation leaves `T` out).

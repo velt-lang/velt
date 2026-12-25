@@ -28,6 +28,14 @@ function at(url: string): Locations {
 }
 
 describe("a registry server", () => {
+  it("is asked when its URL's scheme is in upper case", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url.replace("http:", "HTTP:"));
+    await publish(makePackage("lib", "1.0.0"), loc);
+    expect((await readIndex(loc, "lib"))?.versions.length).toBe(1);
+    server.close();
+  });
+
   it("is published to, read, searched and yanked from", async () => {
     const server = await RegistryServer.start();
     const loc = at(`${server.url}/`);
@@ -71,7 +79,7 @@ describe("a registry server", () => {
     const refused = await fails(() => publish(dir, loc));
     expect(refused).toContain(`registry ${server.url} refused the request (`);
     expect(refused).toContain(
-      `sign in with \`velt login ${server.url}\` (or set $VELT_REGISTRY_TOKEN)`,
+      `sign in with \`velt login ${server.url}\` (or set VELT_REGISTRY=${server.url} and $VELT_REGISTRY_TOKEN to its token)`,
     );
     login(join(loc.cache, "../credentials.json"), server.url, alice);
     server.log = [];
@@ -82,28 +90,64 @@ describe("a registry server", () => {
     server.close();
   });
 
-  it("lists and changes owners of packages and scopes", async () => {
+  it("says that the variable's token was refused, not to sign in", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url);
+    server.user("alice");
+    setEnv("VELT_REGISTRY", server.url);
+    setEnv("VELT_REGISTRY_TOKEN", "velt_old");
+    const lib = makePackage("lib", "1.0.0");
+    expect(await fails(() => publish(lib, loc))).toContain(
+      `$VELT_REGISTRY_TOKEN is what was sent: set it to a valid token, or unset it to use the one \`velt login ${server.url}\` stores`,
+    );
+    removeEnv("VELT_REGISTRY_TOKEN");
+    removeEnv("VELT_REGISTRY");
+    server.close();
+  });
+
+  it("says what it could not do when no answer comes", async () => {
+    at("http://127.0.0.1:1");
+    const r = new RemoteRegistry("http://127.0.0.1:1");
+    const cannot = async (what: string, run: () => Promise<void, Error>): Promise<void> => {
+      const said = await fails(run);
+      expect(said).toContain(`cannot reach the registry http://127.0.0.1:1 to ${what}: `);
+      expect(said).toContain("run the command again: nothing is done twice");
+    };
+    await cannot("publish `lib` 1.0.0", () => r.publish("lib", "1.0.0", "sha256:x", []));
+    await cannot("yank `lib` 1.0.0", () => r.yank("lib", "1.0.0", true));
+    await cannot("change the owners of `lib`", () => r.setOwner("lib", "bob", true));
+    await cannot("search it", async () => {
+      await r.search("x");
+    });
+    await cannot("download it", async () => {
+      await r.archive("lib", "1.0.0");
+    });
+  });
+
+  it("lists and changes owners of packages and roots", async () => {
     const server = await RegistryServer.start();
     const loc = at(server.url);
     setEnv("VELT_REGISTRY_TOKEN", server.user("alice"));
+    setEnv("VELT_REGISTRY", server.url);
     server.user("bob");
     const r = new RemoteRegistry(server.url);
     await publish(makePackage("lib", "1.0.0"), loc);
-    await publish(makePackage("@acme/lib", "1.0.0"), loc);
+    await publish(makePackage("acme/lib", "1.0.0"), loc);
     expect(await r.owners("lib")).toEqual(["alice"]);
     await r.setOwner("lib", "bob", true);
     expect(await r.owners("lib")).toEqual(["alice", "bob"]);
     await r.setOwner("lib", "bob", false);
     expect(await r.owners("lib")).toEqual(["alice"]);
-    expect(await r.scopeOwners("acme")).toEqual(["alice"]);
-    await r.setScopeOwner("acme", "bob", true);
-    expect(await r.scopeOwners("acme")).toEqual(["alice", "bob"]);
-    await r.setScopeOwner("acme", "bob", false);
+    expect(await r.owners("acme")).toEqual(["alice"]);
+    await r.setOwner("acme", "bob", true);
+    expect(await r.owners("acme")).toEqual(["alice", "bob"]);
+    await r.setOwner("acme", "bob", false);
     expect(await fails(() => r.owners("nope"))).toBe(
       `\`nope\` is not in the registry ${server.url}`,
     );
-    expect(await fails(() => r.scopeOwners("nope"))).toBe(
-      `no package in the registry ${server.url} has claimed \`@nope\``,
+    // `velt` is no package's name, and has owners.
+    expect(await fails(() => r.owners("velt"))).toBe(
+      `\`velt\` is not in the registry ${server.url}`,
     );
     server.canned.set("PUT /api/v1/lib/owners/carol", {
       status: 403,
@@ -114,6 +158,25 @@ describe("a registry server", () => {
       `registry ${server.url}: 403: not an owner`,
     );
     removeEnv("VELT_REGISTRY_TOKEN");
+    removeEnv("VELT_REGISTRY");
+    server.close();
+  });
+
+  it("doesn't get the token in the environment unless $VELT_REGISTRY names it", async () => {
+    const server = await RegistryServer.start();
+    const loc = at(server.url);
+    server.user("alice");
+    setEnv("VELT_REGISTRY_TOKEN", "another-registry-s");
+    // The package's own field, which a pull request can change, doesn't say where it goes.
+    const dir = makePackage("lib", "1.0.0", `registry: "${server.url}"`);
+    for (const named of ["", "https://private.example", "/some/directory"]) {
+      setEnv("VELT_REGISTRY", named);
+      const refused = await fails(() => publish(dir, loc));
+      expect(refused).toContain("$VELT_REGISTRY_TOKEN was not sent");
+    }
+    expect(server.tokens.every((sent) => sent == "")).toBe(true);
+    removeEnv("VELT_REGISTRY_TOKEN");
+    removeEnv("VELT_REGISTRY");
     server.close();
   });
 
@@ -131,9 +194,8 @@ describe("a registry server", () => {
     expect((await fails(() => r.owners("../x"))) == "").toBe(false);
     expect((await fails(() => r.setOwner("../x", "bob", true))) == "").toBe(false);
     expect((await fails(() => r.setOwner("lib", "../x", true))) == "").toBe(false);
-    expect((await fails(() => r.scopeOwners("Acme"))) == "").toBe(false);
-    expect((await fails(() => r.setScopeOwner("acme/x", "bob", true))) == "").toBe(false);
-    expect((await fails(() => r.setScopeOwner("acme", "../x", true))) == "").toBe(false);
+    expect((await fails(() => r.owners("std"))) == "").toBe(false);
+    expect((await fails(() => r.setOwner("@acme", "bob", true))) == "").toBe(false);
     expect((await fails(() => yank(loc, "../x", "1.0.0", true))) == "").toBe(false);
     expect(await fails(() => yank(loc, "lib", "../x", true))).toContain("`../x` is not a version");
     expect(server.log).toEqual([]);

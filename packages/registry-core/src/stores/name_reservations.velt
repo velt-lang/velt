@@ -4,10 +4,13 @@
 
 import { Reservation } from "./reservation";
 
-/** The registry's reserved names and scopes, and how to ask for one. */
+/** The registry's reserved roots, and how to ask for one. */
 export interface NameReservations {
-  /** The reservation of `key` (a `normalizedName`, or `@scope`), or null when it is free. */
+  /** The reservation of the root whose `normalizedName` is `key`, or null when it is free. */
   reservation(key: string): Promise<Reservation | null>;
-  /** How to ask for the reserved name `name`, said in the refusal (a URL, or who to write to). */
+  /**
+   * How to ask for the reserved root `name`, or for more roots than an account may claim, said in
+   * the refusal (a URL, or who to write to).
+   */
   howToRequest(name: string): string;
 }

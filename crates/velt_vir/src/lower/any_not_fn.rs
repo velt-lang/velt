@@ -178,7 +178,7 @@ impl FnLower<'_, '_> {
     /// can hold one as it is typed. A module state initializer's scope, or none, stops the
     /// search: the error would leave the function, which it never does (module docs). So does
     /// a `catch` that takes nothing: an outer one would skip its body.
-    fn type_error_routed(&mut self) -> Option<(hir::DefId, TyId)> {
+    pub(super) fn type_error_routed(&mut self) -> Option<(hir::DefId, TyId)> {
         if self.dead() || !(self.user_body || self.cast_routes) {
             return None;
         }
@@ -257,26 +257,14 @@ impl FnLower<'_, '_> {
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
-        let hook = self
-            .cx
-            .std_hook_if_loaded(velt_common::std_hook!(class_call_error));
-        match (self.type_error_routed(), hook) {
-            (Some((_, te)), Some(h)) => {
-                let fid = self.cx.func_for(h, vec![]);
-                let unit = self.cx.intern(TyKind::Unit);
-                let oa = self.addr(out.clone());
-                self.finish_call(Callee::Func(fid), vec![oa], unit, Some(te));
-                self.drop_glue(out, any_ty);
-                self.terminate(Terminator::Unreachable);
-            }
-            _ => {
-                let str_ty = self.cx.intern(TyKind::Str);
-                let msg = self.any_unbox(&out, any_ty, str_ty);
-                let m = Place::local(self.copy_to_temp(msg, Ty::Agg(STR_AGG)));
-                let ma = self.addr(m);
-                self.panic_with_key("", &ma, "");
-                self.terminate(Terminator::Unreachable);
-            }
+        // The message is dropped on the error's way out: the call that throws never returns.
+        if !self.throw_type_error_text(out.clone()) {
+            let str_ty = self.cx.intern(TyKind::Str);
+            let msg = self.any_unbox(&out, any_ty, str_ty);
+            let m = Place::local(self.copy_to_temp(msg, Ty::Agg(STR_AGG)));
+            let ma = self.addr(m);
+            self.panic_with_key("", &ma, "");
+            self.terminate(Terminator::Unreachable);
         }
         self.switch_to(no);
     }

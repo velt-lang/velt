@@ -35,8 +35,8 @@ pub(crate) struct FnViews {
     /// Types seen and not made yet, with the module and the span of the conversion.
     pub pending: Vec<(TyId, usize, Span)>,
     /// A target written with type parameters holds a function type (`o as { list: () => T[] }`
-    /// in `read<T>`): the module of the first one. Its instantiations are found once every body
-    /// is checked ([`make_fn_views`]).
+    /// in `read<T>`): the module of the first one, not std's where another has one. Its
+    /// instantiations are found once every body is checked ([`make_fn_views`]).
     pub generic: Option<usize>,
     /// A conversion function calls std's generator helpers (`dynamic_generator.rs`), which no
     /// code before it reached: their bodies are to be checked.
@@ -65,7 +65,15 @@ impl FnCx<'_, '_> {
         self.cx.note_fn_views_in(exp, self.module, span);
         let t = self.cx.ty.core(exp).unwrap_or(exp);
         if matches!(self.cx.ty.kind(t), TyKind::Param(_)) && !self.cx.scopes[self.module].is_std {
-            self.cx.fn_views.generic.get_or_insert(self.module);
+            self.cx.note_generic_fn_view(self.module);
+        }
+    }
+
+    /// [`Self::note_fn_views`] of a conversion lowering makes itself, `exp` included.
+    pub(super) fn note_read_fn(&mut self, exp: TyId, span: Span) {
+        self.note_fn_views(exp, span);
+        if matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. }) && !self.cx.has_type_params(exp) {
+            self.cx.note_fn_view(exp, self.module, span);
         }
     }
 }
@@ -74,11 +82,33 @@ impl Ctx<'_> {
     pub(crate) fn note_fn_views_in(&mut self, exp: TyId, module: usize, span: Span) {
         for t in self.fn_members(exp) {
             if self.has_type_params(t) {
-                self.fn_views.generic.get_or_insert(module);
+                self.note_generic_fn_view(module);
             } else {
                 self.note_fn_view(t, module, span);
             }
         }
+    }
+
+    /// Note a target with type parameters that holds a function type (`FnViews::generic`).
+    fn note_generic_fn_view(&mut self, module: usize) {
+        let first = self.fn_views.generic;
+        if first.is_none_or(|m| self.modules[m].is_std) {
+            self.fn_views.generic = Some(module);
+        }
+    }
+
+    /// The conversion functions made that are live once live code has the function type they
+    /// give: those of conversions in std and in packages the program depends on, whose
+    /// definitions are live only where something reaches them (`lazy_std::live_roots`). Lowering
+    /// does, where it makes the conversion.
+    pub(crate) fn library_fn_views(&self) -> impl Iterator<Item = (TyId, DefId)> + '_ {
+        let library = |d: DefId| {
+            let m = self.modules[self.fn_info(d).module];
+            m.is_std || m.is_dependency()
+        };
+        (self.fn_views.made.iter())
+            .filter_map(|(t, d)| Some((*t, (*d)?)))
+            .filter(move |(_, d)| library(*d))
     }
 
     /// Note the function type `t`, which lowering may convert a dynamic value to (module docs),
@@ -103,6 +133,17 @@ impl Ctx<'_> {
     /// The function types a value of type `t` converts to one of when it is converted from
     /// `any`: `t` itself, or those among its members (`note_fn_views`).
     pub(crate) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
+        self.converted_in(t, false)
+    }
+
+    /// The promise types a value of type `t` holds one of when it is converted from `any`: `t`
+    /// itself, or those among its members.
+    pub(crate) fn promises_in(&mut self, t: TyId) -> Vec<TyId> {
+        self.converted_in(t, true)
+    }
+
+    /// [`Self::fn_types_in`], or [`Self::promises_in`] when `promises`.
+    fn converted_in(&mut self, t: TyId, promises: bool) -> Vec<TyId> {
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
         while let Some((t, depth)) = work.pop() {
@@ -113,16 +154,20 @@ impl Ctx<'_> {
             // An overload set, or a generic function type, is made from the one function by its
             // own conversion function.
             if self.is_overload_set(t) || self.is_generic_fn(t) {
-                out.push(t);
+                out.extend((!promises).then_some(t));
                 continue;
             }
             let inner: Vec<TyId> = match self.ty.kind(t).clone() {
                 // A type its arguments decide (`T & { $set(v: T): void }`): its instances' own.
                 TyKind::Op(..) if self.has_type_params(t) => {
-                    out.push(t);
+                    out.extend((!promises).then_some(t));
                     continue;
                 }
                 TyKind::FnPtr { .. } => {
+                    out.extend((!promises).then_some(t));
+                    continue;
+                }
+                TyKind::Promise(..) if promises => {
                     out.push(t);
                     continue;
                 }
@@ -171,7 +216,7 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
 /// The function types of the program the conversion functions are made by.
 struct FnTypes {
     /// Of the values the program widens (`crate::fn_hiding`).
-    widened: std::rc::Rc<[TyId]>,
+    widened: std::rc::Rc<crate::fn_hiding::Widened>,
     /// Held as `any`, once a type needs them (`dynamic_same_fn`).
     held: Option<Vec<TyId>>,
 }
@@ -181,6 +226,12 @@ struct FnTypes {
 /// object type holding functions).
 fn make_fn_views(cx: &mut Ctx) {
     if let Some(module) = cx.fn_views.generic.take() {
+        // Of a package's conversion, for the program that instantiates it: it is live there
+        // whether or not its type is written anywhere ([`Ctx::library_fn_views`]).
+        let module = match cx.modules[module].is_dependency() {
+            true => cx.root,
+            false => module,
+        };
         let mut keep = |cx: &mut Ctx, t: TyId| {
             let own = cx.ty.core(t).unwrap_or(t);
             let fns = cx.fn_members(t);
@@ -197,7 +248,7 @@ fn make_fn_views(cx: &mut Ctx) {
         }
     }
     let widened = match cx.fn_views.pending.is_empty() {
-        true => vec![],
+        true => Default::default(),
         false => cx.widened_fns(),
     };
     let mut fns = FnTypes {

@@ -65,10 +65,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
-        if let Some(at) = self.run_time_accessor(props) {
-            let e = Diagnostic::error(ast::RUN_TIME_ACCESSOR, at);
-            self.cx.error(e.with_note(ast::RUN_TIME_ACCESSOR_NOTE));
-            return Some(self.error_expr(span));
+        if let Some(h) = self.run_time_accessor_literal(props, exp, span) {
+            return Some(h);
         }
         if self.no_expected_type(exp) && self.wants_own_iface(props) {
             return Some(self.own_iface_object(props, span));
@@ -85,21 +83,6 @@ impl FnCx<'_, '_> {
             .with_note("an object literal of an object type is plain data: its fields hold values; store the value in a field, annotate the literal with an interface that declares the member, or declare a class with the accessor"),
         );
         Some(self.error_expr(span))
-    }
-
-    /// The key of an accessor `get [key]()` whose `key` names nothing the compiler knows the
-    /// value of (a local, a parameter, a module variable computed at run time).
-    fn run_time_accessor(&self, props: &[ast::ObjectProp]) -> Option<Span> {
-        props.iter().find_map(|p| {
-            super::iface_object::is_accessor(p)?;
-            let ast::ObjectProp::KeyValue(k, _) = p else {
-                return None;
-            };
-            let root = k.name.trim_matches(['[', ']']).split('.').next()?;
-            let known = !crate::symbols::is_computed_key(k)
-                || !self.local_hides(root) && self.cx.resolve_key(self.module, k).is_ok();
-            (!known).then_some(k.span)
-        })
     }
 
     /// A literal with getters or setters where `exp` is expected, typed as TypeScript types it

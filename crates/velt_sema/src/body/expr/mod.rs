@@ -7,14 +7,16 @@ mod accessor_rmw;
 mod added_props;
 mod any_apply;
 mod any_hints;
+mod any_key_write;
 pub(crate) mod any_nested_unions;
 mod any_prim;
 mod any_promise_cast;
 mod any_promise_members;
 mod any_record_cast;
-mod any_text;
+pub(crate) mod any_text;
 mod arg_order;
 mod args;
+mod args_rounds;
 mod array_arg_infer;
 mod array_callback_arg;
 mod array_ctor;
@@ -44,6 +46,7 @@ mod lit_members;
 mod literal_canon;
 mod never_call;
 mod never_write;
+mod range_faults;
 mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
@@ -60,11 +63,14 @@ mod c_function;
 mod c_varargs;
 mod call;
 mod call_apply;
+mod call_signature;
+mod callable;
 mod callables;
 mod callback;
 mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
+mod cast_literal;
 mod cast_member;
 mod cast_member_held;
 mod cast_null;
@@ -76,6 +82,7 @@ mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
+mod coerce_fns;
 mod coerce_generic;
 mod coerce_mismatch;
 mod coerce_vars;
@@ -83,11 +90,12 @@ mod comparable_cast;
 mod concat_sub_value_of;
 mod console_format;
 mod console_format_value;
+mod const_params;
 mod constraints;
 mod construct;
 mod conversions;
 pub(crate) mod converted_params;
-mod converted_results;
+pub(crate) mod converted_results;
 mod ctor_any;
 mod ctor_any_fits;
 pub(crate) mod ctor_locals;
@@ -127,6 +135,7 @@ mod dynamic_write_views;
 mod elem_from_any;
 mod element_store;
 mod element_value;
+mod empty_element;
 mod enum_values;
 mod env_globals;
 mod generic_dynamic;
@@ -162,7 +171,7 @@ mod fn_array;
 mod fn_bind;
 mod fn_bounds;
 mod fn_casts;
-pub(crate) mod fn_keys;
+mod fn_keys;
 mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
@@ -176,9 +185,11 @@ mod gen_value;
 mod generator_widen;
 pub(crate) use dynamic_fn_throws::DynFnState;
 mod generic_conversions;
+pub(crate) mod generic_instance;
 mod generic_member;
 mod generic_spread;
 mod generic_values;
+mod getter_only;
 mod guard_callback;
 mod hand_back;
 mod held_order;
@@ -209,6 +220,7 @@ mod in_place_chain;
 mod in_std_types;
 pub(crate) use in_std_types::ProgramValued;
 mod index_keys;
+pub(crate) mod index_locals;
 mod indexers;
 mod int32;
 mod intrinsics;
@@ -216,10 +228,14 @@ mod joined_nothings;
 mod js_list;
 mod json_callbacks;
 mod json_layout;
+mod json_value;
 pub(crate) mod jsx;
 mod kept_casts;
+mod key_casts;
+mod key_consts;
 mod key_index;
 mod key_order_sites;
+mod key_tests;
 mod late_let_update;
 mod lit;
 mod literal_iface;
@@ -228,10 +244,12 @@ mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
 mod species;
+mod timer_task;
 mod tuple_to_array;
 mod tuple_view_cast;
 pub(crate) use literal_this::{is_arrow, stored_method_error, StoredWhy};
 mod hidden_entry;
+mod json_errors;
 mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
@@ -240,6 +258,7 @@ mod logical_write;
 mod matching;
 mod math_f32;
 mod math_minmax;
+mod maybe_promise;
 mod maybe_undefined;
 pub(crate) mod member;
 mod member_cast;
@@ -248,6 +267,7 @@ mod member_fields;
 mod member_keys;
 mod method;
 mod method_call;
+mod method_default;
 mod method_optional_call;
 mod method_value;
 mod mixed_array;
@@ -266,6 +286,7 @@ mod numbers;
 mod object;
 mod object_arg_infer;
 mod object_assign;
+mod object_assign_new;
 mod object_assign_order;
 pub(crate) mod object_builtins;
 mod object_copy;
@@ -277,6 +298,7 @@ mod object_own;
 mod object_prototypes;
 mod object_test;
 mod object_text;
+mod object_values;
 mod object_view_cast;
 mod operator_assign;
 mod operator_bigint;
@@ -292,6 +314,7 @@ mod overload_call;
 mod overload_parts;
 mod param_member;
 mod param_present;
+mod param_promise;
 mod per_use;
 mod primitive_statics;
 mod printable;
@@ -327,11 +350,14 @@ mod record_view_cast;
 mod regex_args;
 mod regex_overrides;
 mod regexp_match_reads;
+mod rejecting_objects;
+mod replacer_rest;
 mod rest_forms;
 mod rest_param_tuple;
 mod rest_shapes;
 mod rest_tuple;
 mod rest_wrappers;
+mod run_time_accessors;
 mod sentinel;
 mod setters;
 mod signature_part;
@@ -350,8 +376,10 @@ mod spread_param;
 mod spread_posts;
 mod spread_proxy;
 mod spread_reads;
+mod spread_symbols;
 pub(crate) mod static_copy;
 pub(super) mod str_index;
+pub(super) mod str_index_uses;
 mod struct_lit_removed;
 mod structured_clone;
 mod supers;
@@ -393,10 +421,13 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod value_of;
+mod viewed_elements;
 pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
+mod written_literals;
 mod written_order;
 
 use velt_common::Span;
@@ -411,6 +442,8 @@ pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{callable_writes, PendingWrites};
 pub(crate) use cast_member::{is_cast_member, CastTest};
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
+pub(crate) use key_tests::decide as key_reads_decide;
+pub use key_tests::{KeyBodies, KeyBody, KeyUse};
 pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
 
@@ -464,6 +497,8 @@ impl FnCx<'_, '_> {
         let node =
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
         let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
+        let h = self.missing_in_call(e, h);
+        let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));
         // A value typed by error-set variables (a rejection reason): its set must be known
         // (`throws::var_known`).
@@ -491,6 +526,8 @@ impl FnCx<'_, '_> {
             false => h,
         };
         let h = self.shown_value(h, e.span);
+        let h = self.void_read(h, exp, want);
+        self.note_key_alternative(e, &h);
         if self.logical_lhs.last() == Some(&e.span) {
             self.logical_lhs_tys.insert(e.span, h.ty);
         }
@@ -513,6 +550,7 @@ impl FnCx<'_, '_> {
         use ast::ExprKind as A;
         let span = e.span;
         self.keep_tested_casts(e);
+        self.note_key_uses(e, exp);
         if let Some(h) = self.literal_typed(e, exp) {
             return h;
         }
@@ -559,7 +597,7 @@ impl FnCx<'_, '_> {
             A::This => self.this_expr(want, span),
             A::Super => {
                 self.cx.err(
-                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)` or `super[Symbol.split](...)`",
+                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)`, `super.x` of an accessor or `super[Symbol.split](...)`",
                     span,
                 );
                 self.error_expr(span)
@@ -617,6 +655,9 @@ impl FnCx<'_, '_> {
             {
                 self.undefined_or(&args[0], &args[1], exp, span)
             }
+            A::Call { callee, args, .. } if matches!(&callee.kind, A::Ident(i) if i.name == super::REST_SYMBOLS) => {
+                self.rest_symbols((&args[0], &args[1]), &args[2..], span)
+            }
             // `Object.assign` onto a variable or field path gives that place itself, used as
             // the consumer wants it (`const r = Object.assign(t, s)` names `t`'s object).
             A::Call {
@@ -628,7 +669,7 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => match self.deferred_assign(args, exp, span) {
                     Some(h) => h,
-                    None => self.object_assign_call(type_args, args, want, span),
+                    None => self.object_assign_value(type_args, args, (exp, want), span),
                 },
             },
             A::Call { callee, args, .. } if this_type::is_this_satisfies(callee, args) => {
@@ -654,7 +695,10 @@ impl FnCx<'_, '_> {
             }
             A::New { class, args } => {
                 let outer = self.note_never_args(args);
+                let written = self.cx.fn_sites.value_args.len();
+                self.note_written_args(class, args);
                 let h = self.new_expr(class, args, exp, span);
+                self.cx.fn_sites.value_args.truncate(written);
                 self.f.never_args = outer;
                 // Keys holding an overload set would compare by identity (`overload_sets.rs`).
                 match self.reject_set_keys(h.ty, span) {
@@ -682,7 +726,7 @@ impl FnCx<'_, '_> {
                 Some(h) => h,
                 None => match self
                     .ctor_name_read(object, prop, span)
-                    .or_else(|| self.ctor_value_read(object, prop, span))
+                    .or_else(|| self.ctor_value_read(object, prop, *optional, span))
                 {
                     Some(h) => h,
                     None if prop.name.starts_with("[Symbol.") => {
@@ -700,7 +744,11 @@ impl FnCx<'_, '_> {
                 more,
                 optional,
             } => match more.is_empty() {
-                true => self.index_expr(object, index, *optional, exp, want, span),
+                true => {
+                    let h = self.index_expr(object, index, *optional, exp, want, span);
+                    self.note_keyed_read(object, index, &h);
+                    h
+                }
                 false => self.multi_index_expr(object, index, more, *optional, span),
             },
             A::Arrow { .. } => self.closure(e, exp, true),

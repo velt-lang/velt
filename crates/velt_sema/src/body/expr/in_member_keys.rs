@@ -81,10 +81,32 @@ impl FnCx<'_, '_> {
         Some(self.with_temp("<key>", k, lhs.span, span, |cx, k| {
             let o = cx.expr(rhs, None, Want::Borrow);
             cx.with_temp("<object>", o, rhs.span, span, |cx, o| {
+                // A typed proxy, or a view of an object with more keys, answers itself.
+                if let Some(h) = cx.proxy_in(k, o, span) {
+                    return h;
+                }
                 let test = key_test(k, o, &always, &tested, span);
-                cx.expr(&test, Some(cx.cx.ty.bool_), Want::Move)
+                let b = cx.cx.ty.bool_;
+                let test = cx.expr(&test, Some(b), Want::Move);
+                if !cx.may_keep_keys(t) {
+                    return test;
+                }
+                // A key the type lacks too, of an object converted from an `any`.
+                let o = cx.expr(o, None, Want::Borrow);
+                let k = cx.expr(k, None, Want::Borrow);
+                cx.intrinsic(hir::Intrinsic::KeptKey, vec![o, k, test], b, span)
             })
         }))
+    }
+
+    /// Is `t` an object type whose objects may keep keys it lacks (`crate::extra_keys`), so far as
+    /// the type tells?
+    pub(super) fn may_keep_keys(&self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            TyKind::Adt(d, _) => crate::extra_keys::keeps(self.cx, *d),
+            TyKind::Dyn(i, _) => self.cx.iface(*i).is_some_and(|x| x.methods.is_empty()),
+            _ => false,
+        }
     }
 
     /// The names a value of type `t` may have as members: `Object.prototype`'s, its type's,

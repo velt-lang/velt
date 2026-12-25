@@ -33,7 +33,8 @@ const SLOT_DISPLAY: i128 = -9;
 /// The byte offset of `SLOT_DISPLAY`.
 pub(in crate::lower) const DISPLAY_OFFSET: i128 = 8 * (SLOT_DISPLAY + HIDDEN);
 
-/// A `struct` value's `Glue::BitsEq` and `Glue::BitsHash`, in its interface tables (#641; 0 in
+/// A `struct` value's `Glue::BitsEq` and `Glue::BitsHash` (`DataBitsEq` and `DataBitsHash` of a
+/// counted one), in its interface tables (#641; 0 in
 /// every other table): same.rs `dyn_values_same`, glue/eq.rs `dyn_value_hash`.
 pub(in crate::lower) const SLOT_VALUE_EQ: i128 = -8;
 pub(in crate::lower) const SLOT_VALUE_HASH: i128 = -7;
@@ -63,6 +64,11 @@ pub(in crate::lower) enum VtableKey {
     /// type, with the address of the closure's table and the id of the interface value type
     /// it was made as (`SLOT_GENERIC_TABLE`, `SLOT_GENERIC_TYPE`), so `u as G` gets it back.
     ClosureAny(u32, TyId),
+    /// The table of an interface value, of any interface, that holds a view of a nothing
+    /// (lower/view_options.rs), with the glue of this class, which may be a proxy. It has no
+    /// methods: a call through an interface tests for the view first. The slots where a table has
+    /// its methods and the tables of the interfaces its values convert to hold this table itself.
+    Nothing(TyId),
 }
 
 /// Slots of a generic closure's `any` table (`VtableKey::ClosureAny`). Every `any` table of a
@@ -140,8 +146,14 @@ impl Cx<'_> {
                 }
                 let mut id = self.class_id_word(ty, true);
                 if self.value_struct(ty) {
-                    let eq = self.func(Work::Glue(Glue::BitsEq, ty));
-                    let hash = self.func(Work::Glue(Glue::BitsHash, ty));
+                    // They are called with the data pointers: a counted one's is its box, whose
+                    // address the glue would take (same.rs `data_bits_eq`).
+                    let (eq, hash) = match self.boxed(ty) {
+                        true => (Glue::DataBitsEq, Glue::DataBitsHash),
+                        false => (Glue::BitsEq, Glue::BitsHash),
+                    };
+                    let eq = self.func(Work::Glue(eq, ty));
+                    let hash = self.func(Work::Glue(hash, ty));
                     entries.push((SLOT_VALUE_EQ, Const::Func(eq)));
                     entries.push((SLOT_VALUE_HASH, Const::Func(hash)));
                 }
@@ -174,12 +186,18 @@ impl Cx<'_> {
                 (self.closure_entries(index, ty, targs), 0)
             }
             VtableKey::ClosureAny(..) => unreachable!("ICE: made by closure_any_table"),
+            VtableKey::Nothing(ty) => {
+                self.note_vtable_type(ty);
+                targets.extend((0..self.iface_slots()).map(|k| (k, key)));
+                (self.nothing_entries(ty), self.class_id_word(ty, true))
+            }
         };
         // Every table has a display, which an `instanceof` test reads (class_test.rs).
         let display = match key {
-            VtableKey::Class(t) | VtableKey::Disposed(t) | VtableKey::Impl(_, t) => {
-                self.display_of(t)
-            }
+            VtableKey::Class(t)
+            | VtableKey::Disposed(t)
+            | VtableKey::Impl(_, t)
+            | VtableKey::Nothing(t) => self.display_of(t),
             _ => self.empty_display(),
         };
         entries.push((SLOT_DISPLAY, Const::Static(display)));
@@ -317,7 +335,7 @@ impl Cx<'_> {
             let f = self.func(Work::Glue(Glue::ObjToString, cls));
             entries.push((SLOT_TO_STRING, f));
         }
-        if self.has_weak() && self.exact_refers(cls) {
+        if self.weak_graph() && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
         let name = self.type_name(cls);
@@ -409,6 +427,41 @@ impl Cx<'_> {
         };
         (i.methods.get(slot as usize))
             .is_some_and(|m| self.hir.generic_dyn_methods().contains(&m.name))
+    }
+
+    /// The most slots the table of an interface has: its methods, and the tables of the
+    /// interfaces its values convert to.
+    fn iface_slots(&self) -> i128 {
+        let upcasts = self.hir.upcast_impls();
+        (self.hir.all_impls().iter().enumerate())
+            .map(|(i, imp)| {
+                let to = upcasts.get(&(i as u32)).map_or(0, |js| js.len());
+                (imp.methods.len() + to) as i128
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The entries of `VtableKey::Nothing`: the glue of `ty`.
+    fn nothing_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
+        let mut glue = vec![
+            (SLOT_DROP, Glue::DynDrop),
+            (SLOT_CLONE, Glue::DynClone),
+            (SLOT_SHARE, Glue::DynShare),
+            (SLOT_TRANSFER, Glue::DynTransfer),
+        ];
+        // As for a class's table: the glue may need hooks that a program without it lacks.
+        if self.format_demanded() {
+            glue.push((SLOT_FORMAT, Glue::DynFormat));
+        }
+        let mut entries: Vec<(i128, Const)> = (glue.into_iter())
+            .map(|(slot, g)| (slot, Const::Func(self.func(Work::Glue(g, ty)))))
+            .collect();
+        if let Some(any) = self.hir.any_impl() {
+            let t = self.vtable(VtableKey::Impl(any, ty));
+            entries.push((SLOT_NAME, Const::Static(t)));
+        }
+        entries
     }
 
     fn impl_entries(&mut self, index: u32, ty: TyId) -> Vec<(i128, Const)> {
