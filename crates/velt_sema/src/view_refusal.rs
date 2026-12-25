@@ -55,7 +55,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, TyId, TyKind,
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, TyId, TyKind,
 };
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::holders::{Held, Holders};
@@ -96,6 +96,9 @@ struct Known {
     dynamic: Held,
     /// The types whose objects a program could tell from a copy ([`Ctx::cast_told`]).
     told: Holders,
+    /// [`Ctx::view_sources`], once a field that holds anything asked for them: the list may take a
+    /// walk over the whole program.
+    sources: Option<Vec<TyId>>,
 }
 
 /// How a field of a view's type fits the object's field of that name (module docs).
@@ -146,6 +149,16 @@ impl Ctx<'_> {
         false
     }
 
+    /// Once the views are known ([`Self::views_changed`]): must the program be checked again without
+    /// the member slots only [`Views::fills`] gave it?
+    ///
+    /// [`Views::fills`]: crate::object_view_demand::Views::fills
+    pub(crate) fn fills_stopped(&self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
+        let stopped = self.object_impls.views.stopped && !assumed.no_fills;
+        assumed.no_fills |= stopped;
+        stopped
+    }
+
     /// The pairs (object type, view type) a cast may make a view of: those of the types cast to
     /// and the object types converted to `any`, those the getters read, and those of their
     /// object fields. And whether every pair a getter reads is one.
@@ -168,8 +181,10 @@ impl Ctx<'_> {
         let getters = self.object_impls.views.pairs.clone();
         let mut pairs: Vec<(TyId, TyId)> = getters.clone();
         let views = &self.object_impls.views;
-        if !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
-            let sources = self.view_sources();
+        let given = !views.given.is_empty();
+        let mut sources = vec![];
+        if given || !(casts.is_empty() && views.members.is_empty() && views.elements.is_empty()) {
+            sources = self.view_sources();
             for &t in &casts {
                 pairs.extend(sources.iter().map(|&s| (s, t)));
             }
@@ -179,7 +194,7 @@ impl Ctx<'_> {
         pairs.extend(self.list_pairs(&casts, &sites));
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
-        if pairs.is_empty() {
+        if pairs.is_empty() && !given {
             return (vec![], true);
         }
         let uses = self.view_uses();
@@ -187,7 +202,10 @@ impl Ctx<'_> {
             frozen: Holders::default(),
             dynamic: Held::of(&uses.to_any),
             told: Holders::default(),
+            sources: None,
         };
+        sources.retain(|&s| !self.declared_by_std(s));
+        pairs.extend(self.given_pairs(&sources, &mut |cx, t| known.dynamic.has(cx, t)));
         let mut found: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut out: Vec<(TyId, TyId)> = vec![];
         let mut all = true;
@@ -222,20 +240,12 @@ impl Ctx<'_> {
                 out.extend(seen.into_iter().filter(|p| found.insert(*p)));
             } else {
                 all &= !getter;
+                if self.object_impls.views.fills.contains(&t) && self.may_be(s, t) {
+                    self.object_impls.views.stopped |= self.cast_told(s, t, &mut known);
+                }
             }
         }
         (out, all)
-    }
-
-    /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
-    /// anonymous one isn't: its definition is the first of its shape, std's or the program's.
-    pub(crate) fn declared_by_std(&self, t: TyId) -> bool {
-        match self.ty.kind(self.ty.opt_payload(t).unwrap_or(t)) {
-            TyKind::Adt(d, _) => {
-                std_def(self, *d) && self.adt(*d).is_some_and(|a| a.kind != AdtKind::Anon)
-            }
-            _ => false,
-        }
     }
 
     /// May an object of type `from` be a view at `to` (module docs), with fields of wider types
@@ -252,7 +262,7 @@ impl Ctx<'_> {
         if !seen.insert((from, to)) {
             return true;
         }
-        let Some(fits) = self.view_fits(from, to, wide) else {
+        let Some(fits) = self.view_fits(from, to, wide.then_some(&mut *known)) else {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
@@ -295,12 +305,18 @@ impl Ctx<'_> {
                     Some(t) => (self.view_fields(t))
                         .is_some_and(|fs| fs.iter().all(|f| names.contains(&f.0.as_str()))),
                 };
-                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read);
+                // The object may have the field always, which can't be deleted then.
+                let never = matches!(fit, Fit::Unwritten(_) | Fit::Read)
+                    || w.delete && matches!(fit, Fit::Wide(_));
                 if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {
                     return false;
                 }
             }
-            if uses.dynamic.iter().any(|n| hit(n))
+            // A field that holds anything takes what is written through `any`.
+            let takes_all =
+                matches!(fit, Fit::Wide(_)) && self.dynamic(self.view_core(*have)).is_some();
+            if !takes_all
+                && uses.dynamic.iter().any(|n| hit(n))
                 && *dynamic.get_or_insert_with(|| known.dynamic.has(self, to))
             {
                 return false;
@@ -320,8 +336,13 @@ impl Ctx<'_> {
     }
 
     /// The fields of `to` with the object's types of them and how each fits; `None` where one
-    /// doesn't.
-    fn view_fits(&mut self, from: TyId, to: TyId, wide: bool) -> Option<Vec<(String, TyId, Fit)>> {
+    /// doesn't. `wide`: with fields of wider types.
+    fn view_fits(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        mut wide: Option<&mut Known>,
+    ) -> Option<Vec<(String, TyId, Fit)>> {
         let (have, want) = (self.view_fields(from)?, self.view_fields(to)?);
         let (mut out, mut shared) = (vec![], false);
         for (name, w, optional) in want {
@@ -333,10 +354,13 @@ impl Ctx<'_> {
                     }
                     let unwritten =
                         self.getter_alone(from, &name) || self.readonly_field(from, &name);
-                    let fit = match self.view_fit((h, o), (w, optional)) {
-                        Some(fit) => fit,
-                        None if wide && o == optional => Fit::Wide(self.wide_fit(h, w)?),
-                        None => return None,
+                    let fit = match (self.view_fit((h, o), (w, optional)), &mut wide) {
+                        (Some(fit), _) => fit,
+                        (None, Some(known)) if optional || !o => {
+                            Fit::Wide(self.wide_fit(h, w, known)?)
+                        }
+                        (None, Some(known)) => Fit::Wide(self.present_fit(h, w, known)?),
+                        (None, None) => return None,
                     };
                     let fit = match fit {
                         Fit::Same if unwritten => Fit::Unwritten(None),
@@ -499,6 +523,10 @@ impl Ctx<'_> {
             return true;
         }
         let (h, v) = (self.view_core(have), self.view_core(value));
+        // An optional field takes what its type without `undefined` does.
+        if h != have && v == value && self.undefined_option(have) && self.one_type(h, value) {
+            return true;
+        }
         let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
         nothing && self.holds_literals_of(h, v)
     }
