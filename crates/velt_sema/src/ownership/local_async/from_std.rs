@@ -49,8 +49,10 @@ impl Propagation {
             return;
         }
         if types::mentions_dynamic(cx, ty) && !an_error(cx, outermost(g, call.owner), g.tys[a]) {
+            super::labels::trace(cx, "DYNAMIC std passes", Some((g.nodes[n], ty)), &w);
             self.dynamic.push(passed(g, n, w));
         } else {
+            super::labels::trace(cx, "thrown std passes", Some((g.nodes[n], ty)), &w);
             self.thrown.push(w);
         }
     }
