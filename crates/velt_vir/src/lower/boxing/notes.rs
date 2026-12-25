@@ -366,9 +366,13 @@ impl Cx<'_> {
 
     /// Are references to values of `t` provably unique while a call borrows them (no other
     /// owner can reach the value: it is neither counted nor borrowed inside a counted object)?
-    /// Only then may a param of type `t` be `noalias` (vir.rs invariant 9).
+    /// Only then may a param of type `t` be `noalias` (vir.rs invariant 9). Never in code that
+    /// types of one shape share (shape/): which of them are borrowed so may change until a pass is
+    /// complete, and would choose the body.
     pub(in crate::lower) fn unique_refs(&self, t: TyId) -> bool {
-        let t = self.ph_rep(t);
+        if self.mentions_ph(t) {
+            return false;
+        }
         let unique = !self.counted(t) && !self.boxing.interior.contains(&t);
         if unique {
             self.late.note(|| No::Interior(t));

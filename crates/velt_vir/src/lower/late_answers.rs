@@ -11,20 +11,21 @@
 //! these again once it knows better ([`Cx::again_late`]), for their facts alone. The slots of the
 //! `any` tables are such answers too: whether a table has one that writes a member, or lists the
 //! keys, depends on whether some code asks for it, and what the slot reaches is all of std's code
-//! for it ([`Cx::late_any_slots`]). And so is whether a dynamic type has an identity, which counts
-//! the object types converted to it: these are kept beside the functions (`Late::identities`).
-//! Last, the maker of views, where the pass finds the first types that may hold one
-//! ([`Cx::late_view_maker`]). Nothing depends on
+//! for it ([`Cx::late_any_slots`]). So is whether a type has an `any` table where only a value of an
+//! interface of it reaches an `any` ([`Cx::late_any_tables`]), and whether a dynamic type has an
+//! identity, which counts the object types converted to it: these are kept beside the functions
+//! (`Late::identities`). Last, the maker of views, where the pass finds the first types that may
+//! hold one ([`Cx::late_view_maker`]). Nothing depends on
 //! it being complete: the last pass is still the one that finds nothing new.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use velt_common::std_hooks::hook_index;
-use velt_sema::hir::TyId;
+use velt_sema::hir::{DefId, TyId};
 
 use super::boxing::Boxing;
-use super::{Cx, VtableKey, Work};
+use super::{record, Cx, VtableKey, Work};
 use crate::vir::{FuncId, StaticId};
 
 /// How often a pass goes over its late answers: what the functions lowered again reach may bring
@@ -36,6 +37,8 @@ const TIMES: usize = 4;
 pub(super) enum No {
     /// Is it called by this name through `any`, or, with U+0001 in front, used in std?
     Name(String),
+    /// Is it called by this very name, which no computed one is (`Cx::std_only`)?
+    Only(String),
     /// Has this record type shapes?
     Shaped(TyId),
     /// Is a value of this type borrowed inside a counted object (`Boxing::interior`)? Asked by
@@ -54,15 +57,15 @@ pub(super) struct Late {
     /// The object types converted to a dynamic type that had no identity by then, with that type
     /// (`Cx::note_dyn_identity`): one that gets it has them counted, whoever converts them.
     identities: RefCell<BTreeSet<(TyId, TyId)>>,
-    /// The types whose shared bodies were told apart by that they are not borrowed inside a counted
-    /// object (shape/key.rs): who calls one was given it, and the key isn't asked again.
-    keyed: RefCell<BTreeSet<TyId>>,
     /// Whether the maker of views was asked for (`Cx::late_view_maker`).
     views: bool,
     /// Why a pass that only learned of borrowed types was not kept (`VELT_LOWER_PROFILE`).
     pub not_kept: Option<String>,
     /// The functions lowered again (`VELT_LOWER_PROFILE`).
     pub again: usize,
+    /// The answers these got, each time the pass went over them, where what functions ask is
+    /// recorded (`Cx::check_again`).
+    pub answers: Vec<Boxing>,
 }
 
 impl Late {
@@ -80,13 +83,6 @@ impl Late {
     pub(super) fn note_identity(&self, dyn_ty: TyId, t: TyId) {
         if self.on {
             self.identities.borrow_mut().insert((dyn_ty, t));
-        }
-    }
-
-    /// A key of a shared body holds the answer about `t`.
-    pub(super) fn note_key(&self, t: TyId) {
-        if self.on {
-            self.keyed.borrow_mut().insert(t);
         }
     }
 
@@ -122,10 +118,18 @@ impl Cx<'_> {
         match no {
             No::Name(n) if n.starts_with('\u{1}') => self.boxing.any_call_keys.contains(n),
             No::Name(n) => self.any_called(n),
+            No::Only(n) => self.boxing.any_call_keys.contains(n),
             No::Shaped(t) => self.record_shaped(*t),
             // The next pass has them: how values are held stays.
             No::Interior(_) => false,
         }
+    }
+
+    /// Lowers `f` again for `work`, with the answers there are now.
+    fn lower_again(&mut self, f: FuncId, work: &Work) {
+        self.funcs[f.0 as usize] = None;
+        record::forget(f);
+        self.build_now(f, work);
     }
 
     /// Lowers the functions again that got a "no" which is a "yes" in `next`, what the pass
@@ -149,18 +153,21 @@ impl Cx<'_> {
                 }
             }
             self.late.on = true;
+            let tables = self.late_any_tables(&next);
             let slots = self.late_any_slots(&next);
             let asked = self.late.identities.take();
             let identities = self.late_identities(&asked, &next);
             self.late.identities.borrow_mut().extend(asked);
             let views = self.late_view_maker(&next);
-            if stale.is_empty() && !slots && !identities && !views {
+            if stale.is_empty() && !tables && !slots && !identities && !views {
                 break;
             }
             self.late.again += stale.len();
+            if record::recording() {
+                self.late.answers.push(self.boxing.clone());
+            }
             for (f, work) in stale {
-                self.funcs[f.0 as usize] = None;
-                self.build_now(f, &work);
+                self.lower_again(f, &work);
             }
             self.drain(true);
             self.build_iface_glues();
@@ -185,6 +192,32 @@ impl Cx<'_> {
             return false;
         };
         self.func(Work::Fn(maker, vec![]));
+        true
+    }
+
+    /// Asks for the `any` tables of the types whose table for an interface was made before `next`
+    /// says that a value of it reaches an `any` (`Cx::any_table_entry`). Were there any?
+    fn late_any_tables(&mut self, next: &Boxing) -> bool {
+        let known = &self.boxing.dyn_to_any;
+        let new: BTreeSet<DefId> = (next.dyn_to_any.all(record::between()).copied())
+            .filter(|i| !known.contains(i))
+            .collect();
+        if new.is_empty() {
+            return false;
+        }
+        self.boxing.dyn_to_any.clone_from(&next.dyn_to_any);
+        let mut tables: Vec<(StaticId, u32, TyId)> = (self.lay.vtables.iter())
+            .filter_map(|(key, table)| match key {
+                VtableKey::Impl(index, t) if new.contains(&self.hir.imp(*index).iface) => {
+                    Some((*table, *index, *t))
+                }
+                _ => None,
+            })
+            .collect();
+        tables.sort_by_key(|(table, ..)| table.0);
+        for (_, index, t) in tables {
+            self.any_table_entry(index, t);
+        }
         true
     }
 
@@ -235,20 +268,13 @@ impl Cx<'_> {
     /// else that is new.
     ///
     /// The set says only whether two references may be to one value (`Cx::unique_refs`): the marks of
-    /// params, a constant of std's array methods, and the key of a shared body. Not how a value is
-    /// held, so a function that didn't ask is the same with it.
+    /// params and a constant of std's array methods. Not how a value is held, so a function that
+    /// didn't ask is the same with it.
     pub(super) fn kept_but_interior(&mut self, next: &Boxing) -> Option<Boxing> {
         if !self.late.on || self.sketches() || !self.boxing.same_but_interior(next) {
             return None;
         }
         let new = self.boxing.new_interior(next);
-        if let Some(t) = (new.iter()).find(|t| self.late.keyed.borrow().contains(t)) {
-            self.late.not_kept = Some(format!(
-                "a shared body's key holds `{}`",
-                self.type_name(*t)
-            ));
-            return None;
-        }
         let asked =
             |noes: &[No]| (noes.iter()).any(|no| matches!(no, No::Interior(t) if new.contains(t)));
         let (stale, rest): (Vec<_>, Vec<_>) =
@@ -266,8 +292,7 @@ impl Cx<'_> {
         self.boxing.interior.clone_from(&next.interior);
         self.late.again += stale.len();
         for (f, work, _) in stale {
-            self.funcs[f.0 as usize] = None;
-            self.build_now(f, &work);
+            self.lower_again(f, &work);
         }
         self.drain(true);
         self.build_iface_glues();
