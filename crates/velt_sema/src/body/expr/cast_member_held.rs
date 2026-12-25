@@ -91,7 +91,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The panic of a value that is no `target`.
-    pub(super) fn not_a_member(&mut self, target: TyId, span: Span) -> hir::Expr {
+    fn not_a_member(&mut self, target: TyId, span: Span) -> hir::Expr {
         let name = self.cx.display(target);
         let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
         let msg = self.str_lit(&msg, span);
@@ -150,7 +150,7 @@ impl FnCx<'_, '_> {
 
     /// The classes a value held as `m` may be of: `m` itself and those that inherit from it, or
     /// those that implement the interface `m`. Not generic ones, whose arguments aren't known.
-    pub(super) fn classes_held(&mut self, m: TyId) -> Vec<TyId> {
+    fn classes_held(&mut self, m: TyId) -> Vec<TyId> {
         let (class, iface) = match *self.cx.ty.kind(m) {
             TyKind::Dyn(i, _) if self.cx.dynamic(m).is_none() => (None, Some(i)),
             _ => (self.cx.class_of(m).map(|c| c.0), None),
@@ -203,7 +203,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `all`, classes, but for those that inherit from another of them.
-    pub(super) fn top_classes(&mut self, all: Vec<TyId>) -> Vec<TyId> {
+    fn top_classes(&mut self, all: Vec<TyId>) -> Vec<TyId> {
         let classes: Vec<_> = (all.iter())
             .filter_map(|&h| self.cx.class_of(h).map(|c| c.0))
             .collect();

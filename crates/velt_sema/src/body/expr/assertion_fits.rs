@@ -10,16 +10,17 @@
 //! leave open: a value that is no `M` stops the program with a `TypeError`, as before. A member
 //! whose values can't be an `M` has no such arm, so the program has no code for one.
 //!
-//! An instance of a class asserted to an object type of fields it has (`class Both { n = 4 }` as
-//! `{ n: number }`) is a view only where the whole program allows one (`crate::view_refusal`),
-//! and a copy elsewhere: the arm tests that it got the one object, and stops the program as
-//! before where it did not. An object of another object type converts by itself, checked by
-//! `crate::object_copies`.
+//! An arm makes the asserted type one whose values may be views, which its reads test for: it is
+//! taken out again where the program never makes a value of its member (`crate::fits_made`).
+//!
+//! Left as they are, a `TypeError` where the value is held by the other member: an instance of a
+//! class kept as an object type (its fields are read, `cast_member_held.rs`), and an array behind
+//! an `Iterable` as an array type. Each would make a type of the whole program a view type, whose
+//! every read pays for it, in programs that were right without.
 
 use rustc_hash::FxHashMap;
 use velt_common::Span;
 
-use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode};
 
@@ -44,7 +45,8 @@ impl FnCx<'_, '_> {
         span: Span,
         seen: &mut Seen,
     ) -> Option<hir::Arm> {
-        if !self.may_fit(m, target, span, seen) {
+        let list = matches!(self.cx.ty.kind(m), TyKind::Dyn(..)) && self.is_list(target);
+        if list || !self.may_fit(m, target, span, seen) {
             return None;
         }
         let mode = match (self.cx.is_copy(m), consume) {
@@ -114,8 +116,12 @@ impl FnCx<'_, '_> {
         target: TyId,
         span: Span,
     ) -> Option<hir::Expr> {
+        // The name that tells the arm once the whole program is known (`crate::fits_made`).
+        if let H::Local(b, _) = value.kind {
+            self.f.locals[b.0 as usize].name = crate::fits_made::FITS.to_string();
+        }
         let errors = self.cx.diags.len();
-        let v = self.converted_value(value, target, span);
+        let v = self.converted_value(value, target);
         if self.cx.diags.len() > errors {
             self.cx.diags.truncate(errors);
             return None;
@@ -123,10 +129,7 @@ impl FnCx<'_, '_> {
         v
     }
 
-    fn converted_value(&mut self, value: hir::Expr, target: TyId, span: Span) -> Option<hir::Expr> {
-        if self.cx.is_object_type(target) {
-            return self.instance_as_object(value, target, span);
-        }
+    fn converted_value(&mut self, value: hir::Expr, target: TyId) -> Option<hir::Expr> {
         let Some(elem) = self.cx.iterable_elem(target) else {
             if self.record_args(target).is_some() {
                 self.cx.any_unknown_views |= self.record_of_dynamic(target);
@@ -140,104 +143,8 @@ impl FnCx<'_, '_> {
             let v = self.through_any(value, view).ok()?;
             return self.try_coerce(v, target).ok();
         }
-        let (init, held, any) = self.boxed_value(value, span)?;
-        let read = self.mk(H::Local(held, UseMode::Borrow), any, span);
-        let bool_ = self.cx.ty.bool_;
-        let cond = self.intrinsic(Intrinsic::AnyIsArray, vec![read], bool_, span);
-        let list = self.mk(H::Local(held, UseMode::Move), any, span);
-        let other = list.clone();
-        let list = self.coerce_dynamic(list, view, true).ok()?;
-        let then = self.try_coerce(list, target).ok()?;
-        let els = self.coerce_dynamic(other, target, true).ok()?;
-        let kind = H::If {
-            cond: Box::new(cond),
-            then: Box::new(then),
-            els: Box::new(els),
-        };
-        let picked = self.mk(kind, target, span);
-        let block = super::accessor_rmw::block(vec![init], Some(picked), span);
-        Some(self.mk(H::Block(block), target, span))
-    }
-
-    /// `const <held> = value as any`: the statement, the variable and its type.
-    fn boxed_value(
-        &mut self,
-        value: hir::Expr,
-        span: Span,
-    ) -> Option<(hir::Stmt, hir::LocalId, TyId)> {
-        let any = self.any_ty()?;
-        let value = self.share_if_place(value);
-        let boxed = self.try_coerce(value, any).ok()?;
-        let held = self.new_local("<held>", any, false, span, LocalKind::Temp);
-        let kind = hir::StmtKind::Let {
-            local: held,
-            init: Some(boxed),
-        };
-        Some((hir::Stmt { kind, span }, held, any))
-    }
-
-    /// `value`, held as a class or an interface, as the object type `target`: tested for each
-    /// class that has `target`'s fields, and that instance as `target`; one of another class
-    /// stops the program with the assertion's `TypeError`.
-    fn instance_as_object(
-        &mut self,
-        value: hir::Expr,
-        target: TyId,
-        span: Span,
-    ) -> Option<hir::Expr> {
-        let m = value.ty;
-        let fitting = self.fitting_classes(m, target);
-        let mut out = self.not_a_member(target, span);
-        for h in self.top_classes(fitting) {
-            let (class, _) = self.cx.class_of(h)?;
-            if h == m {
-                return self.instance_view(value, target, span);
-            }
-            let mut test = value.clone();
-            set_place_mode(&mut test, UseMode::Borrow);
-            let cond = self.class_test(test, class, span)?;
-            let held = self.share_if_place(value.clone());
-            let held = self.mk(H::Downcast(Box::new(held)), h, span);
-            let then = self.instance_view(held, target, span)?;
-            let kind = H::If {
-                cond: Box::new(cond),
-                then: Box::new(then),
-                els: Box::new(out),
-            };
-            out = self.mk(kind, target, span);
-        }
-        Some(out)
-    }
-
-    /// The instance `value` as the object type `target`: `{ const h = value as any; const o = h
-    /// as target; h === o ? o : <the assertion's TypeError> }`, so that a copy is never taken for
-    /// the object.
-    fn instance_view(&mut self, value: hir::Expr, target: TyId, span: Span) -> Option<hir::Expr> {
-        let (init, held, any) = self.boxed_value(value, span)?;
-        let read = self.mk(H::Local(held, UseMode::Borrow), any, span);
-        let read = self.share_if_place(read);
-        let view = self.coerce_dynamic(read, target, true).ok()?;
-        self.note_view_cast(&view);
-        let seen = self.new_local("<seen>", target, false, span, LocalKind::Temp);
-        let kind = hir::StmtKind::Let {
-            local: seen,
-            init: Some(view),
-        };
-        let lets = vec![init, hir::Stmt { kind, span }];
-        let one = self.mk(H::Local(held, UseMode::Borrow), any, span);
-        let other = self.mk(H::Local(seen, UseMode::Borrow), target, span);
-        let other = self.share_if_place(other);
-        let other = self.try_coerce(other, any).ok()?;
-        let bool_ = self.cx.ty.bool_;
-        let cond = self.intrinsic(Intrinsic::AnyStrictEq, vec![one, other], bool_, span);
-        let kind = H::If {
-            cond: Box::new(cond),
-            then: Box::new(self.mk(H::Local(seen, UseMode::Move), target, span)),
-            els: Box::new(self.not_a_member(target, span)),
-        };
-        let picked = self.mk(kind, target, span);
-        let block = super::accessor_rmw::block(lets, Some(picked), span);
-        Some(self.mk(H::Block(block), target, span))
+        // One that implements the asserted `Iterable` itself, an array of its elements included.
+        self.through_any(value, target).ok()
     }
 
     /// May a value of the union member `m` be a `target` as it stands (module docs)? `seen`: one
@@ -267,7 +174,7 @@ impl FnCx<'_, '_> {
     ) -> bool {
         let std = self.cx.scopes[self.module].is_std;
         let open = |s: &mut Self, t: TyId| {
-            (std || s.cx.is_object_type(target)) && s.cx.has_type_params(t)
+            std && s.cx.has_type_params(t)
                 || s.cx.ty.has_error(t)
                 || s.cx.dynamic(t).is_some()
                 || s.cx.holds_lock(t)
@@ -275,9 +182,6 @@ impl FnCx<'_, '_> {
         };
         if m == target || open(self, m) || open(self, target) {
             return false;
-        }
-        if self.cx.is_object_type(target) {
-            return !self.fitting_classes(m, target).is_empty();
         }
         // An interface value may be any type that implements the interface.
         if let TyKind::Dyn(iface, _) = *self.cx.ty.kind(m) {
@@ -378,32 +282,5 @@ impl FnCx<'_, '_> {
         self.cx.object_copies.rollback(mark);
         self.cx.diags.truncate(errors);
         comparable
-    }
-
-    /// The classes a value held as the class or interface `m` may be of that have every field of
-    /// the object type `target`, of the same type.
-    fn fitting_classes(&mut self, m: TyId, target: TyId) -> Vec<TyId> {
-        let Some(want) = self.object_members(target) else {
-            return vec![];
-        };
-        if want.iter().all(|w| w.2) {
-            return vec![];
-        }
-        let mut held = self.classes_held(m);
-        held.retain(|&h| {
-            let have = self.object_members(h).unwrap_or_default();
-            want.iter().all(
-                |(name, ty, optional)| match have.iter().find(|f| f.0 == *name) {
-                    None => *optional,
-                    Some((_, have, _)) => match (have, ty) {
-                        (Some(x), Some(y)) => {
-                            x == y || *optional && self.cx.ty.opt_payload(*y) == Some(*x)
-                        }
-                        _ => false,
-                    },
-                },
-            )
-        });
-        held
     }
 }
