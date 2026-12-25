@@ -272,6 +272,7 @@ impl FnCx<'_, '_> {
         let e = called.as_ref().unwrap_or(e);
         let hint = hint.or_else(|| self.cond_spread_hint(e));
         let h = self.expr(e, hint, Want::Borrow);
+        self.spread_base = None;
         let h = self.held_to_first(h);
         let h = self.partial_own(h);
         if !record_ok && self.record_args(h.ty).is_some() {
@@ -344,6 +345,7 @@ impl FnCx<'_, '_> {
             Some(ProxyRead::Entries(p)) => (Some(p), false, None),
             None => (None, false, None),
         };
+        self.spread_base = Some((base.clone(), None));
         let (fields, kind) = self
             .cx
             .adt(d)

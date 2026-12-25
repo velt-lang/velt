@@ -333,7 +333,7 @@ impl FnLower<'_, '_> {
             self.push_scope(ScopeKind::Block);
             hooks::extra_into(
                 self,
-                Construct::ExtraKeys,
+                Construct::SpreadRecord,
                 ty::Record::arg(record),
                 ty::ExtraKeys::arg(from),
                 ty::Array::<ty::Str>::arg(o),

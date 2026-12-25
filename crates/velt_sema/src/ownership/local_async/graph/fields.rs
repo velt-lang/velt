@@ -366,6 +366,23 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// Is `e` an object literal without a spread, or a constant made of one that [`Self::global`]
+    /// follows?
+    pub(super) fn literal(&self, e: &Expr) -> bool {
+        match &e.kind {
+            E::AdtLit { spread, .. } => spread.is_none(),
+            &E::Global(d) => {
+                let cx = self.cx;
+                (cx.global(d)).is_some_and(|g| !g.mutable && !cx.scopes[g.module].is_std)
+                    && initializer(cx, d).is_some_and(|i| match &i.kind {
+                        E::AdtLit { spread, .. } => spread.is_none(),
+                        _ => false,
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// The module constant or variable `d`, read by `e`.
     pub(super) fn global(&mut self, e: &Expr, d: DefId, to: To) {
         if types::is_dynamic(self.cx, e.ty) {
