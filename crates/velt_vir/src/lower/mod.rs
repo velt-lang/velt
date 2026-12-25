@@ -156,6 +156,7 @@ mod ctor_init;
 mod ctor_writes;
 mod cursor_locals;
 mod cx;
+mod cyclic;
 mod debug_vars;
 mod decorators;
 mod deferred_versions;

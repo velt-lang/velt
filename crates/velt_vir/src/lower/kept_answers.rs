@@ -110,7 +110,7 @@ pub(super) struct Asked {
     envs: Vec<((DefId, Vec<TyId>), Shape)>,
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
     cpu_checks: FxHashMap<DefId, Option<bool>>,
-    plain_returns: FxHashMap<DefId, bool>,
+    plain_returns: Vec<(DefId, bool)>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
     whole: Whole,
@@ -184,7 +184,7 @@ impl Cx<'_> {
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, v)| (*k, *v))
             .collect();
-        self.quiet.retain(|(d, _), _| !edited(*d));
+        self.quiet.retain(|(d, _)| !edited(*d));
         let lazy_returns: Vec<_> = (self.lazy_returns.iter())
             .filter(|(d, _)| edited(**d))
             .map(|(d, r)| (*d, *r))
@@ -208,7 +208,10 @@ impl Cx<'_> {
         // Asked of a closure before it is made (keep_pretest.rs): not known yet, as in a cold build.
         self.closure_parents.retain(|d, _| !edited(*d));
         let cpu_checks = std::mem::take(&mut self.cpu_checks.known);
-        let plain_returns = std::mem::take(&mut self.plain_returns);
+        let plain_returns = (self.plain_returns.iter())
+            .map(|(d, plain)| (*d, *plain))
+            .collect();
+        self.plain_returns = Default::default();
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
