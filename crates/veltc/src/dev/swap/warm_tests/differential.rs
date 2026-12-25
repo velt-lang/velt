@@ -70,14 +70,21 @@ impl Differential {
     /// when it fails, or keeps no check (a top-level `let` moved into `main` for a lock's callback
     /// starts the check over): every save of such a program is cold.
     pub(super) fn start(files: &[(&str, &str)]) -> Option<Differential> {
+        Differential::start_at(files, "main.velt")
+    }
+
+    /// [`Self::start`] of a program whose root is `root` among `files`.
+    pub(super) fn start_at(files: &[(&str, &str)], root: &str) -> Option<Differential> {
         let dir = tempfile::tempdir().expect("a temporary directory");
         write(dir.path(), files);
         // With a manifest, the program is a package, its dependencies directories beside it.
-        let packages = (files.iter().any(|(name, _)| *name == "package.velt"))
-            .then(|| vpm::local::graph(dir.path(), None).expect("the packages"));
+        let input = dir.path().join(root);
+        let package = input.with_file_name("");
+        let packages = (package.join("package.velt").is_file())
+            .then(|| vpm::local::graph(&package, None).expect("the packages"));
         let opts = BuildOptions {
             packages,
-            input: dir.path().join("main.velt"),
+            input,
             ..BuildOptions::default()
         };
         // A check in which a generator ran is not kept: the next build uses its code from the
