@@ -1,0 +1,1 @@
+_callback_method_jsx/jsx-runtime.velt:24:32: error: the value of property `draw` is a function not written in the literal, and it has the type of method `Row`, which may use `this`, so it is not supported yet

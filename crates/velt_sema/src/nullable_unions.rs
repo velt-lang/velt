@@ -12,7 +12,7 @@
 use rustc_hash::FxHashSet;
 
 use velt_syntax::ast::{self, ExprKind as E, ItemKind as I, TypeExprKind as K};
-use velt_syntax::visit::{walk_module, Visit};
+use velt_syntax::visit::Visit;
 
 /// Generic classes and interfaces of the standard library that need no import.
 const STD: [&str; 14] = [
@@ -56,16 +56,15 @@ pub(crate) fn keep_void<'a>(modules: impl Iterator<Item = &'a NullableUnions> + 
     (modules.clone()).any(|m| m.open || !m.applied.iter().all(known))
 }
 
-impl NullableUnions {
-    pub(crate) fn of(module: &ast::Module) -> NullableUnions {
-        let mut u = Unions::default();
-        walk_module(module, &mut u);
-        let mut found = u.found;
+impl Unions<'_> {
+    /// What the walked module writes.
+    pub(crate) fn found(self) -> NullableUnions {
+        let mut found = self.found;
         let param = |t: &ast::TypeExpr| {
             matches!(&t.kind, K::Named { path, args }
-            if path.len() == 1 && args.is_empty() && u.params.contains(path[0].name.as_str()))
+            if path.len() == 1 && args.is_empty() && self.params.contains(path[0].name.as_str()))
         };
-        for ms in u.nullable {
+        for ms in self.nullable {
             let values = (ms.iter())
                 .filter(|m| !matches!(m.kind, K::Null | K::Undefined | K::Void))
                 .count();
@@ -86,8 +85,9 @@ impl NullableUnions {
     }
 }
 
+/// The visitor of one module, driven by the one walk of `source_scans`.
 #[derive(Default)]
-struct Unions<'a> {
+pub(crate) struct Unions<'a> {
     params: FxHashSet<&'a str>,
     nullable: Vec<&'a [ast::TypeExpr]>,
     found: NullableUnions,
@@ -160,7 +160,9 @@ mod tests {
             .map(|s| {
                 let (module, diags) = velt_syntax::parse_file(velt_common::FileId(0), s);
                 assert!(diags.is_empty(), "{s}: {diags:?}");
-                NullableUnions::of(&module)
+                let mut unions = Unions::default();
+                velt_syntax::visit::walk_module(&module, &mut unions);
+                unions.found()
             })
             .collect();
         keep_void(modules.iter())

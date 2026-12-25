@@ -167,6 +167,7 @@ impl<'a> Parser<'a> {
     fn parse_super(&mut self) -> ExprKind {
         let span = self.cur_span();
         self.bump();
+        self.check_super(span);
         if !matches!(self.peek(), Tok::LParen | Tok::Dot | Tok::LBracket) {
             self.error(
                 "`super` must be followed by `(...)`, `.name` or `[key]`",
