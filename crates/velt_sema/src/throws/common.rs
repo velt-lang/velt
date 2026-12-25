@@ -4,8 +4,11 @@
 
 use std::sync::OnceLock;
 
+use rustc_hash::FxHashSet;
+
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::defs::{DeclaredThrows, ThrowSrc};
+use crate::hir::{DefId, TyId, TyKind};
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Common {
@@ -204,26 +207,98 @@ impl Ctx<'_> {
     }
 
     /// With `types`: `d` is called by C, which takes no error. What it may throw through values ends the
-    /// program there; what it certainly throws is reported by the caller of this.
-    pub(crate) fn called_by_c(&mut self, d: crate::hir::DefId, span: crate::Span) {
+    /// program there; what it certainly throws is reported ([`Self::clause_broken`]).
+    pub(crate) fn called_by_c(&mut self, d: DefId, span: crate::Span) {
         if common().types && self.fn_info(d).declared_throws.is_none() {
-            self.fn_info_mut(d).declared_throws = Some(crate::defs::DeclaredThrows {
+            self.fn_info_mut(d).declared_throws = Some(DeclaredThrows {
                 ty: None,
                 span,
                 from_body: false,
+                written: None,
+                by_c: true,
             });
         }
     }
 
-    /// With `sets`: what `d` throws beside what calls through values may (the common type).
-    pub(super) fn certain_error(&mut self, d: crate::hir::DefId) -> Option<TyId> {
+    /// With `sets`: what the body of `d` throws beside what calls through values may (the common
+    /// type): its own `throw`s and those of the functions it calls, up to their written clauses.
+    pub(super) fn certain_error(&mut self, d: DefId) -> Option<TyId> {
+        let srcs = self.fn_info(d).throw_srcs.clone();
+        self.certain_of(&srcs, &mut FxHashSet::from_iter([d]))
+    }
+
+    fn certain_of(&mut self, srcs: &[ThrowSrc], seen: &mut FxHashSet<DefId>) -> Option<TyId> {
         let common = self.common_error();
         let mut certain = None;
-        for s in self.fn_info(d).throw_srcs.clone() {
-            let t = super::infer::src_final(self, &s).filter(|&t| Some(t) != common);
+        for s in srcs {
+            let t = match s {
+                ThrowSrc::Direct(t, _) => Some(*t).filter(|t| Some(*t) != common),
+                ThrowSrc::Call(g, targs, _) => {
+                    let said = self.try_fn(*g).and_then(|f| f.declared_throws);
+                    let t = match said.filter(|t| !t.from_body) {
+                        Some(t) => t.written.or(t.ty).filter(|t| Some(*t) != common),
+                        None if self.try_fn(*g).is_some() && seen.insert(*g) => {
+                            let own = self.fn_info(*g).throw_srcs.clone();
+                            self.certain_of(&own, seen)
+                        }
+                        None => None,
+                    };
+                    // Its type arguments may be the common type.
+                    let t = t.map(|t| self.subst(t, targs));
+                    t.filter(|t| Some(*t) != common)
+                }
+                ThrowSrc::Defaults(c, args, at) if seen.insert(*c) => {
+                    let own = super::defaults_srcs(self, *c, args, *at);
+                    self.certain_of(&own, seen)
+                }
+                _ => None,
+            };
             certain = self.join_errors(certain, t);
         }
         certain
+    }
+
+    /// With `sets`: the function `d` generated for a declaration without `throws` throws what it
+    /// certainly does; an error of a call through a function value ends the program there.
+    pub(crate) fn keep_generated(&mut self, d: DefId) {
+        if common_sets() {
+            let certain = self.certain_error(d);
+            self.fn_info_mut(d).throws = certain;
+        }
+    }
+
+    /// With `types`: a function type says nothing of errors, so `throws never` written in one, which a
+    /// value of the type was checked against, is refused rather than ignored.
+    pub(super) fn no_never_type(&mut self, err: Option<TyId>, at: Option<crate::Span>) {
+        let (true, Some(e), Some(at)) = (common().types, err, at) else {
+            return;
+        };
+        if e == self.ty.never {
+            self.error(
+                velt_common::Diagnostic::error("a function type can't say `throws never`", at)
+                    .with_note("any function of these parameters and result may be stored in it, also one that throws: leave the clause out, and call the function in a `try` where nothing may leave"),
+            );
+        }
+    }
+
+    /// With `types`: the error that the body of `d`, which has the clause `decl`, throws and the
+    /// clause as written doesn't allow. A clause that says it throws nothing allows no call through
+    /// a function value that may throw (`throws` is all the errors `d` may throw).
+    pub(super) fn clause_broken(
+        &mut self,
+        d: DefId,
+        decl: DeclaredThrows,
+        throws: Option<TyId>,
+    ) -> Option<TyId> {
+        let allowed = decl.written.or(decl.ty);
+        let certain = self.certain_error(d);
+        if let Some(m) = self.error_outside(allowed, certain) {
+            return Some(m);
+        }
+        match allowed.is_none() && !decl.by_c {
+            true => self.error_outside(None, throws),
+            false => None,
+        }
     }
 
     /// With `types`: a written clause takes what calls through values throw too, the common type.

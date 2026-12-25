@@ -52,7 +52,12 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
             }
             let own = own_final(cx, d);
             let own = solved(cx, own);
-            match cx.error_outside(decl.ty, own) {
+            let outside = match super::common::common().types {
+                true if decl.from_body => None,
+                true => cx.clause_broken(d, decl, own),
+                false => cx.error_outside(decl.ty, own),
+            };
+            match outside {
                 Some(m) if decl.from_body => {
                     let srcs = cx.fn_info(d).throw_srcs.clone();
                     if !slots_found_late(cx, &srcs, &mut late.slots)
@@ -247,8 +252,10 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
     if kind == FnKind::Closure && cx.any_sort_found(span, m) {
         return;
     }
-    // The `any` calls through `any` add (`any_calls::any_call_report`).
-    if kind == FnKind::Closure {
+    // The `any` calls through `any` add (`any_calls::any_call_report`); with one error type the
+    // clause was checked against what is certain (`Ctx::clause_broken`).
+    if super::common::common().types {
+    } else if kind == FnKind::Closure {
         cx.note_clause_any(span, m, allowed);
     } else if cx.any_call_report(span, m, allowed) {
         return;
@@ -631,7 +638,7 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
         obs = cx.canon_error(plain_obs);
     }
     cx.note_catch(c, fin);
-    let ok = if c.exact {
+    let ok = if c.exact && !super::common::common().types {
         fin == obs
     } else {
         cx.error_outside(obs, fin).is_none()

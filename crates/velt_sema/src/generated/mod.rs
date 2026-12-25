@@ -610,6 +610,8 @@ fn check_throws(cx: &mut Ctx, bound: &bind::Bound) {
         if cx.fn_info(*g).declared_throws.is_some() {
             continue;
         }
+        // What it may throw through values leaves no generated function.
+        cx.keep_generated(*body);
         let Some(t) = cx.fn_info(*body).throws.filter(|t| !cx.ty.is_bottom(*t)) else {
             continue;
         };

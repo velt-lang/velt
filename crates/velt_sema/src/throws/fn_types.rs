@@ -426,6 +426,7 @@ impl Ctx<'_> {
         let ret_span = ret.span;
         let throws_clause = throws;
         let err = throws.map(|t| self.resolve_error(t, env));
+        self.no_never_type(err, throws.map(|t| t.span));
         // `Promise<T>` with a written `throws E`: the promise rejects with `E` and nothing else
         // (https://veltlang.com/docs/reference/async/ "Errors"), so `E` is what an argument's promise rejects with,
         // not one member of a union with the inferred rejections of a `Promise<T>` site.
