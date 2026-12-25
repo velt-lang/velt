@@ -240,8 +240,13 @@ export class Http1Request extends HttpRequest {
     return this.toCome && this.desk.close();
   }
 
+  /// The connection is done with it, and what it reads from now on is another request's.
+  end() {
+    this.answer = null;
+  }
+
   takeUnread(): u8[] {
-    return this.parser.take(this.parser.available());
+    return this.answer == null ? [] : this.parser.take(this.parser.available());
   }
 
   /// Whether the body did not arrive in time (answered 408).
