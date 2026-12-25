@@ -8,7 +8,9 @@
 
 use velt_vir::vir::{CAbi, CParam, CRet, ExternFn, Ty};
 
-use super::{Code, CodeData, CodeLines, CodeReloc, CodeUnwind, Placed, SharedStatic, Target};
+use super::{
+    Code, CodeData, CodeLines, CodeReloc, CodeUnwind, Hole, Placed, SharedStatic, Target, TypeName,
+};
 
 impl Code {
     /// Its bytes; `None` for one that uses something no native program has.
@@ -192,8 +194,9 @@ macro_rules! fields {
 fields!(CodeReloc { ; at, kind, addend, target });
 fields!(CodeData { bytes; align, relocs });
 fields!(SharedStatic { bytes; id, symbol, import, c_global, align });
-fields!(CodeLines { ; files, sequence, entry });
-fields!(Placed { bytes; address, files });
+fields!(CodeLines { ; files, sequence, entry, ranges, types });
+fields!(Placed { bytes; holes });
+fields!(TypeName { ; key, held });
 fields!(CAbi { ; params, ret, fixed });
 
 impl Item for Code {
@@ -284,6 +287,42 @@ impl Item for Target {
             6 => Target::Known(Item::get(from)?),
             _ => return None,
         })
+    }
+}
+
+impl Item for Hole {
+    fn put(&self, out: &mut Vec<u8>) -> Option<()> {
+        let (kind, n) = match self {
+            Hole::Address(n) => (0u8, n),
+            Hole::File(n) => (1, n),
+            Hole::Own(n) => (2, n),
+            Hole::Type(n) => (3, n),
+            Hole::Ranges(n) => (4, n),
+        };
+        kind.put(out)?;
+        n.put(out)
+    }
+    fn get(from: &mut &[u8]) -> Option<Hole> {
+        let (kind, n) = (u8::get(from)?, Item::get(from)?);
+        Some(match kind {
+            0 => Hole::Address(n),
+            1 => Hole::File(n),
+            2 => Hole::Own(n),
+            3 => Hole::Type(n),
+            4 => Hole::Ranges(n),
+            _ => return None,
+        })
+    }
+}
+
+/// As it is: a key is a hash.
+impl Item for u128 {
+    fn put(&self, out: &mut Vec<u8>) -> Option<()> {
+        out.extend(self.to_le_bytes());
+        Some(())
+    }
+    fn get(from: &mut &[u8]) -> Option<u128> {
+        Some(u128::from_le_bytes(take(from, 16)?.try_into().ok()?))
     }
 }
 

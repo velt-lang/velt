@@ -9,9 +9,9 @@ use cranelift_module::{FuncId, Module, ModuleReloc};
 use velt_vir::vir;
 
 use crate::cache::{compile_one, CodeCache};
-use crate::debug_info::FunctionLines;
+use crate::debug_info::{finished, frame_of, FunctionLines, Types};
 use crate::function::{translate_function, LibFunction, Target, Translation};
-use crate::kept::Code;
+use crate::kept::{Code, CodeLines};
 use crate::module::{Declarations, Naming};
 use crate::unwind::FunctionUnwind;
 use crate::CodegenResult;
@@ -71,7 +71,7 @@ pub(crate) struct Compiled {
     /// Its code came from the cache.
     pub hit: bool,
     pub unwind: Option<FunctionUnwind>,
-    pub lines: Option<FunctionLines>,
+    pub lines: Option<CodeLines>,
 }
 
 pub(crate) enum Outcome<'a> {
@@ -82,16 +82,29 @@ pub(crate) enum Outcome<'a> {
     Kept(&'a Code),
 }
 
+/// What the functions of a module are compiled with.
+#[derive(Clone, Copy)]
+pub(crate) struct Compiling<'a> {
+    pub program: &'a vir::Program,
+    pub decls: &'a Declarations,
+    pub cache: Option<&'a dyn CodeCache>,
+    pub types: &'a Types<'a>,
+}
+
 /// Translate and compile `func` (declared as `id`), on any thread.
 pub(crate) fn compile_function(
     target: &Target,
-    program: &vir::Program,
-    decls: &Declarations,
+    of: &Compiling<'_>,
     id: FuncId,
     func: &vir::Function,
     builder_ctx: &mut FunctionBuilderContext,
-    cache: Option<&dyn CodeCache>,
 ) -> CodegenResult<Outcome<'static>> {
+    let Compiling {
+        program,
+        decls,
+        cache,
+        types,
+    } = *of;
     let mut ctx = Context::new();
     ctx.func.signature = crate::abi::func_signature(decls.call_conv, program, func)?;
     ctx.func.name = UserFuncName::user(0, id.as_u32());
@@ -122,7 +135,8 @@ pub(crate) fn compile_function(
     };
     let lines = match program.files.is_empty() {
         true => None,
-        false => FunctionLines::new(id, func, &code, &srclocs),
+        false => FunctionLines::new(func, &code, &srclocs)
+            .map(|l| finished(&l, &program.files, types, frame_of(target.isa().triple()))),
     };
     let sites = match decls.unwinds {
         true => crate::eh::sites(&code, false),

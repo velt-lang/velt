@@ -78,6 +78,10 @@ pub(crate) fn take(
     compiled: &Compiled,
 ) -> Result<Code, String> {
     known_by_name(&func.symbol)?;
+    let mut types = compiled.lines.iter().flat_map(|l| &l.types);
+    if !types.all(|t| t.lasts()) {
+        return Err("a variable's type is this program's alone".into());
+    }
     let mut m = Making {
         names,
         declared,
@@ -91,8 +95,7 @@ pub(crate) fn take(
                 .transpose()?,
             sites: (compiled.sites.iter().map(|s| (s.ret_addr, s.pad))).collect(),
             pad_returns: compiled.seh_rets.clone(),
-            lines: (compiled.lines.as_ref())
-                .map(|l| crate::debug_info::kept::finished(l, &names.program.files)),
+            lines: compiled.lines.clone(),
             ..Code::default()
         },
         symbols: FxHashMap::default(),

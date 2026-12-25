@@ -39,10 +39,12 @@ impl Cx<'_> {
         // field of its own type) refers to this entry.
         let id = DebugTyId(d.types.len() as u32);
         d.types.push(DebugTy {
+            key: 0,
             name: String::new(),
             kind: DebugKind::Opaque(Ty::Unit),
         });
         d.memo.insert(t, id);
+        let key = crate::fingerprint::fingerprint(&self.type_key(t));
         // A type built from a placeholder (shape/): what shared code knows of it, its words,
         // named after its layout; the frame's `$types` names the concrete types.
         if self.mentions_ph(t) {
@@ -55,6 +57,7 @@ impl Cx<'_> {
                 v => format!("~{v}"),
             };
             self.debug_types().types[id.0 as usize] = DebugTy {
+                key,
                 name,
                 kind: DebugKind::Opaque(vt),
             };
@@ -62,7 +65,7 @@ impl Cx<'_> {
         }
         let name = self.debug_name(t);
         let kind = self.debug_kind(t);
-        self.debug_types().types[id.0 as usize] = DebugTy { name, kind };
+        self.debug_types().types[id.0 as usize] = DebugTy { key, name, kind };
         id
     }
 
