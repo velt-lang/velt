@@ -59,7 +59,16 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
     let in_linked = |m: usize| linked.get(m).copied().unwrap_or(true);
     let globals =
         crate::body::lazy_std::defs_of_modules(cx, crate::units::kind::GLOBAL, &in_linked);
+    let class_values = class_value_set(cx);
+    // One not read yet is as std's unit has it, whose summary says whether it is a slot.
+    let stored = |i: usize| {
+        let d = DefId(i as u32);
+        cx.info.is_decoded(i)
+            || cx.unit_sums.slots.binary_search(&d).is_ok()
+            || class_values.contains(&d)
+    };
     let lets: Vec<(usize, u32, DefId)> = (globals.into_iter())
+        .filter(|&i| stored(i))
         .map(|i| (i, &cx.info[i]))
         .filter_map(|(i, d)| match d {
             // `import.meta` exists before the module's code runs (at its first use's position).
@@ -77,7 +86,6 @@ pub(crate) fn order(cx: &mut Ctx) -> Vec<DefId> {
     if lets.is_empty() {
         return Vec::new();
     }
-    let class_values = class_value_set(cx);
     // The classes' values exist before any of their module's code runs (they read nothing,
     // `body::expr::ctor_values`, `ctor_objects`): at its start, also when the root file's
     // slots are initialized among its statements (`defer_root`), which go by these positions.
