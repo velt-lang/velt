@@ -257,10 +257,16 @@ export class Proxy {
     return viewGet(this.#target, key as string);
   }
 
+  // What an accessor the target has gets as `this`: of a view the object it views, which is the one
+  // there is in Node (only that one has the private fields its class declares).
+  #asReceiver(receiver: any): any {
+    return this.#view ? this.#target : receiver;
+  }
+
   #trapGet(key: any, receiver: any): any {
     const trap = this.#handler.get;
     if (trap == null) {
-      return Reflect.get(this.#target, key, receiver);
+      return Reflect.get(this.#target, key, this.#asReceiver(receiver));
     }
     if (typeof key === "string") {
       return trap(this.#target, key, receiver);
@@ -284,7 +290,7 @@ export class Proxy {
   #trapSet(key: any, value: any, receiver: any): boolean {
     const trap = this.#handler.set;
     if (trap == null) {
-      return Reflect.set(this.#target, key, value, receiver);
+      return Reflect.set(this.#target, key, value, this.#asReceiver(receiver));
     }
     if (stdUsed("frozenTarget")) {
       const done = trap(this.#target, proxyKey(key), value, receiver);
