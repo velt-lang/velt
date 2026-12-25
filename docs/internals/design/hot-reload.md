@@ -230,12 +230,15 @@ order, each with its message:
 | the module state's layout changed | `module state gained a slot` |
 | a signature changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
-| a key whose address was taken disappeared | `f was removed, but live values may still call it` |
-| closures were added or reordered while an existing one changed | `closures in f were added or reordered` |
+| a key whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
+| the number of closures in a function changed, and an existing one with it | `closures in f were added or reordered` |
 
 Otherwise the changed and new keys are compiled, plus every function that refers to a recompiled
 pinned function, plus every function reaching module state when its key changed (its layout did
 not: a changed layout restarts, see decision 2).
+
+Closures of a function that change places, as many as before, can't be told from an edit of each:
+they swap, and a value made before runs what has its closure's number now.
 
 **Supervisor and host** ([rt_abi_async.md §13](../contracts/rt_abi_async.md)): after `go`, the
 host keeps its build-report connection; on a change the supervisor sends `reload` there, the host
@@ -272,7 +275,7 @@ runtime keeps.
   mode, with a probe asserting that no connection is refused. Each case is a sequence of saves
   with the expected outcome: swaps that keep state (`shared_counter`'s count continues,
   `module_state_kept`; `moved_lines` adds lines above a running `main`), restarts with their reasons (`struct_field`, `signature_change`,
-  `closure_captures`, `counted_change`, `fn_identity_change`), a fix after a failed build, and
+  `closure_captures`, `closure_removed`, `counted_change`, `fn_identity_change`), a fix after a failed build, and
   `in_flight` (a slow request started before the swap answers from the old code while new
   requests get the new code).
 
