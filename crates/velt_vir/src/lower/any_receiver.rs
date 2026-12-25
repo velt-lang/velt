@@ -91,8 +91,8 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
-    /// `AnyAccessor(x, key, setter)`: with a `bool` result whether `key` of the object `x` holds may
-    /// name such an accessor, a symbol by its type having any; else the accessor of the string `key`
+    /// `AnyHasAccessor(x, key, setter)` (a `bool`): whether `key` of the object `x` holds may
+    /// name such an accessor, a symbol by its type having any. `AnyAccessor`: the accessor of the string `key`
     /// as a function (module docs), or `undefined`, owned.
     pub(super) fn any_accessor(
         &mut self,
