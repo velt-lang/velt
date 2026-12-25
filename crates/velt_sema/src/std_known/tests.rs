@@ -151,7 +151,7 @@ fn load(src: &str) -> programs::Loaded {
         .collect();
     let mut index = crate::SourceModule {
         path: super::make::PRELUDE.to_string(),
-        imports: prelude,
+        imports: prelude.into(),
         ..blank(l.sm.add("index.velt", String::new()))
     };
     index.is_std = true;

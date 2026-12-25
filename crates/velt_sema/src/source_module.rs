@@ -71,6 +71,12 @@ impl From<Vec<(String, String)>> for Imports {
     }
 }
 
+impl FromIterator<(String, String)> for Imports {
+    fn from_iter<I: IntoIterator<Item = (String, String)>>(imports: I) -> Imports {
+        Imports(Arc::new(imports.into_iter().collect()))
+    }
+}
+
 impl std::ops::Deref for Imports {
     type Target = Vec<(String, String)>;
     fn deref(&self) -> &Vec<(String, String)> {
