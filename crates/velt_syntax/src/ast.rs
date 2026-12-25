@@ -420,7 +420,7 @@ pub struct Stmt {
 
 #[derive(Clone, Debug)]
 pub enum StmtKind {
-    Var(VarDecl),
+    Var(Box<VarDecl>),
     Expr(Expr),
     Return(Option<Expr>),
     If {
@@ -439,15 +439,15 @@ pub enum StmtKind {
     /// C-style `for (init; cond; update) body`.
     For {
         init: Option<Box<Stmt>>,
-        cond: Option<Expr>,
-        update: Option<Expr>,
+        cond: Option<Box<Expr>>,
+        update: Option<Box<Expr>>,
         body: Block,
     },
     /// `for (const x of xs) body`, or `for await (const x of xs) body` (`is_await`).
     ForOf {
         kind: VarKind,
-        pattern: Pattern,
-        iter: Expr,
+        pattern: Box<Pattern>,
+        iter: Box<Expr>,
         body: Block,
         is_await: bool,
     },
@@ -467,7 +467,7 @@ pub enum StmtKind {
     },
     Try {
         body: Block,
-        catch: Option<(Option<Pattern>, Block)>,
+        catch: Option<(Option<Box<Pattern>>, Block)>,
         finally: Option<Block>,
     },
     /// `unsafe { … }`: a block whose code may call unsafe functions and do raw operations
@@ -672,7 +672,7 @@ pub enum ExprKind {
     },
     /// `new Foo<T>(args)`
     New {
-        class: TypeExpr,
+        class: Box<TypeExpr>,
         args: Vec<Expr>,
     },
     /// `obj.prop` / `obj?.prop`; also `obj[Symbol.dispose]` (`prop` named [`SYMBOL_DISPOSE`]).
@@ -694,9 +694,9 @@ pub enum ExprKind {
         /// `<T>(x: T) => x`: type parameters (empty for an ordinary arrow).
         type_params: Vec<GenericParam>,
         params: Vec<ArrowParam>,
-        ret: Option<TypeExpr>,
+        ret: Option<Box<TypeExpr>>,
         /// `(x: T): R throws E => ...` (only after a return type).
-        throws: Option<TypeExpr>,
+        throws: Option<Box<TypeExpr>>,
         body: ArrowBody,
         is_async: bool,
     },
@@ -715,7 +715,7 @@ pub enum ExprKind {
     Object(Vec<ObjectProp>),
     /// `Point { x: 1, y: 2 }` — explicitly named struct literal.
     StructLit {
-        name: TypeExpr,
+        name: Box<TypeExpr>,
         props: Vec<ObjectProp>,
     },
     /// `...expr` inside array literals / call args.
@@ -729,12 +729,12 @@ pub enum ExprKind {
     /// `expr as T`
     Cast {
         expr: Box<Expr>,
-        ty: TypeExpr,
+        ty: Box<TypeExpr>,
     },
     /// `expr instanceof C` (`C` a class type).
     InstanceOf {
         expr: Box<Expr>,
-        ty: TypeExpr,
+        ty: Box<TypeExpr>,
     },
     Paren(Box<Expr>),
     /// `a, b, …` (two or more): the comma operator. `(a, b)` is a `Paren` around it, not a tuple.

@@ -248,11 +248,14 @@ fn every_std_file_round_trips() {
     });
 }
 
-/// `Index` gained `more` (the keys after the first) without growing `ExprKind`, so `a[i]`
-/// costs what it did (#2179).
+/// A program is held as these through all of its check, and what the source generators write beside
+/// it: a variant with more in it goes behind a pointer (#7066).
 #[test]
-fn an_index_with_several_keys_does_not_grow_expressions() {
-    assert!(std::mem::size_of::<crate::ast::ExprKind>() <= 256);
+fn the_nodes_a_program_is_made_of_stay_small() {
+    use crate::ast::{Expr, Stmt, TypeExpr};
+    assert!(std::mem::size_of::<Expr>() <= 128);
+    assert!(std::mem::size_of::<TypeExpr>() <= 80);
+    assert!(std::mem::size_of::<Stmt>() <= 208);
 }
 
 /// One declaration encodes on its own and comes back the same, in the decoding file.
