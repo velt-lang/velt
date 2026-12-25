@@ -145,6 +145,7 @@ mod dce;
 mod dead_fills;
 mod dead_funcs;
 mod debug_kept;
+mod debug_plan;
 mod decided_tests;
 mod divisions;
 mod dropped_zeros;
@@ -188,6 +189,7 @@ pub use callgraph::used_externs;
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept,
 };
+pub use debug_plan::DebugPlan;
 /// The inliner's caller limit and small-callee size, which the LLVM backend's caps on LLVM's
 /// inlining mirror (`velt_codegen_llvm::inlining`, whose tests hold them equal).
 pub use inline::{CALLER_LIMIT as INLINE_CALLER_LIMIT, SMALL_COST as INLINE_SMALL_COST};
@@ -343,12 +345,8 @@ pub fn optimize_served(
 fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTimings, served: Served) {
     match level {
         OptLevel::None => {
-            let helpers = debug_inlined(&program.funcs);
-            if helpers.contains(&true) {
-                t.time("inline", || inline::run_helpers(program, &helpers));
-            }
-            let params = numrep::params::of(&program.funcs, &program.statics);
-            debug_passes(program, params, (0..program.funcs.len()).collect(), t);
+            let plan = DebugPlan::new(program, t);
+            plan.run_all(program, t);
         }
         OptLevel::Speed => {
             t.time("dead_funcs", || dead_funcs::run(program));
@@ -632,10 +630,10 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             });
             t.time("null_exits", || null_exits::run(program));
             t.time("shared_exits", || shared_exits::run(program));
+            t.time("heap_calls", || heap_calls::run(program, true));
         }
     }
     let speed = matches!(level, OptLevel::Speed);
-    t.time("heap_calls", || heap_calls::run(program, speed));
     // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
     t.time("inline_hints", || inline::hints::check(program, speed));
     t.time("dead_funcs", || dead_funcs::run(program));
