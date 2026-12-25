@@ -116,7 +116,9 @@ fn getters() {
     // The type of a getter without one is inferred from its body (sema).
     assert!(c.methods[0].decl.sig.ret.is_some());
     parse_ok("class C { get x() { return 1; } }");
-    assert!(errors("class C { static get x(): i64 { return 1; } }")[0].contains("`static`"));
+    let m = parse_ok("class C { static get x(): i64 { return 1; } }");
+    assert!(class(&m, 0).methods[0].is_getter && class(&m, 0).methods[0].is_static);
+    assert!(errors("class C { async get x(): i64 { return 1; } }")[0].contains("`async`"));
     let i = parse_ok("interface I { get area(): f64; }");
     let ItemKind::Interface(d) = &i.items[0].kind else {
         panic!("interface")
@@ -139,7 +141,20 @@ fn setters() {
     assert!(errors("class C { set x() {} }")[0].contains("exactly one parameter"));
     assert!(errors("class C { set x(a: i64, b: i64) {} }")[0].contains("exactly one parameter"));
     assert!(errors("class C { set x(a: i64): void {} }")[0].contains("return type"));
-    assert!(errors("class C { static set x(a: i64) {} }")[0].contains("`static`"));
+    let m = parse_ok("class C { static set x(a: i64) {} }");
+    assert!(class(&m, 0).methods[0].is_setter && class(&m, 0).methods[0].is_static);
+    // Without a type it is the getter's: the one it is written with, or its field's.
+    let m = parse_ok(
+        "class C { static f = 0; x = \"\"; static get a() { return C.f; } static set a(v) {} \
+         get b() { return this.x; } set b(v) {} set c(v) {} get c(): bool { return true; } }",
+    );
+    let c = class(&m, 0);
+    let ty = |i: usize| match &c.methods[i].decl.sig.params[0].ty.kind {
+        TypeExprKind::Named { path, .. } => path[0].name.clone(),
+        _ => panic!("a name"),
+    };
+    assert_eq!([ty(1), ty(3), ty(4)], ["number", "string", "bool"]);
+    assert!(errors("class C { set x(a) {} }")[0].contains("no getter `x`"));
     let i = parse_ok("interface I { set area(v: f64); }");
     let ItemKind::Interface(d) = &i.items[0].kind else {
         panic!("interface")

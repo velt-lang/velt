@@ -339,8 +339,7 @@ impl<'a> Parser<'a> {
 
     /// Accessor shapes: a getter takes no parameters or type parameters (its type may be
     /// inferred from its body, as for other methods); a setter takes exactly one parameter and
-    /// declares no return type. Neither is `static`
-    /// or `async`.
+    /// declares no return type. Neither is `async`.
     fn check_accessor(&mut self, sig: &FnSig, mods: &Modifiers) {
         let span = sig.name.span;
         if mods.is_getter && mods.is_setter {
@@ -361,8 +360,8 @@ impl<'a> Parser<'a> {
         if mods.is_setter && sig.ret.is_some() {
             self.error("a setter cannot have a return type", span);
         }
-        if mods.is_static || sig.is_async {
-            self.error(format!("a {what} cannot be `static` or `async`"), span);
+        if sig.is_async {
+            self.error(format!("a {what} cannot be `async`"), span);
         }
         if sig.is_generator {
             self.error(format!("a {what} cannot be a generator"), span);
