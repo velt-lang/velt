@@ -30,12 +30,10 @@ pub(crate) enum PreludeClass {
 pub(crate) struct PreludeClasses([std::cell::OnceCell<DefId>; 4]);
 
 /// The interfaces a generator may be declared to return (`Generator<T, E>` implements them).
-pub(crate) const SYNC_RESULTS: [&str; 4] =
-    ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
+pub const SYNC_RESULTS: [&str; 4] = ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
 
 /// Those of an async generator.
-pub(crate) const ASYNC_RESULTS: [&str; 3] =
-    ["AsyncIterator", "AsyncIterable", "AsyncIterableIterator"];
+pub const ASYNC_RESULTS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncIterableIterator"];
 
 /// How many levels of fields, elements and payloads the searches for a resource look through: a
 /// generic type that grows as it recurses (`class A<T> { next: A<T[]> }`) has no end.
