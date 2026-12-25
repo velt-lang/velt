@@ -6,7 +6,7 @@ use crate::throws::record_views::RecordViews;
 
 crate::units::codec::structs! {
     FnSites {
-        seeds, sites, seen, site_types, generic_sites, resolving, object_places, by_file, found, quiet, grew, sites_grew, indirect,
+        common_param, seeds, sites, seen, site_types, generic_sites, resolving, object_places, by_file, found, quiet, grew, sites_grew, indirect,
         indirect_sites,
         written, target, push, param_types, value_args, async_ret, promise_var_at, generator_ret,
         rejects, anon_written, alias_written, object_written, object_inside, async_args, closure_return, closure_rejects,
