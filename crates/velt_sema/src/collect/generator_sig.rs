@@ -43,15 +43,24 @@ pub(super) fn generator_sig(
     };
     let written = (written_error(sig) || args[1] != cx.ty.never).then_some(args[1]);
     let throws = match (throws, written) {
-        (Some(DeclaredThrows { ty, span, .. }), w) => Some(DeclaredThrows {
+        (
+            Some(DeclaredThrows {
+                ty, span, written, ..
+            }),
+            w,
+        ) => Some(DeclaredThrows {
             ty: open(cx, ty, w),
             span,
             from_body: false,
+            written,
+            by_c: false,
         }),
         (None, Some(e)) => Some(DeclaredThrows {
             ty: open(cx, None, Some(e)),
             span: sig.ret.as_ref().map_or(sig.name.span, |t| t.span),
             from_body: false,
+            written: None,
+            by_c: false,
         }),
         (None, None) => None,
     };
