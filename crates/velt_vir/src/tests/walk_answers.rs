@@ -5,7 +5,7 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::lower::WALK_ANSWERS;
+use crate::lower::{CYCLE_EDGES, WALK_ANSWERS};
 
 use super::std_src::check_src;
 
@@ -91,4 +91,41 @@ fn trace_glue_asks_about_each_type_once_per_pass() {
     assert_eq!(passes, more_passes);
     let (few, many) = (few.len(), many.len());
     assert!(many <= 5 * few, "{few} types walked for 10, {many} for 40");
+}
+
+/// `n` classes that each extend a base class at a type of their own, whose objects are on a cycle
+/// through the list of children: `n` instantiations of the base, each with the same classes below.
+fn components(n: usize) -> String {
+    let mut s = String::from(
+        "class Component<P> {\n  children: Component<P>[] = [];\n  props: P;\n  \
+         constructor(props: P) { this.props = props; }\n  size(): number { return 0; }\n}\n",
+    );
+    for i in 0..n {
+        s += &format!(
+            "interface P{i} {{ p{i}: number; }}\n\
+             class C{i} extends Component<P{i}> {{ override size(): number {{ return this.props.p{i}; }} }}\n\
+             function show{i}(): void {{\n  const c: Component<P{i}> = new C{i}({{ p{i}: {i} }});\n  \
+             c.children.push(c);\n  console.log(c.size());\n}}\nshow{i}();\n"
+        );
+    }
+    s
+}
+
+#[test]
+fn the_classes_below_a_generic_base_are_walked_once_for_all_its_types() {
+    let edges = |n: usize| {
+        let hir = check_src(&components(n));
+        CYCLE_EDGES.set([0; 2]);
+        let program = crate::lower(&hir);
+        if let Err(errs) = crate::verify(&program) {
+            panic!("verify failed:\n{}", errs.join("\n"));
+        }
+        CYCLE_EDGES.get()
+    };
+    let (few, many) = (edges(10), edges(40));
+    for (few, many) in few.into_iter().zip(many) {
+        assert!(few >= 10, "{few} edges for 10 classes");
+        // Four times the classes: at most about four times the work.
+        assert!(many <= 5 * few, "{few} edges for 10 classes, {many} for 40");
+    }
 }
