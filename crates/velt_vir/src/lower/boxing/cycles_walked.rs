@@ -62,12 +62,20 @@ impl Cx<'_> {
         (walked, boxes, any)
     }
 
-    /// Can the boxes of the object type `t` be tracked: no view, whose object is another, nor the
+    /// Can the boxes of the array or object type `t` be tracked: no view, whose object is another, nor the
     /// block behind a shaped record, nor one with a dispose, which the last release runs with the drop
     /// of the fields?
     fn trackable_box(&mut self, t: TyId) -> bool {
-        let TyKind::Adt(d, _) = self.kind(t) else {
-            return false;
+        let d = match self.kind(t) {
+            TyKind::Adt(d, _) => d,
+            // Not where the one `undefined` array may be a value of the type, whose count is no count.
+            TyKind::Array(_) => {
+                return self.boxed(t)
+                    && !self.array_view(t)
+                    && !self.undefined_arrays()
+                    && !self.weak_capable(t);
+            }
+            _ => return false,
         };
         matches!(self.hir.def(d), Def::Adt(a) if a.kind != AdtKind::Class)
             && self.boxed(t)

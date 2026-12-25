@@ -231,7 +231,10 @@ impl super::super::Cx<'_> {
     /// view's source? An object of another counted class is reported, and asked for itself.
     fn hides(&mut self, ty: TyId) -> bool {
         let mut seen = FxHashSet::default();
-        let mut work = self.adt_edge_tys(ty);
+        let mut work = match self.kind(ty) {
+            TyKind::Array(e) => vec![e],
+            _ => self.adt_edge_tys(ty),
+        };
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;

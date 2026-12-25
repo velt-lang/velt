@@ -67,7 +67,7 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) roots: FxHashSet<DefId>,
     /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
     pub(in crate::lower) walked: FxHashSet<DefId>,
-    /// Those of `tys` on such a cycle that are object types: their boxes are tracked as objects of
+    /// Those of `tys` on such a cycle that are array or object types: their boxes are tracked as objects of
     /// a class are (`Cx::cycle_box`).
     pub(in crate::lower) walked_boxes: FxHashSet<TyId>,
     /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
@@ -184,7 +184,7 @@ impl Cx<'_> {
                     (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
                 })
             }
-            TyKind::Adt(..) if self.boxed(ty) => {
+            TyKind::Adt(..) | TyKind::Array(_) if self.boxed(ty) => {
                 let t = self.ph_rep(ty);
                 crate::lower::record::answer("cycle_box", t, || {
                     (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked_boxes.contains(&t))
