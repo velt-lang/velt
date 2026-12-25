@@ -90,7 +90,8 @@ function settle(b: usize, state: u32): u64 {
   unsafe {
     addressAtomicStore<u32>(b + B_STATE, state, "release");
   }
-  return latchOf(b);
+  // (Which says so with 1 added, for a rejection: std/lang/hooks/sched_latch.velt `latchOpen`.)
+  return state === REJECTED ? latchOf(b) | 1 : latchOf(b);
 }
 
 /**

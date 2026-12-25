@@ -5,11 +5,13 @@
 // input rejects. An input the `all` runs itself (a call written in the literal, a stored promise
 // it adopted) rejects in the `all`'s own poll, so its reaction would be queued only now. One that
 // ran elsewhere (a promise something else reads too) may have rejected before: its reaction is
-// queued already and comes first, though the `all` finds it pending until then.
+// queued already and comes first, though the `all` finds it pending until then. So does a `new
+// Promise` that its `reject` settled before, called in the literal (sched_rejects.velt).
 
 import { addressLoad, fnAddress, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as nd from "./sched_node";
+import * as rj from "./sched_rejects";
 import * as aw from "./sched_node_await";
 import * as sh from "./sched_share";
 import * as al from "./sched_share_alias";
@@ -76,6 +78,10 @@ function rejected(f: usize, wraps: bool): bool {
   const fl = m.load32(n + nd.N_FLAGS);
   if ((fl & nd.FINISHED) !== 0) {
     return (fl & nd.PANICKED) === 0 && isErr(f + 16);
+  }
+  const e = t.here();
+  if (e !== 0 && rj.waitsToReject(m.ld(e + t.E_CURRENT), n)) {
+    return true;
   }
   const original = (fl & nd.STARTED) === 0 ? al.holder(n) : 0;
   if (original === 0 || m.ld(original) !== fnAddress(sh.holderPoll)) {

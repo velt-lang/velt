@@ -20,6 +20,7 @@ import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as lk from "./sched_lock";
 import * as nd from "./sched_node";
+import * as rj from "./sched_rejects";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
 
@@ -116,20 +117,24 @@ export function latchWait(l: u64, poll: usize, drop: usize): usize {
   return w;
 }
 
-/** Opens latch `l` (once): each waiter queued on the task being polled, or woken. */
+/**
+ * Opens latch `l` (once): each waiter queued on the task being polled, or woken. With 1 added to
+ * `l` (an address, so even) a promise's `reject` opens it (std/lang/promise/block.velt `settle`).
+ */
 export function latchOpen(l: u64): void {
   // With one thread at the executor (`LK_NONE`), a copy with the lock's tests folded away.
-  const a = l as usize;
+  const rejects = (l & 1) !== 0;
+  const a = (l & ~1) as usize;
   if (plain(a)) {
-    openAs(a, lk.LK_NONE);
+    openAs(a, lk.LK_NONE, rejects);
   } else {
-    openAs(a, lk.kind());
+    openAs(a, lk.kind(), rejects);
   }
 }
 
 /** `latchOpen` of latch `a`, an operation of kind `lkind` (sched_lock.velt). */
 @inline("always")
-function openAs(a: usize, lkind: u32): void {
+function openAs(a: usize, lkind: u32, rejects: bool): void {
   lock(a, lkind);
   if (m.ld(a + L_OPEN) !== 0) {
     unlock(a, lkind);
@@ -162,7 +167,11 @@ function openAs(a: usize, lkind: u32): void {
         if (own === 0 && k !== current && atRest(k)) {
           own = k;
         } else {
-          m.st(w + W_TICKET, micro.enqueue(current, k, true) as usize);
+          const ticket = micro.enqueue(current, k, true);
+          m.st(w + W_TICKET, ticket as usize);
+          if (rejects) {
+            rj.noteReject(w, ticket);
+          }
         }
       } else if (!shared) {
         m.wakeOwned(k);

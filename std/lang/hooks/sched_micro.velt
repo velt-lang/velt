@@ -167,6 +167,18 @@ export function forgetLast(task: usize): void {
   }
 }
 
+/** Is the entry `ticket` still in task `task`'s queue, its turn to come? */
+export function queued(task: usize, ticket: u64): bool {
+  const q = m.ld(task + t.T_MICRO);
+  const len = q === 0 ? 0 : m.ld(q + Q_LEN);
+  if (len === 0) {
+    return false;
+  }
+  const k = ticket as usize;
+  const first = m.ld(m.ld(q + Q_BUF) + 16 * m.ld(q + Q_HEAD) + 8) & ~(CREDIT as usize);
+  return k === first || (k > first && later(q, len, first, k) !== 0);
+}
+
 /**
  * Has task `task`'s queue reached `ticket`? If not, the entry resumes the waker `w` now (the
  * one polling: a clone is taken, the old reference given back).

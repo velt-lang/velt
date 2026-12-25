@@ -58,7 +58,7 @@ import * as workers from "./sched_workers";
 export const N_HEAD: usize = 128;
 export const N_REFS: usize = 8;
 export const N_FLAGS: usize = 16;
-const N_BYTES: usize = 20;
+export const N_BYTES: usize = 20;
 export const N_POLL: usize = 24;
 export const N_RESULT_DROP: usize = 40;
 export const N_TASK: usize = 48;

@@ -1,0 +1,57 @@
+// velt/lang/hooks (internal): the waits of `new Promise`s that a `reject` just queued a turn for,
+// asked by an `await Promise.all([a, b])` compiled in place where another input rejects before that
+// turn has come (sched_all_order.velt, #6463).
+//
+// Such an input is a promise the `all` polls itself (lazy, or adopted), waiting on its latch (sched_latch.velt): it
+// rejected when `reject` was called, as in Node, but takes the reason in only at its turn, and until
+// then nothing in it says so. So the opening of a latch by a `reject` notes the wait it queued, with
+// its ticket, and the input is one of those if its state holds that wait and the ticket's turn is
+// still to come. The last two are kept: a turn follows its `reject` within the same microtasks, so
+// more are rarely open at once, and one not found settles the `all` by the input that rejected last,
+// as before.
+//
+// Nothing here is read through: an address is compared with the words of the input's state, so a
+// wait that is gone by now is no harm.
+
+import { noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as micro from "./sched_micro";
+import * as nd from "./sched_node";
+
+/** The last wait queued by a `reject` on this thread, its ticket, and the one before it. */
+const WAIT = new ThreadLocal<usize>(0);
+const TICKET = new ThreadLocal<u64>(0);
+const WAIT_BEFORE = new ThreadLocal<usize>(0);
+const TICKET_BEFORE = new ThreadLocal<u64>(0);
+
+/** Wait `w` was queued as the entry `ticket`, by a `reject`. */
+@noInline
+export function noteReject(w: usize, ticket: u64): void {
+  WAIT_BEFORE.set(WAIT.get());
+  TICKET_BEFORE.set(TICKET.get());
+  WAIT.set(w);
+  TICKET.set(ticket);
+}
+
+/** Does unfinished promise `n`, polled by task `task`, wait for its turn after a `reject`? */
+@noInline
+export function waitsToReject(task: usize, n: usize): bool {
+  return (
+    holds(n, WAIT.get(), task, TICKET.get()) ||
+    holds(n, WAIT_BEFORE.get(), task, TICKET_BEFORE.get())
+  );
+}
+
+/** Does the state of `n` hold wait `w`, whose entry `ticket` is still in `task`'s queue? */
+function holds(n: usize, w: usize, task: usize, ticket: u64): bool {
+  if (w === 0 || !micro.queued(task, ticket)) {
+    return false;
+  }
+  const end = n + (m.ld32(n + nd.N_BYTES) as usize);
+  for (let at = n + nd.N_HEAD + 16; at + 8 <= end; at += 8) {
+    if (m.ld(at) === w) {
+      return true;
+    }
+  }
+  return false;
+}
