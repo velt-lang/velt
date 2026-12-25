@@ -175,6 +175,17 @@ pub(crate) fn take_from_unit(cx: &mut Ctx, d: DefId) -> bool {
         let facts = std::mem::take(&mut cx.entry_facts);
         crate::body::lazy_std::note_new_facts(cx, &facts);
         cx.entry_facts = facts;
+    } else if object_of(cx, d, kind) == prebuilt::EXECUTOR {
+        // Lowering may call the others then, as where a program declares one (`hook_stubs`).
+        if cx.executor_hooks.is_empty() {
+            cx.executor_hooks = (prebuilt::of_object(prebuilt::EXECUTOR, false, false))
+                .filter(|(_, h)| h.lowered)
+                .filter_map(|(_, h)| cx.prelude_fn(&h.qualified()))
+                .collect();
+        }
+        let hooks = std::mem::take(&mut cx.executor_hooks);
+        crate::body::lazy_std::mark_hooks(cx, &hooks);
+        cx.executor_hooks = hooks;
     }
     true
 }

@@ -465,7 +465,16 @@ fn a_build_from_std_s_unit_calls_the_objects() {
         .output()
         .unwrap();
     assert!(made.status.success(), "{}", text(&made.stderr));
-    for src in [TASKS, SIGNAL, SERVER, CAUGHT, FAILS] {
+    #[cfg(unix)]
+    std::fs::write(dir.join("package.velt"), C_PACKAGE).unwrap();
+    // The executor reached by a hook alone, and by another once the program has async code.
+    #[cfg(unix)]
+    let calls_c = format!(
+        "{CALLBACK}\nasync function main() {{\n  onThread();\n  console.log(calls);\n}}\n"
+    );
+    #[cfg(not(unix))]
+    let calls_c = String::from(TASKS);
+    for src in [TASKS, SIGNAL, SERVER, CAUGHT, FAILS, &calls_c] {
         let (without, whole) = velt(dir, src, &[], &[("VELT_UNITS", "off")]);
         let say = ("VELT_UNITS_SAY", "1");
         let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "auto")]);
