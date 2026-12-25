@@ -169,6 +169,8 @@ pub(crate) struct Assumed {
     /// One of them adds a field to its object (`Views::extended`), or a write that names an
     /// interface's object does (`extra_keys::named::grown`).
     pub(crate) view_extends: bool,
+    /// The writes a view tests as they are made (`Ctx::tested_writes`).
+    pub(crate) view_tests: Vec<String>,
     /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
     /// An object literal with getters or setters stands where data is expected
@@ -774,7 +776,7 @@ crate::units::codec::structs! {
     Assumed {
         frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
         strict_catches, no_fn_keeps,
-        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, no_views,
+        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, view_tests, no_views,
         no_fills, literal_views, deleted, record_refusals,
     }
 }

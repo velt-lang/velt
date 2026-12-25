@@ -11,6 +11,9 @@ use super::{DefId, TyId};
 #[derive(Clone, Debug, Default)]
 pub struct ObjectViews {
     pub pairs: Vec<(TyId, TyId)>,
+    /// The fields of those that the program writes a value to which the object's own field may not
+    /// hold: the write stops there, and its `TypeError` names the field and both types.
+    pub tested: Vec<(TyId, TyId, String)>,
     /// By the span of the value converted.
     pub casts: Vec<Span>,
     pub getters: Vec<DefId>,
