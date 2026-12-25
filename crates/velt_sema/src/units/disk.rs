@@ -15,13 +15,52 @@ use crate::{CheckOptions, SourceModule};
 
 /// Where std's unit for this check is kept: `None` when the driver gave no key or
 /// units are not kept (`super::at`). `found` is what the source scans found that std's stage reads.
-pub(crate) fn path(opts: CheckOptions, found: [bool; 5]) -> Option<PathBuf> {
+/// `modules` are the check's, after the source rewrites.
+pub(crate) fn path(
+    opts: CheckOptions,
+    found: [bool; 5],
+    modules: &[SourceModule],
+) -> Option<PathBuf> {
     let std_key = opts.std_key?;
     let mut h = rustc_hash::FxHasher::default();
     std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, found), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
-    super::at::path(&format!("{key:016x}.unit"))
+    let packages = packages_key(modules).map_or(String::new(), |k| format!("-{k:032x}"));
+    super::at::path(&format!("{key:016x}{packages}.unit"))
+}
+
+/// What the unit with the program's packages in it ([`super::at::packages`]) is kept under besides
+/// std's key: each module of them as the check reads it, with its place in its package, what its
+/// imports resolved to and where its state lives. The syntax is taken after the source rewrites
+/// and the program's `define`s, so what the program changes in a package's code changes the key.
+/// `None` for a check whose unit is std's alone.
+fn packages_key(modules: &[SourceModule]) -> Option<u128> {
+    use std::hash::{Hash, Hasher};
+    if !super::at::packages() {
+        return None;
+    }
+    let mut packages: Vec<&SourceModule> = (modules.iter())
+        .filter(|m| !m.is_std && super::at::in_first(m))
+        .collect();
+    if packages.is_empty() {
+        return None;
+    }
+    packages.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut halves = [0u8, 1].map(|half| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        h.write_u8(half);
+        h
+    });
+    for m in packages {
+        let code = velt_syntax::encode_module(&m.ast, m.file);
+        for h in &mut halves {
+            (&m.path, &m.package, &m.imports, &m.jsx_runtime).hash(h);
+            (m.worker_class as u8, code.as_slice()).hash(h);
+        }
+    }
+    let [a, b] = halves.map(|h| u128::from(h.finish()));
+    Some(a << 64 | b)
 }
 
 /// Can the program change what std's stage makes of std's modules? Then its check neither loads
