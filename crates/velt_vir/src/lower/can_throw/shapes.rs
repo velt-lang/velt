@@ -3,7 +3,7 @@
 //! lowering's canonical type says so, and would not find the shape.
 
 use rustc_hash::FxHashMap;
-use velt_sema::hir::{DefId, TyId};
+use velt_sema::hir::{DefId, Mentions, TyId};
 
 use crate::lower::Cx;
 
@@ -29,6 +29,9 @@ impl Cx<'_> {
             // Of two definitions of one shape the first stands for both, whatever the order here.
             let first = |at: &mut DefId, d: DefId| *at = (*at).min(d);
             for (key, &d) in hir.anon_shapes().all() {
+                if key.iter().any(|f| self.is_open(f.1)) {
+                    continue;
+                }
                 let of = |cx: &mut Self, f: &(String, TyId, bool, bool)| {
                     (f.0.clone(), cx.canon(f.1), f.2, f.3)
                 };
@@ -38,6 +41,9 @@ impl Cx<'_> {
                 }
             }
             for (key, &d) in hir.union_shapes().all() {
+                if key.iter().any(|&t| self.is_open(t)) {
+                    continue;
+                }
                 let mut own: Vec<TyId> = key.iter().map(|&t| self.canon(t)).collect();
                 own.sort_unstable();
                 own.dedup();
@@ -58,6 +64,12 @@ impl Cx<'_> {
             self.unreduced.truncate(mark);
             self.anon = Default::default();
         }
+    }
+
+    /// Has `t` a type-level part sema left to evaluate (the third parameter of a generic method's
+    /// callback)? No value has it as it stands, and asking what it is would report it.
+    fn is_open(&self, t: TyId) -> bool {
+        self.types.may_mention(t, Mentions::OP)
     }
 
     /// Sema's anonymous def with exactly these (canonical) fields, if lowering sees one.

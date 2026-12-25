@@ -27,6 +27,7 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 /// entries (module docs).
 pub(super) const ENV_HEADER: u32 = 3;
 
+mod fn_root;
 pub(super) mod fn_wrappers;
 mod kept_copy;
 mod lent_adapter;
