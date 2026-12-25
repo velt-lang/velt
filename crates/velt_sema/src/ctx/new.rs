@@ -329,6 +329,7 @@ impl<'m> Ctx<'m> {
             std_missed: false,
             missing_hooks: vec![],
             write_refusals: false,
+            refusals_caught: false,
             added_props: false,
             added_hidden: vec![],
             kept_demand: None,

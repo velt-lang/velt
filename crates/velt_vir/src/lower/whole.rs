@@ -115,6 +115,7 @@ questions! {
         generator_throw: bool,
         nothing_slots: bool,
         any_calls_throw: bool,
+        refusals_caught: bool,
         proxy_field_errors: bool,
         any_generators: bool,
         any_generator_casts: bool,
