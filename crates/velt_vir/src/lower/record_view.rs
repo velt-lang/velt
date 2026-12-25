@@ -45,12 +45,11 @@ use super::any_member::{SLOT_GET, ST_OK};
 use super::any_proxy::ProxyKey;
 use super::any_try_set::{SLOT_TRY_SET, ST_FROZEN_FIELD};
 use super::boxing::Boxing;
-use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::record_view_own::literal_true;
-use super::{cint, unit, Cx, FnLower, Work};
-use crate::vir::{BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
+use super::{cint, unit, Cx, FnLower};
+use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// Whether the program has record views at all (its calls: `hook_calls.rs`).
 const VIEW_NEW: &str = velt_common::std_hook!(record_view_new);
@@ -263,20 +262,26 @@ impl FnLower<'_, '_> {
                         // The source's own write first: a field taking the value as it is.
                         let join = self.new_block();
                         let (slow, st) = self.view_try_own(&srcop, &kp, v.clone(), join);
-                        // The rest, out of line (`view_set_slow_body`).
+                        // The rest is std's.
                         self.switch_to(slow);
-                        if let Some(st) = &st {
-                            self.view_frozen_field(st, &kp, &v);
+                        let throws = self.throws_refusals();
+                        if let (Some(st), false) = (&st, throws) {
+                            self.view_frozen_field(st, &kp, &v, |_| {});
                             self.view_misfit(st, &v, |_| {});
                         }
                         let status = match st {
                             Some(st) => self.rvalue_temp(Ty::I32, Rvalue::Cast(st, Ty::I32)),
                             None => cint(-1, Ty::I32),
                         };
-                        let f = self.cx.func(Work::Glue(Glue::ViewSetSlow, rty));
-                        let key = self.addr(kp.clone());
-                        let args = vec![Operand::Copy(r.clone()), srcop.clone(), key, v, status];
-                        self.call(Callee::Func(f), args, None, false);
+                        let key = ty::Str::arg(self.addr(kp));
+                        let (v, st) = (ty::Any::moved(v), ty::I32::arg(status));
+                        match throws {
+                            true => hooks::record_view_set_rest_or_throw(self, src, key, v, st)
+                                .emit_thrown(self),
+                            false => {
+                                hooks::record_view_set_rest(self, src, key, v, st).emit_std(self)
+                            }
+                        };
                         self.goto(join);
                         self.switch_to(join);
                         unit()
@@ -285,7 +290,11 @@ impl FnLower<'_, '_> {
                     // stops the program there (std's `TypeError`, #4472).
                     _ => {
                         let key = ty::Str::shared(kp);
-                        hooks::record_view_delete_one(self, src, key).emit_std(self);
+                        match self.throws_refusals() {
+                            true => hooks::record_view_delete_one_or_throw(self, src, key)
+                                .emit_thrown(self),
+                            false => hooks::record_view_delete_one(self, src, key).emit_std(self),
+                        };
                         unit()
                     }
                 }
@@ -458,8 +467,15 @@ impl FnLower<'_, '_> {
 
     /// A view's write the source refused as a field of a frozen object (`ST_FROZEN_FIELD`,
     /// #2623): the `any` at `v` dropped, Node's `TypeError` thrown here (frozen_mark.rs
-    /// `frozen_key_fault`). Goes on in the block of any other status.
-    pub(super) fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand) {
+    /// `frozen_key_fault`), after `taken` dropped what else the write was given. Goes on in the
+    /// block of any other status.
+    pub(super) fn view_frozen_field(
+        &mut self,
+        st: &Operand,
+        kp: &Place,
+        v: &Operand,
+        taken: impl FnOnce(&mut Self),
+    ) {
         if self.cx.hir.freezable().is_empty() {
             return;
         }
@@ -472,6 +488,7 @@ impl FnLower<'_, '_> {
         let avt = self.cx.ty(any);
         let vp = proj(&self.operand_place(v.clone(), Ty::Ptr), Proj::Deref(avt));
         self.drop_glue(vp, any);
+        taken(self);
         let key = self.addr(kp.clone());
         self.frozen_key_fault(&key);
         self.switch_to(rest);
@@ -506,33 +523,15 @@ impl FnLower<'_, '_> {
         (slow, Some(st))
     }
 
-    /// `Glue::ViewSetSlow` for the view type `ty`: std's write (`recordViewTrySetOne`) of the
-    /// `any` at `v` under the key at `key` to the record `r` whose source is `src`, told what the
-    /// source's own write answered (`status`); where std says the source's member can't take it, the
-    /// view becomes the copy that took it (a key it has no room for stops the program in std).
-    pub(super) fn view_set_slow_body(&mut self, args: &[crate::vir::Local], ty: TyId) {
-        let &[r, src, key, v, status] = args else {
-            super::ice("the slow path of a view write with the wrong parameters")
+    /// Is this a function of std that throws the `TypeError` of a write or a `delete` a view's
+    /// source refuses (std/lang/hooks/any_record.velt `recordSetCaught`)? `Record`'s methods
+    /// throw nothing: the program stops there.
+    fn throws_refusals(&mut self) -> bool {
+        let Some(throws) = self.throws.filter(|_| !self.user_body) else {
+            return false;
         };
-        self.push_scope(super::ScopeKind::Block);
-        let rp = Place::local(r);
-        let str_ = self.cx.str_ty();
-        let kp = self.deref_param(key, str_);
-        let srcop = Operand::Copy(Place::local(src));
-        let (vop, st) = (
-            Operand::Copy(Place::local(v)),
-            Operand::Copy(Place::local(status)),
-        );
-        let res = self.view_try_set(&rp, ty, &srcop, &kp, vop, st);
-        let (copy, done) = (self.new_block(), self.new_block());
-        let failed = self.view_result_is(&res, 0);
-        self.branch(failed, copy, done);
-        self.switch_to(copy);
-        self.record_view_unview(&rp, ty, false);
-        self.goto(done);
-        self.switch_to(done);
-        self.scopes.pop();
-        self.terminate(crate::vir::Terminator::Return(unit()));
+        self.type_error_def()
+            .is_some_and(|(_, te)| self.takes_error(throws, te))
     }
 
     /// The source's own read (`AnyGet`, slot 5) of the key at `kp` through the view whose source
@@ -560,40 +559,6 @@ impl FnLower<'_, '_> {
         let ok = self.rvalue_temp(Ty::Bool, ok);
         self.branch(ok, done, slow);
         slow
-    }
-
-    /// `recordViewTrySetOne` of the value at `v` under the key at `kp` through the view of type
-    /// `rty` at `r` whose source is `src` (`status`: what the source's own write answered, or -1
-    /// where it wasn't tried): its result, at a place.
-    fn view_try_set(
-        &mut self,
-        r: &Place,
-        rty: TyId,
-        src: &Operand,
-        kp: &Place,
-        v: Operand,
-        status: Operand,
-    ) -> Place {
-        let key = ty::Str::arg(self.addr(kp.clone()));
-        let s = ty::RecordViewSource::arg(src.clone());
-        // The mirror (field 0) made first when the view has none yet.
-        let mirror = self.record_map_made(r, rty);
-        let mirror = ty::Map::arg(Operand::Copy(mirror));
-        let out = Place::local(self.temp(Ty::I32));
-        let status = ty::I32::arg(status);
-        let vt = self
-            .cx
-            .view_record_value(rty)
-            .unwrap_or_else(|| self.cx.any_ty());
-        hooks::record_view_try_set_one(self, [vt], s, mirror, key, ty::Any::moved(v), status)
-            .emit_end_to(self, out.clone());
-        out
-    }
-
-    /// Whether the result of `view_try_set` at `res` is `n`.
-    fn view_result_is(&mut self, res: &Place, n: i128) -> Operand {
-        let got = Operand::Copy(res.clone());
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, got, cint(n, Ty::I32)))
     }
 
     /// The key operand of a keyed `recordView*` intrinsic, at a place.

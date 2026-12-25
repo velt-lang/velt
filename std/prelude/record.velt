@@ -62,6 +62,7 @@ import {
   RECORD_EXTEND,
   RECORD_EXTEND_FROM,
   RECORD_EXTEND_MAYBE,
+  RECORD_EXTEND_SYMBOLS,
   RECORD_FROM_MAP,
   RECORD_GET,
   RECORD_HAS,
@@ -320,8 +321,8 @@ export class Record<K, V> {
   }
 
   /**
-   * `{ ...other }`: every entry of `other`, later entries replacing earlier ones, and its symbol
-   * keys, as in Node.
+   * `{ ...other }`: every entry of `other`, later entries replacing earlier ones (into a view, each
+   * goes to its source), then its symbol keys, as in Node.
    */
   [RECORD_EXTEND](other: Record<K, V>) {
     if (recordShapedIs(this)) {
@@ -348,23 +349,26 @@ export class Record<K, V> {
       // From a view, as in Node: its own keys, then each key's descriptor, value and write.
       recordCopyFromView(this, other);
     } else {
-      let copied = !recordViewIs(this) && other.entries == null;
-      if (!recordViewIs(this) && other.entries != null) {
+      let copied = !recordViewIs(this);
+      if (copied && other.entries != null) {
         this[RECORD_MAP]();
-        if (this.entries != null && other.entries != null) {
-          copied = mapCopyFrom(this.entries, other.entries);
-        }
+        copied =
+          this.entries != null && other.entries != null && mapCopyFrom(this.entries, other.entries);
       }
       if (copied) {
         // Into a record that never held a key: the same entries, order and array-index keys.
         this.unordered = this.unordered || other.unordered;
       } else {
-        // One by one (into a view, each to its source).
         for (const [k, v] of other[RECORD_ENTRIES]()) {
           this[RECORD_SET](k, v);
         }
       }
     }
+    this[RECORD_EXTEND_SYMBOLS](other);
+  }
+
+  /** The symbol-keyed entries of `other`, which `[RECORD_EXTEND]` copies last. */
+  [RECORD_EXTEND_SYMBOLS](other: Record<K, V>) {
     const t = other.symbols;
     if (t != null) {
       for (const [s, v] of t.entries()) {
@@ -435,30 +439,21 @@ export class Record<K, V> {
     if (recordShapedIs(this)) {
       return recordShapedKeyNames(this);
     }
-    if (this.entries == null) {
-      return [];
-    }
-    const names = mapKeyNames(this.entries);
+    const names: string[] = this.entries != null ? mapKeyNames(this.entries) : [];
     return this.unordered ? inOrder(names, this[RECORD_PERM]()) : names;
   }
 
   /** `Object.values(r)` (the compiler calls it). */
   [RECORD_VALUES](): V[] {
     recordViewSync(this);
-    if (this.entries == null) {
-      return [];
-    }
-    const values = mapValues(this.entries);
+    const values: V[] = this.entries != null ? mapValues(this.entries) : [];
     return this.unordered ? inOrder(values, this[RECORD_PERM]()) : values;
   }
 
   /** `Object.entries(r)` (the compiler calls it). */
   [RECORD_ENTRIES](): [K, V][] {
     recordViewSync(this);
-    if (this.entries == null) {
-      return [];
-    }
-    const entries = mapEntries(this.entries);
+    const entries: [K, V][] = this.entries != null ? mapEntries(this.entries) : [];
     return this.unordered ? inOrder(entries, this[RECORD_PERM]()) : entries;
   }
 }

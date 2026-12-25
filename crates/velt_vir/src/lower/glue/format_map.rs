@@ -126,23 +126,6 @@ impl FnLower<'_, '_> {
         (some, self.some_payload(&field, opt), map_ty)
     }
 
-    /// The map of the prelude `Record` at `obj` (of type `ty`), to write: the record's
-    /// `[RECORD_MAP]()` makes it first when there is none.
-    pub(in crate::lower) fn record_map_made(&mut self, obj: &Place, ty: TyId) -> Place {
-        let TyKind::Adt(d, targs) = self.cx.kind(ty) else {
-            crate::lower::ice("Record map of a non-ADT type")
-        };
-        let def = self.class_method(d, velt_common::std_key!(record_map));
-        let f = self.cx.func_for_direct(def, targs, self.mode);
-        self.call(
-            vir::Callee::Func(f),
-            vec![Operand::Copy(obj.clone())],
-            None,
-            false,
-        );
-        self.record_map(obj, ty).1
-    }
-
     /// Is the prelude `Record` at `obj` (of type `ty`) one `Object.create(null)` made (its map
     /// is marked; one with no map is not)? A Bool operand.
     pub(in crate::lower) fn record_null_proto(&mut self, obj: &Place, ty: TyId) -> Operand {

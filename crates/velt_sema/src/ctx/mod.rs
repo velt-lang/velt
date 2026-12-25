@@ -625,6 +625,8 @@ pub(crate) struct Ctx<'m> {
     pub symbol_keys: crate::symbols::KeyNames,
     /// The symbol constants that name members (`body/expr/spread_symbols.rs`), once asked for.
     pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
+    /// The types known to hold one an array has the fields of, or not (`view_refusal/lists.rs`).
+    pub(crate) list_view_holders: crate::object_copies::holders::Holders,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).
     pub matching_context: bool,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).
@@ -727,6 +729,9 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    /// The program's functions that may move elements (`body::element_movers`): found when first
+    /// asked.
+    pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.
     pub decorator_scopes: std::cell::RefCell<FxHashMap<usize, crate::decorators::Scopes>>,
