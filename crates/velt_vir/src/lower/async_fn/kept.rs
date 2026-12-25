@@ -133,8 +133,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// The promise `fut` (type `t`) that the call or closure `p` gave for `spawn`, maybe unstarted:
-    /// this task starts one that awaits what it runs (`awaits_here`), as `spawned_value` does. The new
-    /// task runs any other from its start.
+    /// this task starts one that awaits what it runs (`awaits_here`), as `spawned_value` does. The
+    /// new task runs any other from its start.
     pub(super) fn start_staying(&mut self, p: &hir::Expr, fut: &Operand, t: TyId) {
         if self.dead() {
             return;
