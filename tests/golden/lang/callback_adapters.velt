@@ -4,7 +4,7 @@
 //   doesn't change what was passed);
 // - an async named function or local as a `() => void` callback starts its promise;
 // - a sync arrow that returns a promise fits a promise member of a union of function types;
-// - a sync arrow for `(n) => T | Promise<T, E> throws E` that returns a promise;
+// - a sync arrow for `(n) => T | Promise<T> throws E` that returns a promise;
 // - an arrow typed by a member of a union of function types whose nested arrow uses its
 //   parameter, directly or through a local (the nested arrow's member is chosen again for
 //   each try of the outer one);

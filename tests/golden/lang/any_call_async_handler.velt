@@ -1,5 +1,5 @@
-// An `async` handler stored as a `() => Promise<void, Error> | void` rejects with what a function
-// called through `any` throws. Its promise names its errors, the handler type doesn't: the calls
+// An `async` handler stored as a `() => Promise<void> | void` rejects with what a function
+// called through `any` throws. No type names them: the calls
 // through `any` of the program keep their errors, and the `catch` around the handler has them.
 let refuse = false;
 

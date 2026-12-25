@@ -1,7 +1,7 @@
 // check: no leaks
-// A promise converts to a promise type whose error type allows every error it can reject with:
-// `Promise<T>` (never rejects) to `Promise<T, E>`, and `Promise<T, E1>` to `Promise<T, E1 | E2>`.
-// The converted promise starts when it is created and settles like the original.
+// A promise goes on as a `Promise<T>` whatever it can reject with: one that never rejects beside
+// one that does, in a variable, an array and a result.
+// The promise starts when it is created and settles like the original.
 import { channel, Channel } from "velt/sync";
 
 class Oops extends Error {}

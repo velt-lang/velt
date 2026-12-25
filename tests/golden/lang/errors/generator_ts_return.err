@@ -10,7 +10,5 @@ generator_ts_return.velt:30:45: error: the second type argument of `AsyncGenerat
 TypeScript allows this (`AsyncGenerator<T, TReturn>`, which takes the return type second); Velt doesn't because a finished `IteratorResult` carries no value and `next()` takes no argument, so `AsyncGenerator<T, E>` takes the error type `E` second; write `AsyncGenerator<f64>`, or `AsyncGenerator<f64, E>` with the error class `E` it throws
 generator_ts_return.velt:43:27: error: `void` is not an error type
 leave the error type out: `throws` and `Promise<T>` without one mean nothing is thrown
-generator_ts_return.velt:45:28: error: `void` is not an error type
-leave the error type out: `throws` and `Promise<T>` without one mean nothing is thrown
 generator_ts_return.velt:40:3: error: method `return` has a different signature than required by `Iterator`
 `return()` returns a finished result, as in TypeScript: declare it `return(): IteratorResult<i64>` and end it with `return { done: true };`

@@ -1,4 +1,4 @@
-// A rejected promise also kept, converted, in a `Set<Promise<unknown, Error>>` is one promise
+// A rejected promise also kept, converted, in a `Set<Promise<unknown>>` is one promise
 // (#1682): awaiting it handles its rejection, which is not reported again through the set.
 async function bad(): Promise<string> {
   throw new Error("boom");

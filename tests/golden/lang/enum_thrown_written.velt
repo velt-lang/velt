@@ -1,4 +1,4 @@
-// The same with the error types written (#5739): `throws Str | string`, `Promise<T, Str | string>`.
+// The same with the error types written (#5739): `throws Str | string`, `Promise<T> throws Str | string`.
 // check: no leaks
 enum Str {
   On = "on",

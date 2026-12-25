@@ -1,7 +1,7 @@
 // check: no leaks
 // A stream's `pull`, `start` or `cancel` whose promise is rejected from a `then` callback
 // errors the stream, as in Node, instead of ending the process (#3644): such a promise is a
-// `Promise<never, Error>`, which converts to the `Promise<void, unknown>` the callback types
+// `Promise<never>`, which converts to the `Promise<void>` the callback types
 // take, as TypeScript lets a `Promise<never>` stand for any promise. The Node twin is
 // streams_pull_rejected.mjs.
 class Box {

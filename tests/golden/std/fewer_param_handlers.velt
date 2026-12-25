@@ -14,7 +14,7 @@ async function handle(path: string, h: Handler): Promise<string> {
 }
 
 // Generic over what the handler throws, as a server's `serve` is.
-async function tried<E, F>(
+async function tried<F>(
   h: (req: Request, info: Info) => Response | Promise<Response> throws F,
 ): Promise<string> {
   try {
