@@ -470,9 +470,20 @@ impl FnCx<'_, '_> {
 }
 
 impl super::fn_types::FnSites {
-    /// The closure at `at` is checked (again): what an earlier check of it returned is gone.
-    pub(crate) fn forget_closure_returns(&mut self, at: Span) {
+    /// Closure `def` at `at` is checked (again): what an earlier check of it returned is gone, and
+    /// where that one wrote its result type.
+    pub(crate) fn forget_closure_returns(&mut self, def: DefId, at: Span) {
         self.closure_returns.remove(&at);
+        self.closure_rets.remove(&def);
+    }
+
+    /// The bodies whose places `inside` tells are checked again as new ones: what is known by the
+    /// places of their parameters, assertions and variables is gone.
+    pub(crate) fn forget_places(&mut self, inside: impl Fn(&Span) -> bool) {
+        self.context_params.retain(|s, _| !inside(s));
+        self.cast_sites.retain(|s, _| !inside(s));
+        self.let_sets.retain(|s, _| !inside(s));
+        self.closure_returns.retain(|s, _| !inside(s));
     }
 }
 

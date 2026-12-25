@@ -152,6 +152,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     cx.frozen_elems.retain(|s| !inside(s));
     cx.loop_roots.retain(|s, _| !inside(s));
     cx.late_consts.retain(|s| !inside(s));
+    cx.fn_sites.forget_places(inside);
     for (def, r) in &records {
         cx.literal_types.remove(def);
         cx.any_uses.remove(def);

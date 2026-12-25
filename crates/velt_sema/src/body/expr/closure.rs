@@ -247,7 +247,7 @@ impl FnCx<'_, '_> {
         frame.is_async = is_async;
         frame.return_site.ret_span = ret.filter(|_| !is_async).map(|t| t.span);
         frame.return_site.closure_at = Some(span);
-        self.cx.fn_sites.forget_closure_returns(span);
+        self.cx.fn_sites.forget_closure_returns(def, span);
         if let Some(at) = frame.return_site.ret_span {
             self.cx.fn_sites.closure_rets.insert(def, at);
         }
