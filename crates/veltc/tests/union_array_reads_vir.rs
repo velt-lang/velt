@@ -59,7 +59,7 @@ console.log(pick([1, 2], 1), pick(["a"], 0));
 /// program without `any`.
 #[test]
 fn rows_of_the_own_type_pushed_through_any_are_read_without_a_view() {
-    let sum = |row: &str| {
+    let views = |row: &str| {
         let vir = release_vir(&format!(
             r#"
 const g: i32[][] = [];
@@ -73,11 +73,11 @@ function sum(m: i32[][]): number {{
   for (let i = 0; i < m.length; i++) for (let j = 0; j < 3; j++) s += m[i][j];
   return s;
 }}
-console.log(sum(g), sum(g));
+console.log(sum(g));
 "#
         ));
-        function(&vir, "_V3sum").contains("array__view")
+        vir.contains("array__view")
     };
-    assert!(!sum("const r: i32[] = [i, 1, 2];"));
-    assert!(sum("const r: any = [1, 2, 3];"));
+    assert!(!views("const r: i32[] = [i, 1, 2];"));
+    assert!(views("const r: any = [1, 2, 3];"));
 }
