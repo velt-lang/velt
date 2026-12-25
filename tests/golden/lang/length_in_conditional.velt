@@ -41,7 +41,9 @@ function operators(o: Options, xs: number[], k: i64): string {
   const c: i64 = xs.length || -1;
   const d: i64 = xs.length && xs.length - 1;
   const e: i64 = ((o.list?.length ?? 0) || xs.length) + 1;
-  return [a, b, c, d, e].join();
+  const f: i64 = (xs.length - 1) || 1;
+  const g: usize = xs.length || 2;
+  return [a, b, c, d, e, f, g].join();
 }
 
 function take(n: i64): i64 {

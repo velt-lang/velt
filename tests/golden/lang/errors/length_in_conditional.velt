@@ -17,4 +17,17 @@ function arms(flag: bool, o: Options, xs: number[], n: number, k: i64): void {
   const l: i64 = flag ? kept : 0;
 }
 
+// The left side of `||`, `&&` and `??` is kept as a `number`, and a difference may be below 0: no
+// unsigned type takes it, also from an arm of a conditional.
+function differences(flag: bool, o: Options, xs: number[], at: usize): string {
+  const a: usize = (xs.length - 1) || 1;
+  const b: usize = (xs.length - 1) && 1;
+  const c: usize = (o.list !== undefined ? o.list.length - 1 : null) ?? 5;
+  const d: u64 = (flag ? xs.length : xs.length - 1) || 1;
+  const e: usize = ((xs.length - 1) || xs.length) || 1;
+  const f: usize = flag ? (xs.length - 1) || 1 : 0;
+  return `${at + ((xs.length - 1) || 1)}`;
+}
+
 arms(true, { round: true }, [1], 2, 3);
+differences(true, { round: true }, [1], 2);

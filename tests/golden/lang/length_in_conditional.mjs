@@ -32,7 +32,9 @@ function operators(o, xs, k) {
   const c = xs.length || -1;
   const d = xs.length && xs.length - 1;
   const e = ((o.list?.length ?? 0) || xs.length) + 1;
-  return [a, b, c, d, e].join();
+  const f = (xs.length - 1) || 1;
+  const g = xs.length || 2;
+  return [a, b, c, d, e, f, g].join();
 }
 function take(n) {
   return n;

@@ -14,8 +14,11 @@ use crate::hir::{self, ExprKind as H, LocalId, TyId};
 pub(crate) struct StdInts {
     /// The types of the standard library's integers in it; none in a number of literals alone.
     from: Vec<TyId>,
-    /// It may be a literal below 0.
+    /// It may be a literal below 0, or a variable of the compiler's that holds a difference.
     negative: bool,
+    /// It holds a difference (`xs.length - 1`): integer arithmetic where it is rebuilt, but a
+    /// variable holds the `number`, and one below 0 would convert to 0 in an unsigned type.
+    difference: bool,
 }
 
 impl StdInts {
@@ -26,6 +29,7 @@ impl StdInts {
             }
         }
         self.negative |= other.negative;
+        self.difference |= other.difference;
         self
     }
 }
@@ -58,7 +62,8 @@ impl FnCx<'_, '_> {
         if self.cx.ty.core(init.ty).unwrap_or(init.ty) != f64_ {
             return;
         }
-        if let Some(i) = self.present_std_ints(init) {
+        if let Some(mut i) = self.present_std_ints(init) {
+            i.negative |= i.difference;
             self.f.std_int_temps.insert(l, i);
         }
     }
@@ -66,8 +71,8 @@ impl FnCx<'_, '_> {
     /// What `h` is made of, a number that `std_int_as` takes; `None`: another value.
     fn std_ints(&self, h: &hir::Expr) -> Option<StdInts> {
         let literal = |negative| StdInts {
-            from: vec![],
             negative,
+            ..StdInts::default()
         };
         if h.ty == self.cx.ty.never {
             return Some(literal(false));
@@ -75,7 +80,7 @@ impl FnCx<'_, '_> {
         match &h.kind {
             H::Cast(x) if self.is_std_api_value(x) => Some(StdInts {
                 from: vec![x.ty],
-                negative: false,
+                ..StdInts::default()
             }),
             H::Lit(l) if whole(l) => Some(literal(false)),
             H::Unary {
@@ -86,10 +91,14 @@ impl FnCx<'_, '_> {
                 _ => None,
             },
             H::Binary {
-                op: hir::BinOp::Add | hir::BinOp::Sub | hir::BinOp::Mul,
+                op: op @ (hir::BinOp::Add | hir::BinOp::Sub | hir::BinOp::Mul),
                 lhs,
                 rhs,
-            } if h.ty == self.cx.ty.f64 => Some(self.std_ints(lhs)?.and(self.std_ints(rhs)?)),
+            } if h.ty == self.cx.ty.f64 => {
+                let mut i = self.std_ints(lhs)?.and(self.std_ints(rhs)?);
+                i.difference |= *op == hir::BinOp::Sub;
+                Some(i)
+            }
             H::If { then, els, .. } => Some(self.std_ints(then)?.and(self.std_ints(els)?)),
             H::Match { arms, .. } => (arms.iter()).try_fold(literal(false), |all, a| {
                 Some(all.and(self.std_ints(&a.body)?))
