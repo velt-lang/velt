@@ -1,6 +1,7 @@
 //! Making one file of a scope's many, and what is left out then.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::Path;
 
 use super::read::{Kept, VersionId};
@@ -49,34 +50,48 @@ pub(super) fn merge(dir: &Path, scope: &Key, limits: Limits) -> bool {
         let last = used.entry(id).or_default();
         *last = time.max(*last);
     }
-    // The first of each identity (from the newest file), the last used first.
-    let mut seen = HashSet::new();
-    let mut versions: Vec<(u32, VersionId)> = (kept.all())
+    // The last used first.
+    let mut versions: Vec<(u32, [u8; 16], VersionId)> = (kept.all())
         .filter_map(|v| {
             let (id, time) = kept.identity(v)?;
             let time = time.max(used.get(&id).copied().unwrap_or(0));
-            seen.insert(id).then_some((time, v))
+            Some((time, id, v))
         })
         .collect();
     versions.sort_by_key(|v| std::cmp::Reverse(v.0));
-    let codes = kept.codes(&versions.iter().map(|v| v.1).collect::<Vec<_>>());
+    // One version's code is in memory at a time: this is the end of a build, whose program still is.
+    // First each is checked, as the head, which has the checksums, comes before them.
     let mut writer = Writer::new();
     let mut of_function: HashMap<&[u8], usize> = HashMap::new();
     let mut left = limits.code;
-    for (i, (time, id)) in versions.iter().enumerate() {
-        let (Some(mut version), Some(code)) = (kept.version(*id), codes.get(i)) else {
+    let mut taken = vec![];
+    let mut seen = HashSet::new();
+    for (time, name, id) in versions {
+        // Another file's copy of one that is in already.
+        if seen.contains(&name) {
+            continue;
+        }
+        let (Some(version), Some((sum, code))) = (kept.version(id), kept.code_of(id)) else {
             continue;
         };
+        seen.insert(name);
         let count = of_function.entry(version.function).or_default();
         if *count == limits.per_function || code.len() as u64 > left {
             continue;
         }
         *count += 1;
         left -= code.len() as u64;
-        version.code = code;
-        writer.add_used(&version, *time);
+        if writer.add_known(&version, time, (sum, code.len())) {
+            taken.push(id);
+        }
     }
-    let Some(name) = writer.write_into(dir, scope) else {
+    let written = writer.write_with(dir, scope, |f| {
+        taken.iter().try_for_each(|&id| {
+            let code = kept.code_of(id).map(|(_, code)| code);
+            f.write_all(&code.ok_or(std::io::ErrorKind::InvalidData)?)
+        })
+    });
+    let Some(name) = written else {
         return false;
     };
     // Closed first: Windows removes no file that is open. One another build has open stays there,
