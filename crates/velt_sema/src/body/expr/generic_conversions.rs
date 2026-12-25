@@ -135,11 +135,11 @@ impl FnCx<'_, '_> {
             _ => held,
         };
         let opt = self.cx.ty.option_of(exp, hir::Nothing::Undefined);
-        let exact = self.intrinsic(hir::Intrinsic::AnyToExact, vec![read], opt, span);
+        let exact = self.intrinsic(hir::Intrinsic::AnyToExact, vec![read.clone()], opt, span);
         let b = self.new_local("<exact>", exp, false, span, crate::body::LocalKind::Bind);
         let rest = matches!(self.cx.ty.kind(exp), TyKind::FnPtr { rest: true, .. });
-        self.note_made_fn(exp);
-        let adapter = self.forwarding(held, exp, (n, rest), |s, arrow, exp| {
+        let rethrows = self.note_made_fn(exp);
+        let mut adapter = self.forwarding(held, exp, (n, rest), |s, arrow, exp| {
             let outer = std::mem::replace(&mut s.dyn_fn.forwarding, true);
             let c = s.closure(arrow, Some(exp), true);
             s.dyn_fn.forwarding = outer;
@@ -147,6 +147,9 @@ impl FnCx<'_, '_> {
         });
         if let Some(d) = super::dynamic_fn_throws::closure_def(&adapter) {
             self.cx.dynamic_fn_closures.insert(d);
+        }
+        if rethrows {
+            adapter = self.throwing_nothing_or(&read, (exp, n, rest), adapter);
         }
         let pat = |kind| hir::Pat {
             kind,

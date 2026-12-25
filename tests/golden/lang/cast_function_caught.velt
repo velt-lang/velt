@@ -29,3 +29,18 @@ if (isHandler(wrongArg)) {
     console.log("caught through the guard");
   }
 }
+
+// A function that is of the type is called as it is, and stays the one function.
+const twice = right as Handler;
+let sum = 0;
+try {
+  for (let i = 0; i < 1000; i++) {
+    sum += twice(i);
+  }
+} catch {
+  sum = -1;
+}
+console.log(sum);
+const listeners = new Set<Handler>([right as Handler]);
+console.log(twice === (right as Handler), listeners.has(right as Handler));
+console.log(listeners.delete(twice), listeners.size);

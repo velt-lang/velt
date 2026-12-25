@@ -67,6 +67,30 @@ impl FnCx<'_, '_> {
         value
     }
 
+    /// The `any` in `f` as the function type `exp` with `n` parameters, whose calls may throw the
+    /// `TypeError` of a conversion (`FnCx::rethrowing`): where it holds a function of these
+    /// parameters and this result that throws nothing, that function called as it is, for nothing
+    /// converts; else `other`.
+    pub(super) fn throwing_nothing_or(
+        &mut self,
+        f: &hir::Expr,
+        (exp, n, rest): (TyId, usize, bool),
+        other: hir::Expr,
+    ) -> hir::Expr {
+        let mut from = self.cx.ty.kind(exp).clone();
+        match &mut from {
+            TyKind::FnPtr { throws, .. } if *throws != self.cx.ty.never => {
+                *throws = self.cx.ty.never;
+            }
+            _ => return other,
+        }
+        let from = self.cx.ty.intern(from);
+        match self.called_same(from, (exp, n, rest), f.span) {
+            Some((b, call)) => self.same_fn_or(f, (from, b, call), exp, other),
+            None => other,
+        }
+    }
+
     /// A local for a function of type `from`, and the closure `(a, …) => f(a, …)` over it as an
     /// `exp`. `None` when what it gives doesn't convert (the promise of a type whose `throws`
     /// names other errors).

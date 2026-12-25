@@ -5,3 +5,6 @@ caught TypeError
 finally
 caught TypeError
 caught through the guard
+999000
+true true
+true 0

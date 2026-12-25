@@ -92,9 +92,9 @@ impl FnCx<'_, '_> {
 impl FnCx<'_, '_> {
     /// A value held as `any` is converted to function type `exp` here: does the closure calling it
     /// throw on what its call raises ([`Self::rethrowing`])?
-    pub(super) fn note_made_fn(&mut self, exp: TyId) {
+    pub(super) fn note_made_fn(&mut self, exp: TyId) -> bool {
         if self.cx.scopes[self.module].is_std {
-            return;
+            return false;
         }
         // Not `any_calls_now`, for which the program would be checked again wherever a function
         // held throws: only one that calls it in a `try` is.
@@ -104,6 +104,7 @@ impl FnCx<'_, '_> {
             made.push(exp);
         }
         self.dyn_fn.rethrows = throws;
+        throws
     }
 
     /// A function value of type `t` is called here: in a `try` with a `catch`, that takes the
