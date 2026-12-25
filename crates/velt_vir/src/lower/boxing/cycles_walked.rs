@@ -106,7 +106,11 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(ty) else {
             return true;
         };
-        let root = self.class_root(d);
+        self.collected_root(self.class_root(d))
+    }
+
+    /// [`Self::collected`] of the hierarchy whose root is `root`.
+    pub(in crate::lower) fn collected_root(&mut self, root: DefId) -> bool {
         crate::lower::record::answer("collected", root, |o| {
             if let Some(&known) = self.lay.collected.get(&root) {
                 return known;

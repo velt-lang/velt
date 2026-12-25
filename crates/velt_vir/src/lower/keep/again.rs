@@ -178,7 +178,12 @@ impl<'h> Cx<'h> {
             canon: |t| TyId => cx.canon(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
-            cycle_facts: |()| () => cx.cycle_facts;
+            collected: |d| DefId => cx.collected_root(d);
+            collections_run_code: |()| () => cx.collections_run_code();
+            never_made: |d| DefId => cx.never_made_def(d);
+            no_cause: |d| DefId => cx.no_cause(d);
+            returns_literals: |d| DefId => cx.returns_literals(d);
+            returns_plain: |d| DefId => cx.returns_plain_tuples(d);
             cycle_roots: |()| () => cx.lw().cycle_roots();
             has_cycle_roots: |()| () => cx.lw().has_cycle_roots();
             traces_any: |()| () => cx.traces_any();

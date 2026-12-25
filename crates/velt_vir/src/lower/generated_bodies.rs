@@ -12,7 +12,9 @@ impl Cx<'_> {
     /// `work` for an instance of a generated function built from its generated definition
     /// instead (`hir::Program::generated`; docs/internals/design/source-generators.md).
     pub(super) fn generated_instance(&mut self, mut work: Work) -> Work {
-        if self.hir.generated().is_empty() {
+        // Whether it has any at all is no question: an instance of a generated function asks for its
+        // own below, and nothing else depends on it.
+        if record::table(|o| self.hir.generated().all(o).next().is_none()) {
             return work;
         }
         if let Some((d, targs)) = work_target(&mut work) {

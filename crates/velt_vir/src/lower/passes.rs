@@ -173,8 +173,8 @@ pub(super) fn lower_program_kept<'h>(
         cx.may_sketch = facts_only && may_sketch;
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
         // that has it computes the set on every pass (`ClosedCycles`).
-        cx.cycle_facts =
-            opts.cycle_sites || (opts.debug_report && debug_counted()) || cx.collects_cycles();
+        cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
+        cx.cycle_facts = cx.report_sites || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.shapes.on = cx.shapes.wanted;

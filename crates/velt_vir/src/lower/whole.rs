@@ -429,12 +429,6 @@ impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
         v
     }
 
-    pub(super) fn is_empty(self) -> bool {
-        let yes = self.1.is_empty();
-        record::asked(self.0, || ().say(), || yes.say());
-        yes
-    }
-
     pub(super) fn all(self, _: Overview<'_>) -> std::collections::hash_map::Iter<'h, K, V> {
         self.1.iter()
     }
