@@ -746,7 +746,7 @@ pub(super) fn note_program_code(
         &w.conversions[conversions..],
         &w.into_any[into_any..],
     );
-    if !cx.lazy.record_hooks {
+    if !cx.lazy.record_hooks || !super::super::makes_record_views(cx) {
         super::super::record_conversions::note_user_conversions(
             cx,
             &w.types[types..],
