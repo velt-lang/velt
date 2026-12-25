@@ -104,6 +104,12 @@ fn sema_once(
             (finder.as_ref(), known.as_ref()),
         )
     });
+    if velt_sema::start_facts::wanted() {
+        velt_sema::start_facts::begin(&loaded.modules, &|f| {
+            let mut files = sess.sm.files();
+            files.find(|x| x.0 == f).map(|x| x.1.text().to_string())
+        });
+    }
     let hir = crate::generate::check(
         sess,
         &loaded.modules,

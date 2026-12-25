@@ -28,13 +28,20 @@ impl Ctx<'_> {
         let stays = |s: &FnTypeSeeds| {
             let here = |d: DefId, at: Span| self.def_spans.get(d.0 as usize) == Some(&at);
             s.hints.iter().all(|(d, h)| here(*d, h.0))
+                && s.slots.iter().all(|((d, _), h)| here(*d, h.0))
+                && s.types_named().all(|(d, at)| here(d, at))
         };
         if stays(&self.fn_sites.seeds) && stays(&self.fn_sites.found) {
             return;
         }
         let mut places = ByPlace::default();
         for i in from..self.info.len() {
-            if matches!(&self.info[i], DefInfo::Fn(f) if f.source.is_some()) {
+            let written = match &self.info[i] {
+                DefInfo::Fn(f) => f.source.is_some(),
+                DefInfo::Adt(_) | DefInfo::Iface(_) => true,
+                _ => false,
+            };
+            if written {
                 let d = DefId(i as u32);
                 let place = places.entry(self.def_spans[i]);
                 place.and_modify(|p| *p = None).or_insert(Some(d));
@@ -65,6 +72,36 @@ impl FnTypeSeeds {
         self.hints = (hints.into_iter())
             .filter_map(|(d, h)| Some((to(d, h.0)?, h)))
             .collect();
+        let slots = std::mem::take(&mut self.slots);
+        self.slots = (slots.into_iter())
+            .filter_map(|((d, i), h)| Some(((to(d, h.0)?, i), h)))
+            .collect();
+        // A type whose place is none's now stays as it is: `unport` refuses it.
+        for p in self.types_mut() {
+            p.each_def(&mut |d, at| *d = to(*d, at).unwrap_or(*d));
+        }
+    }
+
+    /// The sets of types in the seeds.
+    fn types_mut(&mut self) -> impl Iterator<Item = &mut Portable> {
+        let sets = (self.sites.values_mut())
+            .chain(self.hints.values_mut().map(|h| &mut h.1))
+            .chain(self.part_slots.values_mut())
+            .chain(self.slots.values_mut().map(|h| &mut h.1));
+        sets.flatten().chain(self.origins.members_mut())
+    }
+
+    /// The definitions their types name, each with the place it is declared at.
+    fn types_named(&self) -> impl Iterator<Item = (DefId, Span)> + '_ {
+        let sets = (self.sites.values())
+            .chain(self.hints.values().map(|h| &h.1))
+            .chain(self.part_slots.values())
+            .chain(self.slots.values().map(|h| &h.1));
+        sets.flatten().flat_map(|p| {
+            let mut out = vec![];
+            p.named(&mut out);
+            out
+        })
     }
 
     /// Name the program's definitions, which started at `program_from`, as starting at `from`.
@@ -78,12 +115,8 @@ impl FnTypeSeeds {
             Some(n) => DefId(from + n),
             None => d,
         };
-        let sets = (self.sites.values_mut())
-            .chain(self.hints.values_mut().map(|h| &mut h.1))
-            .chain(self.part_slots.values_mut())
-            .chain(self.slots.values_mut().map(|h| &mut h.1));
-        for p in sets.flatten().chain(self.origins.members_mut()) {
-            p.move_defs(&to);
+        for p in self.types_mut() {
+            p.each_def(&mut |d, _| *d = to(*d));
         }
         let hints = std::mem::take(&mut self.hints);
         self.hints = hints.into_iter().map(|(d, h)| (to(d), h)).collect();
@@ -95,17 +128,28 @@ impl FnTypeSeeds {
 }
 
 impl Portable {
-    /// Name each definition `d` in this type `to(d)`.
-    fn move_defs(&mut self, to: &impl Fn(DefId) -> DefId) {
+    /// Gives `f` each definition this type names, with the place it is declared at.
+    fn each_def(&mut self, f: &mut impl FnMut(&mut DefId, Span)) {
         match self {
             Portable::Leaf(_) => {}
-            Portable::Def(d, _, args) | Portable::Dyn(d, _, args) => {
-                *d = to(*d);
+            Portable::Def(d, at, args) | Portable::Dyn(d, at, args) => {
+                f(d, *at);
                 for a in args {
-                    a.move_defs(to);
+                    a.each_def(f);
                 }
             }
-            Portable::Array(e, _) | Portable::Option(e, _) => e.move_defs(to),
+            Portable::Array(e, _) | Portable::Option(e, _) => e.each_def(f),
+        }
+    }
+
+    fn named(&self, out: &mut Vec<(DefId, Span)>) {
+        match self {
+            Portable::Leaf(_) => {}
+            Portable::Def(d, at, args) | Portable::Dyn(d, at, args) => {
+                out.push((*d, *at));
+                args.iter().for_each(|a| a.named(out));
+            }
+            Portable::Array(e, _) | Portable::Option(e, _) => e.named(out),
         }
     }
 }

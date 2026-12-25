@@ -53,7 +53,7 @@ mod values;
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
-use velt_common::FileId;
+use velt_common::{FileId, Span};
 
 /// How deeply decoded values may nest (boxes and containers), whatever stack there is: far more
 /// than a checked program's. A chain of a thousand operands (`a + b + ...`) nests a thousand
@@ -259,6 +259,9 @@ pub(crate) struct Reader<'a> {
     /// Where tables decoded on demand read their entries from (`DefTable`'s codec; `None`:
     /// tables are decoded whole).
     pub(crate) src: Option<Rc<Src>>,
+    /// How the places of each file of the table moved since the value was written, if they did
+    /// ([`Reader::moving`]).
+    moved: Vec<Option<crate::start_facts::Moves>>,
 }
 
 /// The AST fragments of an encoding ([`Writer::finish`]), each decoded into an [`Arena`] when a
@@ -395,6 +398,28 @@ impl<'a> Reader<'a> {
             failed: false,
             frags: None,
             src: None,
+            moved: vec![],
+        }
+    }
+
+    /// Reads each place as where it is now (`crate::start_facts`).
+    pub(crate) fn moving(mut self, moved: Vec<Option<crate::start_facts::Moves>>) -> Self {
+        self.moved = moved;
+        self
+    }
+
+    /// The place `lo..hi` of the file read next, where it is now.
+    fn place(&mut self) -> Span {
+        let i = self.uint() as usize;
+        let (lo, len) = (self.u32(), self.u32());
+        let Some(&file) = self.files.get(i) else {
+            self.fail();
+            return Span::DUMMY;
+        };
+        let at = Span::new(file, lo, lo.wrapping_add(len));
+        match self.moved.get(i) {
+            Some(Some(m)) => m.of(at, file),
+            _ => at,
         }
     }
 

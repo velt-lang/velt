@@ -203,12 +203,7 @@ impl Codec for Span {
     fn dec(r: &mut Reader) -> Self {
         match r.byte() {
             0 => Span::DUMMY,
-            1 => {
-                let file = r.file();
-                let lo = r.u32();
-                let len = r.u32();
-                Span::new(file, lo, lo.wrapping_add(len))
-            }
+            1 => r.place(),
             _ => {
                 r.fail();
                 Span::DUMMY
