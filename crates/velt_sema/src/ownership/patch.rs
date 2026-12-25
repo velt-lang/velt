@@ -21,31 +21,18 @@ use super::infer::force_move;
 use crate::body::places::{frozen_root, is_place, set_place_mode};
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, PassMode, TyKind, UseMode,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, PassMode, TyKind, UseMode,
 };
 use crate::visit;
 
-/// Patch every call in `b`. `borrowed`: the body's borrowed function-typed params and captures
-/// (`fn_values::borrowed_fn_locals`). `awaits`: it is an `async` function's, so it may await a
-/// call. Returns whether a use mode changed; errors are reported
-/// once per span (`reported`).
-pub(super) fn patch_calls(
-    cx: &mut Ctx,
-    (b, awaits): (&mut Block, bool),
-    borrowed: &FxHashSet<LocalId>,
-    reported: &mut FxHashSet<Span>,
-) -> bool {
+/// Patch every call in `b`. Returns whether a use mode changed; errors are reported once per span
+/// (`reported`).
+pub(super) fn patch_calls(cx: &mut Ctx, b: &mut Block, reported: &mut FxHashSet<Span>) -> bool {
     let mut changed = false;
     let mut errors = vec![];
-    let awaited = match awaits {
-        true => awaited_calls(b),
-        false => FxHashSet::default(),
-    };
     // Only a program that reads a `shared` has values read out of one to check.
     let frozen = cx.frozen_reads;
     visit::exprs_mut(b, &mut |e: &mut Expr| {
-        let returns_promise = matches!(cx.ty.kind(e.ty), TyKind::Promise(..));
-        let span = e.span;
         let mut modified = 0u64;
         // The function called, and the index of its parameter the first argument fills.
         let mut shared_from = None;
@@ -63,14 +50,8 @@ pub(super) fn patch_calls(
                     }
                 }
                 if super::kept_fns::may_keep_args(cx, callee, args) {
-                    // A promise the call returns may run the callee after this frame is gone
-                    // (unless it is awaited right here): it may keep every argument.
-                    let keeps = match returns_promise && !awaited.contains(&span) {
-                        true => vec![true; args.len()],
-                        false => generic_params(cx, callee, args),
-                    };
                     let lent = super::kept_fns::lent_args(cx, callee);
-                    changed |= escape_literal_args(cx, args, &keeps, lent, borrowed);
+                    changed |= escape_literal_args(cx, args, lent);
                 }
                 let modes = call_modes(cx, callee, args);
                 if let Some(Target::Fn(d)) = call_target(cx, callee, args) {
@@ -207,70 +188,20 @@ pub(super) fn fixed_callee(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
 
 /// A closure literal passed directly to a callee with fixed modes captures by value and owns a
 /// heap environment: the callee may keep it (https://veltlang.com/docs/reference/functions/
-/// "Captures"). Not one that forwards a borrowed function (captures one of `borrowed`) to a
-/// parameter of function type, which the callee cannot keep: it stays in the caller's frame, as
-/// the callee's borrowed parameter. A
-/// parameter declared with a generic type (`keep(x: T)`, `keeps[k]`) may be kept when `T` is a
-/// function type, and so may a callee whose result is a promise that is not awaited at once (it
-/// may call the closure after this frame is gone): a forwarding closure passed there escapes too.
-/// It captures the forwarded function by value, which makes that parameter owned in turn. Not
-/// one lent to the callee (bit `k` of `lent`, `FnInfo::lent_fn_params`), which never keeps it.
-/// Returns whether a closure changed.
-fn escape_literal_args(
-    cx: &mut Ctx,
-    args: &[Expr],
-    keeps: &[bool],
-    lent: u64,
-    borrowed: &FxHashSet<LocalId>,
-) -> bool {
+/// "Captures"). So does one that forwards a borrowed function, which makes that parameter owned in
+/// turn (`super::kept_fns`). Not one lent to the callee (bit `k` of `lent`,
+/// `FnInfo::lent_fn_params`), which never keeps it. Returns whether a closure changed.
+fn escape_literal_args(cx: &mut Ctx, args: &[Expr], lent: u64) -> bool {
     let mut changed = false;
     for (k, a) in args.iter().enumerate() {
         if k < 64 && lent & (1 << k) != 0 {
             continue;
         }
         for def in super::fn_values::made_of(a) {
-            let forwards = match &cx.defs[def.0 as usize] {
-                Some(Def::Fn(c)) => c.captures.iter().any(|cap| borrowed.contains(&cap.outer)),
-                _ => false,
-            };
-            // A program that keeps borrowed function values lets no closure stay in a frame
-            // where a callee with fixed modes may keep it (`super::kept_fns`).
-            let kept = cx.kept_fns.on || keeps.get(k).copied().unwrap_or(false);
-            if !forwards || kept {
-                changed |= super::fn_values::escape_closure(cx, def);
-            }
+            changed |= super::fn_values::escape_closure(cx, def);
         }
     }
     changed
-}
-
-/// Spans of the calls in `b` that are awaited directly (`await f(...)`): their callee finishes
-/// before the caller's frame does.
-fn awaited_calls(b: &mut Block) -> FxHashSet<Span> {
-    let mut out = FxHashSet::default();
-    visit::exprs_mut(b, &mut |e: &mut Expr| {
-        if let E::Await(inner) = &e.kind {
-            if matches!(inner.kind, E::Call { .. }) {
-                out.insert(inner.span);
-            }
-        }
-    });
-    out
-}
-
-/// Per argument of a call with fixed modes (`this` first): is the callee's parameter declared
-/// with a type that is not a function type (a generic `T` instantiated with one), so that the
-/// callee may keep a function passed there?
-fn generic_params(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Vec<bool> {
-    let Some(Target::Iface(iface, slot)) = call_target(cx, callee, args) else {
-        return vec![];
-    };
-    let Some(m) = cx.iface(iface).and_then(|i| i.methods.get(slot as usize)) else {
-        return vec![];
-    };
-    std::iter::once(false)
-        .chain(m.params.iter().map(|p| !super::fn_values::is_fn(cx, p.ty)))
-        .collect()
 }
 
 /// Where a call's callee modes come from, when known statically.

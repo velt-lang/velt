@@ -5,9 +5,9 @@
 //!
 //! Two rules of ownership inference assume the worst of a function value passed with other
 //! arguments. The callback rule (`ownership::patch`) lends the other arguments mutably, since the
-//! callee might hand them to the function value, which might change them; and while a program
-//! keeps borrowed function values (`ownership::kept_fns`), a closure passed to a callee with
-//! fixed modes (a generated function) escapes, so it owns what it captures. `JSON.stringify`'s
+//! callee might hand them to the function value, which might change them; and a closure passed to a
+//! callee with fixed modes (a generated function) escapes (`ownership::kept_fns`), so it owns what it
+//! captures. `JSON.stringify`'s
 //! walk gives its replacer only views read back from the value's text and keeps it nowhere: with
 //! the rules, every walk took the value mutably and a replacer arrow had to own the variable it
 //! captured, so one that only reads the value being written was refused. [`apply`] records the

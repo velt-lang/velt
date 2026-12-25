@@ -39,14 +39,8 @@ pub(super) struct Worklist {
 }
 
 impl Worklist {
-    /// The bodies of `from` pending (`None`: all of `fns`) and every dispatch group, with the
-    /// read dependencies of every body in `fns`.
-    pub(super) fn new(
-        cx: &mut Ctx,
-        fns: &[DefId],
-        dispatch: &Dispatch,
-        from: Option<&FxHashSet<DefId>>,
-    ) -> Worklist {
+    /// Every body of `fns` and every dispatch group pending, with the bodies' read dependencies.
+    pub(super) fn new(cx: &mut Ctx, fns: &[DefId], dispatch: &Dispatch) -> Worklist {
         let reads: Vec<Vec<DefId>> = fns.iter().map(|&d| reads_of(cx, d)).collect();
         let order = callees_first(fns, &reads, dispatch);
         let at: FxHashMap<DefId, usize> = fns.iter().copied().zip(0..).collect();
@@ -63,9 +57,7 @@ impl Worklist {
             .collect();
         Worklist {
             reads_itself,
-            bodies: (0..order.len())
-                .filter(|&p| from.is_none_or(|from| from.contains(&order[p])))
-                .collect(),
+            bodies: (0..order.len()).collect(),
             joins: (0..dispatch.len()).collect(),
             changed_members: (0..dispatch.len()).map(|g| (g, None)).collect(),
             order,

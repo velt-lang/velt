@@ -76,6 +76,21 @@ fn std_s_object_literals_are_checked_where_they_are_live() {
     assert!(!iterated.contains(&next), "{iterated:?}");
 }
 
+/// What a function may be given does not depend on which of std's bodies are checked. A function
+/// value given on to one that may keep it is taken over (`ownership::kept_fns`), as in a program
+/// that std's promises are checked in; borrowed, it would meet the object beside it in the call.
+/// `velt check` checks no promise here.
+#[test]
+fn a_function_value_given_on_is_taken_over_without_a_promise_in_the_program() {
+    let l = common::programs::load_src(include_str!(
+        "../../../tests/golden/lang/kept_fn_passed_on.velt"
+    ));
+    let mut opts = velt_sema::CheckOptions::default();
+    opts.check_only = true;
+    let (_, d) = velt_sema::check_with(&l.modules, l.root, opts);
+    assert!(!d.iter().any(|d| d.is_error()), "{}", l.render(&d));
+}
+
 /// A field default is the program's code whichever class holds it: it converts `1`, a `number`.
 #[test]
 fn the_text_of_a_number_in_a_field_default_checks_the_float_printer() {
