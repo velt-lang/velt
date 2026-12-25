@@ -13,6 +13,11 @@ function Wrap(p: { id: string }): JSX.Element {
   return <Keys id={`wrapped ${id}`} {...rest} />;
 }
 
+/** For any type of value. */
+function Of<T>(p: { id: string; value: T }): JSX.Element {
+  return <u>{Object.keys(p).join()}</u>;
+}
+
 /** Only reads what it knows. */
 function Plain(p: { id: string }): JSX.Element {
   return <b>{p.id}</b>;
@@ -60,6 +65,8 @@ show(<Keys id="none" {...none} />);
 t.y.push(2);
 show(<Keys {...t} {...r} id="both" />);
 
+show(<Of value={1} {...t} />);
+show(<Of {...{ value: "text", more: 1, id: "of" }} />);
 // A source that may be missing.
 function maybe(yes: boolean): { kind?: string; more: string } | undefined {
   return yes ? { kind: "there", more: "a long text for the heap" } : undefined;

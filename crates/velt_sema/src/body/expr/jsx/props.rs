@@ -213,7 +213,7 @@ impl FnCx<'_, '_> {
             })
             .collect();
         let mut props = self.finish_struct(d, slots, values, None, el.span);
-        self.note_lost_props(props.ty, std::mem::take(&mut filled.lost));
+        self.note_lost_props([c.props, props.ty], std::mem::take(&mut filled.lost));
         if el.attrs.iter().any(is_spread) {
             filled.plan.sort_by_key(|(seq, _)| *seq);
             let plan: Vec<PlanItem> = filled.plan.into_iter().flat_map(|p| p.1).collect();

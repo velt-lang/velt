@@ -8,6 +8,10 @@ function Wrap(p) {
   return Keys({ id: `wrapped ${id}`, ...rest });
 }
 
+function Of(p) {
+  return `<u>${Object.keys(p).join()}</u>`;
+}
+
 function Plain(p) {
   return `<b>${p.id}</b>`;
 }
@@ -57,6 +61,8 @@ const none = {};
 show(Keys({ id: "none", ...none }));
 t.y.push(2);
 show(Keys({ ...t, ...r, id: "both" }));
+show(Of({ value: 1, ...t }));
+show(Of({ ...{ value: "text", more: 1, id: "of" } }));
 function maybe(yes) {
   return yes ? { kind: "there", more: "a long text for the heap" } : undefined;
 }
