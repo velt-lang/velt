@@ -544,4 +544,29 @@ mod tests {
         add(&notes, 0, slot(1));
         assert_eq!(notes.made_of(&[0, 1, 2], &[1], &[]), [0, 1, 2]);
     }
+
+    /// What a reload pays in a program of 30,000 functions: 1,500 values, each of which ran 100 of
+    /// them, asked for one changed function and for all of them.
+    /// `cargo test --release -p velt_codegen_cl -- --ignored --nocapture made_of_at_size`
+    #[test]
+    #[ignore = "a measurement"]
+    fn made_of_at_size() {
+        let (slots, functions) = (1500u32, 30_000u32);
+        let notes = notes(slots);
+        let names: Vec<String> = (0..functions).map(|f| format!("_V4main6f{f:05}")).collect();
+        for s in 0..slots {
+            for i in 0..100 {
+                add(&notes, s, function(&names[(s * 37 + i * 211) as usize % names.len()]));
+            }
+            add(&notes, s, ENDED);
+        }
+        let all: Vec<u32> = (0..slots).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        for ran in [&names[..1], &names[..]] {
+            let start = std::time::Instant::now();
+            let again = notes.made_of(&all, &[], ran).len();
+            let (n, took) = (ran.len(), start.elapsed());
+            println!("{n} changed functions: {again} values made again, {took:?}");
+        }
+    }
 }
