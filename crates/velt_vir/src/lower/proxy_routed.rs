@@ -157,7 +157,7 @@ impl FnLower<'_, '_> {
             return false;
         };
         // No trap's error: routed for the `TypeError` of a trap answering `false` alone.
-        if r.throws.is_some() && !self.trap_error_goes(r.throws) {
+        if r.throws.is_some() && !self.trap_error_goes(r.throws) && !self.refusal_goes() {
             return false;
         }
         let any = self.cx.any_ty();
@@ -270,6 +270,12 @@ impl FnLower<'_, '_> {
             span: value.span,
         };
         Some(self.proxy_assign(&place, recv, index, value))
+    }
+
+    /// With one error type for all, `[PROXY_SET]` throws where a write is refused too, so that it
+    /// throws says nothing of the program's traps: does the refusal reach a `catch` from here?
+    pub(super) fn refusal_goes(&mut self) -> bool {
+        self.cx.hir.types().one_error.is_some() && self.routes_refusal()
     }
 
     /// Can a trap's error of type `err` (`None`: none) leave from here: to the innermost `try`
