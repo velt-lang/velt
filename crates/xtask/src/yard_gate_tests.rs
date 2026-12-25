@@ -1,7 +1,8 @@
 //! bench/compile/scale/yard_gate.py, the pull request's yardstick check: a stage more than 3%
 //! over the base fails, more than 0.5% warns, the head over the nightly's budgets fails unless
-//! the change is accepted (`--accepted`), which never covers a growth past 3%. Checked on saved
-//! measurements, so neither velt nor valgrind runs.
+//! the change is accepted (`--accepted`), which never covers a growth past 3%. One more round of
+//! the check fails, and so does a tenth more memory. Checked on saved measurements, so neither velt
+//! nor valgrind runs.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -105,7 +106,7 @@ fn a_small_growth_warns_and_passes() {
     let t = text(&out);
     assert!(out.status.success(), "{t}");
     assert!(
-        t.contains("::warning title=yardstick::debug 10k instr:lower: +1.00% against the base"),
+        t.contains("::warning title=yardstick::debug 10k: instructions per line of the stage `lower` rose +1.00% against the base"),
         "{t}"
     );
     assert!(!t.contains("::error"), "{t}");
@@ -120,7 +121,7 @@ fn a_growth_past_three_percent_fails_and_no_acceptance_covers_it() {
         let t = text(&out);
         assert!(!out.status.success(), "accepted {accepted}: {t}");
         assert!(
-            t.contains("::error title=yardstick::debug 10k instr:lower: +4.00% against the base"),
+            t.contains("::error title=yardstick::debug 10k: instructions per line of the stage `lower` rose +4.00% against the base"),
             "{t}"
         );
     }
@@ -136,7 +137,9 @@ fn the_heads_budgets_fail_unless_accepted() {
     let t = text(&out);
     assert!(!out.status.success(), "{t}");
     assert!(
-        t.contains("::error title=yardstick::debug 10000 instr:lower"),
+        t.contains(
+            "::error title=yardstick::debug 10000: instructions per line of the stage `lower`"
+        ),
         "{t}"
     );
     let Some(out) = gate("budget-accepted", 102_000, 100, 98_000, true) else {
@@ -159,7 +162,7 @@ fn a_budget_main_is_over_already_only_warns() {
     assert!(!t.contains("::error"), "{t}");
     assert!(
         t.contains(
-            "::warning title=yardstick::debug 10000 instr:lower: 105100 over budget 100000 (+3%) \
+            "::warning title=yardstick::debug 10000: instructions per line of the stage `lower` 105100 over budget 100000 (+3%) \
              (main is over it too: the nightly's)"
         ),
         "{t}"
@@ -171,7 +174,7 @@ fn a_budget_main_is_over_already_only_warns() {
     let t = text(&out);
     assert!(!out.status.success(), "{t}");
     assert!(
-        t.contains("::error title=yardstick::debug 10k instr:lower: +3.81% against the base"),
+        t.contains("::error title=yardstick::debug 10k: instructions per line of the stage `lower` rose +3.81% against the base"),
         "{t}"
     );
 }
@@ -185,6 +188,80 @@ fn a_stage_under_one_percent_of_the_run_is_not_compared() {
     let t = text(&out);
     assert!(out.status.success(), "{t}");
     assert!(!t.contains("instr:tiny"), "{t}");
+}
+
+/// The gate on a check of the user interface of 24 components: `(instructions per line, rounds,
+/// peak MB, functions)` of the base and of the head, the head accepted.
+fn gate_ui(name: &str, base: (u64, u64, u64, u64), head: (u64, u64, u64, u64)) -> Option<Output> {
+    let python = python()?;
+    let dir = std::env::temp_dir().join(format!("xtask-yard-gate-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (side, (instr, rounds, peak, functions)) in [("base", base), ("head", head)] {
+        let saved = dir.join(side).join("ui-24").join("ui-check");
+        std::fs::create_dir_all(&saved).unwrap();
+        let all = instr * 5_000;
+        std::fs::write(
+            saved.join("result.json"),
+            format!(
+                r#"{{"mode": "ui-check", "size": 24, "lines": 5000, "stages": {{"sema": {all}}},
+                    "instructions": {all}, "rounds": {rounds}, "peak_mb": {peak},
+                    "functions": {functions}}}"#
+            ),
+        )
+        .unwrap();
+    }
+    let out = Command::new(python)
+        .arg("-I")
+        .arg(script())
+        .args(["--github", "--accepted", "--base"])
+        .arg(dir.join("base"))
+        .arg("--head")
+        .arg(dir.join("head"))
+        .arg("--budgets")
+        .arg(dir.join("none.tsv"))
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    Some(out)
+}
+
+/// The failure names which of them rose, and nothing else.
+#[test]
+fn one_more_round_or_a_tenth_more_memory_fails_and_says_which() {
+    let base = (100_000, 6, 400, 1_000);
+    let cases = [
+        ("ui-same", (100_000, 6, 430, 1_005), None),
+        ("ui-fewer", (90_000, 5, 300, 900), None),
+        (
+            "ui-rounds",
+            (100_000, 7, 400, 1_000),
+            Some("rounds of the check (`VELT_SEMA_TIMINGS=1` names each) rose from 6 to 7"),
+        ),
+        (
+            "ui-memory",
+            (100_000, 6, 450, 1_000),
+            Some("peak memory (MB) rose from 400 to 450"),
+        ),
+        // As accepted as a budget is: up to 3%.
+        ("ui-functions-accepted", (100_000, 6, 400, 1_020), None),
+        (
+            "ui-functions",
+            (100_000, 6, 400, 1_040),
+            Some("functions lowered rose from 1,000 to 1,040"),
+        ),
+    ];
+    for (name, head, want) in cases {
+        let Some(out) = gate_ui(name, base, head) else {
+            return;
+        };
+        let t = text(&out);
+        assert_eq!(out.status.success(), want.is_none(), "{name}: {t}");
+        let errors: Vec<&str> = t.lines().filter(|l| l.starts_with("::error")).collect();
+        let want: Vec<String> = (want.iter())
+            .map(|w| format!("::error title=yardstick::ui-check 24: {w}"))
+            .collect();
+        assert_eq!(errors, want, "{name}: {t}");
+    }
 }
 
 /// ci.yml runs the job on the plan's output and the `ci` job waits for it.
