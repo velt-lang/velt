@@ -23,9 +23,7 @@ use crate::body::consume::Synth;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::defs::DefInfo;
-use crate::hir::{
-    self, AdtKind, DefId, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode,
-};
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// Deeper than this, a type is not looked into (recursive types).
@@ -540,10 +538,13 @@ impl FnCx<'_, '_> {
         // A type parameter's list may be one of interface values, which its class writes.
         let iface = !own
             && self.cx.mentions_params(t)
-            && self.cx.info.iter().any(|d| match d {
-                DefInfo::Iface(i) => !self.cx.scopes[i.module].is_std,
-                _ => false,
-            });
+            && self
+                .cx
+                .defs_past_std_unit()
+                .any(|d| match &self.cx.info[d.0 as usize] {
+                    DefInfo::Iface(i) => !self.cx.scopes[i.module].is_std,
+                    _ => false,
+                });
         if own || iface {
             // Lowering puts the instance in an `any`, which the program may not use itself.
             self.cx.any_impl();
@@ -584,14 +585,8 @@ impl FnCx<'_, '_> {
     fn primitive_classes(&mut self) -> Vec<DefId> {
         let n = self.cx.info.len();
         if self.cx.to_primitive_classes.0 != n {
-            let found = (0..n as u32)
-                .map(DefId)
-                .filter(|&d| {
-                    self.cx.adt(d).is_some_and(|a| {
-                        a.kind == AdtKind::Class && a.methods.contains_key("[Symbol.toPrimitive]")
-                    })
-                })
-                .collect();
+            let of_std = Some(&self.cx.unit_sums.primitive_classes[..]);
+            let found = self.cx.classes_declaring("[Symbol.toPrimitive]", of_std);
             self.cx.to_primitive_classes = (n, found);
         }
         self.cx.to_primitive_classes.1.clone()

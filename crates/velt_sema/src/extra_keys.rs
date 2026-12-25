@@ -309,7 +309,10 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     }
     // The types that can keep keys, by the names of their fields.
     let mut alike: FxHashMap<Vec<String>, Vec<DefId>> = FxHashMap::default();
-    for d in (0..cx.info.len() as u32).map(DefId) {
+    // Of std's unit, those of the modules the program loads (reading another one decodes it).
+    crate::body::lazy_std::prepare_walk(cx);
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        let d = DefId(i as u32);
         if keeps(cx, d) {
             alike.entry(field_names(cx, d)).or_default().push(d);
         }

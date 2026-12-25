@@ -122,6 +122,15 @@ pub struct Summaries {
     /// definition order (the local-async check's subclass map, which the app's stage extends
     /// with its own classes).
     pub(crate) subclasses: rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
+    /// The classes of the unit that declare a `[Symbol.toPrimitive]`, and those that declare a
+    /// `valueOf()`, in definition order: the app's bodies ask for them with the program's own
+    /// (`Ctx::classes_declaring`).
+    pub(crate) primitive_classes: Vec<crate::hir::DefId>,
+    pub(crate) value_of_classes: Vec<crate::hir::DefId>,
+    /// The unit's definitions that convert an `any` to the options an error's `cause` is given in
+    /// (`names_cause`): none today, which a test checks. One of them counts for every program,
+    /// whether it has that code or not.
+    pub(crate) gives_options: Vec<crate::hir::DefId>,
     /// Each definition of the unit's kind ([`place`]) and module ([`NO_MODULE`] for an enum,
     /// which keeps none): the app's passes over every definition of a kind find the unit's in the
     /// modules the program loads without reading the others (`lazy_std::defs_of`; reading one
@@ -212,7 +221,7 @@ codec::structs! {
     Summaries {
         json_needs, state_facts, module_edges, senders, installers, shared_readers, proxy_bodies, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised,
-        converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
+        converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
         generated_fns, host_fns, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
@@ -366,6 +375,9 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.object_copies.trap_proxies = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
+    cx.unit_sums.primitive_classes = cx.classes_declaring("[Symbol.toPrimitive]", None);
+    cx.unit_sums.value_of_classes = cx.classes_declaring("valueOf", None);
+    cx.unit_sums.gives_options = crate::names_cause::giving_options(cx);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
     cx.unit_sums.slots = slots(cx);
     // Its declared functions and constants as `finalize::build_defs` makes them, which depends

@@ -266,3 +266,28 @@ fn std_s_unit_is_refused_damaged_decodes_deep_and_leaves_out_only_empty_state() 
         c.empty_differing.join("\n")
     );
 }
+
+/// No code of std's unit converts an `any` to the options an error's `cause` is given in: each
+/// that did would make every program built from the unit one that gives a `cause`
+/// (`Summaries::gives_options`), also where the program hasn't that code. Then list only what the
+/// program has.
+#[test]
+fn std_s_unit_gives_no_error_a_cause() {
+    let src =
+        "function main() { try { throw new Error(\"a\"); } catch (e) { console.log(String(e)); } }";
+    let (inspect, found) = inspect_once(|cx: &Ctx| {
+        (crate::names_cause::giving_options(cx).into_iter())
+            .map(|d| format!("{d:?}"))
+            .collect::<Vec<_>>()
+    });
+    let (program, diags) = check_by_units(
+        src,
+        Hook {
+            inspect: Some(inspect),
+        },
+    );
+    let program = program.unwrap_or_else(|| panic!("the program checks: {diags:?}"));
+    let of_std = found.lock().unwrap().take();
+    assert_eq!(of_std, Some(vec![]), "std's code that gives a cause");
+    assert!(!program.gives_cause, "a program that gives none");
+}

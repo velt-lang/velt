@@ -408,10 +408,14 @@ impl CopyFlow {
     /// Build the flow for the copies at `copies` (span and converted-to type, in
     /// `Copies::copies` order).
     pub(crate) fn new(cx: &mut Ctx, copies: &[(Span, TyId)]) -> CopyFlow {
+        // Of std's unit, only the code the program has (reading another definition decodes it): a
+        // call of a function not looked at counts as one that keeps its arguments.
+        crate::body::lazy_std::prepare_walk(cx);
+        let defs = crate::body::lazy_std::walked(cx, cx.defs.len());
         let mut params: FxHashMap<DefId, Vec<LocalId>> = FxHashMap::default();
         let mut captures: Vec<(DefId, LocalId, LocalId)> = vec![];
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
+        for &i in &defs {
+            if let Some(Def::Fn(f)) = &cx.defs[i] {
                 let d = DefId(i as u32);
                 params.insert(d, f.params.iter().map(|p| p.local).collect());
                 captures.extend(f.captures.iter().map(|c| (d, c.outer, c.inner)));
@@ -428,8 +432,8 @@ impl CopyFlow {
             proxy_readers: &proxy_readers,
             to: FxHashMap::default(),
         };
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
+        for &i in &defs {
+            if let Some(Def::Fn(f)) = &cx.defs[i] {
                 edges.f = DefId(i as u32);
                 visit::block(&f.body.block, &mut edges);
                 if let Some(v) = &f.body.block.value {
@@ -438,16 +442,16 @@ impl CopyFlow {
             }
         }
         // Methods may be called virtually or through an interface.
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
+        for &i in &defs {
+            if let Some(Def::Fn(f)) = &cx.defs[i] {
                 if f.self_ty.is_some() {
                     edges.called_anywhere(DefId(i as u32));
                 }
             }
         }
         edges.f = GLOBAL;
-        for i in cx.info.iter() {
-            if let crate::defs::DefInfo::Global(g) = i {
+        for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+            if let crate::defs::DefInfo::Global(g) = &cx.info[i] {
                 if let Some(e) = &g.init {
                     visit::expr(e, &mut edges);
                     edges.flow(e, Store::Heap);
@@ -457,8 +461,8 @@ impl CopyFlow {
         // A closure's captures are its enclosing function's variables: both ways. The
         // enclosing function is found from the closure expression.
         let mut outer: FxHashMap<DefId, DefId> = FxHashMap::default();
-        for (i, d) in cx.defs.iter().enumerate() {
-            if let Some(Def::Fn(f)) = d {
+        for &i in &defs {
+            if let Some(Def::Fn(f)) = &cx.defs[i] {
                 visit::exprs(&f.body.block, &mut |e: &Expr| {
                     if let E::Closure(c) = e.kind {
                         outer.insert(c, DefId(i as u32));

@@ -18,7 +18,7 @@
 
 use super::any_text::Hint;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, AdtKind, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Is `t` a class whose `valueOf()` gives a value that may be a primitive or an object, or
@@ -170,14 +170,8 @@ impl FnCx<'_, '_> {
     fn value_of_classes(&mut self) -> Vec<DefId> {
         let n = self.cx.info.len();
         if self.cx.value_of_classes.0 != n {
-            let found: Vec<DefId> = (0..n as u32)
-                .map(DefId)
-                .filter(|&d| {
-                    self.cx.adt(d).is_some_and(|a| {
-                        a.kind == AdtKind::Class && a.methods.contains_key("valueOf")
-                    })
-                })
-                .collect();
+            let of_std = Some(&self.cx.unit_sums.value_of_classes[..]);
+            let found = self.cx.classes_declaring("valueOf", of_std);
             self.cx.value_of_classes = (n, found);
         }
         self.cx.value_of_classes.1.clone()
