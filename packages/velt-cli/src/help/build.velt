@@ -229,7 +229,7 @@ export function testHelp(): CommandHelp {
     summary: "Run the tests (`export function test_*` in *.test.velt, .ts, .tsx)",
     usage: [
       "test [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] " +
-        "[--cpu <name>] [--locked] [--jobs <n>] [--watch] [--no-cache]",
+        "[--cpu <name>] [--locked] [--jobs <n>] [--watch] [--no-cache] [--no-fallback]",
       "test [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] " +
         "[--cpu <name>] [--locked] --no-run [--json]",
       "test (--workspace | -p <glob>... | --affected [<base>]) [--fail-fast] [<test options>]",
@@ -239,7 +239,9 @@ export function testHelp(): CommandHelp {
       "*.test.velt (or .test.ts, .test.tsx) file is a test. Prints `ok <name>` / `FAILED " +
       "<name>` and exits with 1 if any test failed. A file whose program didn't change since " +
       "its tests passed, and reaches nothing outside itself (files, network, clock, " +
-      "environment, random numbers), isn't run again: its report is printed as `(cached)`.",
+      "environment, random numbers), isn't run again: its report is printed as `(cached)`. The " +
+      "files are built as one program; when they don't compile as one, a warning says why and " +
+      "they are built apart.",
     options: [
       WORKSPACE,
       PACKAGE,
@@ -256,6 +258,7 @@ export function testHelp(): CommandHelp {
       ["--no-run", "build the test programs without running them, and print their paths"],
       ["--json", "with --no-run: print the programs and their tests as JSON"],
       ["--no-cache", "run every test file, keeping and using no results"],
+      ["--no-fallback", "fail when the test files don't compile as one program"],
     ],
     examples: [
       ["velt test", "every test of the package (or under the current directory)"],
