@@ -45,6 +45,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
     import \"velt/lang/hooks/proxy_literal\";\n\
+    import \"velt/lang/hooks/json_revive\";\n\
     function main() {\n  const p = new Proxy({}, {});\n  const s = new Set<number>();\n  \
     const b = new Uint8Array(1);\n  const r = new RegExp(\"a\");\n  \
     const j = JSON.parse<i64>(\"1\");\n  const v: JsonValue = JsonValue.of(1);\n  \
@@ -55,6 +56,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
 /// for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
+    import \"velt/lang/hooks/range_iter\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
     import \"velt/lang/hooks/any_generators\";\n\
     import \"velt/lang/hooks/any_generator_view\";\n";

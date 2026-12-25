@@ -21,6 +21,10 @@ export { index } from "velt/gpu/gpu";
 export { gpuCode } from "velt/gpu/code";
 /** What `gpuCode` gives. */
 export type { GpuCode } from "velt/gpu/code";
+/** What `gpuCode` is told beside the function. */
+export type { GpuCodeOptions } from "velt/gpu/code_options";
+/** An index outside its array, found on the graphics card. */
+export type { GpuFault } from "velt/gpu/fault";
 /** The languages `gpuCode` prints. */
 export type { GpuTarget } from "velt/gpu/code";
 /** One function or constant of the printed text. */
@@ -60,6 +64,8 @@ export type { Vec3b } from "velt/gpu/vec3b";
 export type { Vec4b } from "velt/gpu/vec4b";
 /** What a number has above its floor. */
 export { fract } from "velt/gpu/fract";
+/** Adds to a number that other runs add to at once, and gives the one before. */
+export { atomicAdd } from "velt/gpu/atomic_add";
 /** An image a `@gpu` function reads, and how it is read between its pixels. */
 export { Texture2D } from "velt/gpu/texture_2d";
 /** An image a `@gpu` function writes. */
