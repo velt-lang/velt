@@ -688,9 +688,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // An environment reached twice in one copy is copied once, and one that holds itself
         // ends (std's transfer map): an arrow in a class field captures the object whose field
         // it is.
-        let found = lw
-            .env_copied_once(def)
-            .then(|| lw.return_env_copy(Operand::Copy(Place::local(env))));
+        let way = lw.env_way_back(def);
+        let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way);
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
             lw.record_copy(found, Operand::Copy(Place::local(env)), new.clone());
@@ -722,9 +721,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 );
             }
         }
-        // A copy of the closure still shares the captured variables' cells.
-        for (field, _) in lw.cell_captures(def) {
-            lw.retain_cell(Operand::Copy(proj(&dst, Proj::Field(field))));
+        // A copy of the closure still shares the captured variables' cells; one for another task
+        // has its own, also where it is part of an object that is copied.
+        for (field, ty) in lw.cell_captures(def) {
+            let slot = proj(&dst, Proj::Field(field));
+            lw.retain_cell(Operand::Copy(slot.clone()));
+            lw.own_cell_in_transfer(slot, ty);
         }
         lw.clone_weak_captures(&dst, def);
         lw.terminate(Terminator::Return(new));
@@ -736,19 +738,54 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 }
 
+/// Whether an environment may lead back to itself (`FnLower::env_way_back`).
+pub(super) enum WayBack {
+    Never,
+    /// Where one of these fields, dynamic values, holds an object.
+    Objects(Vec<u32>),
+    Maybe,
+}
+
 impl FnLower<'_, '_> {
-    /// Is an environment of closure `def` looked up in the transfer map when it is copied? In a
-    /// program with calls of a function in `shared(...)`, which copy its environment, and where
-    /// what it captured may lead back to it: to a function value.
-    pub(super) fn env_copied_once(&mut self, def: DefId) -> bool {
+    /// Whether an environment of closure `def` may lead back to itself, so that a copy of it is
+    /// looked up in the transfer map (else the copy goes round without end).
+    ///
+    /// What a closure captured was there before it, so on the way back is a place something was
+    /// stored in later: a field, an element, a captured variable's cell. The environment before
+    /// that place on the way round captured an object that holds it, and is the one that says
+    /// yes: a function captured as it is says nothing (its own environment does), a dynamic
+    /// value only where it holds an object. In a program with calls of a function in
+    /// `shared(...)`, which copy its environment, every one is looked up.
+    pub(super) fn env_way_back(&mut self, def: DefId) -> WayBack {
+        // A function with properties is such a place too (any_fn_props.rs).
+        let props = self.cx.boxing.fn_props.get();
         if self.cx.boxing.shared_fns.get() {
-            return true;
+            return WayBack::Maybe;
         }
-        let owned = (self.value_captures(def).into_iter())
-            .filter(|c| c.1 == PassMode::Owned)
-            .map(|c| c.2);
-        let cells = self.cell_captures(def).into_iter().map(|c| c.1);
-        (owned.chain(cells).collect::<Vec<_>>().into_iter()).any(|t| self.cx.reaches_fn(t))
+        for (_, t) in self.cell_captures(def) {
+            if self.cx.reaches_fn(t) {
+                return WayBack::Maybe;
+            }
+        }
+        let mut dynamic = vec![];
+        for (field, mode, t) in self.value_captures(def) {
+            if mode != PassMode::Owned || !self.cx.reaches_fn(t) {
+                continue;
+            }
+            let mut inner = t;
+            while let TyKind::Option(x, _) = self.cx.kind(inner) {
+                inner = x;
+            }
+            match self.cx.kind(inner) {
+                TyKind::FnPtr { .. } | TyKind::Closure(_) if !props => {}
+                _ if self.cx.is_dynamic(t) && !props => dynamic.push(field),
+                _ => return WayBack::Maybe,
+            }
+        }
+        match dynamic.is_empty() {
+            true => WayBack::Never,
+            false => WayBack::Objects(dynamic),
+        }
     }
 
     /// Captures of closure `def` that hold a shared cell (escaping by-value captures of a

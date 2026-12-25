@@ -6,8 +6,9 @@
 use velt_sema::hir::{DefId, LocalId, PassMode, TyId};
 
 use super::transfer::NO_TRANSFER;
+use crate::lower::any::TAG_OBJECT;
 use crate::lower::cells::CellCheck;
-use crate::lower::closure::closure_name;
+use crate::lower::closure::{closure_name, WayBack};
 use crate::lower::operand::proj;
 use crate::lower::rw_calls::LockCall;
 use crate::lower::{cfunc, cint, Cx, FnLower, Work};
@@ -365,11 +366,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // An environment that holds itself (an arrow in a field of the object it captured, or
         // through an array of functions) ends: its copy in this transfer takes the place of the
         // sender's reference.
-        if lw.env_copied_once(def) {
-            let ev = Operand::Copy(Place::local(env));
-            let give = ev.clone();
-            lw.return_env_copy_then(ev, |lw| lw.release_count(give));
-        }
+        let way = lw.env_way_back(def);
+        let ev = Operand::Copy(Place::local(env));
+        let give = ev.clone();
+        let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
+        lw.return_env_copy_then(ev, &base, way, |lw| lw.release_count(give));
         let clone = cfunc(lw.cx.func(Work::EnvClone(def, targs.to_vec())));
         let ev = Operand::Copy(Place::local(env));
         let new = lw.call_entry(clone, vec![ev.clone()], vec![Ty::Ptr], Ty::Ptr);
@@ -421,15 +422,49 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.finish(sym, vec![Ty::Ptr], Ty::Ptr)
     }
 
-    /// Prologue of an environment's clone entry: returns the copy of `env` made in this transfer, if
-    /// there is one. What `find_copy` answered, for `record_copy`.
-    pub(in crate::lower) fn return_env_copy(&mut self, env: Operand) -> Operand {
-        self.return_env_copy_then(env, |_| {})
+    /// Prologue of an environment's clone entry: returns the copy of `env` (its fields at `base`)
+    /// made in this transfer, if there is one, where it may lead back to itself (`way`). What
+    /// `find_copy` answered, for `record_copy`; `None` where nothing was asked.
+    pub(in crate::lower) fn return_env_copy(
+        &mut self,
+        env: Operand,
+        base: &Place,
+        way: WayBack,
+    ) -> Option<Operand> {
+        self.return_env_copy_then(env, base, way, |_| {})
     }
 
     /// `return_env_copy`, running `give_up` before it returns one.
-    fn return_env_copy_then(&mut self, env: Operand, give_up: impl FnOnce(&mut Self)) -> Operand {
+    fn return_env_copy_then(
+        &mut self,
+        env: Operand,
+        base: &Place,
+        way: WayBack,
+        give_up: impl FnOnce(&mut Self),
+    ) -> Option<Operand> {
+        let fields = match way {
+            WayBack::Never => return None,
+            WayBack::Maybe => vec![],
+            WayBack::Objects(fields) => fields,
+        };
         let found = self.temp(Ty::Ptr);
+        let go = self.new_block();
+        if !fields.is_empty() {
+            // As outside a transfer: nothing is recorded.
+            self.assign(Place::local(found), Rvalue::Use(cint(NO_TRANSFER, Ty::Ptr)));
+            let look = self.new_block();
+            for f in fields {
+                let desc = Operand::Copy(proj(&proj(base, Proj::Field(f)), Proj::Field(1)));
+                let tag = self.any_tag_of(desc);
+                let object = cint(TAG_OBJECT as i128, Ty::U64);
+                let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, object));
+                let next = self.new_block();
+                self.branch(is, look, next);
+                self.switch_to(next);
+            }
+            self.goto(go);
+            self.switch_to(look);
+        }
         self.xfer_find(env, Place::local(found));
         let f = Operand::Copy(Place::local(found));
         let n = self.cast_to(f.clone(), Ty::Ptr, Ty::U64);
@@ -437,14 +472,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Ty::Bool,
             Rvalue::Binary(BinOp::Gt, n, cint(NO_TRANSFER, Ty::U64)),
         );
-        let (hit, go) = (self.new_block(), self.new_block());
+        let hit = self.new_block();
         self.branch(is_copy, hit, go);
         self.switch_to(hit);
         self.retain(f.clone());
         give_up(self);
         self.terminate(Terminator::Return(f.clone()));
         self.switch_to(go);
-        f
+        Some(f)
     }
 
     /// One reference to the shared env `env` given up: others hold it.
@@ -521,6 +556,31 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(done);
     }
 
+    /// [`Self::own_cell`] of the env copy being made, in a transfer to another task: not in one
+    /// that keeps what the caller holds (`unless_kept`), nor outside a transfer, where a copy of a
+    /// closure shares its variables.
+    pub(in crate::lower) fn own_cell_in_transfer(&mut self, slot: Place, ty: TyId) {
+        if !self.has_xfer() {
+            return;
+        }
+        let found = self.temp(Ty::Ptr);
+        self.xfer_find(Operand::Copy(slot.clone()), Place::local(found));
+        let outside = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(found)),
+                cint(NO_TRANSFER, Ty::Ptr),
+            ),
+        );
+        let (inside, done) = (self.new_block(), self.new_block());
+        self.branch(outside, done, inside);
+        self.switch_to(inside);
+        self.unless_kept(|lw| lw.own_cell(slot, ty));
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// The cell pointer at `slot` (holding a `ty`), made this env's own: transferred in place
     /// when nothing else references it, else replaced by a new cell with a copy of the value.
     ///
@@ -541,9 +601,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Rvalue::Binary(BinOp::Gt, n, cint(NO_TRANSFER, Ty::U64)),
         );
         self.branch(is_copy, hit, look);
+        // A copy of this transfer already, made with the env's own copy: the env's own as it is.
+        self.switch_to(hit);
+        let same = Rvalue::Binary(BinOp::Eq, f.clone(), cell.clone());
+        let same = self.rvalue_temp(Ty::Bool, same);
+        let other = self.new_block();
+        self.branch(same, done, other);
         // Copied for another environment already: share that copy, and give up this reference
         // when the transfer ends, so the cell's address is no other's in the map meanwhile.
-        self.switch_to(hit);
+        self.switch_to(other);
         self.retain(f.clone());
         self.assign(slot.clone(), Rvalue::Use(f.clone()));
         let release = Work::Glue(super::Glue::CellRelease, ty);
@@ -563,10 +629,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let new = self.shared_copy(cell.clone(), ty, false, |lw, _| {
             let fresh = lw.counted_alloc(vt);
             let fp = lw.operand_place(fresh.clone(), Ty::Ptr);
+            // Known as the copy before its value is copied: a function in it may have captured
+            // the variable too (`self = f`, with `f` reading `self`).
+            let empty = lw.zero_value(vt);
+            lw.assign(proj(&fp, Proj::Deref(vt)), Rvalue::Use(empty));
+            lw.record_copy(f.clone(), cell.clone(), fresh.clone());
             let copy = lw.thread_copy(Operand::Copy(value.clone()), ty);
             lw.store(proj(&fp, Proj::Deref(vt)), copy);
             lw.cell_check(CellCheck::Copy, vec![fresh.clone(), cell.clone()]);
-            lw.record_copy(f.clone(), cell.clone(), fresh.clone());
             fresh
         });
         self.assign(slot, Rvalue::Use(new));
