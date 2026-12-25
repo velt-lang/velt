@@ -126,7 +126,13 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * Inserts or replaces (a replaced entry keeps its key and position, as in JS); returns the map.
    */
   set(key: K, value: V): this {
-    this[MAP_ADDED](key, value);
+    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
+    const e = this.lookup(key, p);
+    if (e >= 0) {
+      this.entryValues[e as usize] = value;
+      return this;
+    }
+    mapAppend(this, key, value, p, e);
     return this;
   }
 
