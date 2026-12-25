@@ -1,5 +1,7 @@
 //! The modules the driver hands to sema ([`SourceModule`]).
 
+use std::sync::Arc;
+
 use velt_common::FileId;
 use velt_syntax::ast;
 
@@ -42,10 +44,12 @@ pub struct SourceModule {
     /// (`CheckOptions::units`): a load of the program alone doesn't have it.
     pub extra: bool,
     pub file: FileId,
-    pub ast: ast::Module,
+    /// Shared: the source rewrites hand on a module they leave alone as it is, and copy only what
+    /// they change (`Arc::make_mut`).
+    pub ast: Arc<ast::Module>,
     /// For each `import ... from "<spec>"` in this module: spec string → canonical path of the
     /// module it resolved to (the driver already loaded it into `modules`).
-    pub imports: Vec<(String, String)>,
+    pub imports: Imports,
     /// Canonical path of the JSX runtime (`<jsxImportSource>/jsx-runtime`, see
     /// docs/internals/contracts/jsx.md) the driver loaded because this module contains JSX;
     /// `None` when it has none. Sema binds it as the namespace `JSX` and lowers JSX to calls of
@@ -54,6 +58,44 @@ pub struct SourceModule {
     /// The function bodies of a std module kept encoded until the check reaches them
     /// ([`crate::lazy_bodies`]); their functions have empty bodies in `ast`.
     pub lazy_bodies: crate::lazy_bodies::LazyBodies,
+}
+
+/// A module's imports ([`SourceModule::imports`]), shared like its tree: each source rewrite makes
+/// a list of all modules.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Imports(Arc<Vec<(String, String)>>);
+
+impl From<Vec<(String, String)>> for Imports {
+    fn from(imports: Vec<(String, String)>) -> Imports {
+        Imports(Arc::new(imports))
+    }
+}
+
+impl FromIterator<(String, String)> for Imports {
+    fn from_iter<I: IntoIterator<Item = (String, String)>>(imports: I) -> Imports {
+        Imports(Arc::new(imports.into_iter().collect()))
+    }
+}
+
+impl std::ops::Deref for Imports {
+    type Target = Vec<(String, String)>;
+    fn deref(&self) -> &Vec<(String, String)> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Imports {
+    fn deref_mut(&mut self) -> &mut Vec<(String, String)> {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a> IntoIterator for &'a Imports {
+    type Item = &'a (String, String);
+    type IntoIter = std::slice::Iter<'a, (String, String)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
 }
 
 impl SourceModule {
@@ -65,7 +107,7 @@ impl SourceModule {
     }
 
     /// This module with the syntax tree `ast` instead of its own.
-    pub(crate) fn with_ast(&self, ast: ast::Module) -> SourceModule {
+    pub(crate) fn with_ast(&self, ast: impl Into<Arc<ast::Module>>) -> SourceModule {
         SourceModule {
             path: self.path.clone(),
             is_std: self.is_std,
@@ -73,10 +115,31 @@ impl SourceModule {
             worker_class: self.worker_class,
             extra: self.extra,
             file: self.file,
-            ast,
+            ast: ast.into(),
             imports: self.imports.clone(),
             jsx_runtime: self.jsx_runtime.clone(),
             lazy_bodies: self.lazy_bodies.clone(),
         }
     }
+
+    /// This module with `items` instead of its own.
+    pub(crate) fn with_items(&self, items: Vec<ast::Item>) -> SourceModule {
+        self.with_ast(ast::Module {
+            items,
+            span: self.ast.span,
+            jsx_import_source: self.ast.jsx_import_source.clone(),
+            fn_names: self.ast.fn_names.clone(),
+        })
+    }
+
+    /// This module with its items changed by `change`.
+    pub(crate) fn changed(&self, change: impl FnOnce(&mut Vec<ast::Item>)) -> SourceModule {
+        let mut items = self.ast.items.clone();
+        change(&mut items);
+        self.with_items(items)
+    }
 }
+
+#[cfg(test)]
+#[path = "shared_modules_tests.rs"]
+mod shared_modules_tests;

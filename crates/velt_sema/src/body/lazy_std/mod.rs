@@ -59,7 +59,7 @@ pub(crate) use record_conversions::{
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
-pub(crate) use hook_stubs::{declared as declared_hook, executor_there, stub as hook_stub};
+pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
 pub(crate) use stubs::{fn_stub, stub_unreached};
 
 /// The hook (its index in `HOOKS`) whose stub is `d` ([`hook_stubs`]).
@@ -509,6 +509,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         if cx.load_refused() {
             return;
         }
+        super::recheck::once_done::check_left(cx);
         let defs_before = cx.info.len();
         let texts = live::step(cx);
         let mut found = vec![];
@@ -557,7 +558,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
             checked |= check_found(cx, d);
         }
         // Modules added just now have their roots still to walk.
-        if !checked && cx.info.len() == defs_before {
+        if !checked && cx.info.len() == defs_before && super::recheck::once_done::none_left(cx) {
             break;
         }
     }

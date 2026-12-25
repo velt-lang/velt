@@ -182,6 +182,7 @@ mod want;
 mod written_type;
 mod yield_infer;
 
+use self::expr::open_union_args::UntoldCall;
 use self::expr::trial_memo::NamedLocal;
 use rustc_hash::FxHashMap;
 
@@ -193,6 +194,7 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
+pub(crate) use defaults::iface_defaults;
 pub(crate) use defaults::{gives_nothing, param_defaults};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
 pub(crate) use expr::arrays_written_again;
@@ -342,6 +344,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The value being checked is not a cast's `null` (`expr/cast_null.rs`).
     null_flag_read: bool,
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
+    /// The calls whose expected union its order didn't fit, and whether leaving its type
+    /// parameters open did (`expr/open_union_args.rs`).
+    pub untold_calls: FxHashMap<Span, Vec<(UntoldCall, bool)>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
@@ -706,6 +711,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             null_kept_by_and: false,
             null_flag_read: false,
             trial_answers: FxHashMap::default(),
+            untold_calls: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
             tuple_trials: FxHashMap::default(),
