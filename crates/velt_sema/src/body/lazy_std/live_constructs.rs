@@ -794,6 +794,8 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 crate::units::codec::structs! {
     Assumed {
         frozen, record_views, left_out, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, field_types,
-        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, no_views,
+        strict_catches,
+        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, no_views,
+        no_fills, literal_views,
     }
 }
