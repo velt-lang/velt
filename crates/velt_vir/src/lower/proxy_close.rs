@@ -38,9 +38,7 @@ impl Cx<'_> {
     /// Does the program make proxies of its own, by what this pass found, or views at any
     /// conversion (`ObjectViews::anywhere`)?
     pub(super) fn makes_proxies_anywhere(&self) -> bool {
-        self.facts.proxy_new.get()
-            || self.hir.nothing_slots()
-            || self.hir.object_views().anywhere
+        self.facts.proxy_new.get() || self.hir.nothing_slots() || self.hir.object_views().anywhere
     }
 
     /// The prelude's `Proxy` class, where the program has loaded it.
