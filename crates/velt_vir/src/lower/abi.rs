@@ -105,6 +105,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             part_written: false,
             part_private: 0,
             part_stores: None,
+            plain_tuples: FxHashSet::default(),
             instance: None,
             transfer_call: false,
             proxy_recv: None,
