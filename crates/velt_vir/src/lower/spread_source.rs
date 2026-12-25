@@ -264,6 +264,14 @@ impl FnLower<'_, '_> {
         Some((Place::local(v.made?), Place::local(v.order?)))
     }
 
+    /// Whether `base`, a spread's source in scope, is an object made of a proxy's fields; `None` when
+    /// it is no such source or can't be one.
+    pub(super) fn is_made(&self, base: &hir::Expr) -> Option<Operand> {
+        let at = |v: &&SourceVar| spread_sources::is_source(base, v.local);
+        let made = self.spread_vars.iter().rev().find(at)?.made?;
+        Some(Operand::Copy(Place::local(made)))
+    }
+
     /// Is `local` a spread's source in scope?
     pub(super) fn is_source_var(&self, local: LocalId) -> bool {
         self.spread_vars.iter().any(|v| v.local == local)
