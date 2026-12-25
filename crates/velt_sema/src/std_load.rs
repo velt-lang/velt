@@ -75,8 +75,8 @@ pub(crate) struct Batch {
     needs: Vec<usize>,
 }
 
-/// Is `path` (a canonical std module path) a module of the iterator helpers, of loops and
-/// spreads through `any` (docs/internals/design/iteration.md) or of a generator held as `any`
+/// Is `path` (a canonical std module path) a module of the iterator helpers, of loops, spreads
+/// and array patterns through `any` (docs/internals/design/iteration.md) or of a generator held as `any`
 /// (`body/expr/dynamic_generator.rs`), which a check demands as a program
 /// needs it, and which a caller with std up front (`VELT_EAGER_STD`) still serves on demand, as
 /// without it?
@@ -91,6 +91,7 @@ pub fn iteration_module(path: &str) -> bool {
         for_any::MODULE,
         for_any::VALUES,
         for_any::GENERATORS,
+        velt_common::std_module!(lang_hooks_any_elements),
         velt_common::std_module!(lang_hooks_any_generator_view),
         velt_common::std_module!(lang_hooks_any_generator_plain),
     ]
