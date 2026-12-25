@@ -10,11 +10,8 @@
 //! the program stops (velt_common `std_hooks::fault_variants`).
 //!
 //! The write of a value an object can't hold, through a record that views the object (#379), counts
-//! the same way ([`FnCx::view_refusal_src`]), in a program that may make such a view: the `catch`es
-//! of one without any take what the program throws alone. A record of `any` or `unknown` values may
-//! be one, and any in a program that names the type `any`. A program that makes one otherwise (of
-//! what `JSON.parse` gives, of an object literal type) is known to once its bodies are checked, and
-//! is checked again ([`Ctx::note_record_views`]).
+//! the same way ([`FnCx::view_refusal_src`]), in a program that may have such a view
+//! (`throws::record_views`).
 
 use velt_common::{std_key, Span};
 use velt_syntax::ast;
@@ -81,8 +78,8 @@ impl FnCx<'_, '_> {
         if leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here()) {
             return;
         }
-        if !self.may_view_record(t) {
-            self.cx.fn_sites.uncounted_views = true;
+        if !self.cx.record_views_refuse() {
+            self.cx.fn_sites.record_views.uncounted();
             return;
         }
         if let Some(te) = self.counted_type_error() {
