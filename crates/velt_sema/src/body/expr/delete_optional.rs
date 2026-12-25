@@ -86,6 +86,7 @@ impl FnCx<'_, '_> {
                 );
             }
         }
+        self.note_deleted(Some(t), &name);
         if !is_path(object) && self.may_be_typed_proxy(t) {
             return self.delete_from_value(operand, object, key, span);
         }
