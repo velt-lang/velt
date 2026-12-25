@@ -138,6 +138,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        gpu_code,
         unchecked,
         entries,
         entry_facts,
@@ -212,6 +213,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("extension_impls", set(extension_impls)),
         ("dyn_bounds", set(dyn_bounds)),
         ("lock_free_callbacks", set(lock_free_callbacks)),
+        ("gpu_code", one(gpu_code)),
         ("unchecked", set(unchecked)),
         ("entry_facts", one(entry_facts)),
         (
@@ -399,6 +401,7 @@ fn build(
         extension_impls: extension_impls.into_iter().collect(),
         dyn_bounds: dyn_bounds.into_iter().collect(),
         lock_free_callbacks: lock_free_callbacks.into_iter().collect(),
+        gpu_code: vec![],
         unchecked: unchecked.into_iter().collect(),
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),
         entry_facts: std::mem::take(&mut cx.entry_facts),
