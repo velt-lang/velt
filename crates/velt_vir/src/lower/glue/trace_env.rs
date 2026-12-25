@@ -181,7 +181,10 @@ impl Cx<'_> {
 
     /// The closures a function value of type `t` may hold whose environment the trace glue
     /// visits (`env_refers`), found once per pass.
-    fn referring_closures(&mut self, t: TyId) -> std::rc::Rc<[(DefId, Vec<TyId>)]> {
+    pub(in crate::lower) fn referring_closures(
+        &mut self,
+        t: TyId,
+    ) -> std::rc::Rc<[(DefId, Vec<TyId>)]> {
         crate::lower::record::answer("referring_closures", t, || self.find_referring_closures(t))
     }
 

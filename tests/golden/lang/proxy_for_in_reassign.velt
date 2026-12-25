@@ -1,3 +1,4 @@
+// check: no leaks
 // `for (const k in o)` keeps the object the loop began with, as in Node: reassigning `o` (a
 // variable or a property, typed or `any`) in the body changes neither the keys visited nor the
 // traps that run.
@@ -66,4 +67,3 @@ for (const k in oAny) {
   console.log("any plain->proxy", k);
   oAny = hideAny;
 }
-// check: no leaks
