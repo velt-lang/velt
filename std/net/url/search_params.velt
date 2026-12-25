@@ -1,11 +1,15 @@
 // velt/net/url (internal): `URLSearchParams`, a query's name/value pairs (JS `URLSearchParams`).
 
-import { FORM, decodeLenient, encodeSet } from "velt/net/url/encode";
+import { FORM, bytesOf, decodeRun, encodeSet } from "velt/net/url/encode";
 import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { NamedInspect } from "velt/lang/typed_array/named_inspect";
 import { paramsText } from "velt/net/url/inspect";
 import { UrlRecord } from "velt/net/url/record";
+
+const AMPERSAND: u8 = 0x26;
+const EQUALS: u8 = 0x3d;
+const QUESTION: u8 = 0x3f;
 
 /**
  * An ordered list of name/value pairs in `application/x-www-form-urlencoded` form (JS
@@ -26,20 +30,23 @@ export class URLSearchParams {
   }
 
   private parse(init: string) {
-    const start: i64 = init.startsWith("?") ? 1 : 0;
-    for (const part of init.slice(start).split("&")) {
-      if (part.length == 0) {
-        continue;
+    const b = bytesOf(init);
+    let from: usize = b.length > 0 && b[0] == QUESTION ? 1 : 0;
+    while (from < b.length) {
+      let eq = from;
+      while (eq < b.length && b[eq] != EQUALS && b[eq] != AMPERSAND) {
+        eq++;
       }
-      const eq = part.indexOf("=");
+      let end = eq;
+      while (end < b.length && b[end] != AMPERSAND) {
+        end++;
+      }
       // Onto the list itself, as in JS: a subclass's `append` is not called.
-      if (eq < 0) {
-        this.names.push(decodeLenient(part, true));
-        this.vals.push("");
-      } else {
-        this.names.push(decodeLenient(part.slice(0, eq), true));
-        this.vals.push(decodeLenient(part.slice(eq + 1), true));
+      if (end > from) {
+        this.names.push(decodeRun(b, from, eq, true));
+        this.vals.push(eq < end ? decodeRun(b, eq + 1, end, true) : "");
       }
+      from = end + 1;
     }
   }
 
