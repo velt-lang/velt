@@ -73,6 +73,8 @@ pub struct CountedSeed {
     /// A cycle collection looks into dynamic values, and the `any` tables say how
     /// (`CycleCapable::any_walked`).
     any_walked: bool,
+    /// A cycle collection may run code of the program (`CycleCapable::runs_code`).
+    collections_run_code: bool,
     any_call_keys: BTreeSet<String>,
     any_write_keys: BTreeSet<String>,
     /// The proxy sets, of a program that makes proxies and has no lock value (module docs).
@@ -447,6 +449,7 @@ impl Cx<'_> {
             ],
             flags: flags.to_vec(),
             any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
+            collections_run_code: cycles.0.as_ref().is_some_and(|c| c.runs_code),
             any_call_keys: any_call_keys.all().cloned().collect(),
             any_write_keys: any_write_keys.all().cloned().collect(),
             proxies: proxies.then(|| ProxySeed {
@@ -542,6 +545,7 @@ impl Cx<'_> {
             cycles.any_walked |= seed.any_walked;
             // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
             cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked);
+            cycles.runs_code |= seed.collections_run_code;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,
