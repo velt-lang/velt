@@ -724,6 +724,7 @@ impl FnCx<'_, '_> {
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
         let init = init.map(|h| self.held_in_cases(local, h, out));
+        let init = init.map(|h| self.group_local(local, v, h, out));
         Self::push(out, S::Let { local, init }, span);
     }
 }

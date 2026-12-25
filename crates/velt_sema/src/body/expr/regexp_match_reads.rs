@@ -44,6 +44,20 @@ impl FnCx<'_, '_> {
         Some(self.method_call_on(recv, &at, &[], std::slice::from_ref(index), None, span))
     }
 
+    /// Is `h` the checked read `m[n]` of a match, in the program's own code?
+    pub(super) fn is_group_read(&self, h: &hir::Expr) -> bool {
+        let hir::ExprKind::Call {
+            callee: hir::Callee::Def(read, _),
+            args,
+        } = &h.kind
+        else {
+            return false;
+        };
+        args.first().is_some_and(|a| self.is_std_class(a.ty, REGEXP_MATCH))
+            && self.cx.fn_info(*read).name.ends_with(velt_syntax::operators::INDEX)
+            && !self.cx.modules[self.module].is_std
+    }
+
     /// The checked read `h`, where it is `m[n]` of a match, through std's `method` of the match,
     /// which gives a group that did not take part as `undefined` (`"undefined"` in a text), where
     /// `m[n]` gives `""`: a group that matched nothing is a real `""`, so the value can't tell.

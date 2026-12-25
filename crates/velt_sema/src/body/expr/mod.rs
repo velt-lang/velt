@@ -226,6 +226,7 @@ mod in_place_chain;
 mod in_std_types;
 pub(crate) use in_std_types::ProgramValued;
 mod index_keys;
+mod group_locals;
 pub(crate) mod index_locals;
 mod indexers;
 mod int32;

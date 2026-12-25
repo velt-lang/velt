@@ -152,6 +152,7 @@ impl FnCx<'_, '_> {
             return false;
         }
         match &h.kind {
+            H::Local(..) | H::Call { .. } if self.holds_group(h) => true,
             H::Local(l, _) => {
                 let at = h.span;
                 (self.index_reads.reads.contains(&at)
@@ -176,6 +177,8 @@ impl FnCx<'_, '_> {
     pub(super) fn only_missing(&self, h: &hir::Expr) -> bool {
         self.maybe_missing(h)
             && match &h.kind {
+                // A group may have matched `""`: its own test tells (`group_locals.rs`).
+                H::If { .. } | H::Block(_) if self.holds_group(h) => false,
                 H::If { .. } if self.index_reads.json.contains(&h.span) => true,
                 H::If { then, els, .. } => {
                     (shows_text(then) || self.only_missing(then))
@@ -473,6 +476,13 @@ impl FnCx<'_, '_> {
     /// The test for a missing `h`, and `h` itself once it is not: a variable is read twice, any
     /// other read is bound to a temporary (by the statements).
     pub(super) fn missing_test(&mut self, h: hir::Expr) -> (Vec<hir::Stmt>, hir::Expr, hir::Expr) {
+        let h = match self.holds_group(&h) {
+            true => match self.group_test(h) {
+                Ok(parts) => return parts,
+                Err(h) => h,
+            },
+            false => h,
+        };
         let (str_, b, span) = (h.ty, self.cx.ty.bool_, h.span);
         let mut stmts = vec![];
         let value = match h.kind {
@@ -545,7 +555,13 @@ impl FnCx<'_, '_> {
             place: Box::new(place.clone()),
             value: Box::new(self.str_lit("undefined", span)),
         };
-        let set = self.mk(set, unit, span);
+        let mut set = self.mk(set, unit, span);
+        if let H::Local(l, _) = place.kind {
+            let no = self.bool_lit(false, span);
+            if let Some(flag) = self.group_flag_set(l, no, span) {
+                set = self.with_temps(vec![flag], set);
+            }
+        }
         let nothing = H::Block(hir::Block {
             stmts: vec![],
             value: None,

@@ -1,0 +1,208 @@
+//! Variables that hold a group of a regular expression's match (#6506): `const mo = m[3]`.
+//!
+//! `m[3]` is a `string`, as TypeScript types it, and `""` where the group took no part. An `s[i]` is
+//! never `""` inside its string, so there `""` itself says that it is missing (`str_index.rs`); a
+//! group may match nothing, so it can't. A variable without a written type keeps beside it, in a
+//! hidden `boolean`, whether the group is missing:
+//!
+//! ```text
+//! const mo = m[3];   →  const #t = <the group, or undefined>;
+//!                       const #missing = #t === undefined;
+//!                       const mo = #missing ? "" : #t;
+//! ```
+//!
+//! Where `undefined` is told from a text (`mo ?? d`, `mo === undefined`, printed, given to a parameter
+//! with a default), the test is that variable (`FnCx::missing_test`). Everywhere else `mo` is the
+//! `string` it was: a program that reads it as one costs and does what it did.
+//!
+//! An assignment to the variable sets the other too. A variable that a closure assigns has none, nor
+//! has one that is assigned and read in a closure: they hold `""`. So does what a group is written to
+//! where a type is written: `const mo: string = m[3]`, a field of a class.
+
+use std::rc::Rc;
+
+use velt_common::Span;
+use velt_syntax::ast;
+
+use crate::body::places::set_place_mode;
+use crate::body::{FnCx, LocalKind};
+use crate::hir::{self, ExprKind as H, LocalId, UseMode};
+
+impl FnCx<'_, '_> {
+    /// Is a value `h` may give a group of a match, read here or held by a variable?
+    pub(super) fn holds_group(&self, h: &hir::Expr) -> bool {
+        match &h.kind {
+            H::Local(l, _) => self.f.group_flags.contains_key(l),
+            H::Call { .. } => self.is_group_read(h),
+            H::If { then, els, .. } => self.holds_group(then) || self.holds_group(els),
+            H::Block(b) => b.value.as_ref().is_some_and(|v| self.holds_group(v)),
+            _ => false,
+        }
+    }
+
+    /// The test for a missing `h`, a group read here or held by a variable, and `h` itself once it is
+    /// not (`missing_test`).
+    pub(super) fn group_test(
+        &mut self,
+        h: hir::Expr,
+    ) -> Result<(Vec<hir::Stmt>, hir::Expr, hir::Expr), hir::Expr> {
+        let (span, b) = (h.span, self.cx.ty.bool_);
+        if let H::Local(l, _) = &h.kind {
+            let Some(flag) = self.f.group_flags.get(l).cloned() else {
+                return Err(h);
+            };
+            let flag = self.lookup_local(&flag, span).expect("ICE: a group's flag");
+            let test = self.mk(H::Local(flag, UseMode::Copy), b, span);
+            return Ok((vec![], test, h));
+        }
+        let option = self.match_group_as(h, "indexOrUndefined")?;
+        let mut stmts = vec![];
+        let (test, value) = self.option_parts(option, &mut stmts);
+        Ok((stmts, test, value))
+    }
+
+    /// Whether the `string | undefined` `h` is missing, and its text where it is not.
+    fn option_parts(
+        &mut self,
+        h: hir::Expr,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> (hir::Expr, hir::Expr) {
+        let (ty, span, b) = (h.ty, h.span, self.cx.ty.bool_);
+        let name = format!("#unit{}", self.f.locals.len());
+        let l = self.bind_temp(&name, h, stmts);
+        let mut read = self.read_temp(l, ty, span);
+        set_place_mode(&mut read, UseMode::Borrow);
+        let test = self.intrinsic(hir::Intrinsic::IsNullish, vec![read], b, span);
+        let mut held = self.read_temp(l, ty, span);
+        set_place_mode(&mut held, UseMode::Borrow);
+        let str_ = self.cx.ty.str_;
+        let value = self.mk(H::UnwrapSome(Box::new(held), UseMode::Move), str_, span);
+        (test, value)
+    }
+
+    /// Whether `h`, which holds a group ([`holds_group`](Self::holds_group)), is missing, and its text,
+    /// `""` then.
+    fn group_and_text(
+        &mut self,
+        h: hir::Expr,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> (hir::Expr, hir::Expr) {
+        if matches!(h.kind, H::Local(..)) {
+            // Its text is `""` already where it is missing.
+            if let Ok((_, test, value)) = self.group_test(h.clone()) {
+                return (test, value);
+            }
+        }
+        let span = h.span;
+        let option = self.missing_option(h);
+        let (test, value) = self.option_parts(option, stmts);
+        let none = self.str_lit("", span);
+        let value = self.if_shown(test.clone(), none, value);
+        (test, value)
+    }
+
+    /// `init`, the value of the variable `local` declared as `v`: where it holds a group and the
+    /// declaration has no type, its text, after the variable that says whether it is missing.
+    pub(in crate::body) fn group_local(
+        &mut self,
+        local: LocalId,
+        v: &ast::VarDecl,
+        init: hir::Expr,
+        out: &mut Vec<hir::Stmt>,
+    ) -> hir::Expr {
+        self.f.group_flags.remove(&local);
+        let (ast::PatternKind::Ident(name), None) = (&v.pattern.kind, &v.ty) else {
+            return init;
+        };
+        let plain = matches!(v.kind, ast::VarKind::Const | ast::VarKind::Let)
+            && self.f.locals[local.0 as usize].ty == self.cx.ty.str_
+            && !self.cx.modules[self.module].is_std
+            && !name.name.starts_with('#');
+        if !plain || self.f.closure_assigned.contains_key(&name.name) || !self.holds_group(&init) {
+            return init;
+        }
+        let span = init.span;
+        let mut stmts = vec![];
+        let (test, value) = self.group_and_text(init, &mut stmts);
+        out.append(&mut stmts);
+        let flag: Rc<str> = format!("#missing{}", name.span.lo).into();
+        let id = ast::Ident {
+            name: flag.to_string(),
+            span: name.span,
+        };
+        let kind = match self.assigned_later(&name.name) {
+            true => LocalKind::Let,
+            false => LocalKind::Const,
+        };
+        let l = self.declare_local(&id, self.cx.ty.bool_, kind);
+        out.push(hir::Stmt {
+            kind: hir::StmtKind::Let {
+                local: l,
+                init: Some(test),
+            },
+            span,
+        });
+        self.f.group_flags.insert(local, flag);
+        value
+    }
+
+    /// Does the function assign a variable `name` after its declaration?
+    fn assigned_later(&self, name: &str) -> bool {
+        self.f.assign_ends.contains_key(name)
+    }
+
+    /// The value `v` assigned to the variable `local` that has a flag, which is set first (by the
+    /// statements).
+    pub(super) fn group_assign(
+        &mut self,
+        local: LocalId,
+        v: hir::Expr,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> hir::Expr {
+        if !self.f.group_flags.contains_key(&local) || v.ty != self.cx.ty.str_ {
+            return v;
+        }
+        let span = v.span;
+        let (test, value) = match self.maybe_missing(&v) {
+            true => self.group_and_text(v, stmts),
+            false => (self.bool_lit(false, span), v),
+        };
+        // `mo = mo ?? "x"`: the value is there before the flag changes.
+        let name = format!("#unit{}", self.f.locals.len());
+        let str_ = self.cx.ty.str_;
+        let held = self.bind_temp(&name, value, stmts);
+        let set = self.group_flag_set(local, test, span);
+        stmts.extend(set);
+        self.read_temp(held, str_, span)
+    }
+
+    /// `#missing = value;` for the variable `local`, if it has a flag.
+    pub(super) fn group_flag_set(
+        &mut self,
+        local: LocalId,
+        value: hir::Expr,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let flag = self.f.group_flags.get(&local).cloned()?;
+        let flag = self.lookup_local(&flag, span)?;
+        let (b, unit) = (self.cx.ty.bool_, self.cx.ty.unit);
+        let set = H::Assign {
+            place: Box::new(self.mk(H::Local(flag, UseMode::Borrow), b, span)),
+            value: Box::new(value),
+        };
+        Some(hir::Stmt {
+            kind: hir::StmtKind::Expr(self.mk(set, unit, span)),
+            span,
+        })
+    }
+}
+
+impl crate::body::Frame {
+    /// The flag of the variable `l`, for a closure that captures it: one that is assigned later may
+    /// hold something else when the closure runs.
+    pub(crate) fn captured_group_flag(&self, l: LocalId) -> Option<Rc<str>> {
+        let flag = self.group_flags.get(&l)?;
+        let name = &self.locals[l.0 as usize].name;
+        (!self.assign_ends.contains_key(name)).then(|| flag.clone())
+    }
+}
