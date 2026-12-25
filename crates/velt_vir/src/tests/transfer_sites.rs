@@ -99,6 +99,8 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ),
     ("async_fn/sync.rs", "leave_lock", ".reader_keep(", LOCKS),
     ("async_fn/sync.rs", "leave_lock", ".transfer_value(", LOCKS),
+    ("async_fn/sync.rs", "lock_call", ".many_walk(", LOCKS),
+    ("async_fn/sync.rs", "lock_call", ".transfer_value(", LOCKS),
     ("async_fn/sync.rs", "mutex_with", ".many_walk(", WITH),
     (
         "async_fn/sync.rs",
