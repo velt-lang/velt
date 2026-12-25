@@ -154,9 +154,22 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// async closure that changes something through it crosses ([`Self::watch_captured`]): by
     /// itself it runs on a copy.
     fn when_watching(&mut self, def: DefId, f: impl FnOnce(&mut Self)) {
-        let alone = self.cx.hir.closure_changes().get(&def);
-        if alone.is_some_and(|(alone, _)| *alone) {
-            return f(self);
+        let own = self.cx.hir.closure_changes().get(&def);
+        if let Some((true, changes)) = own {
+            // An arrow in a field of its object: the two hold each other, also where nothing else
+            // holds either (`spawn(run(new C().d))`), which the counts don't tell. So one handed over
+            // as what it is, not thrown, isn't reported for what it changes of `this` (#7219).
+            if !self.has_xfer() || changes.iter().any(|(name, _)| name != "this") {
+                return f(self);
+            }
+            let given = self.xfer_is_given();
+            let (report, done) = (self.new_block(), self.new_block());
+            self.branch(given, done, report);
+            self.switch_to(report);
+            f(self);
+            self.goto(done);
+            self.switch_to(done);
+            return;
         }
         let marked = self.recorded(cint(WATCHING, Ty::Ptr));
         let (yes, done) = (self.new_block(), self.new_block());

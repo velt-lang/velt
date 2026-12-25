@@ -175,6 +175,12 @@ impl Ctx<'_> {
         self.ctor_sig_own(self.ty.core(t).unwrap_or(t)).is_some()
     }
 
+    /// A class's (or kind's) value `key` is module state `g`, made at its first use.
+    pub(crate) fn add_class_value(&mut self, key: (DefId, TyId), g: DefId) {
+        self.objects.class_values.push((key, g));
+        self.made.values.push(g);
+    }
+
     /// Forgets class values made by a check that was undone (`body::recheck`): nothing reads
     /// their constants, which leave the module state as `()`; the next check makes them again.
     pub(crate) fn drop_class_values(&mut self, dropped: Vec<((DefId, TyId), DefId)>) {

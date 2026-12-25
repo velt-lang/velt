@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x97";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x9b";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -139,7 +139,7 @@ unit_fields! {
         // std's own: read or taken only by std's bodies' check and std's passes after the
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
-        thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        thread_local_uses, throw_checks, loop_roots, closure_defs, rec, made, checked,
         // No class of std fills an interface's field with a method.
         method_filled,
         // The marks and calls of the unit being checked: std has none.
@@ -157,7 +157,7 @@ unit_fields! {
     memo: [
         throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, value_of_classes, to_primitive_classes,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, erase_twins, without_readonly, short_texts,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
@@ -239,6 +239,13 @@ mod fresh {
     impl Fresh for crate::body::expr::jsx::Runtimes {
         fn shape(&self) -> String {
             format!("{} {}", self.providers.shape(), self.refusals.shape())
+        }
+    }
+
+    impl Fresh for crate::body::Made {
+        fn shape(&self) -> String {
+            let (f, c) = (self.fns.len(), self.consts.len());
+            format!("{f} {c} {} {}", self.values.len(), self.reported.len())
         }
     }
 

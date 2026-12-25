@@ -37,6 +37,8 @@ mod literal_receivers;
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]
 mod many_loops;
+#[path = "scaling/method_chains.rs"]
+mod method_chains;
 #[path = "scaling/nested_loops.rs"]
 mod nested_loops;
 #[path = "scaling/or_any.rs"]
@@ -51,6 +53,8 @@ mod repeated_types;
 mod replaced_once;
 #[path = "scaling/run_time_accessors.rs"]
 mod run_time_accessors;
+#[path = "scaling/shared_closures.rs"]
+mod shared_closures;
 #[path = "scaling/stringify_args.rs"]
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]

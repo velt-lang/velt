@@ -232,6 +232,28 @@ impl Cx<'_> {
         parts.into_iter().any(|p| self.reaches_fn_in(p, seen))
     }
 
+    /// Is a dynamic value (`any`, `unknown`, `object`) written in `t`, or in what its fields and
+    /// elements are? A function's type says nothing of what it captured.
+    pub(super) fn holds_any(&mut self, t: TyId) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut work = vec![t];
+        while let Some(t) = work.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            if self.is_dynamic(t) {
+                return true;
+            }
+            match self.kind(t) {
+                TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => {}
+                TyKind::Array(e) | TyKind::Shared(e) => work.push(e),
+                TyKind::Promise(r, e) => work.extend([r, e]),
+                _ => work.extend(self.part_types(t)),
+            }
+        }
+        false
+    }
+
     /// Can the many-threads walk of an object of `t` (a class or a boxed type) lead back to an
     /// object of `t`: a part that reaches a function value (a closure may capture the object), a
     /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?

@@ -676,8 +676,7 @@ pub(crate) struct Ctx<'m> {
     pub object_copies: crate::object_copies::Copies,
     /// What bodies do that lets a program hold an array method under another name.
     pub(crate) method_facts: crate::body::expr::proxy_method_values::MethodFacts,
-    /// The functions that write a field of a type parameter, and that parameter
-    /// (`struct_tuples::check_field_writes`).
+    /// Functions that write a type parameter's field (`struct_tuples::check_field_writes`).
     pub param_field_writes: Vec<(DefId, TyId)>,
     /// The functions that make a `Proxy` of a type parameter, and that parameter
     /// (`struct_tuples::check_proxy_targets`).
@@ -689,9 +688,12 @@ pub(crate) struct Ctx<'m> {
     /// Protocol types' second arguments written before base classes were known (`ts_protocol`).
     pub deferred_ts_returns: Vec<crate::ts_protocol::TsReturnCheck>,
     pub diags: Diagnostics,
-    /// Per body being checked (innermost last): what the bodies it checked meanwhile added,
-    /// and closures to create again (`body::recheck`).
+    /// The checks under way, innermost last (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,
+    /// Which of what every body can find the body being checked made (`body::notes`).
+    pub made: crate::body::Made,
+    /// The bodies and constants checked, without their notes (`body::recheck::done`).
+    pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
     /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
@@ -733,6 +735,8 @@ pub(crate) struct Ctx<'m> {
     pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
+    /// Does the program's text give a `cause` (`names_cause.rs` `writes_cause`)?
+    pub cause_written: std::cell::OnceCell<bool>,
     /// May the program give an error a `cause` (`names_cause.rs` `gives_cause`)?
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
@@ -743,11 +747,9 @@ pub(crate) struct Ctx<'m> {
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.
     pub decorator_scopes: std::cell::RefCell<FxHashMap<usize, crate::decorators::Scopes>>,
-    /// Integer types decided for locals declared from literals, by function and declaration
-    /// span (`body::literal_locals`).
+    /// Integer types of locals declared from literals, by function and span (`literal_locals`).
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
-    /// The unions of the object literals a function of the program returns, in which a field one of
-    /// them leaves out reads as `undefined`.
+    /// The unions of returned object literals, where a field left out reads as `undefined`.
     pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
     /// The `catch`es that take a check's error as the program is written.
     pub(crate) catches_as_written: crate::body::expr::catch_as_written::AsWritten,
