@@ -381,12 +381,15 @@ pub(crate) fn keeps_this(cx: &Ctx, d: DefId) -> bool {
 /// the check can do without, when `d` is std's: they stay unchecked. The program's own calls of
 /// one have its body checked (`returns::ret_of`), as has one whose result comes from its body.
 pub(crate) fn leave_out(cx: &Ctx, d: DefId, refs: &mut Vec<DefId>, from: usize) {
+    if !cx.std_known.on {
+        return;
+    }
     let module = match &cx.info[d.0 as usize] {
         DefInfo::Fn(f) => f.module,
         DefInfo::Global(g) => g.module,
         _ => return,
     };
-    if !cx.std_known.on || !cx.modules[module].is_std {
+    if !cx.modules[module].is_std {
         return;
     }
     let called = refs.split_off(from);

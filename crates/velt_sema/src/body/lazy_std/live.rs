@@ -194,8 +194,8 @@ enum Gate {
 }
 
 /// What walking live code found.
-#[derive(Default)]
-struct Walk {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Walk {
     /// A function of the program's own holds a promise ([`Live::promises`]).
     promises: bool,
     refs: Vec<DefId>,
@@ -758,6 +758,8 @@ mod dynamic;
 mod extra_keys;
 #[path = "live_impls.rs"]
 mod impls;
+#[path = "live_kept.rs"]
+pub(crate) mod kept;
 pub(crate) use again::reach_again;
 pub(crate) use class_methods::by_owner as methods_by_owner;
 #[path = "live_methods.rs"]
