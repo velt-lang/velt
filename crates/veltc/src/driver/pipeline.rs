@@ -8,7 +8,7 @@ use super::{BuildError, Session};
 
 /// Stack for the pipeline thread (reserved, not committed, until used). At least the parser's,
 /// so the modules are parsed on it instead of each on a thread of its own.
-const PIPELINE_STACK_BYTES: usize = 256 << 20;
+pub(super) const PIPELINE_STACK_BYTES: usize = 256 << 20;
 
 /// Run a pipeline stage on the dedicated large-stack thread. The build cache's small entries it
 /// stores (compiled functions, parsed std modules) are written together when it ends

@@ -27,7 +27,10 @@ const WORK: [&str; 3] = ["cpu_found", "cpu_word_of", "cpu_refuse"];
 /// Mark every function the start-up check reaches as `baseline`. Idempotent; a program without
 /// the check (a test's, or one lowered without the hook) is left as it is.
 pub fn mark_baseline(program: &mut Program) {
-    mark_from(program, &|symbol| crate::mangle::demangle(symbol) == ENTRY);
+    // (Every reload of `velt dev` asks every symbol: the name is looked for before it is demangled.)
+    mark_from(program, &|symbol| {
+        symbol.contains("cpuStart") && crate::mangle::demangle(symbol) == ENTRY
+    });
 }
 
 /// In the world of a prebuilt hook module's object, mark every function the entry points of the
