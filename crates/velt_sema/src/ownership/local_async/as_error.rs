@@ -28,7 +28,8 @@ fn is_error(cx: &Ctx, t: TyId) -> bool {
 }
 
 /// Can no value of type `t` be an error? A function, a number, a string or an array is none, nor an
-/// object of a class that extends no error's and has no `message`, nor `null`.
+/// object, of a class or a literal's, that extends no error's and has no `message`, nor `null`. Only
+/// an `Error` or a `Proxy` is taken as an `Error` where one that is held as `any` becomes one.
 pub(super) fn no_error(cx: &Ctx, t: TyId) -> bool {
     if let Some(p) = cx.ty.opt_payload(t) {
         return no_error(cx, p);
@@ -43,7 +44,9 @@ pub(super) fn no_error(cx: &Ctx, t: TyId) -> bool {
         | TyKind::Float(_)
         | TyKind::FnPtr { .. }
         | TyKind::Closure(_)
-        | TyKind::Array(_) => true,
+        | TyKind::Array(_)
+        | TyKind::Tuple(_)
+        | TyKind::Map(..) => true,
         TyKind::Adt(d, _) => no_error_class(cx, *d),
         _ => false,
     }
@@ -54,12 +57,13 @@ fn no_error_class(cx: &Ctx, d: DefId) -> bool {
     // A chain in error (a class extending itself) ends too.
     for _ in 0..64 {
         let Some(d) = at else { return true };
-        let Some(a) = cx.adt(d).filter(|a| a.kind == AdtKind::Class) else {
+        let Some(a) = cx.adt(d) else {
             return false;
         };
+        let taken = [cx.prelude_adt("Error"), cx.prelude_adt("Proxy")];
         let named =
             a.methods.contains_key("message") || a.fields.iter().any(|f| f.name == "message");
-        if named || cx.scopes[a.module].is_std {
+        if named || taken.contains(&Some(d)) {
             return false;
         }
         at = match a.base.map(|b| cx.ty.kind(b)) {
