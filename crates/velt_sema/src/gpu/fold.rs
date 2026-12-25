@@ -205,6 +205,7 @@ pub(crate) fn builtin(f: Builtin, args: &[f32]) -> Option<Folded> {
         | Builtin::Length
         | Builtin::Normalize
         | Builtin::Reflect
+        | Builtin::Refract
         | Builtin::ReverseBits
         | Builtin::Pack(_)
         | Builtin::Unpack(_)

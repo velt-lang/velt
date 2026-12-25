@@ -612,8 +612,9 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
   type, a variable has to be an `f32`. So there is one method for an operator, and none takes a union
   of a vector and a number, which a debug build would take apart in each call.
 - **Methods**, not functions, so one import is enough: `dot`, `cross`, `length()`, `distance`,
-  `normalize`, `reflect`; and part by part `min`, `max`, `clamp`, `mix`, `step`, `pow`, each with a
-  vector or a number, `abs`, `floor`, `fract`, `sqrt` and `exp`.
+  `normalize`, `reflect`, `refract`; and part by part `min`, `max`, `clamp`, `mix`, `step`,
+  `smoothstep`, `pow`, each with a vector or a number, `abs`, `floor`, `ceil`, `trunc`, `roundEven`,
+  `fract`, `sqrt`, `inverseSqrt`, `exp`, `exp2`, `sin` and `cos`.
 - **A part by its number:** `v.component(i)`, and `v.withComponent(i, x)`, the vector with another one
   there. Outside the vector it is the nearest part, the first or the last. WGSL promises only some
   value for `v[i]` there, so the text says `v[min(max(i, 0i), 3i)]`, but `v[i]` where the number is
@@ -730,7 +731,8 @@ at a multiple of it in the block. A function may return a vector, a colour.
 | | Text |
 |---|---|
 | `a.clamp(low, high)` | `clamp(a, low, high)`, and `min(max(a, low), high)` where a part of `low` is known to be above that of `high` ("`Math`") |
-| `a.pow(b)` | each part by the rules of `Math.pow` below |
+| `a.pow(b)` | by the rules of `Math.pow` below, one `pow(a, b)` for all parts, unless a base may be below 0 and the exponent isn't known |
+| `m.transpose() * v` | `v * m` |
 | `a == b` | `all(a == b)` |
 | `a.withComponent(i, x)` | `select(a, vec3<f32>(x), vec3<i32>(0i, 1i, 2i) == vec3<i32>(i))` |
 | `a.mix(b, t)` | `mix(a, b, t)`, which may be `a + (b - a) * t` there: the last bits |
