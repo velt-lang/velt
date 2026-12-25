@@ -1,0 +1,94 @@
+// check: no leaks
+// What a call through `any` throws leaves a function whose clause has no `any` as the class or the
+// value of the clause it is: a subclass as itself, one of more classes than are tested in place
+// through a function of their own.
+class A1 extends Error {
+  constructor(public code: number) {
+    super(`a${code}`);
+  }
+}
+
+class B2 extends Error {
+  list = ["l"];
+}
+
+class C3 extends A1 {}
+
+class D4 extends RangeError {}
+
+class E5 extends Error {}
+
+class F6 extends Error {}
+
+const boom: any = (n: number): number => {
+  switch (n) {
+    case 1:
+      throw new A1(1);
+    case 2:
+      throw new B2("b");
+    case 3:
+      throw new C3(3);
+    case 4:
+      throw new D4("d");
+    case 5:
+      throw new E5("e");
+    case 6:
+      throw "a text value that is long enough for the heap";
+    case 7:
+      throw 42;
+    case 8:
+      throw new RangeError("plain range");
+    case 9:
+      throw new F6("not in the clause");
+  }
+  return n;
+};
+
+function strict(f: any, n: number): number throws A1 | B2 | D4 | E5 {
+  return f(n);
+}
+
+function values(f: any, n: number): number throws A1 | B2 | RangeError | E5 | string | number {
+  return f(n) + f(n + 20);
+}
+
+function few(f: any, n: number): number throws A1 | B2 {
+  return f(n);
+}
+
+function tell(e: any): string {
+  if (e instanceof C3) {
+    return `C3 ${e.code}`;
+  }
+  if (e instanceof A1) {
+    return `A1 ${e.code}`;
+  }
+  if (e instanceof B2) {
+    return `B2 ${e.list.join()} ${e.message}`;
+  }
+  return e instanceof Error
+    ? `${e.name} ${e instanceof D4} ${e instanceof E5} ${e.message}`
+    : `value ${e}`;
+}
+
+for (let n = 0; n < 6; n++) {
+  try {
+    console.log(strict(boom, n));
+  } catch (e) {
+    console.log(tell(e));
+  }
+}
+for (let n = 0; n < 9; n++) {
+  try {
+    console.log(values(boom, n));
+  } catch (e) {
+    console.log(tell(e));
+  }
+}
+for (let n = 0; n < 3; n++) {
+  try {
+    console.log(few(boom, n));
+  } catch (e) {
+    console.log(tell(e));
+  }
+}
