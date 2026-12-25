@@ -36,7 +36,7 @@ const NO_TRANSFER: usize = 1;
 const KEEP: usize = 1024;
 
 /** The bytes of a field: a word of 8 on every target (an address is 4 of them on wasm32). */
-const W: usize = 8;
+export const W: usize = 8;
 
 // A transfer's block: its fields, one word each.
 /** Entries the map has room for: 0 (no map yet) or a power of two. */
@@ -45,17 +45,28 @@ const CAP: usize = 0;
 const LEN: usize = 8;
 /** The map: `CAP` pairs of words, a source (0: free) and its copy. */
 const TABLE: usize = 16;
-/** The deferred releases: `DEF_CAP` pairs of words, an object and its drop glue. */
+/**
+ * The deferred releases: `DEF_CAP` pairs of words, an object and its drop glue (a watched one: what
+ * describes it, `xferWatch`).
+ */
 const DEF: usize = 24;
 const DEF_CAP: usize = 32;
 const DEF_LEN: usize = 40;
 /** What the outermost begin asked for: 0, `KEEPS_CALLERS` or `KEEPS_MADE` (`xferKeeps`). */
-const MODE: usize = 48;
+export const MODE: usize = 48;
 /** The transfer suspended before this one (`SUSPENDED`), or 0. */
 const NEXT: usize = 56;
-/** Not 0: a watched object is among the deferred (`WATCHED`). */
-const WATCHES: usize = 64;
-const BLOCK: usize = 72;
+/**
+ * The function that releases the deferred where an object among them is watched, `releaseWatched`
+ * (transfer_watch.velt), else 0: called by its address, so that a program whose closures change
+ * nothing has none of it.
+ */
+export const WATCHES: usize = 64;
+/** Two words for `releaseWatched`, and for a question about an object a lock counts (`locked`). */
+export const ASK: usize = 72;
+/** Not 0: a value the program hands over as a copy by design is transferred (`xferSpawned`). */
+export const GIVEN: usize = 88;
+const BLOCK: usize = 96;
 
 /** Started by `xferKeepBegin`. */
 const KEEPS_CALLERS: usize = 1;
@@ -72,12 +83,14 @@ const SUSPENDED = new ThreadLocal<u64>(0);
 const SUSPENDED_N = new ThreadLocal<u32>(0);
 
 /** The word at `a`, a field of a block of this module's. */
-function ld(a: usize): usize {
+/** The word at `a`, of a transfer's block or of what one points at. */
+export function ld(a: usize): usize {
   // SAFETY: `a` is a field of a block `zeroed` made and not yet released.
   return unsafe { addressLoad<u64>(a) } as usize;
 }
 
-function st(a: usize, v: usize): void {
+/** Makes `v` the word at `a`. */
+export function st(a: usize, v: usize): void {
   // SAFETY: as `ld`.
   unsafe {
     addressStore<u64>(a, v as u64);
@@ -85,7 +98,7 @@ function st(a: usize, v: usize): void {
 }
 
 /** This thread's transfer block, made on first use. */
-function current(): usize {
+export function current(): usize {
   const t = CURRENT.get() as usize;
   if (t != 0) {
     return t;
@@ -102,7 +115,7 @@ function home(key: usize, cap: usize): usize {
 }
 
 /** The copy the map of block `t` has for `key`, or 0. */
-function lookup(t: usize, key: usize): usize {
+export function lookup(t: usize, key: usize): usize {
   const cap = ld(t + CAP);
   if (cap == 0) {
     return 0;
@@ -181,58 +194,6 @@ function clearMap(t: usize): void {
 }
 
 /**
- * The bit marking an object the transfer only holds to ask, when all else is released, whether
- * something still holds it (velt_vir glue/closure_left.rs). An object's address has it clear.
- */
-const WATCHED: usize = 1;
-
-/**
- * Releases the `n` pairs at `list`, watched objects among them, and then asks these. The glue
- * gives back one nothing else holds and clears its slot. One watched object may hold another, so
- * this goes on, there and back, until none is given back; then what is left is asked without the
- * mark, and its glue reports it.
- */
-@noInline
-function releaseWatched(list: usize, n: usize): void {
-  for (let i: usize = 0; i < n; i++) {
-    const at = list + i * 2 * W;
-    if ((ld(at) & WATCHED) == 0) {
-      // SAFETY: as in `releaseDeferred`.
-      unsafe {
-        stateDrop(ld(at + W), at);
-      }
-    }
-  }
-  let freed = true;
-  let up = true;
-  while (freed) {
-    freed = false;
-    for (let i: usize = 0; i < n; i++) {
-      const at = list + (up ? i : n - 1 - i) * 2 * W;
-      if ((ld(at) & WATCHED) != 0) {
-        // SAFETY: as in `releaseDeferred`.
-        unsafe {
-          stateDrop(ld(at + W), at);
-        }
-        freed = freed || ld(at) == 0;
-      }
-    }
-    up = !up;
-  }
-  for (let i: usize = 0; i < n; i++) {
-    const at = list + i * 2 * W;
-    const object = ld(at);
-    if ((object & WATCHED) != 0) {
-      st(at, object - WATCHED);
-      // SAFETY: as above.
-      unsafe {
-        stateDrop(ld(at + W), at);
-      }
-    }
-  }
-}
-
-/**
  * Releases the references block `t` deferred, each through its drop glue; the watched objects
  * after all others, which may hold them.
  */
@@ -248,8 +209,14 @@ function releaseDeferred(t: usize): void {
   st(t + DEF_CAP, 0);
   st(t + DEF_LEN, 0);
   if (ld(t + WATCHES) != 0) {
+    const watched = ld(t + WATCHES);
     st(t + WATCHES, 0);
-    releaseWatched(list, n);
+    st(t + ASK, list);
+    st(t + ASK + W, n);
+    // SAFETY: transfer_watch.velt stored the address of `releaseWatched`, which takes the block's.
+    unsafe {
+      stateDrop(watched, t);
+    }
   } else {
     for (let i: usize = 0; i < n; i++) {
       // The pair's first word is a slot holding the object, as drop glue takes it.
@@ -271,6 +238,7 @@ function releaseDeferred(t: usize): void {
 /** The end of the transfer of block `t`: its copies forgotten, its deferred references released. */
 function finish(t: usize): void {
   st(t + MODE, 0);
+  st(t + GIVEN, 0);
   clearMap(t);
   releaseDeferred(t);
 }
@@ -323,6 +291,16 @@ export function xferShareBegin(): void {
   if (outer == 0) {
     st(current() + MODE, KEEPS_MADE);
   }
+}
+
+/**
+ * A value the program gives its own `spawn`, or puts in `shared(...)`, is transferred next (1), or no
+ * more (0). That is a copy by design, as documented, so a plain closure in it that changes a variable isn't reported
+ * (transfer_watch.velt `xferWatch`). A panic that ends the transfer clears it with the rest (`finish`).
+ */
+@noInline
+export function xferSpawned(on: u8): void {
+  st(current() + GIVEN, on as usize);
 }
 
 /** 1 inside a transfer `xferKeepBegin` started, 2 inside one `xferShareBegin` started, else 0. */
@@ -400,9 +378,6 @@ export function xferDefer(object: usize, drop: usize): u8 {
     st(t + DEF, list);
     st(t + DEF_CAP, bigger);
     cap = bigger;
-  }
-  if ((object & WATCHED) != 0) {
-    st(t + WATCHES, 1);
   }
   const at = ld(t + DEF) + n * 2 * W;
   st(at, object);

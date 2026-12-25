@@ -226,6 +226,23 @@ impl Cx<'_> {
         parts.into_iter().any(|p| self.reaches_fn_in(p, seen))
     }
 
+    /// Does the type `t`, or one of a part of it, say `any` or `unknown`: may there be a function it
+    /// doesn't tell of? `seen`: the types looked through.
+    pub(super) fn reaches_dynamic(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        if !seen.insert(t) {
+            return false;
+        }
+        let parts = match self.kind(t) {
+            TyKind::Dyn(..) => return self.is_dynamic(t),
+            TyKind::Closure(_) | TyKind::FnPtr { .. } => return false,
+            TyKind::Shared(_) | TyKind::Promise(..) => return false,
+            TyKind::Array(e) => vec![e],
+            TyKind::Adt(..) if self.is_class(t) => self.class_family_fields(t).unwrap_or_default(),
+            _ => self.part_types(t),
+        };
+        parts.into_iter().any(|p| self.reaches_dynamic(p, seen))
+    }
+
     /// Can the many-threads walk of an object of `t` (a class or a boxed type) lead back to an
     /// object of `t`: a part that reaches a function value (a closure may capture the object), a
     /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?

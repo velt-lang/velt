@@ -268,9 +268,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.switch_to(go);
         }
         // What it changes would be changed on a copy here (closure_left.rs).
-        let left = lw.changed_captures(def, &caps, &cells);
-        lw.watch_captured(def, &caps);
-        lw.watch_changed(def, targs, env, ea, &left);
+        let watched = lw.watched(def, targs, &caps, &cells);
+        lw.watch(env, watched, false);
         let (unique, shared) = (lw.new_block(), lw.new_block());
         let one = lw.count_is_one(Operand::Copy(Place::local(env)));
         lw.branch(one, unique, shared);
@@ -354,7 +353,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         lw.terminate(Terminator::Return(Operand::Copy(Place::local(env))));
         lw.switch_to(cloning);
-        lw.watch_env(def, targs, env, !left.is_empty());
         if let Some(t) = uncopyable {
             // The function value is still used here (or held elsewhere), so the task would
             // need a copy of its environment.
@@ -575,16 +573,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         caps: &[(u32, PassMode, TyId)],
     ) {
         let cells = self.cell_captures(def);
-        let left = self.changed_captures(def, caps, &cells);
-        if left.is_empty() && !self.watches_captured(def, caps) {
-            return;
-        }
-        let ea = self.cx.env_agg(def, targs);
-        self.when_leaving(|lw| {
-            lw.watch_captured(def, caps);
-            lw.watch_changed(def, targs, env, ea, &left);
-            lw.unless_kept(|lw| lw.watch_env(def, targs, env, !left.is_empty()));
-        });
+        let watched = self.watched(def, targs, caps, &cells);
+        self.watch(env, watched, true);
     }
 
     /// The cell pointer at `slot` (holding a `ty`), made this env's own: transferred in place

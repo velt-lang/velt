@@ -208,9 +208,10 @@ pub struct Program {
     /// Closures that change what they captured, each with the variables it changes and the first
     /// place it does (none, for one that only calls a closure that does). The check keeps such a
     /// closure on the task that made it wherever it sees it cross; on a way it doesn't follow (a
-    /// value thrown out of a task), the transfer to the other task reports one that is still held
-    /// there, or whose variable is (velt_vir glue/closure_left.rs). `false`: a plain closure, only
-    /// reported with an async one that changes something through it.
+    /// value thrown out of a task, a store through a type an object is seen as), the transfer to the
+    /// other task reports one that is still held there, or whose variable is (velt_vir
+    /// glue/closure_left.rs). `false`: a plain closure of a library, or of a program in which
+    /// nothing leaves its task, only reported with an async one that changes something through it.
     pub closure_changes: HashMap<DefId, (bool, Vec<(String, Span)>)>,
     /// The functions that may run code of the program not known where they are called (a
     /// conversion of a value that may be an object, an operation on an `any`, a call of a

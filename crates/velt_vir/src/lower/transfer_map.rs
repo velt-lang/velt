@@ -13,7 +13,9 @@
 //! carries its transfer entry whether or not anything transfers it, and with std loaded up
 //! front (`VELT_EAGER_STD`) the map's module is in the program though nothing demanded it.
 
+use rustc_hash::FxHashSet;
 use velt_common::std_hooks::hook_index;
+use velt_sema::hir::TyId;
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::{cint, FnLower};
@@ -101,6 +103,65 @@ impl FnLower<'_, '_> {
         if self.has_xfer() {
             _ = hooks::xfer_share_begin(self, Construct::Transfer).emit(self);
         }
+    }
+
+    /// Is a value of type `ty` that the program gives its own `spawn` a copy by design? The task
+    /// works on a copy of it, as documented, and so do the plain functions in it: a change one
+    /// makes is the copy's. So is what an arrow in a class field changes of its own object. Not
+    /// where the type has an `any` or `unknown`, which doesn't say that there is a function.
+    fn given(&mut self, ty: TyId) -> bool {
+        self.cx.reaches_fn(ty) && !self.cx.reaches_dynamic(ty, &mut FxHashSet::default())
+    }
+
+    /// Says that what is transferred next is a copy by design (`on`), or no more: nothing in a
+    /// program without a closure to report.
+    fn xfer_spawned(&mut self, on: bool) {
+        if self.in_std() || !self.has_xfer() || self.cx.hir.closure_changes().is_empty() {
+            return;
+        }
+        let on = ty::U8::arg(cint(on.into(), Ty::U8));
+        _ = hooks::xfer_spawned(self, Construct::Transfer, on).emit(self);
+    }
+
+    /// `f`, inside a transfer, transfers a value of type `ty` that the program gives its own `spawn`
+    /// ([`Self::given`]).
+    pub(in crate::lower) fn xfer_given(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
+        let ty = self.sub(ty);
+        let given = self.given(ty);
+        if given {
+            self.xfer_spawned(true);
+        }
+        f(self);
+        if given {
+            self.xfer_spawned(false);
+        }
+    }
+
+    /// [`Self::transfer_value`] of a value the program gives its own `spawn`.
+    pub(in crate::lower) fn transfer_spawned(&mut self, v: Operand, ty: TyId) -> Operand {
+        match self.given(ty) {
+            true => self.transfer_as_copy(v, ty),
+            false => self.transfer_value(v, ty),
+        }
+    }
+
+    /// [`Self::transfer_value`] of a value the program hands over as a copy by design: also one it
+    /// puts in `shared(...)`, whatever its type. The end of the transfer ends that too.
+    pub(in crate::lower) fn transfer_as_copy(&mut self, v: Operand, ty: TyId) -> Operand {
+        if !self.dead() && self.cx.root_transfers(ty) {
+            self.xfer_spawned(true);
+        }
+        self.transfer_value(v, ty)
+    }
+
+    /// The closure whose environment is at `env` is transferred, described by `d`
+    /// (glue/closure_left.rs).
+    pub(in crate::lower) fn xfer_watch(&mut self, env: Operand, d: Operand) {
+        let (env, d) = (
+            ty::USize::arg(self.as_usize(env)),
+            ty::USize::arg(self.as_usize(d)),
+        );
+        _ = hooks::xfer_watch(self, Construct::Transfer, env, d).emit(self);
     }
 
     /// The end of a transfer: the outermost forgets the copies and releases what it deferred.
