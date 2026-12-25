@@ -147,20 +147,14 @@ impl FnTypeSeeds {
         }
     }
 
-    /// Fresh seeds that keep only what these turn off.
+    /// The seeds of a check that starts over for another reason than those here: what the checks
+    /// before turned off stays so.
     pub(crate) fn turned_off(&self) -> Self {
         FnTypeSeeds {
             any_calls_off: self.any_calls_off,
             any_calls_from: self.any_calls_from.clone(),
             ..Self::kept_of(self)
         }
-    }
-
-    /// Do these turn anything off?
-    pub(crate) fn turns_off(&self) -> bool {
-        let fns = !self.proxy_fields_off_in.is_empty() || !self.any_calls_off_in.is_empty();
-        let all = self.proxy_fields_off || self.view_refusals_off;
-        fns || all || self.any_loose_off || self.any_calls_off
     }
 
     /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of

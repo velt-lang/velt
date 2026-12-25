@@ -113,7 +113,8 @@ fn run_from<'m>(
     // The error sets of a check without errors in which calls through `any` throw nothing. When
     // the ones after it, in which some throw, all have errors, it is made again: from these.
     let mut settled_sets = None;
-    let mut given = GivenUp::default();
+    // The errors of the last check that had some and was started over.
+    let mut given_up = vec![];
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
@@ -251,8 +252,9 @@ fn run_from<'m>(
         // With the `catch`es that took a check's error as written given it by the strict rule
         // alone: first, as each step below gives up errors that a `catch` could take.
         if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
-            given.again = Some(cx.fn_sites.seeds.turned_off());
-            (seeds, views) = Default::default();
+            // What the checks before gave up stays so: no `catch` was read as written in them, or this
+            // would have come first, so their errors would only be found again.
+            (seeds, views) = (cx.fn_sites.seeds.turned_off(), Default::default());
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
             (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
@@ -269,7 +271,7 @@ fn run_from<'m>(
             &mut missed,
             &mut at_limit,
             &mut settled_sets,
-            &mut given,
+            &mut given_up,
         );
         if let Some(s) = off {
             (first, kept_first) = (None, false);
@@ -354,7 +356,7 @@ fn run_from<'m>(
             &mut missed,
             &mut at_limit,
             &mut settled_sets,
-            &mut given,
+            &mut given_up,
         );
         if let Some(s) = off {
             (first, kept_first) = (None, false);
@@ -387,36 +389,23 @@ fn run_from<'m>(
     Some(Ok((cx, entry, generated)))
 }
 
-/// What the checks of a program were started over for ([`give_up`]).
-#[derive(Default)]
-struct GivenUp {
-    /// The errors of the last check that had some.
-    errors: Vec<Error>,
-    /// Once, what was turned off when the check started again with everything on for another
-    /// reason (`catch_as_written`): where an error is still there, it goes on from here.
-    again: Option<throws::FnTypeSeeds>,
-}
-
 /// The seeds to start over with when this check followed errors that are never a compile error (a
 /// proxy's traps', then those of calls through `any`) and has errors; first noting which `catch`
 /// misses them from then on. `settled`: the sets of the check with calls through `any` off
-/// everywhere, once there was one.
+/// everywhere, once there was one. `given_up`: the errors of the last check that had some.
 fn give_up(
     cx: &mut Ctx,
     missed: &mut Option<throws::any_missed::Missed>,
     at_limit: &mut Option<velt_common::Diagnostic>,
     settled: &mut Option<throws::FnTypeSeeds>,
-    given: &mut GivenUp,
+    given_up: &mut Vec<Error>,
 ) -> Option<throws::FnTypeSeeds> {
     let errors = errors_of(&cx.diags);
     // What was turned off for these errors has nothing to do with them, nor has more of the kind: a
     // step that took one of them away has helped.
-    let stuck = !given.errors.is_empty() && given.errors.iter().all(|e| errors.contains(e));
+    let stuck = !given_up.is_empty() && given_up.iter().all(|e| errors.contains(e));
     if !errors.is_empty() {
-        given.errors = errors;
-    }
-    if let Some(s) = given.again.take().filter(|s| stuck && s.turns_off()) {
-        return Some(s);
+        *given_up = errors;
     }
     if let Some(s) = cx.without_proxy_fields(stuck) {
         *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
