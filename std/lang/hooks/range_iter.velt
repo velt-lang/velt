@@ -1,0 +1,36 @@
+// velt/lang/hooks (internal): `take` and `drop` of an iterator where a `catch` of the calling
+// function takes a `RangeError` (velt_common `std_hooks/range_faults.rs`, #4186): each throws
+// Node's error where the method stops the program. The compiler calls them.
+
+import { IteratorHelper } from "velt/lang/map/iterator_helper";
+import { iterDrop, iterDropE, iterTake, iterTakeE } from "velt/lang/map/iterator_slices";
+
+function checkCount(n: number): void {
+  if (Number.isNaN(n) || Math.trunc(n) < 0) {
+    throw new RangeError(`${n} must be positive`);
+  }
+}
+
+/** `src.take(n)`, throwing for an `n` below 0 or NaN. */
+export function iterTakeOrThrow<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T> {
+  checkCount(n);
+  return iterTake(src, n);
+}
+
+/** `src.drop(n)`, throwing for an `n` below 0 or NaN. */
+export function iterDropOrThrow<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T> {
+  checkCount(n);
+  return iterDrop(src, n);
+}
+
+/** `src.take(n)` of a helper that throws `E`. */
+export function iterTakeEOrThrow<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
+  checkCount(n);
+  return iterTakeE(src, n);
+}
+
+/** `src.drop(n)` of a helper that throws `E`. */
+export function iterDropEOrThrow<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
+  checkCount(n);
+  return iterDropE(src, n);
+}

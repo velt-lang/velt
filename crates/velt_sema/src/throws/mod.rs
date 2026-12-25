@@ -16,6 +16,7 @@
 
 mod any_call_fns;
 pub(crate) mod any_calls;
+pub(crate) mod any_endings;
 mod any_generators;
 pub(crate) mod any_missed;
 mod checks;
@@ -37,6 +38,7 @@ mod promise_vars;
 mod proxy_field_fns;
 mod proxy_fields;
 mod recheck;
+pub(crate) mod recursive_types;
 mod sets;
 mod site_twins;
 pub(crate) mod slot_generators;
@@ -53,6 +55,9 @@ mod vars;
 mod walk;
 #[cfg(test)]
 mod walk_tests;
+mod wrappers;
+mod written_args;
+pub(crate) use wrappers::{gives_wrappers, Wrapped};
 mod written_params;
 
 use rustc_hash::FxHashSet;

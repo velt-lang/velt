@@ -83,6 +83,7 @@ use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span}
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
+pub use globals::LaterGlobals;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{
@@ -104,6 +105,8 @@ pub struct Loaded {
     pub root: usize,
     /// What [`load_more`] goes on from.
     pub state: LoadState,
+    /// The globals left out that generated code may need.
+    pub later: LaterGlobals,
 }
 
 /// Read and parse the root file, the extra roots ([`LoadOptions::extra_roots`]) and everything
@@ -194,9 +197,15 @@ pub fn load_program(
     loader.check_ambients();
     loader.declare_global_types();
     let modules = std::mem::take(&mut loader.modules);
+    let canonical = |file: &Path| {
+        let std = opts.std_root.clone().unwrap_or_default();
+        Origin::Std(std).canonical(file)
+    };
+    let later = LaterGlobals::of(std::mem::take(&mut loader.globals), &modules, canonical);
     Ok(Loaded {
         modules,
         root: root_index,
+        later,
         state: loader.into_state(),
     })
 }
@@ -310,17 +319,8 @@ impl Loader<'_, '_> {
         let own = globals::bound_names(ast);
         let words = globals::Words::of(src);
         let mut stripped = None;
-        let (wanted, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.globals)
-            .into_iter()
-            .partition(|g| {
-                g.names.iter().any(|n| {
-                    ((!own.contains(n.as_str()) || globals::through_global_this(src, n))
-                        && globals::names_global(&words, ast, n, || {
-                            globals::in_code(src, ast, n, &mut stripped)
-                        }))
-                        || globals::compiler_needs_global(&words, ast, n)
-                })
-            });
+        let (wanted, rest): (Vec<_>, Vec<_>) = (std::mem::take(&mut self.globals).into_iter())
+            .partition(|g| globals::names_any(&g.names, (&words, ast), &own, &mut stripped));
         self.globals = rest;
         let Some(std) = self.opts.std_root.clone() else {
             return;

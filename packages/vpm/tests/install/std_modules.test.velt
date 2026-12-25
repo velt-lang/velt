@@ -4,7 +4,7 @@ import { Dependency } from "registry-core";
 import { mkdirSync } from "velt/fs";
 import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
-import { addDependency } from "../../src/install/add";
+import { addDependency, latestVersion } from "../../src/install/add";
 import { InstallOptions } from "../../src/install/installed";
 import { NO_FIELDS } from "../../src/manifest/dependencies";
 import { fails, put } from "../registry/_packages";
@@ -85,6 +85,9 @@ describe("a package that std has taken over", () => {
     expect(refused).toBe(
       "`velt/db/kv` is part of the standard library: import it without adding a dependency",
     );
+    // Nor looked up in a registry, which may not have it.
+    const latest = await fails(() => latestVersion(w.loc, "velt/db/kv", options));
+    expect(latest).toBe(refused);
     await addDependency(w.app, "velt/db/kv", dep, w.loc, PLAIN, () => {});
     expect(w.locked("velt/db/kv")).toBe("1.0.0");
   });

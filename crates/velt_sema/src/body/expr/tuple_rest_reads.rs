@@ -12,8 +12,10 @@ use velt_syntax::ast;
 
 use super::member::base_mode;
 use crate::any::Dynamic;
+use crate::array_rest::ArrayRest;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
+use crate::ctx::Ctx;
 use crate::hir::{self, ExprKind as H};
 
 impl FnCx<'_, '_> {
@@ -99,18 +101,53 @@ impl FnCx<'_, '_> {
         if matches!(self.cx.dynamic(u), Some(Dynamic::Any | Dynamic::Unknown)) {
             return true;
         }
-        let hir::TyKind::Param(n) = *self.cx.ty.kind(part) else {
-            return false;
-        };
-        let Some(bound) = self.cx.constraint_of(n) else {
-            return false;
-        };
-        let bound = self.cx.ty.mutable_twin(bound);
-        let hir::TyKind::Array(e) = *self.cx.ty.kind(bound) else {
+        let Some(e) = self.spread_element(part) else {
             return false;
         };
         let fixed: Vec<hir::TyId> = before.into_iter().chain(after).collect();
         fixed.into_iter().chain([e]).all(|x| self.converts_to(x, u))
+    }
+
+    /// The element type of the constraint of the spread type parameter `part` (`A extends
+    /// readonly E[]`), which each of its elements is assignable to.
+    fn spread_element(&mut self, part: hir::TyId) -> Option<hir::TyId> {
+        let hir::TyKind::Param(n) = *self.cx.ty.kind(part) else {
+            return None;
+        };
+        let bound = self.cx.constraint_of(n)?;
+        let bound = self.cx.ty.mutable_twin(bound);
+        match *self.cx.ty.kind(bound) {
+            hir::TyKind::Array(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Is `t` a `[X, ...A, Y]` that a tuple type with an array rest of types by position `parts`
+    /// (an array of `elem`s) takes in every instantiation: the elements before the spread fill
+    /// the target's own positions, and those of the spread's constraint and after it fit its
+    /// rest? Its value is then a view of each instantiation's tuple, as where a read-only array is
+    /// expected (sigx's `readonly [Ref<A, R>, ...A]` as `readonly [Ref<never, unknown>,
+    /// ...KeyTuple]`, #4885).
+    pub(super) fn tuple_rest_by_position(
+        &mut self,
+        t: hir::TyId,
+        parts: &ArrayRest,
+        elem: hir::TyId,
+    ) -> bool {
+        let Some((mut xs, part, after)) = self.open_tuple_rest(t) else {
+            return false;
+        };
+        // Past them an element's place moves with the spread's length.
+        if xs.len() < parts.0.len() {
+            return false;
+        }
+        let Some(e) = self.spread_element(part) else {
+            return false;
+        };
+        xs.push(e);
+        xs.extend(after);
+        (xs.iter().enumerate()).all(|(k, &x)| self.element_viewed(x, Ctx::array_rest_at(parts, k)))
+            && self.unread_in(&xs, elem).is_none()
     }
 
     /// Reports a `[X, ...A]` value `found` where an array type is expected that it doesn't

@@ -24,14 +24,22 @@ impl FnCx<'_, '_> {
         if let Some((inner, prop)) = self.nothing_link_parts(object, nothing) {
             return self.nothing_link(inner, prop, span, f);
         }
-        let s = self.link_object(object, nothing, |s| {
-            s.test_operand(object, None, Want::Borrow)
-        });
+        let s = self.link_object(object, nothing, |s| s.chain_operand_of(object, missing));
         let s = match missing {
             true => self.missing_option(s),
             false => s,
         };
         self.optional_chain_rest(s, Some(object), nothing, span, f)
+    }
+
+    /// The object of a chain, as it is. A copy of a tested element (`moved_elements`) is what the
+    /// test left, checked, where the chain's reader takes no `undefined` (`takes`): TypeScript
+    /// gives the chain no `undefined` there.
+    pub(super) fn chain_operand_of(&mut self, object: &ast::Expr, takes: bool) -> hir::Expr {
+        if !takes && self.names_element_copy(object) && self.narrowed_copy(object) {
+            return self.payload_expr(object, None, Want::Borrow);
+        }
+        self.test_operand(object, None, Want::Borrow)
     }
 
     /// `optional_chain` once its object is checked (`s`; `object` its syntax, when it has one).

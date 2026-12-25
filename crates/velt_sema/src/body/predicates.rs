@@ -506,23 +506,16 @@ impl FnCx<'_, '_> {
     /// an instantiation of the function with an object type for that parameter does not lower
     /// the branch (issue #1251). Any other condition is `c` itself.
     pub(super) fn primitive_guard(&mut self, cond: &ast::Expr, c: hir::Expr) -> hir::Expr {
-        let ast::ExprKind::Call {
-            callee,
-            args,
-            optional: false,
-            ..
-        } = &cond.kind
-        else {
-            return c;
-        };
-        let Some((Some(target), index)) = self.predicate_of(callee, false) else {
-            return c;
-        };
-        let Some(l) = args.get(index).and_then(|a| self.named_local(a)) else {
-            return c;
-        };
+        match self.primitive_predicate(cond) {
+            Some(l) => self.guarded(l, c),
+            None => c,
+        }
+    }
+
+    /// `c && MayHoldPrimitive(l)`, where `l` has a type parameter's type; `c` itself otherwise.
+    pub(super) fn guarded(&mut self, l: hir::LocalId, c: hir::Expr) -> hir::Expr {
         let ty = self.local_ty(l);
-        if !matches!(self.cx.ty.kind(ty), TyKind::Param(_)) || !self.cx.primitive_only(target) {
+        if !matches!(self.cx.ty.kind(ty), TyKind::Param(_)) {
             return c;
         }
         let (b, span) = (self.cx.ty.bool_, c.span);
@@ -535,6 +528,22 @@ impl FnCx<'_, '_> {
             rhs: Box::new(may),
         };
         self.mk(kind, b, span)
+    }
+
+    /// The local `x` of a call `g(x)` of a type predicate whose type has only primitive members.
+    fn primitive_predicate(&mut self, cond: &ast::Expr) -> Option<hir::LocalId> {
+        let ast::ExprKind::Call {
+            callee,
+            args,
+            optional: false,
+            ..
+        } = &cond.kind
+        else {
+            return None;
+        };
+        let (target, index) = self.predicate_of(callee, false)?;
+        let l = args.get(index).and_then(|a| self.named_local(a))?;
+        self.cx.primitive_only(target?).then_some(l)
     }
 }
 
@@ -572,7 +581,9 @@ impl crate::ctx::Ctx<'_> {
             | TyKind::FnPtr { .. }
             | TyKind::Closure(_) => true,
             TyKind::Adt(d, _) => {
-                self.adt(*d).is_some() && self.brand_base(t).is_none_or(|b| self.object_only(b))
+                self.adt(*d).is_some()
+                    && !self.is_bigint_ty(t)
+                    && self.brand_base(t).is_none_or(|b| self.object_only(b))
             }
             _ => false,
         }
