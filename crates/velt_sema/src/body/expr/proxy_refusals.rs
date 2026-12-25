@@ -17,7 +17,6 @@ use velt_common::{std_key, Span};
 use velt_syntax::ast;
 
 use crate::body::FnCx;
-use crate::ctx::Ctx;
 use crate::defs::ThrowSrc;
 use crate::hir::{TyId, TyKind};
 
@@ -89,34 +88,6 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// May the program make a view of an object as the record type `t`, as far as this check can
-    /// tell while bodies are checked (module docs)?
-    fn may_view_record(&mut self, t: TyId) -> bool {
-        let sites = &self.cx.fn_sites;
-        sites.seeds.record_views || sites.is_last() || self.record_of_dynamic(t) || self.names_any()
-    }
-
-    /// Does the program's own code name the type `any`?
-    fn names_any(&mut self) -> bool {
-        struct Find(bool);
-        impl<'a> velt_syntax::visit::Visit<'a> for Find {
-            fn ty(&mut self, t: &'a ast::TypeExpr) {
-                if let ast::TypeExprKind::Named { path, .. } = &t.kind {
-                    self.0 |= path.len() == 1 && path[0].name == "any";
-                }
-            }
-        }
-        if let Some(b) = self.cx.object_copies.names_any {
-            return b;
-        }
-        let mut f = Find(false);
-        for m in self.cx.modules.iter().filter(|m| !m.is_std) {
-            velt_syntax::visit::walk_module(&m.ast, &mut f);
-        }
-        self.cx.object_copies.names_any = Some(f.0);
-        f.0
-    }
-
     /// The error `te` of the operation at `span`, counted (`leaves`: outside a `try` with a
     /// `catch` in its function); whether it was.
     fn count_refusal(&mut self, te: TyId, leaves: bool, span: Span) -> bool {
@@ -148,21 +119,6 @@ impl FnCx<'_, '_> {
             std_key!(proxy_set) => Some("set"),
             std_key!(proxy_delete_property) => Some("deleteProperty"),
             _ => None,
-        }
-    }
-}
-
-impl Ctx<'_> {
-    /// After the bodies: a check that left the writes of records uncounted, of a program found to
-    /// convert to such a record, is made again with them.
-    pub(crate) fn note_record_views(&mut self) {
-        let sites = &self.fn_sites;
-        if sites.uncounted_views
-            && !sites.seeds.record_views
-            && !sites.seeds.proxy_fields_off
-            && crate::body::lazy_std::makes_record_views(self)
-        {
-            self.fn_sites.find_record_views();
         }
     }
 }
