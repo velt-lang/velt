@@ -69,7 +69,7 @@ export class RegistryServer {
     this.#listener.close();
   }
 
-  async #run(): Promise<void, Error> {
+  async #run(): Promise<void> throws Error {
     while (true) {
       const conn = await this.#listener.accept();
       try {
@@ -81,7 +81,7 @@ export class RegistryServer {
     }
   }
 
-  async #answer(conn: TcpStream): Promise<void, Error> {
+  async #answer(conn: TcpStream): Promise<void> throws Error {
     let bytes: u8[] = [];
     while (indexOf(bytes, "\r\n\r\n") < 0) {
       const piece = await conn.read();
@@ -119,7 +119,7 @@ export class RegistryServer {
     path: string,
     headers: [string, string][],
     body: u8[],
-  ): Promise<Canned, Error> {
+  ): Promise<Canned> throws Error {
     const init: RequestInit = body.length > 0 ? { method, headers, body } : { method, headers };
     const res = await this.#registry.handle(new Request(`${this.url}${path}`, init));
     return {
