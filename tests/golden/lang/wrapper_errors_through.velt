@@ -107,6 +107,19 @@ function same<T extends AnyFn>(f: T): T {
 
 console.log(same(inc) === inc, same(inc)(4));
 
+// A cast to the type of a function in an object.
+function like<T>(sample: { f: T }, x: any): T {
+  return x as T;
+}
+
+const raw: any = (n: number) => {
+  if (n > 1) {
+    throw new RangeError("raw");
+  }
+  return n;
+};
+twice("in an object", like({ f: inc }, raw));
+
 // std's own functions and constructors give back no wrapper: a set stored by the call that makes it.
 const listeners = new Map<string, Set<(on: boolean) => void>>();
 
