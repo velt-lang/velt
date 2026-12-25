@@ -53,7 +53,7 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     (
         "golden/lang/ctor_value_identity.velt",
-        Kind::Vir(" new (f64) => A }"),
+        Kind::Vir("{ c: new (f64) => A }"),
     ),
     ("golden/lang/ctor_values.velt", Kind::Vir("T[]")),
     (
