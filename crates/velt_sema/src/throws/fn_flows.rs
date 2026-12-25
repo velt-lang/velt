@@ -98,6 +98,37 @@ impl Ctx<'_> {
         Some(false)
     }
 
+    /// `from` is stored as `to`, where no frame holds a wrapper that converts it, and what they give
+    /// back is a function that throws more than `to`'s says (`() => () => number throws E` for a
+    /// `() => () => number`): add those errors to the site the inner type is written at, as
+    /// [`Self::fn_throws_differ`] does for the value itself.
+    pub(crate) fn seed_returned_fn(&mut self, from: TyId, to: TyId) {
+        let returned = |cx: &Self, a: TyId, b: TyId| match (cx.ty.kind(a), cx.ty.kind(b)) {
+            (
+                TyKind::FnPtr {
+                    params: p, ret: r, ..
+                },
+                TyKind::FnPtr {
+                    params: q, ret: s, ..
+                },
+            ) if p == q => Some((*r, *s)),
+            _ => None,
+        };
+        let (mut from, mut to) = (from, to);
+        while let Some((r, s)) = returned(self, from, to) {
+            (from, to) = (r, s);
+            let (TyKind::FnPtr { throws: e, .. }, TyKind::FnPtr { throws: f, .. }) =
+                (self.ty.kind(from).clone(), self.ty.kind(to).clone())
+            else {
+                return;
+            };
+            if self.error_outside(Some(f), Some(e)).is_some() {
+                let site = (self.fn_sites.target).and_then(|range| self.site_in(range, to));
+                self.seed_fn_sites(to, e, site, None);
+            }
+        }
+    }
+
     /// `from`, a function returning a promise, is stored as a `to` whose parameters need a
     /// wrapper: when its promise gives the same value and rejects with more than `to`'s says,
     /// add those errors to the site `to` is written at, or, when that isn't known, to the sites
