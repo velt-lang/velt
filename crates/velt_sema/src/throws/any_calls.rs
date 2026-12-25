@@ -29,7 +29,7 @@
 //! functions the errors come from ([`Ctx::without_any_calls`], `any_call_fns`).
 
 use rustc_hash::FxHashSet;
-use velt_common::std_modules::ANY_CALL_MODULES;
+use velt_common::std_modules::calls_any_for_caller;
 use velt_common::Span;
 
 use crate::body::FnCx;
@@ -80,7 +80,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let user = !self.cx.scopes[self.module].is_std;
         let path = self.cx.modules[self.module].path.as_str();
-        if user || ANY_CALL_MODULES.contains(&path) {
+        if user || calls_any_for_caller(path) || calls_any_for_caller(&self.fn_name) {
             // Such a module's calls are the program's own (a program that loads `ThisFn`
             // calls through `any` with its helpers).
             self.cx.fn_sites.any_calls = true;
