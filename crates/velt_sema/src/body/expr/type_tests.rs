@@ -197,19 +197,13 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
+        let tested = s.ty;
+        self.note_typeof_of(tested, span);
         let pred = |cx: &Ctx, t: TyId| cx.typeof_tag(t) == tag;
         let null_is_object = |n: Nothing| tag == "object" && n == Nothing::Null;
         let test = self.type_test(s, &pred, &null_is_object, span);
         if let Some(what) = test.never_msg.filter(|_| !self.cast_null_has(tag)) {
-            let mut d = Diagnostic::error(
-                format!("this `typeof` test is always false: no member of {what} is a \"{tag}\""),
-                span,
-            );
-            // TypeScript accepts it. A value has fewer types where a `catch` always takes the error.
-            if crate::throws::common::common().types {
-                d.severity = velt_common::Severity::Warning;
-            }
-            self.cx.error(d);
+            self.typeof_is_never(tested, &what, tag, span);
         }
         self.negated(test.expr, negate, span)
     }
