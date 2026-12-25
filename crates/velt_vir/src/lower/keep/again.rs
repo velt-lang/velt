@@ -35,6 +35,9 @@ macro_rules! questions {
 pub(super) const CHANGING: [&str; 4] =
     ["by_ref_param", "closure_parent", "rest_closure", "sketches"];
 
+/// Those about a function and all it calls, whose answers are found together (cyclic.rs).
+const CIRCLES: [&str; 4] = ["quiet", "returns_lazy", "returns_plain", "tracks_caller"];
+
 /// How the questions of one pass did when asked again, for the test of the table
 /// (`VELT_ASKED_AGAIN`).
 #[derive(Default)]
@@ -59,9 +62,9 @@ impl std::fmt::Display for Again {
 }
 
 impl<'h> Cx<'h> {
-    /// Asks every question of `asked` again, in the order of their texts and in the other, each time
-    /// without the answers about functions that call each other: whoever was asked first gave one
-    /// that the others went by.
+    /// Asks every question of `asked` again, without the answers there are about functions that call
+    /// each other: whoever was asked first gave one that the others went by. Those of [`CIRCLES`]
+    /// are asked with none before them; then all in the other order, each after the ones before it.
     pub(in crate::lower) fn check_again(
         &mut self,
         asked: &rustc_hash::FxHashMap<crate::lower::FuncId, crate::lower::record::Asked>,
@@ -81,7 +84,7 @@ impl<'h> Cx<'h> {
         let all: Vec<_> = all.iter().map(|q| (*q, 1)).chain(back).collect();
         self.forget_circles();
         for (i, ((what, of, is), counts)) in all.iter().enumerate() {
-            if i * 2 == all.len() {
+            if i * 2 == all.len() || i * 2 < all.len() && CIRCLES.contains(what) {
                 self.forget_circles();
             }
             let now = self.ask_again(what, of);
@@ -113,6 +116,7 @@ impl<'h> Cx<'h> {
         self.untracked = Default::default();
         self.started_returns = Default::default();
         self.plain_returns = Default::default();
+        self.dispose_types.clear();
     }
 
     /// The answer to `what` about `of` in this program.
