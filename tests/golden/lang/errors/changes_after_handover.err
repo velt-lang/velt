@@ -1,12 +1,14 @@
-changes_after_handover.velt:45:3: error: `field` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `n`
-changes_after_handover.velt:50:3: error: `method` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `n`
-changes_after_handover.velt:55:3: error: `receiver` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `n`
-changes_after_handover.velt:60:3: error: `list` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
-changes_after_handover.velt:67:3: error: `state` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `stop`
-changes_after_handover.velt:74:3: error: `sent` is changed after it was sent on a channel, which gave the receiver a copy: the receiver doesn't see the change
-changes_after_handover.velt:78:3: error: `again` is changed after it was sent on a channel, which gave the receiver a copy: the receiver doesn't see the change
-changes_after_handover.velt:88:3: error: `copy` is a copy of what the `Mutex` holds, and nothing reads this change of it: the change is lost
-changes_after_handover.velt:90:3: error: `part` is a copy of what the `Mutex` holds, and nothing reads this change of it: the change is lost
-= note: change it before it is sent, send a new value each time, or share the object, `const sent = shared(new Mutex(new C(…)))` changed with `sent.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
 = note: change it before the `spawn`, or share the object, `const field = shared(new Mutex(new C(…)))` changed with `field.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: change it before the `spawn`, or share the object, `const method = shared(new Mutex(new C(…)))` changed with `method.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: change it before the `spawn`, or share the object, `const receiver = shared(new Mutex(new C(…)))` changed with `receiver.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: change it before the `spawn`, or share the object, `const state = shared(new Mutex(new State(…)))` changed with `state.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
+= note: change it before the `spawn`, or share the value, `const list = shared(new Mutex(…))` changed with `list.with(…)`, or keep what changes in a `shared(...)` or an `Atomic`
 = note: change it inside `with`, which gets the value itself
+changes_after_handover.velt:39:3: error: `field` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `n`
+changes_after_handover.velt:44:3: error: `method` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `n`
+changes_after_handover.velt:49:3: error: `receiver` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `n`
+changes_after_handover.velt:54:3: error: `list` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+changes_after_handover.velt:61:3: error: `state` is changed after the `spawn` that gave a task a copy of it: the task goes on with the old `stop`
+changes_after_handover.velt:67:3: error: `copy` is a copy of what the `Mutex` holds, and nothing reads this change of it: the change is lost
+changes_after_handover.velt:69:3: error: `part` is a copy of what the `Mutex` holds, and nothing reads this change of it: the change is lost
+changes_after_handover.velt:73:3: error: `sorted` is a copy of what the `Mutex` holds, and nothing reads this change of it: the change is lost
