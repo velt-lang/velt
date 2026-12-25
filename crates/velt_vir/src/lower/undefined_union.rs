@@ -116,6 +116,23 @@ impl FnLower<'_, '_> {
         matches!(p.kind, hir::PatKind::Wildcard) && self.cx.is_never(p.ty) && !self.cx.is_never(t)
     }
 
+    /// The value of a match of type `t` in the arm `undefined` takes, where that arm converts it
+    /// (velt_sema `undefined_converted`: its body is `never`): `undefined` in an `any`, an `unknown`,
+    /// a union or a `T | undefined`, else the falsy value of a primitive type.
+    pub(super) fn converted_undefined(&mut self, t: TyId) -> Operand {
+        let vt = self.cx.ty(t);
+        if self.cx.is_dynamic(t) {
+            let out = Place::local(self.temp(vt));
+            self.any_nothing_into(hir::Nothing::Undefined, &out);
+            return Operand::Copy(out);
+        }
+        match self.cx.kind(t) {
+            TyKind::Option(..) => self.undefined_nothing(t),
+            _ if self.cx.is_union(t) => self.undefined_of(t),
+            _ => self.zero_value(vt),
+        }
+    }
+
     /// Goes on where the value of type `t` at `p` is `undefined`, else at `fail`.
     pub(super) fn test_undefined(&mut self, p: &Place, t: TyId, fail: BlockId) {
         let u = self.present_ty(t);
@@ -244,13 +261,10 @@ impl FnLower<'_, '_> {
             let r = lw.expr(rhs);
             lw.binop(op, l, r, lhs.ty, ty)
         };
-        let tested = matches!(op, hir::BinOp::Eq | hir::BinOp::NotEq)
-            && [lhs, rhs]
-                .into_iter()
-                .any(|x| self.undefined_union_of(x).is_some());
-        match tested {
-            true => self.undefined_eq(op == hir::BinOp::Eq, (lhs, rhs), compare),
-            false => compare(self),
+        match op {
+            hir::BinOp::Eq => self.compared(true, (lhs, rhs), compare),
+            hir::BinOp::NotEq => self.compared(false, (lhs, rhs), compare),
+            _ => compare(self),
         }
     }
 
@@ -319,43 +333,67 @@ impl FnLower<'_, '_> {
         Some(Operand::Copy(at))
     }
 
-    /// `a == b` (`eq`, else `a != b`), given by `compare`, where a side is a member read of a
-    /// union that may be `undefined`: that equals no value.
-    pub(super) fn undefined_eq(
+    /// `a == b` (`eq`, else `a != b`), given by `compare`: [`Self::undefined_eq`] where a side may
+    /// be `undefined`.
+    pub(super) fn compared(
         &mut self,
         eq: bool,
         (a, b): (&hir::Expr, &hir::Expr),
         compare: impl FnOnce(&mut Self) -> Operand,
     ) -> Operand {
-        let bool_const = |b| Rvalue::Use(Operand::Const(Const::Bool(b), Ty::Bool));
+        match [a, b]
+            .into_iter()
+            .any(|x| self.undefined_union_of(x).is_some())
+        {
+            true => self.undefined_eq(eq, (a, b), compare),
+            false => compare(self),
+        }
+    }
+
+    /// `a == b` (`eq`, else `a != b`), given by `compare`, where a side is a member read of a
+    /// union that may be `undefined`: that equals no value but another `undefined`. The other side
+    /// is evaluated all the same.
+    fn undefined_eq(
+        &mut self,
+        eq: bool,
+        (a, b): (&hir::Expr, &hir::Expr),
+        compare: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
         let out = Place::local(self.temp(Ty::Bool));
-        let bt = self.sub(b.ty);
-        let other = match self.undefined_union_of(b) {
-            None if is_path(b) && self.may_be_undefined(bt) => Some((b, bt)),
-            other => other,
-        };
-        let after = self.when_union_undefined(a, |lw| {
-            let both = match other {
-                Some((union, t)) => {
-                    let p = lw.place_expr(union);
-                    Rvalue::Use(lw.slot_empty(p, t))
-                }
-                None => bool_const(false),
-            };
-            lw.assign(out.clone(), both);
-            if !eq {
-                let not = Rvalue::Unary(crate::vir::UnOp::Not, Operand::Copy(out.clone()));
-                lw.assign(out.clone(), not);
-            }
-        });
-        let last = self.when_union_undefined(b, |lw| lw.assign(out.clone(), bool_const(!eq)));
+        let mut joins = vec![];
+        for (side, other) in [(a, b), (b, a)] {
+            joins.push(self.when_union_undefined(side, |lw| {
+                lw.push_scope(ScopeKind::Temps);
+                let both = lw.undefined_value(other);
+                let answer = match eq {
+                    true => Rvalue::Use(both),
+                    false => Rvalue::Unary(crate::vir::UnOp::Not, both),
+                };
+                lw.assign(out.clone(), answer);
+                lw.pop_scope();
+            }));
+        }
         self.push_scope(ScopeKind::Temps);
         let v = compare(self);
         let v = self.pop_temps(v, Ty::Bool);
         self.assign(out.clone(), Rvalue::Use(v));
-        self.unset_join(last);
-        self.unset_join(after);
+        joins.into_iter().rev().for_each(|j| self.unset_join(j));
         Operand::Copy(out)
+    }
+
+    /// Evaluates `e`: is it `undefined`?
+    fn undefined_value(&mut self, e: &hir::Expr) -> Operand {
+        if let Some((union, t)) = self.undefined_union_of(e) {
+            let p = self.place_expr(union);
+            return self.slot_empty(p, t);
+        }
+        let t = self.sub(e.ty);
+        let v = self.expr(e);
+        if self.dead() || !self.may_be_undefined(t) {
+            return Operand::Const(Const::Bool(false), Ty::Bool);
+        }
+        let p = self.place_of(v, t);
+        self.slot_empty(p, t)
     }
 
     /// The member read `v` of type `ty` out of the union of type `t` at `p`: of a primitive type
@@ -423,14 +461,5 @@ impl FnLower<'_, '_> {
             return;
         }
         self.test_unset(p.clone(), t, NO_MEMBER);
-    }
-}
-
-/// Is `e` a variable or a field of one, which reading again runs no code?
-fn is_path(e: &hir::Expr) -> bool {
-    match &e.kind {
-        hir::ExprKind::Local(..) => true,
-        hir::ExprKind::Field { base, .. } => is_path(base),
-        _ => false,
     }
 }

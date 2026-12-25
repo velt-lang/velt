@@ -21,6 +21,16 @@ function orNothing(x) {
   return x === undefined;
 }
 
+let calls = 0;
+function called(s) {
+  calls++;
+  return s;
+}
+function boxed() {
+  calls++;
+  return new Box(9);
+}
+
 class R {
   u;
   n;
@@ -51,6 +61,7 @@ class R {
     this.fields();
     this.converted();
     this.primitives();
+    this.compared();
   }
 
   // Narrowed to its text.
@@ -110,6 +121,23 @@ class R {
       size = c ? 1 : 0;
     }
     console.log(size);
+  }
+
+  // Compared with a call's result: the call is made whichever side is `undefined`.
+  compared() {
+    const x = this.u;
+    calls = 0;
+    if (!(x instanceof Box)) {
+      console.log(x === called("s"), called("s") === x, x !== called("t"), calls);
+    }
+    if (typeof x !== "string") {
+      console.log(x === boxed(), boxed() !== x, x === this.same(), calls);
+    }
+  }
+
+  same() {
+    calls++;
+    return this.u;
   }
 
   // Its text beside a number, which the union of the two holds.

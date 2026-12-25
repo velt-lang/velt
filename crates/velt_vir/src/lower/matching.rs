@@ -20,6 +20,8 @@ struct ArmCx<'p> {
     /// The scrutinee is owned by the match (dropped per arm, minus what the arm moved out).
     owned: bool,
     res: Option<Local>,
+    /// The type of the match's value.
+    to: TyId,
     join: BlockId,
 }
 
@@ -130,6 +132,7 @@ impl FnLower<'_, '_> {
             ty: sty,
             owned,
             res,
+            to: self.sub(ty),
             join: self.new_block(),
         };
         let pats: Vec<&Pat> = live.iter().map(|a| &a.pat).collect();
@@ -222,7 +225,11 @@ impl FnLower<'_, '_> {
             self.own_rest(cx.place.clone(), cx.ty, Rc::new(a.pat.clone()));
         }
         self.push_scope(ScopeKind::Temps);
-        let v = self.consume(&a.body);
+        let undefined = self.takes_undefined(&a.pat, cx.ty) && self.cx.is_never(a.body.ty);
+        let v = match undefined {
+            true => self.converted_undefined(cx.to),
+            false => self.consume(&a.body),
+        };
         if let Some(r) = cx.res {
             self.store(Place::local(r), v);
         }

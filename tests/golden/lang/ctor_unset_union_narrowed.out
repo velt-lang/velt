@@ -11,6 +11,8 @@ no message empty
 true undefined true false
 [null] undefined 0
 empty 0 2 true
+false false true 3
+false true true 6
 text true false text s
 number true 1
 number
@@ -21,6 +23,7 @@ false string false true
 ["s"] s 1
 some 1 2 true
 string s s [ 's', 's' ]
+true true true 3
 box 1
 object false false object false
 true false Box { v: 1 } true true
@@ -35,4 +38,5 @@ false object false true
 [{"v":1}] [object Object] 1
 some 1 2 true
 number 1 1 [ 1, 1 ]
+false true true 3
 priced number [2] 1

@@ -32,28 +32,31 @@ impl FnCx<'_, '_> {
         Some(self.intrinsic(hir::Intrinsic::MayBeUndefined, vec![held], b, span))
     }
 
-    /// The `undefined` of an unset field as a value of type `t`, what a union that holds it is
-    /// converted to: itself in an `any`, an `unknown` and another union, and the falsy value of a
-    /// primitive type, which no test tells from it (`x instanceof Box ? "" : x` is a `string`).
-    /// `None` for an object type, no value of which it can be.
-    pub(crate) fn union_undefined_as(&mut self, t: TyId, span: Span) -> Option<hir::Expr> {
+    /// Can the `undefined` of an unset field be converted to type `t`, as a union that holds it is
+    /// ([`Self::undefined_converted`])? To an `any`, an `unknown`, another union, `T | undefined`,
+    /// and to a primitive type, whose falsy value no test tells from it (`x instanceof Box ? "" :
+    /// x` is a `string`). Not to an object type.
+    fn converts_undefined(&mut self, t: TyId) -> bool {
         match self.cx.dynamic(t) {
-            Some(Dynamic::Any | Dynamic::Unknown) => {
-                return Some(self.dynamic_nothing(hir::Nothing::Undefined, t, span));
-            }
-            Some(_) => return None,
-            None => {}
+            Some(d) => matches!(d, Dynamic::Any | Dynamic::Unknown),
+            None => match self.cx.ty.kind(t) {
+                TyKind::Str | TyKind::Float(_) | TyKind::Int(_) | TyKind::Bool => true,
+                TyKind::Option(_, n) => n.has_undefined(),
+                _ => self.cx.union_def(t).is_some(),
+            },
         }
-        let lit = match self.cx.ty.kind(t) {
-            TyKind::Str => hir::Lit::Str(String::new()),
-            TyKind::Float(_) => hir::Lit::Float(0.0),
-            TyKind::Int(_) => hir::Lit::Int(0),
-            TyKind::Bool => hir::Lit::Bool(false),
-            TyKind::Option(_, n) if n.has_undefined() => hir::Lit::Null,
-            _ if self.cx.union_def(t).is_some() => hir::Lit::Null,
-            _ => return None,
-        };
-        Some(self.mk(H::Lit(lit), t, span))
+    }
+
+    /// The match `e`, which converts each member of a union to `e`'s type, with an arm for
+    /// `undefined` ([`Self::undefined_arm`]). Its body is a value of type `never`: to every pass
+    /// here nothing reaches it, and lowering makes the value of the type there (velt_vir
+    /// undefined_union.rs `converted_undefined`).
+    pub(super) fn undefined_converted(&mut self, e: hir::Expr) -> hir::Expr {
+        if !self.converts_undefined(e.ty) {
+            return e;
+        }
+        let span = e.span;
+        self.undefined_arm(e, |s| s.mk(H::Lit(hir::Lit::Unit), s.cx.ty.never, span))
     }
 
     /// `s === undefined` (`answer` where it is) of the union `s`, whose type has no nothing: a

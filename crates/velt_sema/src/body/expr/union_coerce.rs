@@ -320,11 +320,7 @@ impl FnCx<'_, '_> {
             arms,
         };
         let e = self.mk(kind, exp, span);
-        // The `undefined` of an unset field (#4191), as `exp` holds it.
-        Ok(match self.union_undefined_as(exp, span) {
-            Some(undefined) => self.undefined_arm(e, |_| undefined),
-            None => e,
-        })
+        Ok(self.undefined_converted(e))
     }
 
     /// The payload pattern and value of a union member of type `m` in a re-tagging arm.
