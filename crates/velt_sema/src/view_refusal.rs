@@ -276,7 +276,7 @@ impl Ctx<'_> {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
-        let optional = self.optional_fields(from);
+        let own = self.view_fields(from).unwrap_or_default();
         // A spread lists the type's fields, where Node lists the object's own keys.
         let array = self.is_list(from);
         let more = array
@@ -310,8 +310,8 @@ impl Ctx<'_> {
             };
             let hit = |n: &str| n.is_empty() || n == name;
             // An optional field can be deleted, unlike one that is always there and may hold
-            // `undefined`.
-            let absent = optional.contains(name);
+            // `undefined`; of one the object lacks (`None`) a `delete` does nothing.
+            let optional = own.iter().find(|f| f.0 == *name).map(|f| f.2);
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
                 let here = match w.at {
                     None => true,
@@ -321,8 +321,8 @@ impl Ctx<'_> {
                 };
                 // The object may have the field always, which can't be deleted then.
                 let never = matches!(fit, Fit::Unwritten(_) | Fit::Read)
-                    || w.delete && !absent && matches!(fit, Fit::Wide(_));
-                if w.delete && absent && !never {
+                    || w.delete && optional != Some(true) && matches!(fit, Fit::Wide(_));
+                if w.delete && (optional.is_none() || optional == Some(true) && !never) {
                     continue;
                 }
                 if here && (never || !w.value.is_some_and(|v| self.takes_write(*have, v))) {

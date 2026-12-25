@@ -36,7 +36,9 @@ const deep = {
     ]
 };
 delete deep.meta.tag;
-for (const x of deep.list)delete x.tag;
+for (const x of deep.list){
+    delete x.tag;
+}
 console.log(JSON.stringify(deep));
 function load() {
     return {
@@ -106,7 +108,9 @@ const outer = whole;
 outer.in.b = 7;
 delete outer.in.a;
 delete outer.rows[0].a;
-if (outer.may) delete outer.may.a;
+if (outer.may) {
+    delete outer.may.a;
+}
 console.log(JSON.stringify(whole));
 const kept = {
     tag: "k",
@@ -121,7 +125,9 @@ const some = {
     n: 1
 };
 const kind = some;
-if (kind.tag === "x") kind.n = 4;
+if (kind.tag === "x") {
+    kind.n = 4;
+}
 console.log(some);
 const { tag, ...rest } = kept;
 const copy = {
