@@ -76,6 +76,15 @@ fn common_sets() -> bool {
     common().sets
 }
 
+impl crate::body::FnCx<'_, '_> {
+    /// Notes that the call at `span` goes through a function value of type `f` (`ThrowSrc::Through`).
+    pub(crate) fn throw_through(&mut self, f: TyId, span: crate::Span) {
+        if common_sets() {
+            self.throw_src(crate::defs::ThrowSrc::Through(f, span));
+        }
+    }
+}
+
 impl Ctx<'_> {
     /// The common error type.
     pub(crate) fn common_error(&mut self) -> Option<TyId> {
@@ -101,7 +110,7 @@ impl Ctx<'_> {
         };
         let direct = srcs.iter().any(|s| match s {
             ThrowSrc::Direct(t, _) => self.mentions_err_var(*t),
-            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => true,
+            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) | ThrowSrc::Through(..) => true,
             ThrowSrc::Slot { iface, slot, .. } => super::slot_clause(self, *iface, *slot).is_none(),
             _ => false,
         });
@@ -125,6 +134,19 @@ impl Ctx<'_> {
             && !known.is_empty()
             && (self.error_members(have).into_iter())
                 .all(|m| m == common || self.is_err_var(m) || known.contains(&m))
+    }
+
+    /// With `sets`: what stands for `members` when they reach the site at `s`.
+    pub(super) fn common_member(
+        &mut self,
+        s: crate::Span,
+        members: &[super::fn_types::Portable],
+    ) -> Option<super::fn_types::Portable> {
+        if !common_sets() || members.is_empty() || self.fn_sites.let_key(s).is_some() {
+            return None;
+        }
+        let t = self.common_error()?;
+        self.port_type(t)
     }
 
     pub(crate) fn is_common_error(&mut self, t: TyId) -> bool {

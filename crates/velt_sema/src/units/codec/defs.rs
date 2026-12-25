@@ -89,6 +89,7 @@ enums! {
         3 => Defaults(a, b, c),
         4 => Indirect(a, b, c),
         5 => AnyCall(a),
+        6 => Through(a, b),
     }
     LocalKind {
         0 => Let,

@@ -550,10 +550,8 @@ impl Ctx<'_> {
     }
 
     pub(super) fn add_to_site(&mut self, s: Span, members: &[Portable]) {
-        let common = self.common_error().filter(|_| super::common::common().sets);
-        let common = common.filter(|_| !members.is_empty() && self.fn_sites.let_key(s).is_none());
-        let common = common.and_then(|t| self.port_type(t)).map(|p| [p]);
-        let members = common.as_ref().map_or(members, |c| &c[..]);
+        let common = self.common_member(s, members);
+        let members = common.as_ref().map_or(members, std::slice::from_ref);
         let mut work = vec![s];
         while let Some(s) = work.pop() {
             let is_let = self.fn_sites.let_key(s).is_some();
@@ -621,7 +619,7 @@ impl Ctx<'_> {
 
 impl super::fn_types::FnSites {
     /// The name of the `let` that place `s` is (or whose calls' errors it holds), if it is one's.
-    fn let_key(&self, s: Span) -> Option<Span> {
+    pub(super) fn let_key(&self, s: Span) -> Option<Span> {
         let name = match is_call_site(s) {
             true => super::fn_types::call_site(s),
             false => s,

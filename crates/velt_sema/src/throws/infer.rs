@@ -210,7 +210,10 @@ impl Worklist {
                         }
                     }
                     ThrowSrc::Defaults(..) | ThrowSrc::Slot { .. } => reads_more = true,
-                    ThrowSrc::Direct(..) | ThrowSrc::Indirect(..) | ThrowSrc::AnyCall(_) => {}
+                    ThrowSrc::Direct(..)
+                    | ThrowSrc::Indirect(..)
+                    | ThrowSrc::Through(..)
+                    | ThrowSrc::AnyCall(_) => {}
                 }
             }
             if reads_more {
@@ -486,6 +489,7 @@ pub(super) fn src_final(cx: &mut Ctx, s: &ThrowSrc) -> Option<TyId> {
 /// `src_final`, where the field defaults of the classes in `visited` are already counted.
 fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<TyId> {
     let (t, args) = match s {
+        ThrowSrc::Through(..) => return None,
         ThrowSrc::AnyCall(_) => {
             return cx.any_type().filter(|_| cx.any_calls_flagged());
         }
