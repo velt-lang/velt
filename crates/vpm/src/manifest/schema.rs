@@ -104,6 +104,14 @@ pub const PACKAGE: &[Field] = &[
               (default `\"src/main.velt\"`).",
     },
     Field {
+        key: "private",
+        kind: Kind::Bool,
+        ty: "boolean",
+        required: false,
+        doc: "`true` for a package that must never be published: `velt publish` refuses it, \
+              whichever registry it would go to.",
+    },
+    Field {
         key: "registry",
         kind: Kind::Str,
         ty: "string",
@@ -511,6 +519,17 @@ pub const BUILD: &[Field] = &[Field {
           precedence; a CPU of another architecture does not apply to a build for this one.",
 }];
 
+/// `native.prebuilt`.
+pub const PREBUILT: &[Field] = &[Field {
+    key: "url",
+    kind: Kind::Str,
+    ty: "string",
+    required: true,
+    doc:
+        "The address of the library for one version and target, with `{version}` and `{triple}` in \
+          it: a file `velt native build --archive` made. `https` only.",
+}];
+
 /// `native`.
 pub const NATIVE: &[Field] = &[
     Field {
@@ -522,6 +541,14 @@ pub const NATIVE: &[Field] = &[
         required: false,
         doc: "The targets `velt publish` publishes the libraries of the package's C `sources` \
               and Rust crates for.",
+    },
+    Field {
+        key: "prebuilt",
+        kind: Kind::Object(PREBUILT),
+        ty: "Prebuilt",
+        required: false,
+        doc: "Where the package's release has the libraries for `targets`. `velt publish` puts \
+              their checksums into the package, and an install downloads the one it needs.",
     },
     Field {
         key: "c",

@@ -22,9 +22,12 @@ pub const DEFAULT_REGISTRY: &str = "https://registry.veltpm.com";
 /// The environment variable that names the registry.
 pub const REGISTRY_VAR: &str = "VELT_REGISTRY";
 
-/// Whether a registry location is a URL rather than a directory.
+/// Whether a registry location is a URL rather than a directory, whatever case its scheme is in.
 pub fn is_url(s: &str) -> bool {
-    s.starts_with("http://") || s.starts_with("https://")
+    ["http://", "https://"].iter().any(|scheme| {
+        s.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    })
 }
 
 /// The environment variable `name` as a path, unless it is unset or empty.
@@ -201,6 +204,7 @@ mod tests {
         let url = "https://registry-staging.veltpm.com";
         let loc = Locations::from_vars("/h".into(), Some(url.into()));
         assert_eq!(loc.with_registry(NAMED).describe(), url);
-        assert!(is_url("https://x") && !is_url("C:/x"));
+        assert!(is_url("https://x") && is_url("HTTPS://X") && is_url("Http://x"));
+        assert!(!is_url("C:/x") && !is_url("https:/x") && !is_url("httpé://x"));
     }
 }

@@ -84,12 +84,14 @@ impl FnLower<'_, '_> {
         // (replaceable.rs), and one read beside its possible container by a callee that writes
         // through that param, which may replace any object on the way to it, `x` in `g(a, x.s)` too.
         // The callee may read its parameter after that. JavaScript's callee keeps what it was passed.
-        if reach.moved && is_part(a)
-            || reach.sibling && is_part(a) && !self.stays_put(a)
-            || self.in_array_buffer(a)
-            || self.in_module_slot(a)
-            || self.may_replace(a, reach)
-        {
+        // A builder's text is appended to in place: a share would get the appends (#6502).
+        let replaceable = !self.builder_text(a)
+            && (reach.moved && is_part(a)
+                || reach.sibling && is_part(a) && !self.stays_put(a)
+                || self.in_array_buffer(a)
+                || self.in_module_slot(a)
+                || self.may_replace(a, reach));
+        if replaceable {
             // Retaining the containers does not keep an element in place: a push through
             // another reference to the array moves its buffer, and `pop`, `truncate` or a store
             // drops the element. The callee gets a share of it instead (a copy for elements
