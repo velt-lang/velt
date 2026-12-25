@@ -51,6 +51,10 @@ impl FnLower<'_, '_> {
         if self.cx.is_dynamic(to) && self.cx.is_dynamic(from) {
             return v;
         }
+        // What a call through an `any` threw, where every error is an `Error`: the object in it.
+        if self.is_every_error(to, from) {
+            return self.any_error_into(v, to);
+        }
         // Into `any` (or `unknown`): boxed through the implementation every type has, as a
         // conversion to `any` is (`throw(e: any)` of a generator, a `try` that throws an
         // `AppErr` and an `any`).

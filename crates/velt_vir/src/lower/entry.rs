@@ -390,7 +390,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return;
         }
         if self.error_root(err).is_some() {
-            self.push_error_header(buf, ep, err);
+            self.push_error_or_thrown(buf, ep, err);
         } else if self.cx.is_dynamic(err) {
             self.push_dynamic_thrown(buf, ep, err);
         } else {
@@ -454,7 +454,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(error_bb);
         let error = self.cx.intern(TyKind::Adt(root, vec![]));
         let obj = self.downcast_place(ep.clone(), (err, error));
-        self.push_error_header(buf, &obj, error);
+        self.push_error_or_thrown(buf, &obj, error);
         self.goto(done);
         self.switch_to(value_bb);
         self.push_thrown_value(buf, ep, err);
@@ -464,7 +464,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// A thrown value that is not an `Error` as Node reports it: as `console.log` prints it
     /// (`throw "a string"` reports `a string`, an object `{ code: 1 }`), a number as `String(x)`.
-    fn push_thrown_value(&mut self, buf: &Operand, ep: &Place, err: TyId) {
+    pub(super) fn push_thrown_value(&mut self, buf: &Operand, ep: &Place, err: TyId) {
         // A thrown number is written as `String(x)` writes it (Node prints `0` for `throw -0`).
         let number = match self.cx.kind(err) {
             TyKind::Float(_) => true,
@@ -482,7 +482,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `Error` class): `uncaughtHeader(e, <dynamic class name>)` (std/lang/hooks/error.velt), which writes
     /// `<name>: <message>` from the (possibly overridden) `name`, and the class in front when
     /// they differ (`E [TypeError]: m`).
-    fn push_error_header(&mut self, buf: &Operand, ep: &Place, err: TyId) {
+    pub(super) fn push_error_header(&mut self, buf: &Operand, ep: &Place, err: TyId) {
         let cls = self.error_class_name(ep, err);
         self.push_class_error_header(buf, ep, &cls);
     }

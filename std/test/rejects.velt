@@ -1,32 +1,33 @@
 // velt/test (internal): `Rejects`, the matchers of `expect(p).rejects`.
 
+import { thrownInside } from "velt/lang/hooks/thrown";
 import { Pattern } from "velt/text/regex/pattern";
 import { Expect } from "velt/test/expect";
 import { errorMessage, thrownWhy } from "velt/test/matchers";
 import { errorText } from "velt/lang/intrinsics";
 
 /** `expect(p).rejects`: each matcher awaits `p` and checks its error; fails if it resolves. */
-export class Rejects<V, E> {
-  readonly promise: Promise<V, E>;
+export class Rejects<V> {
+  readonly promise: Promise<V>;
   readonly negated: bool;
 
-  constructor(promise: Promise<V, E>, negated: bool) {
+  constructor(promise: Promise<V>, negated: bool) {
     this.promise = promise;
     this.negated = negated;
   }
 
   /** The same matchers, each checking the opposite. */
-  get not(): Rejects<V, E> {
-    return new Rejects<V, E>(this.promise, !this.negated);
+  get not(): Rejects<V> {
+    return new Rejects<V>(this.promise, !this.negated);
   }
 
   /** The matchers for the error, once the promise rejects (for matchers added with `extend`). */
-  async settled(): Promise<Expect<E>, unknown> {
+  async settled(): Promise<Expect<unknown>> {
     let value: V;
     try {
       value = await this.promise;
     } catch (e) {
-      return new Expect<E>(e, this.negated);
+      return new Expect<unknown>(thrownInside(e), this.negated);
     }
     throw new AssertionError(`promise resolved "${errorText(value)}" instead of rejecting`);
   }
@@ -35,7 +36,7 @@ export class Rejects<V, E> {
    * The promise rejects; with `expected`, with an error whose message contains it (a string)
    * or matches it (a `RegExp`).
    */
-  async toThrow(expected?: string | Pattern): Promise<void, unknown> {
+  async toThrow(expected?: string | Pattern): Promise<void> {
     let rejected = false;
     let message = "";
     let text = "";
@@ -56,11 +57,11 @@ export class Rejects<V, E> {
     }
   }
 
-  async toBe(expected: E): Promise<void, unknown> {
+  async toBe(expected: unknown): Promise<void> {
     (await this.settled()).toBe(expected);
   }
 
-  async toEqual(expected: E): Promise<void, unknown> {
+  async toEqual(expected: unknown): Promise<void> {
     (await this.settled()).toEqual(expected);
   }
 }

@@ -75,8 +75,8 @@ export function Fragment(children: Child[], key: string | null): Element {
  * a `RenderError` naming the component, like an async component's rejection. `name`
  * (`"<module path>#<Name>"`) is for providers that emit hydration markers; std/jsx renders none.
  */
-export function jsxComponent<P, E>(
-  component: (props: P) => Element throws E,
+export function jsxComponent<P>(
+  component: (props: P) => Element,
   props: P,
   key: string | null,
   name: string,
@@ -97,8 +97,8 @@ export function jsxComponent<P, E>(
  * its promise in the node; rendering awaits it in document order, and a rejection surfaces then
  * as a `RenderError` naming the component.
  */
-export function jsxAsyncComponent<P, E>(
-  component: (props: P) => Promise<Element, E>,
+export function jsxAsyncComponent<P>(
+  component: (props: P) => Promise<Element>,
   props: P,
   key: string | null,
   name: string,
@@ -112,7 +112,7 @@ export function jsxAsyncComponent<P, E>(
 
 // The component's promise with its error turned into a `RenderError` (Element cannot carry a
 // generic error type).
-async function settle<E>(p: Promise<Element, E>, name: string): Promise<Element, RenderError> {
+async function settle(p: Promise<Element>, name: string): Promise<Element> throws RenderError {
   try {
     return await p;
   } catch (e) {

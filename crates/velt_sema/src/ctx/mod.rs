@@ -440,12 +440,10 @@ pub(crate) struct Ctx<'m> {
     pub any_kept_fns: FxHashSet<DefId>,
     /// The functions of the program that may give back a wrapper (`throws::wrappers`).
     pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
-    /// The generators whose errors end the program, and where a promise held in a type parameter's
-    /// value may throw (`throws::any_endings`).
-    pub any_endings: Vec<crate::throws::any_endings::AnyEnding>,
-    pub held_errors: FxHashSet<Span>,
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
+    /// Functions without a written result that return a caught error (`thrown_values.rs`).
+    pub returns_caught: FxHashSet<DefId>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
     pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
@@ -688,6 +686,7 @@ pub(crate) struct Ctx<'m> {
     pub type_defaults: crate::type_defaults::TypeDefaults,
     /// Protocol types' second arguments written before base classes were known (`ts_protocol`).
     pub deferred_ts_returns: Vec<crate::ts_protocol::TsReturnCheck>,
+    pub deferred_return_types: Vec<crate::ts_protocol::ReturnTypeCheck>,
     pub diags: Diagnostics,
     /// Per body being checked (innermost last): what the bodies it checked meanwhile added,
     /// and closures to create again (`body::recheck`).

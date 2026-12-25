@@ -20,7 +20,10 @@ impl FnCx<'_, '_> {
         dynamic: bool,
     ) -> hir::Expr {
         let hinted = value.is_some_and(|v| {
-            dynamic && (super::any_hints::dynamic_hinted(v) || self.holds_written_literal(v))
+            dynamic
+                && (super::any_hints::dynamic_hinted(v)
+                    || self.holds_written_literal(v)
+                    || self.lists_caught(v))
         });
         let any = match hinted {
             true => self.any_ty(),

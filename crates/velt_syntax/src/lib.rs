@@ -20,6 +20,7 @@ pub mod operators;
 mod parser;
 pub mod scope;
 pub mod unsafe_sites;
+mod value_catches;
 pub mod visit;
 mod work;
 

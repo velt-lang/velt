@@ -447,7 +447,7 @@ impl FnCx<'_, '_> {
         {
             return None;
         }
-        let throws = self.cx.any_type()?;
+        let throws = self.cx.any_error()?;
         // An async wrapper rejects with what it throws.
         let ret = match self.cx.rejection_error(ret) {
             Some(_) => self.cx.with_rejection_error(ret, throws),

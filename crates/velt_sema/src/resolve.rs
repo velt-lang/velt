@@ -491,7 +491,7 @@ impl Ctx<'_> {
             // `ReadonlyArray<T>` (and `readonly T[]`, parsed as it) is `T[]` for now: TypeScript's
             // checks that it is not written to are not made yet.
             "Array" | "ReadonlyArray" | "shared" | "Shared" => 1,
-            "Promise" if args.len() == 2 => 2,
+            "Promise" if args.len() == 2 && !crate::throws::common::common().types => 2,
             "Promise" => 1,
             "ReadonlyMap" => return Some(self.resolve_readonly_map(t, args, env)),
             "ReturnType" | "Parameters" => {
@@ -561,10 +561,18 @@ impl Ctx<'_> {
     }
 
     pub(crate) fn arity_error(&mut self, name: &str, want: usize, got: usize, t: &ast::TypeExpr) {
-        self.err(
+        let mut d = velt_common::Diagnostic::error(
             format!("type `{name}` takes {want} type argument(s) but {got} were supplied"),
             t.span,
         );
+        let args = match &t.kind {
+            ast::TypeExprKind::Named { args, .. } if args.len() == want + 1 => &args[..],
+            _ => &[],
+        };
+        if let Some(note) = crate::error_arguments::note(name, args) {
+            d = d.with_note(note);
+        }
+        self.error(d);
     }
 
     /// Does `item` name a type (an alias, class, struct, enum or interface)?

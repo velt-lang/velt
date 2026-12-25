@@ -222,7 +222,7 @@ describe("get-velt.sh", () => {
       makeExecutable(script);
       renameSync(script, join(bin, "velt"));
     };
-    const keeps = async (version: string): Promise<bool, Error> => {
+    const keeps = async (version: string): Promise<bool> => {
       const file = await saved(dir, `${version}.tar.gz`, version);
       succeeded(await getVelt(home, ["--no-modify-path", "--unverified", "--archive", file]));
       return execShellSync(`head -c 2 '${join(bin, "velt")}'`).stdout == "#!";
@@ -254,7 +254,7 @@ describe("get-velt.sh", () => {
       return;
     }
     const dir = temp();
-    const withLdd = async (says: string): Promise<string, Error> => {
+    const withLdd = async (says: string): Promise<string> => {
       makeExecutable(put(dir, "fake bin/ldd", `#!/bin/sh\necho '${says}' >&2\n`));
       // A closed port: a glibc machine gets as far as the download.
       return refusedBy(

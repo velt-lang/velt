@@ -1,0 +1,311 @@
+//! Thrown values that are not errors (#7066): in a program every error is an `Error`.
+//!
+//! - `throw x` of a type that is no `Error` is refused in a `.velt` file, with the way to write it.
+//!   In a `.ts` file, and where the type is `any` or `unknown`, it throws `thrownError(x)`
+//!   (std/lang/hooks/thrown.velt): `x` when it is an `Error`, else a `ThrownValue` that holds it.
+//! - A plain `catch (e)` in a `.velt` file gives `e` the type `Error`. With `e: unknown` or `e: any`,
+//!   and in a `.ts` file, `e` is the thrown value: `const e: unknown = <caught>`.
+//! - An `Error` that becomes an `unknown` or `any` is the value it holds (`thrownInside`), so a
+//!   promise's handler or a function that takes an `unknown` gets the value too.
+
+use velt_common::std_hooks::{hook_index as ix, HOOKS};
+use velt_common::{Diagnostic, Span};
+use velt_syntax::ast;
+
+use crate::body::FnCx;
+use crate::hir::{self, ExprKind as H, TyId, TyKind};
+
+impl FnCx<'_, '_> {
+    /// Do these rules hold for the code being checked? Std's own code writes what it throws.
+    pub(super) fn error_rules(&self) -> bool {
+        crate::throws::common::common().rules && !self.cx.scopes[self.module].is_std
+    }
+
+    /// The type `Error`.
+    fn error_ty(&mut self) -> Option<TyId> {
+        let d = self.cx.prelude_adt("Error")?;
+        Some(self.cx.ty.intern(TyKind::Adt(d, vec![])))
+    }
+
+    /// The value `throw h` throws: `h` when it is an error, else the error that carries it.
+    pub(super) fn thrown_value(&mut self, h: hir::Expr, span: Span) -> hir::Expr {
+        if !self.error_rules() || h.ty == self.cx.ty.never || self.is_error(h.ty) {
+            return h;
+        }
+        let dynamic = self.cx.dynamic(h.ty).is_some();
+        let ts = self.cx.modules[self.module].ast.typescript;
+        // A type parameter, or a union with a dynamic member, says no more than `unknown` does.
+        if !dynamic && !ts && !self.cx.mentions_params(h.ty) {
+            let t = self.cx.display(h.ty);
+            self.cx.error(
+                Diagnostic::error(
+                    format!("only an `Error` can be thrown, not a `{t}`"),
+                    h.span,
+                )
+                .with_note(
+                    "write `throw new Error(...)`, or a class of your own that extends `Error`",
+                ),
+            );
+            return h;
+        }
+        let Some(any) = self.cx.any_type() else {
+            return h;
+        };
+        let h = self.coerce(h, any);
+        self.std_call(&HOOKS[ix::thrown_error], h, span)
+    }
+
+    /// The note of a member `name` that `Error` (`t`) doesn't have: a caught error is an `Error`, whose
+    /// class a test tells.
+    pub(super) fn error_member_note(&mut self, t: TyId, name: &str) -> Option<String> {
+        if !self.error_rules() || Some(t) != self.error_ty() {
+            return None;
+        }
+        let class = (self.cx.adt_defs().iter().copied())
+            .filter(|&d| {
+                let ty = self
+                    .cx
+                    .adt(d)
+                    .filter(|a| a.fields.iter().any(|f| f.name == name));
+                ty.is_some() && self.extends_error(d)
+            })
+            .find_map(|d| self.cx.adt(d).map(|a| a.name.clone()));
+        let class = class.unwrap_or_else(|| "MyError".into());
+        Some(format!(
+            "a caught error is an `Error`: test its class before reading more, `if (e instanceof {class})`"
+        ))
+    }
+
+    /// Is `t` the class `Error` itself, where a caught error is one?
+    pub(super) fn is_plain_error(&mut self, t: TyId) -> bool {
+        self.error_rules() && Some(t) == self.error_ty()
+    }
+
+    /// Is `h` the variable of a plain `catch (e)`, read here or in a closure, or a value whose type
+    /// was taken from one: a variable declared with it, what a function without a written result
+    /// returns?
+    pub(crate) fn is_plain_catch(&self, h: &hir::Expr) -> bool {
+        let l = match &h.kind {
+            H::Local(l, _) => *l,
+            H::Call {
+                callee: hir::Callee::Def(d, _),
+                ..
+            } => return self.cx.returns_caught.contains(d),
+            _ => return false,
+        };
+        let (mut l, mut frame) = (l, &self.f);
+        let mut outer = self.outer.iter().rev();
+        while let Some(c) = frame.captures.iter().find(|c| c.inner == l) {
+            let Some(up) = outer.next() else {
+                return false;
+            };
+            (l, frame) = (c.outer, up);
+        }
+        frame.plain_catch.contains(&l)
+    }
+
+    /// What a handler of a rejection gets for `reason` where its parameter has no type: an `any` in
+    /// a `.ts` file, as a `catch` does.
+    pub(super) fn handled(&mut self, reason: TyId) -> Vec<TyId> {
+        let ts = self.cx.modules[self.module].ast.typescript;
+        let any = (ts && self.is_plain_error(reason)).then(|| self.cx.any_type());
+        vec![any.flatten().unwrap_or(reason)]
+    }
+
+    /// The member `name`, read as `h`, of a caught error `obj` tested for a generic class, which is an
+    /// `any` there: an `unknown` where its type is one of the class's parameters, which the test
+    /// doesn't tell.
+    pub(super) fn generic_member(&mut self, h: hir::Expr, name: &str) -> hir::Expr {
+        let of_parameter = |cx: &crate::ctx::Ctx, d: hir::DefId| {
+            let field = (cx.adt(d)).and_then(|a| a.fields.iter().find(|f| f.name == name));
+            field.is_some_and(|f| cx.mentions_params(f.ty))
+        };
+        let defs = self.cx.adt_defs().to_vec();
+        let open = defs
+            .into_iter()
+            .any(|d| of_parameter(self.cx, d) && self.extends_error(d));
+        let unknown = self.cx.any.map(|a| a.unknown).filter(|_| open);
+        match unknown.map(|d| self.cx.ty.intern(TyKind::Dyn(d, vec![]))) {
+            Some(unknown) => self.coerce(h, unknown),
+            None => h,
+        }
+    }
+
+    /// Is `obj` a caught error tested for a generic class (`caught_generic`)?
+    pub(super) fn is_generic_instance(&self, obj: &hir::Expr) -> bool {
+        let inside = match crate::throws::common::common().rules {
+            true => self.cx.prelude_fn(&HOOKS[ix::thrown_inside].qualified()),
+            false => return false,
+        };
+        // The caught error is shared into the call.
+        let shared = |a: &hir::Expr| match &a.kind {
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } => args.iter().any(|a| self.is_plain_catch(a)),
+            _ => self.is_plain_catch(a),
+        };
+        match &obj.kind {
+            H::Call {
+                callee: hir::Callee::Def(d, _),
+                args,
+            } => Some(*d) == inside && args.iter().any(shared),
+            _ => false,
+        }
+    }
+
+    /// Reports the test `what` of a plain `catch`'s variable `h`, which only a thrown value that is no
+    /// `Error` could pass: JavaScript would see that value, and `h` is an `Error`.
+    pub(crate) fn tests_caught(&mut self, h: &hir::Expr, what: &str, span: Span) -> bool {
+        if !self.is_plain_catch(h) {
+            return false;
+        }
+        self.cx.error(
+            Diagnostic::error(
+                format!("{what} tells nothing here: a caught error is always an `Error`"),
+                span,
+            )
+            .with_note("to see a thrown value that is no `Error`, write `catch (e: unknown)`"),
+        );
+        true
+    }
+
+    /// The variable `l` takes its type from its first value `h`.
+    pub(crate) fn note_caught_copy(&mut self, l: hir::LocalId, h: &hir::Expr) {
+        if self.is_plain_catch(h) {
+            self.f.plain_catch.push(l);
+        }
+    }
+
+    /// A function whose result isn't written returns `h`.
+    pub(crate) fn note_caught_return(&mut self, h: &hir::Expr) {
+        if let (Some(d), true) = (self.body_def, self.outer.is_empty()) {
+            if self.is_plain_catch(h) {
+                self.cx.returns_caught.insert(d);
+            }
+        }
+    }
+
+    /// Reports `op` (`||`, `&&`, `??`) and `switch` of a caught error `e`, whose outcome is known.
+    pub(crate) fn decides_by_caught(&mut self, e: &ast::Expr, op: &str, span: Span) -> bool {
+        let e = super::object_builtins::strip_parens(e);
+        let of = match &e.kind {
+            ast::ExprKind::Unary {
+                op: ast::UnaryOp::TypeOf,
+                expr,
+            } if op == "switch" => super::object_builtins::strip_parens(expr),
+            _ => e,
+        };
+        self.caught_named(of, &format!("`{op}`"), span)
+    }
+
+    /// [`Self::tests_caught`] of the argument `e`, not checked yet.
+    pub(super) fn caught_named(&mut self, e: &ast::Expr, what: &str, span: Span) -> bool {
+        let none =
+            self.f.plain_catch.is_empty() && self.outer.iter().all(|f| f.plain_catch.is_empty());
+        if none || !self.error_rules() || !matches!(e.kind, ast::ExprKind::Ident(_)) {
+            return false;
+        }
+        let h = self.expr(e, None, crate::body::Want::Borrow);
+        self.tests_caught(&h, what, span)
+    }
+
+    /// `h`, or the thrown value it stands for where it is an `Error` that becomes part of an `any`.
+    pub(super) fn caught_as_any(&mut self, h: hir::Expr) -> hir::Expr {
+        match self.cx.any_type() {
+            Some(any) => self.thrown_inside(h, any).unwrap_or_else(|h| h),
+            None => h,
+        }
+    }
+
+    /// The element type `any` of an array literal that becomes an `any` and lists a caught error.
+    pub(super) fn caught_elems(&mut self, exp: Option<TyId>, elems: &[ast::Expr]) -> Option<TyId> {
+        let dynamic = exp.is_some_and(|t| self.cx.dynamic(t).is_some());
+        if !dynamic || !self.error_rules() {
+            return None;
+        }
+        let caught = elems.iter().any(|e| self.lists_caught(e));
+        caught.then(|| self.cx.any_type()).flatten()
+    }
+
+    /// Is `e`, part of a literal that becomes an `any`, an `Error` that may stand for a thrown value,
+    /// or a literal with one in it? It becomes an `any` by itself then, not as part of the literal's
+    /// type.
+    pub(super) fn lists_caught(&mut self, e: &ast::Expr) -> bool {
+        if !self.error_rules() {
+            return false;
+        }
+        let e = super::object_builtins::strip_parens(e);
+        match &e.kind {
+            ast::ExprKind::Ident(_) => self.trial_type(e).is_some_and(|t| self.is_plain_error(t)),
+            ast::ExprKind::Array(xs) => xs.iter().any(|x| self.lists_caught(x)),
+            ast::ExprKind::Object(props) => props.iter().any(|p| match p {
+                ast::ObjectProp::KeyValue(_, v) => self.lists_caught(v),
+                ast::ObjectProp::Shorthand(id) => self.names_caught(id),
+                _ => false,
+            }),
+            _ => false,
+        }
+    }
+
+    fn names_caught(&mut self, id: &ast::Ident) -> bool {
+        let e = ast::Expr {
+            kind: ast::ExprKind::Ident(id.clone()),
+            span: id.span,
+            id: ast::NodeId(u32::MAX),
+        };
+        self.lists_caught(&e)
+    }
+
+    /// Does class `d` extend `Error`?
+    fn extends_error(&self, d: hir::DefId) -> bool {
+        let error = self.cx.prelude_adt("Error");
+        error.is_some_and(|e| d != e && self.cx.class_extends(d, e))
+    }
+
+    /// Is every value of type `t` an `Error`?
+    fn is_error(&mut self, t: TyId) -> bool {
+        match self.cx.union_members(t) {
+            Some(ms) => ms.into_iter().all(|m| self.is_error_class(m)),
+            None => self.is_error_class(t),
+        }
+    }
+
+    /// The type a `catch` clause gives its variable when it isn't `Error`: `any` or `unknown`.
+    pub(super) fn catches_value(&mut self, pat: &ast::Pattern) -> Option<ast::TypeExpr> {
+        let any = self.cx.modules[self.module].ast.value_catch(pat.span)?;
+        let name = if any { "any" } else { "unknown" };
+        Some(ast::TypeExpr {
+            kind: ast::TypeExprKind::Named {
+                path: vec![ast::Ident {
+                    name: name.into(),
+                    span: pat.span,
+                }],
+                args: vec![],
+            },
+            span: pat.span,
+        })
+    }
+
+    /// `h`, an `Error` that is expected as the `any` or `unknown` type `exp`: the value it stands
+    /// for. `Err` gives any other `h` back.
+    pub(super) fn thrown_inside(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.error_rules() || self.cx.dynamic(exp).is_none() || Some(h.ty) != self.error_ty() {
+            return Err(h);
+        }
+        // `new Error(...)` is none.
+        if matches!(h.kind, H::New { .. }) {
+            return Err(h);
+        }
+        let span = h.span;
+        let v = self.std_call(&HOOKS[ix::thrown_inside], h, span);
+        match v.ty == exp {
+            true => Ok(v),
+            false => self.try_coerce(v, exp),
+        }
+    }
+}

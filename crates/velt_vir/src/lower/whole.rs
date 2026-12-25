@@ -138,6 +138,7 @@ questions! {
         generic_dyn_methods: String,
         arg_free_generic_fns: DefId,
         lock_free_callbacks: DefId,
+        ends_uncaught: DefId,
         unchecked: DefId,
     }
     tables {

@@ -502,7 +502,7 @@ impl FnCx<'_, '_> {
     /// A call of std's function of table row `f` on the value `h` (`Ctx::hook_fn`).
     /// A direct call (no temporary): the other parameters take their defaults, a type parameter
     /// the value's type.
-    fn std_call(&mut self, f: &'static Hook, h: hir::Expr, span: Span) -> hir::Expr {
+    pub(super) fn std_call(&mut self, f: &'static Hook, h: hir::Expr, span: Span) -> hir::Expr {
         let d = self.cx.hook_fn(f, span);
         self.first_arg_call(d, f.item, h, span)
     }

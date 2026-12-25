@@ -66,7 +66,7 @@ impl FnLower<'_, '_> {
         // as uncaught, as in a program whose calls through `any` throw nothing.
         // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`), and
         // what a promise rejects with that is held as an `any` (promise_payloads.rs).
-        let kept = std::env::var("VELT_COMMON_ERRORS").is_ok_and(|v| v.contains("keep"));
+        let kept = self.cx.hir.types().one_error.is_some();
         let leaves_any = (kept
             || self.cx.any_calls_throw()
             || self.cx.trap_errors()
@@ -86,6 +86,11 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
+            // C, or glue, takes no error.
+            let ends = |d: hir::DefId| self.cx.hir.ends_uncaught().contains(&d);
+            if self.cx.cur_def.is_some_and(ends) {
+                return self.uncaught_error(err, from);
+            }
             let name = match self
                 .cx
                 .cur_def

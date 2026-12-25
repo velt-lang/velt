@@ -78,6 +78,11 @@ impl Ctx<'_> {
         let sites = &self.fn_sites;
         let seeds = &sites.seeds;
         let errors = crate::error_count(self) > 0;
+        // With one error type no type says what such a call throws, so no error comes from it but
+        // that of a `throws never`, which is the program's.
+        if super::common::common().types {
+            return None;
+        }
         if seeds.any_calls_off {
             let (at, refused) = seeds.any_calls_from.as_ref().filter(|_| !errors)?;
             let only = self.only_any_calls();

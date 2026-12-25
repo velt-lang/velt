@@ -59,6 +59,9 @@ impl FnCx<'_, '_> {
             s = *base;
         }
         self.array_used_in_place(&s);
+        if self.tests_caught(&s, &format!("a comparison with `{word}`"), span) {
+            return self.error_expr(span);
+        }
         let s = match self.json_null_compare(s, word, strict, is_eq, span) {
             Ok(h) => return h,
             Err(s) => *s,
@@ -363,6 +366,9 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        if self.decides_by_caught(lhs, "??", lhs.span) {
+            return self.error_expr(span);
+        }
         if let Some(h) = self.asserted_dynamic_nullish(lhs, rhs, exp, span) {
             return h;
         }

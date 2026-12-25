@@ -46,7 +46,11 @@ impl Ctx<'_> {
     pub(crate) fn without_proxy_fields(&self) -> Option<super::FnTypeSeeds> {
         let s = &self.fn_sites;
         let counted = s.proxy_fields || s.view_refusals;
-        let again = counted && !s.seeds.proxy_fields_off && crate::error_count(self) > 0;
+        // (Not with one error type, as in `without_any_calls`.)
+        let again = counted
+            && !super::common::common().types
+            && !s.seeds.proxy_fields_off
+            && crate::error_count(self) > 0;
         if !again {
             return None;
         }

@@ -28,7 +28,9 @@ impl FnCx<'_, '_> {
             ),
             prop.span,
         );
-        if self.adt_of(t).is_some() {
+        if let Some(note) = self.error_member_note(t, &prop.name) {
+            d = d.with_note(note);
+        } else if self.adt_of(t).is_some() {
             d = d.with_note(
                 "objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys",
             );

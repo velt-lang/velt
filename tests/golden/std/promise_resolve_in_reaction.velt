@@ -44,7 +44,7 @@ async function main() {
   }
   {
     let fail = (e: Error) => {};
-    const q = new Promise<void, Error>((r, j) => {
+    const q = new Promise<void>((r, j) => {
       fail = j;
     });
     const p = ticks(6, () => fail(new Error("x")));
@@ -53,7 +53,7 @@ async function main() {
     flush("rejected in a reaction");
   }
   {
-    const w = Promise.withResolvers<number, never>();
+    const w = Promise.withResolvers<number>();
     const p = ticks(6, () => w.resolve(1));
     w.promise.then((n) => say(`then ${n}`));
     const waiter = (async () => {

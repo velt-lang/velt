@@ -23,7 +23,7 @@ function* words(): Generator<string> {
   yield "blue";
 }
 
-function* failing(n: i64): Generator<i64, StopError> {
+function* failing(n: i64): Generator<i64> throws StopError {
   for (let i = 0; i < n; i++) {
     yield i;
   }

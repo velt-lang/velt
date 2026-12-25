@@ -491,7 +491,7 @@ fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<T
     let (t, args) = match s {
         ThrowSrc::Through(..) => return None,
         ThrowSrc::AnyCall(_) => {
-            return cx.any_type().filter(|_| cx.any_calls_flagged());
+            return cx.any_error().filter(|_| cx.any_calls_flagged());
         }
         ThrowSrc::Direct(t, _) => match cx.trap_call_error(*t) {
             // By units, std's call of a trap throws what the program's traps throw.

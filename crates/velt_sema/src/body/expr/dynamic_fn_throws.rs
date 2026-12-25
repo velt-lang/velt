@@ -41,7 +41,7 @@ impl FnCx<'_, '_> {
         if slots.get(k as usize).is_none_or(|s| s.is_some()) || !self.cx.any_calls_now() {
             return;
         }
-        slots[k as usize] = self.cx.any_type();
+        slots[k as usize] = self.cx.any_error();
     }
 
     /// A value held as `any` called as function type `exp`: what the function it holds throws

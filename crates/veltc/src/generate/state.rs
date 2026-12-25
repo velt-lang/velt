@@ -62,6 +62,8 @@ pub(super) fn without_ast(m: &SourceModule) -> SourceModule {
             span: m.ast.span,
             jsx_import_source: None,
             fn_names: vec![],
+            typescript: false,
+            value_catches: vec![],
         },
         imports: m.imports.clone(),
         jsx_runtime: m.jsx_runtime.clone(),

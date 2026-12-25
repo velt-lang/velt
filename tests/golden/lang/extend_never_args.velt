@@ -1,5 +1,5 @@
 // An `extend` block whose target has a type parameter where the value's type has `never` applies,
-// with the parameter `never`: `Promise.reject(e)` is a `Promise<never, Error>`, an empty array
+// with the parameter `never`: `Promise.reject(e)` is a `Promise<never>`, an empty array
 // literal of `never` elements a `never[]` (#1869 review).
 
 class Box<T> {
@@ -9,7 +9,7 @@ class Box<T> {
   }
 }
 
-extend<V, E> Box<Promise<V, E>> {
+extend<V> Box<Promise<V>> {
   kind(): string {
     return "a box of a promise";
   }

@@ -4,22 +4,22 @@ import { Expect } from "velt/test/expect";
 import { errorText } from "velt/lang/intrinsics";
 
 /** `expect(p).resolves`: each matcher awaits `p` and checks its value; fails if it rejects. */
-export class Resolves<V, E> {
-  readonly promise: Promise<V, E>;
+export class Resolves<V> {
+  readonly promise: Promise<V>;
   readonly negated: bool;
 
-  constructor(promise: Promise<V, E>, negated: bool) {
+  constructor(promise: Promise<V>, negated: bool) {
     this.promise = promise;
     this.negated = negated;
   }
 
   /** The same matchers, each checking the opposite. */
-  get not(): Resolves<V, E> {
-    return new Resolves<V, E>(this.promise, !this.negated);
+  get not(): Resolves<V> {
+    return new Resolves<V>(this.promise, !this.negated);
   }
 
   /** The matchers for the value, once the promise resolves (for matchers added with `extend`). */
-  async settled(): Promise<Expect<V>, unknown> {
+  async settled(): Promise<Expect<V>> {
     let value: V;
     try {
       value = await this.promise;
@@ -29,31 +29,31 @@ export class Resolves<V, E> {
     return new Expect<V>(value, this.negated);
   }
 
-  async toBe(expected: V): Promise<void, unknown> {
+  async toBe(expected: V): Promise<void> {
     (await this.settled()).toBe(expected);
   }
 
-  async toEqual(expected: V): Promise<void, unknown> {
+  async toEqual(expected: V): Promise<void> {
     (await this.settled()).toEqual(expected);
   }
 
-  async toBeNull(): Promise<void, unknown> {
+  async toBeNull(): Promise<void> {
     (await this.settled()).toBeNull();
   }
 
-  async toBeUndefined(): Promise<void, unknown> {
+  async toBeUndefined(): Promise<void> {
     (await this.settled()).toBeUndefined();
   }
 
-  async toBeDefined(): Promise<void, unknown> {
+  async toBeDefined(): Promise<void> {
     (await this.settled()).toBeDefined();
   }
 
-  async toBeTruthy(): Promise<void, unknown> {
+  async toBeTruthy(): Promise<void> {
     (await this.settled()).toBeTruthy();
   }
 
-  async toBeFalsy(): Promise<void, unknown> {
+  async toBeFalsy(): Promise<void> {
     (await this.settled()).toBeFalsy();
   }
 }

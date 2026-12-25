@@ -96,10 +96,10 @@ export class CallbackListener {
   #open: i64 = 0;
   /** Whether the callback has come: later ones get a 404. */
   #came: bool = false;
-  #arrived: PromiseWithResolvers<Callback, never> = Promise.withResolvers<Callback, never>();
+  #arrived: PromiseWithResolvers<Callback> = Promise.withResolvers<Callback>();
   /** Who signed in; null when it failed. */
-  #outcome: PromiseWithResolvers<string | null, never> = Promise.withResolvers<string | null, never>();
-  #written: PromiseWithResolvers<void, never> = Promise.withResolvers<void, never>();
+  #outcome: PromiseWithResolvers<string | null> = Promise.withResolvers<string | null>();
+  #written: PromiseWithResolvers<void> = Promise.withResolvers<void>();
 
   private constructor(listener: TcpListener, state: string, registry: string) {
     this.#listener = listener;
@@ -147,7 +147,7 @@ export class CallbackListener {
     this.#listener.close();
   }
 
-  async #accept(): Promise<void, Error> {
+  async #accept(): Promise<void> {
     while (true) {
       const conn = await this.#listener.accept();
       if (this.#open >= MAX_CONNECTIONS) {
@@ -163,7 +163,7 @@ export class CallbackListener {
   }
 
   /** Answers one request: the callback once the outcome is known. */
-  async #serve(conn: TcpStream): Promise<void, Error> {
+  async #serve(conn: TcpStream): Promise<void> {
     const head = await timeout(this.#readHead(conn), READ_MS);
     if (head == "") {
       return;
@@ -187,7 +187,7 @@ export class CallbackListener {
   }
 
   /** A request up to the end of its head, or "" when it doesn't send one. */
-  async #readHead(conn: TcpStream): Promise<string, Error> {
+  async #readHead(conn: TcpStream): Promise<string> {
     let head = "";
     while (!head.includes("\r\n\r\n")) {
       const piece = await conn.readString();

@@ -37,6 +37,9 @@ impl FnCx<'_, '_> {
         }
         let Some(ret) = self.f.ret else {
             let h = self.infer_return(e, span);
+            if let Some(h) = &h {
+                self.note_caught_return(h);
+            }
             Self::push(out, S::Return(h), span);
             return;
         };

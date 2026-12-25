@@ -31,7 +31,7 @@ import {
 const LINUX: string = "x86_64-unknown-linux-gnu";
 
 /** The versions of `name` in the index, sorted. */
-async function versions(registry: TestRegistry, name: string): Promise<string[], Error> {
+async function versions(registry: TestRegistry, name: string): Promise<string[]> {
   const record = await new FolderStore(registry.root, null).record(name);
   return (record?.index.versions ?? []).map((e: IndexEntry): string => e.version).sort();
 }
@@ -41,7 +41,7 @@ async function firstPublish(
   store: FolderStore,
   name: string,
   user: string,
-): Promise<PackageChange, Error> {
+): Promise<PackageChange> {
   const files = packageFiles(name, "1.0.0");
   const sum = contentChecksum(files);
   await store.putIfAbsent(archiveKey(sum), packArchive(files));
@@ -66,7 +66,7 @@ function library(): ArchiveEntry[] {
   ];
 }
 
-async function addLibrary(registry: TestRegistry, token: string): Promise<Answer, Error> {
+async function addLibrary(registry: TestRegistry, token: string): Promise<Answer> {
   const bundle = library();
   const sum = contentChecksum(bundle);
   return await registry.upload(`lib/1.0.0/native/${LINUX}`, rawArchive(bundle), sum, token);
@@ -77,7 +77,7 @@ describe("writes at the same time", () => {
     const { registry, alice } = await registryWithLib();
     const second = await TestRegistry.start(registry.root);
     const wanted = ["1.0.0"];
-    const answers: Promise<Answer, Error>[] = [];
+    const answers: Promise<Answer>[] = [];
     for (let i: i64 = 1; i <= 8; i++) {
       wanted.push(`1.${i}.0`);
       answers.push((i % 2 == 0 ? registry : second).publish("lib", `1.${i}.0`, alice));

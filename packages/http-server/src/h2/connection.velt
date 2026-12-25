@@ -80,7 +80,7 @@ export class H2Connection {
   /// It passed, and what had arrived is looked at first (`deadlines`).
   graced: bool = false;
   /// The handler of each request: what it throws is answered inside it (`serveH2`).
-  handler: (req: H2Request, res: H2Response) => Promise<void, never>;
+  handler: (req: H2Request, res: H2Response) => Promise<void>;
 
   // The read buffer: frames from `rpos` to `rlen`.
   rbuf: u8[];
@@ -135,7 +135,7 @@ export class H2Connection {
     conn: TcpStream,
     opts: H2Options,
     stopped: AbortSignal,
-    handler: (req: H2Request, res: H2Response) => Promise<void, never>,
+    handler: (req: H2Request, res: H2Response) => Promise<void>,
   ) {
     this.conn = conn;
     this.opts = opts;

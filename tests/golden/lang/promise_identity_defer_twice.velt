@@ -2,11 +2,11 @@
 // collector's `.finally().catch()` handles the rejection, through the first converted promise;
 // the second, dropped at once, is the same promise, so nothing is reported.
 interface DeferCollector {
-  add(p: Promise<unknown, Error>): void;
+  add(p: Promise<unknown>): void;
 }
 function makeDefer(log: string[]): { collector: DeferCollector; pending: () => number } {
   const state = { pending: 0 };
-  const tracked = new Set<Promise<unknown, Error>>();
+  const tracked = new Set<Promise<unknown>>();
   const collector: DeferCollector = {
     add(p) {
       if (tracked.has(p)) return;

@@ -128,7 +128,7 @@ impl Ctx<'_> {
     /// a promise that rejects: awaiting such a promise is a call through `any` (`any_calls`). A
     /// type that names its errors is no such site.
     pub(crate) fn seed_any_promise(&mut self, to: TyId, user: bool) {
-        let (Some(any), Some(p)) = (self.any_type(), self.promise_part(to)) else {
+        let (Some(any), Some(p)) = (self.any_error(), self.promise_part(to)) else {
             return;
         };
         let Some(t) = self.ty.promise_payload(p) else {
@@ -164,7 +164,7 @@ impl Ctx<'_> {
     /// ([`Self::note_held_promises`]), whose promises of these value types are then one type once
     /// lowered (`throws/one_promise.rs`).
     pub(crate) fn seed_held_promises(&mut self, to: TyId, whole: bool) {
-        let Some(any) = self.any_type() else {
+        let Some(any) = self.any_error() else {
             return;
         };
         let itself = match self.union_members(to) {
@@ -205,7 +205,7 @@ impl Ctx<'_> {
     /// Gives the sites of the promises [`Self::seed_held_promises`] found `any`'s errors.
     pub(super) fn seed_held_sites(&mut self) {
         let held = std::mem::take(&mut self.fn_sites.held_promises);
-        let Some(any) = self.any_type() else {
+        let Some(any) = self.any_error() else {
             return;
         };
         for (sites, closure, p) in held {
@@ -242,7 +242,7 @@ impl Ctx<'_> {
     /// (`Ctx::without_any_calls`).
     pub(super) fn seed_loose_promises(&mut self) {
         let loose = std::mem::take(&mut self.fn_sites.any_loose);
-        let Some(any) = self.any_type().filter(|_| !loose.is_empty()) else {
+        let Some(any) = self.any_error().filter(|_| !loose.is_empty()) else {
             return;
         };
         // Not in a check with errors: they are the program's, or the next check has none and
@@ -618,29 +618,6 @@ impl crate::body::FnCx<'_, '_> {
         let site = self.place_site(recv)?;
         Some((arg.span, site))
     }
-
-    /// The error type of `new Promise<T>(…)` or `Promise.withResolvers<T>()` at `span` without
-    /// a written one (`e`, from the expected type or `never`): it is a site of its own, which
-    /// takes what `reject` is called with ([`Ctx::seed_reject`]). Returns the error type and
-    /// whether `reject`'s parameter was registered (the caller pops it after an executor).
-    pub(crate) fn open_reject(&mut self, t: TyId, e: TyId, span: Span) -> (TyId, bool) {
-        // Expected as a promise type with an error-set variable: it rejects into that variable
-        // (`promise_vars`).
-        if self.cx.fn_sites.user_vars && self.cx.is_err_var(e) {
-            self.cx.fn_sites.rejects.push((e, span));
-            return (e, true);
-        }
-        let own = self.cx.promise_site(t, span, self.module);
-        let Some(own_e) = self.cx.ty.promise_error(own) else {
-            return (e, false);
-        };
-        if !self.cx.fn_sites.by_file.contains_key(&span.file) {
-            return (e, false);
-        }
-        let e = self.cx.join_errors(Some(e), Some(own_e)).unwrap_or(e);
-        self.cx.fn_sites.rejects.push((e, span));
-        (e, true)
-    }
 }
 
 impl crate::body::FnCx<'_, '_> {
@@ -661,13 +638,6 @@ impl crate::body::FnCx<'_, '_> {
 }
 
 impl Ctx<'_> {
-    /// The executor `d` of the `new Promise` at `site`, whose errors are inferred: what `d` throws
-    /// rejects that promise.
-    pub(crate) fn throws_into_promise(&mut self, d: crate::hir::DefId, site: Span) {
-        let span = self.fn_info(d).span;
-        self.fn_sites.closure_sites.insert(span, site);
-    }
-
     /// The value at `arg` is stored into site `site`: when it is an async closure checked for
     /// a function type with a promise member in its result (`() => T | Promise<T>`), what it
     /// rejects with goes into the site of that `Promise<T>` written in the site's type.

@@ -12,12 +12,12 @@ function descriptors(): i64 {
   return platform() === "linux" ? readDirSync("/proc/self/fd").length as i64 : 0;
 }
 
-async function code(p: Promise<void, IoError>): Promise<string> {
+async function code(p: Promise<void>): Promise<string> {
   try {
     await p;
     return "";
   } catch (e) {
-    return e.code;
+    return e instanceof IoError ? e.code : `${e}`;
   }
 }
 

@@ -78,7 +78,7 @@ export function renderToStream(el: Element): BodyStream {
 }
 
 // `renderToStream`'s chunks: the markup up to each pending async component, then the rest.
-async function* chunks(el: Element): AsyncGenerator<u8[], RenderError> {
+async function* chunks(el: Element): AsyncGenerator<u8[]> {
   let pieces: string[] = [];
   const stack: Element[] = [el];
   while (stack.length > 0) {
@@ -109,7 +109,7 @@ async function* chunks(el: Element): AsyncGenerator<u8[], RenderError> {
 function pushParts(
   node: Element,
   stack: Element[],
-): Promise<Element, RenderError> | undefined throws RenderError {
+): Promise<Element> | undefined throws RenderError {
   if (node.rest == null) {
     return undefined;
   }

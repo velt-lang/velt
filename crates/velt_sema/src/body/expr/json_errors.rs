@@ -199,7 +199,7 @@ impl FnCx<'_, '_> {
         }
         let own = self.program_facts() & (OWN_JSON_THROWS | OWN_GETTER_THROWS);
         if own != 0 && (targs.first()).is_none_or(|&t| self.may_run_own(t, own)) {
-            if let Some(any) = self.any_ty() {
+            if let Some(any) = self.cx.any_error() {
                 self.cx.fn_sites.proxy_fields = true;
                 self.note_throwing(span);
                 self.throw_src(ThrowSrc::Direct(any, span));

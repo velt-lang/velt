@@ -1,4 +1,4 @@
-// The same with the error types written (#5739): `throws Str | string`, `Promise<T, Str | string>`.
+// The same with the error types written (#5739): `throws Str | string`, `Promise<T> throws Str | string`.
 // check: no leaks
 enum Str {
   On = "on",
@@ -28,7 +28,7 @@ for (const k of [0, 1]) {
   }
 }
 
-async function g(k: number): Promise<number, Str | string> {
+async function g(k: number): Promise<number> throws Str | string {
   if (k) {
     throw Str.Off;
   }

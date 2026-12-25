@@ -45,16 +45,7 @@ impl FnCx<'_, '_> {
         // Its `resolve` and `reject` are the prelude's (`throws::std_values`).
         self.note_executor_params(&args[0]);
         let hint = self.promise_hint(exp);
-        let mut type_args = self.promise_type_args(class.span, targs, hint);
-        // Without a written error type it rejects with what `reject` is called with.
-        let mut pushed = false;
-        if targs.len() < 2 && type_args.len() == 2 {
-            (type_args[1], pushed) = self.open_reject(type_args[0], type_args[1], span);
-        }
-        let outer = self.open_executor.take();
-        if pushed {
-            self.open_executor = Some(unparen(&args[0]).span);
-        }
+        let type_args = self.promise_type_args("Promise", class.span, targs, hint);
         let mut call = self.prelude_call(
             "promiseNew",
             "new Promise",
@@ -63,11 +54,7 @@ impl FnCx<'_, '_> {
             hint,
             span,
         );
-        self.open_executor = outer;
-        if pushed {
-            self.cx.fn_sites.rejects.pop();
-        }
-        self.finish_promise_new(&mut call, pushed.then_some(span));
+        self.finish_promise_new(&mut call);
         Some(call)
     }
 
@@ -103,15 +90,10 @@ impl FnCx<'_, '_> {
         let expected = hint
             .and_then(|h| self.field_of(h, "promise"))
             .map(|(_, t)| t);
-        let mut type_args = self.promise_type_args(span, targs, expected);
-        // Without a written error type it rejects with what `reject` is called with; `reject` is
-        // called after this call, so its parameter stays registered.
-        if targs.len() < 2 && type_args.len() == 2 {
-            type_args[1] = self.open_reject(type_args[0], type_args[1], span).0;
-        }
+        let type_args = self.promise_type_args("Promise.withResolvers", span, targs, expected);
         if type_args.is_empty() {
             self.cx.err(
-                "cannot infer the type of `Promise.withResolvers`: write `Promise.withResolvers<T>()` or `Promise.withResolvers<T, E>()`",
+                "cannot infer the type of `Promise.withResolvers`: write `Promise.withResolvers<T>()`",
                 span,
             );
             self.check_args_loose(args);
@@ -238,32 +220,38 @@ impl FnCx<'_, '_> {
         self.call_checked(d, vec![h], span, &mut report)
     }
 
-    /// `T` and `E` from the type arguments or the expected `Promise<T, E>` (`E` defaults to
-    /// `never`).
+    /// `T` from the type arguments or the expected `Promise<T>`.
     fn promise_type_args(
         &mut self,
+        name: &str,
         span: Span,
         targs: &[ast::TypeExpr],
         hint: Option<TyId>,
     ) -> Vec<TyId> {
-        if targs.len() > 2 {
-            self.cx
-                .err("`Promise` takes at most 2 type arguments", span);
-        }
-        let mut type_args: Vec<TyId> = targs.iter().take(2).map(|t| self.resolve(t)).collect();
-        if type_args.is_empty() {
-            if let Some(&TyKind::Promise(t, e)) = hint.map(|h| self.cx.ty.kind(h)) {
-                type_args = vec![t, e];
+        if targs.len() > 1 {
+            let mut d = Diagnostic::error(
+                format!(
+                    "`{name}` takes 1 type argument(s) but {} were supplied",
+                    targs.len()
+                ),
+                span,
+            );
+            if let Some(note) = crate::error_arguments::note(name, targs) {
+                d = d.with_note(note);
             }
+            self.cx.error(d);
         }
-        if type_args.len() == 1 {
-            type_args.push(self.cx.ty.never);
+        let mut type_args: Vec<TyId> = targs.iter().take(1).map(|t| self.resolve(t)).collect();
+        if type_args.is_empty() {
+            if let Some(&TyKind::Promise(t, _)) = hint.map(|h| self.cx.ty.kind(h)) {
+                type_args = vec![t];
+            }
         }
         type_args
     }
 
-    /// The executor literal may keep its parameters, and throws into the promise's site `site`.
-    fn finish_promise_new(&mut self, call: &mut hir::Expr, site: Option<Span>) {
+    /// The executor literal may keep its parameters.
+    fn finish_promise_new(&mut self, call: &mut hir::Expr) {
         let H::Call { args, .. } = &mut call.kind else {
             return;
         };
@@ -273,9 +261,6 @@ impl FnCx<'_, '_> {
         }) = args.first()
         {
             self.cx.fn_info_mut(*def).keeps_fn_params = true;
-            if let Some(s) = site {
-                self.cx.throws_into_promise(*def, s);
-            }
         }
     }
 }

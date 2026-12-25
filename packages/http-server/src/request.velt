@@ -64,16 +64,16 @@ export abstract class HttpRequest {
    * The next piece of the body (as it arrives, decoded when chunked), or null at its end. For
    * bodies of any size: what was read is not kept.
    */
-  abstract read(): Promise<u8[] | null, IoError | RangeError>;
+  abstract read(): Promise<u8[] | null>;
 
   /**
    * The whole body (what `read()` has not taken yet). Throws `BodyTooLarge` beyond the server's
    * `maxBodySize`.
    */
-  abstract body(): Promise<u8[], IoError | BodyTooLarge | RangeError>;
+  abstract body(): Promise<u8[]>;
 
   /// The whole body as text (UTF-8; invalid bytes become U+FFFD).
-  async bodyText(): Promise<string, IoError | BodyTooLarge | RangeError> {
+  async bodyText(): Promise<string> throws IoError | BodyTooLarge | RangeError {
     return utf8DecodeLossy(await this.body());
   }
 

@@ -610,9 +610,13 @@ fn check_throws(cx: &mut Ctx, bound: &bind::Bound) {
         if cx.fn_info(*g).declared_throws.is_some() {
             continue;
         }
-        // What it may throw through values leaves no generated function.
-        cx.keep_generated(*body);
-        let Some(t) = cx.fn_info(*body).throws.filter(|t| !cx.ty.is_bottom(*t)) else {
+        // With one error type a value's call (an iterator's step) may throw by its type: whether it
+        // does is found when the program is lowered (velt_vir `lower/can_throw`).
+        let thrown = match crate::throws::common::common().types {
+            true => cx.certain_error(*body),
+            false => cx.fn_info(*body).throws,
+        };
+        let Some(t) = thrown.filter(|t| !cx.ty.is_bottom(*t)) else {
             continue;
         };
         let (name, tn) = (cx.fn_info(*g).name.clone(), cx.display(t));

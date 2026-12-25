@@ -3,14 +3,14 @@
 // on another worker, does not print a second report before the process ends (#1497).
 class Bad extends Error {}
 
-async function make(n: number): Promise<number, Bad> {
+async function make(n: number): Promise<number> throws Bad {
   if (n > 0) {
     throw new Bad("bad " + n);
   }
   return n;
 }
 
-async function use(p: Promise<number, Bad>): Promise<void, Bad> {
+async function use(p: Promise<number>): Promise<void> throws Bad {
   console.log(await p);
 }
 

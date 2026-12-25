@@ -68,51 +68,6 @@ export function iterDrop<T>(src: IteratorHelper<T>, n: number): IteratorHelper<T
   );
 }
 
-/** `src.take(n)` of a helper that throws `E`. */
-export function iterTakeE<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
-  const c = src[MAP_CURSOR]();
-  let left = helperCount(n);
-  return new IteratorHelper<T, E>(
-    () => {
-      if (left <= 0) {
-        src.return();
-        return false;
-      }
-      if (left != Infinity) {
-        left--;
-      }
-      return src[MAP_ADVANCE](c);
-    },
-    () => src[MAP_KEY_AT](c),
-    () => {
-      src.return();
-    },
-  );
-}
-
-/** `src.drop(n)` of a helper that throws `E`. */
-export function iterDropE<T, E>(src: IteratorHelper<T, E>, n: number): IteratorHelper<T, E> {
-  const c = src[MAP_CURSOR]();
-  let skip = helperCount(n);
-  return new IteratorHelper<T, E>(
-    () => {
-      while (skip > 0) {
-        if (skip != Infinity) {
-          skip--;
-        }
-        if (!src[MAP_ADVANCE](c)) {
-          return false;
-        }
-      }
-      return src[MAP_ADVANCE](c);
-    },
-    () => src[MAP_KEY_AT](c),
-    () => {
-      src.return();
-    },
-  );
-}
-
 /**
  * A map's iterator `src` as a helper (what the helpers read, and a join's arm) that reads it live
  * and, as it has no `return()`, stays open when a loop over it is left early.
@@ -133,10 +88,10 @@ export function joinOpenSet<T>(src: SetIterator<T>): IteratorHelper<T> {
  * `undefined`, and closing the helper closes the generator (`return()`). The step takes the value
  * out of the generator, which gives it once: `filter` reads it twice, `drop` never.
  */
-export function openGenerator<T, E, N>(g: Generator<T, E, N>): IteratorHelper<T, E> {
+export function openGenerator<T, N>(g: Generator<T>): IteratorHelper<T> {
   let gen = g;
   const slot: T[] = [];
-  return new IteratorHelper<T, E>(
+  return new IteratorHelper<T>(
     () => {
       if (!generatorResume(gen)) {
         return false;
@@ -152,18 +107,6 @@ export function openGenerator<T, E, N>(g: Generator<T, E, N>): IteratorHelper<T,
     () => slot[0],
     () => {
       gen.return();
-    },
-  );
-}
-
-/** The helper `src` (one that throws) as a join's arm: closing it closes `src`. */
-export function joinIter<T, E>(src: IteratorHelper<T, E>): IteratorHelper<T, E> {
-  const c = src[MAP_CURSOR]();
-  return new IteratorHelper<T, E>(
-    () => src[MAP_ADVANCE](c),
-    () => src[MAP_KEY_AT](c),
-    () => {
-      src.return();
     },
   );
 }

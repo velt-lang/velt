@@ -1,6 +1,5 @@
-// An async function passed where `(…) => Promise<T, E> throws F` is expected, its `E` never
-// (#5246): the promise it returns is widened to one that cannot reject either.
-async function call<E, F>(handler: (x: string) => Promise<string, E> throws F): Promise<string> {
+// An async function passed where `(…) => Promise<T> throws F` is expected, its `F` never (#5246).
+async function call<F>(handler: (x: string) => Promise<string> throws F): Promise<string> {
   try {
     return await handler("a");
   } catch (e) {
@@ -8,7 +7,7 @@ async function call<E, F>(handler: (x: string) => Promise<string, E> throws F): 
   }
 }
 
-async function count<E, F>(f: (n: number) => Promise<number, E> throws F): Promise<number> {
+async function count<F>(f: (n: number) => Promise<number> throws F): Promise<number> {
   let sum = 0;
   for (let i = 0; i < 3; i++) {
     sum += await f(i);

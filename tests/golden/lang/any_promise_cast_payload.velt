@@ -5,7 +5,7 @@
 // a `TypeError`: the `await` throws it, a `then` callback doesn't run and its rejection callback
 // does, and `catch` gets it. This is where Velt differs from Node, which prints `string s`,
 // `then ran true`, `catch z`, `class undefined` and `boolean 0` instead of the `TypeError` lines.
-// A written error type (`Promise<T, E>`, a Velt extension) checks the reason the same way.
+// What such a promise rejects with goes on: an `Error` as itself.
 class Pt {
   x: number;
   constructor(x: number) {
@@ -56,16 +56,16 @@ async function main(): Promise<void> {
   } catch (e) {
     console.log("boolean", (e as Error).message);
   }
-  // A rejection of an explicit error type: an `Error` passes, a string doesn't.
+  // A rejection: an `Error` passes, a string is no `Error`.
   const f: any = fails();
   try {
-    await (f as Promise<number, Error>);
+    await (f as Promise<number>);
   } catch (e) {
     console.log("explicit", e.message);
   }
   const r: any = Promise.reject("text");
   try {
-    await (r as Promise<number, Error>);
+    await (r as Promise<number>);
   } catch (e) {
     console.log("explicit", e instanceof TypeError, e.message);
   }

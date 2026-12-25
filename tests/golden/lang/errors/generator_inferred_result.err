@@ -6,7 +6,7 @@ generator_inferred_result.velt:8:11: error: function `ping` needs a return type 
 = note: write the return type: `function ping(n: number): …`
 generator_inferred_result.velt:22:9: error: cannot find `missing` in this scope
 generator_inferred_result.velt:18:30: error: mismatched types
-= note: expected Generator<string, never>, found Generator<f64, never>
+= note: expected Generator<string>, found Generator<f64>
 generator_inferred_result.velt:19:27: error: no method named `toUpperCase` found for type `f64`
 generator_inferred_result.velt:30:11: error: mismatched types
 = note: expected string, found f64

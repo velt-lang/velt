@@ -99,7 +99,7 @@ with_outside_hooks! {
     /// `new Array<T>(x).fill(v)` with an `x` that is no number.
     array_one => lang_hooks_array, "arrayOne", sig(<A, B>(&A, move B) -> B);
     /// `Array.from({ length: n }, f)`.
-    array_from_length => lang_hooks_array, "arrayFromLength", sig(<A, B>(i64, &Fn((i64) -> A throws B)) -> [A] throws B);
+    array_from_length => lang_hooks_array, "arrayFromLength", sig(<A>(i64, &Fn((i64) -> A throws any)) -> [A] throws any);
 
     // pow.velt: `**` on floats.
     /// `a ** b` and `Math.pow` on floats (`velt_vir` `lower/ops.rs`): V8's results, through
@@ -646,6 +646,12 @@ with_outside_hooks! {
     error_no_message => lang_hooks_error, "noMessage", sig(() -> string);
     error_message => lang_hooks_error, "errorMessage", sig((&Error) -> string), lowered, constructs(ErrorMessage);
 
+    // thrown.velt: thrown values that are no `Error` (`velt_sema` `body/expr/thrown_values.rs`).
+    /// The error `throw value` throws: `value` itself, or the `ThrownValue` that carries it.
+    thrown_error => lang_hooks_thrown, "thrownError", sig((&any) -> Error);
+    /// The thrown value an `Error` stands for, where it becomes an `any`.
+    thrown_inside => lang_hooks_thrown, "thrownInside", sig((&Error) -> any);
+
     // string.velt: the characters a `for...of` over a string iterates.
     /// The code points `for (const c of s)` iterates (`velt_sema` `loops.rs`).
     string_code_points => lang_hooks_string, "stringCodePoints", sig((&string) -> [string]);
@@ -666,7 +672,7 @@ with_outside_hooks! {
     json_stringify_replaced => lang_hooks_json_replace, "jsonStringifyReplaced", sig(<A>(&A, &Fn((string, JsonValue) -> or_undefined(JsonValue))) -> string throws union(RangeError, TypeError));
     // json_revive.velt: demanded, as json_replace.velt is.
     /// `JSON.parse(text, reviver)` (`velt_sema` `json_callbacks.rs`).
-    json_parse_revived => lang_hooks_json_revive, "jsonParseRevived", sig(<A>(&string, &Fn((string, any) -> any throws A)) -> any throws union(JsonError, RangeError, A));
+    json_parse_revived => lang_hooks_json_revive, "jsonParseRevived", sig((&string, &Fn((string, any) -> any throws any)) -> any throws any);
     /// The same with a reviver of type `Function`, called with the member's holder as `this`.
     json_parse_revived_this => lang_hooks_json_revive, "jsonParseRevivedThis", sig((&string, &Function) -> any throws union(JsonError, RangeError));
 

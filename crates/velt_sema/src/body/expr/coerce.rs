@@ -50,6 +50,11 @@ impl FnCx<'_, '_> {
     }
 
     fn try_coerce_as_is(&mut self, mut h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        // An `Error` as an `unknown` or `any` is the value that was thrown (#7066).
+        h = match self.thrown_inside(h, exp) {
+            Ok(v) => return Ok(v),
+            Err(h) => h,
+        };
         // A function where a C function pointer is expected (`CFunction<F>`, #2187 step 5).
         if h.ty != exp {
             h = match self.c_function_value(h, exp) {
@@ -363,8 +368,7 @@ impl FnCx<'_, '_> {
             };
             return Ok(self.mk(call, exp, span));
         }
-        // A generator that throws nothing as one that throws: through a generator of that type.
-        let h = match (self.promise_retype(h, exp)).or_else(|h| self.widen_generator(h, exp)) {
+        let h = match self.promise_retype(h, exp) {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };

@@ -9,7 +9,7 @@ import type { Owned } from "./modes";
  * never reports it.
  */
 @intrinsic
-export declare function spawnHandled<T, E>(p: Owned<Promise<T, E>>): Promise<T, E>;
+export declare function spawnHandled<T>(p: Owned<Promise<T>>): Promise<T>;
 
 /**
  * Whether the program has module state (module-level `let`s and stored constants, or functions
@@ -23,7 +23,7 @@ export declare function moduleStateUsed(): bool;
  * `promiseAny`, behind `Promise.any`).
  */
 @intrinsic
-export declare function firstFulfilled<T, E>(ps: Owned<Promise<T, E>[]>): Promise<T, E>;
+export declare function firstFulfilled<T>(ps: Owned<Promise<T>[]>): Promise<T>;
 
 /**
  * Promise `p` as `await` takes it: a call of an async function or function value gives its
@@ -32,7 +32,7 @@ export declare function firstFulfilled<T, E>(ps: Owned<Promise<T, E>[]>): Promis
  * std/task/panic.velt, polls an async body's promise itself).
  */
 @intrinsic
-export declare function lazyPromise<T, E>(p: Owned<Promise<T, E>>): Promise<T, E>;
+export declare function lazyPromise<T>(p: Owned<Promise<T>>): Promise<T>;
 
 /**
  * The promises of `ps` are a combinator's inputs, which stay in the array: a rejection of one that
@@ -40,4 +40,4 @@ export declare function lazyPromise<T, E>(p: Owned<Promise<T, E>>): Promise<T, E
  * (`Promise.any` races a promise around each, velt/lang/promise/any).
  */
 @intrinsic
-export declare function promisesHandled<T, E>(ps: Promise<T, E>[]): void;
+export declare function promisesHandled<T>(ps: Promise<T>[]): void;

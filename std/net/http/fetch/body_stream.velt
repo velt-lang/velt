@@ -11,15 +11,12 @@ import { iteratorDone } from "velt/lang/iterator/done";
  * while it is sent. It is read once: reading it uses its body up.
  */
 export class BodyStream {
-  #chunks: AsyncIterator<u8[], IoError | AbortError> | null = null;
+  #chunks: AsyncIterator<u8[]> | null = null;
   // Whether its body was read when it was made (what `console.log` shows).
   #used: bool = false;
 
   // A stream over `chunks` (std only: `res.body`, `req.body`), whose body was `used` already.
-  private static adopt(
-    chunks: AsyncIterator<u8[], IoError | AbortError>,
-    used: bool = false,
-  ): BodyStream {
+  private static adopt(chunks: AsyncIterator<u8[]>, used: bool = false): BodyStream {
     const s = new BodyStream();
     s.#chunks = chunks;
     s.#used = used;
@@ -32,11 +29,11 @@ export class BodyStream {
    * stream reads `chunks` as it is read; an error `chunks` throws reaches the reader as an
    * `IoError` ("EIO") with its text.
    */
-  static from<E>(chunks: AsyncIterable<u8[], E>): BodyStream {
-    return BodyStream.adopt(new Relay<E>(chunks[Symbol.asyncIterator]()));
+  static from(chunks: AsyncIterable<u8[]>): BodyStream {
+    return BodyStream.adopt(new Relay(chunks[Symbol.asyncIterator]()));
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<u8[], IoError | AbortError> {
+  [Symbol.asyncIterator](): AsyncIterator<u8[]> {
     const c = this.#chunks;
     if (c == null) {
       return nothing();
@@ -54,14 +51,14 @@ export class BodyStream {
 
 // The chunks of `BodyStream.from`. Ending it goes straight to the source, also while a `next`
 // waits, so a source that can stop then does.
-class Relay<E> implements AsyncIterator<u8[], IoError | AbortError> {
-  private source: AsyncIterator<u8[], E>;
+class Relay implements AsyncIterator<u8[]> {
+  private source: AsyncIterator<u8[]>;
 
-  constructor(source: AsyncIterator<u8[], E>) {
+  constructor(source: AsyncIterator<u8[]>) {
     this.source = source;
   }
 
-  async next(): Promise<IteratorResult<u8[]>, IoError | AbortError> {
+  async next(): Promise<IteratorResult<u8[]>> throws IoError | AbortError {
     try {
       const r = await this.source.next();
       if (r.done) {
@@ -81,4 +78,4 @@ class Relay<E> implements AsyncIterator<u8[], IoError | AbortError> {
   }
 }
 
-async function* nothing(): AsyncGenerator<u8[], IoError | AbortError> {}
+async function* nothing(): AsyncGenerator<u8[]> {}

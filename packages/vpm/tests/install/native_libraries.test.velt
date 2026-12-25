@@ -22,7 +22,7 @@ const FOR_WINDOWS: InstallOptions = { ...PLAIN, target: WINDOWS };
 const VAR: string = "VELT_NATIVE_FROM_SOURCE";
 
 /** A registry with `db` 1.0.0 for Linux and macOS, and an app that uses it. */
-async function world(): Promise<World, Error> {
+async function world(): Promise<World> {
   removeEnv(VAR);
   const w = new World();
   const bundles = new Map([
@@ -135,7 +135,7 @@ describe("a published library", () => {
 
   it("that its registry's checksum fits is still refused for another package's files", async () => {
     // What a registry that doesn't check its uploads, or a hostile one, can serve.
-    const served = async (entries: ArchiveEntry[]): Promise<string, Error> => {
+    const served = async (entries: ArchiveEntry[]): Promise<string> => {
       const w = await world();
       const index = join(w.loc.registry, "db/index.json");
       const was = contentChecksum(bundle(LINUX, "linux v1"));
@@ -172,7 +172,7 @@ describe("a published library", () => {
 });
 
 describe("C sources", () => {
-  const from = async (w: World, target: string | null): Promise<string, Error> =>
+  const from = async (w: World, target: string | null): Promise<string> =>
     packageOf(await w.install({ ...PLAIN, target }), "db").fromSource ?? "";
 
   it("of this machine's packages build below them, for targets with a C compiler", async () => {

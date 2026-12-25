@@ -66,7 +66,7 @@ impl FnCx<'_, '_> {
             return false;
         };
         let less = v == w && e != f && !ty.is_bottom(f);
-        less && self.cx.any_type() == Some(e) && self.cx.any_call_report(h.span, e, Some(f))
+        less && self.cx.any_error() == Some(e) && self.cx.any_call_report(h.span, e, Some(f))
     }
 
     /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
@@ -114,7 +114,7 @@ impl FnCx<'_, '_> {
             // (`throws::any_call_fns`).
             let kept = self.any_errors_kept();
             let off = self.cx.fn_sites.seeds.any_calls_off;
-            if !off && !kept && self.cx.any_type().is_some() {
+            if !off && !kept && self.cx.any_error().is_some() {
                 // One source per list: a body's calls through `any` throw the same `any`, or
                 // all nothing ([`Ctx::any_calls_now`]).
                 let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
@@ -139,7 +139,7 @@ impl FnCx<'_, '_> {
     /// written without `throws`, before its inferred errors include it, or one whose `throws`
     /// names other types)?
     pub(crate) fn allows_no_any(&mut self, t: TyId) -> bool {
-        let Some(any) = self.cx.any_type() else {
+        let Some(any) = self.cx.any_error() else {
             return false;
         };
         // An error set inferred from what is stored into the type takes the `any` too.
@@ -266,29 +266,8 @@ impl Ctx<'_> {
     /// may throw do ([`Ctx::any_sort_found`])? `any`, or the `ReferenceError` of a `const` read
     /// before its declaration in this check.
     pub(crate) fn sort_error(&mut self, m: TyId) -> bool {
-        self.any_type() == Some(m)
+        self.any_error() == Some(m)
             || (!self.fn_sites.tdz_thrown.is_empty() && self.is_reference_error(m))
-    }
-
-    /// The error type `t` inferred for function `d`, or nothing when `d` is a method glue calls,
-    /// which cannot throw (`hooks::cannot_throw`), in a program whose calls through `any` throw:
-    /// lowering reports what they throw as uncaught where it leaves the method (velt_vir
-    /// `route_error`), as in a program that converts no throwing function. A method the check
-    /// without the flag found throwing keeps its error type: it is the compile error it is there
-    /// ([`Ctx::without_any_calls`]).
-    pub(crate) fn kept_errors(&mut self, d: hir::DefId, t: Option<TyId>) -> Option<TyId> {
-        let sets = super::common::common().sets;
-        if t.is_none() || self.any_type().is_none() || !(sets || self.any_calls_flagged()) {
-            return t;
-        }
-        match crate::hooks::cannot_throw(self, d) {
-            false => return t,
-            true if sets => return self.certain_error(d),
-            true => {}
-        }
-        let at = self.fn_info(d).name_span;
-        // `found` holds the seeds' and what this check's inference without the flag found.
-        t.filter(|_| self.fn_sites.found.base_reported.contains(&at))
     }
 
     /// A report at `key` (a function's span), of the error `m` outside
@@ -304,14 +283,14 @@ impl Ctx<'_> {
         if !self.any_calls_flagged() {
             // Types committed once the flag was live while bodies were checked hold the `any`
             // already: a report of it may be base's or theirs ([`note`]).
-            if self.fn_sites.any_now.live && Some(m) == self.any_type() {
+            if self.fn_sites.any_now.live && Some(m) == self.any_error() {
                 self.fn_sites.any_now.unclear = true;
             }
             self.fn_sites.found.base_reported.insert(key);
             return false;
         }
         let reported = self.fn_sites.found.base_reported.contains(&key);
-        if reported || Some(m) != self.any_type() {
+        if reported || Some(m) != self.any_error() {
             return false;
         }
         if let Some(t) = allowed.filter(|&t| !self.any_error_sorted(t)) {
@@ -385,7 +364,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
     // The methods glue calls that this check, the program's as it was before it is
     // flagged, finds throwing: the passes that report them don't run in a check that is
     // checked again (`any_call_report`, `kept_errors`).
-    let any = cx.any_type();
+    let any = cx.any_error();
     for d in cx.unit_fns() {
         if crate::hooks::cannot_throw(cx, d) && throws_some(cx, cx.fn_throws(d)) {
             let at = cx.fn_info(d).name_span;

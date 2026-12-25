@@ -24,6 +24,7 @@ use crate::ctx::Ctx;
 use crate::hir::StmtKind as S;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic as I, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
+use crate::throws::common::{thrown_error, unwrapped};
 
 use super::call_sites::fn_value_type;
 use super::callbacks::fits;
@@ -434,12 +435,14 @@ fn named(cx: &Ctx) -> Named {
         thrown: Vec<TyId>,
         converted: Converts,
         calls: Vec<(DefId, Vec<TyId>)>,
+        /// `thrownError`.
+        wrap: Option<DefId>,
     }
     impl Visit for Types {
         fn expr(&mut self, e: &Expr) {
             self.all.insert(e.ty);
             match &e.kind {
-                E::Throw(x) => parts(x, &mut |x| self.thrown.push(x.ty)),
+                E::Throw(x) => parts(x, &mut |x| self.thrown.push(unwrapped(x, self.wrap).ty)),
                 E::Call {
                     callee: Callee::Def(d, args),
                     ..
@@ -451,6 +454,7 @@ fn named(cx: &Ctx) -> Named {
     let texts: Vec<DefId> = (TEXT_FNS.iter()).filter_map(|f| cx.prelude_fn(f)).collect();
     let new = || Types {
         converted: Converts::new(&texts),
+        wrap: thrown_error(cx),
         ..Types::default()
     };
     let (mut own, mut std) = (new(), new());

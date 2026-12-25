@@ -1,5 +1,5 @@
-//! Experiment (not for main): one common error type in place of inferred sets, by `VELT_COMMON_ERRORS`, a
-//! list of `fns` (function types written without `throws`), `promises` (promise types written without an
+//! One common error type in place of inferred sets (#7066): `rule,types,rules` below, the default. While
+//! it is being finished, `VELT_COMMON_ERRORS` gives other parts of it, a list of `fns` (function types written without `throws`), `promises` (promise types written without an
 //! error type), `catch` (a `catch` variable that is read) and `unknown` (`unknown` instead of `any`).
 
 use std::sync::OnceLock;
@@ -32,6 +32,8 @@ pub(crate) struct Common {
     unknown: bool,
     /// The common type is the class `Error`.
     error: bool,
+    /// Only an `Error` is thrown, and `e` is one (`body/expr/thrown_values.rs`).
+    pub rules: bool,
 }
 
 /// What `rule` stands for: rule 1 of #7066.
@@ -40,7 +42,8 @@ const RULE: [&str; 5] = ["catch", "keep", "anycalls", "byvalue", "sets"];
 pub(crate) fn common() -> Common {
     static C: OnceLock<Common> = OnceLock::new();
     *C.get_or_init(|| {
-        let v = std::env::var("VELT_COMMON_ERRORS").unwrap_or_default();
+        // (Set to nothing: the inferred sets, which std as it is now doesn't compile with.)
+        let v = std::env::var("VELT_COMMON_ERRORS").unwrap_or_else(|_| "rule,types,rules".into());
         let has = |n: &str| {
             v.split(',')
                 .any(|x| x == n || x == "rule" && RULE.contains(&n))
@@ -51,7 +54,8 @@ pub(crate) fn common() -> Common {
             catch: has("catch"),
             keep: has("keep"),
             unknown: has("unknown"),
-            error: has("error"),
+            error: has("error") || has("rules"),
+            rules: has("rules"),
             anycalls: has("anycalls"),
             nonparam: has("nonparam"),
             by_value: has("byvalue"),
@@ -91,6 +95,55 @@ impl crate::body::FnCx<'_, '_> {
     }
 }
 
+/// The functions whose callers take no error (`hir::Program::ends_uncaught`).
+pub(crate) fn ends_uncaught(cx: &Ctx) -> Vec<DefId> {
+    if !common().types {
+        return vec![];
+    }
+    (0..cx.info.len() as u32)
+        .map(DefId)
+        .filter(|&d| {
+            let by_c = |t: DeclaredThrows| t.by_c;
+            cx.try_fn(d).is_some_and(|f| {
+                f.declared_throws.is_some_and(by_c) || crate::hooks::cannot_throw(cx, d)
+            })
+        })
+        .collect()
+}
+
+/// The value the operand `x` of a `throw` throws: in `throw thrownError(v)`, which the compiler
+/// writes for a `v` that may be no `Error`, `v` as it was.
+pub(crate) fn thrown<'e>(cx: &Ctx, x: &'e crate::hir::Expr) -> &'e crate::hir::Expr {
+    unwrapped(x, thrown_error(cx))
+}
+
+/// `thrownError`, in a program that has it.
+pub(crate) fn thrown_error(cx: &Ctx) -> Option<crate::hir::DefId> {
+    use velt_common::std_hooks::{hook_index as ix, HOOKS};
+    match common().rules {
+        true => cx.prelude_fn(&HOOKS[ix::thrown_error].qualified()),
+        false => None,
+    }
+}
+
+/// The argument of `x` where it is a call of `wrap`, else `x`.
+pub(crate) fn unwrapped(
+    x: &crate::hir::Expr,
+    wrap: Option<crate::hir::DefId>,
+) -> &crate::hir::Expr {
+    use crate::hir::{Callee, ExprKind as E};
+    match &x.kind {
+        E::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } if wrap == Some(*d) && args.len() == 1 => match &args[0].kind {
+            E::ToDyn { expr, .. } => expr,
+            _ => &args[0],
+        },
+        _ => x,
+    }
+}
+
 impl Ctx<'_> {
     /// The common error type.
     pub(crate) fn common_error(&mut self) -> Option<TyId> {
@@ -107,6 +160,23 @@ impl Ctx<'_> {
         }
     }
 
+    /// What a call through an `any` throws, which may be anything: the `any` itself, or the class
+    /// `Error` where every error is one.
+    pub(crate) fn any_error(&mut self) -> Option<TyId> {
+        match common().error {
+            true => self.common_error(),
+            false => self.any_type(),
+        }
+    }
+
+    /// Is `t` the class `Error`, or it or `null`, where that says nothing of what was thrown: every
+    /// error is one, a `ThrownValue` with any value in it too?
+    pub(crate) fn hides_thrown(&self, t: TyId) -> bool {
+        let t = self.ty.opt_payload(t).unwrap_or(t);
+        common().rules
+            && matches!(self.ty.kind(t), TyKind::Adt(d, _) if Some(*d) == self.prelude_adt("Error"))
+    }
+
     /// Does one of `srcs` call through a function value, an interface or an `any`, or a function whose
     /// body is being checked (its errors aren't known yet)?
     pub(crate) fn calls_by_value(&mut self, srcs: &[crate::defs::ThrowSrc]) -> bool {
@@ -116,7 +186,8 @@ impl Ctx<'_> {
         };
         let direct = srcs.iter().any(|s| match s {
             ThrowSrc::Direct(t, _) => self.mentions_err_var(*t),
-            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) | ThrowSrc::Through(..) => true,
+            ThrowSrc::Through(t, _) => *t != self.ty.never,
+            ThrowSrc::AnyCall(_) | ThrowSrc::Indirect(..) => true,
             ThrowSrc::Slot { iface, slot, .. } => super::slot_clause(self, *iface, *slot).is_none(),
             _ => false,
         });
@@ -209,10 +280,13 @@ impl Ctx<'_> {
     /// With `types`: `d` is called by C, which takes no error. What it may throw through values ends the
     /// program there; what it certainly throws is reported ([`Self::clause_broken`]).
     pub(crate) fn called_by_c(&mut self, d: DefId, span: crate::Span) {
-        if common().types && self.fn_info(d).declared_throws.is_none() {
+        let never = self.ty.never;
+        let clause = self.fn_info(d).declared_throws;
+        // One written `throws never` too, whose type says no more than any other's.
+        if common().types && clause.is_none_or(|t| t.written == Some(never)) {
             self.fn_info_mut(d).declared_throws = Some(DeclaredThrows {
                 ty: None,
-                span,
+                span: clause.map_or(span, |t| t.span),
                 from_body: false,
                 written: None,
                 by_c: true,
@@ -259,15 +333,6 @@ impl Ctx<'_> {
             certain = self.join_errors(certain, t);
         }
         certain
-    }
-
-    /// With `sets`: the function `d` generated for a declaration without `throws` throws what it
-    /// certainly does; an error of a call through a function value ends the program there.
-    pub(crate) fn keep_generated(&mut self, d: DefId) {
-        if common_sets() {
-            let certain = self.certain_error(d);
-            self.fn_info_mut(d).throws = certain;
-        }
     }
 
     /// With `types`: is all that is known of what `d` throws that a call through a value may?
@@ -377,7 +442,9 @@ impl Ctx<'_> {
 
     /// With `types`: a written clause takes what calls through values throw too, the common type.
     pub(crate) fn open_clause(&mut self, t: Option<TyId>) -> Option<TyId> {
-        match common().types && t.is_some_and(|t| !self.ty.is_bottom(t)) {
+        // `throws never` is checked against the body alone (`throws::own_clauses`).
+        let c = common();
+        match c.types && (c.rules || t.is_some_and(|t| !self.ty.is_bottom(t))) {
             true => self.common_error(),
             false => t,
         }

@@ -252,7 +252,7 @@ impl FnLower<'_, '_> {
             super::ice("a promise cast to a type that is no promise")
         };
         let from_slot = self.cx.promise_slot(from);
-        let TyKind::Result(unknown, _) = self.cx.kind(from_slot) else {
+        let TyKind::Result(unknown, reason) = self.cx.kind(from_slot) else {
             super::ice("a promise awaited through `any` that can't reject")
         };
         let fv = self.cx.ty(from_slot);
@@ -274,6 +274,12 @@ impl FnLower<'_, '_> {
         let err = self.cx.view(from_slot, 1);
         let e = Operand::Copy(proj(&proj(&inner, Proj::Cast(err)), Proj::Field(1)));
         match self.cx.promise_error(to) {
+            // With one error type the reason is of that type already.
+            Some(e2) if !self.cx.is_dynamic(reason) => {
+                let r = self.widen_error(e, reason, e2);
+                self.write_slot(r, (e2, true), to, out);
+                self.goto(done);
+            }
             Some(e2) => self.narrow_settled(e, unknown, (e2, true), to, out, done),
             None => {
                 // A type that can't reject (`Promise<T, never>` written so, or a field's or

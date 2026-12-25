@@ -41,7 +41,7 @@ export struct FileReader {
    * The remaining lines, as `readLine` reads them: `for await (const line of r.lines())`.
    * Leaving the loop early keeps the reader open at the next line.
    */
-  async *lines(): AsyncGenerator<string, IoError> {
+  async *lines(): AsyncGenerator<string> {
     while (true) {
       const t = takeLine(this.handle);
       if (t.status == GOT) {

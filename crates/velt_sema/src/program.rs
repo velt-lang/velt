@@ -139,6 +139,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        ends_uncaught,
         gpu_code,
         unchecked,
         entries,
@@ -215,6 +216,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("extension_impls", set(extension_impls)),
         ("dyn_bounds", set(dyn_bounds)),
         ("lock_free_callbacks", set(lock_free_callbacks)),
+        ("ends_uncaught", set(ends_uncaught)),
         ("gpu_code", one(gpu_code)),
         ("unchecked", set(unchecked)),
         ("entry_facts", one(entry_facts)),
@@ -316,6 +318,7 @@ fn build(
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
     let kept_closures = crate::ownership::kept_closures(&cx);
+    let ends_uncaught = crate::throws::common::ends_uncaught(&cx);
     let ctx::Ctx {
         ty,
         defs,
@@ -405,6 +408,7 @@ fn build(
         extension_impls: extension_impls.into_iter().collect(),
         dyn_bounds: dyn_bounds.into_iter().collect(),
         lock_free_callbacks: lock_free_callbacks.into_iter().collect(),
+        ends_uncaught: ends_uncaught.into_iter().collect(),
         gpu_code: vec![],
         unchecked: unchecked.into_iter().collect(),
         entries: std::mem::take(&mut cx.entries).into_iter().collect(),

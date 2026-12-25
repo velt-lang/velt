@@ -25,9 +25,7 @@ pub(crate) fn is_promise_callback_fn(name: &str) -> bool {
     matches!(
         name,
         "promiseThen"
-            | "promiseThenThrows"
             | "promiseThenAsync"
-            | "promiseThenAsyncThrows"
             | "promiseThenElse"
             | "promiseThenElseAsync"
             | "promiseCatch"
@@ -40,22 +38,19 @@ pub(crate) fn is_promise_callback_fn(name: &str) -> bool {
             | "promiseVoidCatch"
             | "promiseVoidCatchAsync"
             | "promiseFinally"
-            | "promiseFinallyThrows"
             | "promiseFinallyAsync"
-            | "promiseFinallyAsyncThrows"
     )
 }
 
 impl FnCx<'_, '_> {
-    /// What a callback of type `t` gives (its promise's value when it returns one) and what it
-    /// throws (its promise's error type too; `None`: nothing).
-    fn callback_parts(&mut self, t: TyId) -> (TyId, Option<TyId>) {
-        let TyKind::FnPtr { ret, throws, .. } = *self.cx.ty.kind(t) else {
-            return (t, None);
+    /// What a callback of type `t` gives (its promise's value when it returns one).
+    fn callback_gives_value(&self, t: TyId) -> TyId {
+        let TyKind::FnPtr { ret, .. } = *self.cx.ty.kind(t) else {
+            return t;
         };
         match *self.cx.ty.kind(ret) {
-            TyKind::Promise(v, e) => (v, self.cx.error_union(&[e, throws])),
-            _ => (ret, self.cx.error_union(&[throws])),
+            TyKind::Promise(v, _) => v,
+            _ => ret,
         }
     }
 
@@ -67,11 +62,10 @@ impl FnCx<'_, '_> {
     fn then_else_types(
         &mut self,
         callbacks: &mut [(hir::Expr, bool)],
-        (u, xf): (TyId, Option<TyId>),
-        (ug, xg): (TyId, Option<TyId>),
+        (u, ug): (TyId, TyId),
         all_async: bool,
         span: Span,
-    ) -> Option<(TyId, TyId)> {
+    ) -> Option<TyId> {
         let never = self.cx.ty.never;
         if all_async && u != ug {
             // Not yet: the callbacks' promises would convert to a promise of the union.
@@ -93,8 +87,7 @@ impl FnCx<'_, '_> {
             let (wu, wg) = (self.cx.widened(u), self.cx.widened(ug));
             self.cx.union_of(&[wu, wg], false, span)
         };
-        let errs: Vec<TyId> = [xf, xg].into_iter().flatten().collect();
-        let f = self.cx.error_union(&errs).unwrap_or(never);
+        let f = self.cx.common_error().unwrap_or(never);
         let unit = self.cx.ty.unit;
         for (h, _) in callbacks.iter_mut() {
             let TyKind::FnPtr {
@@ -137,7 +130,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        Some((v, f))
+        Some(v)
     }
 
     /// The one callback of `then(f)` / `finally(h)` converted to throw (or, async, reject with)
@@ -418,8 +411,13 @@ impl FnCx<'_, '_> {
                 (_, Some(arrow)) if nothing_body(arrow) == Some(true) => self.cx.ty.null_alone(),
                 _ => error,
             };
+            let handler = !(method == "finally" || method == "then" && i == 0);
+            let given = match handler {
+                true => self.handled(reason),
+                false => params.clone(),
+            };
             let hint = self.cx.ty.intern(TyKind::FnPtr {
-                params: params.clone(),
+                params: given,
                 ret,
                 throws: error,
                 rest: false,
@@ -431,8 +429,10 @@ impl FnCx<'_, '_> {
                 None => {
                     // Only the callback itself (an arrow), not one nested in another callee.
                     self.promise_callback = super::args::as_arrow(a).is_some();
+                    self.rejection_handler = handler && self.promise_callback;
                     let h = self.expr(a, Some(hint), Want::Move);
                     self.promise_callback = false;
+                    self.rejection_handler = false;
                     h
                 }
             };
@@ -474,64 +474,29 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
-        // What each callback gives (its promise's value when it returns one) and throws (its
-        // promise's error type too).
-        let parts: Vec<(TyId, Option<TyId>)> = callbacks
-            .iter()
-            .map(|(h, _)| self.callback_parts(h.ty))
-            .collect();
-        let parts: Vec<(TyId, Option<TyId>)> = (parts.into_iter())
-            .map(|(u, x)| (u, self.cx.assume_trap_vars_empty(x)))
+        // What each callback gives (its promise's value when it returns one).
+        let parts: Vec<TyId> = (callbacks.iter())
+            .map(|(h, _)| self.callback_gives_value(h.ty))
             .collect();
         let never = self.cx.ty.never;
-        // `then(f)` and `finally(h)` reject with what the promise rejects with and what the
-        // callback throws: one type (the error types are type parameters of their own), their
-        // union, to which the promise and the callback convert (`any` when either is `any`).
-        let joined = |s: &mut Self, x: Option<TyId>| -> Result<(TyId, bool), ()> {
-            // The callback's error-set variables (a call through a function value) as their
-            // sets are known now, which the check assumes (`assume_vars_known`): the function
-            // chosen (`promiseThen` or `promiseThenThrows`) is the one a check without
-            // variables chooses, which finds those sets so far. When a set grows later, the
-            // program is checked again with the solved sets.
-            let x = s.cx.assume_vars_known(x);
-            match x {
-                None => Ok((e, false)),
-                Some(x) if e == never || e == x => Ok((x, true)),
-                Some(x) => match s.cx.error_union(&[e, x]) {
-                    Some(j) => Ok((j, true)),
-                    None => {
-                        let (a, b) = (s.cx.display(e), s.cx.display(x));
-                        s.cx.err(
-                            format!("the callback of `{method}` throws `{b}` but the promise rejects with `{a}`"),
-                            span,
-                        );
-                        Err(())
-                    }
-                },
-            }
-        };
-        // The prelude function, its type arguments, the receiver's type, and the new promise's
-        // value and error types.
-        let (name, targs, recv_ty, value, err) = match (method, parts.as_slice()) {
-            ("then", [(u, x)]) => {
-                let Ok((j, throws)) = joined(self, *x) else {
-                    return self.error_expr(span);
-                };
-                if throws && !self.callback_throws_as(&mut callbacks, j, all_async) {
+        // The new promise rejects with what the promise rejects with or the callback throws, the
+        // one error type (`Ctx::common_error`), to which the promise and the callback convert.
+        let j = self.cx.common_error().unwrap_or(never);
+        // The prelude function, its type arguments and the new promise's value type.
+        let (name, targs, value) = match (method, parts.as_slice()) {
+            ("then", [u]) => {
+                if !self.callback_throws_as(&mut callbacks, j, all_async) {
                     return self.error_expr(span);
                 }
-                let name = match (all_async, throws) {
-                    (false, false) if convert => "promiseConvert",
-                    (false, false) => "promiseThen",
-                    (false, true) => "promiseThenThrows",
-                    (true, false) => "promiseThenAsync",
-                    (true, true) => "promiseThenAsyncThrows",
+                let name = match all_async {
+                    false if convert => "promiseConvert",
+                    false => "promiseThen",
+                    true => "promiseThenAsync",
                 };
-                let recv_ty = self.cx.ty.promise_rejecting(t, j);
-                (name, vec![t, j, *u], recv_ty, *u, j)
+                (name, vec![t, *u], *u)
             }
             ("then", [a, b]) => {
-                let Some((u, f)) = self.then_else_types(&mut callbacks, *a, *b, all_async, span)
+                let Some(u) = self.then_else_types(&mut callbacks, (*a, *b), all_async, span)
                 else {
                     return self.error_expr(span);
                 };
@@ -540,12 +505,11 @@ impl FnCx<'_, '_> {
                 } else {
                     "promiseThenElse"
                 };
-                (name, vec![t, e, u, f], recv.ty, u, f)
+                (name, vec![t, u], u)
             }
-            ("catch", [(u, xg)]) if *u == self.cx.ty.unit && t != self.cx.ty.unit => {
+            ("catch", [u]) if *u == self.cx.ty.unit && t != self.cx.ty.unit => {
                 // A handler that returns nothing (`p.catch(() => {})`): TypeScript's
                 // `Promise<T | void>`, which is a `T | undefined`.
-                let g = xg.unwrap_or(never);
                 let name = if all_async {
                     "promiseCatchVoidAsync"
                 } else {
@@ -553,9 +517,9 @@ impl FnCx<'_, '_> {
                 };
                 // Set from the prelude function's result type below (`T | undefined`, also when
                 // `T` holds a nothing).
-                (name, vec![t, e, g], recv.ty, t, g)
+                (name, vec![t], t)
             }
-            ("catch", [(u, xg)])
+            ("catch", [u])
                 if t == self.cx.ty.unit
                     && *u != t
                     && !self.cx.ty.is_bottom(*u)
@@ -564,7 +528,7 @@ impl FnCx<'_, '_> {
                 // A promise giving nothing and a handler giving a value
                 // (`work().catch(() => "s")` for a `Promise<void>`): TypeScript's
                 // `Promise<void | U>`, which is a `U | undefined`.
-                let g = xg.unwrap_or(never);
+                let g = j;
                 let v = self.cx.widened(*u);
                 if !self.callback_gives(&mut callbacks, v, g, all_async) {
                     return self.error_expr(span);
@@ -573,31 +537,30 @@ impl FnCx<'_, '_> {
                     true => "promiseVoidCatchAsync",
                     false => "promiseVoidCatch",
                 };
-                (name, vec![e, v, g], recv.ty, v, g)
+                (name, vec![v], v)
             }
-            ("catch", [(u, xg)]) if self.cx.ty.is_bottom(t) && !self.cx.ty.is_bottom(*u) => {
+            ("catch", [u]) if self.cx.ty.is_bottom(t) && !self.cx.ty.is_bottom(*u) => {
                 // A promise that never fulfills (`Promise.reject(e)`, a `then` whose callback
                 // only throws): the new promise gives what the handler gives.
-                let g = xg.unwrap_or(never);
                 let name = if all_async {
                     "promiseCatchNeverAsync"
                 } else {
                     "promiseCatchNever"
                 };
-                (name, vec![e, *u, g], recv.ty, *u, g)
+                (name, vec![*u], *u)
             }
             // Not a value holding a dynamic one (`(e: any) => e`, `() => ({ x: v as any })`):
             // TypeScript's `Promise<T | any>` is a `Promise<any>`, and a `Promise<T | U>` with a
             // `U` holding `any` converts nothing, while a checked conversion to `T` would stop the
             // program at run time where the `any` holds another type.
-            ("catch", [(u, xg)])
+            ("catch", [u])
                 if t != *u && !holds_dynamic_deep(self.cx, *u, &mut FxHashSet::default()) =>
             {
                 // A handler that only throws (`p.catch((e) => { throw e; })`), or that gives a
                 // value of the promise's value type (`undefined` for a `T | undefined`): the
                 // promise's value type, as TypeScript types it (`Promise<T | U>` is `T` when
                 // every `U` is a `T`); the handler converts to a function giving it.
-                let g = xg.unwrap_or(never);
+                let g = j;
                 let (ret, throws) = match all_async {
                     true => (self.cx.ty.promise_rejecting(t, g), never),
                     false => (t, g),
@@ -636,30 +599,28 @@ impl FnCx<'_, '_> {
                     if v != *u && !self.callback_gives(&mut callbacks, v, g, true) {
                         return self.error_expr(span);
                     }
-                    ("promiseCatchOtherAsync", vec![t, e, v, g], recv.ty, t, g)
+                    ("promiseCatchOtherAsync", vec![t, v], t)
                 } else if join {
                     // The join `then_else_types` makes, so the identity callback gives it.
                     let (wt, wu) = (self.cx.widened(t), self.cx.widened(*u));
                     let joined = self.cx.union_of(&[wt, wu], false, span);
                     let pass = self.passing_callback(t, joined, span);
                     callbacks.insert(0, (pass, false));
-                    let parts = ((joined, None), (*u, *xg));
-                    let Some((v, f)) =
-                        self.then_else_types(&mut callbacks, parts.0, parts.1, false, span)
+                    let Some(v) = self.then_else_types(&mut callbacks, (joined, *u), false, span)
                     else {
                         return self.error_expr(span);
                     };
-                    ("promiseThenElse", vec![t, e, v, f], recv.ty, v, f)
+                    ("promiseThenElse", vec![t, v], v)
                 } else {
                     let name = if all_async {
                         "promiseCatchAsync"
                     } else {
                         "promiseCatch"
                     };
-                    (name, vec![t, e, g], recv.ty, t, g)
+                    (name, vec![t], t)
                 }
             }
-            ("catch", [(u, xg)]) => {
+            ("catch", [u]) => {
                 if *u != t {
                     let (a, b) = (self.cx.display(t), self.cx.display(*u));
                     self.cx.err(
@@ -668,29 +629,22 @@ impl FnCx<'_, '_> {
                     );
                     return self.error_expr(span);
                 }
-                let g = xg.unwrap_or(never);
                 let name = if all_async {
                     "promiseCatchAsync"
                 } else {
                     "promiseCatch"
                 };
-                (name, vec![t, e, g], recv.ty, t, g)
+                (name, vec![t], t)
             }
-            (_, [(r, x)]) => {
-                let Ok((j, throws)) = joined(self, *x) else {
-                    return self.error_expr(span);
-                };
-                if throws && !self.callback_throws_as(&mut callbacks, j, all_async) {
+            (_, [r]) => {
+                if !self.callback_throws_as(&mut callbacks, j, all_async) {
                     return self.error_expr(span);
                 }
-                let name = match (all_async, throws) {
-                    (false, false) => "promiseFinally",
-                    (false, true) => "promiseFinallyThrows",
-                    (true, false) => "promiseFinallyAsync",
-                    (true, true) => "promiseFinallyAsyncThrows",
+                let name = match all_async {
+                    false => "promiseFinally",
+                    true => "promiseFinallyAsync",
                 };
-                let recv_ty = self.cx.ty.promise_rejecting(t, j);
-                (name, vec![t, j, *r], recv_ty, t, j)
+                (name, vec![t, *r], t)
             }
             _ => return self.error_expr(span),
         };
@@ -702,6 +656,7 @@ impl FnCx<'_, '_> {
         // The promise has one owner: the call takes it, converted to the error type the new
         // promise rejects with. The callbacks are passed as they are.
         let recv = self.receiver(recv, None, PassMode::Owned, true);
+        let recv_ty = self.cx.ty.promise_rejecting(t, j);
         let recv = match self.try_coerce(recv, recv_ty) {
             Ok(h) => h,
             Err(h) => {
@@ -722,7 +677,7 @@ impl FnCx<'_, '_> {
                 value = v;
             }
         }
-        let ret = self.cx.ty.promise_rejecting(value, err);
+        let ret = self.cx.ty.promise_rejecting(value, j);
         self.note_async_args(d, &all);
         self.call_throws(d, &targs, ret, span);
         let kind = hir::ExprKind::Call {

@@ -1,7 +1,7 @@
 // check: no leaks
 // A `new Promise` settled by its resolver queues its reactions inside `resolve`, as Node does, also
 // when more than one place waits for it (#3709): two `.then`s, an `await` beside a `.then`, a
-// converted alias (`Promise<T>` used as `Promise<T, unknown>`) beside the promise. Beside it, the
+// converted alias (`Promise<T>` used as another `Promise<T>`) beside the promise. Beside it, the
 // shapes where Node takes a step more, which must keep it: an async function awaiting the promise
 // and reacted to twice, and an async generator whose calls queue. Each section runs a tick chain
 // (`t0`, `t1`, …: one microtask apart) beside them. The output is Node 22's.
@@ -30,7 +30,7 @@ async function flush(title: string): Promise<void> {
 /** A pending promise and its resolver. */
 class Gate {
   open: (n: number) => void = (n: number) => {};
-  p: Promise<number, never>;
+  p: Promise<number>;
 
   constructor() {
     this.p = new Promise<number>((resolve) => {

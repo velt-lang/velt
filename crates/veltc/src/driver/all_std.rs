@@ -258,6 +258,8 @@ pub(crate) fn add_stubs(
                 span: velt_common::Span::new(id, 0, 0),
                 jsx_import_source: None,
                 fn_names: Default::default(),
+                typescript: false,
+                value_catches: Default::default(),
             },
             imports: vec![],
             jsx_runtime: None,

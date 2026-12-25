@@ -1,24 +1,24 @@
 // velt/encoding/json (internal): `JsonFail`, why a decoder generated for `JSON.parse<T>`
-// (velt/encoding/json/generate/read) stopped, and `jsonFailed`, which makes one.
+// (velt/encoding/json/generate/read) stopped, and the functions the generated code makes one
+// with, passes it on through and reports it with.
+
+import { noInline } from "velt/lang/intrinsics/decorators";
+import type { Reader } from "velt/encoding/json/reader";
+import { readerMessage } from "velt/encoding/json/reader_ops";
+import { JsonError } from "velt/prelude/json/json_error";
 
 /**
  * Why a decoder generated for `JSON.parse<T>` (velt/encoding/json/generate/read) stopped: what
- * it expected, and the path below the value that failed (`.name`, `[3]`), which each level adds
- * its segment to while the failure passes through it. `JsonError`'s message is made from it
- * with `Reader.message`.
+ * it expected (the `message`), and the path below the value that failed (`.name`, `[3]`), which
+ * each level adds its segment to while the failure passes through it. `jsonError` makes the
+ * `JsonError` a program sees from it.
  */
-export class JsonFail {
-  expected: string;
+export class JsonFail extends Error {
   path: string;
 
   constructor(expected: string, path: string) {
-    this.expected = expected;
+    super(expected);
     this.path = path;
-  }
-
-  /** Makes this failure one level up: `seg` (`.name`, `[3]`) in front of its path. */
-  at(seg: string): void {
-    this.path = seg + this.path;
   }
 }
 
@@ -26,6 +26,7 @@ export class JsonFail {
  * A decoder's failure at the value it reads: it expected `expected` (a function, so that each
  * place a generated decoder fails at is a call, not an allocation).
  */
+@noInline
 export function jsonFailed(expected: string): JsonFail {
   return new JsonFail(expected, "");
 }
@@ -36,4 +37,18 @@ export function jsonFailed(expected: string): JsonFail {
  */
 export function jsonMissing(missing: bool[], names: string[]): JsonFail {
   return jsonFailed(names[missing.indexOf(true)]);
+}
+
+/** Makes the failure `fail` one level up: `seg` (`.name`, `[3]`) in front of its path. */
+export function jsonFailedIn(fail: Error, seg: string): void {
+  if (fail instanceof JsonFail) {
+    fail.path = fail.path == "" ? seg : seg + fail.path;
+  }
+}
+
+/** The error `JSON.parse<T>` throws for `fail`, which a decoder reading `r` stopped with. */
+@noInline
+export function jsonError(r: Reader, fail: Error): JsonError {
+  const path = fail instanceof JsonFail ? fail.path : "";
+  return new JsonError(readerMessage(r, fail.message, path == "" ? "$" : "$" + path));
 }

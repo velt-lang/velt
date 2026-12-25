@@ -246,6 +246,8 @@ fn with_moved(
                     },
                     span: s.ast.span,
                     jsx_import_source: s.ast.jsx_import_source.clone(),
+                    typescript: s.ast.typescript,
+                    value_catches: s.ast.value_catches.clone(),
                     fn_names: s.ast.fn_names.clone(),
                 },
                 imports: s.imports.clone(),

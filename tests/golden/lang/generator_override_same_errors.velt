@@ -5,7 +5,7 @@ class Base {
     yield "base";
     throw new Error("from base");
   }
-  *written(n: number): Generator<number, Error> {
+  *written(n: number): Generator<number> {
     yield n;
   }
 }
@@ -14,7 +14,7 @@ class Same extends Base {
     yield "same";
     throw new Error("from same");
   }
-  override *written(n: number): Generator<number, Error> {
+  override *written(n: number): Generator<number> {
     yield n * 2;
     if (n > 1) throw new Error("written " + n);
   }
@@ -40,15 +40,15 @@ for (const b of [new Base(), new Same(), new Through()] as Base[]) {
 }
 
 abstract class Shape<T> {
-  abstract parts(of: T): Generator<T, Error>;
-  abstract later(): AsyncGenerator<string, Error>;
+  abstract parts(of: T): Generator<T>;
+  abstract later(): AsyncGenerator<string>;
 }
 class Square extends Shape<string> {
-  *parts(of: string): Generator<string, Error> {
+  *parts(of: string): Generator<string> {
     yield of + 1;
     throw new Error("parts");
   }
-  async *later(): AsyncGenerator<string, Error> {
+  async *later(): AsyncGenerator<string> {
     yield "later";
     throw new Error("rejected");
   }

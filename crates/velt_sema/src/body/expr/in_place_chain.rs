@@ -154,7 +154,7 @@ impl FnCx<'_, '_> {
         let ast::ExprKind::Ident(id) = &super::method_value::strip_parens(cmp).kind else {
             return false;
         };
-        let Some(any) = self.cx.any_type() else {
+        let Some(any) = self.cx.any_error() else {
             return false;
         };
         let throws = match self.named_cmp(id) {

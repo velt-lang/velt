@@ -388,7 +388,7 @@ async function take(fd: number, state: { got: bool }): Promise<void> {
 }
 
 /** How `p` ended: "resolved", or the kind and message of what it rejected with. */
-async function why(p: Promise<void, unknown>): Promise<string> {
+async function why(p: Promise<void>): Promise<string> {
   try {
     await p;
     return "resolved";

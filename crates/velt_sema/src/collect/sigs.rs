@@ -255,6 +255,16 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
         None => (cx.ty.unit, None),
     };
     let mut throws = throws_clause(cx, sig, &env);
+    if throws.is_none() && sig.generator.is_some() && crate::throws::common::common().types {
+        // What is generated may call through values (a `toJSON`): whether it does is found after.
+        throws = Some(DeclaredThrows {
+            ty: cx.common_error(),
+            span: sig.name.span,
+            from_body: false,
+            written: None,
+            by_c: false,
+        });
+    }
     if sig.is_async && !sig.is_generator {
         ret = async_ret(cx, ret, sig);
         match kind {
@@ -363,11 +373,13 @@ pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Opti
     let t = sig.throws.as_ref()?;
     let ty = cx.resolve_error(t, env);
     let ty = cx.canon_error(Some(ty));
+    // `throws never`: checked as written, though the type says it may throw.
+    let never = (crate::throws::common::common().rules).then_some(cx.ty.never);
     Some(DeclaredThrows {
         ty: cx.open_clause(ty),
         span: t.span,
         from_body: false,
-        written: ty,
+        written: ty.or(never),
         by_c: false,
     })
 }

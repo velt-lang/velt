@@ -84,7 +84,7 @@ async function settleOnThread(settler: Settler): Promise<void> {
 }
 
 // Handles the rejection, from before it happens.
-async function reasonOf(p: Promise<Val, Val>): Promise<Val> {
+async function reasonOf(p: Promise<Val>): Promise<Val> {
   try {
     return await p;
   } catch (e) {
@@ -97,7 +97,7 @@ describe("settling on a thread that polls no task", () => {
     if (!th.SUPPORTED) {
       return;
     }
-    const p = Promise.withResolvers<Val, Val>();
+    const p = Promise.withResolvers<Val>();
     await settleOnThread(p.resolve);
     const got = await p.promise;
     expect(got.n).toBe(1);
@@ -108,7 +108,7 @@ describe("settling on a thread that polls no task", () => {
     if (!th.SUPPORTED) {
       return;
     }
-    const p = Promise.withResolvers<Val, Val>();
+    const p = Promise.withResolvers<Val>();
     const caught = reasonOf(p.promise);
     await settleOnThread(p.reject);
     const got = await caught;

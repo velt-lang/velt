@@ -24,9 +24,9 @@ export interface RequestSource {
   /** Whether a body is left to read. */
   hasBody(): bool;
   /** The next piece of the body, or null at its end. */
-  read(): Promise<u8[] | null, IoError>;
+  read(): Promise<u8[] | null>;
   /** The rest of the body. */
-  body(): Promise<u8[], IoError>;
+  body(): Promise<u8[]>;
   /**
    * Aborted when the client can no longer be answered (it went away, or reset its HTTP/2
    * stream) or the server closes: the request's `signal`. Null when the server can't tell; the

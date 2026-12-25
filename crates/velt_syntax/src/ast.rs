@@ -59,6 +59,12 @@ pub struct Module {
     /// where they stand, `const f = () => {}`, `{ k: () => {} }`, `x = () => {}`, a default and
     /// a field. By the literal's span, sorted (see [`Module::fn_name`]). Additive.
     pub fn_names: Vec<(Span, String)>,
+    /// A `.ts` or `.tsx` file: TypeScript's meaning where Velt's differs (what can be thrown). Additive.
+    pub typescript: bool,
+    /// The bindings of `catch` clauses that get the thrown value itself: `catch (e: any)` (true) and
+    /// `catch (e: unknown)`, and `catch (e)` in TypeScript files, as `any`. By the pattern's span,
+    /// sorted (see [`Module::value_catch`]). Additive.
+    pub value_catches: Vec<(Span, bool)>,
 }
 
 // ───────────────────────────── Items ─────────────────────────────

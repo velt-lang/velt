@@ -1,0 +1,17 @@
+// The `finally` block of an async generator can't throw: dropping the generator runs it too, where
+// an error has nowhere to go. (That of a sync generator can: lang/generator_finally_throws.)
+class Boom extends Error {}
+
+function mayThrow(): void {
+  throw new Boom("x");
+}
+
+async function* throwingFinally(): AsyncGenerator<i64> {
+  try {
+    yield 1;
+  } finally {
+    mayThrow();
+  }
+}
+
+for await (const x of throwingFinally()) console.log(x);

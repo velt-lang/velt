@@ -25,6 +25,7 @@ impl FnCx<'_, '_> {
             _ => None,
         };
         let h = self.expr(e, exp, Want::Move);
+        let h = self.thrown_value(h, span);
         if h.ty == self.cx.ty.unit {
             self.cx.err("cannot throw a `void` value", h.span);
         }
@@ -32,6 +33,10 @@ impl FnCx<'_, '_> {
         if h.ty != self.cx.ty.never && !self.keeps_set(&h) {
             if let Some(t) = self.beyond_faults(e, h.ty, span) {
                 self.throw_src(ThrowSrc::Direct(t, span));
+                if matches!(h.kind, H::New { .. }) && self.is_plain_error(h.ty) {
+                    let never = self.cx.ty.never;
+                    self.throw_src(crate::throws::own_clauses::mark(never, span));
+                }
             }
         }
         self.rethrown_srcs(&h);
@@ -186,6 +191,17 @@ impl FnCx<'_, '_> {
             ast::PatternKind::Ident(n) => !only_rethrown(blk, &n.name),
             _ => true,
         });
+        if self.error_rules() && read && !self.catches_nothing(&srcs) {
+            if let Some(t) = self.cx.common_error() {
+                return match pat.and_then(|p| Some((p, self.catches_value(p)?))) {
+                    Some((p, ty)) => {
+                        let (whole, blk) = value_bound(p, ty, blk);
+                        self.handler(srcs, Some(&whole), &blk, (t, false), span)
+                    }
+                    None => self.handler(srcs, pat, blk, (t, false), span),
+                };
+            }
+        }
         // (With one error type for all also one without a variable: what it catches isn't known.)
         let common = crate::throws::common::common();
         let common = common.catch && (read || common.types);
@@ -243,9 +259,15 @@ impl FnCx<'_, '_> {
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
                 let l = self.declare_local(n, ety, LocalKind::Const);
+                if n.name != "<caught>" && self.is_plain_error(ety) {
+                    self.f.plain_catch.push(l);
+                }
                 let c = crate::throws::common::common();
-                let rethrown = only_rethrown(blk, &n.name)
-                    || c.catch && c.keep && !c.types && !fault && self.cx.is_common_error(ety);
+                let common = c.catch && c.keep && !fault && self.cx.is_common_error(ety);
+                // One tested before it is thrown on is what the `try` throws but for what the tests
+                // took: the tests aren't followed, so it counts as an error of no known class.
+                let tested = common && self.error_rules() && tested(blk, &n.name);
+                let rethrown = only_rethrown(blk, &n.name) || common && !tested;
                 let std = self.cx.scopes[self.module].is_std;
                 if rethrown || !std && !self.cx.fn_sites.user_vars {
                     self.f.caught.push((l, srcs, rethrown));
@@ -376,6 +398,75 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     };
     velt_syntax::visit::walk_expr(&wrapped, &mut u);
     u.uses == u.thrown
+}
+
+/// Does a condition in `blk` ask about the name `name` (`if (e instanceof Refused)`)?
+fn tested(blk: &ast::Block, name: &str) -> bool {
+    struct Tests<'n> {
+        name: &'n str,
+        found: bool,
+    }
+    impl Tests<'_> {
+        fn ask(&mut self, cond: &ast::Expr) {
+            let mut u = Named {
+                name: self.name,
+                found: false,
+            };
+            velt_syntax::visit::walk_expr(cond, &mut u);
+            self.found |= u.found;
+        }
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Tests<'_> {
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            match &s.kind {
+                ast::StmtKind::If { cond, .. } => self.ask(cond),
+                ast::StmtKind::Switch { discriminant, .. } => self.ask(discriminant),
+                _ => {}
+            }
+        }
+        fn expr(&mut self, e: &'a ast::Expr) {
+            if let ast::ExprKind::Cond { cond, .. } = &e.kind {
+                self.ask(cond);
+            }
+        }
+    }
+    struct Named<'n> {
+        name: &'n str,
+        found: bool,
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Named<'_> {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            self.found |= matches!(&e.kind, ast::ExprKind::Ident(i) if i.name == self.name);
+        }
+    }
+    let mut t = Tests { name, found: false };
+    velt_syntax::visit::walk_block(blk, &mut t);
+    t.found
+}
+
+/// `catch (<caught>) { const <pattern>: <ty> = <caught>; … }`.
+fn value_bound(
+    p: &ast::Pattern,
+    ty: ast::TypeExpr,
+    blk: &ast::Block,
+) -> (ast::Pattern, ast::Block) {
+    let name = ast::Ident {
+        name: "<caught>".into(),
+        span: p.span,
+    };
+    let mut bound = destructured(p, name.clone());
+    if let ast::StmtKind::Var(v) = &mut bound.kind {
+        v.ty = Some(ty);
+        v.kind = ast::VarKind::Let;
+    }
+    let mut stmts = vec![bound];
+    stmts.extend(blk.stmts.iter().cloned());
+    let whole = ast::Pattern {
+        kind: ast::PatternKind::Ident(name),
+        ..p.clone()
+    };
+    let span = blk.span;
+    (whole, ast::Block { stmts, span })
 }
 
 /// `const <pattern> = <name>;`

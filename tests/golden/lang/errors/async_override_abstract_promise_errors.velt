@@ -1,14 +1,14 @@
-// The error type written in a base method's promise bounds what its `async` overrides may
+// The `throws` clause of a base method that returns a promise bounds what its `async` overrides may
 // reject with, as an interface method's does its implementations.
 class IoError extends Error {}
 class Other extends Error {}
 
 abstract class Source {
-  abstract read(): Promise<u8[], IoError>;
+  abstract read(): Promise<u8[]> throws IoError;
 }
 
 class Base {
-  read(): Promise<u8[], IoError> {
+  read(): Promise<u8[]> throws IoError {
     return Promise.resolve([]);
   }
 }
@@ -20,8 +20,8 @@ class Bad extends Source {
 }
 
 class Worse extends Base {
-  override async read(): Promise<u8[], IoError | Other> {
-    return [];
+  override async read(): Promise<u8[]> throws IoError | Other {
+    throw new Other("w");
   }
 }
 
