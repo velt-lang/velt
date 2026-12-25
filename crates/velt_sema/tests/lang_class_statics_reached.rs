@@ -42,6 +42,19 @@ async function main() {
 main();
 "#;
 
+const REACHED: &str = r#"
+type Named = { name: string };
+function rename(p: Named): void { p.name = "b"; }
+class Counter { static made = 1; }
+function main(): void {
+  const o: any = { name: "a", more: 1 };
+  VIEW
+  const c: any = new Counter();
+  console.log(READ);
+}
+main();
+"#;
+
 #[test]
 fn a_class_no_any_reaches_is_called_by_the_program_alone() {
     let rounds = |host: &str, read: &str| {
@@ -58,4 +71,15 @@ fn a_class_no_any_reaches_is_called_by_the_program_alone() {
             assert_eq!(rounds(host, read), plain, "{host} {read}");
         }
     }
+
+    // A class whose static member an object of it in an `any` gives: known once the bodies are
+    // checked, so the next round has it, one that a view found late starts anyway or its own.
+    let given = |view: &str, read: &str| {
+        let before = velt_sema::check_rounds();
+        ok_src(&(REACHED.replace("VIEW", view)).replace("READ", read));
+        velt_sema::check_rounds() - before
+    };
+    let view = "rename(o);";
+    assert_eq!(given(view, "c.constructor.made"), given(view, "c === o"));
+    assert_eq!(given("", "c.constructor.made"), given("", "c === o") + 1);
 }

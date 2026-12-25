@@ -151,6 +151,9 @@ fn run_from<'m>(
                 timings::pass("views", || cx.views_changed(&mut assumed.borrow_mut()));
             // The names of properties that may be deleted: assumed from the next round on too.
             let deleted = cx.deleted_grown(&mut assumed.borrow_mut());
+            // The classes an `any` can reach, whose objects are to answer for their static members:
+            // too, so that they start a round only where nothing else does.
+            let statics = crate::static_tables::grown(&cx, &mut assumed.borrow_mut().static_tables);
             if object_views && assumed.borrow().no_views {
                 let literal_views = assumed.borrow().literal_views;
                 *assumed.borrow_mut() = Assumed::without_views();
@@ -239,8 +242,7 @@ fn run_from<'m>(
                 // a write as a copy: it stops, without the member slots only it needed.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: stopped fills", held, &seeds, last, &views);
-            } else if crate::static_tables::grown(&cx, &mut assumed.borrow_mut().static_tables) {
-                // A class an `any` can reach, whose object is to answer for its static members.
+            } else if statics {
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: static members", held, &seeds, last, &views);
             } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
