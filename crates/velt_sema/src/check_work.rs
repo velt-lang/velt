@@ -53,6 +53,7 @@ static ALIKE_PAIRS: AtomicU64 = AtomicU64::new(0);
 static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
 static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
+static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -98,6 +99,12 @@ pub(crate) fn add_change_walk() {
 /// One more type looked into for what its values may hold.
 pub(crate) fn add_held_part() {
     add(&HELD_PARTS, 1);
+}
+
+/// Adds `n` variables a store was followed to, or functions looked at for a method's name, for what
+/// the program's functions do with their arguments (`ownership::locked::summary`).
+pub(crate) fn add_lock_steps(n: u64) {
+    add(&LOCK_STEPS, n);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -348,6 +355,9 @@ pub struct CheckWork {
     pub change_walks: u64,
     /// Types looked into for what a value of a type may hold (`ownership::local_async::held_types`).
     pub held_parts: u64,
+    /// Variables a store was followed to, and functions looked at for a method's name, for what
+    /// the functions do with their arguments (`ownership::locked::summary`).
+    pub lock_steps: u64,
 }
 
 /// See [`CheckWork`].
@@ -388,6 +398,7 @@ pub fn check_work() -> CheckWork {
         group_builds: GROUP_BUILDS.load(Ordering::Relaxed),
         change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
         held_parts: HELD_PARTS.load(Ordering::Relaxed),
+        lock_steps: LOCK_STEPS.load(Ordering::Relaxed),
     }
 }
 

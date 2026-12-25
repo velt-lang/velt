@@ -30,20 +30,53 @@ pub(super) enum Link {
 /// The links of the variables `K`.
 pub(super) struct Links<K> {
     of: FxHashMap<K, FxHashSet<(K, Link)>>,
+    /// How many there are.
+    made: usize,
 }
 
 impl<K> Default for Links<K> {
     fn default() -> Self {
         Links {
             of: FxHashMap::default(),
+            made: 0,
         }
+    }
+}
+
+/// What [`Links::stored`] was already followed for: a store into a variable, or into a part of it,
+/// of what reaches the parameters `u64`, with how many links there were then.
+pub(super) struct Followed<K>(FxHashMap<(K, bool), (u64, usize)>);
+
+impl<K> Default for Followed<K> {
+    fn default() -> Self {
+        Followed(FxHashMap::default())
+    }
+}
+
+impl<K: Copy + Eq + Hash> Followed<K> {
+    /// May a store of what reaches `b` into `k` (`part`: into a part of it) tell more than those
+    /// followed before? Not when it reaches nothing, nor when the same was stored there and no
+    /// link was made since.
+    pub(super) fn tells_more(&mut self, links: &Links<K>, k: K, part: bool, b: u64) -> bool {
+        if b == 0 {
+            return false;
+        }
+        let (was, at) = self.0.entry((k, part)).or_default();
+        if *at != links.made {
+            (*was, *at) = (0, links.made);
+        }
+        let more = b & !*was != 0;
+        *was |= b;
+        more
     }
 }
 
 impl<K: Copy + Eq + Hash> Links<K> {
     /// `k` is `link` of `of`; `true` when that is new.
     pub(super) fn add(&mut self, k: K, link: Link, of: K) -> bool {
-        k != of && self.of.entry(k).or_default().insert((of, link))
+        let new = k != of && self.of.entry(k).or_default().insert((of, link));
+        self.made += usize::from(new);
+        new
     }
 
     /// The variables that a store into `k` may be a store into, `k` first. `part`: into a part of
@@ -68,6 +101,7 @@ impl<K: Copy + Eq + Hash> Links<K> {
                 }
             }
         }
+        crate::check_work::add_lock_steps(seen.len() as u64);
         out
     }
 }

@@ -424,11 +424,11 @@ impl Facts for Ctx<'_> {
 
 /// The facts about the types of some bodies, learned beforehand ([`Facts`]).
 pub(super) struct TypeFacts {
-    inert: FxHashMap<TyId, bool>,
+    pub(super) inert: FxHashMap<TyId, bool>,
     /// For the types of calls.
-    promise: FxHashMap<TyId, bool>,
+    pub(super) promise: FxHashMap<TyId, bool>,
     /// For the types of call arguments.
-    shared: FxHashMap<TyId, bool>,
+    pub(super) shared: FxHashMap<TyId, bool>,
     structured_clone: Option<DefId>,
 }
 
