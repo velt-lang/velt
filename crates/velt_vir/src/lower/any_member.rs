@@ -87,8 +87,14 @@ impl Cx<'_> {
     /// Can the program or std call the member `m` through `any` ([`Self::any_called`])? One only std
     /// can name by that name alone.
     pub(super) fn any_calls(&self, m: &hir::DynMember) -> bool {
-        let keys = &self.boxing.any_call_keys;
-        keys.contains(&m.name) || !self.std_only(m) && self.any_called(&m.name)
+        if !self.std_only(m) {
+            return self.any_called(&m.name);
+        }
+        let yes = self.boxing.any_call_keys.contains(&m.name);
+        if !yes {
+            self.late.note(|| No::Only(m.name.clone()));
+        }
+        yes
     }
 
     /// Is the member `m` one only std can name: a method of its own keyed by a symbol no program

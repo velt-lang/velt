@@ -11,20 +11,21 @@
 //! these again once it knows better ([`Cx::again_late`]), for their facts alone. The slots of the
 //! `any` tables are such answers too: whether a table has one that writes a member, or lists the
 //! keys, depends on whether some code asks for it, and what the slot reaches is all of std's code
-//! for it ([`Cx::late_any_slots`]). And so is whether a dynamic type has an identity, which counts
-//! the object types converted to it: these are kept beside the functions (`Late::identities`).
-//! Last, the maker of views, where the pass finds the first types that may hold one
-//! ([`Cx::late_view_maker`]). Nothing depends on
+//! for it ([`Cx::late_any_slots`]). So is whether a type has an `any` table where only a value of an
+//! interface of it reaches an `any` ([`Cx::late_any_tables`]), and whether a dynamic type has an
+//! identity, which counts the object types converted to it: these are kept beside the functions
+//! (`Late::identities`). Last, the maker of views, where the pass finds the first types that may
+//! hold one ([`Cx::late_view_maker`]). Nothing depends on
 //! it being complete: the last pass is still the one that finds nothing new.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use velt_common::std_hooks::hook_index;
-use velt_sema::hir::TyId;
+use velt_sema::hir::{DefId, TyId};
 
 use super::boxing::Boxing;
-use super::{Cx, VtableKey, Work};
+use super::{record, Cx, VtableKey, Work};
 use crate::vir::{FuncId, StaticId};
 
 /// How often a pass goes over its late answers: what the functions lowered again reach may bring
@@ -36,6 +37,8 @@ const TIMES: usize = 4;
 pub(super) enum No {
     /// Is it called by this name through `any`, or, with U+0001 in front, used in std?
     Name(String),
+    /// Is it called by this very name, which no computed one is (`Cx::std_only`)?
+    Only(String),
     /// Has this record type shapes?
     Shaped(TyId),
     /// Is a value of this type borrowed inside a counted object (`Boxing::interior`)? Asked by
@@ -124,6 +127,7 @@ impl Cx<'_> {
         match no {
             No::Name(n) if n.starts_with('\u{1}') => self.boxing.any_call_keys.contains(n),
             No::Name(n) => self.any_called(n),
+            No::Only(n) => self.boxing.any_call_keys.contains(n),
             No::Shaped(t) => self.record_shaped(*t),
             // The next pass has them: how values are held stays.
             No::Interior(_) => false,
@@ -133,7 +137,7 @@ impl Cx<'_> {
     /// Lowers `f` again for `work`, with the answers there are now.
     fn lower_again(&mut self, f: FuncId, work: &Work) {
         self.funcs[f.0 as usize] = None;
-        super::record::forget(f);
+        record::forget(f);
         self.build_now(f, work);
     }
 
@@ -158,12 +162,13 @@ impl Cx<'_> {
                 }
             }
             self.late.on = true;
+            let tables = self.late_any_tables(&next);
             let slots = self.late_any_slots(&next);
             let asked = self.late.identities.take();
             let identities = self.late_identities(&asked, &next);
             self.late.identities.borrow_mut().extend(asked);
             let views = self.late_view_maker(&next);
-            if stale.is_empty() && !slots && !identities && !views {
+            if stale.is_empty() && !tables && !slots && !identities && !views {
                 break;
             }
             self.late.again += stale.len();
@@ -176,7 +181,7 @@ impl Cx<'_> {
             next = self.close_boxing();
         }
         let turned = std::mem::replace(&mut self.boxing, started);
-        if super::record::recording() {
+        if record::recording() {
             self.late.answers = Some(Box::new(turned));
         }
         next
@@ -196,6 +201,32 @@ impl Cx<'_> {
             return false;
         };
         self.func(Work::Fn(maker, vec![]));
+        true
+    }
+
+    /// Asks for the `any` tables of the types whose table for an interface was made before `next`
+    /// says that a value of it reaches an `any` (`Cx::any_table_entry`). Were there any?
+    fn late_any_tables(&mut self, next: &Boxing) -> bool {
+        let known = &self.boxing.dyn_to_any;
+        let new: BTreeSet<DefId> = (next.dyn_to_any.all(record::between()).copied())
+            .filter(|i| !known.contains(i))
+            .collect();
+        if new.is_empty() {
+            return false;
+        }
+        self.boxing.dyn_to_any.clone_from(&next.dyn_to_any);
+        let mut tables: Vec<(StaticId, u32, TyId)> = (self.lay.vtables.iter())
+            .filter_map(|(key, table)| match key {
+                VtableKey::Impl(index, t) if new.contains(&self.hir.imp(*index).iface) => {
+                    Some((*table, *index, *t))
+                }
+                _ => None,
+            })
+            .collect();
+        tables.sort_by_key(|(table, ..)| table.0);
+        for (_, index, t) in tables {
+            self.any_table_entry(index, t);
+        }
         true
     }
 
