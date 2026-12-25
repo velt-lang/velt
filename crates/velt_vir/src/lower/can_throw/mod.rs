@@ -48,6 +48,8 @@ enum Source {
     Always,
     /// A call of the function, with these type arguments.
     Fn(DefId, Vec<TyId>),
+    /// An `await` of a call of this async function, whose body throws where it does.
+    Body(DefId),
     /// A call through a slot of an interface.
     Slot(DefId, u32),
     /// What gives the class's fields their first values, for these type arguments (`None`: the
@@ -77,6 +79,9 @@ pub(super) struct CanThrow {
     /// The types of the functions a generic function is given and calls.
     by: FxHashMap<DefId, Vec<TyId>>,
     slots: FxHashSet<(DefId, u32)>,
+    /// The async functions whose body may throw: the promise of any other never rejects, whatever
+    /// its type says.
+    bodies: FxHashSet<DefId>,
     /// The closures, each with its function type in its own terms.
     closures: FxHashMap<DefId, TyId>,
     /// The functions that may throw and are made values.
@@ -88,6 +93,11 @@ pub(super) struct CanThrow {
 impl CanThrow {
     pub(super) fn of(p: &Program, types: &mut TyTable) -> CanThrow {
         solve::Solver::new(p, types).solve()
+    }
+
+    /// The function type of closure `d`, in its own terms.
+    pub(super) fn closure_type(&self, d: DefId) -> Option<TyId> {
+        self.closures.get(&d).copied()
     }
 
     fn throws(&self, d: DefId) -> bool {
@@ -157,6 +167,7 @@ impl CanThrow {
         new.fns.get(..self.fns.len()) == Some(&self.fns[..])
             && self.by == new.by
             && self.slots == new.slots
+            && self.bodies == new.bodies
             && self.closures == new.closures
             && self.made == new.made
     }

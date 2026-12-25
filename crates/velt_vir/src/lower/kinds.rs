@@ -16,6 +16,9 @@ pub(super) enum ThunkKind {
     Closure(TyId),
     /// First param is the receiver's data pointer (Dyn data / class object) → target's `this`.
     SelfData,
+    /// [`SelfData`](Self::SelfData) of a generator method, whose call throws nothing (its errors
+    /// come out of `next()`), in an interface's slot whose other methods throw this.
+    SelfThrows(TyId),
     /// First param is the data pointer of an interface value holding a closure (a generic
     /// closure as a generic function value, glue/generic_slots.rs): the closure's code runs
     /// with the closure's env.

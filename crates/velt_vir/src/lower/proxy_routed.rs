@@ -293,10 +293,27 @@ impl FnLower<'_, '_> {
         match handler {
             Some(Some(ty)) => self.takes_error(ty, err),
             Some(None) => false,
-            None => match self.may_leave(Some(err)) {
+            None => match self.counted_leaves(err) {
                 Some(t) => self.takes_error(t, err),
                 None => false,
             },
+        }
+    }
+
+    /// The error type of this function, for a question about the operation lowered now. One that
+    /// velt_sema didn't count as throwing (no trap of the program that it runs throws: `"a" in x`
+    /// with a handler that has a `get` alone) asks in a function that throws nothing too; of one
+    /// it did count, can_throw/ knows ([`own_error`](Self::own_error)).
+    fn counted_leaves(&mut self, err: TyId) -> Option<TyId> {
+        match self
+            .cx
+            .hir
+            .program()
+            .throwing_ops
+            .contains(&self.cx.user_site)
+        {
+            true => self.own_error(Some(err)),
+            false => self.throws,
         }
     }
 }

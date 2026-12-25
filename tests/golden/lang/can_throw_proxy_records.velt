@@ -1,0 +1,77 @@
+// Operations on a record that may be a proxy, each alone in a closure and in a function, beside
+// ones that do run a trap that throws: whether one throws is found per operation (#7066).
+type Rec = Record<string, number>;
+
+const only: any = new Proxy({ a: 1, b: 2 } as Rec, {
+  get(t: any, k: string | symbol): any {
+    if (k === "bad") {
+      throw new Error("bad");
+    }
+    return t[k];
+  },
+});
+const r = only as Rec;
+
+function apply<T, U>(x: T, f: (x: T) => U): U {
+  return f(x);
+}
+
+console.log(apply(r, (x) => x.a), apply(r, (x) => "a" in x));
+console.log(apply(r, (x) => Object.hasOwn(x, "b")), apply(r, (x) => Object.hasOwn(x, "zz")));
+console.log(apply(r, (x) => Object.keys(x)), apply(r, (x) => Object.values(x)));
+console.log(apply(r, (x) => Object.entries(x)));
+console.log(apply(r, (x) => ({ ...x })));
+console.log(apply(r, (x) => JSON.stringify(x)));
+console.log(apply(r, (x) => {
+  let s = "";
+  for (const k in x) {
+    s += k;
+  }
+  return s;
+}));
+console.log(apply(r, (x) => {
+  x.c = 3;
+  return "c" in x;
+}));
+console.log(apply(r, (x) => {
+  delete x.c;
+  return x.c === undefined;
+}));
+console.log(apply(r, (x) => Object.assign(x, { d: 4 }).d));
+console.log(apply(r, (x) => {
+  const { a, ...rest } = x;
+  return a + Object.keys(rest).length;
+}));
+
+const has = (x: Rec) => "a" in x;
+const own = (x: Rec) => Object.hasOwn(x, "a");
+function keys(x: Rec): number {
+  return Object.keys(x).length;
+}
+console.log(has(r), own(r), keys(r));
+
+// What does run it still reaches the `catch` around the call.
+const reads: { [k: string]: (x: Rec) => unknown } = {
+  field: (x) => x.bad,
+  index: (x) => x["b" + "ad"],
+  spread: (x) => {
+    x.bad = 1;
+    return { ...x };
+  },
+  values: (x) => Object.values(x),
+  entries: (x) => Object.entries(x),
+  json: (x) => JSON.stringify(x),
+  has: (x) => "bad" in x,
+};
+for (const n in reads) {
+  try {
+    console.log(n, reads[n](r));
+  } catch (e) {
+    console.log(n, "caught", (e as Error).message);
+  }
+}
+try {
+  console.log(apply(r, (x) => x.bad));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
