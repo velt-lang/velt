@@ -387,12 +387,29 @@ impl Cx<'_> {
 
     /// Display names of the counted types (`VELT_DEBUG_COUNTED=1`, bench/rc_stats.ps1).
     pub(in crate::lower) fn counted_names(&self) -> Vec<String> {
-        let roots = self.boxing.roots.all().map(|d| match self.hir.def(*d) {
+        self.names_of(&self.boxing)
+    }
+
+    /// The names of the types counted in `next` and not in `before` (`VELT_LOWER_PROFILE`).
+    pub(in crate::lower) fn found_names(
+        &self,
+        before: &super::Boxing,
+        next: &super::Boxing,
+    ) -> Vec<String> {
+        let before = self.names_of(before);
+        let mut found = self.names_of(next);
+        found.retain(|n| !before.contains(n));
+        found
+    }
+
+    /// The counted types of `boxing`, by name.
+    fn names_of(&self, boxing: &super::Boxing) -> Vec<String> {
+        let roots = boxing.roots.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
             _ => "?".into(),
         });
-        let boxes = self.boxing.boxes.all().map(|&t| self.type_name(t));
-        let recursive = self.boxing.recursive.all().map(|d| match self.hir.def(*d) {
+        let boxes = boxing.boxes.all().map(|&t| self.type_name(t));
+        let recursive = boxing.recursive.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
             _ => "?".into(),
         });
