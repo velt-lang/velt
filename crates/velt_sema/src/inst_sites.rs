@@ -109,7 +109,9 @@ fn collect_with(
     // nothing for the program, as std lazy std doesn't load.
     crate::body::lazy_std::prepare_walk(cx);
     let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
-    let wanted = |d: DefId| only.is_none_or(|u| u.contains(&d)) && walks(d);
+    // Those asked for by name may be of std's code that only a package's code the program doesn't
+    // reach calls (`generated::demand`).
+    let wanted = |d: DefId| only.map_or_else(|| walks(d), |u| u.contains(&d));
     type News = Vec<(DefId, Vec<TyId>, Span, u64)>;
     let mut out: Vec<(DefId, Uses, News)> = vec![];
     let mut converts = cx.type_level.converts.clone();
