@@ -1,0 +1,75 @@
+// check: no leaks
+// Tables of `() => void | Promise<void>` functions at the top of a module: an `async` one that
+// throws rejects, as in a function (#6721).
+type Hook = () => void | Promise<void>;
+type Listener = (n: number) => void | Promise<void>;
+
+const log: string[] = [];
+
+const hooks: Hook[] = [
+  async () => {
+    throw new RangeError("always");
+  },
+  () => {
+    log.push("sync");
+  },
+  async () => {
+    await null;
+    if (log.length > 0) throw new TypeError("later");
+  },
+  async () => {
+    log.push("async");
+  },
+  () => {
+    throw new SyntaxError("sync");
+  },
+];
+const named: [string, Listener][] = [
+  ["odd", async (n) => {
+    if (n % 2 === 1) throw new Error("odd " + n);
+  }],
+  ["none", () => {}],
+];
+const byName: Record<string, Hook[]> = {
+  close: [async () => {
+    throw new Error("close");
+  }],
+};
+
+class Server {
+  static started: Hook[] = [async () => {
+    throw new Error("static");
+  }];
+  stopped: Hook[] = [async () => {
+    throw new Error("field");
+  }, () => {}];
+}
+
+function all(list: Hook[]): Hook[] {
+  return list;
+}
+
+const passed = all([async () => {
+  throw new Error("argument");
+}]);
+
+async function run(label: string, f: Hook): Promise<void> {
+  try {
+    await f();
+    console.log(label, "done");
+  } catch (e) {
+    console.log(label, `${e}`);
+  }
+}
+
+async function main(): Promise<void> {
+  for (const h of hooks) await run("hook", h);
+  for (const [name, f] of named) for (const n of [1, 2]) await run(name + n, () => f(n));
+  for (const h of byName["close"]) await run("record", h);
+  for (const h of Server.started) await run("static", h);
+  for (const h of new Server().stopped) await run("field", h);
+  for (const h of passed) await run("argument", h);
+  console.log(log.join());
+}
+
+main();

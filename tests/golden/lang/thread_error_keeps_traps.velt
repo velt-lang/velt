@@ -1,0 +1,174 @@
+// check: no leaks
+// An error about what crosses to another thread that goes away without the errors of calls through
+// `any` has nothing to do with proxies: what their traps throw still reaches a `catch`, as in Node.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+function run(job: () => Promise<number>): Promise<number> {
+  return workers.spawnOn(0, (x) => job());
+}
+
+class Gate {
+  constructor(public n: number) {}
+  w(): number {
+    if (this.n < 0) {
+      throw new RangeError("below");
+    }
+    return this.n;
+  }
+}
+
+interface Clip {
+  set: (text: string) => void;
+  ask: () => string;
+}
+
+class AppWindow {
+  constructor(public clip: Clip) {}
+}
+
+class Signal {
+  value = "";
+}
+
+function inMemory(): Clip {
+  const held = new Signal();
+  return {
+    set: (text) => {
+      held.value = text;
+    },
+    ask: () => held.value,
+  };
+}
+
+class WindowError extends Error {
+  constructor(m: string, public win: AppWindow) {
+    super(m);
+  }
+}
+
+let handler: ((e: Error) => void) | null = null;
+
+function reporter(): (error: Error) => void {
+  return (error: Error) => {
+    if (handler === null) {
+      throw error;
+    }
+    handler(error);
+  };
+}
+
+function read(x: any): number {
+  return x.w() as number;
+}
+
+async function reads(x: any): Promise<number> {
+  await null;
+  return read(x);
+}
+
+function safeLen(x: any): number {
+  let total: number;
+  try {
+    total = x.items.length as number;
+  } catch (e) {
+    console.log((e as Error).message);
+    total = 0;
+  }
+  return total;
+}
+
+console.log(safeLen({ items: [1] }));
+
+function via(x: any): number {
+  try {
+    return x.w() as number;
+  } catch (e) {
+    const fail = () => {
+      throw e;
+    };
+    fail();
+    return 0;
+  }
+}
+
+console.log(via(new Gate(1)));
+
+function len2(x: any): number {
+  let n: number;
+  try {
+    const g = x.w() as number;
+    n = (x as { n: number }).n + g;
+  } catch (e) {
+    console.log((e as Error).message);
+    n = 0;
+  }
+  return n;
+}
+
+console.log(len2(new Gate(1)));
+
+class Denied extends Error {}
+
+function answer(name: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  headers[name] = "yes";
+  return headers;
+}
+
+function handled(): (name: string) => Record<string, string> throws Denied {
+  return (name) => {
+    if (name === "") {
+      throw new Denied("no");
+    }
+    return answer(name);
+  };
+}
+
+const heldR: any = { a: 1 };
+const viewR = heldR as Record<string, any>;
+console.log(handled()("accept")["accept"], viewR["a"]);
+const win = new AppWindow(inMemory());
+console.log(new WindowError("a", win).message);
+const pending = reads(new Gate(4));
+try {
+  reporter()(new Error("x"));
+} catch (e) {
+  console.log("caught");
+}
+win.clip.set("a");
+console.log(await run(async () => await pending));
+
+class Point {
+  x = 1;
+  name = "p";
+}
+
+const seen: string[] = [];
+const watched = new Proxy(new Point(), {
+  get(t: any, k: string | symbol): any {
+    seen.push(String(k));
+    if (k === "name" && seen.length > 1) {
+      throw new RangeError("trap");
+    }
+    return t[k];
+  },
+});
+
+function nameOf(p: Point): string {
+  return p.name;
+}
+
+console.log(watched.x);
+try {
+  console.log(nameOf(watched));
+} catch (e) {
+  console.log("trap caught", (e as Error).message);
+}
+try {
+  new Gate(-1).w();
+  read(new Gate(-1));
+} catch (e) {
+  console.log("any caught", (e as Error).message);
+}

@@ -1,0 +1,127 @@
+// check: no leaks
+// check: heap blocks at most 200
+// A pair a function returns and its caller takes apart (`const [a, b] = at(i)`) makes no object, in
+// debug and with `--release`, where the program also casts an `any` to a type with such a pair, which
+// makes every pair an object. What Node prints.
+import { noInline } from "velt/compiler";
+
+type Box = { at: [i64, i64]; names: [string, number[]]; o?: number };
+const held: any = { at: [1, 2], names: ["n", [1]] };
+const box = held as Box;
+
+class Sums {
+  #size: i64 = 3;
+
+  #at(row: i64): [i64, i64] {
+    let [block, left]: [i64, i64] = [0, row];
+    while (left >= this.#size) {
+      left -= this.#size;
+      block++;
+    }
+    return [block, left];
+  }
+
+  get(row: i64): i64 {
+    const [block, left] = this.#at(row);
+    return block * 10 + left;
+  }
+
+  whole(row: i64): [i64, i64] {
+    return this.#at(row);
+  }
+
+  get size(): [i64, i64] {
+    return [this.#size, 7];
+  }
+}
+
+@noInline
+function straight(row: i64): [i64, i64] {
+  return [row, row + 1];
+}
+
+const sums = new Sums();
+let total: i64 = 0;
+for (let i: i64 = 0; i < 1000; i++) {
+  const [a, b] = straight(i);
+  total += sums.get(i % 9) + b - a;
+}
+const [size, seven] = sums.size;
+console.log(box.at[0], box.names[1], total, sums.whole(5), size, seven);
+
+// One of several literals, from a branch, a loop, a `catch`, past a `finally`; also as a value.
+let left = 0;
+function pick(n: number): [string, number[]] {
+  if (n > 2) {
+    return n > 3 ? ["huge", [n, n]] : ["big", [n]];
+  }
+  for (const x of [1, 2]) {
+    if (x === n) {
+      return ["x" + x, [x, x]];
+    }
+  }
+  try {
+    if (n < 0) {
+      throw new Error("negative");
+    }
+    return ["zero", []];
+  } catch (e) {
+    return [(e as Error).message, [n]];
+  } finally {
+    left++;
+  }
+}
+for (const n of [-1, 0, 1, 3, 4]) {
+  const [name, list] = pick(n);
+  list.push(9);
+  const [, again] = pick(n);
+  const pair = pick(n);
+  pair[1].push(5);
+  console.log(name, list, again, pair);
+}
+const asValue: (n: number) => [string, number[]] = pick;
+const [v0, v1] = asValue(2);
+console.log(v0, v1, left);
+
+// An error leaves the function; it calls itself; a type parameter; names that are captured and written.
+function strict(n: number): [string, number[]] {
+  if (n > 1) {
+    throw new RangeError("not " + n);
+  }
+  return ["ok" + n, [n]];
+}
+for (const n of [1, 2]) {
+  try {
+    const [name, list] = strict(n);
+    console.log(name, list);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+function count(n: i64): [i64, i64] {
+  if (n === 0) {
+    return [0, 1];
+  }
+  const [a, b] = count(n - 1);
+  return [b, a + b];
+}
+const [f0, f1] = count(20);
+function both<T>(x: T, more: T[]): [T, T[]] {
+  return [x, [...more, x]];
+}
+let [s0, s1] = both<string>("a", ["b"]);
+const grow = () => {
+  s0 += "!";
+  s1 = [...s1, s0];
+};
+grow();
+grow();
+console.log(f0, f1, s0, s1, both<number>(1, [2])[1]);
+
+async function later(n: number): Promise<string> {
+  const [name, list] = pick(n);
+  await null;
+  list.push(1);
+  return name + list.length;
+}
+later(3).then((text) => console.log(text));

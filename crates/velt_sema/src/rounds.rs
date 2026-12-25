@@ -12,6 +12,7 @@ use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::object_copies::left_out;
+use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
 use crate::{
     body, error_count, generated, generating, retry_sharing, script_locals, throws, timings,
     union_views, Checked,
@@ -116,6 +117,7 @@ fn run_from<'m>(
     // The error sets of a check without errors in which calls through `any` throw nothing. When
     // the ones after it, in which some throw, all have errors, it is made again: from these.
     let mut settled_sets = None;
+    let mut any_first = AnyFirst::default();
     let mut retries = body::kept_literals::retries::Retries::default();
     let generated = 'check: loop {
         loop {
@@ -274,7 +276,13 @@ fn run_from<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled_sets);
+        let off = give_up(
+            &mut cx,
+            &mut missed,
+            &mut at_limit,
+            &mut settled_sets,
+            &mut any_first,
+        );
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -364,7 +372,13 @@ fn run_from<'m>(
                 ))))
             }
         };
-        let off = give_up(&mut cx, &mut missed, &mut at_limit, &mut settled_sets);
+        let off = give_up(
+            &mut cx,
+            &mut missed,
+            &mut at_limit,
+            &mut settled_sets,
+            &mut any_first,
+        );
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
@@ -396,6 +410,57 @@ fn run_from<'m>(
     Some(Ok((cx, entry, generated)))
 }
 
+/// Whether the errors of calls through `any` are turned off before those of proxies' traps
+/// ([`give_up`]). They are for errors about what crosses to another thread, which an `any` that may
+/// be thrown there is behind: a value of any type. When they are gone then, proxies have nothing to do
+/// with them, and the up to three checks without more and more of their errors are not made. When
+/// they are not, those are made as for other errors.
+#[derive(Default)]
+enum AnyFirst {
+    #[default]
+    No,
+    /// Turned off first: what to start over with if errors are left.
+    Trying(Box<throws::FnTypeSeeds>),
+    /// No error was left.
+    Gone,
+    Failed,
+}
+
+impl AnyFirst {
+    /// Looks at the errors of the check that ended in `cx`.
+    fn look(&mut self, cx: &Ctx) {
+        match self {
+            AnyFirst::No if cx.any_calls_tell() && of_threads(&cx.diags) => {
+                if let Some(s) = cx.without_proxy_fields() {
+                    *self = AnyFirst::Trying(Box::new(s));
+                }
+            }
+            AnyFirst::Trying(_) if error_count(cx) == 0 => *self = AnyFirst::Gone,
+            _ => {}
+        }
+    }
+
+    /// Errors were left with the calls through `any` off: the seeds that turn proxies' off instead.
+    fn failed(&mut self, cx: &Ctx) -> Option<throws::FnTypeSeeds> {
+        match std::mem::replace(self, AnyFirst::Failed) {
+            AnyFirst::Trying(s) if error_count(cx) > 0 => Some(*s),
+            AnyFirst::Gone => cx.without_proxy_fields(),
+            _ => None,
+        }
+    }
+}
+
+/// Are the errors among `diags`, one or more, all about what crosses to another thread?
+fn of_threads(diags: &[Diagnostic]) -> bool {
+    let about = |d: &Diagnostic| {
+        [MUST_STAY, RUNS_ELSEWHERE]
+            .iter()
+            .any(|a| d.message.contains(a))
+    };
+    let mut errors = diags.iter().filter(|d| d.is_error()).peekable();
+    errors.peek().is_some() && errors.all(about)
+}
+
 /// The seeds to start over with when this check followed errors that are never a compile error (a
 /// proxy's traps', then those of calls through `any`) and has errors; first noting which `catch`
 /// misses them from then on. `settled`: the sets of the check with calls through `any` off
@@ -405,12 +470,22 @@ fn give_up(
     missed: &mut Option<throws::any_missed::Missed>,
     at_limit: &mut Option<velt_common::Diagnostic>,
     settled: &mut Option<throws::FnTypeSeeds>,
+    any_first: &mut AnyFirst,
 ) -> Option<throws::FnTypeSeeds> {
-    if let Some(s) = cx.without_proxy_fields() {
-        *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
-        return Some(s);
+    any_first.look(cx);
+    if matches!(any_first, AnyFirst::No | AnyFirst::Failed) {
+        if let Some(s) = cx.without_proxy_fields() {
+            *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
+            return Some(s);
+        }
     }
-    let s = cx.without_any_calls()?;
+    let Some(s) = cx.without_any_calls() else {
+        // Nothing else to turn off: the errors are there without those of calls through `any`.
+        let s = any_first.failed(cx)?;
+        *at_limit = at_limit.take().or_else(|| cx.missed_at_limit());
+        *settled = None;
+        return Some(s);
+    };
     *missed = missed.take().or_else(|| cx.missed_catch());
     let now = &cx.fn_sites.seeds;
     if now.any_calls_off_everywhere() {
@@ -533,7 +608,19 @@ fn never_made_grown(cx: &mut Ctx, a: &mut Assumed) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::late_views_round;
+    use velt_common::{Diagnostic, Span};
+
+    use super::{late_views_round, of_threads};
+    use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
+
+    #[test]
+    fn errors_about_threads_are_known_when_they_are_the_only_ones() {
+        let error = |text: &str| Diagnostic::error(format!("this {text}"), Span::default());
+        let (stay, runs) = (error(MUST_STAY), error(RUNS_ELSEWHERE));
+        let other = error("mismatched types");
+        assert!(of_threads(&[stay.clone(), runs]));
+        assert!(!of_threads(&[stay, other]) && !of_threads(&[]));
+    }
 
     #[test]
     fn the_first_two_late_views_rounds_are_taken() {

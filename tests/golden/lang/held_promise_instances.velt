@@ -1,0 +1,186 @@
+// A generic async function awaits a promise held in a value of its type parameter, and rejects with
+// what that does, wherever an instance's type can hold one: given at the call, through another
+// generic function, a class, a base class, a function value or a call through `any`.
+async function fails(): Promise<number> {
+  await null;
+  throw new RangeError("no");
+}
+
+const held: any = {
+  text: (n: number): string => {
+    if (n > 1) {
+      throw new RangeError("big");
+    }
+    return "t";
+  },
+};
+
+async function given<T>(v: T): Promise<T> {
+  return v;
+}
+
+async function given2<T>(v: T): Promise<T> {
+  return v;
+}
+
+async function thru<T>(v: T): Promise<T> {
+  return await given2(v);
+}
+
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  async get(): Promise<T> {
+    return this.v;
+  }
+}
+
+class Base<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  async got(): Promise<T> {
+    return this.v;
+  }
+}
+
+class Sub<U> extends Base<U> {}
+
+class Open<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  async take(): Promise<T> {
+    return this.v;
+  }
+}
+
+class Run {
+  async run<R>(f: () => R): Promise<R> {
+    return f();
+  }
+}
+
+class RunAny {
+  async runAny<R>(f: () => R): Promise<R> {
+    return f();
+  }
+}
+
+async function value<T>(v: T): Promise<T> {
+  return v;
+}
+
+async function valueAny<T>(v: T): Promise<T> {
+  return v;
+}
+
+async function passed<T>(v: T): Promise<T> {
+  return v;
+}
+
+async function use<A>(f: (a: A) => Promise<A>, a: A): Promise<A> {
+  return await f(a);
+}
+
+async function* yields<T>(v: T): AsyncGenerator<T> {
+  yield v;
+}
+
+async function maybe<T>(work: () => T | Promise<T>): Promise<T> {
+  return await work();
+}
+
+async function plain<T>(v: T): Promise<T> {
+  return v;
+}
+
+async function caught(name: string, f: () => Promise<any>): Promise<void> {
+  try {
+    await f();
+    console.log(name, "none");
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+async function main(): Promise<void> {
+  console.log(held.text(1));
+  await caught("any", async () => {
+    const p: any = fails();
+    return await given(p);
+  });
+  await caught("unknown", async () => {
+    const p: unknown = fails();
+    return await given<unknown>(p);
+  });
+  await caught("through", async () => {
+    const p: any = fails();
+    return await thru(p);
+  });
+  await caught("class", async () => {
+    const p: any = fails();
+    return await new Box<any>(p).get();
+  });
+  await caught("base", async () => {
+    const p: any = fails();
+    return await new Sub<any>(p).got();
+  });
+  await caught("class as any", async () => {
+    const p: any = fails();
+    const b: any = new Open<any>(p);
+    return await b.take();
+  });
+  await caught("method", async () => {
+    const p: any = fails();
+    return await new Run().run(() => p);
+  });
+  await caught("method as any", async () => {
+    const p: any = fails();
+    const r: any = new RunAny();
+    return await r.runAny(() => p);
+  });
+  await caught("value", async () => {
+    const p: any = fails();
+    const f: (a: any) => Promise<any> = value;
+    return await f(p);
+  });
+  await caught("value as any", async () => {
+    const p: any = fails();
+    const f: any = valueAny;
+    return await f(p);
+  });
+  await caught("argument", async () => {
+    const p: any = fails();
+    return await use<any>(passed, p);
+  });
+  await caught("closure", async () => {
+    const p: any = fails();
+    const f = async <Q>(q: Q): Promise<Q> => {
+      const g = async (): Promise<Q> => {
+        return q;
+      };
+      return await g();
+    };
+    return await f(p);
+  });
+  await caught("generator", async () => {
+    const p: any = fails();
+    for await (const x of yields(p)) {
+      console.log(x);
+    }
+  });
+  await caught("callback", async () => {
+    const p: any = fails();
+    return await maybe<any>(() => p);
+  });
+  await caught("number", async () => {
+    return await plain(3);
+  });
+}
+
+main();

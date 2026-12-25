@@ -1,26 +1,25 @@
-//! A generic argument that crosses as an error. A closure `(error: Error) => { throw error; }`
-//! lets its parameter cross (what is thrown may be caught on another task), and so each value a call
-//! through a function value may give it. Where that call is in generic code,
+//! A value that crosses as an error alone. A closure `(error: Error) => { throw error; }` lets its
+//! parameter cross (what is thrown may be caught on another task), and so each value a call may give
+//! it. Where that one is an `any` or a generic function's `T`,
 //!
 //! ```text
 //! function each<T>(v: T, f: (v: T) => void): void { f(v); }
 //! ```
 //!
-//! `v` is of every type `each` is called with, and only at those that can be an `Error` does the
-//! closure get it: an `each(window, show)` elsewhere puts no window on another thread. So `v`
-//! crosses there as an error alone: its values at the instances, and from the callers, that can't be
-//! one stay.
+//! its type says nothing of what it is, but only an error ever gets to `error`: an `each(window,
+//! show)` elsewhere puts no window on another thread, nor does every value the program holds as an
+//! `any` go where one is given as an `Error`. So the value crosses with `Why::error` there: what is
+//! found to flow into it and can't be an error stays, whether it is followed by the graph, by the
+//! function's instances or as what the program made dynamic. An error that is found crosses with
+//! all it holds.
 //!
-//! Only where all of `v`'s values are known: it is a parameter, of the bare type `T`, of a named
-//! function that is no value, no method a dispatched call may reach and not std's. Anything else
-//! crosses whole, as does a `v` that crosses for another reason too, whichever came first.
+//! What another reason needs whole crosses so, whichever came first.
 
 use crate::ctx::Ctx;
-use crate::defs::FnKind;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
-use super::graph::{Boundary, Graph, Node, Site, Why, CROSSES};
-use super::Propagation;
+use super::graph::{Boundary, Graph, Node, Why, CROSSES};
+use super::{types, Propagation};
 
 /// Is `t` an error's class: `Error`, or one that extends it?
 fn is_error(cx: &Ctx, t: TyId) -> bool {
@@ -69,110 +68,103 @@ fn no_error_class(cx: &Ctx, d: DefId) -> bool {
     false
 }
 
-/// Is `n` a parameter all of whose values are known (module docs)?
-fn known_param(cx: &Ctx, g: &Graph, n: usize) -> bool {
-    let Node::Local(d, _) = g.nodes[n] else {
-        return false;
-    };
-    let Some(f) = cx.try_fn(d) else { return false };
-    let named = matches!(f.kind, FnKind::Free | FnKind::Method | FnKind::Static);
-    named
-        && !cx.scopes[f.module].is_library
-        && g.wild.binary_search(&n).is_ok()
-        && !g.held.referenced.contains(&d)
-        && g.dispatched.binary_search_by_key(&d.0, |x| x.0).is_err()
-        && !g.forced.get(n).copied().unwrap_or(false)
-        && !g.std_inflows.contains_key(&n)
-        && g.std_fed.binary_search(&n).is_err()
-        && !g.reads.contains_key(&n)
-        && !g.captures.contains_key(&n)
-        // What the body assigns to it, or a capture of it, isn't what a caller passed.
-        && g.srcs[n].iter().all(|(_, site)| site.is_some())
-        && g.inflows[n].iter().all(|(_, site)| site.is_some())
+/// The type of the class `Error`, if the program has it.
+pub(super) fn class(cx: &mut Ctx) -> Option<TyId> {
+    let d = cx.prelude_adt("Error")?;
+    Some(cx.ty.intern(TyKind::Adt(d, vec![])))
+}
+
+/// Does a type say nothing of a value of it: a type parameter or a dynamic one, or missing?
+fn bare(cx: &Ctx, t: TyId) -> bool {
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    matches!(cx.ty.kind(t), TyKind::Param(_)) || types::is_dynamic(cx, t)
+}
+
+/// `w` for what flows into a value of type `to` that crosses for it: an error alone, where that is
+/// one. One in a `shared(...)`, a `Mutex` or installed is followed for more than its type.
+pub(super) fn into(cx: &Ctx, to: TyId, w: Why) -> Why {
+    let kept = matches!(
+        w.boundary,
+        Boundary::Shared | Boundary::Mutex | Boundary::Install
+    );
+    Why {
+        error: !kept && (w.error || is_error(cx, cx.ty.opt_payload(to).unwrap_or(to))),
+        ..w
+    }
+}
+
+/// `w` for a value of type `t`: one whose type says what it is crosses whole. `None` if it crosses
+/// as an error alone and is none.
+pub(super) fn at_type(cx: &Ctx, t: TyId, w: Why) -> Option<Why> {
+    if w.error && no_error(cx, t) {
+        return None;
+    }
+    Some(Why {
+        error: w.error && bare(cx, t),
+        ..w
+    })
+}
+
+/// Does what flows into a value of type `t` that crosses for `w` cross as an error alone?
+pub(super) fn takes_errors(cx: &Ctx, t: TyId, w: Option<Why>) -> bool {
+    w.is_some_and(|w| into(cx, t, w).error)
 }
 
 impl Propagation {
-    /// Argument `a` of a call through a function value crosses for `w`, as the parameter `param` of a
-    /// closure the call may reach: as an error alone, where that is one and `a` is generic (module
-    /// docs). False when it doesn't cross that way: then it crosses whole.
-    pub(super) fn cross_as_error(
+    /// Has a crossing for `w` anything to add at node `n`: it doesn't cross yet, or as an error alone?
+    pub(super) fn may_add(&self, n: usize, w: Option<Why>) -> bool {
+        self.flags[n] & CROSSES == 0
+            || self.why[n].is_some_and(|old| old.error) && !w.is_some_and(|w| w.error)
+    }
+
+    /// The value of node `n` crosses for `w`, as what flows into the crossing node `to`, if one:
+    /// an error alone where that is all `to` takes. `whole`: it is the value itself that flows, and
+    /// not perhaps a part of it (an object matched by a pattern). False if it doesn't cross.
+    pub(super) fn flow(
         &mut self,
         cx: &Ctx,
         g: &Graph,
-        (a, param): (usize, usize),
+        n: usize,
+        to: Option<usize>,
         w: Why,
+        whole: bool,
     ) -> bool {
-        // One in a `shared(...)`, a `Mutex` or installed is followed for more than its type.
-        let kept = matches!(
-            w.boundary,
-            Boundary::Shared | Boundary::Mutex | Boundary::Install
-        );
-        if kept || self.flags[a] & CROSSES != 0 || !is_error(cx, g.tys[param]) {
-            return false;
-        }
-        // Each generic value on the way, with why it crosses: none of them crosses whole.
-        let mut seen: Vec<(usize, Why)> = vec![(a, w)];
-        let mut values: Vec<(usize, Why)> = vec![];
-        let mut at = 0;
-        while let Some(&(n, w)) = seen.get(at) {
-            at += 1;
-            let bare = matches!(cx.ty.kind(g.tys[n]), TyKind::Param(_));
-            let known = match g.nodes[n] {
-                Node::Arg(..) => {
-                    !g.unknown[n] && g.inflows[n].is_empty() && !g.reads.contains_key(&n)
-                }
-                _ => known_param(cx, g, n),
-            };
-            if !bare || !known || seen.len() > 64 {
-                return false;
-            }
-            for &(m, site) in &g.srcs[n] {
-                let Some(w) = w.step(false, site) else {
-                    continue;
-                };
-                match cx.ty.kind(g.tys[m]) {
-                    TyKind::Param(_) if seen.iter().all(|(s, _)| *s != m) => seen.push((m, w)),
-                    TyKind::Param(_) => {}
-                    _ => values.push((m, w)),
-                }
-            }
-        }
-        for (n, w) in seen {
-            let Node::Local(d, _) = g.nodes[n] else {
-                continue;
-            };
-            // A stronger or a shallower reason replaces the first, as in `Propagation::set`.
-            let known = self.as_error.get(&n).is_some_and(|old| {
-                !w.replaces(old) && !(old.library && w.library && w.depth < old.depth)
-            });
-            if !known {
-                self.as_error.insert(n, w);
-                self.crossing += 1;
-                // Values of unknown origin, at the instances that can be an error.
-                if g.unknown[n] {
-                    self.error_hits.push((d, g.tys[n], w));
-                }
-            }
-        }
-        for (m, w) in values {
-            if !no_error(cx, g.tys[m]) {
-                self.set(m, CROSSES, Some(w));
-            }
-        }
+        let w = to.map_or(w, |to| into(cx, g.tys[to], w));
+        let whole = whole || matches!(g.nodes[n], Node::Arg(..) | Node::DArg(..) | Node::Dyn(_));
+        let w = match at_type(cx, g.tys[n], w) {
+            Some(w) => w,
+            None if whole => return false,
+            None => Why { error: false, ..w },
+        };
+        self.put(n, CROSSES, Some(w));
         true
     }
 
-    /// Does the value of type `ty`, an argument that flows from node `n` over an edge of a wired
-    /// call (`site`), cross as [`Self::cross_as_error`] says?
-    pub(super) fn passes_error(
+    /// [`Self::flow`] of the value of node `n` itself into `to`; whether that changed anything.
+    pub(super) fn flow_from(
         &mut self,
         cx: &Ctx,
         g: &Graph,
-        (m, n): (usize, usize),
-        (site, w): (Site, Why),
+        n: usize,
+        to: usize,
+        w: Option<Why>,
     ) -> bool {
-        site.is_some()
-            && matches!(g.nodes[m], Node::Arg(..))
-            && self.cross_as_error(cx, g, (m, n), w)
+        let before = self.crossing;
+        match w {
+            Some(w) => {
+                self.flow(cx, g, n, Some(to), w, true);
+            }
+            None => self.set(n, CROSSES, None),
+        }
+        self.crossing != before
+    }
+
+    /// A value of a type not known crosses: it may hold any closure, or as an error, be any error.
+    pub(super) fn push_wild(&mut self, w: Why) {
+        match (w.error, self.error_ty) {
+            (true, Some(t)) => self.roots.push((t, Why { error: false, ..w })),
+            (true, None) => {}
+            (false, _) => self.wild.push(w),
+        }
     }
 }

@@ -135,6 +135,32 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
     (Some(out), diags)
 }
 
+/// Does a module of the program add members to an interface of std (`declare module "…"`), named by
+/// the module that has it or by one that exports it again? One that isn't found counts: it is an
+/// error, and nothing is known of it.
+pub(crate) fn augments_std(modules: &[SourceModule]) -> bool {
+    let by_path: FxHashMap<String, usize> = (modules.iter().enumerate())
+        .map(|(i, m)| (m.path.clone(), i))
+        .collect();
+    let of_program = |m: &SourceModule, spec: &str, item: &ast::Item| {
+        let target = m.imports.iter().find(|(s, _)| s == spec);
+        let target = target.and_then(|(_, path)| by_path.get(path));
+        let ast::ItemKind::Interface(d) = &item.kind else {
+            return false;
+        };
+        target
+            .and_then(|&t| find_interface(modules, &by_path, t, &d.name.name))
+            .is_some_and(|(t, _)| !modules[t].is_std)
+    };
+    (modules.iter().filter(|m| !m.is_std)).any(|m| {
+        m.ast.items.iter().any(|i| match &i.kind {
+            ast::ItemKind::Augment(a) => (a.module.as_ref())
+                .is_some_and(|(spec, _)| !a.items.iter().all(|i| of_program(m, spec, i))),
+            _ => false,
+        })
+    })
+}
+
 /// Does module `m` have an augmentation block, an interface declared twice or one that extends
 /// a record (`crate::record_interfaces`)?
 fn needs_rewrite(m: &SourceModule) -> bool {

@@ -126,6 +126,8 @@ impl FnLower<'_, '_> {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params[pre.len()..].iter().map(|p| p.mode).collect();
         let (ret, throws) = self.cx.call_sig(f);
+        // Its result is taken apart at once (apart_returns.rs).
+        let apart = self.apart_callee.take() == Some(def);
         let lent = self.frozen_shares_lent(args, &modes);
         let args = lent.as_deref().unwrap_or(args);
         // Frozen counted arguments and counted tables go to an instance that never counts them.
@@ -141,7 +143,7 @@ impl FnLower<'_, '_> {
         // A direct call: the callee runs in this function's mode (`Work::Checked`).
         let work = match (frozen, at) {
             (0, Some(at)) => Work::Tracked(def, targs.clone(), at),
-            (0, None) => Work::Fn(def, targs.clone()),
+            (0, None) => Work::direct(def, targs.clone(), apart),
             (mask, at) => {
                 let fns = self.known_fns_of(&modes, args, pre.len());
                 Work::Frozen(def, targs.clone(), mask, at, fns)
@@ -161,6 +163,7 @@ impl FnLower<'_, '_> {
             });
         let rty = self.cx.subst(ret, &targs);
         let plain = changes_captured && self.hand_result_ok(rty, args, &modes);
+        let own = matches!(work, Work::Apart(..));
         let mode = match plain {
             true => LkMode::Deferred,
             false => self.mode,
@@ -173,7 +176,11 @@ impl FnLower<'_, '_> {
             if self.cx.is_class(rty) && self.cx.proxiable(rty) {
                 if let Some(name) = self.accessor_name(def, args.len()) {
                     let ret = self.cx.subst(ret, &targs);
-                    return self.proxy_accessor_call((def, targs), args, (&name, ret));
+                    let v = self.proxy_accessor_call((def, targs), args, (&name, ret));
+                    return match apart.then(|| self.cx.apart_ty(ret)).flatten() {
+                        Some(to) => self.apart_made(v, ret, to),
+                        None => v,
+                    };
                 }
                 self.proxy_recv = Some((def, targs.clone()));
             }
@@ -217,7 +224,9 @@ impl FnLower<'_, '_> {
         self.kept_args = kept;
         self.args_to_caller = to_caller;
         self.frozen_args = outer;
-        let ret = self.cx.subst(ret, &targs);
+        let whole = self.cx.subst(ret, &targs);
+        let parts = apart.then(|| self.cx.apart_ty(whole)).flatten();
+        let ret = parts.filter(|_| own).unwrap_or(whole);
         let throws = throws.map(|e| self.cx.subst(e, &targs));
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
@@ -255,7 +264,10 @@ impl FnLower<'_, '_> {
             self.drop_glue(p, t);
             self.mode = mode;
         }
-        r
+        match parts.filter(|_| !own) {
+            Some(to) => self.apart_made(r, whole, to),
+            None => r,
+        }
     }
 
     /// Externs use the same mapping as Velt functions: aggregates by pointer (read-only borrow),

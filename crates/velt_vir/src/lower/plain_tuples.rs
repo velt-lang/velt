@@ -130,6 +130,48 @@ impl Body {
     }
 }
 
+/// Does `is` hold for each value `f` returns, of which there is one at least?
+pub(super) fn each_return(f: &hir::FnDef, is: &mut dyn FnMut(&hir::Expr) -> bool) -> bool {
+    let (mut some, mut all) = (false, true);
+    let mut see = |e: &hir::Expr| {
+        some = true;
+        all &= is(e);
+    };
+    returned(&f.body.block, &mut see);
+    walk_block_all(&f.body.block, &mut |e| {
+        if let E::Block(b) = &e.kind {
+            returned(b, &mut see);
+        }
+    });
+    f.body.block.value.iter().for_each(|v| see(v));
+    some && all
+}
+
+/// Calls `see` with the value of each `return` among the statements of `b` and of the blocks they
+/// hold.
+fn returned(b: &hir::Block, see: &mut dyn FnMut(&hir::Expr)) {
+    for s in &b.stmts {
+        match &s.kind {
+            S::Return(Some(e)) => see(e),
+            S::If { then, els, .. } => {
+                returned(then, see);
+                els.iter().for_each(|b| returned(b, see));
+            }
+            S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => returned(body, see),
+            S::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                returned(body, see);
+                catch.iter().for_each(|(_, b)| returned(b, see));
+                finally.iter().for_each(|b| returned(b, see));
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Cx<'_> {
     /// Is each tuple function `d` returns one it has just made? One that returns what a call of
     /// itself gives is taken not to be.
