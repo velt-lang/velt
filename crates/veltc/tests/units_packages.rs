@@ -1,0 +1,207 @@
+//! The packages of a program checked with std in one unit, before the program
+//! (`VELT_UNITS_PACKAGES=1`, velt_sema `units::at::packages`, #7066 part B): the program prints
+//! and reports what a whole-program build of it does, and the unit kept on disk serves an edit of
+//! the program and no edit of a package or of what the program changes in one.
+
+mod no_window;
+mod test_dir;
+
+use std::path::Path;
+
+const LIB: &str = r#"import { helper } from "./helper";
+
+export class Box {
+  n = 0;
+}
+
+declare const __NAME__: string;
+
+export function named(): string {
+  return __NAME__ + helper(1);
+}
+
+/** Counts in a variable of its own: the closure stays on the task that made it. */
+export function counter(): () => Promise<number> {
+  const box = new Box();
+  return async () => {
+    box.n += 1;
+    await sleep(1);
+    return box.n;
+  };
+}
+
+export interface Shape {
+  area(): number;
+  grow(by: number): void;
+}
+
+export function total(shapes: Shape[]): number {
+  let sum = 0;
+  for (const s of shapes) {
+    s.grow(1);
+    sum += s.area();
+  }
+  return sum;
+}
+"#;
+
+const APP: &str = r#"import { counter, named, Shape, total } from "lib";
+
+class Square implements Shape {
+  constructor(private side: number) {}
+  area(): number {
+    return this.side * this.side;
+  }
+  grow(by: number) {
+    this.side += by;
+  }
+}
+
+const count = counter();
+await count();
+console.log(named(), await count(), total([new Square(1), new Square(2)]));
+"#;
+
+/// A program `app` with the package `lib`, whose name constant is `name`.
+fn write(dir: &Path, name: &str, helper: &str, app: &str) {
+    let put = |path: &str, text: &str| {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let manifest = |rest: &str| {
+        format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ version: \"0.1.0\", {rest} }};\n")
+    };
+    put("lib/package.velt", &manifest("name: \"lib\""));
+    put("lib/src/lib.velt", LIB);
+    put(
+        "lib/src/helper.velt",
+        &format!("export function helper(n: number): number {{\n  return {helper};\n}}\n"),
+    );
+    put(
+        "app/package.velt",
+        &manifest(&format!(
+            "name: \"app\", define: {{ __NAME__: '\"{name}\"' }}, dependencies: {{ lib: {{ path: \"../lib\" }} }}"
+        )),
+    );
+    put("app/main.velt", app);
+}
+
+struct Ran {
+    out: String,
+    /// What it says besides the `velt-units:` lines.
+    err: String,
+    loaded: bool,
+    ok: bool,
+    said: String,
+}
+
+/// `velt run` of the program, whole or with its packages in std's unit.
+fn run(dir: &Path, by_units: bool) -> Ran {
+    let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    cmd.args(["run", "main.velt"])
+        .current_dir(dir.join("app"))
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env_remove("VELT_UNITS")
+        .env_remove("VELT_UNITS_DECODE_TRACE")
+        // A write to the finished unit fails the build instead of being counted.
+        .env("VELT_UNITS_FREEZE", "panic");
+    if by_units {
+        cmd.env("VELT_UNITS", "2")
+            .env("VELT_UNITS_PACKAGES", "1")
+            .env("VELT_UNITS_DISK", dir.join("units"))
+            .env("VELT_UNITS_MAKE", "1");
+    }
+    let out = cmd.output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let err = said.lines().filter(|l| !l.starts_with("velt-units:"));
+    Ran {
+        out: String::from_utf8_lossy(&out.stdout).into_owned(),
+        err: err.collect::<Vec<_>>().join("\n"),
+        loaded: said.contains("std's unit loaded from disk"),
+        ok: out.status.success(),
+        said,
+    }
+}
+
+/// Runs the program both ways: the same output and errors. Gives the run by units.
+fn same(dir: &Path) -> Ran {
+    let whole = run(dir, false);
+    let units = run(dir, true);
+    assert_eq!(
+        (whole.out, whole.err, whole.ok),
+        (units.out.clone(), units.err.clone(), units.ok),
+        "by units:\n{}",
+        units.said
+    );
+    assert!(
+        !units.said.contains("built whole-program"),
+        "{}",
+        units.said
+    );
+    units
+}
+
+#[test]
+fn the_unit_with_the_packages_serves_edits_of_the_program_alone() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(dir, "a", "n + 1", APP);
+    let first = same(dir);
+    assert!(first.ok && !first.loaded, "{}", first.said);
+    assert_eq!(first.out, "a2 2 13\n");
+
+    // The program's edit: the unit serves it.
+    write(
+        dir,
+        "a",
+        "n + 1",
+        &APP.replace("new Square(2)", "new Square(3)"),
+    );
+    let edited = same(dir);
+    assert!(edited.loaded, "{}", edited.said);
+    assert_eq!(edited.out, "a2 2 20\n");
+
+    // An edit of the package, and one of the constant the program defines in it.
+    write(dir, "a", "n + 2", APP);
+    let package = same(dir);
+    assert!(!package.loaded, "{}", package.said);
+    assert_eq!(package.out, "a3 2 13\n");
+    write(dir, "b", "n + 2", APP);
+    let defined = same(dir);
+    assert!(!defined.loaded, "{}", defined.said);
+    assert_eq!(defined.out, "b3 2 13\n");
+}
+
+/// The program hands a closure the package made to another task: the error is the one of a
+/// whole-program check, with its place in the package.
+#[test]
+fn a_package_s_closure_that_leaves_its_task_is_refused_by_units_too() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let app = "import { counter } from \"lib\";\n\nconst count = counter();\nconst task = spawn(count());\nconsole.log(await count(), await task);\n";
+    write(dir, "a", "n", app);
+    let refused = same(dir);
+    assert!(!refused.ok, "{}", refused.out);
+    let message = "this async closure modifies captured `box`, so it must stay on the task";
+    assert!(refused.err.contains(message), "{}", refused.err);
+    // From the unit on disk too.
+    let again = same(dir);
+    assert!(
+        again.loaded && again.err.contains(message),
+        "{}",
+        again.said
+    );
+}
+
+/// A program in the package's own directory names its files by their paths, so the package imports
+/// a module of the program: std's unit is std's alone then.
+#[test]
+fn a_program_that_names_a_package_s_file_by_its_path_is_checked_with_std_s_unit_alone() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let app = "import { helper } from \"../lib/src/helper\";\nimport { named } from \"lib\";\n\nconsole.log(named(), helper(4));\n";
+    write(dir, "a", "n * 2", app);
+    let first = same(dir);
+    assert_eq!(first.out, "a2 8\n", "{}", first.said);
+}

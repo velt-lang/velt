@@ -40,8 +40,10 @@ fn packages_key(modules: &[SourceModule]) -> Option<u128> {
     if !super::at::packages() {
         return None;
     }
-    let mut packages: Vec<&SourceModule> = (modules.iter())
-        .filter(|m| !m.is_std && super::at::in_first(m))
+    let first = super::at::first_unit(modules);
+    let mut packages: Vec<&SourceModule> = (modules.iter().zip(first))
+        .filter(|(m, first)| *first && !m.is_std)
+        .map(|(m, _)| m)
         .collect();
     if packages.is_empty() {
         return None;

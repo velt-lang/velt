@@ -57,6 +57,9 @@ pub(crate) struct Ctx<'m> {
     /// Where the unit being checked starts (`crate::units`): the passes after the bodies take
     /// their functions from here ([`Ctx::unit_fns`]). 0 in a whole-program check.
     pub unit_base: u32,
+    /// Where the program's modules start in the app's stage of a check by units
+    /// ([`Ctx::in_first_unit`]).
+    pub app_modules: usize,
     /// In a check of both units in one context (`VELT_UNITS=1`), where std's definitions end
     /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
     /// program to start there (`body::lazy_std::walk_base`). 0 before, and in every other check.
