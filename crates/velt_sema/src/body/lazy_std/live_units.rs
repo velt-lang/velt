@@ -343,14 +343,14 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         .map(|d| d.0 as usize)
         .collect();
     std_defs.sort_unstable();
-    cx.units_walked_defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
+    cx.units_walk.defs = Some(((sizes.0, sizes.1, set.len()), std_defs));
     cx.lazy.units_live_memo = Some((sizes.0, sizes.1, set.clone()));
     set
 }
 
 /// The next [`units_live_set`] walks from the roots: a body the last one read changed.
 pub(crate) fn forget_walk(cx: &mut Ctx) {
-    cx.units_walked = None;
+    cx.units_walk.state = None;
     cx.lazy.units_live_memo = None;
 }
 
@@ -442,7 +442,7 @@ pub(super) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
             return f(cx);
         }
         units_live_set(cx);
-        let Some(mut walked) = cx.units_walked.as_ref().map(|w| w.lazy.clone()) else {
+        let Some(mut walked) = cx.units_walk.state.as_ref().map(|w| w.lazy.clone()) else {
             return f(cx);
         };
         // What the walk reached, for `f` to ask ([`walks`]).
@@ -459,7 +459,19 @@ fn program_base(cx: &Ctx) -> u32 {
     walk_base(cx).unwrap_or(cx.unit_base)
 }
 
-/// The state a units walk ended in, which the next one goes on from (`Ctx::units_walked`).
+/// The last units walk ([`units_live_set`], `Ctx::units_walk`).
+#[derive(Clone, Default)]
+pub(crate) struct UnitsWalk {
+    /// Its state: the next walk goes on from it over the definitions added since, instead of
+    /// walking again from the roots.
+    pub(in crate::body::lazy_std) state: Option<UnitsWalked>,
+    /// The std definitions of its set (`Lazy::units_live_memo`), in order, with that memo's sizes
+    /// and set length: the passes over every definition that ask `lazy_std::walked` read this list
+    /// instead of asking the set of each definition.
+    pub(in crate::body::lazy_std) defs: Option<((usize, usize, usize), Vec<usize>)>,
+}
+
+/// The state a units walk ended in, which the next one goes on from.
 #[derive(Clone)]
 pub(crate) struct UnitsWalked {
     /// Lazy std's state at the walk's end.
@@ -472,7 +484,7 @@ pub(crate) struct UnitsWalked {
 /// from where the last one ended ([`walk_units_more`]).
 fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
     let saved = cx.lazy.clone();
-    let mut set = match cx.units_walked.take() {
+    let mut set = match cx.units_walk.state.take() {
         Some(w) => {
             cx.lazy = *w.lazy;
             let more = walk_units_more(cx, w.seen);
@@ -487,7 +499,7 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         }
         None => walk_units_program(cx, None),
     };
-    cx.units_walked = Some(UnitsWalked {
+    cx.units_walk.state = Some(UnitsWalked {
         lazy: Box::new(cx.lazy.clone()),
         seen: cx.info.len(),
     });

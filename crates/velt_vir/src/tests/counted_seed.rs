@@ -699,3 +699,34 @@ fn a_class_that_was_cycle_capable_stays_so() {
         "{now}"
     );
 }
+
+/// The classes and implementation tables the trace glue of a cycle's objects dispatches on are
+/// carried too: the next version of a program with the cycle collector takes one pass.
+#[test]
+fn a_seed_carries_the_tables_the_trace_glue_dispatches_on() {
+    let src = "interface Part { size(): number; }
+class Leaf implements Part { owner: Tree | null = null; size(): number { return 1; } }
+class Wide extends Leaf { more: Tree[] = []; override size(): number { return 2; } }
+class Tree { parts: Part[] = []; }
+function main() {
+  const t = new Tree();
+  const leaf = new Leaf();
+  const wide: Leaf = new Wide();
+  leaf.owner = t;
+  wide.owner = t;
+  t.parts.push(leaf);
+  t.parts.push(wide);
+  console.log(t.parts[0].size() + t.parts[1].size());
+}
+";
+    let (cold, seed, _) = lower(src, None);
+    assert!(seed.names("adt Tree"), "its objects are counted");
+    let (warm, again, passes) = lower(src, Some(&seed));
+    assert_eq!((passes, &again), (1, &seed));
+    assert!(warm == cold, "the same program with and without the seed");
+    let edited = src.replace("return 2;", "return 3;");
+    let (cold, _, _) = lower(&edited, None);
+    let (warm, _, passes) = lower(&edited, Some(&seed));
+    assert_eq!(passes, 1, "an edit of code");
+    assert!(warm == cold, "the edited program with and without the seed");
+}
