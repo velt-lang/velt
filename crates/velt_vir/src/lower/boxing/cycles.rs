@@ -70,6 +70,9 @@ pub(in crate::lower) struct CycleCapable {
     /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
     /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
     pub(in crate::lower) any_walked: bool,
+    /// Those of `walked`, and whether `any_walked`, only as the version before had them (seed.rs):
+    /// its objects are on the collector's lists, and only code that knows takes them off.
+    pub(in crate::lower) seeded: (FxHashSet<DefId>, bool),
     /// Dropping an object of one of `walked` may run code of the program (`Cx::drops_dispose`): so
     /// may a collection, whichever objects it is about.
     pub(in crate::lower) runs_code: bool,
@@ -284,16 +287,7 @@ impl Cx<'_> {
                 Node::Dynamics => out.dynamics = true,
             }
         }
-        (out.walked, out.any_walked) = self.walked_roots(&g, &out.roots);
-        out.runs_code = g.nodes.iter().any(|n| match n {
-            Node::Ty(t) => match self.kind(*t) {
-                TyKind::Adt(d, _) if self.is_class(*t) => {
-                    out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
-                }
-                _ => false,
-            },
-            _ => false,
-        });
+        self.close_walked(&g, &mut out);
         self.unreduced.truncate(mark);
         let disposed = self.disposed_parts(&g, &out.walked, &edges);
         (out, witnesses, disposed)
