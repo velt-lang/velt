@@ -430,6 +430,7 @@ impl FnLower<'_, '_> {
         // has no view (`add_proxiable`): it is filled from the function.
         let viewless = value || function || self.cx.is_function_object(ty);
         !((self.cx.hir.dyn_members().is_none() && !direct)
+            || self.cx.uncopied(ty)
             || (self.cx.boxing.proxies_anywhere.get() && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)
@@ -475,7 +476,7 @@ impl FnLower<'_, '_> {
         let o = Operand::Copy(Place::local(obj));
         let vt = self.obj_vtable(o.clone(), src);
         let entry = self.dispatch(vt, i128::from(slot));
-        let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, false));
+        let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, None));
         self.any_box_result(v, &r, out);
     }
 

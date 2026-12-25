@@ -420,8 +420,12 @@ export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
   }
 }
 
-/** After a write of element `i` of a view: that element written back to the original. */
-export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize) {
+/**
+ * After a write of element `i` of a view: that element written back to the original. One given a
+ * value (`stored`, or a string, a number, `null`, which can't be written into) goes back also when
+ * the original has the same, since a proxy's `set` trap sees that too (#6772).
+ */
+export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize, stored: bool) {
   const t = v.target;
   const seen = v.seen;
   if (i >= seen.length) {
@@ -429,29 +433,30 @@ export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize) {
   }
   const k = i as number;
   const now: any = seen[i];
-  // The element was just written, and goes back unless it is the original's own (as
-  // `Object.is` tells it, so the other zero goes back, #3248). A plain one (a number) is
-  // compared only when it is a zero, with the original's zero as the mirror holds it: an
-  // integer view's `0` over an original `-0` is that `-0` read and written back (`v[0] = v[0]`,
-  // a swap). One that owns something is compared with `===` first (`v[i].x = 1` writes into the
-  // element, not over it).
-  if (k < (t.length as number)) {
-    if (needsDrop(seen[i])) {
-      const was: any = t[k];
-      if (was === now && (typeof now !== "number" || Object.is(was, now))) {
+  if (needsDrop(seen[i])) {
+    // `v[i].x = 1` writes into the element, not over it: the original's own object stays.
+    if (!stored && isReference(now) && k < (t.length as number) && t[k] === now) {
+      return;
+    }
+  } else if (typeof now === "number" && (now as number) === 0 && k < (t.length as number)) {
+    // An integer view's `0` over an original `-0` is that `-0` read and written back (`v[0] =
+    // v[0]`, a swap): the original's zero goes back when the mirror holds it as `now` (#3248).
+    const was: any = t[k];
+    if (was === 0) {
+      const held: any = was as T;
+      if (Object.is(now, held)) {
+        t[k] = was;
         return;
-      }
-    } else if (typeof now === "number" && (now as number) === 0) {
-      const was: any = t[k];
-      if (was === 0) {
-        const held: any = was as T;
-        if (Object.is(now, held)) {
-          return;
-        }
       }
     }
   }
   t[k] = now;
+}
+
+/** Is `x` something that can be written into (an object, an array, a function)? */
+function isReference(x: any): bool {
+  const kind = typeof x;
+  return (kind === "object" && x !== null) || kind === "function";
 }
 
 /**

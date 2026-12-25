@@ -265,14 +265,17 @@ fn makes_proxy(words: &Words, module: &ast::Module) -> bool {
 
 /// Whether module `module` (its source's `words`) needs global `name` for code the compiler
 /// writes, whatever the module binds itself: `JSON` for a `console.log("%j", x)`, whose `%j`
-/// sema writes through std's `jsonText` ([`console_json`]), and `BigInt` for the type `bigint`
-/// ([`bigint_type`]).
+/// sema writes through std's `jsonText` ([`console_json`]), `BigInt` for the type `bigint`
+/// ([`bigint_type`]), and `AggregateError` for a read of `Promise.any`, which rejects with one.
 pub(super) fn compiler_needs_global(words: &Words, module: &ast::Module, name: &str) -> bool {
     (name == "JSON"
         && words.has("console")
         && words.src.contains("%j")
         && console_json::has_console_json(module))
         || (name == "BigInt" && words.has("bigint") && bigint_type::names_bigint(module))
+        || (name == "AggregateError"
+            && words.has("Promise")
+            && mentions_word(words, module, ".any"))
 }
 
 /// Whether module `module` (its source's `words`), which binds the names `own` itself, needs a

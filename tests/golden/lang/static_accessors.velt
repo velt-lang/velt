@@ -1,0 +1,125 @@
+// `static get x()` and `static set x(v)` (#1579).
+class Counter {
+  static #n = 0;
+  static log: string[] = [];
+
+  static get value() {
+    return Counter.#n;
+  }
+
+  static set value(v) {
+    Counter.log.push(`set ${v}`);
+    Counter.#n = v;
+  }
+
+  // An instance's accessor and field of the name are others.
+  get value(): string {
+    return "instance";
+  }
+
+  static get doubled(): number {
+    return this.value * 2;
+  }
+
+  static get add(): (n: number) => number {
+    return (n) => n + this.value;
+  }
+
+  static bump(): number {
+    this.value += 5;
+    this.value++;
+    return this.value;
+  }
+}
+
+Counter.value = 3;
+Counter.value += 2;
+Counter.value++;
+console.log(Counter.value, Counter.doubled, Counter.add(1), new Counter().value);
+console.log(Counter.bump(), Counter.value++, ++Counter.value, (Counter.value = 40), Counter.value);
+console.log(Counter.log.join());
+const before = Counter.value--;
+console.log(before, Counter.value, `${Counter.value}`, [Counter.value, Counter.doubled]);
+
+// Inherited, overridden and with `super`.
+class Base {
+  static store: string | null = null;
+
+  static get label(): string | null {
+    return this.store;
+  }
+
+  static set label(s: string | null) {
+    Base.store = s;
+  }
+
+  static get kind(): string {
+    return "base";
+  }
+}
+
+class Derived extends Base {
+  static override get kind(): string {
+    return `${super.kind}/derived`;
+  }
+
+  static read(): string {
+    const f = () => super.kind;
+    return f() + "+" + this.kind;
+  }
+}
+
+Derived.label = "x";
+const kept = (Base.label = "abc");
+console.log(
+  Derived.label,
+  Base.label?.length,
+  kept.length,
+  Derived.kind,
+  Base.kind,
+  Derived.read(),
+);
+Derived.label = null;
+console.log(Base.label ?? "none");
+
+// Made once, a private one, and one that throws.
+class Config {
+  static #made: Config | undefined = undefined;
+  static made = 0;
+
+  private constructor(readonly name: string) {}
+
+  static get default(): Config {
+    const made = this.#made ?? new Config("default");
+    if (this.#made === undefined) {
+      Config.made++;
+      this.#made = made;
+    }
+    return made;
+  }
+
+  static get broken(): number {
+    throw new RangeError("broken");
+  }
+
+  static set limit(n: number) {
+    if (n < 0) {
+      throw new RangeError(`limit ${n}`);
+    }
+    Config.made += n;
+  }
+}
+
+console.log(Config.default === Config.default, Config.default.name, Config.made);
+try {
+  console.log(Config.broken);
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  Config.limit = -1;
+} catch (e) {
+  console.log((e as Error).message);
+}
+Config.limit = 10;
+console.log(Config.made);

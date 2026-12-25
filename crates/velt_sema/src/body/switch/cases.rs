@@ -13,7 +13,7 @@ use crate::body::narrow::literal_of;
 use crate::body::places::is_place;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::Item;
-use crate::hir::{self, DefId, LitValue, LocalId, PatKind as P, TyId, TyKind};
+use crate::hir::{self, DefId, LitValue, LocalId, Nothing, PatKind as P, TyId, TyKind};
 use crate::literals::display_lit;
 
 /// How cases select values of the scrutinee.
@@ -38,6 +38,8 @@ pub(super) struct Slot {
     pub variant: Option<u32>,
     /// The member's type (`None` for `null`).
     pub member: Option<TyId>,
+    /// Without a `member`, the nothing it is.
+    pub nothing: Option<Nothing>,
     /// How a missing case for this slot is shown (`"rect"`, `Dir.Up`, `null`).
     pub name: String,
 }
@@ -162,6 +164,15 @@ impl FnCx<'_, '_> {
                     let tag = self.typeof_value(expr, disc.span);
                     return self.value_scrut(tag, None, what, pre);
                 }
+                if let Some((x, ty)) = self.switched_element(expr) {
+                    let mut s = self.scrut(x, ScrutKind::TypeOf, None, what, pre);
+                    for slot in s.slots.iter_mut().filter(|x| x.member.is_some()) {
+                        slot.member = Some(ty);
+                        slot.name = format!("\"{}\"", self.cx.typeof_tag(ty));
+                    }
+                    return s;
+                }
+                self.asks_for_element(expr);
                 let null = self.may_be_cast_null(expr);
                 if null {
                     self.null_place(expr);
@@ -392,6 +403,7 @@ impl FnCx<'_, '_> {
                         ),
                         variant: Some(i as u32),
                         member: None,
+                        nothing: None,
                         name,
                     })
                     .collect();
@@ -409,9 +421,9 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         let mut partial = false;
         for (k, (pat, member)) in self.member_patterns(s.ty, s.span).into_iter().enumerate() {
-            let nothings = self.nothing_arms(s.ty).len();
+            let nothings = self.nothing_arms(s.ty);
             let variant = match (member, is_union) {
-                (Some(_), true) => Some((k - nothings) as u32),
+                (Some(_), true) => Some((k - nothings.len()) as u32),
                 _ => None,
             };
             // `null | undefined` alone has no value besides its nothings.
@@ -423,8 +435,9 @@ impl FnCx<'_, '_> {
                 partial = true;
                 continue;
             }
+            let nothing = member.is_none().then(|| nothings.get(k).copied()).flatten();
             let name = match (kind, member, variant) {
-                (ScrutKind::TypeOf, None, _) => "\"object\"".to_string(),
+                (ScrutKind::TypeOf, None, _) => format!("\"{}\"", nothing_tag(nothing)),
                 (_, None, _) => "null".to_string(),
                 (ScrutKind::Discriminant(vals), _, Some(v)) => display_lit(&vals[v as usize]),
                 (ScrutKind::TypeOf, Some(m), _) => format!("\"{}\"", self.cx.typeof_tag(m)),
@@ -437,6 +450,7 @@ impl FnCx<'_, '_> {
                 pat,
                 variant,
                 member,
+                nothing,
                 name,
             });
         }
@@ -449,6 +463,7 @@ impl FnCx<'_, '_> {
             hir::ExprKind::Local(l, _) => self.allowed_members(*l),
             hir::ExprKind::Global(d) => self.live_global_members(*d),
             hir::ExprKind::UnwrapSome(base, _) => self.narrowed_live(base),
+            hir::ExprKind::Downcast(base) if base.ty == s.ty => self.narrowed_live(base),
             _ => None,
         }
     }
@@ -499,6 +514,14 @@ impl FnCx<'_, '_> {
             }
             _ => false,
         }
+    }
+}
+
+/// `typeof` of a slot's nothing: `typeof null` is `"object"`.
+pub(super) fn nothing_tag(nothing: Option<Nothing>) -> &'static str {
+    match nothing {
+        Some(Nothing::Undefined) => "undefined",
+        _ => "object",
     }
 }
 

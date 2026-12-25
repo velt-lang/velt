@@ -40,7 +40,12 @@ impl FnLower<'_, '_> {
     /// The `TypeError` of a narrowed read of `inner` that found `what` (`null`, `a value of
     /// another type`) instead (`panic_text` adds where it happened).
     pub(super) fn narrowed_read_error(&mut self, inner: &hir::Expr, what: &str) -> String {
+        let awaited = matches!(&inner.kind, E::Downcast(x) if matches!(x.kind, E::Local(..)));
         match self.narrowed_path_name(inner) {
+            // `const r = await this.q` of a `q` cleared after its test.
+            Some(name) if awaited => {
+                format!("TypeError: `{name}` was copied from a checked value, but it is {what}")
+            }
             Some(path) => {
                 format!(
                     "TypeError: `{path}` was checked, but it was set to {what} before this read"

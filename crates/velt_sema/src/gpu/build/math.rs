@@ -6,7 +6,7 @@
 //! the compiler, a hook (`min`, `sin`, `exp`, …), or the `number` function converted back:
 //! `Math.atan(x as number) as f32`, where no `f64` need be.
 
-use velt_common::{std_hook, std_item, Span};
+use velt_common::{std_hook, Span};
 
 use super::sign::Sign;
 use super::{Builder, Reported, Val, R};
@@ -35,7 +35,7 @@ const SAME: &[(&str, Builtin)] = &[
     ("tanh", Builtin::Tanh),
 ];
 
-fn float(x: f32) -> Expr {
+pub(super) fn float(x: f32) -> Expr {
     Expr::Lit(Lit::F32(x))
 }
 
@@ -247,11 +247,6 @@ impl Builder<'_, '_> {
     /// The hooks of `Math`'s functions of `f32`s: `None` when `d` is none of them.
     pub(super) fn math_hook(&mut self, d: DefId, args: &[hir::Expr], span: Span) -> Option<R<Val>> {
         let f = match self.cx.try_fn(d).map(|f| f.name.as_str()) {
-            Some(std_item!(gpu_fract, "fract")) => Builtin::Fract,
-            Some(std_item!(gpu_pow, "pow")) => return Some(self.own_pow(args, span)),
-            Some(std_item!(gpu_blend, "clamp")) => return Some(self.clamp(args, span)),
-            Some(std_item!(gpu_blend, "mix")) => Builtin::Mix,
-            Some(std_item!(gpu_blend, "smoothstep")) => return Some(self.smoothstep(args, span)),
             Some(std_hook!(math_min_f32)) => Builtin::Min,
             Some(std_hook!(math_max_f32)) => Builtin::Max,
             Some(std_hook!(math_sign_f32)) => Builtin::Sign,
@@ -275,7 +270,7 @@ impl Builder<'_, '_> {
     }
 
     /// `pow(x, y)` of velt/gpu: the card's own, for an `x` that isn't below 0.
-    fn own_pow(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
+    pub(super) fn own_pow(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
         let vals = self.values(args.iter())?;
         if matches!(vals.first().and_then(|x| x.known), Some(Lit::F32(x)) if x < 0.0) {
             return Err(
@@ -294,7 +289,7 @@ impl Builder<'_, '_> {
     }
 
     /// `clamp(x, low, high)` of numbers.
-    fn clamp(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
+    pub(super) fn clamp(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
         let vals = self.values(args.iter())?;
         let [x, low, high] = <[Val; 3]>::try_from(vals).map_err(|_| Reported)?;
         if self.crossed(&low, &high, 1) {
@@ -321,20 +316,22 @@ impl Builder<'_, '_> {
     }
 
     /// `smoothstep(low, high, x)`, which there is nothing for the same `low` and `high`.
-    fn smoothstep(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
+    pub(super) fn smoothstep(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
         let vals = self.values(args.iter())?;
         if let [low, high, _] = &vals[..] {
             if low.known.is_some() && low.known == high.known {
-                return Err(self.refuse_with(
-                    "calls `smoothstep` with a `low` that is its `high`",
-                    span,
-                    |d| {
-                        d.with_note("it rises between the two: for a jump write `x < edge ? 0 : 1`")
-                    },
-                ));
+                return Err(self.no_step(span));
             }
         }
         self.builtin(Builtin::Smoothstep, vals, span)
+    }
+
+    /// WGSL has no `smoothstep` for the same two constants.
+    pub(super) fn no_step(&mut self, span: Span) -> Reported {
+        let does = "calls `smoothstep` with a `low` that is its `high`";
+        self.refuse_with(does, span, |d| {
+            d.with_note("it rises between the two: for a jump write `x < edge ? 0 : 1`")
+        })
     }
 
     /// The operations of the compiler on an `f32`.

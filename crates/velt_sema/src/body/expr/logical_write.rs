@@ -132,7 +132,8 @@ impl FnCx<'_, '_> {
     /// only that will do, as after a cast (`cast_narrowed`). Something else may replace the object
     /// meanwhile, and a read that takes any value (`const z = x.a.b`) gives what is there then.
     pub(super) fn narrow_written(&mut self, target: &ast::Expr, facts: &[Fact]) {
-        if !facts.iter().any(|f| matches!(f, Fact::NonNull(_))) {
+        let not_null = facts.iter().any(|f| matches!(f, Fact::NonNull(_)));
+        if !not_null || !self.held_in_fields(target) {
             return;
         }
         if let Some(l) = self.field_token(target) {

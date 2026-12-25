@@ -65,7 +65,8 @@ pub(crate) fn check(
     let root_path = (modules.get(root)).map(|m| vpm::relpath::absolute(&sess.sm.get(m.file).path));
     let offer_key = (declares.then_some(root_path).flatten()).and_then(|p| {
         let whole_package = more.0.as_ref().is_some_and(|m| m.whole_package());
-        cache::offer_key(&p, opts.require_main, opts.eager_std, whole_package)
+        let (main, std) = (opts.require_main, opts.eager_std);
+        cache::offer_key(&p, main, std, whole_package, opts.check_only)
     });
     if let Some(offer) = offer_key.as_ref().and_then(cache::load_offer) {
         let mark = sess.diagnostics.len();

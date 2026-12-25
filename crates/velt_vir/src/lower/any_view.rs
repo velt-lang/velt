@@ -57,6 +57,13 @@ impl super::Cx<'_> {
             .collect()
     }
 
+    /// Is no object of another type copied to `ty` (`ObjectViews::uncopied`)?
+    pub(super) fn uncopied(&mut self, ty: TyId) -> bool {
+        let hir = self.hir;
+        let ty = self.canon(ty);
+        (hir.object_views().uncopied.iter()).any(|&t| self.canon(t) == ty)
+    }
+
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
     pub(super) fn view_site(&self, span: Span) -> bool {
@@ -672,7 +679,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `Proxy[PROXY_IS_VIEW]()` of the (untagged, borrowed) `Proxy` object at `obj`.
-    fn proxy_is_view(&mut self, pd: DefId, obj: &Place) -> Operand {
+    pub(super) fn proxy_is_view(&mut self, pd: DefId, obj: &Place) -> Operand {
         let m = self.class_method(pd, velt_common::std_key!(proxy_is_view));
         let f = self.cx.func_for_direct(m, vec![], self.mode);
         let b = self.temp(Ty::Bool);
@@ -682,7 +689,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `Proxy[PROXY_TARGET]()` of the (untagged, borrowed) `Proxy` object at `obj`: an owned `any`.
-    fn proxy_view_target(&mut self, pd: DefId, obj: &Place) -> Place {
+    pub(super) fn proxy_view_target(&mut self, pd: DefId, obj: &Place) -> Place {
         let m = self.class_method(pd, velt_common::std_key!(proxy_target));
         let f = self.cx.func_for_direct(m, vec![], self.mode);
         let any = self.cx.any_ty();

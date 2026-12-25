@@ -285,6 +285,13 @@ impl FnLower<'_, '_> {
             return;
         }
         let recv = self.rvalue_temp(Ty::Ptr, Rvalue::Use(recv.clone()));
+        // A method only std can name (a loop's `[MAP_ADVANCE](c)`): no property a trap answers
+        // for, so none is asked. As a value its parameters would be converted (any_glue.rs
+        // `any_get_body`).
+        if (cands.first()).is_some_and(|(m, _)| self.cx.std_only_method(name, *m)) {
+            let nothing = |lw: &mut Self, u| lw.view_call_error(&u, name, false);
+            return self.proxy_split(&recv, nothing, |_| {});
+        }
         let entry = entry.map(|e| self.rvalue_temp(Ty::Ptr, Rvalue::Use(e.clone())));
         self.proxy_split(
             &recv,

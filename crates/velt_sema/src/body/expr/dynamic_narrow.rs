@@ -9,6 +9,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::downcast::Instance;
 use super::setters::synth;
 use crate::any::Dynamic;
 use crate::body::narrow::Fact;
@@ -192,6 +193,24 @@ impl FnCx<'_, '_> {
         typed(self, u).then(|| (vec![Fact::Class(token, target)], vec![]))
     }
 
+    /// Facts of `x.f instanceof C` on a field path of type `unknown` or `object`: it reads as a
+    /// `C` where the test holds, checked again at each read (`FnCx::narrowed_field`). An `any`
+    /// reads its members as it is.
+    pub(crate) fn dynamic_instance_field(
+        &mut self,
+        e: &ast::Expr,
+        class: hir::DefId,
+    ) -> Option<(Vec<Fact>, Vec<Fact>)> {
+        let (token, _, u, _) = self.field_with_members(e)?;
+        if self.cx.dynamic(u).is_none_or(|d| d == Dynamic::Any) {
+            return None;
+        }
+        match self.instance_kind(u, class) {
+            Ok(Instance::Maybe(target)) => Some((vec![Fact::Class(token, target)], vec![])),
+            _ => None,
+        }
+    }
+
     /// The type an `any` / `unknown` value `t` narrows to by `instanceof` of the generic class
     /// `class`: `any` (TypeScript's `C<any>`), since the type arguments of the instance held are
     /// known only at run time.
@@ -264,6 +283,39 @@ impl FnCx<'_, '_> {
             "function" => self.cx.ty.intern(hir::TyKind::Dyn(defs.function, vec![])),
             _ => return None,
         })
+    }
+
+    /// The read `e` of an `unknown` a guard's `x is T` narrowed, converted as `x as T` is: an
+    /// object with more keys than `T` stays the one object, and what a generator or a function
+    /// throws, which `T` can't say, reaches a `catch` (#6754).
+    pub(super) fn guarded_as_cast(&mut self, e: hir::Expr, target: TyId) -> hir::Expr {
+        // A function of the very type is read where it is, and only another is shared
+        // (`exact_or_forwarding`).
+        let value = match self.cx.ty.kind(target) {
+            hir::TyKind::FnPtr { .. } => e,
+            _ => self.share_if_place(e),
+        };
+        let h = self.cast_dynamic(value, target);
+        self.note_view_cast(&h);
+        h
+    }
+
+    /// Is a value of type `t` more than a primitive or an instance of a class: a function, an
+    /// object, a record, an interface, an array, a generator or a union with one?
+    pub(crate) fn converts_as_cast(&mut self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            // In a `try`, one of other parameter types is refused where it is read, for the `catch`
+            // to take the `TypeError`, which the closure calling it would not give it.
+            hir::TyKind::FnPtr { .. } => return self.f.catch_depth == 0,
+            hir::TyKind::Array(_) | hir::TyKind::Tuple(_) => return true,
+            hir::TyKind::Adt(..) if self.cx.is_object_type(t) => return true,
+            hir::TyKind::Adt(..) if self.record_args(t).is_some() => return true,
+            // An interface with methods, which an object literal may be too.
+            hir::TyKind::Dyn(..) if self.cx.dynamic(t).is_none() => return true,
+            _ => {}
+        }
+        !self.cx.generators_in(t).is_empty()
+            || self.cx.union_members(t).is_some() && !self.is_value_type(t)
     }
 
     /// Is `t` a string, number, boolean or literal type, or a union of those?
@@ -429,7 +481,11 @@ impl FnCx<'_, '_> {
             Ok(h) | Err(h) => h,
         };
         match self.dynamic_get(boxed, &prop.name, want, span) {
-            Ok(read) => Some(self.cast_dynamic(read, fty)),
+            Ok(read) => {
+                let h = self.cast_dynamic(read, fty);
+                self.note_view_cast(&h);
+                Some(h)
+            }
             Err(_) => Some(self.error_expr(span)),
         }
     }

@@ -553,7 +553,9 @@ impl FnCx<'_, '_> {
             stmts.push(stmt(hir::StmtKind::Expr(a), span));
             v
         };
+        let facts = self.facts_about(&t);
         self.pop_scope();
+        self.narrow_written(target, &facts);
         let ty = if value.ty == unit { unit } else { value.ty };
         Some(self.mk(H::Block(block(stmts, Some(value), span)), ty, span))
     }

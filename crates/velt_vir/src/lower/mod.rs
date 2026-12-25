@@ -63,6 +63,7 @@ mod any_own;
 mod any_promise_cast;
 mod any_proxy;
 mod any_ready;
+mod any_receiver;
 mod any_record;
 mod any_record_misfit;
 mod any_reflect;
@@ -142,6 +143,7 @@ mod closure_assigns;
 mod code_cache;
 mod console;
 mod console_format;
+mod copied_args;
 mod cpu_checks;
 mod ctor_init;
 mod ctor_writes;
@@ -153,6 +155,7 @@ mod deferred_versions;
 mod dispatch;
 mod disposes;
 mod drops;
+mod drops_dispose;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
@@ -171,7 +174,9 @@ mod keep_pretest;
 mod known_branch;
 mod known_calls;
 mod lent_read;
+mod lent_text;
 mod lent_variant;
+mod local_info;
 mod loop_cells;
 mod loop_element;
 mod loose;
@@ -183,6 +188,7 @@ mod never_operand;
 mod never_receiver;
 mod ptr_memory;
 mod raw_memory;
+mod scan_intrinsics;
 mod sched;
 mod scope_stores;
 mod slot;
@@ -242,8 +248,10 @@ mod ops;
 mod option_text;
 mod param_any;
 mod param_attrs;
+mod part_copies;
 mod pattern;
 mod place;
+mod plain_tuples;
 mod primitive_guard;
 mod program;
 mod promise_payloads;
@@ -251,6 +259,7 @@ mod proxy_apply;
 mod proxy_array;
 mod proxy_call;
 mod proxy_close;
+mod proxy_getter;
 mod proxy_member_call;
 mod proxy_method;
 mod proxy_routed;
@@ -286,6 +295,8 @@ mod set_identity;
 mod shape;
 mod share;
 mod simd;
+mod spawn_args;
+mod spawn_reach;
 mod spread_object;
 mod spread_source;
 mod spread_update;
@@ -441,6 +452,8 @@ struct FnLower<'c, 'h> {
     changed: Option<FxHashSet<LocalId>>,
     /// What the scopes of the variables that read a field write (scope_stores.rs), once asked.
     scope_stores: Option<scope_stores::ScopeStores>,
+    /// What names bound by reference refer to (lent_text.rs).
+    refers: FxHashMap<hir::LocalId, lent_text::Refers>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
     /// (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
@@ -455,9 +468,9 @@ struct FnLower<'c, 'h> {
     /// drops have run a dispose (`array/clear.rs`).
     outlives_drops: bool,
     /// While an assignment is lowered: the box pointers of the array views its target goes
-    /// through, written back after the store (array_view.rs), each with the element index
-    /// written when the target is an element of it (only that element is written back).
-    view_writes: Option<Vec<(Operand, TyId, Option<Operand>)>>,
+    /// through, written back after the store (array_view.rs), each with what of it is: only the
+    /// element written when the target is an element of it.
+    view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
     /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
     mirror_drop: bool,
     /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
@@ -565,14 +578,18 @@ struct FnLower<'c, 'h> {
     ref_binds: pattern::RefBinds,
     /// While binding a pattern: does some code write a step on the way to the part?
     part_written: bool,
+    /// While binding a pattern to a copy nothing else reaches (matching.rs `let_pat`): 2 for the
+    /// copy itself, 1 for its parts, which no code can replace while their names live, and 0
+    /// further in, where another name of the pattern may lead (`{ a, a: { b } }`).
+    part_private: u8,
     /// While binding a pattern: what the code that runs while its names live writes (`None`:
     /// anything, replaceable.rs).
     part_stores: Option<std::rc::Rc<callee_stores::Stores>>,
+    /// The variables that hold tuples known not to be views (plain_tuples.rs).
+    plain_tuples: FxHashSet<vir::Local>,
     /// The function instance lowered, for what it writes (none for a closure, an async function
     /// or a generator, which others' code runs between the parts of).
     instance: Option<replaceable::CalleeId>,
-    /// While lowering the arguments of a spawned call: owned ones are transferred (transfer.rs).
-    transfer_args: bool,
     /// The next call lowered is spawned through a function value, vtable or interface: its
     /// arguments are transferred (transfer.rs). Taken by that call before anything else.
     transfer_call: bool,

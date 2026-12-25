@@ -6,6 +6,7 @@ fn lens(completed: usize) -> Lens {
     Lens {
         diags: 0,
         throw_checks: 0,
+        value_stores: 0,
         thread_local_uses: 0,
         fresh_checks: 0,
         fn_hiding: 0,

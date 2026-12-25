@@ -5,8 +5,8 @@ use velt_common::Span;
 
 use super::ir::TextureOp;
 use super::ir::{
-    Array, BinOp, Buffer, Builtin, Const, Expr, Form, Func, Item, Lit, Loop, Place, Program, Stmt,
-    StmtKind, Struct, Ty, UnOp, VarId,
+    Array, BinOp, Buffer, Builtin, Const, Expr, Form, Func, Item, Lit, Loop, Packed, Place,
+    Program, Stmt, StmtKind, Struct, Ty, UnOp, VarId,
 };
 use super::names::param_symbol;
 use super::target::{Names, Target, Text};
@@ -51,7 +51,22 @@ fn builtin(f: Builtin) -> &'static str {
         Builtin::Smoothstep => "smoothstep",
         Builtin::Normalize => "normalize",
         Builtin::Reflect => "reflect",
+        Builtin::Refract => "refract",
         Builtin::Step => "step",
+        Builtin::Exp2 => "exp2",
+        Builtin::InverseSqrt => "inverseSqrt",
+        Builtin::RoundEven => "round",
+        Builtin::ReverseBits => "reverseBits",
+        Builtin::Pack(Packed::Unorm8) => "pack4x8unorm",
+        Builtin::Pack(Packed::Snorm8) => "pack4x8snorm",
+        Builtin::Pack(Packed::Unorm16) => "pack2x16unorm",
+        Builtin::Pack(Packed::Snorm16) => "pack2x16snorm",
+        Builtin::Pack(Packed::Float16) => "pack2x16float",
+        Builtin::Unpack(Packed::Unorm8) => "unpack4x8unorm",
+        Builtin::Unpack(Packed::Snorm8) => "unpack4x8snorm",
+        Builtin::Unpack(Packed::Unorm16) => "unpack2x16unorm",
+        Builtin::Unpack(Packed::Snorm16) => "unpack2x16snorm",
+        Builtin::Unpack(Packed::Float16) => "unpack2x16float",
         Builtin::Transpose => "transpose",
     }
 }
@@ -668,7 +683,7 @@ impl Printer<'_> {
                 let init = init.unwrap_or_default();
                 let ty = match var.len {
                     Some(n) => array_ty(var.ty, n, self.names),
-                    None => ty(var.ty, self.names),
+                    None => lying(var.ty, var.form, self.names),
                 };
                 format!("{word} {}: {ty}{init}", self.var(*v))
             }

@@ -27,6 +27,8 @@ mod held_types;
 mod keyed_stores;
 #[path = "scaling/left_out_fields.rs"]
 mod left_out_fields;
+#[path = "scaling/literal_receivers.rs"]
+mod literal_receivers;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]
@@ -43,10 +45,14 @@ mod promise_tuples;
 mod repeated_types;
 #[path = "scaling/run_time_accessors.rs"]
 mod run_time_accessors;
+#[path = "scaling/shared_closures.rs"]
+mod shared_closures;
 #[path = "scaling/stringify_args.rs"]
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
 mod struct_tuples;
+#[path = "scaling/wrapper_args.rs"]
+mod wrapper_args;
 
 use std::sync::{Mutex, MutexGuard};
 

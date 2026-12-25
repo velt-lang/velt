@@ -33,7 +33,7 @@ impl FnCx<'_, '_> {
         });
         let base = self.cx.query_locals.len();
         for h in heads {
-            if let Some(ty) = self.peek_local_ty(&h) {
+            if let Some(ty) = self.queried_local_ty(&h) {
                 self.cx.query_locals.push((h, ty));
             }
         }
