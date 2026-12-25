@@ -125,6 +125,7 @@ pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
+pub(crate) mod made_again;
 mod meet_narrowing;
 pub(crate) mod moved_const;
 mod moved_elements;
