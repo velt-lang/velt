@@ -53,6 +53,7 @@ impl<'m> Ctx<'m> {
             defs: DefTable::default(),
             info: DefTable::default(),
             std_stubs: DefTable::default(),
+            std_walks: Default::default(),
             def_spans: DefTable::default(),
             units: false,
             unit_base: 0,

@@ -294,12 +294,22 @@ impl Ctx<'_> {
         }
     }
 
+    /// The program's generated functions; in a check by units, of std's those the program has
+    /// (`lazy_std::walks`, whose walk is prepared), told by the unit's summary.
+    pub(crate) fn generated_fns(&self) -> impl Iterator<Item = DefId> + '_ {
+        let std = &self.unit_sums.generated_fns;
+        let own = (self.unit_base..self.info.len() as u32).map(DefId);
+        (std.iter().copied().filter(|d| d.0 < self.unit_base))
+            .chain(own.filter(|d| self.generator_of(*d).is_some()))
+            .filter(|d| crate::body::lazy_std::walks(self, *d))
+    }
+
     /// Does the program declare a generated function? (No cost for programs without one.)
     pub(crate) fn has_generated_fns(&self) -> bool {
         // A unit's functions as its summary tells (a std module may be only a stub, with no
         // items, `units::disk`; reading every record would decode it). Below the unit's base
         // there are none outside a check by units.
-        let unit = self.unit_base > 0 && self.unit_sums.generated_fns;
+        let unit = self.unit_base > 0 && !self.unit_sums.generated_fns.is_empty();
         unit || self.modules.iter().any(|m| {
             m.ast.items.iter().any(|i| {
                 matches!(&i.kind, velt_syntax::ast::ItemKind::Function(f) if f.sig.generator.is_some())

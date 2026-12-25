@@ -132,9 +132,13 @@ pub struct Summaries {
     /// program loads, whatever code it reaches (`lazy_std`'s walk of a check by units). Which of
     /// them the program initializes, and when, is its own check's (`module_state::order`).
     pub(crate) slots: Vec<crate::hir::DefId>,
-    /// Whether the unit declares a generated function (`Ctx::has_generated_fns`, which then needs
-    /// not read every one of its definitions).
-    pub(crate) generated_fns: bool,
+    /// The unit's generated functions (`Ctx::generated_fns`, which then needs not read every one
+    /// of its definitions).
+    pub(crate) generated_fns: Vec<crate::hir::DefId>,
+    /// The calls in the unit's code that can lead to an instance of one, in the order of their
+    /// callers, and those of fields' defaults, by class (`generated::demand::kept_calls`).
+    pub(crate) leading_calls: Vec<crate::generated::demand::kept_calls::Call>,
+    pub(crate) leading_field_calls: Vec<(crate::hir::DefId, crate::hir::DefId)>,
     /// The unit's host functions (declared with `@host`), for the app's check that each is
     /// declared with the same types everywhere (`collect::host_sig::same_imports`).
     pub(crate) host_fns: Vec<crate::hir::DefId>,
@@ -213,7 +217,7 @@ codec::structs! {
         json_needs, state_facts, module_edges, senders, installers, shared_readers, proxy_bodies, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
-        generated_fns, host_fns, closures, private_fns, shares_lock, union_uses,
+        generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
     }
     Users { fns, outside, }
 }
@@ -386,6 +390,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     }
     // Their stubs, with the error types so finished.
     cx.std_stubs = std_stubs(cx);
+    // What the walk of a program's std code finds in each, so that it reads none of them.
+    cx.std_walks = crate::body::lazy_std::std_walks(cx);
     cx.unit_sums.host_fns = (0..cx.info.len())
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
         .map(|i| crate::hir::DefId(i as u32))
@@ -402,8 +408,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
         .collect();
     cx.unit_sums.shares_lock = crate::lock_copies::in_unit(cx);
     cx.unit_sums.union_uses = crate::union_views::uses(cx);
-    cx.unit_sums.generated_fns =
-        (cx.info.iter()).any(|d| matches!(d, crate::defs::DefInfo::Fn(f) if f.generator.is_some()));
+    crate::generated::demand::kept_calls::keep(cx);
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
     codec::unit::clear_memos(cx);

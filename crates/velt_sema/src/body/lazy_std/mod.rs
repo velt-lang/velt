@@ -73,6 +73,8 @@ pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
 };
 
+pub(crate) use live::kept::{kept_check, walks as std_walks};
+pub(crate) use live::Walk;
 pub(crate) use live::{
     ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
     has_keyed_types, live_defs, live_keepers, methods_by_owner, prepare_walk, program_walk,
