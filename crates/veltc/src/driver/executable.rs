@@ -117,6 +117,9 @@ pub(super) fn build_on_current_thread(
         )));
     }
     let mut steps = vec![];
+    memory::give_back_sooner();
+    // What lowering and the optimizer's threads left behind.
+    memory::give_back();
     // `--emit obj` promises one object file.
     let units = if opts.emit == Emit::Obj {
         Some(1)
@@ -129,6 +132,7 @@ pub(super) fn build_on_current_thread(
     // The objects are all the rest of the build needs: the VIR is freed before they are written
     // and linked.
     drop(program);
+    memory::give_back();
     sess.record("codegen", t);
     sess.cached = cached.map(|c| match backend {
         Backend::Cranelift => (c.hits, c.hits + c.misses, "functions"),
