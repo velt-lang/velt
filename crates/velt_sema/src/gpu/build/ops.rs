@@ -227,6 +227,7 @@ impl Builder<'_, '_> {
                 (_, n) => Ty::Vec(*n),
             },
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
+            Expr::AtomicAdd(b, _) => self.program.buffers[b],
         }
     }
 
