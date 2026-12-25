@@ -316,8 +316,18 @@ garbage: the first release that leaves an object shared adds it to the set, and 
 is alive. A tree of 1,000,000 objects with a link to the parent takes 3.5 times the instructions to
 build, twice the time and 23% more memory (#6963).
 
+**Object types and arrays.** The boxes of an object type or an array type are tracked as objects of a
+class are (`Cx::cycle_box`), for the cycles on which no tracked class lies: one that has a tracked class
+is found by its object, so a graph of class objects pays nothing for its arrays. A literal's fields are
+given values that exist already, so a cycle of object types alone needs a link written later: a type is
+tracked only where code assigns such a field, by its name or by a key known only at run time
+(`cycles_walked.rs` `links_later`). A tracked box's last release is a call (`FnLower::drop_box_apart`),
+so that the others stay short in line. A collection that is due starts at a literal of a tracked type
+too, but not in a program whose drops may run code of its own (`Cx::own_code_in_drops`): sema takes a
+literal as running none, so there it waits for the next `new` of a tracked class or the task's end.
+
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
-between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
+between types it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
 back to itself is a closure would cost at every release and free nothing.
 A cycle also needs an object that got a reference after it was made: a proxy's target, and the values
 an array's method was bound to, are older than the object that holds them, so those alone close none
@@ -333,8 +343,8 @@ an iterator helper (`src.keys().map(f)`), whose class holds closures it was made
 until one is stored where its closure finds it (`this.walk = src.keys().map((k) => this.size(k))`).
 
 Sema decides whether a program has the collector at all, before lowering knows which classes are
-counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class lies on a cycle of
-classes by the types of their fields, or leads to one. Its edges are the same links, so a program
+counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class or object type lies on a cycle
+of such types by their fields, or leads to one. Its edges are the same links, so a program
 whose classes hold one another in one direction only, or hold callbacks, loads,
 checks and links nothing of the collector. A dynamic value leads to every class that live code puts
 into one (`Lazy::dyn_held`), so a program has the collector too when such a class, or one it leads to,
@@ -658,14 +668,15 @@ Trace glue then visits what a dynamic value holds as a field of that type; elsew
 and the tables are as they were.
 
 **What stays allocated.** A collection frees a cycle whose every link is a field, an array, a map, a
-record, a tuple, a dynamic value or an object of an object type between objects of tracked classes, once one of those
-objects was released while shared. These cycles are not freed yet (#3119 step D):
+record, a tuple, a dynamic value or an object of an object type, with an object of a tracked class, object
+type or array type on it, once one of those was released while shared. These cycles are not freed yet (#3119 step D):
 
 | Cycle through | Why |
 |---|---|
-| shared arrays, records or objects of object types only (`const o: Obj = { next: null }; o.next = o`), also when an object of a tracked class hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
+| a map or a record only (`m.set("self", m)` on a `Map<string, any>`), a tuple, or an object type with a dispose, where no object of a tracked type is on the cycle | they are in no set, so no collection starts from them |
+| an array of a cycle of class objects that came from another task, when it is what is released last (`const xs = await spawn(f()); // xs[0].kids is xs`) | the objects are in no set yet, and the array's type is tracked only for cycles without a tracked class |
 | objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; `const a = new A(() => a.n)`, where the variable the closure captured holds the object and nothing else ever did) | as above: no member joined a set |
-| closures and the variables they capture alone (`let f = () => f()`), without an object of a tracked class | as for arrays: no collection starts from them |
+| closures and the variables they capture alone (`let f = () => f()`), without an object of a tracked type | no collection starts from them |
 | a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
 | a function in an `any` | its trace glue reports nothing here |
 | a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |

@@ -37,6 +37,10 @@ enum Link {
 pub(super) struct AssignedFields {
     fields: FxHashSet<(hir::DefId, u32)>,
     any_key: bool,
+    /// Of those, written by such a key (`Intrinsic::KeyWrite`), and into a value of no known type (not an
+    /// interface's, whose setters assign the fields of their own types).
+    keyed: bool,
+    unknown: bool,
     /// What each definition assigns, for a reload to read some again.
     by: rustc_hash::FxHashMap<hir::DefId, Assigns>,
 }
@@ -425,12 +429,14 @@ impl FnLower<'_, '_> {
 struct Assigns {
     fields: Vec<(hir::DefId, u32)>,
     any_key: bool,
+    keyed: bool,
+    unknown: bool,
 }
 
 /// The same fields, whoever assigns them.
 impl PartialEq for AssignedFields {
     fn eq(&self, other: &AssignedFields) -> bool {
-        self.fields == other.fields && self.any_key == other.any_key
+        self.fields == other.fields && self.flags() == other.flags()
     }
 }
 
@@ -458,15 +464,21 @@ impl AssignedFields {
         if (again.iter().zip(&was)).all(|(d, was)| self.by.get(d) == was.as_ref()) {
             return true;
         }
-        let (fields, any_key) = (std::mem::take(&mut self.fields), self.any_key);
+        let (fields, flags) = (std::mem::take(&mut self.fields), self.flags());
         self.sum_up();
-        fields == self.fields && any_key == self.any_key
+        fields == self.fields && flags == self.flags()
+    }
+
+    fn flags(&self) -> [bool; 3] {
+        [self.any_key, self.keyed, self.unknown]
     }
 
     fn sum_up(&mut self) {
         let fields = self.by.values().flat_map(|a| &a.fields).copied();
         self.fields = fields.collect();
         self.any_key = self.by.values().any(|a| a.any_key);
+        self.keyed = self.by.values().any(|a| a.keyed);
+        self.unknown = self.by.values().any(|a| a.unknown);
     }
 
     fn read(
@@ -514,17 +526,44 @@ impl Assigns {
                     match hir.types().kind(base.ty) {
                         TyKind::Adt(d, _) => self.fields.push((root_of(hir, *d), *index)),
                         TyKind::Shared(_) | TyKind::Tuple(_) => {}
-                        _ => self.any_key = true,
+                        TyKind::Dyn(..) => self.any_key = true,
+                        _ => (self.any_key, self.unknown) = (true, true),
                     }
                 }
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(Intrinsic::KeyWrite),
                 ..
-            } => self.any_key = true,
+            } => (self.any_key, self.keyed) = (true, true),
             _ => {}
         }
     }
+}
+
+impl super::Cx<'_> {
+    /// Does some code assign field `index` of the object type `d`, by its name or a key known only
+    /// at run time? A type of the same fields counts as `d`: an anonymous shape has one definition here,
+    /// which may not be the one an assignment names, and an object of either may be seen as the other.
+    pub(super) fn object_field_assigned(&mut self, d: hir::DefId, index: u32) -> bool {
+        super::record::answer("object_field_assigned", (d, index), |o| {
+            let hir = self.hir;
+            let af = (self.assigned_fields).get_or_insert_with(|| AssignedFields::of(hir, o));
+            let named =
+                |&(of, i): &(hir::DefId, u32)| i == index && (of == d || same_names(hir, of, d));
+            af.unknown
+                || af.keyed && hir.assigned_objects().contains(&d)
+                || af.fields.iter().any(named)
+        })
+    }
+}
+
+/// Are `a` and `b` object types of the same fields by name, in one order?
+fn same_names(hir: Whole<'_>, a: hir::DefId, b: hir::DefId) -> bool {
+    let (hir::Def::Adt(a), hir::Def::Adt(b)) = (hir.def(a), hir.def(b)) else {
+        return false;
+    };
+    let names = |d: &hir::AdtDef| d.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    a.kind != AdtKind::Class && a.fields.len() == b.fields.len() && names(a) == names(b)
 }
 
 /// The root of the class hierarchy of `d` (`d` itself for any other definition).

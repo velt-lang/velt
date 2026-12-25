@@ -236,6 +236,7 @@ impl FnLower<'_, '_> {
     /// registered for dropping.
     pub(super) fn own_array(&mut self, t: Local, ty: TyId) -> Operand {
         if self.cx.boxed(ty) {
+            self.cycle_safepoint_literal(ty);
             let v = self.box_value(Operand::Copy(Place::local(t)), ty);
             return self.own_value(v, ty);
         }

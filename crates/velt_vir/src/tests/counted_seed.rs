@@ -818,3 +818,26 @@ fn a_class_newly_held_as_an_any_that_is_written_through_restarts() {
     // Both hold it already.
     assert_eq!(change(&held, &held.replace("= 2;", "= 3;")), None);
 }
+
+/// A plain object on a cycle of its own, and an edit that takes the cycle away.
+const RING_V1: &str = "type Ring = { self: Ring | null; n: number };
+class Tree { parent: Tree | null = null; }
+function close(r: Ring): number { r.self = r; return r.n; }
+function main() {
+  const t = new Tree();
+  const u = t;
+  const r: Ring = { self: null, n: 1 };
+  const s = r;
+  console.log(close(r), s.n, u.parent === t);
+}
+";
+
+/// As a class: an object type that was tracked stays so, and one that is now tracked needs a
+/// restart.
+#[test]
+fn an_object_type_that_was_cycle_capable_stays_so() {
+    let edited = RING_V1.replace("r.self = r; ", "");
+    assert_eq!(change(RING_V1, &edited), None);
+    let now = change(&edited, RING_V1).unwrap_or_default();
+    assert!(now.contains("is now cycle-capable"), "{now}");
+}

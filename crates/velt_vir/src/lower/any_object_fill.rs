@@ -393,7 +393,7 @@ impl FnLower<'_, '_> {
         let payload = self.cx.payload_ty(ty);
         let weak = self.cx.weak_capable(ty);
         let q = b.clone();
-        self.release_of(b, ty, weak, |lw| lw.counted_free(q, payload));
+        self.release_of(b, ty, weak, |lw| lw.box_free(q, payload, ty));
     }
 
     /// The box `b` of [`Self::fill_memo_or_box`], given its fields `ops` (as `filled_object`).

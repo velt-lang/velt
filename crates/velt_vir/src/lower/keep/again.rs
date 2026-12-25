@@ -227,6 +227,7 @@ impl<'h> Cx<'h> {
             slot_can_throw: |d, slot| DefId, u32 => cx.slot_can_throw(d, slot);
             value_throws: |t| TyId => cx.value_throws(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
+            cycle_box: |t| TyId => cx.cycle_box(t);
             cycle_class: |d| DefId => cx.cycle_root(d);
             collected: |d| DefId => cx.collected_root(d);
             collections_run_code: |()| () => cx.collections_run_code();
@@ -303,6 +304,7 @@ impl<'h> Cx<'h> {
             new_tags: |from, to| TyId, TyId => cx.lw().new_tags(from, to);
             tracked: |t| TyId => cx.tracked(t);
             object: |t| TyId => cx.obj_agg(t);
+            own_code_in_drops: |()| () => cx.own_code_in_drops();
             own_clone: |t| TyId => cx.own_clone(t);
             own_to_primitive: |t| TyId => cx.lw().own_to_primitive(t);
             per_object: |d| DefId => cx.per_object(d);

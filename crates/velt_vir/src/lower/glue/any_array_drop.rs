@@ -49,6 +49,11 @@ impl FnLower<'_, '_> {
         let TyKind::Array(e) = self.cx.kind(ty) else {
             return;
         };
+        if self.cx.tracked_class(ty) {
+            return self.release_box(place, ty, |lw, b| {
+                lw.call_glue(Glue::AnyArrayLoop, ty, vec![b]);
+            });
+        }
         let own = cfunc(self.cx.func(Work::Glue(Glue::DynDrop, ty)));
         self.drop_boxed(place, ty, |lw, v| {
             let arr = v.clone();
@@ -131,6 +136,9 @@ impl FnLower<'_, '_> {
         let own = cfunc(self.cx.func(Work::Glue(Glue::DynDrop, ty)));
         let p = Operand::Copy(Place::local(b));
         let lw = self;
+        if lw.cx.tracked_class(ty) {
+            lw.untrack(p.clone());
+        }
         {
             // The box being dropped, and the stack of boxes still to drop (0: none).
             let cur = lw.temp(Ty::Ptr);
@@ -164,6 +172,9 @@ impl FnLower<'_, '_> {
                         Ty::U64,
                         Rvalue::Cast(Operand::Copy(Place::local(stack)), Ty::U64),
                     );
+                    if lw.cx.tracked_class(ty) {
+                        lw.untrack(pushed.clone());
+                    }
                     let c = lw.count_place(pushed.clone());
                     lw.assign(c, Rvalue::Use(link));
                     lw.assign(Place::local(stack), Rvalue::Use(pushed));

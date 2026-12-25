@@ -506,7 +506,12 @@ impl Cx<'_> {
                 back.extend(holders.remove(&n).unwrap_or_default());
             }
         }
-        met.retain(|&t| leads.contains(&Node::Ty(t)) && !self.is_class(t) && !self.lock_counted(t));
+        met.retain(|&t| {
+            leads.contains(&Node::Ty(t))
+                && !self.tracked_class(t)
+                && !self.is_class(t)
+                && !self.lock_counted(t)
+        });
         (met, leads)
     }
 

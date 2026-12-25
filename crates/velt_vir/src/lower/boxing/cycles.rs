@@ -72,12 +72,15 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) roots: FxHashSet<DefId>,
     /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
     pub(in crate::lower) walked: FxHashSet<DefId>,
+    /// Those of `tys` on such a cycle that are array or object types: their boxes are tracked as objects of
+    /// a class are (`Cx::cycle_box`).
+    pub(in crate::lower) walked_boxes: FxHashSet<TyId>,
     /// What an `any` or `unknown` holds is on such a cycle: the trace glue looks into dynamic values
     /// (`Cx::traces_any`), and every `any` table says how (weak_object.rs).
     pub(in crate::lower) any_walked: bool,
-    /// Those of `walked`, and whether `any_walked`, only as the version before had them (seed.rs):
+    /// Those of `walked` and `walked_boxes`, and whether `any_walked`, only as the version before had them (seed.rs):
     /// its objects are on the collector's lists, and only code that knows takes them off.
-    pub(in crate::lower) seeded: (FxHashSet<DefId>, bool),
+    pub(in crate::lower) seeded: Seeded,
     /// Dropping an object of one of `walked` may run code of the program (`Cx::drops_dispose`): so
     /// may a collection, whichever objects it is about.
     pub(in crate::lower) runs_code: bool,
@@ -89,6 +92,14 @@ pub(in crate::lower) struct CycleCapable {
     pub(in crate::lower) ifaces: FxHashSet<DefId>,
     /// The boxes dynamic values keep their data in.
     pub(in crate::lower) dynamics: bool,
+}
+
+/// What the version before tracked ([`CycleCapable::seeded`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::lower) struct Seeded {
+    pub(in crate::lower) roots: FxHashSet<DefId>,
+    pub(in crate::lower) boxes: FxHashSet<TyId>,
+    pub(in crate::lower) any: bool,
 }
 
 /// The cycle-capable blocks as the last pass closed them (`Boxing::cycles`), or `None` in a
@@ -186,8 +197,17 @@ impl Cx<'_> {
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
+            TyKind::Adt(..) | TyKind::Array(_) if self.boxed(ty) => self.cycle_box(self.ph_rep(ty)),
             _ => false,
         }
+    }
+
+    /// [`Self::cycle_class`] of the array or object type `t`, one that stands for itself.
+    pub(in crate::lower) fn cycle_box(&self, t: TyId) -> bool {
+        crate::lower::record::answer("cycle_box", t, |_| {
+            self.collects_cycles()
+                && (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked_boxes.contains(&t))
+        })
     }
 
     /// [`Self::cycle_class`] of the hierarchy whose root is `root`. Whether the program collects at

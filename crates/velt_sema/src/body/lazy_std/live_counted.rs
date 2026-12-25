@@ -58,10 +58,8 @@ fn note_cycles(cx: &mut Ctx) {
     }
     let held_by = Implementers::new(cx);
     let mut done = FxHashSet::default();
-    let classes = cx.lazy.live.adts.iter().copied();
-    let found = classes
-        .filter(|&d| is_class(cx, d))
-        .any(|d| on_cycle(cx, &held_by, &mut done, d));
+    let mut types = cx.lazy.live.adts.iter().copied();
+    let found = types.any(|d| on_cycle(cx, &held_by, &mut done, d));
     if found || through_dynamic(cx, &held_by) {
         cx.lazy.live.present |= Construct::Cycles.bit();
     }
@@ -98,10 +96,6 @@ fn keeps_source(cx: &Ctx, d: DefId) -> bool {
             TyKind::Adt(a, _) => *a == d,
             _ => true,
         })
-}
-
-fn is_class(cx: &Ctx, d: DefId) -> bool {
-    cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
 }
 
 /// The program's live types that implement each interface: what a value of it may hold. Not std's
@@ -213,9 +207,9 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, mut todo: Vec<TyId>) -> (Vec<Def
             TyKind::Promise(..) | TyKind::Shared(_) => continue,
             TyKind::Adt(c, _) if parts.insert(*c) => match cx.adt(*c) {
                 Some(b) if b.kind == AdtKind::Class => with_subclasses(cx, *c, &mut out),
-                Some(b) => {
+                Some(_) => {
                     dynamic |= keeps_source(cx, *c);
-                    todo.extend(b.fields.iter().map(|f| f.ty));
+                    out.push(*c);
                 }
                 None => {
                     let variants = cx.enum_info(*c).into_iter().flat_map(|e| &e.variants);
