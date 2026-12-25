@@ -98,6 +98,11 @@ definitions by qualified name) and hands them to the next version's lowering
 (`LowerOptions::counted_seed`, `velt_vir::lower_seeded`), whose first pass then already uses them
 and is the only one when the edit counts the same types.
 
+An edit can change what a name is: an object literal of an interface is a struct while its methods
+don't use `this`, and a class once one does, under one name. So each counted set takes a name only
+when what it names belongs in that set now (`lower/boxing/set_kinds.rs`), and where several types have
+one name, all that do. A debug compiler asks the same of every finished set.
+
 Counted sets only grow within a lowering, so a type an edit stops needing stays counted until the
 host restarts: a representation the cold build would not pick, with the same behavior. The one
 counted fact that is behavior, whether an `RwLock`'s `read` is exclusive (`lock_exclusive`), is

@@ -27,6 +27,7 @@ mod notes;
 pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
+mod set_kinds;
 mod shapes;
 mod told;
 mod transfers;
