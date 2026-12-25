@@ -199,6 +199,27 @@ impl FnCx<'_, '_> {
         self.cx.fn_shapes.entry(span).or_insert(shape);
     }
 
+    /// The arrow the module constant `d` holds, if it is one, also by another's name (`const g = f`).
+    pub(super) fn global_closure_const(&self, mut d: DefId) -> Option<DefId> {
+        // Constants that name each other in a cycle hold nothing.
+        for _ in 0..16 {
+            let mut init = self.cx.global(d).filter(|g| !g.mutable)?.init.as_ref()?;
+            while let hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } = &init.kind
+            {
+                init = args.first()?;
+            }
+            match init.kind {
+                hir::ExprKind::Closure(c) => return Some(c),
+                hir::ExprKind::Global(next) => d = next,
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// The hidden `local` holding `h` for the wrapper at `span` (`adapt_fn`): calls through it
     /// are calls of a closure literal, and the wrapper reads as what `h` is, when that is known.
     pub(super) fn note_adapted(&mut self, local: hir::LocalId, h: &hir::Expr, span: Span) {
