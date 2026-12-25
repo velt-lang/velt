@@ -301,6 +301,11 @@ impl Boxing {
         a == *next
     }
 
+    /// No type is known to be borrowed inside a counted object (`VELT_LOWER_LATE_INTERIOR`).
+    pub(in crate::lower) fn forget_interior(&mut self) {
+        self.interior = Set::default();
+    }
+
     /// The types `next` has among those and this set lacks.
     pub(in crate::lower) fn new_interior(&self, next: &Boxing) -> Vec<TyId> {
         let new = |t: &&TyId| !self.interior.contains(*t);

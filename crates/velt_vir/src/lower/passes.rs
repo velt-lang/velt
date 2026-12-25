@@ -133,6 +133,10 @@ pub(super) fn lower_program_kept<'h>(
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
+    // `VELT_LOWER_LATE_INTERIOR`: no pass is told what the one before learned to be borrowed inside
+    // counted objects, so the last one learns all of it itself (`Cx::kept_but_interior`; tests
+    // compare the program).
+    let mut untold = std::env::var_os("VELT_LOWER_LATE_INTERIOR").is_some();
     // One more pass when the `await` steps turn out to be unobservable (await_order.rs).
     // A pass that only finds more names called through `any` doesn't count (a finite set: the
     // string literals of the program).
@@ -239,7 +243,10 @@ pub(super) fn lower_program_kept<'h>(
                     eprintln!("velt-lower: pass {pass} kept: {n} functions lowered again for what is borrowed inside counted objects");
                 }
                 (next, counted) = (complete.clone(), complete);
-            } else if let Some(why) = cx.late.not_kept.take().filter(|_| profile) {
+            } else if counted.same_but_interior(&next) {
+                untold = false;
+            }
+            if let Some(why) = cx.late.not_kept.take().filter(|_| profile) {
                 eprintln!("velt-lower: pass {pass} not kept: {why}");
             }
         }
@@ -403,6 +410,9 @@ pub(super) fn lower_program_kept<'h>(
             counted_passes += 1;
         }
         counted = next;
+        if untold {
+            counted.forget_interior();
+        }
     }
     ice("the counted types did not converge")
 }
