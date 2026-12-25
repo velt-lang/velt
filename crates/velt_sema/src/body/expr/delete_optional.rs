@@ -72,6 +72,7 @@ impl FnCx<'_, '_> {
                 );
             }
         }
+        self.note_deleted(Some(t), &name);
         let undefined = synth(ast::ExprKind::Lit(ast::Lit::Undefined), span);
         let assign = synth(
             ast::ExprKind::Assign {

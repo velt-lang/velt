@@ -45,6 +45,10 @@ pub(crate) struct Views {
     pub no_fills: bool,
     /// The program's own code deletes a key through an `any` (`delete a.k`).
     pub deletes: bool,
+    /// What the program deletes, for the next round, and the names this one assumes
+    /// (`crate::deleted_props`).
+    pub deleted: Vec<(Option<TyId>, String)>,
+    pub absent: Vec<String>,
     /// The program writes, through an `any`, a key known only at run time, other than the index
     /// of an array's element (`o.list[i] = v`, `FnCx::is_element_index`): it may be any field.
     pub unknown_keys: bool,
@@ -137,7 +141,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, members, given, fills, stopped, no_fills, deletes, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -193,6 +197,7 @@ impl Ctx<'_> {
     pub(crate) fn assume_views(&mut self, assumed: &crate::body::lazy_std::Assumed) {
         self.object_impls.views.expected = assumed.views && !assumed.no_views;
         self.object_impls.views.no_fills = assumed.no_fills;
+        self.object_impls.views.absent = assumed.deleted.clone();
         // `VELT_NO_OBJECT_VIEWS=1` (for the tests): as with none accepted.
         let off = std::env::var_os("VELT_NO_OBJECT_VIEWS").is_some_and(|v| v == "1");
         self.object_impls.views.refused = assumed.no_views || off;

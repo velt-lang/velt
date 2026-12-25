@@ -498,8 +498,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The anonymous object def of this shape (generic over the type params it mentions).
-    /// Is property `name`, of type `t`, of an object literal held as an `any` one the module deletes
-    /// (`FnCx::deletes_member`), so that it may be absent? Not one that holds anything or a function,
+    /// Is property `name`, of type `t`, of an object literal held as an `any` one that may be
+    /// deleted (`crate::deleted_props`)? Not one that holds anything or a function,
     /// which can't be deleted yet.
     fn may_be_deleted(&mut self, name: &ast::Ident, t: TyId) -> bool {
         let ty = &self.cx.ty;
