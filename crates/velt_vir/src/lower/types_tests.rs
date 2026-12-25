@@ -1,6 +1,6 @@
 //! A type that can't be reduced: an error where code has it, none where a whole table asks.
 
-use velt_sema::hir::{DefId, TyId, TyKind};
+use velt_sema::hir::{Def, DefId, TyId, TyKind};
 
 use crate::lower::whole::Whole;
 use crate::lower::Cx;
@@ -19,8 +19,8 @@ fn object_of(cx: &Cx, types: u32, is: impl Fn(&TyKind) -> bool) -> DefId {
         TyKind::Adt(d, args) if args.len() == 1 => Some(*d),
         _ => None,
     });
-    let fits = |d: &DefId| match cx.adt_def(*d).fields.as_slice() {
-        [f] => f.name == "it" && is(cx.raw_kind(f.ty)),
+    let fits = |d: &DefId| match cx.hir.def(*d) {
+        Def::Adt(a) => matches!(&a.fields[..], [f] if f.name == "it" && is(cx.raw_kind(f.ty))),
         _ => false,
     };
     all.into_iter().find(fits).expect("an object type")
