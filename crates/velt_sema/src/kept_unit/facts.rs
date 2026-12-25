@@ -60,7 +60,6 @@ pub(super) fn grown(cx: &Ctx, done: &Ctx) -> Option<String> {
         "the names called through any": method_facts.call_names,
         "the names read through any": method_facts.read_names,
         "the interface conversions": synth_ifaces.upcasts,
-        "the types reduced": type_level.reduced,
         "the types solved for errors": fn_sites.vars,
         "the functions built before": entries,
     };
@@ -232,6 +231,18 @@ fn into<K: Hash + Eq + Clone, V: Clone>(
     from: &FxHashMap<K, V>,
 ) {
     to.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+}
+
+/// Is every deferred type the unit reduced one of the finished `program`, reduced to the same? (Asked
+/// once `cx` erases types as that program was, which has its reductions erased.)
+pub(super) fn same_reductions(cx: &mut Ctx, program: &Program) -> bool {
+    let reduced: Vec<_> = (cx.type_level.reduced.iter())
+        .map(|(t, r)| (*t, *r))
+        .collect();
+    (reduced.into_iter()).all(|(t, r)| {
+        let (t, r) = (cx.erase_type(t), cx.erase_type(r));
+        program.type_ops.get(&t) == Some(&r)
+    })
 }
 
 /// Are the object types widened (`crate::layout_merge`) those of the kept program?

@@ -244,6 +244,9 @@ pub(crate) fn replace(
     cx.thaw_defs();
     crate::union_views::finish_in(cx, Some(ids.clone()));
     cx.erasure = done.erasure.clone();
+    if !facts::same_reductions(cx, program) {
+        return Err("the edit changes the types reduced".into());
+    }
     let mut out = program.clone();
     for i in ids {
         if let Some(g) = cx.global(DefId(i as u32)) {
