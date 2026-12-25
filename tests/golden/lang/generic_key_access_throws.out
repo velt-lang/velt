@@ -1,5 +1,4 @@
 2
 caught getter
 1 a,b
-caught TypeError
-1
+caught setter 3

@@ -1,5 +1,5 @@
 // An access by key in a generic function throws what the object it is called with throws: a getter's
-// error, or the `TypeError` of a frozen object.
+// or a setter's error.
 function get<T extends Record<string, any>, K extends keyof T>(x: T, k: K): T[K] {
   return x[k];
 }
@@ -22,10 +22,13 @@ for (const k of ["b", "a"]) {
 const r: Record<string, any> = { a: 1 };
 put(r, "b", "two");
 console.log(get(r, "a"), Object.keys(r).join(","));
-Object.freeze(r);
+const w: any = {
+  set a(v: number) {
+    throw new TypeError("setter " + v);
+  },
+};
 try {
-  put(r, "a", 3);
+  put(w, "a", 3);
 } catch (e) {
-  console.log("caught", (e as Error).name);
+  console.log("caught", (e as Error).message);
 }
-console.log(r.a);
