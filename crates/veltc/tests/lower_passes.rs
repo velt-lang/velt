@@ -616,7 +616,7 @@ fn kept(stderr: &str) -> Vec<usize> {
 /// functions that asked about them are lowered again: no pass more, and the same program.
 #[test]
 fn a_pass_that_only_learns_of_borrowed_types_is_kept() {
-    let src = golden("rwlock_read_fresh_results");
+    let src = golden("rwlock_read_splice_copy");
     let (vir, err) = lower(&src, &[("VELT_LOWER_PROFILE", "1")]);
     assert_eq!((passes(&err).len(), kept(&err)), (3, vec![0]), "{err}");
     let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
