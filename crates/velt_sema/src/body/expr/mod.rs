@@ -15,6 +15,7 @@ mod any_promise_cast;
 mod any_promise_members;
 mod any_range;
 mod any_record_cast;
+mod any_record_rmw;
 pub(crate) mod any_text;
 mod arg_order;
 pub(crate) mod args;
