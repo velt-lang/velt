@@ -120,3 +120,39 @@ fn an_ordinary_error_starts_no_round() {
         assert_eq!(rounds, clean, "{line} is checked again:\n{reports}");
     }
 }
+
+/// A valid program whose first round has an error of these kinds: a guard held by a constant
+/// narrows what it is given only in the round after an error that asks for it. Reported at once,
+/// the program would be refused; with an ordinary error beside it, only that one is told.
+#[test]
+fn an_error_that_a_guard_takes_away_is_not_reported() {
+    let program = r#"
+class Animal {
+  constructor(public name: string) {}
+}
+class Dog extends Animal {
+  bark(): string {
+    return this.name + "!";
+  }
+  age = 3;
+}
+const isDog = (a: Animal): a is Dog => a instanceof Dog;
+const all: Animal[] = [new Animal("a"), new Dog("d")];
+console.log(all.filter(isDog)[0]!.bark());
+for (const a of all) {
+  if (isDog(a)) {
+    console.log(a.age, a.bark());
+  }
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let with = |line: &str| {
+        std::fs::write(dir.path().join("main.velt"), format!("{program}{line}\n")).unwrap();
+        check(dir.path(), "main.velt").1
+    };
+    let reports = with("");
+    assert!(!reports.contains("error: "), "{reports}");
+    let reports = with("const n: number = \"text\";");
+    assert!(reports.contains("expected f64, found string"), "{reports}");
+    assert_eq!(reports.matches("error: ").count(), 1, "{reports}");
+}

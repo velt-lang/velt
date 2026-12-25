@@ -23,9 +23,16 @@ use crate::hir::{TyId, TyKind};
 /// The settled errors reported so far, each by where it is and what it says: a check that is rolled
 /// back drops its reports, not these, and may report another error at the place.
 #[derive(Clone, Default)]
-pub(crate) struct Settled(FxHashSet<(Span, String, Option<String>)>);
+pub(crate) struct Settled {
+    always: FxHashSet<Key>,
+    /// Those that a type guard may take away, by narrowing a class to one that extends it
+    /// (`body/asked_guards.rs`): settled in a program without such a call.
+    unguarded: FxHashSet<Key>,
+}
 
-fn key(d: &Diagnostic) -> Option<(Span, String, Option<String>)> {
+type Key = (Span, String, Option<String>);
+
+fn key(d: &Diagnostic) -> Option<Key> {
     let at = d.labels.first()?.span;
     Some((at, d.message.clone(), d.notes.first().cloned()))
 }
@@ -43,7 +50,21 @@ enum Sort {
 impl Ctx<'_> {
     /// `d`, about to be reported, is an error no round takes away.
     pub(crate) fn settle(&mut self, d: &Diagnostic) {
-        self.settled_errors.0.extend(key(d));
+        self.settled_errors.always.extend(key(d));
+    }
+
+    /// `d`, about to be reported, says that a value of type `t` lacks a member. It lacks it in every
+    /// round if `t` is a string, a number or a boolean, and if it is a class, where no guard narrows
+    /// it to another. Not so an object type: a literal keeps the fields it lost in another round
+    /// (`object_copies::left_out`).
+    pub(crate) fn settle_member(&mut self, t: TyId, d: &Diagnostic) {
+        match self.sort(t) {
+            Some(Sort::Str | Sort::Num | Sort::Bool) => self.settle(d),
+            Some(Sort::Object) if self.class_of(t).is_some() => {
+                self.settled_errors.unguarded.extend(key(d));
+            }
+            _ => {}
+        }
     }
 
     /// Is a value of type `found` where `expected` is one no round takes away: a string, a number or
@@ -56,16 +77,6 @@ impl Ctx<'_> {
         };
         let plain = |s: Sort| matches!(s, Sort::Str | Sort::Num | Sort::Bool);
         e != f && (plain(e) || plain(f))
-    }
-
-    /// Is a member that a value of type `t` lacks missing in every round: is `t` a class, a string, a
-    /// number or a boolean? Not an object type: a literal keeps the fields it lost in another round
-    /// (`object_copies::left_out`).
-    pub(crate) fn settled_member(&self, t: TyId) -> bool {
-        match self.sort(t) {
-            Some(Sort::Object) => self.class_of(t).is_some(),
-            s => s.is_some_and(|s| s != Sort::Array),
-        }
     }
 
     fn sort(&self, t: TyId) -> Option<Sort> {
@@ -85,10 +96,18 @@ impl Ctx<'_> {
         })
     }
 
+    /// Is error `d` of this check settled?
+    pub(crate) fn is_settled(&self, d: &Diagnostic) -> bool {
+        let guards = &self.objects.kept_literals.guards;
+        key(d).is_some_and(|k| {
+            self.settled_errors.always.contains(&k)
+                || !guards.may_narrow() && self.settled_errors.unguarded.contains(&k)
+        })
+    }
+
     /// Has this check errors, all of them settled?
     pub(crate) fn only_settled_errors(&self) -> bool {
         let mut errors = self.diags.iter().filter(|d| d.is_error()).peekable();
-        errors.peek().is_some()
-            && errors.all(|d| key(d).is_some_and(|k| self.settled_errors.0.contains(&k)))
+        errors.peek().is_some() && errors.all(|d| self.is_settled(d))
     }
 }
