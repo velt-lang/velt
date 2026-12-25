@@ -85,9 +85,9 @@ async function named(n: Named): Promise<number> {
   return freed();
 }
 
-/** `p` is a copy of the sender's, a cycle through an interface. */
+/** `p` is a copy of the sender's, a cycle; its class has a field of an interface. */
 async function copied(p: Peer): Promise<number> {
-  const own = p.friend === p;
+  const own = p.other === p;
   p = new Peer(0);
   return own ? freed() : -1;
 }
@@ -144,9 +144,9 @@ async function main() {
   console.log("closure", await spawn(called(() => tie(p))));
 
   const kept = new Peer(24);
-  kept.friend = kept;
-  console.log("copied", await spawn(copied(kept)), kept.friend === kept);
-  kept.friend = null;
+  kept.other = kept;
+  console.log("copied", await spawn(copied(kept)), kept.other === kept);
+  kept.other = null;
 
   const ch = channel<Peer>(4);
   const got = spawn(received(ch));
