@@ -19,7 +19,8 @@ fn copied(n: usize, line: &str) -> u64 {
         .map(|i| format!("  const r{i}{}\n", line.replace('#', &i.to_string())))
         .collect();
     let src = format!(
-        "{FNS}function main() {{\n  const str = \"s\" + X;\n  const num = str.length;\n{lines}}}\nconst X = \"x\";\n"
+        "{FNS}function main() {{\n  const str = \"s\" + X;\n  const num = str.length;\n{lines}}}\nconst X = \"x\";\n\
+         const word = \"w\" + X;\nconst size = word.length;\n"
     );
     let [w] = counted_work(&load_src(&src), &|| [check_work().trial_locals]);
     w
@@ -35,6 +36,8 @@ fn a_call_whose_arguments_show_their_types_is_not_tried() {
         ": number | string = one(str.slice(#), str.length);",
         ": number | string = run(() => { return str + \"#\"; }, () => { return num; });",
         ": string | number = run(() => num, () => `${str}#`);",
+        ": number | string = one(word + \"#\", size + #);",
+        ": number | string = run(() => { return word + \"#\"; }, () => { return size + #; });",
         ": K | L = one({ k: \"k\", n: # }, { k: \"l\", s: str });",
         ": K | L = one({ k: \"l\", s: str }, { k: \"k\", n: # });",
     ] {
@@ -54,6 +57,7 @@ fn an_object_literal_of_such_a_call_is_tried_as_for_any_other() {
         ("number | string", "{ a: num + #, b: str + \"#\" }"),
         ("string | number", "{ a: num + #, b: str + \"#\" }"),
         ("boolean | number", "{ a: num > #, b: num }"),
+        ("number | string", "{ a: word + \"#\", b: size + # }"),
     ] {
         let call = copied(40, &format!(": {of} = field({arg});"));
         let other = copied(40, &format!(" = pair({arg});"));

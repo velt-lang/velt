@@ -19,6 +19,7 @@ use velt_syntax::visit::{self, Visit};
 use super::args::Callable;
 use super::assign_paths::strip_parens;
 use super::trial_memo::NamedLocal;
+use crate::body::forward_consts::pattern_names;
 use crate::body::recheck::Mark;
 use crate::body::FnCx;
 use crate::hir::{self, TyId, TyKind};
@@ -47,6 +48,15 @@ fn reads(e: &ast::Expr) -> bool {
     }
 }
 
+/// What a call's argument gives for a type parameter.
+#[derive(Clone)]
+struct Given<'a> {
+    e: &'a ast::Expr,
+    /// The parameters of the arrows around `e`: `x` in `(x) => x + 1`, whose type isn't known here,
+    /// and which hide what has their name outside.
+    hidden: Vec<&'a str>,
+}
+
 /// Does `e` say nothing of the type it is to have: `new Map()`, or a function that returns no value
 /// (`() => { throw … }`)?
 fn says_nothing(e: &ast::Expr) -> bool {
@@ -67,6 +77,15 @@ fn says_nothing(e: &ast::Expr) -> bool {
             !found.0
         }
         _ => false,
+    }
+}
+
+/// The name `e` starts with: `x` of `x.y.z`.
+fn root_name(e: &ast::Expr) -> Option<&str> {
+    match &strip_parens(e).kind {
+        E::Ident(x) => Some(&x.name),
+        E::Member { object, .. } => root_name(object),
+        _ => None,
     }
 }
 
@@ -220,10 +239,10 @@ impl FnCx<'_, '_> {
             return false;
         };
         let given = (args.iter().zip(&c.params)).find_map(|(a, p)| self.given_for(a, p.ty, k));
-        given.is_some_and(|e| match &e.kind {
+        given.is_some_and(|g| match &g.e.kind {
             E::Object(_) => true,
             E::Lit(_) => self.any_plain(t),
-            _ => self.any_plain(t) && self.own_type(e).is_some(),
+            _ => self.any_plain(t) && self.own_type(g.e, &g.hidden).is_some(),
         })
     }
 
@@ -250,7 +269,7 @@ impl FnCx<'_, '_> {
                 matches!(self.cx.ty.kind(p.ty), TyKind::Param(i) if i == k)
                     && match &strip_parens(a).kind {
                         E::Lit(_) => pick.is_some_and(|t| self.any_plain(t)),
-                        _ => reads(a) || self.own_type(a).is_some(),
+                        _ => reads(a) || self.own_type(a, &[]).is_some(),
                     }
             })
         })
@@ -258,19 +277,24 @@ impl FnCx<'_, '_> {
 
     /// The type `e` has whatever is expected of it, where that shows without a check: a variable's,
     /// a call's of a function without type parameters, a text's, a comparison's.
-    fn own_type(&mut self, e: &ast::Expr) -> Option<TyId> {
+    /// `hidden`: names that are something else here (`Given::hidden`).
+    fn own_type(&mut self, e: &ast::Expr, hidden: &[&str]) -> Option<TyId> {
         use ast::BinaryOp as Op;
         let e = strip_parens(e);
         let (text, number, truth) = (self.cx.ty.str_, self.cx.ty.f64, self.cx.ty.bool_);
         match &e.kind {
-            E::Ident(x) => self.peek_local_ty(&x.name),
+            E::Ident(x) if hidden.contains(&x.name.as_str()) => None,
+            E::Ident(x) => (self.peek_local_ty(&x.name)).or_else(|| self.constant_ty(x)),
+            E::Call { callee, .. } if root_name(callee).is_some_and(|x| hidden.contains(&x)) => {
+                None
+            }
             E::Call { callee, .. } => (self.named_fn_sig(callee, true))
                 .filter(|sig| !sig.generic)
                 .and_then(|sig| sig.ret),
             E::Template { exprs, .. } if !exprs.is_empty() => Some(text),
             E::Unary { op, expr } => match op {
                 ast::UnaryOp::Not => Some(truth),
-                ast::UnaryOp::Neg => self.own_type(expr).filter(|t| *t == number),
+                ast::UnaryOp::Neg => self.own_type(expr, hidden).filter(|t| *t == number),
                 _ => None,
             },
             E::Binary { op, lhs, rhs } => match op {
@@ -283,8 +307,12 @@ impl FnCx<'_, '_> {
                         ) => Some(number),
                         _ => None,
                     };
-                    let sides =
-                        [lhs, rhs].map(|e| (lit(e).is_some(), lit(e).or_else(|| self.own_type(e))));
+                    let sides = [lhs, rhs].map(|e| {
+                        (
+                            lit(e).is_some(),
+                            lit(e).or_else(|| self.own_type(e, hidden)),
+                        )
+                    });
                     // Two literals: their number may be an integer where one is expected.
                     let known = sides.iter().any(|(lit, _)| !lit);
                     match sides.map(|(_, t)| t) {
@@ -312,8 +340,8 @@ impl FnCx<'_, '_> {
     ) {
         for (k, members) in open {
             let given = (args.iter().zip(&c.params)).find_map(|(a, p)| self.given_for(a, p.ty, *k));
-            if let Some(e) = given {
-                context[*k as usize] = self.only_member(members, e);
+            if let Some(g) = given {
+                context[*k as usize] = self.only_member(members, &g);
             }
         }
     }
@@ -359,7 +387,7 @@ impl FnCx<'_, '_> {
                     }
                 }
                 (None, None) => unsaid.push(*k),
-                (None, Some(e)) => taken.extend(self.remembered_type(e)),
+                (None, Some(g)) => taken.extend(self.type_outside(&g)),
             }
         }
         // One that another argument may still tell: this argument has a type of its own.
@@ -433,20 +461,42 @@ impl FnCx<'_, '_> {
         (wanted && !says_nothing(arg)).then(|| self.remembered_type(arg))?
     }
 
+    /// The type of what is given, where it names no parameter of an arrow around it.
+    fn type_outside(&mut self, g: &Given) -> Option<TyId> {
+        if !g.hidden.is_empty() {
+            let free = velt_syntax::scope::free_in_expr(g.e);
+            if (free.iter()).any(|x| g.hidden.contains(&x.name.as_str())) {
+                return None;
+            }
+        }
+        self.remembered_type(g.e)
+    }
+
     /// What the argument `arg` of a parameter of type `pty` gives for type parameter `k`: itself, or
     /// what a literal has in the place of `k` (`{ a: … }`, `[…]`, `() => …`).
-    fn given_for<'a>(&mut self, arg: &'a ast::Expr, pty: TyId, k: u32) -> Option<&'a ast::Expr> {
+    fn given_for<'a>(&mut self, arg: &'a ast::Expr, pty: TyId, k: u32) -> Option<Given<'a>> {
         let arg = strip_parens(arg);
         let pty = self.cx.ty.core(pty).unwrap_or(pty);
         match (&arg.kind, self.cx.ty.kind(pty).clone()) {
-            (_, TyKind::Param(i)) => (i == k).then_some(arg),
+            (_, TyKind::Param(i)) => (i == k).then(|| Given {
+                e: arg,
+                hidden: vec![],
+            }),
             (E::Array(es), TyKind::Array(t)) => es.iter().find_map(|e| self.given_for(e, t, k)),
-            (E::Arrow { body, is_async, .. }, TyKind::FnPtr { ret, .. }) => {
+            (
+                E::Arrow {
+                    params,
+                    body,
+                    is_async,
+                    ..
+                },
+                TyKind::FnPtr { ret, .. },
+            ) => {
                 let ret = match self.cx.ty.kind(ret) {
                     TyKind::Promise(v, _) if *is_async => *v,
                     _ => ret,
                 };
-                match body {
+                let mut given = match body {
                     ast::ArrowBody::Expr(e) => self.given_for(e, ret, k),
                     // `{ return … }` alone: more could declare what the value names.
                     ast::ArrowBody::Block(b) => match &b.stmts[..] {
@@ -456,7 +506,15 @@ impl FnCx<'_, '_> {
                         }] => self.given_for(e, ret, k),
                         _ => None,
                     },
+                }?;
+                for p in params {
+                    let mut names = vec![&p.name];
+                    if let Some(p) = &p.pattern {
+                        pattern_names(p, &mut names);
+                    }
+                    (given.hidden).extend(names.iter().map(|x| x.name.as_str()));
                 }
+                Some(given)
             }
             (E::Object(props), _) => props.iter().find_map(|p| {
                 let ast::ObjectProp::KeyValue(name, e) = p else {
@@ -469,10 +527,10 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The one of `members` that the literal `e` can be, or whose type `e` has whatever is expected;
+    /// The one of `members` that the literal `g` can be, or whose type `g` has whatever is expected;
     /// none for another expression.
-    fn only_member(&mut self, members: &[TyId], e: &ast::Expr) -> Option<TyId> {
-        let e = strip_parens(e);
+    fn only_member(&mut self, members: &[TyId], g: &Given) -> Option<TyId> {
+        let e = strip_parens(g.e);
         let of_kind = |s: &Self, is: &dyn Fn(&TyKind) -> bool| -> Vec<TyId> {
             (members.iter().copied())
                 .filter(|m| is(s.cx.ty.kind(*m)))
@@ -484,16 +542,16 @@ impl FnCx<'_, '_> {
             E::Arrow { .. } => of_kind(self, &|t| matches!(t, TyKind::FnPtr { .. })),
             E::New { class, args } if args.is_empty() => self.members_of_class(members, class),
             E::Cond { then, els, .. } => {
-                let (then, els) = (
-                    self.only_member(members, then),
-                    self.only_member(members, els),
-                );
+                let [then, els] = [then, els].map(|e| {
+                    let hidden = g.hidden.clone();
+                    self.only_member(members, &Given { e, hidden })
+                });
                 return then.filter(|t| Some(*t) == els);
             }
             E::Ident(_) | E::Call { .. } | E::Template { .. } | E::Binary { .. }
-                if self.own_type(e).is_some() =>
+                if self.own_type(e, &g.hidden).is_some() =>
             {
-                let own = self.own_type(e);
+                let own = self.own_type(e, &g.hidden);
                 (members.iter().copied())
                     .filter(|m| Some(*m) == own)
                     .collect()

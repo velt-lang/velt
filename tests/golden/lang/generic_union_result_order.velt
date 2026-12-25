@@ -62,3 +62,52 @@ const late: K | L = await wait(
   },
 );
 console.log(JSON.stringify(late));
+
+// An arrow's parameter hides the variable of its name, whose type says nothing of it.
+const x = 1;
+const y = "s";
+const seen = { x: 2, y: "t" };
+
+function app<A, B>(f: (x: string) => A, g: (y: number) => B): A | B {
+  return yes ? f("q") : g(1);
+}
+
+function parts<A, B>(f: (o: { x: string }) => A, g: (o: [number, number]) => B): A | B {
+  return yes ? f({ x: "p" }) : g([1, 2]);
+}
+
+const h1: string | number = app((x) => x + 1, (y) => y);
+const h2: string | number = app(
+  (x) => {
+    return x + 1;
+  },
+  (y) => {
+    return y;
+  },
+);
+const h3: number | string = app((y) => y, (x) => x * 2);
+const h4: string | number = parts(({ x }) => x, ([y, x]) => y + x);
+const h5: string | number = app((seen) => seen, (seen) => -seen);
+const h6: string | number = app((x) => (yes ? x : x + 1), (y) => y);
+console.log(h1, h2, h3, h4, h5, h6, x, y, seen.x);
+
+// The variables of the module, which nothing hides, do say their types.
+const h7: number | string = app(() => y + 1, () => x);
+const h8: string | number = app((s) => s + x, (n) => n + x);
+console.log(h7, h8);
+
+// The other way round than the expected order.
+function turned<A, B>(f: (x: number) => A, g: (y: string) => B): A | B {
+  return yes ? f(2) : g("g");
+}
+
+const h9: string | number = turned(
+  (y) => {
+    return y;
+  },
+  (x) => {
+    return x;
+  },
+);
+const h10: K | L = turned((n) => ({ k: "k", n }), (s) => ({ k: "l", s }));
+console.log(h9, JSON.stringify(h10));
