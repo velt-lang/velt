@@ -52,6 +52,11 @@ export class H2Stream {
   /// What the peer may still send before a WINDOW_UPDATE, and what was read since the last one.
   recvWindow: i64 = 0;
   consumed: i64 = 0;
+  /// `body()` found it larger than the server's limit; a reset cut it short; its 100 was sent, if it
+  /// was asked for.
+  overLimit: bool = false;
+  cut: bool = false;
+  continued: bool = false;
 
   // The response.
   /// What the stream may still send (the peer's window for it; may go below 0 after SETTINGS).
@@ -112,6 +117,9 @@ export class H2Stream {
     this.remoteEnded = false;
     this.recvWindow = recvWindow;
     this.consumed = 0;
+    this.overLimit = false;
+    this.cut = false;
+    this.continued = false;
     this.sendWindow = sendWindow;
     this.outStart = 0;
     this.outEnd = 0;
@@ -229,7 +237,8 @@ export class H2Stream {
 
   /// A promise that settles at the next `wake()`: a handler waiting for body or window.
   waitForWake(): Promise<void> {
-    const w = new AbortController();
+    // The handler may wait beside a read for another task.
+    const w = this.waiter ?? new AbortController();
     this.waiter = w;
     return w.signal.whenAborted();
   }

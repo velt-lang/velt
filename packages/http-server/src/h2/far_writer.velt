@@ -4,10 +4,12 @@
 
 import { clientGone, HomeValue } from "velt/net/http";
 import { AbortController } from "velt/task";
+import { BodyAsk } from "../body_ask";
 import { copyBytes, writeUtf8 } from "../bytes";
 import { BodySink } from "../http_stream";
 import { FarDoor } from "./door";
 import { H2Connection } from "./connection";
+import { readFor } from "./far_reader";
 import { ClosedSink } from "../closed_sink";
 import { ENDED, FarBody, FarQueue, GONE, WRITING } from "./far_body";
 import { endBody, sendBytes } from "./outbound";
@@ -166,15 +168,17 @@ export class H2BodySink implements BodySink {
   }
 }
 
-/// Takes the queues that rang, and sends what is in them. Whether any did.
+/// Takes the queues that rang and sends what is in them, and starts the reads asked for. Whether it
+/// rang.
 export function answerBell(c: H2Connection): bool {
   const door = c.door;
-  if (door == null || !door.rung.load("acquire")) {
+  if (!door.rung.load("acquire")) {
     return false;
   }
   door.rung.store(false, "relaxed");
   let ids: i64[] = [];
   let queues: FarQueue[] = [];
+  let asks: BodyAsk[] = [];
   door.bell.with((b) => {
     if (b.ids.length > 0) {
       ids = b.ids;
@@ -182,7 +186,14 @@ export function answerBell(c: H2Connection): bool {
       b.ids = [];
       b.queues = [];
     }
+    if (b.asks.length > 0) {
+      asks = b.asks;
+      b.asks = [];
+    }
   });
+  for (const ask of asks) {
+    readFor(c, ask);
+  }
   for (let i = 0; i < ids.length; i++) {
     const s = c.streams.get(ids[i]);
     const q = queues[i];
@@ -276,15 +287,20 @@ function close(far: FarQueue, gone: bool, closing: bool, drop: bool = false) {
   }
 }
 
+/// The handler of `s` returned and its response is complete: the stream it was given is over.
+export function closeSink(s: H2Stream) {
+  s.sink?.close(s.reset);
+  s.sink = null;
+}
+
 /// The connection ended: every writer in another task hears that, at once or at its next write.
 export function closeDoor(c: H2Connection) {
-  const door = c.door;
-  if (door == null) {
-    return;
-  }
+  let asks: BodyAsk[] = [];
   let wake: AbortController | null = null;
-  const queues = door.bell.with((b) => {
+  const queues = c.door.bell.with((b) => {
     b.over = true;
+    asks = b.asks;
+    b.asks = [];
     wake = b.wake;
     b.wake = null;
     const rung = b.queues;
@@ -294,5 +310,8 @@ export function closeDoor(c: H2Connection) {
   wake?.abort();
   for (const q of queues) {
     close(q, true, false);
+  }
+  for (const ask of asks) {
+    ask.refuse();
   }
 }

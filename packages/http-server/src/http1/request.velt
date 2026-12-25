@@ -4,12 +4,14 @@
 
 import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
+import { pieceOf } from "../body_ask";
 import { BodyTooLarge } from "../errors";
 import { hasToken } from "../fields";
 import { HttpRequest } from "../request";
+import { BodyDesk } from "./body_desk";
 import { BodyReader } from "./body_reader";
 import { ClientEnd, ClientWatch } from "./client_watch";
-import { Head } from "./head";
+import { BODY_CHUNKED, BODY_LENGTH, Head } from "./head";
 import { Parser } from "./parser";
 
 /// A request on an HTTP/1.1 connection (the methods are documented on `HttpRequest`). Valid
@@ -24,6 +26,10 @@ export class Http1Request extends HttpRequest {
   private parser: Parser;
   private conn: TcpStream;
   private reader: BodyReader;
+  /// Where other tasks ask for the body.
+  desk: BodyDesk = new BodyDesk();
+  /// The body was still to come when the head was read: only then is the desk asked.
+  private toCome: bool = false;
   // The response being answered, which the watch reports to (it holds none, `ClientWatch`):
   // nothing the response holds leads back here.
   private answer: ClientEnd | null = null;
@@ -45,6 +51,11 @@ export class Http1Request extends HttpRequest {
   begin(now: i64, answer: ClientEnd) {
     this.reader.begin(now);
     this.answer = answer;
+    const mode = this.head.bodyMode;
+    this.toCome = mode == BODY_LENGTH || mode == BODY_CHUNKED;
+    if (this.toCome) {
+      this.desk.begin();
+    }
     this.watch.begin();
   }
 
@@ -167,13 +178,20 @@ export class Http1Request extends HttpRequest {
   }
 
   async read(): Promise<u8[] | null, IoError | RangeError> {
+    if (this.toCome && this.desk.elsewhere()) {
+      return await pieceOf(this.asked(false));
+    }
     try {
       if (this.watch.bodyRead()) {
+        const turn = this.reader.turn;
         await this.watch.stop();
+        this.reader.still(turn);
       }
       const piece = await this.reader.read();
       if (this.reader.ended) {
         this.bodyEnded();
+      } else {
+        this.desk.listen(this);
       }
       return piece;
     } catch (e) {
@@ -183,9 +201,14 @@ export class Http1Request extends HttpRequest {
   }
 
   async body(): Promise<u8[], IoError | BodyTooLarge | RangeError> {
+    if (this.toCome && this.desk.elsewhere()) {
+      return (await this.asked(true)) ?? [];
+    }
     try {
       if (this.watch.bodyRead()) {
+        const turn = this.reader.turn;
         await this.watch.stop();
+        this.reader.still(turn);
       }
       const all = await this.reader.all();
       this.bodyEnded();
@@ -198,6 +221,23 @@ export class Http1Request extends HttpRequest {
 
   bodyRead(): bool {
     return this.reader.ended;
+  }
+
+  /// A read in another task than the connection's, which reads for it.
+  private async asked(whole: bool): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+    if (this.reader.ended) {
+      return null;
+    }
+    const piece = await this.desk.ask(whole);
+    this.reader.ended = whole || piece == null;
+    return piece;
+  }
+
+  /// The handler returned: nothing it or another task left behind reads on. Whether a read for
+  /// another task still runs.
+  leave(): bool {
+    this.reader.over();
+    return this.toCome && this.desk.close();
   }
 
   takeUnread(): u8[] {
