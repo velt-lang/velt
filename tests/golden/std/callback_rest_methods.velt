@@ -1,0 +1,19 @@
+// Arrows kept in fields as callbacks that take a rest parameter or a second one (#6506), of a
+// `Set`'s `forEach`. An object whose field holds an arrow with `this` stays until the end of the
+// program, so blocks aren't counted. The results are Node's.
+const s = new Set([4, 5]);
+
+class Sum {
+  n = 0;
+  add = (...a: number[]) => {
+    this.n += a[0]!;
+  };
+  two = (v: number, w: number) => {
+    this.n += v * w;
+  };
+}
+
+const sum = new Sum();
+s.forEach((v) => sum.add(v));
+s.forEach(sum.two);
+console.log(sum.n);

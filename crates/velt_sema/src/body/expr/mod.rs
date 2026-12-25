@@ -391,6 +391,7 @@ mod static_accessor;
 pub(crate) mod static_copy;
 pub(super) mod str_index;
 pub(super) mod str_index_uses;
+mod string_call_args;
 mod struct_lit_removed;
 mod structured_clone;
 mod supers;

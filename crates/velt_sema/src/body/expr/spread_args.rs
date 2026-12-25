@@ -347,7 +347,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `object.prop` a getter (not a field or a method), so reading it is a call?
-    fn is_getter_member(&mut self, object: &ast::Expr, prop: &ast::Ident) -> bool {
+    pub(super) fn is_getter_member(&mut self, object: &ast::Expr, prop: &ast::Ident) -> bool {
         let h = self.trial_expr(object);
         !self.cx.ty.is_bottom(h.ty) && self.has_getter(h.ty, &prop.name)
     }

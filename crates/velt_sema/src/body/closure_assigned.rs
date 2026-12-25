@@ -16,7 +16,7 @@ use velt_common::{Label, Span};
 use velt_syntax::ast;
 
 use super::narrow::Fact;
-use super::FnCx;
+use super::{FnCx, LocalKind};
 use crate::any::Dynamic;
 use crate::hir::LocalId;
 
@@ -49,6 +49,19 @@ impl FnCx<'_, '_> {
             }
         }
         None
+    }
+
+    /// Can a call assign the visible variable `name`: does a closure of the function that declares
+    /// it, or is it no variable of a function (a module's)? Records no use.
+    pub(crate) fn closures_may_assign(&self, name: &str) -> bool {
+        let Some(kind) = self.peek_local_kind(name) else {
+            return true;
+        };
+        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        !matches!(kind, LocalKind::Const | LocalKind::Using)
+            && frames
+                .into_iter()
+                .any(|f| f.closure_assigned.contains_key(name))
     }
 
     /// Whether `fact` is about a variable a closure assigns (or an `instanceof` fact about a
