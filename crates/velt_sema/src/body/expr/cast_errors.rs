@@ -77,7 +77,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `v as T` where `T extends string | number` and `v` is a value of that union (or of one
-    /// `T`'s bound holds): checked at run time as `v as unknown as T` is, against what `T` is at
+    /// `T`'s bound holds), or `T extends (...a: any[]) => any` and `v` is a function: checked at run time as `v as unknown as T` is, against what `T` is at
     /// an instantiation. `Err(h)` where TypeScript sees no overlap.
     pub(super) fn bounded_param_cast(
         &mut self,
@@ -91,7 +91,10 @@ impl FnCx<'_, '_> {
         let Some(bound) = self.cx.constraint_of(n) else {
             return Err(h);
         };
-        let overlaps = self.cx.union_def(h.ty).is_some()
+        let function =
+            |cx: &crate::ctx::Ctx, t| matches!(cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_));
+        let functions = function(self.cx, bound) && function(self.cx, h.ty);
+        let overlaps = (functions || self.cx.union_def(h.ty).is_some())
             && (self.cx.form_assignable(bound, h.ty) || self.cx.form_assignable(h.ty, bound));
         let Some(any) = self.any_ty().filter(|_| overlaps) else {
             return Err(h);

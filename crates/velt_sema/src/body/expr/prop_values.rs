@@ -4,7 +4,7 @@
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
-use crate::hir::{self, TyId};
+use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// The value of field `name` of an object literal of its own type. Converted to an `any`
@@ -147,6 +147,21 @@ impl FnCx<'_, '_> {
 }
 
 impl FnCx<'_, '_> {
+    /// [`Self::defaults_typed`] of arrow `e` where no type is expected of its parameters (`exp`): the value
+    /// of a variable, or of a type parameter (`wrap((s: string, t = "d") => …)("a")`).
+    pub(super) fn left_out_typed(&mut self, e: &ast::Expr, exp: Option<TyId>) -> Option<ast::Expr> {
+        let open = match exp.map(|t| self.cx.ty.kind(t).clone()) {
+            None | Some(TyKind::Param(_) | TyKind::Error) => true,
+            // The bound `(...a: any[]) => any` says nothing of the parameters.
+            Some(TyKind::FnPtr { params, rest, .. }) => rest && params.len() == 1,
+            _ => false,
+        };
+        match &e.kind {
+            ast::ExprKind::Arrow { params, .. } if open => self.defaults_typed(e, params),
+            _ => None,
+        }
+    }
+
     /// Arrow `e` with its untyped parameters typed by their defaults (`typed_by_defaults`), when
     /// a caller leaves one out (`body::asked_defaults`).
     fn defaults_typed(&mut self, e: &ast::Expr, params: &[ast::ArrowParam]) -> Option<ast::Expr> {

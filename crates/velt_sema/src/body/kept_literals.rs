@@ -45,7 +45,7 @@ pub(crate) struct Kept {
     guards: Vec<Span>,
     /// Mixed array literals `as const` are tuples.
     tuples: bool,
-    left_out: Vec<Span>,
+    pub(crate) left_out: Vec<Span>,
 }
 
 /// How deep the types of a mismatch are compared.

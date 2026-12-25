@@ -1,0 +1,96 @@
+// A wrapper of a function given back as the function's own type (#6528): `(...a: any[]) => f(...a)`
+// cast to the type parameter, as `memoize`, `debounce` and `once` are written.
+function wrap<T extends (...a: any[]) => any>(f: T): T {
+  return ((...a: any[]) => f(...a)) as T;
+}
+
+console.log(wrap((x: number) => x + 1)(2), wrap((s: string, t = "d") => s + t)("a"));
+
+function memoize<T extends (...args: any[]) => any>(fn: T): T {
+  const cache = new Map<string, any>();
+  return ((...args: any[]) => {
+    const key = JSON.stringify(args);
+    if (cache.has(key)) {
+      return cache.get(key);
+    }
+    const r = fn(...args);
+    cache.set(key, r);
+    return r;
+  }) as T;
+}
+
+let calls = 0;
+const square = memoize((x: number) => {
+  calls++;
+  return x * x;
+});
+console.log(square(3), square(3), square(4), calls);
+
+function debounce<F extends (...args: any[]) => void>(fn: F, ms: number): F {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  return function (...args: any[]) {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...args), ms);
+  } as F;
+}
+
+const said = debounce((n: number, tag?: string) => console.log("debounced", n, tag), 5);
+said(1);
+said(2);
+said(3, "x");
+
+const reg: Record<string, (...a: any[]) => any> = {};
+
+function register<F extends (...a: any[]) => any>(name: string, f: F): F {
+  reg[name] = f;
+  return ((...a: any[]) => reg[name](...a)) as F;
+}
+
+const up = register("up", (s: string) => s.toUpperCase());
+console.log(up("x"), reg["up"]("y"));
+
+function pair<F extends (...a: any[]) => any>(f: F): [F, F] {
+  const g = ((...a: any[]) => f(...a)) as F;
+  return [g, f];
+}
+
+const [p, q] = pair((s: string) => s.length);
+console.log(p("abc"), q("ab"));
+
+const point = { a: 1 };
+const grow = wrap((o: { a: number }) => {
+  o.a++;
+  return o;
+});
+console.log(grow(point) === point, point);
+
+const strict = wrap((x: number): number => {
+  if (x < 0) {
+    throw new RangeError("neg");
+  }
+  return x;
+});
+try {
+  strict(-1);
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+function retry<F extends (...a: any[]) => Promise<any>>(f: F): F {
+  return (async (...a: any[]) => {
+    try {
+      return await f(...a);
+    } catch {
+      return await f(...a);
+    }
+  }) as F;
+}
+
+let tries = 0;
+const twice = retry(async (x: number) => {
+  if (tries++ === 0) {
+    throw new Error("once");
+  }
+  return x * 2;
+});
+console.log(await twice(4), tries);
