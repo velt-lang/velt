@@ -3,6 +3,7 @@
 use velt_syntax::ast;
 
 use super::cast_narrowed::tested;
+use super::expr::index_locals::Held;
 use super::narrow::literal_facts::{scope_known, Known};
 use super::narrow::Fact;
 
@@ -17,6 +18,7 @@ pub(crate) type NarrowState = Vec<(
 
 /// What a local is narrowed to: non-null, union members, a subclass (or string literals).
 pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<Known>);
+use super::scopes::{add_known_keys, keep_known_keys, known_keys};
 use super::{CaptureCx, Excluded, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
 use crate::hir::{LocalDef, LocalId, TyId};
@@ -98,6 +100,7 @@ fn add_capture(f: &mut Frame, name: &str, outer: LocalId, ty: TyId, span: Span) 
         replaced: false,
         narrowed: false,
         start: (false, None, None),
+        keys: vec![],
     });
     f.scopes[0].names.insert(name.to_string(), inner);
     inner
@@ -258,7 +261,8 @@ impl FnCx<'_, '_> {
         let named = self.outer[j].fn_consts.get(&prev).cloned();
         let value = self.outer[j].fn_values.get(&prev).copied();
         let method = self.outer[j].method_values.contains(&prev);
-        let index_read = self.outer[j].index_reads.contains(&prev);
+        // (A closure may run after what a variable is assigned later.)
+        let index_read = self.outer[j].always_index_read(prev);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
         let marks = self.outer[j].local_marks.get(&prev).copied();
@@ -267,9 +271,14 @@ impl FnCx<'_, '_> {
         let key_read = self.outer[j].key_locals.get(&prev).cloned();
         let key_const = self.outer[j].key_consts.get(&prev).cloned();
         let late = super::expr::catch_any::late_in(&self.outer[j], prev);
+        let keys = match assigned {
+            true => vec![],
+            false => known_keys(&self.outer[j].scopes, prev),
+        };
         for idx in j + 1..self.outer.len() {
             let f = &mut self.outer[idx];
             prev = add_narrowed_capture(f, name, prev, ty, span, narrowing);
+            add_known_keys(f, prev, &keys);
             f.locals[prev.0 as usize].weak = weak;
             if let Some(c) = closure {
                 f.closure_consts.insert(prev, c);
@@ -284,7 +293,7 @@ impl FnCx<'_, '_> {
                 f.method_values.insert(prev);
             }
             if index_read {
-                f.index_reads.insert(prev);
+                f.index_reads.insert(prev, vec![Held::ALWAYS]);
             }
             if let Some(m) = marks {
                 f.local_marks.insert(prev, m);
@@ -308,6 +317,7 @@ impl FnCx<'_, '_> {
             };
         }
         let inner = add_narrowed_capture(&mut self.f, name, prev, ty, span, narrowing);
+        add_known_keys(&mut self.f, inner, &keys);
         self.f.locals[inner.0 as usize].weak = weak;
         if late {
             self.f.unset_lets.insert(inner);
@@ -328,7 +338,7 @@ impl FnCx<'_, '_> {
             self.f.method_values.insert(inner);
         }
         if index_read {
-            self.f.index_reads.insert(inner);
+            self.f.index_reads.insert(inner, vec![Held::ALWAYS]);
         }
         if let Some(m) = marks {
             self.f.local_marks.insert(inner, m);
@@ -480,6 +490,9 @@ impl FnCx<'_, '_> {
             return;
         }
         self.f.moved_elements.remove(&fact.local());
+        if let Some(&at) = self.f.token_tests.get(&fact.local()) {
+            self.innermost_scope().tested_at.push((fact.local(), at));
+        }
         match fact {
             Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
             Fact::Excludes(l, crate::hir::Nothing::Both) => {
@@ -498,6 +511,10 @@ impl FnCx<'_, '_> {
                 }
             }
             Fact::NotBool(l, b) => self.exclude_bool(*l, *b),
+            Fact::HasKey(l, k) => {
+                let known = (*l, Excluded::Lacks(*k));
+                self.innermost_scope().excluded.push(known);
+            }
             Fact::Members(l, vs) => {
                 let vs = match self.allowed_members(*l) {
                     Some(cur) => vs.iter().copied().filter(|v| cur.contains(v)).collect(),
@@ -647,6 +664,7 @@ impl FnCx<'_, '_> {
         let Some(root) = f.scopes.first_mut() else {
             return;
         };
+        keep_known_keys(root, &f.captures);
         for c in f.captures.iter().filter(|c| c.narrowed) {
             let (non_null, members, class) = &c.start;
             if *non_null && !root.narrowed.contains(&c.inner) {

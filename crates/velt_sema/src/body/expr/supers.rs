@@ -1,8 +1,11 @@
 //! `super(args)` (base constructor, a root-level statement of a derived constructor, before
-//! any use of `this`) and `super.method(args)` (the base implementation, called directly).
+//! any use of `this`), `super.method(args)` (the base implementation, called directly) and
+//! `super.x` of an accessor (the base's getter or setter, called so).
 
 use velt_syntax::ast;
 
+use super::object_builtins::strip_parens;
+use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::defs::{FnKind, ThrowSrc};
 use crate::hir::{self, Callee, ExprKind as H, PassMode, TyId, TyKind};
@@ -199,10 +202,160 @@ impl FnCx<'_, '_> {
         self.f.before_super || self.outer.iter().any(|f| f.before_super)
     }
 
-    /// Base class type of the enclosing method's `this`.
+    /// Base class type of the enclosing method's `this`, also in the arrow functions of one.
     pub(crate) fn this_base(&mut self) -> Option<TyId> {
-        let t = self.this_ty();
-        self.cx.base_of(t)
+        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        let this = frames
+            .filter_map(|f| Some(f.locals[f.scopes.first()?.names.get("this")?.0 as usize].ty))
+            .next()?;
+        self.cx.base_of(this)
+    }
+
+    /// `super.prop` of an accessor: the base class's getter, called directly. `None` where the
+    /// base class has no getter of the name.
+    pub(super) fn super_property(&mut self, prop: &ast::Ident, span: Span) -> Option<hir::Expr> {
+        self.base_getter(&prop.name)?;
+        Some(self.super_method_call(prop, &[], None, span))
+    }
+
+    /// Has the base class a getter `name`?
+    fn base_getter(&mut self, name: &str) -> Option<()> {
+        if self.static_this.is_some() {
+            return None;
+        }
+        let base = self.this_base()?;
+        let (bd, bargs) = self.cx.class_of(base)?;
+        let found = crate::collect::lookup_method(self.cx, bd, &bargs, name)?;
+        (!found.is_static() && self.cx.fn_info(found.def()).is_getter).then_some(())
+    }
+
+    /// `super.f(args)`: the base class's method, or a call of what its getter `f` returns.
+    pub(super) fn super_call(
+        &mut self,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let Some(f) = self.super_property(prop, span) else {
+            return self.super_method_call(prop, args, exp, span);
+        };
+        if self.callable_value(f.ty) || self.cx.ty.is_bottom(f.ty) {
+            return self.call_value(f, args, span);
+        }
+        self.cx.err(
+            format!("`{}` is a getter, not a method", prop.name),
+            prop.span,
+        );
+        self.check_args_loose(args);
+        self.error_expr(span)
+    }
+
+    /// `super.prop++` (`super_assign`); `old`: its value, the one before, is used.
+    pub(super) fn super_update(
+        &mut self,
+        op: ast::UpdateOp,
+        target: &ast::Expr,
+        old: bool,
+        as_value: bool,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let ast::ExprKind::Member { object, .. } = &strip_parens(target).kind else {
+            return None;
+        };
+        if !matches!(object.kind, ast::ExprKind::Super) {
+            return None;
+        }
+        if old {
+            let msg = "the value of `super.x++` is not supported yet: read `super.x` first, then write `super.x = …`";
+            self.cx.err(msg, span);
+            return Some(self.error_expr(span));
+        }
+        let one = ast::Lit::Int {
+            value: 1,
+            suffix: None,
+        };
+        let op = match op {
+            ast::UpdateOp::Inc => ast::BinaryOp::Add,
+            ast::UpdateOp::Dec => ast::BinaryOp::Sub,
+        };
+        let one = synth(ast::ExprKind::Lit(one), span);
+        self.super_assign(Some(op), target, &one, as_value, span)
+    }
+
+    /// `super.prop = value` and `super.prop op= value`: the base class's setter, called directly
+    /// with `this`. `None` for any other target; with `as_value`, also gives what was assigned.
+    pub(super) fn super_assign(
+        &mut self,
+        op: Option<ast::BinaryOp>,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        as_value: bool,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let ast::ExprKind::Member {
+            object,
+            prop,
+            optional: false,
+        } = &strip_parens(target).kind
+        else {
+            return None;
+        };
+        if !matches!(object.kind, ast::ExprKind::Super) {
+            return None;
+        }
+        let key = ast::Ident {
+            name: format!("set {}", prop.name),
+            span: prop.span,
+        };
+        let base = self.this_base().filter(|_| self.static_this.is_none());
+        let Some(base) = base.filter(|b| self.has_setter(*b, &prop.name)) else {
+            // One with a getter alone: the error of `this.x = …`.
+            if !base.is_some_and(|b| self.reject_getter_assign(b, prop)) {
+                self.cx.err(
+                    format!(
+                        "`super.{0} = …` calls a setter of the base class, which has none for `{0}`",
+                        prop.name
+                    ),
+                    span,
+                );
+            }
+            self.expr(value, None, Want::Borrow);
+            return Some(self.error_expr(span));
+        };
+        use ast::BinaryOp::{And, Nullish, Or};
+        let value = match op {
+            None => value.clone(),
+            Some(And | Or | Nullish) => {
+                let msg = "`&&=`, `||=` and `??=` on `super.x` are not supported yet: write the test and `super.x = …`";
+                self.cx.err(msg, span);
+                return Some(self.error_expr(span));
+            }
+            Some(op) => {
+                let kind = ast::ExprKind::Binary {
+                    op,
+                    lhs: Box::new(target.clone()),
+                    rhs: Box::new(value.clone()),
+                };
+                synth(kind, span)
+            }
+        };
+        if !as_value {
+            return Some(self.super_method_call(&key, &[value], None, span));
+        }
+        let mut stmts = vec![];
+        let h = match self.setter_param_ty(base, &prop.name) {
+            Some(ty) => self.value_for(&value, ty),
+            None => self.expr(&value, None, Want::Move),
+        };
+        let given = self.temp_ident("#super", h, &mut stmts);
+        let set = self.super_method_call(&key, std::slice::from_ref(&given), None, span);
+        stmts.push(hir::Stmt {
+            kind: hir::StmtKind::Expr(set),
+            span,
+        });
+        let read = self.expr(&given, None, Want::Move);
+        Some(self.with_temps_value(stmts, read))
     }
 
     /// The type of the enclosing method's `this` (the error type outside methods).

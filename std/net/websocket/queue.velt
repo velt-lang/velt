@@ -92,7 +92,7 @@ export class SendQueue {
   // Why nothing more can be queued, or -1.
   private refusal(): i64 {
     if (this.released) {
-      return this.rx.lost ? CLOSED : RELEASED;
+      return RELEASED;
     }
     if (this.stopped != "") {
       return this.stopped == "EPIPE" ? CLOSED : FAILED;
@@ -113,9 +113,9 @@ export class SendQueue {
     return r | START;
   }
 
-  /** The reader's next step (`first`: the first step of a `receive`). */
-  next(first: bool): Step {
-    const step = this.rx.next(first);
+  /** The reader's next step. */
+  next(): Step {
+    const step = this.rx.next();
     this.replying = (step.kind == TEXT || step.kind == BINARY) && this.rx.drained();
     return step;
   }
@@ -123,7 +123,7 @@ export class SendQueue {
   /** What the reading task read (nothing: the stream ended), and the reader's next step. */
   fed(chunk: u8[]): Step {
     this.rx.feed(chunk);
-    return this.next(false);
+    return this.next();
   }
 
   /**
@@ -274,6 +274,10 @@ export class SendQueue {
     if (this.stopped == "") {
       this.stopped = code;
     }
+    if (!this.closing) {
+      // A write failed: the connection broke, which a program that only sends learns here.
+      this.rx.ended(1006, "");
+    }
     this.flushing = false;
     this.takeOut();
     this.wake();
@@ -297,6 +301,11 @@ export class SendQueue {
     this.waiters = 0;
   }
 
+  /** Whether neither side closed the connection and it did not break, as far as is known. */
+  isOpen(): bool {
+    return this.refusal() < 0 && !this.rx.done;
+  }
+
   /** A write failed, before any close frame was sent: the connection broke. */
   failed(): bool {
     return this.stopped != "" && !this.closing;
@@ -312,14 +321,12 @@ export class SendQueue {
     }
     this.stop("EPIPE");
     const topics = this.release();
-    this.rx.lost = true;
     this.rx.ended(1006, "");
     return topics;
   }
 
   /** `close()` is done with the connection, or it broke (`lose`): its topics, to leave. */
   release(): string[] {
-    this.rx.lost = false;
     this.released = true;
     this.wake();
     const ch = this.drained;

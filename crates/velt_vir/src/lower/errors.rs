@@ -10,6 +10,7 @@ use std::rc::Rc;
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::drops::Carried;
+use super::error_exits::ErrorTo;
 use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
@@ -45,6 +46,9 @@ impl FnLower<'_, '_> {
                 return;
             }
             self.store(Place::local(slot), err);
+            if self.error_exit(depth + 1, ErrorTo::Handler(handler)) {
+                return;
+            }
             let carried = Carried {
                 place: Place::local(slot),
                 ty,
@@ -92,6 +96,9 @@ impl FnLower<'_, '_> {
         };
         let err = self.widen_error(err, from, to);
         let carried = self.write_err(err, to);
+        if self.error_exit(0, ErrorTo::Caller) {
+            return;
+        }
         let saved = self.save_throw_loc(0);
         self.emit_exit(0, Some(carried));
         self.restore_throw_loc(saved);
@@ -126,6 +133,23 @@ impl FnLower<'_, '_> {
             self.drop_glue(p, from);
         }
         self.exit_uncaught();
+    }
+
+    /// `uncaught(e)` (`Intrinsic::Uncaught`): [`Self::uncaught_error`] of `e`, by the glue of its
+    /// type, and nothing after it.
+    pub(super) fn uncaught_value(&mut self, e: &hir::Expr) -> Operand {
+        let v = self.consume(e);
+        if self.dead() {
+            return unit();
+        }
+        let t = self.sub(e.ty);
+        let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
+        self.uncaught_error(v, t);
+        self.uncaught_glue = via;
+        if !self.dead() {
+            self.terminate(vir::Terminator::Unreachable);
+        }
+        unit()
     }
 
     /// Write `Err(err)` through the out-pointer (`ret_ty` is the declared or implied Result), an

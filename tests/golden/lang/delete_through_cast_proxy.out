@@ -1,0 +1,5 @@
+trap tag
+proxy false id { id: 7 }
+trap tag
+trap tag
+1

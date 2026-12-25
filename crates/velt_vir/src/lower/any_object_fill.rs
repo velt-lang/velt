@@ -12,10 +12,12 @@
 //! A function is an object too: an object type (not a function with properties) is filled from
 //! a function's properties (any_fn_props.rs), also in a program with proxies, since a function
 //! is never a view: sigx's `(dispose as { __sigxDisposed?: boolean }).__sigxDisposed`.
+//! So is a string at a type with its `length`, where only members of the result are read
+//! (`ObjectViews::strings`): anything else would tell the new object from the string.
 
 use velt_sema::hir::{self, TyId};
 
-use super::any::{TAG_FUNCTION, TAG_OBJECT};
+use super::any::{TAG_FUNCTION, TAG_OBJECT, TAG_STRING};
 use super::any_cast_lacks::Getter;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
@@ -48,6 +50,8 @@ impl FnLower<'_, '_> {
         let objects = self.object_fills(ty, src.is_some());
         let callable = (self.cx.adt_def(d).fields.first()).is_some_and(|f| f.name == "#call");
         let functions = !callable && self.fills_with(ty, src.is_some(), true);
+        // At a site that takes a string, only one: the rest of the conversion takes any other value.
+        let strings = std::mem::take(&mut self.string_fill) && functions;
         if !(objects || functions) {
             return;
         }
@@ -67,6 +71,7 @@ impl FnLower<'_, '_> {
             lw.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag.clone(), c))
         };
         let is_obj = match (objects, functions) {
+            _ if strings => is(self, TAG_STRING),
             (true, false) => is(self, want),
             (false, _) => is(self, TAG_FUNCTION),
             (true, true) => {

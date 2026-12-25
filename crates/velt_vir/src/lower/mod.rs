@@ -48,6 +48,7 @@ mod any_has_builtin;
 mod any_iface;
 mod any_index_key;
 mod any_index_match;
+mod any_json_value;
 mod any_kept;
 mod any_keys;
 mod any_known_source;
@@ -66,6 +67,7 @@ mod any_record;
 mod any_record_misfit;
 mod any_reflect;
 mod any_rest;
+mod any_same_fn;
 mod any_set;
 mod any_set_site;
 mod any_subclass;
@@ -130,6 +132,7 @@ mod callers_own;
 mod cell_fields;
 mod cells;
 mod cfg;
+mod checked_place;
 mod class_ids;
 mod class_order;
 mod class_test;
@@ -153,6 +156,7 @@ mod drops;
 mod entry;
 mod entry_foreign;
 mod epoch_sections;
+mod error_exits;
 mod error_keys;
 mod error_message;
 mod errors;
@@ -170,6 +174,7 @@ mod lent_read;
 mod lent_variant;
 mod loop_cells;
 mod loop_element;
+mod loose;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
@@ -195,6 +200,7 @@ mod fn_rest_tuple;
 mod fn_shapes;
 mod fresh_fns;
 mod frozen;
+mod generated_bodies;
 mod generic_lock_store;
 mod glue;
 mod half;
@@ -211,6 +217,7 @@ mod intrinsics;
 mod job;
 mod js_string;
 mod json;
+mod keep;
 mod key_any;
 mod key_order;
 mod key_order_names;
@@ -237,6 +244,7 @@ mod param_any;
 mod param_attrs;
 mod pattern;
 mod place;
+mod primitive_guard;
 mod program;
 mod promise_payloads;
 mod proxy_apply;
@@ -252,6 +260,7 @@ mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
+mod rc_tracked;
 mod receiver;
 mod record;
 mod record_routed;
@@ -322,6 +331,7 @@ mod upcast;
 mod view_options;
 mod view_table;
 mod view_unswitch;
+mod void_fields;
 mod weak;
 mod weak_captures;
 mod weak_fields;
@@ -331,6 +341,7 @@ mod weak_view;
 mod whole;
 mod widen;
 mod work;
+mod work_defs;
 mod write_effects;
 mod zero;
 
@@ -621,6 +632,7 @@ struct FnLower<'c, 'h> {
     caller_bound: FxHashSet<LocalId>,
     /// The variables its closures assign by address, once asked (closure_assigns.rs).
     closure_assigned: Option<FxHashSet<LocalId>>,
+    closure_changed: Option<FxHashSet<LocalId>>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section
@@ -694,6 +706,11 @@ struct FnLower<'c, 'h> {
     /// Converting the members of an object copied into another layout (`any_object_fill`): no
     /// value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
+    /// The conversion being made takes a string as an object with its `length`
+    /// (`ObjectViews::strings`), until `any_string_fill` asks.
+    string_site: bool,
+    /// The object `any_object_fill` makes is of a string.
+    string_fill: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,
