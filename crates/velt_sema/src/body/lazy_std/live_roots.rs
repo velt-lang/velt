@@ -125,8 +125,6 @@ pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
     super::class_methods::note_cause_again(cx);
     cx.lazy.live.methods = None;
     let any_live_type = !cx.lazy.live.adts.is_empty();
-    // A check nothing lowers has none of what lowering calls, as in [`seed`].
-    let lowers = crate::body::lazy_std::lowers(cx);
     for i in from..cx.info.len() {
         let (module, owner) = match &cx.info[i] {
             DefInfo::Fn(f) => (f.module, f.owner),
@@ -135,9 +133,9 @@ pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
         };
         let d = DefId(i as u32);
         // A method made since for a class already live (a walk going on from an earlier one:
-        // `Error`'s `toString`) is live with it, as in [`seed`].
-        let of_live =
-            any_live_type && lowers && owner.is_some_and(|o| cx.lazy.live.adts.contains(&o));
+        // `Error`'s `toString`) is live with it, as a walk from the roots has it when it meets the
+        // class (`super::live_types_of`), also in a check nothing lowers.
+        let of_live = any_live_type && owner.is_some_and(|o| cx.lazy.live.adts.contains(&o));
         if of_live && owner.is_some_and(|o| super::class_methods::live_with(cx, o, d)) {
             mark(cx, d);
             continue;
