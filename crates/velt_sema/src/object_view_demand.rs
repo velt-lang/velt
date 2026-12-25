@@ -207,7 +207,7 @@ crate::units::codec::structs! {
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
 /// expects views demands ([`demand_proxy`]) and a caller with std up front (`VELT_EAGER_STD`) still
 /// serves on demand, as without it? Up front it holds only the global modules a module names.
-pub fn object_views_module(path: &str) -> bool {
+pub(crate) fn object_views_module(path: &str) -> bool {
     path == PROXY_GLOBAL
 }
 
