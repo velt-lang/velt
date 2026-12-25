@@ -20,6 +20,7 @@ mod debug_runtime;
 mod executable;
 mod heap_hooks;
 mod host_modules;
+mod kept_scope;
 pub(crate) mod memory;
 mod optimize;
 mod options;

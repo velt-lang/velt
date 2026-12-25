@@ -31,6 +31,7 @@ mod files;
 mod index;
 mod limit;
 mod pack;
+pub mod versions;
 
 use std::collections::HashMap;
 use std::fs;
