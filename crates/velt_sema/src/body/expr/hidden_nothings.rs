@@ -187,7 +187,11 @@ impl FnCx<'_, '_> {
     /// [`Self::written_out`] of the type of a variable or a field path of the program.
     pub(crate) fn flat_type(&mut self, t: TyId, span: Span) -> Option<TyId> {
         let flat = self.written_out(t, span)?;
-        (self.written_here() && !self.hidden_beside_fn(t)).then_some(flat)
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        let members = self.cx.union_members(core)?;
+        // One with a `void` member alone (`void | Promise<void>`) is a variable's as it is.
+        let nested = members.iter().any(|&m| self.has_states(m));
+        (nested && self.written_here() && !self.hidden_beside_fn(t)).then_some(flat)
     }
 
     /// Is `t` a union with a function beside a member that may be nothing (`T | (() => T)` at
@@ -207,14 +211,18 @@ impl FnCx<'_, '_> {
         !generated && !self.cx.scopes[self.module].is_std
     }
 
-    /// The written-out form of `t`, a union with a member that is a union or may be nothing
-    /// (module docs); `None` when it is that form, or depends on a type parameter.
+    /// Is member `m` of a union one itself, or one that may be nothing?
+    fn has_states(&self, m: TyId) -> bool {
+        self.cx.ty.nothing_of(m).is_some() || self.cx.union_def(m).is_some()
+    }
+
+    /// The written-out form of `t`, a union with a member that is a union, may be nothing or is
+    /// `void`, whose value is `undefined` (module docs); `None` when it is that form, or depends on a type parameter.
     fn written_out(&mut self, t: TyId, span: Span) -> Option<TyId> {
         let core = self.cx.ty.core(t).unwrap_or(t);
         self.cx.union_def(core)?;
         let members = self.cx.union_members(core)?;
-        let nested =
-            |m: &TyId| self.cx.ty.nothing_of(*m).is_some() || self.cx.union_def(*m).is_some();
+        let nested = |m: &TyId| *m == self.cx.ty.unit || self.has_states(*m);
         if !members.iter().any(nested) || self.cx.has_type_params(t) {
             return None;
         }
