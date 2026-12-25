@@ -2118,7 +2118,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   uncaught. A class object called through `any` (`AnyApply` of a `classObject` closure, also
   through a proxy) answers status 3 with Node's message in `*out`, which the call site throws
   as a `TypeError` where a `catch` of the function takes one (std's `classCallError`; velt_vir
-  `any_not_fn.rs`), else stops with it. `delete o.k` / `delete o[k]` of an `any` or `object` is a
+  `any_not_fn.rs`), else stops with it. The object of a class with static members of its own or
+  of a base class (`classObjectStatics`, `classObjectMethods`) keeps a function sema writes for
+  them as its capture `ask`, `(key: string, op: number, v: any) => any`: `op` 0 gives the member's
+  value, 1 whether there is one, 2 writes it (false for one that isn't a field `any` can write), 3
+  gives the names of its own static fields, each ended by a NUL. The member slots of those two function types ask it
+  (std/lang/hooks/class_statics.velt; sema `body/expr/class_statics.rs`, velt_vir
+  `lower/class_statics.rs`, #5478). `delete o.k` / `delete o[k]` of an `any` or `object` is a
   call of the hook `anyDeleteMember(o, k)` (`anyDeleteProxy` once `Proxy` is loaded: a proxy's
   `deleteProperty` trap; another value's `Intrinsic::AnyDelete`, std only, through slot 15
   `AnyDelete (data, key: *string) -> u8` of its table, velt_vir `lower/any_delete.rs`), and the
