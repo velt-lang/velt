@@ -39,6 +39,7 @@ impl FnCx<'_, '_> {
             js_api,
             rest,
             defaults: f.generics.defaults.clone(),
+            consts: f.generics.consts.clone(),
         };
         if async_call {
             c.ret = self.async_call_ret(d, c.ret);
