@@ -557,10 +557,7 @@ impl FnLower<'_, '_> {
         if !self.user_body && matches!(self.cx.raw_kind(written), TyKind::Param(_)) {
             self.stop_unless_nothing(&p, from, ty);
         }
-        let r = match self.cx.view_site(a.span) {
-            true => self.any_unbox_view(&p, from, ty),
-            false => self.any_unbox(&p, from, ty),
-        };
+        let r = self.any_unbox_at(&p, from, ty, a.span);
         let r = self.argument_kept(r, from, ty);
         self.own_value(r, ty)
     }
@@ -781,6 +778,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(bad_bb);
+        self.any_string_fill(p, from, ty, &out, done);
         // Every other way the value converts, or the `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
