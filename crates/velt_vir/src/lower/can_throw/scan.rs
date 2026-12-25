@@ -47,6 +47,26 @@ impl<'p> Scan<'p> {
         }
     }
 
+    /// What an `await` of the promise `x` throws, or a join of it.
+    fn awaited(&mut self, x: &Expr) {
+        match self.p.types.kind(x.ty) {
+            TyKind::Promise(_, err) if self.never(*err) => return,
+            _ => {}
+        }
+        let E::Call { callee, args } = &x.kind else {
+            return self.source(Source::Always);
+        };
+        match (callee, args.as_slice()) {
+            (Callee::Def(d, _), _) if self.promises(*d) => self.source(Source::Body(*d)),
+            (Callee::Intrinsic(I::Sleep | I::YieldNow), _) => {}
+            (Callee::Intrinsic(I::PromiseAll | I::PromiseRace), [ps]) => match &ps.kind {
+                E::ArrayLit(ps) | E::Tuple(ps) => ps.iter().for_each(|p| self.awaited(p)),
+                _ => self.source(Source::Always),
+            },
+            _ => self.source(Source::Always),
+        }
+    }
+
     /// Is `d` an async function (no generator)?
     fn promises(&self, d: DefId) -> bool {
         matches!(self.p.def(d), Def::Fn(f) if f.is_async && !f.is_generator)
@@ -153,16 +173,7 @@ impl<'p> Scan<'p> {
             E::Block(b) => return self.block(b),
             E::Throw(x) if !self.never(x.ty) => self.source(Source::Always),
             E::Await(x) => {
-                if let TyKind::Promise(_, err) = self.p.types.kind(x.ty) {
-                    match x.kind {
-                        _ if self.never(*err) => {}
-                        E::Call {
-                            callee: Callee::Def(d, _),
-                            ..
-                        } if self.promises(d) => self.source(Source::Body(d)),
-                        _ => self.source(Source::Always),
-                    }
-                }
+                self.awaited(x);
             }
             E::Closure(d) => self.closures.push((*d, e.ty)),
             E::FnRef(d, targs) => self.made.push((*d, targs.clone(), e.ty)),
