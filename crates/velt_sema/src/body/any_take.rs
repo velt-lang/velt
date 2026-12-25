@@ -2,17 +2,18 @@
 //! read one at a time through std's `AnyTake` (std/lang/hooks/any_generators.velt), each bound (its
 //! default, nested pattern or assignment target run) before the next is read, the generator is
 //! closed after the last element, and an element that throws closes it before its error leaves,
-//! as JavaScript's destructuring does. Anything else is read by index (`src[k]`), as before.
+//! as JavaScript's destructuring does. Anything else is read by index (`src[k]`) from what
+//! `anyElements` gives for it (std/lang/hooks/any_elements.velt).
 //!
 //! ```text
 //! const [a = d, [b], c] = v;   →
-//! const <take> = anyTake(v);
+//! const <take> = anyTake(v, 3, <proxied>);
 //! let <a>: any = undefined; let <b>: any = undefined; let <c>: any = undefined;
 //! try {
 //!   const <d> = <take>.gen ? <take>.next() : <take>.src[0];
 //!   <a> = <d> === undefined ? (d as any) : <d>;
 //!   const <v> = <take>.gen ? <take>.next() : <take>.src[1];
-//!   const <inner> = <take>.of(<v>);
+//!   const <inner> = <take>.of(<v>, 1, <proxied>);
 //!   try { <b> = <inner>.gen ? <inner>.next() : <inner>.src[0]; }
 //!   catch (<e>) { <inner>.abort(); throw <e>; }
 //!   <inner>.close();
@@ -58,6 +59,9 @@ struct Take {
     /// A `let`: each binding is declared before the `try` under its own name and
     /// assigned there, so a closure in a default reads and writes the one binding.
     direct: bool,
+    /// The method that reads a nested pattern: `of`, or `ofUncaught` where a `TypeError` has
+    /// nowhere to go ([`FnCx::pattern_errors_count`]).
+    of: &'static str,
 }
 
 impl Take {
@@ -173,6 +177,20 @@ fn has_array_rest(p: &ast::Pattern) -> bool {
 }
 
 impl FnCx<'_, '_> {
+    /// An array pattern takes an `any` apart here.
+    fn note_any_iterated(&mut self) {
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.method_facts.any_iterated = true;
+        }
+    }
+
+    /// Does an array pattern on an `any` read its elements by index: no `any` of the program may
+    /// hold a generator?
+    pub(super) fn any_read_by_index(&mut self) -> bool {
+        self.note_any_iterated();
+        !self.cx.any_patterns_take()
+    }
+
     /// `kind pattern = tmp`, an array pattern on the `any` in `tmp`, read one element at a time
     /// (module docs); `false` where it is read by index instead (nothing emitted).
     pub(super) fn any_take_decls(
@@ -185,19 +203,25 @@ impl FnCx<'_, '_> {
         let P::Array { elems, .. } = &pattern.kind else {
             return false;
         };
-        if !self.cx.scopes[self.module].is_std {
-            self.cx.method_facts.any_iterated = true;
+        if has_array_rest(pattern) {
+            self.note_any_iterated();
+            return false;
         }
-        if has_array_rest(pattern) || !self.cx.any_patterns_take() {
+        if self.any_read_by_index() {
             return false;
         }
         let span = pattern.span;
-        let hook = &HOOKS[ix::any_take];
+        let counts = self.pattern_errors_count(span);
+        let hook = match counts {
+            true => &HOOKS[ix::any_take],
+            false => &HOOKS[ix::any_take_uncaught],
+        };
         let Some(d) = self.cx.hook_fn(hook, span) else {
             return false;
         };
-        let call = self.fn_call(d, hook.item, &[], std::slice::from_ref(tmp), None, span);
         let base = self.f.locals.len();
+        let args = self.any_elements_args(&Synth::new(span, base), tmp, elems.len());
+        let call = self.fn_call(d, hook.item, &[], &args, None, span);
         let mut t = Take {
             syn: Synth::new(span, base),
             n: 0,
@@ -206,6 +230,7 @@ impl FnCx<'_, '_> {
             kind,
             defaults: has_default(pattern),
             direct: kind == VarKind::Let,
+            of: if counts { "of" } else { "ofUncaught" },
         };
         let take = t.fresh("take");
         self.hidden_local(t.syn.ident(&take), call, false, out);
@@ -322,7 +347,8 @@ impl FnCx<'_, '_> {
                 let v = t.fresh("value");
                 out.push(t.decl(VarKind::Const, t.syn.ident_pat(&v), None, src));
                 let inner = t.fresh("take");
-                let of = t.syn.method(t.syn.name(take), "of", vec![t.syn.name(&v)]);
+                let args = self.any_elements_args(&t.syn, &t.syn.name(&v), elems.len());
+                let of = t.syn.method(t.syn.name(take), t.of, args);
                 out.push(t.decl(VarKind::Const, t.syn.ident_pat(&inner), None, of));
                 let mut body = vec![];
                 let before = t.bound.len();

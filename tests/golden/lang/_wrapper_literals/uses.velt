@@ -1,0 +1,28 @@
+import { def, late, plain } from "./wrap";
+
+type F = () => string | null;
+
+const written = def<F>(() => () => null);
+const union = def(() => () => "union");
+const bare = plain(() => () => "bare");
+const body = def(() => {
+  const word = "body";
+  return () => word;
+});
+const other = late(null, () => "other");
+
+export function useWritten(): F {
+  return written();
+}
+export function useUnion(): () => string {
+  return union();
+}
+export function useBare(): () => string {
+  return bare();
+}
+export function useBody(): () => string {
+  return body();
+}
+export function useOther(): () => string {
+  return other();
+}

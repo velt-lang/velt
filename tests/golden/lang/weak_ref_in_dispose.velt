@@ -1,0 +1,63 @@
+// check: no leaks
+// A collection's disposes and weak references: one read in a dispose gives nothing back of the
+// garbage, and one that a dispose makes to another object of the garbage is empty once that is
+// freed. (A class whose dispose may keep `this`, as `new WeakRef(this)` does, isn't tracked.)
+// Node runs no dispose for garbage: there is no Node twin.
+const seen: string[] = [];
+const made: WeakRef<Part>[] = [];
+
+class Part {
+  other: Part | null = null;
+  ref: WeakRef<Part> | null = null;
+  constructor(public name: string) {}
+  [Symbol.dispose](): void {
+    if (this.name !== "") {
+      seen.push(`${this.name} sees ${this.ref?.deref()?.name}`);
+      const ref = new WeakRef(this.other!);
+      seen.push(`${this.name} made ${ref.deref()?.name}`);
+      made.push(ref);
+    }
+  }
+}
+
+function parts(): void {
+  const a = new Part("a");
+  const b = new Part("b");
+  a.other = b;
+  b.other = a;
+  a.ref = new WeakRef(b);
+  b.ref = new WeakRef(a);
+}
+
+/** A `weak` field to the parent of a node whose siblings form a ring. */
+class Child {
+  parent: weak Child | null = null;
+  next: Child | null = null;
+  constructor(public id: number) {}
+}
+
+function tree(): number {
+  const root = new Child(0);
+  const x = new Child(1);
+  const y = new Child(2);
+  x.parent = root;
+  y.parent = x;
+  x.next = y;
+  y.next = x;
+  root.next = x;
+  return (x.parent?.id ?? 9) * 10 + (y.parent?.id ?? 9);
+}
+
+function main(): void {
+  parts();
+  let sum = 0;
+  for (let i = 0; i < 10_000; i++) {
+    sum += tree();
+    const p = new Part("");
+    p.other = p;
+  }
+  console.log(seen.sort().join("; "), sum);
+  console.log(made.map((r) => r.deref() === undefined).join());
+}
+
+main();

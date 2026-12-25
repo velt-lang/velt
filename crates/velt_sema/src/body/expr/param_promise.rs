@@ -7,7 +7,9 @@
 //!
 //! What the promise rejects with is known as little as what a call through `any` throws, and is
 //! treated as that (`throws::any_calls`): nothing is added to what the function throws in a program
-//! that holds no throwing function and no rejecting promise as `any`.
+//! that holds no throwing function and no rejecting promise as `any`, nor where such calls are off
+//! (`throws::any_call_fns`), nor to a function no instance of which can hold a promise there
+//! (`throws::held_params`).
 
 use velt_common::Span;
 
@@ -49,13 +51,24 @@ impl FnCx<'_, '_> {
         let test = self.intrinsic(Intrinsic::AnyIsPromise, vec![boxed, within], b, span);
         let read = self.mk(H::Local(l, UseMode::Borrow), t, span);
         let boxed = self.generic_as_any(read).ok()?;
-        let rejects = match self.cx.any_calls_now() {
+        let off = self.any_errors_kept();
+        // Only where an instance can hold one (`throws::held_params`).
+        let sites = &self.cx.fn_sites;
+        let counted = sites.is_last() || sites.seeds.held_in.contains(&span);
+        let rejects = match counted && !off && self.cx.any_calls_now() {
             true => any,
             false => self.cx.ty.never,
         };
         let to = self.cx.ty.promise_rejecting(t, rejects);
         let promise = self.cast_dynamic(boxed, to);
-        self.throw_src(ThrowSrc::AnyCall(span));
+        if off {
+            self.note_any_off();
+        } else if !counted {
+            self.cx.fn_sites.held_params.insert(span);
+        } else {
+            self.cx.held_errors.insert(span);
+            self.throw_src(ThrowSrc::AnyCall(span));
+        }
         Some(HeldPromise { test, promise })
     }
 

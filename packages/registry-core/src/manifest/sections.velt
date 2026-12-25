@@ -6,6 +6,7 @@ import { CLibrary, decodeCLibraries } from "./c_library";
 import { Data, DataKind } from "./data";
 import { HostConfig } from "./host_config";
 import { hasSources, NativeConfig } from "./native_config";
+import { prebuiltUrlProblem } from "./prebuilt_url";
 import { Variant } from "./variant";
 import { Problems } from "./problems";
 import {
@@ -17,7 +18,7 @@ import {
   checkImportKey,
   checkImportTarget,
   checkModuleFile,
-  checkNativeTarget,
+  checkTriple,
   checkScaffold,
 } from "./checks";
 
@@ -141,6 +142,31 @@ export function decodeHost(p: Problems, v: Data): HostConfig | null {
   return config;
 }
 
+/**
+ * `native.prebuilt`: `{ url }`; an object, so it can grow. Other keys go to `unknown`: a newer velt may
+ * have published the package, and only in one's own is one a mistake.
+ */
+function decodePrebuilt(p: Problems, v: Data, unknown: string[]): string | null {
+  if (!p.object(v, "`prebuilt`")) {
+    return null;
+  }
+  let url: string | null = null;
+  for (let i = 0; i < v.keys.length; i++) {
+    if (v.keys[i] == "url") {
+      url = p.string(v.items[i], "url");
+      if (url != null) {
+        p.check(prebuiltUrlProblem(url));
+      }
+    } else {
+      unknown.push(v.keys[i]);
+    }
+  }
+  if (!v.keys.includes("url")) {
+    p.problems.push("`prebuilt` needs `url`, where the release has the libraries");
+  }
+  return url;
+}
+
 /** `native`: the package's C libraries (`c`), and the `targets` it publishes them for. */
 export function decodeNative(p: Problems, v: Data): NativeConfig | null {
   if (!p.object(v, "`native`")) {
@@ -148,6 +174,8 @@ export function decodeNative(p: Problems, v: Data): NativeConfig | null {
   }
   let libraries: Map<string, CLibrary> | null = null;
   let targets: string[] = [];
+  let prebuilt: string | null = null;
+  const unknownKeys: string[] = [];
   for (let i = 0; i < v.keys.length; i++) {
     const key = v.keys[i];
     const value = v.items[i];
@@ -164,7 +192,7 @@ export function decodeNative(p: Problems, v: Data): NativeConfig | null {
       targets = [];
       for (const e of value.items) {
         if (e.kind == DataKind.Str) {
-          p.check(checkNativeTarget(e.str));
+          p.check(checkTriple(e.str));
           targets.push(e.str);
         } else {
           p.problems.push(`\`targets\` entries must be strings, not ${e.describe()}`);
@@ -172,6 +200,8 @@ export function decodeNative(p: Problems, v: Data): NativeConfig | null {
       }
     } else if (key == "c") {
       libraries = decodeCLibraries(p, value);
+    } else if (key == "prebuilt") {
+      prebuilt = decodePrebuilt(p, value, unknownKeys);
     } else {
       p.unknown(key);
     }
@@ -182,7 +212,10 @@ export function decodeNative(p: Problems, v: Data): NativeConfig | null {
     );
     return null;
   }
-  const config: NativeConfig = { libraries, targets };
+  const config: NativeConfig = { libraries, targets, prebuilt, unknownKeys };
+  if (prebuilt != null && targets.length == 0) {
+    p.problems.push("`prebuilt` needs `targets`, the targets the release has libraries for");
+  }
   if (targets.length > 0 && !hasSources(config)) {
     p.problems.push(
       "`targets` is what `velt publish` builds C `sources` and Rust crates for, and no library here has `sources` or `crate`",

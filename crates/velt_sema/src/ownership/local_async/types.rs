@@ -13,6 +13,8 @@ use rustc_hash::FxHashMap;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{TyId, TyKind};
+use crate::names_cause::holds_no_cause;
+use crate::names_errors::errors_field;
 
 use super::graph::{fn_field_key, FieldKey, Why};
 
@@ -59,6 +61,8 @@ pub(super) fn crossing_fns(
             match cx.ty.kind(t).clone() {
                 TyKind::FnPtr { .. } | TyKind::Closure(_) => {}
                 TyKind::Param(_) => {}
+                // No error of the program has a `cause`, which may be any value.
+                TyKind::Adt(d, _) if holds_no_cause(cx, d) => {}
                 TyKind::Adt(d, args) => {
                     let subs = below.get(&d).map(Vec::as_slice).unwrap_or(&[]);
                     // A field of a dynamic type holds what the program stores there (#4688); a
@@ -156,7 +160,16 @@ impl Dynamic {
             return;
         };
         let std = cx.scopes[a.module].is_std;
-        let fields: Vec<_> = a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
+        // What promises were rejected with (an `AggregateError`'s `errors`) was thrown.
+        let known = a.fields.iter().filter_map(|f| errors_field(cx, f));
+        if known.flatten().any(|&t| is_dynamic(cx, t)) {
+            self.thrown.push(why);
+        }
+        let kept = a.fields.iter().map(|f| match errors_field(cx, f) {
+            Some(_) => (f.name.clone(), cx.ty.never),
+            None => (f.name.clone(), f.ty),
+        });
+        let fields: Vec<_> = kept.collect();
         for (i, (name, declared)) in fields.into_iter().enumerate() {
             let why = Why {
                 field: Some((d, i as u32)),
@@ -246,6 +259,19 @@ pub(super) fn adt_parts_below(
     adt_parts_where(cx, d, args, below, &|_, _, _| true)
 }
 
+/// The types of what field `f` holds: its own, or for the `errors` of an `AggregateError` those of
+/// the reasons it can have, where they are known. A dynamic one was thrown (`Dynamic::fields_of`).
+fn held(cx: &Ctx, f: &crate::defs::FieldInfo) -> Vec<TyId> {
+    match errors_field(cx, f) {
+        Some(known) => known
+            .iter()
+            .copied()
+            .filter(|&t| !is_dynamic(cx, t))
+            .collect(),
+        None => vec![f.ty],
+    }
+}
+
 /// [`adt_parts_below`], without the fields (a class or object type, and the index) `keep` leaves
 /// out.
 fn adt_parts_where(
@@ -259,10 +285,14 @@ fn adt_parts_where(
     // defines accessors; elsewhere the field is always `null`, and its function types stand
     // for no closure of the program.
     let record = Some(d) == cx.prelude_adt("Record") && !cx.objects.record_accessors;
+    // No error of the program has a `cause`, which may be any value.
+    if holds_no_cause(cx, d) {
+        return vec![];
+    }
     let raw: Vec<TyId> = match &cx.info[d.0 as usize] {
         DefInfo::Adt(a) => (a.fields.iter().enumerate())
             .filter(|(i, f)| !(record && f.name == "accessors") && keep(cx, d, *i as u32))
-            .map(|(_, f)| f.ty)
+            .flat_map(|(_, f)| held(cx, f))
             .collect(),
         DefInfo::Enum(e) => e
             .variants
@@ -275,7 +305,7 @@ fn adt_parts_where(
     for &s in below {
         if let DefInfo::Adt(a) = &cx.info[s.0 as usize] {
             let kept = (a.fields.iter().enumerate()).filter(|(i, _)| keep(cx, s, *i as u32));
-            out.extend(kept.map(|(_, f)| f.ty));
+            out.extend(kept.flat_map(|(_, f)| held(cx, f)));
         }
     }
     out
@@ -630,6 +660,8 @@ fn may_hold_fn_in(cx: &mut Ctx, t: TyId, seen: &mut rustc_hash::FxHashSet<TyId>)
     match cx.ty.kind(t).clone() {
         TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Dyn(..) | TyKind::Param(_) => true,
         TyKind::Shared(_) => false,
+        // No error of the program has a `cause`, which may be any value.
+        TyKind::Adt(d, _) if holds_no_cause(cx, d) => false,
         k => cx
             .parts_of(k)
             .into_iter()

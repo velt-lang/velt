@@ -1,0 +1,74 @@
+// check: heap blocks at most 400
+// A loop over a map makes no object, also in a program that reads members of an `any` by a computed
+// name, where such a value leads to a class with a `Map` anyone can read.
+class Heard {
+  constructor(readonly n: number) {}
+}
+
+class Reader {
+  nodes: Map<i64, Heard> = new Map();
+  constructor() {
+    for (let i: i64 = 0; i < 4; i++) {
+      this.nodes.set(i, new Heard(Number(i)));
+    }
+  }
+  total(): number {
+    let s = 0;
+    for (const h of this.nodes.values()) {
+      s += h.n;
+    }
+    return s;
+  }
+}
+
+class Hearing {
+  private reader = new Reader();
+  read(): Reader {
+    return this.reader;
+  }
+}
+
+class Inner {
+  private ears = new Hearing();
+  get hearing(): Hearing {
+    return this.ears;
+  }
+  x = 1;
+}
+
+class Middle {
+  inner = new Inner();
+}
+
+class Outer {
+  middle = new Middle();
+  name = "outer";
+}
+
+const byKey = new Map<string, number>();
+for (let i = 0; i < 8; i++) {
+  byKey.set("k" + i, i);
+}
+
+function sum(): number {
+  let s = 0;
+  for (const v of byKey.values()) {
+    s += v;
+  }
+  for (const [k, v] of byKey) {
+    s += v + k.length;
+  }
+  return s;
+}
+
+function look(thing: any, name: string): any {
+  return thing[name];
+}
+
+const o = new Outer();
+console.log(look(o, "name"), look(o.middle.inner, "x"), o.middle.inner.hearing.read().total());
+let total = 0;
+for (let r = 0; r < 1000; r++) {
+  total += sum();
+}
+console.log(total);

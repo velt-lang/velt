@@ -196,6 +196,9 @@ impl Ctx<'_> {
                 TyKind::Dyn(i, _) if self.literal_ifaces.contains(&i) => {
                     self.object_impls.sources.push(t);
                 }
+                TyKind::Dyn(i, _) if !crate::any_iface_sites::std_def(self, i) => {
+                    self.object_impls.views.ifaces.push(t);
+                }
                 TyKind::Adt(d, _)
                     if self.class_of(t).is_some()
                         && !self.has_type_params(t)
@@ -411,6 +414,9 @@ impl Ctx<'_> {
         let find = |name: &str| fields.iter().position(|(n, _)| n == name);
         let mut plan = vec![];
         for (j, m) in methods.iter().enumerate() {
+            if let Some(i) = find(&m.name).filter(|_| dynamic && !m.is_getter) {
+                self.seed_slot_generator(fields[i].1, m, &full);
+            }
             if !m.is_getter
                 && find(&m.name).is_some_and(|i| !self.slot_rejects(fields[i].1, m, &full))
             {
@@ -446,6 +452,8 @@ impl Ctx<'_> {
                             Some(takes) => Fill::Call(j, i, fields[i].1, takes),
                             None if dynamic => {
                                 let takes = self.fn_fills_via_any(fields[i].1, m, &full)?;
+                                let ret = self.slot_ret(m, &full);
+                                self.note_generators_of(ret, None, None, (module, m.span));
                                 Fill::CallVia(j, i, fields[i].1, takes)
                             }
                             None => return None,
@@ -514,6 +522,7 @@ impl Ctx<'_> {
                     Fill::Assign(i, fields[i].1, want)
                 }
                 Some(i) if dynamic && self.converts_via_any(fields[i].1, want) => {
+                    self.note_generators_of(want, None, None, (module, f.span));
                     setters.push(Store::Convert(i, fields[i].1, want));
                     Fill::Convert(i, fields[i].1, want)
                 }

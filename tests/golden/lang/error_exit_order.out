@@ -1,0 +1,72 @@
+literal 0 {"a":"a!","b":"b!","c":[2],"d":"d!","e":{"x":"e!"}}
+literal 1 threw at a
+literal 2 threw at b
+literal 3 threw at c
+literal 4 threw at d
+literal 5 threw at e
+literal 6 {"a":"a!","b":"b!","c":[2],"d":"d!","e":{"x":"e!"}}
+caught 0 m0!,m1!,a!abcde
+caught 1 threw at before
+caught 2 before! caught at a
+caught 3 before! caught at b
+caught 4 before! caught at a
+caught 5 before! caught at b
+caught 6 before! caught at c
+caught 7 before! caught at d
+caught 8 before! caught at e
+caught 9 before! caught at d2
+caught 10 before! caught at m0
+caught 11 before! caught at m1
+caught 12 m0!,m1!,a!abcde
+moves 0 8
+moves 1 threw at first
+moves 2 threw at second
+moves 3 threw at before
+moves 4 threw at between
+moves 5 threw at after
+moves 6 8
+branches 0 inner1!!moved!/deep!+deeper!/deep!+deeper!
+branches 1 threw at kept
+branches 2 threw at moved
+branches 3 threw at inner0
+branches 4 inner1!!moved!/at deep/deep!+deeper!
+branches 5 inner1!!moved!/at deeper/deep!+deeper!
+branches 6 threw at inner1
+branches 7 threw at inner1!
+branches 8 inner1!!handler!moved!/deep!+deeper!/at deep
+branches 9 inner1!!handler!moved!/deep!+deeper!/at deeper
+branches 10 inner1!!moved!/deep!+deeper!/deep!+deeper!
+branches 0 inner1!!deep!+deeper!/deep!+deeper!
+branches 1 threw at kept
+branches 2 threw at moved
+branches 3 threw at inner0
+branches 4 inner1!!at deep/deep!+deeper!
+branches 5 inner1!!at deeper/deep!+deeper!
+branches 6 threw at inner1
+branches 7 threw at inner1!
+branches 8 inner1!!handler!deep!+deeper!/at deep
+branches 9 inner1!!handler!deep!+deeper!/at deeper
+branches 10 inner1!!deep!+deeper!/deep!+deeper!
+steps 0 a!,b!,c!,d!
+steps 1 threw at a
+steps 2 threw at b
+steps 3 threw at c
+steps 4 threw at d
+steps 5 a!,b!,c!,d!
+later 0 e!a!
+later 1 threw at a
+later 2 threw at b
+later 3 threw at d
+later 4 threw at e
+later 5 e!a!
+ p,q,r,s,t mine Q+ 7 S T
+a.p TypeError no a.p
+a.q TypeError no a.q
+a.s TypeError no a.s
+a.t TypeError no a.t
+b.t TypeError no b.t
+b.s TypeError no b.s
+b.r TypeError no b.r
+b.q TypeError no b.q
+b.p p,q,r,s,t mine Q++ 7 S T
+{"p":"p","q":{"x":"q"},"r":"r","s":["s"],"t":"t"} {"t":"T","s":["S"],"r":7,"q":{"x":"Q++"}}

@@ -212,14 +212,17 @@ impl Ctx<'_> {
     }
 
     /// Does the private field `private_to`/`name` hold data that JSON may skip? Only the
-    /// prelude `Error`'s `#name` and `#named` (behind `e.name`) and `#stack` (behind `e.stack`): they are no
-    /// runtime handles, so error classes keep their JSON form (written without them, as Node
-    /// leaves out a `name` from the prototype and the non-enumerable `stack`; decoded with their
-    /// defaults).
+    /// prelude `Error`'s `#name` and `#named` (behind `e.name`) and `#extras` (behind `e.stack` and
+    /// `e.cause`), and `AggregateError`'s `#errors`: they are no runtime handles, so error classes
+    /// keep their JSON form (written without them, as Node leaves out a `name` from the prototype
+    /// and the non-enumerable `stack`, `cause` and `errors`; decoded with their defaults).
     pub(crate) fn plain_private(&self, private_to: Option<DefId>, name: &str) -> bool {
-        matches!(name, "#name" | "#named" | "#stack")
-            && private_to.is_some()
-            && private_to == self.prelude_adt("Error")
+        let class = match name {
+            "#name" | "#named" | "#extras" => "Error",
+            "#errors" => "AggregateError",
+            _ => return false,
+        };
+        private_to.is_some() && private_to == self.prelude_adt(class)
     }
 
     /// An ADT exported by the prelude under `name`, or the compiler hook class with qualified
