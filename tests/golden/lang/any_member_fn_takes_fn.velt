@@ -1,0 +1,24 @@
+// Node twin: any_member_fn_takes_fn.mjs.
+// check: no leaks
+// A function that takes any value, held in an object as `any` and read as one that takes a
+// function: it is called with that function, whose error reaches the caller.
+type Work = () => void;
+
+const held: any = {
+  start: (work: any): unknown => {
+    work();
+    return 1;
+  },
+  twice: (work: any): number => work() + work(),
+};
+const typed: { start: (work: Work) => number; twice: (work: () => number) => number } = held;
+console.log(typed.start(() => console.log("in")));
+let n = 1;
+console.log(typed.twice(() => n++));
+try {
+  typed.start(() => {
+    throw new RangeError("no");
+  });
+} catch (e: unknown) {
+  console.log("caught", String(e));
+}

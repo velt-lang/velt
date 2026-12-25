@@ -226,7 +226,7 @@ impl FnCx<'_, '_> {
 
     /// The written-out form of `t`, a union with a member that is a union, may be nothing or is
     /// `void`, whose value is `undefined` (module docs); `None` when it is that form, or depends on a type parameter.
-    fn written_out(&mut self, t: TyId, span: Span) -> Option<TyId> {
+    pub(crate) fn written_out(&mut self, t: TyId, span: Span) -> Option<TyId> {
         let core = self.cx.ty.core(t).unwrap_or(t);
         self.cx.union_def(core)?;
         let members = self.cx.union_members(core)?;
