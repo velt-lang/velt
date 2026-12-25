@@ -335,8 +335,13 @@ impl FnCheck<'_> {
         }
         let (params, ret, noreturn, variadic) = self.callee_sig(callee)?;
         if params.len() != args.len() && !(variadic && args.len() > params.len()) {
+            let name = match callee {
+                Callee::Func(f) => &self.p.funcs[f.0 as usize].symbol,
+                Callee::Extern(e) => &self.p.externs[e.0 as usize].symbol,
+                _ => "a pointer",
+            };
             return Err(format!(
-                "call passes {} args, callee takes {}",
+                "call passes {} args, callee takes {} (`{name}`)",
                 args.len(),
                 params.len()
             ));

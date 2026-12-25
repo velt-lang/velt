@@ -1,0 +1,11 @@
+// A `valueOf()` that throws is still what `+` calls: its error goes on to the `catch` (#4494).
+class B { toString(): string { return "B"; } }
+class V extends B {
+  constructor(readonly bad: boolean) { super(); }
+  valueOf(): number { if (this.bad) { throw new RangeError("no value"); } return 7; }
+}
+function text(b: B): string { return "" + b; }
+for (const bad of [false, true]) {
+  try { console.log(text(new V(bad)), `${new V(bad)}`); } catch (e) { console.log("caught", (e as Error).message); }
+  try { console.log("" + new V(bad)); } catch (e) { console.log("caught", (e as Error).message); }
+}

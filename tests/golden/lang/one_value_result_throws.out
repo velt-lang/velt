@@ -1,0 +1,13 @@
+one 1
+a 1 kind later
+a
+kind
+one 1
+1
+later
+caught pick -1
+caught pick -1
+caught pick -1
+one -1
+caught pick -1
+caught RangeError: pick -1
