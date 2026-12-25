@@ -386,6 +386,7 @@ impl FnLower<'_, '_> {
         let entry = self.env_transfer_entry(held.clone());
         let has = self.non_null(entry.clone());
         self.when(has, done);
+        self.cycle_safepoint_copying();
         let copy = self.env_call_copy(entry, held.clone());
         self.assign(Place::local(own), Rvalue::Use(copy));
         self.goto(done);

@@ -259,7 +259,8 @@ pub(super) fn reads_element(cx: &Ctx, e: &Expr) -> bool {
             args,
         } => calls::gives_element(cx, *f, args),
         E::Call {
-            callee: Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove),
+            callee:
+                Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove | Intrinsic::ArrayTake),
             args,
         } => (args.first()).is_some_and(|xs| followed(cx, xs.ty)),
         _ => false,

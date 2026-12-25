@@ -24,7 +24,14 @@ import {
   writeOther,
   writeZero,
 } from "velt/lang/hooks/array_view_original";
-import { anyToKept, anyZeroSign, inline, needsDrop } from "velt/lang/intrinsics";
+import {
+  anyToKept,
+  anyZeroSign,
+  arrayTruncate,
+  inline,
+  needsDrop,
+  noInline,
+} from "velt/lang/intrinsics";
 
 /** The state of one view: the original array and the mirror of its elements as `T`. */
 export class ArrayView<T> {
@@ -82,7 +89,7 @@ export function arrayViewCheck<T>(v: ArrayView<T>): any {
   const seen = v.seen;
   const n = originalLength(t);
   if ((seen.length as number) > n) {
-    seen.truncate(n as i64);
+    mirrorCut(seen, n);
   }
   for (let j = 0; j < n; j++) {
     const cur = originalItem(t, j);
@@ -117,7 +124,7 @@ export function arrayViewCheckAt<T>(v: ArrayView<T>, i: usize): bool {
   const seen = v.seen;
   const n = t.length as number;
   if ((seen.length as number) > n) {
-    seen.truncate(n as i64);
+    mirrorCut(seen, n);
   }
   const k = i as number;
   if (k >= n) {
@@ -192,16 +199,19 @@ export function arrayViewSync<T>(v: ArrayView<T>) {
   const n = originalLength(t);
   for (let i = 0; i < n; i++) {
     const cur = originalItem(t, i);
+    if (i < seen.length && needsDrop(seen[i]) && sameElement(seen[i], cur)) {
+      continue;
+    }
+    // Converted in one place: this is made for every element type a program converts to.
+    const x = anyToKept<T>(cur, v.kept);
     if (i < seen.length) {
-      if (!mirrorKeeps(seen[i], cur)) {
-        seen[i] = anyToKept<T>(cur, v.kept);
-      }
+      seen[i] = x;
     } else {
-      seen.push(anyToKept<T>(cur, v.kept));
+      seen.push(x);
     }
   }
   if (seen.length > n) {
-    seen.truncate(n as i64);
+    mirrorCut(seen, n);
   }
 }
 
@@ -295,12 +305,12 @@ export function arrayViewSyncAt<T>(v: ArrayView<T>, i: usize) {
     if (k < n) {
       seen.push(anyToKept<T>(t[k], v.kept));
     } else if (k > n) {
-      seen.truncate(n as i64);
+      mirrorCut(seen, n);
     }
     return;
   }
   if ((m as number) > n) {
-    seen.truncate(n as i64);
+    mirrorCut(seen, n);
   }
   if (k >= n) {
     return;
@@ -339,11 +349,12 @@ export function arrayViewSyncSet<T>(v: ArrayView<T>, i: usize) {
  * element, which stands for the others until a read brings one up to date. `false` when it holds
  * none yet to grow with.
  */
+@inline("always")
 function mirrorReaches<T>(v: ArrayView<T>, i: usize): bool {
   const seen = v.seen;
   const n = v.target.length as number;
   if ((seen.length as number) > n) {
-    seen.truncate(n as i64);
+    mirrorCut(seen, n);
   }
   if (i < seen.length || (i as number) >= n) {
     return true;
@@ -356,6 +367,16 @@ function mirrorReaches<T>(v: ArrayView<T>, i: usize): bool {
     seen.push(x);
   }
   return true;
+}
+
+/**
+ * The mirror cut to `n` elements, none for a length below 0, which a proxy's trap may give. Not by
+ * `truncate`, whose panic is for a caller's mistake: it takes its caller's place in the program, and what
+ * calls it was made once for each place that calls that, for every element type.
+ */
+@noInline
+function mirrorCut<T>(seen: T[], n: number): void {
+  arrayTruncate(seen, n > 0 ? (n as usize) : 0);
 }
 
 /**
@@ -375,7 +396,7 @@ function keptUnread<T>(v: ArrayView<T>, cur: any): bool {
 export function arrayViewSyncLen<T>(v: ArrayView<T>, last: bool) {
   const n = originalLength(v.target);
   if (n <= 0) {
-    v.seen.truncate(0);
+    mirrorCut(v.seen, 0);
   } else if (last) {
     arrayViewSyncAt(v, (n - 1) as usize);
   } else {
@@ -420,10 +441,11 @@ export function arrayViewFlushAt<T>(v: ArrayView<T>, i: usize) {
  */
 @inline("always")
 function mirrorKeeps<T>(had: T, cur: any): bool {
-  if (!needsDrop(had)) {
-    return false;
-  }
-  const h: any = had;
+  return needsDrop(had) && sameValue(had, cur);
+}
+
+@inline("always")
+function sameValue(h: any, cur: any): bool {
   // A zero is kept only as the same zero (#3610): its sign against the mirror's, both tested
   // inline (`anyZeroSign`), with no `===` on two `any`s; anything else is kept when `===`.
   const s = anyZeroSign(cur);
@@ -431,6 +453,12 @@ function mirrorKeeps<T>(had: T, cur: any): bool {
     return anyZeroSign(h) == s;
   }
   return h === cur;
+}
+
+/** `sameValue` called, one function for every element type, where no loop reads by it. */
+@noInline
+function sameElement(had: any, cur: any): bool {
+  return sameValue(had, cur);
 }
 
 /**

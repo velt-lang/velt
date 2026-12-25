@@ -5,11 +5,13 @@
 import { noInline } from "velt/lang/intrinsics";
 
 /** The length of a view's original, read through `any` with the errors that may stop it. */
+@noInline
 export function originalLength(target: any): number {
   return target.length as number;
 }
 
 /** Element `i` of a view's original, as [`originalLength`] reads its length. */
+@noInline
 export function originalItem(target: any, i: number): any {
   return target[i];
 }

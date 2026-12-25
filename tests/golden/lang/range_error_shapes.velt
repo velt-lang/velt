@@ -1,0 +1,127 @@
+// Where a catch takes the RangeErrors of std's methods (range_error_caught.velt): beside an error
+// passed on, a TypeError through any, a destructured catch, in getters, generators, callbacks,
+// loops and async functions. Output is Node 22's.
+// check: no leaks
+class Refused extends Error {}
+
+function a(n: number): string {
+  try {
+    if (n === 7) {
+      throw new Refused("seven");
+    }
+    return "x".repeat(n);
+  } catch (e) {
+    if (e instanceof RangeError) {
+      return "range";
+    }
+    throw e;
+  }
+}
+
+for (const n of [1, -1, 7]) {
+  try {
+    console.log(a(n));
+  } catch (e) {
+    console.log("outer", (e as Error).message, e instanceof Refused);
+  }
+}
+
+function b(x: any, n: number): string {
+  try {
+    return x.y.z + "x".repeat(n);
+  } catch (e) {
+    return (e as Error).name + ": " + (e as Error).message;
+  }
+}
+
+console.log(b({ y: { z: 1 } }, 2), b({ y: { z: 1 } }, -2), b({}, 2));
+
+function c(n: number): string {
+  let out = "start";
+  try {
+    out = "a" + n.toFixed(n);
+    out += "b".repeat(n - 2);
+  } catch ({ message }: any) {
+    out += "|" + message;
+  }
+  return out;
+}
+
+console.log(c(3), c(1), c(200));
+const d = (n: number) => {
+  try {
+    return { ok: true, value: "x".repeat(n) };
+  } catch (error) {
+    return { ok: false, value: String(error) };
+  }
+};
+console.log(d(2), d(-2));
+
+class K {
+  text = "k";
+  get twice(): string {
+    try {
+      return this.text.repeat(this.n);
+    } catch {
+      return "bad";
+    }
+  }
+  constructor(public n: number) {}
+}
+
+console.log(new K(2).twice, new K(-2).twice);
+
+function* g(...ns: number[]): Generator<string | boolean> {
+  for (const n of ns) {
+    try {
+      yield "g".repeat(n);
+    } catch (e) {
+      yield e instanceof RangeError;
+    }
+  }
+}
+
+console.log([...g(1, -1, 2)]);
+const r = [1, -1, 2].map((n) => {
+  try {
+    return (255).toString(n + 14);
+  } catch {
+    return "none";
+  } finally {
+    n++;
+  }
+});
+console.log(
+  r,
+  [3, 40].map((n) => {
+    try {
+      return (9).toString(n);
+    } catch (e) {
+      return `${e}`;
+    }
+  }),
+);
+
+function s(n: number): number {
+  for (;;) {
+    try {
+      const t = "ab".repeat(n);
+      return t.length;
+    } catch {
+      n += 2;
+    }
+  }
+}
+
+console.log(s(-3));
+
+async function p(d: Date): Promise<string> {
+  try {
+    const t = await Promise.resolve(d);
+    return t.toISOString();
+  } catch (e) {
+    return e instanceof RangeError ? e.message : "?";
+  }
+}
+
+p(new Date(NaN)).then((t) => p(new Date(0)).then((u) => console.log(t, u)));

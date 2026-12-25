@@ -534,7 +534,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The `Proxy` class and its type.
-    fn proxy_def(&mut self) -> (DefId, TyId) {
+    pub(super) fn proxy_def(&mut self) -> (DefId, TyId) {
         let pty = self.cx.proxy_class_ty();
         match self.cx.kind(pty) {
             TyKind::Adt(d, _) => (d, pty),
@@ -625,7 +625,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The index of the `Proxy` class's field `name`.
-    fn proxy_field_index(&self, pd: DefId, name: &str) -> u32 {
+    pub(super) fn proxy_field_index(&self, pd: DefId, name: &str) -> u32 {
         let fields = &self.cx.adt_def(pd).fields;
         match fields.iter().position(|f| f.name == name) {
             Some(i) => i as u32,
