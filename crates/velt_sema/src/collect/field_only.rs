@@ -210,6 +210,7 @@ impl Ctx<'_> {
                 ty: found[k].1,
             })
             .collect();
+        let mark = self.impl_fns_mark();
         let methods = found
             .into_iter()
             .map(|(index, ty)| super::getters::field_getter(self, d, t, index, ty))
@@ -223,6 +224,7 @@ impl Ctx<'_> {
         });
         let index = (self.impls.len() - 1) as u32;
         self.note_setters(index, setters);
+        self.keep_impl_fns_since(mark);
         Some((index, vec![], t))
     }
 }

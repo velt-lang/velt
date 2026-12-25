@@ -131,6 +131,12 @@ impl FnLower<'_, '_> {
     /// `AnyHash` of a value of concrete type `ty` at the data pointer `data`.
     pub(super) fn any_hash_body(&mut self, data: vir::Local, ty: TyId) {
         let zero = cint(0, Ty::U64);
+        // A prototype: what it names, agreeing with `AnySame` (any_array_proto.rs).
+        if let Some(tag) = self.prototype_tag(data, ty) {
+            let h = self.str_hash(tag);
+            self.terminate(Terminator::Return(h));
+            return;
+        }
         let h = match self.cx.kind(ty) {
             // `null` and `undefined` are each one value.
             TyKind::Option(..) | TyKind::Unit => zero,

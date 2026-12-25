@@ -40,6 +40,9 @@ pub struct CheckOptions {
     /// Keep what this check, of all of std, finds of its functions for other checks
     /// (`crate::std_known`, [`crate::std_known::take_made`]). Additive.
     pub make_std_known: bool,
+    /// The check is of the world of std's prebuilt object: the functions that can be its entries
+    /// ([`crate::entries`]) are live. Additive.
+    pub entry_world: bool,
 }
 
 impl Default for CheckOptions {
@@ -54,6 +57,7 @@ impl Default for CheckOptions {
             std_stubs: false,
             check_only: false,
             make_std_known: false,
+            entry_world: false,
         }
     }
 }

@@ -7,12 +7,12 @@ use velt_vir::vir::{
 
 use super::domain::unsigned;
 
-/// The array headers' scalar unsigned fields (`(*p as T[]).1`, the length) that `func` reads
-/// through a `Ptr` local other than the frozen params' (`frozen`), for [`super::Cx`]. Only a
-/// header's: no header lives in an array's data buffer of scalars, so an element's store does
-/// not write it (`invariant_reads::elements`, the `!tbaa` argument). The pointer is not an
-/// element pointer and its address is never taken, so only an assignment of it changes where it
-/// points.
+/// The array headers' scalar unsigned fields (`(*p as T[]).1`, the length, and `(*p as C).2.1`, of
+/// an array the object at `p` holds) that `func` reads through a `Ptr` local other than the frozen
+/// params' (`frozen`), for [`super::Cx`]. Only a header's: no header lives in an array's data
+/// buffer of scalars, so an element's store does not write it (`invariant_reads::elements`, the
+/// `!tbaa` argument). The pointer is not an element pointer and its address is never taken, so
+/// only an assignment of it changes where it points.
 ///
 /// And the same fields of a header held in a local (`xs.1`, an array the function made): only a
 /// write of the local changes them, or, when its address is taken (an append's argument), a write
@@ -43,14 +43,23 @@ pub(super) fn pointer_reads(
                 {
                     reads.push(pl.clone());
                 }
+                // The header of an array an object holds: `(*this as C).items.1`.
+                [Proj::Deref(Ty::Agg(_)), held @ .., Proj::Field(_)]
+                    if !held.is_empty()
+                        && field_ty(aggs, &pl.proj[..pl.proj.len() - 1])
+                            == Some(Ty::Agg(array)) =>
+                {
+                    reads.push(pl.clone());
+                }
                 _ => {}
             }
         }
     };
     for b in &func.blocks {
         for s in &b.stmts {
+            // `&(*p).items` points into the object, not at `p`.
             if let Stmt::Assign(_, Rvalue::AddrOf(p)) = s {
-                addressed[p.local.0 as usize] = true;
+                addressed[p.local.0 as usize] |= !crate::visit::derefs(p);
             }
             crate::visit::stmt_operands(s, &mut header_read);
         }

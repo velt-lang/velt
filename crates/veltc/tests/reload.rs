@@ -177,8 +177,13 @@ struct Run<'d> {
     background: HashMap<String, Background>,
 }
 
+/// `case`, with each warm version also built cold and compared (`VELT_DEV_VERIFY=1`).
 fn run_case(case: &Path, mode: Mode) -> Result<(), String> {
-    run_case_with(case, mode, &[], &[]).map(drop)
+    let log = run_case_with(case, mode, &[], &[("VELT_DEV_VERIFY", "1")])?;
+    match log.lines().find(|l| l.contains("is not the cold one")) {
+        Some(line) => Err(format!("{}: {line}", case.display())),
+        None => Ok(()),
+    }
 }
 
 /// [`run_case`] with `velt dev` given `flags` besides the mode's and `env`: the transcript.
@@ -227,13 +232,11 @@ fn run_case_with(
     Ok(dev.map(|d| d.transcript()).unwrap_or_default())
 }
 
-/// Warm reloads stay exercised while `velt dev` leaves them off by default (#3822): a server's
-/// body edit, with `VELT_DEV_WARM=1`, is checked from the kept check and swapped in.
+/// A server's body edit is checked from the kept check and swapped in.
 #[test]
-fn a_body_edit_reloads_warm_when_turned_on() {
+fn a_body_edit_reloads_warm() {
     let case = root().join("tests/reload/hello_server");
-    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "1")])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &[]).unwrap_or_else(|e| panic!("{e}"));
     assert!(log.contains("sema (warm)"), "no warm reload:\n{log}");
     // What was lowered again is said with every save: a splice names its functions.
     let lowered = |l: &&str| l.starts_with("velt dev: lowered ");
@@ -324,6 +327,15 @@ fn a_module_that_comes_back_unchanged_reloads() {
     std::fs::rename(&away, &word).unwrap();
     dev.wait_stdout(Mark::default(), "a2")
         .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// `VELT_DEV_WARM=off` checks every version from its sources.
+#[test]
+fn no_edit_reloads_warm_when_turned_off() {
+    let case = root().join("tests/reload/hello_server");
+    let log = run_case_with(&case, Mode::Jit, &["-v"], &[("VELT_DEV_WARM", "off")])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!log.contains("sema (warm)"), "a warm reload:\n{log}");
 }
 
 impl Run<'_> {
@@ -456,11 +468,13 @@ reload_goldens! {
     os_random
     panic_restarts
     proxy_dropped
+    returned_pair
     root_script_state
     shared_counter
     signature_change
     struct_field
     swap_in_a_round
+    told_of_swaps
     type_changes
     view_shapes
     views_beside_literals

@@ -1,0 +1,45 @@
+// A constant whose member function is passed on is kept, so that each use gives the one function
+// (#6832), but not in a program that reads the constant where module state can't be used: in a
+// `Mutex`'s `with` callback, directly or through a function it calls.
+type F = (n: number) => number;
+
+const api = { load: (n: number): number => n + 1, limit: 3 };
+const names = { first: "a", show: (s: string): string => s + "!" };
+
+class Bus {
+  list: F[] = [];
+  on(f: F): void {
+    this.list.push(f);
+  }
+  run(n: number): number {
+    return this.list.reduce((sum, f) => sum + f(n), 0);
+  }
+}
+
+class Count {
+  n: number = 0;
+}
+
+function below(n: number): boolean {
+  return n < api.limit;
+}
+
+async function under(m: shared<Mutex<Count>>): Promise<string> {
+  const low = m.with((x) => {
+    x.n++;
+    return x.n < api.limit && below(x.n);
+  });
+  return m.with((x) => `${names.first} ${x.n} ${low}`);
+}
+
+const hold = (f: (s: string) => string): { f: (s: string) => string } => ({ f });
+
+async function main(): Promise<void> {
+  const bus = new Bus();
+  bus.on(api.load);
+  bus.on(api.load);
+  console.log(bus.run(1), hold(names.show).f("b"));
+  console.log(await spawn(under(shared(new Mutex<Count>(new Count())))));
+}
+
+await main();

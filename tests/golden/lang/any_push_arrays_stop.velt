@@ -1,0 +1,7 @@
+// A number the integer type can't hold in an array pushed through `any` stops where it is read
+// (#5849).
+const g: i32[][] = [];
+const a: any = g;
+a.push([1, 2.5]);
+console.log(g[0][0]);
+console.log(g[0][1]);

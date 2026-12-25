@@ -49,7 +49,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
     sess.keep_check = args.build.verbose || super::swap::warm_enabled();
     sess.keep_lowering = super::swap::warm_enabled();
-    sess.interfaces = args.build.verbose.then(Default::default);
+    sess.interfaces = (args.build.verbose || super::swap::warm_enabled()).then(Default::default);
     session.set_debug_info(std::env::var_os(DEBUG_INFO_ENV).is_none_or(|v| v != "0"));
     let loaded = compile_and_load(&mut sess, &opts, &mut session);
     // A host started ahead of need stays quiet: the running version reports the same build.

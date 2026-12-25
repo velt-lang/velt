@@ -1,0 +1,30 @@
+// What `next()` throws is part of an iterator's type: an `Iterator<i64, Read>` is not an
+// `Iterator<i64, never>`, whose callers handle no error (a call through the first returns a result
+// that may hold one). An `Iterator<i64>`, which says nothing of errors, takes them, and the other way
+// is accepted too (lang/iteration_errors, lang/iterator_error_types_fit).
+class Read extends Error {
+  constructor(msg: string) {
+    super(msg);
+  }
+}
+
+class File implements Iterator<i64, Read> {
+  n: i64 = 0;
+  next(): IteratorResult<i64> throws Read {
+    this.n += 1;
+    if (this.n > 2) {
+      throw new Read("past the end");
+    }
+    return { value: this.n, done: false };
+  }
+}
+
+function drain(it: Iterator<i64, never>) {
+  console.log(it.next());
+}
+
+function main() {
+  const a: Iterator<i64, Read> = new File();
+  drain(a);
+  drain(new File());
+}

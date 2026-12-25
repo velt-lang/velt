@@ -9,13 +9,13 @@ use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyKind};
 use crate::visit::{self, VisitMut};
 
-/// Takes the tests out where the program has no array field a constructor may leave unset.
+/// Takes the tests out where the program has no array or union field a constructor may leave unset.
 ///
 /// In a build by units (`crate::units`), std's unit keeps its tests: whether a field is left
 /// unset is the program's to tell, and its definitions are frozen by the program's stage. There
 /// lowering folds a test to `false` where the program has no such field (`may_be_undefined_array`).
 pub(crate) fn strip_unless_needed(cx: &mut Ctx) {
-    if cx.units_stage == crate::units::Stage::Std || any_unset_array(cx) {
+    if cx.units_stage == crate::units::Stage::Std || any_unset_tested(cx) {
         return;
     }
     for i in 0..cx.defs.len() {
@@ -30,15 +30,18 @@ pub(crate) fn strip_unless_needed(cx: &mut Ctx) {
     }
 }
 
-/// Does a field of array type appear among the fields a constructor may leave unset?
-fn any_unset_array(cx: &Ctx) -> bool {
+/// Does a field of array or union type appear among the fields a constructor may leave unset?
+fn any_unset_tested(cx: &Ctx) -> bool {
     cx.unset_fields.iter().any(|&(d, i)| {
         let Some(a) = cx.adt(d) else {
             return false;
         };
         a.fields
             .get(i as usize)
-            .is_some_and(|f| matches!(cx.ty.kind(f.ty), TyKind::Array(_)))
+            .is_some_and(|f| match cx.ty.kind(f.ty) {
+                TyKind::Array(_) | TyKind::Param(_) => true,
+                _ => cx.union_def(f.ty).is_some(),
+            })
     })
 }
 

@@ -96,6 +96,7 @@ fn check_recovering_once(
         std_stubs: false,
         check_only: scope.check_only,
         make_std_known: false,
+        entry_world: false,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
     // (`sema_stage`): the load left them to the check (#3150).
@@ -111,6 +112,12 @@ fn check_recovering_once(
     let has_more = more.is_some();
     let linked = |hook: usize| finder.as_ref().is_some_and(|f| f.linked(hook));
     let prebuilt = finder.as_ref().map(|_| &linked as &velt_sema::PrebuiltFn);
+    let entry = |name: &str| finder.as_ref().and_then(|f| f.entry(name));
+    let entries = finder.as_ref().map(|_| &entry as &velt_sema::EntryFn);
+    let facts = || finder.as_ref().map_or_else(Vec::new, |f| f.entry_facts());
+    let entry_facts = finder
+        .as_ref()
+        .map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let kept = velt_sema::StdLoads::default();
     let shared = std::sync::Mutex::new((&mut *sess, more));
     let serve = |demanded: &[String]| {
@@ -122,6 +129,8 @@ fn check_recovering_once(
         run: &serve,
         kept: &kept,
         prebuilt,
+        entries,
+        entry_facts,
         known: None,
         same: None,
     });

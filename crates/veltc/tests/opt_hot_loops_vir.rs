@@ -39,6 +39,46 @@ fn functions(vir: &str) -> Vec<(&str, Vec<&str>)> {
     out
 }
 
+/// `strClone` stores the string it copies in one piece: from three words stored one by one, the
+/// caller's wider read of the copy would wait for them (velt_opt `whole_copies.rs`).
+#[test]
+fn a_copy_of_a_string_is_stored_in_one_piece() {
+    let vir = release_vir(
+        "function main() {
+           const r: Record<string, number> = { a: 1 };
+           r[\"k\" + Date.now()] = 2;
+           console.log(Object.keys(r).length);
+         }",
+    );
+    let (_, body) = (functions(&vir).into_iter())
+        .find(|(header, _)| header.contains("N8strClone("))
+        .expect("strClone");
+    let copy = |l: &&&str| l.trim_start().starts_with("(*_1 as ");
+    let stores: Vec<&&str> = body.iter().filter(copy).collect();
+    assert!(!stores.is_empty(), "{body:?}");
+    assert!(
+        stores.iter().all(|l| l.contains("= (*_0 as ")),
+        "{stores:?}"
+    );
+}
+
+/// The clocks are calls: with their code in the function that times a loop, and no call right after
+/// the loop, LLVM kept a sum carried over the loop's calls in memory twice (std `clock.velt`).
+#[test]
+fn the_clocks_are_calls() {
+    let vir = release_vir(
+        "function main() {
+           const from = Date.now();
+           const at = performance.now();
+           console.log(from > 0, performance.now() >= at);
+         }",
+    );
+    for clock in ["N7dateNow", "N7perfNow"] {
+        let call = |l: &str| l.contains("call fn#") && l.contains(clock);
+        assert!(vir.lines().any(call), "{clock}\n{vir}");
+    }
+}
+
 #[test]
 fn math_min_and_max_with_plain_arguments_build_no_rest_array() {
     let vir = release_vir(
@@ -123,19 +163,20 @@ fn returned_tuple_is_no_object(other: &str) {
          }}"
     ));
     let calls: Vec<&str> = vir.lines().filter(|l| l.contains("V4both")).collect();
+    // The optimizer's copy, or the instance lowering makes for such calls (velt_vir
+    // `apart_returns.rs`).
+    let parts = |l: &str| l.contains("$parts") || l.contains("V4both_P");
     assert!(
-        calls
-            .iter()
-            .any(|l| l.contains("call") && l.contains("$parts")),
+        calls.iter().any(|l| l.contains("call") && parts(l)),
         "{vir}"
     );
-    // The copy makes no object either, and nothing calls the function itself any more.
+    // It makes no object either, and nothing calls the function itself any more.
     for (header, body) in functions(&vir) {
-        if header.contains("$parts") {
+        if parts(header) {
             assert!(!body.iter().any(|l| l.contains("heapAlloc")), "{vir}");
         }
     }
-    assert!(calls.iter().all(|l| l.contains("$parts")), "{vir}");
+    assert!(calls.iter().all(|l| parts(l)), "{vir}");
 }
 
 #[test]

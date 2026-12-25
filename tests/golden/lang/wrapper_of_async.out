@@ -1,0 +1,11 @@
+10
+caught RangeError: gave up after 2
+catch RangeError: gave up after 2
+fulfilled,rejected
+typed 10
+typed caught RangeError: gave up after 0
+both gave up after 1
+field 10
+field caught RangeError: gave up after 1
+plain 1
+plain caught RangeError: gave up after 0

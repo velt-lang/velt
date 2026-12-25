@@ -4,9 +4,12 @@
 //
 // Trace glue reports a child with the child's trace glue (rt_abi.md "Weak references"), so the
 // collector finds a child's descriptor here, by that address, and a child whose glue has no entry
-// is not of a cycle-capable type: the collector leaves it out of its graph. The table is the
-// program's, copied and sorted once before the first collection (cycles.velt `cycleTableSet`: lowering emits
-// it as read-only data in no order of addresses), and read with no lock.
+// is not of a cycle-capable type: the collector leaves it out of its graph. The glue of a counted
+// block that is no object of a tracked class (a shared array, an object of an object type) has the
+// word `BLOCK` for a descriptor: the collector looks through it (cycles_blocks.velt). The table is the
+// program's: lowering emits it as read-only data in no order of addresses (cycles.velt
+// `cycleTableSet`), the first collection makes a sorted copy (`sortTable`; a program that collects
+// nothing allocates nothing for it), and it is read with no lock.
 //
 // A descriptor is six words: the trace glue, the dispose glue (0: no `[Symbol.dispose]()`), the
 // glue that drops the object's fields, the glue that frees its block, a flag (`D_HIDES`), and the
@@ -24,22 +27,39 @@ export const D_FREE: usize = 24;
 export const D_HIDES: usize = 32;
 export const D_GONE: usize = 40;
 
-/** The table's address, and its entries (pairs of words: trace glue, descriptor). */
-const TABLE = new Atomic<u64>(0);
+/** What the table has for a block to look through, in place of a descriptor's address. */
+export const BLOCK: usize = 1;
+
+/** The program's pairs of words (trace glue, descriptor) and their number, as lowering made them. */
+const PAIRS = new Atomic<u64>(0);
 const ENTRIES = new Atomic<u64>(0);
+/** The sorted copy (0: not made yet). */
+const TABLE = new Atomic<u64>(0);
 
 /**
- * Sets the program's table from `n` pairs `(trace, descriptor)` at `src`: a copy of them, sorted
- * by trace (lowering's table is read-only data, in no order of addresses). The copy lives as long
- * as the process.
+ * Sets the program's table: `n` pairs `(trace, descriptor)` at `src`, read-only data in no order
+ * of addresses, which stays. Nothing is copied before a collection needs it (`sortTable`).
  */
 export function setTable(src: usize, n: usize): void {
-  // No entries: no table (a lookup finds nothing).
-  const at = n === 0 ? 0 : alloc(n * 2 * W);
-  if (at !== 0) {
-    copy(at, src, n * 2 * W);
+  // Set once in a program, before anything collects; a test sets one table after another.
+  const old = TABLE.load() as usize;
+  TABLE.store(0);
+  PAIRS.store(src as u64);
+  ENTRIES.store(n as u64);
+  if (old !== 0) {
+    free(old);
   }
-  // Insertion sort: once, at the start, over a table of one entry per cycle-capable type.
+}
+
+/** Before a collection: the table's copy, sorted by trace, made once and kept as long as the process. */
+export function sortTable(): void {
+  const n = ENTRIES.load() as usize;
+  if (n === 0 || TABLE.load() !== 0) {
+    return;
+  }
+  const at = alloc(n * 2 * W);
+  copy(at, PAIRS.load() as usize, n * 2 * W);
+  // Insertion sort: once, over a table of one entry per type.
   for (let i: usize = 1; i < n; i++) {
     const k = ld(at + i * 2 * W);
     const d = ld(at + (i * 2 + 1) * W);
@@ -52,16 +72,13 @@ export function setTable(src: usize, n: usize): void {
     st(at + j * 2 * W, k);
     st(at + (j * 2 + 1) * W, d);
   }
-  // Set once in a program, before anything collects; a test sets one table after another.
-  const old = TABLE.load() as usize;
-  ENTRIES.store(n as u64);
-  TABLE.store(at as u64);
-  if (old !== 0) {
-    free(old);
+  // Two threads may collect for the first time at once: one copy stays.
+  if (TABLE.compareExchange(0, at as u64, "acqrel", "acquire") !== 0) {
+    free(at);
   }
 }
 
-/** The descriptor of objects whose trace glue is `t`; 0 when `t` is no cycle-capable type's. */
+/** The descriptor of objects whose trace glue is `t`, or `BLOCK`; 0: no cycle-capable type's. */
 export function descOf(t: usize): usize {
   const at = TABLE.load() as usize;
   if (at === 0 || t === 0) {

@@ -75,6 +75,14 @@ impl Ctx<'_> {
         }
     }
 
+    /// [`Ctx::rejection_error`] of `ret`, the result of a function type, as what takes the type's
+    /// errors. `None` for an iteration interface where they are `written` (`throws F`): the call
+    /// throws those, and its iterator what its own type says.
+    pub(super) fn fn_rejection(&self, ret: TyId, written: bool) -> Option<TyId> {
+        let iterated = matches!(self.ty.kind(ret), TyKind::Dyn(..));
+        self.rejection_error(ret).filter(|_| !(written && iterated))
+    }
+
     /// The promise or generator type `t` with error type `e`.
     pub(super) fn with_rejection_error(&mut self, t: TyId, e: TyId) -> TyId {
         match *self.ty.kind(t) {

@@ -1,7 +1,12 @@
 // Prelude: `ObjectPrototype`, the prototype objects `Object.getPrototypeOf(v)`,
 // `Object.prototype` and `C.prototype` give (velt_sema `object_prototypes.rs`).
 
-import { INSPECT, PROTOTYPE_HAS_KEY, PROTOTYPE_SAME_AS } from "velt/lang/hooks/keys";
+import {
+  INSPECT,
+  PROTOTYPE_BASE,
+  PROTOTYPE_HAS_KEY,
+  PROTOTYPE_SAME_AS,
+} from "velt/lang/hooks/keys";
 import { objectPrototypeKey } from "velt/lang/hooks/record";
 
 /**
@@ -13,12 +18,15 @@ import { objectPrototypeKey } from "velt/lang/hooks/record";
 export class ObjectPrototype {
   // Which prototype this is (`"Object"`, `"Map"`, `"class#0:12:Point"`).
   private tag: string;
-  // What `console.log` shows.
+  // What `console.log` shows; empty for a prototype whose texts Velt doesn't know, which only
+  // compares.
   private shown: string;
   // What `String(p)` gives.
   private text: string;
   // Whether `JSON.stringify` writes `[]` (`Array.prototype`) rather than `{}`.
   private array: bool;
+  // Its own prototype; `null` for `Object.prototype`.
+  private base: ObjectPrototype | null;
 
   /**
    * A prototype (sema calls this for `Object.prototype`, `C.prototype` and
@@ -27,12 +35,19 @@ export class ObjectPrototype {
    * @param shown - What `console.log` shows.
    * @param text - What `String(p)` gives.
    * @param array - Whether `JSON.stringify` writes `[]` rather than `{}`.
+   * @param base - Its own prototype (`null` for `Object.prototype`).
    */
-  constructor(tag: string, shown: string, text: string, array: bool) {
+  constructor(tag: string, shown: string, text: string, array: bool, base: ObjectPrototype | null) {
     this.tag = tag;
     this.shown = shown;
     this.text = text;
     this.array = array;
+    this.base = base;
+  }
+
+  /** `Object.getPrototypeOf(p)` of the prototype (the hook `anyPrototypeBase`). */
+  [PROTOTYPE_BASE](): ObjectPrototype | null {
+    return this.base;
   }
 
   /** `a === b` of two prototypes (the hook `prototypeSame`). */
@@ -55,19 +70,30 @@ export class ObjectPrototype {
 
   /** How `console.log` shows the prototype (Node's `util.inspect.custom`). */
   [INSPECT](): string {
+    this.known();
     return this.shown;
   }
 
   /** Returns what `String(p)` gives for this prototype in JavaScript (`"[object Object]"`). */
   toString(): string {
+    this.known();
     return this.text;
   }
 
   /** Returns what `JSON.stringify` writes for this prototype: `[]` or `{}`. */
   toJSON(): string[] | Record<string, string> {
+    this.known();
     if (this.array) {
       return [];
     }
     return {};
+  }
+
+  // Stops where a prototype is shown whose texts Velt doesn't know.
+  private known(): void {
+    if (this.shown == "") {
+      const name = this.tag.slice(this.tag.lastIndexOf(":") + 1);
+      panic(`TypeError: showing the prototype of a ${name} is not supported yet (#924)`);
+    }
   }
 }

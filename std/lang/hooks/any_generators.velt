@@ -7,6 +7,7 @@
 
 import { anyElements } from "velt/lang/hooks/any_elements";
 import { anyValues } from "velt/lang/hooks/any_values";
+import { accessorUncaught } from "velt/lang/record/uncaught";
 
 /**
  * What a spread of `x` takes: a generator's values, from its `next()` until it is done (what its
@@ -67,6 +68,11 @@ export class AnyTake {
     return anyTake(x, n, proxied);
   }
 
+  /** `of` where its error has nowhere to go: it is uncaught. */
+  ofUncaught(x: any, n: usize, proxied: bool): AnyTake {
+    return anyTakeUncaught(x, n, proxied);
+  }
+
   /** After the pattern's last element: closes the generator unless it is done (`return()`). */
   close() {
     if (!this.done) {
@@ -95,4 +101,13 @@ export function anyTake(x: any, n: usize, proxied: bool): AnyTake {
     return new AnyTake(x, true);
   }
   return new AnyTake(anyElements(x, n, proxied), false);
+}
+
+/** `anyTake` where its error has nowhere to go: it is uncaught. */
+export function anyTakeUncaught(x: any, n: usize, proxied: bool): AnyTake {
+  try {
+    return anyTake(x, n, proxied);
+  } catch (e) {
+    return accessorUncaught(e);
+  }
 }

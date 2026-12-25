@@ -1,0 +1,25 @@
+// See never_object_type_at_never: a function that takes a `Ctx<string>`, seen in the object made at
+// `never` as one that takes a `Ctx<never>`, reads the value otherwise than it is laid out there. Its
+// call ends the program (Node calls it); a function given to the object itself is called.
+interface Ctx<T> {
+  readonly value: T | null;
+}
+
+interface Arms<T, R> {
+  error: (e: Error, ctx: Ctx<T>) => R;
+}
+
+interface Failed<T> {
+  match<R>(arms: Arms<T, R>): R;
+}
+
+const FAILED: Failed<never> = {
+  match<R>(arms: Arms<never, R>): R {
+    return arms.error(new Error("no"), { value: null });
+  },
+};
+const own = "own ";
+console.log(FAILED.match({ error: (e, c) => e.message + c.value }));
+console.log(FAILED.match({ error: (e, c) => own + e.message + c.value }));
+const text = FAILED as any as Failed<string>;
+console.log(text.match({ error: (e, c) => own + e.message + c.value }));

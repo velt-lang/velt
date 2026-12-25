@@ -109,13 +109,18 @@ fn flag_on_edge(func: &Function, p: usize, flag: Local, taken: Option<bool>) -> 
     }
 }
 
-/// Branches/switches whose targets all coincide become `Goto`; switch cases that go to the
-/// default block are dropped.
+/// Branches on a constant (a check `bounds` decided) and branches/switches whose targets all
+/// coincide become `Goto`; switch cases that go to the default block are dropped.
 fn simplify_terminators(func: &mut Function) -> bool {
     let mut changed = false;
     for block in &mut func.blocks {
         let replacement = match &mut block.term {
             Terminator::Branch { then, els, .. } if then == els => Some(*then),
+            Terminator::Branch {
+                cond: Operand::Const(Const::Bool(c), _),
+                then,
+                els,
+            } => Some(if *c { *then } else { *els }),
             Terminator::Switch { cases, default, .. } => {
                 let before = cases.len();
                 cases.retain(|(_, b)| b != default);
@@ -260,6 +265,32 @@ mod tests {
         assert_eq!(f.blocks[0].stmts.len(), 1);
         assert!(matches!(f.blocks[0].term, Terminator::Return(_)));
         assert!(!run(&mut f));
+    }
+
+    #[test]
+    fn a_branch_on_a_constant_goes_to_its_target() {
+        for (c, want) in [(true, 1), (false, 2)] {
+            let mut fb = FuncBuilder::internal("f", &[], Ty::I64);
+            let (b0, b1, b2) = (fb.block(), fb.block(), fb.block());
+            let cond = Operand::Const(Const::Bool(c), Ty::Bool);
+            fb.term(
+                b0,
+                Terminator::Branch {
+                    cond,
+                    then: b1,
+                    els: b2,
+                },
+            );
+            fb.ret(b1, int(1, Ty::I64));
+            fb.ret(b2, int(2, Ty::I64));
+            let mut f = fb.finish();
+            assert!(run(&mut f));
+            assert_eq!(f.blocks.len(), 1);
+            let Terminator::Return(op) = &f.blocks[0].term else {
+                panic!("{:?}", f.blocks);
+            };
+            assert_eq!(*op, int(want, Ty::I64));
+        }
     }
 
     #[test]

@@ -1,0 +1,193 @@
+// check: no leaks
+// An element tested in a condition and read or written after it: the test answers the read's own
+// check only while nothing in between can change the array's length, and an index below 0, with a
+// fraction or `NaN` is past both ends, as in Node.
+class Tree {
+  dirty: boolean[] = [];
+  names: string[] = [];
+  asked: number = 0;
+  get emptied(): boolean {
+    this.dirty.length = 0;
+    this.names.length = 0;
+    return true;
+  }
+  get counted(): boolean {
+    this.asked++;
+    return true;
+  }
+  shrink(): boolean {
+    this.dirty.pop();
+    this.names.pop();
+    return true;
+  }
+}
+
+function tree(): Tree {
+  const t = new Tree();
+  t.dirty.push(true, false, true);
+  t.names.push("a", "", "c");
+  return t;
+}
+
+function plain(t: Tree, id: i32): string {
+  let r = "clean";
+  if (t.dirty[id]) {
+    t.dirty[id] = false;
+    r = t.names[id] || "no name";
+  }
+  return r;
+}
+
+function throughGetter(t: Tree, id: i32): string {
+  if (t.dirty[id] && t.emptied) {
+    return t.dirty[id] ? "still there" : "gone";
+  }
+  return "clean";
+}
+
+function throughOther(t: Tree, id: i32): string {
+  if (t.dirty[id] && t.counted) {
+    return t.dirty[id] ? "still there" : "gone";
+  }
+  return "clean";
+}
+
+function throughMethod(t: Tree, id: i32): string {
+  if (t.names[id] && t.shrink()) {
+    return t.names[id] || "gone";
+  }
+  return "clean";
+}
+
+class Key {
+  tree: Tree;
+  constructor(t: Tree) {
+    this.tree = t;
+  }
+  valueOf(): number {
+    this.tree.names.length = 1;
+    return 1;
+  }
+}
+
+function throughValueOf(t: Tree, k: any, id: i32): string {
+  if (t.names[id] && k > 0) {
+    return t.names[id] || "gone";
+  }
+  return "clean";
+}
+
+function throughLength(t: Tree, id: i32, n: number): string {
+  if (t.names[id]) {
+    t.names.length = n;
+    return t.names[id] || "gone";
+  }
+  return "clean";
+}
+
+class Holder {
+  first: Tree;
+  second: Tree;
+  constructor(a: Tree, b: Tree) {
+    this.first = a;
+    this.second = b;
+  }
+}
+
+function throughAlias(h: Holder, id: i32): string {
+  const t = h.first;
+  if (t.names[id]) {
+    h.second.names.length = 0;
+    return t.names[id] || "gone";
+  }
+  return "clean";
+}
+
+function throughField(t: Tree, id: i32): string {
+  if (t.names[id]) {
+    t.names = ["new"];
+    return t.names[id] || "gone";
+  }
+  return "clean";
+}
+
+function throughIndex(t: Tree, from: i32, step: i32): string {
+  let id = from;
+  if (t.names[id]) {
+    id += step;
+    return t.names[id] || "gone";
+  }
+  return "clean";
+}
+
+function throughProxy(t: any, id: number): string {
+  if (t.names[id] && t.asked === 0) {
+    return t.names[id] || "gone";
+  }
+  return "clean";
+}
+
+function byNumber(t: Tree, id: number): string {
+  if (t.names[id]) {
+    return (t.names[id] || "gone") + (t.dirty[id] ? "!" : "?");
+  }
+  return "clean";
+}
+
+function byHalf(t: Tree, n: number): string {
+  if (t.names[n / 2]) {
+    return (t.names[n / 2] || "gone") + (t.dirty[n / 2] ? "!" : "?");
+  }
+  return "clean";
+}
+
+async function throughAwait(t: Tree, id: i32, wait: Promise<void>): Promise<string> {
+  if (t.names[id]) {
+    await wait;
+    return t.names[id] || "gone";
+  }
+  return "clean";
+}
+
+async function later(t: Tree): Promise<void> {
+  await Promise.resolve();
+  t.names.length = 0;
+}
+
+async function main(): Promise<void> {
+  for (const id of [0, 1, 2, 3, -1, -2147483648, 2147483647]) {
+    const i = id as i32;
+    const row: string[] = [];
+    row.push(plain(tree(), i), throughGetter(tree(), i), throughOther(tree(), i));
+    row.push(throughMethod(tree(), i), throughLength(tree(), i, 1), throughLength(tree(), i, 3));
+    const t = tree();
+    row.push(throughValueOf(t, new Key(t), i));
+    const u = tree();
+    row.push(throughAlias(new Holder(u, u), i), throughAlias(new Holder(tree(), tree()), i));
+    row.push(throughField(tree(), i));
+    row.push(throughIndex(tree(), i, 1), throughIndex(tree(), i, 2), throughIndex(tree(), i, -1));
+    const w = tree();
+    row.push(await throughAwait(w, i, later(w)));
+    console.log(id, row.join(" "));
+  }
+  for (const id of [0, 2, 3, -1, NaN, Infinity, -Infinity, 4294967296, 1e300]) {
+    console.log(id, byNumber(tree(), id));
+  }
+  for (const n of [0, 1, 2, 3, 4, 5, 6, -1, -2]) {
+    console.log(n, byHalf(tree(), n));
+  }
+  const held = tree();
+  const p: any = new Proxy(held as any, {
+    get(o: any, k: any): any {
+      if (k === "asked") {
+        o.names.length = 1;
+      }
+      return o[k];
+    },
+  });
+  console.log(throughProxy(p, 0), throughProxy(p, 0), throughProxy(p, 2));
+  held.names.push("b", "c");
+  console.log(throughProxy(p, 2), held.names.length);
+}
+
+main();

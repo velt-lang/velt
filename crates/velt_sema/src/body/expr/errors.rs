@@ -170,6 +170,7 @@ impl FnCx<'_, '_> {
     ) -> (Option<LocalId>, hir::Block) {
         if !self.cx.scopes[self.module].is_std {
             self.cx.catch_spans.insert(span);
+            self.cx.fn_sites.takes_errors = true;
         }
         let thrown = self.catch_type(srcs.clone(), span);
         let ety = self.not_fn_catch_type(thrown, calls, pat, blk, &srcs, span);
@@ -275,10 +276,11 @@ impl FnCx<'_, '_> {
         if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
             let mut srcs = (check.srcs.iter())
                 .filter(|s| !matches!(s, ThrowSrc::Direct(..)))
+                .map(|s| (s.clone(), check.observed))
                 .peekable();
             if srcs.peek().is_some() {
                 let typed = &mut self.cx.unit_sums.typed_throws;
-                typed.entry(d).or_default().extend(srcs.cloned());
+                typed.entry(d).or_default().extend(srcs);
             }
         }
         self.cx.throw_checks.push(check);

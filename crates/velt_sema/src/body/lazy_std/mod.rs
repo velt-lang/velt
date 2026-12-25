@@ -57,7 +57,7 @@ pub(crate) use record_conversions::{converts_to_record, holds_string_record_once
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
-pub(crate) use hook_stubs::{declared as declared_hook, stub as hook_stub};
+pub(crate) use hook_stubs::{declared as declared_hook, executor_there, stub as hook_stub};
 pub(crate) use stubs::{fn_stub, stub_unreached};
 
 /// The hook (its index in `HOOKS`) whose stub is `d` ([`hook_stubs`]).
@@ -65,8 +65,8 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub(crate) use live::{own_json_used, OWN_JSON_MODULE};
-pub use live::{ANY_BIGINT, ANY_COLLECTIONS, OWN_TO_JSON};
+pub(crate) use live::{note_facts, program_notes, walk_again, OWN_JSON_MODULE};
+pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
 };
@@ -145,6 +145,7 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_keys),
     velt_common::std_key!(map_live_at),
     velt_common::std_key!(proxy_plain),
+    velt_common::std_key!(record_map),
     velt_common::std_key!(record_positions),
     velt_common::std_key!(record_set),
     velt_common::std_key!(proxy_target),

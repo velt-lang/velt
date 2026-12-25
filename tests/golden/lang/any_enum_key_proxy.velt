@@ -1,0 +1,34 @@
+// A proxy's traps get the text an enum's member is as the key (#7023), for a number its digits.
+enum Name {
+  First = "first",
+  Last = "last",
+}
+
+enum Place {
+  Zero,
+  One,
+}
+
+const seen: any = new Proxy({ first: 1 } as any, {
+  get(t: any, k: any) {
+    return typeof k + " " + String(k);
+  },
+  has(t: any, k: any) {
+    console.log("has", typeof k, k);
+    return true;
+  },
+  set(t: any, k: any, v: any) {
+    console.log("set", typeof k, k, v);
+    return true;
+  },
+  deleteProperty(t: any, k: any) {
+    console.log("delete", typeof k, k);
+    return true;
+  },
+});
+console.log(seen[Name.First], seen[Place.One], Name.Last in seen);
+seen[Name.Last] = 3;
+delete seen[Name.Last];
+for (const k of [Name.First, Name.Last]) {
+  console.log(seen[k], k in seen);
+}

@@ -1,0 +1,36 @@
+// check: no leaks
+// @jsxImportSource ./_jsx_automatic
+// With an automatic runtime an element's props have every key of an object spread into it, also those
+// its type lacks, in its order, as in `jsx(C, { ...at })`.
+import { render } from "./_jsx_automatic/component";
+
+type At = { label: string };
+
+let reads = 0;
+function hidden(more: object): At {
+  reads += 1;
+  return Object.assign({}, more, { label: `label ${reads}, a long text` }) as any as At;
+}
+
+function Keys(props: { label: string; tone?: string; children?: any }): JSX.Element {
+  return <text>{JSON.stringify(props)}</text>;
+}
+
+/** Passes on what it doesn't know. */
+function Wrap(props: { label: string }): JSX.Element {
+  const { label, ...rest } = props;
+  return <Keys label={`wrapped ${label}`} {...rest} />;
+}
+
+const at = hidden({ title: "t", list: [1, 2] });
+console.log(render(<box {...at} />));
+console.log(render(<Keys {...at} />));
+console.log(render(<Keys tone="before" {...hidden({ tone: "spread", more: 1 })} />));
+console.log(render(<Keys {...hidden({ tone: "spread" })} tone="after" />));
+console.log(render(<Keys {...hidden({ a: 1 })} {...(hidden({ b: 2, a: 3 }) as { label: string })} />));
+console.log(render(<Keys {...hidden({ title: "once" })}>child</Keys>));
+console.log(render(<Wrap {...at} />));
+console.log(render(<Keys key="k" {...hidden({})} />));
+const plain: At = { label: "plain" };
+console.log(render(<Keys {...plain} />), render(<box {...plain} border="single" />));
+console.log(reads);

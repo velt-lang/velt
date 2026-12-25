@@ -1,0 +1,28 @@
+// check: no leaks
+// The descriptions `velt/gpu` gives are types a graphics library writes values of itself, for a
+// parameter it adds to a function: a field that came later may be left out of them.
+import type { GpuParam, GpuType } from "velt/gpu";
+
+const u32Type: GpuType = {
+  name: "u32",
+  stored: "u32",
+  size: 4,
+  align: 4,
+  stride: 4,
+  sameInMemory: true,
+  fields: [],
+};
+
+const count: GpuParam = {
+  name: "count",
+  symbol: "gpu_count",
+  kind: "value",
+  written: false,
+  perRun: 0,
+  uniform: false,
+  index: false,
+  type: u32Type,
+};
+
+console.log(count.type.missingBytes, count.measured);
+console.log(JSON.stringify(count));

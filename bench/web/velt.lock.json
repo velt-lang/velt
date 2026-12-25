@@ -7,10 +7,10 @@
       "source": "path+../../packages/http-server"
     },
     {
-      "name": "postgres",
+      "name": "velt/db/postgres",
       "version": "0.1.0",
-      "source": "git+https://github.com/velt-lang/db?rev=53bf44b36df009a14c79a3d7073f48088af50d1e&path=packages/postgres&sparse=1#53bf44b36df009a14c79a3d7073f48088af50d1e",
-      "checksum": "sha256:c576898edd63a80c4f3bddeae8e7ecb264c9dc50e1331f7f0eacfaff2f4c2144"
+      "source": "git+https://github.com/velt-lang/db?rev=0bc367173d2a0242602618732e556b113332d5b4&path=packages/postgres&sparse=1#0bc367173d2a0242602618732e556b113332d5b4",
+      "checksum": "sha256:ca1bc018a12578b84ed961aaca7b531d5e7ae12789731d15e4673deeb969dc7d"
     }
   ]
 }

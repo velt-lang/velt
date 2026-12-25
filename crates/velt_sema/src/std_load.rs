@@ -75,8 +75,8 @@ pub(crate) struct Batch {
     needs: Vec<usize>,
 }
 
-/// Is `path` (a canonical std module path) a module of the iterator helpers, of loops and
-/// spreads through `any` (docs/internals/design/iteration.md) or of a generator held as `any`
+/// Is `path` (a canonical std module path) a module of the iterator helpers, of loops, spreads
+/// and array patterns through `any` (docs/internals/design/iteration.md) or of a generator held as `any`
 /// (`body/expr/dynamic_generator.rs`), which a check demands as a program
 /// needs it, and which a caller with std up front (`VELT_EAGER_STD`) still serves on demand, as
 /// without it?
@@ -91,6 +91,7 @@ pub fn iteration_module(path: &str) -> bool {
         for_any::MODULE,
         for_any::VALUES,
         for_any::GENERATORS,
+        velt_common::std_module!(lang_hooks_any_elements),
         velt_common::std_module!(lang_hooks_any_generator_view),
         velt_common::std_module!(lang_hooks_any_generator_plain),
     ]
@@ -185,6 +186,11 @@ impl Default for StdLoads {
 /// driver answers the same for every check of one program.
 pub type PrebuiltFn<'a> = dyn Fn(usize) -> bool + Sync + 'a;
 
+/// Whether the build links an object that defines the plain function of std of this qualified name
+/// (velt_common `std_hooks/prebuilt.rs` "Entries", `crate::entries`): `Some(sites)` with whether
+/// its callers pass it their call site. Then its body is not checked, and lowering declares it.
+pub type EntryFn<'a> = dyn Fn(&str) -> Option<bool> + Sync + 'a;
+
 /// How a check loads what it demands: the driver's callback, and what it served so far.
 #[derive(Clone, Copy)]
 pub struct Loads<'a> {
@@ -192,6 +198,11 @@ pub struct Loads<'a> {
     pub kept: &'a StdLoads,
     /// Which prebuilt hooks the build calls in their objects (`None`: none).
     pub prebuilt: Option<&'a PrebuiltFn<'a>>,
+    /// Which plain functions of std the build calls in its objects (`None`: none).
+    pub entries: Option<&'a EntryFn<'a>>,
+    /// The facts of a program (`noteStdUse`) the code of that object notes, asked with the first
+    /// entry taken.
+    pub entry_facts: Option<&'a (dyn Fn() -> Vec<String> + Sync + 'a)>,
     /// What std's functions throw, found once for every program (`crate::std_known`), when each
     /// std module of this check, those `run` gives too, is the one the table was made from.
     pub known: Option<&'a crate::std_known::StdKnown>,
@@ -339,6 +350,12 @@ impl Ctx<'_> {
 }
 
 impl<'m> Ctx<'m> {
+    /// Does this check load the std modules it demands? So does a kept check's reload, which has them
+    /// loaded or refuses (`std_missed`): a body checked again takes the way its first check took.
+    pub(crate) fn loads_std(&self) -> bool {
+        self.loads.is_some() || self.body_records.is_some()
+    }
+
     /// A hook of std module `path` is needed: add the module to the check unless it is loaded.
     /// Without a load callback, or when it cannot be loaded, the module stays missing, and the
     /// hook's lookup (`Ctx::std_def`) finds nothing.

@@ -137,7 +137,10 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         extension_impls,
         dyn_bounds,
         lock_free_callbacks,
+        gpu_code,
         unchecked,
+        entries,
+        entry_facts,
         hooks_demanded,
         live,
         any_fn_views,
@@ -208,7 +211,17 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("extension_impls", set(extension_impls)),
         ("dyn_bounds", set(dyn_bounds)),
         ("lock_free_callbacks", set(lock_free_callbacks)),
+        ("gpu_code", one(gpu_code)),
         ("unchecked", set(unchecked)),
+        ("entry_facts", one(entry_facts)),
+        (
+            "entries",
+            one({
+                let mut e: Vec<_> = entries.iter().collect();
+                e.sort_unstable();
+                e
+            }),
+        ),
         ("hooks_demanded", one(hooks_demanded)),
         ("live", one(live.as_ref().map(set))),
         ("any_fn_views", one((any_fn_views, object_views))),
@@ -268,7 +281,7 @@ fn build(
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
     let mut any_call_names = any_call_names;
-    any_call_names.extend(body::lazy_std::own_json_used(&cx));
+    any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
@@ -384,7 +397,10 @@ fn build(
         extension_impls: extension_impls.into_iter().collect(),
         dyn_bounds: dyn_bounds.into_iter().collect(),
         lock_free_callbacks: lock_free_callbacks.into_iter().collect(),
+        gpu_code: vec![],
         unchecked: unchecked.into_iter().collect(),
+        entries: std::mem::take(&mut cx.entries).into_iter().collect(),
+        entry_facts: std::mem::take(&mut cx.entry_facts),
         hooks_demanded,
         live: live.map(|l| l.into_iter().collect()),
         any_fn_views,

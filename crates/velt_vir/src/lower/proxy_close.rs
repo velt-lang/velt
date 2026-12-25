@@ -14,10 +14,11 @@ use super::Cx;
 impl Cx<'_> {
     /// Record a read of the value of field `index` of a `bty` value, in a program that may make
     /// proxies (it has loaded `Proxy`; whether it makes one, only the whole pass tells, and the
-    /// first pass's reads found again by the second one cost a pass): on a proxiable `bty` it converts the `get` trap's answer to the field's type,
-    /// which `close_proxies` closes over. A private name (`#f`) is never asked of a trap.
+    /// first pass's reads found again by the second one cost a pass): on a proxiable `bty` it
+    /// converts the `get` trap's answer to the field's type, which `close_proxies` closes over. A
+    /// private name (`#f`) is never asked of a trap.
     pub(super) fn note_proxy_read(&mut self, bty: TyId, index: u32) {
-        if !self.proxy_loaded {
+        if !super::record::answer("proxy_loaded", (), || self.proxy_loaded) {
             return;
         }
         let TyKind::Adt(d, _) = self.kind(bty) else {

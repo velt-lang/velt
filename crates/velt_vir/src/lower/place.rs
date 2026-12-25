@@ -102,6 +102,11 @@ impl FnLower<'_, '_> {
                 return self.take_part(fp, fty);
             }
         }
+        if mode == UseMode::Copy {
+            if let Some(v) = self.any_field_read(base, bty, index) {
+                return v;
+            }
+        }
         let hold = match self.proj_hold.take() {
             Some(h) => h,
             // A part that is not a number goes on being read where it is (passed on, looped
@@ -273,7 +278,7 @@ impl FnLower<'_, '_> {
         }
         let v = self.expr(inner);
         let p = self.place_of(v, oty);
-        self.check_narrowed_field(inner, &p, oty);
+        let checked = self.check_narrowed_field(inner, &p, oty);
         if pty != oty && self.cx.is_unit(pty) {
             // A zero-sized payload (`"x"` of `"x" | null`) has nothing to read: the option's
             // flag is not the payload, and a store of it would write a `bool` into the
@@ -285,33 +290,18 @@ impl FnLower<'_, '_> {
         } else {
             self.some_payload(&p, oty)
         };
-        let there = self.payload_there(&p, (pty, oty));
+        let there = match checked {
+            true => None,
+            false => self.payload_there(&p, (pty, oty)),
+        };
         let v =
             (self.move_payload(inner, &p, &payload, pty, mode)).unwrap_or(Operand::Copy(payload));
+        // After the check the payload is a value: no view of `null` (and its slot) to make.
+        if checked {
+            return v;
+        }
         let taken = self.takes_part(inner, mode);
         self.or_null_view(v, there, pty, taken)
-    }
-
-    /// Sema unwraps a narrowed local directly (nothing can change it unseen) and a narrowed
-    /// field path (`node.left` after `node.left !== null`) through this check: a call since
-    /// the test may have set the field to null, which panics here instead of reading `null`.
-    fn check_narrowed_field(&mut self, inner: &hir::Expr, p: &Place, oty: TyId) {
-        if matches!(inner.kind, hir::ExprKind::Local(..)) || self.dead() {
-            return;
-        }
-        let some = self.option_is_some(p, oty);
-        let (ok, null) = (self.new_block(), self.new_block());
-        self.branch(some, ok, null);
-        self.switch_to(null);
-        // The nothing the field's type has (`undefined` for an optional field).
-        let word = match self.cx.kind(oty) {
-            TyKind::Option(_, n) => n.word(),
-            _ => "null",
-        };
-        let msg = self.narrowed_read_error(inner, word);
-        let a = self.panic_text(&msg);
-        self.panic_call(a);
-        self.switch_to(ok);
     }
 
     /// A union member read of a field that a `typeof` test narrowed (an `UnwrapVariant` not
@@ -321,9 +311,16 @@ impl FnLower<'_, '_> {
         if at == VariantAt::Whole {
             return;
         }
-        if unwrap_root(inner).is_some() || self.dead() {
+        if self.dead() {
             return;
         }
+        let member = self.variant_place(p, ety, at).1;
+        self.test_member(p, ety, member);
+        if unwrap_root(inner).is_some() {
+            return;
+        }
+        // `undefined` passes as a primitive member (`member_or_falsy`): it stopped as any other.
+        let after = self.when_undefined(p, ety, |_| {});
         let fail = self.new_block();
         self.test_variant_at(at, &[], p, ety, fail);
         let ok = self.new_block();
@@ -333,6 +330,7 @@ impl FnLower<'_, '_> {
         let a = self.panic_text(&msg);
         self.panic_call(a);
         self.switch_to(ok);
+        self.unset_join(after);
     }
 
     /// [`Self::unwrap_variant`] of member `i` of the union `inner`, the payload of the option
@@ -399,8 +397,10 @@ impl FnLower<'_, '_> {
             // A zero-sized payload (a literal member like `"mid"`) has no field to read.
             return unit();
         }
-        self.move_payload(inner, &p, &payload, pty, mode)
-            .unwrap_or(Operand::Copy(payload))
+        let v = self
+            .move_payload(inner, &p, &payload, pty, mode)
+            .unwrap_or(Operand::Copy(payload));
+        self.member_or_falsy(v, pty, &p, ety)
     }
 
     /// The payload of the variant at `at` of the union `ty` at `p`, and its type.
@@ -577,9 +577,14 @@ impl FnLower<'_, '_> {
                 let p = self.place_expr_with(expr, pre);
                 let at = self.variant_at(expr.ty, *variant, ety);
                 self.check_narrowed_variant(expr, &p, ety, at);
-                self.variant_place(&p, ety, at).0
+                let (payload, pty) = self.variant_place(&p, ety, at);
+                match self.member_or_falsy(Operand::Copy(payload), pty, &p, ety) {
+                    Operand::Copy(at) => at,
+                    _ => ice("a member read is a place"),
+                }
             }
             K::Downcast(inner) => {
+                self.note_narrowed(inner.ty, e.ty);
                 let p = self.place_expr_with(inner, pre);
                 self.downcast_place(p, (inner.ty, e.ty))
             }

@@ -1,0 +1,16 @@
+{ x: { n: 2 } }
+{ x: { n: 7, m: 4, k: 5, p: 8 } } true
+{ x: { n: 36, p: 8, fresh: 1 } }
+{
+  x: {
+    n: 'a text on the heap, long enough!',
+    o: { deep: [Array] },
+    count: 2
+  }
+}
+{ a: { b: { c: 2, d: 3 }, e: { f: 1 } } } {"a":{"b":{"c":2,"d":3},"e":{"f":1}}}
+{ ann: { home: 2 }, bo: { help: 1 } }
+5 { x: { n: 1, u: 5 } }
+{ x: { n: 9 } } { x: { n: 50 } }
+9 outer inner value outer inner value outer inner
+[ { x: { n: 5, m: 6 } } ] { x: { l: [ 9, 3 ], k: [] } } { x: { n: 2, m: 3 }, y: null } { x: { n: 2, m: 3 } } { '1': { '2': 4, '5': 6 } } { x: [ { n: 2, m: 3 }, 's' ] }

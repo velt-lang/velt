@@ -595,6 +595,8 @@ impl FnLower<'_, '_> {
     /// The mirror (field 0, at `mirror`) of the view of type `ty` whose source is `src` replaced by
     /// a new one built from the source (`recordViewSyncAll`), the old one dropped.
     pub(super) fn view_resync(&mut self, src: Operand, mirror: Place, ty: TyId) {
+        // Field 0 is `Map | null` (a record has no map before its first write), a pointer either
+        // way: dropped as that, then the new map stored.
         let map_ty = self.cx.adt_field_tys(ty)[0];
         let fresh = Place::local(self.temp(Ty::Ptr));
         let vt = self

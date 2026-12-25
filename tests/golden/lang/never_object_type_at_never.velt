@@ -1,0 +1,126 @@
+// check: no leaks
+// The idle state sigx keeps: one object made at `never`, seen at every type argument, whose
+// `match` takes an object of functions. One of them takes the argument inside another type
+// (`error: (e: Error, ctx: Ctx<T>) => R`). By a cast, by itself, and through `unknown` and `any`
+// (#6287).
+type Ctx<T> = { readonly retry: () => void } & ({ readonly value: T; readonly hasValue: true } | {
+  readonly value: null;
+  readonly hasValue: false;
+});
+
+interface Arms<T, R> {
+  idle?: () => R;
+  pending?: () => R;
+  ready?: (v: T) => R;
+  error?: (e: Error, ctx: Ctx<T>) => R;
+}
+
+interface Base<T> {
+  match<R>(arms: Arms<T, R>): R | undefined;
+  readonly loading: boolean;
+}
+
+interface Idle<T> extends Base<T> {
+  readonly state: "idle";
+  readonly value: null;
+  readonly hasValue: false;
+  readonly error: null;
+}
+
+interface Ready<T> extends Base<T> {
+  readonly state: "ready";
+  readonly value: T;
+  readonly hasValue: true;
+  readonly error: null;
+}
+
+interface Failed<T> extends Base<T> {
+  readonly state: "error";
+  readonly value: T | null;
+  readonly hasValue: boolean;
+  readonly error: Error;
+}
+
+type State<T> = Idle<T> | Ready<T> | Failed<T>;
+
+const INERT: State<never> = (() => {
+  const cell: State<never> = {
+    state: "idle",
+    value: null,
+    hasValue: false,
+    error: null,
+    loading: false,
+    match<R>(arms: Arms<never, R>): R | undefined {
+      return (arms.idle ?? arms.pending)?.();
+    },
+  };
+  return Object.freeze(cell);
+})();
+
+function ready<T>(v: T): State<T> {
+  return {
+    state: "ready",
+    value: v,
+    hasValue: true,
+    error: null,
+    loading: false,
+    match<R>(arms: Arms<T, R>): R | undefined {
+      return arms.ready?.(v);
+    },
+  };
+}
+
+function failed<T>(v: T, e: Error): State<T> {
+  return {
+    state: "error",
+    value: v,
+    hasValue: true,
+    error: e,
+    loading: false,
+    match<R>(arms: Arms<T, R>): R | undefined {
+      return arms.error?.(e, { retry: () => {}, value: v, hasValue: true });
+    },
+  };
+}
+
+function cast<T>(): State<T> {
+  return INERT as State<T>;
+}
+
+function itself<T>(): State<T> {
+  return INERT;
+}
+
+function unknown<T>(): State<T> {
+  return INERT as unknown as State<T>;
+}
+
+function dynamic<T>(): State<T> {
+  const held: any = INERT;
+  return held as State<T>;
+}
+
+const states = [
+  cast<string>(),
+  itself<string>(),
+  unknown<string>(),
+  dynamic<string>(),
+  ready("abc"),
+  failed("old", new Error("bad")),
+];
+for (const s of states) {
+  const text = s.match({
+    idle: () => "none",
+    ready: (v) => v.toUpperCase(),
+    error: (e, c) => e.message + (c.hasValue ? c.value : "-"),
+  });
+  const size = s.match({
+    ready: (v) => v.length,
+    error: (e, c) => (c.hasValue ? c.value.length : 0),
+  });
+  console.log(s.state, s.value, s.loading, text, size);
+}
+console.log(
+  cast<number>().match({ pending: () => 5, ready: (v) => v + 1 }),
+  INERT.match({ idle: () => "own" }),
+);

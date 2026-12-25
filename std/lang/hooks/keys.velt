@@ -77,14 +77,14 @@ export const ANY_NEXT = Symbol("anyNext");
 export const ANY_VALUE = Symbol("anyValue");
 /** `Generator`, `AsyncGenerator`: `return(value)` called through `any`, closing with `value`. */
 export const GENERATOR_RETURN_VALUE = Symbol("generatorReturnValue");
+/** `Map`: `set(key, value)`, and whether it added the key. */
+export const MAP_ADDED = Symbol("mapAdded");
 /** `Map`: the value of a key known to be present. */
 export const MAP_AT = Symbol("mapAt");
 /** `Map`: marks a record's map (`NULL_PROTO`, `DEFINES` of `velt/lang/map/layout`). */
 export const MAP_MARK = Symbol("mapMark");
 /** `Map`: was the map marked with one of these by `MAP_MARK`? */
 export const MAP_IS_MARKED = Symbol("mapIsMarked");
-/** `Map`: does the newest key start with a digit? */
-export const MAP_NEWEST_KEY_DIGIT = Symbol("mapNewestKeyDigit");
 /** `Map`: the positions of the live entries. */
 export const MAP_LIVE_POSITIONS = Symbol("mapLivePositions");
 /** `ThisFn`: the call with a `this` and the arguments as an array. */
@@ -191,6 +191,8 @@ export const RECORD_KEY_STEP = Symbol("recordKeyStep");
 export const RECORD_KEY_AT = Symbol("recordKeyAt");
 /** `Record`: what `markNullProto` does for the compiler. */
 export const RECORD_MARK_NULL_PROTO = Symbol("recordMarkNullProto");
+/** `Record`: its map (field 0) made when it has none, before a write. */
+export const RECORD_MAP = Symbol("recordMap");
 /** `Record`: what `perm` does for the compiler. */
 export const RECORD_PERM = Symbol("recordPerm");
 /** `Record`: what `positions` does for the compiler. */
@@ -266,6 +268,8 @@ export const RECORD_SYM_ENTRIES = Symbol("recordSymEntries");
 export const PROTOTYPE_HAS_KEY = Symbol("prototypeHasKey");
 /** `ObjectPrototype`: `===`. */
 export const PROTOTYPE_SAME_AS = Symbol("prototypeSameAs");
+/** `ObjectPrototype`: its own prototype. */
+export const PROTOTYPE_BASE = Symbol("prototypeBase");
 /** `Record`: a record of a map's entries in its order (the hook `recordFromMap`). */
 export const RECORD_FROM_MAP = Symbol("recordFromMap");
 /**

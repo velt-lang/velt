@@ -2,7 +2,6 @@
 //! functions to build ([`Work`] → [`FuncId`], each built exactly once, in request order).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::VecDeque;
 
 use velt_sema::hir::{self, DefId};
 
@@ -13,8 +12,7 @@ use super::rt::Rt;
 use super::whole::Whole;
 use super::work_defs::work_def;
 use super::{ice, Cx, Work};
-use crate::vir::Ty;
-use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId};
+use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticData, StaticId, Ty};
 
 /// Before a position's text in `Cx::str_objects`, apart from an ordinary string of that text.
 const POSITION: char = '\u{0}';
@@ -42,6 +40,7 @@ impl<'h> Cx<'h> {
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
             executor_object: false,
+            entries: false,
             heap_hooks: false,
             heap_checks: false,
             target: String::new(),
@@ -111,10 +110,11 @@ impl<'h> Cx<'h> {
             prelude_type_error: None,
             tla_mark: None,
             static_map: FxHashMap::default(),
+            undefined_unions: None,
             tables: FxHashMap::default(),
             funcs: vec![],
             work_map: FxHashMap::default(),
-            queue: VecDeque::new(),
+            queue: Default::default(),
             iface_glues: vec![],
             fn_tables: vec![],
             unique_params: vec![],
@@ -137,6 +137,7 @@ impl<'h> Cx<'h> {
             known_calls: None,
             callee_stores: FxHashMap::default(),
             plain_returns: FxHashMap::default(),
+            literal_returns: FxHashMap::default(),
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
@@ -186,12 +187,18 @@ impl<'h> Cx<'h> {
     /// `lower_program`). Everything else (callees, generic instances, glue, thunks, vtables) is
     /// queued on demand by `func`, so unused functions are never lowered.
     pub(super) fn seed_functions(&mut self) {
+        for fact in self.hir.entry_facts() {
+            self.note_std_use(fact);
+        }
         // An async main is reached through its poll function (entry.rs), not its constructor.
         match self.hir.entry() {
             Some(e) if self.is_async_fn(e) => self.func(Work::Poll(e, vec![])),
             Some(e) => self.func(Work::Fn(e, vec![])),
             None => return,
         };
+        if self.entries {
+            self.seed_entries();
+        }
     }
 
     pub(super) fn finish(mut self) -> vir::Program {

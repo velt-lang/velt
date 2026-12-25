@@ -1,0 +1,42 @@
+// The `errors` of an `AggregateError` read by a constant the compiler puts together: a closure put
+// into the array goes with the error, as in promise_any_errors_by_key_sent.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+class Tool {
+  n = 0;
+}
+
+function changer(t: Tool): () => number {
+  return () => {
+    t.n += 1;
+    return t.n;
+  };
+}
+
+async function fails(): Promise<number> {
+  await null;
+  throw new RangeError("below");
+}
+
+async function work(t: Tool): Promise<number> {
+  try {
+    return await Promise.any([fails()]);
+  } catch (e) {
+    const list = (e as any)["err" + "ors"] as any[];
+    list.push(changer(t));
+    throw e;
+  }
+}
+
+const tool = new Tool();
+const pending = work(tool);
+const got = await workers.spawnOn(0, async (x) => {
+  try {
+    return await pending;
+  } catch (e) {
+    return (((e as any)["err" + "ors"] as any[])[1] as () => number)();
+  }
+});
+console.log(got, tool.n);
