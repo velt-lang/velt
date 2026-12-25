@@ -1,0 +1,44 @@
+// check: no leaks
+// The text of a subclass behind its base class, of an array that may hold itself and of an element
+// of a list: what the subclass's method throws reaches the `catch` of who asked for the text.
+class Base {
+  n = 1;
+}
+class Bad extends Base {
+  toString(): string {
+    throw new RangeError("no text " + this.n);
+  }
+}
+class BadValue extends Base {
+  valueOf(): number {
+    throw new TypeError("no value");
+  }
+}
+
+function template(b: Base): string {
+  return `<${b}>`;
+}
+function plus(b: Base): string {
+  return "" + b;
+}
+type Nested = string | Base | Nested[];
+function nested(xs: Nested[]): string {
+  return `${xs}`;
+}
+function tell(name: string, run: () => string): void {
+  try {
+    console.log(name, run());
+  } catch (e) {
+    console.log(name, "caught", (e as Error).name, (e as Error).message);
+  } finally {
+    console.log(name, "done");
+  }
+}
+
+for (const b of [new Base(), new Bad(), new BadValue()]) {
+  tell("template", () => template(b));
+  tell("plus", () => plus(b));
+  tell("nested", () => nested(["a", ["b", [b, "c"]], "d"]));
+  tell("join", () => [b, b].join("-"));
+  tell("string", () => String(b));
+}

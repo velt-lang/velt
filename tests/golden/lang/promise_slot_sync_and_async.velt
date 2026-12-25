@@ -1,5 +1,5 @@
-// A method returning a promise beside one that rejects may be written without `async` (#5539), but
-// not when it throws before it returns the promise: the call would throw, not the promise reject.
+// An implementation that throws before it returns its promise, beside one whose promise rejects
+// (#5539): the call throws for the one and gives a promise for the other.
 class Net extends Error {}
 
 interface Api {
@@ -25,4 +25,14 @@ class Rejects implements Api {
 }
 
 const all: Api[] = [new Throws(), new Rejects()];
-console.log(all.length);
+for (const a of all) {
+  let made = false;
+  try {
+    const p = a.get(60);
+    made = true;
+    p.catch((e: Error) => console.log("rejected", e.message));
+  } catch (e) {
+    console.log("thrown", (e as Error).message);
+  }
+  console.log(made);
+}
