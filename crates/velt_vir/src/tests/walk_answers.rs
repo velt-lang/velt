@@ -93,39 +93,51 @@ fn trace_glue_asks_about_each_type_once_per_pass() {
     assert!(many <= 5 * few, "{few} types walked for 10, {many} for 40");
 }
 
-/// `n` classes that each extend a base class at a type of their own, whose objects are on a cycle
-/// through the list of children: `n` instantiations of the base, each with the same classes below.
-fn components(n: usize) -> String {
+/// `n` branches of `depth` classes below one base class, each at a type of its own, whose objects are
+/// on a cycle through the list of children: `n` instantiations of the base, each with the same
+/// classes below.
+fn components(n: usize, depth: usize) -> String {
     let mut s = String::from(
         "class Component<P> {\n  children: Component<P>[] = [];\n  props: P;\n  \
          constructor(props: P) { this.props = props; }\n  size(): number { return 0; }\n}\n",
     );
     for i in 0..n {
-        s += &format!(
-            "interface P{i} {{ p{i}: number; }}\n\
-             class C{i} extends Component<P{i}> {{ override size(): number {{ return this.props.p{i}; }} }}\n\
-             function show{i}(): void {{\n  const c: Component<P{i}> = new C{i}({{ p{i}: {i} }});\n  \
-             c.children.push(c);\n  console.log(c.size());\n}}\nshow{i}();\n"
-        );
+        s += &format!("interface P{i} {{ p{i}: number; }}\n");
+        let mut base = format!("Component<P{i}>");
+        for d in 0..depth {
+            s += &format!(
+                "class C{i}x{d} extends {base} {{ override size(): number {{ return this.props.p{i} + {d}; }} }}\n\
+                 function show{i}x{d}(): void {{\n  const c: Component<P{i}> = new C{i}x{d}({{ p{i}: {i} }});\n  \
+                 c.children.push(c);\n  console.log(c.size());\n}}\nshow{i}x{d}();\n"
+            );
+            base = format!("C{i}x{d}");
+        }
     }
     s
 }
 
+/// The edges the cycle analysis followed while lowering [`components`], over each of its graphs.
+fn cycle_edges(n: usize, depth: usize) -> [usize; 2] {
+    let hir = check_src(&components(n, depth));
+    CYCLE_EDGES.set([0; 2]);
+    let program = crate::lower(&hir);
+    if let Err(errs) = crate::verify(&program) {
+        panic!("verify failed:\n{}", errs.join("\n"));
+    }
+    CYCLE_EDGES.get()
+}
+
 #[test]
 fn the_classes_below_a_generic_base_are_walked_once_for_all_its_types() {
-    let edges = |n: usize| {
-        let hir = check_src(&components(n));
-        CYCLE_EDGES.set([0; 2]);
-        let program = crate::lower(&hir);
-        if let Err(errs) = crate::verify(&program) {
-            panic!("verify failed:\n{}", errs.join("\n"));
+    // A wide tree, and a deep one.
+    for (few, many, depth) in [(10, 40, 1), (3, 12, 6)] {
+        for (a, b) in (cycle_edges(few, depth).into_iter()).zip(cycle_edges(many, depth)) {
+            assert!(a >= few * depth, "{a} edges for {few} branches");
+            // Four times the classes: at most about four times the work.
+            assert!(
+                b <= 5 * a,
+                "{a} edges for {few} branches of {depth} classes, {b} for {many}"
+            );
         }
-        CYCLE_EDGES.get()
-    };
-    let (few, many) = (edges(10), edges(40));
-    for (few, many) in few.into_iter().zip(many) {
-        assert!(few >= 10, "{few} edges for 10 classes");
-        // Four times the classes: at most about four times the work.
-        assert!(many <= 5 * few, "{few} edges for 10 classes, {many} for 40");
     }
 }
