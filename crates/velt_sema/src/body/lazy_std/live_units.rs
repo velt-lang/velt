@@ -460,7 +460,7 @@ fn program_base(cx: &Ctx) -> u32 {
 #[derive(Clone)]
 pub(crate) struct UnitsWalked {
     /// Lazy std's state at the walk's end.
-    pub(in super::super) lazy: Box<super::super::Lazy>,
+    pub(super) lazy: Box<super::super::Lazy>,
     /// How many definition records there were: the walk saw those below it.
     seen: usize,
 }
