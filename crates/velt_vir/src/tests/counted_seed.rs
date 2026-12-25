@@ -77,6 +77,28 @@ fn a_seed_carries_over_to_an_edited_version() {
     );
 }
 
+/// An array literal beside the array type it is given to: the checker makes a twin of `string[]`
+/// (`TyTable::twin`), which has the same name in a seed.
+const TWIN: &str = "function firsts(xs: string[]): string[] { return [xs[0]]; }
+function main() {
+  const a: string[] = [\"a\"];
+  const b = a;
+  const grow = () => { b.push(\"b\"); };
+  grow();
+  console.log(a.length, firsts(a).length);
+}
+";
+
+/// A seed's name counts the type itself, not its twin, which the first pass would find again.
+#[test]
+fn a_seed_names_a_type_and_not_its_twin() {
+    let (cold, seed, _) = lower(TWIN, None);
+    let (warm, again, warm_passes) = lower(TWIN, Some(&seed));
+    assert_eq!(warm_passes, 1, "the seed's types are the program's");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
 /// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
 const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
@@ -154,7 +176,7 @@ fn a_stale_seed_never_makes_a_read_exclusive() {
     );
 }
 
-/// A `Config` shared through a second binding (counted), a `WeakRef` of a `Holder` of a
+/// A `Config` shared through a second binding (counted), a `WeakMap` whose key is a `Holder` of a
 /// `Config`, and an `RwLock` of a `Config`: the weak walk from `Holder` reaches the counted
 /// `Config`, which becomes weak-capable, so the lock's `read` is exclusive.
 const WALK_V1: &str = "class Config { n: number = 1; }
@@ -165,10 +187,11 @@ function main() {
   b.n = 2;
   console.log(a.n);
   const h = new Holder();
-  const w = new WeakRef(h);
+  const w = new WeakMap<Holder, number>();
+  w.set(h, 1);
   const lk = new RwLock(new Config());
   lk.read((x) => console.log(x.n));
-  console.log(w.deref() !== undefined);
+  console.log(w.has(h));
 }
 ";
 
@@ -181,10 +204,11 @@ function main() {
   a.n = 2;
   console.log(a.n);
   const h = new Holder();
-  const w = new WeakRef(h);
+  const w = new WeakMap<Holder, number>();
+  w.set(h, 1);
   const lk = new RwLock(new Config());
   lk.read((x) => console.log(x.n));
-  console.log(w.deref() !== undefined);
+  console.log(w.has(h));
 }
 ";
 
@@ -200,6 +224,19 @@ fn a_seeded_class_the_weak_walk_reaches_never_makes_a_read_exclusive() {
     let (warm, warm_seed, _) = lower(WALK_V2, Some(&seed));
     assert!(warm == cold, "v2 with v1's seed is lowered as without it");
     assert_eq!(warm_seed, cold_seed);
+}
+
+/// Nothing is followed from the target of a `WeakRef`: a lock of a class that it leads to is read
+/// beside others.
+#[test]
+fn a_class_a_weak_refs_target_leads_to_is_read_beside_others() {
+    let src = WALK_V1
+        .replace("new WeakMap<Holder, number>()", "new WeakRef(h)")
+        .replace("  w.set(h, 1);\n", "")
+        .replace("w.has(h)", "w.deref() !== undefined");
+    let (v, seed, _) = lower(&src, None);
+    assert!(seed.names("adt Config"), "Config is counted");
+    assert!(reads(&v) && !writes(&v));
 }
 
 /// What the dev host restarts for instead of swapping (#2653): `next` lowered from `prev`'s seed,

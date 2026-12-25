@@ -94,7 +94,7 @@ executables, `velt_crt_dll.obj` for DLLs with `-DVELT_CRT_DLL`):
 | `_DllMainCRTStartup` | a DLL's entry | the same initializers, and the DLL's own `atexit` table |
 | `_tls_used`, `_tls_index` | every `thread_local` (Rust's and C++'s) | the TLS directory: template bounds (`.tls`, `.tls$ZZZ`), index slot, callbacks (`.CRT$XL*`) |
 | `__dyn_tls_on_demand_init`, `__tls_guard` | mimalloc, which MSVC compiles as C++ | runs C++ `thread_local` initializers (`.CRT$XD*`) once per thread |
-| `__security_cookie`, `__security_check_cookie`, `__GSHandlerCheck`, `__report_rangecheckfailure` | mimalloc, and packages' C code compiled with MSVC's default `/GS` (such as the `sqlite` package's) | a random cookie at start, `__fastfail` on mismatch |
+| `__security_cookie`, `__security_check_cookie`, `__GSHandlerCheck`, `__report_rangecheckfailure` | mimalloc, and packages' C code compiled with MSVC's default `/GS` (such as the `velt/db/sqlite` package's) | a random cookie at start, `__fastfail` on mismatch |
 | `` type_info::`vftable' `` | Rust's MSVC panic type descriptor | a vtable never called (exception matching compares names) |
 | `std::get_new_handler` | mimalloc's `operator new` | no handler |
 | `atexit` | the runtime's C code | `_crt_atexit` (executables), the module's table (DLLs) |

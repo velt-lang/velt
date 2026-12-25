@@ -14,24 +14,24 @@ use super::ops::number_of;
 use super::sign::Sign;
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
-use crate::gpu::ir::{Array, BinOp, Builtin, Expr, Lit, Place, Ty, UnOp};
+use crate::gpu::ir::{Array, BinOp, Builtin, Expr, Form, Lit, Place, Ty, UnOp};
 use crate::hir::{self, DefId, TyId, TyKind};
 
-/// `e`, read from memory where it lies as its `numbers` or as it is, as a value of type `ty`.
-pub(super) fn loaded(ty: Ty, numbers: bool, e: Expr) -> Expr {
-    match numbers {
-        true => Expr::Load(ty, Box::new(e)),
-        false => e,
+/// `e`, read from memory where it lies in `form` or as it is, as a value of type `ty`.
+pub(super) fn loaded(ty: Ty, form: Option<Form>, e: Expr) -> Expr {
+    match form {
+        Some(form) => Expr::Load(ty, form, Box::new(e)),
+        None => e,
     }
 }
 
-/// `v` as it lies in memory, as its `numbers` or as it is.
-fn lying(v: Val, numbers: bool) -> Expr {
-    match (numbers, v.e) {
+/// `v` as it lies in memory, in `form` or as it is.
+fn lying(v: Val, form: Option<Form>) -> Expr {
+    match (form, v.e) {
         // As it was read: `out[i] = at[i]`.
-        (true, Expr::Load(_, e)) => *e,
-        (true, e) => Expr::Store(v.ty, Box::new(e)),
-        (false, e) => e,
+        (Some(form), Expr::Load(_, from, e)) if from == form => *e,
+        (Some(form), e) => Expr::Store(v.ty, form, Box::new(e)),
+        (None, e) => e,
     }
 }
 
@@ -49,16 +49,19 @@ pub(super) fn column(base: Expr, n: u8, k: u32) -> Val {
 impl Builder<'_, '_> {
     /// `e`, an element of an array, as a value of type `ty`.
     pub(super) fn element(&self, ty: Ty, e: Expr) -> Expr {
-        let numbers = !is_own(&e) && self.program.in_buffer(ty);
-        loaded(ty, numbers, e)
+        let form = match is_own(&e) {
+            true => None,
+            false => self.program.in_buffer(ty),
+        };
+        loaded(ty, form, e)
     }
 
     /// `v` as `place` holds it.
     pub(super) fn stored(&self, place: &Place, v: Val) -> Expr {
         match place {
             Place::Elem(..) => {
-                let numbers = self.program.in_buffer(v.ty);
-                lying(v, numbers)
+                let form = self.program.in_buffer(v.ty);
+                lying(v, form)
             }
             Place::Var(_) | Place::Item(..) => v.e,
         }
@@ -67,11 +70,7 @@ impl Builder<'_, '_> {
     /// The struct, vector or matrix `ty` with `fields`.
     pub(super) fn made_of(&self, ty: Ty, fields: Vec<Val>) -> Val {
         let e = match ty {
-            Ty::Struct(s) => {
-                let numbers = &self.program.structs[s.0].numbers;
-                let held = fields.into_iter().zip(numbers);
-                Expr::Make(s, held.map(|(v, numbers)| lying(v, *numbers)).collect())
-            }
+            Ty::Struct(s) => Expr::Make(s, fields.into_iter().map(|v| v.e).collect()),
             Ty::Vec(n) => Expr::Vec(n, fields.into_iter().map(|v| v.e).collect()),
             Ty::Ints(n) => Expr::Ints(n, fields.into_iter().map(|v| v.e).collect()),
             Ty::Bools(n) => Expr::Bools(n, fields.into_iter().map(|v| v.e).collect()),
@@ -517,7 +516,7 @@ impl Builder<'_, '_> {
         let part = |base: &Expr| Expr::Part(Box::new(base.clone()), first, count);
         match base {
             // One number needs no vector.
-            Expr::Load(_, numbers) if count == 1 => part(numbers),
+            Expr::Load(.., numbers) if count == 1 => part(numbers),
             Expr::Vec(n, xs) | Expr::Ints(n, xs) if !base.has_call() && count == 1 => {
                 if let Some(x) = self.one_number(base) {
                     return x;
@@ -529,38 +528,6 @@ impl Builder<'_, '_> {
                 }
             }
             _ => part(base),
-        }
-    }
-
-    /// `e`, of literals, with the numbers of what it holds written out ([`Expr::Held`]): a constant of
-    /// the module calls nothing.
-    pub(super) fn held(&self, e: Expr) -> Expr {
-        let each = |xs: Vec<Expr>| xs.into_iter().map(|x| self.held(x)).collect();
-        match e {
-            Expr::Make(s, xs) => Expr::Make(s, each(xs)),
-            Expr::Store(ty, e) => match (ty, *e) {
-                (Ty::Vec(n) | Ty::Ints(n), e) => {
-                    Expr::Held(ty, (0..n).map(|k| self.parts(&e, k, 1)).collect())
-                }
-                (Ty::Mat(n), Expr::Mat(_, columns)) => {
-                    let numbers = |c| self.held(Expr::Store(Ty::Vec(n), Box::new(c)));
-                    Expr::Held(ty, columns.into_iter().map(numbers).collect())
-                }
-                (Ty::Struct(s), Expr::Make(_, xs)) => {
-                    let s = &self.program.structs[s.0];
-                    let fields = xs.into_iter().zip(&s.fields).zip(&s.numbers);
-                    let numbers = fields.map(|((x, (_, t)), numbers)| {
-                        // One that is its numbers in both is so already.
-                        match self.program.has_numbers(*t) && !numbers {
-                            true => self.held(Expr::Store(*t, Box::new(x))),
-                            false => self.held(x),
-                        }
-                    });
-                    Expr::Held(ty, numbers.collect())
-                }
-                (ty, e) => Expr::Store(ty, Box::new(e)),
-            },
-            e => e,
         }
     }
 
