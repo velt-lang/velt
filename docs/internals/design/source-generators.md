@@ -375,7 +375,7 @@ compiles as well as code built directly in VIR. It does because:
 Measured against per-type code built directly in VIR by the compiler (Apple M4, instructions
 retired, `/usr/bin/time -l`, median of 5 or more, interleaved): `bench/json/stringify.velt`
 release -3.7%; `bench/json/parse_typed.velt` release +0.9%, debug +0.6%;
-`bench/sqlite/rows.velt` and `bench/db/` within ±1.2%; a comparison-heavy `deepEqual`/`toEqual`
+`bench/sqlite/rows.velt` and `bench/db/` (now in velt-lang/db) within ±1.2%; a comparison-heavy `deepEqual`/`toEqual`
 program release -2.6%, debug +1.0%.
 
 **Compile time.** A program that uses no generated function pays only a scan of its modules for
@@ -386,7 +386,7 @@ of a 60 ms check of a small program), and once per build cache for building the 
 warm, +6.2% cold; `velt check bench/json/parse_typed.velt` +2.6% warm; a program of 40 object
 types and 40 classes each compared with `deepEqual` and `toEqual` (about 240 generated
 functions) +22% warm, +32% cold. Typical programs generate a few functions: the test suites of
-`packages/sqlite` and `packages/http-server` check within 2.5% either way.
+the `velt/db/sqlite` package and `packages/http-server` check within 2.5% either way.
 
 ## Diagnostics
 
