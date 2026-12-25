@@ -108,6 +108,7 @@ table! {
     lang_hooks_any_text => "lang/hooks/any_text",
     lang_hooks_any_values => "lang/hooks/any_values",
     lang_hooks_any_walk => "lang/hooks/any_walk",
+    lang_hooks_any_walker => "lang/hooks/any_walker",
     lang_hooks_array => "lang/hooks/array",
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
@@ -425,12 +426,13 @@ macro_rules! std_dir {
 /// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user
 /// module's do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap
 /// sites (`ProxyHandler`).
-pub const PROXY_MODULES: [&str; 5] = [
+pub const PROXY_MODULES: [&str; 6] = [
     "std/lang/proxy",
     "std/lang/proxy/descriptor",
     "std/lang/proxy/keys",
     "std/lang/proxy/reflect",
     "std/lang/proxy/traps",
+    "std/lang/hooks/any_walker",
 ];
 
 /// The array methods a proxy of an array runs generically (std/lang/proxy/array_names.velt's
@@ -480,6 +482,7 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
     "std/lang/hooks/any_walk",
+    "std/lang/hooks/any_walker",
     "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
@@ -611,6 +614,7 @@ mod tests {
             "lang_proxy_keys",
             "lang_proxy_reflect",
             "lang_proxy_traps",
+            "lang_hooks_any_walker",
         ];
         let paths: Vec<String> = names
             .iter()

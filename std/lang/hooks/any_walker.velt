@@ -1,7 +1,7 @@
 // velt/lang/hooks (internal): the walk of a `for...of` through `any`, which `anyWalk`
-// (std/lang/hooks/any_walk.velt) makes. A module of its own: what a loop calls for each value calls
-// none of the program's functions, unlike what makes the walk, whose errors reach the loop's
-// `catch` (`velt_common::std_modules::ANY_CALL_MODULES`).
+// (std/lang/hooks/any_walk.velt) makes. A step may run the program's code: a helper's callback, the
+// `get` trap of a proxied array. What it throws reaches the loop's `catch`
+// (`velt_common::std_modules::ANY_CALL_MODULES` and `PROXY_MODULES`).
 
 import { MAP_ADVANCE, MAP_ENTRY_AT, MAP_STEP, MAP_VALUE_AT } from "velt/lang/hooks/keys";
 
@@ -57,6 +57,10 @@ export class AnyWalk {
 
   /** Closes the helper walked (a loop over it was left early, as `for...of` calls `return()`). */
   close() {
-    this.src[MAP_STEP](true);
+    // `IteratorHelper.return` throws nothing. The `catch` tells the check so: the loop closes the
+    // helper in a `finally`, which must not throw in a generator.
+    try {
+      this.src[MAP_STEP](true);
+    } catch {}
   }
 }
