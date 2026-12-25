@@ -99,8 +99,14 @@ impl Default for Versions {
 
 impl Versions {
     /// The edit from the version with the bodies `last` to the one with `next`, checked in `cx`, a
-    /// copy of `kept`, if it is one of literals alone.
-    pub(crate) fn edit(kept: &Ctx, cx: &Ctx, last: &Bodies, next: &Bodies) -> Option<LiteralEdit> {
+    /// copy of `kept`, if it is one of literals alone. `gpu`: `kept`'s.
+    pub(crate) fn edit(
+        kept: &Ctx,
+        cx: &Ctx,
+        last: &Bodies,
+        next: &Bodies,
+        gpu: &GpuCode,
+    ) -> Option<LiteralEdit> {
         // A function edited in one of the two versions alone is the kept check's in the other.
         let with_kept = |of: &Bodies, other: &Bodies| {
             let missing: Vec<DefId> = (other.keys().copied())
@@ -111,7 +117,23 @@ impl Versions {
             Some(all)
         };
         let (old, new) = (with_kept(last, next)?, with_kept(next, last)?);
-        between(cx, &old, &new, kept.ty.table.len())
+        // What the code of the graphics card is made of is the kept check's while no function of it
+        // was edited since.
+        let of_gpu = |(d, f): (&DefId, &Body)| gpu.has(*d, f.span());
+        let gone = |d: &DefId| match kept.defs.get(d.0 as usize) {
+            Some(Some(Def::Fn(f))) => gpu.has(*d, f.span),
+            _ => false,
+        };
+        let edited = old.iter().any(of_gpu) || old.keys().any(gone);
+        let now;
+        let gpu = match edited {
+            true => {
+                now = GpuCode::of(cx);
+                &now
+            }
+            false => gpu,
+        };
+        between(cx, &old, &new, kept.ty.table.len(), gpu)
     }
 }
 
@@ -163,47 +185,60 @@ pub(crate) fn said_in(said: &[velt_common::Diagnostic], places: &[Span]) -> bool
         .any(|d| d.labels.iter().any(|l| inside(&l.span)))
 }
 
-/// Is one of `changed` (each with its place) a `@gpu` function or one that such a function may
-/// call? `gpuCode`'s text of them is printed from their bodies into the finished program, literals
-/// and all, and the check of that code reads the values. The definitions a body names, also those
-/// of the constants it reads, are at least the ones that text is made of (`gpu/build/call.rs`).
-fn in_gpu_code(cx: &Ctx, changed: &[(DefId, Span)]) -> bool {
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut todo = cx.gpu.marked.clone();
-    while let Some(d) = todo.pop() {
-        // std names no function of the program: those it is given are named where it is called.
-        let std = (cx.try_fn(d)).is_some_and(|f| cx.modules[f.module].is_std);
-        if std || !seen.insert(d) {
-            continue;
-        }
-        let text = match (cx.defs.get(d.0 as usize), cx.info.get(d.0 as usize)) {
-            (Some(Some(Def::Fn(f))), _) => {
-                // By its place too: a definition may have copies of one source.
-                if changed.iter().any(|&(c, at)| c == d || at == f.span) {
-                    return true;
-                }
-                format!("{f:?}")
-            }
-            (_, Some(DefInfo::Global(g))) => {
-                if changed.iter().any(|&(c, _)| c == d) {
-                    return true;
-                }
-                format!("{:?}", g.init)
-            }
-            _ => continue,
+/// The `@gpu` functions of a program and what they may call and read. `gpuCode`'s text of them is
+/// printed from their bodies into the finished program, literals and all, and the check of that code
+/// reads the values. The definitions a body names, also those of the constants it reads, are at
+/// least the ones that text is made of (`gpu/build/call.rs`).
+pub(crate) struct GpuCode {
+    defs: rustc_hash::FxHashSet<DefId>,
+    /// Where the functions are: a definition may have copies of one source.
+    places: rustc_hash::FxHashSet<Span>,
+}
+
+impl GpuCode {
+    pub(crate) fn of(cx: &Ctx) -> GpuCode {
+        let mut found = GpuCode {
+            defs: Default::default(),
+            places: Default::default(),
         };
-        todo.extend(text.split("DefId(").skip(1).filter_map(|n| {
-            let (n, _) = n.split_once(')')?;
-            n.parse().ok().map(DefId)
-        }));
+        let mut todo = cx.gpu.marked.clone();
+        while let Some(d) = todo.pop() {
+            // std names no function of the program: those it is given are named where it is called.
+            let std = (cx.try_fn(d)).is_some_and(|f| cx.modules[f.module].is_std);
+            if std || !found.defs.insert(d) {
+                continue;
+            }
+            let text = match (cx.defs.get(d.0 as usize), cx.info.get(d.0 as usize)) {
+                (Some(Some(Def::Fn(f))), _) => {
+                    found.places.insert(f.span);
+                    format!("{f:?}")
+                }
+                (_, Some(DefInfo::Global(g))) => format!("{:?}", g.init),
+                _ => continue,
+            };
+            todo.extend(text.split("DefId(").skip(1).filter_map(|n| {
+                let (n, _) = n.split_once(')')?;
+                n.parse().ok().map(DefId)
+            }));
+        }
+        found
     }
-    false
+
+    fn has(&self, d: DefId, at: Span) -> bool {
+        self.defs.contains(&d) || self.places.contains(&at)
+    }
 }
 
 /// The edit that makes the finished program of `old` that of `new` (the same functions' bodies as
 /// checked, `Ctx` `cx`), if they differ in free literals alone. `types`: the types the kept check
-/// has; one with a higher number may be another in each check.
-pub(crate) fn between(cx: &Ctx, old: &Bodies, new: &Bodies, types: usize) -> Option<LiteralEdit> {
+/// has; one with a higher number may be another in each check. `gpu`: that of `new`.
+fn between(
+    cx: &Ctx,
+    old: &Bodies,
+    new: &Bodies,
+    types: usize,
+    gpu: &GpuCode,
+) -> Option<LiteralEdit> {
     if old.len() != new.len() {
         return None;
     }
@@ -255,7 +290,7 @@ pub(crate) fn between(cx: &Ctx, old: &Bodies, new: &Bodies, types: usize) -> Opt
     }
     // A constant's value stands where the constant is read (module docs).
     let told = |d: &DefId| reads.get(d).is_some_and(|(all, freely)| all != freely);
-    if values.iter().any(told) || in_gpu_code(cx, &changed) {
+    if values.iter().any(told) || changed.iter().any(|&(d, at)| gpu.has(d, at)) {
         return None;
     }
     edit.lits.retain(|(_, x, y)| x != y);
