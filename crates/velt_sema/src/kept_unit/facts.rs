@@ -244,8 +244,8 @@ pub(super) fn other_reduction(cx: &mut Ctx, program: &Program) -> Option<String>
         let (t, r) = (cx.erase_type(t), cx.erase_type(r));
         let was = program.type_ops.get(&t).copied();
         (was != Some(r)).then(|| {
-            let was = was.map_or("nothing".into(), |w| cx.ty.display(w));
-            format!("`{}`: {was}, now {}", cx.ty.display(t), cx.ty.display(r))
+            let was = was.map_or("nothing".into(), |w| cx.display(w));
+            format!("`{}`: {was}, now {}", cx.display(t), cx.display(r))
         })
     })
 }
