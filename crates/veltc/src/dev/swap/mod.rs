@@ -19,7 +19,7 @@ use crate::driver::{self, BuildOptions, Session};
 
 /// For tests: a host with this set crashes when asked to reload, as one whose swap faults
 /// would: `segv` by a write to an inaccessible page once the build is done, anything else by an
-/// abort at once.
+/// abort at once; with `exit` its program ends while it does.
 pub const CRASH_ON_RELOAD_ENV: &str = "VELT_DEV_CRASH_ON_RELOAD";
 
 /// Answer reload requests on `channel` on a background thread for the life of the program;
@@ -43,6 +43,7 @@ pub fn serve_reloads(
             while let Ok(changed) = wait_reload(&channel) {
                 step(Step::Started);
                 match crash.as_deref() {
+                    Some("exit") => super::host::ending(),
                     Some("segv") => FAULT_IN_SWAP.store(true, Ordering::Relaxed),
                     Some(_) => std::process::abort(),
                     None => {}
@@ -59,6 +60,12 @@ pub fn serve_reloads(
                     reload(&mut session, &opts, flags, &mut carried, &changed)
                 };
                 step(Step::Done);
+                if super::host::is_ending() {
+                    if crash.as_deref() == Some("exit") {
+                        std::process::exit(0);
+                    }
+                    break;
+                }
                 if reply_reload(&channel, &reply).is_err() {
                     break;
                 }
