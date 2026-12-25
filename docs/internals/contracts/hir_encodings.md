@@ -938,6 +938,7 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   answer> : <the fold>`. Lowering compares the array's data pointer with the box's mark where its
   type may hold the box, and elsewhere makes it `false` and lowers only the fold of such an `If`:
   a program without an unset array field lowers as it did without it.
+  `xs` may also be a union's path (#4191): whether it has the tag of `undefined` below.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -1001,8 +1002,8 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   base constructor that does so while a subclass's own fields are unassigned. Only fields of a
   class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
   interface, `object` or `Function`; #4273), `any` or `unknown` (#4285), array, tuple,
-  promise, `symbol` or shared cell (#4298) or type parameter; each subclass's entry is listed
-  too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
+  promise, `symbol` or shared cell (#4298), union (#4191) or type parameter; each subclass's
+  entry is listed too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
   there: a boxed array, tuple or object type by its box pointer; an inline tuple or object type
   by its first part (at any position or depth) of a type tested so; elsewhere its zero is a
   value and the field reads it. A closure a constructor makes lets `this` escape only when it
@@ -1010,6 +1011,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   (#4320): its reads aren't tested, and every use of an array that may be that box (its length,
   an element, `push`, iteration, element destructuring, a std method, printing, `any`) tests
   the array.
+  A union field (#4191) with a member of a type tested so, `Box` of `string | Box`, starts with a
+  tag of its own after the members' (velt_vir undefined_union.rs), which no value has: its reads
+  aren't tested, a test of a member is false for it, `MayBeUndefined` asks for it, and a use that
+  needs a member stops. An array member counts only where it is boxed. A union without such a
+  member (`string | number`) reads its zero.
   A constructor's `this.f ??= v` / `||=` on a field of any other type, which code before it may
   have left unassigned, tests a flag (velt_sema `set_flags`): a private `boolean` field named `#f is
   set` that sema gives the class beside `f`. No store of it is in the HIR: lowering sets it wherever

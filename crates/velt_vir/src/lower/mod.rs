@@ -337,6 +337,7 @@ mod type_spelling;
 mod type_tests;
 mod types;
 mod undefined_array;
+mod undefined_union;
 mod unset_reads;
 mod upcast;
 mod view_options;
