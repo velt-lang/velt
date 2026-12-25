@@ -73,7 +73,12 @@ impl Ctx<'_> {
 
     /// The std trap site whose function type throws `t` (std's check gave each trap's type its
     /// own error type, which a call of the trap throws: `ThrowSrc::Direct`).
+    ///
+    /// None with one error type for all: a trap throws that one, as anything else does.
     fn trap_site_of_error(&self, t: TyId) -> Option<Span> {
+        if self.ty.table.one_error == Some(t) {
+            return None;
+        }
         // A trap is an optional field (`get?: (…) => any`): its function type under `undefined`.
         let throws_t = |f: TyId| {
             let f = self.ty.core(f).unwrap_or(f);

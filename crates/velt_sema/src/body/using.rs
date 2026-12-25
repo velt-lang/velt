@@ -205,7 +205,8 @@ impl FnCx<'_, '_> {
     /// The `catch` types its error by what `rest` throws and the rethrow keeps that type, so
     /// the function's errors stay precise; a `try` whose body throws nothing gets no `catch`
     /// (`using_tries`), so a hook that cannot throw adds no `SuppressedError`. The names cannot
-    /// be written in a program.
+    /// be written in a program. std's hooks don't throw, whatever the types of the functions they
+    /// call say: there the inner `try` is left out.
     fn dispose_after(
         &mut self,
         rest: &[ast::Stmt],
@@ -242,13 +243,16 @@ impl FnCx<'_, '_> {
                 b.expr(ast::ExprKind::Lit(ast::Lit::Str(SUPPRESSED_MESSAGE.into()))),
             ],
         });
-        let inner = ast::StmtKind::Try {
-            body: b.block(vec![cleanup()]),
-            catch: Some((
-                Some(b.pat(&disposed)),
-                b.block(vec![b.stmt(ast::StmtKind::Throw(suppressed))]),
-            )),
-            finally: None,
+        let inner = match self.cx.scopes[self.module].is_std {
+            true => cleanup(),
+            false => b.stmt(ast::StmtKind::Try {
+                body: b.block(vec![cleanup()]),
+                catch: Some((
+                    Some(b.pat(&disposed)),
+                    b.block(vec![b.stmt(ast::StmtKind::Throw(suppressed))]),
+                )),
+                finally: None,
+            }),
         };
         let set = b.expr(ast::ExprKind::Assign {
             op: None,
@@ -257,7 +261,7 @@ impl FnCx<'_, '_> {
         });
         let handler = b.block(vec![
             b.stmt(ast::StmtKind::Expr(set)),
-            b.stmt(inner),
+            inner,
             b.stmt(ast::StmtKind::Throw(b.read(&error))),
         ]);
         let not_thrown = b.expr(ast::ExprKind::Unary {
@@ -280,8 +284,8 @@ impl FnCx<'_, '_> {
 
 /// The class a `using` declaration's cleanup throws when the block it leaves threw too
 /// (std/lang/suppressed_error), under the name the parser imports it as into a module with a
-/// `using` declaration. std's modules don't get it: their hooks don't throw, so the `catch` that
-/// names it is never checked (`using_tries`).
+/// `using` declaration. std's modules don't get it: their hooks don't throw, so they have no `catch`
+/// that names it ([`FnCx::dispose_after`]).
 const SUPPRESSED_ERROR: &str = ast::SUPPRESSED_ERROR_CLASS;
 
 /// Its message there, TS's (`__disposeResources`).
