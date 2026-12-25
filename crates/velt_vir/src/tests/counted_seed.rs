@@ -515,3 +515,80 @@ function main() {
         assert_eq!(&warm_seed, &cold_seed);
     }
 }
+
+/// One shape written out and made by a generic class: types spelled alike, of which lowering
+/// uses one.
+const ALIKE: &str = "type Box<T> = { value: T };
+type Sort = { key: string; up: boolean };
+class Cell<T> {
+  box: Box<T>;
+  constructor(v: T) { this.box = { value: v }; }
+  get(): Box<T> { return this.box; }
+}
+function main() {
+  const c = new Cell<Sort | null>(null);
+  const b: { value: Sort | null } = c.get();
+  const d: Box<Sort | null> = b;
+  const set = () => { b.value = { key: \"k\", up: true }; };
+  set();
+  console.log(d.value?.key, c.box.value?.up);
+}
+";
+
+/// A name in a seed is the type lowering uses of those spelled alike.
+#[test]
+fn a_seed_names_the_type_lowering_uses_of_a_shape() {
+    let (cold, seed, cold_passes) = lower(ALIKE, None);
+    assert!(cold_passes >= 2, "the shape is found to be counted");
+    let (warm, again, warm_passes) = lower(ALIKE, Some(&seed));
+    assert_eq!(warm_passes, 1, "the seed's types are the program's");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
+/// Std gives up a regular expression's tables as `Held<DfaTables>`, an instance of a generic
+/// class that only lowering makes: the checked program's types lack it.
+const MADE: &str = "function main() {
+  const re = /(a|b)+c/g;
+  console.log(\"aabc\".replace(re, \"x\"), re.test(\"abc\"));
+}
+";
+
+#[test]
+fn a_seed_makes_the_instances_the_type_table_lacks() {
+    let (cold, seed, cold_passes) = lower(MADE, None);
+    assert!(cold_passes >= 2, "the instances are found: {cold_passes}");
+    let (warm, again, warm_passes) = lower(MADE, Some(&seed));
+    assert_eq!(warm_passes, 1, "the seed's types are the program's");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
+/// An `await` whose steps nothing observes, which only a whole lowering tells.
+const STEPS: &str = "async function one(n: number): Promise<number> { await null; return n; }
+async function main() {
+  console.log(await one(1));
+}
+";
+
+/// The seed says that nothing observes them, and a version that does gets them back.
+#[test]
+fn a_seed_carries_that_nothing_observes_the_await_steps() {
+    let (_, seed, _) = lower(STEPS, None);
+    let (warm, again, warm_passes) = lower(STEPS, Some(&seed));
+    assert_eq!((warm_passes, &again), (1, &seed));
+    assert!(warm == lower(STEPS, None).0);
+    let v2 = STEPS.replace(
+        "async function main() {",
+        "async function step(s: string): Promise<void> { await null; console.log(s); }
+async function main() {
+  await Promise.all([step(\"a\"), step(\"b\")]);
+  Promise.resolve(1).then(() => console.log(\"then\"));
+  await null;",
+    );
+    let (cold, cold_seed, _) = lower(&v2, None);
+    assert_ne!(cold_seed.no_await_steps, seed.no_await_steps);
+    let (warm, warm_seed, _) = lower(&v2, Some(&seed));
+    assert!(warm == cold, "the same program with and without the seed");
+    assert_eq!(warm_seed, cold_seed);
+}

@@ -122,11 +122,11 @@ pub(super) fn lower_program_kept<'h>(
 ) -> Kept<'h> {
     let mut types = hir.types.clone();
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
-    let mut no_await_steps = false;
+    let mut no_await_steps = opts.counted_seed.is_some_and(|s| s.no_await_steps);
     let mut entry_no_steps = false;
     // Whether `no_await_steps` was told by a pass that found more counted types, before the
     // program was complete (`Cx::steps_unobserved`): the last pass has to agree.
-    let mut steps_guessed = false;
+    let mut steps_guessed = no_await_steps;
     let mut may_guess_steps = true;
     let mut handed = Handed::default();
     let mut may_sketch = true;

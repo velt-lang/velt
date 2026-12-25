@@ -96,8 +96,12 @@ and is the only one when the edit counts the same types.
 Counted sets only grow within a lowering, so a type an edit stops needing stays counted until the
 host restarts: a representation the cold build would not pick, with the same behavior. The one
 counted fact that is behavior, whether an `RwLock`'s `read` is exclusive (`lock_exclusive`), is
-never seeded, nor the weak and proxy sets it is computed from; a seeded lowering that ends with a
-lock value and any weak or proxy fact is done again without the seed. `velt build` and `velt run`
+never seeded, nor the weak sets it is computed from; a seeded lowering that ends with a
+lock value and any weak or proxy fact is done again without the seed. The types that may hold a
+proxy are carried in a program without a lock value: each pass finds the ones that the types of the
+pass before lead to, so a program that proxies its state took three passes and more to find them
+again. A version that makes no proxy any more is lowered without the seed. Also carried is that
+nothing observes the program's `await` steps, which only a whole pass can tell. `velt build` and `velt run`
 never use a seed. The same seed tells the host whether the running program's values fit the next
 version's code (`CountedSeed::representation_change`, hot-reload.md "Classification").
 
