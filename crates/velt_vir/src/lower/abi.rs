@@ -102,6 +102,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ref_binds: Default::default(),
             part_written: false,
             part_stores: None,
+            plain_tuples: FxHashSet::default(),
             instance: None,
             transfer_args: false,
             transfer_call: false,

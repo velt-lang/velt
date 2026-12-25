@@ -402,6 +402,9 @@ impl FnLower<'_, '_> {
             true => self.place_of(v, ty),
             false => Place::local(self.copy_to_temp(v, vt)),
         };
+        if !in_place {
+            self.note_plain_tuple(sp.local, init, ty);
+        }
         // A counted value is released whole (bindings out of it are shares, `drop_rest`): owned
         // while the pattern binds too, so that an error leaving it (a typed proxy's `get` trap
         // throwing, #4396) releases it.

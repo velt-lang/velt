@@ -237,7 +237,13 @@ impl FnLower<'_, '_> {
                         let p = self.local_place(local);
                         self.store(p, v);
                     }
-                    false => self.store(Place::local(l), v),
+                    false => {
+                        self.store(Place::local(l), v);
+                        let held = &self.info[local.0 as usize];
+                        if held.fixed {
+                            self.note_plain_tuple(l, e, held.ty);
+                        }
+                    }
                 }
             }
             self.pop_scope();
