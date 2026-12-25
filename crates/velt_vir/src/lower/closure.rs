@@ -685,14 +685,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let env = lw.new_local(Ty::Ptr, Some("env".into()));
         let ea = lw.cx.env_agg(def, targs);
         let src = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
-        // In a program with calls of a function in `shared(...)`, which copy its environment: an
-        // environment reached twice in one copy is copied once, and one that holds itself (through
-        // an array of functions, say) ends (std's transfer map).
+        // An environment reached twice in one copy is copied once, and one that holds itself
+        // ends (std's transfer map): an arrow in a class field captures the object whose field
+        // it is.
         let found = lw
-            .cx
-            .boxing
-            .shared_fns
-            .get()
+            .env_copied_once(def)
             .then(|| lw.return_env_copy(Operand::Copy(Place::local(env))));
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
@@ -740,6 +737,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
 }
 
 impl FnLower<'_, '_> {
+    /// Is an environment of closure `def` looked up in the transfer map when it is copied? In a
+    /// program with calls of a function in `shared(...)`, which copy its environment, and where
+    /// what it captured may lead back to it: to a function value.
+    pub(super) fn env_copied_once(&mut self, def: DefId) -> bool {
+        if self.cx.boxing.shared_fns.get() {
+            return true;
+        }
+        let owned = (self.value_captures(def).into_iter())
+            .filter(|c| c.1 == PassMode::Owned)
+            .map(|c| c.2);
+        let cells = self.cell_captures(def).into_iter().map(|c| c.1);
+        (owned.chain(cells).collect::<Vec<_>>().into_iter()).any(|t| self.cx.reaches_fn(t))
+    }
+
     /// Captures of closure `def` that hold a shared cell (escaping by-value captures of a
     /// `LocalDef::boxed` variable): env field index and the variable's concrete type.
     pub(super) fn cell_captures(&mut self, def: DefId) -> Vec<(u32, TyId)> {

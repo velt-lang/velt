@@ -362,9 +362,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 "cannot copy a function value that captured a `{name}` for another task: the function value is still used here, and {why}"
             ));
         }
-        // An environment that holds itself (through an array of functions, say) ends: its copy in
-        // this transfer takes the place of the sender's reference.
-        if lw.cx.boxing.shared_fns.get() {
+        // An environment that holds itself (an arrow in a field of the object it captured, or
+        // through an array of functions) ends: its copy in this transfer takes the place of the
+        // sender's reference.
+        if lw.env_copied_once(def) {
             let ev = Operand::Copy(Place::local(env));
             let give = ev.clone();
             lw.return_env_copy_then(ev, |lw| lw.release_count(give));
