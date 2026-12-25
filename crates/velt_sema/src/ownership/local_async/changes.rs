@@ -49,8 +49,9 @@ use super::events::{Event, Events};
 use super::reach::{constructor, plain, reached_locals, reaches, sharing};
 use super::readers::reader;
 use super::record::writer;
+use super::settled::{body, give_back};
 use super::targets::{any_apply_skip, Read};
-use super::worker_callbacks::{named_fn, only_stores};
+use super::worker_callbacks::{named_fn_in, only_stores};
 use super::worker_uses::shared;
 
 /// Bodies deeper than this are not followed.
@@ -168,7 +169,12 @@ pub(super) struct Memo {
     pub(super) calls: FxHashMap<(DefId, usize, bool, TyId), Option<String>>,
     pub fresh: FxHashMap<DefId, bool>,
     /// The types a value of a type may hold (itself, its fields, elements, …).
-    pub holds: FxHashMap<TyId, FxHashSet<TyId>>,
+    pub holds: FxHashMap<TyId, std::rc::Rc<FxHashSet<TyId>>>,
+    /// Whether a value of one type can hold one of another ([`super::reach::can_hold`]).
+    pub can_hold: FxHashMap<(TyId, TyId), bool>,
+    /// Answers kept from one callback to the next (`super::settled`), for a check that only asks
+    /// whether there is a change; `None`: each callback's walks are its own.
+    pub settled: Option<super::settled::Settled>,
     /// The fields some code stores a value that is not new in (fed.rs), found once per check;
     /// `None`: any field may be.
     pub fed: std::rc::Rc<Option<FxHashSet<super::fed::Field>>>,
@@ -228,7 +234,17 @@ pub(super) fn changes(
     let names: Vec<String> = f.body.locals.iter().map(|l| l.name.clone()).collect();
     // Closures passed to a call with a reached argument: their parameters are reached.
     let mut passed: FxHashMap<DefId, Root> = params.clone();
+    // The functions the body's constants hold, once an argument names one.
+    let mut constants = None;
+    let wanted: FxHashSet<LocalId> = roots.values().map(|r| r.0.local).collect();
     for ev in events {
+        // The first change of each root is what is asked for.
+        if memo.settled.is_some() && !out.is_empty() {
+            break;
+        }
+        if !memo.every && wanted.iter().all(|&l| out.iter().any(|x| x.0 == l)) {
+            break;
+        }
         match ev {
             Event::Write(place, span) => {
                 let base = match &place.kind {
@@ -284,7 +300,9 @@ pub(super) fn changes(
                             E::Local(l, _) if depth == 0 => memo.fns.get(&l).copied(),
                             _ => None,
                         };
-                        let Some(k) = held.or_else(|| named_fn(cx, &f.body.block, a)) else {
+                        let Some(k) =
+                            held.or_else(|| named_fn_in(cx, &f.body.block, a, &mut constants))
+                        else {
                             continue;
                         };
                         let n = match &cx.defs[k.0 as usize] {
@@ -359,7 +377,7 @@ pub(super) fn changes(
                 if depth > MAX_DEPTH {
                     continue;
                 }
-                let Some(Def::Fn(kf)) = cx.defs[k.0 as usize].take() else {
+                let Some(kf) = body(cx, k, memo) else {
                     continue;
                 };
                 let mut kroots: Roots = (kf.captures.iter())
@@ -374,7 +392,7 @@ pub(super) fn changes(
                 }
                 let mut inner = vec![];
                 changes(cx, &kf, &kroots, &passed, depth + 1, memo, &mut inner);
-                cx.defs[k.0 as usize] = Some(Def::Fn(kf));
+                give_back(cx, k, kf, memo);
                 for x in inner {
                     if !has(out, x.0, x.1, memo) {
                         out.push(x);
@@ -652,18 +670,43 @@ pub(super) fn callee_changes(
     memo: &mut Memo,
 ) -> Option<String> {
     let key = (d, i, direct, root_ty);
+    if let Some(s) = &mut memo.settled {
+        if let Some(r) = s.known(&key) {
+            return r;
+        }
+        if depth > MAX_DEPTH {
+            s.cut();
+            return None;
+        }
+        s.enter(key);
+        let r = param_changes(cx, key, depth, memo);
+        if let Some(s) = &mut memo.settled {
+            s.leave(r.clone());
+        }
+        return r;
+    }
     if let Some(r) = memo.calls.get(&key) {
         return r.clone();
     }
     if depth > MAX_DEPTH {
         return None;
     }
+    memo.calls.insert(key, None);
+    let r = param_changes(cx, key, depth, memo);
+    memo.calls.insert(key, r.clone());
+    r
+}
+
+/// [`callee_changes`], not remembered.
+fn param_changes(
+    cx: &mut Ctx,
+    (d, i, direct, root_ty): super::settled::Key,
+    depth: u32,
+    memo: &mut Memo,
+) -> Option<String> {
     // A body being walked further up (a recursive call) finds no change here; the walk up
     // there finds it.
-    let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
-        return None;
-    };
-    memo.calls.insert(key, None);
+    let f = body(cx, d, memo)?;
     let mut found = vec![];
     // A closure's leading params are its captures.
     if let Some(p) = f.params.get(f.captures.len() + i) {
@@ -689,10 +732,8 @@ pub(super) fn callee_changes(
             );
         }
     }
-    cx.defs[d.0 as usize] = Some(Def::Fn(f));
-    let r = found.into_iter().next().map(|x| x.2);
-    memo.calls.insert(key, r.clone());
-    r
+    give_back(cx, d, f, memo);
+    found.into_iter().next().map(|x| x.2)
 }
 
 /// Does body `f` assign local `l` as a whole?

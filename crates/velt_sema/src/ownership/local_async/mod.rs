@@ -70,6 +70,7 @@ mod readers;
 mod record;
 mod reports;
 mod rest_branches;
+mod settled;
 mod settles;
 mod spawned;
 pub(in crate::ownership) mod targets;
