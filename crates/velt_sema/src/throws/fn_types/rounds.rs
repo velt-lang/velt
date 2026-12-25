@@ -136,11 +136,22 @@ impl FnTypeSeeds {
         s
     }
 
+    /// The seeds of a check that starts over for another reason than those here: with the errors that
+    /// the checks before gave up still off.
+    pub(crate) fn given_up(&self) -> Self {
+        FnTypeSeeds {
+            any_calls_off: self.any_calls_off,
+            any_calls_from: self.any_calls_from.clone(),
+            ..Self::kept_of(self)
+        }
+    }
+
     /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of
     /// calls through `any` off.
     fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             any_loose_off: now.any_loose_off,
+            record_views: now.record_views,
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             any_calls_off_in: now.any_calls_off_in.clone(),
@@ -235,6 +246,12 @@ impl FnSites {
     /// (`Ctx::without_proxy_fields`)?
     pub(crate) fn proxy_fields_on(&self) -> bool {
         self.proxy_fields && !self.seeds.proxy_fields_off
+    }
+
+    /// The program makes views of objects as records: the next check counts what they refuse.
+    pub(crate) fn find_record_views(&mut self) {
+        self.found.record_views = true;
+        self.grew = true;
     }
 
     /// Is this the last check, whatever it finds?
