@@ -3,24 +3,64 @@
 // module, so a program that makes `ThisFn` values only otherwise (a function expression, an
 // object literal's method read through `any`) holds no such module state.
 
+import { strWord0, strWord1, strWord2 } from "velt/lang/intrinsics";
 import { ThisFn } from "./index";
 
 // The values made so far, by the key sema gives each declaration.
 let declared: Map<string, ThisFn> | null = null;
+
+/** A value found by the words of its key: a literal's, so the same at each run of a read. */
+class Found {
+  w0: u64;
+  w1: u64;
+  w2: u64;
+  value: ThisFn;
+
+  constructor(key: string, value: ThisFn) {
+    this.w0 = strWord0(key);
+    this.w1 = strWord1(key);
+    this.w2 = strWord2(key);
+    this.value = value;
+  }
+}
+
+/** The places of `found`: a power of two. */
+const PLACES: usize = 32;
+
+// The value last read at each place of a small table, which a read looks at before the map: an
+// object made per request with such functions as fields reads them each time.
+let found: (Found | null)[] = [];
+
+/** The value of `key`, looked up in `declared` and made the first time; then in `found` at `at`. */
+function look(at: usize, key: string, make: () => ThisFn): ThisFn {
+  if (declared === null) {
+    declared = new Map<string, ThisFn>();
+  }
+  while (found.length < PLACES) {
+    found.push(null);
+  }
+  const known = declared.get(key);
+  const value = known !== undefined ? known : make();
+  if (known === undefined) {
+    declared.set(key, value);
+  }
+  found[at] = new Found(key, value);
+  return value;
+}
 
 /**
  * The one value of the declared function at `key`: made by `make` the first time it is read as a
  * value, so every read is the same object, as in JavaScript.
  */
 export function thisFnOf(key: string, make: () => ThisFn): ThisFn {
-  if (declared === null) {
-    declared = new Map<string, ThisFn>();
+  const w0 = strWord0(key);
+  const w1 = strWord1(key);
+  const at = (((w0 ^ (w1 << 1)) * 0x9e3779b97f4a7c15) >> 59) as usize;
+  if (at < found.length) {
+    const f = found[at];
+    if (f !== null && f.w0 == w0 && f.w1 == w1 && f.w2 == strWord2(key)) {
+      return f.value;
+    }
   }
-  const known = declared.get(key);
-  if (known !== undefined) {
-    return known;
-  }
-  const made = make();
-  declared.set(key, made);
-  return made;
+  return look(at, key, make);
 }
