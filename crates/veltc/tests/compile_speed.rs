@@ -363,6 +363,7 @@ fn cache_warm_compiles_the_warm_up_programs_once() {
             dir.join("share").to_str().unwrap().to_string(),
         ),
         ("VELT_BUILD_CACHE", cache.to_str().unwrap().to_string()),
+        ("VELT_UNITS", "off".to_string()),
     ];
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let o = velt(dir, &["cache", "warm"], &env);

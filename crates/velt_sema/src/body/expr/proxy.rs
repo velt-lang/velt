@@ -39,7 +39,7 @@ impl FnCx<'_, '_> {
     /// Has the program loaded `Proxy` (a module names it: std/prelude/global/proxy.velt)? Only
     /// then can a value be a proxy. In std's stage of a check by units, [`proxy_in_std_stage`].
     pub(crate) fn uses_proxy(&self) -> bool {
-        self.asked_proxy.set(true);
+        self.cx.ask(crate::units::asked::Question::Proxy);
         match self.cx.units_stage {
             crate::units::Stage::Std => proxy_in_std_stage(&self.cx.modules[self.module].path),
             _ => self.cx.loads_adt("Proxy"),
@@ -429,10 +429,12 @@ impl FnCx<'_, '_> {
     /// An object literal with accessors that stands where data is expected counts as one: it is a
     /// view of its own object (`crate::object_view_demand::Views::literals`).
     pub(crate) fn constructs_proxies(&mut self) -> bool {
+        // Asked of each body, whoever asked first and had it remembered.
+        let uses = self.uses_proxy();
         if let Some(b) = self.cx.object_copies.makes_proxies {
             return b;
         }
-        if !self.uses_proxy() {
+        if !uses {
             self.cx.object_copies.makes_proxies = Some(false);
             return false;
         }

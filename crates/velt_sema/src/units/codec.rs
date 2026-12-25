@@ -30,7 +30,7 @@ pub(crate) mod content;
 mod def_table;
 mod defs;
 #[cfg(test)]
-mod defs_tests;
+pub(crate) mod defs_tests;
 mod hir;
 #[cfg(test)]
 mod hir_tests;
@@ -49,6 +49,7 @@ pub(crate) mod unit;
 #[cfg(test)]
 mod unit_tests;
 mod values;
+pub(crate) mod words;
 
 use std::rc::Rc;
 

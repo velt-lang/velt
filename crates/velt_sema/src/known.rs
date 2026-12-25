@@ -148,7 +148,7 @@ impl Ctx<'_> {
             return true;
         }
         match self.unit_sums.places.get(d.0 as usize) {
-            Some(&(_, m)) if m != crate::units::NO_MODULE => {
+            Some((_, m)) if m != crate::units::NO_MODULE => {
                 let module = &self.modules[m as usize];
                 !module.extra
                     || (crate::object_view_demand::proxy_module(&module.path)
@@ -425,8 +425,8 @@ impl Ctx<'_> {
     /// class with no subclass went through every def at each question.
     pub(crate) fn has_subclass(&self, d: DefId) -> bool {
         let is_class = |s: DefId| self.adt(s).is_some_and(|a| a.kind == AdtKind::Class);
-        is_class(d)
-            && (self.adt_defs().iter()).any(|&s| s != d && is_class(s) && self.class_extends(s, d))
+        let of = || self.classes_asked(crate::units::asked::Question::Subclasses(d));
+        is_class(d) && (of().iter()).any(|&s| s != d && is_class(s) && self.class_extends(s, d))
     }
 
     /// Does a value of type `t` hold a function value (in a field, element or payload)?
