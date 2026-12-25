@@ -1,5 +1,5 @@
-//! Room for edits in a program's own files, for `velt dev` ([`LoadOptions::edit_room`],
-//! docs/internals/design/dev-warm-front-end.md "Room for edits"): blanks at the end of
+//! Room for edits in a program's own files and those of the packages it uses by path, for
+//! `velt dev` ([`LoadOptions::edit_room`], docs/internals/design/dev-warm-front-end.md "Room for edits"): blanks at the end of
 //! each body of a top-level declaration (`velt_syntax::bodies`, [`velt_common::Room`]), so that
 //! a body's new length moves nothing after it.
 //!
@@ -51,6 +51,18 @@ impl EditRoom {
             None => sm.add(path, src),
         }
     }
+}
+
+/// Is `path` a source its author edits: one of the program, or of a package it uses by path, not
+/// one of a package that was fetched (the package cache, `node_modules`)?
+pub fn is_edited_here(path: &Path) -> bool {
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let cache = vpm::locations::velt_home().map(|h| h.join("cache"));
+    let cached = (cache.ok().and_then(|c| std::fs::canonicalize(c).ok()))
+        .is_some_and(|c| path.starts_with(c));
+    !cached && !path.components().any(|c| c.as_os_str() == "node_modules")
 }
 
 /// Where `src`'s bodies have room, in order.
