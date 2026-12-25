@@ -1,0 +1,94 @@
+// velt/lang/hooks (tests): whether something outside holds what a transfer watched
+// (transfer_held.velt, #7219). An object here is a block of a count word and two references, with
+// trace glue that visits them.
+import { describe, expect, it } from "velt/test";
+import { addressCall3, fnAddress } from "velt/lang/intrinsics";
+import { alloc, free, ld, st } from "velt/lang/hooks/weak_mem";
+import { askAbout, endQuestion, findHeld, isHeld, question } from "velt/lang/hooks/transfer_held";
+
+function trace(object: usize, visit: usize, ctx: usize): void {
+  for (let i: usize = 0; i < 2; i++) {
+    const child = ld(object + i * 8);
+    if (child !== 0) {
+      // SAFETY: the visit function the trace glue was called with.
+      unsafe {
+        addressCall3(visit, ctx, child, fnAddress(trace));
+      }
+    }
+  }
+}
+
+/** A new object that `count` references hold, one of them the asker's if it is asked about. */
+function object(count: usize): usize {
+  const o = alloc(24) + 8;
+  st(o - 8, count);
+  return o;
+}
+
+/** Whether something outside holds each of `all`, asked about at once. */
+function held(all: usize[]): bool[] {
+  const s = question();
+  for (const o of all) {
+    askAbout(s, o, fnAddress(trace));
+  }
+  findHeld(s);
+  const out = all.map((o) => isHeld(s, o));
+  endQuestion(s);
+  return out;
+}
+
+describe("whether something outside holds an object", () => {
+  it("says no where only a ring of its own does", () => {
+    const [a, b] = [object(2), object(1)];
+    st(a, b);
+    st(b, a);
+    expect(held([a])).toEqual([false]);
+    // Two of a ring, and one that leads nowhere, which both hold.
+    const c = object(3);
+    st(b - 8, 2);
+    st(a + 8, c);
+    st(b + 8, c);
+    expect(held([c, a, b])).toEqual([false, false, false]);
+    for (const o of [a, b, c]) {
+      free(o - 8);
+    }
+  });
+
+  it("says yes where something outside holds it or what leads to it", () => {
+    const [a, b] = [object(3), object(1)];
+    st(a, b);
+    st(b, a);
+    expect(held([a])).toEqual([true]);
+    st(a - 8, 2);
+    st(b - 8, 2);
+    expect(held([a])).toEqual([true]);
+    // What the ring leads to is held outside; the ring isn't.
+    const c = object(2);
+    st(b - 8, 1);
+    st(b + 8, c);
+    expect(held([a])).toEqual([false]);
+    expect(held([a, c])).toEqual([false, false]);
+    st(c - 8, 3);
+    expect(held([a, c])).toEqual([false, true]);
+    for (const o of [a, b, c]) {
+      free(o - 8);
+    }
+  });
+
+  it("knows more objects than its table starts with", () => {
+    const all: usize[] = [];
+    for (let i = 0; i < 500; i++) {
+      all.push(object(1));
+    }
+    for (let i = 0; i < 500; i++) {
+      st(all[i]!, all[(i + 1) % 500]!);
+    }
+    st(all[0]! - 8, 2);
+    expect(held([all[0]!])).toEqual([false]);
+    st(all[250]! - 8, 2);
+    expect(held([all[0]!])).toEqual([true]);
+    for (const o of all) {
+      free(o - 8);
+    }
+  });
+});

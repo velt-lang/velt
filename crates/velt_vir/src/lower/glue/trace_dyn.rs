@@ -4,7 +4,7 @@
 //!
 //! - **Classes with a vtable.** Each built class's table has its own trace glue in
 //!   `SLOT_TRACE` (`Glue::ObjTrace`, the walk of exactly its fields), put there in a program
-//!   with weak references when the class refers to anything the walk visits. The glue of a
+//!   whose trace glue looks into closures or that has weak references when the class refers to anything the walk visits. The glue of a
 //!   value of such a class, counted or not, dispatches on the object's table. A class table
 //!   never holds the slot's other use (a value struct's `BitsEq`, in interface tables only).
 //! - **Interface values.** An interface table has no free slot (a value struct's uses them),

@@ -187,11 +187,12 @@ pub(super) struct Boxing {
     /// The function types values held as `any` have, of those a closure calling one of them looks
     /// for (any_same_fn.rs). Empty in a program where none is held.
     pub(super) direct_fns: Set<TyId>,
-    /// In a program with weak references: the closures of the program by the key of the
+    /// In a program with weak references, or with a closure a transfer may report
+    /// (glue/closure_left.rs): the closures of the program by the key of the
     /// function type they were made at, whose environments the trace glue looks into
     /// (glue/trace_env.rs). Empty in every other program.
     pub(super) env_traced: Known<EnvTraced>,
-    /// In a program with weak references: the classes whose tables the program builds (the
+    /// In the same programs: the classes whose tables the program builds (the
     /// objects a class value with a vtable may be), and each interface's implementation tables,
     /// `(index, concrete type)`: what the trace glue of a class or interface value dispatches on
     /// (glue/trace.rs). Both sorted; empty in every other program.

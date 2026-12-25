@@ -1,0 +1,177 @@
+// velt/lang/hooks (internal): whether something still holds what a transfer watched
+// (transfer_watch.velt; velt_vir glue/closure_left.rs), asked before a closure that changes a variable is
+// reported as another task's and this one's at once.
+//
+// A count above the transfer's own reference is not enough: an arrow in a class field captured the
+// object that holds it (`new C().d`), and a closure may be kept in a list it captured. Such a ring
+// holds itself, and nothing in the program reaches it any more. So the references to everything the
+// watched objects lead to are counted from inside, by the trace glue the cycle collector uses. An
+// object among them with more references than that is held from outside, and so is what it leads
+// to. What a trace doesn't look into (a generator's state) counts as outside.
+//
+// All watched objects are asked about at once: a variable two closures change leads to neither.
+//
+// Runs only where the report would otherwise be made. Past `LIMIT` objects nothing counts as held:
+// a change that may be lost goes without a report there, rather than a right program being stopped.
+
+import { addressCall3, fnAddress } from "velt/lang/intrinsics";
+import * as m from "./weak_mem";
+
+/** The objects looked at, at most. */
+const LIMIT: usize = 100_000;
+
+/** The count in a count word: above it are marks and a tracked object's slot (rc_tracked.rs). */
+const COUNT: u64 = 0x3_ffff_ffff;
+
+// The state of a question, a word each: the vectors of the objects (the watched ones first), of
+// their trace glue, of the references found from inside, of those reached from one held outside, and the table of their
+// numbers with its size.
+const OBJECTS: usize = 0;
+const TRACES: usize = 8;
+const REFS: usize = 16;
+const REACHED: usize = 24;
+const TABLE: usize = 32;
+const CAP: usize = 40;
+const STATE: usize = 48;
+
+/** Among the references: the object is reached from outside. */
+const SEEN: usize = 1 << 62;
+
+/** Where `object` is in the table of `s`, or the free place for it. */
+function placeOf(s: usize, object: usize): usize {
+  const cap = m.ld(s + CAP);
+  const table = m.ld(s + TABLE);
+  let i = m.slotOf(object, cap);
+  while (true) {
+    const at = table + i * 16;
+    const k = m.ld(at);
+    if (k === 0 || k === object) {
+      return at;
+    }
+    i = (i + 1) & (cap - 1);
+  }
+}
+
+/** A table of twice the size, with the objects known. */
+function grow(s: usize): void {
+  const cap = m.ld(s + CAP) * 2;
+  m.free(m.ld(s + TABLE));
+  m.st(s + TABLE, m.alloc(cap * 16));
+  m.st(s + CAP, cap);
+  const all = m.ld(s + OBJECTS);
+  for (let i: usize = 0; i < m.vlen(all); i++) {
+    const at = placeOf(s, m.vat(all, i));
+    m.st(at, m.vat(all, i));
+    m.st(at + 8, i);
+  }
+}
+
+/** The number of `object` in `s`, new there with the trace glue `trace` when it isn't known. */
+function numberOf(s: usize, object: usize, trace: usize): usize {
+  const at = placeOf(s, object);
+  if (m.ld(at) !== 0) {
+    return m.ld(at + 8);
+  }
+  const n = m.vlen(m.ld(s + OBJECTS));
+  m.st(at, object);
+  m.st(at + 8, n);
+  m.st(s + OBJECTS, m.vpush(m.ld(s + OBJECTS), object));
+  m.st(s + TRACES, m.vpush(m.ld(s + TRACES), trace));
+  m.st(s + REFS, m.vpush(m.ld(s + REFS), 0));
+  if ((n + 1) * 2 > m.ld(s + CAP)) {
+    grow(s);
+  }
+  return n;
+}
+
+/** Trace glue's visit: `child` has a reference from inside. */
+function visitInside(ctx: u64, child: u64, trace: u64): void {
+  const s = ctx as usize;
+  if (child === 0 || m.vlen(m.ld(s + OBJECTS)) > LIMIT) {
+    return;
+  }
+  const n = numberOf(s, child as usize, trace as usize);
+  const refs = m.ld(s + REFS);
+  m.vset(refs, n, m.vat(refs, n) + 1);
+}
+
+/** Trace glue's visit: `child` is reached from an object held outside. */
+function visitHeld(ctx: u64, child: u64, trace: u64): void {
+  const s = ctx as usize;
+  if (child !== 0) {
+    m.st(s + REACHED, m.vpush(m.ld(s + REACHED), child as usize));
+  }
+}
+
+/** Runs the trace glue of object `n` with `visit`. */
+function traceOne(s: usize, n: usize, visit: usize): void {
+  const glue = m.vat(m.ld(s + TRACES), n);
+  if (glue !== 0) {
+    // SAFETY: the trace glue `(object, visit, ctx)` of the object's type; the object is alive, held
+    // by one of those before it or by the transfer, and tracing changes nothing.
+    unsafe {
+      addressCall3(glue, m.vat(m.ld(s + OBJECTS), n), visit, s);
+    }
+  }
+}
+
+/** A new question: whether something outside holds the objects it is about (`askAbout`). */
+export function question(): usize {
+  const s = m.alloc(STATE);
+  m.st(s + CAP, 64);
+  m.st(s + TABLE, m.alloc(64 * 16));
+  return s;
+}
+
+/**
+ * Question `s` is about `object` too, to which the asker holds one reference; `trace` is its trace
+ * glue (0: it leads to nothing).
+ */
+export function askAbout(s: usize, object: usize, trace: usize): void {
+  const n = numberOf(s, object, trace);
+  // The asker's own reference is no one's.
+  m.vset(m.ld(s + REFS), n, 1);
+}
+
+/** Finds the answers of question `s` (`isHeld`), all its objects known. */
+export function findHeld(s: usize): void {
+  for (let i: usize = 0; i < m.vlen(m.ld(s + OBJECTS)); i++) {
+    traceOne(s, i, fnAddress(visitInside));
+  }
+  const all = m.ld(s + OBJECTS);
+  if (m.vlen(all) > LIMIT) {
+    return;
+  }
+  const refs = m.ld(s + REFS);
+  for (let i: usize = 0; i < m.vlen(all); i++) {
+    if ((m.ld64(m.rcWord(m.vat(all, i))) & COUNT) > (m.vat(refs, i) as u64)) {
+      m.st(s + REACHED, m.vpush(m.ld(s + REACHED), m.vat(all, i)));
+    }
+  }
+  while (m.vlen(m.ld(s + REACHED)) !== 0) {
+    const v = m.ld(s + REACHED);
+    const last = m.vlen(v) - 1;
+    const at = placeOf(s, m.vat(v, last));
+    m.vtruncate(v, last);
+    if (m.ld(at) === 0 || m.vat(refs, m.ld(at + 8)) === SEEN) {
+      continue;
+    }
+    m.vset(refs, m.ld(at + 8), SEEN);
+    traceOne(s, m.ld(at + 8), fnAddress(visitHeld));
+  }
+}
+
+/** Does something outside hold `object`, one question `s` is about, or what leads to it? */
+export function isHeld(s: usize, object: usize): bool {
+  return m.vat(m.ld(s + REFS), m.ld(placeOf(s, object) + 8)) === SEEN;
+}
+
+/** Gives back question `s`. */
+export function endQuestion(s: usize): void {
+  m.vecFree(s + OBJECTS);
+  m.vecFree(s + TRACES);
+  m.vecFree(s + REFS);
+  m.vecFree(s + REACHED);
+  m.free(m.ld(s + TABLE));
+  m.free(s);
+}

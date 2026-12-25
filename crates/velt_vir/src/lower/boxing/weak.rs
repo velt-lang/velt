@@ -193,16 +193,20 @@ impl Cx<'_> {
         // captured variable's cell may then be weakly held: their releases take the three-way
         // sequence (`Boxing::weak_envs`, program-wide, so no shape question depends on it).
         next.weak_graph |= !self.facts.weak_seeds.is_empty() || next.weak_object.get();
-        if next.weak_graph.get() {
+        // So it does where a transfer may ask what holds a closure (std's transfer_held.velt); nothing
+        // is weakly held for that.
+        if next.weak_graph.get() || self.watches_closures() {
             next.env_traced.set(self.closures_by_key());
-            let envs = !next.env_traced.whole().is_empty();
-            next.weak_envs.set(envs);
             let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
                 .filter(|&t| self.is_class(t))
                 .collect();
             classes.sort_by_key(|t| t.0);
             next.built_classes.set(classes);
             next.iface_traced.set(self.iface_tables());
+        }
+        if next.weak_graph.get() {
+            let envs = !next.env_traced.whole().is_empty();
+            next.weak_envs.set(envs);
             next.gen_types.set(self.gen_frame_types());
         }
         let mut seeds: Vec<TyId> = self.facts.weak_seeds.iter().copied().collect();
@@ -253,6 +257,19 @@ impl Cx<'_> {
                 }
             }
         }
+    }
+
+    /// Does this pass make a closure that is reported when it reaches another task and is still
+    /// held where it was made (glue/closure_left.rs)?
+    fn watches_closures(&self) -> bool {
+        let changes = self.hir.closure_changes();
+        let mut made = self.facts.closure_envs.iter();
+        made.any(|(_, d, _)| changes.get(d).is_some())
+    }
+
+    /// Does trace glue look into the environments of closures?
+    pub(in crate::lower) fn traces_closures(&self) -> bool {
+        !self.boxing.env_traced.whole().is_empty()
     }
 
     /// Each interface's implementation tables built in this pass, `(index, concrete type)`,
