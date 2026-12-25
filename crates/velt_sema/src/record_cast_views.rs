@@ -10,13 +10,16 @@
 //! one, and so does one in a program that neither writes to such a value or a record nor looks at
 //! the whole of it ([`Ctx::record_casts`]). So does one no view works for; a write to a field of
 //! its result, which the record would not see, stops with a `TypeError`
-//! ([`Ctx::lost_record_writes`]).
+//! ([`Ctx::lost_record_writes`]), unless nothing looks at the record again (unseen.rs).
 
+mod index;
 mod order;
+mod unseen;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
+use self::index::Index;
 use self::order::{RecordCall, Source, Var, CONSTANTS, FIELDS};
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
@@ -61,18 +64,19 @@ struct Casts<'a, 'm> {
     given: FxHashMap<Var, (Span, Source)>,
     /// Where such a variable is used otherwise than to read or write its record's entries.
     shared: Vec<(Var, DefId, Span)>,
-    /// The variables whose entries are read or written, where.
+    /// Where the entries of a variable's record are read or written.
     receivers: FxHashSet<(DefId, Span)>,
-    /// What each function returns.
-    returned: FxHashMap<DefId, Vec<Source>>,
+    entries: Vec<(Var, DefId, Span)>,
+    /// What each function returns, where.
+    returned: FxHashMap<DefId, Vec<(Source, Span)>>,
     /// The program defines a property on a record.
     defines: bool,
     /// A record is held as an `any` that is no part of a cast: a write through `any` may reach it.
     held: bool,
     /// The types of the objects whose fields the program writes.
-    wrote: Vec<TyId>,
-    /// The records made dynamic by the casts found.
-    made: Vec<Span>,
+    wrote: FxHashSet<TyId>,
+    /// The records made dynamic, but for those of a cast already known then.
+    dynamic: Vec<Span>,
     /// The functions in which other code of the program may run, or that make a closure.
     busy: FxHashSet<DefId>,
     /// The variables given another value.
@@ -87,6 +91,8 @@ struct Casts<'a, 'm> {
     parts: Vec<Holder>,
     /// The variables whose field is read, where.
     fields: FxHashSet<(DefId, LocalId, Span)>,
+    /// The above by what they are asked for, once all is read.
+    by: Index,
 }
 
 /// A write to a field of what a cast gave, or (`below`: that field's type) of what a field of it
@@ -188,19 +194,10 @@ impl Casts<'_, '_> {
     /// Is nothing used of `c`'s result but primitives its fields, and those of the objects in
     /// them, hold?
     fn read_to_values(&self, c: &Cast) -> bool {
-        let part = self.parts.iter().any(|p| match p {
-            Holder::Cast(x) => x.at == c.at,
-            Holder::Local(f, l) => {
-                let held = self.locals.get(&self.declared((*f, *l)));
-                held.is_some_and(|h| h.0.at == c.at)
-            }
-            Holder::Global(d) => self.globals.get(d).is_some_and(|x| x.at == c.at),
-        });
-        let mut kept = self.locals.iter().filter(|(_, h)| h.0.at == c.at);
-        let held = kept.next().is_some_and(|(at, _)| !self.whole.contains(at));
+        let kept = self.by.kept.get(&c.at).map_or(&[][..], Vec::as_slice);
+        let held = matches!(kept, [at] if !self.whole.contains(at));
         // Read where it is: `(r as unknown as X).a.z`.
-        let read = self.read_casts.contains(&c.at);
-        !part && (read || held && kept.next().is_none())
+        !self.by.parts.contains(&c.at) && (self.read_casts.contains(&c.at) || held)
     }
 
     /// The writes to the result of a cast, or (with the type of its field) to what one of its
@@ -286,7 +283,7 @@ impl Visit for Casts<'_, '_> {
         match &s.kind {
             S::Return(Some(e)) => {
                 let of = self.source(e);
-                self.returned.entry(self.f).or_default().push(of);
+                self.returned.entry(self.f).or_default().push((of, e.span));
             }
             S::LetPat { init, .. } => self.once.extend(self.cast(init).map(|c| c.at)),
             S::Let {
@@ -360,9 +357,7 @@ impl Visit for Casts<'_, '_> {
                 }
                 if let E::Field { base, .. } = &place.kind {
                     let t = self.cx.ty.opt_payload(base.ty).unwrap_or(base.ty);
-                    if !self.wrote.contains(&t) {
-                        self.wrote.push(t);
-                    }
+                    self.wrote.insert(t);
                     let at = place.span;
                     let write = |(to, below)| Write { to, below, at };
                     self.writes.extend(self.part_of(base).map(write));
@@ -377,12 +372,12 @@ impl Visit for Casts<'_, '_> {
             E::ToDyn { expr, .. } => {
                 let t = self.cx.ty.opt_payload(expr.ty).unwrap_or(expr.ty);
                 let record = self.cx.view_record(t).is_some() || self.cx.has_type_params(t);
-                let part = |c: &Span| c.lo <= e.span.lo && e.span.hi <= c.hi;
-                self.held |= record && !self.made.iter().any(part);
+                if record {
+                    self.dynamic.push(e.span);
+                }
             }
             _ => {
                 if let Some(c) = self.cast(e) {
-                    self.made.push(c.at);
                     self.all.push(c);
                 }
                 if let E::Call { args, .. } = &e.kind {
@@ -418,8 +413,8 @@ impl Ctx<'_> {
             return;
         }
         let found = self.find_record_casts();
-        let late =
-            |c: &&Cast| dynamic && found.held || at.iter().any(|&w| !found.over_before(self, w, c));
+        let writes = found.writes_after(at);
+        let late = |c: &&Cast| dynamic && found.held || found.written_after(&writes, c);
         let late: Vec<(Span, TyId)> = (found.all.iter().filter(late))
             .map(|c| (c.at, c.to))
             .collect();
@@ -431,11 +426,14 @@ impl Ctx<'_> {
     /// The pairs of a record and the object type the program casts it to, where the result is
     /// kept or written to and the program could tell a copy from the record (module docs).
     pub(crate) fn record_casts(&mut self) -> Vec<(TyId, TyId)> {
+        if self.object_impls.views.records.is_empty() {
+            return vec![];
+        }
         let found = self.find_record_casts();
-        let written = found.written();
+        let written: FxHashSet<Span> = found.written().iter().map(|w| w.0.at).collect();
         let mut casts: Vec<(TyId, TyId, bool)> = vec![];
         for c in &found.all {
-            let direct = written.iter().any(|w| w.0.at == c.at);
+            let direct = written.contains(&c.at);
             if direct || !found.once.contains(&c.at) {
                 casts.push((c.from, c.to, direct));
             }
@@ -473,6 +471,9 @@ impl Ctx<'_> {
         let read: FxHashSet<Span> = (all.iter().filter(|c| found.read_to_values(c)))
             .map(|c| c.at)
             .collect();
+        let unseen: FxHashSet<Span> = (all.iter().filter(|c| found.unseen(c)))
+            .map(|c| c.at)
+            .collect();
         let views = &self.object_impls.views;
         // Those noted (setters, generic code, through `any`), and those of what a record's entry
         // holds, which are not.
@@ -481,9 +482,10 @@ impl Ctx<'_> {
             .collect();
         writes.extend(wrote.into_iter().map(|t| (Some(t), String::new())));
         let (mut out, mut told_in) = (vec![], Holders::default());
+        let late: FxHashSet<Span> = views.late.iter().copied().collect();
         for c in all {
             let views = &self.object_impls.views;
-            let told = views.late.contains(&c.at) || views.looked.contains(&c.to);
+            let told = late.contains(&c.at) || views.looked.contains(&c.to);
             if views.accepted.contains(&(c.from, c.to)) {
                 continue;
             }
@@ -496,7 +498,7 @@ impl Ctx<'_> {
                         && (self.dynamic(v).is_some() || !self.record_holds(v, f.1, true))
                 })
             });
-            if once.contains(&c.at) && !converted {
+            if (once.contains(&c.at) || unseen.contains(&c.at)) && !converted {
                 continue;
             }
             // Followed no further than the variable it is given to.
@@ -544,8 +546,15 @@ impl Ctx<'_> {
         }
         let accepted = &self.object_impls.views.accepted;
         let before = lost.len();
-        let mut found = self.find_record_casts().written();
-        found.retain(|(c, at, _)| !accepted.contains(&(c.from, c.to)) && !lost.contains(at));
+        let mut known: FxHashSet<Span> = lost.iter().copied().collect();
+        let all = self.find_record_casts();
+        let mut found = all.written();
+        // A field of the copy itself, where nothing looks at the record again.
+        found.retain(|(c, at, field)| {
+            !accepted.contains(&(c.from, c.to))
+                && !known.contains(at)
+                && !(field.is_none() && all.unseen(c))
+        });
         for (c, at, field) in found {
             // What a field holds is the record's own where the record holds it as it is; from a
             // record of `any` it is converted, which gives the object itself where it is one.
@@ -553,7 +562,7 @@ impl Ctx<'_> {
                 Some(v) => self.dynamic(v).is_some() || self.record_holds(v, t, true),
                 None => true,
             });
-            if !shared && !lost.contains(&at) {
+            if !shared && known.insert(at) {
                 lost.push(at);
             }
         }
@@ -575,11 +584,12 @@ impl Ctx<'_> {
             given: FxHashMap::default(),
             shared: vec![],
             receivers: FxHashSet::default(),
+            entries: vec![],
             returned: FxHashMap::default(),
             defines: false,
             held: false,
-            wrote: vec![],
-            made: vec![],
+            wrote: FxHashSet::default(),
+            dynamic: vec![],
             busy: FxHashSet::from_iter([CONSTANTS, FIELDS]),
             assigned: vec![],
             whole: FxHashSet::default(),
@@ -587,6 +597,7 @@ impl Ctx<'_> {
             read_casts: FxHashSet::default(),
             parts: vec![],
             fields: FxHashSet::default(),
+            by: Index::default(),
         };
         let own = |i: &usize| !std_def(self, DefId(*i as u32));
         for i in (0..self.defs.len()).filter(own) {
@@ -622,11 +633,12 @@ impl Ctx<'_> {
                 }
                 if let Some(e) = &f.body.block.value {
                     let of = out.source(e);
-                    out.returned.entry(out.f).or_default().push(of);
+                    out.returned.entry(out.f).or_default().push((of, e.span));
                 }
                 visit::block(&f.body.block, &mut out);
             }
         }
+        out.index();
         out
     }
 

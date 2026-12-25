@@ -1,0 +1,7 @@
+{ port: '1', host: 'z' } { port: '1', host: 'h' } { port: '1' }
+a host on the heap, long enough { port: '2' } { port: '2', host: 'a host on the heap, long enough' }
+{ host: 'x', port: 'y' } 2 { host: 'a', port: '2', tls: 'no' }
+{ port: '5', n: 5 } { port: '5', n: 5 }
+{ p: 2, s: 'x' } { p: 2, s: 'x' }
+{ port: 'row 0', host: 'h0' }
+{ port: 'row 1', host: 'h1' }

@@ -3,15 +3,14 @@
 //! variables, functions and module constants they go through. A write of a kind not known here
 //! counts as one after the cast.
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
+use super::unseen::{holds, STEPS};
 use super::{variable, Cast, Casts};
 use crate::any_iface_sites::std_def;
-use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
-use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, StmtKind as S, TyId, TyKind,
-};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyKind};
 
 /// The function the constants' initializers are taken to be in: no program's.
 pub(super) const CONSTANTS: DefId = DefId(u32::MAX);
@@ -19,7 +18,7 @@ pub(super) const CONSTANTS: DefId = DefId(u32::MAX);
 pub(super) const FIELDS: DefId = DefId(u32::MAX - 1);
 
 /// Where a record comes from.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Source {
     Var(Var),
     /// What a call of this function returns.
@@ -43,10 +42,23 @@ pub(super) struct RecordCall {
     pub(super) of: Source,
 }
 
+/// The writes to records that a copy may lack ([`Casts::writes_after`]).
+#[derive(Default)]
+pub(super) struct Writes<'c> {
+    /// One is of a kind not known here.
+    unknown: bool,
+    /// Those of each function (`Casts::run`), with the literal that makes the record written
+    /// ([`Casts::literal`]).
+    by_run: FxHashMap<DefId, Vec<(&'c RecordCall, Option<Source>)>>,
+    /// The functions with a write to the record of each literal, or to one not known; `None`: with
+    /// any.
+    runs: FxHashMap<Option<Option<Source>>, FxHashSet<DefId>>,
+}
+
 impl Casts<'_, '_> {
     /// Where the record `e` comes from.
     pub(super) fn source(&self, e: &Expr) -> Source {
-        if made_there(e) || self.shaped_literal(e) {
+        if self.new_record(e, STEPS) {
             return Source::New(e.span);
         }
         match (variable(e), global(e), &e.kind) {
@@ -63,19 +75,6 @@ impl Casts<'_, '_> {
         }
     }
 
-    /// Is `e` a literal with a static shape (`body/expr/record_shaped.rs`), which std makes?
-    fn shaped_literal(&self, e: &Expr) -> bool {
-        let E::Call {
-            callee: Callee::Def(d, _),
-            ..
-        } = &e.kind
-        else {
-            return false;
-        };
-        let made = velt_common::std_hook!(record_shaped_new);
-        matches!(self.cx.std_def(made), Some(Item::Def(m)) if m == *d)
-    }
-
     pub(super) fn var(&self, v: Var) -> Var {
         match v {
             Var::Local(f, l) => {
@@ -89,12 +88,13 @@ impl Casts<'_, '_> {
     /// The literal that makes each record of `s`: the variable it is given to, or itself. Two of
     /// them make two records. `None`: not known.
     pub(super) fn literal(&self, s: Source, hops: u32) -> Option<Source> {
+        crate::check_work::add_record_order_steps(1);
         match s {
             Source::New(_) => Some(s),
             Source::Var(v) => {
                 let v = self.var(v);
                 let (_, from) = *self.given.get(&v)?;
-                if self.assigned.iter().any(|a| self.var(*a) == v) {
+                if self.by.assigned.contains(&v) {
                     return None;
                 }
                 match from {
@@ -104,13 +104,16 @@ impl Casts<'_, '_> {
             }
             Source::Call(d) => {
                 let hops = hops.checked_sub(1)?;
-                let mut all = self
-                    .returned
-                    .get(&d)?
-                    .iter()
-                    .map(|s| self.literal(*s, hops));
-                let first = all.next()??;
-                all.all(|s| s == Some(first)).then_some(first)
+                let known = self.by.literals.borrow().get(&(d, hops)).copied();
+                if let Some(known) = known {
+                    return known;
+                }
+                let all = self.returned.get(&d).map_or(&[][..], Vec::as_slice);
+                let mut all = all.iter().map(|s| self.literal(s.0, hops));
+                let first = all.next().flatten();
+                let one = first.filter(|_| all.all(|s| s == first));
+                self.by.literals.borrow_mut().insert((d, hops), one);
+                one
             }
             Source::Other => None,
         }
@@ -129,63 +132,93 @@ impl Casts<'_, '_> {
         let Some((made, _)) = self.given.get(&v).filter(|_| own == v && f == w.f) else {
             return false;
         };
-        let holds = |l: Span, s: Span| l.lo <= s.lo && s.hi <= l.hi;
-        self.shared.iter().filter(|u| self.var(u.0) == v).all(|u| {
-            let again = self
-                .loops
-                .iter()
-                .any(|&(lf, l)| lf == f && holds(l, w.at) && holds(l, u.2) && !holds(l, *made));
-            u.1 == f && u.2.file == w.at.file && w.at.hi <= u.2.lo && !again
+        let loops = self.by.loops.get(&f).map_or(&[][..], Vec::as_slice);
+        let uses = self.by.shared.get(&v).map_or(&[][..], Vec::as_slice);
+        crate::check_work::add_record_order_steps((uses.len() * (1 + loops.len())) as u64);
+        uses.iter().all(|&(at_f, at)| {
+            let again = (loops.iter()).any(|&l| holds(l, w.at) && holds(l, at) && !holds(l, *made));
+            at_f == f && at.file == w.at.file && w.at.hi <= at.lo && !again
         })
     }
 
-    /// Has the copy `c` makes what the write to a record at `at` wrote, or is that write to
-    /// another record? It has where the write is over before the record is shared, or before the
-    /// cast in each run of the statements they are in.
-    pub(super) fn over_before(&self, cx: &Ctx, at: Span, c: &Cast) -> bool {
-        let Some(w) = self.calls.iter().find(|w| w.at == at) else {
-            return false;
-        };
-        if self.defines {
-            return false;
-        }
-        if self.before_shared(w) {
-            return true;
-        }
-        let literal = |s| self.literal(s, 8);
-        if let (Some(a), Some(b)) = (literal(w.of), literal(c.of)) {
-            if a != b {
-                return true;
+    /// The writes at `at` that may come after a cast of their record: the others are over before the
+    /// record is shared, whichever cast.
+    pub(super) fn writes_after(&self, at: Vec<Span>) -> Writes<'_> {
+        let mut out = Writes::default();
+        for at in at {
+            let call = self.by.calls.get(&at).map(|&i| &self.calls[i]);
+            match call.filter(|_| !self.defines) {
+                Some(w) if self.before_shared(w) => {}
+                Some(call) => {
+                    let (of, run) = (self.literal(call.of, 8), self.run(call.f));
+                    out.runs.entry(None).or_default().insert(run);
+                    out.runs.entry(Some(of)).or_default().insert(run);
+                    out.by_run.entry(run).or_default().push((call, of));
+                }
+                None => out.unknown = true,
             }
         }
-        // The program's or a module's top-level statements (`velt_syntax::is_script_main`), and
-        // the initializers of its constants.
-        let once = |f: DefId| {
-            f == CONSTANTS
-                || matches!(cx.info.get(f.0 as usize), Some(DefInfo::Fn(i)) if {
-                    let name = i.name.rsplit("::").next().unwrap_or("");
-                    let made = i.name_span.lo == i.name_span.hi;
-                    made && ["main", velt_syntax::SCRIPT_MAIN].contains(&name)
-                })
-        };
-        if w.f != c.f && !(once(w.f) && once(c.f)) {
-            return self.read_undisturbed(c);
+        out
+    }
+
+    /// The function `f`, or [`CONSTANTS`] for what runs once: the program's or a module's top-level
+    /// statements (`velt_syntax::is_script_main`), and the initializers of its constants.
+    fn run(&self, f: DefId) -> DefId {
+        let once = matches!(self.cx.info.get(f.0 as usize), Some(DefInfo::Fn(i)) if {
+            let name = i.name.rsplit("::").next().unwrap_or("");
+            let made = i.name_span.lo == i.name_span.hi;
+            made && ["main", velt_syntax::SCRIPT_MAIN].contains(&name)
+        });
+        if once {
+            CONSTANTS
+        } else {
+            f
         }
-        let within = |l: &(DefId, Span), s: Span| l.0 == w.f && l.1.lo <= s.lo && s.hi <= l.1.hi;
-        let own = w.of == c.of && matches!(literal(w.of), Some(Source::Var(_)));
-        w.at.file == c.at.file
-            && w.at.hi <= c.at.lo
-            && !(self.loops.iter()).any(|l| within(l, w.at) && within(l, c.at))
-            && (once(c.f) || own)
+    }
+
+    /// May one of `writes` write to the record of the cast `c` what the copy `c` makes lacks? Not one
+    /// to another record, nor one that is over before the cast in each run of the statements they
+    /// are in ([`Self::writes_after`] leaves out one that is over before the record is shared).
+    pub(super) fn written_after(&self, writes: &Writes<'_>, c: &Cast) -> bool {
+        if writes.unknown {
+            return true;
+        }
+        let (literal, run) = (self.literal(c.of, 8), self.run(c.f));
+        // Those of other functions, which may run at any time.
+        let elsewhere = |of: Option<Option<Source>>| {
+            let runs = writes.runs.get(&of);
+            runs.is_some_and(|r| r.len() > usize::from(r.contains(&run)))
+        };
+        let other = match literal {
+            Some(_) => elsewhere(Some(None)) || elsewhere(Some(literal)),
+            None => elsewhere(None),
+        };
+        if other && !self.read_undisturbed(c) {
+            return true;
+        }
+        let once = run == CONSTANTS;
+        let here = writes.by_run.get(&run).map_or(&[][..], Vec::as_slice);
+        here.iter().any(|&(w, of)| {
+            crate::check_work::add_record_order_steps(1);
+            if literal.is_some() && of.is_some() && literal != of {
+                return false;
+            }
+            let own = w.of == c.of && matches!(of, Some(Source::Var(_)));
+            let loops = self.by.loops.get(&w.f).map_or(&[][..], Vec::as_slice);
+            let over = w.at.file == c.at.file
+                && w.at.hi <= c.at.lo
+                && !(loops.iter()).any(|&l| holds(l, w.at) && holds(l, c.at))
+                && (once || own);
+            !over
+        })
     }
 
     /// Are the fields of `c`'s result all that is read of it, in a function during which no other
     /// code of the program runs? Then no other function writes to the record meanwhile.
     pub(super) fn read_undisturbed(&self, c: &Cast) -> bool {
-        let kept = |(at, (held, _)): (&(DefId, LocalId), &(Cast, Option<TyId>))| {
-            (held.at == c.at).then(|| !self.whole.contains(at))
-        };
-        let read = self.once.contains(&c.at) || self.locals.iter().find_map(kept) == Some(true);
+        let kept = self.by.kept.get(&c.at).map_or(&[][..], Vec::as_slice);
+        let read = self.once.contains(&c.at)
+            || !kept.is_empty() && kept.iter().all(|at| !self.whole.contains(at));
         read && !self.busy.contains(&c.f)
     }
 
@@ -197,6 +230,9 @@ impl Casts<'_, '_> {
                 let of = args.first().filter(|a| self.cx.view_record(a.ty).is_some());
                 if let Some(a) = of.filter(|_| self.entry_method(e)) {
                     self.receivers.insert((self.f, a.span));
+                    if let Source::Var(v) = self.source(a) {
+                        self.entries.push((v, self.f, e.span));
+                    }
                 }
                 return;
             }
@@ -283,24 +319,5 @@ pub(super) fn global(e: &Expr) -> Option<DefId> {
             args,
         } => global(args.first()?),
         _ => None,
-    }
-}
-
-/// Is `e` an object made there: `new`, or a literal's block, whose value is the variable it gives
-/// the new object to?
-pub(super) fn made_there(e: &Expr) -> bool {
-    match &e.kind {
-        E::New { .. } => true,
-        E::Block(b) => {
-            let l = b.value.as_ref().and_then(|v| variable(v));
-            b.stmts.iter().any(|s| match &s.kind {
-                S::Let {
-                    local,
-                    init: Some(init),
-                } => Some(*local) == l && matches!(init.kind, E::New { .. }),
-                _ => false,
-            })
-        }
-        _ => false,
     }
 }

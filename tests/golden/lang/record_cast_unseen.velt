@@ -1,0 +1,52 @@
+// check: no leaks
+// A record that nothing looks at after it was cast to an object type (#6114): a write to the
+// result goes on also where no view of the record works, as with a spread of the type.
+type Opts = { port: string; host?: string };
+const env: Record<string, string> = { port: "1" };
+const opts = { ...env } as unknown as Opts;
+opts.host = "h";
+console.log({ ...opts, host: "z" }, opts, env);
+
+const read = JSON.parse('{"port":"2"}') as Record<string, string> as unknown as Opts;
+read.host = "a host on the heap, long enough";
+const { host, ...rest } = read;
+console.log(host, rest, Object.assign({}, read));
+
+type Config = { host: string; port: string; tls?: string };
+const pairs: [string, string][] = [
+  ["host", "a"],
+  ["port", "1"],
+];
+const config = Object.fromEntries(pairs) as unknown as Config;
+config.port = "2";
+config.tls ??= "no";
+const other: Config = { host: "x", port: "y" };
+console.log({ ...other }, config.port, { ...config });
+
+// A field of a type the record doesn't hold.
+type Counted = { port: string; n?: number };
+const counted = Object.fromEntries([["port", "5"]]) as unknown as Counted;
+counted.n = Number(counted.port);
+console.log(counted, { ...counted });
+
+// The record of a variable that only fills it, and what functions give.
+type Point = { p: number; s?: string };
+function make(): Point {
+  const r: Record<string, number> = {};
+  r["p"] = 2;
+  const o = r as unknown as Point;
+  o.s = "x";
+  return o;
+}
+function row(i: number): Record<string, string> {
+  const r: Record<string, string> = {};
+  r["port"] = "row " + i;
+  return r;
+}
+const again = (i: number): Record<string, string> => row(i);
+console.log(make(), { ...make() });
+for (let i = 0; i < 2; i++) {
+  const o = again(i) as unknown as Opts;
+  o.host = "h" + i;
+  console.log({ ...o });
+}
