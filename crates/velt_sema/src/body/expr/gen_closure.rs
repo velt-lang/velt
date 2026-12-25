@@ -75,7 +75,7 @@ impl FnCx<'_, '_> {
         if sig.ret.is_none() && self.expected_gen_result(exp, sig.is_async) == self.cx.ty.unit {
             let declared = sig.throws.as_ref().map(|t| self.resolve_error(t));
             let unit = self.cx.ty.unit;
-            return self.gen_closure(d, (unit, unit), declared, true, span);
+            return self.gen_closure(d, (unit, unit), exp, declared, true, span);
         }
         let ret = match &sig.ret {
             // The declared result is no site (`throws::generator_sites`).
@@ -94,7 +94,20 @@ impl FnCx<'_, '_> {
         if written {
             declared = self.cx.join_errors(declared, Some(e));
         }
-        self.gen_closure(d, (ret, t), declared, false, span)
+        self.gen_closure(d, (ret, t), exp, declared, false, span)
+    }
+
+    /// The types of the parameters after the first `n` of the expected function type `exp`; none
+    /// where it has a rest parameter.
+    fn params_past(&self, n: usize, exp: Option<TyId>) -> Vec<TyId> {
+        match exp.map(|t| self.cx.ty.kind(t)) {
+            Some(TyKind::FnPtr {
+                params,
+                rest: false,
+                ..
+            }) => params.iter().skip(n).copied().collect(),
+            _ => vec![],
+        }
     }
 
     /// The result type of the expected function type `exp` when it is a generator's (`() =>
@@ -105,7 +118,8 @@ impl FnCx<'_, '_> {
             _ => return self.cx.ty.unit,
         };
         match self.cx.generator_result_kind(ret) {
-            Some((_, _, a)) if a == is_async => ret,
+            // One a call is still inferring (`run<T>(f: () => Iterable<T>)`) comes from the body.
+            Some((_, _, a)) if a == is_async && !self.cx.ty.has_error(ret) => ret,
             _ => self.cx.ty.unit,
         }
     }
@@ -150,11 +164,13 @@ impl FnCx<'_, '_> {
 
     /// The closure of a generator expression yielding `t` with declared result `ret` and the
     /// declared error type `declared` (`throws`, or `E` in the result); `infer`: neither is
-    /// written, and the yield type is inferred from the body (`body::yield_infer`).
+    /// written, and the yield type is inferred from the body (`body::yield_infer`). `exp`: the
+    /// function type expected.
     pub(super) fn gen_closure(
         &mut self,
         d: &ast::FnDecl,
         (ret, t): (TyId, TyId),
+        exp: Option<TyId>,
         declared: Option<TyId>,
         infer: bool,
         span: Span,
@@ -189,7 +205,21 @@ impl FnCx<'_, '_> {
             params.push(self.declare_local_mut(&p.name, ty, LocalKind::Param, false));
             ptys.push(ty);
         }
+        // One may take fewer parameters than the function type expected, as an arrow may
+        // (`closure.rs`): the rest are unnamed and unused.
+        for (k, ty) in self.params_past(ptys.len(), exp).into_iter().enumerate() {
+            let name = ast::Ident {
+                name: format!("#unused{k}"),
+                span: Span::new(span.file, span.lo, span.lo),
+            };
+            params.push(self.declare_local_mut(&name, ty, LocalKind::Param, false));
+            ptys.push(ty);
+        }
         let mut stmts = vec![];
+        self.destructure_params(
+            (sig.params.iter()).map(|p| (&p.name, p.pattern.as_ref(), p.optional)),
+            &mut stmts,
+        );
         self.cx.fn_value_depth += 1;
         self.stmts_into(&d.body.stmts, &mut stmts);
         self.cx.fn_value_depth -= 1;
