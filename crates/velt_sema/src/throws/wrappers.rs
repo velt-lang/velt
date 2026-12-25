@@ -314,21 +314,12 @@ impl Ctx<'_> {
 }
 
 impl FnCx<'_, '_> {
-    /// The type arguments `args` of a call of `c`, those that a wrapper is given back as with what it
-    /// may throw (module docs).
-    pub(crate) fn wrapper_errors(&mut self, c: &Callable, args: Vec<TyId>) -> Vec<TyId> {
-        let mut slots: Vec<Option<TyId>> = args.iter().copied().map(Some).collect();
-        self.wrapper_slots(c, &mut slots);
-        (slots.into_iter().zip(args))
-            .map(|(s, a)| s.unwrap_or(a))
-            .collect()
-    }
-
-    /// [`Self::wrapper_errors`] of the type arguments known so far, for an argument whose own type
-    /// comes from theirs.
-    pub(crate) fn wrapper_slots(&mut self, c: &Callable, args: &mut [Option<TyId>]) {
+    /// Gives the type arguments of a call of `c` known so far (`args`) that a wrapper is given back as
+    /// what it may throw (module docs). True when one changed.
+    pub(crate) fn wrapper_errors(&mut self, c: &Callable, args: &mut [Option<TyId>]) -> bool {
+        let mut changed = false;
         if !(args.iter().flatten()).any(|&t| matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. })) {
-            return;
+            return false;
         }
         let mut given = vec![];
         types::collect_params(&self.cx.ty, c.ret, &mut given);
@@ -336,12 +327,23 @@ impl FnCx<'_, '_> {
             let mut named = vec![];
             types::collect_params(&self.cx.ty, p.ty, &mut named);
             for k in named.into_iter().filter(|k| given.contains(k)) {
-                let t = args.get(k as usize).copied().flatten();
-                if let Some(t) = t.and_then(|t| self.wrapper_type(c, p.span, k as usize, t)) {
-                    args[k as usize] = Some(t);
+                let k = k as usize;
+                let Some(old) = args.get(k).copied().flatten() else {
+                    continue;
+                };
+                if let Some(t) = self.wrapper_type(c, p.span, k, old) {
+                    changed |= t != old;
+                    args[k] = Some(t);
                 }
             }
         }
+        changed
+    }
+
+    /// May a call of `c` give back a wrapper as the type of an argument (module docs)?
+    pub(crate) fn may_wrap(&mut self, c: &Callable) -> bool {
+        let wrapped = self.cx.wrapped_params();
+        c.params.iter().any(|p| wrapped.may(p.span))
     }
 
     /// The type `t` of type parameter `k` of `c`, in the type of its parameter whose name is at

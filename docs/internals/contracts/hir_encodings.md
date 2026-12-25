@@ -938,6 +938,7 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   answer> : <the fold>`. Lowering compares the array's data pointer with the box's mark where its
   type may hold the box, and elsewhere makes it `false` and lowers only the fold of such an `If`:
   a program without an unset array field lowers as it did without it.
+  `xs` may also be a union's path (#4191): whether it has the tag of `undefined` below.
   `Intrinsic::FrameAddress()` (std only, additive, #4040): a `usize`, an address in the calling
   function's stack frame (in its caller's when inlined). Lowering takes a fresh local, stores 0
   in it and casts its `AddrOf` to the result, so the local lives in memory in that frame; no
@@ -1001,8 +1002,8 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   base constructor that does so while a subclass's own fields are unassigned. Only fields of a
   class instance, `Map`, function, interface value whose data pointer is never 0 once set (an
   interface, `object` or `Function`; #4273), `any` or `unknown` (#4285), array, tuple,
-  promise, `symbol` or shared cell (#4298) or type parameter; each subclass's entry is listed
-  too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
+  promise, `symbol` or shared cell (#4298), union (#4191) or type parameter; each subclass's
+  entry is listed too. Lowering tests an array, tuple or object type's slot only where the value is a pointer
   there: a boxed array, tuple or object type by its box pointer; an inline tuple or object type
   by its first part (at any position or depth) of a type tested so; elsewhere its zero is a
   value and the field reads it. A closure a constructor makes lets `this` escape only when it
@@ -1010,6 +1011,11 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   (#4320): its reads aren't tested, and every use of an array that may be that box (its length,
   an element, `push`, iteration, element destructuring, a std method, printing, `any`) tests
   the array.
+  A union field (#4191) with a member of a type tested so, `Box` of `string | Box`, starts with a
+  tag of its own after the members' (velt_vir undefined_union.rs), which no value has: its reads
+  aren't tested, a test of a member is false for it, `MayBeUndefined` asks for it, and a use that
+  needs a member stops. An array member counts only where it is boxed. A union without such a
+  member (`string | number`) reads its zero.
   A constructor's `this.f ??= v` / `||=` on a field of any other type, which code before it may
   have left unassigned, tests a flag (velt_sema `set_flags`): a private `boolean` field named `#f is
   set` that sema gives the class beside `f`. No store of it is in the HIR: lowering sets it wherever
@@ -1444,6 +1450,17 @@ constant or module slot that isn't in it is an `ICE: … built by lowering but n
 doesn't depend on it. The one thing a release compiler's walk doesn't see is the forwarders
 `Ctx::upcast_tables` makes after ownership: each reads a field or getter of a live implementation
 and calls what it holds, so it has no construct, and the check asserts that they demand nothing.
+
+### Entries of std's prebuilt object (#5249; additive)
+
+`Program::entries` lists the plain functions of std the build calls in std's prebuilt object
+(docs/internals/design/std-object.md "Entries"), with whether each takes its caller's call site as
+its last parameter. Each has the definition of an unchecked function above, but live code refers to
+it as to any other: lowering declares it (`Linkage::Import`) under `velt_obj_<its symbol>` in place
+of building it, and never reads its empty body. Its strings are borrowed (`PassMode::Borrow`), and
+it throws nothing. `Program::entry_facts` lists the facts (`Intrinsic::NoteStdUse`) that object's
+code notes: `Intrinsic::StdUsed` of one is true in the program. Both are empty in a build that
+links no such object.
 
 ## Symbols
 
@@ -2118,7 +2135,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   uncaught. A class object called through `any` (`AnyApply` of a `classObject` closure, also
   through a proxy) answers status 3 with Node's message in `*out`, which the call site throws
   as a `TypeError` where a `catch` of the function takes one (std's `classCallError`; velt_vir
-  `any_not_fn.rs`), else stops with it. `delete o.k` / `delete o[k]` of an `any` or `object` is a
+  `any_not_fn.rs`), else stops with it. The object of a class with static members of its own or
+  of a base class (`classObjectStatics`, `classObjectMethods`) keeps a function sema writes for
+  them as its capture `ask`, `(key: string, op: number, v: any) => any`: `op` 0 gives the member's
+  value, 1 whether there is one, 2 writes it (false for one that isn't a field `any` can write), 3
+  gives the names of its own static fields, each ended by a NUL. The member slots of those two function types ask it
+  (std/lang/hooks/class_statics.velt; sema `body/expr/class_statics.rs`, velt_vir
+  `lower/class_statics.rs`, #5478). `delete o.k` / `delete o[k]` of an `any` or `object` is a
   call of the hook `anyDeleteMember(o, k)` (`anyDeleteProxy` once `Proxy` is loaded: a proxy's
   `deleteProperty` trap; another value's `Intrinsic::AnyDelete`, std only, through slot 15
   `AnyDelete (data, key: *string) -> u8` of its table, velt_vir `lower/any_delete.rs`), and the

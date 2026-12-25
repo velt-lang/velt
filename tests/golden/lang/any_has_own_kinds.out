@@ -1,0 +1,22 @@
+class x
+subclass x,y
+named a,b
+plain a,7,toString
+bare z
+hidden a,x,toString
+absent a,3
+source a,3,constructor
+converted a,3,constructor
+deleted a,3,constructor
+parsed a,n,o
+typed a,n,o
+view a,n,o
+array 0,1,length
+empty length
+tuple 0,1,length
+string 0,1,2,length
+number 
+map 
+error message
+bytes 0,1
+true false true

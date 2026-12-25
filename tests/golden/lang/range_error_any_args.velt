@@ -1,0 +1,75 @@
+// Built-in methods called through `any` with an argument they don't take, in a `try` (#4186): the `catch` takes Node's error; the value and the arguments are evaluated once, in Node's order.
+// check: no leaks
+const log: string[] = [];
+const t = <T>(x: T, n: string): T => {
+  log.push(n);
+  return x;
+};
+const num: any = 3.14159;
+const str: any = "ab";
+const nul: any = null;
+const und: any = undefined;
+
+function tr(f: string): string {
+  const s = log.join();
+  log.length = 0;
+  return f + "[" + s + "]";
+}
+
+function a(): void {
+  try {
+    console.log(tr(t(num, "v").toFixed(t(2, "d"))));
+  } catch (e) {
+    console.log("no");
+  }
+  try {
+    console.log(t(nul, "v").toFixed(t(2, "d")));
+  } catch (e) {
+    console.log(tr((e as Error).name + (e as Error).message));
+  }
+  try {
+    console.log(t(und, "v").repeat(t(2, "d")));
+  } catch (e) {
+    console.log(tr((e as Error).message));
+  }
+  try {
+    console.log(t(num, "v").toFixed(t(200, "d")));
+  } catch (e) {
+    console.log(tr((e as Error).message));
+  }
+}
+
+a();
+
+function b(d: any): string {
+  try {
+    return num.toFixed(d) +
+      "|" +
+      str.repeat(d) +
+      "|" +
+      str.padStart(d, "xy") +
+      "|" +
+      num.toString(d);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+for (const d of [
+  2,
+  "3",
+  2.9,
+  36,
+  null,
+  undefined,
+  NaN,
+  true,
+  "x",
+  101,
+  -1,
+  37,
+  "-1",
+  "200",
+] as any[]) {
+  console.log(String(d), b(d));
+}

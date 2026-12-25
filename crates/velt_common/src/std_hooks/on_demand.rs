@@ -136,6 +136,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The keys an object has that its type lacks (#5360), demanded where the program's code
     // converts an `any` to an object type (`Construct::ExtraKeys`).
     "std/lang/hooks/extra_keys",
+    // The static members of a class held as `any` (#5478), demanded where the program uses such a
+    // class as a plain value.
+    "std/lang/hooks/class_statics",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
     // Its waiting, which mutex.velt calls by role, and its checked lock.
@@ -146,6 +149,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // a `try` whose `catch` may take one. Those of `take` and `drop` (`range_iter`) are not here,
     // as the methods' own module isn't: they load `IteratorHelper`, which a program without the
     // methods doesn't have.
+    "std/lang/hooks/any_range",
     "std/lang/hooks/range_array",
     "std/lang/hooks/range_date",
     "std/lang/hooks/range_fixed",

@@ -120,6 +120,7 @@ pub use hook_calls::hook_args;
 pub use hooks::NAMES as HOOK_NAMES;
 mod canon_key;
 mod detached_methods;
+pub mod entries;
 mod glue_reach;
 pub mod ide;
 mod iface_inherited;
@@ -252,13 +253,15 @@ pub use check_work::{check_work, CheckWork};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
-pub use kept_reload::member_name;
+pub use kept_reload::{body_name, member_name};
 pub use module_state::locked_access_work;
 pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
 pub(crate) use rounds::FN_SITE_ROUNDS;
 pub use source_module::{SourceModule, WorkerClass};
-pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
+pub use std_load::{
+    iteration_module, EntryFn, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads,
+};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use type_walk::Walked;

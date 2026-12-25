@@ -95,6 +95,15 @@ pub(crate) struct Ctx<'m> {
     /// of all of std that finds it (`crate::std_known`).
     pub(crate) std_known: crate::std_known::Applied,
     pub(crate) make_std_known: bool,
+    /// The functions taken from std's prebuilt object (`crate::entries`,
+    /// `hir::Program::entries`).
+    pub(crate) entries: rustc_hash::FxHashMap<crate::hir::DefId, bool>,
+    /// The functions that are no entries in this program (`crate::entries::keep`).
+    pub(crate) kept_entries: rustc_hash::FxHashSet<crate::hir::DefId>,
+    /// `hir::Program::entry_facts`.
+    pub(crate) entry_facts: Vec<String>,
+    /// `CheckOptions::entry_world`.
+    pub(crate) entry_world: bool,
     /// Method lookup through `extend` blocks (`extension_lookup.rs`).
     pub(crate) ext_lookup: extension_lookup::ExtensionLookup,
     pub impls: Vec<ImplDef>,
@@ -449,6 +458,8 @@ pub(crate) struct Ctx<'m> {
         crate::body::expr::iface_adapt::AdapterKey,
         crate::body::expr::iface_adapt::Adapter,
     >,
+    /// The object types that may be seen at `never` as the same object (`iface_adapt_never`).
+    pub never_seen: FxHashSet<DefId>,
     /// Checked conversions of dynamic values to generic interfaces (`iface_adapt_dynamic`).
     pub(crate) dyn_iface_targets: Vec<crate::body::expr::iface_adapt_dynamic::DynIfaceTarget>,
     pub(crate) fn_views: crate::body::expr::dynamic_fn_views::FnViews, // dynamic_fn_views.rs
@@ -760,6 +771,7 @@ pub(crate) struct Ctx<'m> {
     pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
     /// The `catch`es of the bodies checked again for a later `return` (`body::late_returns`).
     pub late_returns: crate::body::late_returns::Decided,
+    pub(crate) flat_bodies: crate::body::flat_uses::Flat,
     /// The bodies whose reads by an asserted key are their fields' type (`expr::key_tests`).
     pub key_bodies: crate::body::expr::KeyBodies,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax

@@ -5,6 +5,7 @@ mod abstract_ctor;
 mod access;
 mod accessor_rmw;
 mod added_props;
+mod and_value;
 mod any_apply;
 mod any_hints;
 mod any_key_write;
@@ -12,6 +13,7 @@ pub(crate) mod any_nested_unions;
 mod any_prim;
 mod any_promise_cast;
 mod any_promise_members;
+mod any_range;
 mod any_record_cast;
 pub(crate) mod any_text;
 mod arg_order;
@@ -82,6 +84,7 @@ mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
+mod class_statics;
 pub(super) mod closure;
 mod closure_captures;
 mod closure_finish;
@@ -205,6 +208,8 @@ mod hook_call;
 pub(crate) mod iface_adapt;
 pub(crate) mod iface_adapt_dynamic;
 mod iface_adapt_fns;
+mod iface_adapt_never;
+pub(crate) use iface_adapt_never::is_never_adapter;
 mod iface_adapt_promise;
 pub(crate) mod iface_adapt_slots;
 mod iface_call;
@@ -279,6 +284,7 @@ mod method_call;
 mod method_default;
 mod method_optional_call;
 mod method_value;
+mod non_null;
 pub(crate) use method_value::passing_arrow;
 mod mixed_array;
 mod names;
@@ -397,6 +403,7 @@ pub(super) mod str_index;
 pub(super) mod str_index_uses;
 mod string_call_args;
 mod struct_lit_removed;
+mod struct_values;
 mod structured_clone;
 mod supers;
 mod symbol_keys;
@@ -445,6 +452,7 @@ pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
+pub(crate) mod wrapped_args;
 pub(crate) mod written_literals;
 mod written_order;
 
@@ -464,6 +472,7 @@ pub(crate) use key_tests::decide as key_reads_decide;
 pub use key_tests::{KeyBodies, KeyBody, KeyUse};
 pub(crate) use native_handle_args::CCall;
 pub(crate) use optional_chain::in_optional_chain;
+pub(crate) use written_literals::edited as written_literals_edited;
 
 impl FnCx<'_, '_> {
     fn unsupported_expr(&mut self, what: &str, span: Span) -> hir::Expr {
@@ -479,10 +488,13 @@ impl FnCx<'_, '_> {
     pub fn expr(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         crate::check_work::add_expr_check();
         let outer = std::mem::take(&mut self.call_temps);
+        // What is written for a `OneOrMore<string | null>` is typed by that type written out.
+        let exp = exp.map(|t| self.flat_expected(t, e.span).unwrap_or(t));
         // The standard library's own code has no such `any` (`any_fallback`).
         let node =
             (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
         let h = self.with_json_value(e, |s| s.expr_kind(e, exp, want));
+        self.note_typeof(e);
         let h = self.missing_in_call(e, h);
         let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));

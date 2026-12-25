@@ -1,0 +1,69 @@
+// registry-core (internal): which files at a package's root are its license files, by their names.
+// They are part of the archive and of the content checksum, so the rule never changes for a name
+// once packages are published with it; it is narrow, as what is published stays public and a
+// `license.key` may be a secret. crates/vpm/src/license_names.rs decides the same.
+
+const WORDS = ["license", "licence", "copying", "notice"];
+const TEXTS = [".md", ".txt", ".rst", ".html"];
+/** What follows a dot in the names people give a license (`LICENSE.MIT`, `COPYING.LESSER`). */
+const KINDS = ["mit", "apache", "bsd", "lesser", "gpl", "lgpl", "agpl", "mpl", "isc", "lib"];
+
+function isLetter(c: string): bool {
+  return c >= "a" && c <= "z";
+}
+
+function isLetterOrDigit(c: string): bool {
+  return isLetter(c) || c >= "0" && c <= "9";
+}
+
+/** Whether `part` may follow `LICENSE-`: `mit`, `apache-2.0`, `third_party.txt` (lowercased). */
+function isPart(part: string): bool {
+  if (part.length == 0 || !isLetterOrDigit(part[0])) {
+    return false;
+  }
+  for (const c of part) {
+    if (!isLetterOrDigit(c) && !".-_+".includes(c)) {
+      return false;
+    }
+  }
+  // `license-key.txt` is what the secret of a program that is sold is called.
+  const words = part.replaceAll(".", "-").replaceAll("_", "-").replaceAll("+", "-").split("-");
+  if (words.includes("key") || words.includes("keys")) {
+    return false;
+  }
+  const dot = part.lastIndexOf(".");
+  if (dot < 0) {
+    return true;
+  }
+  // `apache-2.0` ends in a number; an ending with a letter (`.p12`) is a file's kind.
+  const ending = part.slice(dot);
+  return TEXTS.includes(ending) || ending.length > 1 && !ending.split("").some(isLetter);
+}
+
+/** Whether `name` begins as a license file's does: one that isn't one is left out with a warning. */
+export function beginsAsLicense(name: string): bool {
+  const lower = name.toLowerCase();
+  return WORDS.some((word) => lower.startsWith(word));
+}
+
+/**
+ * Whether `path` is a license file of a package, which is distributed with it: a file at its root
+ * named, in any case, `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`, alone or with `.md`, `.txt`,
+ * `.rst` or `.html`, a part after `-` or `_` (`LICENSE-APACHE-2.0`), or a license's kind after a
+ * dot (`COPYING.LESSER`).
+ */
+export function isLicenseFile(path: string): bool {
+  const lower = path.toLowerCase();
+  const word = WORDS.find((w) => lower.startsWith(w));
+  if (word == null) {
+    return false;
+  }
+  const rest = lower.slice(word.length);
+  if (rest == "" || TEXTS.includes(rest)) {
+    return true;
+  }
+  if (rest.startsWith("-") || rest.startsWith("_")) {
+    return isPart(rest.slice(1));
+  }
+  return KINDS.some((k) => rest == `.${k}` || TEXTS.some((text) => rest == `.${k}${text}`));
+}

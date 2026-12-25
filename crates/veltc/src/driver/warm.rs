@@ -84,22 +84,27 @@ fn warm_inner(
             std_stubs: false,
             check_only: false,
             make_std_known: false,
+            entry_world: false,
         };
+        if !crate::native::c_inputs_hold(kept.c_inputs()) {
+            sess.warm_refused = Some("a C header changed".into());
+            return Ok(None);
+        }
         let t = Instant::now();
         match reparsed(sess, kept, cold_files, &edited, sema_opts) {
             Fast::Checked(checked, edited_files) => {
                 sess.record("sema (warm)", t);
-                sess.splice_files = Some(edited_files);
-                sess.keep_lowering = true;
-                let lowered = lower_checked(sess, opts, VirFor::Jit, *checked, None);
-                return warm_lowered(sess, lowered);
+                return lower_warm(sess, opts, *checked, edited_files);
             }
             Fast::Refused(why) => {
                 sess.warm_refused = Some(why);
                 return Ok(None);
             }
             // Loaded again below, from a session without the files read here.
-            Fast::Load => sess.sm = velt_common::SourceMap::new(),
+            Fast::Load => {
+                sess.sm = velt_common::SourceMap::new();
+                sess.edit_room = Some(velt_loader::EditRoom::of(cold_files));
+            }
         }
         let loaded = load_stage(sess, opts, &scope)?;
         // The modules the cold check loaded after the program's load (the std modules it
@@ -165,11 +170,25 @@ fn warm_inner(
             }
         };
         sess.record("sema (warm)", t);
-        sess.splice_files = Some(edited_files);
-        sess.keep_lowering = true;
-        let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
-        warm_lowered(sess, lowered)
+        lower_warm(sess, opts, checked, edited_files)
     }
+}
+
+/// Lowers the program `checked` of a warm reload that edited `files`.
+fn lower_warm(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    checked: hir::Program,
+    files: Vec<velt_common::FileId>,
+) -> Result<Option<vir::Program>, BuildError> {
+    if let Err(why) = super::sema_stage::c_libraries(sess, opts, &checked) {
+        sess.warm_refused = Some(why);
+        return Ok(None);
+    }
+    sess.splice_files = Some(files);
+    sess.keep_lowering = true;
+    let lowered = lower_checked(sess, opts, VirFor::Jit, checked, None);
+    warm_lowered(sess, lowered)
 }
 
 /// The warm path's lowering, or the cold front end when it failed: an internal error there (a
@@ -337,6 +356,7 @@ fn reparsed(
         }
     }
     let mut sm = velt_common::SourceMap::new();
+    let room = velt_loader::EditRoom::of(cold_files);
     let mut changed = vec![];
     for (id, f) in cold_files.files() {
         // Only the program's own modules are read again; the others are kept as they were.
@@ -347,10 +367,13 @@ fn reparsed(
         let Ok(now) = std::fs::read_to_string(&f.path) else {
             return Fast::Load;
         };
-        if now != f.text() {
-            changed.push(id);
+        if f.is_written(&now) {
+            sm.add_file(f);
+            continue;
         }
-        sm.add(f.path.clone(), now);
+        changed.push(id);
+        // A body that outgrew its room moves what follows it, which the kept check refuses.
+        room.add(&mut sm, &f.path, now);
     }
     sess.sm = sm;
     sess.std_files = (files.iter())

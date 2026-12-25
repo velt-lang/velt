@@ -97,7 +97,7 @@ impl FnLower<'_, '_> {
             let ka = self.operand_addr(key, Ty::Agg(STR_AGG));
             let data = Operand::Copy(proj(p, Proj::Field(0)));
             let desc = Operand::Copy(proj(p, Proj::Field(1)));
-            self.any_get_str(&data, &desc, ka, ta);
+            self.any_get_name(&data, &desc, &name, (ka, ta));
             if literal {
                 let ok = self.value_accepts(&tmp, to);
                 let both = Rvalue::Binary(BinOp::BitAnd, Operand::Copy(fits.clone()), ok);

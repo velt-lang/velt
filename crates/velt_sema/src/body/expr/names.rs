@@ -241,6 +241,9 @@ impl FnCx<'_, '_> {
             // `instanceof` of a generic class on an `any`: it stays an `any`.
             return e;
         }
+        if self.cx.dynamic(e.ty).is_some() && self.converts_as_cast(target) {
+            return self.guarded_as_cast(e, target);
+        }
         if self.cx.dynamic(e.ty).is_some() && self.cx.class_of(target).is_none() {
             // `typeof x === "number"` on an `any`: the value it holds, checked (crate::any).
             let share = self.share_if_place(e);

@@ -1,4 +1,4 @@
-//! Interface tables' glue entries on demand.
+//! Interface and class tables' glue entries on demand.
 //!
 //! Every interface table (`VtableKey::Impl`) has clone, format, share and transfer entries
 //! (`SLOT_CLONE`, `SLOT_FORMAT`, `SLOT_SHARE`, `SLOT_TRANSFER`), and an entry makes lowering
@@ -16,6 +16,13 @@
 //! interface built so far, which queues their glue ([`Cx::demand_iface_glue`]), and tables built
 //! after it get the entry at once. The glue itself dispatches on the interface values it holds,
 //! so what it reaches is filled the same way while the worklist drains.
+//!
+//! A class's table waits for its clone, format and transfer entries the same way
+//! ([`CLASS_ON_DEMAND`]). Their readers name a class whose objects they dispatch on (slot_uses.rs),
+//! and an object may be of any class extending it, so a table waits under its class and each base
+//! of it. Were they made with the table, the glue of a class nobody logs would demand the entries
+//! of the interfaces its fields hold, and through them the glue of the classes behind those, which
+//! hold it in turn: in an HTTP server, 9,000 lines of formatting that nothing asked for.
 //!
 //! An entry nothing dispatches stays null. The interface is the key, not its type arguments: a
 //! dispatch on an `I<A>` fills the tables of every `I<B>`, which is more than needed but never
@@ -52,6 +59,13 @@ pub(super) const ON_DEMAND: [(i128, Glue); 4] = [
     (SLOT_TRANSFER, Glue::DynTransfer),
 ];
 
+/// The entries of a class's table made on demand, with their glue.
+pub(super) const CLASS_ON_DEMAND: [(i128, Glue); 3] = [
+    (SLOT_CLONE, Glue::ObjClone),
+    (SLOT_FORMAT, Glue::ObjFormat),
+    (SLOT_TRANSFER, Glue::ObjTransfer),
+];
+
 /// What the program dispatches on interface values, and the entries still left out.
 #[derive(Debug, Default)]
 pub(in crate::lower) struct IfaceDemand {
@@ -60,6 +74,9 @@ pub(in crate::lower) struct IfaceDemand {
     /// Per `(slot, interface)` not demanded yet: the tables built without that entry, with
     /// the concrete type each is for.
     pending: FxHashMap<(i128, DefId), Vec<(StaticId, TyId)>>,
+    /// The same for the tables of classes ([`CLASS_ON_DEMAND`]): each waits under its class and
+    /// every base of it.
+    classes: FxHashMap<(i128, DefId), Vec<(StaticId, TyId)>>,
 }
 
 /// Whether `VELT_GLUE_DEMAND=off` asks for every entry.
@@ -86,6 +103,61 @@ impl Cx<'_> {
                 let pending = &mut self.glue_slots.iface.pending;
                 pending.entry((slot, iface)).or_default().push((id, ty));
             }
+        }
+    }
+
+    /// Whether the table of class `cls` gets its `slot` entry (one of [`CLASS_ON_DEMAND`]) when it
+    /// is built: something dispatches it on the class or a base of it.
+    pub(super) fn class_glue_now(&mut self, slot: i128, cls: TyId) -> bool {
+        // Nothing dispatches it in a program that formats no object, and its glue may need hooks
+        // that program doesn't have.
+        if slot == SLOT_FORMAT && !self.format_demanded() {
+            return false;
+        }
+        self.glue_slots.keep_all
+            || (self.class_chain(cls).into_iter())
+                .any(|d| self.glue_slots.iface.demanded.contains(&(slot, d)))
+    }
+
+    /// Remember the entries table `id` of class `cls` was built without ([`Cx::class_glue_now`]).
+    pub(super) fn defer_class_glue(&mut self, id: StaticId, cls: TyId) {
+        for (slot, _) in CLASS_ON_DEMAND {
+            if self.class_glue_now(slot, cls) {
+                continue;
+            }
+            for d in self.class_chain(cls) {
+                let waiting = self.glue_slots.iface.classes.entry((slot, d));
+                waiting.or_default().push((id, cls));
+            }
+        }
+    }
+
+    /// Something dispatches `slot` on objects of class `class`: its tables built so far, and those
+    /// of the classes extending it, get the entry, and so does every one built from now on.
+    pub(super) fn demand_class_glue(&mut self, slot: i128, class: DefId) {
+        let Some(&(_, glue)) = CLASS_ON_DEMAND.iter().find(|e| e.0 == slot) else {
+            return;
+        };
+        if !self.glue_slots.iface.demanded.insert((slot, class)) {
+            return;
+        }
+        let _apart = record::apart();
+        let Some(tables) = self.glue_slots.iface.classes.remove(&(slot, class)) else {
+            return;
+        };
+        if slot == SLOT_FORMAT && !self.format_demanded() {
+            return;
+        }
+        let at = (8 * (slot + HIDDEN)) as u32;
+        for (id, cls) in tables {
+            // It waited under a base of its class too, which was dispatched first.
+            if (self.statics[id.0 as usize].relocs.iter()).any(|(o, _)| *o == at) {
+                continue;
+            }
+            let f = self.func(Work::Glue(glue, cls));
+            self.statics[id.0 as usize]
+                .relocs
+                .push((at, Const::Func(f)));
         }
     }
 

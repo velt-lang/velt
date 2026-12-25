@@ -14,6 +14,7 @@
 import { hookCall, inspectNested, share } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
+import { RECORD_SET } from "velt/lang/hooks/keys";
 import { namesSymbol, noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
 
 /**
@@ -290,6 +291,17 @@ export function extraTaken(
     }
     extraPut(e, k, extraGet(from, k));
     ordered(e, k);
+  }
+}
+
+/**
+ * An object that has `e` is spread into the record `r`: its keys, in their order (`own` and `have` as
+ * for `extraKeyNames`). A field of its type is set after this, in its place.
+ */
+@cold
+export function extraInto(r: Record<string, any>, e: ExtraKeys, own: string[], have: string[]) {
+  for (const k of extraKeyNames(e, own, have)) {
+    r[RECORD_SET](k, indexIn(own, k) >= 0 ? undefined : extraGet(e, k));
   }
 }
 

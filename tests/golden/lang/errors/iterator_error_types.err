@@ -1,9 +1,7 @@
+iterator_error_types.velt:27:9: error: mismatched types
+  = note: expected Iterator<i64, never>, found Iterator<i64, Read>
+  = note: `Iterator<i64, Read>` does not declare `implements Iterator<i64, never>`
 iterator_error_types.velt:28:9: error: mismatched types
-  = note: expected Iterator<i64, Read>, found Iterator<i64, never>
-  = note: `Iterator<i64, never>` does not declare `implements Iterator<i64, Read>`
-iterator_error_types.velt:29:9: error: mismatched types
-  = note: expected Iterator<i64, Read>, found Iterator<i64, never>
-  = note: `Iterator<i64, never>` does not declare `implements Iterator<i64, Read>`
-iterator_error_types.velt:30:9: error: mismatched types
-  = note: expected Iterator<i64, Read>, found Count
-  = note: `Count` does not declare `implements Iterator<i64, Read>`
+  = note: expected Iterator<i64, never>, found File
+  = note: `File` does not declare `implements Iterator<i64, never>`
+  = note: `File` is an `Iterator<i64, Read>`, not an `Iterator<i64, never>`

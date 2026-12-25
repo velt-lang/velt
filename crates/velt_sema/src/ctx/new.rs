@@ -72,6 +72,10 @@ impl<'m> Ctx<'m> {
             extensions: vec![],
             std_known: Default::default(),
             make_std_known: false,
+            entry_world: false,
+            entries: Default::default(),
+            entry_facts: vec![],
+            kept_entries: Default::default(),
             ext_lookup: Default::default(),
             impls: vec![],
             iface_writes: Default::default(),
@@ -226,6 +230,7 @@ impl<'m> Ctx<'m> {
             iface_adapters: FxHashMap::default(),
             dyn_iface_targets: vec![],
             fn_views: Default::default(),
+            never_seen: FxHashSet::default(),
             throw_checks: vec![],
             fn_sites: Default::default(),
             collected_defs: 0,
@@ -354,6 +359,7 @@ impl<'m> Ctx<'m> {
             any_uses: FxHashMap::default(),
             any_uses_found: FxHashMap::default(),
             late_returns: Default::default(),
+            flat_bodies: Default::default(),
             key_bodies: Default::default(),
         }
     }

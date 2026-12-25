@@ -117,8 +117,9 @@ fn analyze_after_bodies(cx: &mut ctx::Ctx) {
 }
 
 /// What the checked bodies make of the program that generated code reads: the implementations a
-/// wider bound implies, the entries of generic methods called through `any`, and the key orders. Kept with the check: a reload asks whether an
-/// edit changes them ([`before_generated_differs`]).
+/// wider bound implies, the entries of generic methods called through `any`, and the key orders.
+/// Kept with the check: a reload asks whether an edit changes the last two
+/// ([`before_generated_differs`]), and makes the first again (`analyze_after_phase`).
 fn before_generated(cx: &mut ctx::Ctx) {
     cx.make_implied();
     crate::any_defaults::method_calls::generic_entries(cx);

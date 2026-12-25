@@ -1,0 +1,14 @@
+put 2
+own done
+own delete done
+{}
+put 2
+parsed done
+put 2
+parsed, new key done
+5 5
+put 2
+literal done
+literal, new key true Cannot add property z, object is not extensible
+literal, delete true Cannot delete property 'y' of #<Object>
+7 2 x,y
