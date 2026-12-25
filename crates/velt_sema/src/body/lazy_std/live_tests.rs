@@ -676,3 +676,30 @@ fn own_to_json_is_noted_with_such_a_member_only() {
         assert!(noted(&format!("{with}{json}")), "not noted: {with}");
     }
 }
+
+/// A method of a `Map` or a `Set` is a function value behind `stdUsed("fnMethods")`: noted when the
+/// program's own code calls `bind`, `call` or `apply` through `any`, not otherwise (#6898).
+#[test]
+fn fn_methods_is_noted_with_such_a_call_only() {
+    let noted = |src: &str| {
+        let names = after_check(src, || NOTED.with_borrow(Vec::clone));
+        names.iter().any(|n| n == super::own_json::FN_METHODS)
+    };
+    let proxy =
+        "const p: any = new Proxy({ a: 1 }, { get(t, k) { return Reflect.get(t, k); } });\n";
+    for without in [
+        "console.log(p.a);\n",
+        "console.log(p.bound());\n",
+        "console.log(\"bind\", p.bind);\n",
+        "const f = (x: number): number => x;\nconsole.log(f.call(null, 1));\n",
+    ] {
+        assert!(!noted(&format!("{proxy}{without}")), "noted: {without}");
+    }
+    for with in [
+        "console.log(p.f.bind(p)(1));\n",
+        "console.log(p.f.call(p, 1));\n",
+        "console.log(p.f.apply(p, [1]));\n",
+    ] {
+        assert!(noted(&format!("{proxy}{with}")), "not noted: {with}");
+    }
+}

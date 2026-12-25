@@ -347,6 +347,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // program's question: its std code's, not all of std's (`app_reads_shared`).
     cx.frozen_reads = false;
     cx.fn_sites.any_calls = false;
+    cx.fn_sites.fn_methods = false;
+    cx.fn_sites.takes_errors = false;
     cx.fn_sites.any_promises = false;
     if let Some(a) = &mut cx.any {
         a.members = false;
@@ -354,6 +356,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
+    // The hooks std's own bodies asked for: a program has those of the std code it reaches.
+    cx.lazy.forget_asked();
     // What std's stage found of the program's own code (none of it) is asked again by the app's.
     cx.object_copies = std::mem::take(&mut cx.unit_sums.copies);
     cx.unit_sums.copies_lens = crate::object_copies::units_reached::lens(&cx.object_copies);

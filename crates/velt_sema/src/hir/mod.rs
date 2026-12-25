@@ -275,7 +275,7 @@ pub struct Program {
     pub array_methods_open: bool,
     /// The literal names the program's own code calls through `any`, where lowering starts, and,
     /// after U+0001 as lowering keeps them, the `stdUsed` names the check alone decides
-    /// (`lazy_std::own_json_used`).
+    /// (`lazy_std::program_notes`).
     pub any_call_names: Vec<String>,
     /// The program may call a generator's `throw()` (hir_encodings.md "Generators"): a
     /// generator's resume function then also handles an error thrown in at each `yield`;
@@ -373,6 +373,10 @@ pub struct Program {
     /// lowering takes the module lock before the lock of every other such call in a program
     /// whose functions may have properties. Additive.
     pub lock_free_callbacks: HashSet<DefId>,
+    /// The files with a function or a module constant that a shader's text was put in (`gpuCode`,
+    /// `crate::gpu::fill`), each with a hash of the texts it got: `velt dev` lowers such a file
+    /// again when a function of another one changed them. Additive.
+    pub gpu_code: Vec<(velt_common::FileId, u64)>,
     /// Standard-library functions and module constants that no checked code reaches, left
     /// unchecked (hir_encodings.md "Unchecked definitions"): each has a stub definition (an
     /// empty body, a `void` constant) that lowering never builds or reads. Additive.

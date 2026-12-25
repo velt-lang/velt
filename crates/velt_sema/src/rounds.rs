@@ -90,6 +90,7 @@ fn run_from<'m>(
     // Function types written without `throws` throw what the closures stored into them throw
     // (`throws::fn_types`): check again while those sets grow.
     let off = all_off.is_some();
+    assumed.borrow_mut().no_fn_keeps |= off;
     let mut seeds = first_seeds(off);
     // Unions of interfaces made views of (`union_views`): their uses are checked again with
     // arms for the view.
@@ -261,6 +262,14 @@ fn run_from<'m>(
             let refused = script_locals::refused(&cx, cx.root);
             return Some(Err(Box::new(((None, cx.diags), refused))));
         }
+        // Without the constants kept in the module state for a function that is a part of them.
+        if crate::kept_consts::retry(&cx, &mut assumed.borrow_mut().no_fn_keeps) {
+            (seeds, views, settled_sets) = (first_seeds(off), first_views(off), None);
+            (view_rounds, rounds, held) = (0, 0, true);
+            (first, kept_first) = (None, false);
+            (cx, entry) = new_cx("round: no kept functions", held, &seeds, false, &views);
+            continue 'check;
+        }
         // With the `catch`es that took a check's error as written given it by the strict rule
         // alone: first, as each step below gives up errors that a `catch` could take.
         if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
@@ -405,9 +414,61 @@ fn run_from<'m>(
     let missed = missed.or_else(|| cx.ending_warning());
     let missed = missed.or_else(|| cx.missed_by_clause());
     if let Some(w) = missed.or(at_limit) {
+        cx.for_reload.rounds_warned = true;
         cx.diags.push(w);
     }
     Some(Ok((cx, entry, generated)))
+}
+
+/// What [`run`] would make another round for after the check of `cx`, which has no error and began
+/// with `a`, or a warning it would add: a reload from a kept check makes one round alone
+/// (`crate::kept_reload`). The questions of [`run`]'s loop, each of which also leaves in `cx` what
+/// the program is built from ([`Ctx::views_changed`] the views it may make).
+pub(crate) fn unfinished(cx: &mut Ctx, a: &mut Assumed) -> Option<&'static str> {
+    if cx.literal_views_asked(a) {
+        return Some("literals with accessors");
+    }
+    if cx.views_changed(a) {
+        return Some("other views of objects");
+    }
+    if cx.deleted_grown(a) {
+        return Some("deleted properties");
+    }
+    if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
+        return Some("another round");
+    }
+    if cx.held_borrows && retry_sharing(cx) {
+        return Some("the sharing retry");
+    }
+    if crate::freezable::grown(cx, &mut a.frozen) {
+        return Some("freezable types");
+    }
+    if crate::object_copies::record_views::grown(cx, &mut a.record_views) {
+        return Some("record views");
+    }
+    if left_out::grown(cx, &mut a.left_out) {
+        return Some("left out fields");
+    }
+    if cx.fills_stopped(a) {
+        return Some("stopped fills");
+    }
+    if never_made_grown(cx, a) {
+        return Some("made interfaces");
+    }
+    if body::literal_unions::grown(cx, &mut a.literal_unions) {
+        return Some("returned objects");
+    }
+    if cx.record_views_late(a) {
+        return Some("a view of an object as a record");
+    }
+    if body::lazy_std::too_late(cx, a) {
+        return Some("std it now needs");
+    }
+    if cx.without_proxy_fields().is_some() || cx.without_any_calls().is_some() {
+        return Some("errors to follow no more");
+    }
+    let warning = cx.ending_warning().or_else(|| cx.missed_by_clause());
+    warning.map(|_| "a warning of its rounds")
 }
 
 /// Whether the errors of calls through `any` are turned off before those of proxies' traps
@@ -591,6 +652,7 @@ pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
     body::kept_literals::assume(cx, &a.kept_literals);
     body::literal_unions::assume(cx, &a.literal_unions);
     body::expr::catch_as_written::assume(cx, a.strict_catches);
+    crate::kept_consts::assume(cx, a.no_fn_keeps);
     crate::field_inference::assume(cx, &a.field_types);
     cx.fn_sites.record_views.expect(a.record_refusals);
 }

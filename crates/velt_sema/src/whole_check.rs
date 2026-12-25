@@ -230,7 +230,7 @@ fn check_renaming(
         cx.stack_budget = stack_budget;
         // A check that keeps itself records its bodies, for the kept check to check them again.
         cx.body_records = kept::wanted(input).then(Default::default);
-        cx.source_facts = facts.clone();
+        cx.for_reload.source_facts = facts.clone();
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;
@@ -443,11 +443,8 @@ fn check_renaming(
         Ok(done) => done,
         Err(stopped) => return *stopped,
     };
-    // A kept check (`kept`) of a check in which no generator ran.
-    let none_generated = generator.as_ref().is_none_or(|g| g.kept().next().is_none());
     // Not with std as a unit of its own: a kept check reloads over the load's module order.
-    let kept = (kept::wanted(input) && none_generated && order.is_none())
-        .then(|| kept::detach(cx.clone()));
+    let kept = (kept::wanted(input) && order.is_none()).then(|| kept::detach(cx.clone()));
     let checked = (modules.as_ptr(), modules.len());
     let wanted = class_views::wanted(&cx);
     let (program, diags) = program::build_checked(cx, entry, generated);
@@ -476,13 +473,26 @@ fn check_renaming(
             vec(branded),
             vec(inits),
             (
+                copied.as_ref().map(|c| c.modules.as_ptr()),
+                Box::new(copied),
+            ),
+            (
                 closures.as_ref().map(|c| c.modules.as_ptr()),
                 Box::new(closures),
             ),
         ];
         let loads = loads.map(|l| l.kept.id());
         let sources = gen.map_or(&[][..], |g| g.sources);
-        kept::offer(kept, input, sources, checked, stages, loads);
+        let made = generator.map_or(vec![], generated::Generator::into_modules);
+        kept::offer(
+            kept,
+            input,
+            (sources, made),
+            checked,
+            stages,
+            loads,
+            assumed.borrow().clone(),
+        );
     }
     ((Some(Checked::Program(Box::new(program))), diags), wanted)
 }

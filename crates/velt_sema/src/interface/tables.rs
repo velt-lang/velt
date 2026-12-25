@@ -61,9 +61,10 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         extension_impls,        // "implementations"
         dyn_bounds,             // "implementations"
         lock_free_callbacks: _, // Per function.
-        unchecked,              // "reached std"
-        hooks_demanded,         // "flags"
-        entries: _,             // stubs of std's, as `unchecked`
+        gpu_code: _, // Text in the functions' bodies: the files it changed are lowered again.
+        unchecked,   // "reached std"
+        hooks_demanded, // "flags"
+        entries: _,  // stubs of std's, as `unchecked`
         entry_facts: _,
         live: _,      // Debug compilers only: what lazy std reached, as `unchecked` says.
         any_fn_views, // "dynamic members"
