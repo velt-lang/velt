@@ -91,7 +91,8 @@ impl FnLower<'_, '_> {
         let out = self.local_place(local);
         let var = self.info[local.0 as usize].vir;
         let (mut lacks, mut is_made, mut order) = (vec![], None, None);
-        if matches!(self.cx.kind(t), TyKind::Adt(d, _) if matches!(self.cx.hir.def(d), hir::Def::Adt(_))) {
+        if matches!(self.cx.kind(t), TyKind::Adt(d, _) if matches!(self.cx.hir.def(d), hir::Def::Adt(_)))
+        {
             for i in 0..self.cx.adt_field_tys(t).len() as u32 {
                 self.cx.note_proxy_read(t, i);
             }
