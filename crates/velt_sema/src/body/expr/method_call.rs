@@ -454,7 +454,7 @@ impl FnCx<'_, '_> {
                     iface_args,
                     slot,
                     rest: method.rest,
-                    method,
+                    method: *method,
                 };
                 self.iface_call(recv, s, type_args, args, exp, span)
             }
