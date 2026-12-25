@@ -129,6 +129,7 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
         {
             continue;
         }
+        super::live::note_stubbed(cx, i);
         // Nothing lowers a check's program: the function is absent, its stub not decoded.
         if cx.lazy.check_only {
             cx.defs.mark_absent(i);

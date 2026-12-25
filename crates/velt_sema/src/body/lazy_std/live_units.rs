@@ -10,6 +10,11 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::DefId;
 
+#[path = "live_walk_check.rs"]
+mod check;
+pub(in crate::body::lazy_std) use check::note_stubbed;
+use check::{check_erased, check_same, check_surplus, walk_check};
+
 /// The definitions of a check by units, by lazy std's live
 /// walk from its own roots ([`super::seed`]: the program's code, the module slots, the helpers
 /// lowering looks up by name) and the hooks its constructs demand; all of std is checked already,
@@ -108,23 +113,6 @@ pub(crate) fn types_erased(cx: &mut Ctx) {
     if walk_check() {
         check_erased(cx);
     }
-}
-
-/// [`walk_check`]: the program's definitions once its types are erased, which a pass that asks
-/// before any is added gets without a walk, have every type a walk from the roots finds.
-fn check_erased(cx: &mut Ctx) {
-    let saved = cx.lazy.clone();
-    let fresh = walk_units_program(cx, None);
-    cx.lazy = saved;
-    let set = cx.lazy.units_live_memo.as_ref().map(|(_, _, set)| set);
-    let missing: Vec<&str> = (fresh.iter())
-        .filter(|d| set.is_some_and(|s| !s.contains(d)))
-        .filter_map(|&d| cx.adt(d).map(|a| a.qual_name.as_str()))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "ICE: the units walk doesn't have the erased types {missing:?}"
-    );
 }
 
 /// Notes the subclasses among the program's definitions from `from` on (`Lazy::subclasses`, which
@@ -579,8 +567,10 @@ pub(crate) struct UnitsWalk {
     pub(in crate::body::lazy_std) defs: Option<((usize, usize, usize), Vec<usize>)>,
     /// The program's build has begun ([`walk_throws`]): it puts stubs for the functions the
     /// program doesn't reach and gives types their erased names, so a walk from the roots may
-    /// find less than one that went on ([`check_same`]).
+    /// find less than one that went on ([`check_surplus`]).
     building: bool,
+    /// [`walk_check`]: what those stubs replaced, of the functions the walk had reached.
+    stubbed: Vec<(usize, Option<crate::hir::Def>)>,
 }
 
 /// The state a units walk ended in, which the next one goes on from.
@@ -605,6 +595,10 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
                 cx.lazy = saved.clone();
                 let fresh = walk_units_program(cx, None);
                 check_same(cx, &more, &fresh, &after);
+                if cx.units_walk.building {
+                    cx.lazy = saved.clone();
+                    check_surplus(cx, &more, &after);
+                }
                 cx.lazy = after;
             }
             more
@@ -667,70 +661,6 @@ fn add_slots(cx: &Ctx, set: &mut FxHashSet<DefId>) {
             .iter()
             .filter(|d| d.0 < base)
             .filter(loaded),
-    );
-}
-
-/// `VELT_UNITS_WALK_CHECK`: every units walk that goes on from an earlier one is compared with a
-/// walk from the roots, and a difference is an internal error.
-fn walk_check() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VELT_UNITS_WALK_CHECK").is_some_and(|v| v != "0"))
-}
-
-/// [`walk_check`]: the walk that went on found `more` and ended in `after`; the walk from the
-/// roots found `fresh` and ended in `cx.lazy`. The two are the same until the program's build
-/// (`UnitsWalk::building`), and the first has all of the second from then on.
-fn check_same(
-    cx: &Ctx,
-    more: &FxHashSet<DefId>,
-    fresh: &FxHashSet<DefId>,
-    after: &super::super::Lazy,
-) {
-    let name = |d: &DefId| match &cx.info[d.0 as usize] {
-        DefInfo::Fn(f) => f.name.clone(),
-        DefInfo::Global(g) => format!("{}#{}", g.qual_name, d.0),
-        DefInfo::Adt(a) => format!("{}#{}", a.qual_name, d.0),
-        DefInfo::Iface(i) => format!("{}#{}", i.name, d.0),
-        DefInfo::Enum(e) => format!("{}#{}", e.name, d.0),
-    };
-    let only = |a: &FxHashSet<DefId>, b: &FxHashSet<DefId>| {
-        let mut v: Vec<String> = a.difference(b).map(name).collect();
-        v.sort();
-        v.truncate(20);
-        v
-    };
-    // The app's own types are the program's whether or not a walk finds them, and building the
-    // program gives some another (`readonly::erase`, `layout_merge`): a walk that went on has
-    // both.
-    let own_type = |d: &DefId| {
-        d.0 >= program_base(cx)
-            && !matches!(&cx.info[d.0 as usize], DefInfo::Fn(_) | DefInfo::Global(_))
-    };
-    let std_and_code = |set: &FxHashSet<DefId>| -> FxHashSet<DefId> {
-        set.iter().filter(|d| !own_type(d)).copied().collect()
-    };
-    let (f, a) = (&cx.lazy.live, &after.live);
-    let (more_code, fresh_code) = (std_and_code(more), std_and_code(fresh));
-    let loaded_too = |m: usize| a.units_loaded.get(m).copied().unwrap_or(false);
-    // Once the build has begun the walk that went on lacks nothing; before, it has no more either.
-    let same = fresh_code.is_subset(&more_code)
-        && f.present & !a.present == 0
-        && (f.units_loaded.iter().enumerate()).all(|(m, &l)| !l || loaded_too(m))
-        && f.waiting == a.waiting
-        && (cx.units_walk.building
-            || more_code.len() == fresh_code.len()
-                && f.present == a.present
-                && f.units_loaded == a.units_loaded);
-    assert!(
-        same,
-        "ICE: a units walk that went on differs from one from the roots: only on {:?}, only \
-         fresh {:?}, constructs {:x}/{:x}, loaded same {}, waiting same {}",
-        only(more, fresh),
-        only(fresh, more),
-        a.present,
-        f.present,
-        f.units_loaded == a.units_loaded,
-        f.waiting == a.waiting,
     );
 }
 
