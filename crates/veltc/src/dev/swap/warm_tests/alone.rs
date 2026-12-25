@@ -1,0 +1,87 @@
+//! Reloads that check the edited functions alone, over the kept check's finished program
+//! (`velt_sema` `kept_unit`): each version is the cold build's, and none goes through the whole
+//! program.
+
+use super::{Differential, Reload};
+
+/// `src` with each of `edits` made after the one before, and every one checked alone.
+fn alone(src: &str, edits: &[(&str, &str)]) {
+    let mut d =
+        Differential::start_with(&[("main.velt", src)], "main.velt", true).expect("it builds");
+    let mut now = src.to_string();
+    for (from, to) in edits {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("main.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(d.alone, Some(Ok(())), "{to}");
+    }
+}
+
+/// How a call passes an argument is found after all bodies are checked: a body checked again reads
+/// its callees as they are written, as it did the first time (it once moved `w`, which `new` takes,
+/// and the version had a copy the cold one has not).
+#[test]
+fn an_edited_body_reads_its_callees_as_written() {
+    alone(
+        "function main() {
+  const w = new Uint8Array(4);
+  w[0] = 5;
+  const copy = (x: number): number => {
+    const v = new Uint8Array(w);
+    v[0] = v[0] + x;
+    return v[0];
+  };
+  console.log(copy(1), copy(1));
+}
+",
+        &[("v[0] + x", "v[0] - x"), ("v[0] - x", "v[0] - x * 2 + x")],
+    );
+}
+
+/// An object type that an extension of it is read through has room for the extension's fields in the
+/// finished program: the edited code finds the fields where they are there.
+#[test]
+fn an_edit_in_a_program_with_widened_layouts_is_checked_alone() {
+    alone(
+        "interface Vnode { type: string; text: string }
+interface RouteNode extends Vnode { dom?: number; ns?: boolean }
+function tag(n: Vnode): string {
+  const r = n as RouteNode;
+  r.dom = 3;
+  return `${r.type} ${r.dom} ${r.ns}`;
+}
+function make(t: string): Vnode { return { type: t, text: t + \"!\" }; }
+function text(n: Vnode): string { const { text, type } = n; return text + type; }
+const first = (): Vnode => ({ type: \"f\", text: \"g\" + \"h\" });
+function main() {
+  const n = make(\"a\");
+  console.log(tag(n), n.text, make(\"b\").type, text(n), first().text);
+}
+",
+        &[
+            ("t + \"!\"", "t + \"?\" + t.length"),
+            ("return text + type", "return type + text + type"),
+            ("r.dom = 3;", "r.dom = 3 + n.text.length; r.ns = true;"),
+            ("\"g\" + \"h\"", "\"g\".repeat(2)"),
+        ],
+    );
+}
+
+/// An edit that concerns more than its function goes through the whole program, and says so.
+#[test]
+fn an_edit_that_changes_what_others_see_is_checked_in_the_whole_program() {
+    let src = "class Box { items: string[] = [\"a\"]; }
+function touch(b: Box): number { return b.items.length; }
+function main() { const b = new Box(); console.log(touch(b), b.items.length); }
+";
+    let mut d =
+        Differential::start_with(&[("main.velt", src)], "main.velt", true).expect("it builds");
+    let writes = src.replace("return b", "b.items.push(\"b\"); return b");
+    // Only the lowering is asked: the summary says the interface of `touch` changed.
+    d.interfaces = None;
+    let out = d.reload(&[("main.velt", &writes)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let why = d.alone.clone().and_then(Result::err).unwrap_or_default();
+    assert!(why.contains("`touch`"), "{:?}", d.alone);
+}

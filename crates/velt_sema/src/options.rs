@@ -43,6 +43,9 @@ pub struct CheckOptions {
     /// The check is of the world of std's prebuilt object: the functions that can be its entries
     /// ([`crate::entries`]) are live. Additive.
     pub entry_world: bool,
+    /// A check that keeps itself keeps its finished program too, for a reload to check the edited
+    /// functions alone over it (`crate::kept_unit`). Additive.
+    pub keep_finished: bool,
 }
 
 impl Default for CheckOptions {
@@ -58,6 +61,7 @@ impl Default for CheckOptions {
             check_only: false,
             make_std_known: false,
             entry_world: false,
+            keep_finished: false,
         }
     }
 }

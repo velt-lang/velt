@@ -99,6 +99,8 @@ pub(crate) struct ForReload {
     pub source_facts: Option<std::sync::Arc<Facts>>,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+    /// Where the fields of widened object types are in the finished program (`crate::layout_merge`).
+    pub places: Option<std::sync::Arc<crate::layout_merge::Places>>,
 }
 
 impl Facts {

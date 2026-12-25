@@ -70,6 +70,8 @@ thread_local! {
         const { RefCell::new(None) };
     /// Set on sema's thread for one check: keep the check of exactly these modules.
     static REQUEST: Cell<Option<Place>> = const { Cell::new(None) };
+    /// With it: keep the finished program as well ([`stash_finished`]).
+    static KEEP_FINISHED: Cell<bool> = const { Cell::new(false) };
     /// What the check kept, for [`take`].
     static OFFER: RefCell<Option<PendingKept>> = const { RefCell::new(None) };
 }
@@ -138,15 +140,11 @@ pub(crate) fn stash(cx: &Ctx<'_>) {
     STASH.with(|s| *s.borrow_mut() = Some(detach(cx.clone())));
 }
 
-/// Does a reload check its edits as a unit over the kept program (`crate::kept_unit`)?
-pub(crate) fn by_unit() -> bool {
-    std::env::var_os("VELT_WARM_UNIT").is_some()
-}
-
-/// The context `cx` a check that keeps itself has finished its program from: a reload finishes
-/// its edited functions as that did (`crate::kept_unit::finished_defs`).
+/// The context `cx` a check that keeps itself has finished its program from, where it was asked to
+/// (`CheckOptions::keep_finished`): a reload finishes its edited functions as that did
+/// (`crate::kept_unit`).
 pub(crate) fn stash_finished(cx: &Ctx<'_>) {
-    if by_unit() && REQUEST.with(|r| r.get()).is_some() {
+    if KEEP_FINISHED.with(|k| k.get()) && REQUEST.with(|r| r.get()).is_some() {
         FINISHED.with(|s| *s.borrow_mut() = Some((detach(cx.clone()), None)));
     }
 }
@@ -162,8 +160,10 @@ pub(crate) fn stash_program(program: &crate::hir::Program) {
 
 /// Ask the check about to run on this thread to keep itself, if it checks `modules`. The
 /// request lasts while the guard returned lives: a check that panics leaves none behind.
-pub(crate) fn request(modules: &[SourceModule]) -> Request {
+/// `finished`: keep the finished program too.
+pub(crate) fn request(modules: &[SourceModule], finished: bool) -> Request {
     REQUEST.with(|r| r.set(Some(place(modules))));
+    KEEP_FINISHED.with(|k| k.set(finished));
     OFFER.with(|o| o.borrow_mut().take());
     STASH.with(|s| s.borrow_mut().take());
     FINISHED.with(|s| s.borrow_mut().take());
@@ -358,6 +358,7 @@ impl PendingKept {
             load_said: vec![],
             std_files: vec![],
             c: CRead::default(),
+            alone: Default::default(),
         })
     }
 }
@@ -386,6 +387,8 @@ pub struct KeptCheck {
     /// set, for a reload to tell them from the program's own.
     pub std_files: Vec<velt_common::FileId>,
     c: CRead,
+    /// What [`Self::checked_alone`] says.
+    alone: RefCell<Option<Result<(), String>>>,
 }
 
 // SAFETY: as for `PendingKept`.
@@ -631,7 +634,7 @@ impl KeptCheck {
         );
         let last = self.versions.borrow().last.clone();
         self.versions.borrow_mut().next = None;
-        let (mut out, next) = crate::generating::on_sema_thread(|_| {
+        let (mut out, next, alone) = crate::generating::on_sema_thread(|_| {
             let &Shared(kept, modules, assumed, copies, final_cx, finished) = shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
@@ -751,7 +754,7 @@ impl KeptCheck {
                         crate::timings::finish();
                         copies.drop_later(cx);
                         let next = Version::of(next.clone(), said);
-                        return Ok((Reloaded::Literals(edit, said.clone()), Some(next)));
+                        return Ok((Reloaded::Literals(edit, said.clone()), Some(next), None));
                     }
                 }
             }
@@ -763,6 +766,7 @@ impl KeptCheck {
                     Code::Init(e) => (d, Code::Init(unsafe { &*(e as *const _) })),
                 })
                 .collect();
+            let mut alone = None;
             if let Some((done, program)) = finished {
                 crate::timings::pass("unit: before", || {
                     crate::kept_reload::same_before_passes(&mut cx)
@@ -782,24 +786,31 @@ impl KeptCheck {
                 };
                 match crate::kept_unit::reload((final_cx, done, program), kept, &decls, swap) {
                     Ok((p, diags)) => {
-                        eprintln!("unit: served");
                         crate::timings::finish();
                         copies.drop_later(cx);
                         let next = next.map(|bodies| Version::of(bodies, &diags));
-                        return Ok((Reloaded::Program(Box::new(p), diags), next));
+                        return Ok((Reloaded::Program(Box::new(p), diags), next, Some(Ok(()))));
                     }
-                    Err(why) => eprintln!("unit: refused: {why}"),
+                    Err(why) => alone = Some(Err(why)),
                 }
             }
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
             let next = next.map(|bodies| Version::of(bodies, &diags));
-            Ok((Reloaded::Program(program, diags), next))
+            Ok((Reloaded::Program(program, diags), next, alone))
         })?;
         self.versions.borrow_mut().next = next;
+        *self.alone.borrow_mut() = alone;
         if let Reloaded::Program(program, _) = &mut out {
             self.c.give(program);
         }
         Ok(out)
+    }
+
+    /// Whether the last reload checked the edited functions alone, over the finished program
+    /// (`crate::kept_unit`), or why it could not; `None` when it was not asked to, or only literals
+    /// changed.
+    pub fn checked_alone(&self) -> Option<Result<(), String>> {
+        self.alone.borrow().clone()
     }
 
     /// The names of the program's own functions with a recorded body (the root module and the
