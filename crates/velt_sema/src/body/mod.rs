@@ -320,6 +320,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The member of a union of function types each arrow (by span) was typed by, for the
     /// members it was tried against and the types of the locals it names (`expr/closure.rs`).
     pub member_choices: FxHashMap<(Span, Vec<TyId>, Vec<NamedLocal>), TyId>,
+    /// The type arguments each call that may give back a wrapper had when its arguments were checked
+    /// again (`expr/wrapped_args.rs`).
+    pub wrapper_calls: FxHashMap<expr::wrapped_args::WrapperCall, Vec<Option<TyId>>>,
     /// While an arrow (by span) is tried against a `void` member of a union of function types:
     /// whether its expression body gave a promise, which that member would drop (#3644).
     pub dropped_promise: Option<(Span, bool)>,
@@ -692,6 +695,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             method_hide: None,
             task_callback: None,
             member_choices: FxHashMap::default(),
+            wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
             null_set: vec![],

@@ -1,0 +1,41 @@
+// check: no leaks
+// A program that doesn't name the type of what it views, and makes its views of objects after the
+// functions that write records: their `TypeError` reaches a caller's `catch` as in
+// record_view_refused_typed.velt.
+function put(r: Record<string, number>, k: string, v: number): void {
+  const held = [k, k + "!"];
+  r[k] = v;
+  console.log("put", held.length);
+}
+
+function drop(r: Record<string, number>, k: string): void {
+  delete r[k];
+}
+
+function tried(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "done");
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+const own: Record<string, number> = {};
+tried("own", () => put(own, "a", 1));
+tried("own delete", () => drop(own, "a"));
+console.log(JSON.stringify(own));
+
+const sizes = JSON.parse('{"w":1,"h":2}');
+const parsed = sizes as Record<string, number>;
+tried("parsed", () => put(parsed, "w", 5));
+tried("parsed, new key", () => put(parsed, "d", 5));
+console.log(sizes.w, sizes.d);
+
+// An object of an object literal type, as a record its properties fit.
+const point = { x: 1, y: 2 };
+const byAxis: Record<string, number> = point;
+tried("literal", () => put(byAxis, "x", 7));
+tried("literal, new key", () => put(byAxis, "z", 3));
+tried("literal, delete", () => drop(byAxis, "y"));
+console.log(point.x, point.y, Object.keys(point).join(","));
