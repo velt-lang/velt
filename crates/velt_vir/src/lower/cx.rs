@@ -223,7 +223,7 @@ pub(super) struct Cx<'h> {
     /// Class tables and the glue slots code dispatches (glue/slot_uses.rs).
     pub(super) glue_slots: glue::GlueSlots,
     /// Line tables when lowering with a source map (`lower_with`).
-    pub(super) locs: Option<srcloc::LocMap>,
+    pub(super) locs: Option<std::rc::Rc<srcloc::LocMap>>,
     /// Debug types of source variables (`LowerOptions::debug_info`, debug_vars.rs).
     pub(super) debug: Option<debug_vars::DebugTypes>,
     /// `LowerOptions::debug_std`.
@@ -308,8 +308,8 @@ pub(super) struct Cx<'h> {
     pub(super) anon: types::AnonShapes,
     /// The value types whose promises all reject with `any` (promise_payloads.rs).
     pub(super) rejecting: super::promise_payloads::Rejecting,
-    /// The digests of definitions functions asked about, once asked for (record.rs).
-    pub(super) digests: std::cell::RefCell<Option<record::DefDigests<'h>>>,
+    /// What things are called when functions ask about them, once asked for (names.rs).
+    pub(super) names: std::cell::OnceCell<names::Names<'h>>,
     /// The types spelled for symbols (type_spelling.rs).
     pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).

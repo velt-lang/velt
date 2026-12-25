@@ -2,9 +2,9 @@
 //! says something else, in the definition or beside it.
 
 use rustc_hash::FxHashMap;
-use velt_common::FileId;
+use velt_common::{FileId, Room, SourceMap};
 
-use super::{sets_of_defs, Digest, Digests};
+use super::{sets_of_defs, Digest, Digests, Files, ModuleNames, Own};
 use crate::hir::{self, Def, DefId, FnWrapped, FreshClosure, Program};
 use crate::script_locals::sema_tests::programs;
 
@@ -37,8 +37,44 @@ fn name(d: &Def) -> &str {
 }
 
 fn digests(p: &Program) -> Digests<'_> {
-    // (A file has another number in each; that a path counts is `another_file_counts`.)
-    Digests::new(p, |_: FileId| "file".into())
+    Digests::new(p, names(p), NoLines)
+}
+
+fn names(p: &Program) -> std::rc::Rc<ModuleNames> {
+    // (All the C functions here are std's.)
+    ModuleNames::of(p, |_| true).into()
+}
+
+/// (That lines count is `a_moved_definition_has_the_same_digest`.)
+struct NoLines;
+
+impl Files for NoLines {
+    fn lines(&self, _: FileId) -> &[u32] {
+        &[]
+    }
+    fn room(&self, _: FileId) -> Option<&Room> {
+        None
+    }
+}
+
+/// The lines of the program's own text; std's are left out.
+struct Lines {
+    of: FileId,
+    starts: Vec<u32>,
+    room: Room,
+}
+
+impl Files for Lines {
+    fn lines(&self, file: FileId) -> &[u32] {
+        if file == self.of {
+            &self.starts
+        } else {
+            &[]
+        }
+    }
+    fn room(&self, file: FileId) -> Option<&Room> {
+        (file == self.of).then_some(&self.room)
+    }
 }
 
 fn on_sema_stack(f: impl FnOnce() + Send) {
@@ -83,12 +119,17 @@ fn a_definition_has_one_digest_in_two_programs() {
         let (mut same, mut apart, mut other) = (0, 0, vec![]);
         for (n, d) in named(&a) {
             let Some(&e) = there.get(n) else { continue };
-            let (x, y) = (of_a.of(d), of_b.of(e));
+            let said = |o: Option<Own>| o.map(|o| o.digest);
+            let (x, y) = (said(of_a.of(d)), said(of_b.of(e)));
             // One program leaves functions unchecked that the other reaches: they say so.
             if sets(&a, d) != sets(&b, e) {
                 assert!(x.is_none() || x != y, "`{n}` is in other sets");
-                assert_eq!(of_a.own(d), of_b.own(e), "`{n}` itself is the same");
-                apart += 1;
+                // (One left unchecked has no body yet.)
+                if a.unchecked.contains(&d) == b.unchecked.contains(&e) {
+                    let (x, y) = (said(of_a.own(d)), said(of_b.own(e)));
+                    assert_eq!(x, y, "`{n}` itself is the same");
+                    apart += 1;
+                }
                 continue;
             }
             match x.is_some() && x == y {
@@ -98,7 +139,7 @@ fn a_definition_has_one_digest_in_two_programs() {
         }
         assert!(same > 1000, "std's prelude is compared: {same}");
         assert!(
-            apart > 100,
+            apart > 5,
             "the programs say something else of some: {apart}"
         );
         // What the other program's classes and interfaces change: a dispatch over every class.
@@ -128,11 +169,11 @@ fn what_is_said_beside_a_definition_counts() {
             panic!("`count` is a function")
         };
         let (ty, ret) = (f.params[0].ty, f.ret);
-        let digest = |p: &Program| digests(p).of(d).expect("a digest");
+        let digest = |p: &Program| digests(p).of(d).expect("a digest").digest;
         let was = digest(&p);
         assert_eq!(was, digest(&p));
         type Change = Box<dyn Fn(&mut Program)>;
-        let sets: [fn(&mut Program) -> &mut std::collections::HashSet<DefId>; 11] = [
+        let sets: [fn(&mut Program) -> &mut super::DefSet; 11] = [
             |p| &mut p.assigned_objects,
             |p| &mut p.kept_closures,
             |p| &mut p.freezable,
@@ -211,19 +252,118 @@ fn a_type_that_reaches_itself_has_a_digest() {
     let mut back: Vec<_> = all.iter().rev().map(|&t| of.ty(t)).collect();
     back.reverse();
     assert_eq!(forward, back);
-    let own: std::collections::HashSet<_> = forward.iter().flatten().collect();
+    let own: rustc_hash::FxHashSet<_> = forward.iter().flatten().collect();
     assert!(
         own.len() * 100 > forward.len() * 95,
         "types have digests of their own"
     );
 }
 
+/// What `of` of the program `src`, by the last part of its name, says itself.
+fn own_in(src: &str, of: &str) -> Own {
+    let p = programs::ok_src(src);
+    let at = (p.defs.iter()).position(|d| name(d).rsplit("::").next() == Some(of));
+    let d = DefId(at.unwrap_or_else(|| panic!("no `{of}`")) as u32);
+    let file = match p.def(d) {
+        Def::Fn(f) => f.span.file,
+        Def::Adt(a) => a.span.file,
+        d => panic!("`{}` has no place", name(d)),
+    };
+    let lines = (src.match_indices('\n')).map(|(i, _)| i as u32 + 1);
+    let files = Lines {
+        of: file,
+        starts: [0].into_iter().chain(lines).collect(),
+        room: Room::default(),
+    };
+    let own = Digests::new(&p, names(&p), files).own(d);
+    own.expect("a digest")
+}
+
+const MOVED: &str = "function far(a: number[], i: number): number {
+  // a remark
+  const x = a[i]!;
+  return x + 1;
+}
+class Base { n: number = [1][0]!; }
+class Sub extends Base {
+  m: number = [2][0]!;
+}
+console.log(far([1], 0), new Sub().m);
+";
+
+/// Where a definition is in its file is beside its digest, not in it; what moves within it, or
+/// changes the line or the column of a place of it, is another digest.
 #[test]
-fn another_file_counts() {
-    let p = programs::ok_src(SRC);
-    let at = p.defs.iter().position(|d| name(d).ends_with("count"));
-    let d = DefId(at.expect("`count`") as u32);
-    let in_file = |n: &'static str| Digests::new(&p, move |_: FileId| n.into()).of(d);
-    assert!(in_file("a").is_some() && in_file("a") == in_file("a"));
-    assert_ne!(in_file("a"), in_file("b"));
+fn a_moved_definition_has_the_same_digest() {
+    for of in ["far", "Sub"] {
+        let was = own_in(MOVED, of);
+        for above in [
+            "//\n",
+            "// \u{e5}\n",
+            "function near(): number { return 1; }\n",
+        ] {
+            let now = own_in(&format!("{above}{MOVED}"), of);
+            assert_eq!(was.digest, now.digest, "`{of}` below {above:?}");
+            let by = |o: Own| o.place.expect("a place").start.lo as usize;
+            assert_eq!(
+                by(was) + above.len(),
+                by(now),
+                "`{of}` {above:?} {was:?} {now:?}"
+            );
+        }
+    }
+    let was = own_in(MOVED, "far").digest;
+    // The offsets of these are as they were.
+    let same_length = [
+        ("  // a remark\n  const", "  /* remark */  const"),
+        ("a[i]!;\n  return", "a[i]!;  \nreturn"),
+    ];
+    for (a, b) in same_length {
+        assert_eq!(a.len(), b.len());
+        assert_ne!(was, own_in(&MOVED.replace(a, b), "far").digest, "{b:?}");
+    }
+    for (a, b) in [
+        ("a remark", "remark"),
+        ("x + 1", "x + 2"),
+        ("function far", " function far"),
+    ] {
+        assert_ne!(was, own_in(&MOVED.replace(a, b), "far").digest, "{b:?}");
+    }
+}
+
+/// Spare blanks move no line or column, but a place after them: they count.
+#[test]
+fn spare_blanks_in_a_definition_count() {
+    let src = "function far(a: number): number { return a; }\nconsole.log(far(1));\n";
+    let p = programs::ok_src(src);
+    let at = p.defs.iter().position(|d| name(d).ends_with("far"));
+    let d = DefId(at.expect("`far`") as u32);
+    let Def::Fn(f) = p.def(d) else {
+        panic!("`far` is a function")
+    };
+    let mut sm = SourceMap::new();
+    let mut own = |at: u32| {
+        let (text, room) = Room::open(&" ".repeat(200), &[at], 4).expect("room");
+        let id = sm.add_with_room("a.velt", text, room);
+        let files = Lines {
+            of: f.span.file,
+            starts: vec![0],
+            room: sm.get(id).room().clone(),
+        };
+        let own = Digests::new(&p, names(&p), files).own(d);
+        own.expect("a digest").digest
+    };
+    assert_ne!(own(f.span.lo + 10), own(f.span.lo + 11));
+    // (After it: not its own.)
+    let end = src.find('}').expect("its end") as u32 + 1;
+    assert_eq!(own(end), own(end + 1));
+}
+
+/// Where a class starts matters only where it has code of its own, whose lines the constructor's
+/// code says.
+#[test]
+fn a_class_without_code_has_no_place() {
+    assert!(own_in(MOVED, "Sub").place.is_some());
+    assert!(own_in(SRC.trim_start(), "Point").place.is_none());
+    assert!(own_in(SRC.trim_start(), "count").place.is_some());
 }

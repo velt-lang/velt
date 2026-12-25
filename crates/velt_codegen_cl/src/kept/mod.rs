@@ -31,6 +31,10 @@ pub trait KeptCode: Sync {
     /// linkage and `stops_unwind` are read. What it calls is in `program.funcs` too. It passed
     /// [`Code::check`] and [`Code::fits`]: without its VIR there is nothing to fall back to here.
     fn code(&self, func: FuncId) -> Option<&Code>;
+    /// Where `func`'s definition is in this program, asked when its code is made and when it is
+    /// taken: a function all of whose lines in that file are its definition's moves with it
+    /// ([`Code::moves`]). `None`: it has no definition, or it isn't known.
+    fn extent(&self, func: FuncId) -> Option<Extent>;
     /// The program's static of this name ([`KeptCode::table_name`]).
     fn table(&self, name: &[u8]) -> Option<StaticId>;
     /// Whether to hand `func`'s code to [`KeptCode::made`] once it is compiled.
@@ -42,6 +46,21 @@ pub trait KeptCode: Sync {
     fn made(&self, func: FuncId, code: Result<Code, String>);
 }
 
+/// Where a function's definition is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extent {
+    pub start: vir::SrcLoc,
+    /// The last line of it.
+    pub last: u32,
+}
+
+impl Extent {
+    /// Whether `at` is in the definition or in another file, which doesn't move with it.
+    pub(crate) fn has(&self, at: vir::SrcLoc) -> bool {
+        at.file != self.start.file || (self.start.line..=self.last).contains(&at.line)
+    }
+}
+
 /// A compiled function, free of the module it was compiled in.
 #[derive(Clone, Debug, Default)]
 pub struct Code {
@@ -49,6 +68,13 @@ pub struct Code {
     pub shape: u32,
     /// Compiled for the baseline CPU, as start-up code (`vir::Function::baseline`).
     pub baseline: bool,
+    /// It holds wherever its definition is in its file ([`KeptCode::extent`]). A function with
+    /// lines of the file that aren't its definition's (a constructor's of the class's fields, a
+    /// default argument of a function it calls) doesn't, nor one that calls a function with the
+    /// place of the call in its name: it is right only where all it was made from is in place.
+    pub moves: bool,
+    /// The line its own are counted from, where it was made.
+    pub line: u32,
     pub bytes: Vec<u8>,
     pub align: u32,
     pub relocs: Vec<CodeReloc>,
@@ -62,6 +88,8 @@ pub struct Code {
     pub externs: Vec<ExternFn>,
     /// Its constants; one refers only to those before it.
     pub data: Vec<CodeData>,
+    /// The texts that name a place in the function's file (`vir::StaticData::position`).
+    pub positions: Vec<CodePosition>,
     /// Statics the program has one copy of, known by an id or a symbol.
     pub shared: Vec<SharedStatic>,
     /// The names of the statics whose address counts.
@@ -93,6 +121,7 @@ pub enum Target {
     Data(u32),
     Shared(u32),
     Table(u32),
+    Position(u32),
     /// A function of Cranelift's own (`LibCall`), by its name there.
     Lib(String),
     /// A symbol the linker knows (`KnownSymbol`), by its name in Cranelift.
@@ -106,6 +135,15 @@ pub struct CodeData {
     pub align: u32,
     /// Absolute addresses in it: a `Symbol`, `Data`, `Shared` or `Table`.
     pub relocs: Vec<(u32, Target)>,
+}
+
+/// A string object whose text ends with a place: `<before>:<line>:<column>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodePosition {
+    pub before: String,
+    /// How far below the line the function's definition starts at.
+    pub below: i32,
+    pub column: u32,
 }
 
 /// A static the program has one copy of, without addresses in it: a static atomic's word, or one
@@ -177,4 +215,10 @@ pub enum Hole {
     Type(u32),
     /// The place of the list at this offset in [`CodeLines::ranges`].
     Ranges(u32),
+    /// The number of the line this far below the one the function's definition starts at.
+    Line(i32),
+    /// That line plus this, a step in the line program.
+    Down(i32),
+    /// This minus that line.
+    Up(i32),
 }

@@ -172,7 +172,7 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
-            digests: Default::default(),
+            names: std::cell::OnceCell::new(),
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
@@ -216,18 +216,17 @@ impl<'h> Cx<'h> {
     pub(super) fn finish(mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = self
-            .funcs
-            .into_iter()
-            .map(|f| f.unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs,
             funcs,
             externs: self.externs,
             statics: self.statics,
-            files: self.locs.map(|m| m.files).unwrap_or_default(),
+            files: (self.locs).map_or_else(Vec::new, |m| {
+                std::rc::Rc::try_unwrap(m).map_or_else(|m| m.files.clone(), |m| m.files)
+            }),
             debug_types: self.debug.map(|d| d.types).unwrap_or_default(),
         }
     }
@@ -236,9 +235,8 @@ impl<'h> Cx<'h> {
     pub(super) fn finish_copy(&mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = (self.funcs.iter())
-            .map(|f| f.clone().unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.iter().flatten().cloned().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs.clone(),
@@ -256,6 +254,24 @@ impl<'h> Cx<'h> {
                 .map(|d| d.types.clone())
                 .unwrap_or_default(),
         }
+    }
+
+    /// Every function asked for is built: one asked for after the queue was empty for good is an
+    /// internal error, which says what it is.
+    fn assert_all_built(&self) {
+        let Some(i) = self.funcs.iter().position(Option::is_none) else {
+            return;
+        };
+        let work = (self.work_map.iter()).find(|(_, id)| id.0 as usize == i);
+        let name = work
+            .and_then(|(w, _)| work_def(w))
+            .map(|d| &self.fn_def(d).name);
+        ice(format_args!(
+            "function never lowered: {} {:?}, asked for by {:?}",
+            name.map_or("", |n| n.as_str()),
+            work.map(|(w, _)| w),
+            self.fn_sites.get(&FuncId(i as u32)),
+        ));
     }
 
     /// The function for `work` (queued for building on first request), whose address may be taken: it may run in any mode.
@@ -769,22 +785,21 @@ impl<'h> Cx<'h> {
     }
 
     /// The string object of `s`, a text that says where in the source something is
-    /// (`StaticData::position`). Memoized apart from other strings of that text.
-    pub(super) fn position_object(&mut self, s: &str) -> StaticId {
+    /// (`StaticData::position`), at `place`. Memoized apart from other strings of that text.
+    pub(super) fn position_object(&mut self, s: &str, place: Option<vir::SrcLoc>) -> StaticId {
         let key = format!("{POSITION}{s}");
         if let Some(&id) = self.str_objects.get(&key) {
             return id;
         }
         let text = self.static_bytes(s.as_bytes().to_vec(), 1);
-        let mut object = vec![0u8; 24];
-        object[8..16].copy_from_slice(&super::strings::str_w1(s).to_le_bytes());
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
-            bytes: object,
+            bytes: vir::position_words(s).to_vec(),
             align: 8,
             relocs: vec![(0, vir::Const::Static(text))],
             address_free: true,
             position: true,
+            place,
             ..Default::default()
         });
         self.str_objects.insert(key, id);

@@ -98,9 +98,13 @@ impl Cx<'_> {
                 }
                 (true, None) if self.statics_drop() => {}
                 (true, None) => {
-                    // Every function is built: every descriptor a release site needed is made.
+                    // Every function is built: every descriptor a release site needed is made. The
+                    // table names trace glue that no function asked for (of what a class refers to
+                    // that nothing constructs), and that glue may ask for more.
                     self.cycle_table_fill();
-                    return;
+                    if self.queue.is_empty() {
+                        return;
+                    }
                 }
                 (false, held) => {
                     self.held = held;

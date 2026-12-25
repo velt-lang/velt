@@ -113,6 +113,7 @@ mod key_order_seen;
 mod key_order_shapes;
 mod key_order_writes;
 mod lock_copies;
+mod module_names;
 mod never_made;
 mod shown_accessors;
 pub mod transfer_starts;
@@ -255,11 +256,12 @@ pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
 pub use check_work::{check_work, CheckWork};
-pub use def_digest::{sets_of_defs, Digest, Digests};
+pub use def_digest::{sets_of_defs, Digest, Digests, Files, Own};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};
 pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_reload::{body_name, member_name};
+pub use module_names::ModuleNames;
 pub use module_state::locked_access_work;
 pub use options::CheckOptions;
 pub(crate) use rounds::FN_SITE_ROUNDS;
@@ -270,7 +272,7 @@ pub use timings::check_rounds;
 pub use type_walk::Walked;
 pub use types::map_children;
 pub use units::at::{units_auto, units_on_disk, units_say};
-pub use units::codec::content::{kind_from_bytes, kind_to_bytes, Aside, Contents};
+pub use units::codec::content::{kind_from_bytes, kind_to_bytes, Aside, Contents, Near};
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::{init_this_of, rebase_detached_locals};
 

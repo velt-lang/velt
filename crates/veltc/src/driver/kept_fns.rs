@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use velt_build_cache::versions::{Answers, Kept, Numbered, Pair, Step, Text, VersionId, Writer};
-use velt_build_cache::{Cache, Key, KeyHasher};
-use velt_codegen_cl::{CacheStats, Code, CodegenOptions, KeptCode};
+use velt_build_cache::{Cache, Key};
+use velt_codegen_cl::{CacheStats, Code, CodegenOptions, Extent, KeptCode};
 use velt_vir::vir::{self, FuncId, StaticId};
 use velt_vir::{KeptAndMade, KeptFunctions, KeptVersion, LowerOptions};
 
@@ -184,12 +184,8 @@ pub(super) fn open(
     let build = sess.kept_fns.as_ref()?;
     let settings = kept_scope::Settings::of(opts, lower)?;
     let cache = crate::build_cache::cache()?;
-    let mut h = KeyHasher::new();
-    h.part(b"program");
-    h.part(&settings.std(&build.sources).0);
     let input = std::fs::canonicalize(&opts.input).ok()?;
-    h.part(input.to_string_lossy().as_bytes());
-    let scope = h.finish();
+    let scope = settings.program(&build.sources, &input.to_string_lossy());
     let t = Instant::now();
     let kept = cache.versions(&[scope]);
     if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
@@ -378,6 +374,7 @@ fn hand_on(out: &mut KeptAndMade, inlined: &[(String, Vec<String>)]) {
 /// The kept code of a program's functions, and the code made of the others.
 struct Codes {
     has: Vec<Option<Code>>,
+    extents: Vec<Option<Extent>>,
     wants: Vec<bool>,
     named: HashMap<Vec<u8>, StaticId>,
     names: HashMap<StaticId, Vec<u8>>,
@@ -388,6 +385,10 @@ struct Codes {
 impl KeptCode for Codes {
     fn code(&self, func: FuncId) -> Option<&Code> {
         self.has.get(func.0 as usize)?.as_ref()
+    }
+
+    fn extent(&self, func: FuncId) -> Option<Extent> {
+        *self.extents.get(func.0 as usize)?
     }
 
     fn table(&self, name: &[u8]) -> Option<StaticId> {
@@ -558,8 +559,18 @@ impl Lowered {
             })
             .collect();
         let statics = &self.out.statics;
+        let mut extents = vec![None; program.funcs.len()];
+        for (symbol, e) in &self.out.extents {
+            if let Some(&i) = at.get(symbol.as_str()) {
+                extents[i] = Some(Extent {
+                    start: e.start,
+                    last: e.last,
+                });
+            }
+        }
         Ok(Codes {
             has,
+            extents,
             wants,
             named: statics.iter().map(|(s, n)| (n.clone(), *s)).collect(),
             names: statics.iter().map(|(s, n)| (*s, n.clone())).collect(),

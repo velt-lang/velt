@@ -2,9 +2,8 @@
 //! (`velt_build_cache::versions`, #5249): the key of a scope.
 //!
 //! A scope is everything a version depends on that is no answer about the program: who compiles,
-//! for what and how ([`Settings`]), and the sources the function is from. Std's functions are one
-//! scope, each package's another, whose key has those of all the packages it imports: a change
-//! anywhere below a package gives it a scope of its own.
+//! for what and how ([`Settings`]), and std's sources. Each program has its own, by the path of
+//! its entry.
 //!
 //! Only a debug build by Cranelift for a native target has settings: `velt dev`'s JIT, release
 //! builds, LLVM and WebAssembly neither read nor write versions, whoever asks ([`Settings::of`]).
@@ -30,15 +29,6 @@ const ONLY_SHOWN: &[&str] = &[
 /// What is the same for all scopes of a build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Settings(Key);
-
-/// A package as its scope's key has it.
-pub(super) struct Package<'a> {
-    pub name: &'a str,
-    /// Each of its files, by its path below the package's root, with the hash of its contents.
-    pub files: &'a [(String, String)],
-    /// The packages it imports, by the name it imports each under.
-    pub imports: &'a [(String, Key)],
-}
 
 impl Settings {
     /// The settings of the build of `opts`, which lowers with `lower`: `None` when it keeps no
@@ -111,53 +101,14 @@ impl Settings {
         Some(Settings(h.finish()))
     }
 
-    /// The scope of std's functions; `sources` is `units_key::std_sources`.
-    pub fn std(&self, sources: &Key) -> Key {
-        let mut h = self.hasher(b"std");
-        h.part(&sources.0);
-        h.finish()
-    }
-
-    /// The scope of `package`'s functions, over the scope `std` of the std it is compiled with.
-    /// `defines` are the build's `define` values, which stand in for names in any package's source.
-    pub fn package(&self, std: &Key, defines: &[(String, String)], package: &Package) -> Key {
-        let mut h = self.hasher(b"package");
-        h.part(&std.0);
-        let mut lists = |what: &[(&str, &[u8])]| {
-            h.part(&(what.len() as u64).to_le_bytes());
-            for (name, value) in what {
-                h.part(name.as_bytes());
-                h.part(value);
-            }
-        };
-        let texts = |list: &'_ [(String, String)]| -> Vec<(String, Vec<u8>)> {
-            let mut list: Vec<_> = (list.iter())
-                .map(|(a, b)| (a.clone(), b.clone().into_bytes()))
-                .collect();
-            list.sort();
-            list
-        };
-        let mut imports: Vec<(String, Vec<u8>)> = (package.imports.iter())
-            .map(|(name, key)| (name.clone(), key.0.to_vec()))
-            .collect();
-        imports.sort();
-        for list in [
-            vec![(package.name.to_string(), vec![])],
-            texts(defines),
-            texts(package.files),
-            imports,
-        ] {
-            let list: Vec<_> = list.iter().map(|(a, b)| (&a[..], &b[..])).collect();
-            lists(&list);
+    /// The scope of the program whose entry is the file `entry`, compiled with the std that
+    /// `sources` is of (`units_key::std_sources`).
+    pub fn program(&self, sources: &Key, entry: &str) -> Key {
+        let mut h = KeyHasher::new();
+        for part in [b"program", &self.0 .0[..], &sources.0, entry.as_bytes()] {
+            h.part(part);
         }
         h.finish()
-    }
-
-    fn hasher(&self, what: &[u8]) -> KeyHasher {
-        let mut h = KeyHasher::new();
-        h.part(what);
-        h.part(&self.0 .0);
-        h
     }
 }
 
@@ -264,58 +215,14 @@ mod tests {
         assert_eq!(keys[0], of(&opts(), &l).unwrap());
     }
 
-    /// A package's scope changes with its files, with a file's name, with what the build defines
-    /// and with anything it imports, however far below; the order of the lists says nothing.
+    /// Each program has a scope, and another one with another std.
     #[test]
-    fn a_packages_scope_is_of_all_it_is_made_from() {
+    fn a_scope_is_of_a_program_and_its_std() {
         let s = of(&opts(), &LowerOptions::default()).unwrap();
-        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-        let std = s.std(&Key([1; 32]));
-        assert_ne!(std, s.std(&Key([2; 32])));
-        let files = [pair("a.velt", "1"), pair("b.velt", "2")];
-        let key =
-            |std: &Key, defines: &[(String, String)], files: &[(String, String)], low: &str| {
-                let below = s.package(
-                    std,
-                    defines,
-                    &Package {
-                        name: "low",
-                        files: &[pair("low.velt", low)],
-                        imports: &[],
-                    },
-                );
-                let middle = s.package(
-                    std,
-                    defines,
-                    &Package {
-                        name: "middle",
-                        files: &[],
-                        imports: &[("low".into(), below)],
-                    },
-                );
-                s.package(
-                    std,
-                    defines,
-                    &Package {
-                        name: "top",
-                        files,
-                        imports: &[("middle".into(), middle)],
-                    },
-                )
-            };
-        let keys = [
-            key(&std, &[], &files, "1"),
-            key(&s.std(&Key([2; 32])), &[], &files, "1"),
-            key(&std, &[pair("X", "1")], &files, "1"),
-            key(&std, &[], &[pair("a.velt", "1"), pair("b.velt", "3")], "1"),
-            key(&std, &[], &[pair("a.velt", "1"), pair("c.velt", "2")], "1"),
-            key(&std, &[], &files[..1], "1"),
-            key(&std, &[], &files, "2"),
-        ];
-        for (i, a) in keys.iter().enumerate() {
-            assert_eq!(keys.iter().position(|b| a == b), Some(i));
-        }
-        let turned = [files[1].clone(), files[0].clone()];
-        assert_eq!(key(&std, &[], &turned, "1"), keys[0]);
+        let std = Key([1; 32]);
+        let own = s.program(&std, "/a/main.velt");
+        assert_eq!(own, s.program(&std, "/a/main.velt"));
+        assert_ne!(own, s.program(&std, "/b/main.velt"));
+        assert_ne!(own, s.program(&Key([2; 32]), "/a/main.velt"));
     }
 }

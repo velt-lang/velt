@@ -292,9 +292,7 @@ impl FnLower<'_, '_> {
         }
         let cret = c_vir(c.ret, wasm);
         let link = base_symbol(&symbol);
-        let decl = (self.cx.locs.as_ref())
-            .and_then(|m| m.loc(x.span).map(|l| m.describe(l)))
-            .unwrap_or_else(|| link.to_string());
+        let decl = (self.cx.described_at(x.span)).unwrap_or_else(|| link.to_string());
         let shown = shown_signature(&symbol, &c);
         let sig = CSig::of(&c);
         // Another declaration of the symbol (or the compiler's own use) may have fixed its

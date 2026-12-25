@@ -95,6 +95,7 @@ mod host;
 mod ids;
 mod int;
 mod intrinsic;
+mod place;
 mod print;
 mod trim;
 pub use debug::*;
@@ -103,6 +104,7 @@ pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub(crate) use ids::NewIds;
 pub use int::Int;
 pub use intrinsic::Intrinsic;
+pub use place::{Extent, SrcLoc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FuncId(pub u32);
@@ -211,14 +213,6 @@ pub struct Program {
     pub files: Vec<String>,
     /// Debug types of source variables, by `DebugTyId` (invariant 10); empty without them.
     pub debug_types: Vec<DebugTy>,
-}
-
-/// A source position: 1-based line and column (in bytes) in `Program::files[file]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct SrcLoc {
-    pub file: u32,
-    pub line: u32,
-    pub col: u32,
 }
 
 impl Program {
@@ -489,6 +483,17 @@ pub struct StaticData {
     /// a function's code as it was (`fingerprint`, hot reload), and `velt dev` writes the new text
     /// into the running program.
     pub position: bool,
+    /// The place a `position`'s text ends with (`…:<line>:<col>`); `None` when it names none. Code
+    /// kept from an earlier build gets the text for where the place is now.
+    pub place: Option<SrcLoc>,
+}
+
+/// The words of the string object of `text`, a [`StaticData::position`]: the address of its bytes
+/// goes into the first.
+pub fn position_words(text: &str) -> [u8; 24] {
+    let mut object = [0u8; 24];
+    object[8..16].copy_from_slice(&crate::lower::strings::str_w1(text).to_le_bytes());
+    object
 }
 
 #[derive(Clone, Debug)]

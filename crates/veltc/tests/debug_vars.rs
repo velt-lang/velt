@@ -479,7 +479,8 @@ fn the_debug_vars_shards_cover_every_golden_within_budget() {
 /// question: this checks [`in_sample`]'s sample and the goldens a change touches (`VELT_GOLDEN`,
 /// as for the goldens themselves), which together reach every branch of `lower/debug_vars.rs`
 /// that any golden reaches. `VELT_DEBUG_VARS=all` checks all of them: the nightly gate sets it,
-/// and `cargo xtask check` and the merge queue do when the code describing variables changes.
+/// and `cargo xtask check` and the merge queue do when the code describing variables changes. No
+/// constant spells out a place of the function that uses it, either (`velt_vir::plain_places`).
 fn every_golden_compiles_with_variables(shard: usize) {
     let all = std::env::var("VELT_DEBUG_VARS").is_ok_and(|v| v == "all");
     let touched = std::env::var("VELT_GOLDEN").unwrap_or_default();
@@ -499,6 +500,7 @@ fn every_golden_compiles_with_variables(shard: usize) {
         all || in_sample(&rel) || touched.iter().any(|f| name.contains(f))
     });
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let looked_at = std::sync::atomic::AtomicUsize::new(0);
     let failures = std::sync::Mutex::new(vec![]);
     std::thread::scope(|scope| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
@@ -514,7 +516,16 @@ fn every_golden_compiles_with_variables(shard: usize) {
                 };
                 let mut sess = Session::new();
                 let problem = match driver::compile(&mut sess, &opts) {
-                    Ok(p) => velt_vir::verify(&p).err().map(|e| e.join("; ")),
+                    Ok(p) => {
+                        looked_at.fetch_add(p.funcs.len(), std::sync::atomic::Ordering::Relaxed);
+                        let plain = velt_vir::plain_places(&p);
+                        let plain = (!plain.is_empty()).then(|| {
+                            let plain = plain.join("; ");
+                            format!("texts with a place that are no positions: {plain}")
+                        });
+                        let invalid = velt_vir::verify(&p).err().map(|e| e.join("; "));
+                        invalid.or(plain)
+                    }
                     Err(driver::BuildError::Ice(msg)) => Some(msg),
                     // Programs that don't compile (expected errors, packages) are not this test's.
                     Err(_) => None,
@@ -528,6 +539,7 @@ fn every_golden_compiles_with_variables(shard: usize) {
             });
         }
     });
+    eprintln!("{} functions", looked_at.into_inner());
     let failures = failures.into_inner().unwrap();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

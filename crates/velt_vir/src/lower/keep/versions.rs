@@ -12,15 +12,16 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::{FileId, Span};
 
 use super::names::{get_bytes, get_text, put_bytes, Names};
-use crate::lower::glue::for_each_const;
 use crate::lower::marks::Mark;
 use crate::lower::record::{self, Records, Said, Say as _};
 use crate::lower::{work_defs::work_def, Cx, FuncId, Work};
+use crate::notes::FnNotes;
 use crate::vir::{
-    BasicBlock, Callee, Const, ExternFn, ExternId, Function, Inline, Linkage, Local, LocalDecl,
-    Operand, ParamAttrs, Place, Rvalue, StaticId, Stmt, Terminator, Ty,
+    BasicBlock, Const, Extent, ExternFn, ExternId, Function, Inline, Linkage, Local, LocalDecl,
+    Operand, ParamAttrs, Place, Rvalue, SrcLoc, StaticId, Stmt, Terminator, Ty,
 };
 
 /// The functions kept from earlier builds. Names, questions and answers are bytes
@@ -57,6 +58,8 @@ pub struct KeptVersion<'k> {
 pub struct KeptAndMade {
     /// The functions taken, by symbol, with the store's number of their version.
     pub taken: Vec<(String, u32)>,
+    /// Where the definitions of the functions taken and made are, by symbol.
+    pub extents: Vec<(String, Extent)>,
     /// The functions lowered that another build may take.
     pub made: Vec<MadeFunction>,
     /// What [`MadeFunction`]s name by number.
@@ -417,10 +420,19 @@ impl Keeper {
         let mut names = MarkNames {
             kinds: cx.static_keys(),
             used: FxHashSet::default(),
+            files: FxHashMap::default(),
             frames,
             questions: vec![None; records.questions.len()],
             facts: vec![None; records.facts.len()],
         };
+        let works = cx.works.take().unwrap_or_default();
+        for (f, work) in &works {
+            let extent = work_def(work).and_then(|d| cx.extent(d));
+            if let (Some(e), Some(func)) = (extent, &cx.funcs[f.0 as usize]) {
+                out.extents.push((func.symbol.clone(), e));
+            }
+        }
+        cx.works = Some(works);
         for (f, own, questions, facts) in records.functions() {
             if is_taken.contains_key(&f) {
                 continue;
@@ -499,6 +511,20 @@ impl Keeper {
                 format!("no name in what `{what}` asks or answers")
             })?);
         }
+        for file in files_named(cx, f, code, (records, questions, facts)) {
+            let pair = *names.files.entry(file).or_insert_with(|| {
+                let at = Said::At(Span::new(file, 0, 0));
+                let mut question = vec![];
+                put_bytes(b"file_text", &mut question);
+                own_names.write(cx, &at, &mut question)?;
+                let mut answer = vec![];
+                own_names.write(cx, &cx.file_text(file), &mut answer)?;
+                let pair = (texts.add(question), texts.add(answer));
+                texts.pairs.push(pair);
+                Some(texts.pairs.len() as u32 - 1)
+            });
+            asked.push(pair.ok_or("no name for a file")?);
+        }
         let mut told = Vec::with_capacity(facts.len());
         for &t in facts {
             // Its frame says it.
@@ -521,6 +547,10 @@ impl Keeper {
         names.used.extend(statics.iter().copied());
         for s in statics {
             let (kind, key) = &names.kinds[&s];
+            // Texts: they lead to nothing, and the finished code names those it has.
+            if matches!(*kind, "string" | "shape") {
+                continue;
+            }
             let said = Said::List(vec![NAMES.say(), Said::List(vec![kind.say(), key.clone()])]);
             let mut fact = vec![];
             let named = own_names.write(cx, &said, &mut fact);
@@ -553,6 +583,8 @@ struct MarkNames {
     kinds: FxHashMap<StaticId, (&'static str, Said)>,
     /// Those of `kinds` that the functions made name.
     used: FxHashSet<StaticId>,
+    /// The question of a file's text with its answer, by the file.
+    files: FxHashMap<FileId, Option<u32>>,
     frames: super::frame::Frames,
     questions: Vec<Option<Option<u32>>>,
     facts: Vec<Option<Option<u32>>>,
@@ -576,6 +608,88 @@ impl Texts {
         self.by_bytes.insert(text, n);
         n
     }
+}
+
+impl Cx<'_> {
+    /// The text of `file`, by its fingerprint; std's is the same in every program.
+    pub(super) fn file_text(&self, file: FileId) -> Said {
+        let of = (self.locs.as_deref()).and_then(|l| l.text_of(file));
+        of.map(|t| (t as u64, (t >> 64) as u64)).say()
+    }
+}
+
+/// The files `f`, whose code is `code`, has places in that don't move with its definition: another
+/// file's, and those of its own file outside the definition (`Cx::extent`), or that a question
+/// names by their offset. Its version is right while their texts are the same. Not std's files.
+fn files_named(
+    cx: &Cx,
+    f: FuncId,
+    code: &Function,
+    (records, questions, facts): (&Records, &[u32], &[u32]),
+) -> Vec<FileId> {
+    let Some(locs) = cx.locs.as_deref() else {
+        return vec![];
+    };
+    let mut files: Vec<FileId> = vec![];
+    let mut add = |file: FileId| {
+        if !files.contains(&file) && !locs.is_std(Span::new(file, 0, 0)) {
+            files.push(file);
+        }
+    };
+    let work = cx.works.as_ref().and_then(|w| w.get(&f));
+    let extent = work.and_then(work_def).and_then(|d| cx.extent(d));
+    let moves = |at: &SrcLoc| {
+        extent
+            .is_some_and(|e| e.start.file == at.file && (e.start.line..=e.last).contains(&at.line))
+    };
+    let mut place = |at: &SrcLoc| {
+        if !moves(at) && at.file != u32::MAX {
+            add(FileId(at.file));
+        }
+    };
+    code.locs.iter().flatten().flatten().for_each(&mut place);
+    for d in code.locals.iter().filter_map(|l| l.debug.as_deref()) {
+        place(&d.decl);
+        d.end.iter().for_each(&mut place);
+    }
+    let notes = FnNotes::of(code);
+    for s in &notes.statics {
+        cx.statics[s.0 as usize].place.iter().for_each(&mut place);
+    }
+    // One whose name has the place of a call.
+    let called = notes.functions().filter_map(|c| cx.works.as_ref()?.get(&c));
+    for at in called.chain(work).filter_map(work_place) {
+        add(FileId(at.file));
+    }
+    let questions = questions.iter().map(|q| &records.questions[*q as usize]);
+    let facts = facts.iter().map(|t| &records.facts[*t as usize]);
+    for mark in questions.chain(facts) {
+        for said in [&mark.of, &mark.is] {
+            said.each(&mut |s| {
+                if let Said::At(at) = s {
+                    // A file as a whole is at its start.
+                    if (at.lo, at.hi) != (0, 0) {
+                        add(at.file);
+                    }
+                }
+            });
+        }
+    }
+    files
+}
+
+/// The place in the name of a function built for `work`.
+fn work_place(work: &Work) -> Option<SrcLoc> {
+    let at = match work {
+        Work::Checked(w)
+        | Work::Read(w)
+        | Work::ReadOwn(w)
+        | Work::ByMode(w)
+        | Work::Deferred(w) => return work_place(w),
+        Work::Tracked(.., at) | Work::Frozen(.., Some(at), _) => at,
+        _ => return None,
+    };
+    (at.file != u32::MAX).then_some(*at)
 }
 
 /// The scalar types a signature has (`Ty::Agg` is never in one).
@@ -695,15 +809,7 @@ fn as_lowered<'c>(
     f: &Function,
     kinds: &FxHashMap<StaticId, (&'static str, Said)>,
 ) -> (Vec<&'c str>, Vec<ExternFn>, Vec<StaticId>) {
-    let mut work = vec![];
-    for_each_const(f, |c| work.push(c.clone()));
-    work.extend(f.blocks.iter().filter_map(|b| match &b.term {
-        Terminator::Call {
-            callee: Callee::Extern(e),
-            ..
-        } => Some(Const::Extern(*e)),
-        _ => None,
-    }));
+    let mut work: Vec<Const> = FnNotes::of(f).constants().collect();
     let mut seen = FxHashSet::default();
     let (mut calls, mut externs, mut statics) = (vec![], vec![], vec![]);
     while let Some(c) = work.pop() {

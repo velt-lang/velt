@@ -1,6 +1,7 @@
 //! A function by what it is built for, [`Work`]: read back in another context or program, it is
 //! that one's function, built when it isn't there yet.
 
+use velt_common::{FileId, Span};
 use velt_sema::hir::{DefId, TyId};
 
 use super::unsay::Unsay;
@@ -192,13 +193,16 @@ impl Unsay for Box<Work> {
 
 impl Say for SrcLoc {
     fn say(&self) -> Said {
-        (self.file, self.line, self.col).say()
+        // Its file by name, whose number is this program's.
+        let file = Span::new(FileId(self.file), 0, 0);
+        (file, self.line, self.col).say()
     }
 }
 
 impl Unsay for SrcLoc {
     fn unsay(s: &Said) -> Option<SrcLoc> {
-        let (file, line, col) = Unsay::unsay(s)?;
+        let (file, line, col) = <(Span, u32, u32)>::unsay(s)?;
+        let file = file.file.0;
         Some(SrcLoc { file, line, col })
     }
 }

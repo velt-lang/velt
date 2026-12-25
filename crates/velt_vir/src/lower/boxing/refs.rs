@@ -14,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::Boxing;
-use crate::lower::Cx;
+use crate::lower::{record, Cx};
 
 /// What the walk visits: a type, or what a dynamic value may hold (`Boxing::dyn_types`), which
 /// every dynamic type shares.
@@ -362,14 +362,19 @@ impl Cx<'_> {
         if self.has_subclasses(d) && self.enter_ref(w, Node::Below(d, counted)) {
             return self.hierarchy_classes(b, t);
         }
-        // Between functions, or inside an answer; a function that asks it itself isn't kept.
-        let all = crate::lower::record::between();
-        // By type number (`close_weak`).
-        let built = b.unwrap_or(&self.boxing).built_classes.whole(all);
-        match built.binary_search_by_key(&t.0, |c| c.0) {
-            Ok(_) => vec![t],
-            Err(_) => vec![],
+        match self.class_built(b, t) {
+            true => vec![t],
+            false => vec![],
         }
+    }
+
+    /// Does the program build the tables of class `t`?
+    pub(in crate::lower) fn class_built(&self, b: Option<&Boxing>, t: TyId) -> bool {
+        record::answer("class_built", t, |o| {
+            // By type number (`close_weak`).
+            let built = b.unwrap_or(&self.boxing).built_classes.whole(o);
+            built.binary_search_by_key(&t.0, |c| c.0).is_ok()
+        })
     }
 
     /// `w` goes on to the parts of `c`, one of [`Self::classes_to_walk`] of `t`: they are what
@@ -395,7 +400,7 @@ impl Cx<'_> {
             (self
                 .boxing
                 .built_classes
-                .whole(crate::lower::record::between())
+                .whole(record::between())
                 .windows(2))
             .all(|w| w[0].0 < w[1].0),
             "ICE: the built classes are not in order (`classes_to_walk`)"

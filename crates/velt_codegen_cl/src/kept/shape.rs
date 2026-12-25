@@ -6,7 +6,7 @@ use std::hash::{Hash, Hasher};
 use rustc_hash::FxHasher;
 use velt_vir::vir::{Function, Program, Ty};
 
-use super::Code;
+use super::{Code, Extent};
 
 /// A number for `f`'s parameters and result, the same in every program where they are laid out
 /// the same, and never 0. Of one compiler: another may number them otherwise. All a caller's code
@@ -66,6 +66,16 @@ impl Code {
             .into());
         }
         Ok(())
+    }
+
+    /// Whether its lines are right for a definition at `extent` ([`super::KeptCode::extent`]). One
+    /// that doesn't move holds only where it was made; whether all it was made from is where it
+    /// was too, the reader knows.
+    pub fn is_in_place(&self, extent: Option<Extent>) -> bool {
+        match extent {
+            Some(e) => self.moves || e.start.line == self.line,
+            None => !self.moves,
+        }
     }
 
     /// The functions of the program it calls or takes the address of: symbol and [`call_shape`].

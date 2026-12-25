@@ -114,7 +114,7 @@ impl Names {
             }
             Said::Content(d) => {
                 out.push(CONTENT);
-                out.extend_from_slice(&cx.digest(*d)?.to_le_bytes());
+                out.extend_from_slice(&cx.digest(*d)?.digest.to_le_bytes());
             }
             Said::Func(f) => {
                 out.push(match cx.built_last.get(f) {

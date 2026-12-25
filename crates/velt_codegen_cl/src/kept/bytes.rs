@@ -9,7 +9,8 @@
 use velt_vir::vir::{CAbi, CParam, CRet, ExternFn, Ty};
 
 use super::{
-    Code, CodeData, CodeLines, CodeReloc, CodeUnwind, Hole, Placed, SharedStatic, Target, TypeName,
+    Code, CodeData, CodeLines, CodePosition, CodeReloc, CodeUnwind, Hole, Placed, SharedStatic,
+    Target, TypeName,
 };
 
 impl Code {
@@ -107,6 +108,15 @@ macro_rules! number {
     )*};
 }
 number!(u32, u8);
+
+impl Item for i32 {
+    fn put(&self, out: &mut Vec<u8>) -> Option<()> {
+        i64::from(*self).put(out)
+    }
+    fn get(from: &mut &[u8]) -> Option<i32> {
+        i64::get(from)?.try_into().ok()
+    }
+}
 
 impl Item for bool {
     fn put(&self, out: &mut Vec<u8>) -> Option<()> {
@@ -213,6 +223,7 @@ fields!(SharedStatic { bytes; id, symbol, import, c_global, align });
 fields!(CodeLines { ; files, sequence, entry, ranges, types });
 fields!(Placed { bytes; holes });
 fields!(TypeName { ; key, held });
+fields!(CodePosition { ; before, below, column });
 fields!(CAbi { ; params, ret, fixed });
 
 impl Item for Code {
@@ -220,6 +231,8 @@ impl Item for Code {
         let Code {
             shape,
             baseline,
+            moves,
+            line,
             bytes,
             align,
             relocs,
@@ -227,6 +240,7 @@ impl Item for Code {
             shapes,
             externs,
             data,
+            positions,
             shared,
             tables,
             unwind,
@@ -236,6 +250,8 @@ impl Item for Code {
         } = self;
         shape.put(out)?;
         baseline.put(out)?;
+        moves.put(out)?;
+        line.put(out)?;
         put_raw(bytes, out)?;
         align.put(out)?;
         relocs.put(out)?;
@@ -243,6 +259,7 @@ impl Item for Code {
         shapes.put(out)?;
         externs.put(out)?;
         data.put(out)?;
+        positions.put(out)?;
         shared.put(out)?;
         (tables.len() as u64).put(out)?;
         tables.iter().try_for_each(|t| put_raw(t, out))?;
@@ -255,6 +272,8 @@ impl Item for Code {
         Some(Code {
             shape: Item::get(from)?,
             baseline: Item::get(from)?,
+            moves: Item::get(from)?,
+            line: Item::get(from)?,
             bytes: Raw::get(from)?.0,
             align: Item::get(from)?,
             relocs: Item::get(from)?,
@@ -262,6 +281,7 @@ impl Item for Code {
             shapes: Item::get(from)?,
             externs: Item::get(from)?,
             data: Item::get(from)?,
+            positions: Item::get(from)?,
             shared: Item::get(from)?,
             tables: (Vec::<Raw>::get(from)?.into_iter()).map(|t| t.0).collect(),
             unwind: Item::get(from)?,
@@ -280,6 +300,7 @@ impl Item for Target {
             Target::Data(n) => (2, n),
             Target::Shared(n) => (3, n),
             Target::Table(n) => (4, n),
+            Target::Position(n) => (7, n),
             Target::Lib(name) => {
                 5u8.put(out)?;
                 return name.put(out);
@@ -301,6 +322,7 @@ impl Item for Target {
             4 => Target::Table(Item::get(from)?),
             5 => Target::Lib(Item::get(from)?),
             6 => Target::Known(Item::get(from)?),
+            7 => Target::Position(Item::get(from)?),
             _ => return None,
         })
     }
@@ -308,24 +330,31 @@ impl Item for Target {
 
 impl Item for Hole {
     fn put(&self, out: &mut Vec<u8>) -> Option<()> {
-        let (kind, n) = match self {
-            Hole::Address(n) => (0u8, n),
-            Hole::File(n) => (1, n),
-            Hole::Own(n) => (2, n),
-            Hole::Type(n) => (3, n),
-            Hole::Ranges(n) => (4, n),
+        let (kind, n) = match *self {
+            Hole::Address(n) => (0u8, i64::from(n)),
+            Hole::File(n) => (1, n.into()),
+            Hole::Own(n) => (2, n.into()),
+            Hole::Type(n) => (3, n.into()),
+            Hole::Ranges(n) => (4, n.into()),
+            Hole::Line(n) => (5, n.into()),
+            Hole::Down(n) => (6, n.into()),
+            Hole::Up(n) => (7, n.into()),
         };
         kind.put(out)?;
         n.put(out)
     }
     fn get(from: &mut &[u8]) -> Option<Hole> {
-        let (kind, n) = (u8::get(from)?, Item::get(from)?);
+        let (kind, n) = (u8::get(from)?, i64::get(from)?);
+        let (place, line) = (u32::try_from(n).ok(), i32::try_from(n).ok());
         Some(match kind {
-            0 => Hole::Address(n),
-            1 => Hole::File(n),
-            2 => Hole::Own(n),
-            3 => Hole::Type(n),
-            4 => Hole::Ranges(n),
+            0 => Hole::Address(place?),
+            1 => Hole::File(place?),
+            2 => Hole::Own(place?),
+            3 => Hole::Type(place?),
+            4 => Hole::Ranges(place?),
+            5 => Hole::Line(line?),
+            6 => Hole::Down(line?),
+            7 => Hole::Up(line?),
             _ => return None,
         })
     }

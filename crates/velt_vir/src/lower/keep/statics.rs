@@ -96,10 +96,11 @@ impl Cx<'_> {
             "cycle_desc" => self.cycle_desc(TyId::unsay(key)?),
             "string" => {
                 let text = String::unsay(key)?;
-                match text.strip_prefix(crate::lower::program::POSITION) {
-                    Some(at) => self.position_object(at),
-                    None => self.static_str_object(&text),
+                // Where a place is now is the code's to say (`velt_codegen_cl::CodePosition`).
+                if text.starts_with(crate::lower::program::POSITION) {
+                    return None;
                 }
+                self.static_str_object(&text)
             }
             "shape" => self.shape_static(<Vec<String>>::unsay(key)?),
             "atomic" => {

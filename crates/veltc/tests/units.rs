@@ -147,6 +147,20 @@ fn a_type_an_interface_doesn_t_name_is_held_where_its_class_is_made() {
     }
 }
 
+/// `console.log` of an interface value is refused where one of its classes may hold a lock. Of std's
+/// classes only those the program loads count: by units std's streams, which implement
+/// `AsyncIterable` and hold one, are there in every program.
+#[test]
+fn an_iterable_prints_where_only_std_s_unused_classes_hold_a_lock() {
+    let src = "async function* items(): AsyncGenerator<number> {\n  yield 1;\n}\n\
+               const held: AsyncIterable<number> = items();\nconsole.log(held);\n";
+    for units in [None, Some("2")] {
+        let out = check_in(units, src);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{units:?}: {stderr}");
+    }
+}
+
 /// An override of a std method that has no slot gives std's class a slot: the program's slot is
 /// kept beside std's frozen class (`units::raised`'s `vtables`, #3684), not written into it.
 #[test]

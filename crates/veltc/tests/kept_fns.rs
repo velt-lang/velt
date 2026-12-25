@@ -208,3 +208,69 @@ function main() { console.log(outer(4)); }
     assert_eq!(printed, "10\n");
     assert!(!said.contains("kept"), "{said}");
 }
+
+/// A function that moved in its file says where it is now: in an error's place, in what names a
+/// place of another file, and of a definition beside it that moved by itself.
+#[test]
+fn a_function_that_moved_says_where_it_is() {
+    const MAIN: &str = "import { half, step } from \"./lib\";
+function pick(at: number): number {
+  const all = [1, 2, 3];
+  return all.at(at)! + step();
+}
+function inner(n: number): number {
+  const f = (k: number): number => pick(k) + n;
+  return f(n);
+}
+function main() {
+  for (const n of [1, 9]) {
+    try { console.log(inner(n), half(n)); } catch (e) { console.log((e as Error).stack); }
+  }
+  console.log(pick(half(18)));
+}
+";
+    const LIB: &str = "export function step(by: number = [4, 5].at(0)!): number { return by; }
+export function half(n: number): number {
+  if (n === 7) { throw new Error(\"seven\"); }
+  return n / 2;
+}
+";
+    let dirs = [test_dir::TestDir::new(), test_dir::TestDir::new()];
+    let build = |n: usize, main: &str, lib: &str, kept: &str| {
+        let dir = dirs[n].path();
+        std::fs::write(dir.join("main.velt"), main).unwrap();
+        std::fs::write(dir.join("lib.velt"), lib).unwrap();
+        let exe = dir.join("program.exe");
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .current_dir(dir)
+            .args(["build", "main.velt", "-o"])
+            .arg(&exe)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env("VELT_BUILD_STAMP", "off")
+            .env("VELT_KEPT_FUNCTIONS", kept)
+            .env("VELT_KEPT_FROM_FIRST", "1")
+            .env("VELT_KEPT_STRICT", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{said}");
+        let ran = no_window::command(&exe).output().unwrap();
+        [ran.stdout, ran.stderr].map(|t| String::from_utf8_lossy(&t).into_owned())
+    };
+    let above = |src: &str| format!("// One line more.\n{src}");
+    let between = MAIN.replace("function main()", "// Another.\nfunction main()");
+    let first = build(0, MAIN, LIB, "1");
+    assert!(first.concat().contains("main.velt:4:"), "{first:?}");
+    let mut printed = vec![first];
+    for (main, lib) in [
+        (above(MAIN), LIB.to_string()),
+        (MAIN.to_string(), above(LIB)),
+        (between, above(&above(LIB))),
+        (above(&above(MAIN)), LIB.to_string()),
+    ] {
+        let kept = build(0, &main, &lib, "1");
+        assert_eq!(kept, build(1, &main, &lib, "0"));
+        printed.push(kept);
+    }
+    assert_ne!(printed[0], printed[1]);
+}
