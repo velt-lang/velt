@@ -205,8 +205,7 @@ fn numbers_out_of_range_fit_nothing() {
     use super::format::Header;
     let (bytes, code) = {
         let w = writer(&[version("f", "no", b"code f"), version("g", "no", b"code g")]);
-        let (head, code) = w.encode(&SCOPE).unwrap();
-        (head, code.to_vec())
+        (w.encode(&SCOPE).unwrap(), w.code().to_vec())
     };
     let tmp = tempfile::tempdir().unwrap();
     let cache = cache(tmp.path());
@@ -289,6 +288,80 @@ fn writers_at_the_same_time_lose_nothing() {
     names.sort();
     names.dedup();
     assert_eq!(names.len(), threads * each + each);
+}
+
+/// Threads that read code of one `Kept` at the same time each get theirs.
+#[test]
+fn threads_read_code_of_one_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = cache(tmp.path());
+    let names: Vec<String> = (0..8).map(|n| format!("f{n}")).collect();
+    let codes: Vec<Vec<u8>> = (0..8).map(|n| vec![n; 200_000]).collect();
+    let versions: Vec<_> = (names.iter().zip(&codes))
+        .map(|(name, code)| version(name, "no", code))
+        .collect();
+    keep(&cache, &versions);
+    let kept = cache.versions(&[SCOPE]);
+    std::thread::scope(|s| {
+        for (name, code) in names.iter().zip(&codes) {
+            let kept = &kept;
+            s.spawn(move || {
+                let id = kept.versions(name.as_bytes()).next().unwrap();
+                for n in 0..400 {
+                    assert!(code_of(kept, id).as_ref() == Some(code), "read {n}");
+                }
+            });
+        }
+    });
+}
+
+/// A question that has no answer for one version is asked again for the next.
+#[test]
+fn a_question_without_an_answer_is_asked_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = cache(tmp.path());
+    keep(
+        &cache,
+        &[version("f", "no", b"f"), version("g", "no", b"g")],
+    );
+    let kept = cache.versions(&[SCOPE]);
+    let id = |name: &'static str| kept.versions(name.as_bytes()).next().unwrap();
+    let mut answers = Answers::new(&kept);
+    assert!(!answers.fits(id("f"), 0, |_| None));
+    let ask = |q: &[u8]| Some(if q == b"size of A" { "8" } else { "no" }.into());
+    assert!(answers.fits(id("g"), 0, ask));
+}
+
+/// A merge leaves out a version whose code is damaged, unless another file has it whole.
+#[test]
+fn a_merge_leaves_out_damaged_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = cache(tmp.path());
+    keep(&cache, &[version("f", "no", b"code f")]);
+    let path = version_files(&dir_of(&cache)).remove(0);
+    let mut bytes = std::fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, bytes).unwrap();
+    keep(&cache, &[version("g", "no", b"code g")]);
+    assert!(merge(&dir_of(&cache), &SCOPE, LIMITS));
+    let kept = cache.versions(&[SCOPE]);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(find(&kept, "g", "no").0.unwrap(), b"code g");
+    drop(kept);
+    // Damage it again, last used and so looked at first.
+    let mut w = Writer::new();
+    w.add_used(&version("f", "no", b"code f"), u32::MAX);
+    assert!(cache.keep_versions(&SCOPE, &w));
+    let damaged = (version_files(&dir_of(&cache)).into_iter())
+        .find(|p| std::fs::read(p).unwrap().ends_with(b"code f"));
+    let mut bytes = std::fs::read(damaged.as_ref().unwrap()).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(damaged.unwrap(), bytes).unwrap();
+    keep(&cache, &[version("f", "no", b"code f")]);
+    assert!(merge(&dir_of(&cache), &SCOPE, LIMITS));
+    let kept = cache.versions(&[SCOPE]);
+    assert_eq!(kept.len(), 2);
+    assert_eq!(find(&kept, "f", "no").0.unwrap(), b"code f");
 }
 
 /// The same versions from two builds are one file.

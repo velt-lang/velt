@@ -1,6 +1,8 @@
 //! Writing a file of versions (format.rs).
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::Write;
 use std::path::Path;
 
 use super::format::{self, Counts, Header};
@@ -19,7 +21,11 @@ pub struct Writer {
     functions: HashMap<u32, Vec<Written>>,
     ids: std::collections::HashSet<[u8; 16]>,
     words: Vec<u32>,
+    /// The code of the versions, one after the other; empty where whoever writes the file has it
+    /// (`add_known`).
     code: Vec<u8>,
+    /// The length of all versions' code.
+    code_len: u64,
     uses: Vec<([u8; 16], u32)>,
     /// A number no longer fits: nothing is written.
     full: bool,
@@ -50,9 +56,23 @@ impl Writer {
 
     /// [`Self::add`] of a version last used at `used` (minutes since 1970).
     pub(super) fn add_used(&mut self, version: &Version, used: u32) {
+        let code = (format::short_checksum(version.code), version.code.len());
+        if self.add_known(version, used, code) {
+            self.code.extend_from_slice(version.code);
+        }
+    }
+
+    /// [`Self::add_used`] of a version whose code (its checksum and length) comes when the file is
+    /// written ([`Self::write_into`]), in the order the versions were added. Whether it is new.
+    pub(super) fn add_known(
+        &mut self,
+        version: &Version,
+        used: u32,
+        (sum, len): ([u8; 16], usize),
+    ) -> bool {
         let id = identity(version);
         if !self.ids.insert(id) {
-            return;
+            return false;
         }
         let function = self.text(version.function);
         let first = self.words.len();
@@ -70,21 +90,22 @@ impl Writer {
         self.words.extend_from_slice(&words);
         let written = Written {
             id,
-            sum: format::short_checksum(version.code),
-            code: (self.code.len() as u64, count(version.code.len())),
+            sum,
+            code: (self.code_len, count(len)),
             words: (count(first), count(words.len())),
             used,
         };
-        self.code.extend_from_slice(version.code);
+        self.code_len += len as u64;
         self.functions.entry(function).or_default().push(written);
         self.full |= [
             self.words.len(),
             self.text_bytes.len(),
-            version.code.len(),
+            len,
             self.text_ends.len(),
         ]
         .into_iter()
         .any(|n| n >= u32::MAX as usize);
+        true
     }
 
     /// Note that a version of another file was used at `used` (`Kept::note_uses`).
@@ -112,9 +133,8 @@ impl Writer {
         })
     }
 
-    /// The file's bytes: header and head, then the code. `None` when it is too large for the
-    /// format.
-    pub(super) fn encode(&self, scope: &Key) -> Option<(Vec<u8>, &[u8])> {
+    /// The file's header and head. `None` when it is too large for the format.
+    pub(super) fn encode(&self, scope: &Key) -> Option<Vec<u8>> {
         if self.full {
             return None;
         }
@@ -167,24 +187,45 @@ impl Writer {
         let header = Header {
             scope: scope.0,
             head: len,
-            code: self.code.len() as u64,
+            code: self.code_len,
             counts,
         };
         let mut out = header.encode(&head);
         out.extend_from_slice(&head);
-        Some((out, &self.code))
+        Some(out)
     }
 
-    /// Write the file into the scope's directory `dir`, beside and renamed. Its name is a hash of
-    /// its contents, so builds that made the same write one file. Gives the name; `None` when there
-    /// was nothing to write or it could not be written.
+    /// The versions' code, where [`Self::add`] took it.
+    #[cfg(test)]
+    pub(super) fn code(&self) -> &[u8] {
+        &self.code
+    }
+
+    /// [`Self::write_with`] of the code the versions were added with.
     pub(super) fn write_into(&self, dir: &Path, scope: &Key) -> Option<String> {
+        self.write_with(dir, scope, |f| f.write_all(&self.code))
+    }
+
+    /// Write the file into the scope's directory `dir`, beside and renamed; `code` writes the
+    /// versions' code. Its name is a hash of its head, which has the code's checksums, so builds
+    /// that made the same write one file. Gives the name; `None` when there was nothing to write or
+    /// it could not be written.
+    pub(super) fn write_with(
+        &self,
+        dir: &Path,
+        scope: &Key,
+        code: impl FnOnce(&mut File) -> std::io::Result<()>,
+    ) -> Option<String> {
         if self.is_empty() {
             return None;
         }
-        let (head, code) = self.encode(scope)?;
+        let head = self.encode(scope)?;
         let name = format!("{}.{EXTENSION}", Key::of(&[&head]).hex());
-        files::write_parts_atomically(&dir.join(&name), &[&head, code]).ok()?;
+        files::write_atomically_with(&dir.join(&name), |f| {
+            f.write_all(&head)?;
+            code(f)
+        })
+        .ok()?;
         Some(name)
     }
 }
