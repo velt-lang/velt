@@ -114,17 +114,6 @@ fn is_word_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_' || c == b'$'
 }
 
-/// The word (identifier or keyword) directly before `pos`, whitespace skipped: the `const` of
-/// `<const T>`.
-pub(crate) fn word_before(src: &str, pos: u32) -> Option<&str> {
-    let before = src.get(..pos as usize)?.trim_end();
-    let start = before
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
-        .map_or(0, |i| i + 1);
-    let word = &before[start..];
-    (!word.is_empty()).then_some(word)
-}
-
 /// The characters at or after `pos` that are not whitespace, the first two.
 pub(crate) fn chars_after(src: &str, pos: u32) -> (Option<char>, Option<char>) {
     let rest = src.get(pos as usize..).unwrap_or("").trim_start();

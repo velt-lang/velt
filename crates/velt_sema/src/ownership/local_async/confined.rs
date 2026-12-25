@@ -19,7 +19,7 @@ use crate::ctx::Ctx;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic as I, LocalId, TyId, TyKind,
 };
-use crate::ownership::local_closures::walk::{self, Visit};
+use crate::ownership::local_closures::walk;
 
 use super::body_parts::{mentions, Mentions, Parts};
 use super::changes::Memo;

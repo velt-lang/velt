@@ -80,10 +80,10 @@ fn flagged_in_one_round_when_converted_first() {
     // flag stays.
     let clause = "const f: any = check;\nfunction via(x: number): number throws string {\n  if (x > 9) throw \"big\";\n  return f(x) as number;\n}\nconsole.log(via(1));\n";
     assert_eq!(rounds(clause), (1, true));
-    // A generator held as an `Iterator` can't throw an `any`: checked without the flag, then with
-    // it but for the generator (`throws::any_call_fns`).
+    // A generator held as an `Iterator`, which can't throw an `any`, is put in an iterator that
+    // throws nothing (`throws::any_endings`), where it is given to it: no other round.
     let held = "const f: any = check;\nfunction* g(): Generator<number> {\n  yield f(1) as number;\n}\nconst it: Iterator<number> = g();\nconsole.log(it.next().value);\n";
-    assert_eq!(rounds(held), (3, true));
+    assert_eq!(rounds(held), (1, true));
     // A function installed on the workers is kept by std as an `unknown` that nothing is done
     // with: neither it nor its parameters are held as `any` (#5224).
     let installed = "import { installOnWorkers } from \"velt/task\";\nclass Req {\n  constructor(readonly n: number) {}\n  size(): number {\n    return check(this.n);\n  }\n}\nasync function main() {\n  const inst = installOnWorkers(async (r: Req): Promise<number> => check(r.size()));\n  const f: any = (x: number) => x + 1;\n  try {\n    console.log(f(1), await inst.spawnOn(0, async (g) => {\n      try {\n        return await g(new Req(1));\n      } catch (e) {\n        return 0;\n      }\n    }));\n  } catch (e) {\n    console.log(\"caught\");\n  }\n}\nmain();\n";

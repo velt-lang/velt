@@ -29,7 +29,7 @@
 //! `shared` value, an `Atomic` or a `Mutex` holds (changed in place for every thread); a captured
 //! resource without `clone()` (the call shares it with the callback); a few library methods that
 //! take their receiver mutably only to fill a cache while reading or to keep a cursor that each
-//! copy may keep for itself ([`READERS`]: `Headers.get`, `RegExp.test`, …); a call through a
+//! copy may keep for itself (`readers.rs`: `Headers.get`, `RegExp.test`, …); a call through a
 //! function value (its callee is not known here: a callback stored in a captured object that
 //! assigns what *it* captured is reported by `super::callbacks`); and a parameter the callee
 //! assigns before changing it (`o = o.clone(); o.n++`).
@@ -46,7 +46,9 @@ use crate::hir::{
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::change_messages::{report, text, written_call};
-use super::reach::{constructor, plain, reached_locals, reaches};
+use super::events::{Event, Events};
+use super::reach::{constructor, plain, reached_locals, reaches, sharing};
+use super::readers::reader;
 use super::record::writer;
 use super::targets::{any_apply_skip, Read};
 use super::worker_callbacks::{named_fn, only_stores};
@@ -54,38 +56,6 @@ use super::worker_uses::shared;
 
 /// Bodies deeper than this are not followed.
 const MAX_DEPTH: u32 = 48;
-
-/// Library methods that take their receiver mutably without changing what a program reads of
-/// it: a cache filled while reading (`Headers`, `URLSearchParams`), or a cursor each copy may
-/// keep for itself (`RegExp.lastIndex`, a `TextDecoder`'s pending bytes). `(class, methods)`.
-const READERS: &[(&str, &[&str])] = &[
-    (
-        "Headers",
-        &[
-            "get",
-            "has",
-            "getSetCookie",
-            "forEach",
-            "entries",
-            "keys",
-            "values",
-            "toString",
-        ],
-    ),
-    (
-        "URLSearchParams",
-        &[
-            "get", "getAll", "has", "forEach", "entries", "keys", "values", "toString", "size",
-        ],
-    ),
-    ("URL", &["toString", "toJSON"]),
-    ("RegExp", &["test", "exec", "toString"]),
-    ("TextDecoder", &["decode"]),
-];
-
-/// The words of the compiler's symbols (std/lang/hooks/keys.velt) whose methods change their
-/// receiver: `[recordDelete]`, `[recordSetKeyed]`, `[recordExtend]`, `[proxyDefineProperty]`, ….
-const SYMBOL_WRITERS: &[&str] = &["Delete", "Set", "Extend", "Define", "Put", "MarkNullProto"];
 
 /// Report the changes the recorded crossing callbacks make to what they captured (module
 /// docs). Runs after `infer_modes`.
@@ -223,6 +193,9 @@ pub(super) struct Memo {
     /// checks that report an error do so, conservatively; the answers that change code
     /// generation (`super::record`) don't.
     pub held: bool,
+    /// Only a change that is known counts (`super::spawned`): a part of a type that may be anything
+    /// (`any`, a type parameter) is not taken to hold the root.
+    pub exact: bool,
     /// Of those, the module constants that hold a function.
     pub fns: FxHashMap<LocalId, DefId>,
     /// How many closures the walk is in to see what they return ([`super::reach`]).
@@ -295,11 +268,14 @@ pub(super) fn changes(
                 // argument holds (`users.forEach((u) => …)`), but not by one that only stores it
                 // (`hooks.push((u) => …)`).
                 let runs = !only_stores(cx, &callee);
-                if let (true, Some(&(_, r, _, _))) = (runs, reached.first()) {
-                    for a in &args {
-                        if let E::Closure(k) = a.kind {
-                            passed.entry(k).or_insert(r);
-                        }
+                // What a `shared` value's method hands the closure (`hall.with((h) => …)`) is what
+                // every thread shares: not what the closure itself returns of what it captured.
+                let shares = args.first().is_some_and(|a| sharing(cx, a.ty));
+                for (i, a) in args.iter().enumerate() {
+                    let E::Closure(k) = a.kind else { continue };
+                    let from = reached.iter().find(|x| x.0 != i || !shares);
+                    if let (true, Some(&(_, r, _, _))) = (runs, from) {
+                        passed.entry(k).or_insert(r);
                     }
                 }
                 // A function named there is run with what the promise or the collection holds
@@ -322,8 +298,10 @@ pub(super) fn changes(
                             Some(Def::Fn(kf)) => kf.params.len() - kf.captures.len(),
                             _ => 0,
                         };
-                        let written = (0..n)
-                            .find_map(|i| callee_changes(cx, k, i, (true, r.ty), depth + 1, memo));
+                        let written = (0..n).find_map(|i| {
+                            let direct = param_is_part(cx, k, i, r.ty, memo);
+                            callee_changes(cx, k, i, (direct, r.ty), depth + 1, memo)
+                        });
                         if written.is_some() && !has(out, r.local, span, memo) {
                             // An arrow function by the `const` that holds it.
                             let name = match shared(a).kind {
@@ -416,6 +394,18 @@ pub(super) fn changes(
     }
 }
 
+/// May parameter `i` of `k`, given what a root of type `root` holds, be a part of it
+/// ([`super::reach::is_part`])?
+fn param_is_part(cx: &mut Ctx, k: DefId, i: usize, root: TyId, memo: &mut Memo) -> bool {
+    let ty = match &cx.defs[k.0 as usize] {
+        Some(Def::Fn(f)) => {
+            (f.params.get(f.captures.len() + i)).map(|p| f.body.locals[p.local.0 as usize].ty)
+        }
+        _ => None,
+    };
+    ty.is_none_or(|t| super::reach::is_part(cx, t, root, memo))
+}
+
 /// Is a change of root `l` found already (the one at `span`, when every one is wanted)?
 fn has(out: &[Found], l: LocalId, span: Span, memo: &Memo) -> bool {
     out.iter().any(|x| x.0 == l && (!memo.every || x.1 == span))
@@ -475,7 +465,7 @@ fn call_changes(
                 let Some(targets) = targets.filter(|t| !t.iter().any(|&(g, _)| in_library(cx, g)))
                 else {
                     // Functions not all known here may change it, whatever the mode.
-                    return Some((base.to_string(), via));
+                    return (!memo.exact).then(|| (base.to_string(), via));
                 };
                 return follow(cx, &targets, (i, direct, root_ty), (base, via), depth, memo);
             }
@@ -492,10 +482,14 @@ fn call_changes(
         // receiver may change.
         Callee::Intrinsic(
             Intrinsic::AnySet | Intrinsic::AnySetIndex | Intrinsic::AnyDelete | Intrinsic::AnyCall,
-        ) if i == 0 && direct => Some((base.to_string(), format!("{base}.… = …"))),
+        ) if i == 0 && direct => {
+            // What the method does is not known.
+            let known = !matches!(callee, Callee::Intrinsic(Intrinsic::AnyCall));
+            (known || !memo.exact).then(|| (base.to_string(), format!("{base}.… = …")))
+        }
         // A member call passing its object as `this` (`o[k](x)`, this_fn_call.rs): the function
         // may change it.
-        Callee::Intrinsic(Intrinsic::AnyApplyThis) if i == 1 && direct => {
+        Callee::Intrinsic(Intrinsic::AnyApplyThis) if i == 1 && direct && !memo.exact => {
             Some((base.to_string(), format!("{base}[…](…)")))
         }
         // A call through a function value (`hooks[0](ctx)`, `plugin.server?.setup?.(ctx)`), or
@@ -511,7 +505,7 @@ fn call_changes(
             };
             let lits = memo.lits.clone();
             match super::targets::value_targets(cx, &lits, &want, read, 0) {
-                None => Some((base.to_string(), via)),
+                None => (!memo.exact).then(|| (base.to_string(), via)),
                 Some(t) => follow(cx, &t, (i, direct, root_ty), (base, via), depth, memo),
             }
         }
@@ -523,7 +517,7 @@ fn call_changes(
             let want: Vec<TyId> = args[skip..].iter().map(|a| unconverted(a).ty).collect();
             let lits = memo.lits.clone();
             match super::targets::value_targets(cx, &lits, &want, Read::FromAny, skip) {
-                None => Some((base.to_string(), via)),
+                None => (!memo.exact).then(|| (base.to_string(), via)),
                 Some(t) => follow(cx, &t, (i, direct, root_ty), (base, via), depth, memo),
             }
         }
@@ -570,7 +564,7 @@ fn call_changes(
             // (`c.app.n++` borrows `c` only to read `app`); the captured value itself, when the
             // mode says so.
             let Some(targets) = targets else {
-                return Some((base.to_string(), via));
+                return (!memo.exact || mutable && direct).then(|| (base.to_string(), via));
             };
             follow(
                 cx,
@@ -604,9 +598,16 @@ fn follow(
     depth: u32,
     memo: &mut Memo,
 ) -> Option<(String, String)> {
+    // For a change that is known, every one of them must make one: one that doesn't may be the one
+    // that runs.
+    let every = memo.exact;
+    let mut first = None;
     for &(g, skip) in targets {
         // A literal's function takes no `this`: the receiver is not one of its parameters.
         let Some(k) = i.checked_sub(skip) else {
+            if every {
+                return None;
+            }
             continue;
         };
         // A package's function (a value from its code in a route table) is judged as a direct
@@ -622,8 +623,13 @@ fn follow(
                     p.mode == PassMode::BorrowMut || f.body.locals[p.local.0 as usize].mutable;
                 through || own
             });
-            if changed && direct {
+            if changed && direct && !every {
                 return Some((base.to_string(), via));
+            }
+            if changed && direct {
+                first.get_or_insert((base.to_string(), via.clone()));
+            } else if every {
+                return None;
             }
             continue;
         }
@@ -632,34 +638,15 @@ fn follow(
                 Some((_, rest)) => format!("{base}.{rest}"),
                 None => base.to_string(),
             };
-            return Some((place, via));
+            if !every {
+                return Some((place, via));
+            }
+            first.get_or_insert((place, via.clone()));
+        } else if every {
+            return None;
         }
     }
-    None
-}
-
-/// Is function `d` one of the library's [`READERS`], or a step of a loop over a collection?
-fn reader(cx: &Ctx, d: DefId) -> bool {
-    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-        return false;
-    };
-    // A method named by a symbol of the compiler's (`[mapAdvance]`, how a `for…of` loop steps
-    // through a collection) only reads it, but for the record's and proxy's writers
-    // (`[recordDelete]` of `delete r[k]`, `[recordSet]`, `[proxySet]`, …).
-    if let Some((_, symbol)) = f.name.split_once("Symbol(") {
-        return !SYMBOL_WRITERS.iter().any(|w| symbol.contains(w));
-    }
-    if f.name.contains('\u{FFFF}') {
-        return true;
-    }
-    let name = f.name.rsplit("::").next().unwrap_or(&f.name);
-    let Some((class, method)) = name.rsplit_once('.') else {
-        return false;
-    };
-    let class = class.split('<').next().unwrap_or(class);
-    READERS
-        .iter()
-        .any(|(c, ms)| *c == class && ms.contains(&method))
+    first
 }
 
 /// Does the function `d` change what its parameter `i` (`this` first) reaches, given an argument
@@ -736,39 +723,6 @@ fn reassigns(f: &FnDef, l: LocalId) -> bool {
 
 pub(super) fn in_library(cx: &Ctx, d: DefId) -> bool {
     cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_library)
-}
-
-/// What happens in a body, in the order it is written.
-enum Event {
-    /// A place assigned (not a whole local).
-    Write(Expr, Span),
-    /// A call, with its arguments (`this` first for a method).
-    Call(Callee, Vec<Expr>, Span),
-    /// `new C(args)`: its constructor runs with `args` after its `this`.
-    New(DefId, Vec<Expr>, Span),
-    /// A closure made here.
-    Closure(DefId),
-}
-
-struct Events<'a>(&'a mut Vec<Event>);
-
-impl Visit for Events<'_> {
-    fn expr(&mut self, e: &Expr) {
-        match &e.kind {
-            E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
-                if !matches!(place.kind, E::Local(..)) {
-                    self.0.push(Event::Write((**place).clone(), e.span));
-                }
-            }
-            E::Call { callee, args } => {
-                self.0
-                    .push(Event::Call(callee.clone(), args.clone(), e.span));
-            }
-            E::Closure(k) => self.0.push(Event::Closure(*k)),
-            E::New { def, args, .. } => self.0.push(Event::New(*def, args.clone(), e.span)),
-            _ => {}
-        }
-    }
 }
 
 /// The use mode of place `e`'s outermost node.

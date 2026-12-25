@@ -14,15 +14,20 @@ async function main() {
   };
   const box = new Box();
   box.n = 3;
-  const alias = box;
-  const tasks: Promise<i64>[] = [];
+  // Kept as `any`: a task's change to a value read afterwards is an error (#2014).
+  const kept: any[] = [box], alias: any[] = [box];
+  const many: Box[] = [];
   for (let i = 0; i < 50; i++) {
-    tasks.push(spawn(f(box)));
+    many.push(box);
+  }
+  const tasks: Promise<i64>[] = [];
+  for (const b of many) {
+    tasks.push(spawn(f(b)));
   }
   let sum = 0;
   for (const r of await Promise.all(tasks)) {
     sum += r;
   }
-  console.log(sum, box.n, alias.n);
-  console.log(await f(box), box.n, alias.n);
+  console.log(sum, kept[0].n, alias[0].n);
+  console.log(await f(kept[0] as Box), kept[0].n, alias[0].n);
 }

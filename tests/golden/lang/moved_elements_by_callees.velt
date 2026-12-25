@@ -1,0 +1,226 @@
+// check: no leaks
+// Which functions a tested element is handed to may put another at its index: by a method, one
+// it calls, a function it is given, a callback, a table, a default value, a later value of the
+// name. After those the copy is the element that is there; after the others it is the one tested.
+type Q = (string | null)[];
+
+class Tokens {
+  items: Q;
+  n = 0;
+  constructor(q: Q) {
+    this.items = q;
+  }
+  peek(): number {
+    this.n++;
+    return this.items.length;
+  }
+  advance(): void {
+    this.items.shift();
+  }
+  indirect(): void {
+    this.advance();
+  }
+  get first(): number {
+    return this.items.length;
+  }
+}
+
+function reads(q: Q): number {
+  return q.map((x) => (x === null ? 0 : x.length)).reduce((a, b) => a + b, 0);
+}
+
+function byArg(q: Q, f: (q: Q) => void): void {
+  f(q);
+}
+
+function viaParam(q: Q): void {
+  [1].forEach((x) => {
+    q.shift();
+  });
+}
+
+const mover = (q: Q) => {
+  q.shift();
+};
+let swapLater = (q: Q): void => {
+  void q.length;
+};
+const table = {
+  run: (q: Q): void => {
+    q.reverse();
+  },
+};
+
+function deep(q: Q): number {
+  return deeper(q);
+}
+
+function deeper(q: Q): number {
+  if (q.length > 50) {
+    return deep(q);
+  }
+  mover(q);
+  return 1;
+}
+
+function named(q: Q): void {
+  [q].forEach(mover);
+}
+
+function dflt(q: Q, n: number = q.splice(0, 1).length): void {
+  void n;
+}
+
+function show(k: string, f: () => unknown): void {
+  try {
+    console.log(k, f());
+  } catch (e) {
+    console.log(k, "threw");
+  }
+}
+
+const mk = (): Q => ["a string that is long enough", null, "c"];
+
+function tryReads(): unknown {
+  const q = mk();
+  if (q[0] === null) {
+    return "x";
+  }
+  reads(q);
+  const v = q[0];
+  return [v, v.length];
+}
+
+show("reads", tryReads);
+
+function tryPeek(): unknown {
+  const t = new Tokens(mk());
+  if (t.items[0] === null) {
+    return "x";
+  }
+  t.peek();
+  const v = t.items[0];
+  return [v, v.length, t.n];
+}
+
+show("peek", tryPeek);
+
+function tryAdvance(): unknown {
+  const t = new Tokens(mk());
+  if (t.items[0] === null) {
+    return "x";
+  }
+  t.advance();
+  const v = t.items[0];
+  console.log({ v }, [v, "z"]);
+  return 1;
+}
+
+show("advance", tryAdvance);
+
+function tryIndirect(): unknown {
+  const t = new Tokens(mk());
+  if (t.items[0] === null) {
+    return "x";
+  }
+  t.indirect();
+  const v = t.items[0];
+  console.log({ v }, [v, "z"]);
+  return 1;
+}
+
+show("indirect", tryIndirect);
+
+function tryByArg(): unknown {
+  const q = mk();
+  if (q[0] === null) {
+    return "x";
+  }
+  byArg(q, mover);
+  const v = q[0];
+  console.log({ v }, [v, "z"]);
+  return 1;
+}
+
+show("byArg", tryByArg);
+
+function tryViaParam(): unknown {
+  const q = mk();
+  if (q[0] === null) {
+    return "x";
+  }
+  viaParam(q);
+  const v = q[0];
+  console.log({ v }, [v, "z"]);
+  return 1;
+}
+
+show("viaParam", tryViaParam);
+
+function tryDeep(): unknown {
+  const q = mk();
+  if (q[0] === null) {
+    return "x";
+  }
+  deep(q);
+  const v = q[0];
+  console.log({ v }, [v, "z"]);
+  return 1;
+}
+
+show("deep", tryDeep);
+
+function tryNamed(): unknown {
+  const q = mk();
+  if (q[0] === null) {
+    return "x";
+  }
+  named(q);
+  const v = q[0];
+  console.log({ v }, [v, "z"]);
+  return 1;
+}
+
+show("named", tryNamed);
+
+function tryDflt(): unknown {
+  const q = mk();
+  if (q[0] === null) {
+    return "x";
+  }
+  dflt(q);
+  const v = q[0];
+  console.log({ v }, [v, "z"]);
+  return 1;
+}
+
+show("dflt", tryDflt);
+
+function tryTable(): unknown {
+  const q: Q = ["a string that is long enough", null];
+  if (q[0] === null) {
+    return "x";
+  }
+  table.run(q);
+  const v = q[0];
+  console.log({ v }, [v, "z"]);
+  return 1;
+}
+
+show("table", tryTable);
+swapLater = (q) => {
+  q[0] = null;
+};
+
+function tryLater(): unknown {
+  const q = mk();
+  if (q[0] === null) {
+    return "x";
+  }
+  swapLater(q);
+  const v = q[0];
+  console.log({ v }, [v, "z"]);
+  return 1;
+}
+
+show("later", tryLater);

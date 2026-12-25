@@ -21,13 +21,16 @@ use crate::hir::{Def, DefId, TyId, TyKind};
 
 use super::changes::Memo;
 use super::holds::{captured, dynamic};
-use super::reach::{held_types, plain};
+use super::reach::{held_types, is_part, plain};
 use super::types;
 use super::values;
 
 /// Is a callback's parameter of type `param` handed what a value of type `root` holds: `Some(true)`,
 /// it may be such a value itself, `Some(false)`, a new one that may hold one; `None`: neither.
 pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> Option<bool> {
+    if memo.exact {
+        return Some(is_part(cx, param, root, memo));
+    }
     let Some(from) = data(cx, root, true, memo) else {
         return Some(true);
     };

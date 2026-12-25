@@ -81,6 +81,7 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
             };
             for &x in locals {
                 let t = f.body.locals[x.0 as usize].ty;
+                let direct = direct && (matches!(bind, Bind::Whole) || is_part(cx, t, r.ty, memo));
                 let known = taint.get(&x).map(|v| v.1);
                 // A local both bound to a new value and to a reached one is reached.
                 if known.is_none_or(|d| !d && direct) && !plain(cx, t) {
@@ -254,7 +255,7 @@ impl Visit for Binds<'_, '_> {
 }
 
 /// The locals pattern `p` binds.
-fn bindings(p: &Pat) -> Vec<LocalId> {
+pub(super) fn bindings(p: &Pat) -> Vec<LocalId> {
     fn go(p: &Pat, out: &mut Vec<LocalId>) {
         match &p.kind {
             PatKind::Binding(l, _) => out.push(*l),
@@ -308,6 +309,11 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
         E::Local(l, _) => taint.get(l).copied(),
         E::Closure(k) => returned_by(cx, *k, taint, memo),
         E::Lit(_) | E::Global(_) | E::FnRef(..) => None,
+        // A task's result is its own, or a copy.
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Spawn | Intrinsic::SpawnHandled),
+            ..
+        } if memo.exact => None,
         E::Block(b) => b.value.as_deref().and_then(|v| reaches(cx, v, taint, memo)),
         // A conversion keeps the value: a new value converted to an `any` or an interface
         // (`f(ctx)` through `any`) is still the request's own.
@@ -370,7 +376,20 @@ fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Ro
                 }
             });
             let (r, _) = found?;
-            Some((r, !fresh(cx, e, memo)))
+            if memo.exact && !can_hold(cx, e.ty, r.ty, memo) && !is_part(cx, e.ty, r.ty, memo) {
+                return None;
+            }
+            let new = fresh(cx, e, memo);
+            // A copy of numbers or strings holds nothing of the array it was made of.
+            let elem = match *cx.ty.kind(e.ty) {
+                TyKind::Array(x) => Some(x),
+                _ => None,
+            };
+            let flat = elem.is_some_and(|x| plain(cx, x));
+            if memo.exact && new && flat {
+                return None;
+            }
+            Some((r, !new && is_part(cx, e.ty, r.ty, memo)))
         }
     }
 }
@@ -543,6 +562,9 @@ pub(super) fn constructor(cx: &Ctx, d: DefId) -> Option<DefId> {
 /// (`Some(true)`), or a value that only holds such a one (`Some(false)`)? By the types
 /// (`super::passed`) in the checks that know the program's closures and conversions.
 fn part_holds(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> Option<bool> {
+    if memo.exact {
+        return can_hold(cx, part, root, memo).then(|| is_part(cx, part, root, memo));
+    }
     match memo.fed.is_some() {
         true => super::passed::handed(cx, root, part, memo),
         false => can_hold(cx, part, root, memo).then_some(true),
@@ -553,15 +575,31 @@ fn part_holds(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> Option<b
 /// something it holds? A type parameter or an `any` may hold anything.
 pub(super) fn can_hold(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> bool {
     let from_part = held_types(cx, part, memo);
-    if from_part.iter().any(|&t| open(cx, t)) {
+    if !memo.exact && from_part.iter().any(|&t| open(cx, t)) {
         return true;
     }
     let from_root = held_types(cx, root, memo);
-    if from_root.iter().any(|&t| open(cx, t)) {
+    if !memo.exact && from_root.iter().any(|&t| open(cx, t)) {
         return true;
     }
     let mut both = from_part.intersection(&from_root);
-    both.any(|&t| !plain(cx, t))
+    both.any(|&t| !plain(cx, t) && !open(cx, t))
+}
+
+/// May a value of type `t` be the root, of type `root`, or a part of it, and not only hold one?
+/// Always but for a check that asks for what is known (`Memo::exact`): then where the root holds
+/// values of that type, or is an `any`.
+pub(super) fn is_part(cx: &mut Ctx, t: TyId, root: TyId, memo: &mut Memo) -> bool {
+    if !memo.exact {
+        return true;
+    }
+    let t = cx.ty.promise_payload(t).unwrap_or(t);
+    let t = cx.ty.opt_payload(t).unwrap_or(t);
+    if plain(cx, t) {
+        return false;
+    }
+    let held = held_types(cx, root, memo);
+    held.contains(&t) || cx.ty.opt_payload(root) == Some(t) || cx.dynamic(root).is_some()
 }
 
 /// May a value of `t` be of any type (a type parameter, `any`, `unknown`, `object`)?
@@ -578,7 +616,8 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> FxHashSet<Ty
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut work = vec![t];
     while let Some(x) = work.pop() {
-        if !seen.insert(x) {
+        // What a `shared` value, a channel or a resource holds is no part of a copy.
+        if !seen.insert(x) || x != t && sharing(cx, x) {
             continue;
         }
         match cx.ty.kind(x).clone() {
@@ -603,6 +642,10 @@ pub(super) fn plain(cx: &mut Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
         TyKind::Param(_) => false,
         TyKind::Str => true,
+        TyKind::Option(inner, _) => {
+            let inner = *inner;
+            plain(cx, inner)
+        }
         _ => cx.is_copy(t),
     }
 }
@@ -612,9 +655,12 @@ pub(super) fn plain(cx: &mut Ctx, t: TyId) -> bool {
 /// what they handle), or shared with each call (a resource without `clone()`)?
 pub(super) fn sharing(cx: &mut Ctx, t: TyId) -> bool {
     let handle = match cx.ty.kind(t) {
-        TyKind::Adt(d, _) | TyKind::Dyn(d, _) => cx
-            .adt(*d)
-            .is_some_and(|a| a.kind == AdtKind::Struct && cx.scopes[a.module].is_library),
+        TyKind::Adt(d, _) | TyKind::Dyn(d, _) => cx.adt(*d).is_some_and(|a| {
+            // An `AbortSignal` is a class around a `shared` cell.
+            let shares = |t: TyId| matches!(cx.ty.kind(t), TyKind::Shared(_));
+            cx.scopes[a.module].is_library
+                && (a.kind == AdtKind::Struct || a.fields.iter().any(|f| shares(f.ty)))
+        }),
         TyKind::Option(inner, _) => {
             let inner = *inner;
             return sharing(cx, inner);

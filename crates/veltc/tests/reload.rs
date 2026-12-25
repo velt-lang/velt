@@ -380,6 +380,7 @@ reload_goldens! {
     struct_field
     type_changes
     view_shapes
+    views_beside_literals
 }
 
 /// The names of the cases in tests/reload, sorted.
