@@ -21,19 +21,23 @@ in each side's own tree, against that side's packages.
 - wall time: best of --runs, the two builds interleaved, nothing else running.
 - memory: the largest resident set of those runs.
 
-A program that runs longer than PROBE seconds natively is not counted. Each finished program is a
-line of WORK/rows.jsonl, and a rerun goes on after them. WORK/results.md has the rows more than 3%
-worse, worst first, then all of them.
+Start it inside the repository. A run that was stopped goes on where it was (WORK/counted.jsonl,
+WORK/rows.jsonl), unless one of the two builds is another one now (WORK/of.json): then it starts over.
+WORK/results.md has the programs first that the tree fails to build, run or count (one that runs
+longer than PROBE seconds natively is one of them), then the rows more than 3% worse, worst first,
+then all of them. The exit status is 1 when the tree failed any.
 """
 
 import argparse
 import concurrent.futures
 import glob
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 
 import run_vs_ref as rvr
 
@@ -121,32 +125,35 @@ def build(side, src, exe, timeout=900):
 
 
 def build_both(sides, name, exes):
-    """(source, {side: exe}) or (None, why)."""
+    """(source, {side: exe}), or (None, (why, whether the tree is what fails))."""
     flat = name.replace("/", "_")
     have = [o for o in ("base", "head")
             if os.path.exists(os.path.join(sides[o]["tree"], "bench", name + ".velt"))]
     pkg = any(packaged(sides[o]["tree"], name) for o in have)
     if pkg and len(have) < 2:
-        return None, f"in a package that only {have[0]} has"
+        return None, (f"in a package that only {have[0]} has", have[0] == "base")
     texts = [open(os.path.join(sides[o]["tree"], "bench", name + ".velt"), "rb").read()
              for o in have]
     same = len(texts) == 2 and texts[0] == texts[1]
-    why = []
+    why, tree_fails = [], False
     for origin in (["own"] if pkg else have):
-        built = {}
+        built, failed = {}, []
         for side, s in sides.items():
             tree = s["tree"] if pkg else sides[origin]["tree"]
             exe = os.path.join(exes, f"{flat}.{side}")
             err = build(s, os.path.join(tree, "bench", name + ".velt"), exe)
             if err:
                 why.append(f"{origin} source, {side}: {err}")
-                break
+                failed.append(side)
+                continue
             built[side] = exe
         if len(built) == 2:
             return ("same" if same else origin), built
+        # Its own program, or one the release builds.
+        tree_fails |= "head" in failed and (same or origin != "base" or "base" in built)
         if same:
             break
-    return None, "; ".join(why)
+    return None, ("; ".join(why), tree_fails)
 
 
 def command(row, side):
@@ -192,8 +199,14 @@ def pct(a, b):
     return None if not a or b is None else 100.0 * (b - a) / a
 
 
+def failures(rows):
+    """The programs the tree fails to build, run or count."""
+    return [r for r in rows if not r.get("instr") and r.get("tree_fails")]
+
+
 def report(rows, title, runs):
     done = [r for r in rows if r.get("instr")]
+    failed = failures(rows)
     for r in done:
         r["d"] = pct(r["instr"]["base"], r["instr"]["head"])
         r["dw"] = pct(r["ms"]["base"], r["ms"]["head"])
@@ -204,8 +217,8 @@ def report(rows, title, runs):
         return (f"| {r['name']} | {r['source']} | {i['base'] / 1e6:,.1f} | {i['head'] / 1e6:,.1f} "
                 f"| {r['d']:+.1f}% | {w['base']:.1f} | {w['head']:.1f} | {r['dw']:+.1f}% | "
                 f"{k['base'] / 1024:.1f} | {k['head'] / 1024:.1f} | {r['dm']:+.1f}% |")
-    head = ["| bench | source | 0.6.0 instr (M) | main instr (M) | instr | 0.6.0 ms | main ms | "
-            "time | 0.6.0 MB | main MB | memory |", "|---|---|---:|---:|---:|---:|---:|---:|---:"
+    head = ["| bench | source | release instr (M) | tree instr (M) | instr | release ms | tree ms | "
+            "time | release MB | tree MB | memory |", "|---|---|---:|---:|---:|---:|---:|---:|---:"
             "|---:|---:|"]
     big = [r for r in done if r["instr"]["base"] >= SMALL]
     small = [r for r in done if r["instr"]["base"] < SMALL]
@@ -213,7 +226,11 @@ def report(rows, title, runs):
     better = [r for r in big if r["d"] < -LIMIT]
     out = [title, "", f"{len(big)} programs: {len(better)} run more than {LIMIT:g}% fewer "
            f"instructions, {len(big) - len(better) - len(worse)} are within it, {len(worse)} run "
-           f"more. Time: best of {runs}, interleaved.", "", "## Worse", ""] + head
+           f"more. Time: best of {runs}, interleaved."]
+    if failed:
+        out += ["", f"**The tree fails to build, run or count {len(failed)} of the programs.**",
+                "", "## Failed in the tree", ""] + [f"- {r['name']}: {r['note']}" for r in failed]
+    out += ["", "## Worse", ""] + head
     out += [line(r) for r in worse]
     out += ["", f"## Slower by more than {LIMIT:g}% in time only", ""] + head
     out += [line(r) for r in sorted(big, key=lambda r: -r["dw"])
@@ -223,9 +240,47 @@ def report(rows, title, runs):
     out += ["", f"## Under {SMALL / 1e6:g} M instructions (start and exit)", ""] + head
     out += [line(r) for r in sorted(small, key=lambda r: -r["d"])]
     out += ["", "## All", ""] + head + [line(r) for r in sorted(big, key=lambda r: r["name"])]
-    out += ["", "## Not compared", ""] + [f"- {r['name']}: {r['note']}" for r in rows
-                                         if not r.get("instr")]
+    out += ["", "## Only the release fails (a newer program, mostly)", ""]
+    out += [f"- {r['name']}: {r['note']}" for r in rows
+            if not r.get("instr") and not r.get("tree_fails") and not r.get("skipped")]
+    out += ["", "## Left out", ""] + [f"- {r['name']}: {r['note']}" for r in rows
+                                      if r.get("skipped")]
     return "\n".join(out) + "\n"
+
+
+def digest(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def same_builds(work, of):
+    """WORK's rows are of the two builds `of` names (WORK/of.json); of others they are put aside."""
+    path = os.path.join(work, "of.json")
+    was = json.load(open(path)) if os.path.exists(path) else None
+    if was != of:
+        for name in ("rows.jsonl", "counted.jsonl"):
+            old = os.path.join(work, name)
+            if os.path.exists(old):
+                rvr.log(f"{name} is of other builds: kept as {name}.old, starting over")
+                os.replace(old, old + ".old")
+        with open(path, "w") as f:
+            json.dump(of, f, indent=1)
+
+
+def read_rows(path):
+    """The rows of a file of JSON lines; the last one may be cut short by a stop."""
+    rows = []
+    for line in open(path) if os.path.exists(path) else []:
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            rvr.log(f"{path}: a line cut short is left out")
+    return rows
+
+
+def add_row(path, row):
+    with open(path, "a") as f:
+        f.write(json.dumps(row) + "\n")
 
 
 def setup(args, work):
@@ -244,8 +299,11 @@ def setup(args, work):
         os.makedirs(s["home"], exist_ok=True)
     head_sha = subprocess.run(["git", "-C", head, "rev-parse", "HEAD"], capture_output=True,
                               text=True).stdout.strip()
-    title = (f"The released {args.ref} ({sha[:10]}) against main ({head_sha[:10]}), {banner} on "
-             "both sides (bench/all_vs_release.py).")
+    same_builds(work, {"release": sha, "tree": head_sha, **{
+        f"{side} {os.path.basename(p)}": digest(p) for side, s in sides.items()
+        for p in [s["velt"]] + glob.glob(os.path.join(os.path.dirname(s["velt"]), "lib*.a"))}})
+    title = (f"The released {args.ref} ({sha[:10]}) against the tree ({head_sha[:10]}), {banner} "
+             "on both sides (bench/all_vs_release.py).")
     return sides, title
 
 
@@ -266,7 +324,7 @@ def main():
     base, head = sides["base"]["tree"], sides["head"]["tree"]
 
     log = os.path.join(work, "rows.jsonl")
-    rows = [json.loads(l) for l in open(log)] if os.path.exists(log) else []
+    rows = read_rows(log)
     if not args.report:
         inputs = os.path.join(work, "stdport-inputs")
         fasta = {}
@@ -291,24 +349,35 @@ def main():
                  and (not args.only or any(s in n for s in args.only))]
         rvr.log(f"{len(names)} programs. {title}")
 
+        # What a run that was stopped had counted already.
+        counted, lock = os.path.join(work, "counted.jsonl"), threading.Lock()
+        before = {r["name"]: r for r in read_rows(counted)}
+
         def prepare(name):
+            if name in before:
+                return before[name]
             row = dict(name=name, args=lookup(ARGS, name) or [], note="")
             row["stdin"] = fasta.get(lookup(STDIN, name))
             why = lookup(SKIP, name)
             if why and name != "websocket/velt/loopback":
-                return dict(row, note=why)
+                return dict(row, note=why, skipped=True)
             source, built = build_both(sides, name, exes)
             if source is None:
-                return dict(row, note=built)
+                return dict(row, note=built[0], tree_fails=built[1])
             row.update(source=source, exe=built)
+            stopped = {}
             for side in sides:
-                st, wall, _, err = run(command(row, side), env, PROBE, base, row["stdin"])
+                st, _, _, err = run(command(row, side), env, PROBE, base, row["stdin"])
                 if st != 0:
                     how = f"ran over {PROBE} s" if st is None else f"exit status {st}"
                     last = (err.strip().splitlines() or [""])[0][:120]
-                    return dict(row, note=f"{side} {how}: {last}")
+                    stopped[side] = f"{side} {how}: {last}"
+            if stopped:
+                return dict(row, note="; ".join(stopped.values()), tree_fails="head" in stopped)
             row["counted"] = {side: count(row, side, env, work, base) for side in sides}
             rvr.log(f"{name}: {row['counted']}")
+            with lock:
+                add_row(counted, row)
             return row
 
         # Counted several at a time first; timed one at a time once nothing else runs.
@@ -325,17 +394,24 @@ def main():
                         if got:
                             row["ms"][side] = min(row["ms"][side], got[0])
                             row["kb"][side] = max(row["kb"][side], got[1])
-                row["instr"] = row.pop("counted")
+                silent = [s for s in sides if not row["kb"][s]]
+                if silent:
+                    row["note"] = f"{' and '.join(silent)} failed in every timed run"
+                    row["tree_fails"] = "head" in silent
+                    row.pop("counted")
+                else:
+                    row["instr"] = row.pop("counted")
             elif row.get("counted"):
+                row["tree_fails"] = not row["counted"]["head"]
                 row["note"] = f"cachegrind failed: {row.pop('counted')}"
             rows.append(row)
-            with open(log, "a") as f:
-                f.write(json.dumps(row) + "\n")
+            add_row(log, row)
     text = report(rows, title, args.runs)
     with open(os.path.join(work, "results.md"), "w") as f:
         f.write(text)
     print(text)
+    return 1 if failures(rows) else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

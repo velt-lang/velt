@@ -18,6 +18,7 @@ Writes WORK/servers.md. Needs valgrind and python3. Only stops what it starts.
 """
 
 import argparse
+import contextlib
 import glob
 import os
 import re
@@ -155,6 +156,16 @@ def start(exe, wrap=(), err=subprocess.DEVNULL):
     raise SystemExit(f"{exe} did not listen")
 
 
+@contextlib.contextmanager
+def serving(exe, wrap=(), err=subprocess.DEVNULL):
+    """A server and its port, stopped at the end, also when the client's side fails."""
+    p, port = start(exe, wrap, err)
+    try:
+        yield p, port
+    finally:
+        stop(p)
+
+
 def stop(p):
     os.killpg(p.pid, signal.SIGTERM)
     try:
@@ -166,10 +177,9 @@ def stop(p):
 
 def instructions(exe, kind, arg, n, log):
     with open(log, "wb") as err:
-        p, port = start(exe, ("valgrind", "--vgdb=no", "--tool=cachegrind", "--cache-sim=no",
-                              f"--cachegrind-out-file={log}.cg"), err)
-        drive(port, kind, arg, n)
-        stop(p)
+        with serving(exe, ("valgrind", "--vgdb=no", "--tool=cachegrind", "--cache-sim=no",
+                           f"--cachegrind-out-file={log}.cg"), err) as (_, port):
+            drive(port, kind, arg, n)
     return int(re.search(r"I\s+refs:\s+([\d,]+)", open(log).read()).group(1).replace(",", ""))
 
 
@@ -186,33 +196,31 @@ def rss_kb(pid):
 
 def cpu_us(exe, kind, arg, n):
     """(processor µs per request, resident KB idle, resident KB after them)."""
-    p, port = start(exe)
-    drive(port, kind, arg, 200)
-    idle, a = rss_kb(p.pid), ran_ns(p.pid)
-    drive(port, kind, arg, n)
-    b, after = ran_ns(p.pid), rss_kb(p.pid)
-    stop(p)
+    with serving(exe) as (p, port):
+        drive(port, kind, arg, 200)
+        idle, a = rss_kb(p.pid), ran_ns(p.pid)
+        drive(port, kind, arg, n)
+        b, after = ran_ns(p.pid), rss_kb(p.pid)
     return (b - a) / n / 1000, idle, after
 
 
 def held_kb(exe, ws, n):
     """Resident KB for each of `n` connections held open and quiet."""
-    p, port = start(exe)
     get = b"GET /plaintext HTTP/1.1\r\nHost: x\r\n\r\n"
-    Conn(port).request(get)
-    before, conns = rss_kb(p.pid), []
-    for _ in range(n):
-        c = Conn(port)
-        if ws:
-            c.upgrade("/echo")
-            c.s.sendall(text_frame(b"hello"))
-            c.frame()
-        else:
-            c.request(get)
-        conns.append(c)
-    time.sleep(5)
-    after = rss_kb(p.pid)
-    stop(p)
+    with serving(exe) as (p, port):
+        Conn(port).request(get)
+        before, conns = rss_kb(p.pid), []
+        for _ in range(n):
+            c = Conn(port)
+            if ws:
+                c.upgrade("/echo")
+                c.s.sendall(text_frame(b"hello"))
+                c.frame()
+            else:
+                c.request(get)
+            conns.append(c)
+        time.sleep(5)
+        after = rss_kb(p.pid)
     return (after - before) / n
 
 
@@ -243,8 +251,9 @@ def main():
     ap.add_argument("--runs", type=int, default=7)
     ap.add_argument("--only", nargs="*", default=[])
     args = ap.parse_args()
-    resource.setrlimit(resource.RLIMIT_NOFILE, (20000, resource.getrlimit(
-        resource.RLIMIT_NOFILE)[1]))
+    most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    want = 20000 if most == resource.RLIM_INFINITY else min(20000, most)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (want, most))
     work = os.path.abspath(args.work)
     os.makedirs(os.path.join(work, "exe"), exist_ok=True)
     sides, title = avr.setup(args, work)
@@ -257,8 +266,8 @@ def main():
     def ch(a, b):
         return f"{100 * (b - a) / a:+.1f}%"
     out = [title.replace("all_vs", "server_vs"), "",
-           "| row | 0.6.0 instr | main instr | | 0.6.0 µs | main µs | | 0.6.0 KB after | "
-           "main KB after | |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+           "| row | release instr | tree instr | | release µs | tree µs | | release KB after | "
+           "tree KB after | |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for server, kind, arg, name in HTTP + WS:
         if args.only and not any(o in name for o in args.only):
             continue
@@ -280,7 +289,7 @@ def main():
                    f"{ch(c['base'], c['head'])} | {m['base']:,.0f} | {m['head']:,.0f} | "
                    f"{ch(m['base'], m['head'])} |")
         rvr.log(out[-1])
-    out += ["", "| held open and quiet | 0.6.0 KB each | main KB each | |", "|---|---:|---:|---:|"]
+    out += ["", "| held open and quiet | release KB each | tree KB each | |", "|---|---:|---:|---:|"]
     for ws, name in ((False, "http"), (True, "websocket")):
         if args.only and not any(o in name for o in args.only):
             continue
