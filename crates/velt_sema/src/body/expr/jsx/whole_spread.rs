@@ -40,7 +40,7 @@ impl FnCx<'_, '_> {
             let none = self.finish_struct(d, vec![], vec![], None, span);
             whole = self.spread_if(there, whole, none, span);
         }
-        let whole = self.temp("<spread>", whole, lets);
+        let whole = self.temp(crate::spread_sources::WHOLE, whole, lets);
         for name in std::iter::once(KEY).chain(taken.iter().map(String::as_str)) {
             if !record && !named.iter().any(|n| n == name) {
                 continue;
