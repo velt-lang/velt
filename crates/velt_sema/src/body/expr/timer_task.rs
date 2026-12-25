@@ -9,13 +9,13 @@
 //! wrapped the same way ([`FnCx::task_value`]): `async () => f()`, which waits for the promise
 //! `f` may give.
 
+use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_syntax::ast;
 
 use super::args::as_arrow;
 use super::callback::{Callee, Wrap};
 use super::callback_wrap::{Arg, Plan, Shape};
 use crate::body::FnCx;
-use crate::ctx::Item;
 use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
 /// Is `t` written `void`?
@@ -67,12 +67,13 @@ impl FnCx<'_, '_> {
     }
 
     /// The `any` `value`, an error where it is no function: the timer is not made then, as in
-    /// Node (std/prelude/timer_callback.velt).
+    /// Node (std/lang/hooks/timer_callback.velt, demanded here).
     fn checked_callback(&mut self, value: hir::Expr) -> hir::Expr {
-        let Some(Item::Def(d)) = self.cx.prelude.get("timerCallback").cloned() else {
-            panic!("ICE: the prelude has no `timerCallback`");
-        };
         let span = value.span;
+        let hook = &HOOKS[hook_index::timer_callback];
+        let Some(d) = self.cx.hook_fn(hook, span) else {
+            return value;
+        };
         let mut report = |s: &mut Self, _: &str, expected: TyId, found: &hir::Expr| {
             s.report_mismatch(expected, found);
         };

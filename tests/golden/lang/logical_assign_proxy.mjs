@@ -40,6 +40,17 @@ function loop(x) {
     out.push(String(x.next.name));
     return out.join();
 }
+function cleared(x) {
+    x.next = new N(1);
+    x.next.key ??= "set";
+    const same = x.next;
+    same.key = null;
+    const key = x.next.key;
+    return JSON.stringify({
+        key,
+        again: x.next.key
+    });
+}
 function getter(x) {
     x.fresh.key ??= 5;
     const key = x.fresh.key;
@@ -59,6 +70,7 @@ const root = new N(1);
 console.log(chain(root), chain(root));
 console.log(names(new N(1)));
 console.log(loop(new N(1)));
+console.log(cleared(new N(1)));
 console.log(getter(new N(1)));
 const seen = watched(new N(1));
 console.log(chain(seen));
