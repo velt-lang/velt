@@ -571,7 +571,8 @@ export const USERS = BASE + \"/users\";
 export const SIZES: readonly number[] = [1, 2, 3];
 export const NAMES = [\"a\", \"b\"];
 export const CARD = { gap: GAP, wide: WIDE };
-export class Theme { static readonly pad = GAP + 1; }
+export class Theme { static readonly pad = GAP + 1; static readonly name = \"dark\"; }
+export interface Named { name: string }
 export let count = 3;
 export function near(n: number): number { return n + GAP; }
 ";
@@ -581,7 +582,7 @@ function show(): string {
   return `${G / 4} ${RATE} ${WIDE} ${ON ? \"on\" : \"off\"} ${BASE}/x ${USERS} ${CARD.gap} ${CARD.wide}`;
 }
 function rest(): string {
-  return [near(1), SIZES[1], SIZES.length, NAMES.join(), Theme.pad, count, kind(19), sum()].join(\" \");
+  return [near(1), SIZES[1], SIZES.length, NAMES.join(), Theme.pad, Theme.name, count, kind(19), sum()].join(\" \");
 }
 function main() { console.log(show(), rest()); }
 ";
@@ -607,6 +608,7 @@ export function sum(): number { let s = 0; for (const n of lib.SIZES) s += n; re
         ("[1, 2, 3]", "[1, 20, 3, 4]"),
         ("[\"a\", \"b\"]", "[\"a\", \"bcd\", \"\"]"),
         ("GAP + 1", "GAP + 100"),
+        ("\"dark\"", "\"light\""),
         ("count = 3", "count = 4"),
         ("GAP = 19", "GAP = -7"),
         ("GAP = -7", "GAP = 18"),
