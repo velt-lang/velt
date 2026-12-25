@@ -31,6 +31,7 @@
 //! | ManyCheck | `(p: ptr)`                         | panic if `*p` holds a function value that cannot be called from several threads, and in the strict walk what a call's copy would break (many.rs) |
 //! | Trace     | `(obj: ptr, visit: ptr, ctx: ptr)` | weak maps: visit the counted objects `obj` refers to (trace.rs) |
 //! | TraceIn   | `(p: ptr, visit: ptr, ctx: ptr)`   | the same for an inline value at `p`      |
+//! | TraceTabled | as `TraceIn`                     | for an interface value of any interface whose tables keep `any` tables |
 //! | ObjTrace  | `(obj: ptr, visit: ptr, ctx: ptr)` | Trace of exactly a class with a vtable, in its table (trace_dyn.rs) |
 //! | WeakRetain / WeakRelease | `(word: u64)`       | retain / release a weak map value word   |
 //! | WeakBoxTrace | `(box: ptr, visit: ptr, ctx: ptr)` | Trace of a boxed weak map value       |
@@ -180,6 +181,9 @@ pub(crate) enum Glue {
     ManyBoxScoped,
     Trace,
     TraceIn,
+    /// `TraceIn` of an interface value whose table keeps an `any` table, for every interface: always
+    /// of the type `any` (trace.rs `trace_in_glue`).
+    TraceTabled,
     /// The trace glue of exactly a class with a vtable, in its table (trace_dyn.rs).
     ObjTrace,
     WeakRetain,
@@ -372,6 +376,7 @@ impl Glue {
             Glue::ManyBoxScoped => "manyboxscoped",
             Glue::Trace => "trace",
             Glue::TraceIn => "tracein",
+            Glue::TraceTabled => "tracetabled",
             Glue::ObjTrace => "objtrace",
             Glue::WeakRetain => "weakretain",
             Glue::WeakRelease => "weakrelease",
@@ -487,9 +492,11 @@ impl Glue {
             | Glue::BitsEq
             | Glue::DataBitsEq => (vec![Ptr, Ptr], Bool),
             Glue::Hash | Glue::BitsHash | Glue::DataBitsHash => (vec![Ptr], U64),
-            Glue::Trace | Glue::TraceIn | Glue::ObjTrace | Glue::WeakBoxTrace => {
-                (vec![Ptr, Ptr, Ptr], Unit)
-            }
+            Glue::Trace
+            | Glue::TraceIn
+            | Glue::TraceTabled
+            | Glue::ObjTrace
+            | Glue::WeakBoxTrace => (vec![Ptr, Ptr, Ptr], Unit),
             // Called at their address by std with the object as one 64-bit word on every target
             // (cycles_collect.velt), as wasm32 checks an indirect call's signature.
             Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree | Glue::CycleGone => {
@@ -603,6 +610,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::ManyBoxScoped => lw.many_box_scoped_body(args[0], ty),
             Glue::Trace => lw.trace_body(args[0], args[1], args[2], ty),
             Glue::TraceIn => lw.trace_in_body(args[0], args[1], args[2], ty),
+            Glue::TraceTabled => lw.trace_tabled_body(args[0], args[1], args[2], ty),
             Glue::ObjTrace => lw.obj_trace_body(args[0], args[1], args[2], ty),
             Glue::WeakBoxTrace => lw.weak_box_trace_body(args[0], args[1], args[2], ty),
             Glue::WeakRetain => lw.weak_retain_body(args[0], ty),
