@@ -523,11 +523,15 @@ impl FnCx<'_, '_> {
         let (sname, fields, kind) = (a.name.clone(), a.fields.clone(), a.kind);
         let mut values: Vec<Option<hir::Expr>> = fields.iter().map(|_| None).collect();
         let mut posts = vec![];
+        let mut lost: Vec<(String, TyId)> = vec![];
         for (name, v) in entries {
             let i = fields.iter().position(|f| f.name == name);
             let h = match (v, i) {
                 // Extra fields of a spread source are not part of the target type.
-                (Value::Read(..) | Value::Over(..), None) => continue,
+                (Value::Read(h, _) | Value::Over(h, ..), None) => {
+                    lost.push((name, h.ty));
+                    continue;
+                }
                 // A target field that keeps "absent" apart from `null` (`a?: T | null`): left
                 // absent in the literal, then set from each source that has it, in order.
                 (v @ (Value::Read(..) | Value::Over(..)), Some(i))
@@ -545,6 +549,12 @@ impl FnCx<'_, '_> {
                 }
                 (Value::Prop(k, value), Some(i)) => {
                     self.check_private(fields[i].private_to, &k.name, k.span);
+                    self.check_protected(
+                        self.cx.protected_field(d, &k.name),
+                        None,
+                        &k.name,
+                        k.span,
+                    );
                     self.cx
                         .rec_ref(k.span, crate::ide::record::Target::Field(d, i as u32));
                     let expected = self.cx.subst_known(fields[i].ty, &slots);
@@ -560,6 +570,12 @@ impl FnCx<'_, '_> {
                 }
                 (Value::Held(k, value, h), Some(i)) => {
                     self.check_private(fields[i].private_to, &k.name, k.span);
+                    self.check_protected(
+                        self.cx.protected_field(d, &k.name),
+                        None,
+                        &k.name,
+                        k.span,
+                    );
                     self.cx
                         .rec_ref(k.span, crate::ide::record::Target::Field(d, i as u32));
                     if fields[i].optional {
@@ -586,6 +602,7 @@ impl FnCx<'_, '_> {
             values[i] = Some(h);
         }
         let lit = self.finish_struct(d, slots, values, exp, span);
+        self.note_lost_fields(lit.ty, lost, span);
         self.apply_posts(lit, posts, span, lets)
     }
 

@@ -26,21 +26,10 @@ import {
   ONE_LINE,
 } from "velt/lang/hooks/inspect_layout_container";
 import { isMoreAt, isNumberAt } from "velt/lang/hooks/inspect_layout_pieces";
+import { byte, isOwnFormat, skipBracketed, skipQuoted } from "velt/lang/hooks/inspect_layout_skip";
 import { splitString } from "velt/lang/hooks/inspect_layout_string";
-import {
-  displayWidth,
-  plainRun,
-  plainText,
-  utf16Units,
-} from "velt/lang/hooks/inspect_layout_width";
-import {
-  addressLoad,
-  arrayTruncate,
-  share,
-  strByteAt,
-  strByteLen,
-  strDataAddress,
-} from "velt/lang/intrinsics";
+import { displayWidth, plainText, utf16Units } from "velt/lang/hooks/inspect_layout_width";
+import { arrayTruncate, share, strByteAt, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 
 /** How an entry ended: at the end of the text, at `, `, or at its container's close. */
 const END_EOF: i64 = 0;
@@ -79,13 +68,6 @@ function special(b: u8): bool {
   }
   const bit = b as u64;
   return ((bit < 64 ? SPECIAL_LOW >> bit : SPECIAL_HIGH >> (bit - 64)) & 1) != 0;
-}
-
-/** Byte `k` of the text (below `end`). */
-function byte(l: Layout, k: u64): u8 {
-  // SAFETY: `data` is the address of the text's bytes, alive and unchanged while the scanner
-  // runs (`parseLayout`), and `k` is below its end.
-  return unsafe { addressLoad<u8>(l.data + (k as usize)) };
 }
 
 /** Does the text at `k` start with `lit` (ASCII)? */
@@ -215,8 +197,8 @@ function entry(l: Layout, close: i64, indent: u64): i64 {
         // break. Its units are at most its bytes: most strings are ruled out without reading.
         onlyText = false;
         const b = l.i;
-        if (b - i > 18 && b - i + indent + 4 > BREAK_LENGTH) {
-          const s = splitString(l.src, i, b, indent);
+        if (b - i > 18 && b - i + (indent - l.origin) + 4 > BREAK_LENGTH) {
+          const s = splitString(l.src, i, b, indent, l.origin);
           const n = strByteLen(s) as u64;
           if (n != 0) {
             sumUnits += units(l, from, i) + utf16Units(s, 0, n);
@@ -303,6 +285,14 @@ function container(l: Layout, open: u64, indent: u64): i64 {
   }
   // Node's `ctx.currentDepth`: the nesting of the container opened last.
   const level = l.level;
+  // A custom inspect's object is formatted by itself: neither its indentation nor how deep it
+  // nests counts in the value around it.
+  const own = isOwnFormat(l, open, openEnd);
+  const origin = l.origin;
+  const lastLevel = l.lastLevel;
+  if (own) {
+    l.origin = indent;
+  }
   l.lastLevel = level;
   l.level = level + 1;
   const base = l.pend.length as u64;
@@ -354,12 +344,16 @@ function container(l: Layout, open: u64, indent: u64): i64 {
     openEnd,
     closeEnd,
     indent,
-    openLen(l, open, openEnd),
+    own ? 1 : openLen(l, open, openEnd),
     units(l, open, openEnd),
     width(l, open, openEnd),
     close == 0x5d,
     l.lastLevel - level,
   );
+  if (own) {
+    l.origin = origin;
+    l.lastLevel = lastLevel;
+  }
   l.nodeBreaks = breaks(l, open, closeEnd);
   arrayTruncate(l.pend, base as usize);
   return index as i64;
@@ -367,56 +361,6 @@ function container(l: Layout, open: u64, indent: u64): i64 {
 
 /** Node's `braces[0].length + base.length`: the opening text without the space of a base. */
 function openLen(l: Layout, open: u64, openEnd: u64): u64 {
-  // A custom inspect's `Name ` before the brace (`Headers {`): Node formats the object after it
-  // by itself, where only the brace counts. A typed array's `Name(n) ` before the bracket is
-  // the text Node starts the array with.
-  const braceAt = openEnd - 1;
-  const words = byte(l, braceAt) == 0x5b ? 0 : (l.atoms.length as u64);
-  for (let j: u64 = 0; j + 1 < words; j += 2) {
-    if (l.atoms[j + 1] == braceAt && l.atoms[j] >= open) {
-      return 1;
-    }
-  }
   const base: u64 = startsWith(l, open, "<ref *") ? 1 : 0;
   return units(l, open, openEnd) - base;
-}
-
-/** Skips the quoted string at `l.i` (a backslash escapes the next byte); false if open. */
-function skipQuoted(l: Layout): bool {
-  const quote = byte(l, l.i);
-  let j = l.i + 1;
-  while (true) {
-    j = plainRun(l.data as u64, j, l.end, quote);
-    if (j >= l.end) {
-      return false;
-    }
-    const c = byte(l, j);
-    if (c == 0x5c) {
-      j += 2;
-    } else if (c == quote) {
-      break;
-    } else {
-      j += 1;
-    }
-  }
-  l.i = j + 1;
-  return true;
-}
-
-/** Skips the bracketed atom at `l.i` (`[Circular *1]`), nested brackets included. */
-function skipBracketed(l: Layout): bool {
-  let depth: u64 = 0;
-  for (let j = l.i; j < l.end; j++) {
-    const c = byte(l, j);
-    if (c == 0x5b) {
-      depth += 1;
-    } else if (c == 0x5d) {
-      depth -= 1;
-      if (depth == 0) {
-        l.i = j + 1;
-        return true;
-      }
-    }
-  }
-  return false;
 }

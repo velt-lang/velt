@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x69";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x7d";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -110,22 +110,24 @@ unit_fields! {
         var_union_matches,
     ],
     // Saved in part (`special`).
-    special: [sigq, type_level],
+    special: [sigq, type_level, gen],
     skip: [
         // The program's own functions.
-        literal_unions,
+        literal_unions, tag_tests, catches_as_written,
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, gen, units, wasm32, import_targets, unit_imports, loads, std_known,
+        modules, root, units, wasm32, import_targets, unit_imports, loads, std_known,
         make_std_known,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
-        stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
+        stack_base, stack_budget, held_borrows, settled_errors, ide, any_called_methods, dynamic_orders, body_records, source_facts, std_missed,
+        // std has none.
+        protected_names,
         never_call_memo, open_unions,
         missing_hooks,
         // The syntax of defaults, which a unit's functions don't keep.
         generic_defaults, defaults_open, adding,
-        kept_demand, write_refusals,
+        kept_demand, write_refusals, refusals_caught,
         // Made after the bodies of every check of a program (`any_defaults::arrows`).
         arrow_defaults,
         // What the source rewrites found, installed again by every check.
@@ -153,9 +155,9 @@ unit_fields! {
         decorated_checked,
     ],
     memo: [
-        throwing_to_json, marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
+        throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, element_movers, value_of_classes, to_primitive_classes,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins, without_readonly,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
@@ -167,7 +169,7 @@ unit_fields! {
         bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, narrowed_methods, query_locals, checking_unused_aliases, shaping,
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
-        fn_value_depth, types_shown, cast_range,
+        fn_value_depth, any_generator_casts, types_shown, cast_range,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, method_getters, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
@@ -294,6 +296,18 @@ mod special {
         fn dec_part(&mut self, r: &mut Reader) {
             self.readonly_params = Codec::dec(r);
             self.defaulted_params = Codec::dec(r);
+        }
+    }
+
+    /// Where each top-level alias of std is declared: the app's check keeps a type's alias of
+    /// std for messages only where the program loads that module (`units::own_names`), and
+    /// generated code names the type by it. The rest is the caller's or the generation's own.
+    impl Part for crate::generated::Gen<'_> {
+        fn enc_part(&self, w: &mut Writer) {
+            self.binding.alias_homes.enc(w);
+        }
+        fn dec_part(&mut self, r: &mut Reader) {
+            self.binding.alias_homes = Codec::dec(r);
         }
     }
 

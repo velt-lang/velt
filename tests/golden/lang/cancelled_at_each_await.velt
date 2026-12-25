@@ -1,0 +1,119 @@
+// check: no leaks
+// requires: unwinding
+// A task cancelled at each of its awaits in turn, by a sibling that panics, drops what is alive
+// there once, innermost first.
+import { catchPanic } from "velt/task";
+
+const out: string[] = [];
+
+class R {
+  constructor(public n: string) {}
+  [Symbol.dispose](): void {
+    out.push(this.n);
+  }
+}
+
+async function bad(n: number): Promise<number> {
+  for (let i = 0; i < n; i++) {
+    await yieldNow();
+  }
+  panic("stop");
+}
+
+async function sub(n: string): Promise<R> {
+  const x = new R("s" + n);
+  await yieldNow();
+  return new R(n + x.n);
+}
+
+async function work(m: number): Promise<number> {
+  const a = new R("a");
+  await yieldNow();
+  const b = new R("b");
+  const l = [new R("l1"), new R("l2")];
+  await yieldNow();
+  {
+    const c = new R("c");
+    await yieldNow();
+    if (m === 1) {
+      l.push(c);
+    }
+  }
+  let q: R | null = new R("q");
+  await yieldNow();
+  if (m === 2) {
+    l.push(q);
+    q = null;
+    await yieldNow();
+  } else {
+    q = new R("q2");
+    await yieldNow();
+  }
+  for (const x of [1, 2]) {
+    const d = new R("d" + x);
+    await yieldNow();
+    try {
+      const e = new R("e" + x);
+      await yieldNow();
+      if (m === 3) {
+        continue;
+      }
+      const g = await sub("g");
+      await yieldNow();
+      l.push(g);
+    } finally {
+      const f = new R("f" + x);
+      await yieldNow();
+    }
+  }
+  const p = Promise.all([sub("p1"), sub("p2")]);
+  const h = () => a.n + b.n;
+  await yieldNow();
+  const r = await p;
+  await yieldNow();
+  return l.length + r.length + h().length;
+}
+
+async function* gen(): AsyncGenerator<R> {
+  const a = new R("ga");
+  yield a;
+  await yieldNow();
+  const b = new R("gb");
+  await yieldNow();
+  yield b;
+  try {
+    const c = new R("gc");
+    await yieldNow();
+    yield c;
+  } finally {
+    out.push("gf");
+  }
+}
+
+async function uses(): Promise<number> {
+  let k = 0;
+  for await (const x of gen()) {
+    const y = new R("y" + x.n);
+    await yieldNow();
+    k++;
+  }
+  return k;
+}
+
+for (const m of [0, 1, 2, 3]) {
+  for (let at = 0; at < 34; at++) {
+    out.length = 0;
+    let r = "";
+    try {
+      r = String(
+        await catchPanic(async () => {
+          const rs = await Promise.all([work(m), uses(), bad(at)]);
+          return rs[0];
+        }),
+      );
+    } catch (e) {
+      r = "stopped";
+    }
+    console.log(m, at, r, out.join(" "));
+  }
+}

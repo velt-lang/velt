@@ -1,10 +1,6 @@
 // Misused generators: the result type, `return` with a value, `yield` outside a generator or in
 // a `finally` block, a throwing `finally`, `break`/`continue` out of a `finally`, `await`, and
 // `new Generator`.
-function* noRet() {
-  yield 1;
-}
-
 function* badRet(): i64[] {
   yield 1;
 }

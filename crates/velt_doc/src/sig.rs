@@ -136,6 +136,9 @@ impl Printer<'_> {
     /// A field: `[static ][readonly ]name[?]: T[ = default]`.
     pub(crate) fn field(&self, f: &ast::Field) -> String {
         let mut out = self.decorators(&f.decorators);
+        if f.is_protected {
+            out.push_str("protected ");
+        }
         if f.is_static {
             out.push_str("static ");
         }

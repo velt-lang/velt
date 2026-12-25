@@ -264,35 +264,3 @@ pub(super) fn pure_intrinsic(i: hir::Intrinsic) -> bool {
             | I::SimdShuffle(..)
     )
 }
-
-/// Does intrinsic `i` run no code but its own, whatever it is given?
-pub(super) fn runs_nothing(i: hir::Intrinsic) -> bool {
-    use hir::Intrinsic as I;
-    pure_intrinsic(i)
-        || matches!(
-            i,
-            I::Share
-                | I::HoldsNull
-                | I::IsExactClass
-                | I::NullAs
-                | I::Panic
-                | I::StrConcat
-                | I::ArrayWithCapacity
-                | I::ArrayZeroed
-                | I::ArrayPush
-                | I::ArrayPop
-                | I::ArraySwap
-                | I::ArrayRemove
-                | I::ArrayTake
-                | I::ArrayTruncate
-                | I::ArrayClearPair
-                | I::ArraySetLen
-                | I::ArrayReserve
-                | I::ArrayDataPtr
-                | I::MayAlias
-                | I::AddressArray
-                | I::StrbufPushAsciiWord
-                | I::StrStoreWords
-                | I::StrbufPushAsciiWords
-        )
-}

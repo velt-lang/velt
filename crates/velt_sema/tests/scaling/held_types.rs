@@ -106,3 +106,65 @@ fn the_objects_held_as_any_are_listed_once_for_all_fields() {
     assert!(small > 0);
     assert_eq!(small, large, "lists made at 5 and at 40 fields");
 }
+
+/// `n` object types, each with a function and the one before, all of them converted to `any`, in a
+/// program that stores a function held as `any` as a type and widens that.
+fn boxed_functions(n: usize) -> String {
+    let mut out = String::from("function box<T>(x: T): any {\n  return x;\n}\n");
+    for i in 0..n {
+        let within = match i {
+            0 => "string".to_string(),
+            _ => format!("B{}", i - 1),
+        };
+        out += &format!("interface B{i} {{ f{i}: (a: B{i}) => void; in{i}: {within} | null; }}\n");
+    }
+    out += "function main() {\n  const a: any = box(() => 9);\n  const f = a as () => number;\n  \
+            const g: (x: number) => number = f;\n  let sum = g(5);\n";
+    for i in 0..n {
+        out += &format!(
+            "  const b{i}: B{i} = {{ f{i}: () => {{}}, in{i}: null }};\n  sum += box(b{i}) === null ? 1 : 0;\n"
+        );
+    }
+    out + "  console.log(sum);\n}\n"
+}
+
+/// Which functions the program holds as `any` is asked in each check of the bodies: looking into
+/// each type once per type that holds it took a tenth of the check of a page of sigx (#5671).
+#[test]
+fn functions_held_as_any_are_looked_for_once_a_type() {
+    let steps = || [check_work().boxed_types];
+    let program = |n| load_src(&boxed_functions(n));
+    assert_linear_counted(&[25, 50, 100], program, ["boxed_types"], steps, 1.5);
+}
+
+/// An object copied into a type with fewer fields, in a program that writes through `any` and
+/// converts `n` object types to `any`, each holding the one before.
+fn looks(n: usize) -> String {
+    let mut out = String::from(
+        "interface Wide { a: number; b: number }\ninterface Part { a: number }\n\
+         function part(w: Wide): Part { return w; }\n\
+         function write(x: any): void { x.a = 2; }\n",
+    );
+    for i in 0..n {
+        let within = match i {
+            0 => "string".to_string(),
+            _ => format!("L{}", i - 1),
+        };
+        out += &format!("interface L{i} {{ l{i}: number; in{i}: {within} | null; }}\n");
+    }
+    out += "function main() {\n  console.log(part({ a: 1, b: 2 }).a);\n";
+    for i in 0..n {
+        out += &format!("  const l{i}: L{i} = {{ l{i}: {i}, in{i}: null }};\n  write(l{i});\n");
+    }
+    out + "}\n"
+}
+
+/// Whether what became an `any` may be the copy, or its original, is asked of each of those types
+/// (`velt_sema` `object_copies`, `Dynamic::holds`): the walk of what each holds took half a second
+/// of every full check of sigx's runtime-core (#5671).
+#[test]
+fn what_a_look_at_a_copy_holds_is_looked_at_once() {
+    let steps = || [check_work().held_types];
+    let program = |n| load_src(&looks(n));
+    assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
+}

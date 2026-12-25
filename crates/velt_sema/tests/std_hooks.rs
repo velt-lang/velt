@@ -59,8 +59,9 @@ const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
     import \"velt/lang/hooks/range_iter\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
-    import \"velt/lang/hooks/any_generators\";\n\
-    import \"velt/lang/hooks/any_generator_view\";\n";
+    import \"velt/lang/hooks/any_generators\";\nimport \"velt/lang/hooks/any_elements\";\n\
+    import \"velt/lang/hooks/any_generator_view\";\n\
+    import \"velt/lang/hooks/any_generator_plain\";\n";
 
 /// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
 /// of `JSON.stringify`, a `BigInt`) and this test's loader does not.
@@ -347,7 +348,7 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
         }
         (Def::Fn(f), Sig::Fn(s)) => (f, s),
         // A process static: a module constant `new Atomic<u64>(literal)` (no module state slot);
-        // one only the executor's object on WebAssembly shares, which the runtime never reads,
+        // one only the executor's object shares, which the runtime never reads,
         // may be an `Atomic<u32>` (velt_common `prebuilt::shares_static`).
         (Def::Global(g), Sig::ProcessStatic) => {
             use velt_common::std_hooks::prebuilt;
@@ -714,6 +715,7 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         kept: &kept,
         prebuilt: None,
         known: None,
+        same: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();

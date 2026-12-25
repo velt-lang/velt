@@ -35,6 +35,18 @@ impl FnLower<'_, '_> {
         written
     }
 
+    /// May the code after the declaration of `l`, to the end of its block, replace or remove an
+    /// element of an array?
+    pub(super) fn scope_may_change_arrays(&mut self, l: LocalId) -> bool {
+        let scopes = match self.scope_stores.take() {
+            Some(s) => s,
+            None => self.all_scopes(),
+        };
+        let changes = scopes.get(&l).is_none_or(|s| s.arrays());
+        self.scope_stores = Some(scopes);
+        changes
+    }
+
     fn all_scopes(&mut self) -> ScopeStores {
         match self.cx.cur_def {
             Some(d) => self.cx.scopes_of(d, &self.targs),
@@ -148,8 +160,12 @@ impl Walk<'_, '_> {
     }
 }
 
-/// Is `e` a place that ends in a field, or a share of one?
+/// Is `e` a place that ends in a field, or a share of one, or a text read from a place
+/// (lent_text.rs)?
 fn reads_field(e: &hir::Expr) -> bool {
+    if super::lent_text::text_place(e).is_some_and(|p| !matches!(p.kind, K::Local(..))) {
+        return true;
+    }
     match &super::stabilize::shared_place(e).unwrap_or(e).kind {
         K::Field { .. } => true,
         K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {

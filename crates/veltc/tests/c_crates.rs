@@ -320,6 +320,23 @@ fn a_package_s_crate_builds_and_links_in_every_mode() {
     assert_eq!(run(&app, &home, true), "43 3 5 70\n");
 }
 
+/// cargo builds a crate without the C runtime zig builds for the first library of a target, so `velt`
+/// says nothing of it, and leaves that to the first C library (tests/c_sources.rs, #6856).
+#[test]
+fn a_crate_says_nothing_of_the_c_runtime() {
+    let Some(_zig) = zig_env::zig("build a package's Rust crate") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    project(dir.path());
+    // A home of its own: its cache has nothing.
+    let home = dir.path().join("empty-home");
+    let o = velt(&dir.path().join("md"), &home, &["native", "build"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("Built"), "{}", text(&o));
+    assert!(!text(&o).contains("C runtime"), "{}", text(&o));
+}
+
 /// A crate that doesn't compile says why, through the compiler's own message; one without its
 /// lockfile is refused before cargo runs; a declaration the crate's header contradicts is an
 /// error at the declaration.
@@ -610,7 +627,7 @@ fn a_crate_completes_calls_with_velt_native() {
 }
 
 /// examples/apps/markdown, the worked example of a crate library: pulldown-cmark wrapped as the C
-/// library `cmark`, with `velt_native` for its asynchronous call.
+/// library `cmark`, its asynchronous call on the library's pool.
 fn markdown_example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/markdown")
 }
@@ -627,24 +644,6 @@ fn copy_tree(from: &Path, to: &Path) {
         } else {
             std::fs::copy(&path, to.join(&name)).unwrap();
         }
-    }
-}
-
-/// The example's copy of `velt_native` (a package ships what its crate builds from) is the
-/// toolchain's SDK, as it is now.
-#[test]
-fn the_markdown_example_s_velt_native_is_the_sdk_s() {
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/rust/velt_native");
-    let copy = markdown_example().join("native/velt_native");
-    for f in ["Cargo.toml", "src/lib.rs"] {
-        let (a, b) = (
-            std::fs::read_to_string(sdk.join(f)).unwrap(),
-            std::fs::read_to_string(copy.join(f)).unwrap(),
-        );
-        assert!(
-            a.replace("\r\n", "\n") == b.replace("\r\n", "\n"),
-            "examples/apps/markdown/native/velt_native/{f} differs from sdk/rust/velt_native's: copy it again"
-        );
     }
 }
 
@@ -691,5 +690,33 @@ fn the_markdown_example_renders_with_pulldown_cmark() {
             expected,
             "{args:?}"
         );
+    }
+    // A `toHtmlAsync` cancelled while its call renders leaves nothing of the crate's behind: the
+    // handle frees the cell and its HTML after C returned. `catchPanic` catches on Unix only.
+    #[cfg(unix)]
+    {
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c_crates/markdown_cancelled.velt"),
+            app.join("cancelled.velt"),
+        )
+        .unwrap();
+        for args in [
+            &["run", "cancelled.velt"][..],
+            &["run", "--release", "cancelled.velt"],
+        ] {
+            let (o, killed) =
+                timed_output::output_within(&mut velt_command(&app, &home, args), RUN_LIMIT);
+            assert!(
+                !killed,
+                "{args:?} still running after {RUN_LIMIT:?}: {}",
+                text(&o)
+            );
+            assert!(o.status.success(), "{args:?}: {}", text(&o));
+            assert_eq!(
+                String::from_utf8_lossy(&o.stdout),
+                "caught: 8\n<p><em>done</em></p>\nlive: 0\n",
+                "{args:?}"
+            );
+        }
     }
 }

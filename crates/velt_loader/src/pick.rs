@@ -124,6 +124,10 @@ impl Loader<'_, '_> {
             self.error(vpm::graph::not_provided(spec), vec![], span);
             return;
         }
+        if let (Origin::Std(_), Some((msg, notes))) = (&target.origin, removed(spec)) {
+            self.error(msg, notes, span);
+            return;
+        }
         let notes: Vec<String> = target
             .candidates
             .iter()
@@ -183,4 +187,21 @@ impl Loader<'_, '_> {
         d.severity = Severity::Warning;
         self.diags.push(d);
     }
+}
+
+/// What an import `spec` of a std module that a release had and that is gone is told: where its parts
+/// went.
+fn removed(spec: &str) -> Option<(String, Vec<String>)> {
+    if spec != "velt/db" && !spec.starts_with("velt/db/") {
+        return None;
+    }
+    let msg = format!(
+        "`{spec}` is no longer part of the standard library: each database package reads its own rows"
+    );
+    let notes = [
+        "the packages are `velt/db/sqlite`, `velt/db/postgres` and `velt/db/redis`: add one with `velt add velt/db/sqlite`",
+        "in place of `RowError`, a row that does not fit throws the package's own error (`SqliteError`, `PgError`); `cloudflare` exports a `RowError` for D1's rows",
+        "`readRows` and `readRow` have no replacement in std: a driver of your own generates its reader with `velt/generate`",
+    ];
+    Some((msg, notes.map(String::from).to_vec()))
 }

@@ -47,7 +47,7 @@ impl FnLower<'_, '_> {
     fn cycle_fields_body(&mut self, obj: vir::Local, ty: TyId) {
         let p = Place::local(obj);
         self.leave_views(Operand::Copy(p.clone()), ty);
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
             self.drop_field(&p, ty, i as u32, t, None);
         }
@@ -259,6 +259,24 @@ impl super::super::Cx<'_> {
             bytes: vec![0; 8],
             align: 8,
             mutable: Some(crate::tls::stable_id("velt.lower.cycle_slots")),
+            ..Default::default()
+        });
+        self.static_map.insert(key, id);
+        id
+    }
+
+    /// In `velt dev`, the word its host counts the swaps of functions in (async_fn/suspend.rs
+    /// `note_swaps`), memoized as [`Self::cycle_slots_word`].
+    pub(in crate::lower) fn swaps_word(&mut self) -> StaticId {
+        let key = (b"swaps".to_vec(), 0);
+        if let Some(&id) = self.static_map.get(&key) {
+            return id;
+        }
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            mutable: Some(crate::tls::stable_id(crate::tls::SWAPS_WORD)),
             ..Default::default()
         });
         self.static_map.insert(key, id);

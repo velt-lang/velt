@@ -24,10 +24,12 @@ impl<'m> Ctx<'m> {
         }
         let note = crate::not_found_notes::note(&msg, name);
         let d = Diagnostic::error(msg, span);
-        self.diags.push(match note {
+        let d = match note {
             Some(n) => d.with_note(n),
             None => d,
-        });
+        };
+        self.settle(&d);
+        self.diags.push(d);
     }
 
     /// Define the closure of a rolled-back check again as `info` (`body::recheck`).

@@ -1,5 +1,16 @@
 //! Building a checking context: [`Ctx::new`] over a program's modules, and [`Ctx::over`] over
 //! modules in a given order (a decoded unit's, `units::codec`), every table empty.
+//!
+//! `Ctx` is `Clone` for the dev host's kept checking context
+//! (docs/internals/design/dev-warm-front-end.md step 3, "C"): what it holds by value is copied,
+//! `RefCell`s and `OnceCell`s included, and the `Rc`s it holds point to data that doesn't change
+//! (`gen.input` is copied on write). A clone shares with the original what it borrows for `'m`:
+//! - the modules and their syntax trees, which nothing changes;
+//! - `loads`, the std modules loaded on demand (`StdLoads`): sound to share, since it only grows
+//!   and each `Ctx` replays the batches it added by index, as the driver's rounds already do;
+//! - `gen.generate`, the driver's generator, whose state (`GenState`, the generated modules)
+//!   keeping adds to: a clone that generates code writes into the original check's generator.
+//!   A kept clone that checks bodies again must have no generator, or one of its own.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -34,7 +45,7 @@ impl<'m> Ctx<'m> {
             import_targets,
             unit_imports: Vec::new(),
             loads: None,
-            loads_added: 0,
+            loads_added: vec![],
             recursive_union_instances: 0,
             added_defs: vec![],
             ty: Types::new(),
@@ -151,6 +162,7 @@ impl<'m> Ctx<'m> {
             global_props: Default::default(),
             global_cycles: 0,
             fn_value_depth: 0,
+            any_generator_casts: false,
             cast_range: None,
             thread_local_uses: Vec::new(),
             typing_globals: Vec::new(),
@@ -203,6 +215,7 @@ impl<'m> Ctx<'m> {
             any_off_catches: Default::default(),
             any_off_fns: Default::default(),
             any_kept_fns: Default::default(),
+            wrapped_params: None,
             any_endings: vec![],
             held_errors: Default::default(),
             catch_spans: Default::default(),
@@ -286,9 +299,11 @@ impl<'m> Ctx<'m> {
             ret_checks: vec![],
             rec: Default::default(),
             overridden: FxHashSet::default(),
+            protected_names: FxHashSet::default(),
             stack_base: crate::stack_address(),
             stack_budget: crate::SEMA_STACK_BUDGET,
             held_borrows: true,
+            settled_errors: Default::default(),
             ns_private: vec![],
             global_namespaces: Default::default(),
             held_borrows_used: false,
@@ -308,11 +323,14 @@ impl<'m> Ctx<'m> {
             deferred_ts_returns: vec![],
             diags: vec![],
             rechecks: vec![],
+            any_called_methods: vec![],
+            dynamic_orders: vec![],
             body_records: None,
             source_facts: None,
             std_missed: false,
             missing_hooks: vec![],
             write_refusals: false,
+            refusals_caught: false,
             added_props: false,
             added_hidden: vec![],
             kept_demand: None,
@@ -322,11 +340,15 @@ impl<'m> Ctx<'m> {
             widening_values: Default::default(),
             js_api_modules: std::cell::OnceCell::new(),
             native_libraries: std::cell::OnceCell::new(),
+            cause_given: std::cell::OnceCell::new(),
+            any_reasons: std::cell::OnceCell::new(),
             element_movers: Default::default(),
             decorator_scopes: Default::default(),
             literal_types: FxHashMap::default(),
             literal_found: FxHashMap::default(),
             literal_unions: Default::default(),
+            catches_as_written: Default::default(),
+            tag_tests: Default::default(),
             number_joins: Default::default(),
             any_fields: FxHashMap::default(),
             any_uses: FxHashMap::default(),

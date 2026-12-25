@@ -1,0 +1,93 @@
+// cloudflare (internal): what the generator of rows reads off the type model: how a field is named
+// in code, and which types one cell holds.
+
+import { Field, Model, Output, Type } from "velt/generate";
+
+/** Is `name` written as `v.name`, not `v["name"]`? */
+function isIdentifier(name: string): bool {
+  const n = name.length as i64;
+  for (let i: i64 = 0; i < n; i++) {
+    const c = name.charCodeAt(i);
+    const letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36;
+    if (!letter && !(i > 0 && c >= 48 && c <= 57)) {
+      return false;
+    }
+  }
+  return n > 0;
+}
+
+/** The expression for field `name` of `v`. */
+export function member(out: Output, v: string, name: string): string {
+  return isIdentifier(name) ? `${v}.${name}` : `${v}[${out.literal(name)}]`;
+}
+
+/** Field `name` as a key of an object literal. */
+export function key(out: Output, name: string): string {
+  return isIdentifier(name) ? name : out.literal(name);
+}
+
+/** Can no column name the field: an ES private field (`#x`) or a symbol key? */
+export function isHidden(f: Field): bool {
+  return (
+    f.isEsPrivate ||
+    f.name.startsWith("#") ||
+    f.name.startsWith("\u{ffff}") ||
+    (f.name.startsWith("[Symbol.") && f.name.endsWith("]"))
+  );
+}
+
+/** Is `t` a `u8[]`? */
+export function isBytes(model: Model, t: Type): bool {
+  return t.kind == "array" && t.literal != "rest" && model.type(t.args[0]).repr == "u8";
+}
+
+/** Is `t` a number, a boolean or a string? */
+export function isScalar(t: Type): bool {
+  return t.kind == "number" || t.kind == "boolean" || t.kind == "string";
+}
+
+/** Is number type `t` a floating-point one? */
+export function isFloat(t: Type): bool {
+  return t.repr.startsWith("f") || t.repr.startsWith("bf");
+}
+
+/** A value of a string enum, a string literal type or a union of them. */
+export struct Word {
+  /** The string as source, quoted. */
+  source: string;
+  /** The value as source: the string, or the enum's member. */
+  value: string;
+}
+
+/**
+ * The strings a type of nothing but fixed strings is chosen from, as its declaration lists them;
+ * empty for any other type.
+ */
+export function wordsOf(out: Output, model: Model, t: Type): Word[] {
+  const words: Word[] = [];
+  if (t.kind == "literal" && t.literal.startsWith("\"")) {
+    words.push({ source: t.literal, value: t.literal });
+  } else if (t.kind == "enum") {
+    const name = out.typeName(t.id);
+    for (let i: i64 = 0; i < (t.members.length as i64); i++) {
+      const source = t.members[i].value;
+      if (!source.startsWith("\"")) {
+        return [];
+      }
+      words.push({ source: source, value: `__member<${name}>(${i})` });
+    }
+  } else if (t.kind == "union") {
+    const declared: i64[] = [];
+    for (const i of t.armOrder) {
+      declared.push(t.arms[i]);
+    }
+    for (const a of declared.length > 0 ? declared : t.arms) {
+      const arm = model.type(a);
+      if (arm.kind != "literal" || !arm.literal.startsWith("\"")) {
+        return [];
+      }
+      words.push({ source: arm.literal, value: arm.literal });
+    }
+  }
+  return words;
+}

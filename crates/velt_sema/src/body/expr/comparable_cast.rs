@@ -149,6 +149,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: true,
             assign: false,
+            literal: false,
             callees: vec![],
         });
     }
@@ -398,7 +399,7 @@ impl FnCx<'_, '_> {
                             f.name.clone(),
                             f.declared,
                             f.optional,
-                            f.private_to.is_some(),
+                            f.private_to.is_some() || self.cx.protected_field(d, &f.name).is_some(),
                         )
                     })
                     .collect();

@@ -141,15 +141,8 @@ impl FnLower<'_, '_> {
         let Some(root) = part_root(place) else {
             return false;
         };
-        // A param passed by address points to a value the caller keeps for the call.
-        let lent = self.asyncx.is_none() && self.own_param(root);
-        let steady = self.steady(root);
         let object = self.lendable(ty) && !matches!(place.kind, hir::ExprKind::Local(..));
-        let holder = &self.info[root.0 as usize];
-        let whole = steady && (lent || !holder.indirect) && !holder.in_cell;
-        let own = holder.weak.is_none() && holder.gen.is_none();
-        let bound = self.ref_bindings.contains(&root) && !holder.held;
-        object && whole && own && !bound && !self.frozen_root(place)
+        object && self.holds_to_the_end(root) && !self.frozen_root(place)
     }
 
     /// Is `place` a module `const` that holds an object, or a `let` nothing gives another value, or a
@@ -189,7 +182,8 @@ impl FnLower<'_, '_> {
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 // A constructor's own writes count as none, so the arguments are asked there.
-                let unfinished = self.ctor_self.is_some() && self.is_class(bty);
+                let unfinished =
+                    (self.ctor_self.is_some() || self.asyncx.is_some()) && self.is_class(bty);
                 let assigned = self.cx.field_assigned(bty, *index);
                 (!assigned || !self.callee_assigns(callee, bty, *index))
                     && (!(assigned || unfinished)
@@ -229,6 +223,22 @@ impl FnLower<'_, '_> {
         };
         let kind = matches!(self.cx.kind(object), TyKind::Adt(..));
         kind && self.cx.ty(ty) == Ty::Ptr && !self.cx.lock_counted(object)
+    }
+
+    /// Does what variable `root` refers to live to the end of the scope of a name declared after
+    /// it: a param, a variable of its own never assigned, moved or captured, or a binding by
+    /// reference known to live as long? A param passed by address points to a value the caller keeps
+    /// for the call.
+    pub(super) fn holds_to_the_end(&mut self, root: LocalId) -> bool {
+        let lent = self.asyncx.is_none() && self.own_param(root);
+        let steady = self.steady(root);
+        let holder = &self.info[root.0 as usize];
+        steady
+            && (lent || !holder.indirect)
+            && !holder.in_cell
+            && holder.weak.is_none()
+            && holder.gen.is_none()
+            && (holder.held || !self.ref_bindings.contains(&root))
     }
 
     /// Does `l` keep the object it is given to the end of its scope (`LInfo::fate`)? A part

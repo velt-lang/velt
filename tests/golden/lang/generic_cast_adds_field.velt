@@ -1,0 +1,41 @@
+// A field a generic cast adds is kept on the one object, as in Node, also in a program that reads
+// members of an `any` (#5002).
+function both<A extends object, B extends object>(a: A, b: B): A & B {
+  return a as (A & B);
+}
+
+const o = { n: 1 };
+const r = both(o, {} as { tag?: string });
+r.n = 5;
+r.tag = "x";
+o.n++;
+console.log(o.n, r.n, r.tag, Object.keys(o).join());
+
+const d: any = { k: 3 };
+console.log(d.k);
+
+// Two casts of one object, and an added array that grows.
+interface Extra {
+  tag?: string;
+  list?: number[];
+}
+
+const p: { n: number; s: string } = { n: 1, s: "s" };
+const q = both(p, {} as Extra);
+q.tag = "x";
+q.s += "!";
+(q.list ??= []).push(1, 2);
+const again = both(p, {} as Extra);
+console.log(p.s, again.tag, again.list?.join(), JSON.stringify(p));
+
+// A marker.
+function mark<T extends object>(t: T): T & { mark?: boolean } {
+  const m = t as (T & { mark?: boolean });
+  m.mark = true;
+  return m;
+}
+
+const a = { v: 1 };
+const m = mark(a);
+m.v = 9;
+console.log(a.v, m.v, m.mark);

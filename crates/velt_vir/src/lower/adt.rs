@@ -32,6 +32,10 @@ impl FnLower<'_, '_> {
                     None => self.store(p, v),
                 }
             }
+            // An object literal whose methods use `this`: no key its type lacks yet.
+            if let Some(slot) = self.extras_place(&obj, ty) {
+                self.store(slot, cint(0, Ty::Ptr));
+            }
             return Operand::Copy(obj);
         }
         // `new Atomic<string>(s)`: the box holding `s` (atomic_str.rs).
@@ -60,6 +64,14 @@ impl FnLower<'_, '_> {
             Some(s) if late => (None, self.spread_kept_word(s, ty)),
             _ => (self.spread_extras(kept, ty), None),
         };
+        // The new object's from here on: a throw in a field's value drops them.
+        let owned = match (&extras, self.cx.extras_ty()) {
+            (Some(Operand::Copy(p)), Some(t)) => {
+                self.own_place(p.clone(), t);
+                Some(p.clone())
+            }
+            _ => None,
+        };
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = match self.unread_set_fn(ty) {
@@ -70,6 +82,9 @@ impl FnLower<'_, '_> {
             }
             false => self.consume_each(fields),
         };
+        if let Some(p) = owned {
+            self.take_temp(&p);
+        }
         for (i, f) in fields.iter().enumerate() {
             if self.cx.presence_slot(ty, i as u32).is_some() {
                 let absent = matches!(

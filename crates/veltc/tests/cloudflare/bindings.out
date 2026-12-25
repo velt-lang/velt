@@ -23,7 +23,7 @@ rows_read 2
 first Ada
 first of none: true
 echo é 2.25 null 0,255 1
-a row that does not fit: expected field "n" at $[0]
+a row that does not fit: no column for field "n" (row 0)
 exec count 1
 kv: 200
 get hej 7,8,9 null

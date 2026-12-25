@@ -30,18 +30,25 @@ impl Cx<'_> {
         self.proxiable(t) || self.record_view(t) || self.array_view(t) || self.tuple_view(t)
     }
 
-    /// Asked of a callee: whatever is done with a value a proxy may stand for may run any code.
-    pub(super) fn scan_traps(&mut self, t: TyId, s: &mut Scan) {
+    /// Has the program a value a trap may stand behind?
+    fn any_traps(&self) -> bool {
         let b = &self.boxing;
-        let views =
-            !(b.array_views.is_empty() && b.tuple_views.is_empty() && b.record_views.is_empty());
-        if s.drops && !s.opaque && (views || self.has_proxies()) {
+        let views = [&b.array_views, &b.tuple_views, &b.record_views];
+        self.has_proxies() || views.iter().any(|v| !v.is_empty())
+    }
+
+    /// Asked of a callee: whatever is done with a value a proxy may stand for may run any code.
+    pub(super) fn scan_view(&mut self, t: TyId, s: &mut Scan) {
+        if s.drops && !s.opaque {
             let t = self.subst(t, &s.targs);
             let t = match self.raw_kind(t) {
                 TyKind::Option(x, _) => *x,
                 _ => t,
             };
-            s.opaque = matches!(self.raw_kind(t), TyKind::Param(_)) || self.runs_traps(t);
+            s.opaque = match self.raw_kind(t) {
+                TyKind::Param(_) => self.any_traps(),
+                _ => self.runs_traps(t),
+            };
         }
     }
 }

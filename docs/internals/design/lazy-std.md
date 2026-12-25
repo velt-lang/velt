@@ -293,6 +293,12 @@ the same in every program for most of std, so a check of all of std writes it do
   argument says: an `Atomic<f64>` holds no code.
   For those the table's errors are the first guess of a recursion (`throws/hints.rs`), so a round
   of the check is saved.
+- **Generated JSON code.** Where the table is in use, a check neither asks for nor looks at the
+  code of `JSON.parse<T>` and `JSON.stringify<T>` for a `T` of plain data (numbers, strings,
+  booleans, enums, `null`, and arrays, tuples, records and object types of those): it can be read
+  and written, runs no code of the program's, and what its callers must know is in the
+  declaration (`crates/velt_sema/src/generated/plain_data.rs`). Of any other type the generators
+  are asked, as they say what can't be read.
 - **What a class brings with it.** The methods live because their class is, and the functions std
   exports to C, are not looked at either where the table says a program can't tell: only a call or
   a function value in live code brings in what they call. A build looks at them all.
@@ -307,6 +313,12 @@ the same in every program for most of std, so a check of all of std writes it do
   namespace, a brand, `Object.defineProperty`, an accessor in an object, an object without a
   prototype, a read of `constructor`, a call of a generator's `throw`, and `Proxy`: for all of
   std.
+- **Hooks it doesn't load.** A hook of std is there for the code a build lowers; its types are
+  what the compiler emits calls of, not what the program wrote. So a check that has the table
+  doesn't demand the hook's module. The table has each module's imports: the hook is skipped only
+  when its module and every module that one leads to have the contents the table was made of, so a
+  mistake in any of them is still reported. A skipped hook is loaded and checked like before in a
+  build, in `velt check --std` and in a check without the table.
 - **Whose std it is.** The file (`std.known`) names each std module with the hash of its contents,
   and a check takes it only when every std module it loads has those contents; std's snapshot has
   the hashes, so no file is read for it. A module the check demands later is compared too: when it

@@ -437,6 +437,7 @@ with_outside_hooks! {
     /// gives it back unpolled, `(fut, report_drop)`; whether a combinator handled the boxed promise
     /// whose state is at `(state)` (velt_vir `async_fn/widen.rs`, #4158).
     sched_wrapped => lang_hooks_sched_share_alias, "schedWrapped", sig((usize, usize) -> void), lowered, prebuilt;
+    sched_converts => lang_hooks_sched_share_alias, "schedConverts", sig((usize, usize, usize, usize) -> void), lowered, prebuilt;
     sched_given_back => lang_hooks_sched_share_alias, "schedGivenBack", sig((usize, usize) -> void), lowered, prebuilt;
     sched_box_handled => lang_hooks_sched_share_alias, "schedBoxHandled", sig((usize) -> bool), lowered, prebuilt;
     /// The `n` promises at `futs` go to a combinator, which handles them: `(futs, n, quiet_drop)`.
@@ -608,8 +609,9 @@ with_outside_hooks! {
     array_view_kept => lang_hooks_array_view, "arrayViewKept", sig(<A>(&mut ArrayView(A)) -> void), lowered;
     /// Before a change of a view's length (`push`, `pop`): the mirror of the original's length.
     array_view_sync_len => lang_hooks_array_view, "arrayViewSyncLen", sig(<A>(&mut ArrayView(A), bool) -> void), lowered;
-    /// After a write of element `i` of a view: that element written back to the original.
-    array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize) -> void), lowered;
+    /// After a write of element `i` of a view: that element written back to the original (`stored`: it
+    /// was replaced, not written into).
+    array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize, bool) -> void), lowered;
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
     array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &Fn((A, A) -> B), &Fn((B) -> bool)) -> void), lowered;
 
@@ -738,7 +740,7 @@ with_outside_hooks! {
 
 #[macro_use]
 mod keys;
-pub use keys::{Key, KEYS};
+pub use keys::{is_registered, Key, KEYS};
 mod scheduler;
 pub use scheduler::{SCHED_EXTERNS, SCHED_UNREF_DUE};
 mod lookup;

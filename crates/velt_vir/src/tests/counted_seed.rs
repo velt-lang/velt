@@ -445,3 +445,187 @@ fn an_edit_of_code_is_no_representation_change() {
         assert_eq!(change(TYPES, &next), None, "{to}");
     }
 }
+
+/// State held through proxies: the types a `get` trap's answer may be are found a pass at a
+/// time, from the proxied object to the ones its fields hold.
+const PROXY_V1: &str = "type Leaf = { n: number };
+type Inner = { leaf: Leaf; name: string };
+type State = { inner: Inner; count: number };
+function wrap<T extends object>(t: T): T {
+  return new Proxy(t, {
+    get(o, k, r) {
+      const v: any = Reflect.get(o, k, r);
+      return typeof v === \"object\" && v !== null ? wrap(v) : v;
+    },
+  });
+}
+function main() {
+  const s: State = wrap<State>({ inner: { leaf: { n: 1 }, name: \"a\" }, count: 0 });
+  s.inner.leaf.n += 1;
+  s.count += 1;
+  console.log(s.inner.leaf.n, s.count, s.inner.name);
+}
+";
+
+/// The next version starts from the proxy types too: one pass, and the program a lowering
+/// without the seed gives.
+#[test]
+fn a_seed_carries_the_types_that_may_hold_a_proxy() {
+    let (cold, seed, cold_passes) = lower(PROXY_V1, None);
+    assert!(cold_passes >= 3, "found a pass at a time: {cold_passes}");
+    let (warm, again, warm_passes) = lower(PROXY_V1, Some(&seed));
+    assert_eq!(warm_passes, 1, "the seed's types are the program's");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+    let v2 = PROXY_V1.replace("s.count += 1;", "s.count += 2;");
+    let (cold, _, _) = lower(&v2, None);
+    let (warm, _, warm_passes) = lower(&v2, Some(&seed));
+    assert_eq!(warm_passes, 1, "the edit proxies the same types");
+    assert!(warm == cold, "the edited program with and without the seed");
+}
+
+/// A version that makes no proxy any more is lowered as without the seed: that a program makes
+/// proxies decides more than how its values are held.
+#[test]
+fn a_version_without_proxies_forgets_the_ones_before_it() {
+    let (_, seed, _) = lower(PROXY_V1, None);
+    let v2 = PROXY_V1.replace("wrap<State>(", "(");
+    let (cold, cold_seed, _) = lower(&v2, None);
+    let (warm, warm_seed, _) = lower(&v2, Some(&seed));
+    assert!(warm == cold, "as without the seed");
+    assert_eq!(warm_seed, cold_seed);
+}
+
+/// Whether an `RwLock`'s `read` is exclusive follows from what may hold a proxy: the version that
+/// adds a lock is lowered as without the seed, and so is the one after it.
+#[test]
+fn a_version_with_a_lock_finds_its_proxy_types_itself() {
+    let (_, seed, _) = lower(PROXY_V1, None);
+    let v2 = PROXY_V1.replace(
+        "function main() {",
+        "class Config { n: number = 1; }
+function main() {
+  const lk = new RwLock(new Config());
+  lk.read((x) => console.log(x.n));",
+    );
+    let (cold, cold_seed, _) = lower(&v2, None);
+    for from in [&seed, &cold_seed] {
+        let (warm, warm_seed, _) = lower(&v2, Some(from));
+        assert!(warm == cold, "as without the seed");
+        assert_eq!(&warm_seed, &cold_seed);
+    }
+}
+
+/// One shape written out and made by a generic class: types spelled alike, of which lowering
+/// uses one.
+const ALIKE: &str = "type Box<T> = { value: T };
+type Sort = { key: string; up: boolean };
+class Cell<T> {
+  box: Box<T>;
+  constructor(v: T) { this.box = { value: v }; }
+  get(): Box<T> { return this.box; }
+}
+function main() {
+  const c = new Cell<Sort | null>(null);
+  const b: { value: Sort | null } = c.get();
+  const d: Box<Sort | null> = b;
+  const set = () => { b.value = { key: \"k\", up: true }; };
+  set();
+  console.log(d.value?.key, c.box.value?.up);
+}
+";
+
+/// A name in a seed is the type lowering uses of those spelled alike.
+#[test]
+fn a_seed_names_the_type_lowering_uses_of_a_shape() {
+    let (cold, seed, cold_passes) = lower(ALIKE, None);
+    assert!(cold_passes >= 2, "the shape is found to be counted");
+    let (warm, again, warm_passes) = lower(ALIKE, Some(&seed));
+    assert_eq!(warm_passes, 1, "the seed's types are the program's");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
+/// Std gives up a regular expression's tables as `Held<DfaTables>`, an instance of a generic
+/// class that only lowering makes: the checked program's types lack it.
+const MADE: &str = "function main() {
+  const re = /(a|b)+c/g;
+  console.log(\"aabc\".replace(re, \"x\"), re.test(\"abc\"));
+}
+";
+
+#[test]
+fn a_seed_makes_the_instances_the_type_table_lacks() {
+    let (cold, seed, cold_passes) = lower(MADE, None);
+    assert!(cold_passes >= 2, "the instances are found: {cold_passes}");
+    let (warm, again, warm_passes) = lower(MADE, Some(&seed));
+    assert_eq!(warm_passes, 1, "the seed's types are the program's");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
+/// An `await` whose steps nothing observes, which only a whole lowering tells.
+const STEPS: &str = "async function one(n: number): Promise<number> { await null; return n; }
+async function main() {
+  console.log(await one(1));
+}
+";
+
+/// The seed says that nothing observes them, and a version that does gets them back.
+#[test]
+fn a_seed_carries_that_nothing_observes_the_await_steps() {
+    let (_, seed, _) = lower(STEPS, None);
+    let (warm, again, warm_passes) = lower(STEPS, Some(&seed));
+    assert_eq!((warm_passes, &again), (1, &seed));
+    assert!(warm == lower(STEPS, None).0);
+    let v2 = STEPS.replace(
+        "async function main() {",
+        "async function step(s: string): Promise<void> { await null; console.log(s); }
+async function main() {
+  await Promise.all([step(\"a\"), step(\"b\")]);
+  Promise.resolve(1).then(() => console.log(\"then\"));
+  await null;",
+    );
+    let (cold, cold_seed, _) = lower(&v2, None);
+    assert_ne!(cold_seed.no_await_steps, seed.no_await_steps);
+    let (warm, warm_seed, _) = lower(&v2, Some(&seed));
+    assert!(warm == cold, "the same program with and without the seed");
+    assert_eq!(warm_seed, cold_seed);
+}
+
+/// A version lowered as without the seed may proxy fewer types than the running one: a value the
+/// running one made a proxy would not fit it.
+#[test]
+fn a_version_that_stops_proxying_is_a_representation_change() {
+    let v2 = PROXY_V1.replace("wrap<State>(", "(");
+    assert!(change(PROXY_V1, &v2).is_some());
+    // One that proxies something else keeps the types carried over.
+    let v2 = v2.replace("console.log(", "wrap({ a: 1 });\n  console.log(");
+    assert_eq!(change(PROXY_V1, &v2), None);
+}
+
+/// Classes held through a proxy: only the reads of their fields lead from one to the next.
+const PROXY_CLASSES: &str = "class Leaf { n: number = 1; }
+class Inner { leaf: Leaf = new Leaf(); }
+class State { inner: Inner = new Inner(); }
+function main() {
+  const p: any = new Proxy(new State(), {});
+  const s = p as State;
+  const i = s.inner;
+  const l = i.leaf;
+  l.n += 1;
+  console.log(s.inner.leaf.n);
+}
+";
+
+/// The first pass of a build finds all of them, though it doesn't know yet that the program
+/// makes proxies.
+#[test]
+fn the_first_pass_finds_the_types_the_fields_of_a_proxy_hold() {
+    let (_, seed, passes) = lower(PROXY_CLASSES, None);
+    for class in ["Leaf", "Inner", "State"] {
+        assert!(seed.names(&format!("adt {class}")), "{class} is counted");
+    }
+    // One more where only the second pass wrote down what is read; the rest find std's own.
+    assert!(passes <= 4, "{passes} passes");
+}

@@ -38,7 +38,19 @@ struct Expansive {
 /// Reports every function that mentions a type of an expansive definition (`true`: something
 /// was reported; the passes that follow must not run then).
 pub(crate) fn check(cx: &mut Ctx) -> bool {
-    let members = type_members(cx);
+    let members = type_members(cx, false);
+    check_with(cx, members)
+}
+
+/// [`check`] once the program's bodies are checked, before any pass walks the types they reach:
+/// a walk that asks no `Ctx::grows_without_end` would not come to an end. Of the program's own
+/// types, as std has no such type: what a program without one pays is a look at those.
+pub(crate) fn check_early(cx: &mut Ctx) {
+    let members = type_members(cx, true);
+    cx.objects.endless = check_with(cx, members);
+}
+
+fn check_with(cx: &mut Ctx, members: Vec<(DefId, Vec<TyId>)>) -> bool {
     let expansive = expansive_defs(cx, &members);
     if expansive.is_empty() {
         return false;
@@ -122,8 +134,9 @@ pub(crate) fn check(cx: &mut Ctx) -> bool {
 ///
 /// In the app's stage of a check by units, the app's alone: std's check found no expansive
 /// definition in std, and no std type mentions one of the app's, so no cycle of the graph passes
-/// through std's (reading them would decode every one of std's unit).
-fn type_members(cx: &Ctx) -> Vec<(DefId, Vec<TyId>)> {
+/// through std's (reading them would decode every one of std's unit). `own`: the program's alone
+/// in any check (and the unions, which name no module).
+fn type_members(cx: &Ctx, own: bool) -> Vec<(DefId, Vec<TyId>)> {
     let mut out = vec![];
     let from = match cx.units_stage {
         crate::units::Stage::App => cx.unit_base as usize,
@@ -131,6 +144,14 @@ fn type_members(cx: &Ctx) -> Vec<(DefId, Vec<TyId>)> {
     };
     for i in from..cx.info.len() {
         let info = &cx.info[i];
+        let module = match info {
+            DefInfo::Adt(a) => Some(a.module),
+            DefInfo::Iface(f) => Some(f.module),
+            _ => None,
+        };
+        if own && module.is_some_and(|m| cx.scopes[m].is_std) {
+            continue;
+        }
         let tys: Vec<TyId> = match info {
             DefInfo::Adt(a) => (a.fields.iter().map(|f| f.ty)).chain(a.base).collect(),
             DefInfo::Enum(e) => (e.variants.iter())
@@ -171,7 +192,7 @@ type TypeEdge = ((DefId, u32), (DefId, u32), bool, TyId);
 /// run before [`check`] (`Ctx::holds_lock` and the others in known.rs): they stop at such a type,
 /// whose fields never end, and [`check`] reports every function that mentions it.
 pub(crate) fn is_expansive(cx: &Ctx, d: DefId) -> bool {
-    let members = type_members(cx);
+    let members = type_members(cx, false);
     cycle_defs(cx, &members).iter().any(|x| x.0 == d)
 }
 
@@ -180,11 +201,60 @@ impl Ctx<'_> {
     /// [`check`] reports the definition (`ObjectState::expansive_cut`), so what the walk takes
     /// `d<args>` for is never used.
     pub(crate) fn cut_growing(&mut self, d: DefId, args: &[TyId]) -> bool {
-        let cut = self.ty.args_too_deep(args) && is_expansive(self, d);
+        let cut = self.grows_without_end(d, args);
         if cut {
             self.objects.expansive_cut = Some(d);
         }
         cut
+    }
+
+    /// Is `d<args>` a type a walk that substitutes field types got to by going round an expansive
+    /// definition: are its arguments nested deeper than any program's?
+    pub(crate) fn grows_without_end(&self, d: DefId, args: &[TyId]) -> bool {
+        self.args_too_deep(args) && is_expansive(self, d)
+    }
+
+    /// Is `d` an object type or a union, a definition of its own at each step of a type that grows
+    /// by one?
+    pub(crate) fn expansive_member(&self, d: DefId) -> bool {
+        match &self.info[d.0 as usize] {
+            DefInfo::Adt(a) => a.kind == crate::hir::AdtKind::Anon,
+            DefInfo::Enum(e) => e.is_union,
+            _ => false,
+        }
+    }
+
+    /// [`Types::args_too_deep`](crate::types::Types::args_too_deep), with the fields of object
+    /// types and the members of unions, which are definitions of their own: `N<{ x: X }>` in
+    /// `N<X>` grows by one at each step, each without arguments. A type met before is no level: a
+    /// recursive one ends.
+    fn args_too_deep(&self, args: &[TyId]) -> bool {
+        let mut seen: FxHashSet<TyId> = args.iter().copied().collect();
+        let mut level = args.to_vec();
+        for _ in 0..crate::types::MAX_ARG_DEPTH {
+            let mut next = vec![];
+            for t in level {
+                let k = self.ty.kind(t);
+                next.extend(crate::types::children(k));
+                if let TyKind::Adt(d, _) = k {
+                    match &self.info[d.0 as usize] {
+                        DefInfo::Adt(a) if a.kind == crate::hir::AdtKind::Anon => {
+                            next.extend(a.fields.iter().map(|f| f.ty));
+                        }
+                        DefInfo::Enum(e) if e.is_union => {
+                            next.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            next.retain(|t| seen.insert(*t));
+            if next.is_empty() {
+                return false;
+            }
+            level = next;
+        }
+        true
     }
 }
 

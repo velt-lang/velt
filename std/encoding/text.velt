@@ -5,7 +5,8 @@
 
 import { ArrayBuffer } from "velt/lang/typed_array/core";
 import { BufferView } from "velt/lang/typed_array/buffer_view";
-import { EncodingError } from "velt/encoding/errors";
+import { CodedRangeError } from "velt/encoding/coded_range_error";
+import { InvalidInputError } from "velt/encoding/invalid_input_error";
 import { TextDecoderOptions } from "velt/encoding/text_decoder_options";
 import { firstInvalid, utf8DecodeLossy, validToString } from "velt/encoding/utf8";
 import { VIEW_SIZE } from "velt/lang/hooks/keys";
@@ -29,7 +30,7 @@ function isUtf8Label(label: string): bool {
 /**
  * The WHATWG `TextDecoder` (a global, as in Node) for UTF-8, the only encoding it takes: a
  * leading byte order mark is dropped (unless `ignoreBOM`), and invalid input becomes U+FFFD
- * (or throws `EncodingError` with `fatal`). One `decode` call decodes one whole input.
+ * (or throws a `TypeError` with `fatal`). One `decode` call decodes one whole input.
  */
 export class TextDecoder {
   /** Always `"utf-8"`. */
@@ -39,10 +40,13 @@ export class TextDecoder {
   /** Whether a leading byte order mark is kept. */
   readonly ignoreBOM: bool;
 
-  /** Throws `EncodingError` for a `label` that does not name UTF-8, as Node's RangeError. */
+  /** Throws a `RangeError` for a `label` that does not name UTF-8, as Node for an unknown one. */
   constructor(label: string = "utf-8", options: TextDecoderOptions = {}) {
     if (!isUtf8Label(label)) {
-      throw new EncodingError(`The "${label}" encoding is not supported`);
+      throw new CodedRangeError(
+        "ERR_ENCODING_NOT_SUPPORTED",
+        `The "${label}" encoding is not supported`,
+      );
     }
     this.fatal = options.fatal ?? false;
     this.ignoreBOM = options.ignoreBOM ?? false;
@@ -85,7 +89,7 @@ export class TextDecoder {
       return utf8DecodeLossy(data);
     }
     if (firstInvalid(data) >= 0) {
-      throw new EncodingError("The encoded data was not valid for encoding utf-8");
+      throw new InvalidInputError("The encoded data was not valid for encoding utf-8");
     }
     return validToString(data);
   }

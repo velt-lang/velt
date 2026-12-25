@@ -177,14 +177,20 @@ impl Cx<'_> {
         self.facts.instances_asked.insert(d);
     }
 
-    /// Fill `Boxing::class_instances` from the tables this pass built.
+    /// Fill `Boxing::class_instances` from the tables this pass built: of a generator class, the
+    /// `any` tables only (any_generator.rs `held_generators`), as one made as an interface value
+    /// is held by no `any`.
     pub(super) fn close_class_instances(&mut self, next: &mut super::Boxing) {
         if self.facts.instances_asked.is_empty() {
             return;
         }
         let asked = &self.facts.instances_asked;
-        let built = (self.facts.vtable_types.iter().copied())
-            .filter(|&t| matches!(self.raw_kind(t), TyKind::Adt(d, _) if asked.contains(d)));
+        let built = (self.facts.vtable_types.iter().copied()).filter(|t| match self.raw_kind(*t) {
+            TyKind::Adt(d, _) if asked.contains(d) => {
+                !self.is_generator(*d) || self.facts.dyn_types.contains(t)
+            }
+            _ => false,
+        });
         next.class_instances.extend(built);
     }
 
@@ -407,7 +413,7 @@ impl Cx<'_> {
         found
     }
 
-    /// The counted types of `boxing`, by name.
+    /// The counted types of `boxing`, those borrowed inside one and those a transfer copies, by name.
     fn names_of(&self, boxing: &super::Boxing) -> Vec<String> {
         let roots = boxing.roots.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
@@ -418,7 +424,10 @@ impl Cx<'_> {
             velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
             _ => "?".into(),
         });
-        let mut out: Vec<String> = roots.chain(boxes).chain(recursive).collect();
+        let interior = (boxing.interior.all()).map(|&t| format!("inside {}", self.type_name(t)));
+        let moved = (boxing.transferred.all()).map(|&t| format!("moved {}", self.type_name(t)));
+        let counted = roots.chain(boxes).chain(recursive);
+        let mut out: Vec<String> = counted.chain(interior).chain(moved).collect();
         out.sort();
         out
     }
