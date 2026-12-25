@@ -467,7 +467,6 @@ pub(crate) fn adapter_method_setter(cx: &mut Ctx, p: &AdapterParts, j: usize) ->
             default: None,
         }],
         ret: cx.ty.unit,
-        throws: None,
         own: 0,
     };
     Some(adapter_method(cx, p, slot, &sig, true))
@@ -503,7 +502,6 @@ pub(crate) fn adapter_setter(cx: &mut Ctx, p: &AdapterParts, field: usize) -> Op
             default: None,
         }],
         ret: cx.ty.unit,
-        throws: None,
         own: 0,
     };
     Some(adapter_method(cx, p, slot, &sig, true))

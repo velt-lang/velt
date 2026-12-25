@@ -171,11 +171,6 @@ impl Types {
         self.is_int(t) || self.is_float(t)
     }
 
-    /// Every type made so far.
-    pub fn all(&self) -> impl Iterator<Item = TyId> {
-        (0..self.table.len() as u32).map(TyId)
-    }
-
     /// `Error` or `Never`: compatible with anything, never the source of a new diagnostic.
     pub fn is_bottom(&self, t: TyId) -> bool {
         t == self.error || t == self.never

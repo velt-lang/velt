@@ -133,6 +133,10 @@ impl FnCx<'_, '_> {
                 if let Some(h) = self.ctor_name_read(object, prop, disc.span) {
                     return self.value_scrut(h, None, what, pre);
                 }
+                if let Some(h) = self.known_key_member(object, prop, Want::Borrow, disc.span) {
+                    let local = self.switched_path(disc);
+                    return self.value_scrut(h, local, what, pre);
+                }
                 let obj = self.expr(object, None, Want::Borrow);
                 if let Some(values) = self.cx.discriminant_values(obj.ty, &prop.name) {
                     self.rec_discriminant(prop, obj.ty);
@@ -140,6 +144,7 @@ impl FnCx<'_, '_> {
                     let s = self.scrut(obj, ScrutKind::Discriminant(values), local, what, pre);
                     return self.view_keyed(s, prop, pre);
                 }
+                self.note_tag_test(disc);
                 let h = self.member_of(obj, prop, Want::Borrow, disc.span);
                 let local = self.switched_path(disc);
                 self.value_scrut(h, local, what, pre)

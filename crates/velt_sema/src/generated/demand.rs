@@ -95,6 +95,10 @@ fn reaches_error(cx: &mut Ctx, targs: &[TyId], clean: &mut FxHashSet<TyId>) -> b
             return true;
         }
         if let TyKind::Adt(d, args) = &kind {
+            // Its fields never end: the program is refused for it (`crate::expansive_types`).
+            if cx.cut_growing(*d, args) {
+                continue;
+            }
             let fields: Vec<TyId> = (cx.adt(*d).into_iter())
                 .flat_map(|a| a.fields.iter().map(|f| f.ty))
                 .collect();

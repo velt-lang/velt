@@ -67,8 +67,6 @@ pub(super) struct SlotSig {
     pub name: String,
     pub params: Vec<ParamSig>,
     pub ret: TyId,
-    /// What it throws as declared, or rejects with when it gives a promise.
-    pub throws: Option<TyId>,
     /// How many type parameters the method has of its own.
     pub own: u32,
 }
@@ -82,7 +80,6 @@ fn slot_sigs(cx: &Ctx, iface: DefId) -> Option<Vec<SlotSig>> {
             name: m.name.clone(),
             params: m.params.clone(),
             ret: m.ret,
-            throws: m.throws.and_then(|t| t.ty),
             own: m.generics.names.len() as u32,
         });
     }
@@ -91,7 +88,6 @@ fn slot_sigs(cx: &Ctx, iface: DefId) -> Option<Vec<SlotSig>> {
             name: format!("<{}>", f.name),
             params: vec![],
             ret: f.ty,
-            throws: None,
             own: 0,
         });
     }
@@ -201,8 +197,6 @@ pub(super) struct Mode {
     /// what they are, and only those are type parameters outside a generic adapter.
     pub own_params: bool,
     pub in_fn: bool,
-    /// One of the two is at a `never` (`iface_adapt_never`): a promise in it isn't converted yet.
-    pub at_never: bool,
 }
 
 impl Mode {
@@ -241,7 +235,7 @@ pub(super) fn adaptable(
     let generic = m.generic;
     let arg_ok = |cx: &mut Ctx, a: TyId, b: TyId| match is_dynamic_arg(cx, b) {
         true => !generic || matches!(cx.ty.kind(a), TyKind::Param(_)) || !has_params(cx, a),
-        false => a == b || [a, b].contains(&cx.ty.never) || (!generic && has_member(cx, b, a)),
+        false => a == b || (!generic && has_member(cx, b, a)),
     };
     if from.len() != to.len()
         || from == to
@@ -280,16 +274,11 @@ pub(super) fn adaptable(
     let own = from.len() as u32;
     // The slots of this interface are positions of its own, not of a function type around it.
     let in_fn = std::mem::replace(&mut m.in_fn, false);
-    let outer = m.at_never;
-    m.at_never |= super::iface_adapt_never::at_never(cx, from, to);
     let ok = sigs.iter().all(|s| {
         if s.own > 0 || unresolved_slot(cx, s, own, &fa, &ta) {
             return true;
         }
         let (rf, rt) = (cx.subst(s.ret, &fa), cx.subst(s.ret, &ta));
-        if m.at_never && super::iface_adapt_never::rejects_otherwise(cx, s, rt, &fa, &ta) {
-            return false;
-        }
         value_ok(cx, rf, rt, false, m)
             && s.params.iter().all(|p| {
                 let (pf, pt) = (cx.subst(p.ty, &fa), cx.subst(p.ty, &ta));
@@ -297,7 +286,6 @@ pub(super) fn adaptable(
             })
     });
     m.in_fn = in_fn;
-    m.at_never = outer;
     ok
 }
 
@@ -311,18 +299,19 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
     if open(cx, from, params) || open(cx, to, params) {
         return false;
     }
-    // No value is a `never`: what gives one never returns, and a call that would pass one stops
-    // (`adapt_value`).
-    if from == cx.ty.never || to == cx.ty.never {
-        return true;
-    }
     if cx.dynamic(to).is_some() {
-        return !matches!(cx.ty.kind(from), TyKind::Promise(..) | TyKind::Unit);
+        return !matches!(
+            cx.ty.kind(from),
+            TyKind::Promise(..) | TyKind::Unit | TyKind::Never
+        );
     }
     if cx.dynamic(from).is_some() {
         let t = cx.display(to);
         let reason = match cx.ty.kind(to) {
-            TyKind::Promise(..) | TyKind::Unit => return false,
+            // A `never` parameter (`serialize(v: T)` at `T = never`) takes no value: a call
+            // reaching it through the adapter throws, as converting any value to `never` does.
+            TyKind::Never if param => None,
+            TyKind::Promise(..) | TyKind::Unit | TyKind::Never => return false,
             // Checked by the call to hold an implementation, as `v as Box` of an `any` is.
             TyKind::Dyn(..) => None,
             TyKind::FnPtr { .. } => Some(format!(
@@ -353,9 +342,6 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
     if let (Some(a), Some(b)) = (cx.ty.opt_payload(from), cx.ty.opt_payload(to)) {
         return cx.ty.nothing_of(from) == cx.ty.nothing_of(to) && value_ok(cx, a, b, false, m);
     }
-    if cx.seen_at_never(from, to) {
-        return true;
-    }
     match (cx.ty.kind(from).clone(), cx.ty.kind(to).clone()) {
         (
             TyKind::FnPtr {
@@ -385,7 +371,7 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
         (TyKind::Dyn(i, xs), TyKind::Dyn(j, ys)) if i == j => adaptable(cx, i, &xs, &ys, m),
         // A result that is a promise of a type that converts (`adapt_promise`).
         (TyKind::Promise(a, x), TyKind::Promise(b, y)) if !param => {
-            !m.at_never && x == y && super::iface_adapt_promise::settled_ok(cx, a, b, m)
+            x == y && super::iface_adapt_promise::settled_ok(cx, a, b, m)
         }
         // A result that is an object type, or a union of them, whose fields convert
         // (`IteratorResult<[any, any]>` as `IteratorResult<any>`): a copy (`object_copy`).
@@ -462,11 +448,8 @@ impl FnCx<'_, '_> {
         }
         // Inside a generic adapter, a value over its type parameters: an instance of the
         // generic adapter to `to` (`iface_adapt_dynamic`).
-        let open = |s: &Self| from.iter().chain(to).any(|t| has_params(s.cx, *t));
-        let (a, type_args) = match open(self) {
-            true => match (self.dynamic_adapter_at(iface, from, to, span))
-                .or_else(|| self.never_adapter(iface, from, to, span))
-            {
+        let (a, type_args) = match from.iter().any(|t| has_params(self.cx, *t)) {
+            true => match self.dynamic_adapter_at(iface, from, to, span) {
                 Some(found) => found,
                 None => return Err(h),
             },
@@ -645,7 +628,7 @@ impl FnCx<'_, '_> {
         }
         // An argument for a `never` parameter: no value is one, so the call stops with a
         // `TypeError`, as a failed conversion of an `any` does.
-        if to == self.cx.ty.never {
+        if to == self.cx.ty.never && self.cx.dynamic(h.ty).is_some() {
             let span = h.span;
             let msg = self.str_lit(
                 "TypeError: a value was passed where the interface takes `never`",

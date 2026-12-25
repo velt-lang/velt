@@ -30,6 +30,8 @@ pub(crate) enum Fact {
     /// The union local's `boolean` member is not this value (`x !== true`); with both excluded
     /// that member is.
     NotBool(LocalId, bool),
+    /// The `object` the local holds has this key (`"k" in x`, an index in `FnCx::known_keys`).
+    HasKey(LocalId, u32),
     /// The union local (or, for `U | null`, its payload when not null) is one of these variants.
     Members(LocalId, Vec<u32>),
     /// The class or interface local (or the union member it is narrowed to) holds an instance
@@ -47,6 +49,7 @@ impl Fact {
             Fact::NonNull(l)
             | Fact::Excludes(l, _)
             | Fact::NotBool(l, _)
+            | Fact::HasKey(l, _)
             | Fact::Members(l, _)
             | Fact::Class(l, _)
             | Fact::Literals(l, _) => *l,
@@ -61,6 +64,7 @@ impl Fact {
             Fact::NotBool(_, b) => Fact::NotBool(l, b),
             Fact::Members(_, vs) => Fact::Members(l, vs),
             Fact::Class(_, t) => Fact::Class(l, t),
+            Fact::HasKey(_, k) => Fact::HasKey(l, k),
             Fact::Literals(_, xs) => Fact::Literals(l, xs),
         }
     }
@@ -169,6 +173,7 @@ impl FnCx<'_, '_> {
             } => match self.truthy_discriminant(cond) {
                 Some(facts) => facts,
                 None => {
+                    self.note_tag_test(cond);
                     let (lt, lf) = self.falsy_member_facts(cond).unwrap_or_default();
                     let mut t = self.truthy_facts(cond);
                     t.extend(lt);
@@ -219,6 +224,7 @@ impl FnCx<'_, '_> {
                 | Fact::Class(l, _)
                 | Fact::Literals(l, _)
                 | Fact::Excludes(l, _)
+                | Fact::HasKey(l, _)
                 | Fact::NotBool(l, _) => l,
             };
             !gone.contains(l)
@@ -351,6 +357,7 @@ impl FnCx<'_, '_> {
         if let Some(facts) = self.discriminant_facts(other, &lit) {
             return facts;
         }
+        self.note_tag_test(other);
         // A union local, or a field path of one (`info.strategy === "only"`).
         let found = match self.union_local(other) {
             Some(x) => Some(x),

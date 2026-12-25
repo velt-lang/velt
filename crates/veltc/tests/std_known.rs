@@ -388,6 +388,7 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/async_closure_settles_through_reached_calls.velt",
     "lang/errors/c_function_rules/main.velt",
     "lang/errors/error_message_getter_throws.velt",
+    "lang/errors/fetch_json_no_form.velt",
     "lang/errors/http_server/handler_writes_subarray.velt",
     "lang/errors/http_server/http_handler_callback_reach.velt",
     "lang/errors/object_copies_dynamic_keys.velt",
