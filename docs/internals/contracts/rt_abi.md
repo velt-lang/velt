@@ -268,7 +268,7 @@ reach the object through a field before its constructor has written the others).
 count of 1 is the last reference; any other is decremented, and an object with no slot then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
 that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
 called before the allocation of each `new` of a tracked class in the program's own code (never
-std's). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
+std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
 is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
 starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
 inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
@@ -277,6 +277,8 @@ an emptied one's first word). Slot `n` is at
 `T[n >> 15] + 16 * (n & 0x7fff)`, `T` a table of segments std makes: the program has a writable
 word for `T`'s address, which std sets before it hands out a number, and again when it replaces
 a full `T` by a larger copy (the old one stays allocated).
+While a collection in steps is under way (cycles.md "A collection in steps"), that count is a note of
+the search, and slots move only in its first pass; compiled code reads neither.
 The collector finds a child's descriptor by its trace glue in the program's table
 (`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
 program's word for `T`). A descriptor is five
@@ -928,7 +930,9 @@ one copy, the object's or the loaded module's. velt_opt's pass (#1571) knows the
 `velt_module_state` returns the process's module state block, for an access to slot `slot`:
 allocated zeroed with `size`/`align` and filled by `init` on the first call (the block is current
 while `init` runs). `init` calls `velt_module_ready(state, i + 1)` after it stored slot `i`
-(`u64::MAX` after the last slot); it stops before the root file's slots, which the root file's
+(`u64::MAX` after the last slot), which the word before the block then holds: compiled code that
+has the block reads there how many of its slots are initialized, without a further call (velt_opt
+`module_state`). `init` stops before the root file's slots, which the root file's
 `main` initializes where its statements reach them, on the block `velt_module_block` returns
 (the same block, allocated and initialized the same way, without the slot check). An access to a
 slot whose initializer has not run yet (through a function an earlier initializer or statement

@@ -79,7 +79,10 @@ describe("a browser sign-in", () => {
     const registry = await SignInRegistry.start();
     for (const [word, message] of [
       ["access_denied", "the sign-in was cancelled in the browser"],
-      ["refused", `registry ${registry.url} refused to sign this account in`],
+      [
+        "refused",
+        `registry ${registry.url} refused to sign this account in: sign in at ${registry.url}/login to see why`,
+      ],
       ["server_error", "(a server error)"],
       ["%3Cscript%3E", `registry ${registry.url} did not sign you in`],
     ]) {

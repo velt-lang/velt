@@ -35,6 +35,7 @@ impl FnCx<'_, '_> {
         self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
         self.note_moved_elements(callee);
+        self.note_range_fault(&h);
         h
     }
 
@@ -194,7 +195,7 @@ impl FnCx<'_, '_> {
             }
             _ => {
                 let f = match &callee.kind {
-                    ast::ExprKind::Paren(inner) => self.immediate_closure(inner),
+                    ast::ExprKind::Paren(inner) => self.immediate_closure(inner, args),
                     _ => self.receiver_expr(callee),
                 };
                 let f = self.record_present_callee(f, callee);

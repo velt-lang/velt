@@ -6,8 +6,8 @@
 
 import { TcpStream } from "velt/net/tcp_stream";
 import { OP_CLOSE, closePayload } from "velt/net/websocket/frame";
-import { CLOSE, CLOSED, FAIL, PING, Step, WAIT } from "velt/net/websocket/step";
-import { Tx, closedHandle, pongRoom, settleQuietly } from "velt/net/websocket/writer";
+import { CLOSED, PING, Step, WAIT } from "velt/net/websocket/step";
+import { Tx, pongRoom, settleQuietly } from "velt/net/websocket/writer";
 
 /** Bytes read at a time. */
 export const READ_CHUNK: u64 = 16384;
@@ -46,9 +46,6 @@ function answer(stream: TcpStream, tx: Tx, step: Step): bool {
     settleQuietly(stream, tx, tx.with((q) => q.pushPong(payload)));
     return false;
   }
-  if (step.kind != CLOSE && step.kind != FAIL) {
-    throw closedHandle();
-  }
   // Fails harmlessly if we closed first.
   const reply = closePayload(step.code);
   settleQuietly(stream, tx, tx.with((q) => q.pushBytes(OP_CLOSE, reply)));
@@ -72,5 +69,5 @@ export async function other(stream: TcpStream, tx: Tx, step: Step): Promise<Step
     // A pong was queued: past the high-water mark of pongs, read on once the peer takes them.
     await pongRoom(tx);
   }
-  return tx.with((q) => q.next(false));
+  return tx.with((q) => q.next());
 }

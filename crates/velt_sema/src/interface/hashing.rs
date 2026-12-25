@@ -199,8 +199,14 @@ impl<'p> Hashing<'p> {
         )
             .hash(&mut s);
         // `outer` and `inner` are locals of the enclosing function's body and of this one.
-        for hir::Capture { mode, share, .. } in captures {
-            (mode, share).hash(&mut s);
+        for hir::Capture {
+            mode,
+            share,
+            counted,
+            ..
+        } in captures
+        {
+            (mode, share, counted).hash(&mut s);
         }
         let fresh = p.fresh_closures.get(&d).map(|c| match *c {
             hir::FreshClosure::New(t) => (0u8, self.ty(t), 0),
