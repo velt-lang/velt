@@ -33,7 +33,6 @@ const ENDED: i128 = 0;
 const SPAWNED: i128 = 1;
 const WHOLE: i128 = 2;
 const HANDED: i128 = 3;
-const HANDED_ENDED: i128 = 4;
 
 impl Cx<'_> {
     /// `glue`, one that clones or transfers what an `any` holds, in the `any` table of `ty`: a value
@@ -72,6 +71,29 @@ impl FnLower<'_, '_> {
         if self.has_xfer() {
             _ = hooks::xfer_begin(self, Construct::Transfer).emit(self);
         }
+    }
+
+    /// The start of a transfer of one function value, whose environment is `env`.
+    pub(in crate::lower) fn xfer_begin_fn(&mut self, env: Operand) {
+        if self.has_xfer() {
+            let env = ty::USize::arg(self.as_usize(env));
+            _ = hooks::xfer_begin_fn(self, Construct::Transfer, env).emit(self);
+        }
+    }
+
+    /// Is `env` the environment of the one function value the transfer under way is of?
+    pub(in crate::lower) fn xfer_is_fn(&mut self, env: Operand) -> Operand {
+        if !self.has_xfer() {
+            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        }
+        let get = TlsCall::Get {
+            id: crate::tls::stable_id(crate::tls::XFER_FN_SLOT),
+            bits: 64,
+            init: 0,
+        };
+        let of = self.tls_call(get, vec![]);
+        let env = self.as_usize(env);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, of, env))
     }
 
     /// The start of a copy that uses the map and stays on this thread (an explicit `clone()`,
@@ -160,18 +182,24 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// `f` transfers a value of type `ty` that is handed to a task as what it is, by its type
-    /// (`Glue::TransferRoot`), not thrown or rejected with as an `any`: an arrow in it that changes
-    /// its own object isn't reported, as the two hold each other and look held (closure_left.rs).
-    pub(in crate::lower) fn xfer_handed(&mut self, ty: TyId, f: impl FnOnce(&mut Self)) {
-        // Said only in a program with such an arrow: each spawn pays for it.
-        let hands = self.cx.hir.own_object_changes() && self.given(ty);
+    /// Says that the value of type `ty` of the transfer that began is handed to a task as what it is,
+    /// by its type (`Glue::TransferRoot`), not thrown or rejected with as an `any`: an arrow in it that
+    /// changes its own object isn't reported, as the two hold each other and look held
+    /// (closure_left.rs). Whether it was said: only in a program with such an arrow, as each spawn
+    /// pays for it.
+    pub(in crate::lower) fn xfer_handed(&mut self, ty: TyId) -> bool {
+        let hands = self.has_xfer() && self.cx.hir.own_object_changes() && self.given(ty);
         if hands {
             self.xfer_say(HANDED);
         }
-        f(self);
-        if hands {
-            self.xfer_say(HANDED_ENDED);
+        hands
+    }
+
+    /// [`Self::xfer_end`], of a transfer of which [`Self::xfer_handed`] said something (`handed`).
+    pub(in crate::lower) fn xfer_end_handed(&mut self, handed: bool) {
+        match handed {
+            true => _ = hooks::xfer_end_handed(self, Construct::Transfer).emit(self),
+            false => self.xfer_end(),
         }
     }
 

@@ -370,11 +370,27 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let give = ev.clone();
         let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
         let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
-        lw.return_env_copy_then(ev, &base, way, drop, |lw| lw.release_count(give));
+        // Given twice, it is looked up twice: the count stays above 1 until the transfer ends.
+        let twice = lw.keeps_changed(def);
+        let found = lw.return_env_copy_then(ev, &base, way, drop, |lw| match twice {
+            true => lw.release_env_later(give),
+            false => lw.release_count(give),
+        });
         let clone = cfunc(lw.cx.func(Work::EnvClone(def, targs.to_vec())));
         let ev = Operand::Copy(Place::local(env));
         let new = lw.call_entry(clone, vec![ev.clone()], vec![Ty::Ptr], Ty::Ptr);
         lw.assign(Place::local(out), Rvalue::Use(new));
+        if let (true, Some(found)) = (twice, found) {
+            // Not looked up: nothing else in this transfer leads to it.
+            let known = Rvalue::Binary(BinOp::Ne, found, cint(NO_TRANSFER, Ty::Ptr));
+            let known = lw.rvalue_temp(Ty::Bool, known);
+            let (later, now) = (lw.new_block(), lw.new_block());
+            lw.branch(known, later, now);
+            lw.switch_to(later);
+            lw.release_env_later(ev.clone());
+            lw.goto(unique);
+            lw.switch_to(now);
+        }
         lw.release_count(ev);
         lw.goto(unique);
         lw.switch_to(unique);
@@ -445,10 +461,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         drop: Operand,
         give_up: impl FnOnce(&mut Self),
     ) -> Option<Operand> {
-        let props = matches!(way, WayBack::Props);
+        let (props, twice) = (matches!(way, WayBack::Props), matches!(way, WayBack::Twice));
         let fields = match way {
             WayBack::Never => return None,
-            WayBack::Maybe | WayBack::Props => vec![],
+            WayBack::Maybe | WayBack::Props | WayBack::Twice => vec![],
             WayBack::Objects(fields) => fields,
         };
         let found = self.temp(Ty::Ptr);
@@ -477,6 +493,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.branch(own, go, look);
             self.switch_to(look);
         }
+        if twice {
+            self.assign(Place::local(found), Rvalue::Use(cint(NO_TRANSFER, Ty::Ptr)));
+            let alone = self.xfer_is_fn(env.clone());
+            let look = self.new_block();
+            self.branch(alone, go, look);
+            self.switch_to(look);
+        }
         self.xfer_find(env, Place::local(found));
         let f = Operand::Copy(Place::local(found));
         let n = self.cast_to(f.clone(), Ty::Ptr, Ty::U64);
@@ -495,7 +518,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// One reference to the shared env `env` given up: others hold it.
-    fn release_count(&mut self, env: Operand) {
+    pub(super) fn release_count(&mut self, env: Operand) {
         // An environment that may be weakly held (`Boxing::weak_envs`) is not unique when its
         // count word isn't 1 but may still hold its last reference, which only its release can
         // give up: its own drop entry, which takes the three-way sequence (and is the one a

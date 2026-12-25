@@ -23,11 +23,11 @@
 //! once for the program: a program pays some 200 bytes for each closure that changes something, and
 //! one in which nothing leaves its task nothing.
 
-use velt_sema::hir::{DefId, PassMode, TyId};
+use velt_sema::hir::{DefId, PassMode, TyId, TyKind};
 
 use super::Glue;
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, Cx, FnLower, Work};
+use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
 use crate::vir::{
     BinOp, Const, Local, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
@@ -190,6 +190,33 @@ impl<'c, 'h> FnLower<'c, 'h> {
             env = self.rvalue_temp(Ty::Ptr, marked);
         }
         self.xfer_watch(env, d);
+    }
+
+    /// Gives up a reference to `env`, a closure's environment that was copied, when the transfer
+    /// ends: until then its count and its address stay what the map knows it by.
+    pub(super) fn release_env_later(&mut self, env: Operand) {
+        let any = self.cx.intern(TyKind::Unit);
+        let drop = cfunc(self.cx.func(Work::Glue(Glue::EnvReplaced, any)));
+        let deferred = self.xfer_defer(env.clone(), drop);
+        let (now, done) = (self.new_block(), self.new_block());
+        self.branch(deferred, done, now);
+        self.switch_to(now);
+        self.release_count(env);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// `Glue::EnvReplaced` at `slot`: releases the environment there by the entry its header has
+    /// (one with properties has std's there, `release_count`).
+    pub(super) fn env_replaced_body(&mut self, slot: Local) {
+        let place = proj(&Place::local(slot), Proj::Deref(Ty::Ptr));
+        let hdr = self.cx.closure_agg();
+        let env = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
+        let ep = self.operand_place(env.clone(), Ty::Ptr);
+        let drop = proj(&proj(&ep, Proj::Deref(Ty::Agg(hdr))), Proj::Field(0));
+        let drop = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(drop)));
+        self.call_entry(drop, vec![env], vec![Ty::Ptr], Ty::Unit);
+        self.terminate(Terminator::Return(unit()));
     }
 
     /// `Glue::WatchLocked` at `ask`: the words `{ object, what }` (std's `locked`), of an object of

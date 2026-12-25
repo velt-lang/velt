@@ -28,12 +28,16 @@ macro_rules! with_transfer_hooks {
             xfer_share_begin => lang_hooks_transfer, "xferShareBegin", sig(() -> void), lowered, constructs(Transfer);
             /// The start of a copy that uses the map and stays on this thread.
             xfer_here_begin => lang_hooks_transfer, "xferHereBegin", sig(() -> void), lowered, constructs(Transfer);
+            /// `(env)`: the start of a transfer of one function value, whose environment that is.
+            xfer_begin_fn => lang_hooks_transfer, "xferBeginFn", sig((usize) -> void), lowered, constructs(Transfer);
             /// 1 in a transfer `xfer_keep_begin` started, 2 in one `xfer_share_begin` started,
             /// else 0; generated code passes it to read mode's `lkLeave`.
             xfer_keeps => lang_hooks_transfer, "xferKeeps", sig(() -> u8), lowered, constructs(Transfer);
             /// The end of a transfer: the outermost forgets the copies and releases what it
             /// deferred.
             xfer_end => lang_hooks_transfer, "xferEnd", sig(() -> void), lowered, constructs(Transfer);
+            /// `xfer_end` of a value that `xfer_spawned(3)` was said of.
+            xfer_end_handed => lang_hooks_transfer, "xferEndHanded", sig(() -> void), lowered, constructs(Transfer);
             /// `(object)`: its copy in this transfer, 0 if none yet, 1 outside a transfer.
             xfer_find => lang_hooks_transfer, "xferFind", sig((usize) -> usize), lowered, constructs(Transfer),
                 bench("transfer_graph");
@@ -46,8 +50,8 @@ macro_rules! with_transfer_hooks {
             /// The transfer set aside while user code runs: its depth.
             xfer_suspend => lang_hooks_transfer, "xferSuspend", sig(() -> u32), lowered, constructs(Transfer);
             /// `(on)`: what the program gives its own `spawn` (1) or puts in `shared(...)` (2) is
-            /// transferred next, or no more (0); what is handed to a task by its type (3, unless
-            /// something was said of it), or no more (4).
+            /// transferred next, or no more (0), or what is handed to a task by its type (3, unless
+            /// something was said of it).
             xfer_spawned => lang_hooks_transfer, "xferSpawned", sig((u8) -> void), lowered, constructs(Transfer);
             /// What an `any` in it holds is next: 1 if that ended a 1 of `xfer_spawned`, to be told again.
             xfer_untold => lang_hooks_transfer, "xferUntold", sig(() -> u8), lowered, constructs(Transfer);

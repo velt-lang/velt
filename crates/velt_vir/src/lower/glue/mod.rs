@@ -43,6 +43,7 @@
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
 //! | WatchLocked | `(ask: ptr)`                     | what a transfer asks of the object a lock counts at `ask`, by the word after it (closure_left.rs) |
+//! | EnvReplaced | `(slot: ptr)`                    | release the closure environment in `slot`, a copy of which took its place (closure_left.rs) |
 //! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through
@@ -291,6 +292,7 @@ pub(crate) enum Glue {
     MirrorDrop,
     CellRelease,
     WatchLocked,
+    EnvReplaced,
     /// `(src, out)`: the value at `src` (taken) as an `any` at `out`; `ToAnyParam` as a type
     /// parameter's value, which an option or union unpacks into (shape/glue.rs).
     ToAny,
@@ -425,6 +427,7 @@ impl Glue {
             Glue::MirrorDrop => "mirrordrop",
             Glue::CellRelease => "cellrelease",
             Glue::WatchLocked => "watchlocked",
+            Glue::EnvReplaced => "envreplaced",
             Glue::ToAny => "toany",
             Glue::ToAnyParam => "toanyparam",
             Glue::FromAny => "fromany",
@@ -454,6 +457,7 @@ impl Glue {
             | Glue::MirrorDrop
             | Glue::CellRelease
             | Glue::WatchLocked
+            | Glue::EnvReplaced
             | Glue::AnyNumbersKept => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
@@ -670,6 +674,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.terminate(vir::Terminator::Return(super::unit()));
             }
             Glue::WatchLocked => lw.watch_locked_body(args[0], ty),
+            Glue::EnvReplaced => lw.env_replaced_body(args[0]),
             Glue::MirrorDrop => {
                 lw.mirror_drop = true;
                 lw.drop_body(args[0], ty);
