@@ -483,6 +483,38 @@ impl TypeFacts {
     }
 }
 
+/// `Ctx`'s answers, each asked for once: a body asks about the types of its expressions again and
+/// again, and the bodies of a program about the same ones.
+pub(super) struct Remembered<'a, 'c, 'm> {
+    pub(super) cx: &'a mut Ctx<'c>,
+    pub(super) facts: &'m mut TypeFacts,
+}
+
+impl Facts for Remembered<'_, '_, '_> {
+    fn inert(&mut self, t: TyId) -> bool {
+        let cx = &mut *self.cx;
+        *(self.facts.inert.entry(t)).or_insert_with(|| Facts::inert(cx, t))
+    }
+
+    fn holds_promise(&mut self, t: TyId) -> bool {
+        let cx = &mut *self.cx;
+        *(self.facts.promise.entry(t)).or_insert_with(|| Facts::holds_promise(cx, t))
+    }
+
+    fn holds_shared(&mut self, t: TyId) -> bool {
+        let cx = &mut *self.cx;
+        *(self.facts.shared.entry(t)).or_insert_with(|| Facts::holds_shared(cx, t))
+    }
+
+    fn structured_clone(&self) -> Option<DefId> {
+        self.facts.structured_clone
+    }
+
+    fn results(&mut self, g: DefId) -> Results {
+        results(self.cx, g)
+    }
+}
+
 impl Facts for TypeFacts {
     fn inert(&mut self, t: TyId) -> bool {
         *self
