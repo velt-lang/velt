@@ -675,8 +675,7 @@ pub(crate) struct Ctx<'m> {
     pub(crate) method_facts: crate::body::expr::proxy_method_values::MethodFacts,
     /// Functions that write a type parameter's field (`struct_tuples::check_field_writes`).
     pub param_field_writes: Vec<(DefId, TyId)>,
-    /// The functions that make a `Proxy` of a type parameter, and that parameter
-    /// (`struct_tuples::check_proxy_targets`).
+    /// Functions that make a type parameter's `Proxy` (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
     /// The spans of the `super.m(args)` calls (`hir::Program::super_calls`).
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
@@ -689,12 +688,13 @@ pub(crate) struct Ctx<'m> {
     pub rechecks: Vec<crate::body::recheck::Frame>,
     /// Which of what every body can find the body being checked made (`body::notes`).
     pub made: crate::body::Made,
+    /// The places the body being checked noted (`body::notes::Places`).
+    pub by_place: crate::body::Places,
     /// The bodies and constants checked, without their notes (`body::recheck::done`).
     pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
-    /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
-    /// unless the check keeps itself (crate `kept`).
+    /// Each body's check, for a check that keeps itself (crate `kept`, `recheck::record`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
     /// A std module was demanded that the check could not load (it loads none: a kept check's
     /// clone, `kept`).
