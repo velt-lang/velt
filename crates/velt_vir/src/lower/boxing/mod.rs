@@ -294,6 +294,30 @@ impl Boxing {
         a == *next
     }
 
+    /// EXPERIMENT: starts from what `end` has of proxies and views (`VELT_LOWER_ORACLE`: which).
+    pub(in crate::lower) fn start_as(&mut self, end: &Boxing) {
+        let which = std::env::var("VELT_LOWER_ORACLE").unwrap_or_default();
+        if which.contains('p') {
+            self.proxies_anywhere.clone_from(&end.proxies_anywhere);
+            self.proxy_class.clone_from(&end.proxy_class);
+            self.proxy_roots.clone_from(&end.proxy_roots);
+            self.proxy_types.clone_from(&end.proxy_types);
+            self.roots.extend(end.proxy_roots.all().copied());
+            self.boxes.extend(end.proxy_types.all().copied());
+        }
+        if which.contains('r') {
+            self.record_views.clone_from(&end.record_views);
+        }
+        if which.contains('i') {
+            self.any_identity.clone_from(&end.any_identity);
+            self.fn_identity.clone_from(&end.fn_identity);
+        }
+        if which.contains('b') {
+            self.boxes.clone_from(&end.boxes);
+            self.roots.clone_from(&end.roots);
+        }
+    }
+
     /// Does `next` differ in no more than the types borrowed inside a counted object?
     pub(in crate::lower) fn same_but_interior(&self, next: &Boxing) -> bool {
         let mut a = self.clone();

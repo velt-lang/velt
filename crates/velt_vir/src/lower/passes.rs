@@ -144,6 +144,7 @@ pub(super) fn lower_program_kept<'h>(
         }
     };
     let mut counted_passes = 0;
+    let mut oracle = false;
     let mut seeded = false;
     // What each function of the passes so far asked and told (`LowerOptions::asked`).
     let mut asked_before = vec![];
@@ -346,6 +347,25 @@ pub(super) fn lower_program_kept<'h>(
             cx.unfreeze_module_reach();
             let seed = want_seed.then(|| cx.seed(&next));
             let types_now = cx.types.clone();
+            // EXPERIMENT (not for merging): lowered once more, from the final answers of what the
+            // check knows already.
+            if std::env::var_os("VELT_LOWER_ORACLE").is_some() && !oracle && !keep {
+                oracle = true;
+                eprintln!("velt-lower: ORACLE after {next_pass} passes");
+                counted = boxing::Boxing::initial(Whole::new(hir));
+                counted.start_as(&next);
+                types = types_now;
+                handed = Handed::default();
+                counted_passes = 0;
+                may_sketch = true;
+                (
+                    no_await_steps,
+                    steps_guessed,
+                    may_guess_steps,
+                    entry_no_steps,
+                ) = (false, false, true, false);
+                continue;
+            }
             let sched = (cx.sched_steps, !cx.sched_observers.is_empty());
             // A pass that left the steps out for what an earlier one had found of the program,
             // and that finds something observing them: lowered again with them.
