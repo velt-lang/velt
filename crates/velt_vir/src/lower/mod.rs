@@ -740,11 +740,8 @@ struct FnLower<'c, 'h> {
     finally_left: Vec<(usize, usize)>,
     /// How many exits that carry a value or an error were emitted (drops.rs `emit_exit`).
     carrying_exits: u32,
-    /// The `finally` block being lowered runs on the way of an error (drops.rs `run_finally`).
-    leaving_by_error: bool,
-    /// The scopes are left for an error that `throw()` gave a generator, which its caller throws
-    /// (async_fn/gen_send.rs `thrown_here`): no exit carries it.
-    thrown_in: bool,
+    /// Whether an error is what leaves the scopes (drops.rs `run_finally`).
+    leaving: drops::Leaving,
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
