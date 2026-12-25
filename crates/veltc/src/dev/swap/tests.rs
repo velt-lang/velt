@@ -606,10 +606,11 @@ function other(): number { return 1; }
     }
 }
 
-/// Warm reloads are off unless asked for with `VELT_DEV_WARM=1` (#3822).
+/// Warm reloads are on unless `VELT_DEV_WARM` turns them off.
 #[test]
-fn warm_reloads_are_off_unless_turned_on() {
-    if std::env::var_os("VELT_DEV_WARM").is_none() {
-        assert!(!super::warm_enabled());
-    }
+fn warm_reloads_are_on_unless_turned_off() {
+    assert!(super::warm_by(None));
+    assert!(super::warm_by(Some("1")));
+    assert!(!super::warm_by(Some("off")));
+    assert!(!super::warm_by(Some("0")));
 }

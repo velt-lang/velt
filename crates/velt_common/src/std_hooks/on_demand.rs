@@ -53,6 +53,12 @@ pub const ADDED_PROPS_ENTRY: &str = "std/lang/hooks/added_props::Added";
 /// classes a dynamic value may hold, as [`ADDED_PROPS_ENTRY`].
 pub const FN_PROP_DEFINE: &str = "std/lang/hooks/fn_props_define::FnPropDefine";
 
+/// The walk of a `for...of` through `any` (`any_walk`). It lives in the loop's own local and never
+/// reaches a dynamic value, and a program with such a loop has the class only once that loop is
+/// checked: listed in a dispatch over the classes a dynamic value may hold, it would make the
+/// dispatch depend on whether the loop or the dispatch was checked first.
+pub const ANY_WALK: &str = "std/lang/hooks/any_walk::AnyWalk";
+
 /// The std modules of hooks no program needs by default: not loaded with the prelude. Sema demands
 /// each when it finds the hook needed, during the check (#2161 (a1): `velt_sema` `std_load`), so
 /// each follows the rule of `velt_loader::std_index`. `VELT_EAGER_STD=1` loads them all up front,

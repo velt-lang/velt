@@ -204,6 +204,25 @@ pub(crate) fn others_stay(
         })
 }
 
+/// Are the functions, classes, enums and interfaces declared in the body of `old` (a class
+/// expression is one too) the same in `new`'s, where they were? Each is a definition of its own,
+/// made before any body was checked (`collect::nested`): the check of the edited body uses it as it
+/// is, with the code or the initializers it had.
+pub(crate) fn same_nested_items(old: &ast::FnDecl, new: &ast::FnDecl) -> bool {
+    struct Items(Vec<u64>);
+    impl<'a> velt_syntax::visit::Visit<'a> for Items {
+        fn item(&mut self, item: &'a ast::Item) {
+            self.0.push(hash_of(item));
+        }
+    }
+    let of = |f: &ast::FnDecl| {
+        let mut found = Items(vec![]);
+        velt_syntax::visit::walk_fn(f, &mut found);
+        found.0
+    };
+    of(old) == of(new)
+}
+
 /// What other bodies' checks read of a function that its own body can change: its result type
 /// when inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which
 /// decides whether a caller's `catch` can be reached. (Its parameters' modes and the rest come
@@ -227,6 +246,7 @@ pub(crate) fn reanalyze(
     mut cx: Ctx,
     opts: crate::CheckOptions,
     before: usize,
+    mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
     let root = cx.root;
     // The kept context checked the generated code for the instances the code demanded then.
@@ -249,15 +269,8 @@ pub(crate) fn reanalyze(
             d.map_or("", |d| &d.message)
         ));
     }
-    if cx.union_views_grown().is_some() || cx.fn_sites.grown().is_some() {
-        return Err("another round".into());
-    }
-    if cx.held_borrows && crate::retry_sharing(&cx) {
-        return Err("the sharing retry".into());
-    }
-    let mut assumed = crate::body::lazy_std::Assumed::default();
-    if crate::body::lazy_std::too_late(&mut cx, &mut assumed) {
-        return Err("std it now needs".into());
+    if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
+        return Err(why.into());
     }
     crate::union_views::finish(&mut cx);
     cx.upcast_writes();

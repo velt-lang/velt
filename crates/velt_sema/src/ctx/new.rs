@@ -303,6 +303,7 @@ impl<'m> Ctx<'m> {
             rechecks: vec![],
             any_called_methods: vec![],
             dynamic_orders: vec![],
+            rounds_warned: false,
             body_records: None,
             source_facts: None,
             std_missed: false,

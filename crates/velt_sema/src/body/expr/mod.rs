@@ -420,6 +420,7 @@ mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
 mod written_literals;
+pub(crate) use written_literals::found_again as arrays_written_again;
 mod written_order;
 
 use velt_common::Span;

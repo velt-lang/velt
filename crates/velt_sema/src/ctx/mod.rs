@@ -691,6 +691,9 @@ pub(crate) struct Ctx<'m> {
     /// objects carry their own key order for a write by another way than their type.
     pub any_called_methods: Vec<(DefId, DefId)>,
     pub dynamic_orders: Vec<DefId>,
+    /// The rounds of this check ended with a warning of their own (`rounds::run`: a `catch` that
+    /// misses errors), which no single round gives.
+    pub rounds_warned: bool,
     /// Each body's check, recorded for a kept check to check it again (`recheck::record`); `None`
     /// unless the check keeps itself (crate `kept`).
     pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,

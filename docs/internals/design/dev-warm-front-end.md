@@ -48,9 +48,8 @@ cache key or format version.
 
 ### When a save takes the warm path
 
-Warm reloads are off by default in `velt dev` until #3822 is fixed (a JIT host that reloads warm
-now and then crashes in the reload's check); `VELT_DEV_WARM=1` turns them on. Every cold build
-in `velt dev` keeps its state for the next save. The warm path helps only while the program keeps
+`VELT_DEV_WARM=off` takes the cold front end for every save. Every cold build in `velt dev` keeps
+its state for the next save. The warm path helps only while the program keeps
 running: a program that exits is started again as a new process, with a full build.
 
 A save takes the cold front end when:
@@ -200,11 +199,15 @@ lowering for the next save.
 
 ### Testing
 
+`VELT_DEV_VERIFY=1` also builds every warm version cold in the host and compares the two, with their
+diagnostics (`crates/veltc/src/dev/swap/compare.rs`). Where they differ `velt dev` says so and goes
+on with the cold one. The reload goldens run in this mode and fail on such a line.
+
 `crates/veltc/src/dev/swap/warm_tests.rs` runs the whole warm path version after version, as the
 dev loop carries it, and compares each program and its diagnostics with a cold build of the same
 sources (aggregates, externs, statics and functions named by content): hand-written edits for
 each refusal and random body edits of programs from the golden tests
-(`warm_harness.rs`). `crates/veltc/src/dev/swap/tests.rs` checks that the spliced and
+(`warm_harness.rs`), of a few in every run and of all `lang` goldens in an ignored test, by shards. `crates/veltc/src/dev/swap/tests.rs` checks that the spliced and
 delta-optimized program equals a cold build's VIR and that the warm path parses nothing again;
 `crates/velt_sema/tests/kept_check.rs` checks a kept check's ownership.
 
@@ -257,6 +260,3 @@ memory.
 - **No settle delay.** With content hashes, the host starts the build at the first change
   notification and restarts it if another write arrives, instead of waiting 30 ms
   (`watch::SETTLE`) every time.
-- **Verify mode.** `VELT_DEV_VERIFY=1` also runs the cold front end on every reload and compares
-  the swapped functions' VIR fingerprints and the diagnostics; the reload tests run in this mode
-  in CI.
