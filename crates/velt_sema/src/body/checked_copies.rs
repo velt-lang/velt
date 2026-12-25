@@ -26,6 +26,7 @@ use super::frame::Frame;
 use super::narrow::Fact;
 use super::switch::cases::strip_parens;
 use super::{FnCx, Want};
+use crate::any::Dynamic;
 use crate::hir::{self, ExprKind as H, LocalId, TyId};
 
 impl FnCx<'_, '_> {
@@ -55,6 +56,14 @@ impl FnCx<'_, '_> {
         // A `C | undefined` narrowed where a `C` is expected, `C` a type parameter.
         if exp.is_some_and(|t| t != raw && self.cx.ty.core(raw) == Some(t)) {
             return true;
+        }
+        // An `object` or a `Function` holds no nothing, nor a primitive member of a union.
+        let object = exp.filter(|&t| {
+            let d = self.cx.dynamic(t);
+            matches!(d, Some(Dynamic::Object | Dynamic::Function))
+        });
+        if let Some(t) = object {
+            return self.cx.dynamic(raw).is_none() && !self.fits_as_is(raw, t);
         }
         exp.is_some_and(|t| {
             self.cx.dynamic(t).is_none()
@@ -283,7 +292,12 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
         );
         match as_is {
-            true if path || matches!(inner.kind, ast::ExprKind::NonNull(_)) => {
+            true if path
+                || matches!(
+                    inner.kind,
+                    ast::ExprKind::NonNull(_) | ast::ExprKind::Await(_)
+                ) =>
+            {
                 self.as_is_spans.push(inner.span)
             }
             false if path => self.payload_spans.push(inner.span),
@@ -350,6 +364,7 @@ impl FnCx<'_, '_> {
                 lhs,
                 rhs,
             } => self.value_may_read_cleared(lhs) || self.value_may_read_cleared(rhs),
+            ast::ExprKind::Await(p) => self.cleared_operand(p, false).is_some(),
             _ => self.may_read_cleared(inner),
         }
     }
@@ -461,12 +476,32 @@ impl FnCx<'_, '_> {
                     ..
                 }
         );
-        // A field path of a local stays its payload, as before (`as_is_source`).
+        if let Some(h) = self.awaited_copy(e, want) {
+            return h;
+        }
+        // A field path of a local stays its payload (`as_is_source`).
         let moves = (path.then(|| self.existing_field_token(inner)).flatten())
             .is_some_and(|t| self.element_may_move(t, inner.span));
         let narrowed =
             self.narrowed_source(inner).is_some() || moves && self.member_source(inner).is_some();
-        if !path || !narrowed || !(moves || self.as_is_source(inner)) {
+        // One that a test narrowed further (`instanceof`, a literal, a kind) stays that.
+        let token = (self.existing_field_token(inner)).or_else(|| self.named_local(inner));
+        let further = token.is_some_and(|t| {
+            super::narrow::literal_facts::scope_known(&self.f.scopes, t).is_some()
+                || self.allowed_members(t).is_some()
+        });
+        let copy = self.is_awaited_copy(inner);
+        let whole = moves || copy && !further || self.as_is_source(inner);
+        // But where something ran since the test that may have cleared it (`this.user = "ann";
+        // this.logout(); const u = this.user`, #6847).
+        let cleared = !whole
+            && !copy
+            && !further
+            && path
+            && narrowed
+            && self.cleared_operand(inner, false).is_some()
+            && !self.loses_facts(&name.name);
+        if !path || !narrowed || !(whole || cleared) {
             if !path && self.only_shown(inner, name) {
                 let mark = self.as_is_spans.len();
                 self.mark_shown(inner);
@@ -492,6 +527,9 @@ impl FnCx<'_, '_> {
         let outer = self.raw_read.replace(inner.span);
         let h = self.expr(e, None, want);
         self.raw_read = outer;
+        if cleared && self.cx.ty.opt_payload(h.ty).is_some() {
+            self.note_cleared_copy(inner.span);
+        }
         h
     }
 
@@ -509,6 +547,11 @@ impl FnCx<'_, '_> {
         let mut inner = init;
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
+        }
+        // `const r = await this.q`, or `const r = this.q`, where `q` was cleared after its test.
+        if self.note_awaited_copy(local, inner) {
+            self.f.checked_copies.insert(local);
+            return self.narrow(&Fact::NonNull(local));
         }
         // `const c = xs[0]!` after a test of `xs[0]!.kind`.
         if let ast::ExprKind::NonNull(x) = &inner.kind {
@@ -547,7 +590,7 @@ impl FnCx<'_, '_> {
 
     /// The token of `inner` (a name or a field path) when a null test narrowed it and a call
     /// may have changed it since: a module variable, a variable a closure assigns, a field path.
-    fn narrowed_source(&mut self, inner: &ast::Expr) -> Option<LocalId> {
+    pub(crate) fn narrowed_source(&mut self, inner: &ast::Expr) -> Option<LocalId> {
         let token = match &inner.kind {
             // A variable a closure assigns is checked the same way (`closure_assigned`).
             ast::ExprKind::Ident(_) => match self.named_local(inner) {
@@ -626,7 +669,7 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
         }
-        if !self.may_read_cleared(inner) {
+        if self.is_awaited_copy(inner) || !self.may_read_cleared(inner) {
             return false;
         }
         let Some(token) = self.existing_field_token(inner) else {
@@ -756,7 +799,7 @@ impl FnCx<'_, '_> {
         }
         // A variable a closure assigns is its payload where no type is expected, as a field path; so is
         // a copy of an element (`moved_elements`).
-        let element = self.is_element_copy(l);
+        let element = self.is_element_copy(l) || self.is_awaited_local(l);
         let generic = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
         let as_is = self.raw_read == Some(span) || self.as_is_spans.contains(&span);
         // The receiver of a shared read is taken as it is (`global_narrow::member_receiver`).

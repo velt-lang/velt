@@ -6,7 +6,7 @@ use crate::throws::record_views::RecordViews;
 
 crate::units::codec::structs! {
     FnSites {
-        seeds, sites, seen, site_types, generic_sites, resolving, by_file, found, quiet, grew, sites_grew, indirect,
+        seeds, sites, seen, site_types, generic_sites, resolving, object_places, by_file, found, quiet, grew, sites_grew, indirect,
         indirect_sites,
         written, target, push, param_types, value_args, async_ret, promise_var_at, generator_ret,
         rejects, anon_written, alias_written, object_written, object_inside, async_args, closure_return, closure_rejects,
@@ -16,7 +16,7 @@ crate::units::codec::structs! {
         any_promises, any_loose, any_bound, proxy_fields, view_refusals, record_views, proxy_refused,
         proxy_refused_unknown, sort_cmps,
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
-        async_stores,
+        value_stores, context_params, cast_sites, let_sets, closure_rets, closure_returns,
         held_promises, rejecting,
     }
     FnTypeSeeds {

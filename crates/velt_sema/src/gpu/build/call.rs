@@ -176,7 +176,9 @@ impl Builder<'_, '_> {
         if let Some(k) = self.frames.iter().position(|f| f.def == d) {
             return Err(self.recursion(k, e.span));
         }
-        if let Some(v) = self.math_hook(d, args, e.span) {
+        if let Some(v) =
+            (self.card_word(d, args, e.span)).or_else(|| self.math_hook(d, args, e.span))
+        {
             return v.map(Made::Value);
         }
         let type_args: Vec<TyId> = type_args.iter().map(|t| self.sub(*t)).collect();

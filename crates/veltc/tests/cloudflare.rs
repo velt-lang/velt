@@ -33,6 +33,8 @@ fn fixtures(name: &str) -> Option<PathBuf> {
     for package in ["cloudflare", "host-cloudflare"] {
         copy_dir(&root.join("packages").join(package), &work.join(package));
     }
+    // Programs that must not compile, which the package's own tests check (tests/packages.rs).
+    let _ = std::fs::remove_dir_all(work.join("cloudflare/tests/errors"));
     Some(work)
 }
 

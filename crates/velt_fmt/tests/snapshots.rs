@@ -802,3 +802,25 @@ fn comma_after_a_spread() {
 ",
     );
 }
+
+#[test]
+fn protected_members_are_kept() {
+    assert_fmt(
+        "abstract class A { protected   x = 1; protected static readonly k = 2; protected readonly s?: string; protected abstract n: i64; protected abstract f(): void; protected get g(): i64 { return 1; } protected override async h() {} constructor(protected p: i64) { super(); } }",
+        "abstract class A {
+  protected x = 1;
+  protected static readonly k = 2;
+  protected readonly s?: string;
+  protected abstract n: i64;
+  protected abstract f(): void;
+  protected get g(): i64 {
+    return 1;
+  }
+  protected override async h() {}
+  constructor(protected p: i64) {
+    super();
+  }
+}
+",
+    );
+}

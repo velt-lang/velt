@@ -4,7 +4,7 @@
 //! thousands of types more than 15 minutes.
 
 use super::common::programs::load_src;
-use super::{assert_linear_counted, check_work};
+use super::{assert_linear_counted, check_work, serial};
 
 /// `n` object types, each holding the one before, all of them converted to `any`, and `n` casts of
 /// an `any` to types of their own that hold each other the same way.
@@ -35,5 +35,136 @@ fn casts(n: usize) -> String {
 fn what_types_of_views_hold_is_looked_at_once() {
     let steps = || [check_work().held_types];
     let program = |n| load_src(&casts(n));
+    assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
+}
+
+/// [`casts`] with each object given to a function's parameter without a cast, and an array of them
+/// in a field (`velt_sema` `Ctx::given_pairs`, #5908).
+fn given(n: usize) -> String {
+    let mut out = String::new();
+    for i in 0..n {
+        let within = match i {
+            0 => "string".to_string(),
+            _ => format!("G{}", i - 1),
+        };
+        out += &format!(
+            "interface G{i} {{ g{i}: number; in{i}?: {within}; rows{i}?: {within}[]; }}\n\
+             function take{i}(x: G{i}): void {{ x.g{i} = {i}; }}\n"
+        );
+    }
+    out += "function main() {\n";
+    for i in 0..n {
+        out += &format!(
+            "  const o{i}: any = {{ g{i}: 0, more{i}: 1 }};\n  take{i}(o{i});\n  console.log(o{i}.g{i});\n"
+        );
+    }
+    out + "}\n"
+}
+
+#[test]
+fn what_types_given_without_a_cast_hold_is_looked_at_once() {
+    let steps = || [check_work().held_types];
+    let program = |n| load_src(&given(n));
+    assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
+}
+
+/// `n` object types with a field that holds anything, each cast to a type whose field holds an
+/// object, and written there.
+fn open_fields(n: usize) -> String {
+    let mut out = String::new();
+    for i in 0..n {
+        out += &format!(
+            "interface O{i} {{ o{i}: number; any{i}: any; }}\n\
+             interface W{i} {{ o{i}: number; any{i}: {{ w{i}: number }}; }}\n\
+             function open{i}(x: any): number {{\n  const v = x as W{i};\n  v.o{i} = {i};\n  \
+             return v.any{i}.w{i};\n}}\n"
+        );
+    }
+    out += "function main() {\n  let sum = 0;\n";
+    for i in 0..n {
+        out += &format!(
+            "  const s{i}: O{i} = {{ o{i}: 0, any{i}: {{ w{i}: {i} }} }};\n  sum += open{i}(s{i}) + s{i}.o{i};\n"
+        );
+    }
+    out + "  console.log(sum);\n}\n"
+}
+
+/// The list of the objects held as `any` may take a walk over the whole program: one for each field
+/// that holds anything kept a page of sigx, which main built in two minutes, in the check for more
+/// than seven.
+#[test]
+fn the_objects_held_as_any_are_listed_once_for_all_fields() {
+    let _serial = serial();
+    let lists = |n: usize| {
+        let loaded = load_src(&open_fields(n));
+        let start = check_work().source_lists;
+        let (program, diags) = loaded.check();
+        assert!(program.is_some(), "{}", loaded.render(&diags));
+        check_work().source_lists - start
+    };
+    let (small, large) = (lists(5), lists(40));
+    assert!(small > 0);
+    assert_eq!(small, large, "lists made at 5 and at 40 fields");
+}
+
+/// `n` object types, each with a function and the one before, all of them converted to `any`, in a
+/// program that stores a function held as `any` as a type and widens that.
+fn boxed_functions(n: usize) -> String {
+    let mut out = String::from("function box<T>(x: T): any {\n  return x;\n}\n");
+    for i in 0..n {
+        let within = match i {
+            0 => "string".to_string(),
+            _ => format!("B{}", i - 1),
+        };
+        out += &format!("interface B{i} {{ f{i}: (a: B{i}) => void; in{i}: {within} | null; }}\n");
+    }
+    out += "function main() {\n  const a: any = box(() => 9);\n  const f = a as () => number;\n  \
+            const g: (x: number) => number = f;\n  let sum = g(5);\n";
+    for i in 0..n {
+        out += &format!(
+            "  const b{i}: B{i} = {{ f{i}: () => {{}}, in{i}: null }};\n  sum += box(b{i}) === null ? 1 : 0;\n"
+        );
+    }
+    out + "  console.log(sum);\n}\n"
+}
+
+/// Which functions the program holds as `any` is asked in each check of the bodies: looking into
+/// each type once per type that holds it took a tenth of the check of a page of sigx (#5671).
+#[test]
+fn functions_held_as_any_are_looked_for_once_a_type() {
+    let steps = || [check_work().boxed_types];
+    let program = |n| load_src(&boxed_functions(n));
+    assert_linear_counted(&[25, 50, 100], program, ["boxed_types"], steps, 1.5);
+}
+
+/// An object copied into a type with fewer fields, in a program that writes through `any` and
+/// converts `n` object types to `any`, each holding the one before.
+fn looks(n: usize) -> String {
+    let mut out = String::from(
+        "interface Wide { a: number; b: number }\ninterface Part { a: number }\n\
+         function part(w: Wide): Part { return w; }\n\
+         function write(x: any): void { x.a = 2; }\n",
+    );
+    for i in 0..n {
+        let within = match i {
+            0 => "string".to_string(),
+            _ => format!("L{}", i - 1),
+        };
+        out += &format!("interface L{i} {{ l{i}: number; in{i}: {within} | null; }}\n");
+    }
+    out += "function main() {\n  console.log(part({ a: 1, b: 2 }).a);\n";
+    for i in 0..n {
+        out += &format!("  const l{i}: L{i} = {{ l{i}: {i}, in{i}: null }};\n  write(l{i});\n");
+    }
+    out + "}\n"
+}
+
+/// Whether what became an `any` may be the copy, or its original, is asked of each of those types
+/// (`velt_sema` `object_copies`, `Dynamic::holds`): the walk of what each holds took half a second
+/// of every full check of sigx's runtime-core (#5671).
+#[test]
+fn what_a_look_at_a_copy_holds_is_looked_at_once() {
+    let steps = || [check_work().held_types];
+    let program = |n| load_src(&looks(n));
     assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
 }

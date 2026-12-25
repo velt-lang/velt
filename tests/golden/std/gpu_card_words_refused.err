@@ -1,0 +1,2 @@
+gpu_card_words_refused.velt:6:14: error: `none` calls `inverseSqrt` with a number that isn't above 0: this can't run on the graphics card
+  = note: `none` is marked `@gpu`

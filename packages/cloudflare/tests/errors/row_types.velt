@@ -1,0 +1,18 @@
+// Row types no row can be read into: the error is at the call that asks for them.
+import { decodeRow } from "../../src/d1_decode";
+import { D1Rows } from "../../src/d1_rows";
+import { FrameReader } from "../../src/frame_reader";
+
+type Anything = { v: any };
+type Nested = { v: { at: Date }[] };
+
+class Hidden {
+  private v: i64 = 0;
+}
+
+function main() {
+  const rows = D1Rows.parse(new FrameReader([]));
+  decodeRow<Anything>(rows);
+  decodeRow<Nested>(rows);
+  decodeRow<Hidden>(rows);
+}

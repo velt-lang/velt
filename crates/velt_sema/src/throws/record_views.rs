@@ -120,15 +120,19 @@ impl Ctx<'_> {
 
     /// Is a round needed that counts the writes: this one checked some that didn't, and a
     /// conversion that may make a view?
-    pub(crate) fn record_views_late(&self, assumed: &mut Assumed) -> bool {
+    pub(crate) fn record_views_late(&mut self, assumed: &mut Assumed) -> bool {
         let r = &self.fn_sites.record_views;
         if !r.written || r.expected == Some(true) {
             return false;
         }
-        let late = r.made
-            || r.held
-                .iter()
-                .any(|&t| lazy_std::converts_to_record(self, t));
+        if !r.made {
+            let held: Vec<TyId> = r.held.iter().copied().collect();
+            let mut asked = FxHashSet::default();
+            let made =
+                (held.into_iter()).any(|t| lazy_std::converts_to_record(self, t, &mut asked));
+            self.fn_sites.record_views.made = made;
+        }
+        let late = self.fn_sites.record_views.made;
         assumed.record_refusals |= late;
         late
     }

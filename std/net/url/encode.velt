@@ -239,10 +239,15 @@ function escapeAt(b: u8[], i: usize): i64 {
  */
 export function decodeLenient(s: string, plusAsSpace: bool): string {
   const b = bytesOf(s);
-  const out: u8[] = arrayWithCapacity(b.length);
-  let i: usize = 0;
-  while (i < b.length) {
-    const e = escapeAt(b, i);
+  return decodeRun(b, 0, b.length, plusAsSpace);
+}
+
+/** `decodeLenient` of the bytes from `from` to before `to`. An escape doesn't reach past `to`. */
+export function decodeRun(b: u8[], from: usize, to: usize, plusAsSpace: bool): string {
+  const out: u8[] = arrayWithCapacity(to - from);
+  let i = from;
+  while (i < to) {
+    const e = i + 2 < to ? escapeAt(b, i) : -1;
     if (e >= 0) {
       out.push(e as u8);
       i += 3;

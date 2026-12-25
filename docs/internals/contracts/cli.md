@@ -30,7 +30,7 @@ velt install [--locked]
 velt update
 velt publish [--native-artifacts <dir>] [--native-only]
 velt manifest [--json]
-velt native build [--target <triple>]
+velt native build [--target <triple>] [--archive <dir>]
 velt native headers [--std]
 velt target list | add <triple>... [--from <file> [--unverified]] | remove <triple>...
 velt search <text> [--json]
@@ -640,7 +640,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Executables the std cache serves (above; not `VELT_STD_OBJECT=0`), WebAssembly executables
   (debug or release, not `--report numbers` or `--host`; the objects `prebuilt::for_target` picks:
   every module's but `NATIVE_ONLY`'s, one object of the executor for its modules and
-  module_blocks.velt, and on a JS host none of `C_CALLERS`') and `velt check` (as a debug build)
+  module_blocks.velt, and on a JS host none of `C_CALLERS`'; natively the executor's object is
+  for debug builds only) and `velt check` (as a debug build)
   look up, for each on-demand std module with a `prebuilt` hook that the
   check calls by `hookCall`, its object in the build cache (kind `stdhook`), under a manifest
   `<cache>/warm/hooks/<hex>`: `<hex>` is BLAKE3 over the header `velt prebuilt hook module 1`,
@@ -800,7 +801,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   supervisor. It watches every file the build read (std and path dependencies included) plus
   `package.velt`/`velt.lock.json`, and new source files (`.velt`, `.ts`, `.tsx`) in their
   directories (OS file notifications, checked against mtime and length; polling every 10 ms where
-  notifications fail or with `VELT_DEV_POLL=1`; 30 ms settle). The first start prints `velt dev:
+  notifications fail or with `VELT_DEV_POLL=1`; reported after 30 ms of quiet, for a hot swap 2 ms; a file
+  saved with the text the last build read is no change). The first start prints `velt dev:
   started in <n> ms`. On a change it builds the new version while the old one keeps running: a
   failed build prints its diagnostics and `velt dev: build failed (the previous version keeps
   running); waiting for changes`; a good one stops the old version (a stop request: SIGTERM on
@@ -926,7 +928,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   links that file in place (with the cache on too: it is not copied into the cache). The
   statistics then say `velt: prebuilt hooks: <module>: object found (shipped)`.
 - `cache generator-host --out <dir>` (additive; for packaging a release, not in `velt help`):
-  builds one generator host with all of std's generators (JSON's, `velt/db`'s, deep equality's)
+  builds one generator host with all of std's generators (JSON's, deep equality's)
   from the std this `velt` finds, in a build cache of its own (the user's is neither read nor
   written), and writes `<dir>/<host triple>/<source key>/host` (`host.exe` on Windows) and its
   `manifest`, `<dir>` being a toolchain's `lib/generate-host`; then `velt: wrote the generator
@@ -977,8 +979,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   (or copies it into a local directory registry).
 - Native libraries (native_abi.md): `build`, `run`, `check`, `dev`, `test` and the LSP
   install the C libraries packages build from `sources` or a `crate` for the target (prebuilt and
-  verified, or built for path packages, and for missing targets when `VELT_NATIVE_FROM_SOURCE=1`:
+  verified, or built for path packages, and for missing targets as `$VELT_NATIVE_FROM_SOURCE` says:
   C sources with zig, a crate with cargo, which runs the crate's build scripts);
+  the first build for a target with zig's cache prints
+  `Building the C runtime for <triple>, kept for later builds (this can take a few minutes)`;
   `add`/`install`/`update` print one
   `Native: `<pkg>` <ver> runs native code (prebuilt, checksum verified, <triple>)` line per package
   with a prebuilt bundle. `native build` writes the current package's bundle
@@ -987,7 +991,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   `c-headers.json`; `--std` checks the standard library's own and records nothing. `publish` adds
   a bundle for every `native.targets` entry, from `--native-artifacts <dir>/<triple>/` or
   `target/velt-native/<triple>/` (built with zig when missing), and fails if one is missing; without targets it publishes the
-  sources only, which whoever installs the package builds with `VELT_NATIVE_FROM_SOURCE=1`;
+  sources only, which whoever installs the package builds; with `native.prebuilt` the package's release
+  has them (native_abi.md);
   `--native-only` adds bundles for targets not yet published to the published version.
 - `fmt` formats in place (no paths: the package's `package.velt` and the `.velt`/`.ts`/`.tsx`
   files of `src/`, or all `.velt` under cwd outside a package; a directory path: its `.velt`

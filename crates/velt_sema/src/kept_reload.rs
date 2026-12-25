@@ -39,10 +39,19 @@ pub(crate) fn hash_of(x: &dyn Debug) -> u64 {
     w.0.finish()
 }
 
+/// The hash of a module's syntax tree, by its exact encoding (`velt_syntax::codec`), every field
+/// and span of it: a reload hashes every module of the program, and this takes a fraction of the
+/// time of its `Debug` output.
+pub(crate) fn hash_of_module(m: &SourceModule) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(&velt_syntax::encode_module(&m.ast, m.file));
+    h.finish()
+}
+
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
         Facts {
-            modules: modules.iter().map(|m| hash_of(&m.ast)).collect(),
+            modules: modules.iter().map(hash_of_module).collect(),
             rest: hash_of(&rest),
         }
     }
@@ -206,16 +215,27 @@ pub(crate) fn others_stay(
 
 /// What other bodies' checks read of a function that its own body can change: its result type
 /// when inferred, and what it throws (its throw sources resolved, `throws::srcs_now`), which
-/// decides whether a caller's `catch` can be reached. (Its parameters' modes and the rest come
+/// decides whether a caller's `catch` can be reached; and what tells whether it may give
+/// back a wrapper as the type of a function it is given, which decides what the function it gives back throws
+/// (`throws::wrappers`). (Its parameters' modes and the rest come
 /// from the passes, which a reload runs again over the whole program.)
 pub(crate) fn signature(
     cx: &mut Ctx,
     def: DefId,
-) -> (crate::hir::TyId, Option<crate::hir::TyId>, bool) {
+) -> (
+    crate::hir::TyId,
+    Option<crate::hir::TyId>,
+    bool,
+    (bool, Vec<String>),
+) {
     let srcs = cx.fn_info(def).throw_srcs.clone();
     let thrown = crate::throws::srcs_now(cx, &srcs);
     let f = cx.fn_info(def);
-    (f.ret, thrown, f.inherits_this)
+    let wraps = match f.source.get() {
+        Some(crate::defs::FnSource::Decl(d)) => crate::throws::gives_wrappers(&d.sig, &d.body),
+        _ => Default::default(),
+    };
+    (f.ret, thrown, f.inherits_this, wraps)
 }
 
 /// The rest of `crate::analyze` for a clone of a kept check whose edited bodies were checked
@@ -234,6 +254,9 @@ pub(crate) fn reanalyze(
         if kept != crate::demanded(&mut cx) {
             return Err("other generated code".into());
         }
+    }
+    if crate::analysis::before_generated_differs(&mut cx) {
+        return Err("other key orders or methods called through `any`".into());
     }
     crate::analyze_after_phase(&mut cx);
     let root_mod = cx.modules[root];
@@ -271,5 +294,48 @@ pub(crate) fn reanalyze(
     match diags.len() > before {
         true => Err("it reports something".into()),
         false => Ok((program, diags)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hash_of_module;
+    use crate::SourceModule;
+
+    fn hash(src: &str) -> u64 {
+        let file = velt_common::FileId(1);
+        let (ast, diags) = velt_syntax::parse_file(file, src);
+        assert!(diags.is_empty(), "{diags:?}");
+        hash_of_module(&SourceModule {
+            path: "main".into(),
+            is_std: false,
+            package: None,
+            worker_class: Default::default(),
+            extra: false,
+            file,
+            ast,
+            imports: vec![],
+            jsx_runtime: None,
+            lazy_bodies: Default::default(),
+        })
+    }
+
+    /// What a reload compares: a literal, a name, a type, and where each of them is.
+    #[test]
+    fn a_module_s_hash_tells_every_change_of_its_tree() {
+        let base = "function f(a: number): number { return a + 1; }";
+        let edits = [
+            "function f(a: number): number { return a + 2; }",
+            "function f(b: number): number { return b + 1; }",
+            "function f(a: number): any    { return a + 1; }",
+            "function f(a: number): number {  return a + 1;}",
+            "function f(a: number): number { return a + 1; }\nf(1);",
+        ];
+        assert_eq!(hash(base), hash(base));
+        let mut seen: Vec<u64> = edits.iter().map(|e| hash(e)).collect();
+        seen.push(hash(base));
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), edits.len() + 1);
     }
 }

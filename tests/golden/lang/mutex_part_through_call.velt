@@ -1,0 +1,55 @@
+// A part of the value a `Mutex` holds, stored into what a call gives (a getter's array, a `Map`'s,
+// a function a getter gives), goes into the object the call gives a part of. That object leaves the
+// lock with a copy of the part, as one it is pushed into directly does: a later change under the
+// lock doesn't show.
+class Part {
+  n = 1;
+}
+
+class Store {
+  part = new Part();
+}
+
+class Bag {
+  #parts: Part[] = [];
+  byName: Map<string, Part[]> = new Map([["a", []]]);
+  get parts(): Part[] {
+    return this.#parts;
+  }
+  get adder(): (p: Part) => void {
+    return (p) => {
+      this.#parts.push(p);
+    };
+  }
+}
+
+function fill(b: Bag, p: Part): void {
+  const f = (): void => {
+    b.parts.push(p);
+  };
+  f();
+}
+
+function main() {
+  const lk = new Mutex(new Store());
+  const out: Bag[] = [];
+  lk.with((s) => {
+    const a = new Bag();
+    a.parts.push(s.part);
+    out.push(a);
+
+    const b = new Bag();
+    b.byName.get("a")!.push(s.part);
+    out.push(b);
+
+    const c = new Bag();
+    fill(c, s.part);
+    out.push(c);
+  });
+  lk.with((s) => {
+    s.part.n = 9;
+  });
+  console.log(out.map((b) => [...b.parts, ...b.byName.get("a")!].map((p) => p.n).join()));
+}
+
+main();

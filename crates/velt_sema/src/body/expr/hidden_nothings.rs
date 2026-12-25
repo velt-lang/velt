@@ -21,7 +21,11 @@ impl FnCx<'_, '_> {
         let members = self.cx.union_members(core)?;
         members
             .iter()
-            .filter_map(|m| self.cx.ty.nothing_of(*m))
+            .filter_map(|m| match *m == self.cx.ty.unit {
+                // A `void` member (`R | Promise<R>` at `R = void`, `Ctx::void_members_kept`).
+                true => Some(Nothing::Undefined),
+                false => self.cx.ty.nothing_of(*m),
+            })
             .reduce(Nothing::join)
     }
 
@@ -110,7 +114,11 @@ impl FnCx<'_, '_> {
         let partial = parts.iter().any(|(v, _)| ruled_out(v));
         for (v, m) in parts.into_iter().filter(|(v, _)| !ruled_out(v)) {
             let (sub, value) = self.member_binding(m, consume, span);
-            let Ok(body) = convert(self, value) else {
+            let body = match m == self.cx.ty.unit {
+                true => self.nothing_as(Nothing::Undefined, exp, span),
+                false => convert(self, value).ok(),
+            };
+            let Some(body) = body else {
                 return Err(h);
             };
             let mut pat = match (def, v) {

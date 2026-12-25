@@ -1,0 +1,23 @@
+// An object converted to one type and then to another is still the one object: a write through the
+// last is one `src` sees, though the variable between is used once (#6526). The write was lost
+// without a message.
+type M = { height: number; width?: number };
+type Style = { width?: number; height?: number };
+
+function local(): void {
+  const src = { height: 5 };
+  const m: M = src;
+  const s: Style = m;
+  s.height = 9;
+  console.log(src.height);
+}
+local();
+
+const kept = { height: 5 };
+function get(): { height: number } {
+  return kept;
+}
+const got: M = get();
+const shown: Style = got;
+shown.height = 9;
+console.log(kept.height);

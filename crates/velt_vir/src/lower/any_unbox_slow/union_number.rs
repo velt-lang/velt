@@ -61,13 +61,14 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(pt);
         let slot = Place::local(self.temp(vt));
         self.any_write = true;
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
         let stops = self.any_number_convert(p, pt, desc, &slot, kept);
         self.any_write = false;
-        if !stops {
-            let outer = self.cast_fail.drop.replace((p.clone(), from));
-            self.cast_missed();
-            self.cast_fail.drop = outer;
+        // Here is a lookup's key that no member holds; a write's number has left with its error.
+        if !stops && !self.cast_missed() {
+            self.terminate(vir::Terminator::Unreachable);
         }
+        self.cast_fail.drop = outer;
         self.switch_to(kept);
         self.union_member_into(ty, v, slot, out);
         self.goto(done);
@@ -75,7 +76,13 @@ impl FnLower<'_, '_> {
     }
 
     /// The number at `slot` as the member `v` of the union `ty`, into `out`.
-    fn union_member_into(&mut self, ty: TyId, v: u32, slot: Place, out: &Place) {
+    pub(in crate::lower) fn union_member_into(
+        &mut self,
+        ty: TyId,
+        v: u32,
+        slot: Place,
+        out: &Place,
+    ) {
         let view = self.cx.view(ty, v);
         let vp = proj(out, Proj::Cast(view));
         self.assign(
