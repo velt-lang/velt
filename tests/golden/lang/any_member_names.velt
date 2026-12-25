@@ -1,0 +1,36 @@
+// members of values held as any: read, write, call, in, delete, Reflect
+type Fn = (this: any, ...a: any[]) => any;
+class Many { a = 1; b = 2; c = 3; d = 4; ee = 5; longer_name_than_eight = 6; f: any = function (this: any, n: number) { return this.a + n; };
+  m(n: number): number { return this.b + n; } get g(): number { return this.c; } set s(v: number) { this.d = v; } }
+class Few { x = 1; go: any = function (this: any) { return this.x; }; }
+const names = ["a", "b", "c", "d", "ee", "é", "e\u0301", "longer_name_than_eight", "longer_name_than_eighT", "longer_name_than", "", "f", "m", "g", "s", "toStrin", "toStringg", "constructo", "nope", "A", "x", "go", "__proto__x"];
+function look(o: any, label: string): void {
+  const out: string[] = [];
+  for (const k of names) { const v = o[k]; out.push(`${k}:${typeof v}:${k in o}:${typeof v === "number" ? v : ""}`); }
+  console.log(label, out.join(" "));
+}
+const many: any = new Many(); const few: any = new Few();
+look(many, "many"); look(few, "few");
+const lit: any = { a: 1, "é": 7, "": 2, zz: 3, q: 4, w: 5, f(this: any, n: number) { return this.a + n; }, g: (n: number) => n * 2 };
+look(lit, "lit");
+console.log(many.f(5), many.m(5), many["f"](1), few.go(), lit.f(3), lit.g(4));
+many.s = 9; many["ee"] = 50; many.b = 20; console.log(many.d, many["ee"], many.m(1));
+for (const k of ["nope", "f", "toStrin"]) { try { console.log(k, many[k](1)); } catch (e) { console.log(k, (e as Error).name); } }
+console.log("zz" in lit, Object.keys(lit).join(), Reflect.ownKeys(lit).join());
+type Small = { a: number };
+const hidden = JSON.parse('{"b":2,"a":1,"zz":[1],"10":0}') as any; const small = ({ b: 2, a: 1, zz: [1], k: function (this: any) { return this.a + this.b; }, bad: async () => { throw new Error("kept"); } } as any) as Small; const sa: any = small;
+console.log(Object.keys(sa).join(), Reflect.ownKeys(sa).join(), sa.b, sa.zz.length, JSON.stringify(sa));
+console.log(sa.k(), Object.entries(sa).length);
+const pf: any = new Proxy(function (this: any, n: number) { return n; } as any, { apply(t: any, th: any, args: any[]): any { return [th === few, args[0]].join(); } });
+few.go = pf; console.log(few.go(7)); const hold: Record<string, any> = { g: pf }; const ho: any = hold; console.log(ho.g(8));
+const rec: Record<string, any> = { one: 1, two: function (this: any) { return this.one; } }; const ra: any = rec; console.log(ra.two(), "two" in ra, ra["on" + "e"]);
+const arr: any = [1, 2]; arr.length; console.log("length" in arr, arr.map((x: number) => x + 1).join(), typeof arr.nope);
+const str: any = "héllo"; console.log(str.length, str.toUpperCase(), str.at(-1));
+async function late(): Promise<void> {
+  const oo: Record<string, any> = { bad: async () => { throw new Error("late"); }, ok: function (this: any) { const v = this.v; return Promise.resolve(v); }, v: 3 };
+  const o: any = oo; try { await o.bad(); } catch (e) { console.log("caught", (e as Error).message); }
+  console.log(await o.ok());
+  try { await sa.bad(); } catch (e) { console.log("caught", (e as Error).message); }
+  ra.bad = async () => { throw new Error("rec"); }; try { await ra.bad(); } catch (e) { console.log("caught", (e as Error).message); }
+}
+late();
