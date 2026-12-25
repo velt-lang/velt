@@ -22,6 +22,7 @@
 //! records the pair, and the value is an `Upcast` keeping the same object
 //! (hir_encodings.md "Interface intersections and upcasts").
 
+mod implied;
 mod partial;
 mod upcasts;
 
@@ -73,6 +74,8 @@ pub(crate) struct SynthIfaces {
     pub span: Span,
     /// (type, interface) pairs [`Ctx::synth_impl`] tried.
     tried: FxHashSet<(TyId, DefId)>,
+    /// The bounds type parameters meet by wider ones of their own (`implied`).
+    implied: Vec<implied::Implied>,
 }
 
 impl Ctx<'_> {
@@ -699,7 +702,7 @@ fn iface_mut<'a, 'm>(cx: &'a mut Ctx<'m>, d: DefId) -> &'a mut IfaceInfo<'m> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     SynthIfaces {
-        by_form, forms, written, pending, flattened, upcasts, bound_upcasts, span, tried,
+        by_form, forms, written, pending, flattened, upcasts, bound_upcasts, span, tried, implied,
     }
 }
 crate::units::codec::enums! {

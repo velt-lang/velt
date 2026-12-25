@@ -116,10 +116,11 @@ fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     analyze_after_phase(cx);
 }
 
-/// What the checked bodies make of the program that generated code reads: the entries of generic
-/// methods called through `any`, and the key orders. Kept with the check: a reload asks whether an
+/// What the checked bodies make of the program that generated code reads: the implementations a
+/// wider bound implies, the entries of generic methods called through `any`, and the key orders. Kept with the check: a reload asks whether an
 /// edit changes them ([`before_generated_differs`]).
 fn before_generated(cx: &mut ctx::Ctx) {
+    cx.make_implied();
     crate::any_defaults::method_calls::generic_entries(cx);
     // Before generated code reads the key orders.
     key_order_writes::note_dynamic_writes(cx);
@@ -161,6 +162,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     timings::pass("make_dynamic_impls", || {
         body::expr::dynamic_fn_views::make_dynamic_impls(cx)
     });
+    cx.make_implied();
     // Every implementation exists now: those of interfaces whose methods are written get their
     // method setters (`iface_method_writes`).
     cx.finish_method_setters();

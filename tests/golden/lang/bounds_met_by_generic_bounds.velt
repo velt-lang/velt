@@ -1,0 +1,244 @@
+// A type parameter whose bound is a generic interface, given where another one asks for a
+// generic interface with fewer fields or other arguments (#6910).
+
+// The argument grows with each call, and no field mentions it: one implementation serves all.
+interface AA<X> {
+  n: number;
+}
+
+interface BB<X> {
+  n: number;
+}
+
+function f<X, T extends AA<X>>(t: T): number {
+  return t.n;
+}
+
+function g<X, T extends BB<X>>(t: T): number {
+  return f<X[], T>(t);
+}
+
+function k<X, T extends AA<X>>(t: T): number {
+  return g<X[], T>(t);
+}
+
+console.log(k<number, { n: number }>({ n: 1 }));
+
+// The same interface at another argument, read and written.
+interface Tag<X> {
+  n: number;
+}
+
+function tagText<T extends Tag<string>>(t: T): number {
+  return t.n;
+}
+
+function tagNumber<T extends Tag<number>>(t: T): number {
+  return tagText(t) + 1;
+}
+
+function up<X, T extends Tag<X>>(t: T, d: number): number {
+  t.n++;
+  return d === 0 ? t.n : up<X, T>(t, d - 1);
+}
+
+function upFrom<X, T extends Tag<X>>(t: T): number {
+  return up<X[], T>(t, 2);
+}
+
+class C {
+  n = 5;
+}
+
+console.log(tagNumber(new C()), upFrom<string, C>(new C()));
+
+// Each type gets the narrower interface at its own argument.
+interface Wide<X> {
+  v: X;
+  w: number;
+}
+
+interface Narrow<X> {
+  v: X;
+}
+
+function num<T extends Narrow<number>>(t: T): number {
+  return t.v + 1;
+}
+
+function wideNum<T extends Wide<number>>(t: T): number {
+  return num(t) + t.w;
+}
+
+function mark<T extends Narrow<string>>(t: T): void {
+  t.v = t.v + "?";
+}
+
+function wideMark<T extends Wide<string>>(t: T): string {
+  mark(t);
+  return t.v;
+}
+
+class Q {
+  v = 4;
+  w = 5;
+}
+
+class P {
+  v = "p";
+  w = 5;
+}
+
+class Box<V> {
+  constructor(public v: V, public w: number) {}
+}
+
+class Decl<V> implements Wide<V> {
+  constructor(public v: V, public w: number) {}
+}
+
+console.log(wideNum(new Q()), wideMark(new P()));
+console.log(wideNum(new Box(1, 2)), wideMark(new Box("b", 2)));
+console.log(wideNum(new Decl(3, 2)), wideMark(new Decl("d", 2)));
+
+// One parameter named twice.
+interface Two<A, B> {
+  a: A;
+  b: B;
+}
+
+interface First<A> {
+  a: A;
+}
+
+function first<X, T extends First<X>>(t: T): X {
+  return t.a;
+}
+
+function both<X, T extends Two<X, X>>(t: T): X {
+  t.b = first<X, T>(t);
+  return t.b;
+}
+
+function mixed<T extends Two<string, number>>(t: T): string {
+  return first<string, T>(t) + t.b;
+}
+
+class S {
+  a = "a";
+  b = "b";
+}
+
+class M {
+  a = "m";
+  b = 7;
+}
+
+console.log(both<string, S>(new S()), mixed(new M()));
+
+// An array for a read-only one, unions, functions.
+interface List<X> {
+  items: X[];
+  w: number;
+}
+
+interface Items<X> {
+  readonly items: readonly X[];
+}
+
+function len<X, T extends Items<X>>(t: T): number {
+  return t.items.length;
+}
+
+function pushOne<T extends List<number>>(t: T): number {
+  t.items.push(1);
+  return len<number, T>(t);
+}
+
+class L<V> {
+  items: V[] = [];
+  w = 1;
+}
+
+class D<V> implements List<V> {
+  items: V[] = [];
+  w = 1;
+}
+
+console.log(pushOne(new L<number>()), pushOne(new D<number>()), pushOne({ items: [1, 2], w: 0 }));
+
+interface Maybe<X> {
+  v: X | undefined;
+  u: X | string;
+}
+
+interface MaybeW<X> {
+  v: X | undefined;
+  u: X | string;
+  w: number;
+}
+
+function text<X, T extends Maybe<X>>(t: T): string {
+  return String(t.v) + String(t.u);
+}
+
+function textOf<X, T extends MaybeW<X>>(t: T): string {
+  return text<X, T>(t) + t.w;
+}
+
+function textOfNum<T extends MaybeW<number>>(t: T): string {
+  return text<number, T>(t) + t.w;
+}
+
+class O {
+  v: number | undefined = 3;
+  u: number | string = "s";
+  w = 1;
+}
+
+class OG<V> {
+  v: V | undefined = undefined;
+  u: V | string = "g";
+  w = 1;
+}
+
+console.log(textOf<number, O>(new O()), textOfNum(new O()), textOfNum(new OG<number>()));
+console.log(textOf<boolean, OG<boolean>>(new OG<boolean>()));
+
+interface Fn<X> {
+  f: (x: X) => X;
+}
+
+interface FnW<X> {
+  f: (x: X) => X;
+  w: number;
+}
+
+function apply<X, T extends Fn<X>>(t: T, x: X): X {
+  return t.f(x);
+}
+
+function applyList<X, T extends FnW<X[]>>(t: T, x: X): X[] {
+  return apply<X[], T>(t, [x]);
+}
+
+const twice = { f: (x: number[]): number[] => x.concat(x), w: 1 };
+console.log(applyList<number, { f: (x: number[]) => number[]; w: number }>(twice, 4).join(" "));
+
+// A field without a written type sees the bounds of its class.
+class Repo<T extends { id: number }> {
+  idOf = (t: T) => t.id;
+  constructor(public items: T[]) {}
+  ids(): number[] {
+    return this.items.map(this.idOf);
+  }
+}
+
+console.log(
+  new Repo([
+    { id: 7, s: "x" },
+    { id: 8, s: "y" },
+  ])
+    .ids()
+    .join(" "),
+);
