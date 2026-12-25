@@ -132,8 +132,10 @@ impl Holds {
             thrown,
             args,
             converted,
-            ..
+            dynamic,
+            extracted,
         } = named(cx);
+        cx.local_async.found(Dynamic::new(dynamic, extracted));
         let mut made: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
         for &(g, t) in lits.made() {
             made.entry(g).or_default().push(t);
@@ -525,13 +527,19 @@ pub(super) struct Dynamic {
     pub taken: std::cell::OnceCell<Vec<TyId>>,
 }
 
+impl Dynamic {
+    fn new(converted: Vec<TyId>, extracted: Vec<TyId>) -> Dynamic {
+        Dynamic {
+            converted,
+            extracted,
+            taken: std::cell::OnceCell::new(),
+        }
+    }
+}
+
 pub(super) fn dynamic(cx: &Ctx) -> Dynamic {
     let n = named(cx);
-    Dynamic {
-        converted: n.dynamic,
-        extracted: n.extracted,
-        taken: std::cell::OnceCell::new(),
-    }
+    Dynamic::new(n.dynamic, n.extracted)
 }
 
 /// What the code of the program and its libraries names.

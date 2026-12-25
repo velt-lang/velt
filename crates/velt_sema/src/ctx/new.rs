@@ -292,6 +292,7 @@ impl<'m> Ctx<'m> {
             kept_consts: vec![],
             subclasses: None,
             adt_defs: Default::default(),
+            local_async: Default::default(),
             symbol_keys: Default::default(),
             symbol_members: None,
             list_view_holders: Default::default(),

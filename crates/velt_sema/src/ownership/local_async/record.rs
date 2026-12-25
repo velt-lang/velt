@@ -52,6 +52,7 @@ pub(super) fn any_writer(name: &str) -> Option<&'static str> {
 /// docs).
 pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
+    cx.local_async = Default::default();
     // In a check by units (`crate::units`) a unit's closures get the flag whatever the program
     // shares (D2: a finished unit's facts can't depend on a later unit), and only the unit's
     // closures are looked at; a whole-program check looks only when it shares a function.

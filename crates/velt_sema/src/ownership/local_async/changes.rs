@@ -63,6 +63,7 @@ const MAX_DEPTH: u32 = 48;
 /// docs). Runs after `infer_modes`.
 pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
+    cx.local_async = Default::default();
     let mut list = std::mem::take(&mut cx.crossing_callbacks);
     super::worker_writes::check_worker_writes(cx, &mut list);
     if list.is_empty() {
@@ -85,14 +86,12 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     let keyed = super::keyed::keyed_fields(cx, &lits, &roots);
     let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
     let fed_sites = std::rc::Rc::new(keyed);
-    let converted = std::rc::Rc::default();
     let mut reported: FxHashSet<(DefId, String)> = FxHashSet::default();
     // Asked of each callback first, with answers kept from one to the next: a program's callbacks
     // call into the same functions, and few change anything. One that does is walked for the
     // message.
     let mut ask = asking(&lits);
     (ask.fed, ask.fed_sites) = (fed.clone(), fed_sites.clone());
-    ask.converted = std::rc::Rc::clone(&converted);
     for x in list {
         let Some(f) = body(cx, x.closure, &ask) else {
             continue;
@@ -124,7 +123,6 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
         let mut memo = Memo {
             fed: fed.clone(),
             fed_sites: fed_sites.clone(),
-            converted: std::rc::Rc::clone(&converted),
             lits: lits.clone(),
             held: true,
             ..Memo::default()

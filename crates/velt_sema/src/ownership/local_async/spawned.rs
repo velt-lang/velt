@@ -89,6 +89,7 @@ struct Lost {
 /// Report the changes spawned calls lose (module docs). After the captures' and arguments' modes
 /// are final: a value moved into the task is the task's own.
 pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
+    cx.local_async = Default::default();
     let fns: Vec<DefId> = (cx.unit_fns().into_iter())
         .filter(|&d| !in_library(cx, d))
         .collect();

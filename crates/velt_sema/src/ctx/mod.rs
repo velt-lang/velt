@@ -607,6 +607,9 @@ pub(crate) struct Ctx<'m> {
     /// The defs that are object types, kept up to date as defs are made (`ctx/classes.rs`): a
     /// cache, not saved with a unit.
     pub(crate) adt_defs: std::cell::RefCell<classes::AdtDefs>,
+    /// What the passes over the values that get to other threads look up in the whole program: a
+    /// cache, made anew by each pass and not saved with a unit.
+    pub(crate) local_async: crate::ownership::WholeProgram,
     /// The member names symbols give (`crate::symbols`).
     pub symbol_keys: crate::symbols::KeyNames,
     /// The symbol constants that name members (`body/expr/spread_symbols.rs`), once asked for.
