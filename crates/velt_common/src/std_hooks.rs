@@ -702,7 +702,7 @@ with_outside_hooks! {
     any_has_sym => lang_hooks_proxy, "anyHasSym", sig((&any, &string, symbol) -> bool);
     /// What a `for...of` over an `any`, or a spread of one, walks in place of a proxy
     /// (`velt_sema` `for_any.rs`).
-    proxy_iterable => lang_hooks_proxy_walk, "proxyIterable", sig((move any) -> any);
+    proxy_iterable => lang_hooks_proxy_walk, "proxyIterable", sig((move any) -> any throws TypeError);
     /// The same where an error has nowhere to go: it ends the process as uncaught.
     proxy_iterable_uncaught => lang_hooks_proxy_walk, "proxyIterableUncaught", sig((move any) -> any);
     /// `Array.isArray(o)` of an `any` where proxies exist (`object_builtins.rs`, `dynamic*.rs`).
