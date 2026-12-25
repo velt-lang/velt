@@ -428,7 +428,7 @@ pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
-mod written_literals;
+pub(crate) mod written_literals;
 mod written_order;
 
 use velt_common::Span;
