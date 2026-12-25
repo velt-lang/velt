@@ -22,7 +22,7 @@ pub fn clean_cache_command() -> Result<(), String> {
         return Ok(());
     }
     let (files, bytes) = measure(&root);
-    velt_build_cache::Cache::new(&root, crate::build_cache::limit())
+    crate::build_cache::with_limit(&root, crate::build_cache::limit())
         .clear()
         .map_err(|e| format!("cannot remove `{}`: {e}", root.display()))?;
     // Only the cache's own files went: count what is gone.

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::files;
+use crate::{files, form};
 
 /// The hosts' directory in the root.
 pub const HOSTS: &str = "generate-host";
@@ -29,6 +29,9 @@ pub(crate) fn all(root: &Path) -> Vec<Host> {
     let dirs = (entries.flatten()).filter(|e| e.file_type().is_ok_and(|t| t.is_dir()));
     dirs.filter_map(|e| {
         let dir = e.path();
+        if !form::is_host(&dir, &e.file_name().to_string_lossy()) {
+            return None;
+        }
         let used = used(&dir)?;
         let bytes = files::disk_bytes(&dir);
         Some(Host { dir, used, bytes })
@@ -37,7 +40,7 @@ pub(crate) fn all(root: &Path) -> Vec<Host> {
 }
 
 fn used(dir: &Path) -> Option<SystemTime> {
-    let meta = fs::metadata(dir.join(HOST_LOCK)).or_else(|_| fs::metadata(dir));
+    let meta = fs::metadata(dir.join(HOST_LOCK));
     meta.and_then(|m| m.modified()).ok()
 }
 

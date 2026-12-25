@@ -36,8 +36,9 @@ fn collects_only_when_due() {
 #[test]
 fn a_new_cache_is_not_scanned_but_old_layouts_go() {
     let tmp = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(tmp.path().join("v1/cl/ab")).unwrap();
-    std::fs::write(tmp.path().join("v1/cl/ab/cd"), b"old").unwrap();
+    std::fs::create_dir_all(tmp.path().join("v1/cl")).unwrap();
+    std::fs::write(tmp.path().join("v1/cl/ab.pack"), b"old").unwrap();
+    std::fs::write(tmp.path().join("v1/gc-stamp"), b"").unwrap();
     let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
     cache.put("k", b"a", b"1");
     assert_eq!(cache.collect_garbage_if_due(), None);
@@ -282,9 +283,14 @@ fn an_hour_later(root: &Path) {
     stamp.unwrap().set_modified(time).unwrap();
 }
 
+/// A host's directory is named by a hash.
+fn host_name(name: &str) -> String {
+    hex(&Key::of(&[name.as_bytes()]).0[..16])
+}
+
 /// A generator host of `bytes` bytes in the cache at `root`, last used `hours` ago.
 fn host(root: &Path, name: &str, bytes: usize, hours: u64) -> PathBuf {
-    let dir = root.join(HOSTS).join(name);
+    let dir = root.join(HOSTS).join(host_name(name));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("host"), vec![1; bytes]).unwrap();
     let lock = std::fs::File::create(dir.join(HOST_LOCK)).unwrap();
@@ -340,10 +346,9 @@ fn an_unmarked_cache_with_a_wrong_count_comes_under_its_limit() {
     old.collect_garbage_if_due();
     std::fs::remove_file(root.join(MARKER)).unwrap();
     std::fs::write(root.join(LAYOUT).join("size"), "0 0\n").unwrap();
-    for old in ["v4/cl", "units"] {
-        std::fs::create_dir_all(root.join(old)).unwrap();
-        std::fs::write(root.join(old).join("a"), block(0)).unwrap();
-    }
+    std::fs::create_dir_all(root.join("v4/cl")).unwrap();
+    std::fs::write(root.join("v4/cl/00.pack"), block(0)).unwrap();
+    std::fs::write(root.join("v4/gc-stamp"), STAMP).unwrap();
     an_hour_later(&root);
     host(&root, "a", 1 << 20, 48);
     let cache = Cache::new(&root, limit);
@@ -352,25 +357,89 @@ fn an_unmarked_cache_with_a_wrong_count_comes_under_its_limit() {
     let (_, after) = cache.collect_garbage_if_due().expect("collected");
     assert!(after.bytes <= limit, "{} bytes", after.bytes);
     assert!(!root.join("v4").exists(), "the old layout goes");
-    assert!(
-        root.join("units").exists(),
-        "what isn't surely the cache's stays"
-    );
 }
 
-/// A directory that isn't the cache's alone stays unmarked, and its files stay, though it has names
-/// the cache uses.
+/// A user's directory that `$VELT_BUILD_CACHE` names loses nothing, whatever its files are called:
+/// builds past the limit, an hourly look and a `clear`.
 #[test]
-fn a_directory_with_other_files_is_never_collected() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mine = host(tmp.path(), "a", 1 << 20, 48);
-    std::fs::write(tmp.path().join("notes.txt"), b"mine").unwrap();
-    for n in 0..3u8 {
-        let cache = Cache::new(tmp.path(), 1000);
-        cache.put("k", &[n], &block(n.into()));
-        assert_eq!(cache.collect_garbage_if_due(), None);
+fn a_users_directory_loses_nothing() {
+    for files in [
+        &["v1/app", "v2/app", ".DS_Store"][..],
+        &["v1/app", "desktop.ini"],
+        &["units/book.txt", "v3/x"],
+        &["generate-host/mine/file", "v2/x"],
+        &["v1/app", "v2/app"],
+        &["v1/app", "README.md"],
+        &["v5/app"],
+        &["v4/cl/00.pack"],
+        &["v4/gc-stamp", "v4/notes/a.txt"],
+        &["warm/socks.txt"],
+        &["warm/hooks/fish.txt"],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        for f in files {
+            let path = tmp.path().join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"mine").unwrap();
+        }
+        for n in 0..3u8 {
+            let cache = Cache::new(tmp.path(), 1000);
+            cache.put("k", &[n], &block(n.into()));
+            assert_eq!(cache.collect_garbage_if_due(), None, "{files:?}");
+            // Said once.
+            assert_eq!(cache.is_unkept(), n == 0, "{files:?}");
+        }
+        assert!(Cache::new(tmp.path(), 1000).clear().is_err(), "{files:?}");
+        for f in files {
+            assert!(tmp.path().join(f).exists(), "{f} of {files:?}");
+        }
     }
-    assert!(mine.join("host").exists() && !tmp.path().join(MARKER).exists());
+}
+
+/// Nor does what a user puts beside a cache that has its marker.
+#[test]
+fn a_users_files_beside_a_cache_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), 1000);
+    cache.put("k", b"a", &block(0));
+    let mine = [
+        "v1/app",
+        "v7/app",
+        "warm/socks.txt",
+        "generate-host/mine/file",
+    ];
+    for f in mine {
+        let path = tmp.path().join(f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"mine").unwrap();
+    }
+    // Long unused. (A directory's time can't be set everywhere: then this asks less.)
+    let long_ago = SystemTime::now() - Duration::from_secs(3600 * 900);
+    if let Ok(dir) = std::fs::File::open(tmp.path().join("generate-host/mine")) {
+        let _ = dir.set_modified(long_ago);
+    }
+    cache.collect_garbage(0);
+    cache.clear().unwrap();
+    assert!(!tmp.path().join(LAYOUT).exists());
+    for f in mine {
+        assert!(tmp.path().join(f).exists(), "{f}");
+    }
+}
+
+/// Velt's own place is the cache's whatever is in it.
+#[test]
+fn the_cache_at_home_needs_no_proof() {
+    let tmp = tempfile::tempdir().unwrap();
+    for f in ["v4/cl/ab/cd", "units/a", "generate-host/x/host"] {
+        let path = tmp.path().join(f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"old").unwrap();
+    }
+    let cache = Cache::new(tmp.path(), 1000).at_home();
+    cache.put("k", b"a", &block(0));
+    assert!(cache.collect_garbage_if_due().is_some());
+    assert!(!cache.is_unkept());
+    assert!(!tmp.path().join("v4").exists());
 }
 
 /// Hosts go by their last use, as entries do; not one that runs, nor one just used.

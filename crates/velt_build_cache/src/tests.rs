@@ -323,8 +323,9 @@ fn garbage_collection_removes_the_least_recently_used() {
 #[test]
 fn collection_removes_old_layouts() {
     let tmp = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(tmp.path().join("v1/cl/ab")).unwrap();
-    std::fs::write(tmp.path().join("v1/cl/ab/cd"), b"old").unwrap();
+    std::fs::create_dir_all(tmp.path().join("v1/cl")).unwrap();
+    std::fs::write(tmp.path().join("v1/cl/ab.pack"), b"old").unwrap();
+    std::fs::write(tmp.path().join("v1/gc-stamp"), STAMP).unwrap();
     let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
     cache.put("k", b"a", b"1");
     cache.collect_garbage(DEFAULT_LIMIT);

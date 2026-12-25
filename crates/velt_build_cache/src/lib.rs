@@ -19,7 +19,7 @@
 //!   runs may take the cache past it, and what it stored last is the last to go.
 //! - Ownership: the root holds a [`MARKER`] (`CACHEDIR.TAG`, which backup tools skip) from the
 //!   first write on. [`Cache::clear`] and garbage collection act only on a root that has it, and
-//!   remove only what the cache made, so a `$VELT_BUILD_CACHE` naming a directory with other
+//!   remove only what the cache made, by its contents (`form`), so a `$VELT_BUILD_CACHE` naming a directory with other
 //!   files in it (or the home directory) loses none of them.
 //! - Trust: entries are used as they are (as sccache does), so the directory must be writable
 //!   only by users whose code may run in the builds.
@@ -28,6 +28,7 @@
 //! written is just not cached.
 
 mod files;
+mod form;
 mod hosts;
 mod index;
 mod limit;
@@ -50,13 +51,6 @@ const LAYOUT: &str = "v5";
 pub const MARKER: &str = "CACHEDIR.TAG";
 const MARKER_TEXT: &str = "Signature: 8a477f597d28d172789f06886806bc55\n\
 # This directory is Velt's build cache (velt clean --cache empties it).\n";
-/// What the cache makes in its root besides layout directories (`v<n>`), which `clear` removes. One
-/// left out here is a stranger's file to [`Cache::mark`]: after a `clear` that left it, the root was
-/// never marked again, and so never collected (#7130).
-const OWNED: [&str; 3] = ["warm", HOSTS, MARKER];
-/// No reason to take a root for a stranger's either, but never removed: what file managers put into
-/// any directory they show, and a directory development versions kept std's unit in.
-const HARMLESS: [&str; 4] = [".DS_Store", "Thumbs.db", "desktop.ini", "units"];
 /// Entries of at least this many bytes are a file each; smaller ones are packed.
 pub const LARGE: usize = 16 << 10;
 /// Default size limit: 2 GiB.
@@ -72,6 +66,8 @@ const GC_EVERY: Duration = Duration::from_secs(60 * 60);
 /// nothing over an empty file leaves its time as it was, and every later build collected.
 const STAMP: &[u8] = b"collected
 ";
+/// In a layout directory of a root that isn't the cache's alone: that was said ([`Cache::is_unkept`]).
+const UNKEPT: &str = "unkept";
 /// The most threads a batch's end writes its shards on ([`Cache::batch`]).
 const FLUSH_THREADS: usize = 4;
 /// Shards per thread below which another thread costs more than it saves.
@@ -148,6 +144,8 @@ pub struct Cache {
     own: Mutex<HashMap<String, u64>>,
     /// The packed entries of each kind used so far.
     packs: Mutex<HashMap<String, Arc<Packs>>>,
+    /// The root is velt's own place, not one a user named ([`Cache::at_home`]).
+    home: bool,
     /// This process made sure the root has its marker.
     marked: std::sync::atomic::AtomicBool,
     /// How many [`Batch`]es are open: while any is, small entries are written when the last
@@ -187,9 +185,34 @@ impl Cache {
             grown: AtomicU64::new(0),
             own: Mutex::default(),
             packs: Mutex::default(),
+            home: false,
             marked: Default::default(),
             batches: AtomicUsize::new(0),
         }
+    }
+
+    /// The cache at velt's own place (`$VELT_HOME/build-cache`): the path says that what is there
+    /// is the cache's. At any other, a directory's contents have to (`form`).
+    pub fn at_home(self) -> Cache {
+        Cache { home: true, ..self }
+    }
+
+    /// Is `path`, called `name` in the root, the cache's to remove?
+    fn is_ours(&self, path: &Path, name: &str) -> bool {
+        // This layout's directory is where this cache writes.
+        name == LAYOUT
+            || match self.home {
+                true => is_layout(name) || ["warm", HOSTS, MARKER].contains(&name),
+                false => form::is_ours(path, name),
+            }
+    }
+
+    /// Whether the root holds a cache that isn't kept under its limit, as there are files beside it
+    /// that aren't the cache's: true once for each root, for a warning.
+    pub fn is_unkept(&self) -> bool {
+        let said = self.dir.join(UNKEPT);
+        let first = !self.is_cache() && self.dir.is_dir() && !said.exists();
+        first && fs::write(said, b"").is_ok()
     }
 
     /// The size limit in bytes.
@@ -278,15 +301,7 @@ impl Cache {
         if marker.exists() {
             return;
         }
-        let ours = fs::read_dir(&self.root).map_or(true, |entries| {
-            entries.flatten().all(|e| {
-                let name = e.file_name().to_string_lossy().into_owned();
-                is_layout(&name)
-                    || OWNED.contains(&name.as_str())
-                    || HARMLESS.contains(&name.as_str())
-            })
-        });
-        if ours {
+        if self.home || form::is_only_ours(&self.root) {
             let _ = fs::create_dir_all(&self.root);
             let _ = fs::write(marker, MARKER_TEXT);
         }
@@ -594,7 +609,9 @@ impl Cache {
         };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if is_layout(&name) && name != LAYOUT && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let old = is_layout(&name) && name != LAYOUT;
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            if old && is_dir && self.is_ours(&e.path(), &name) {
                 let _ = fs::remove_dir_all(e.path());
             }
         }
@@ -643,7 +660,7 @@ impl Cache {
         }
         for e in fs::read_dir(&self.root)?.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if !(is_layout(&name) || OWNED.contains(&name.as_str())) {
+            if !self.is_ours(&e.path(), &name) {
                 continue;
             }
             match e.file_type()?.is_dir() {

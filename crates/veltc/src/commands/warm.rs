@@ -286,7 +286,7 @@ fn make_std_unit() -> Result<(), String> {
     };
     if disk.is_none() {
         if let Some(root) = crate::build_cache::root() {
-            let cache = velt_build_cache::Cache::new(&root, u64::MAX);
+            let cache = crate::build_cache::with_limit(&root, u64::MAX);
             let _ = cache.own_dir_for_write("std-unit");
         }
     }
