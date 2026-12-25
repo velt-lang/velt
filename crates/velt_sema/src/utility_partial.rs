@@ -6,6 +6,9 @@
 //! it, so a method without a `throws` clause is a function type without one, as written. A
 //! generic method, which no function type of fixed types holds, is not supported yet.
 //! A method inherited from a generic interface has its type at the arguments that is extended with.
+//!
+//! In a program that converts a value of `I` to it, it is an interface with those fields instead
+//! (`crate::synth_ifaces::partial`).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -23,6 +26,10 @@ impl Ctx<'_> {
         match self.partial_fields(t)? {
             Ok(fields) => {
                 let partial = self.anon_type_with(&fields, module);
+                if let Some(made) = self.partial_as_iface(t, partial, module, span) {
+                    self.objects.partial_types.insert(made, t);
+                    return Some(made);
+                }
                 self.objects.partial_types.insert(partial, t);
                 Some(partial)
             }
@@ -82,9 +89,9 @@ impl Ctx<'_> {
     /// The interface `I` whose `Partial<I>` is `exp` or a member of union `exp`, and which a
     /// value of type `found` has: its own, one it extends, or one class `found` implements; or
     /// the same through an array's elements (`I[]` for `Partial<I>[]`) or a function's result.
-    /// TypeScript converts every `I` to `Partial<I>` keeping the value; Velt's `Partial<I>` is an
-    /// object type of its own, which the value would be copied into
-    /// (`body/expr/coerce_mismatch.rs` reports it).
+    /// TypeScript converts every `I` to `Partial<I>` keeping the value; an object type is one the
+    /// value would be copied into (`body/expr/coerce_mismatch.rs` reports it), so the check starts
+    /// over with `Partial<I>` as an interface (`crate::synth_ifaces::partial`).
     pub(crate) fn partial_source(&mut self, exp: TyId, found: TyId) -> Option<TyId> {
         self.partial_source_at(exp, found, 0)
     }
@@ -156,6 +163,10 @@ impl Ctx<'_> {
                 .and_then(|b| self.class_of(b));
         }
         sources.into_iter().find(|&s| {
+            let partials = &self.objects.partial_types;
+            if targets.iter().any(|t| partials.get(t) == Some(&s)) {
+                return true;
+            }
             self.partial_fields(s)
                 .and_then(Result::ok)
                 .is_some_and(|f| targets.contains(&self.anon_type_with(&f, 0)))
@@ -239,7 +250,7 @@ impl Ctx<'_> {
             span,
         )
         .with_note(format!(
-            "`Partial<{i}>` of an interface with methods is an object type of its own: the conversion would copy the members into a new object, where JavaScript keeps the one value (`===`, later writes)"
+            "only a value of type `{i}` itself becomes a `Partial<{i}>` of an interface with methods so far: this conversion would make a new object or array, where JavaScript keeps the one value (`===`, later writes)"
         ))
         .with_note(format!(
             "take `{i}` itself where a full value is passed, or build the `Partial<{i}>` as an object literal"
@@ -257,10 +268,15 @@ impl Ctx<'_> {
             return Err(format!("method `{name}` is generic"));
         }
         let span = sig.name.span;
-        let ret = sig.ret.clone().unwrap_or(ast::TypeExpr {
+        let mut ret = sig.ret.clone().unwrap_or(ast::TypeExpr {
             kind: ast::TypeExprKind::Void,
             span,
         });
+        // What a promise it returns rejects with is this function type's, not the method's
+        // (`throws::promise_sites`: a site is known by its place, inside the function type's).
+        if matches!(&ret.kind, ast::TypeExprKind::Named { .. }) {
+            ret.span = span;
+        }
         let fn_ty = ast::TypeExpr {
             kind: ast::TypeExprKind::Function {
                 params: sig.params.iter().map(|p| p.ty.clone()).collect(),

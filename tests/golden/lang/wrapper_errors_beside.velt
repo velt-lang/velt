@@ -1,0 +1,83 @@
+// check: no leaks
+// Beside a wrapper whose errors the `catch`es take: generic code that uses `!` on the same function, and
+// a wrapper with a callback that takes the function it wraps (#6916). No warning, and every `catch`
+// takes what Node's takes.
+type AnyFn = (...a: any[]) => any;
+
+function limited<T extends AnyFn>(f: T): T {
+  let n = 0;
+  return ((...a: any[]) => {
+    if (++n > 1) {
+      throw new RangeError("limit");
+    }
+    return f(...a);
+  }) as T;
+}
+
+function inc(k: number): number {
+  return k + 1;
+}
+
+function present<T>(f: T | null): T {
+  return f!;
+}
+
+function first<T>(f: T): T {
+  const m = [f];
+  return m.at(0)!;
+}
+
+function twice<T>(f: T, call: (f: T, n: number) => number): T {
+  return ((n: number) => {
+    const r = call(f, call(f, n));
+    if (r > 100) {
+      throw new RangeError("big");
+    }
+    return r;
+  }) as T;
+}
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, "caught", String(e));
+  }
+}
+
+const g = limited(inc);
+tried("once", () => g(1));
+tried("again", () => g(2));
+console.log(present(inc)(3), first(inc)(4), first(inc) === inc);
+const t = twice((n: number) => n * 3, (f, n) => f(n));
+tried("twice", () => t(2));
+tried("twice", () => t(50));
+const u = twice(inc, (f, n) => {
+  if (n < 0) {
+    throw new TypeError("negative");
+  }
+  return f(n);
+});
+tried("callback", () => u(1));
+tried("callback", () => u(-1));
+
+function pick<T>(f: T, use: { call: (f: T) => number }, more: ((f: T) => number)[]): T {
+  console.log(use.call(f), more.map((m) => m(f)).join());
+  return ((n: number) => {
+    throw new RangeError("p" + n);
+  }) as unknown as T;
+}
+
+const p = pick(inc, { call: (f) => f(10) }, [(f) => f(20), (f) => f(30)]);
+tried("picked", () => p(3));
+
+const held: any = () => {
+  throw new Error("held");
+};
+tried("held", () => held());
+
+function maybe<T>(x: T | undefined): T {
+  return x!;
+}
+
+console.log(maybe<number | undefined>(undefined), maybe<string | null>(null));
