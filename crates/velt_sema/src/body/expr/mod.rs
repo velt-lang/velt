@@ -200,6 +200,7 @@ pub(crate) mod iface_adapt;
 pub(crate) mod iface_adapt_dynamic;
 mod iface_adapt_fns;
 mod iface_adapt_never;
+pub(crate) use iface_adapt_never::is_never_adapter;
 mod iface_adapt_promise;
 pub(crate) mod iface_adapt_slots;
 mod iface_call;

@@ -299,6 +299,8 @@ impl Cx<'_> {
             record_shaped,
             tuple_views,
             frozen_arrays,
+            // Not seeded: what a call asks, no representation.
+            never_fns: _,
             lock_values,
             lock_roots,
             lock_boxes,

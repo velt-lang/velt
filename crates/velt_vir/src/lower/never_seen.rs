@@ -1,10 +1,14 @@
 //! An object whose functions take a type argument seen as one whose functions take `never` there
 //! (velt_sema `iface_adapt_never.rs`: `Arms<string, R>` as an `Arms<never, R>`), an `Upcast`: the
-//! same object, as no function can be called through the target.
+//! same object. Its functions can't be called through the target with a value of their type:
 //!
-//! An `any` holding the object as the target (or one of its functions) can call them, by a function
-//! type that says they take `never`. So a call through an `any` asks the function's code whether it
-//! does ([`FnLower::never_code_stop`]), and stops with a `TypeError` where it takes a value.
+//! - one that takes a `never` can't be called at all there, as no value is one. An `any` holding the
+//!   object as the target (or one of its functions) can, by a function type that says so;
+//! - one that takes a type at `never` (`error: (e: Error, c: Ctx<T>) => R`) can, with a value laid out
+//!   otherwise than the function reads it.
+//!
+//! So a call through such a function type (`Boxing::never_fns`), or through an `any`, asks the
+//! function's code what it takes, and stops with a `TypeError` where that is another type.
 
 use velt_sema::hir::{AdtKind, Def, TyId, TyKind};
 
@@ -25,27 +29,50 @@ impl FnLower<'_, '_> {
         if from == to || !object(a) || !object(b) {
             return false;
         }
-        let names = |d| self.cx.adt_def(d).fields.iter().map(|f| &f.name);
-        if !names(a).eq(names(b)) {
+        let names = |lw: &Self, d| -> Vec<String> {
+            let fields = &lw.cx.adt_def(d).fields;
+            fields.iter().map(|f| f.name.clone()).collect()
+        };
+        let own = names(self, a);
+        // Not a function with properties (`callable_copy`).
+        if own != names(self, b) || own.first().is_some_and(|n| n == "#call") {
             return false;
         }
         let (xs, ys) = (self.cx.adt_field_tys(from), self.cx.adt_field_tys(to));
-        let differ: Vec<(TyId, TyId)> = (xs.into_iter().zip(ys))
-            .map(|(x, y)| (self.cx.canon(x), self.cx.canon(y)))
-            .filter(|(x, y)| x != y)
-            .collect();
-        !differ.is_empty() && differ.into_iter().all(|(x, y)| self.as_taking_never(x, y))
+        let mut fns = vec![];
+        for (x, y) in xs.into_iter().zip(ys) {
+            let (x, y) = (self.cx.canon(x), self.cx.canon(y));
+            if x != y {
+                match self.as_taking_never(x, y) {
+                    Some(f) => fns.push(f),
+                    None => return false,
+                }
+            }
+        }
+        if fns.is_empty() {
+            return false;
+        }
+        self.cx.facts.never_fns.extend(fns);
+        true
     }
 
-    /// Is `y` a function type (or an optional one) as `x` is, that takes `never` where they differ?
-    fn as_taking_never(&self, x: TyId, y: TyId) -> bool {
+    /// `y`, without its `null`, when it is a function type that differs from `x` only in what it
+    /// takes.
+    fn as_taking_never(&mut self, x: TyId, y: TyId) -> Option<TyId> {
         match (self.cx.kind(x), self.cx.kind(y)) {
             (TyKind::Option(x, _), TyKind::Option(y, _)) => self.as_taking_never(x, y),
-            (TyKind::FnPtr { params: p, .. }, TyKind::FnPtr { params: q, .. }) => {
-                p.len() == q.len()
-                    && (p.iter().zip(&q)).all(|(a, b)| a == b || self.cx.is_never(*b))
+            (
+                TyKind::FnPtr {
+                    params: p, ret: r, ..
+                },
+                TyKind::FnPtr {
+                    params: q, ret: s, ..
+                },
+            ) => {
+                let same = p.len() == q.len() && self.cx.canon(r) == self.cx.canon(s);
+                same.then(|| self.cx.canon(y))
             }
-            _ => false,
+            _ => None,
         }
     }
 
@@ -89,14 +116,32 @@ impl FnLower<'_, '_> {
     }
 
     /// Before the function at `fp`, held in an `any` as an `fty` of the parameters `params`, is
-    /// called through it: stops with a `TypeError` where the type says it takes `never` and the
-    /// function takes a value, since the call has none to pass (module docs).
+    /// called through it: [`Self::never_stop`].
     pub(super) fn never_code_stop(&mut self, fp: &Place, fty: TyId, params: &[TyId]) {
-        if !params.iter().any(|p| self.cx.is_never(*p)) {
-            return;
+        if params.iter().any(|p| self.cx.is_never(*p)) || self.never_fn(fty) {
+            self.never_stop(Operand::Copy(proj(fp, Proj::Field(0))), fty);
         }
+    }
+
+    /// Before the function `code`, held as an `fty`, is called: [`Self::never_stop`].
+    pub(super) fn never_fn_stop(&mut self, code: &Operand, fty: TyId) {
+        if self.never_fn(fty) {
+            self.never_stop(code.clone(), fty);
+        }
+    }
+
+    /// May a function that takes another type be held as the function type `fty` (module docs)?
+    pub(super) fn never_fn(&mut self, fty: TyId) -> bool {
+        !self.cx.boxing.never_fns.is_empty() && {
+            let t = self.cx.canon(fty);
+            self.cx.boxing.never_fns.contains(&t)
+        }
+    }
+
+    /// Stops with a `TypeError` where the function `code` takes another type than the function type
+    /// `fty` says (module docs).
+    fn never_stop(&mut self, code: Operand, fty: TyId) {
         let f = self.cx.fn_table_of(Glue::FnTakesValue, fty);
-        let code = Operand::Copy(proj(fp, Proj::Field(0)));
         let takes = Place::local(self.temp(Ty::Bool));
         self.call(Callee::Func(f), vec![code], Some(takes.clone()), false);
         let (bad, ok) = (self.new_block(), self.new_block());

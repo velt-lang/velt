@@ -14,7 +14,7 @@
 
 use velt_common::Span;
 
-use super::iface_adapt::{adaptable, is_dynamic_arg, Adapter, Mode, SlotSig};
+use super::iface_adapt::{adaptable, is_dynamic_arg, value_ok, Adapter, Mode, SlotSig};
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, TyKind};
@@ -42,6 +42,41 @@ pub(super) fn rejects_otherwise(
     matches!(cx.ty.kind(ret), TyKind::Promise(..)) && cx.subst(e, from) != cx.subst(e, to)
 }
 
+/// Can an adapter between type arguments `from` and `to`, one of them at `never`, pass a call of the
+/// generic method's slot `s` on, whatever its own type arguments are? Asked before there is an
+/// adapter: one that can't is an error at each conversion (`Ctx::adapter_uses`), in a program that
+/// compiles without it.
+pub(super) fn passes_on(
+    cx: &mut Ctx,
+    s: &SlotSig,
+    from: &[TyId],
+    to: &[TyId],
+    m: &mut Mode,
+) -> bool {
+    // The method's own type parameters, apart from those the adapter may be over.
+    let mine: Vec<TyId> = (0..s.own).map(|k| cx.ty.param(OWN + k)).collect();
+    let with = |args: &[TyId]| -> Vec<TyId> { args.iter().chain(&mine).copied().collect() };
+    let (from, to) = (with(from), with(to));
+    let own = std::mem::replace(&mut m.own_params, true);
+    let (rf, rt) = (cx.subst(s.ret, &from), cx.subst(s.ret, &to));
+    let ok = !rejects_otherwise(cx, s, rt, &from, &to)
+        && value_ok(cx, rf, rt, false, m)
+        && s.params.iter().all(|q| {
+            let (pf, pt) = (cx.subst(q.ty, &from), cx.subst(q.ty, &to));
+            value_ok(cx, pt, pf, true, m)
+        });
+    m.own_params = own;
+    ok
+}
+
+/// The first type parameter of a method's own in [`passes_on`].
+const OWN: u32 = 1 << 16;
+
+/// Is class `d` an adapter between type arguments one of which is at `never`?
+pub(crate) fn is_never_adapter(cx: &Ctx, d: DefId) -> bool {
+    (cx.iface_adapters.iter()).any(|((_, from, to), a)| a.def == d && at_never(cx, from, to))
+}
+
 impl Ctx<'_> {
     /// Are `from` and `to` one object type (no class) at type arguments that differ only in what
     /// its function fields take, which is `never` in `to`?
@@ -66,8 +101,8 @@ impl Ctx<'_> {
         })
     }
 
-    /// Is `y` the type `x`, or a function type (or an optional one) like it that takes `never`
-    /// where they differ?
+    /// Is `y` the type `x`, or a function type (or an optional one) that differs only in what it
+    /// takes: a `never`, or a type at `never` (`Ctx<T>` in `error: (e: Error, c: Ctx<T>) => R`)?
     fn takes_never(&self, x: TyId, y: TyId) -> bool {
         if x == y {
             return true;
@@ -87,12 +122,7 @@ impl Ctx<'_> {
                     throws: u,
                     rest: false,
                 },
-            ) => {
-                let never = self.ty.never;
-                (r, t) == (s, u)
-                    && p.len() == q.len()
-                    && p.iter().zip(q).all(|(a, b)| a == b || *b == never)
-            }
+            ) => (r, t) == (s, u) && p.len() == q.len(),
             _ => false,
         }
     }

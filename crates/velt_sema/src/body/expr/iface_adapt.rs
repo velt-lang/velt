@@ -203,6 +203,8 @@ pub(super) struct Mode {
     pub in_fn: bool,
     /// One of the two is at a `never` (`iface_adapt_never`): a promise in it isn't converted yet.
     pub at_never: bool,
+    /// In what a promise holds, which is laid out for a `never` otherwise.
+    pub in_promise: bool,
 }
 
 impl Mode {
@@ -283,7 +285,10 @@ pub(super) fn adaptable(
     let outer = m.at_never;
     m.at_never |= super::iface_adapt_never::at_never(cx, from, to);
     let ok = sigs.iter().all(|s| {
-        if s.own > 0 || unresolved_slot(cx, s, own, &fa, &ta) {
+        if s.own > 0 {
+            return !m.at_never || super::iface_adapt_never::passes_on(cx, s, &fa, &ta, m);
+        }
+        if unresolved_slot(cx, s, own, &fa, &ta) {
             return true;
         }
         let (rf, rt) = (cx.subst(s.ret, &fa), cx.subst(s.ret, &ta));
@@ -314,7 +319,7 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
     // No value is a `never`: what gives one never returns, and a call that would pass one stops
     // (`adapt_value`).
     if from == cx.ty.never || to == cx.ty.never {
-        return true;
+        return !m.in_promise;
     }
     if cx.dynamic(to).is_some() {
         return !matches!(cx.ty.kind(from), TyKind::Promise(..) | TyKind::Unit);

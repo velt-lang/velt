@@ -127,8 +127,10 @@ impl Cx<'_> {
         out
     }
 
-    /// The code of each function that may be a value and takes a value where a function of the
-    /// parameters `params` takes `never`, in a fixed order.
+    /// The code of each function that may be a value and takes another type than a function of the
+    /// parameters `params` (never_seen.rs), in a fixed order. A class where another class is
+    /// expected is no other type: a function that takes the base class is one that takes the
+    /// subclass.
     pub(super) fn codes_taking_values(&mut self, params: &[TyId]) -> Vec<FuncId> {
         let values: Vec<(FuncId, DefId, Vec<TyId>, bool)> = (self.work_map.iter())
             .filter_map(|(work, &fid)| {
@@ -144,11 +146,12 @@ impl Cx<'_> {
             if !thunk && f.captures.is_empty() {
                 continue;
             }
-            let own = &f.params[usize::from(f.self_ty.is_some()).min(f.params.len())..];
+            let before = f.captures.len() + usize::from(f.self_ty.is_some());
+            let own = &f.params[before.min(f.params.len())..];
             let tys: Vec<TyId> = own.iter().map(|p| p.ty).collect();
             let takes = (params.iter().zip(tys)).any(|(&p, t)| {
-                let t = self.subst(t, &targs);
-                self.is_never(p) && !self.is_never(t)
+                let (t, p) = (self.subst(t, &targs), self.canon(p));
+                self.canon(t) != p && !(self.is_class(t) && self.is_class(p))
             });
             if takes {
                 out.push(fid);

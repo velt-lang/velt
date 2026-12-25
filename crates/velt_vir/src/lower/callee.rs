@@ -322,6 +322,7 @@ impl FnLower<'_, '_> {
             let fv = self.expr(f);
             let fp = self.place_of(fv, fty);
             let (code, env) = self.shared_call_env(&fp, fty);
+            self.never_fn_stop(&code, fty);
             let ret = self.sub(ty);
             self.spread_last = spread;
             return self.call_ptr(code, env, args, None, (ret, throws, false));
@@ -361,6 +362,7 @@ impl FnLower<'_, '_> {
             Rvalue::Use(Operand::Copy(proj(&fp, Proj::Field(1)))),
         );
         let ret = self.sub(ty);
+        self.never_fn_stop(&code, fty);
         // The callee is unknown: every non-Copy argument is a plain borrow.
         self.spread_last = spread;
         self.call_ptr(code, env, args, None, (ret, throws, transfer))
