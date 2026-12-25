@@ -72,10 +72,10 @@ pub(crate) use units_defs::{
 };
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
-    has_keyed_types, live_defs, live_keepers, mark_hook, methods_by_owner, prepare_walk,
-    program_walk, reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws,
-    walks, Assumed, UnitsWalked,
+    ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
+    has_keyed_types, live_defs, live_keepers, methods_by_owner, prepare_walk, program_walk,
+    reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws, walks,
+    Assumed, UnitsWalked,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -243,6 +243,8 @@ pub(crate) struct Lazy {
     modules: Vec<Mode>,
     /// Per class: the classes that extend it directly.
     subclasses: FxHashMap<DefId, Vec<DefId>>,
+    /// The hooks the bodies checked asked for ([`ask_hook`]), by their index in the table.
+    asked_hooks: Vec<usize>,
     /// Does checked code of a non-std module give a type parameter a type holding a record with
     /// string keys (`record_conversions::gives_record`)?
     user_record: bool,
@@ -323,6 +325,7 @@ impl Lazy {
             jit: false,
             check_only: false,
             modules: vec![],
+            asked_hooks: vec![],
             subclasses: FxHashMap::default(),
             user_record: false,
             generic_any: false,
@@ -714,7 +717,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
+        on, check_all, jit, check_only, modules, asked_hooks, subclasses, user_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
