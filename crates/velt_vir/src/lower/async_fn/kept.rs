@@ -51,6 +51,9 @@ pub(super) fn is_race(p: &hir::Expr) -> bool {
     )
 }
 
+/// In the alignment `schedBox` gets: the promise awaits others that the task making it runs.
+pub(super) const STAYS: i128 = 1 << 32;
+
 impl<'c, 'h> FnLower<'c, 'h> {
     /// The combinator promise `v` of concrete type `t` (built by intrinsic `i`) is kept as a
     /// value: the startable heap future to start in its place, or `None` when `i` is not a
@@ -76,7 +79,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// its result (`schedTransfer`, set next) runs here as it finishes, before the spawned task
     /// sees objects this one may still use (#160, #2854, #4163).
     pub(super) fn spawned_value(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
-        if self.dead() || !self.made_here(p) {
+        if self.dead() {
+            return fut;
+        }
+        if !self.made_here(p) {
+            self.start_staying(p, &fut, t);
             return fut;
         }
         let v = match is_race(p) {
@@ -125,9 +132,57 @@ impl<'c, 'h> FnLower<'c, 'h> {
         Some(v)
     }
 
+    /// The promise `fut` (type `t`) that the call or closure `p` gave for `spawn`, maybe unstarted:
+    /// this task starts one that awaits what it runs (`awaits_here`), as `spawned_value` does. The new
+    /// task runs any other from its start.
+    pub(super) fn start_staying(&mut self, p: &hir::Expr, fut: &Operand, t: TyId) {
+        if self.dead() {
+            return;
+        }
+        let Some(stays) = self.awaits_here(p, fut) else {
+            return;
+        };
+        let (start, on) = (self.new_block(), self.new_block());
+        self.branch(stays, start, on);
+        self.switch_to(start);
+        self.start_kept(fut.clone(), t);
+        self.goto(on);
+        self.switch_to(on);
+    }
+
+    /// Whether the promise `fut` that `p` gave unstarted awaits promises this task runs: a
+    /// `Promise.all` a function returned (lazy_return.rs), a converted promise. `None` when it is a
+    /// call of an async function, which awaits nothing yet.
+    pub(super) fn awaits_here(&mut self, p: &hir::Expr, fut: &Operand) -> Option<Operand> {
+        if !self.may_await_here(p) {
+            return None;
+        }
+        let f = self.as_usize(fut.clone());
+        let stays = hooks::sched_stays(self, ty::USize::arg(f)).emit(self).op();
+        Some(stays)
+    }
+
+    /// May the promise `p` gives unstarted await others: does its function return some call's
+    /// promise so, or isn't it known?
+    fn may_await_here(&mut self, p: &hir::Expr) -> bool {
+        match &p.kind {
+            hir::ExprKind::Call { callee, args } => match callee {
+                hir::Callee::Def(d, _) => self.cx.returns_lazy(*d),
+                hir::Callee::Intrinsic(Intrinsic::PromiseWiden | Intrinsic::PromiseSame) => {
+                    args.last().is_some_and(|p| self.may_await_here(p))
+                }
+                hir::Callee::Intrinsic(_) => false,
+                _ => true,
+            },
+            // (An async one is a task of its own from its start.)
+            hir::ExprKind::Closure(d) => !self.cx.is_async_fn(*d),
+            _ => false,
+        }
+    }
+
     /// Is the promise `p` this task's to drive when it is spawned: anything but a call that
     /// returns it unstarted (start.rs), which the new task runs from its start?
-    fn made_here(&mut self, p: &hir::Expr) -> bool {
+    pub(super) fn made_here(&mut self, p: &hir::Expr) -> bool {
         let hir::ExprKind::Call { callee, args } = &p.kind else {
             return true;
         };
