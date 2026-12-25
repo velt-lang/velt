@@ -1,5 +1,16 @@
 //! Building a checking context: [`Ctx::new`] over a program's modules, and [`Ctx::over`] over
 //! modules in a given order (a decoded unit's, `units::codec`), every table empty.
+//!
+//! `Ctx` is `Clone` for the dev host's kept checking context
+//! (docs/internals/design/dev-warm-front-end.md step 3, "C"): what it holds by value is copied,
+//! `RefCell`s and `OnceCell`s included, and the `Rc`s it holds point to data that doesn't change
+//! (`gen.input` is copied on write). A clone shares with the original what it borrows for `'m`:
+//! - the modules and their syntax trees, which nothing changes;
+//! - `loads`, the std modules loaded on demand (`StdLoads`): sound to share, since it only grows
+//!   and each `Ctx` replays the batches it added by index, as the driver's rounds already do;
+//! - `gen.generate`, the driver's generator, whose state (`GenState`, the generated modules)
+//!   keeping adds to: a clone that generates code writes into the original check's generator.
+//!   A kept clone that checks bodies again must have no generator, or one of its own.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
