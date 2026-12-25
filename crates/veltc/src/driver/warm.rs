@@ -36,6 +36,7 @@ pub fn compile_for_jit_warm(
     // The kept check moves to the pipeline thread and back (it is not `Sync`). A panic in the
     // warm path (an internal error) takes the cold front end instead, without the kept check,
     // which the panic may have left half-changed: the cold build keeps a new one.
+    velt_common::lap("carry in");
     let (out, kept) = on_pipeline_thread(sess, move |s| {
         let run = std::panic::AssertUnwindSafe(|| warm_inner(s, opts, &kept, cold_files, edited));
         match std::panic::catch_unwind(run) {
@@ -344,12 +345,15 @@ fn apply(sess: &mut Session, delta: velt_vir::Delta) -> Result<(vir::Program, Ve
     else {
         return Err("no program kept".into());
     };
+    velt_common::lap("driver: to apply");
     let changed = delta.apply(&mut program);
+    velt_common::lap("delta.apply");
     let t = Instant::now();
     let mut passes = velt_opt::PassTimings::new();
     velt_opt::optimize_debug_delta(&mut program, &mut kept, &changed, &mut passes)?;
     sess.record("optimize", t);
     sess.record_details("optimize", passes.entries());
+    velt_common::lap("optimize_debug_delta");
     sess.debug_kept = Some(kept);
     Ok((program, changed))
 }
@@ -439,10 +443,12 @@ fn reparsed(
     }
     sess.sm = sm;
     sess.std_files.clone_from(&kept.std_files);
+    velt_common::lap("read the files");
     let located = match edited(sess) {
         Ok(found) => found,
         Err(why) => return Fast::Refused(why),
     };
+    velt_common::lap("change detection (Snapshot)");
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let mut named = vec![];
     let mut edited_files = vec![];
@@ -489,6 +495,7 @@ fn reparsed(
     if !crate::native::trust_holds(&again, modules, &sess.sm, opts.packages.as_ref()) {
         return Fast::Refused(UNSAFE_CODE.into());
     }
+    velt_common::lap("reparse the edited files");
     match kept.reload_reparsed(replaced, root, &named, sema_opts) {
         Ok((checked, diags)) => {
             // The warnings of the load and of the code the edit left alone, as the cold front end

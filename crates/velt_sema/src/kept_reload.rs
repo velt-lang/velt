@@ -528,14 +528,18 @@ pub(crate) fn reanalyze(
             return Err("other generated code".into());
         }
     }
+    velt_common::lap("demanded");
     if crate::analysis::before_generated_differs(&mut cx) {
         return Err("other key orders or methods called through `any`".into());
     }
+    velt_common::lap("before_generated");
     crate::analyze_after_phase(&mut cx);
+    velt_common::lap("analyze_after_phase");
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
     crate::lock_copies::check(&mut cx, entry);
     crate::alias_expand::check_unused_aliases(&mut cx);
+    velt_common::lap("main, lock copies, aliases");
     if cx.diags.len() > before || crate::error_count(&cx) > 0 {
         let d = (cx.diags.get(before)).or_else(|| cx.diags.iter().find(|d| d.is_error()));
         return Err(format!(
@@ -546,15 +550,19 @@ pub(crate) fn reanalyze(
     if let Some(why) = crate::rounds::unfinished(&mut cx, &mut assumed) {
         return Err(why.into());
     }
+    velt_common::lap("rounds::unfinished");
     crate::union_views::finish(&mut cx);
     cx.upcast_writes();
     if cx.checked_again(false).is_some() {
         return Err("another round".into());
     }
+    velt_common::lap("union views, checked_again");
     let Ok(generated) = crate::generated::instances(&mut cx) else {
         return Err("generated code".into());
     };
+    velt_common::lap("generated instances");
     let (program, diags) = crate::program::build_checked(cx, entry, generated);
+    velt_common::lap("program::build");
     match diags.len() > before {
         true => Err("it reports something".into()),
         false => Ok((program, diags)),

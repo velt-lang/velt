@@ -375,3 +375,30 @@ impl fmt::Display for Diagnostic {
 }
 
 pub type Diagnostics = Vec<Diagnostic>;
+
+static LAP: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// Profiling only: the time since the last lap, as that of `name`.
+pub fn lap(name: &str) {
+    if std::env::var_os("VELT_LAPS").is_none() {
+        return;
+    }
+    if let Ok(mut l) = LAP.lock() {
+        if let Some(t) = *l {
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            let pages = std::fs::read_to_string("/proc/self/statm")
+                .ok()
+                .and_then(|s| s.split(' ').nth(1)?.parse::<u64>().ok());
+            eprintln!(
+                "lap: {name:<44} {ms:>9.2} ms  {:>6} MB",
+                pages.unwrap_or(0) / 256
+            );
+        }
+        *l = Some(std::time::Instant::now());
+    }
+}
+/// Profiling only: a part of a lap.
+pub fn lap_part(name: &str, d: std::time::Duration) {
+    if std::env::var_os("VELT_LAPS").is_some() && d.as_secs_f64() > 3e-4 {
+        eprintln!("  part: {name:<41} {:>9.2} ms", d.as_secs_f64() * 1e3);
+    }
+}

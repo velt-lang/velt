@@ -54,9 +54,6 @@ pub(crate) fn start() {
 
 /// Run `f`, the pass `name`, timing it when timing is on.
 pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
-    if PASSES.with(|p| p.borrow().is_none()) {
-        return f();
-    }
     let t = Instant::now();
     let r = f();
     record(name, t.elapsed());
@@ -65,6 +62,7 @@ pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
 
 /// Record `d` as the time of the pass `name`, when timing is on.
 pub(crate) fn record(name: &'static str, d: Duration) {
+    velt_common::lap_part(name, d);
     PASSES.with(|p| {
         if let Some(v) = p.borrow_mut().as_mut() {
             v.push((name, d));

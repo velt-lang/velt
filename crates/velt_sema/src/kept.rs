@@ -558,7 +558,9 @@ impl KeptCheck {
             let (kept, modules, assumed) = shared.get();
             // Declared before the clone, which borrows the modules in it: dropped after it.
             let probed;
+            velt_common::lap("to the check's thread");
             let mut cx: Ctx<'static> = kept.clone();
+            velt_common::lap("clone the kept context");
             // Everything edited is found in the old modules before any is swapped.
             let mut found = vec![];
             for (module, name) in edited {
@@ -571,6 +573,7 @@ impl KeptCheck {
             let mut edited_modules: Vec<usize> = found.iter().map(|&(_, m, _)| m).collect();
             edited_modules.sort_unstable();
             edited_modules.dedup();
+            velt_common::lap("find the edited code");
             // What the source rewrites and scans find of the program: the same as the kept
             // check's, but for the edited modules' own trees, which are checked as the rewrites
             // leave them, as the kept context's were.
@@ -581,6 +584,7 @@ impl KeptCheck {
                 return Err("the source rewrites and scans were not kept".into());
             };
             probed = answer;
+            velt_common::lap("rewrites and scans (probe)");
             let facts = &probed.facts;
             if facts.rest != kept_facts.rest || facts.modules.len() != kept_facts.modules.len() {
                 return Err("the edit changes what the source rewrites or scans find".into());
@@ -599,6 +603,7 @@ impl KeptCheck {
                     return Err(format!("the edit moves other definitions in `{path}`"));
                 }
             }
+            velt_common::lap("others_stay");
             let mut defs: Vec<(DefId, Code)> = vec![];
             // Where the edited code was, and where it is.
             let (mut were, mut are) = (vec![], vec![]);
@@ -644,6 +649,7 @@ impl KeptCheck {
                     return Err("the edit changes which array literals hold any value".into());
                 }
             }
+            velt_common::lap("nested items, copies, array places");
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
             let from = check_again(&mut cx, &ids, |cx, def| {
                 match (defs.iter().find(|d| d.0 == def)).map(|d| d.1) {
@@ -660,8 +666,10 @@ impl KeptCheck {
                 }
                 Ok(())
             })?;
+            velt_common::lap("rest of check_again");
             finish(cx, opts, from, assumed.clone())
         });
+        velt_common::lap("drop, back to the pipeline");
         let (mut program, diags) = checked?;
         self.give_c(&mut program);
         Ok((program, diags))
@@ -726,6 +734,7 @@ fn check_again(
     if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
         return Err(format!("`{}` was not recorded", name(cx, d)));
     }
+    velt_common::lap("signature, forget_all");
     let from = cx.diags.len();
     for &(_, d) in &order {
         swap(cx, d)?;
@@ -740,6 +749,7 @@ fn check_again(
     if let Some(why) = crate::body::recheck::made_otherwise(cx) {
         return Err(why);
     }
+    velt_common::lap("check the bodies again");
     for (d, sig) in before {
         if !same_signature(cx, d, &sig) {
             return Err(format!(
@@ -748,6 +758,7 @@ fn check_again(
             ));
         }
     }
+    velt_common::lap("signature again");
     if crate::body::lazy_std::reach_again(cx, defs) {
         return Err("the edit reaches std code the kept check did not check or load".into());
     }

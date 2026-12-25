@@ -227,6 +227,7 @@ fn attempt(
     // baseline until a version is taken in (swapped in, or restarted into). A version that fails
     // after lowering never ran, so its seed must not become the next comparison's baseline.
     let running = carried.seed.take().unwrap_or_default();
+    velt_common::lap("(wait for a save)");
     let mut sess = cold_session(flags, &running);
     // A save that edits function bodies alone is checked from the kept check; anything else, or
     // anything it refuses, goes through the cold front end (which keeps a new check).
@@ -269,6 +270,7 @@ fn attempt(
         };
         let started = Instant::now();
         let out = driver::compile_for_jit_warm(&mut sess, opts, cold_files, edited);
+        velt_common::lap("mark_baseline 2, back from the pipeline");
         snapshot = taken.lock().ok().and_then(|mut c| c.take());
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
@@ -312,6 +314,7 @@ fn attempt(
             Err(e) => program = Some(Err(e)),
         }
     }
+    velt_common::lap("driver: the end");
     let program = program.unwrap_or_else(|| driver::compile_for_jit(&mut sess, opts));
     let next = sess.counted_seed.take();
     // Values the running code made that the new code would count, free or call differently
@@ -349,6 +352,7 @@ fn attempt(
         carried.own = Some(own);
         carried.interfaces = interfaces;
     }
+    velt_common::lap("classify, carry over");
     let program = program.and_then(|p| {
         step(Step::Loading);
         load(&sess).map_err(crate::driver::BuildError::Failed)?;
@@ -387,6 +391,7 @@ fn attempt(
         let files = files_read(&sess, opts);
         return Some(Reloaded::Restart { reason, files });
     }
+    velt_common::lap("torn, unsettled");
     step(Step::Swapping);
     if FAULT_IN_SWAP.load(Ordering::Relaxed) {
         #[cfg(unix)]
@@ -400,6 +405,7 @@ fn attempt(
         Some(changed) => session.reload_changed(&program, &changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
     };
+    velt_common::lap("reload_changed (jit)");
     // A restart is decided before anything of the running version is touched.
     let restarts = matches!(outcome, Ok(Reload::Restart(_)));
     if restarts && !last && settled::unsettled(&sess, began, &missing) {

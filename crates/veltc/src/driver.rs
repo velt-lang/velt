@@ -392,7 +392,9 @@ fn lower_checked(
     checked: hir::Program,
     refused: Option<&mut Option<String>>,
 ) -> Result<vir::Program, BuildError> {
+    velt_common::lap("driver: check to lowering");
     warm::summarize(sess, &checked);
+    velt_common::lap("interfaces");
     let mut hir = memory::Noted::new(Some(Box::new(checked)), "hir freed", &sess.lifetimes);
 
     let t = Instant::now();
@@ -495,7 +497,9 @@ fn lower_checked(
     let lowered_hir = (kept.as_ref().map(|k| k.hir()))
         .or(hir.as_deref())
         .ok_or_else(|| BuildError::Ice("no checked program".into()))?;
+    velt_common::lap("driver: after lowering");
     host_modules::check_build(sess, opts, lowered_hir, &program)?;
+    velt_common::lap("host_modules::check_build");
     sess.kept_lowering = kept;
     // Nothing after lowering reads the HIR: freed before the VIR is verified and optimized.
     drop(hir);
@@ -507,9 +511,11 @@ fn lower_checked(
     sess.record("lower", t);
 
     verify_stage::run(sess, &program, dev_opt.as_ref())?;
+    velt_common::lap("verify");
     // What each function asked while it was lowered, with its code (`VELT_ASKED`).
     std_cache::asked::write(&program, asked.take()).map_err(BuildError::Failed)?;
 
+    velt_common::lap("asked");
     // What runs before std's start-up check of the CPU is compiled for the baseline CPU, and
     // the std cache never serves it compiled for `--cpu` (`velt_vir::start_up`).
     velt_vir::start_up::mark_baseline(&mut program);
@@ -531,7 +537,9 @@ fn lower_checked(
     };
     match dev_opt {
         Some(warm::DevOpt::Done(changed)) => {
+            velt_common::lap("mark_baseline");
             velt_opt::debug_delta_heap_calls(&mut program);
+            velt_common::lap("debug_delta_heap_calls");
             sess.dev_changed = Some(changed);
         }
         Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,

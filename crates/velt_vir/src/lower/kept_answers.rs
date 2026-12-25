@@ -278,6 +278,7 @@ impl Cx<'_> {
         if now != asked.by_ref {
             return Err("the edit changes which closures take their params by pointer".into());
         }
+        velt_common::lap("a: functions' answers");
         for (d, was) in asked.cpu_checks {
             if self.cpu_check(d) != was {
                 let name = name(self, d);
@@ -286,6 +287,7 @@ impl Cx<'_> {
                 ));
             }
         }
+        velt_common::lap("a: cpu checks");
         for (d, was) in asked.plain_returns {
             if self.returns_plain_tuples(d) != was {
                 let name = name(self, d);
@@ -294,6 +296,7 @@ impl Cx<'_> {
                 ));
             }
         }
+        velt_common::lap("a: plain returns");
         if self.no_await_steps && self.observers() > asked.observers {
             return Err("the edit makes `await` steps observable".into());
         }
@@ -316,6 +319,7 @@ impl Cx<'_> {
         if was.refs.differs(&self.refs) {
             return differs("whether a value refers to counted objects");
         }
+        velt_common::lap("a: before reassigned_slots");
         if let Some(was) = was.reassigned_slots {
             let now = (self.reassigned_slots.take())
                 .unwrap_or_else(|| module_state::reassigned_slots(hir));
@@ -324,6 +328,7 @@ impl Cx<'_> {
             }
             self.reassigned_slots = Some(now);
         }
+        velt_common::lap("a: before assigned_fields");
         if let Some(was) = was.assigned_fields {
             let now =
                 (self.assigned_fields.take()).unwrap_or_else(|| index_order::assigned_fields(hir));
@@ -332,6 +337,7 @@ impl Cx<'_> {
             }
             self.assigned_fields = Some(now);
         }
+        velt_common::lap("a: before key_orders");
         if let Some(was) = was.key_orders {
             let now = (self.key_orders.take()).unwrap_or_else(|| key_order::key_orders(hir));
             if now != was {
@@ -339,6 +345,7 @@ impl Cx<'_> {
             }
             self.key_orders = Some(now);
         }
+        velt_common::lap("a: before fn_writes");
         if let Some(was) = was.fn_writes {
             let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
             if !now.same(&was, hir) {
@@ -346,6 +353,7 @@ impl Cx<'_> {
             }
             self.fn_writes = Some(now);
         }
+        velt_common::lap("a: before field_writes");
         if let Some(was) = was.field_writes {
             let now = match self.field_writes.take() {
                 Some(now) => now,
@@ -356,6 +364,7 @@ impl Cx<'_> {
             }
             self.field_writes = Some(now);
         }
+        velt_common::lap("a: before value_params");
         if let Some(was) = was.value_params {
             let now = match self.value_params.take() {
                 Some(now) => now,

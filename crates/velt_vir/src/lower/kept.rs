@@ -171,10 +171,12 @@ impl KeptLowering {
         files: &[FileId],
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
+        velt_common::lap("driver: to splice");
         let files = &with_shaders(self.hir(), &program, files);
         if let Some(why) = refuse(self.hir(), &program, files) {
             return Err((why, program));
         }
+        velt_common::lap("splice: refuse (types, interfaces)");
         let Some(cx) = self.cx.as_mut() else {
             return Err(("no lowering kept".into(), program));
         };
@@ -195,9 +197,12 @@ impl KeptLowering {
             .filter(|(_, at)| has(at))
             .map(|(&i, _)| i)
             .collect();
+        velt_common::lap("splice: drop old hir, places");
         match cx.relower(files, &holds) {
             Ok(built) => {
+                velt_common::lap("relower: diagnostics");
                 let delta = cx.delta(built.into_iter());
+                velt_common::lap("splice: delta");
                 for (i, f) in &delta.funcs {
                     self.places.insert(*i, files_of(f));
                 }
@@ -344,6 +349,7 @@ impl Cx<'_> {
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
         let asked = self.forget_answers(files);
+        velt_common::lap("relower: what to do, facts clone");
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
             self.build_now(*id, work);
@@ -364,8 +370,11 @@ impl Cx<'_> {
         if self.statics_used() != statics {
             return Err("the edit uses a static atomic holding a reference".into());
         }
+        velt_common::lap("relower: the functions");
         self.same_answers(asked)?;
+        velt_common::lap("a: last of the answers");
         self.build_fn_tables();
+        velt_common::lap("relower: answers, fn tables");
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
@@ -375,7 +384,9 @@ impl Cx<'_> {
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
+        velt_common::lap("relower: facts compared");
         let next = self.close_boxing();
+        velt_common::lap("relower: close_boxing");
         if next != counted {
             return Err(format!(
                 "the edit counts other types: {}",

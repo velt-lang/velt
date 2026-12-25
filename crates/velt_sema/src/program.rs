@@ -251,12 +251,16 @@ fn build(
     mut generated: Bound,
 ) -> (hir::Program, Diagnostics) {
     body::lazy_std::walk_throws(&mut cx);
+    velt_common::lap("b: walk_throws");
     let mut unchecked = finalize::build_defs(&mut cx);
+    velt_common::lap("b: build_defs");
     unchecked.extend(body::lazy_std::units_unreached_hooks(&mut cx));
     let built = cx.info.len();
     let hooks_demanded = body::lazy_std::hooks_demanded(&mut cx);
     finalize::build_late_adts(&mut cx, built);
+    velt_common::lap("b: hooks demanded, late adts");
     layout_merge::merge(&mut cx);
+    velt_common::lap("b: layout_merge");
     // Nothing lowers a check's program: the std definitions it never read stay unread.
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
@@ -266,22 +270,29 @@ fn build(
     crate::timings::pass("key_order_seen", || {
         crate::key_order_seen::forget_unseen(&mut cx, &instances)
     });
+    velt_common::lap("b: key orders seen");
     let type_names = readonly::erase(&mut cx, &mut generated);
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);
     cx.debug_distinct_variants();
+    velt_common::lap("b: erase, shape orders");
     let module_state = module_state::build(&mut cx, entry);
+    velt_common::lap("b: module_state");
     let type_ops = type_level::lowered_ops(&mut cx);
     let anon_shapes = anon::concrete_shapes(&cx);
     let union_shapes = anon::concrete_unions(&cx);
+    velt_common::lap("b: type ops, anon shapes");
     let dyn_members = any::dyn_members(&mut cx);
+    velt_common::lap("b: dyn_members");
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
     let closes_delegates = crate::delegate_close::finish(&mut cx, &any_call_names);
     let gives_cause = crate::names_cause::gives_cause(&cx);
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
+    velt_common::lap("b: proxies, delegates, upcasts, exts");
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    velt_common::lap("b: live_defs");
     let mut any_call_names = any_call_names;
     any_call_names.extend(body::lazy_std::program_notes(&cx));
     let any_calls_throw = cx.any_calls_flagged();
@@ -293,7 +304,9 @@ fn build(
         .collect();
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
+    velt_common::lap("b: any calls .. string sites");
     let code_written = crate::ownership::code_written(&cx);
+    velt_common::lap("b: code_written");
     let extended = crate::extra_keys::extended(&mut cx);
     let (extra_keys, extra_sources) =
         crate::extra_keys::program_types(&mut cx, &hooks_demanded, &extended);
@@ -313,7 +326,9 @@ fn build(
         _ => None,
     };
     let gpu_printed = std::mem::take(&mut cx.gpu.printed);
+    velt_common::lap("b: extra keys");
     let kept_closures = crate::ownership::kept_closures(&cx);
+    velt_common::lap("b: kept_closures");
     let ctx::Ctx {
         ty,
         defs,
@@ -343,6 +358,7 @@ fn build(
         ..
     } = cx;
     let any_fn_views = fn_views.into_program();
+    velt_common::lap("b: the context taken apart");
     let object_views = (object_impls.views).into_program(extended, string_sites);
     let mut program = hir::Program {
         types: ty.table,
@@ -442,6 +458,7 @@ fn build(
             l
         },
     };
+    velt_common::lap("b: the program made");
     crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
     sort_c_exports(&mut program);
     (program, diags)
