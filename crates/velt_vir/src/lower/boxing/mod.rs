@@ -492,6 +492,9 @@ pub(super) struct Facts {
     pub(super) proxy_reads: Notes<(TyId, TyId)>,
     /// Array types an `any` is converted to in the program's own code (array_view.rs).
     pub(super) array_view_targets: Notes<TyId>,
+    /// Array and tuple types of the items passed to `push` and the like of an array held as `any`
+    /// (item_views.rs).
+    pub(super) item_views: Notes<TyId>,
     /// Record types an `any` is converted to with `any` values in the program's own code
     /// (record_view.rs).
     pub(super) record_view_targets: Notes<TyId>,
@@ -597,6 +600,7 @@ impl Cx<'_> {
         next.boxes
             .extend(self.facts.identity_borrows.iter().copied());
         self.close_tuples(&mut next);
+        self.close_item_views();
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
         self.close_record_views(&mut next);
         self.close_record_shaped(&mut next);

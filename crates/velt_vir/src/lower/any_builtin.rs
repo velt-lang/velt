@@ -50,29 +50,6 @@ impl FnLower<'_, '_> {
             .collect()
     }
 
-    /// Record the array and tuple types an item of type `e` passed to a method called through `any`
-    /// converts to: std's body converts it for the program's call, where a conversion in std
-    /// makes no view type (array_view.rs, tuple_view.rs).
-    fn note_item_views(&mut self, e: TyId, seen: &mut Vec<TyId>) {
-        if seen.contains(&e) {
-            return;
-        }
-        seen.push(e);
-        match self.cx.kind(e) {
-            TyKind::Array(_) => self.cx.note_array_view(e),
-            TyKind::Tuple(_) => self.cx.note_tuple_view(e),
-            TyKind::Option(x, _) => self.note_item_views(x, seen),
-            TyKind::Adt(d, _) if self.cx.is_union(e) => {
-                for v in 0..self.cx.enum_def(d).variants.len() as u32 {
-                    for m in self.cx.variant_tys(e, v) {
-                        self.note_item_views(m, seen);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
     /// The `AnyCall` slot body of a value of the concrete type `ty` with built-in methods
     /// (module docs).
     pub(super) fn any_builtin_call(
@@ -116,7 +93,7 @@ impl FnLower<'_, '_> {
                 continue;
             }
             if r == Receiver::Arr && matches!(name, "push" | "unshift" | "splice") {
-                self.note_item_views(targs[0], &mut vec![]);
+                self.cx.note_item_views(targs[0]);
             }
             let next = self.on_key(key, name);
             let this = match self.cx.kind(ty) {
