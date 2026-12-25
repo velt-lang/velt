@@ -22,6 +22,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
+use crate::units::asked::Question;
 use crate::SourceModule;
 
 /// One `Object.defineProperty(obj, KEY, { ... })` call with a computed key.
@@ -48,7 +49,8 @@ pub(crate) struct Brands {
     /// The string keys `Object.defineProperty` is given as literals (`"dispose"`): a value may
     /// have such a property added while the program runs (`body::expr::added_props`), so
     /// `"k" in o` of one its type doesn't declare is tested then.
-    pub added: Vec<String>,
+    /// With the module of the call.
+    pub added: Vec<(usize, String)>,
 }
 
 impl Brands {
@@ -58,6 +60,8 @@ impl Brands {
             .retain_mut(|b| at(b.module).map(|m| b.module = m).is_some());
         self.direct
             .retain_mut(|d| at(d.0).map(|m| d.0 = m).is_some());
+        self.added
+            .retain_mut(|a| at(a.0).map(|m| a.0 = m).is_some());
     }
 }
 
@@ -470,7 +474,7 @@ impl Scan<'_> {
             ) {
                 for p in props {
                     if let ast::ObjectProp::KeyValue(k, _) = p {
-                        self.brands.added.push(k.name.clone());
+                        self.brands.added.push((self.module, k.name.clone()));
                     }
                 }
             }
@@ -485,7 +489,7 @@ impl Scan<'_> {
             return;
         }
         if let E::Lit(ast::Lit::Str(s)) = &key.kind {
-            self.brands.added.push(s.clone());
+            self.brands.added.push((self.module, s.clone()));
             return;
         }
         let (E::Ident(k), E::Object(props)) = (&key.kind, &desc.kind) else {
@@ -622,6 +626,7 @@ impl Ctx<'_> {
     /// The key names of the fields `defineProperty` brands hide (not `enumerable: true`),
     /// resolved once.
     pub(crate) fn hidden_keys(&mut self) -> FxHashSet<String> {
+        self.ask(Question::HiddenKeys);
         if let Some(h) = &self.objects.hidden {
             return h.clone();
         }
@@ -634,6 +639,18 @@ impl Ctx<'_> {
         }
         self.objects.hidden = Some(set.clone());
         set
+    }
+
+    /// Does the program give `Object.defineProperty` a string key?
+    pub(crate) fn adds_props(&self) -> bool {
+        self.ask(Question::AddedKeys);
+        !self.objects.brands.added.is_empty()
+    }
+
+    /// Does the program give `Object.defineProperty` the string key `key`?
+    pub(crate) fn adds_prop(&self, key: &str) -> bool {
+        self.ask(Question::AddedKeys);
+        self.objects.brands.added.iter().any(|(_, k)| k == key)
     }
 
     /// The attributes (`enumerable`, `writable`, `configurable`) every `defineProperty` call
