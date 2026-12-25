@@ -1,6 +1,0 @@
-tuple_view_never_call.velt:18:43: error: using `t` (the tuple `[{ (f64): f64 | Promise<f64>; __key: string }, f64, string]`) as `readonly (boolean | string | f64 | readonly (KeyJson)[] | Any | null)[]` is not supported yet with a function with properties at other type arguments (#5373)
-  = note: element 0 is `{ (f64): f64 | Promise<f64>; __key: string }`, which converts to `Any` as the same function, whose call can't be made; a read through the view doesn't give it back as one yet
-  = note: write its elements in a literal (`[t[0], t[1]]`), which converts each one
-tuple_view_never_call.velt:19:43: error: using `t` (the tuple `[{ (f64): f64 | Promise<f64>; __key: string }, f64, string]`) as `readonly [Any, ...(KeyJson)[]]` is not supported yet with a function with properties at other type arguments (#5373)
-  = note: element 0 is `{ (f64): f64 | Promise<f64>; __key: string }`, which converts to `Any` as the same function, whose call can't be made; a read through the view doesn't give it back as one yet
-  = note: write its elements in a literal (`[t[0], t[1]]`), which converts each one

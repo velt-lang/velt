@@ -245,12 +245,9 @@ impl Cx<'_> {
         self.facts.dyn_types.contains(&t)
     }
 
-    /// The types `any` values hold that convert to the interface type `ty` (module docs).
-    fn iface_sources(&mut self, ty: TyId) -> Vec<Source> {
+    /// The types `any` values hold so far, in an order that only the program decides.
+    pub(super) fn types_held_as_any(&mut self) -> Vec<TyId> {
         super::record::own("what any values hold so far");
-        let TyKind::Dyn(iface, to) = self.kind(ty) else {
-            return vec![];
-        };
         let mut held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
         // In the order of the types' spelling, not of their ids: sema numbers types in the order
         // it meets them, which differs as std's modules load on demand or up front, and the order
@@ -262,6 +259,15 @@ impl Cx<'_> {
             let desc = self.lay.vtables.get(&VtableKey::Impl(any_imp, *t));
             (self.type_key(*t), desc.map_or(u32::MAX, |s| s.0))
         });
+        held
+    }
+
+    /// The types `any` values hold that convert to the interface type `ty` (module docs).
+    fn iface_sources(&mut self, ty: TyId) -> Vec<Source> {
+        let TyKind::Dyn(iface, to) = self.kind(ty) else {
+            return vec![];
+        };
+        let held = self.types_held_as_any();
         let adapter = self.dynamic_adapter(iface, &to);
         let mut out = vec![];
         for t in held {
@@ -732,7 +738,7 @@ impl Cx<'_> {
     /// `AnyNumeric`), built last ([`Cx::build_iface_glues`]).
     pub(super) fn late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
         let id = self.find_late_glue(g, ty);
-        super::record::asked("callee", || super::record::Said::Func(id), || ().say());
+        super::record::called(id);
         id
     }
 

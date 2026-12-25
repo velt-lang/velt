@@ -56,6 +56,7 @@ export {
   arraySetLen,
   arraySwap,
   arraySwapNested,
+  arrayTake,
   arrayTruncate,
   arrayWithCapacity,
   arrayZeroed,
@@ -130,7 +131,7 @@ export {
 } from "velt/lang/intrinsics/reflect";
 export { hookCall } from "velt/lang/intrinsics/hook_call";
 export { nativeThreads } from "velt/lang/intrinsics/native";
-export { errorText, inspect, inspectNested, throwLoc } from "velt/lang/intrinsics/report";
+export { errorText, inspect, inspectNested, throwLoc, uncaught } from "velt/lang/intrinsics/report";
 export { strLoadPartialU8x16, strLoadU8x16 } from "velt/lang/intrinsics/simd";
 export {
   strAsciiWords,
@@ -175,6 +176,7 @@ export { symbolAddress, symbolAt, symbolRegistry, symbolStatic } from "velt/lang
 export {
   firstFulfilled,
   lazyPromise,
+  promisesHandled,
   moduleStateUsed,
   spawnHandled,
 } from "velt/lang/intrinsics/task";

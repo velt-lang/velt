@@ -220,13 +220,14 @@ impl FnLower<'_, '_> {
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
         let refusable = self.refusable_set(def, &modes, args, &argv);
-        let routed = match refusable {
+        let routed = match &refusable {
             Some(_) => None,
             None => self.record_routed(def, &modes, args, &argv, ret),
         };
         let routed = self.record_view_caught(routed, def, &modes, args, &argv, ret);
-        let fault = refusable.is_none() && self.fault_call(&f.name);
-        let (fid, argv, throws) = refusable.unwrap_or((fid, argv, throws));
+        let thrown = refusable.or_else(|| self.caught_write(def, &modes, args, &argv));
+        let fault = thrown.is_none() && self.fault_call(&f.name);
+        let (fid, argv, throws) = thrown.unwrap_or((fid, argv, throws));
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.

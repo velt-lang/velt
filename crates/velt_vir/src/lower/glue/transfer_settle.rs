@@ -20,7 +20,7 @@ impl FnLower<'_, '_> {
         let new = self.rvalue_temp(Ty::Ptr, Rvalue::Use(new));
         if self.cx.own_clone(ty).is_some() {
             let ok = self.new_block();
-            // A tracked copy may have a slot's number beside its count (rc.rs `release_tracked`).
+            // A tracked copy may have a slot's number beside its count (rc_tracked.rs `release_tracked`).
             let one = match self.cx.tracked_class(ty) {
                 true => self.unique_of(new.clone(), ty),
                 false => self.count_is_one(new.clone()),

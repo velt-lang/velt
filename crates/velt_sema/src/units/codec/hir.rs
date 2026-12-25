@@ -666,8 +666,11 @@ enums! {
         274 => HashBySecret,
         275 => HoldsString,
         276 => WorkerInstall,
-        277 => AnyAccessor,
-        // The next new one is 278 (a tag is a `u16`, #4702).
+        277 => Uncaught,
+        278 => ArrayTake,
+        279 => PromisesHandled,
+        280 => AnyAccessor,
+        // The next new one is 281 (a tag is a `u16`, #4702).
     }
 }
 

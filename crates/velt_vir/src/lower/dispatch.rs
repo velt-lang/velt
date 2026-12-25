@@ -15,7 +15,7 @@ impl super::Cx<'_> {
     /// Param modes (`this` first) of interface method `slot`: the join over the default and
     /// every implementation (`BorrowMut` if any of them modifies the param); `None` when
     /// nothing implements the interface.
-    fn dyn_modes(&mut self, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
+    pub(in crate::lower) fn dyn_modes(&mut self, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
         super::record::answer("dyn_modes", (iface, slot), || {
             self.find_dyn_modes(iface, slot)
         })

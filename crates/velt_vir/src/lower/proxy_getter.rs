@@ -156,8 +156,8 @@ impl FnLower<'_, '_> {
         self.proxy_split(
             obj,
             |lw, u| {
-                if let Some(v) = lw.proxy_get_routed(&u, name, ret) {
-                    return lw.assign(Place::local(out), Rvalue::Use(v));
+                if lw.proxy_get_routed(&u, name, ret, &Place::local(out)) {
+                    return;
                 }
                 let key = lw.proxy_key_addr(name);
                 let to = lw.addr(Place::local(out));

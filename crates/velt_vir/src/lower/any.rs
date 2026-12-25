@@ -28,6 +28,7 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::glue::{Glue, VtableKey};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
+use super::operand::proj;
 use super::{cint, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -560,10 +561,7 @@ impl FnLower<'_, '_> {
         if !self.user_body && matches!(self.cx.raw_kind(written), TyKind::Param(_)) {
             self.stop_unless_nothing(&p, from, ty);
         }
-        let r = match self.cx.view_site(a.span) {
-            true => self.any_unbox_view(&p, from, ty),
-            false => self.any_unbox(&p, from, ty),
-        };
+        let r = self.any_unbox_at(&p, from, ty, a.span);
         let r = self.argument_kept(r, from, ty);
         self.own_value(r, ty)
     }
@@ -763,7 +761,7 @@ impl FnLower<'_, '_> {
             // dropped on the `null` path too (where it was never written) and drop the value
             // a second time on this one.
             let some = match vt {
-                Ty::Ptr => v,
+                Ty::Ptr => self.unboxed_some(v, inner, ty),
                 Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
                 Ty::Agg(a) => self.rvalue_temp(
                     vt,
@@ -784,15 +782,12 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(bad_bb);
+        // A generator of another error type (any_generator.rs).
+        self.any_to_generator(p, ty, &out, done);
+        self.any_string_fill(p, from, ty, &out, done);
         // Every other way the value converts, or the `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
         Operand::Copy(out)
     }
-}
-
-fn proj(p: &Place, pr: Proj) -> Place {
-    let mut p = p.clone();
-    p.proj.push(pr);
-    p
 }

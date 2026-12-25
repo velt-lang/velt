@@ -39,13 +39,16 @@ mod atomic;
 mod bigint_call;
 mod bound_values;
 pub(crate) mod catch_any;
+pub(crate) mod catch_as_written;
 pub(crate) mod catch_kept;
+mod catch_throws;
 pub(super) mod concat_hint;
 mod left_out_slots;
 mod lit_members;
 mod literal_canon;
 mod never_call;
 mod never_write;
+mod range_faults;
 mod raw_memory;
 mod readonly_array_cast;
 pub(crate) mod readonly_nested;
@@ -63,6 +66,7 @@ mod c_varargs;
 mod call;
 mod call_apply;
 mod call_signature;
+mod callable;
 mod callables;
 mod callback;
 mod callback_sig;
@@ -80,6 +84,7 @@ mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
+mod coerce_fns;
 mod coerce_generic;
 mod coerce_mismatch;
 mod coerce_vars;
@@ -87,6 +92,7 @@ mod comparable_cast;
 mod concat_sub_value_of;
 mod console_format;
 mod console_format_value;
+mod const_params;
 mod constraints;
 mod construct;
 mod conversions;
@@ -216,6 +222,7 @@ mod in_place_chain;
 mod in_std_types;
 pub(crate) use in_std_types::ProgramValued;
 mod index_keys;
+pub(crate) mod index_locals;
 mod indexers;
 mod int32;
 mod intrinsics;
@@ -223,6 +230,7 @@ mod joined_nothings;
 mod js_list;
 mod json_callbacks;
 mod json_layout;
+mod json_value;
 pub(crate) mod jsx;
 mod kept_casts;
 mod key_casts;
@@ -239,10 +247,12 @@ mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
 mod species;
+mod timer_task;
 mod tuple_to_array;
 mod tuple_view_cast;
 pub(crate) use literal_this::{is_arrow, stored_method_error, StoredWhy};
 mod hidden_entry;
+mod json_errors;
 mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
@@ -260,6 +270,7 @@ mod member_fields;
 mod member_keys;
 mod method;
 mod method_call;
+mod method_default;
 mod method_optional_call;
 mod method_value;
 mod mixed_array;
@@ -369,6 +380,7 @@ mod spread_posts;
 mod spread_proxy;
 mod spread_reads;
 mod spread_symbols;
+mod static_accessor;
 pub(crate) mod static_copy;
 pub(super) mod str_index;
 pub(super) mod str_index_uses;
@@ -413,11 +425,13 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod value_of;
+mod viewed_elements;
 pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
 pub(crate) mod widening_consts;
-mod written_literals;
+pub(crate) mod written_literals;
 mod written_order;
 
 use velt_common::Span;
@@ -430,7 +444,7 @@ pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
 pub(crate) use callables::{callable_writes, PendingWrites};
-pub(crate) use cast_member::{is_cast_member, CastTest};
+pub(crate) use cast_member::CastTest;
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
 pub(crate) use key_tests::decide as key_reads_decide;
 pub use key_tests::{KeyBodies, KeyBody, KeyUse};
@@ -587,7 +601,7 @@ impl FnCx<'_, '_> {
             A::This => self.this_expr(want, span),
             A::Super => {
                 self.cx.err(
-                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)` or `super[Symbol.split](...)`",
+                    "`super` can only be used as `super(...)` in a constructor, `super.method(...)`, `super.x` of an accessor or `super[Symbol.split](...)`",
                     span,
                 );
                 self.error_expr(span)
@@ -645,6 +659,9 @@ impl FnCx<'_, '_> {
             {
                 self.undefined_or(&args[0], &args[1], exp, span)
             }
+            A::Call { callee, args, .. } if matches!(&callee.kind, A::Ident(i) if i.name == super::REST_SYMBOLS) => {
+                self.rest_symbols((&args[0], &args[1]), &args[2..], span)
+            }
             // `Object.assign` onto a variable or field path gives that place itself, used as
             // the consumer wants it (`const r = Object.assign(t, s)` names `t`'s object).
             A::Call {
@@ -682,7 +699,10 @@ impl FnCx<'_, '_> {
             }
             A::New { class, args } => {
                 let outer = self.note_never_args(args);
+                let written = self.cx.fn_sites.value_args.len();
+                self.note_written_args(class, args);
                 let h = self.new_expr(class, args, exp, span);
+                self.cx.fn_sites.value_args.truncate(written);
                 self.f.never_args = outer;
                 // Keys holding an overload set would compare by identity (`overload_sets.rs`).
                 match self.reject_set_keys(h.ty, span) {
@@ -728,7 +748,11 @@ impl FnCx<'_, '_> {
                 more,
                 optional,
             } => match more.is_empty() {
-                true => self.index_expr(object, index, *optional, exp, want, span),
+                true => {
+                    let h = self.index_expr(object, index, *optional, exp, want, span);
+                    self.note_keyed_read(object, index, &h);
+                    h
+                }
                 false => self.multi_index_expr(object, index, more, *optional, span),
             },
             A::Arrow { .. } => self.closure(e, exp, true),

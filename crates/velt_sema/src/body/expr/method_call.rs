@@ -457,7 +457,7 @@ impl FnCx<'_, '_> {
                     iface_args,
                     slot,
                     rest: method.rest,
-                    method,
+                    method: *method,
                 };
                 self.iface_call(recv, s, type_args, args, exp, span)
             }
@@ -667,6 +667,7 @@ impl FnCx<'_, '_> {
             d = d.with_note(self.unreadable_shared_note(recv.ty));
         } else if let Some(note) = self.narrowing_note(recv.ty) {
             d = d.with_note(note);
+            self.cx.ask_told_apart(recv.ty);
         } else if let Some(note) = self.unnarrowed_note(recv.span) {
             d = d.with_note(note);
         } else if self.is_record_read(&recv) {

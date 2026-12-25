@@ -561,7 +561,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return None;
         }
         // The root class: its fields are a prefix of every subclass's. `Error`'s start with
-        // `message` and `#name` (std/prelude/errors.velt; `#stack` follows).
+        // `message` and `#name` (std/prelude/errors.velt; `#extras` follows).
         while let Some(b) = self.cx.adt_def(d).base {
             let TyKind::Adt(bd, _) = self.cx.kind(b) else {
                 return None;
