@@ -15,7 +15,7 @@ pub(crate) fn analyze(
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return None;
     }
-    if cx.objects.endless {
+    if cx.objects.endless || crate::start_facts::gone() {
         return None;
     }
     // A check that keeps itself keeps this point too, once the generated code is checked: a
@@ -107,7 +107,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
     }
     timings::pass("body::check_bodies", || body::check_bodies(cx));
     crate::field_inference::converted_partials(cx);
-    crate::start_facts::show_says(cx);
+    crate::start_facts::bodies_checked(cx);
 }
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.

@@ -62,8 +62,20 @@ pub(crate) fn run<'m>(
     recovered: bool,
     generator: Option<&generated::Generator>,
 ) -> Rounds<'m> {
-    let run = run_from(new_cx, doubt, assumed, recovered, generator, None);
-    run.expect("ICE: only a check with everything off ends early")
+    let run = || {
+        let run = run_from(new_cx, doubt, assumed, recovered, generator, None);
+        run.expect("ICE: only a check with everything off ends early")
+    };
+    let first = run();
+    // One that started from kept facts which don't stand after all (`crate::start_facts`).
+    let error = first.as_ref().is_err_and(|e| e.0 .0.is_none());
+    if !crate::start_facts::ended(error) {
+        return first;
+    }
+    timings::mark("mark: kept facts did not stand");
+    drop(first);
+    *assumed.borrow_mut() = Assumed::default();
+    run()
 }
 
 /// In a round that is followed by another once the sets are settled: the fills that stop
@@ -95,7 +107,7 @@ fn run_from<'m>(
     // Unions of interfaces made views of (`union_views`): their uses are checked again with
     // arms for the view.
     let mut views = first_views(off);
-    let kept_end = (!off).then(crate::start_facts::load).flatten().map(|f| {
+    let kept_end = (!off).then(crate::start_facts::take).flatten().map(|f| {
         (_, seeds, views) = f.begun;
         f.end
     });
@@ -104,6 +116,9 @@ fn run_from<'m>(
     let mut given_up = (seeds.clone(), views.clone());
     let mut view_rounds = 0;
     let (mut cx, mut entry) = new_cx("round: first", true, &seeds, false, &views);
+    if crate::start_facts::gone() {
+        return Some(Err(Box::new(((None, cx.diags), Default::default()))));
+    }
     let (mut first, mut kept_first) = (None, false);
     // A check with sharing may grow the sets too: the checks after it share as well.
     let (mut rounds, mut held) = (0, true);

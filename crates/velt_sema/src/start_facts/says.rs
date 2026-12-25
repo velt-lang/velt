@@ -2,19 +2,22 @@
 //!
 //! The passes over the whole program come to their facts by what bodies do with objects, functions,
 //! `any`s and errors. An expression made of plain values alone (numbers, texts, booleans; no call,
-//! no object) says nothing to them, nor does a statement of such: `n * 2 + 1` may become another.
+//! no object) says nothing to them, nor does a statement of such: `n * 2 + 1` may become another. But
+//! a text does that could be a name ([`telling_nothing`]).
 //! Everything else counts, in order: what it is, its type, whom it calls, and every text, number and
-//! operator right in it (a text may be a key). Not its place, nor which variable it reads: only that
-//! one's type.
+//! operator right in it (a text may be a key), and which variable it reads, unless that one holds a
+//! plain value. Not its place.
 //!
 //! Taken from the body as it prints itself, so nothing of it can be forgotten: what isn't known to
 //! say nothing counts. The numbers of types and definitions, which are one check's, are named.
+//!
+//! The types the program declares say those of their fields, which may be found from bodies.
 
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHasher};
 
-use super::same::{Piece, Tree};
+use super::same::{telling_nothing, Piece, Tree};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{Def, DefId, FnDef, TyId, TyKind};
@@ -37,6 +40,8 @@ const PLAIN: &[&str] = &[
 
 #[derive(Default)]
 struct Names {
+    /// Where what is said is shown: each digest with its kind and its type.
+    shown: Option<Vec<String>>,
     types: FxHashMap<u32, (String, bool)>,
     defs: FxHashMap<u32, String>,
 }
@@ -53,20 +58,37 @@ struct Part {
     quiet: bool,
 }
 
-/// What the bodies of the program's own code say, after the bodies' check.
-pub(super) fn of(cx: &mut Ctx) -> Says {
-    let mut names = Names::default();
+/// What the bodies of the program's own code say, after the bodies' check; and where `show`, each
+/// digest with the kind and the type of what is said.
+pub(super) fn of(cx: &mut Ctx, show: bool) -> (Says, Vec<String>) {
+    let mut names = Names {
+        shown: show.then(Vec::new),
+        ..Names::default()
+    };
     let mut out = vec![];
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
-        let module = (cx.try_fn(d).map(|f| f.module)).or_else(|| cx.global(d).map(|g| g.module));
+        let module = match &cx.info[i] {
+            DefInfo::Fn(f) => Some(f.module),
+            DefInfo::Global(g) => Some(g.module),
+            DefInfo::Adt(a) => Some(a.module),
+            _ => None,
+        };
         let Some(m) = module.filter(|&m| !cx.scopes[m].is_std) else {
             continue;
         };
         let def = cx.defs[i].take();
         let said = match &def {
             Some(Def::Fn(f)) => Some(names.function(cx, f)),
-            Some(Def::Global(g)) => Some(names.said(cx, &format!("{:?}", g.init), &[])),
+            Some(Def::Global(g)) => {
+                let mut said = names.said(cx, &format!("{:?}", g.init), &[]);
+                said.push(digest(&names.ty(cx, g.ty.0).0));
+                Some(said)
+            }
+            Some(Def::Adt(a)) => {
+                let field = |f: &crate::hir::FieldDef| digest(&(&f.name, &names.ty(cx, f.ty.0).0));
+                Some(a.fields.iter().map(field).collect())
+            }
             _ => None,
         };
         cx.defs[i] = def;
@@ -75,7 +97,13 @@ pub(super) fn of(cx: &mut Ctx) -> Says {
             out.push((format!("{}::{name}", cx.modules[m].path), said));
         }
     }
-    out
+    (out, names.shown.unwrap_or_default())
+}
+
+pub(super) fn digest(x: &(impl Hash + ?Sized)) -> u64 {
+    let mut h = FxHasher::default();
+    x.hash(&mut h);
+    h.finish()
 }
 
 fn def_name(cx: &Ctx, d: DefId) -> Option<String> {
@@ -89,17 +117,21 @@ fn def_name(cx: &Ctx, d: DefId) -> Option<String> {
 }
 
 impl Names {
-    /// What others read of `f` without its body (its result, its errors, what it captures), then
+    /// What others read of `f` without its body (what it takes, gives, throws and captures), then
     /// what the body says.
     fn function(&mut self, cx: &mut Ctx, f: &FnDef) -> Vec<u64> {
         let locals: Vec<TyId> = f.body.locals.iter().map(|l| l.ty).collect();
         let mut h = FxHasher::default();
         self.ty(cx, f.ret.0).0.hash(&mut h);
         (f.throws.map(|t| self.ty(cx, t.0).0.clone())).hash(&mut h);
+        (f.generics, f.is_async, f.is_generator).hash(&mut h);
         for c in &f.captures {
-            self.ty(cx, locals[c.inner.0 as usize].0).0.hash(&mut h);
+            let inner = c.inner.0 as usize;
+            self.ty(cx, locals[inner].0).0.hash(&mut h);
+            f.body.locals[inner].name.hash(&mut h);
         }
         let mut out = vec![h.finish()];
+        out.extend(self.said(cx, &format!("{:?}", f.params), &locals));
         out.extend(self.said(cx, &format!("{:?}", f.body.block), &locals));
         out
     }
@@ -128,6 +160,13 @@ impl Names {
 
     /// What the printed tree `text` of a body with the variables `locals` says.
     fn said(&mut self, cx: &mut Ctx, text: &str, locals: &[TyId]) -> Vec<u64> {
+        // The number of each variable among those that hold no plain value.
+        let mut ranks = vec![];
+        let mut rank = 0u32;
+        for l in locals {
+            rank += u32::from(!self.ty(cx, l.0).1);
+            ranks.push(rank);
+        }
         let whole = Part {
             depth: 0,
             expr: false,
@@ -142,7 +181,10 @@ impl Names {
         while let Some(p) = tree.next() {
             let x = match p {
                 Piece::Text(x, _) => {
-                    x.hash(&mut parts.last_mut().expect("the whole").h);
+                    let top = parts.last_mut().expect("the whole");
+                    x.hash(&mut top.h);
+                    // It may be a key, a tag or a name, also where a variable holds it.
+                    top.quiet &= telling_nothing(x.trim_matches('"'));
                     continue;
                 }
                 Piece::Plain(x) => x,
@@ -196,7 +238,10 @@ impl Names {
                             if ty != u32::MAX {
                                 let (shown, plain) = self.ty(cx, ty);
                                 shown.hash(&mut top.h);
-                                top.quiet &= *plain;
+                                if !*plain {
+                                    top.quiet = false;
+                                    ranks[n as usize].hash(&mut top.h);
+                                }
                             }
                         }
                     }
@@ -236,8 +281,21 @@ impl Names {
             if part.expr {
                 let ty = part.ty.unwrap_or(u32::MAX);
                 self.ty(cx, ty).0.hash(&mut within.h);
+                // A number or a text given to something that isn't plain: an index, a key.
+                if kind == "Lit" {
+                    part.h.finish().hash(&mut within.h);
+                }
             }
             return;
+        }
+        if self.shown.is_some() {
+            let ty = part.ty.map(|t| self.ty(cx, t).0.replace(' ', ""));
+            let shown = self.shown.as_mut().expect("asked just above");
+            shown.push(format!(
+                "{:x} {kind}:{}",
+                part.h.finish(),
+                ty.unwrap_or_default()
+            ));
         }
         within.quiet = false;
         "said".hash(&mut within.h);

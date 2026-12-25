@@ -446,10 +446,8 @@ fn check_renaming(
         generator.as_ref(),
     ) {
         Ok(done) => done,
-        Err(stopped) => {
-            start_facts::save();
-            return *stopped;
-        }
+        // With errors nothing is kept: the next check starts from the last one without.
+        Err(stopped) => return *stopped,
     };
     start_facts::save();
     // Not with std as a unit of its own: a kept check reloads over the load's module order.

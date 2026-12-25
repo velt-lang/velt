@@ -8,6 +8,9 @@
 //! The syntax trees are compared as they print themselves, without the places and the numbers of
 //! the expressions ([`Piece`]).
 
+use std::hash::{Hash, Hasher};
+
+use rustc_hash::FxHasher;
 use velt_common::FileId;
 
 /// One piece of a printed syntax tree.
@@ -174,7 +177,7 @@ fn renamed(was: &str, now: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// Can `t` be told from another such text only by comparing them: words, with a space between?
-fn telling_nothing(t: &str) -> bool {
+pub(super) fn telling_nothing(t: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphabetic() || matches!(c, ' ' | ',' | '.' | '!');
     t.trim() == t && t.contains(' ') && t.chars().all(plain)
 }
@@ -199,6 +202,66 @@ pub(super) fn same(was: &[&str], now: &[&str]) -> bool {
             && times(now, b) == 1
             && times(was, b) == 0
             && times(now, a) == 0
+    })
+}
+
+/// The functions' bodies apart: what stands outside them, and each with whether it declares a type.
+/// `None` where the text doesn't parse.
+fn apart(text: &str) -> Option<(Vec<u64>, Vec<(u64, bool)>)> {
+    let (m, d) = velt_syntax::parse_file(FileId(0), text);
+    if d.iter().any(|d| d.is_error()) {
+        return None;
+    }
+    let text = format!("{m:?}");
+    let mut tree = Tree::of(&text);
+    let (mut outside, mut bodies) = (vec![], vec![]);
+    // The body the walk is in: how deep the function is, its digest, whether it declares a type.
+    let mut body: Option<(usize, FxHasher, bool)> = None;
+    while let Some(p) = tree.next() {
+        let x = match p {
+            Piece::Plain(x) | Piece::Text(x, _) => x,
+        };
+        let depth = tree.within.len();
+        if let Some((of, h, types)) = &mut body {
+            if depth < *of || (depth == *of && x == ",") {
+                bodies.push((h.finish(), *types));
+                body = None;
+            } else {
+                x.hash(h);
+                *types |= DECLARES.contains(&x);
+                continue;
+            }
+        }
+        outside.push(super::says::digest(x));
+        if x == ":" {
+            if let Some(("FnDecl" | "Arrow" | "InterfaceMethod", "body", _)) = tree.within.last() {
+                body = Some((depth, FxHasher::default(), false));
+            }
+        }
+    }
+    Some((outside, bodies))
+}
+
+/// The declarations of types, whose names others may see.
+const DECLARES: &[&str] = &[
+    "TypeDecl",
+    "InterfaceDecl",
+    "EnumDecl",
+    "TypeAlias",
+    "ExtendDecl",
+    "Augment",
+    "Namespace",
+];
+
+/// Do the programs of the texts `was` and `now` differ only in bodies of functions, none of which
+/// declares a type? A script's own code is the body of `main`.
+pub(super) fn outside(was: &[&str], now: &[&str]) -> bool {
+    was.iter().zip(now).all(|(was, now)| {
+        was == now
+            || apart(was).zip(apart(now)).is_some_and(|((a, x), (b, y))| {
+                let bodies = |(x, y): (&(u64, bool), &(u64, bool))| x == y || !(x.1 || y.1);
+                a == b && x.len() == y.len() && x.iter().zip(&y).all(bodies)
+            })
     })
 }
 
@@ -273,6 +336,28 @@ mod tests {
                 "{says}"
             );
             assert!(is_same(says, &format!("\n{says}")), "{says}");
+        }
+    }
+
+    #[test]
+    fn bodies_may_change_and_nothing_else() {
+        let p = "class C { n: number = 1; m(): number { return this.n; } }\nconst f = (x: number) => x + 1;\nfunction g(): void { type T = string; }\nf(1);\n";
+        let is = |from: &str, to: &str| {
+            assert!(p.contains(from), "{from}");
+            outside(&[p], &[&p.replace(from, to)])
+        };
+        assert!(is("return this.n", "const k = 2; return this.n * k"));
+        assert!(is("x + 1", "{ return x; }"));
+        // A script's own code is a body, `main`'s: what its functions take, they say themselves.
+        assert!(is("(x: number)", "(x: string)"));
+        for (from, to) in [
+            ("number = 1", "number = 2"),
+            ("m():", "k():"),
+            ("m(): number", "m(): string"),
+            ("type T = string", "type T = number"),
+            ("return this.n;", "class D {}"),
+        ] {
+            assert!(!is(from, to), "{from} to {to}");
         }
     }
 }

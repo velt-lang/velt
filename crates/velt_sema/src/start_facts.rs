@@ -2,8 +2,11 @@
 //! the facts its last round began with, which the rounds before had found one after the other. Still
 //! behind a switch: `VELT_START_SAVE=<file>` writes them, `VELT_START_FROM=<file>` starts with them
 //! where the program is the one before but for places and texts ([`same`]): then a cold check finds
-//! the same facts. After any other edit the check starts cold. `VELT_START_ANY=1` starts with them
-//! after any edit, `VELT_START_KINDS` with some kinds only: to measure and to compare.
+//! the same facts. Where only bodies changed ([`same::outside`]) it starts with them too, and stands
+//! by them once the bodies are checked, if each says to the rest of the program what it said before
+//! ([`says`]) and the check ends without an error ([`Doubt`]). After any other edit, and where it
+//! doesn't, the check starts cold. `VELT_START_ANY=1` starts with them after any edit,
+//! `VELT_START_KINDS` with some kinds only: to measure and to compare.
 //!
 //! The facts name places of the sources, and an edit moves every place after it in its file. So the
 //! texts of the program's files are kept beside them, and each place is moved as it is read back
@@ -20,6 +23,7 @@ use std::sync::Mutex;
 use velt_common::{Diagnostic, FileId};
 
 use crate::body::lazy_std::Assumed;
+use crate::ctx::Ctx;
 use crate::throws::any_missed::Missed;
 use crate::throws::FnTypeSeeds;
 use crate::union_views::Families;
@@ -35,9 +39,23 @@ type Begun = (Assumed, FnTypeSeeds, Families);
 type End = (Option<Missed>, Option<Diagnostic>);
 
 /// The facts of a file.
+#[derive(Clone)]
 pub(crate) struct Facts {
     pub(crate) begun: Begun,
     pub(crate) end: End,
+}
+
+/// The digest of what each body says, by its name, in order.
+type Said = Vec<(String, u64)>;
+
+/// A check that started from the facts though bodies changed.
+enum Doubt {
+    /// The bodies aren't checked yet: what they said.
+    Open(Said),
+    /// They say the same.
+    Stands,
+    /// They don't: the check is to start cold.
+    Gone,
 }
 
 /// The sources of the check on this thread: each file with its module's path, whether it is std's,
@@ -50,6 +68,11 @@ static SOURCES: Mutex<Sources> = Mutex::new(Vec::new());
 thread_local! {
     static LAST: RefCell<Option<Begun>> = const { RefCell::new(None) };
     static END: RefCell<End> = const { RefCell::new((None, None)) };
+    /// What the bodies of the round that runs say, and those of a check that ended without an error.
+    static SAID: RefCell<(Said, Option<Said>)> = const { RefCell::new((vec![], None)) };
+    static DOUBT: RefCell<Option<Doubt>> = const { RefCell::new(None) };
+    /// The facts read for the check, until its rounds take them.
+    static READ: RefCell<Option<Facts>> = const { RefCell::new(None) };
 }
 
 fn sources() -> std::sync::MutexGuard<'static, Sources> {
@@ -83,10 +106,16 @@ pub(crate) fn note(a: &Assumed, s: &FnTypeSeeds, v: &Families) {
 pub(crate) fn note_end(missed: &Option<Missed>, at_limit: &Option<Diagnostic>) {
     if std::env::var_os("VELT_START_SAVE").is_some() {
         END.with(|l| *l.borrow_mut() = (missed.clone(), at_limit.clone()));
+        // A check that hit a limit found less than there is: which, an edit may change.
+        let whole = missed.is_none() && at_limit.is_none();
+        SAID.with(|s| {
+            let said = std::mem::take(&mut s.borrow_mut().0);
+            s.borrow_mut().1 = whole.then_some(said);
+        });
     }
 }
 
-/// Writes what the last round started with.
+/// The check ended without an error: writes what its last round started with.
 pub(crate) fn save() {
     let Some(path) = std::env::var_os("VELT_START_SAVE") else {
         return;
@@ -101,6 +130,7 @@ pub(crate) fn save() {
     let (missed, at_limit) = END.with(|l| l.take());
     missed.enc(&mut w);
     at_limit.enc(&mut w);
+    SAID.with(|s| s.take()).1.enc(&mut w);
     let (bytes, files) = w.finish();
     let mut head = Writer::new();
     let sources = sources();
@@ -128,8 +158,12 @@ fn wants(kind: &str) -> bool {
     std::env::var("VELT_START_KINDS").map_or(true, |k| k.split(',').any(|x| x == kind))
 }
 
-/// Are the program's files in `table` those of `sources`, the texts the same but for places?
-fn is_same(table: &[(String, bool, String)], sources: &Sources) -> bool {
+/// Are the program's files in `table` those of `sources`, their texts the same by `same`?
+fn is_same(
+    table: &[(String, bool, String)],
+    sources: &Sources,
+    same: fn(&[&str], &[&str]) -> bool,
+) -> bool {
     let was: Vec<_> = table.iter().filter(|f| !f.1 && !f.0.is_empty()).collect();
     let now: Vec<_> = sources.iter().filter(|s| !s.2).collect();
     let texts: Option<Vec<(&str, &str)>> = (was.iter())
@@ -141,7 +175,7 @@ fn is_same(table: &[(String, bool, String)], sources: &Sources) -> bool {
     let (was_len, now_len) = (was.len(), now.len());
     texts.is_some_and(|t| {
         let (was, now): (Vec<_>, Vec<_>) = t.into_iter().unzip();
-        was_len == now_len && same::same(&was, &now)
+        was_len == now_len && same(&was, &now)
     })
 }
 
@@ -155,7 +189,9 @@ fn read() -> Option<Facts> {
     if !head.done() {
         return None;
     }
-    if std::env::var_os("VELT_START_ANY").is_none() && !is_same(&table, &sources) {
+    let any = std::env::var_os("VELT_START_ANY").is_some();
+    let doubt = !any && !is_same(&table, &sources, same::same);
+    if doubt && !is_same(&table, &sources, same::outside) {
         return None;
     }
     let (mut files, mut moved) = (vec![], vec![]);
@@ -176,41 +212,98 @@ fn read() -> Option<Facts> {
         Families::dec(&mut r),
     );
     let end = (Codec::dec(&mut r), Codec::dec(&mut r));
+    let said: Option<Said> = Codec::dec(&mut r);
     let facts = Facts { begun, end };
-    r.done().then_some(facts)
+    if !r.done() {
+        return None;
+    }
+    if doubt {
+        let open = Doubt::Open(said?);
+        DOUBT.with(|d| *d.borrow_mut() = Some(open));
+    }
+    crate::timings::mark("mark: started from kept facts");
+    Some(facts)
 }
 
-/// The facts to start with, of the kinds asked for.
+/// The facts to start with, of the kinds asked for: for the check about to run.
 pub(crate) fn load() -> Option<Facts> {
-    let Facts { begun, end } = read()?;
-    let (a, s, v) = begun;
-    let begun = (
-        a.only(&wants),
-        if wants("throws") {
+    DOUBT.with(|d| *d.borrow_mut() = None);
+    let facts = read().map(|f| {
+        let (a, s, v) = f.begun;
+        let s = if wants("throws") {
             s
         } else {
             Default::default()
-        },
-        if wants("unions") {
+        };
+        let v = if wants("unions") {
             v
         } else {
             Default::default()
-        },
-    );
-    Some(Facts { begun, end })
+        };
+        let begun = (a.only(&wants), s, v);
+        Facts { begun, end: f.end }
+    });
+    READ.with(|r| *r.borrow_mut() = facts.clone());
+    facts
 }
 
-/// After the bodies' check, where `VELT_START_SAYS=<file>` asks for it: what each body says, a line per
-/// body, to count which edits change it.
-pub(crate) fn show_says(cx: &mut crate::ctx::Ctx) {
-    let Some(path) = std::env::var_os("VELT_START_SAYS") else {
+/// Those [`load`] gave, for the rounds of the check.
+pub(crate) fn take() -> Option<Facts> {
+    READ.with(|r| r.take())
+}
+
+/// The bodies of a round are checked: what they say is noted, and compared where the check started
+/// from facts in doubt. `VELT_START_SAYS=<file>` writes it, a line per body, to count which edits
+/// change it, then the kind of each digest.
+pub(crate) fn bodies_checked(cx: &mut Ctx) {
+    let shown = std::env::var_os("VELT_START_SAYS");
+    let open = DOUBT.with(|d| matches!(*d.borrow(), Some(Doubt::Open(_))));
+    if shown.is_none() && !open && std::env::var_os("VELT_START_SAVE").is_none() {
         return;
-    };
-    let mut text = String::new();
-    for (name, said) in says::of(cx) {
-        text.push_str(&name);
-        said.iter().for_each(|s| text.push_str(&format!(" {s:x}")));
-        text.push('\n');
     }
-    let _ = std::fs::write(path, text);
+    let (says, kinds) = says::of(cx, shown.is_some());
+    if let Some(path) = shown {
+        let mut text = String::new();
+        for (name, said) in &says {
+            text.push_str(name);
+            said.iter().for_each(|s| text.push_str(&format!(" {s:x}")));
+            text.push('\n');
+        }
+        kinds
+            .iter()
+            .for_each(|k| text.push_str(&format!("= {k}\n")));
+        let _ = std::fs::write(path, text);
+    }
+    let said: Said = says
+        .into_iter()
+        .map(|(n, s)| (n, says::digest(&s)))
+        .collect();
+    if open {
+        let error = cx.diags.iter().any(|d| d.is_error());
+        DOUBT.with(|d| {
+            let mut d = d.borrow_mut();
+            let same = matches!(&*d, Some(Doubt::Open(was)) if *was == said);
+            *d = Some(if same && !error {
+                Doubt::Stands
+            } else {
+                Doubt::Gone
+            });
+        });
+    }
+    SAID.with(|s| s.borrow_mut().0 = said);
+}
+
+/// Has the check to start cold, now that its bodies are checked? What follows them is left out.
+pub(crate) fn gone() -> bool {
+    DOUBT.with(|d| matches!(*d.borrow(), Some(Doubt::Gone)))
+}
+
+/// The check ended, with an error or not: has it to be made again, cold? With an error, and where
+/// nobody asked what the bodies say, unless its facts were sure from the start.
+pub(crate) fn ended(error: bool) -> bool {
+    match DOUBT.with(|d| d.take()) {
+        None => false,
+        Some(Doubt::Stands) => error,
+        Some(_) => true,
+    }
 }
