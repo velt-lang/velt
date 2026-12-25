@@ -1,0 +1,807 @@
+old 2796 86896 new 6278 174960
+same name in both 2082 67302 -> 76560 ; only old 714 19594 ; only new 4196 98400
+glue 1219 -> 2586 fns 9949 -> 28012 st
+std 1088 -> 2603 fns 52978 -> 111484 st
+own+packages 489 -> 1089 fns 23969 -> 35464 st
+== by file
+ +18063 st +1367 fn  1219->2586 fn   9949-> 28012 st  glue
+  +2763 st   +24 fn    29->  53 fn   2658->  5421 st  std/lang/map/table
+  +2488 st   +16 fn     0->  16 fn      0->  2488 st  std/net/tls/tls_engine
+  +1791 st   +12 fn     0->  12 fn      0->  1791 st  std/net/tls/client_handshake
+  +1615 st   +23 fn     0->  23 fn      0->  1615 st  std/net/tls/record_writer
+  +1608 st   +11 fn     0->  11 fn      0->  1608 st  std/net/tls/verifier
+  +1597 st   +84 fn     0->  84 fn      0->  1597 st  std/sync/epoch/reclaim
+  +1581 st    +7 fn     0->   7 fn      0->  1581 st  std/net/tls/client_handshake12
+  +1531 st   +51 fn     0->  51 fn      0->  1531 st  std/net/tls/fd_ops
+  +1517 st    +5 fn     0->   5 fn      0->  1517 st  std/net/tls/server_hello
+  +1440 st   +14 fn     0->  14 fn      0->  1440 st  http-server/accept
+  +1390 st   +20 fn     0->  20 fn      0->  1390 st  std/crypto/field25519
+  +1335 st    +4 fn    22->  26 fn    765->  2100 st  std/lang/map/order
+  +1292 st   +28 fn     0->  28 fn      0->  1292 st  http-server/h2/far_writer
+  +1208 st   +17 fn     0->  17 fn      0->  1208 st  std/net/tls/record_reader
+  +1172 st   +13 fn     0->  13 fn      0->  1172 st  std/net/tls/fd_client
+  +1079 st   +19 fn     0->  19 fn      0->  1079 st  std/crypto/mod384
+  +1064 st   +16 fn     0->  16 fn      0->  1064 st  std/encoding/json/node_syntax
+  +1035 st    +3 fn    22->  25 fn   2895->  3930 st  <generated>/std/encoding/json/generated/1
+  +1029 st   +12 fn     0->  12 fn      0->  1029 st  std/net/tls/record_cipher
+   +981 st   +20 fn     0->  20 fn      0->   981 st  std/net/tls/fd_hook
+   +964 st    +7 fn     0->   7 fn      0->   964 st  std/crypto/rsa_verify
+   +929 st   +26 fn     0->  26 fn      0->   929 st  std/lang/map/spread
+   +915 st   +15 fn     0->  15 fn      0->   915 st  std/crypto/scalar_p256
+   +886 st    +9 fn     0->   9 fn      0->   886 st  std/net/tls/verify_message
+   +871 st   +16 fn    11->  27 fn    420->  1291 st  std/prelude/array
+   +834 st   +45 fn     0->  45 fn      0->   834 st  std/net/tcp_sched
+   +814 st    +8 fn     0->   8 fn      0->   814 st  std/crypto/sha256
+   +775 st    +6 fn     0->   6 fn      0->   775 st  std/crypto/sha512_block
+   +751 st    +9 fn     0->   9 fn      0->   751 st  std/crypto/ecdsa_p256
+   +704 st   +36 fn     0->  36 fn      0->   704 st  std/net/tls/fd_reactor
+   +656 st    +0 fn     4->   4 fn   1143->  1799 st  http-server/http1/connection
+   +651 st    +8 fn    31->  39 fn    690->  1341 st  http-server/http1/request
+   +649 st   +19 fn    10->  29 fn    127->   776 st  std/task/signal
+   +638 st   +15 fn     0->  15 fn      0->   638 st  std/net/tls/fd_conn
+   +630 st    +6 fn     0->   6 fn      0->   630 st  std/crypto/ecdsa_p384
+   +620 st    +6 fn     0->   6 fn      0->   620 st  std/crypto/ed25519_verify
+   +612 st   +11 fn     0->  11 fn      0->   612 st  std/crypto/aes_bitslice
+   +599 st   +10 fn     0->  10 fn      0->   599 st  std/net/tls/x509/path
+   +586 st    +2 fn     0->   2 fn      0->   586 st  std/net/tls/start_tls
+   +550 st    +6 fn     0->   6 fn      0->   550 st  std/net/tls/x509/certificate
+   +524 st   +26 fn     0->  26 fn      0->   524 st  std/net/fd_socket
+   +507 st   +15 fn     0->  15 fn      0->   507 st  http-server/http1/body_desk
+   +498 st   +10 fn     0->  10 fn      0->   498 st  std/lang/bytes/range_text
+   +489 st   +21 fn     0->  21 fn      0->   489 st  std/net/websocket/keep_alive
+   +478 st    +9 fn     0->   9 fn      0->   478 st  std/net/tls/key_schedule
+   +462 st    +8 fn    54->  62 fn   1842->  2304 st  std/prelude/map
+   +459 st    +4 fn     0->   4 fn      0->   459 st  std/net/url/ipv6
+   +453 st    +1 fn     0->   1 fn      0->   453 st  std/lang/typed_array/layout
+   +437 st    +5 fn     0->   5 fn      0->   437 st  std/net/fd_addr
+   +437 st   +12 fn     0->  12 fn      0->   437 st  std/crypto/p256
+   +435 st   +11 fn     0->  11 fn      0->   435 st  http-server/body_ask
+   +428 st   +10 fn     0->  10 fn      0->   428 st  std/crypto/mont
+   +427 st    +9 fn     0->   9 fn      0->   427 st  std/lang/string/byte_slice
+   +426 st    +8 fn     0->   8 fn      0->   426 st  std/crypto/aes_gcm
+   +425 st    +3 fn     0->   3 fn      0->   425 st  std/net/tls/x509/extensions
+   +421 st    -3 fn    13->  10 fn    661->  1082 st  http-server/serve
+   +413 st    +4 fn    37->  41 fn   1855->  2268 st  http-server/h2/response
+   +413 st    +6 fn     0->   6 fn      0->   413 st  std/crypto/aes_ctr
+   +404 st   +13 fn     0->  13 fn      0->   404 st  std/net/tls/x509/der
+   +395 st   +15 fn     0->  15 fn      0->   395 st  std/crypto/chacha20_simd
+   +393 st   +31 fn     0->  31 fn      0->   393 st  std/prelude/timers
+   +388 st    +9 fn     0->   9 fn      0->   388 st  std/crypto/p384_ecdh
+   +382 st    +6 fn     0->   6 fn      0->   382 st  std/lang/string/split
+   +382 st    +6 fn     0->   6 fn      0->   382 st  std/net/tls/x509/names
+   +380 st    +9 fn     0->   9 fn      0->   380 st  std/time/date_text
+   +374 st    +2 fn     0->   2 fn      0->   374 st  std/net/tls/pem
+   +373 st    +7 fn     0->   7 fn      0->   373 st  std/crypto/chacha20_poly1305
+   +372 st    +4 fn     0->   4 fn      0->   372 st  std/crypto/x25519
+   +364 st   +10 fn     0->  10 fn      0->   364 st  http-server/http1/open_body
+   +359 st   +19 fn     0->  19 fn      0->   359 st  std/crypto/field_p256
+   +353 st    +0 fn    10->  10 fn    909->  1262 st  http-server/http1/head_parser
+   +340 st   +16 fn     0->  16 fn      0->   340 st  std/net/fd_io
+   +333 st    +5 fn     0->   5 fn      0->   333 st  std/crypto/poly1305
+   +329 st    +4 fn     0->   4 fn      0->   329 st  std/net/tls/x509/algorithms
+   +328 st    +6 fn     0->   6 fn      0->   328 st  std/net/tls/x509/trust_anchor
+   +324 st   +11 fn     0->  11 fn      0->   324 st  std/lang/hooks/sched_blocking
+   +317 st   +13 fn     0->  13 fn      0->   317 st  std/net/tls/fd_table
+   +315 st    -2 fn    11->   9 fn    840->  1155 st  http-server/standard
+   +309 st    +9 fn     0->   9 fn      0->   309 st  std/crypto/ghash
+   +296 st    +6 fn     3->   9 fn    192->   488 st  std/encoding/base64
+   +288 st   +23 fn    11->  34 fn    482->   770 st  std/net/tcp_stream
+   +281 st    +5 fn     0->   5 fn      0->   281 st  std/dev/handover_posix
+   +281 st    +9 fn     0->   9 fn      0->   281 st  std/crypto/x25519_base
+   +280 st   +10 fn     0->  10 fn      0->   280 st  std/net/fd_write
+   +277 st    +4 fn     0->   4 fn      0->   277 st  std/lang/string/append
+   +275 st   +10 fn     0->  10 fn      0->   275 st  std/net/tls/byte_reader
+   +274 st    +4 fn     0->   4 fn      0->   274 st  std/net/tls/x509/name_constraints
+   +263 st   +19 fn     0->  19 fn      0->   263 st  std/time/date_text_tokens
+   +260 st    +8 fn     0->   8 fn      0->   260 st  http-server/h2/far_reader
+   +259 st    +5 fn     0->   5 fn      0->   259 st  std/encoding/utf8_valid
+   +256 st    -3 fn     6->   3 fn    272->   528 st  http-server/h2/serve
+   +253 st    +2 fn     0->   2 fn      0->   253 st  std/net/url/pairs
+   +248 st   +24 fn     0->  24 fn      0->   248 st  std/sync/hand_off
+   +236 st    +6 fn     0->   6 fn      0->   236 st  http-server/h2/door
+   +231 st    +3 fn     0->   3 fn      0->   231 st  http-server/http1/target_form
+   +222 st    +7 fn     0->   7 fn      0->   222 st  std/crypto/sha512
+   +221 st    +3 fn     0->   3 fn      0->   221 st  std/net/tls/client_hello
+   +215 st    +4 fn     0->   4 fn      0->   215 st  std/encoding/utf8_run
+   +214 st    +9 fn     0->   9 fn      0->   214 st  std/process/stdin_buffer
+   +212 st    +6 fn     0->   6 fn      0->   212 st  http-server/unsent
+   +210 st   +13 fn     0->  13 fn      0->   210 st  std/time/date_text_fields
+   +208 st   +16 fn     0->  16 fn      0->   208 st  std/crypto/edwards25519
+   +202 st    +2 fn     0->   2 fn      0->   202 st  std/net/tls/alert
+   +200 st    +5 fn     0->   5 fn      0->   200 st  std/lang/typed_array/core
+   +198 st    +0 fn     2->   2 fn    192->   390 st  std/net/url/record
+   +192 st    +1 fn     2->   3 fn     81->   273 st  std/task/panic
+   +187 st    +1 fn     0->   1 fn      0->   187 st  std/fs/errors
+   +186 st   +16 fn     6->  22 fn     42->   228 st  std/sync/channel
+   +184 st    +5 fn     5->  10 fn    116->   300 st  std/net/url/url
+   +184 st    +9 fn     0->   9 fn      0->   184 st  std/crypto/chacha20_rows
+   +181 st    +1 fn    16->  17 fn    948->  1129 st  http-server/h2/connection
+   +180 st    +8 fn     0->   8 fn      0->   180 st  std/crypto/mont_rows_raw
+   +179 st    +5 fn     4->   9 fn    291->   470 st  http-server/read_deadline
+   +172 st    +6 fn     0->   6 fn      0->   172 st  std/net/tls/handshake_buffer
+   +167 st    +6 fn     7->  13 fn     59->   226 st  std/prelude/errors
+   +167 st    +8 fn     0->   8 fn      0->   167 st  std/net/tls/suites12
+   +166 st    +3 fn     0->   3 fn      0->   166 st  std/crypto/aead_tag
+   +163 st    +8 fn     0->   8 fn      0->   163 st  std/lang/hooks/heap_check_report
+   +158 st    +0 fn     7->   7 fn    514->   672 st  http-server/fields
+   +156 st    +4 fn     0->   4 fn      0->   156 st  std/crypto/chacha20
+   +154 st    +8 fn     0->   8 fn      0->   154 st  std/lang/bytes/raw
+   +151 st    +1 fn    12->  13 fn    820->   971 st  std/compress/inflate/blocks
+   +149 st    +5 fn     0->   5 fn      0->   149 st  std/net/tls/key_schedule12
+   +146 st    +5 fn     0->   5 fn      0->   146 st  std/lang/hooks/inspect_cycles
+   +145 st    +1 fn     0->   1 fn      0->   145 st  std/lang/bytes/copy_args
+   +145 st    +3 fn     0->   3 fn      0->   145 st  std/lang/string/well_formed
+   +144 st    +8 fn    15->  23 fn    692->   836 st  std/net/http/fetch/response_body
+   +144 st    +3 fn     0->   3 fn      0->   144 st  std/net/fd_pool
+   +141 st    +3 fn     2->   5 fn    264->   405 st  http-server/http1/write_head
+   +141 st    +3 fn     0->   3 fn      0->   141 st  http-server/websocket/failed
+   +139 st    +2 fn     0->   2 fn      0->   139 st  std/prelude/record_order
+   +138 st    +5 fn     0->   5 fn      0->   138 st  std/net/tls/x509/verify_error
+   +137 st   +12 fn     6->  18 fn     60->   197 st  std/lang/typed_array/uint8_array
+   +134 st    +5 fn    12->  17 fn    289->   423 st  http-server/http1/out
+   +134 st    +3 fn     0->   3 fn      0->   134 st  std/crypto/sha256_hasher
+   +133 st    +2 fn     0->   2 fn      0->   133 st  std/net/tls/x509/roots
+   +132 st    -4 fn    23->  19 fn    959->  1091 st  std/net/http/fetch/request
+   +130 st    +4 fn    12->  16 fn    206->   336 st  std/task/scope
+   +128 st    +2 fn     3->   5 fn     33->   161 st  std/encoding/json/fail
+   +127 st    +0 fn    17->  17 fn   1785->  1912 st  std/cli/arg_parser
+   +125 st    +0 fn     1->   1 fn     68->   193 st  std/net/http/fetch/request_init
+   +124 st   +13 fn     0->  13 fn      0->   124 st  http-server/connection_limit
+   +123 st    +2 fn     0->   2 fn      0->   123 st  std/process/env_posix
+   +121 st    +7 fn     0->   7 fn      0->   121 st  std/lang/hooks/heap_check
+   +120 st   +12 fn    26->  38 fn    650->   770 st  std/net/websocket/writer
+   +118 st    +3 fn     9->  12 fn    542->   660 st  std/net/websocket/reader
+   +117 st    +6 fn     0->   6 fn      0->   117 st  std/net/tls/byte_writer
+   +115 st   +15 fn     0->  15 fn      0->   115 st  std/lang/hooks/heap_check_state
+   +114 st    +5 fn     0->   5 fn      0->   114 st  http-server/http1/chunk_line
+   +113 st    +2 fn    11->  13 fn    494->   607 st  http-server/h2/validate
+   +111 st    +0 fn     9->   9 fn    996->  1107 st  std/compress/brotli/prefix
+   +111 st    +5 fn     0->   5 fn      0->   111 st  std/lang/dom_exception
+   +109 st    +5 fn     0->   5 fn      0->   109 st  std/crypto/p384
+   +108 st    +0 fn    28->  28 fn   1255->  1363 st  server
+   +108 st    +3 fn     6->   9 fn    136->   244 st  std/net/websocket/topics
+   +106 st    +1 fn     0->   1 fn      0->   106 st  std/net/pair_sched
+   +104 st    +5 fn     0->   5 fn      0->   104 st  std/lang/bytes/utf8_text
+   +103 st    +4 fn    30->  34 fn   1096->  1199 st  http-server/h2/request
+   +103 st    +2 fn     0->   2 fn      0->   103 st  std/crypto/hmac_key
+    +97 st    +1 fn     0->   1 fn      0->    97 st  std/time/date_value
+    +95 st    +0 fn     4->   4 fn    391->   486 st  http-server/http1/stream_body
+    +93 st    +5 fn     0->   5 fn      0->    93 st  std/lang/hooks/record_shaped
+    +93 st    +5 fn     0->   5 fn      0->    93 st  std/net/tls/key_exchange
+    +92 st    +9 fn     0->   9 fn      0->    92 st  std/math/nat_mem
+    +90 st    +0 fn     5->   5 fn    437->   527 st  std/compress/brotli/brotli_decoder
+    +90 st    +2 fn     0->   2 fn      0->    90 st  std/net/fd_accept
+    +90 st    +8 fn     0->   8 fn      0->    90 st  http-server/closed_sink
+    +90 st    +2 fn     0->   2 fn      0->    90 st  std/lang/map/place
+    +89 st    +4 fn     0->   4 fn      0->    89 st  std/net/http/fetch/client/chunk_extensions
+    +88 st    +2 fn     0->   2 fn      0->    88 st  std/net/tls/transcript_hash
+    +88 st    +1 fn     0->   1 fn      0->    88 st  std/lang/hooks/inspect
+    +86 st    +1 fn     0->   1 fn      0->    86 st  std/net/tls/server_name
+    +85 st    +1 fn     0->   1 fn      0->    85 st  std/net/tls/transport_error
+    +83 st    +5 fn     0->   5 fn      0->    83 st  std/task/errors
+    +83 st    +3 fn     0->   3 fn      0->    83 st  std/crypto/p256_base_select
+    +82 st    +1 fn     0->   1 fn      0->    82 st  std/net/tls/plain_record
+    +81 st    +5 fn    11->  16 fn    166->   247 st  std/lang/map/slots
+    +81 st    +6 fn     0->   6 fn      0->    81 st  std/task/catch_sched
+    +79 st    +2 fn    23->  25 fn    461->   540 st  http-server/received
+    +79 st    +0 fn     2->   2 fn    225->   304 st  http-server/upgrade
+    +78 st    +2 fn     0->   2 fn      0->    78 st  std/lang/hooks/json_fault
+    +76 st    +9 fn    13->  22 fn    518->   594 st  std/net/websocket/socket
+    +76 st    +2 fn     4->   6 fn    123->   199 st  std/task/timeout
+    +76 st    +5 fn     0->   5 fn      0->    76 st  std/net/http/fetch/request_body
+    +75 st    +0 fn    12->  12 fn    600->   675 st  client
+    +75 st    +9 fn     0->   9 fn      0->    75 st  std/lang/hooks/heap_check_bytes
+    +72 st    +2 fn     5->   7 fn    624->   696 st  std/compress/inflate/codes
+    +71 st    +2 fn     1->   3 fn     11->    82 st  std/dev/stop
+    +71 st    +2 fn     0->   2 fn      0->    71 st  std/lang/hooks/inspect_layout
+    +71 st    +1 fn     0->   1 fn      0->    71 st  std/lang/string/owned
+    +70 st    +3 fn     7->  10 fn    286->   356 st  std/net/http/fetch/client/h2/body
+    +70 st    +1 fn     0->   1 fn      0->    70 st  std/lang/string/unit_count
+    +67 st    +0 fn    15->  15 fn    961->  1028 st  http-server/h2/streams
+    +67 st    -1 fn    11->  10 fn    180->   247 st  std/prelude/array_edit
+    +66 st    +3 fn    13->  16 fn    397->   463 st  http-server/http1/parser
+    +66 st    +4 fn     0->   4 fn      0->    66 st  std/encoding/json/key_order
+    +65 st    +2 fn     0->   2 fn      0->    65 st  std/net/tls/x509/signed
+    +64 st    +0 fn     4->   4 fn    215->   279 st  protocol
+    +64 st    +3 fn     0->   3 fn      0->    64 st  std/ffi/c_string
+    +60 st    +0 fn    11->  11 fn    468->   528 st  http-server/h2/outbound
+    +60 st    +2 fn     0->   2 fn      0->    60 st  std/lang/typed_array/base
+    +58 st    +2 fn    17->  19 fn    880->   938 st  http-server/http1/body_reader
+    +56 st    +4 fn     0->   4 fn      0->    56 st  std/lang/string/append_write
+    +55 st    +5 fn     0->   5 fn      0->    55 st  std/prelude/promise
+    +53 st    +1 fn     0->   1 fn      0->    53 st  std/ffi/str_bytes
+    +52 st    +0 fn     5->   5 fn    207->   259 st  std/cli/parsed_args
+    +52 st    +3 fn     0->   3 fn      0->    52 st  std/net/http/fetch/response_cell
+    +51 st    +1 fn     3->   4 fn     52->   103 st  http-server/bytes
+    +48 st    +1 fn     4->   5 fn     60->   108 st  http-server/http1/chunks
+    +47 st    +6 fn     0->   6 fn      0->    47 st  std/lang/string/builder_push
+    +47 st    +4 fn     0->   4 fn      0->    47 st  std/task/group
+    +46 st   +12 fn     5->  17 fn    211->   257 st  std/prelude/string
+    +45 st    +1 fn     0->   1 fn      0->    45 st  std/lang/string/text_parts
+    +44 st    +1 fn     0->   1 fn      0->    44 st  std/net/pair_posix
+    +43 st    +5 fn     6->  11 fn    133->   176 st  std/prelude/async_generator
+    +43 st    +2 fn     0->   2 fn      0->    43 st  std/crypto/scalar_p384
+    +43 st    +4 fn     0->   4 fn      0->    43 st  std/net/http/home_value
+    +40 st    +4 fn     0->   4 fn      0->    40 st  std/net/http/lent_value
+    +36 st    +2 fn     7->   9 fn    324->   360 st  std/net/http/fetch/client/conn
+    +36 st    +2 fn     0->   2 fn      0->    36 st  std/crypto/hmac
+    +35 st    +0 fn     2->   2 fn    191->   226 st  http-server/websocket/accept
+    +35 st    +0 fn     9->   9 fn    568->   603 st  std/compress/brotli/decoder
+    +35 st    +1 fn     0->   1 fn      0->    35 st  http-server/http1/date_value
+    +35 st    +3 fn     0->   3 fn      0->    35 st  http-server/http1/byte_runs
+    +34 st    +1 fn     0->   1 fn      0->    34 st  std/net/fd_utf8
+    +33 st    +2 fn     0->   2 fn      0->    33 st  std/lang/hooks/sched_signal
+    +33 st    +2 fn     0->   2 fn      0->    33 st  std/net/http/client_gone
+    +33 st    +2 fn     0->   2 fn      0->    33 st  std/lang/typed_array/buffer_view
+    +32 st    +9 fn     4->  13 fn     33->    65 st  std/simd/words
+    +32 st    +2 fn     0->   2 fn      0->    32 st  std/lang/string/builder
+    +32 st    +4 fn     0->   4 fn      0->    32 st  std/prelude/bits
+    +31 st    +3 fn     0->   3 fn      0->    31 st  std/process/rt_sched
+    +30 st    +6 fn     0->   6 fn      0->    30 st  std/sync/channel_core
+    +30 st    +2 fn     0->   2 fn      0->    30 st  std/lang/hooks/process
+    +27 st    +2 fn     1->   3 fn     18->    45 st  std/process/stdin
+    +27 st    +0 fn     4->   4 fn    399->   426 st  std/compress/inflate/huffman
+    +27 st    +3 fn     0->   3 fn      0->    27 st  std/lang/promise/steps
+    +27 st    +2 fn     0->   2 fn      0->    27 st  std/lang/hooks/heap_check_guard_posix
+    +26 st    +1 fn     2->   3 fn    252->   278 st  http-server/h2/wait
+    +26 st    +0 fn    18->  18 fn   1050->  1076 st  std/compress/brotli/header
+    +26 st    +2 fn     0->   2 fn      0->    26 st  std/lang/map/cursor
+    +26 st    +3 fn     0->   3 fn      0->    26 st  std/ffi/read
+    +25 st    +0 fn     1->   1 fn     71->    96 st  parser
+    +25 st    +0 fn     7->   7 fn    225->   250 st  http-server/source_hold
+    +25 st    +1 fn     1->   2 fn      1->    26 st  std/lang/typed_array/buffer
+    +24 st    +1 fn     0->   1 fn      0->    24 st  std/lang/hooks/panic_line
+    +23 st    +1 fn     0->   1 fn      0->    23 st  std/crypto/compare
+    +22 st    +1 fn     0->   1 fn      0->    22 st  std/net/http/fetch/client/head_chars
+    +21 st    +1 fn     1->   2 fn      8->    29 st  std/net/http/fetch/parts
+    +21 st    -1 fn     8->   7 fn     57->    78 st  std/net/http/fetch/body_stream
+    +21 st    +1 fn     0->   1 fn      0->    21 st  std/process/stdin_posix
+    +21 st    +1 fn     0->   1 fn      0->    21 st  std/prelude/array_join
+    +20 st    +4 fn     0->   4 fn      0->    20 st  std/dev/stop_posix
+    +20 st    +3 fn     0->   3 fn      0->    20 st  std/net/http/request_controller
+    +20 st    +1 fn     0->   1 fn      0->    20 st  std/process/env_linux
+    +19 st    +2 fn     0->   2 fn      0->    19 st  std/task/signal_sched
+    +18 st    -4 fn    16->  12 fn    304->   322 st  std/lang/number/integer
+    +18 st    +0 fn     4->   4 fn     59->    77 st  http-server/h2/closed
+    +18 st    +1 fn     0->   1 fn      0->    18 st  std/lang/random/os
+    +17 st    +0 fn     2->   2 fn     52->    69 st  std/encoding/json/options
+    +17 st    +0 fn     3->   3 fn    230->   247 st  std/net/http/h2/huffman
+    +17 st    +1 fn     0->   1 fn      0->    17 st  std/crypto/p256_double
+    +16 st    +1 fn     5->   6 fn    164->   180 st  http-server/http1/head
+    +16 st    +3 fn     0->   3 fn      0->    16 st  std/lang/hooks/sched_id
+    +16 st    +1 fn     0->   1 fn      0->    16 st  std/lang/bytes/encodings
+    +16 st    +6 fn     0->   6 fn      0->    16 st  std/ffi/ptr
+    +15 st  +425 fn     1-> 426 fn     30->    45 st  other
+    +15 st    +2 fn     0->   2 fn      0->    15 st  std/task/unwind
+    +14 st    +3 fn    51->  54 fn   1512->  1526 st  http-server/http1/response
+    +14 st    +1 fn     0->   1 fn      0->    14 st  std/net/http/body_too_large
+    +14 st    +1 fn     0->   1 fn      0->    14 st  std/net/tls/x509/refused
+    +13 st    -1 fn     3->   2 fn    114->   127 st  std/net/http/fetch/client/head
+    +13 st    +2 fn     0->   2 fn      0->    13 st  std/text/string_builder
+    +12 st    +0 fn    13->  13 fn    404->   416 st  http-server/h2/stream
+    +12 st    +0 fn     6->   6 fn    141->   153 st  std/lang/number/shortest
+    +11 st    +4 fn     0->   4 fn      0->    11 st  std/lang/hooks/heap_mimalloc
+    +11 st    +1 fn     0->   1 fn      0->    11 st  http-server/time_limit
+    +10 st    +1 fn     1->   2 fn      5->    15 st  std/time/timers
+    +10 st    +1 fn     0->   1 fn      0->    10 st  std/encoding/json/read_scalar
+    +10 st    +3 fn     0->   3 fn      0->    10 st  std/lang/hooks/any_memo
+     +9 st    +3 fn     1->   4 fn     19->    28 st  std/net/tcp_listener
+     +9 st    +0 fn     1->   1 fn      1->    10 st  http-server/http1/bad_request
+     +9 st    +1 fn     0->   1 fn      0->     9 st  std/net/tls/turns
+     +8 st    +4 fn     3->   7 fn    186->   194 st  std/lang/bytes/search
+     +8 st    +2 fn    14->  16 fn    999->  1007 st  std/compress/inflate/inflate_decoder
+     +8 st    +4 fn     0->   4 fn      0->     8 st  std/lang/hooks/heap
+     +7 st    +0 fn     6->   6 fn    113->   120 st  std/lang/number/text
+     +7 st    +0 fn     5->   5 fn    114->   121 st  std/net/websocket/byte_buf
+     +7 st    +1 fn     0->   1 fn      0->     7 st  std/prelude/json/json_error
+     +7 st    +1 fn     0->   1 fn      0->     7 st  std/crypto/errors
+     +7 st    +1 fn     0->   1 fn      0->     7 st  std/compress/errors
+     +7 st    +1 fn     0->   1 fn      0->     7 st  std/encoding/errors
+     +6 st    +0 fn     1->   1 fn     11->    17 st  std/io/error
+     +6 st    +2 fn     1->   3 fn     13->    19 st  std/net/bytes
+     +6 st    +1 fn     3->   4 fn     45->    51 st  std/net/websocket/text
+     +6 st    +1 fn     0->   1 fn      0->     6 st  std/lang/cpu/start
+     +5 st    -1 fn     5->   4 fn     12->    17 st  std/lang/hooks/number_text
+     +5 st    -1 fn     5->   4 fn    346->   351 st  std/lang/number/format
+     +5 st    +1 fn     4->   5 fn    131->   136 st  std/net/http/h2/frame
+     +4 st    +1 fn     0->   1 fn      0->     4 st  std/lang/iterator/done
+     +4 st    +1 fn     0->   1 fn      0->     4 st  std/lang/hooks/process_env
+     +4 st    +4 fn     0->   4 fn      0->     4 st  std/prelude/math
+     +3 st    +0 fn     1->   1 fn      5->     8 st  http-server/h2/options
+     +3 st    +0 fn     1->   1 fn     11->    14 st  http-server/server
+     +3 st    +3 fn     0->   3 fn      0->     3 st  std/lang/hooks/cycles_due
+     +2 st    +1 fn     1->   2 fn     41->    43 st  std/net/websocket/connect
+     +2 st    +5 fn     7->  12 fn    173->   175 st  std/net/websocket/receive
+     +2 st    +6 fn    11->  17 fn    659->   661 st  std/net/http/fetch/client/body
+     +2 st    +0 fn    14->  14 fn    704->   706 st  std/lang/sort/merge
+     +2 st    +0 fn     4->   4 fn    648->   650 st  std/compress/brotli/commands
+     +2 st    +1 fn     0->   1 fn      0->     2 st  std/lang/hooks/panic
+     +2 st    +1 fn     0->   1 fn      0->     2 st  std/lang/typed_array/u8_view
+     +2 st    +4 fn     0->   4 fn      0->     2 st  std/lang/hooks/heap_check_os_posix
+     +1 st    +0 fn     3->   3 fn     25->    26 st  std/task/controller
+     +1 st    +0 fn     1->   1 fn      3->     4 st  http-server/http_stream
+     +1 st    +1 fn     1->   2 fn      6->     7 st  std/prelude/number
+     +1 st    +0 fn     1->   1 fn     13->    14 st  std/net/http/fetch/request_sending
+     +1 st    +2 fn     0->   2 fn      0->     1 st  std/net/tcp_sched_pool
+     +1 st    +1 fn     0->   1 fn      0->     1 st  std/encoding/json/append
+     +1 st    +1 fn     0->   1 fn      0->     1 st  std/lang/hooks/exit_c
+     +1 st    +1 fn     0->   1 fn      0->     1 st  std/net/http/home_task
+     +0 st    +0 fn     5->   5 fn     61->    61 st  std/native/result
+     +0 st    -1 fn     1->   0 fn      0->     0 st  std/process/exit
+     +0 st    +0 fn     2->   2 fn    323->   323 st  std/net/websocket/target
+     +0 st    +0 fn     1->   1 fn      4->     4 st  http-server/serve_info
+     +0 st    +1 fn     6->   7 fn    202->   202 st  std/net/http/h2/hpack_table
+     +0 st    +0 fn     1->   1 fn      3->     3 st  http-server/event_stream
+     +0 st    +7 fn     1->   8 fn      6->     6 st  std/simd/masks
+     +0 st    +0 fn     1->   1 fn     26->    26 st  std/compress/brotli/cursor
+     +0 st    +1 fn     0->   1 fn      0->     0 st  std/lang/hooks/exit
+     +0 st    +2 fn     0->   2 fn      0->     0 st  std/crypto/hkdf
+     +0 st    +6 fn     0->   6 fn      0->     0 st  std/lang/hooks/mem_raw
+     +0 st    +4 fn     0->   4 fn      0->     0 st  std/lang/hooks/stdout
+     +0 st    +2 fn     0->   2 fn      0->     0 st  std/lang/hooks/uncaught
+     +0 st    +1 fn     0->   1 fn      0->     0 st  std/crypto/random
+     +0 st    +9 fn     0->   9 fn      0->     0 st  std/lang/intrinsics/slot
+     +0 st    +4 fn     0->   4 fn      0->     0 st  std/lang/hooks/out_hooked
+     +0 st    +2 fn     0->   2 fn      0->     0 st  std/simd/ops_words
+     +0 st    +1 fn     0->   1 fn      0->     0 st  std/sync/yield_posix
+     +0 st    +1 fn     0->   1 fn      0->     0 st  std/lang/hooks/worker_here
+     +0 st    +1 fn     0->   1 fn      0->     0 st  std/lang/hooks/cpu
+     +0 st    +1 fn     0->   1 fn      0->     0 st  std/simd/aes
+     +0 st    +1 fn     0->   1 fn      0->     0 st  std/arch/arm/aes
+     +0 st    +1 fn     0->   1 fn      0->     0 st  std/lang/hooks/sched_wake
+     +0 st    +1 fn     0->   1 fn      0->     0 st  std/arch/arm/pmull
+     -1 st    +0 fn     1->   1 fn     13->    12 st  std/net/websocket/step
+     -1 st    +0 fn     1->   1 fn     12->    11 st  std/net/websocket/message
+     -2 st    +0 fn     1->   1 fn     12->    10 st  std/native/status
+     -2 st    +4 fn     1->   5 fn     21->    19 st  std/simd/clmul
+     -3 st    -1 fn     1->   0 fn      3->     0 st  http-server/errors
+     -3 st    -1 fn     3->   2 fn    125->   122 st  std/lang/map/live
+     -3 st    +0 fn     4->   4 fn    201->   198 st  std/compress/brotli/dictionary
+     -4 st    +0 fn     1->   1 fn     49->    45 st  std/lang/hooks/record
+     -4 st    +0 fn     1->   1 fn     96->    92 st  http-server/h2/settings
+     -4 st    +0 fn     8->   8 fn    335->   331 st  http-server/h2/tunnel
+     -4 st    +0 fn    26->  26 fn   1700->  1696 st  std/lang/sort/pdq
+     -5 st    -1 fn     2->   1 fn      6->     1 st  std/lang/hooks/number_float
+     -6 st    +0 fn     1->   1 fn     31->    25 st  std/process/args
+     -6 st    +0 fn     2->   2 fn     18->    12 st  std/net/http/fetch/source
+     -7 st    +0 fn     2->   2 fn     98->    91 st  http-server/linger
+     -7 st    +0 fn     2->   2 fn    117->   110 st  http-server/http1/fields_buf
+     -7 st    +0 fn     1->   1 fn     51->    44 st  std/net/websocket/mask_keys
+     -8 st    +4 fn     1->   5 fn    169->   161 st  std/net/url/search_params
+    -10 st    +0 fn     3->   3 fn    228->   218 st  std/net/http/fetch/body
+    -10 st    -2 fn    15->  13 fn    419->   409 st  std/net/http/fetch/client/decode
+    -11 st    -1 fn     2->   1 fn     64->    53 st  std/native/error
+    -12 st    +0 fn     7->   7 fn    300->   288 st  http-server/h2/inbound
+    -13 st    +0 fn     2->   2 fn    239->   226 st  std/lang/hooks/error
+    -13 st    -1 fn     3->   2 fn     61->    48 st  std/lang/array/range
+    -15 st    -1 fn     1->   0 fn     15->     0 st  std/process/rt
+    -15 st    +0 fn     5->   5 fn    213->   198 st  std/crypto/blocks
+    -15 st    +0 fn    10->  10 fn    190->   175 st  std/net/http/h2/field_list
+    -16 st    +6 fn    13->  19 fn    431->   415 st  std/prelude/bytes
+    -16 st    +4 fn     2->   6 fn     40->    24 st  std/prelude/sort
+    -16 st    +1 fn    10->  11 fn    616->   600 st  std/encoding/json/scan
+    -17 st    -1 fn     4->   3 fn    238->   221 st  std/crypto/sha1
+    -17 st    -2 fn     5->   3 fn    325->   308 st  std/net/http/fetch/header_text
+    -17 st    -2 fn    24->  22 fn   1635->  1618 st  std/lang/sort/stable
+    -18 st    -2 fn     2->   0 fn     18->     0 st  std/lang/hooks/number
+    -22 st    -2 fn     2->   0 fn     22->     0 st  std/net/offsets
+    -22 st    +8 fn     8->  16 fn    151->   129 st  std/simd/bytes
+    -23 st    +1 fn     7->   8 fn    405->   382 st  std/net/http/fetch/client/fetched
+    -23 st    +1 fn     5->   6 fn    206->   183 st  std/compress/brotli/bits
+    -24 st    +0 fn     6->   6 fn    223->   199 st  room
+    -27 st    +0 fn     1->   1 fn    250->   223 st  main
+    -27 st    +0 fn     1->   1 fn     29->     2 st  std/net/pair
+    -28 st    -2 fn     6->   4 fn    450->   422 st  std/net/websocket/frame
+    -28 st    +0 fn     5->   5 fn    142->   114 st  std/prelude/json/json
+    -30 st    +1 fn    10->  11 fn    699->   669 st  std/encoding/json/reader_steps
+    -38 st    -1 fn     1->   0 fn     38->     0 st  http-server/http1/head_parts
+    -41 st    +0 fn     7->   7 fn    365->   324 st  std/net/http/h2/hpack_decoder
+    -45 st    -1 fn     5->   4 fn    662->   617 st  std/encoding/json/scan_escape
+    -46 st    -5 fn    10->   5 fn    211->   165 st  std/lang/bytes/copy
+    -49 st    -2 fn     2->   0 fn     49->     0 st  std/encoding/string_bytes
+    -50 st    +1 fn    10->  11 fn    484->   434 st  std/net/http/h2/hpack_encoder
+    -56 st    +5 fn    10->  15 fn    227->   171 st  std/encoding/json/reader
+    -61 st    +0 fn     6->   6 fn    486->   425 st  std/encoding/json/reader_ops
+    -67 st    -1 fn    21->  20 fn    403->   336 st  std/net/websocket/queue
+    -67 st    +1 fn    16->  17 fn    448->   381 st  http-server/http1/client_watch
+== by function
+  +4806 st  +103 fn   105-> 208 fn   1344->  6150 st  glue objdrop
+  +3059 st   +73 fn    59-> 132 fn   1722->  4781 st  glue objtransfer
+  +1701 st  +292 fn   354-> 646 fn   2019->  3720 st  glue drop
+  +1662 st    -1 fn     2->   1 fn     13->  1675 st  http-server/http1/connection :: connection
+  +1566 st    +3 fn     7->  10 fn   1652->  3218 st  std/lang/map/table :: mapCompact
+  +1398 st   +45 fn    53->  98 fn   1292->  2690 st  glue objclone
+  +1379 st   +25 fn    14->  39 fn    184->  1563 st  glue env_transfer
+  +1266 st    +1 fn     0->   1 fn      0->  1266 st  std/net/tls/server_hello :: parseServerHello
+  +1094 st    +3 fn     7->  10 fn    476->  1570 st  std/lang/map/order :: mapSeqTail
+   +934 st    +1 fn     0->   1 fn      0->   934 st  std/net/tls/tls_engine :: TlsEngine.tryServerHandshake
+   +934 st   +54 fn     0->  54 fn      0->   934 st  glue trace
+   +750 st  +157 fn   129-> 286 fn    692->  1442 st  glue transfer
+   +746 st    +1 fn     0->   1 fn      0->   746 st  std/net/tls/tls_engine :: TlsEngine.handshake [poll]
+   +713 st  +120 fn   106-> 226 fn    724->  1437 st  glue clone
+   +679 st    +1 fn     0->   1 fn      0->   679 st  std/crypto/sha256 :: sha256Block
+   +660 st   +25 fn    14->  39 fn    119->   779 st  glue env_clone
+   +652 st    +1 fn     0->   1 fn      0->   652 st  http-server/serve :: serveOn
+   +636 st    +1 fn     0->   1 fn      0->   636 st  std/crypto/sha512_block :: sha512Block
+   +584 st    +1 fn     0->   1 fn      0->   584 st  std/net/tls/start_tls :: clientHandshake [poll]
+   +584 st   +84 fn     0->  84 fn      0->   584 st  glue manycheckstrict
+   +572 st   +22 fn     0->  22 fn      0->   572 st  std/sync/epoch/reclaim :: retire.{closure}
+   +549 st    +1 fn     0->   1 fn      0->   549 st  std/net/tls/fd_hook :: setReactorOps
+   +530 st    +5 fn     0->   5 fn      0->   530 st  std/lang/map/table :: mapRehash
+   +528 st    +1 fn     0->   1 fn      0->   528 st  std/net/tls/client_handshake12 :: ClientHandshake12.serverKeyExchange
+   +516 st    +1 fn     0->   1 fn      0->   516 st  std/net/tls/client_handshake :: ClientHandshake.serverHello
+   +506 st   +22 fn     0->  22 fn      0->   506 st  std/sync/epoch/reclaim :: retire
+   +490 st    +1 fn     0->   1 fn      0->   490 st  std/encoding/json/node_syntax :: NodeSyntax.render
+   +468 st    +1 fn     0->   1 fn      0->   468 st  std/net/tls/record_reader :: RecordReader.open
+   +453 st    +1 fn     0->   1 fn      0->   453 st  std/lang/typed_array/layout :: layout
+   +446 st    +1 fn     0->   1 fn      0->   446 st  std/net/tls/client_handshake12 :: ClientHandshake12.clientFlight
+   +439 st    +1 fn     0->   1 fn      0->   439 st  std/net/tls/client_handshake :: ClientHandshake.onMessage
+   +430 st    +3 fn     7->  10 fn    389->   819 st  std/lang/map/table :: mapAppend
+   +417 st    +1 fn     0->   1 fn      0->   417 st  http-server/accept :: acceptEach.{closure}
+   +414 st    +1 fn     0->   1 fn      0->   414 st  std/net/tls/verifier :: CertificateVerifier.verifyChain
+   +407 st   +32 fn     6->  38 fn     47->   454 st  glue dyntransfer
+   +394 st    +2 fn     0->   2 fn      0->   394 st  std/net/tls/key_schedule :: expandLabelWith
+   +383 st    -1 fn     3->   2 fn     33->   416 st  http-server/h2/serve :: serveH2.{closure}
+   +383 st    +1 fn     0->   1 fn      0->   383 st  std/encoding/json/writer :: putEscaped
+   +373 st    +1 fn     0->   1 fn      0->   373 st  std/net/tls/verify_message :: nameMismatchMessage
+   +370 st    +1 fn     0->   1 fn      0->   370 st  std/net/tls/fd_client :: connectTls [poll]
+   +359 st    +1 fn     0->   1 fn      0->   359 st  std/crypto/chacha20_simd :: chachaXorInPlace
+   +349 st    +1 fn     0->   1 fn      0->   349 st  http-server/accept :: acceptOn.{closure}
+   +348 st    +1 fn     0->   1 fn      0->   348 st  std/net/tls/client_handshake12 :: ClientHandshake12.onMessage
+   +344 st   +41 fn     0->  41 fn      0->   344 st  glue manycheckscoped
+   +343 st    +1 fn     0->   1 fn      0->   343 st  std/net/tls/pem :: pemBlocks
+   +330 st    +1 fn     0->   1 fn      0->   330 st  std/crypto/aes_bitslice :: sbox
+   +312 st   +45 fn    47->  92 fn    413->   725 st  glue share
+   +311 st    +1 fn     0->   1 fn      0->   311 st  http-server/standard :: serveOne
+   +308 st    +2 fn     4->   6 fn    314->   622 st  std/prelude/map :: Map.delete
+   +302 st    +1 fn     0->   1 fn      0->   302 st  std/net/tls/verify_message :: ipText
+   +292 st    +1 fn     0->   1 fn      0->   292 st  std/crypto/rsa_verify :: rsaPssVerify
+   +287 st   +27 fn     0->  27 fn      0->   287 st  glue objtrace
+   +282 st    +1 fn     0->   1 fn      0->   282 st  std/net/url/record :: serializeStart
+   +275 st    +5 fn     0->   5 fn      0->   275 st  std/lang/map/spread :: mapWatch
+   +274 st    +3 fn     0->   3 fn      0->   274 st  std/lang/map/spread :: spread
+   +273 st    +1 fn     0->   1 fn      0->   273 st  std/net/tls/fd_client :: handshakeWithin [poll]
+   +271 st    +1 fn     0->   1 fn      0->   271 st  std/net/tls/fd_client :: attempt [poll]
+   +259 st    +2 fn     1->   3 fn    118->   377 st  std/prelude/array :: T[].filter
+   +257 st   +25 fn    14->  39 fn    165->   422 st  glue env_drop
+   +256 st    +1 fn     0->   1 fn      0->   256 st  std/net/tls/x509/extensions :: readExtension
+   +254 st    +1 fn     0->   1 fn      0->   254 st  std/net/tls/x509/certificate :: Certificate.readTbs
+   +251 st    +1 fn     0->   1 fn      0->   251 st  http-server/serve :: servePlain
+   +250 st    +1 fn     0->   1 fn      0->   250 st  std/net/url/ipv6 :: parseIpv6
+   +248 st    +1 fn     0->   1 fn      0->   248 st  http-server/accept :: acceptAll.{closure}
+   +244 st    +1 fn     0->   1 fn      0->   244 st  std/crypto/rsa_verify :: keyParts
+   +236 st    +1 fn     0->   1 fn      0->   236 st  std/crypto/x25519 :: ladder
+   +232 st    +1 fn     0->   1 fn      0->   232 st  std/task/panic :: catchPanic
+   +232 st    +1 fn     0->   1 fn      0->   232 st  std/encoding/base64 :: decode64
+   +229 st    +1 fn     0->   1 fn      0->   229 st  std/net/tls/verifier :: groups
+   +226 st    +1 fn     0->   1 fn      0->   226 st  std/crypto/field25519 :: Fe25519.mul
+   +224 st   +61 fn    54-> 115 fn      2->   226 st  glue queueddrop
+   +222 st    +1 fn     0->   1 fn      0->   222 st  std/crypto/scalar_p256 :: ScalarP256.invertPublic
+   +221 st    +1 fn     0->   1 fn      0->   221 st  std/net/tls/tls_engine :: TlsEngine.tryFill
+   +221 st    +1 fn     0->   1 fn      0->   221 st  std/crypto/ecdsa_p256 :: p256Verify
+   +219 st    +1 fn     0->   1 fn      0->   219 st  std/net/tls/verifier :: trustAnchors
+   +219 st    +1 fn     0->   1 fn      0->   219 st  http-server/http1/request :: Http1Request.absoluteUrl
+   +219 st    +1 fn     0->   1 fn      0->   219 st  std/net/tls/fd_reactor :: installReactorOps
+   +217 st    +0 fn     1->   1 fn    633->   850 st  http-server/http1/head_parser :: HeadParser.parse
+   +215 st    +1 fn     0->   1 fn      0->   215 st  std/net/tls/x509/path :: PathBuilder.build
+   +212 st    +2 fn     0->   2 fn      0->   212 st  std/net/tls/fd_conn :: FdTlsConn.step
+   +210 st    +1 fn     0->   1 fn      0->   210 st  std/net/tls/verifier :: ipAddressBytes
+   +205 st    +1 fn     0->   1 fn      0->   205 st  std/crypto/ecdsa_p384 :: naf
+   +204 st    +1 fn     0->   1 fn      0->   204 st  http-server/h2/far_writer :: H2BodySink.piece [poll]
+   +202 st    +1 fn     0->   1 fn      0->   202 st  std/net/tls/client_handshake :: ClientHandshake.finished
+   +200 st    +1 fn     0->   1 fn      0->   200 st  std/net/tls/record_cipher :: aeadOf
+   +196 st    +1 fn     0->   1 fn      0->   196 st  std/crypto/ecdsa_p384 :: p384Verify
+   +193 st    +1 fn     0->   1 fn      0->   193 st  std/crypto/mont :: Mont.constructor
+   +191 st    +1 fn     0->   1 fn      0->   191 st  std/crypto/ed25519_verify :: naf
+   +191 st    +1 fn     0->   1 fn      0->   191 st  std/crypto/ecdsa_p256 :: naf
+   +190 st    +1 fn     0->   1 fn      0->   190 st  std/net/tls/alert :: alertName
+   +189 st    +1 fn     0->   1 fn      0->   189 st  std/net/tls/record_writer :: RecordWriter.tryWrite
+   +187 st    +1 fn     0->   1 fn      0->   187 st  std/crypto/ed25519_verify :: ed25519Verify
+   +187 st    +1 fn     0->   1 fn      0->   187 st  std/fs/errors :: osError
+   +181 st    +1 fn     0->   1 fn      0->   181 st  std/net/tls/client_handshake :: ClientHandshake.encryptedExtensions
+   +181 st    +1 fn     0->   1 fn      0->   181 st  std/crypto/mod384 :: Mod384.sub
+   +180 st    +5 fn     0->   5 fn      0->   180 st  std/lang/map/spread :: secretBeside
+   +178 st    +1 fn     0->   1 fn      0->   178 st  std/net/tls/record_cipher :: RecordCipher.constructor
+   +178 st    +1 fn     0->   1 fn      0->   178 st  std/crypto/mod384 :: Mod384.mul
+   +178 st    +1 fn     0->   1 fn      0->   178 st  std/net/tls/client_handshake :: ClientHandshake.constructor
+   +175 st    +1 fn     0->   1 fn      0->   175 st  std/crypto/ecdsa_p256 :: derIntegers
+   +175 st    +1 fn     0->   1 fn      0->   175 st  std/net/tls/record_reader :: RecordReader.alert
+   +174 st    +1 fn     0->   1 fn      0->   174 st  std/net/tls/record_writer :: RecordWriter.writeLater
+   +173 st    +1 fn     0->   1 fn      0->   173 st  std/dev/handover_posix :: listener [poll]
+   +173 st    +1 fn     0->   1 fn      0->   173 st  std/net/tls/fd_ops :: waitReadable [poll]
+   +172 st    +1 fn     0->   1 fn      0->   172 st  std/net/tls/record_writer :: RecordWriter.failedNow
+   +172 st    +1 fn     0->   1 fn      0->   172 st  std/lang/bytes/range_text :: mediumAscii
+   +171 st    +1 fn     0->   1 fn      0->   171 st  std/net/fd_addr :: lookup
+   +170 st    +1 fn     0->   1 fn      0->   170 st  std/net/tls/record_reader :: RecordReader.step
+   +168 st    +1 fn     0->   1 fn      0->   168 st  std/net/tls/verify_message :: unknownIssuerMessage
+   +167 st    +0 fn     1->   1 fn    107->   274 st  http-server/standard :: answer [poll]
+   +167 st    +1 fn     0->   1 fn      0->   167 st  std/net/tls/record_writer :: RecordWriter.protect
+   +167 st    +1 fn     0->   1 fn      0->   167 st  std/net/tls/server_hello :: checkLegacyVersion
+   +166 st    +4 fn     4->   8 fn    169->   335 st  std/prelude/array :: T[].slice
+   +166 st    +1 fn     0->   1 fn      0->   166 st  http-server/h2/far_writer :: answerBell
+   +164 st    +3 fn     0->   3 fn      0->   164 st  std/lang/hooks/sched_blocking :: run [poll]
+   +163 st    +1 fn     0->   1 fn      0->   163 st  std/net/tls/tls_engine :: TlsEngine.handshakeMessage [poll]
+   +163 st    +1 fn     0->   1 fn      0->   163 st  std/net/tls/verifier :: CertificateVerifier.check
+   +161 st    +1 fn     0->   1 fn      0->   161 st  std/crypto/field25519 :: Fe25519.encode
+   +160 st    +2 fn     0->   2 fn      0->   160 st  std/prelude/array :: T[].map
+   +158 st    +1 fn     0->   1 fn      0->   158 st  http-server/http1/body_desk :: BodyDesk.serve [poll]
+   +158 st    +1 fn     0->   1 fn      0->   158 st  std/net/tls/fd_client :: tlsConnect [poll]
+   +158 st    +1 fn     0->   1 fn      0->   158 st  std/crypto/ecdsa_p384 :: derIntegers
+   +157 st    +3 fn     7->  10 fn    343->   500 st  std/lang/map/table :: mapResize
+   +156 st    +0 fn     1->   1 fn     69->   225 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n12_writeJson
+   +154 st    +0 fn     1->   1 fn     69->   223 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n13_writeJson
+   +154 st    +1 fn     0->   1 fn      0->   154 st  std/net/tls/x509/algorithms :: pssAlgorithm
+   +153 st    +1 fn     0->   1 fn      0->   153 st  std/crypto/rsa_verify :: rsaPkcs1Verify
+   +152 st    +1 fn     0->   1 fn      0->   152 st  std/net/tls/client_hello :: clientHello
+   +150 st    +1 fn     0->   1 fn      0->   150 st  std/crypto/aes_bitslice :: mixColumns
+   +149 st    +1 fn     0->   1 fn      0->   149 st  http-server/body_ask :: BodyAsk.answer [poll]
+   +147 st    +1 fn     0->   1 fn      0->   147 st  std/crypto/aes_ctr :: aesExpandKey
+   +146 st    +1 fn     0->   1 fn      0->   146 st  std/net/tls/record_writer :: RecordWriter.failed [poll]
+   +146 st    +3 fn     0->   3 fn      0->   146 st  std/net/websocket/keep_alive :: tick.{closure}
+   +145 st    +1 fn     0->   1 fn      0->   145 st  std/lang/bytes/copy_args :: copyOutOfRange
+   +141 st    +1 fn     0->   1 fn      0->   141 st  std/task/signal :: AbortSignal.anyReason
+   +141 st    +1 fn     0->   1 fn      0->   141 st  std/crypto/ed25519_verify :: reduce
+   +140 st    +1 fn     0->   1 fn      0->   140 st  std/net/url/pairs :: pairsText
+   +140 st    +1 fn     0->   1 fn      0->   140 st  std/crypto/mod384 :: Mod384.load
+   +139 st    +1 fn     0->   1 fn      0->   139 st  std/net/fd_addr :: resolve [poll]
+   +137 st    +1 fn     0->   1 fn      0->   137 st  std/encoding/json/node_syntax :: NodeSyntax.document
+   +137 st    +1 fn     0->   1 fn      0->   137 st  std/crypto/field25519 :: Fe25519.square
+   +136 st    +1 fn     0->   1 fn      0->   136 st  std/net/tls/x509/trust_anchor :: fromV1
+   +135 st    +1 fn     0->   1 fn      0->   135 st  http-server/h2/far_writer :: takeFar
+   +134 st    +3 fn     7->  10 fn    301->   435 st  std/prelude/map :: Map.lookup
+   +132 st    +1 fn     0->   1 fn      0->   132 st  std/encoding/json/node_syntax :: utf16Units
+   +131 st    +1 fn     0->   1 fn      0->   131 st  std/net/tcp_sched :: tcpReadableWithin [poll]
+   +131 st    +1 fn     0->   1 fn      0->   131 st  std/crypto/aes_gcm :: AesGcm.constructor
+   +131 st    +1 fn     0->   1 fn      0->   131 st  std/net/tls/record_writer :: RecordWriter.nextWriter
+   +129 st    +1 fn     0->   1 fn      0->   129 st  std/net/fd_socket :: connectOne [poll]
+   +128 st    +1 fn     0->   1 fn      0->   128 st  std/crypto/scalar_p256 :: ScalarP256.mul
+   +128 st    +1 fn     0->   1 fn      0->   128 st  std/net/tls/fd_reactor :: status
+   +128 st    +1 fn     0->   1 fn      0->   128 st  std/crypto/poly1305 :: Poly1305.blocks
+   +127 st    +1 fn     0->   1 fn      0->   127 st  std/prelude/record_order :: Record<K, V>.ï¿¿Symbol(recordPerm)
+   +127 st    +1 fn     0->   1 fn      0->   127 st  std/crypto/scalar_p256 :: ScalarP256.decode
+   +127 st    +1 fn     0->   1 fn      0->   127 st  std/lang/string/append :: appendSlow
+   +126 st    +0 fn     1->   1 fn    189->   315 st  http-server/h2/response :: H2Response.piece [poll]
+   +125 st    +0 fn     1->   1 fn     68->   193 st  std/net/http/fetch/request_init :: normalizeMethod
+   +125 st    +1 fn     0->   1 fn      0->   125 st  std/net/tls/verifier :: ipv4
+   +124 st    +1 fn     0->   1 fn      0->   124 st  std/net/tls/x509/certificate :: Certificate.constructor
+   +122 st    +1 fn     0->   1 fn      0->   122 st  std/time/date_text :: commonForm
+   +120 st    +0 fn     1->   1 fn     69->   189 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n10_writeJson
+   +120 st    +1 fn     0->   1 fn      0->   120 st  http-server/h2/far_reader :: askBody [poll]
+   +120 st    +1 fn     0->   1 fn      0->   120 st  std/net/tls/x509/name_constraints :: checkNameConstraints
+   +120 st    +1 fn     0->   1 fn      0->   120 st  std/net/tls/record_cipher :: RecordCipher.open12
+   +120 st    +1 fn     0->   1 fn      0->   120 st  std/net/tls/x509/certificate :: readTime
+   +119 st    +3 fn     7->  10 fn     91->   210 st  std/lang/map/order :: mapNextSeq
+   +119 st    +1 fn     0->   1 fn      0->   119 st  http-server/h2/door :: attend [poll]
+   +119 st    +1 fn     0->   1 fn      0->   119 st  std/net/tls/client_handshake12 :: ClientHandshake12.ccs
+   +119 st    +1 fn     0->   1 fn      0->   119 st  std/crypto/field25519 :: Fe25519.sub
+   +118 st    +0 fn     1->   1 fn    234->   352 st  std/net/http/fetch/request :: Request.apply
+   +118 st    +1 fn     0->   1 fn      0->   118 st  std/net/tls/record_cipher :: RecordCipher.sealRecord
+   +117 st    +1 fn     0->   1 fn      0->   117 st  std/net/tls/x509/der :: DerReader.header
+   +117 st    +1 fn     0->   1 fn      0->   117 st  std/lang/string/split :: splitByte
+   +116 st    +1 fn     0->   1 fn      0->   116 st  std/net/tls/verifier :: CertificateVerifier.verifyHandshake13
+   +114 st    +1 fn     0->   1 fn      0->   114 st  std/crypto/field25519 :: Fe25519.add
+   +114 st    +1 fn     0->   1 fn      0->   114 st  std/net/tls/tls_engine :: TlsEngine.keyUpdate
+   +113 st    +1 fn     0->   1 fn      0->   113 st  std/net/url/pairs :: parsePairs
+   +111 st    +2 fn     1->   3 fn     13->   124 st  http-server/http1/connection :: connection.{closure}
+   +111 st    +1 fn     0->   1 fn      0->   111 st  http-server/http1/body_desk :: BodyDesk.ask [poll]
+   +111 st    +1 fn     0->   1 fn      0->   111 st  std/prelude/timers :: fireEvery [poll]
+   +110 st    +0 fn     1->   1 fn      2->   112 st  http-server/h2/serve :: serveH2
+   +110 st    +0 fn     1->   1 fn    105->   215 st  http-server/http1/request :: Http1Request.body [poll]
+   +110 st    +1 fn     0->   1 fn      0->   110 st  std/net/fd_socket :: connectUntil [poll]
+   +110 st    +1 fn     0->   1 fn      0->   110 st  std/net/tls/x509/names :: validDnsId
+   +110 st    +1 fn     0->   1 fn      0->   110 st  std/net/fd_addr :: split
+   +109 st    +1 fn     0->   1 fn      0->   109 st  std/crypto/mod384 :: Mod384.add
+   +109 st    +1 fn     0->   1 fn      0->   109 st  std/crypto/field25519 :: Fe25519.swap
+   +108 st    +1 fn     0->   1 fn      0->   108 st  http-server/http1/open_body :: handOut [poll]
+   +108 st    +1 fn     0->   1 fn      0->   108 st  http-server/unsent :: taken [poll]
+   +108 st    +1 fn     0->   1 fn      0->   108 st  std/crypto/field25519 :: Fe25519.reduce
+   +107 st    +2 fn     8->  10 fn    424->   531 st  std/prelude/map :: Map.constructor
+   +107 st    +1 fn     0->   1 fn      0->   107 st  std/net/tls/fd_ops :: readString [poll]
+   +107 st    +1 fn     0->   1 fn      0->   107 st  std/net/tls/x509/name_constraints :: conformsTo
+   +106 st    +0 fn     1->   1 fn     88->   194 st  http-server/http1/request :: Http1Request.constructor
+   +106 st    +1 fn     0->   1 fn      0->   106 st  std/net/pair_sched :: connectedEnds
+   +106 st    +1 fn     0->   1 fn      0->   106 st  std/net/tls/x509/roots :: builtinAnchorsNamed
+   +106 st    +1 fn     0->   1 fn      0->   106 st  std/crypto/aes_ctr :: aesCtrInPlace
+   +105 st    +0 fn     1->   1 fn    218->   323 st  http-server/h2/connection :: H2Connection.constructor
+   +105 st    +1 fn     0->   1 fn      0->   105 st  std/encoding/utf8_run :: scanValid
+   +104 st    +0 fn     1->   1 fn     85->   189 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n9_writeJson
+   +104 st    +1 fn     0->   1 fn      0->   104 st  std/net/tls/fd_conn :: FdTlsConn.fail
+   +104 st    +1 fn     0->   1 fn      0->   104 st  std/task/signal :: AbortSignal.makeReason
+   +102 st    +0 fn     1->   1 fn    208->   310 st  http-server/h2/request :: H2Request.body [poll]
+   +102 st    +1 fn     0->   1 fn      0->   102 st  http-server/body_ask :: pieceOf [poll]
+   +102 st    +1 fn     0->   1 fn      0->   102 st  std/encoding/utf8_run :: validRun
+   +102 st    +1 fn     0->   1 fn      0->   102 st  std/crypto/mod384 :: Mod384.store
+   +101 st    +1 fn     0->   1 fn      0->   101 st  std/time/date_text :: parseDateText
+   +101 st    +1 fn     0->   1 fn      0->   101 st  std/process/stdin_buffer :: readLine
+   +101 st    +1 fn     0->   1 fn      0->   101 st  std/crypto/ghash :: Ghash.multiply
+   +101 st    +1 fn     0->   1 fn      0->   101 st  std/net/tls/suites12 :: afterHandshake12
+   +101 st    +1 fn     0->   1 fn      0->   101 st  std/crypto/aes_ctr :: aesKeyWords
+   +101 st    +1 fn     0->   1 fn      0->   101 st  std/net/tls/client_handshake :: checkKeyUpdate
+   +100 st    +0 fn     1->   1 fn    179->   279 st  http-server/read_deadline :: ReadDeadline.slow [poll]
+   +100 st    +0 fn     1->   1 fn     89->   189 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n11_writeJson
+   +100 st    +1 fn     0->   1 fn      0->   100 st  std/net/tls/x509/trust_anchor :: TrustAnchor.fromCertificate
+   +100 st    +1 fn     0->   1 fn      0->   100 st  std/crypto/p384_ecdh :: multiply
+   +100 st    +2 fn     0->   2 fn      0->   100 st  std/lang/map/order :: mapSegmentAt
+   +100 st    +1 fn     0->   1 fn      0->   100 st  std/crypto/x25519_base :: digits
+    +99 st    +1 fn     0->   1 fn      0->    99 st  std/dev/handover_posix :: finish
+    +98 st    +1 fn     0->   1 fn      0->    98 st  std/net/fd_socket :: listenOn [poll]
+    +98 st    +1 fn     0->   1 fn      0->    98 st  std/crypto/sha512 :: Sha512.update
+    +97 st    +1 fn     0->   1 fn      0->    97 st  http-server/http1/response :: Http1Response.queued [poll]
+    +97 st    +1 fn     0->   1 fn      0->    97 st  std/time/date_value :: fromFields
+    +97 st    +1 fn     0->   1 fn      0->    97 st  std/net/tls/x509/names :: dnsNameMatches
+    +97 st    +1 fn     0->   1 fn      0->    97 st  std/net/http/fetch/header_text :: joinedValues
+    +96 st    +1 fn     0->   1 fn      0->    96 st  std/net/tls/fd_ops :: accept [poll]
+    +96 st    +1 fn     0->   1 fn      0->    96 st  http-server/http1/open_body :: writeOpen
+    +96 st    +1 fn     0->   1 fn      0->    96 st  std/net/url/ipv6 :: serialize
+    +96 st    +3 fn     0->   3 fn      0->    96 st  std/lang/hooks/sched_blocking :: run.{closure}
+    +96 st    +1 fn     0->   1 fn      0->    96 st  std/crypto/sha256_hasher :: Sha256.update
+    +95 st    +0 fn     1->   1 fn    477->   572 st  http-server/h2/response :: H2Response.sendStream [poll]
+    +95 st    +1 fn     0->   1 fn      0->    95 st  http-server/websocket/failed :: closeFailedSocket [poll]
+    +94 st    +1 fn     0->   1 fn      0->    94 st  std/crypto/rsa_verify :: positiveInteger
+    +93 st    +1 fn     0->   1 fn      0->    93 st  std/net/fd_write :: drainedWithin [poll]
+    +93 st    +1 fn     0->   1 fn      0->    93 st  std/net/tls/x509/verify_error :: describeError
+    +92 st    +0 fn     1->   1 fn      0->    92 st  glue statics_drop
+    +92 st    +1 fn     0->   1 fn      0->    92 st  std/crypto/chacha20_poly1305 :: chachaOpenRange
+    +92 st    +3 fn     0->   3 fn      0->    92 st  std/sync/hand_off :: HandOff.give
+    +92 st    +1 fn     0->   1 fn      0->    92 st  std/encoding/utf8_valid :: sequenceLength
+    +91 st    +0 fn     1->   1 fn    114->   205 st  std/task/scope :: taskScope [poll]
+    +91 st    +1 fn     0->   1 fn      0->    91 st  std/net/tls/fd_ops :: read [poll]
+    +91 st    +1 fn     0->   1 fn      0->    91 st  std/crypto/field25519 :: Fe25519.orLimbs
+    +90 st    +1 fn     0->   1 fn      0->    90 st  std/crypto/rsa_verify :: encodedMessage
+    +90 st    +2 fn     0->   2 fn      0->    90 st  std/lang/map/place :: mapStep
+    +90 st    +1 fn     0->   1 fn      0->    90 st  std/lang/bytes/range_text :: rangeText
+    +90 st    +1 fn     0->   1 fn      0->    90 st  std/lang/string/split :: splitUnits
+    +89 st    +0 fn     1->   1 fn    203->   292 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n17_readJson
+    +88 st    +1 fn     0->   1 fn      0->    88 st  std/net/fd_accept :: accept [poll]
+    +88 st    +1 fn     0->   1 fn      0->    88 st  std/net/tls/x509/extensions :: generalNames
+    +88 st    +1 fn     0->   1 fn      0->    88 st  std/lang/hooks/inspect :: inspectStr
+    +88 st    +1 fn     0->   1 fn      0->    88 st  std/net/tls/tls_engine :: TlsEngine.constructor
+    +88 st    +1 fn     0->   1 fn      0->    88 st  std/net/tls/record_writer :: RecordWriter.writerForNow
+    +87 st    +0 fn     1->   1 fn    203->   290 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n18_readJson
+    +87 st    +1 fn     0->   1 fn      0->    87 st  http-server/h2/far_writer :: closeDoor
+    +87 st    +1 fn     0->   1 fn      0->    87 st  std/crypto/field25519 :: Fe25519.decode
+    +87 st    +1 fn     0->   1 fn      0->    87 st  std/process/env_posix :: cBytes
+    +87 st    +1 fn     0->   1 fn      0->    87 st  std/crypto/rsa_verify :: element
+    +86 st    +2 fn     4->   6 fn    172->   258 st  std/lang/map/table :: mapRemoveSlot
+    +86 st    +1 fn     0->   1 fn      0->    86 st  std/net/tls/client_handshake12 :: ClientHandshake12.constructor
+    +86 st    +1 fn     0->   1 fn      0->    86 st  std/crypto/field_p256 :: FeP256.decode
+    +86 st    +1 fn     0->   1 fn      0->    86 st  std/sync/epoch/reclaim :: sweep
+    +86 st    +1 fn     0->   1 fn      0->    86 st  std/net/url/ipv6 :: ipv4Pieces
+    +86 st    +1 fn     0->   1 fn      0->    86 st  std/net/tls/server_name :: dnsServerNameOk
+    +85 st    +1 fn     0->   1 fn      0->    85 st  std/lang/string/append :: appendJoined
+    +85 st    +1 fn     0->   1 fn      0->    85 st  http-server/http1/target_form :: authorityStart
+    +85 st    +1 fn     0->   1 fn      0->    85 st  std/crypto/x25519 :: x25519
+    +85 st    +1 fn     0->   1 fn      0->    85 st  std/net/tls/transport_error :: transportError
+    +84 st    +1 fn     0->   1 fn      0->    84 st  http-server/h2/far_writer :: H2BodySink.room [poll]
+    +84 st    +1 fn     0->   1 fn      0->    84 st  http-server/accept :: acceptOn
+    +84 st    +1 fn     0->   1 fn      0->    84 st  std/net/tcp_sched :: tcpListen [poll]
+    +84 st    +1 fn     0->   1 fn      0->    84 st  std/crypto/p256 :: baseMultiply
+    +84 st    +1 fn     0->   1 fn      0->    84 st  std/crypto/mod384 :: Mod384.constructor
+    +83 st    +0 fn     1->   1 fn    153->   236 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n8_readJson
+    +83 st    +0 fn     1->   1 fn    489->   572 st  std/compress/brotli/commands :: decodeCommands
+    +83 st    +1 fn     0->   1 fn      0->    83 st  std/time/date_text_fields :: DateFields.settleDay
+    +82 st    +1 fn     0->   1 fn      0->    82 st  http-server/h2/far_reader :: readFor
+    +82 st    +1 fn     0->   1 fn      0->    82 st  std/crypto/chacha20_poly1305 :: ChaCha20Poly1305.constructor
+    +82 st    +1 fn     0->   1 fn      0->    82 st  std/net/http/fetch/headers :: Headers.appendEntry
+    +82 st    +1 fn     0->   1 fn      0->    82 st  std/net/tls/plain_record :: plain
+    +81 st    +1 fn     0->   1 fn      0->    81 st  std/net/fd_pool :: parked
+    +81 st    +1 fn     0->   1 fn      0->    81 st  http-server/standard :: servePlain.{closure}
+    +81 st    +1 fn     0->   1 fn      0->    81 st  std/net/tls/client_handshake :: ClientHandshake.certificate
+    +81 st    +1 fn     0->   1 fn      0->    81 st  std/net/tls/fd_table :: conns
+    +81 st    +1 fn     0->   1 fn      0->    81 st  std/net/tls/fd_table :: listeners
+    +81 st    +1 fn     0->   1 fn      0->    81 st  std/net/tls/x509/extensions :: keyUsageBits
+    +80 st    +2 fn     4->   6 fn     64->   144 st  std/prelude/map :: Map.slotOf
+    +80 st    +1 fn     0->   1 fn      0->    80 st  std/net/tls/transcript_hash :: TranscriptHash.of
+    +80 st    +1 fn     0->   1 fn      0->    80 st  std/net/tls/x509/algorithms :: signatureAlgorithm
+    +80 st    +1 fn     0->   1 fn      0->    80 st  std/lang/hooks/inspect_cycles :: inspectLeave
+    +80 st    +1 fn     0->   1 fn      0->    80 st  std/crypto/mont :: Mont.load
+    +79 st    +0 fn     1->   1 fn    129->   208 st  http-server/http1/request :: Http1Request.read [poll]
+    +79 st    +0 fn     1->   1 fn    205->   284 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n3_readJson
+    +79 st    +1 fn     0->   1 fn      0->    79 st  std/net/tls/record_writer :: RecordWriter.seal
+    +78 st    +0 fn     1->   1 fn    211->   289 st  http-server/upgrade :: upgradeConnection
+    +78 st    +1 fn     0->   1 fn      0->    78 st  std/crypto/chacha20_rows :: rowsBlock
+    +78 st    +1 fn     0->   1 fn      0->    78 st  std/crypto/aes_gcm :: gcmOpenRange
+    +78 st    +1 fn     0->   1 fn      0->    78 st  std/lang/string/byte_slice :: longPiece
+    +78 st    +1 fn     0->   1 fn      0->    78 st  std/net/tls/record_cipher :: RecordCipher.seal
+    +78 st    +1 fn     0->   1 fn      0->    78 st  std/lang/string/byte_slice :: inlinedWide
+    +78 st    +1 fn     0->   1 fn      0->    78 st  http-server/http1/target_form :: authorityEnd
+    +77 st    +1 fn     0->   1 fn      0->    77 st  std/crypto/poly1305 :: Poly1305.finishInto
+    +77 st    +2 fn     0->   2 fn      0->    77 st  http-server/h2/far_writer :: answerBell.{closure}
+    +76 st    +0 fn     1->   1 fn    316->   392 st  http-server/http1/stream_body :: writeStreamBody [poll]
+    +76 st    +1 fn     0->   1 fn      0->    76 st  std/net/tcp_sched :: tlsReadableWithin [poll]
+    +76 st    +1 fn     0->   1 fn      0->    76 st  http-server/accept :: acceptEach
+    +76 st    +1 fn     0->   1 fn      0->    76 st  http-server/http1/body_desk :: BodyDesk.close
+    +76 st    +1 fn     0->   1 fn      0->    76 st  std/encoding/json/node_syntax :: NodeSyntax.string
+    +76 st   +11 fn     0->  11 fn      0->    76 st  glue tracein
+    +75 st    +0 fn     1->   1 fn     85->   160 st  http-server/received :: Received.url
+    +75 st    +0 fn     1->   1 fn    134->   209 st  http-server/fields :: checkField
+    +75 st    +0 fn     1->   1 fn    196->   271 st  std/compress/inflate/blocks :: Blocks.dynamic
+    +75 st    +1 fn     0->   1 fn      0->    75 st  std/net/tls/record_reader :: RecordReader.readMore [poll]
+    +75 st    +1 fn     0->   1 fn      0->    75 st  std/net/tls/x509/path :: PathBuilder.checkConstraints
+    +75 st    +1 fn     0->   1 fn      0->    75 st  std/lang/hooks/json_fault :: taken
+    +75 st    +1 fn     0->   1 fn      0->    75 st  http-server/body_ask :: faultOf
+    +75 st    +1 fn     0->   1 fn      0->    75 st  http-server/http1/out :: Out.checkValue
+    +75 st    +1 fn     0->   1 fn      0->    75 st  std/net/tls/record_cipher :: RecordCipher.open
+    +74 st    +3 fn     7->  10 fn     89->   163 st  std/lang/map/slots :: sharedValue
+    +74 st    +1 fn     0->   1 fn      0->    74 st  std/prelude/timers :: fireOnce [poll]
+    +74 st    +1 fn     0->   1 fn      0->    74 st  std/net/websocket/keep_alive :: ticks [poll]
+    +74 st    +1 fn     0->   1 fn      0->    74 st  std/net/tls/x509/path :: PathBuilder.constructor
+    +73 st    +1 fn     0->   1 fn      0->    73 st  http-server/accept :: acceptAll
+    +73 st    +1 fn     0->   1 fn      0->    73 st  std/crypto/hmac_key :: HmacKey.constructor
+    +73 st    +1 fn     0->   1 fn      0->    73 st  std/crypto/aes_gcm :: AesGcm.tag
+    +73 st    +1 fn     0->   1 fn      0->    73 st  std/crypto/p384_ecdh :: p384Ecdh
+    +72 st    +1 fn     0->   1 fn      0->    72 st  std/lang/string/split :: split
+    +71 st    +1 fn     0->   1 fn      0->    71 st  std/net/fd_write :: writeRange [poll]
+    +71 st    +1 fn     0->   1 fn      0->    71 st  std/net/tcp_sched :: tcpReadableUntil [poll]
+    +71 st    +1 fn     0->   1 fn      0->    71 st  http-server/accept :: ownListener [poll]
+    +71 st    +1 fn     0->   1 fn      0->    71 st  std/net/tls/key_schedule12 :: prf12
+    +71 st    +1 fn     0->   1 fn      0->    71 st  std/lang/string/owned :: ownedText
+    +71 st    +3 fn     0->   3 fn      0->    71 st  std/lang/map/spread :: mapLook
+    +71 st    +1 fn     0->   1 fn      0->    71 st  std/crypto/scalar_p256 :: halveLimbs
+    +70 st    +3 fn     2->   5 fn     24->    94 st  std/prelude/array :: T[].indexOf
+    +70 st    +1 fn     0->   1 fn      0->    70 st  std/net/fd_io :: read [poll]
+    +70 st    +1 fn     0->   1 fn      0->    70 st  std/crypto/ghash :: Ghash.update
+    +70 st    +1 fn     0->   1 fn      0->    70 st  std/lang/string/unit_count :: countUnits
+    +70 st    +1 fn     0->   1 fn      0->    70 st  std/crypto/scalar_p256 :: ScalarP256.store
+    +70 st    +1 fn     0->   1 fn      0->    70 st  std/crypto/chacha20_rows :: rowsXor
+    +70 st    +1 fn     0->   1 fn      0->    70 st  std/crypto/p256 :: p256Ecdh
+    +70 st    +1 fn     0->   1 fn      0->    70 st  std/lang/bytes/range_text :: shortAscii
+    +70 st    +1 fn     0->   1 fn      0->    70 st  std/lang/typed_array/core :: bufferLength
+    +69 st    +1 fn     0->   1 fn      0->    69 st  http-server/accept :: listenOwn [poll]
+    +69 st    +1 fn     0->   1 fn      0->    69 st  std/net/tls/record_cipher :: RecordCipher.openAt
+    +69 st    +1 fn     0->   1 fn      0->    69 st  std/crypto/mont_rows_raw :: squareWhole
+    +69 st    +1 fn     0->   1 fn      0->    69 st  std/lang/number/integer :: pushLongNegative
+    +68 st    +0 fn     1->   1 fn     26->    94 st  http-server/http1/head_parser :: HeadParser.transferCodings
+    +68 st    +1 fn     0->   1 fn      0->    68 st  std/encoding/json/fail :: jsonError
+    +68 st    +1 fn     0->   1 fn      0->    68 st  std/net/tls/fd_ops :: alpn [poll]
+    +68 st    +1 fn     0->   1 fn      0->    68 st  http-server/h2/door :: FarDoor.constructor
+    +68 st    +1 fn     0->   1 fn      0->    68 st  http-server/http1/target_form :: hasPort
+    +68 st    +3 fn     0->   3 fn      0->    68 st  glue cyclefields
+    +67 st    +0 fn     1->   1 fn    251->   318 st  <generated>/std/encoding/json/generated/1 :: __gen_r1_n5_readJson
+    +67 st    +1 fn     0->   1 fn      0->    67 st  std/net/fd_io :: tryReadInto
+    +67 st    +1 fn     0->   1 fn      0->    67 st  http-server/http1/write_head :: setHeader
+    +67 st    +1 fn     0->   1 fn      0->    67 st  std/net/url/search_params :: URLSearchParams.withQuery
+    +66 st    +1 fn     1->   2 fn     36->   102 st  std/prelude/bytes :: u8[].set
+    +66 st    +1 fn     0->   1 fn      0->    66 st  std/crypto/x25519_base :: pick
+    +66 st    +1 fn     0->   1 fn      0->    66 st  std/prelude/array :: T[].find
+    +66 st    +1 fn     0->   1 fn      0->    66 st  std/encoding/utf8_valid :: maximalSequence
+    +66 st    +1 fn     0->   1 fn      0->    66 st  std/lang/dom_exception :: legacyCode
+    +66 st   +22 fn     0->  22 fn      0->    66 st  std/sync/epoch/reclaim :: Held.constructor
+    +65 st    +1 fn     0->   1 fn      0->    65 st  std/net/tls/record_writer :: RecordWriter.send [poll]
+    +65 st    +1 fn     0->   1 fn      0->    65 st  std/net/tcp_stream :: TcpStream.readInto [poll]
+    +65 st    +1 fn     0->   1 fn      0->    65 st  http-server/http1/open_body :: endOpen
+    +65 st    +1 fn     0->   1 fn      0->    65 st  std/net/tls/x509/names :: certificateHasIpAddress
+    +65 st    +1 fn     0->   1 fn      0->    65 st  std/crypto/sha512_block :: finalBlocks512
+    +64 st    +0 fn     1->   1 fn     33->    97 st  http-server/http1/head_parser :: HeadParser.number
+    +64 st    +1 fn     0->   1 fn      0->    64 st  std/crypto/poly1305 :: Poly1305.updatePadded
+    +64 st    +1 fn     0->   1 fn      0->    64 st  std/net/tls/record_cipher :: RecordCipher.sealAt
+    +64 st    +1 fn     0->   1 fn      0->    64 st  http-server/body_ask :: answered [poll]
+    +64 st    +1 fn     0->   1 fn      0->    64 st  std/net/tls/x509/path :: PathBuilder.checkSignatures
+    +63 st    +0 fn     1->   1 fn     47->   110 st  std/net/url/url :: parseOrThrow
+    +63 st    +1 fn     0->   1 fn      0->    63 st  http-server/unsent :: restTaken [poll]
+    +63 st    +1 fn     0->   1 fn      0->    63 st  std/crypto/x25519_base :: baseMultiply
+    +63 st    +1 fn     0->   1 fn      0->    63 st  std/net/tls/fd_ops :: drainedWithin [poll]
+    +63 st    +1 fn     0->   1 fn      0->    63 st  std/net/tls/x509/trust_anchor :: TrustAnchor.parse
+    +63 st    +1 fn     0->   1 fn      0->    63 st  std/net/tls/tls_engine :: isKeyUpdate
+    +62 st    +1 fn     0->   1 fn      0->    62 st  std/net/tls/fd_conn :: FdTlsConn.text
+    +62 st    +1 fn     0->   1 fn      0->    62 st  std/crypto/field25519 :: Fe25519.mulSmall
+    +62 st    +1 fn     0->   1 fn      0->    62 st  std/net/tls/verifier :: pathFailure
+    +61 st    +1 fn     0->   1 fn      0->    61 st  std/net/tls/x509/signed :: verifySignature
+    +61 st    +1 fn     0->   1 fn      0->    61 st  std/net/tls/fd_ops :: settle [poll]
+    +61 st    +1 fn     0->   1 fn      0->    61 st  std/net/tls/record_reader :: RecordReader.next [poll]
+    +61 st    +1 fn     0->   1 fn      0->    61 st  std/task/signal :: escaped
+    +61 st    +1 fn     0->   1 fn      0->    61 st  std/lang/string/well_formed :: countLone
+    +60 st    +0 fn     1->   1 fn    280->   340 st  std/compress/brotli/brotli_decoder :: BrotliDecoder.constructor
+    +60 st    +1 fn     0->   1 fn      0->    60 st  std/net/http/fetch/request_body :: receivedChunks [poll]
+    +60 st    +1 fn     0->   1 fn      0->    60 st  std/lang/hooks/heap_check_state :: park
+    +60 st    +1 fn     0->   1 fn      0->    60 st  std/net/tls/x509/path :: PathBuilder.checkCertificate
+    +60 st    +1 fn     0->   1 fn      0->    60 st  std/sync/epoch/reclaim :: makeGarbageIn
+    +60 st    +1 fn     0->   1 fn      0->    60 st  std/net/tls/fd_ops :: writeLaterRange
+    +60 st    +1 fn     0->   1 fn      0->    60 st  std/net/tls/x509/names :: ipInConstraint
+    +60 st    +1 fn     0->   1 fn      0->    60 st  std/net/tls/record_reader :: RecordReader.cut
+    +60 st    +5 fn     0->   5 fn      0->    60 st  std/lang/map/spread :: mapPlaceOf
+    +60 st    +2 fn     0->   2 fn      0->    60 st  std/net/tls/fd_ops :: waitReadable.{closure}
+    +59 st    +0 fn     1->   1 fn    160->   219 st  http-server/h2/validate :: checkRequest
+    +59 st    +1 fn     0->   1 fn      0->    59 st  std/net/tls/fd_ops :: tryReadInto
+    +59 st    +1 fn     0->   1 fn      0->    59 st  http-server/h2/request :: H2Request.asked [poll]
+    +59 st    +1 fn     0->   1 fn      0->    59 st  std/net/tls/record_cipher :: RecordCipher.next

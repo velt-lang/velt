@@ -222,6 +222,24 @@ pub(super) fn lower_program_kept<'h>(
         }
         cx.build_fn_tables();
         lower_profile::end_pass(pass, pass_start.elapsed());
+        if pass == 0 && std::env::var_os("VELT_X_DEFS").is_some() {
+            use velt_sema::hir::TyKind;
+            let hir = cx.hir;
+            let defs = super::record::table(|o| hir.all_defs(o).to_vec());
+            for def in defs.iter() {
+                let velt_sema::hir::Def::Fn(f) = def else { continue };
+                if !velt_common::std_modules::is_std(&f.name) { continue; }
+                let ty = |t: velt_sema::hir::TyId, r: bool| match cx.raw_kind(t) {
+                    TyKind::Ptr(..) | TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str => "",
+                    TyKind::Unit | TyKind::Never if r => "",
+                    TyKind::FnPtr { .. } | TyKind::Closure(_) => "F", TyKind::Dyn(..) => "D", TyKind::Array(_) => "A", TyKind::Option(..) => "O", TyKind::Tuple(_) => "T",
+                    TyKind::Adt(..) if cx.is_class(t) => "C", TyKind::Adt(..) => "S", _ => "X" };
+                let mut sig: Vec<&str> = f.params.iter().map(|p| ty(p.ty, false)).collect(); sig.push(ty(f.ret, true));
+                let throws = cx.fn_throws(f, &[]).is_some();
+                let path = f.name.rsplit_once("::").map_or("", |x| x.0);
+                eprintln!("XDEF {} gen={} async={} method={} throws={throws} sig={} entry={}", crate::mangle::mangle(&f.name), f.generics, f.is_async, f.self_ty.is_some() || f.name.rsplit("::").next().is_some_and(|n| n.contains('.')), sig.concat(), velt_common::std_hooks::prebuilt::entry_module(path));
+            }
+        }
         cx.shapes_close();
         if !cx.shaped_found(&shaped) {
             // Nothing the pass found of the types it started from is the program's.

@@ -101,11 +101,12 @@ pub(super) fn end_pass(n: usize, d: Duration) {
         p.fns.len()
     );
     p.fns.sort_by_key(|f| std::cmp::Reverse(f.1));
-    for (sym, own, b, s) in p.fns.iter().take(25) {
+    let most = std::env::var("VELT_X_ALL").ok().and_then(|v| v.parse().ok()).unwrap_or(25);
+    for (sym, own, b, s) in p.fns.iter().take(most) {
         // Instance symbols spell their type arguments out, some in tens of kilobytes.
         let sym: String = sym.chars().take(160).collect();
         out.push_str(&format!(
-            "velt-lower:   {:>10.1} ms {b:>7} blocks {s:>8} stmts  {sym}\n",
+            "velt-lower:   {:>10.4} ms {b:>7} blocks {s:>8} stmts  {sym}\n",
             own.as_secs_f64() * 1e3
         ));
     }
