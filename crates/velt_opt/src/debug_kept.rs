@@ -17,8 +17,7 @@ pub struct DebugKept {
 }
 
 /// The debug pipeline ([`OptLevel::None`]) over `program`, keeping what
-/// [`optimize_debug_delta`] needs. What it knows of the parameters from the calls is rounded, so
-/// that few edits change it (`numrep::params::merge_rounded`).
+/// [`optimize_debug_delta`] needs.
 pub fn optimize_debug_kept(program: &mut vir::Program, t: &mut PassTimings) -> DebugKept {
     let helpers = debug_inlined(&program.funcs);
     let helper_bodies = (helpers.iter().enumerate())

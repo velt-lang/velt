@@ -386,8 +386,7 @@ fn a_build_that_keeps_its_check_is_the_same_program() {
         let build = |keep: bool| {
             let mut sess = Session::new();
             sess.keep_check = keep;
-            // The optimizer rounds what the calls tell of a parameter then, in both.
-            sess.keep_lowering = true;
+            sess.keep_lowering = keep;
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
             let opts = BuildOptions {
                 input: lang.join(format!("{name}.velt")),
