@@ -28,6 +28,7 @@ mod array_rest;
 mod arrow_defaults;
 mod arrow_result_core;
 mod asserted_rmw;
+mod assertion_fits;
 mod assertion_overlaps;
 mod assertion_shares;
 mod assign;
