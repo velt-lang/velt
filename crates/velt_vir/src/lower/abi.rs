@@ -770,35 +770,3 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
     }
 }
-
-impl LInfo {
-    pub(super) fn new(
-        vir: Option<crate::vir::Local>,
-        ty: TyId,
-        indirect: bool,
-        droppable: bool,
-        state: LState,
-    ) -> Self {
-        LInfo {
-            vir,
-            ty,
-            indirect,
-            droppable,
-            flag: None,
-            state,
-            moved_fields: vec![],
-            zero_parts: false,
-            assigned: false,
-            cell: false,
-            in_cell: false,
-            gen: None,
-            gen_object: None,
-            fixed: false,
-            weak: None,
-            cursor: None,
-            fate: super::flags::GOES,
-            held: false,
-            some: None,
-        }
-    }
-}

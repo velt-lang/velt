@@ -52,7 +52,7 @@ pub(super) struct FieldWrites {
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
     /// The direct subclasses of each class.
-    subclasses: rustc_hash::FxHashMap<DefId, Vec<DefId>>,
+    pub(super) subclasses: rustc_hash::FxHashMap<DefId, Vec<DefId>>,
 }
 
 /// A direct callee with the type arguments of a call (`Cx::callee_id`).
@@ -348,72 +348,6 @@ impl<'h> Cx<'h> {
     /// arguments stand for its parameters.
     pub(in crate::lower) fn drops_dispose(&mut self, t: TyId) -> bool {
         super::record::answer("drops_dispose", t, || self.find_drops_dispose(t))
-    }
-
-    fn find_drops_dispose(&mut self, t: TyId) -> bool {
-        if let Some(&d) = self.dispose_types.get(&t) {
-            return d;
-        }
-        // A type shared by several instances answers for all of them, through its representative.
-        let rep = self.ph_rep(t);
-        let d = self.mentions_ph(rep) || self.drops_dispose_in(rep, false, &mut Vec::new());
-        self.dispose_types.insert(t, d);
-        d
-    }
-
-    fn drops_dispose_in(&mut self, t: TyId, in_adt: bool, seen: &mut Vec<TyId>) -> bool {
-        if seen.contains(&t) {
-            return false;
-        }
-        seen.push(t);
-        match self.raw_kind(t).clone() {
-            TyKind::Param(_) => !in_adt,
-            TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) => {
-                self.drops_dispose_in(x, in_adt, seen)
-            }
-            TyKind::Map(a, b) | TyKind::Result(a, b) => {
-                self.drops_dispose_in(a, in_adt, seen) || self.drops_dispose_in(b, in_adt, seen)
-            }
-            TyKind::Tuple(xs) => xs.iter().any(|&x| self.drops_dispose_in(x, in_adt, seen)),
-            TyKind::Adt(d, args) => {
-                args.iter().any(|&x| self.drops_dispose_in(x, in_adt, seen))
-                    || self.def_drops_dispose(d, seen)
-            }
-            TyKind::Dyn(..)
-            | TyKind::FnPtr { .. }
-            | TyKind::Closure(_)
-            | TyKind::Promise(..)
-            | TyKind::Op(..) => true,
-            _ => false,
-        }
-    }
-
-    /// [`drops_dispose_in`](Self::drops_dispose_in) for what definition `d` holds.
-    fn def_drops_dispose(&mut self, d: DefId, seen: &mut Vec<TyId>) -> bool {
-        if self.no_cause(d) {
-            return false;
-        }
-        let hir = self.hir;
-        match hir.def(d) {
-            hir::Def::Adt(a) => {
-                let subclasses = self
-                    .field_writes
-                    .clone()
-                    .and_then(|w| w.subclasses.get(&d).cloned());
-                a.dispose.is_some()
-                    || a.fields
-                        .iter()
-                        .any(|f| self.drops_dispose_in(f.ty, true, seen))
-                    || subclasses
-                        .iter()
-                        .flatten()
-                        .any(|&c| self.def_drops_dispose(c, seen))
-            }
-            hir::Def::Enum(e) => (e.variants.iter())
-                .flat_map(|v| v.payload.iter())
-                .any(|&p| self.drops_dispose_in(p, true, seen)),
-            _ => true,
-        }
     }
 
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
