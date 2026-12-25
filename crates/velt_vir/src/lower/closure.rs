@@ -30,6 +30,7 @@ pub(super) const ENV_HEADER: u32 = 3;
 pub(super) mod fn_wrappers;
 mod kept_copy;
 mod rest_unwrap;
+pub(super) mod way_back;
 
 impl super::Cx<'_> {
     /// Heap env unless the closure borrows a variable without owning any capture.
@@ -685,15 +686,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let env = lw.new_local(Ty::Ptr, Some("env".into()));
         let ea = lw.cx.env_agg(def, targs);
         let src = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
-        // In a program with calls of a function in `shared(...)`, which copy its environment: an
-        // environment reached twice in one copy is copied once, and one that holds itself (through
-        // an array of functions, say) ends (std's transfer map).
-        let found = lw
-            .cx
-            .boxing
-            .shared_fns
-            .get()
-            .then(|| lw.return_env_copy(Operand::Copy(Place::local(env))));
+        // An environment reached twice in one copy is copied once, and one that holds itself
+        // ends (std's transfer map): an arrow in a class field captures the object whose field
+        // it is.
+        let way = lw.env_way_back(def);
+        let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way);
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
             lw.record_copy(found, Operand::Copy(Place::local(env)), new.clone());
@@ -716,6 +713,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(&(_, _, ty)) = uncopyable {
             lw.panic_cannot_copy("a function value that captured a", ty);
         }
+        lw.watch_copied(def, targs, env, &caps);
         for (field, mode, ty) in caps {
             if mode == PassMode::Owned {
                 lw.clone_into(
@@ -725,9 +723,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 );
             }
         }
-        // A copy of the closure still shares the captured variables' cells.
-        for (field, _) in lw.cell_captures(def) {
-            lw.retain_cell(Operand::Copy(proj(&dst, Proj::Field(field))));
+        // A copy of the closure still shares the captured variables' cells; one for another task
+        // has its own, also where it is part of an object that is copied.
+        for (field, ty) in lw.cell_captures(def) {
+            let slot = proj(&dst, Proj::Field(field));
+            lw.retain_cell(Operand::Copy(slot.clone()));
+            lw.own_cell_in_transfer(slot, ty);
         }
         lw.clone_weak_captures(&dst, def);
         lw.terminate(Terminator::Return(new));
