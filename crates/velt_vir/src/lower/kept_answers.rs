@@ -61,6 +61,7 @@
 //! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
 //!   compares with the declarations.
 //! - `generated_canon`: `hir::Program::generated`, which warm sema keeps equal.
+//! - `literal_returns`: never asked in a dev build (apart_returns.rs).
 //! - `glue_slots`: a dev build keeps every table entry (`GlueSlots::keep_all`).
 //! - `lay` but the three above: layouts per type and class hierarchy (`value`, `views`,
 //!   `objs`, `boxes`, `headers`, `extended`, `class_ids`, `class_displays`, `empty_display`,
