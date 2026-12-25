@@ -122,6 +122,7 @@ use reports::{report_atomics, report_generators, report_mutated};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
+pub(crate) use memo::WholeProgram;
 pub(crate) use record::record_changed_captures;
 pub(crate) use spawned::check_spawned_changes;
 pub(crate) use worker_roots::app_props;
@@ -166,6 +167,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
 /// [`infer_local_async`] over the std code the program has.
 fn infer_local_async_walked(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
+    cx.local_async = WholeProgram::default();
     cx.crossing_callbacks.clear();
     cx.value_installs.clear();
     cx.in_shared.clear();

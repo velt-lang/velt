@@ -120,16 +120,14 @@ pub(super) fn check_late_writes(
     codes.extend(slots.filter(|&d| app_slot(cx, d)).map(Code::Slot));
     let mut found: FxHashMap<DefId, Vec<(Site, Option<Why>)>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
-    let converted = Rc::default();
     let mut ask = asking(lits);
-    (ask.converted, ask.fed) = (Rc::clone(&converted), fed.clone());
+    ask.fed = fed.clone();
     for code in codes {
         let Some(f) = body(cx, code) else { continue };
         let mut memo = Memo {
             lits: lits.clone(),
             held: true,
             every: true,
-            converted: Rc::clone(&converted),
             fed: fed.clone(),
             ..Memo::default()
         };
@@ -610,10 +608,39 @@ impl Before {
         let entry = Code::Fn(self.entry?);
         let mut last = None;
         for s in spans {
+            if self.of_another(cx, *s, spans) {
+                continue;
+            }
             let cuts = self.climb(cx, std::slice::from_ref(s))?;
             last = last.max(Some(*cuts.get(&entry)?));
         }
         last
+    }
+
+    /// Is the install at `s` a package's own, made only while another of `spans` is (what `serve`
+    /// installs around the handler the program gives it)?
+    fn of_another(&self, cx: &mut Ctx, s: Span, spans: &[Span]) -> bool {
+        let others = spans.iter().filter(|&&i| i != s);
+        let within =
+            |x: Span| (others.clone()).any(|i| i.file == x.file && i.lo <= x.lo && x.hi <= i.hi);
+        let mut work: Vec<Code> = installs(cx, &[s]).into_iter().map(|i| i.0).collect();
+        if work.is_empty() {
+            return false;
+        }
+        let mut seen: FxHashSet<Code> = FxHashSet::default();
+        while let Some(code) = work.pop() {
+            if !seen.insert(code) {
+                continue;
+            }
+            let Code::Fn(d) = code else { return false };
+            if app_fn(cx, d) || self.unknown(cx, d).is_some() {
+                return false;
+            }
+            // One of the package's that nothing uses isn't run.
+            let uses = self.uses.of(code).iter().filter(|u| !within(u.span));
+            work.extend(uses.map(|u| u.from));
+        }
+        true
     }
 
     fn climb(&self, cx: &mut Ctx, spans: &[Span]) -> Option<FxHashMap<Code, u32>> {

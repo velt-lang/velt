@@ -369,39 +369,8 @@ fn add_subclasses(
 
 /// Every class that extends `d`, directly or not.
 pub(super) fn subclasses(cx: &Ctx, d: crate::hir::DefId) -> Vec<crate::hir::DefId> {
-    if cx.units_stage == crate::units::Stage::App {
-        // From std's summary and the app's definitions ([`subclass_map`]).
-        let mut out = cx.unit_sums.subclasses.get(&d).cloned().unwrap_or_default();
-        out.retain(|&s| crate::body::lazy_std::exists(cx, s));
-        let mut app = FxHashMap::default();
-        add_subclasses(cx, &mut app, cx.unit_base as usize);
-        out.extend(app.remove(&d).unwrap_or_default());
-        return out;
-    }
-    let base_of = |i: usize| match &cx.info[i] {
-        DefInfo::Adt(a) => a.base.and_then(|b| match cx.ty.kind(b) {
-            TyKind::Adt(bd, _) => Some(*bd),
-            _ => None,
-        }),
-        _ => None,
-    };
-    let mut out = vec![];
-    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
-        let mut b = base_of(i);
-        let mut hops = 0;
-        while let Some(bd) = b {
-            if bd == d {
-                out.push(crate::hir::DefId(i as u32));
-                break;
-            }
-            hops += 1;
-            if hops > 64 {
-                break;
-            }
-            b = base_of(bd.0 as usize);
-        }
-    }
-    out
+    let below = cx.local_async.below(cx);
+    below.get(&d).cloned().unwrap_or_default()
 }
 
 /// Does `t` mention a generic parameter?

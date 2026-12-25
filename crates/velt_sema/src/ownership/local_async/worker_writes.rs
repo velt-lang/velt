@@ -116,9 +116,8 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         .collect();
     let keyed = super::keyed::keyed_fields(cx, &lits, &code);
     let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
-    let converted = std::rc::Rc::default();
     let mut ask = asking(&lits);
-    (ask.converted, ask.fed) = (std::rc::Rc::clone(&converted), fed.clone());
+    ask.fed = fed.clone();
     let fns = isolate.fns.iter().map(|&d| (d, false));
     for (d, fields) in fns.chain(isolate.classes.iter().map(|&c| (c, true))) {
         // Only the app's code names the app's variables; a library's may change one it is
@@ -136,7 +135,6 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         let mut memo = Memo {
             lits: lits.clone(),
             held: true,
-            converted: std::rc::Rc::clone(&converted),
             fed: fed.clone(),
             ..Memo::default()
         };

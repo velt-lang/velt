@@ -20,7 +20,7 @@ use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, TyId, TyKind};
 
 use super::changes::Memo;
-use super::holds::{captured, dynamic};
+use super::holds::captured;
 use super::reach::{held_types, is_part, plain};
 use super::types;
 use super::values;
@@ -56,8 +56,7 @@ fn has_dynamic(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> bool {
 /// gets out of one again: a value of another type stays behind the `any`, where every use of it
 /// is one of the dynamic value.
 fn dynamic_data(cx: &mut Ctx, out: bool, memo: &mut Memo) -> Vec<TyId> {
-    let known = memo.converted.clone();
-    let known = known.get_or_init(|| dynamic(cx));
+    let known = cx.local_async.dynamic(cx);
     if !out {
         return known.converted.clone();
     }

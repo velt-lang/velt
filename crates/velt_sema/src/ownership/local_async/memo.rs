@@ -1,8 +1,14 @@
 //! What the walks that look for a change ([`super::changes`]) remember.
 
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId};
+
+use super::holds::Dynamic;
 
 /// What the walks of one callback remember: whether a function changes its parameter (given
 /// whether the argument may be the captured value itself), and whether one returns new values.
@@ -29,8 +35,6 @@ pub(super) struct Memo {
     /// The types of the values one of a type holds that can change (passed.rs `data`, also by its
     /// `out`); `None`: any.
     pub data: FxHashMap<(TyId, bool), Option<std::rc::Rc<Vec<TyId>>>>,
-    /// `super::holds::dynamic`, found once per check.
-    pub converted: std::rc::Rc<std::cell::OnceCell<super::holds::Dynamic>>,
     /// Roots of the outermost body whose reads carry no use mode: module-level variables read
     /// as locals (`super::worker_roots`). A call given one is judged by what its callee does to
     /// that parameter, as mutation inference gave no mode at the call.
@@ -48,4 +52,41 @@ pub(super) struct Memo {
     pub closures: u8,
     /// Every change of a root is wanted, not only the first (`super::worker_late`).
     pub every: bool,
+}
+
+/// The classes below each class, by it ([`super::types::subclass_map`]).
+type Below = FxHashMap<DefId, Vec<DefId>>;
+
+/// What the passes of [`super`] found of the whole program, once for all of one pass.
+#[derive(Clone, Default)]
+pub(crate) struct WholeProgram {
+    /// With how many definitions there were.
+    below: RefCell<Option<(usize, Rc<Below>)>>,
+    dynamic: OnceCell<Rc<Dynamic>>,
+}
+
+impl WholeProgram {
+    pub(super) fn below(&self, cx: &Ctx) -> Rc<Below> {
+        let mut known = self.below.borrow_mut();
+        match &*known {
+            Some((n, below)) if *n == cx.info.len() => below.clone(),
+            _ => {
+                let below = Rc::new(super::types::subclass_map(cx));
+                *known = Some((cx.info.len(), below.clone()));
+                below
+            }
+        }
+    }
+
+    /// What the program converts to dynamic values and back ([`super::holds::dynamic`]).
+    pub(super) fn dynamic(&self, cx: &Ctx) -> Rc<Dynamic> {
+        self.dynamic
+            .get_or_init(|| Rc::new(super::holds::dynamic(cx)))
+            .clone()
+    }
+
+    /// The same, found with something else.
+    pub(super) fn found(&self, d: Dynamic) {
+        let _ = self.dynamic.set(Rc::new(d));
+    }
 }

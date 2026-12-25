@@ -51,7 +51,7 @@ pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
 pub(crate) use local_async::{
     app_props, check_crossing_changes, check_spawned_changes, infer_local_async,
-    record_changed_captures, subclasses_from, Crossing, ValueInstall,
+    record_changed_captures, subclasses_from, Crossing, ValueInstall, WholeProgram,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{check_locked, WeakCrossings};
