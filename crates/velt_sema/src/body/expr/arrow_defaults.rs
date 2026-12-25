@@ -579,7 +579,7 @@ impl FnCx<'_, '_> {
         open: &mut OpenSlots,
     ) {
         let core = match strip_parens(arg).kind {
-            ast::ExprKind::Arrow { .. } => self.arrow_type(pty),
+            ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_) => self.arrow_type(pty),
             _ => self.cx.ty.core(pty).unwrap_or(pty),
         };
         match &strip_parens(arg).kind {
@@ -649,6 +649,7 @@ impl FnCx<'_, '_> {
                     self.open_slots(e, ret, known, open);
                 }
             }
+            ast::ExprKind::Function(_) => self.generator_open_slots(arg, core, open),
             ast::ExprKind::Array(xs) => {
                 if let Some(elem) = self.cx.ty.array_elem(core) {
                     for x in xs {
