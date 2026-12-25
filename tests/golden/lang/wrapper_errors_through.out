@@ -18,3 +18,6 @@ held as any 2
 held as any caught RangeError: held
 direct limit
 true 5
+first true
+second true
+2 1,1,2
