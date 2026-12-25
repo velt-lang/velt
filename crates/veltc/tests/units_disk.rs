@@ -657,3 +657,33 @@ console.log("a" in p);
     assert!(ok && loaded, "std's unit was not loaded");
     assert!(!again.is_empty(), "nothing checked again");
 }
+
+/// A check says which it is: no unit is on disk for it, or the one there doesn't load.
+#[test]
+fn a_check_the_unit_does_not_serve_says_why() {
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let hello = "console.log(1);\n";
+    let (ok, said) = check_on_disk(&disk, hello, None);
+    assert!(ok, "{said}");
+    let units = || {
+        (std::fs::read_dir(&disk).unwrap().flatten())
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == "unit"))
+            .expect("a unit")
+    };
+    // The unit is made again after each.
+    std::fs::write(units(), "no unit").unwrap();
+    let (ok, said) = check_on_disk(&disk, hello, None);
+    assert!(ok, "{said}");
+    let why = "std's unit can't serve this check: ";
+    let damaged = format!("{why}std's unit on disk does not load");
+    assert!(said.contains(&damaged), "{said}");
+    std::fs::remove_file(units()).unwrap();
+    let (ok, said) = check_on_disk(&disk, hello, None);
+    assert!(ok, "{said}");
+    let none = format!("{why}std's unit for this check is not on disk");
+    assert!(said.contains(&none), "{said}");
+    let (ok, said) = check_on_disk(&disk, hello, None);
+    assert!(ok && !said.contains(why), "{said}");
+}
