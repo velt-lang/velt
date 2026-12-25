@@ -32,6 +32,7 @@ const PATHS: &[&str] = &[
     // `velt`, which fetches and publishes the packages of the TESTS.
     "crates/veltc/tests/velt_cli/",
     "crates/veltc/tests/c_struct_shapes/",
+    "crates/veltc/tests/step_output/",
     "crates/veltc/tests/c_source_platforms/",
     "crates/velt_toolchain/src/zig.rs",
     // Its checksums, and the script that downloads it for CI.
