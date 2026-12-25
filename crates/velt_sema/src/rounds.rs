@@ -256,6 +256,11 @@ fn run_from<'m>(
             (cx, entry) = new_cx("round: strict catches", held, &seeds, false, &views);
             continue 'check;
         }
+        // Errors that are the same in every round: reported from this one.
+        if !recovered && first.is_none() && before_kept.is_none() && cx.only_settled_errors() {
+            let refused = script_locals::refused(&cx, cx.root);
+            return Err(Box::new(((None, cx.diags), refused)));
+        }
         // What these passes and the rounds reported, as after the first check.
         let doubted = "round: doubted throws variables";
         // A typed proxy's field reads throwing first: their errors are never a compile error,

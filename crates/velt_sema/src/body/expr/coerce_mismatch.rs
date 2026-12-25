@@ -264,6 +264,9 @@ impl FnCx<'_, '_> {
                 "the two object types look the same but a field's union type was built differently (a generic union instantiated with a union or nullable member is not the written union yet); write the union type the same way in both",
             );
         }
+        if self.cx.settled_mismatch(expected, found.ty) {
+            self.cx.settle(&d);
+        }
         self.cx.error(d);
     }
 

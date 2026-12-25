@@ -692,6 +692,7 @@ impl FnCx<'_, '_> {
                 prop.name
             ));
         }
+        self.cx.settle_member(recv.ty, &d);
         self.cx.error(d);
         self.check_args_loose(args);
         self.error_expr(span)

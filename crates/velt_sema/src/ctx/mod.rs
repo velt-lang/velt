@@ -632,6 +632,8 @@ pub(crate) struct Ctx<'m> {
     /// sharing (`crate::ownership::demote_local_closures`, `body::const_borrow`). Off for the
     /// second check of a program the borrowing version rejects (`crate::check_with`).
     pub held_borrows: bool,
+    /// The errors that no round takes away.
+    pub settled_errors: crate::settled_errors::Settled,
     /// Per module: namespace members visible only inside their namespace (`crate::namespaces`).
     pub ns_private: Vec<crate::namespaces::Private>,
     /// The namespaces of `declare global` blocks and their modules (`crate::namespaces`).
