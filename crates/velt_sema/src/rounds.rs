@@ -281,8 +281,13 @@ fn run_from<'m>(
             continue 'check;
         }
         // With the `catch`es that took a check's error as written given it by the strict rule
-        // alone: first, as each step below gives up errors that a `catch` could take.
-        if body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches) {
+        // alone: first, as each step below gives up errors that a `catch` could take. After them
+        // when none of those `catch`es has to do with an error.
+        let mends = body::expr::catch_as_written::may_mend(&cx);
+        if mends
+            && body::expr::catch_as_written::retry(&cx, &mut assumed.borrow_mut().strict_catches)
+        {
+            // What the checks before gave up stays so: their errors would only be found again.
             (seeds, views) = given_up.clone();
             (view_rounds, rounds, held) = (0, 0, true);
             (first, kept_first) = (None, false);
@@ -543,6 +548,26 @@ fn of_threads(diags: &[Diagnostic]) -> bool {
     };
     let mut errors = diags.iter().filter(|d| d.is_error()).peekable();
     errors.peek().is_some() && errors.all(about)
+}
+
+/// Is a check whose error sets stand still sure to be started over: does it have an error of what
+/// is thrown (`throws::infer_all`), for which a step after the ladder gives something up? What
+/// that step reads, the ladder's other steps don't change: they tell more values apart, and
+/// no less is thrown for it.
+fn starts_over(cx: &Ctx, a: &Assumed) -> bool {
+    let mut strict = a.strict_catches;
+    cx.throws_errors > 0
+        && (body::expr::catch_as_written::retry(cx, &mut strict)
+            || cx.without_proxy_fields().is_some()
+            || cx.without_any_calls().is_some())
+}
+
+/// Notes in `a` what this round found that the next is to begin with, of every step of the ladder
+/// that asks nothing of the rounds before it.
+fn note_late(cx: &mut Ctx, a: &mut Assumed) {
+    crate::freezable::grown(cx, &mut a.frozen);
+    crate::object_copies::record_views::grown(cx, &mut a.record_views);
+    body::literal_unions::grown(cx, &mut a.literal_unions);
 }
 
 /// The seeds to start over with when this check followed errors that are never a compile error (a
