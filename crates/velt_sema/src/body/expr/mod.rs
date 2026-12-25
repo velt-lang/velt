@@ -245,6 +245,7 @@ mod tuple_to_array;
 mod tuple_view_cast;
 pub(crate) use literal_this::{is_arrow, stored_method_error, StoredWhy};
 mod hidden_entry;
+mod json_errors;
 mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
