@@ -127,7 +127,7 @@ async function* streamDocument(
   template: string,
   app: Element,
   manifest: IslandsManifest | null,
-): AsyncGenerator<u8[], IoError | AbortError> {
+): AsyncGenerator<u8[]> {
   const r = new Renderer();
   r.manifest = manifest;
   r.streaming = true;

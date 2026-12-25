@@ -129,7 +129,7 @@ async function firstRead(
 
 // `gen`, whose ending cancels the handler's body first: `gen` may be waiting on that body, and an
 // async generator's `return` waits for its turn, so a quiet body would never hear.
-class CancelsFirst implements AsyncIterable<u8[], IoError>, AsyncIterator<u8[], IoError> {
+class CancelsFirst implements AsyncIterable<u8[]>, AsyncIterator<u8[]> {
   private gen: AsyncGenerator<u8[]>;
   private rest: ReadableStreamDefaultReader<Uint8Array>;
 
@@ -138,7 +138,7 @@ class CancelsFirst implements AsyncIterable<u8[], IoError>, AsyncIterator<u8[], 
     this.rest = rest;
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<u8[], IoError> {
+  [Symbol.asyncIterator](): AsyncIterator<u8[]> {
     return this;
   }
 

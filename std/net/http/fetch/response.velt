@@ -318,7 +318,7 @@ export class Response {
   // give (std/prelude/global/fetch_bytes.velt).
 
   // The body's chunks, for `BodyStream` (std only); reading them uses the body up.
-  private chunks(): AsyncIterator<u8[], IoError | AbortError> {
+  private chunks(): AsyncIterator<u8[]> {
     return responseChunks(this);
   }
 

@@ -52,7 +52,7 @@ function quiet(cancelled: Gate): ReadableStream<Uint8Array> {
 
 /// A source that counts how often it is ended. Its first `next` gives a chunk and its second waits
 /// for the end, then gives one more, which the response can't write any more.
-class CountedSource implements AsyncIterator<u8[], never>, AsyncIterable<u8[], never> {
+class CountedSource implements AsyncIterator<u8[]>, AsyncIterable<u8[]> {
   private made: i64 = 0;
   private ends: Shared<i64>;
   private ended: Gate;
@@ -79,7 +79,7 @@ class CountedSource implements AsyncIterator<u8[], never>, AsyncIterable<u8[], n
     return { done: true };
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<u8[], never> {
+  [Symbol.asyncIterator](): AsyncIterator<u8[]> {
     return this;
   }
 }

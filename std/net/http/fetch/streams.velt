@@ -41,20 +41,17 @@ extend Request {
 
 // A `body` getter's stream: the chunks of `chunks` as `Uint8Array`s (not copied), read only
 // when the stream is read.
-function bodyStream(
-  chunks: AsyncIterator<u8[], IoError | AbortError>,
-  used: bool,
-): ReadableStream<Uint8Array> {
+function bodyStream(chunks: AsyncIterator<u8[]>, used: bool): ReadableStream<Uint8Array> {
   return ReadableStream.body<Uint8Array>(new ByteChunks(chunks), used);
 }
 
 // Leaving early (the stream cancelled, or a `for await` left) ends `chunks` too, also while a
 // `next` waits, so the body's source hears it: a server's `ReadableStream` `cancel` at once, a
 // generator's `finally` at its next `yield`.
-class ByteChunks implements AsyncIterator<Uint8Array, Error> {
-  private chunks: AsyncIterator<u8[], IoError | AbortError>;
+class ByteChunks implements AsyncIterator<Uint8Array> {
+  private chunks: AsyncIterator<u8[]>;
 
-  constructor(chunks: AsyncIterator<u8[], IoError | AbortError>) {
+  constructor(chunks: AsyncIterator<u8[]>) {
     this.chunks = chunks;
   }
 

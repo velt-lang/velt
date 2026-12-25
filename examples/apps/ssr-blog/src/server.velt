@@ -11,10 +11,7 @@ import { renderToStream } from "velt/jsx";
 import { render, route, Route } from "./pages";
 
 // The doctype, then the page as it renders.
-async function* page(
-  r: Route,
-  gate: Channel<i64> | null,
-): AsyncGenerator<u8[], IoError | AbortError> {
+async function* page(r: Route, gate: Channel<i64> | null): AsyncGenerator<u8[]> {
   yield utf8Encode("<!DOCTYPE html>");
   for await (const chunk of renderToStream(render(r, gate))) {
     yield chunk;

@@ -1,0 +1,17 @@
+// The second type argument of a generator's or an iterator's type is TypeScript's: the type of the
+// value a generator returns. What says that it returns nothing is taken, an error is refused, and
+// so is another type, which no type keeps yet.
+class Failed extends Error {}
+
+function* a(): Generator<number, void, unknown> { yield 1; }
+function* b(): Generator<number, undefined> { yield 1; }
+function* c(): Generator<number, any> { yield 1; }
+function* d(): Generator<number, never> { yield 1; }
+function e(xs: Iterable<number, unknown>): number { return [...xs].length; }
+
+function* f(): Generator<number, Failed> { yield 1; }
+function* g(): Generator<number, Failed | RangeError, number> { yield 1; }
+async function* h(): AsyncGenerator<string, Failed> { yield ""; }
+function i(xs: Iterable<number[], Failed>): void {}
+function* j(): Generator<number, string> { yield 1; return "end"; }
+console.log(e(a()), e(b()), e(c()), e(d()));

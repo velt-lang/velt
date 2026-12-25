@@ -12,7 +12,7 @@ import { RequestSource } from "velt/net/http/fetch/source";
 import { iteratorDone } from "velt/lang/iterator/done";
 
 /** A body read from `chunks`. */
-export function streamed(chunks: AsyncIterator<u8[], IoError | AbortError>): BodyParts {
+export function streamed(chunks: AsyncIterator<u8[]>): BodyParts {
   return { kind: 3, text: "", bytes: [], stream: BodyStream.adopt(chunks), implied: 0 };
 }
 
@@ -64,19 +64,16 @@ export async function requestBytes(r: Request): Promise<u8[]> throws IoError | A
  * (docs/internals/design/cycles.md, #3119). Both are read at the first chunk, so a `clone()`
  * before that tees what they read, as when the request held them.
  */
-export function requestChunks(
-  e: Extra,
-  received: RequestSource | null,
-): AsyncIterator<u8[], IoError | AbortError> {
+export function requestChunks(e: Extra, received: RequestSource | null): AsyncIterator<u8[]> {
   return new RequestChunks(e, received);
 }
 
 // `requestChunks`. The body is claimed at the first `next`, or at `return` (a stream cancelled
 // before its first read uses the body up too, as in Node).
-class RequestChunks implements AsyncIterator<u8[], IoError | AbortError> {
+class RequestChunks implements AsyncIterator<u8[]> {
   private e: Extra;
   private received: RequestSource | null;
-  private chunks: AsyncIterator<u8[], IoError | AbortError> | null = null;
+  private chunks: AsyncIterator<u8[]> | null = null;
 
   constructor(e: Extra, received: RequestSource | null) {
     this.e = e;
@@ -86,7 +83,7 @@ class RequestChunks implements AsyncIterator<u8[], IoError | AbortError> {
   // A body another stream drained (read to its end, or cancelled) gives nothing more, as Node's
   // one closed stream; one used any other way (`text()`, a stream still reading) is locked.
   // `used` comes before whether a body is left: a received body that was read has none.
-  private open(): AsyncIterator<u8[], IoError | AbortError> throws IoError {
+  private open(): AsyncIterator<u8[]> throws IoError {
     const made = this.chunks;
     if (made != null) {
       return made;
@@ -114,7 +111,7 @@ class RequestChunks implements AsyncIterator<u8[], IoError | AbortError> {
   }
 
   async return(): Promise<IteratorResult<u8[]>> {
-    let opened: AsyncIterator<u8[], IoError | AbortError> | null = null;
+    let opened: AsyncIterator<u8[]> | null = null;
     try {
       opened = this.open();
     } catch (e) {
@@ -132,7 +129,7 @@ class RequestChunks implements AsyncIterator<u8[], IoError | AbortError> {
 async function* bodyChunks(
   body: BodyParts | null,
   received: RequestSource | null,
-): AsyncIterator<u8[], IoError | AbortError> {
+): AsyncIterator<u8[]> {
   if (body == null) {
     while (received != null) {
       const chunk = await received.read();
@@ -158,9 +155,7 @@ async function* bodyChunks(
 }
 
 /** A received request's body as the connection receives it, chunk by chunk. */
-export async function* receivedChunks(
-  received: RequestSource | null,
-): AsyncIterator<u8[], IoError | AbortError> {
+export async function* receivedChunks(received: RequestSource | null): AsyncIterator<u8[]> {
   if (received == null) {
     return;
   }
