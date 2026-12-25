@@ -145,6 +145,9 @@ pub(super) struct AsyncCx {
     /// tag starts it anew, which lets the states of a loop's awaits share bytes (spill
     /// flow.rs `ends_value`).
     awaited: Vec<Local>,
+    /// In `velt dev`, how many swaps of functions there were when the body began (suspend.rs
+    /// `note_swaps`).
+    swaps: Option<Local>,
 }
 
 impl AsyncCx {
@@ -319,6 +322,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             inputs: vec![],
             ctx: None,
             awaited: vec![],
+            swaps: None,
         });
         self.switch_to(start);
         if f.is_generator {
@@ -336,6 +340,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.actx().inputs.push(c.frame);
         }
         self.declare_drop_flags(f, &scan);
+        self.note_swaps(f, scan.awaits);
         self.lower_body(f);
         self.context_check_suspends(scan.awaits);
         self.emit_dispatch();
