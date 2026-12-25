@@ -166,10 +166,13 @@ pub(crate) fn build_module_cached<M: Module>(
         types: &types,
     };
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
-        let (id, func, _) = defined[i];
+        let (id, func, at) = defined[i];
         let body = bodies.take(i);
         let func = body.as_ref().unwrap_or(func);
-        let outcome = compile_function(target_of(func), &with, id, func, builder_ctx);
+        let outcome = {
+            let extent = kept.and_then(|k| k.extent(at));
+            compile_function(target_of(func), &with, id, extent, func, builder_ctx)
+        };
         if matches!(outcome, Ok(Outcome::NeedsLib(_))) {
             bodies.put_back(i, body);
         }
@@ -198,15 +201,19 @@ pub(crate) fn build_module_cached<M: Module>(
         }
         let start = Instant::now();
         // The code in the module, with what the object says about it.
-        let size;
+        let (size, line);
         let (info, sites, rets, rows) = match outcome {
             Outcome::Compiled(compiled) => {
                 size = compiled.code.bytes.len() as u32;
+                line = compiled.start.line;
                 define_code(module, id, &compiled.code, &func.symbol)?;
                 stats.add(CacheStats::of(&[compiled.hit]));
                 if let (Some(kept), Some(names)) = (kept.filter(|k| k.wants(at)), &names) {
                     let declared = module.declarations();
-                    kept.made(at, crate::kept::out::take(names, declared, func, &compiled));
+                    kept.made(
+                        at,
+                        crate::kept::out::take(names, declared, func, &compiled, kept.extent(at)),
+                    );
                 }
                 let c = *compiled;
                 (c.unwind, c.sites, c.seh_rets, c.lines)
@@ -215,7 +222,15 @@ pub(crate) fn build_module_cached<M: Module>(
                 let Some(giving) = &mut giving else {
                     unreachable!("ICE: kept code without a store");
                 };
-                giving.define(module, id, func, code)?;
+                let extent = kept.and_then(|k| k.extent(at));
+                if !code.is_in_place(extent) {
+                    bail!(
+                        "codegen: the kept code of `{}` is from another line",
+                        func.symbol
+                    );
+                }
+                line = extent.map_or(code.line, |e| e.start.line);
+                giving.define(module, id, func, code, line)?;
                 size = code.bytes.len() as u32;
                 let info = crate::kept::into::unwind(code)?.map(|u| (id, size, u));
                 let sites = code.sites.iter().map(|&(ret_addr, pad)| crate::eh::Site {
@@ -245,7 +260,12 @@ pub(crate) fn build_module_cached<M: Module>(
             None => {}
         }
         if let Some(lines) = rows {
-            let function = Described { id, size, func: at };
+            let function = Described {
+                id,
+                size,
+                func: at,
+                line,
+            };
             described.place(function, &lines, &types)?;
         }
         Ok(())

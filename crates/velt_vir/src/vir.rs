@@ -488,6 +488,17 @@ pub struct StaticData {
     /// a function's code as it was (`fingerprint`, hot reload), and `velt dev` writes the new text
     /// into the running program.
     pub position: bool,
+    /// The place a `position`'s text ends with (`…:<line>:<col>`); `None` when it names none. Code
+    /// kept from an earlier build gets the text for where the place is now.
+    pub place: Option<SrcLoc>,
+}
+
+/// The words of the string object of `text`, a [`StaticData::position`]: the address of its bytes
+/// goes into the first.
+pub fn position_words(text: &str) -> [u8; 24] {
+    let mut object = [0u8; 24];
+    object[8..16].copy_from_slice(&crate::lower::strings::str_w1(text).to_le_bytes());
+    object
 }
 
 #[derive(Clone, Debug)]

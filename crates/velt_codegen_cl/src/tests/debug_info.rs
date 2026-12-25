@@ -413,12 +413,14 @@ fn ranges_size(function: crate::debug_info::FunctionLines) -> usize {
     let program = fib_with_variables();
     let types = Types::new(&program);
     let frame = Some(gimli::X86_64::RBP);
-    let lines = finished(&function, &program.files, &types, frame);
+    let start = function.decl.unwrap();
+    let lines = finished(&function, &program.files, start, &types, frame);
     let mut unit = unit::Unit::of(&program);
     let described = unit::Described {
         id: cranelift_module::FuncId::from_u32(0),
         size: function.size,
         func: FuncId(0),
+        line: start.line,
     };
     unit.place(described, &lines, &types).unwrap();
     let mut sections = Sections::new(EndianVec::new(gimli::LittleEndian));

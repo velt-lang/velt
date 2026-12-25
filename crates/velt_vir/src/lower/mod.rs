@@ -322,7 +322,7 @@ mod str_box;
 mod str_data;
 mod strbuf;
 mod stringify;
-mod strings;
+pub(crate) mod strings;
 mod symbols;
 mod system_views;
 mod tables;

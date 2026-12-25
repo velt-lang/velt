@@ -127,12 +127,27 @@ pub(super) fn abbreviations() -> Vec<u8> {
 /// A file number takes this many bytes, whatever it is, so that it can be written in place.
 pub(super) const FILE_BYTES: usize = 3;
 
+/// A line number, and a step between two, take this many.
+pub(super) const LINE_BYTES: usize = 4;
+pub(super) const STEP_BYTES: usize = 4;
+
 /// The bytes that `hole` takes.
 pub(super) fn width(hole: &Hole) -> usize {
     match hole {
         Hole::Address(_) => 8,
         Hole::File(_) => FILE_BYTES,
         Hole::Own(_) | Hole::Type(_) | Hole::Ranges(_) => 4,
+        Hole::Line(_) => LINE_BYTES,
+        Hole::Down(_) | Hole::Up(_) => STEP_BYTES,
+    }
+}
+
+/// Write `v` as LEB128 over all of `to`, whatever its size.
+pub(super) fn fill_leb(to: &mut [u8], v: i64) {
+    let last = to.len() - 1;
+    for (i, byte) in to.iter_mut().enumerate() {
+        let more = if i < last { 0x80 } else { 0 };
+        *byte = (v >> (7 * i)) as u8 & 0x7f | more;
     }
 }
 
