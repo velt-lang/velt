@@ -258,23 +258,6 @@ impl FnCx<'_, '_> {
         self.held_fields(fields, lets)
     }
 
-    /// The `fields` of a spread source, whose variables are in `lets`, for a caller that reads them
-    /// later, each with whether it is optional.
-    pub(super) fn held_fields(
-        &mut self,
-        fields: Vec<(String, hir::Expr, Src)>,
-        lets: &mut [hir::Stmt],
-    ) -> Vec<(String, hir::Expr, bool)> {
-        // What runs before the caller reads them is not known here.
-        self.hold_sources(lets);
-        (fields.into_iter())
-            .map(|(n, h, src)| {
-                let optional = src.optional && !(src.presence && self.is_three_state(h.ty));
-                (n, h, optional)
-            })
-            .collect()
-    }
-
     /// [`spread_source`](Self::spread_source), with whether each field is optional;
     /// `record_ok`: a `Record` source gives no fields (else it is reported: its entries are no
     /// fields of an object type).
