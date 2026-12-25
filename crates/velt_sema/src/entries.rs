@@ -70,7 +70,7 @@ pub(crate) fn take(cx: &mut Ctx, d: DefId) {
     if !unchecked || cx.kept_entries.contains(&d) || !may_be(cx, d) {
         return;
     }
-    if !crate::body::lazy_std::executor_there(cx) {
+    if !crate::body::lazy_std::entries_linked(cx) {
         return;
     }
     let Some(sites) = entry(&cx.fn_info(d).name) else {
@@ -116,7 +116,7 @@ pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<D
     else {
         return;
     };
-    let there = crate::body::lazy_std::executor_there(cx)
+    let there = crate::body::lazy_std::entries_linked(cx)
         && entry(velt_common::std_hook!(sched_start)).is_some();
     if there {
         let its = prebuilt::private(prebuilt::EXECUTOR);

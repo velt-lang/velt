@@ -452,3 +452,28 @@ fn a_program_with_a_c_callback_links_the_object() {
         text(&ran.stderr)
     );
 }
+
+/// A program that loads the executor's modules and the buffers of std's writer itself (std's own
+/// test of them, which no other program can) links no object of either: the writer's comes with the
+/// executor's, and would keep buffers of its own, in which the test looks for nothing.
+#[test]
+fn a_program_with_the_writer_s_state_links_no_executor_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .arg("test")
+        .arg(std.join("lang/hooks/stdout_thread.test.velt"))
+        .arg("--no-cache")
+        .current_dir(dir)
+        .env("VELT_STD", &std)
+        .env("VELT_BUILD_CACHE", dir.join("cache"))
+        .env_remove("VELT_STD_OBJECT_FILL")
+        .env_remove("VELT_PREBUILT_HOOKS")
+        .output()
+        .unwrap();
+    let out = text(&o.stdout);
+    assert!(o.status.success(), "{out}\n{}", text(&o.stderr));
+    assert!(out.contains("1 passed; 0 failed"), "{out}");
+}
