@@ -1,0 +1,61 @@
+// A record held as `any` and cast to a type that no view of it works for (here one with an array) is
+// a copy. A write to it stops with a `TypeError` where the program looks at the record again, and
+// goes on where it doesn't (#7056).
+
+type Out = { list: number[]; n: number; tag?: string };
+
+function tried(what: string, write: () => void): void {
+  try {
+    write();
+    console.log(what, "written");
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+function parsed(): void {
+  const d: any = JSON.parse('{"list":[1,2],"n":2}');
+  const o = d as Out;
+  try {
+    o.n = 5;
+    console.log("written");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(o.list.length, d.n);
+}
+
+function record(): void {
+  const r: Record<string, any> = { list: [1], n: 1 };
+  const m: any = r;
+  const o = m as Out;
+  try {
+    o.n = 2;
+    console.log("written");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(r["n"]);
+}
+
+function load(s: string): Out {
+  const d: any = JSON.parse(s);
+  if (!Array.isArray(d.list)) {
+    throw new TypeError("no list");
+  }
+  const o = d as Out;
+  o.n = 5;
+  o.tag = "t";
+  return o;
+}
+
+parsed();
+record();
+tried("load", () => {
+  console.log(load('{"list":[1,2],"n":2}'));
+});
+let e: any = JSON.parse('{"list":[1],"n":1}');
+const p = e as Out;
+e = { other: 1 };
+p.n = 9;
+console.log(p.n, e);
