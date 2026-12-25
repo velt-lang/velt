@@ -41,9 +41,11 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `t` and `with`, `t` with room, for what may be given either: an array with room takes both.
+    /// `t` and `with`, `t` with room, for what may be given either: an array with room, also
+    /// one that may be missing, takes both.
     fn with_room(&mut self, t: TyId, with: TyId, e: &ast::Expr) -> TyId {
-        if t == with || self.cx.ty.array_elem(with).is_some() {
+        let core = self.cx.ty.core(with).unwrap_or(with);
+        if t == with || self.cx.ty.array_elem(core).is_some() {
             return with;
         }
         self.cx.union_of(&[t, with], false, e.span)

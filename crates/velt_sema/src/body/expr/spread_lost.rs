@@ -154,6 +154,25 @@ impl FnCx<'_, '_> {
         out
     }
 
+    /// Is there an object literal with a spread among the values of `props`?
+    pub(super) fn spreads_below(&self, props: &[ast::ObjectProp]) -> bool {
+        (props.iter()).any(|p| matches!(p, ast::ObjectProp::KeyValue(_, v) if has_spread(v)))
+    }
+
+    /// Does no literal in an object literal of `props` lose a spread's field as an `m`?
+    pub(super) fn keeps_spreads(&mut self, props: &[ast::ObjectProp], m: TyId) -> bool {
+        self.holds_spreads(props, m)
+            && props.iter().all(|p| match p {
+                ast::ObjectProp::KeyValue(k, v) if !crate::symbols::is_computed_key(k) => {
+                    match self.field_of(m, &k.name) {
+                        Some((_, t)) => self.lost(v, t, Fields::Spread).is_empty(),
+                        None => true,
+                    }
+                }
+                _ => true,
+            })
+    }
+
     /// Does the object type `m` have the fields that the spreads among `props` give?
     fn holds_spreads(&mut self, props: &[ast::ObjectProp], m: TyId) -> bool {
         let known = self.field_names(m).unwrap_or_default();

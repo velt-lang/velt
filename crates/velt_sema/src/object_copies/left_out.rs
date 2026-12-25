@@ -127,6 +127,11 @@ impl LeftOut {
         self.refused.push((c.from, c.source.as_ref().map(name)));
     }
 
+    /// Is `t` a type with room that a variable got, not one the program names?
+    pub(crate) fn is_room(&self, t: TyId) -> bool {
+        self.rooms.iter().any(|r| r.2.contains(&t))
+    }
+
     /// Has the written type of the variable whose first value is at `span` room for its fields?
     pub(crate) fn has_room(&self, span: Span) -> bool {
         self.apart.has_room(span)
@@ -221,8 +226,20 @@ pub(crate) fn retry(cx: &mut Ctx, assumed: &mut Apart) -> bool {
             (left.refused.iter())
                 .any(|(t, of)| types.contains(t) && of.as_ref().is_none_or(|of| of == name))
         };
+        // Or an error is in the value itself.
+        let errors: Vec<Span> = (cx
+            .diags
+            .iter()
+            .filter(|d| d.severity == velt_common::Severity::Error))
+        .filter_map(|d| d.labels.first().map(|l| l.span))
+        .collect();
+        let inside = |at: &Span| {
+            (errors.iter()).any(|e| e.file == at.file && at.lo <= e.lo && e.hi <= at.hi)
+        };
         let up: Vec<Span> = (left.rooms.iter())
-            .filter(|(at, name, types)| assumed.has_room(*at) && refused(types, name))
+            .filter(|(at, name, types)| {
+                assumed.has_room(*at) && (refused(types, name) || inside(at))
+            })
             .map(|r| r.0)
             .collect();
         if up.is_empty() {

@@ -52,6 +52,9 @@ impl FnCx<'_, '_> {
         if !before {
             return None;
         }
+        if self.may_be_missing(e) {
+            return Some(self.spread_or_nothing(props, at, exp, span));
+        }
         let mut props = props.to_vec();
         let members = (self.hint(exp)).and_then(|t| self.cx.union_members(t));
         Some(self.per_member(e, exp, span, |s, member| {
@@ -71,6 +74,62 @@ impl FnCx<'_, '_> {
         }))
     }
 
+    /// Is the union `e` one that may be `null` or `undefined`?
+    fn may_be_missing(&mut self, e: &ast::Expr) -> bool {
+        let t = match self.peek_ty(e) {
+            Some(t) => Some(t),
+            None => self.remembered_type(e),
+        };
+        t.is_none_or(|t| self.cx.ty.core(t).is_some_and(|c| c != t))
+    }
+
+    /// The literal of `props` where the union spread at `at` may be missing, which spreads nothing
+    /// then: a match on whether it is there.
+    fn spread_or_nothing(
+        &mut self,
+        props: &[ast::ObjectProp],
+        at: usize,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let mut props = props.to_vec();
+        let ast::ObjectProp::Spread(e) = props[at].clone() else {
+            unreachable!("ICE: a spread is asked for")
+        };
+        let u = self.expr(&e, None, Want::Borrow);
+        // Without a `null` it reads as one that is there, or has an error of its own.
+        let there = self.cx.ty.core(u.ty).unwrap_or(u.ty);
+        let mode = match is_place(&u) {
+            true => UseMode::Borrow,
+            false => UseMode::Move,
+        };
+        let name = format!("<union spread {}>", span.lo);
+        let l = self.hidden_name(&name, there, span);
+        props[at] = ast::ObjectProp::Spread(ident(&name, e.span));
+        let with = synth(ast::ExprKind::Object(props.clone()), span);
+        let with = self.expr(&with, exp, Want::Move);
+        let bound = self.pat(P::Binding(l, mode), there, span);
+        let arm = |pat, body| hir::Arm {
+            pat,
+            guard: None,
+            body,
+        };
+        let arms = match there == u.ty {
+            true => vec![arm(bound, with)],
+            false => {
+                props.remove(at);
+                let without = synth(ast::ExprKind::Object(props), span);
+                let without = self.expr(&without, exp, Want::Move);
+                let there = self.present_pat(bound, u.ty, span);
+                vec![
+                    arm(there, with),
+                    arm(self.pat(P::Wildcard, u.ty, span), without),
+                ]
+            }
+        };
+        self.joined(u, arms, exp, span)
+    }
+
     /// `callee(u)` of a union `u` of object types, for `Object.keys` and what lists as it does.
     pub(super) fn union_listed(
         &mut self,
@@ -79,6 +138,10 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<hir::Expr> {
         self.union_of_objects(arg)?;
+        // `Object.keys(undefined)` throws, and TypeScript refuses it.
+        if self.may_be_missing(arg) {
+            return None;
+        }
         Some(self.per_member(arg, None, span, |s, member| {
             let call = synth(
                 ast::ExprKind::Call {
@@ -105,8 +168,7 @@ impl FnCx<'_, '_> {
         objects.then_some(t)
     }
 
-    /// `f` of a variable of each member of the union `e`, as a match on the one it holds: of the type
-    /// `exp` where that is a union, else the arms' own, or their union.
+    /// `f` of a variable of each member of the union `e`, as a match on the one it holds (`joined`).
     fn per_member(
         &mut self,
         e: &ast::Expr,
@@ -128,12 +190,26 @@ impl FnCx<'_, '_> {
             let v = f(self, ident(&format!("<union value {}>", span.lo), e.span));
             return self.with_lets(vec![stmt], v);
         }
-        let mut arms = self.member_arms(&u, span, |s, name| f(s, ident(name, e.span)));
+        let arms = self.member_arms(&u, span, |s, name| f(s, ident(name, e.span)));
+        self.joined(u, arms, exp, span)
+    }
+
+    /// The match of `arms` on `u`, of the type `exp` where that is a union, else the arms' own, or
+    /// their union.
+    fn joined(
+        &mut self,
+        u: hir::Expr,
+        mut arms: Vec<hir::Arm>,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         let mut tys: Vec<TyId> = vec![];
         for a in &arms {
             let t = self.cx.widened(a.body.ty);
-            if !self.cx.ty.is_bottom(t) && !tys.contains(&t) {
-                tys.push(t);
+            for t in self.cx.union_members(t).unwrap_or_else(|| vec![t]) {
+                if !self.cx.ty.is_bottom(t) && !tys.contains(&t) {
+                    tys.push(t);
+                }
             }
         }
         let hint = self.hint(exp).filter(|t| self.cx.union_def(*t).is_some());

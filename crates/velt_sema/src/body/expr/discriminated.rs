@@ -411,7 +411,7 @@ impl FnCx<'_, '_> {
                 ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => None,
             })
             .collect();
-        let holders = self.holders(props, &cands, &names);
+        let mut holders = self.holders(props, &cands, &names);
         // One that has a spread's fields too, which are left out of the others (#6115).
         let spread = self.spread_names(props);
         let mut all = names.clone();
@@ -421,6 +421,11 @@ impl FnCx<'_, '_> {
             }
         }
         let mut exact = self.with_just(&cands, &all);
+        if exact.is_empty() && !spread.is_empty() {
+            // Or has them, and what else it has may be left out (`{ ...n, a: 1 }` for a member
+            // with `a`, `b?` and `n`'s fields).
+            exact = self.with_spread(props, &cands, &all);
+        }
         if exact.is_empty() {
             exact = self.with_just(&cands, &names);
         }
@@ -435,6 +440,31 @@ impl FnCx<'_, '_> {
         }
         if let &[one] = &fit[..] {
             return Ok(Some(one));
+        }
+        // Of several, the one with a place for what is spread in the values
+        // (`{ k: 1, o: { a: 1, ...n } }`).
+        if fit.len().max(holders.len()) > 1 && self.spreads_below(props) {
+            fit.retain(|&m| self.keeps_spreads(props, m));
+            if let &[one] = &fit[..] {
+                return Ok(Some(one));
+            }
+            let keep: Vec<TyId> = (holders.iter().copied())
+                .filter(|&m| self.keeps_spreads(props, m))
+                .collect();
+            if !keep.is_empty() {
+                holders = keep;
+            }
+        }
+        // A literal that needs no room is the written type's (`spread_room.rs`).
+        let several = if fit.len() > 1 { &fit } else { &holders };
+        let left = &self.cx.object_copies.left_out;
+        let named: Vec<TyId> = (several.iter().copied())
+            .filter(|&m| !left.is_room(m))
+            .collect();
+        if let (true, &[one]) = (several.len() > 1, &named[..]) {
+            if several.iter().any(|&m| left.is_room(m)) {
+                return Ok(Some(one));
+            }
         }
         if let Some(other) = self.only_record_member(u).or(dynamic) {
             return Ok(Some(other));
@@ -451,6 +481,41 @@ impl FnCx<'_, '_> {
     fn with_just(&mut self, cands: &[TyId], names: &[&str]) -> Vec<TyId> {
         let has = |m: &&TyId| (self.field_names(**m)).is_some_and(|fs| same_names(&fs, names));
         cands.iter().filter(has).copied().collect()
+    }
+
+    /// Those of `cands` that have `all`, the fields that the literal `props` writes and spreads, for
+    /// values of those types, and whose others are optional.
+    fn with_spread(
+        &mut self,
+        props: &[ast::ObjectProp],
+        cands: &[TyId],
+        all: &[&str],
+    ) -> Vec<TyId> {
+        let mut out = vec![];
+        for &m in cands {
+            let fits = self.can_have_just(m, all)
+                && props.iter().all(|p| match p {
+                    ast::ObjectProp::Spread(x) => self.spread_fits_member(x, m),
+                    _ => true,
+                });
+            if fits {
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    /// Do the fields of member `m` hold those of `x`, which is spread?
+    fn spread_fits_member(&mut self, x: &ast::Expr, m: TyId) -> bool {
+        let Some(t) = self.spread_type(x) else {
+            return false;
+        };
+        (self.field_names(t).unwrap_or_default().iter()).all(|f| {
+            match (self.field_of(t, f), self.field_of(m, f)) {
+                (Some((_, from)), Some((_, to))) => self.converts_to(from, to),
+                _ => false,
+            }
+        })
     }
 
     /// Those of `cands` that can hold a literal of `props`, named `names`: they have them all, for
