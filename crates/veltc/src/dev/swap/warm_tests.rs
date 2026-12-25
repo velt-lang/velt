@@ -13,6 +13,7 @@ use super::warm_harness::{mutate, Rng};
 
 mod differential;
 mod lazy_return;
+mod literals;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

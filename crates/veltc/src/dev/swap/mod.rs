@@ -230,6 +230,9 @@ fn reload_with(
         snapshot = taken.lock().ok().and_then(|mut c| c.take());
         carried.kept = sess.kept.take();
         carried.kept_lowering = sess.kept_lowering.take();
+        if verbose && sess.literals_only {
+            crate::style::line(format_args!("velt dev: only literals changed"));
+        }
         if let (true, Some(why)) = (verbose, sess.splice_refused.take()) {
             crate::style::line(format_args!("velt dev: lowered whole: {why}"));
         }

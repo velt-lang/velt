@@ -143,6 +143,7 @@ mod js_api;
 mod json;
 mod kept;
 mod kept_consts;
+mod kept_literals;
 mod kept_reload;
 mod key_groups;
 mod known;
@@ -245,7 +246,8 @@ pub fn node_global_names() -> impl Iterator<Item = &'static str> {
 pub use check_work::{check_work, CheckWork};
 pub use dispatch::{instantiation_work, InstantiationWork};
 pub use generating::{check_generating, check_generating_kept, Checked};
-pub use kept::{KeptCheck, PendingKept, Refused};
+pub use kept::{KeptCheck, PendingKept, Refused, Reloaded};
+pub use kept_literals::LiteralEdit;
 pub use kept_reload::member_name;
 pub use module_state::locked_access_work;
 pub use object_view_demand::object_views_module;

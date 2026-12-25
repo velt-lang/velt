@@ -31,6 +31,7 @@ use std::mem::ManuallyDrop;
 use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
+use crate::kept_literals::{self, Bodies, LiteralEdit};
 pub(crate) use crate::kept_reload::Facts;
 use crate::kept_reload::{
     decl_at, decl_path, find_decl, hash_of, others_stay, same_nested_items, signature,
@@ -276,6 +277,7 @@ impl PendingKept {
         self.owned.loads = loads;
         Ok(KeptCheck {
             owned: self.owned,
+            versions: RefCell::default(),
             checked: self.checked,
         })
     }
@@ -292,6 +294,8 @@ pub struct Refused {
 /// finishing steps, with everything it borrows (module docs).
 pub struct KeptCheck {
     owned: Owned,
+    /// What the last version was made from, for a save that changes literals alone.
+    versions: RefCell<Versions>,
     /// Where the rewrites' copy the context checked is, when `owned.stage` holds it.
     checked: Place,
 }
@@ -409,7 +413,8 @@ impl KeptCheck {
         root: usize,
         edited: &[(String, String)],
         opts: crate::CheckOptions,
-    ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
+        literals: bool,
+    ) -> Result<Reloaded, String> {
         let Some(input) = self.owned.input.as_deref() else {
             return Err("the parsed modules are not kept".into());
         };
@@ -439,7 +444,7 @@ impl KeptCheck {
             std::mem::forget(std::mem::replace(&mut modules.modules[i], new));
             modules.fresh.push(i);
         }
-        self.reload(&modules.modules, root, edited, opts)
+        self.reload_as(&modules.modules, root, edited, opts, literals)
     }
 
     /// The program after an edit of function bodies alone (dev-warm-front-end.md step 3 "C3"):
@@ -458,6 +463,29 @@ impl KeptCheck {
         edited: &[(String, String)],
         opts: crate::CheckOptions,
     ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
+        match self.reload_as(modules, root, edited, opts, false)? {
+            Reloaded::Program(p, diags) => Ok((p, diags)),
+            Reloaded::Literals(_) => Err("ICE: literals not asked for".into()),
+        }
+    }
+
+    /// The version the last reload gave is the one the finished program at hand is of: what the
+    /// next save is compared with ([`Reloaded::Literals`]).
+    pub fn taken(&self) {
+        let mut versions = self.versions.borrow_mut();
+        versions.last = versions.next.take();
+    }
+
+    /// [`Self::reload`]; with `literals`, an edit of literals alone gives what it changes of the
+    /// last version's finished program instead of a program.
+    fn reload_as(
+        &self,
+        modules: &[SourceModule],
+        root: usize,
+        edited: &[(String, String)],
+        opts: crate::CheckOptions,
+        literals: bool,
+    ) -> Result<Reloaded, String> {
         struct Shared<'a>(&'a Ctx<'static>, &'a [SourceModule], &'a Assumed);
         // SAFETY: as in `reload_unchanged`; the edited modules are only read.
         unsafe impl Sync for Shared<'_> {}
@@ -473,7 +501,12 @@ impl KeptCheck {
             return Err("a warning of the whole check".into());
         }
         let shared = Shared(before, modules, &self.owned.assumed);
-        crate::generating::on_sema_thread(|_| {
+        // The bodies the last version's edits left, from its checks; none after the kept one. A
+        // check that warns gives its warnings again with every program.
+        let last = self.versions.borrow().last.clone();
+        let quiet = self.owned.ctx.diags.is_empty();
+        self.versions.borrow_mut().next = None;
+        let (out, next) = crate::generating::on_sema_thread(|_| {
             let (kept, modules, assumed) = shared.get();
             let mut cx: Ctx<'static> = kept.clone();
             // Every edited function is found in the old modules before any is swapped.
@@ -561,8 +594,20 @@ impl KeptCheck {
                 }
                 Ok(())
             })?;
-            finish(cx, opts, from, assumed.clone())
-        })
+            let next = kept_literals::bodies(&cx, ids.iter().copied());
+            if let (true, Some(last), Some(next)) = (literals && quiet, &last, &next) {
+                if cx.diags.len() == from {
+                    if let Some(edit) = Versions::edit(kept, &cx, last, next) {
+                        return Ok((Reloaded::Literals(edit), Some(next.clone())));
+                    }
+                }
+            }
+            let (program, diags) = finish(cx, opts, from, assumed.clone())?;
+            let next = next.filter(|_| diags.is_empty());
+            Ok((Reloaded::Program(program, diags), next))
+        })?;
+        self.versions.borrow_mut().next = next;
+        Ok(out)
     }
 
     /// The names of the program's own functions with a recorded body (the root module and the
@@ -579,6 +624,54 @@ impl KeptCheck {
             })
             .map(|d| cx.fn_info(d).name.clone())
             .collect()
+    }
+}
+
+/// What a reload gives ([`KeptCheck::reload_reparsed`]).
+pub enum Reloaded {
+    /// The program, checked and finished, with its diagnostics.
+    Program(Box<crate::hir::Program>, velt_common::Diagnostics),
+    /// The edit changes literals alone: what it changes of the last version's finished program.
+    Literals(LiteralEdit),
+}
+
+/// The bodies that differ from the kept check's in the versions made since, as checked.
+struct Versions {
+    /// Those of the version the finished program at hand is of; `None` when that isn't known.
+    last: Option<Bodies>,
+    /// Those of the last reload, until its version is taken in ([`KeptCheck::taken`]).
+    next: Option<Bodies>,
+}
+
+impl Default for Versions {
+    fn default() -> Self {
+        Versions {
+            last: Some(Bodies::default()),
+            next: None,
+        }
+    }
+}
+
+impl Versions {
+    /// The edit from the version with the bodies `last` to the one with `next`, checked in `cx`, a
+    /// copy of `kept`, if it is one of literals alone.
+    fn edit(
+        kept: &Ctx<'static>,
+        cx: &Ctx<'static>,
+        last: &Bodies,
+        next: &Bodies,
+    ) -> Option<LiteralEdit> {
+        // A function edited in one of the two versions alone is the kept check's in the other.
+        let with_kept = |of: &Bodies, other: &Bodies| {
+            let missing: Vec<DefId> = (other.keys().copied())
+                .filter(|d| !of.contains_key(d) && kept.defs.get(d.0 as usize).is_some())
+                .collect();
+            let mut all = kept_literals::bodies(kept, missing)?;
+            all.extend(of.iter().map(|(d, f)| (*d, f.clone())));
+            Some(all)
+        };
+        let (old, new) = (with_kept(last, next)?, with_kept(next, last)?);
+        kept_literals::between(cx, &old, &new, kept.ty.table.len())
     }
 }
 

@@ -144,6 +144,25 @@ impl KeptLowering {
             .unwrap_or_else(|| super::ice("a kept lowering without its program"))
     }
 
+    /// Takes the checked program out to `edit` it in place, which changes nothing but the values
+    /// of literals and positions; [`Self::splice`] then takes it back without comparing it with
+    /// what it was. `Err`: `edit`'s, which left it alone.
+    pub fn edited(
+        &mut self,
+        edit: impl FnOnce(&mut hir::Program) -> Result<(), String>,
+    ) -> Result<Box<hir::Program>, String> {
+        // The context borrows the program: nothing reads it there until `splice` gives the
+        // context the program again.
+        let mut program = self.hir.take().ok_or("no program kept")?;
+        match edit(&mut program) {
+            Ok(()) => Ok(program),
+            Err(why) => {
+                self.hir = Some(program);
+                Err(why)
+            }
+        }
+    }
+
     /// Lower `program`, a reload whose edits are in function bodies of `files` alone, into the
     /// kept context: the functions defined in `files` again (a body edit moves the locations of
     /// the functions after it), with what they newly reach. Refused, nothing is kept and the
@@ -154,7 +173,12 @@ impl KeptLowering {
         files: &[FileId],
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
-        if let Some(why) = refuse(self.hir(), &program, files) {
+        // Without one, `program` is the kept one, edited ([`Self::edited`]).
+        let refused = self
+            .hir
+            .as_deref()
+            .and_then(|old| refuse(old, &program, files));
+        if let Some(why) = refused {
             return Err((why, program));
         }
         let Some(cx) = self.cx.as_mut() else {
