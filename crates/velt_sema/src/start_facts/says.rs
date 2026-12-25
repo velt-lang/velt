@@ -1,12 +1,22 @@
 //! What a checked body says to the rest of the program (#7066), in order.
 //!
 //! The passes over the whole program come to their facts by what bodies do with objects, functions,
-//! `any`s and errors. An expression made of plain values alone (numbers, texts, booleans; no call,
-//! no object) says nothing to them, nor does a statement of such: `n * 2 + 1` may become another. But
-//! a text does that could be a name ([`telling_nothing`]).
-//! Everything else counts, in order: what it is, its type, whom it calls, and every text, number and
-//! operator right in it (a text may be a key), and which variable it reads, unless that one holds a
-//! plain value. Not its place.
+//! `any`s and errors. What only looks at values says nothing to them:
+//! - an expression made of plain values (numbers, texts, booleans): `n * 2 + 1` may become another. But
+//!   a text does that could be a name ([`telling_nothing`]). Of one that could not and that stands once
+//!   in the program, it doesn't matter which one it is, nor of one that is only handed on
+//!   ([`is_value`]);
+//! - reading a variable or a field, a test for `null`, an `if` or a loop over such, a variable declared or
+//!   set, where every value is plain, an instance of a class, or an array or a `T | null` of such
+//!   ([`Held::Inert`]), and nothing is converted: no interface, record, function, `any`, promise or
+//!   union, whose types carry what is found.
+//!
+//! A direct call that takes and gives such values says one thing: that it may throw. So it is said apart,
+//! with whom it calls ([`Item::callee`]), and counts unless that one never throws ([`Said`]).
+//!
+//! Everything else counts, in order: what it is, its type, whom it calls, what is converted, thrown,
+//! compared by identity or written to a field, every text, number and operator right in it (a text may be
+//! a key), and which variables it takes. Not its place. So does whatever has something in it that counts.
 //!
 //! Taken from the body as it prints itself, so nothing of it can be forgotten: what isn't known to
 //! say nothing counts. The numbers of types and definitions, which are one check's, are named.
@@ -20,10 +30,116 @@ use rustc_hash::{FxHashMap, FxHasher};
 use super::same::{telling_nothing, Piece, Tree};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Def, DefId, FnDef, TyId, TyKind};
+use crate::hir::{AdtKind, Def, DefId, FnDef, LocalDef, TyId, TyKind};
+use crate::units::codec::{Codec, Reader, Writer};
 
-/// For each of the program's own bodies, in order: its name, and the digest of each thing it says.
-pub(super) type Says = Vec<(String, Vec<u64>)>;
+/// One thing a body says.
+#[derive(Clone, Copy)]
+pub(super) struct Item {
+    pub(super) digest: u64,
+    /// Of a call that says only that it may throw: whom it calls.
+    callee: Option<u64>,
+}
+
+/// What the bodies of a program say.
+#[derive(Default)]
+pub(super) struct Says {
+    /// Of each of the program's own bodies, in order, its name and what it says.
+    pub(super) bodies: Vec<(String, Vec<Item>)>,
+    /// The functions behind each [`Item::callee`].
+    callees: FxHashMap<u64, Vec<DefId>>,
+}
+
+/// What the bodies say of a check that is done: what a check that starts from it compares with.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Said {
+    /// Each body's name, and the digest of all it says but for calls of `quiet`.
+    bodies: Vec<(String, u64)>,
+    /// The functions called that never throw.
+    quiet: Vec<u64>,
+}
+
+impl Codec for Said {
+    fn enc(&self, w: &mut Writer) {
+        self.bodies.enc(w);
+        self.quiet.enc(w);
+    }
+    fn dec(r: &mut Reader) -> Self {
+        Said {
+            bodies: Codec::dec(r),
+            quiet: Codec::dec(r),
+        }
+    }
+}
+
+impl Says {
+    /// With the errors of every function known.
+    pub(super) fn done(&self, cx: &Ctx) -> Said {
+        let never = |d: &DefId| {
+            let throws = cx.try_fn(*d).map(|_| match &cx.defs[d.0 as usize] {
+                Some(Def::Fn(f)) => f.throws,
+                _ => Some(cx.ty.error),
+            });
+            throws.is_some_and(|t| t.is_none_or(|t| t == cx.ty.never))
+        };
+        let quiet = self.callees.iter().filter(|c| c.1.iter().all(never));
+        self.but_for(quiet.map(|c| *c.0).collect())
+    }
+
+    /// Do they say what those of `was` did?
+    pub(super) fn same(&self, was: &Said) -> bool {
+        let quiet = was.quiet.iter().copied();
+        self.but_for(quiet.filter(|c| self.callees.contains_key(c)).collect()) == *was
+    }
+
+    fn but_for(&self, mut quiet: Vec<u64>) -> Said {
+        quiet.sort_unstable();
+        let counts = |i: &&Item| i.callee.is_none_or(|c| quiet.binary_search(&c).is_err());
+        let said = |items: &[Item]| {
+            digest(
+                &items
+                    .iter()
+                    .filter(counts)
+                    .map(|i| i.digest)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let bodies = (self.bodies.iter())
+            .map(|(name, items)| (name.clone(), said(items)))
+            .collect();
+        Said { bodies, quiet }
+    }
+}
+
+/// What a type's values are to the rest of the program.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Held {
+    /// A number, a text, a boolean, nothing.
+    Plain,
+    /// An instance of a class, or an array or a `T | null` of such or of plain ones.
+    Inert,
+    Telling,
+}
+
+/// Expressions that say nothing where they are inert and all in them says nothing.
+const LOOKS: &[&str] = &[
+    "Local",
+    "Field",
+    "Index",
+    "If",
+    "Match",
+    "Logical",
+    "Lit",
+    "WrapSome",
+    "UnwrapSome",
+    "Block",
+];
+
+/// Statements likewise.
+const LOOKING: &[&str] = &["Let", "LetPat", "Expr", "If", "While", "Block"];
+
+/// Those that leave a block: what follows an `if` with one is still said.
+const LEAVES: &[&str] = &["Return", "Break", "Continue"];
 
 /// Expressions that say nothing where they and all in them are plain.
 const PLAIN: &[&str] = &[
@@ -38,12 +154,14 @@ const PLAIN: &[&str] = &[
     "Block",
 ];
 
-#[derive(Default)]
-struct Names {
+struct Names<'t> {
+    /// How often a text stands in the program ([`super::same::runs`]).
+    texts: &'t FxHashMap<&'t str, u32>,
     /// Where what is said is shown: each digest with its kind and its type.
     shown: Option<Vec<String>>,
-    types: FxHashMap<u32, (String, bool)>,
+    types: FxHashMap<u32, (String, Held)>,
     defs: FxHashMap<u32, String>,
+    callees: FxHashMap<u64, Vec<DefId>>,
 }
 
 /// An expression or a statement being read.
@@ -54,16 +172,24 @@ struct Part {
     h: FxHasher,
     kind: Option<String>,
     ty: Option<u32>,
+    /// Of a direct call, whom it calls.
+    callee: Option<DefId>,
     /// All in it so far says nothing.
     quiet: bool,
+    /// The kind of the first expression in it, and whether all of them are plain.
+    first: Option<String>,
+    bare: bool,
 }
 
 /// What the bodies of the program's own code say, after the bodies' check; and where `show`, each
 /// digest with the kind and the type of what is said.
-pub(super) fn of(cx: &mut Ctx, show: bool) -> (Says, Vec<String>) {
+pub(super) fn of(cx: &mut Ctx, texts: &FxHashMap<&str, u32>, show: bool) -> (Says, Vec<String>) {
     let mut names = Names {
         shown: show.then(Vec::new),
-        ..Names::default()
+        texts,
+        types: FxHashMap::default(),
+        defs: FxHashMap::default(),
+        callees: FxHashMap::default(),
     };
     let mut out = vec![];
     for i in 0..cx.defs.len() {
@@ -82,11 +208,13 @@ pub(super) fn of(cx: &mut Ctx, show: bool) -> (Says, Vec<String>) {
             Some(Def::Fn(f)) => Some(names.function(cx, f)),
             Some(Def::Global(g)) => {
                 let mut said = names.said(cx, &format!("{:?}", g.init), &[]);
-                said.push(digest(&names.ty(cx, g.ty.0).0));
+                said.push(Item::of(digest(&names.ty(cx, g.ty.0).0)));
                 Some(said)
             }
             Some(Def::Adt(a)) => {
-                let field = |f: &crate::hir::FieldDef| digest(&(&f.name, &names.ty(cx, f.ty.0).0));
+                let field = |f: &crate::hir::FieldDef| {
+                    Item::of(digest(&(&f.name, &names.ty(cx, f.ty.0).0)))
+                };
                 Some(a.fields.iter().map(field).collect())
             }
             _ => None,
@@ -97,7 +225,39 @@ pub(super) fn of(cx: &mut Ctx, show: bool) -> (Says, Vec<String>) {
             out.push((format!("{}::{name}", cx.modules[m].path), said));
         }
     }
-    (out, names.shown.unwrap_or_default())
+    let says = Says {
+        bodies: out,
+        callees: names.callees,
+    };
+    (says, names.shown.unwrap_or_default())
+}
+
+/// Is what `tree` just read in a number or a text that is only handed on: given to a function of the
+/// program's own, or held by a field or an array? No name is looked up by it while compiling, as one is
+/// by a text given to a function of std or an operation (`delete o["a"]`).
+fn is_value(cx: &Ctx, tree: &Tree, parts: &[Part]) -> bool {
+    let [around @ .., (_, "kind", _), ("Lit", ..), ("Str" | "Int" | "Float", ..)] =
+        &tree.within[..]
+    else {
+        return false;
+    };
+    for w in around.iter().rev() {
+        match (w.0, w.1) {
+            ("" | "Expr" | "Some" | "Block" | "ToDyn" | "WrapSome" | "Upcast", _) => {}
+            ("If", "then" | "els") => {}
+            ("AdtLit", "fields") | ("ArrayLit", _) => return true,
+            ("Call", "args") => {
+                let call = parts
+                    .iter()
+                    .rev()
+                    .find(|p| p.kind.as_deref() == Some("Call"));
+                let own = |d: DefId| cx.try_fn(d).is_some_and(|f| !cx.scopes[f.module].is_std);
+                return call.and_then(|c| c.callee).is_some_and(own);
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 pub(super) fn digest(x: &(impl Hash + ?Sized)) -> u64 {
@@ -116,23 +276,30 @@ fn def_name(cx: &Ctx, d: DefId) -> Option<String> {
     }
 }
 
-impl Names {
+impl Item {
+    fn of(digest: u64) -> Item {
+        let callee = None;
+        Item { digest, callee }
+    }
+}
+
+impl Names<'_> {
     /// What others read of `f` without its body (what it takes, gives, throws and captures), then
     /// what the body says.
-    fn function(&mut self, cx: &mut Ctx, f: &FnDef) -> Vec<u64> {
-        let locals: Vec<TyId> = f.body.locals.iter().map(|l| l.ty).collect();
+    fn function(&mut self, cx: &mut Ctx, f: &FnDef) -> Vec<Item> {
+        let locals = &f.body.locals;
         let mut h = FxHasher::default();
         self.ty(cx, f.ret.0).0.hash(&mut h);
         (f.throws.map(|t| self.ty(cx, t.0).0.clone())).hash(&mut h);
         (f.generics, f.is_async, f.is_generator).hash(&mut h);
         for c in &f.captures {
             let inner = c.inner.0 as usize;
-            self.ty(cx, locals[inner].0).0.hash(&mut h);
-            f.body.locals[inner].name.hash(&mut h);
+            self.ty(cx, locals[inner].ty.0).0.hash(&mut h);
+            locals[inner].name.hash(&mut h);
         }
-        let mut out = vec![h.finish()];
-        out.extend(self.said(cx, &format!("{:?}", f.params), &locals));
-        out.extend(self.said(cx, &format!("{:?}", f.body.block), &locals));
+        let mut out = vec![Item::of(h.finish())];
+        out.extend(self.said(cx, &format!("{:?}", f.params), locals));
+        out.extend(self.said(cx, &format!("{:?}", f.body.block), locals));
         out
     }
 
@@ -145,27 +312,37 @@ impl Names {
         })
     }
 
-    /// Type `n` as it is shown, and whether its values are plain.
-    fn ty(&mut self, cx: &mut Ctx, n: u32) -> &(String, bool) {
-        self.types.entry(n).or_insert_with(|| {
-            let t = TyId(n);
-            let plain = matches!(cx.ty.kind(t), TyKind::Str | TyKind::Unit | TyKind::Never)
-                || matches!(
-                    cx.ty.kind(t),
-                    TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
-                );
-            (cx.display(t), plain)
-        })
+    /// Type `n` as it is shown, and what its values are.
+    fn ty(&mut self, cx: &mut Ctx, n: u32) -> &(String, Held) {
+        if !self.types.contains_key(&n) {
+            let held = self.held(cx, TyId(n));
+            let shown = cx.display(TyId(n));
+            self.types.insert(n, (shown, held));
+        }
+        &self.types[&n]
+    }
+
+    fn held(&mut self, cx: &mut Ctx, t: TyId) -> Held {
+        let of = match cx.ty.kind(t).clone() {
+            TyKind::Str | TyKind::Unit | TyKind::Never => return Held::Plain,
+            TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) => return Held::Plain,
+            TyKind::Array(of) | TyKind::Option(of, _) => vec![of],
+            TyKind::Adt(d, args) if cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class) => args,
+            _ => return Held::Telling,
+        };
+        (of.into_iter().map(|t| self.ty(cx, t.0).1)).fold(Held::Inert, Held::max)
     }
 
     /// What the printed tree `text` of a body with the variables `locals` says.
-    fn said(&mut self, cx: &mut Ctx, text: &str, locals: &[TyId]) -> Vec<u64> {
-        // The number of each variable among those that hold no plain value.
-        let mut ranks = vec![];
-        let mut rank = 0u32;
+    fn said(&mut self, cx: &mut Ctx, text: &str, locals: &[LocalDef]) -> Vec<Item> {
+        // Each variable by its name and type, and its number among those that have the same.
+        let mut times: FxHashMap<u64, u32> = FxHashMap::default();
+        let mut variables = vec![];
         for l in locals {
-            rank += u32::from(!self.ty(cx, l.0).1);
-            ranks.push(rank);
+            let name = digest(&(&l.name, &self.ty(cx, l.ty.0).0));
+            let n = times.entry(name).or_default();
+            *n += 1;
+            variables.push((l.ty.0, digest(&(name, *n))));
         }
         let whole = Part {
             depth: 0,
@@ -173,18 +350,29 @@ impl Names {
             h: FxHasher::default(),
             kind: None,
             ty: None,
+            callee: None,
             quiet: false,
+            first: None,
+            bare: true,
         };
         let (mut parts, mut depth, mut out) = (vec![whole], 0, vec![]);
         let (mut name, mut field) = ("", "");
         let mut tree = Tree::of(text);
         while let Some(p) = tree.next() {
+            let value = is_value(cx, &tree, &parts);
             let x = match p {
+                // Any other would do as well: its type is said.
+                Piece::Text(..) if value => continue,
                 Piece::Text(x, _) => {
                     let top = parts.last_mut().expect("the whole");
-                    x.hash(&mut top.h);
-                    // It may be a key, a tag or a name, also where a variable holds it.
-                    top.quiet &= telling_nothing(x.trim_matches('"'));
+                    let text = x.trim_matches('"');
+                    match self.texts.get(text) {
+                        // Nothing else of the program has it, so none can be found by it.
+                        Some(1) => "a text".hash(&mut top.h),
+                        _ => text.hash(&mut top.h),
+                    }
+                    // Another may be a key, a tag or a name, also where a variable holds it.
+                    top.quiet &= telling_nothing(text);
                     continue;
                 }
                 Piece::Plain(x) => x,
@@ -201,24 +389,31 @@ impl Names {
                             h: FxHasher::default(),
                             kind: None,
                             ty: None,
+                            callee: None,
                             quiet: true,
+                            first: None,
+                            bare: true,
                         });
                     } else {
                         x.hash(&mut top.h);
                     }
-                    name = "";
+                    (name, field) = ("", "");
                 }
                 "}" | ")" | "]" => {
                     depth -= 1;
                     if x == "}" && inner && top.depth == depth + 1 {
                         let part = parts.pop().expect("not the whole");
-                        self.end(cx, part, parts.last_mut().expect("the whole"), &mut out);
+                        let within = parts.last_mut().expect("the whole");
+                        // What is thrown in a `try` is another thing than after it.
+                        let tries = tree.within.iter().filter(|w| w.0 == "Try").map(|w| w.1);
+                        self.end(cx, part, within, tries, &mut out);
                     } else {
                         x.hash(&mut top.h);
                     }
                     name = "";
                 }
                 "TyId" | "DefId" | "LocalId" => {
+                    let called = matches!(tree.within[..], [.., (_, "callee", _), ("Def", ..)]);
                     let _ = tree.next();
                     let n = match tree.next() {
                         Some(Piece::Plain(n)) => n.parse::<u32>().unwrap_or(u32::MAX),
@@ -229,18 +424,25 @@ impl Names {
                         "TyId" => {
                             if field == "ty" && top.depth == depth && top.ty.is_none() {
                                 top.ty = Some(n);
+                            } else {
+                                top.quiet &= self.ty(cx, n).1 != Held::Telling;
                             }
                             self.ty(cx, n).0.hash(&mut top.h);
                         }
-                        "DefId" => self.def(cx, DefId(n)).hash(&mut top.h),
+                        "DefId" => {
+                            if called {
+                                top.callee = Some(DefId(n));
+                            }
+                            self.def(cx, DefId(n)).hash(&mut top.h);
+                        }
                         _ => {
-                            let ty = locals.get(n as usize).map_or(u32::MAX, |t| t.0);
-                            if ty != u32::MAX {
-                                let (shown, plain) = self.ty(cx, ty);
-                                shown.hash(&mut top.h);
-                                if !*plain {
-                                    top.quiet = false;
-                                    ranks[n as usize].hash(&mut top.h);
+                            if let Some(&(ty, which)) = variables.get(n as usize) {
+                                match self.ty(cx, ty).1 {
+                                    Held::Plain => self.ty(cx, ty).0.hash(&mut top.h),
+                                    held => {
+                                        which.hash(&mut top.h);
+                                        top.quiet &= held == Held::Inert;
+                                    }
                                 }
                             }
                         }
@@ -256,35 +458,78 @@ impl Names {
                     if field == "kind" && top.depth == depth && top.kind.is_none() {
                         top.kind = Some(x.to_string());
                     }
+                    // A test for a class, or for a member of a union.
+                    top.quiet &= !matches!(x, "InstanceOf" | "Variant");
                     // The name of a part that begins is said by its end.
-                    if !matches!(x, "Expr" | "Stmt") {
+                    if !matches!(x, "Expr" | "Stmt") && !value {
                         x.hash(&mut top.h);
                     }
                     name = x;
                 }
             }
         }
-        out.push(parts.pop().expect("the whole").h.finish());
+        out.push(Item::of(parts.pop().expect("the whole").h.finish()));
         out
     }
 
     /// `part` ended, in `within`: what it says is added to `out`.
-    fn end(&mut self, cx: &mut Ctx, part: Part, within: &mut Part, out: &mut Vec<u64>) {
+    fn end<'a>(
+        &mut self,
+        cx: &mut Ctx,
+        part: Part,
+        within: &mut Part,
+        tries: impl Iterator<Item = &'a str>,
+        out: &mut Vec<Item>,
+    ) {
         let kind = part.kind.as_deref().unwrap_or_default();
+        let held = match part.ty.filter(|_| part.expr) {
+            Some(t) => self.ty(cx, t).1,
+            None => Held::Telling,
+        };
         let quiet = part.quiet
-            && match part.expr {
-                true => PLAIN.contains(&kind) && part.ty.is_some_and(|t| self.ty(cx, t).1),
-                false => matches!(kind, "Let" | "Expr"),
-            };
-        if quiet {
-            // Where it stands, a value of its type does.
-            if part.expr {
-                let ty = part.ty.unwrap_or(u32::MAX);
-                self.ty(cx, ty).0.hash(&mut within.h);
-                // A number or a text given to something that isn't plain: an index, a key.
-                if kind == "Lit" {
-                    part.h.finish().hash(&mut within.h);
+            && match (part.expr, held) {
+                (true, Held::Telling) => false,
+                // Set, but not a field of an object.
+                (true, _) if kind.ends_with("Assign") => part.first.as_deref() == Some("Local"),
+                (true, Held::Plain) if part.bare && PLAIN.contains(&kind) => true,
+                (true, _) if kind == "Call" => {
+                    part.callee.is_some() && part.ty.is_some_and(|t| TyId(t) != cx.ty.never)
                 }
+                (true, _) => LOOKS.contains(&kind),
+                (false, _) if LEAVES.contains(&kind) => within.kind.as_deref() == Some("If"),
+                (false, _) => LOOKING.contains(&kind),
+            };
+        if part.expr {
+            within.first.get_or_insert_with(|| kind.to_string());
+            within.bare &= held == Held::Plain;
+        }
+        if let Some(d) = part.callee.filter(|_| quiet && kind == "Call") {
+            let module = cx.try_fn(d).map(|f| cx.modules[f.module].path.as_str());
+            let callee = digest(&(module, def_name(cx, d)));
+            let of = self.callees.entry(callee).or_default();
+            if !of.contains(&d) {
+                of.push(d);
+            }
+            let digest = digest(&(part.h.finish(), tries.collect::<Vec<_>>()));
+            let callee = Some(callee);
+            out.push(Item { digest, callee });
+            if self.shown.is_some() {
+                let name = self.def(cx, d).to_string();
+                let shown = self.shown.as_mut().expect("asked just above");
+                shown.push(format!("{digest:x} calls:{name}"));
+            }
+        }
+        if quiet {
+            match held {
+                // Where it stands, a value of its type does.
+                Held::Plain if kind != "Lit" => {
+                    let ty = part.ty.unwrap_or(u32::MAX);
+                    self.ty(cx, ty).0.hash(&mut within.h);
+                }
+                // A number or a text given to something that says more may be an index or a key, and
+                // of an object it matters which one.
+                _ if part.expr => part.h.finish().hash(&mut within.h),
+                _ => {}
             }
             return;
         }
@@ -299,6 +544,6 @@ impl Names {
         }
         within.quiet = false;
         "said".hash(&mut within.h);
-        out.push(part.h.finish());
+        out.push(Item::of(part.h.finish()));
     }
 }

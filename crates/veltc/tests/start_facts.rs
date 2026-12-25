@@ -46,6 +46,7 @@ class Dog { name = 'rex'; }
 type Job = () => Promise<number>;
 class Task {
   n: number = 0;
+  last: Late | null = null;
   constructor(private job: Job) {}
   async run(): Promise<number> { return await this.job() + this.n; }
 }
@@ -93,9 +94,18 @@ fn an_edit_that_says_nothing_new_starts_from_the_facts() {
         ("k * 2", "k * 3 - 1"),
         ("return twice + 1", "const one = 1; if (k > 3) { return twice; } return twice + one"),
         ("other(2) > 4", "other(2) > 5"),
+        (
+            "return await this.job()",
+            "const l = this.last; let k = 0; if (l !== null && l.by > 2) { k = l.by; } return await this.job()",
+        ),
+        (
+            "return await this.job()",
+            "if (this.last === null) { return 0; } return await this.job()",
+        ),
+        ("return await this.job()", "this.last = null; return await this.job()"),
     ];
     let all = after(&edits);
-    let same = [true, true, true, false, false];
+    let same = [true, true, true, true, false, true, true, false];
     let stood: Vec<bool> = all.iter().map(|x| x.1).collect();
     assert_eq!(stood, same);
     assert!(all.iter().all(|x| x.0), "{all:?}");
@@ -106,10 +116,16 @@ fn a_body_that_says_something_else_starts_cold_once_checked() {
     let edits = [
         // Nothing thrown any more, and something else thrown.
         ("if (other(2) > 4) throw new Late('x'); ", ""),
-        ("return twice + 1", "if (k > 9) throw new Late('k'); return twice"),
+        (
+            "return twice + 1",
+            "if (k > 9) throw new Late('k'); return twice",
+        ),
         ("delete o.a", "delete o.b"),
         ("n.name = n.name + '!'; ", ""),
-        ("constructor(private job: Job) {}", "constructor(private job: Job) { this.n = 1; }"),
+        (
+            "constructor(private job: Job) {}",
+            "constructor(private job: Job) { this.n = 1; }",
+        ),
         // An error.
         ("return twice + 1", "return twice + 'a'"),
     ];

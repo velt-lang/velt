@@ -12,35 +12,67 @@ pub(crate) struct Moves(Vec<(u32, u32, u32)>);
 
 impl Moves {
     /// From the text `was` to `now`: whole lines, those before and after all changes, and between
-    /// them each line that both have once, in the same order, with the equal lines around it.
+    /// them each line that both have once, in the same order, with the equal lines around it. Of what
+    /// changed between two of these, the words both begin and end with.
     pub(crate) fn between(was: &str, now: &str) -> Moves {
         let (a, b) = (lines(was), lines(now));
         let mut kept: Vec<(usize, usize)> = vec![];
         pair(&a, &b, (0, a.len()), (0, b.len()), &mut kept);
         let mut out: Vec<(u32, u32, u32)> = vec![];
-        for (i, j) in kept {
-            let (from, to, n) = (a[i].0 as u32, b[j].0 as u32, a[i].1.len() as u32);
-            match out.last_mut() {
-                Some(l) if l.0 + l.2 == from && l.1 + l.2 == to => l.2 += n,
-                _ => out.push((from, to, n)),
-            }
+        let mut add = |from: usize, to: usize, n: usize| match out.last_mut() {
+            _ if n == 0 => {}
+            Some(l) if (l.0 + l.2, l.1 + l.2) == (from as u32, to as u32) => l.2 += n as u32,
+            _ => out.push((from as u32, to as u32, n as u32)),
+        };
+        let (mut i, mut j) = (0, 0);
+        let kept = kept
+            .into_iter()
+            .map(|(x, y)| (a[x].0, b[y].0, a[x].1.len()));
+        for (from, to, n) in kept.chain([(was.len(), now.len(), 0)]) {
+            let (head, tail) = around(&was[i..from], &now[j..to]);
+            add(i, j, head);
+            add(from - tail, to - tail, tail);
+            add(from, to, n);
+            (i, j) = (from + n, to + n);
         }
         Moves(out)
     }
 
-    /// Where `at` is now. Its ends may be in two parts (a function around the edit).
+    /// Where `at` is now. Its ends may be in two parts (a function around the edit), and its end where
+    /// one begins (what it ends with changed).
     pub(crate) fn of(&self, at: Span, file: FileId) -> Span {
         let start = (self.0.iter().rev())
             .find(|p| p.0 <= at.lo)
             .filter(|p| at.lo < p.0 + p.2);
         let end = (self.0.iter())
             .find(|p| at.hi <= p.0 + p.2)
-            .filter(|p| p.0 < at.hi || (p.0 == at.hi && at.lo == at.hi));
+            .filter(|p| p.0 <= at.hi);
         match (start, end) {
             (Some(s), Some(e)) => Span::new(file, at.lo - s.0 + s.1, at.hi - e.0 + e.1),
             _ => Span::new(GONE, at.lo, at.hi),
         }
     }
+}
+
+/// How much of `a` and `b` is the same at their start and at their end, in whole words.
+fn around(a: &str, b: &str) -> (usize, usize) {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    let equal = |x: &mut dyn Iterator<Item = (char, char)>| -> usize {
+        x.take_while(|(x, y)| x == y).map(|x| x.0.len_utf8()).sum()
+    };
+    // Not in the middle of a word of either.
+    let cut =
+        |s: &str, at: usize| word(s[..at].chars().next_back()) && word(s[at..].chars().next());
+    let mut head = equal(&mut a.chars().zip(b.chars()));
+    while cut(a, head) || cut(b, head) {
+        head -= a[..head].chars().next_back().map_or(0, char::len_utf8);
+    }
+    let (x, y) = (&a[head..], &b[head..]);
+    let mut tail = equal(&mut x.chars().rev().zip(y.chars().rev()));
+    while cut(a, a.len() - tail) || cut(b, b.len() - tail) {
+        tail -= a[a.len() - tail..].chars().next().map_or(0, char::len_utf8);
+    }
+    (head, tail)
 }
 
 /// The lines of `text`, each with its start and its line break.
@@ -161,6 +193,25 @@ mod tests {
             moved("}\na\n}\nb\n}\n", "}\na\n}\nB\n}\n"),
             ["}", "a", "}", "}"]
         );
+    }
+
+    #[test]
+    fn the_words_around_a_change_in_a_line_stay() {
+        let was = "a();\nf(x, () => old(1), gg);\nb();\n";
+        let now = "a();\nf(x, () => older + 2, gg);\nb();\n";
+        let m = Moves::between(was, now);
+        let of = |t: &str| {
+            let at = was.find(t).unwrap() as u32;
+            let s = m.of(Span::new(FileId(0), at, at + t.len() as u32), FileId(0));
+            (s.file != GONE).then(|| &now[s.lo as usize..s.hi as usize])
+        };
+        assert_eq!(of("x"), Some("x"));
+        assert_eq!(of("gg"), Some("gg"));
+        assert_eq!(of("() => old(1)"), Some("() => older + 2"));
+        assert_eq!(of("old(1)"), None);
+        assert_eq!(of("b()"), Some("b()"));
+        assert_eq!(around("éa b", "éa b"), (5, 0));
+        assert_eq!(around("aé", "éé"), (0, 0));
     }
 
     #[test]

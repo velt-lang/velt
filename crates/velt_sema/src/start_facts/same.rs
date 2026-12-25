@@ -3,14 +3,14 @@
 //! Then a cold check of it goes the way the one before went, round by round, whatever a pass reads:
 //! the facts the one before ended with are those this one ends with. A text is renamed where the
 //! old one and the new one each stand nowhere else in the program, and nothing can tell them apart
-//! but by comparing them with a text: no name, key, type or path of a program has a space.
+//! but by comparing them with a text: a name, key, type or path would be written twice.
 //!
 //! The syntax trees are compared as they print themselves, without the places and the numbers of
 //! the expressions ([`Piece`]).
 
 use std::hash::{Hash, Hasher};
 
-use rustc_hash::FxHasher;
+use rustc_hash::{FxHashMap, FxHasher};
 use velt_common::FileId;
 
 /// One piece of a printed syntax tree.
@@ -27,7 +27,7 @@ pub(super) struct Tree<'a> {
     rest: &'a str,
     /// The names of the values the walk is in, each with the field it is at and, of a binary
     /// expression, whether it adds.
-    within: Vec<(&'a str, &'a str, bool)>,
+    pub(super) within: Vec<(&'a str, &'a str, bool)>,
     /// The name just read, which a bracket after it opens.
     name: &'a str,
 }
@@ -176,10 +176,24 @@ fn renamed(was: &str, now: &str) -> Option<Vec<(String, String)>> {
     }
 }
 
-/// Can `t` be told from another such text only by comparing them: words, with a space between?
+/// Can `t` be told from another such text only by comparing them: no name of the program or of std, for
+/// a space or a mark in it?
 pub(super) fn telling_nothing(t: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphabetic() || matches!(c, ' ' | ',' | '.' | '!');
-    t.trim() == t && t.contains(' ') && t.chars().all(plain)
+    t.chars().all(plain) && t.chars().any(|c| c != ' ') && t.contains([' ', ',', '.', '!'])
+}
+
+/// How often each run of letters, spaces and `,.!` stands in `texts`, its files. A text that
+/// [`telling_nothing`] holds of is such a run where it is written, in quotes or between tags.
+pub(super) fn runs<'a>(texts: impl Iterator<Item = &'a str>) -> FxHashMap<&'a str, u32> {
+    let plain = |c: char| c.is_ascii_alphabetic() || matches!(c, ' ' | ',' | '.' | '!');
+    let mut out: FxHashMap<&str, u32> = FxHashMap::default();
+    for run in texts.flat_map(|t| t.split(move |c| !plain(c))) {
+        if telling_nothing(run) {
+            *out.entry(run).or_default() += 1;
+        }
+    }
+    out
 }
 
 /// Is the program of the texts `now` that of the texts `was`, file by file (module docs)?
@@ -205,9 +219,12 @@ pub(super) fn same(was: &[&str], now: &[&str]) -> bool {
     })
 }
 
-/// The functions' bodies apart: what stands outside them, and each with whether it declares a type.
-/// `None` where the text doesn't parse.
-fn apart(text: &str) -> Option<(Vec<u64>, Vec<(u64, bool)>)> {
+/// A program's text: the digest of each piece outside its functions' bodies; and of each body, with
+/// whether it declares a type.
+type Apart = (Vec<u64>, Vec<(u64, bool)>);
+
+/// `text` in its parts; `None` where it doesn't parse.
+fn apart(text: &str) -> Option<Apart> {
     let (m, d) = velt_syntax::parse_file(FileId(0), text);
     if d.iter().any(|d| d.is_error()) {
         return None;
@@ -284,7 +301,7 @@ mod tests {
         ));
         assert!(is_same(P, &P.replace("some words", "quite other words")));
         assert!(
-            !is_same(P, &P.replace(" is here", " is there")),
+            is_same(P, &P.replace(" is here", " is there")),
             "a space in front"
         );
         assert!(is_same(

@@ -492,7 +492,7 @@ fn run_from<'m>(
         }
         break generated;
     };
-    crate::start_facts::note_end(&missed, &at_limit);
+    crate::start_facts::note_end(&cx, &missed, &at_limit);
     let missed = missed.and_then(|m| cx.still_missed(m));
     // Before the search below, which takes the `catch` clauses.
     let missed = missed.or_else(|| cx.ending_warning());

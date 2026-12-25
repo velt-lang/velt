@@ -29,6 +29,7 @@ use crate::throws::FnTypeSeeds;
 use crate::union_views::Families;
 use crate::units::codec::{Codec, Reader, Writer};
 use crate::SourceModule;
+use says::{Said, Says};
 
 pub(crate) use moves::{Moves, GONE};
 
@@ -44,9 +45,6 @@ pub(crate) struct Facts {
     pub(crate) begun: Begun,
     pub(crate) end: End,
 }
-
-/// The digest of what each body says, by its name, in order.
-type Said = Vec<(String, u64)>;
 
 /// A check that started from the facts though bodies changed.
 enum Doubt {
@@ -69,7 +67,7 @@ thread_local! {
     static LAST: RefCell<Option<Begun>> = const { RefCell::new(None) };
     static END: RefCell<End> = const { RefCell::new((None, None)) };
     /// What the bodies of the round that runs say, and those of a check that ended without an error.
-    static SAID: RefCell<(Said, Option<Said>)> = const { RefCell::new((vec![], None)) };
+    static SAID: RefCell<(Option<Says>, Option<Said>)> = const { RefCell::new((None, None)) };
     static DOUBT: RefCell<Option<Doubt>> = const { RefCell::new(None) };
     /// The facts read for the check, until its rounds take them.
     static READ: RefCell<Option<Facts>> = const { RefCell::new(None) };
@@ -103,14 +101,14 @@ pub(crate) fn note(a: &Assumed, s: &FnTypeSeeds, v: &Families) {
 }
 
 /// The rounds ended: what they say in the end.
-pub(crate) fn note_end(missed: &Option<Missed>, at_limit: &Option<Diagnostic>) {
+pub(crate) fn note_end(cx: &Ctx, missed: &Option<Missed>, at_limit: &Option<Diagnostic>) {
     if std::env::var_os("VELT_START_SAVE").is_some() {
         END.with(|l| *l.borrow_mut() = (missed.clone(), at_limit.clone()));
         // A check that hit a limit found less than there is: which, an edit may change.
         let whole = missed.is_none() && at_limit.is_none();
         SAID.with(|s| {
-            let said = std::mem::take(&mut s.borrow_mut().0);
-            s.borrow_mut().1 = whole.then_some(said);
+            let says = s.borrow_mut().0.take().filter(|_| whole);
+            s.borrow_mut().1 = says.map(|s| s.done(cx));
         });
     }
 }
@@ -252,6 +250,12 @@ pub(crate) fn take() -> Option<Facts> {
     READ.with(|r| r.take())
 }
 
+fn says_of(cx: &mut Ctx, show: bool) -> (Says, Vec<String>) {
+    let sources = sources();
+    let texts = same::runs(sources.iter().filter(|s| !s.2).map(|s| s.3.as_str()));
+    says::of(cx, &texts, show)
+}
+
 /// The bodies of a round are checked: what they say is noted, and compared where the check started
 /// from facts in doubt. `VELT_START_SAYS=<file>` writes it, a line per body, to count which edits
 /// change it, then the kind of each digest.
@@ -261,12 +265,12 @@ pub(crate) fn bodies_checked(cx: &mut Ctx) {
     if shown.is_none() && !open && std::env::var_os("VELT_START_SAVE").is_none() {
         return;
     }
-    let (says, kinds) = says::of(cx, shown.is_some());
+    let (says, kinds) = says_of(cx, shown.is_some());
     if let Some(path) = shown {
         let mut text = String::new();
-        for (name, said) in &says {
+        for (name, said) in &says.bodies {
             text.push_str(name);
-            said.iter().for_each(|s| text.push_str(&format!(" {s:x}")));
+            (said.iter()).for_each(|s| text.push_str(&format!(" {:x}", s.digest)));
             text.push('\n');
         }
         kinds
@@ -274,15 +278,11 @@ pub(crate) fn bodies_checked(cx: &mut Ctx) {
             .for_each(|k| text.push_str(&format!("= {k}\n")));
         let _ = std::fs::write(path, text);
     }
-    let said: Said = says
-        .into_iter()
-        .map(|(n, s)| (n, says::digest(&s)))
-        .collect();
     if open {
         let error = cx.diags.iter().any(|d| d.is_error());
         DOUBT.with(|d| {
             let mut d = d.borrow_mut();
-            let same = matches!(&*d, Some(Doubt::Open(was)) if *was == said);
+            let same = matches!(&*d, Some(Doubt::Open(was)) if says.same(was));
             *d = Some(if same && !error {
                 Doubt::Stands
             } else {
@@ -290,7 +290,7 @@ pub(crate) fn bodies_checked(cx: &mut Ctx) {
             });
         });
     }
-    SAID.with(|s| s.borrow_mut().0 = said);
+    SAID.with(|s| s.borrow_mut().0 = Some(says));
 }
 
 /// Has the check to start cold, now that its bodies are checked? What follows them is left out.
