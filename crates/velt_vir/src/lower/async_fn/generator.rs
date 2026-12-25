@@ -372,7 +372,7 @@ impl FnLower<'_, '_> {
     /// `await AsyncGeneratorReturn(g)`: request the close (`CLOSE_BIT`, a no-op once done),
     /// then poll `g` until its cleanup finished. With `flag` (the call's type is
     /// `Promise<bool>`, std's `[GENERATOR_RETURN_VALUE]`), true when a `return` in a `finally`
-    /// ended the close.
+    /// ended the close. What a `finally` or a disposal threw is thrown here.
     pub(in crate::lower) fn agen_close(&mut self, g: &hir::Expr, flag: bool) -> Operand {
         if self.dead() {
             return unit();

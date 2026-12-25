@@ -114,6 +114,74 @@ impl FnLower<'_, '_> {
         self.switch_to(ok_bb);
     }
 
+    /// After the poll of the drop of `def`, a generator's whose state is at `state`, gave `r`: what
+    /// its `finally` threw goes, as nobody waits for it.
+    pub(super) fn drop_close_error(&mut self, def: DefId, state: vir::Local, r: vir::Local) {
+        let f = self.cx.fn_def(def);
+        if !f.is_generator || !can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block) {
+            return;
+        }
+        let code = GEN_THREW + i128::from(f.is_async);
+        let r = Operand::Copy(Place::local(r));
+        let threw = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, r, cint(code, Ty::U32)));
+        let (err, ok) = (self.new_block(), self.new_block());
+        self.branch(threw, err, ok);
+        self.switch_to(err);
+        self.drop_thrown(def, state);
+        self.goto(ok);
+        self.switch_to(ok);
+    }
+
+    /// Drops the error in the result slot of `def`'s state at `state`, this function's instance.
+    fn drop_thrown(&mut self, def: DefId, state: vir::Local) {
+        let targs = self.targs.clone();
+        let (t, e) = self.cx.gen_args(self.cx.fn_def(def), &targs);
+        if let Some(e) = self.cx.error_ty(Some(e)) {
+            let at = self.gen_error_slot(Operand::Copy(Place::local(state)), (t, e));
+            self.drop_glue(at, e);
+        }
+    }
+
+    /// Is `fin` the `finally` block of a loop over an iterator, which calls its `return()` (sema
+    /// for_iter.rs: `if (<open>) { <iterator>.return(); }`)?
+    pub(in crate::lower) fn closes_iterator(&self, fin: &hir::Block) -> bool {
+        let [hir::Stmt {
+            kind: hir::StmtKind::If { cond, .. },
+            ..
+        }] = fin.stmts.as_slice()
+        else {
+            return false;
+        };
+        let (hir::ExprKind::Local(l, _), Some(def)) = (&cond.kind, self.cx.cur_def) else {
+            return false;
+        };
+        match self.cx.hir.def(def) {
+            hir::Def::Fn(f) => {
+                (f.body.locals.get(l.0 as usize)).is_some_and(|l| l.name.starts_with("<open@"))
+            }
+            _ => false,
+        }
+    }
+
+    /// Lowers `lower`; with `quiet` an error thrown in it is dropped and what follows it goes on:
+    /// where an error leaves a loop, what closing its iterator throws doesn't replace it.
+    pub(in crate::lower) fn losing_errors(&mut self, quiet: bool, lower: impl FnOnce(&mut Self)) {
+        let Some(ty) = (self.cx.hir.types().one_error).filter(|_| quiet && !self.dead()) else {
+            return lower(self);
+        };
+        let vt = self.cx.ty(ty);
+        let slot = self.new_local(vt, Some("lost".into()));
+        let (handler, after) = (self.new_block(), self.new_block());
+        self.push_scope(ScopeKind::Try { handler, slot, ty });
+        lower(self);
+        self.pop_scope();
+        self.goto(after);
+        self.switch_to(handler);
+        self.drop_glue(Place::local(slot), ty);
+        self.goto(after);
+        self.switch_to(after);
+    }
+
     /// [`Work::GenReturn`]: `f$return(state, cx) -> u32`, `cx` what it polls with
     /// ([`EXPLICIT_CLOSE`] or null). A running body (tag `GEN_RUNNING`) is left as it is:
     /// [`RETURN_RUNNING`]; a finished one (`DONE`) is [`RETURN_CLOSED`]. Otherwise as the drop,
@@ -194,6 +262,21 @@ impl FnLower<'_, '_> {
         let (err, closed) = (lw.new_block(), lw.new_block());
         lw.branch(threw, err, closed);
         lw.switch_to(err);
+        // Its drop has nobody to give the error to.
+        let dropped = lw.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(how)),
+                cint(0, Ty::Ptr),
+            ),
+        );
+        let (lost, given) = (lw.new_block(), lw.new_block());
+        lw.branch(dropped, lost, given);
+        lw.switch_to(lost);
+        lw.drop_thrown(def, st);
+        lw.goto(closed);
+        lw.switch_to(given);
         lw.terminate(Terminator::Return(cint(RETURN_THREW, Ty::U32)));
         lw.switch_to(closed);
         lw.terminate(Terminator::Return(cint(RETURN_CLOSED, Ty::U32)));

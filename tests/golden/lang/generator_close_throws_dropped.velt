@@ -1,0 +1,88 @@
+// Node twin: generator_close_throws_dropped.mjs.
+// check: no leaks
+// A generator whose `finally` throws, only dropped, gives its error to nobody and leaks nothing;
+// loops over two of them, one in the other, keep the error that left.
+class S {
+  [Symbol.dispose]() {
+    throw new Error("s");
+  }
+}
+
+function* f(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    throw new Error("long enough to be on the heap " + 1);
+  }
+}
+
+async function* a(): AsyncGenerator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    throw new Error("long enough to be on the heap " + 2);
+  }
+}
+
+function drop() {
+  const i = f();
+  console.log(i.next().value);
+}
+
+async function adrop() {
+  const i = a();
+  const r = await i.next();
+  console.log(r.value);
+}
+
+function nested(): string {
+  for (const x of f()) {
+    try {
+      for (const y of f()) {
+        throw new Error("in" + x + y);
+      }
+    } catch (e: unknown) {
+      return String(e);
+    }
+  }
+  return "none";
+}
+
+async function anested(): Promise<string> {
+  for await (const x of a()) {
+    try {
+      for await (const y of a()) {
+        throw new Error("in" + x + y);
+      }
+    } catch (e: unknown) {
+      console.log(String(e));
+      break;
+    }
+  }
+  return "none";
+}
+
+drop();
+adrop().then(async () => {
+  try {
+    console.log(nested());
+  } catch (e: unknown) {
+    console.log("n", String(e));
+  }
+  try {
+    console.log(await anested());
+  } catch (e: unknown) {
+    console.log("an", String(e));
+  }
+  outer: for (const q of [1, 2]) {
+    try {
+      for (const x of f()) {
+        continue outer;
+      }
+    } catch (e: unknown) {
+      console.log(q, String(e));
+    }
+  }
+});

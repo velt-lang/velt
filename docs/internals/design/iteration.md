@@ -227,10 +227,12 @@ function* range(n: i64): Generator<i64> {
   `return;` at that `yield` runs, every scope's drops *and `finally` blocks*, where async
   cancellation runs drops only. Before the first resume it drops the arguments; after the end
   it does nothing. Both leave the tag DONE, so `next()` after `return()` is done.
-- Because closing runs `finally` blocks where the generator cannot pause, report an error or
-  continue its body, sema rejects `yield` in a `finally` block, a `finally` block that may
-  throw, and a `break` or `continue` in a `finally` block that targets a loop outside it
-  (`FnCx::loop_target`, `Frame::finally_loops`).
+- Because closing runs `finally` blocks where the generator cannot pause or continue its
+  body, sema rejects `yield` in a `finally` block and a `break` or `continue` in a `finally` block
+  that targets a loop outside it (`FnCx::loop_target`, `Frame::finally_loops`). What a `finally`
+  block or a `using` value's hook throws then goes on from the loop left early or from
+  `return()`, unless an error is what leaves the loop: that one goes on
+  (`async_fn/gen_close.rs`). A generator that is only dropped has nobody to give the error to.
 - While the body runs the tag is `GEN_RUNNING`; resuming or closing the generator from its own
   body panics with `generator is already running` (JavaScript throws a `TypeError`). The body
   cannot free its own state by dropping the last reference to its generator: a call's receiver
@@ -605,7 +607,6 @@ The generator's state is embedded in the filling loop, so the only allocation is
 | `g.next(5)` without `N` | `` `next()` takes no argument `` |
 | `const r = yield* inner();` | `` the value of `yield*` cannot be used `` |
 | `yield` in a `finally` block | `` `yield` cannot be used in a `finally` block `` |
-| a `finally` block that may throw, in an async generator | `` a `finally` block in an async generator cannot throw, but this one may throw `Boom` `` |
 | `break` out of a `finally` block | `` `break` cannot leave a `finally` block in a generator `` |
 | `Generator<number, string>` | `` the second type argument of `Generator` is the error type it throws, and `string` is not an error type `` |
 | `Generator<number, string, unknown>` | `` `Generator` takes no return type: `string` is TypeScript's `TReturn` `` |
@@ -626,7 +627,7 @@ and what to write.
 - `Generator<T, E, N>` is a class, not an interface, and `[Symbol.iterator]()` on generators
   and builtins returns `Iterator<T, E>`, not TypeScript's `ArrayIterator<T>` / `MapIterator<T>`
   and so on (Velt has no covariant returns).
-- A `finally` block in a generator cannot `yield`, throw, or `break` / `continue` out of
+- A `finally` block in a generator cannot `yield`, or `break` / `continue` out of
   itself. `finally` blocks of an async generator may `await` when it is closed with `return()`;
   an async generator dropped without `return()` cancels such cleanup instead of running it
   (JavaScript never runs it at all).
