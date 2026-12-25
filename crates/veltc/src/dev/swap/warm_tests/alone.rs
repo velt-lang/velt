@@ -63,7 +63,7 @@ function main() {
             ("t + \"!\"", "t + \"?\" + t.length"),
             ("return text + type", "return type + text + type"),
             ("r.dom = 3;", "r.dom = 3 + n.text.length; r.ns = true;"),
-            ("\"g\" + \"h\"", "\"g\".repeat(2)"),
+            ("\"g\" + \"h\"", "\"g\" + \"h\" + (1 + 2)"),
         ],
     );
 }
