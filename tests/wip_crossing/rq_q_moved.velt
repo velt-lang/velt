@@ -1,0 +1,6 @@
+async function use(p: Promise<number, any>): Promise<void> { try { await p; } catch (e) { await (e as any)(); } }
+async function useOf(p: Promise<number, any>, k: string): Promise<void> { try { await p; } catch (e) { await (e as any)[k](); } }
+async function main() {
+  const back = async (p: Promise<number, any>): Promise<number, any> => { return await p; }; const mk = (): Promise<number, any> => { let m = 0; const f: any = async () => { await null; m += 1; console.log("m", m); }; return Promise.reject<number>(f); }; const p = mk(); try { await spawn(back(p)); } catch (e) { await (e as any)(); }
+}
+main();
