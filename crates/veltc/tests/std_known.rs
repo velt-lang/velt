@@ -335,6 +335,7 @@ fn a_warm_cache_has_the_table_of_an_edited_std() {
     // No warm-up programs: the rest of the command has nothing to do, and says so.
     let warm = || {
         let mut c = t.velt(&["cache", "warm"]);
+        c.env("VELT_UNITS", "off");
         let o = c.env("VELT_SHARE", t.dir.path().join("none")).output();
         text(&o.unwrap().stderr)
     };

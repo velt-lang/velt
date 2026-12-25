@@ -12,15 +12,64 @@ pub(crate) fn wanted() -> bool {
     std::env::var_os("VELT_STD_SUMMARY_EAGER").is_some() || by_units()
 }
 
-/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto`)?
+/// What `VELT_UNITS` asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Asked {
+    /// Unset or empty: a debug build goes by units where a unit of std on disk serves it
+    /// ([`by_default`]), checks and release builds don't.
+    Nothing,
+    /// `off`: nothing goes by units.
+    Off,
+    /// `auto`: checks and builds of every kind go by units where a unit of std on disk serves.
+    Auto,
+    /// Any other value: every check and build goes by units.
+    All,
+}
+
+impl Asked {
+    fn now() -> Asked {
+        Asked::of(std::env::var_os("VELT_UNITS").as_deref())
+    }
+
+    fn of(value: Option<&std::ffi::OsStr>) -> Asked {
+        match value {
+            None => Asked::Nothing,
+            Some(v) if v.is_empty() => Asked::Nothing,
+            Some(v) if v == "off" => Asked::Off,
+            Some(v) if v == "auto" => Asked::Auto,
+            Some(_) => Asked::All,
+        }
+    }
+}
+
+/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto` or `off`)?
 pub(crate) fn by_units() -> bool {
-    std::env::var_os("VELT_UNITS").is_some_and(|v| v != "auto")
+    Asked::now() == Asked::All
 }
 
 /// Is `velt check` asked to go by units where a unit of std on disk serves it
 /// (`VELT_UNITS=auto`, [`auto_units`])?
 pub(crate) fn auto() -> bool {
-    std::env::var_os("VELT_UNITS").is_some_and(|v| v == "auto")
+    Asked::now() == Asked::Auto
+}
+
+/// Does this build of an executable go by units where a unit of std on disk serves it, with
+/// nothing asked for? A debug build for this machine does. A release build doesn't: what it
+/// builds must not depend on whether a unit is on disk, and a program built by units is not byte
+/// for byte the one built without. Nor does one for another target, which no unit `velt cache
+/// warm` makes serves.
+pub(crate) fn by_default(opts: &BuildOptions, scope: &CheckScope) -> bool {
+    let executable = scope.prebuilt && !scope.jit;
+    executable
+        && !opts.release
+        && opts.target.is_none()
+        && Asked::now() == Asked::Nothing
+        && std::env::var_os("VELT_STD_SUMMARY_EAGER").is_none()
+}
+
+/// Does nothing go by units, so that no unit of std is to be made?
+pub(crate) fn off() -> bool {
+    Asked::now() == Asked::Off
 }
 
 /// The directory that keeps std's unit: `VELT_UNITS_DISK`, or the build cache's (none with the
@@ -33,7 +82,7 @@ pub(crate) fn units_dir() -> Option<PathBuf> {
     Some(velt_build_cache::Cache::new(&root, u64::MAX).own_dir("std-unit"))
 }
 
-/// The scope of a `velt check` with [`auto`]: by units when a unit of std is on disk, which
+/// The scope of a `velt check` with [`auto`], or of a build with it or [`by_default`]: by units when a unit of std is on disk, which
 /// [`load`] or the check may still refuse for the whole-program check `scope` is (another std,
 /// target or compiler, a damaged file, a program that shapes std). It never makes one: `velt
 /// cache warm` does. Whichever check runs, it says the same.
@@ -52,7 +101,7 @@ pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
 }
 
 /// `scope` with every std file, each std definition checked whether or not the program reaches
-/// it, as a cache of checked std holds std; by units when `VELT_UNITS` is set. A source
+/// it, as a cache of checked std holds std; by units when `VELT_UNITS` asks for it. A source
 /// generator's host is built apart and doesn't see it.
 pub(crate) fn with_all_std(
     mut scope: CheckScope,
@@ -61,7 +110,7 @@ pub(crate) fn with_all_std(
     let (_, files) = target_std_files(opts)?;
     scope.extra_roots.extend(files);
     scope.eager_std = true;
-    scope.units = std::env::var_os("VELT_UNITS").is_some();
+    scope.units = by_units() || auto();
     scope.std_stubs = false;
     Ok(scope)
 }
@@ -75,7 +124,7 @@ pub(crate) fn for_units(
     mut scope: CheckScope,
     opts: &BuildOptions,
 ) -> Result<CheckScope, BuildError> {
-    if std::env::var_os("VELT_UNITS").is_some() {
+    if by_units() || auto() {
         scope.whole = Some(Box::new(scope.clone()));
     }
     let disk = std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
@@ -103,7 +152,7 @@ pub(crate) fn for_units(
 /// whole with the program and keeping the unit for the next check? Without it such a check is a
 /// whole-program check ([`CheckScope::whole`]): std's unit is made by `velt cache warm`.
 pub(crate) fn making() -> bool {
-    !auto() && std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
+    by_units() && std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
 }
 
 /// The scope a check by units is checked with instead when std's unit can't serve it: with all of
@@ -377,8 +426,18 @@ pub(crate) fn file_key(f: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::rel_below;
+    use super::{rel_below, Asked};
     use std::path::Path;
+
+    #[test]
+    fn velt_units_asks_for() {
+        let of = |v: &str| Asked::of(Some(std::ffi::OsStr::new(v)));
+        assert_eq!(Asked::of(None), Asked::Nothing);
+        assert_eq!(of(""), Asked::Nothing);
+        assert_eq!(of("off"), Asked::Off);
+        assert_eq!(of("auto"), Asked::Auto);
+        assert_eq!((of("1"), of("2")), (Asked::All, Asked::All));
+    }
 
     #[test]
     fn rel_below_gives_what_strip_prefix_gives() {

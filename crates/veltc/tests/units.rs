@@ -51,7 +51,7 @@ fn check_files(units: Option<&str>, files: &[(&str, &str)]) -> std::process::Out
         .env_remove("VELT_STD_SUMMARY_EAGER");
     match units {
         Some(v) => cmd.env("VELT_UNITS", v),
-        None => cmd.env_remove("VELT_UNITS"),
+        None => cmd.env("VELT_UNITS", "off"),
     };
     cmd.output().unwrap()
 }
@@ -199,7 +199,7 @@ fn check_golden(path: &str, units: bool) -> std::process::Output {
         .env_remove("VELT_UNITS_FREEZE");
     match units {
         true => cmd.env("VELT_UNITS", "1"),
-        false => cmd.env_remove("VELT_UNITS"),
+        false => cmd.env("VELT_UNITS", "off"),
     };
     cmd.output().unwrap()
 }
@@ -216,7 +216,7 @@ fn check_golden_two(path: &str, two: bool) -> std::process::Output {
         .env_remove("VELT_UNITS_DISK");
     match two {
         true => cmd.env("VELT_UNITS", "2"),
-        false => cmd.env_remove("VELT_UNITS"),
+        false => cmd.env("VELT_UNITS", "off"),
     };
     cmd.output().unwrap()
 }

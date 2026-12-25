@@ -589,6 +589,7 @@ fn warm(dir: &Path) {
     let warm = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["cache", "warm"])
         .current_dir(dir)
+        .env("VELT_UNITS", "off")
         .env("VELT_STD", std_in(dir))
         .env("VELT_SHARE", &share)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
