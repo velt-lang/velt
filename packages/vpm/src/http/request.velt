@@ -123,6 +123,8 @@ async function readBody(
   if (declared > limits.maxBody) {
     throw new HttpError(
       `${what}: a body of ${declared} bytes exceeds the limit of ${limits.maxBody}`,
+      false,
+      true,
     );
   }
   const out: u8[] = [];
@@ -166,7 +168,11 @@ async function readBody(
       return out;
     }
     if ((out.length as i64) + (chunk.length as i64) > limits.maxBody) {
-      throw new HttpError(`${what}: the body exceeds the limit of ${limits.maxBody} bytes`);
+      throw new HttpError(
+        `${what}: the body exceeds the limit of ${limits.maxBody} bytes`,
+        false,
+        true,
+      );
     }
     for (const b of chunk) {
       out.push(b as u8);

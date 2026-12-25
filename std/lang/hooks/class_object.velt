@@ -3,6 +3,7 @@
 
 import { anyHasOwn } from "./any_object";
 import { panicKeyText } from "./panic";
+import { anyIsPromise } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 
 /**
@@ -99,9 +100,10 @@ export function anyNewClass(name: string): any {
 
 /**
  * `v.constructor` of an `any` (or `object`) `v` that holds no class instance: its kind's object
- * (`o` for an object, `a` an array, `n` a number, `s` a string, `b` a boolean, `f` a function).
+ * (`o` for an object, `a` an array, `n` a number, `s` a string, `b` a boolean, `f` a function,
+ * `p` a promise).
  */
-export function anyCtor(v: any, o: any, a: any, n: any, s: any, b: any, f: any): any {
+export function anyCtor(v: any, o: any, a: any, n: any, s: any, b: any, f: any, p: any): any {
   if (v === undefined || v === null) {
     panic(
       `TypeError: Cannot read properties of ${v === null ? "null" : "undefined"} (reading 'constructor')`,
@@ -122,6 +124,9 @@ export function anyCtor(v: any, o: any, a: any, n: any, s: any, b: any, f: any):
   }
   if (t === "function") {
     return f;
+  }
+  if (anyIsPromise(v)) {
+    return p;
   }
   if (t === "object") {
     // An own `constructor` property comes first, as in JavaScript.

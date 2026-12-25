@@ -36,7 +36,7 @@ impl FnCx<'_, '_> {
         let (lt, rt) = (bound(self, l.ty), bound(self, r.ty));
         let kinds = (self.ordered_kind(lt), self.ordered_kind(rt));
         let (Some(lk), Some(rk)) = kinds else {
-            return Err(Box::new((l, r)));
+            return self.value_of_ordering(op, l, r, span);
         };
         let params = lt != l.ty && rt != r.ty;
         if (lk, rk) == (Kind::Text, Kind::Text) || params && l.ty != r.ty {

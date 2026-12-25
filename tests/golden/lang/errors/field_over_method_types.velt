@@ -1,0 +1,38 @@
+// Fields TypeScript takes in the place of a method and Velt doesn't yet: with another default than
+// the method's, which the function would get here, or other types. The last two are wrong there too.
+class Base {
+  f(a = 3): string {
+    return `${a}`;
+  }
+  g(a: number): number {
+    return a;
+  }
+  async p(): Promise<number> {
+    return 1;
+  }
+}
+
+const named = (a: number): string => `${a}`;
+
+class A extends Base {
+  f = (a = 9): string => `${a}`;
+}
+
+class B extends Base {
+  f = named;
+}
+
+class C extends Base {
+  g = (a: number | string): number => 1;
+}
+
+class D extends Base {
+  p = async (): Promise<string> => "x";
+}
+
+class E extends Base {
+  g = (a: string): number => 1;
+}
+
+const all: Base[] = [new A(), new B(), new C(), new D(), new E()];
+console.log(all.length);

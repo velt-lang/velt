@@ -1,7 +1,8 @@
 //! A typed proxy's field read or write whose trap's error the body routes (#4396): in a user
 //! body, when the `Proxy` method behind it throws ([`FnLower::proxy_route`]), the cold arm of a
-//! field read or write of a proxiable type calls `[PROXY_GET]` / `[PROXY_SET]` directly, as an
-//! operation on `any` does (proxy_throws.rs), instead of the glue, which can return no error. The
+//! field read or write of a proxiable type calls `[PROXY_SET]` directly, as an
+//! operation on `any` does (proxy_throws.rs), or `[PROXY_GET]` through glue that gives back its
+//! error (`Glue::ProxyGetTry`), instead of the glue that can return no error. The
 //! trap's error then goes to the innermost `catch` or leaves the function, whose type velt_sema
 //! grew with it (`proxy_field_src`). Elsewhere (no trap throws, the standard library, glue) the
 //! glue runs as before, and a trap's error ends the process as uncaught.
@@ -9,32 +10,137 @@
 use velt_sema::hir::{self, DefId, TyId};
 
 use super::any_proxy::ProxyKey;
-use super::{FnLower, ScopeKind};
-use crate::vir::{Operand, Place, Ty};
+use super::frozen_mark::UncaughtVia;
+use super::{FnLower, Glue, ScopeKind, Work};
+use crate::vir::{self, Callee, Operand, Place, Rvalue, Terminator, Ty};
+
+fn cbool(b: bool) -> Operand {
+    Operand::Const(vir::Const::Bool(b), Ty::Bool)
+}
 
 impl FnLower<'_, '_> {
-    /// Field `name` of the proxy `u` through its `get` trap, called directly: the field's value
-    /// (owned) as an `fty`. `None`: this body doesn't route the trap's errors.
+    /// Field `name` of the proxy `u` through its `get` trap, whose error this body routes: the
+    /// field's value (owned), an `fty`, into `dest`. `false`: this body doesn't route the trap's
+    /// errors (nothing done).
+    ///
+    /// The call of the trap and the check of its answer are out of line, one function per field
+    /// type (`Glue::ProxyGetTry`): written out they are some 200 lines of VIR, at every read of a
+    /// field in a program with a trap that throws. A `catch` that takes the `TypeError` of an
+    /// answer that is no `fty` too has the read written out: only the site can throw to it.
     pub(super) fn proxy_get_routed(
         &mut self,
         u: &Operand,
         name: &str,
         fty: TyId,
-    ) -> Option<Operand> {
-        let (pty, r) = self.proxy_route(velt_common::std_key!(proxy_get))?;
+        dest: &Place,
+    ) -> bool {
+        let Some((pty, r)) = self.proxy_route(velt_common::std_key!(proxy_get)) else {
+            return false;
+        };
+        let Some(e) = r.throws else {
+            return false;
+        };
         if !self.trap_error_goes(r.throws) {
-            return None;
+            return false;
+        }
+        let ka = self.proxy_key_addr(name);
+        if !self.routes_type_error() {
+            let out = self.addr(dest.clone());
+            if self.proxy_get_try(e, [u.clone(), ka.clone(), out], fty) {
+                return true;
+            }
         }
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let obj = self.copy_to_temp(u.clone(), Ty::Ptr);
-        let ka = self.proxy_key_addr(name);
         let key = self.copy_to_temp(ka, Ty::Ptr);
         let res = Place::local(self.temp(avt));
         let out = self.addr(res.clone());
         self.proxy_get_direct((obj, pty, &r), ProxyKey::Str(key), out);
         let u = Operand::Copy(Place::local(obj));
-        Some(self.any_unbox_kept_if(&res, fty, |lw| lw.object_view_kept(&u)))
+        let v = self.any_unbox_kept_if(&res, fty, |lw| lw.object_view_kept(&u));
+        if !self.dead() {
+            self.assign(dest.clone(), Rvalue::Use(v));
+        }
+        true
+    }
+
+    /// A read through the `get` trap of the proxy `args[0]`, of the key whose string is at
+    /// `args[1]`, into the `fty` at `args[2]`: a call of `Glue::ProxyGetTry`, and the way on of
+    /// the trap's error of type `e`. `false`, with nothing emitted: the error has no value.
+    pub(super) fn proxy_get_try(&mut self, e: TyId, args: [Operand; 3], fty: TyId) -> bool {
+        let evt = self.cx.ty(e);
+        if evt == Ty::Unit {
+            return false;
+        }
+        let err = Place::local(self.temp(evt));
+        let ea = self.addr(err.clone());
+        let f = self.cx.func(Work::Glue(Glue::ProxyGetTry, fty));
+        let ok = Place::local(self.temp(Ty::Bool));
+        let args = args.into_iter().chain([ea]).collect();
+        self.call(Callee::Func(f), args, Some(ok.clone()), false);
+        let (good, threw) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(ok), good, threw);
+        self.switch_to(threw);
+        self.fill_throw_loc();
+        self.trap_error_reported(|lw| lw.route_error(Operand::Copy(err), e));
+        self.switch_to(good);
+        true
+    }
+
+    /// `f`, which sends a trap's error on: one nothing takes is reported by a call
+    /// (`Glue::Uncaught`), as every read through a proxy may end there.
+    pub(super) fn trap_error_reported<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let via = match self.uncaught_glue {
+            UncaughtVia::Inline => UncaughtVia::Glue,
+            v => v,
+        };
+        let outer = std::mem::replace(&mut self.uncaught_glue, via);
+        let v = f(self);
+        self.uncaught_glue = outer;
+        v
+    }
+
+    /// `Glue::ProxyGetTry` of the field type `fty`: `(proxy, key: *string, out: *F, err: *E)`,
+    /// the `get` trap's answer for `key` checked as an `F` into `*out`, or `false` with the error
+    /// the trap threw at `*err`. An answer that is no `F` stops the program, as in
+    /// `Glue::ProxyGet`.
+    pub(super) fn proxy_get_try_glue(&mut self, [data, key, out, err]: [vir::Local; 4], fty: TyId) {
+        let name = velt_common::std_key!(proxy_get);
+        let ready = self.proxy_method_ready(name);
+        let Some((pty, r, e)) = ready.and_then(|(p, r)| r.throws.map(|e| (p, r, e))) else {
+            super::ice("a routed read of a proxy whose `get` throws nothing")
+        };
+        let evt = self.cx.ty(e);
+        let caught = self.new_local(evt, Some("threw".into()));
+        let handler = self.new_block();
+        self.push_scope(ScopeKind::Try {
+            handler,
+            slot: caught,
+            ty: e,
+        });
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let res = Place::local(self.temp(avt));
+        let ra = self.addr(res.clone());
+        self.proxy_get_direct((data, pty, &r), ProxyKey::Str(key), ra);
+        self.scopes.pop();
+        self.push_scope(ScopeKind::Block);
+        let v = match fty == any {
+            true => Operand::Copy(res),
+            false => {
+                let u = Operand::Copy(Place::local(data));
+                self.any_unbox_kept_if(&res, fty, |lw| lw.object_view_kept(&u))
+            }
+        };
+        let to = self.deref_param(out, fty);
+        self.store(to, v);
+        self.scopes.pop();
+        self.terminate(Terminator::Return(cbool(true)));
+        self.switch_to(handler);
+        let to = self.deref_param(err, e);
+        self.store(to, Operand::Copy(Place::local(caught)));
+        self.terminate(Terminator::Return(cbool(false)));
     }
 
     /// Field `name` of the proxy `u` set to the owned value at `value` (of type `vty`) through

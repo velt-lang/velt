@@ -1,7 +1,13 @@
 // A write to a key the source has only a getter for stops (#5360): the converted object is another object
 // than its source, so the accessor can't run for it, and the key is no plain one to add.
+// The program's `delete` through an `any` makes it a copy: without one it is the object itself
+// (#5908, `any_given_views`).
 
 type P = { n: number };
+
+function drop(x: any): void {
+  delete x.k;
+}
 
 function pass(x: P): any {
   return x;
@@ -16,6 +22,10 @@ class C {
   set v(x: number) {
     this.w = x;
   }
+}
+
+if (process.argv.length > 99) {
+  drop({ k: 1 });
 }
 
 const c = pass(new C() as any);

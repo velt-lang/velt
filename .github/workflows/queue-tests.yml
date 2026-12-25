@@ -168,7 +168,7 @@ jobs:
           name: tests-${{ inputs.os }}
           path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       # These runs have every package's tests, the example apps' and the benchmarks', and those
-      # build packages/sqlite's C sources: the plan selects zig for every such run
+      # build C sources: the plan selects zig for every such run
       # (crates/xtask/src/zig.rs).
       - uses: ./.github/actions/zig
         with:

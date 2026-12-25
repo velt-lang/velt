@@ -5,7 +5,15 @@
 // find, and of two symbols with one description the name doesn't say which. So the operations of a
 // symbol key through `any` (proxy.velt), which have the symbol, note it before they use the name.
 
-import { inline, noteStdUse, stdUsed, symbolAddress, symbolAt } from "velt/lang/intrinsics";
+import {
+  inline,
+  noteStdUse,
+  stdUsed,
+  strByteAt,
+  strByteLen,
+  symbolAddress,
+  symbolAt,
+} from "velt/lang/intrinsics";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
 import { RECORD_SYM_GET, RECORD_SYM_HAS } from "velt/lang/hooks/keys";
 
@@ -29,17 +37,43 @@ export function noteSource(): void {
   noteStdUse("extraSource");
 }
 
+/**
+ * Is `key` a symbol's: does it start with U+FFFF? By its bytes, as `starts` below: this module's
+ * code is checked in every program that may read a key through `any`, and `charCodeAt` and
+ * `startsWith` would bring in the positions and the search of strings.
+ */
+export function namesSymbol(key: string): bool {
+  return strByteLen(key) >= 3 &&
+    strByteAt(key, 0) === 0xef &&
+    strByteAt(key, 1) === 0xbf &&
+    strByteAt(key, 2) === 0xbf;
+}
+
+/** Does `key` start with `start`? */
+function starts(key: string, start: string): bool {
+  const n = strByteLen(start);
+  if (strByteLen(key) < n) {
+    return false;
+  }
+  for (let i: u64 = 0; i < (n as u64); i++) {
+    if (strByteAt(key, i) !== strByteAt(start, i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** The symbol that `key`, a key asked of the source `src`, is for a record; else `undefined`. */
 function recordSymbol(src: any, key: string): symbol | undefined {
   const at = ASKED.get();
-  if (at === 0 || !(src instanceof Record) || key.charCodeAt(0) !== 0xffff) {
+  if (at === 0 || !(src instanceof Record) || !namesSymbol(key)) {
     return undefined;
   }
   // SAFETY: `askSymbol` got it from a symbol, whose record is never freed.
   const s = unsafe { symbolAt(at) };
   // The name is that symbol's, or a numbered one's, unless the key was asked for some other way.
   const name = `￿${String(s)}`;
-  return key === name || key.startsWith(name + " #") ? s : undefined;
+  return key === name || starts(key, `${name} #`) ? s : undefined;
 }
 
 /** `src[key]` of the source `src` of an object asked for `key`. */
