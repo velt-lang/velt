@@ -146,3 +146,11 @@ async function main() { console.log(await even(10), await odd(4)); }
     let edited = SRC.replace("await odd(4)", "await odd(5), await even(3)");
     kept((SRC, "true false\n"), (&edited, "true true false\n"));
 }
+
+/// A pass that meets a type to count while it works an answer out records nothing from there on.
+#[test]
+fn recording_ends_inside_an_answer() {
+    const SRC: &str = include_str!("../../../tests/golden/lang/proxy_throws.velt");
+    const PRINTED: &str = include_str!("../../../tests/golden/lang/proxy_throws.out");
+    kept((SRC, PRINTED), (SRC, PRINTED));
+}

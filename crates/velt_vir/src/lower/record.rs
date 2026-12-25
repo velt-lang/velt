@@ -372,7 +372,8 @@ fn apart_answer() -> Apart {
 
 impl Drop for Apart {
     fn drop(&mut self) {
-        if let Some(outer) = self.0 {
+        // Where the recording ended meanwhile (`off`), nothing is noted again.
+        if let (Some(outer), true) = (self.0, recording()) {
             STATE.set(outer);
         }
     }
@@ -633,7 +634,8 @@ pub(super) fn pause() -> Pause {
 
 impl Drop for Pause {
     fn drop(&mut self) {
-        if let Some(outer) = self.0 {
+        // Where the recording ended meanwhile (`off`), nothing is noted again.
+        if let (Some(outer), true) = (self.0, recording()) {
             STATE.set(outer);
         }
     }
