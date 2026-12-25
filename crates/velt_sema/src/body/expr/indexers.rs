@@ -131,6 +131,7 @@ impl FnCx<'_, '_> {
         index: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
+        self.index_reads.groups |= self.is_regexp_match(obj.ty);
         self.read_through(obj, &[index], INDEX, span)
     }
 

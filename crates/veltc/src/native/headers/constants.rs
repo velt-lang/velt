@@ -141,6 +141,14 @@ pub(super) fn stamp_entry(file: &Path) -> String {
     )
 }
 
+/// Are the files of `inputs` ([`stamp_entry`]) what they were?
+pub fn inputs_hold(inputs: &[String]) -> bool {
+    (inputs.iter()).all(|entry| {
+        let path = entry.split_once('\t').map(|(_, path)| Path::new(path));
+        path.is_some_and(|p| stamp_entry(p) == *entry)
+    })
+}
+
 /// A recorded value as lowering reads it; `None` when it is malformed.
 fn to_hir(v: &CConstantValue) -> Option<CValue> {
     Some(match v {

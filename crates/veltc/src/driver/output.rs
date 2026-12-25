@@ -106,6 +106,31 @@ impl OutputPaths {
         OutputPaths { executable, object }
     }
 
+    /// Refuses an output that exists and is no ordinary file, before the build touches anything
+    /// beside it: the linker makes the file anew, so a device's or a pipe's place would be taken
+    /// by the program.
+    pub(super) fn check(&self) -> Result<(), BuildError> {
+        let out = match self.executable.as_os_str().is_empty() {
+            true => &self.object,
+            false => &self.executable,
+        };
+        // Through links: one to an ordinary file is fine, as is one to nothing.
+        let Ok(meta) = std::fs::metadata(out) else {
+            return Ok(());
+        };
+        if meta.is_file() {
+            return Ok(());
+        }
+        let what = match meta.is_dir() {
+            true => "a directory; name the file to write in it",
+            false => "a device, a pipe or a socket, not a file",
+        };
+        Err(BuildError::Failed(format!(
+            "cannot write the output to `{}`: it is {what}",
+            out.display()
+        )))
+    }
+
     /// WebAssembly outputs: `<stem>.wasm` (a module, not an executable) and `<stem>.o`.
     fn wasm(input: &Path, output: Option<&Path>, emit: Emit, default_dir: &Path) -> OutputPaths {
         let stem = input
