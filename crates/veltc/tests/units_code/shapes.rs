@@ -32,7 +32,7 @@ const DECLARED: [&str; 4] = ["generic", "alias", "interface", "class"];
 
 /// What a program does with `a`, an object of the type `T` that has the key `extra` too, of the
 /// same object as `big`; `N` is the type's first field, `W` another value of it.
-const FACTS: [(&str, &str); 16] = [
+const FACTS: [(&str, &str); 17] = [
     ("in", r#"console.log("extra" in a, "N" in a, "none" in a);"#),
     ("keys", "console.log(Object.keys(a).join(), Object.entries(a).length); for (const k in a) console.log(k);"),
     ("json", "const box: { p: T } = { p: a }; console.log(JSON.stringify(a), JSON.stringify(box), JSON.stringify([a]));"),
@@ -42,7 +42,8 @@ const FACTS: [(&str, &str); 16] = [
     ("member", "const box: { p: T } = { p: a }; console.log((a as any).extra, (box.p as any).extra);"),
     ("write", "a.N = W; console.log(JSON.stringify(big)); (a as any).extra = 8; console.log(big.extra, JSON.stringify(a));"),
     ("write_any", "big.N = W; console.log(a.N, JSON.stringify(a)); big.extra = 9; console.log((a as any).extra);"),
-    ("freeze", "Object.freeze(big); try { a.N = W; console.log(\"written\"); } catch (e) { console.log(e instanceof TypeError); } console.log(a.N, Object.isFrozen(a));"),
+    ("freeze", "Object.freeze(a); try { a.N = W; console.log(\"written\"); } catch (e) { console.log(e instanceof TypeError); } console.log(a.N, Object.isFrozen(a));"),
+    ("delete", r#"delete big.extra; console.log("extra" in a, JSON.stringify(a));"#),
     ("proxy", "const p = new Proxy<T>(a, { get(t: any, k: any): any { return k === \"N\" ? W : t[k]; } }); console.log(p.N, a.N, JSON.stringify(p));"),
     ("print", "console.log(a); console.log([a]);"),
     ("equal", "const held: { p: T } = { p: a }; const m = new Map<string, T>([[\"k\", a]]); console.log(held.p === a, (held.p as any) === big, m.get(\"k\") === a, [a].indexOf(a));"),
