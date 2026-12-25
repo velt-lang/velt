@@ -1,0 +1,52 @@
+// velt/lang/map (internal): what a delete leaves for a key in the list of keys of a map whose values
+// may be null (std/prelude/map.velt). There a value that is null doesn't say whether the entry is
+// deleted, which the index knows (layout.velt). A walk that met deleted entries would ask it about each,
+// all from the place of one key, since a deleted key is taken out of the list and leaves zeros. Where a
+// key may be a string, the list says it itself: a deleted key leaves an empty string that no key is.
+
+import {
+  arrayMove,
+  arrayTake,
+  inline,
+  noInline,
+  strBorrowedWords,
+  strWord0,
+  strWord2,
+} from "velt/lang/intrinsics";
+import { COMPACT_MIN_DEAD } from "velt/lang/map/layout";
+import { mapCompactSparse } from "velt/lang/map/table";
+
+/** The address of the text of a deleted key, where no text is: it is empty, so nothing reads it. */
+const GONE: u64 = 1;
+
+@inline("always")
+function hasGoneWords(s: string): bool {
+  return strWord0(s) == GONE && strWord2(s) == 0;
+}
+
+/**
+ * Whether `key`, of a list that marks them, is a deleted one. A list does where a key may be a string
+ * kept in it, not behind a pointer as an `any`'s is: `holdsString(k) && !holdsDynamic(k)`, asked where
+ * it is needed, as only the intrinsics don't read the `k` they are given (a deleted object is none).
+ */
+@inline("always")
+export function isGone<K>(key: K): bool {
+  return typeof key === "string" && hasGoneWords(key as string);
+}
+
+/**
+ * Drops the key and the value of entry `e` of `m`, just deleted, and marks its key; compacts the
+ * entries when most are deleted. Out of line: only maps whose values may be null call it.
+ */
+@noInline
+export function mapReleaseMarked<K, V>(m: Map<K, V>, e: usize) {
+  // Dropped at the end, when the map is whole again, as `Map.delete` does.
+  const oldKey = arrayTake(m.entryKeys, e);
+  // Moved in, not assigned: a list whose keys may be assigned gives each reader a share of the key.
+  const mark: K[] = [strBorrowedWords(GONE, 0) as K];
+  arrayMove(m.entryKeys, e, mark, 0, 1);
+  m.entryValues[e] = null;
+  if (m.dead > COMPACT_MIN_DEAD && m.dead > m._size) {
+    mapCompactSparse(m);
+  }
+}
