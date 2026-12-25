@@ -27,31 +27,34 @@ use crate::visit_ref::{self as visit, Visit};
 /// What parses JSON: `JSON.parse`, and what sema calls for it where it knows the type.
 const PARSE: [&str; 2] = ["JSON.parse", "jsonParseFromContext"];
 
+/// A variable, by the function it is in.
+type Var = (DefId, LocalId);
+
 /// What the program converts from an `any`, and where a value cast comes from.
 struct Sites<'a, 'm> {
     cx: &'a Ctx<'m>,
     f: DefId,
     /// The conversions, by the span of the value: the type, and the variable the value is.
-    casts: Vec<(Span, TyId, Option<(DefId, LocalId)>)>,
+    casts: Vec<(Span, TyId, Option<Var>)>,
     /// Those of what `JSON.parse` just returned.
     parsed: FxHashSet<Span>,
     /// The variables given that where they are declared, and how often each variable is named.
-    holds: FxHashSet<(DefId, LocalId)>,
-    named: FxHashMap<(DefId, LocalId), usize>,
+    holds: FxHashSet<Var>,
+    named: FxHashMap<Var, usize>,
     /// The variables that hold a record as an `any` (what `JSON.parse` returns too), with the
     /// variable of the record's own type; where each is declared, and where any is used.
-    records: FxHashMap<(DefId, LocalId), Option<LocalId>>,
-    declared: FxHashMap<(DefId, LocalId), Span>,
-    used: FxHashMap<(DefId, LocalId), Vec<Span>>,
-    captured: FxHashSet<(DefId, LocalId)>,
+    records: FxHashMap<Var, Option<LocalId>>,
+    declared: FxHashMap<Var, Span>,
+    used: FxHashMap<Var, Vec<Span>>,
+    captured: FxHashSet<Var>,
     /// The variables given another value, or into whose value the program puts one through `any`,
     /// which may be an object with a view of its own.
-    changed: FxHashSet<(DefId, LocalId)>,
+    changed: FxHashSet<Var>,
     loops: Vec<(DefId, Span)>,
     /// The casts of what such a variable holds, or of a part of it, by the span of the value; the
     /// variables the results are given to, and the writes to a field of one.
-    of: FxHashMap<Span, ((DefId, LocalId), TyId)>,
-    results: FxHashMap<(DefId, LocalId), Span>,
+    of: FxHashMap<Span, (Var, TyId)>,
+    results: FxHashMap<Var, Span>,
     writes: Vec<(Span, Span)>,
 }
 
