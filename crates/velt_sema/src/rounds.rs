@@ -184,6 +184,7 @@ fn run_from<'m>(
                 _ => {}
             }
             if grown_views.is_some() || grown_seeds.is_some() {
+                let sets = grown_seeds.is_some();
                 if let Some(g) = grown_views {
                     view_rounds += 1;
                     views = g;
@@ -193,7 +194,7 @@ fn run_from<'m>(
                     seeds = g;
                 }
                 let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: grown throws sets", held, &seeds, last, &views);
+                (cx, entry) = new_cx(timings::grown_round(sets), held, &seeds, last, &views);
             } else if starts_over(&cx, &assumed.borrow())
                 && !(object_views && !lasting_errors(&cx, early.clone()).is_empty())
             {
