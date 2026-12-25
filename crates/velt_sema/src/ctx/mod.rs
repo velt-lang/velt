@@ -625,6 +625,8 @@ pub(crate) struct Ctx<'m> {
     pub symbol_keys: crate::symbols::KeyNames,
     /// The symbol constants that name members (`body/expr/spread_symbols.rs`), once asked for.
     pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
+    /// The types known to hold one an array has the fields of, or not (`view_refusal/lists.rs`).
+    pub(crate) list_view_holders: crate::object_copies::holders::Holders,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).
     pub matching_context: bool,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).
@@ -657,6 +659,11 @@ pub(crate) struct Ctx<'m> {
     pub moved_consts: FxHashMap<(crate::hir::DefId, velt_common::Span), usize>,
     /// The passes from `demote_local_closures` on reported an error (`crate::retry_sharing`).
     pub borrow_pass_errors: bool,
+    /// The errors of the passes up to the bodies' check that are not about what is thrown
+    /// (`crate::rounds::plain_errors`).
+    pub body_errors: Vec<crate::rounds::Error>,
+    /// How many errors the inference of what functions throw reported.
+    pub throws_errors: usize,
     /// Widened call results whose callees must return fresh values (`crate::fresh_returns`).
     pub fresh_checks: Vec<crate::fresh_returns::FreshCheck>,
     /// The `yield*` loops that close their generator in a `finally` of their own, by span, true

@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x5e";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x60";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -157,7 +157,7 @@ unit_fields! {
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
         // The program's constants are not known while std is checked.
-        symbol_members,
+        symbol_members, list_view_holders,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
@@ -171,7 +171,7 @@ unit_fields! {
         unless_converts, converted_results, converted_params,
         in_shared, texts_written, crossing_callbacks, value_installs, matching_context, match_walk,
         checking, ret_checks, overridden,
-        moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
+        moved_consts, borrow_pass_errors, body_errors, throws_errors, fresh_checks, fn_hiding, param_field_writes,
         any_calls_off_at, own_catches, catch_spans, any_off_catches, any_off_fns, any_kept_fns,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, number_joins, any_uses, any_uses_found, late_returns, key_bodies, late_consts, group_defs, readonly_widening,

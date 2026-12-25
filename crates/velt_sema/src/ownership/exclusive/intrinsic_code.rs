@@ -31,6 +31,7 @@ pub(crate) fn moves_elements(i: I) -> bool {
         i,
         I::ArrayPop
             | I::ArrayRemove
+            | I::ArrayTake
             | I::ArrayTruncate
             | I::ArrayClearPair
             | I::ArraySetLen
@@ -135,6 +136,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::ArrayPop
         | I::ArraySwap
         | I::ArrayRemove
+        | I::ArrayTake
         | I::ArrayTruncate
         | I::ArrayClearPair
         | I::ArrayMove

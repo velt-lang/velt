@@ -122,6 +122,7 @@ table! {
     lang_hooks_fn_props => "lang/hooks/fn_props",
     lang_hooks_added_props => "lang/hooks/added_props",
     lang_hooks_extra_keys => "lang/hooks/extra_keys",
+    lang_hooks_timer_callback => "lang/hooks/timer_callback",
     lang_hooks_clock => "lang/hooks/clock",
     lang_hooks_date_zone_name => "lang/hooks/date_zone_name",
     lang_hooks_mutex => "lang/hooks/mutex",
@@ -352,6 +353,9 @@ table! {
     net_dns_lookup_sched => "net/dns/lookup_sched",
     net_tls_fd_client => "net/tls/fd_client",
     net_tls_fd_server => "net/tls/fd_server",
+    /// `ClientGoneError` and `BodyTooLarge`, which end only the task they are uncaught in.
+    net_http_client_gone => "net/http/client_gone",
+    net_http_body_too_large => "net/http/body_too_large",
     /// The folder of the `fetch` classes (`Headers`, `Request`, `Response`, `Blob`).
     net_http_fetch => "net/http/fetch",
     net_http_fetch_response => "net/http/fetch/response",

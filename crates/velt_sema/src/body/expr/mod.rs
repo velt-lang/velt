@@ -240,6 +240,7 @@ mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
 mod species;
+mod timer_task;
 mod tuple_to_array;
 mod tuple_view_cast;
 pub(crate) use literal_this::{is_arrow, stored_method_error, StoredWhy};
@@ -414,6 +415,7 @@ mod union_view;
 mod union_write;
 mod unique_symbol_eq;
 mod unset_tests;
+mod viewed_elements;
 pub(crate) mod virtual_defaults;
 mod void_results;
 mod widen_fresh;
@@ -732,7 +734,11 @@ impl FnCx<'_, '_> {
                 more,
                 optional,
             } => match more.is_empty() {
-                true => self.index_expr(object, index, *optional, exp, want, span),
+                true => {
+                    let h = self.index_expr(object, index, *optional, exp, want, span);
+                    self.note_keyed_read(object, index, &h);
+                    h
+                }
                 false => self.multi_index_expr(object, index, more, *optional, span),
             },
             A::Arrow { .. } => self.closure(e, exp, true),
