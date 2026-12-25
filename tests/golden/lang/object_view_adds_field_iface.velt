@@ -1,0 +1,74 @@
+// check: no leaks
+// A cast that adds a field of an interface with methods (#6430): written, read and called through
+// later casts, walked up a tree of nodes, replaced, cleared and deleted; the other fields of the
+// cast's type keep their writes too.
+interface Ctx {
+  name: string;
+  run(): number;
+}
+type Link = { next?: Ctx; tag?: string };
+
+function mk(name: string): Ctx {
+  return {
+    name,
+    run() {
+      return this.name.length;
+    },
+  };
+}
+class Named implements Ctx {
+  constructor(public name: string) {}
+  run(): number {
+    return -this.name.length;
+  }
+}
+
+const c = mk("c");
+const d = mk("dd");
+(c as unknown as Link).next = d;
+(c as unknown as Link).tag = "t";
+const l = c as unknown as Link;
+console.log(l.next?.name, l.next?.run(), l.next === d, l.tag);
+d.name = "ddd";
+console.log((c as unknown as Link).next!.run(), Object.keys(c).join());
+l.next = new Named("kk");
+console.log(l.next.run(), l.next instanceof Named, (c as unknown as Link).next?.name);
+l.next = undefined;
+console.log(l.next, "next" in c, c.run());
+delete l.next;
+console.log("next" in c, l.tag);
+
+// Up a tree, as a store that is provided is found.
+type Node = { parent?: Ctx | null; provides?: Map<string, number> };
+const root = mk("root");
+const mid = mk("mid");
+const leaf = mk("leaf");
+(root as unknown as Node).parent = null;
+(mid as unknown as Node).parent = root;
+(leaf as unknown as Node).parent = mid;
+(root as unknown as Node).provides = new Map([["x", 1]]);
+function find(from: Ctx, key: string): number | undefined {
+  let at: Ctx | null | undefined = from;
+  while (at != null) {
+    const v = (at as unknown as Node).provides?.get(key);
+    if (v !== undefined) {
+      return v;
+    }
+    at = (at as unknown as Node).parent;
+  }
+  return undefined;
+}
+console.log(find(leaf, "x"), find(leaf, "y"), (root as unknown as Node).parent);
+
+// Of a plain object, in an array and in a union.
+type Row = { id: number };
+type Extra = { owners?: Ctx[]; by?: Ctx | string };
+const rows: Row[] = [{ id: 1 }, { id: 2 }];
+(rows[0] as unknown as Extra).owners = [mk("a"), new Named("bb")];
+(rows[0] as unknown as Extra).by = mk("ccc");
+(rows[1] as unknown as Extra).by = "text";
+for (const r of rows) {
+  const e = r as unknown as Extra;
+  const by = e.by;
+  console.log(r.id, e.owners?.map((o) => o.run()).join(), typeof by === "string" ? by : by?.run());
+}

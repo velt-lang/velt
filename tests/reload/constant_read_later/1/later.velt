@@ -1,0 +1,24 @@
+import { theme } from "./theme";
+
+export const ran: string[] = [];
+export const hits: string[] = [];
+
+function made<T>(name: string, value: T): T {
+  ran.push(name);
+  return value;
+}
+
+class Greeting {
+  text = "none";
+}
+
+function start(): Greeting {
+  const g = new Greeting();
+  setTimeout(() => {
+    g.text = `hello ${theme.name}`;
+  }, 1);
+  return g;
+}
+
+export const plain: { n: number } = made("plain", { n: ran.length });
+export const greeting: Greeting = made("greeting", start());

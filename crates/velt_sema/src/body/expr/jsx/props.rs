@@ -492,7 +492,7 @@ impl FnCx<'_, '_> {
         filled: &mut Filled,
         lets: &mut Vec<hir::Stmt>,
     ) -> Option<Vec<PlanItem>> {
-        let (base, there) = self.spread_base.take()?;
+        let (base, there) = self.spread_read.base.take()?;
         let common = filled.common.iter().flat_map(|c| &c.1);
         let taken: Vec<String> = common.map(|f| f.name.clone()).collect();
         let named = |n: &String| filled.fields.iter().any(|(f, _)| f == n) || taken.contains(n);
@@ -509,7 +509,7 @@ impl FnCx<'_, '_> {
         if self.cx.object_copies.left_out.has_room(span) {
             let mut items = self.whole_spread((base, there), &taken, lets)?;
             // Its fields, as values given after: not a source, whose other names would go again.
-            self.fieldless_source = None;
+            self.spread_read.fieldless = None;
             let given = fields
                 .iter()
                 .filter(|f| named(&f.0) && !taken.contains(&f.0));

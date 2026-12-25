@@ -40,6 +40,18 @@ pub(crate) struct Lifted {
     pub unsafe_fns: FxHashSet<Span>,
 }
 
+/// What [`lift`] finds in one module.
+struct Scanned {
+    /// Per item: does it declare a local one?
+    has: Vec<bool>,
+    /// The items that are arrow constants naming themselves, or in a cycle of them.
+    cyclic: FxHashSet<usize>,
+    /// Is anything in it rewritten?
+    any: bool,
+    /// The names asked of the program's generic function types ([`typed::named_by`]).
+    named: Vec<String>,
+}
+
 /// The modules with their liftable generic arrow constants rewritten into functions, or `None`
 /// when no module has one (the common case: nothing is copied).
 pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
@@ -47,10 +59,18 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
     // Which items declare a local one: only those are rewritten (the rewriter's scope analysis
     // of a whole function is not run for the rest of the program).
     // Each module scanned on its own (`crate::par`).
-    let indexed: Vec<(usize, &SourceModule)> = modules.iter().enumerate().collect();
-    let scanned = crate::par::map(&indexed, crate::par::module_weight(modules), |&(k, m)| {
+    let work: Vec<_> = modules
+        .iter()
+        .enumerate()
+        .map(|(k, m)| (k, m, ()))
+        .collect();
+    // What it reads of other modules is what a constant's type names, when that may be a generic
+    // function type.
+    let own = |s: &Scanned| s.named.iter().all(|n| !types.may_name(n));
+    let scanned = crate::kept_scans::map_while("generic_arrows", &work, own, |&(k, m, ())| {
+        let asked = std::cell::RefCell::new(vec![]);
         let has: Vec<bool> = (m.ast.items.iter())
-            .map(|i| local::item_has_local(i, &types, k))
+            .map(|i| local::item_has_asking(i, &types, k, &asked))
             .collect();
         // Std declares its functions as functions.
         let cyclic = match m.is_std {
@@ -60,9 +80,19 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
         let any = has.contains(&true)
             || !cyclic.is_empty()
             || (m.ast.items.iter()).any(|i| as_function(i, k, &types, false).is_some());
-        (has, cyclic, any)
+        let top = m.ast.items.iter().filter_map(|i| match &i.kind {
+            ast::ItemKind::Var(v) => typed::named_by(v).map(str::to_string),
+            _ => None,
+        });
+        asked.borrow_mut().extend(top);
+        Scanned {
+            has,
+            cyclic,
+            any,
+            named: asked.into_inner(),
+        }
     });
-    let any = scanned.iter().any(|(_, _, any)| *any);
+    let any = scanned.iter().any(|s| s.any);
     if !any {
         return None;
     }
@@ -70,7 +100,7 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
     let mut module_fns = vec![];
     let mut lift_item = |k: usize, j: usize, i: &ast::Item| {
         locals.module = k;
-        let (mut i, has) = match as_function(i, k, &types, scanned[k].1.contains(&j)) {
+        let (mut i, has) = match as_function(i, k, &types, scanned[k].cyclic.contains(&j)) {
             Some(f) => {
                 if let ast::ItemKind::Function(f) = &f.kind {
                     if !f.sig.is_generator {
@@ -80,7 +110,7 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
                 let has = local::item_has_local(&f, &types, k);
                 (f, has)
             }
-            None => (i.clone(), scanned[k].0[j]),
+            None => (i.clone(), scanned[k].has[j]),
         };
         if has {
             locals.item(&mut i);
@@ -90,24 +120,13 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
     let modules = modules
         .iter()
         .enumerate()
-        .map(|(k, m)| SourceModule {
-            path: m.path.clone(),
-            is_std: m.is_std,
-            package: m.package.clone(),
-            worker_class: m.worker_class,
-            extra: m.extra,
-            file: m.file,
-            ast: ast::Module {
-                items: (m.ast.items.iter().enumerate())
+        .map(|(k, m)| match scanned[k].any {
+            false => m.clone(),
+            true => m.with_items(
+                (m.ast.items.iter().enumerate())
                     .map(|(j, i)| lift_item(k, j, i))
                     .collect(),
-                span: m.ast.span,
-                jsx_import_source: m.ast.jsx_import_source.clone(),
-                fn_names: m.ast.fn_names.clone(),
-            },
-            imports: m.imports.clone(),
-            jsx_runtime: m.jsx_runtime.clone(),
-            lazy_bodies: m.lazy_bodies.clone(),
+            ),
         })
         .collect();
     let unsafe_fns = locals.unsafe_lifted.into_iter().collect();
@@ -283,12 +302,12 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file: FileId(0),
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         };
-        lift(&[m]).map(|mut l| l.modules.remove(0).ast.items.remove(0).kind)
+        lift(&[m]).map(|l| l.modules[0].ast.items[0].kind.clone())
     }
 
     #[test]
@@ -345,13 +364,13 @@ mod tests {
                 worker_class: Default::default(),
                 extra: false,
                 file: FileId(0),
-                ast,
-                imports: vec![],
+                ast: ast.into(),
+                imports: Default::default(),
                 jsx_runtime: None,
                 lazy_bodies: Default::default(),
             };
-            let mut l = lift(&[m])?;
-            match l.modules.remove(0).ast.items.remove(at).kind {
+            let l = lift(&[m])?;
+            match l.modules[0].ast.items[at].kind.clone() {
                 ast::ItemKind::Function(f) => Some(f),
                 _ => None,
             }

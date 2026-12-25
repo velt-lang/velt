@@ -58,8 +58,8 @@ impl FnCx<'_, '_> {
     /// The source of the spread just read, to read again, and whether it is there where it may be
     /// missing, when its type's objects may have keys the type lacks (`extra_keys::keeps`).
     pub(super) fn extra_source(&mut self) -> Option<(hir::Expr, Option<hir::Expr>)> {
-        self.fieldless_source = None;
-        let (base, there) = self.spread_base.take()?;
+        self.spread_read.fieldless = None;
+        let (base, there) = self.spread_read.base.take()?;
         let TyKind::Adt(d, _) = *self.cx.ty.kind(base.ty) else {
             return None;
         };
@@ -139,7 +139,7 @@ impl FnCx<'_, '_> {
     /// the spread gives the keys.
     pub(super) fn plan_sources(&mut self, fields: &[(String, hir::Expr, Src)]) -> Vec<PlanItem> {
         let mut out: Vec<PlanItem> = vec![];
-        if let Some(base) = self.fieldless_source.take() {
+        if let Some(base) = self.spread_read.fieldless.take() {
             if let TyKind::Adt(d, _) = *self.cx.ty.kind(base.ty) {
                 out.push(PlanItem::Source(d, self.source_at(&base), vec![]));
             }
@@ -204,7 +204,7 @@ impl FnCx<'_, '_> {
         }
         // Does an object spread here maybe keep keys its type lacks?
         let keeps = (plan.iter())
-            .any(|p| matches!(p, PlanItem::Source(d, ..) if crate::extra_keys::keeps(self.cx, *d)));
+            .any(|p| matches!(p, PlanItem::Source(d, ..) if crate::extra_keys::may_get_keys(self.cx, *d)));
         let ordered = span.filter(|_| fields.len() >= 2);
         if ordered.is_none() && !keeps {
             return (sources, vec![]);
@@ -338,7 +338,7 @@ impl FnCx<'_, '_> {
         self.cx.note_parts_order(&[source.ty], exp);
         // It has the keys the source's type lacks too, being the same object in JavaScript.
         let kept = match self.cx.ty.kind(source.ty) {
-            TyKind::Adt(d, _) if crate::extra_keys::keeps(self.cx, *d) => {
+            TyKind::Adt(d, _) if crate::extra_keys::may_get_keys(self.cx, *d) => {
                 let path = at.path.iter().flatten().copied();
                 let head = [crate::key_order::PLAN_SOURCE, d.0, 0, at.path.len() as u32];
                 head.into_iter().chain(path).chain([0]).collect()

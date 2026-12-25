@@ -117,9 +117,11 @@ fn an_array_at_an_address_holds_numbers_and_needs_unsafe() {
          }",
     );
     let e =
-        std_err("function main() { unsafe { console.log(addressArray<string>(8, 1).length); } }");
+        std_err("function main() { unsafe { console.log(addressArray<string[]>(8, 1).length); } }");
     assert!(
-        e.contains("`addressArray<T>` needs a number type or `bool` for `T`, found `string`"),
+        e.contains(
+            "`addressArray<T>` needs a number type, `bool` or `string` for `T`, found `string[]`"
+        ),
         "{e}"
     );
     // A type parameter: an instance with a class would treat raw bytes as owned references.
@@ -128,7 +130,7 @@ fn an_array_at_an_address_holds_numbers_and_needs_unsafe() {
          function main() {}",
     );
     assert!(
-        e.contains("`addressArray<T>` needs a number type or `bool` for `T`, found `T`"),
+        e.contains("`addressArray<T>` needs a number type, `bool` or `string` for `T`, found `T`"),
         "{e}"
     );
     // Not in unsafe code.

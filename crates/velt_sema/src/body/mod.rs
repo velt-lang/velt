@@ -182,6 +182,7 @@ mod want;
 mod written_type;
 mod yield_infer;
 
+use self::expr::open_union_args::UntoldCall;
 use self::expr::trial_memo::NamedLocal;
 use rustc_hash::FxHashMap;
 
@@ -193,6 +194,7 @@ use crate::hir::{self, DefId, LocalDef, LocalId, TyId};
 use crate::resolve::TyEnv;
 
 pub(crate) use added_bodies::check_added;
+pub(crate) use defaults::iface_defaults;
 pub(crate) use defaults::{gives_nothing, param_defaults};
 pub(crate) use driver::{check_bodies, ensure_body, ensure_global, finish_bodies, printable};
 pub(crate) use expr::arrays_written_again;
@@ -342,6 +344,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The value being checked is not a cast's `null` (`expr/cast_null.rs`).
     null_flag_read: bool,
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
+    /// The calls whose expected union its order didn't fit, and whether leaving its type
+    /// parameters open did (`expr/open_union_args.rs`).
+    pub untold_calls: FxHashMap<Span, Vec<(UntoldCall, bool)>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without
@@ -417,14 +422,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The `any` being converted is an object literal with accessors, which its object type views
     /// (`object_view_cast.rs`): no copy of it is made, so a `Partial<I>` takes it too.
     pub literal_view: bool,
-    /// The keys the spread being checked leaves out, those an object pattern took before its
-    /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
-    pub rest_taken: Vec<String>,
-    /// The source of the spread just read, whose type has no field for the plan (`FnCx::plan_sources`).
-    pub fieldless_source: Option<hir::Expr>,
-    pub spread_base: Option<(hir::Expr, Option<hir::Expr>)>, // It to read again, and is it there?
-    /// The literal being checked is such a `...rest`: it leaves fields out on purpose.
-    pub making_rest: bool,
+    /// What is known of the spread being checked.
+    pub spread_read: object_rest::SpreadRead,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -706,6 +705,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             null_kept_by_and: false,
             null_flag_read: false,
             trial_answers: FxHashMap::default(),
+            untold_calls: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
             tuple_trials: FxHashMap::default(),
@@ -737,10 +737,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             proxy_keys_inner: false,
             typed_proxy_branch: false,
             literal_view: false,
-            rest_taken: vec![],
-            fieldless_source: None,
-            spread_base: None,
-            making_rest: false,
+            spread_read: Default::default(),
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,
