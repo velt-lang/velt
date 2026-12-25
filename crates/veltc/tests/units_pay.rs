@@ -91,15 +91,54 @@ fn velt(dir: &Path, cache: &str, args: &[&str], units: Option<&str>) -> (bool, S
     (out.status.success(), text(&out.stdout), text(&out.stderr))
 }
 
-#[test]
-fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
+/// A directory with a build cache that has std's unit, in `cache`.
+fn with_unit() -> test_dir::TestDir {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     std::fs::create_dir_all(dir.join("share/warm")).unwrap();
     std::fs::write(dir.join("share/warm/hi.velt"), "console.log(1);\n").unwrap();
     let warm = velt(dir, "cache", &["cache", "warm"], None);
     assert!(warm.0, "{warm:?}");
+    tmp
+}
 
+/// A program is the same in each of these builds, and goes one way once it is known: its check takes
+/// more rounds by the unit than whole, so a whole one must not take the other's note away. And it is
+/// loaded once, whatever the text of its root file lets a build guess.
+#[test]
+fn a_program_that_does_not_change_goes_one_way() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/lang/proxy_rest_throws.velt");
+    let rounds = std::fs::read_to_string(golden).unwrap();
+    // Little of std behind an import and a `catch`, and much of it behind another module.
+    let little = "import { join } from \"velt/path\";\ntry {\n  await sleep(1);\n} catch (e) {\n  \
+                  console.log(\"no\");\n}\nconsole.log(join(\"a\", \"b\"));\n";
+    let behind = "const f = async (n: number): Promise<number> => n;\n\
+                  console.log(await f(1), \"a-b\".replace(/-/g, \"+\"));\n";
+    for (name, text, first, then) in [
+        ("rounds", rounds.as_str(), true, false),
+        ("little", little, false, false),
+        ("behind", behind, true, true),
+    ] {
+        let main = format!("{name}.velt");
+        std::fs::write(dir.join(&main), text).unwrap();
+        for build in 0..5 {
+            let (ok, _, said) = velt(dir, "cache", &["run", &main], None);
+            assert!(ok, "{name}: {said}");
+            let by_unit = if build == 0 { first } else { then };
+            let at = format!("{name}, build {build}: {said}");
+            assert_eq!(said.contains(LOADED), by_unit, "{at}");
+            assert!(build == 0 || !said.contains("loaded again"), "{at}");
+        }
+    }
+}
+
+#[test]
+fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
+    let tmp = with_unit();
+    let dir = tmp.path();
     let more = format!("{LITTLE}{MORE}");
     let rounds = format!("{more}{ROUNDS}");
     // 45 KB of comments: only what the check takes tells that the unit pays all the same.
