@@ -235,7 +235,7 @@ impl Cx<'_> {
 
     /// The layout of a hidden wrapper's environment (`KIND_HIDDEN_WRAP`): the header, the wrapped
     /// value and the entry.
-    pub(super) fn hidden_wrapper_env_agg(&mut self) -> AggId {
+    pub(in crate::lower) fn hidden_wrapper_env_agg(&mut self) -> AggId {
         crate::lower::record::answer("hidden_wrapper_env", (), || {
             self.find_hidden_wrapper_env_agg()
         })
@@ -254,7 +254,7 @@ impl Cx<'_> {
 
     /// The layout every wrapper's environment starts with: the header and the wrapped value (a
     /// function value or an `any`, two words either way).
-    pub(super) fn wrapper_env_agg(&mut self) -> AggId {
+    pub(in crate::lower) fn wrapper_env_agg(&mut self) -> AggId {
         crate::lower::record::answer("wrapper_env", (), || self.find_wrapper_env_agg())
     }
 

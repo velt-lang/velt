@@ -444,6 +444,8 @@ with_outside_hooks! {
     /// `Promise.all` over an array: `(futs, n, result_size, results, result_drop, reject)`, the
     /// join's heap future (#2944).
     sched_all => lang_hooks_sched_all, "schedAll", sig((usize, u64, u64, usize, usize, bool) -> usize), lowered, prebuilt;
+    /// The join `schedAll` just made goes to another task with its inputs: whether they could.
+    sched_all_hand => lang_hooks_sched_all, "schedAllHand", sig((usize) -> bool), lowered, prebuilt;
     /// `Promise.race` and `Promise.any` over an array: `(futs, n, result_size, reject_drop,
     /// first_ok)`, the race's heap future (#2196).
     sched_race => lang_hooks_sched_race, "schedRace", sig((usize, u64, u64, usize, bool) -> usize), lowered, prebuilt;
@@ -456,6 +458,9 @@ with_outside_hooks! {
     /// The first step of an `await Promise.all([…])` compiled in place, or the place in the queue it keeps
     /// when an input settles before the others: `(cx, place, settled)`.
     sched_all_tick => lang_hooks_sched, "schedAllTick", sig((usize, u64, bool) -> u64), lowered, prebuilt;
+    /// Input `j` of such an `all` rejected before input `i`, which rejects in this poll, though its
+    /// reaction hasn't run yet: `(i, j, wraps)`.
+    sched_all_behind => lang_hooks_sched, "schedAllBehind", sig((usize, usize, bool) -> u32), lowered, prebuilt;
     sched_await_ready => lang_hooks_sched, "schedAwaitReady", sig((u64, usize) -> u32), lowered, prebuilt;
     /// `velt_sched_microtask`'s (std/prelude/promise.velt's extern): the heap future.
     sched_microtask => lang_hooks_sched, "schedMicrotask", sig(() -> usize), lowered, prebuilt;
@@ -723,6 +728,10 @@ with_outside_hooks! {
     spread_any_sym => lang_hooks_proxy, "spreadAnySym", sig((&mut Record(string, any), &any, &string, symbol) -> void);
     /// The symbol keys the source of `o` has, of `{ ...o }` of an object converted from it.
     spread_any_source => lang_hooks_proxy, "spreadAnySource", sig((&mut Record(string, any), &any) -> void);
+    /// The object whose type names the symbols a proxy lists as its target's, `undefined` for none.
+    proxy_symbol_holder => lang_proxy_traps, "proxySymbolHolder", sig((&any) -> any);
+    /// `spread_any_sym` of `{ a, ...rest }`: into the rest's object.
+    rest_any_sym => lang_hooks_proxy, "restAnySym", sig((&any, &any, &string, symbol) -> void);
     /// `rest_any` in a program that loads `Proxy`.
     rest_any_proxy => lang_hooks_proxy, "restAnyProxy", sig((move any, &any) -> any);
 }
@@ -737,9 +746,11 @@ pub use lookup::{find, is_lowered};
 mod fault_variants;
 mod on_demand;
 pub mod prebuilt;
+mod range_faults;
 mod text_faults;
 pub use fault_variants::{fault_variant, refused_trap, FAULT_VARIANTS};
 pub use on_demand::*;
+pub use range_faults::{literal_passes, range_fault, RangeFault, RANGE_FAULTS};
 pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]

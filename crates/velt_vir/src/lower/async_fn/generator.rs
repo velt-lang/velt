@@ -139,6 +139,7 @@ impl FnLower<'_, '_> {
             (I::GeneratorReturn, [g]) => self.gen_return(g, true),
             (I::GeneratorDispose, [g]) => self.gen_return(g, false),
             (I::GeneratorClosing, []) => self.gen_closing(),
+            (I::GeneratorClosing, [_]) => self.gen_stopped(),
             (I::AsyncGeneratorDispose, [g]) => self.gen_dispose(g),
             _ => crate::lower::ice("a generator operation with other operands"),
         }
@@ -522,6 +523,13 @@ impl FnLower<'_, '_> {
         }
         let cx = self.poll_cx();
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, cx, cint(0, Ty::Ptr)))
+    }
+
+    /// `GeneratorClosing(true)`: is this the close path of the generator being lowered, whether an
+    /// explicit close or its drop runs it?
+    fn gen_stopped(&mut self) -> Operand {
+        let stopped = self.in_generator() && self.actx().closing;
+        Operand::Const(vir::Const::Bool(stopped), Ty::Bool)
     }
 
     /// Does the body of generator `f` start with `if (generatorClosing())`, which an explicit close
