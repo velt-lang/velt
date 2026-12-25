@@ -444,9 +444,9 @@ struct FnLower<'c, 'h> {
     /// drops have run a dispose (`array/clear.rs`).
     outlives_drops: bool,
     /// While an assignment is lowered: the box pointers of the array views its target goes
-    /// through, written back after the store (array_view.rs), each with the element index
-    /// written when the target is an element of it (only that element is written back).
-    view_writes: Option<Vec<(Operand, TyId, Option<Operand>)>>,
+    /// through, written back after the store (array_view.rs), each with what of it is: only the
+    /// element written when the target is an element of it.
+    view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
     /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
     mirror_drop: bool,
     /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with

@@ -5,7 +5,7 @@
 
 use velt_sema::hir::{self, TyId};
 
-use super::array_view::ViewSync;
+use super::array_view::{ViewFlush, ViewSync};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::FnLower;
@@ -26,6 +26,13 @@ impl Reach {
         match self {
             Reach::Read => None,
             Reach::Through(mark) | Reach::Store(mark) => Some(mark),
+        }
+    }
+
+    fn flush(self, at: Operand) -> ViewFlush {
+        match self {
+            Reach::Store(_) => ViewFlush::Stored(vec![at]),
+            Reach::Read | Reach::Through(_) => ViewFlush::Slots(vec![at]),
         }
     }
 
@@ -92,11 +99,14 @@ impl FnLower<'_, '_> {
 
     /// The target of the assignment being lowered is element `iu` of the view type `t`'s
     /// array, whose box pointer the last entry of `view_writes` since `mark` holds (when the
-    /// barrier made one): only that element is written back.
-    pub(super) fn view_write_at(&mut self, mark: usize, t: TyId, iu: Operand) {
+    /// barrier made one): only that element is written back, as `reach` says.
+    pub(super) fn view_write_at(&mut self, reach: Reach, t: TyId, iu: Operand) {
+        let Some(mark) = reach.mark() else {
+            return;
+        };
         if let Some(w) = &mut self.view_writes {
             if w.len() == mark + 1 && w[mark].1 == t {
-                w[mark].2 = Some(iu);
+                w[mark].2 = reach.flush(iu);
             }
         }
     }
@@ -122,9 +132,7 @@ impl FnLower<'_, '_> {
         };
         let ity = self.vty(index.ty);
         let iu = self.view_index(i.clone(), ity);
-        if let Some(mark) = reach.mark() {
-            self.view_write_at(mark, t, iu.clone());
-        }
+        self.view_write_at(reach, t, iu.clone());
         let c = self.content_with(arr, t, reach.sync(iu));
         (c, Some(i))
     }
@@ -182,9 +190,7 @@ impl FnLower<'_, '_> {
         };
         let ity = self.vty(index.ty);
         let iu = self.view_index(i.clone(), ity);
-        if let Some(mark) = reach.mark() {
-            self.view_write_at(mark, t, iu.clone());
-        }
+        self.view_write_at(reach, t, iu.clone());
         let e = self.elem_ty(t);
         let payload = self.cx.payload_ty(t);
         let base = self.retained_hop(arr, t);

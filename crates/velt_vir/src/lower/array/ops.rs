@@ -413,8 +413,8 @@ impl FnLower<'_, '_> {
             self.assign(eb, Rvalue::Use(Operand::Copy(Place::local(t))));
         }
         if view {
-            self.view_flush(Operand::Copy(pa), inner, ViewFlush::Slots(vec![ui]));
-            self.view_flush(Operand::Copy(pb), inner, ViewFlush::Slots(vec![uj]));
+            self.view_flush(Operand::Copy(pa), inner, ViewFlush::Stored(vec![ui]));
+            self.view_flush(Operand::Copy(pb), inner, ViewFlush::Stored(vec![uj]));
         }
         unit()
     }
