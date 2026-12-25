@@ -174,7 +174,10 @@ impl FnCx<'_, '_> {
     }
 
     /// The fields (name, type) of object type `t` (an anonymous object type or a struct).
-    pub(super) fn object_fields(&mut self, t: TyId) -> Option<(DefId, Vec<(String, TyId)>)> {
+    pub(in crate::body::expr) fn object_fields(
+        &mut self,
+        t: TyId,
+    ) -> Option<(DefId, Vec<(String, TyId)>)> {
         let (d, args) = self.adt_of(t)?;
         if self.is_class_def(d) {
             return None;

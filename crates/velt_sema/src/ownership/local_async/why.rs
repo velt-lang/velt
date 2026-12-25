@@ -3,7 +3,7 @@
 
 use velt_common::Span;
 
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, LocalId, TyId};
 
 use super::graph::Site;
 
@@ -53,6 +53,9 @@ pub(super) struct Why {
     /// The field, of an object that crosses, holding the dynamic values (`made_dyn`) in a container
     /// (an `unknown[]`): its class or object type, and its index there.
     pub field: Option<(DefId, u32)>,
+    /// The variable of a dynamic type, with its function, that std's generic code gave the value
+    /// (`super::from_std`): what it holds isn't known, so it stands for everything made dynamic.
+    pub given: Option<(DefId, LocalId)>,
 }
 
 impl Why {
@@ -68,6 +71,7 @@ impl Why {
             in_value: false,
             made_dyn: None,
             field: None,
+            given: None,
         }
     }
 
@@ -100,9 +104,12 @@ impl Why {
 
     /// The order in which reasons are preferred: one in user code, one that hands the value over
     /// ([`Self::hands_over`]), the earliest, and between two at one place one that doesn't go
-    /// through a dynamic value (the more direct), then the holder whose name sorts first, so that
+    /// through a dynamic value (the more direct), nor through one std gave, then the holder whose name sorts first, so that
     /// the choice never depends on how types happen to be numbered.
-    pub(super) fn rank(&self, cx: &crate::ctx::Ctx) -> (bool, bool, u32, u32, u8, bool, String) {
+    pub(super) fn rank(
+        &self,
+        cx: &crate::ctx::Ctx,
+    ) -> (bool, bool, u32, u32, u8, bool, bool, String) {
         let via = self.via.map(|t| cx.display(t)).unwrap_or_default();
         (
             self.library,
@@ -111,6 +118,7 @@ impl Why {
             self.span.lo,
             self.depth,
             self.made_dyn.is_some(),
+            self.given.is_some(),
             via,
         )
     }
@@ -125,6 +133,7 @@ impl Why {
                 w.span.lo,
                 w.depth,
                 w.made_dyn.is_some(),
+                w.given.is_some(),
             )
         };
         match key(self).cmp(&key(other)) {
@@ -194,7 +203,7 @@ pub(super) fn heap_reaches(cx: &crate::ctx::Ctx, w: &Why, c: crate::hir::DefId) 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Why {
-        span, boundary, library, in_library, via, depth, in_value, made_dyn, field,
+        span, boundary, library, in_library, via, depth, in_value, made_dyn, field, given,
     }
 }
 crate::units::codec::enums! {

@@ -305,6 +305,7 @@ impl FnCx<'_, '_> {
         if self.dropped_rest_value(inner.ty, target, span) {
             return self.error_expr(span);
         }
+        let inner = self.unknown_promise_operand(inner, target);
         // `v as Promise<T>` of a dynamic `v` may reject with anything (any_promise_cast.rs).
         let open = open && self.cx.dynamic(inner.ty).is_some();
         let target = match open {

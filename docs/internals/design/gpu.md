@@ -173,9 +173,9 @@ export struct GpuType {
   /** The type in the text: `"f32"`, `"i32"`, `"u32"`, `"bool"`, `"vec3<f32>"` or a struct's name. */
   name: string;
   /**
-   * The type it has in a buffer or a struct: `"u32"` for a `bool`, `"velt_vec3f"` for a `Vec3f`,
-   * `"atomic<u32>"` or `"atomic<i32>"` for the elements of an array that several runs add to, else
-   * `name`.
+   * The type it has in a buffer: `"u32"` for a `bool`, `"velt_vec3f"` for a `Vec3f`, `"Body_numbers_…"`
+   * for a struct whose vectors WGSL would lay somewhere else, `"atomic<u32>"` or `"atomic<i32>"` for
+   * the elements of an array that several runs add to, else `name`.
    */
   stored: string;
   /** Of `stored`, in bytes; `stride` from one element of an array to the next. */
@@ -184,6 +184,8 @@ export struct GpuType {
   stride: i64;
   /** An array of it has the same bytes in Velt's memory, so it can be copied as it is. */
   sameInMemory: bool;
+  /** What a struct lacks at its end so that an array holds it as it is ("Vectors and matrices"). */
+  missingBytes: i64;
   /** The fields of a struct or vector; empty for a number. */
   fields: GpuField[];
 }
@@ -581,7 +583,8 @@ sides (`sameInMemory`), and a library copies it as it is. WGSL's own layout agre
 32-bit numbers is aligned to 4, and `array<Body>` has no gaps. A `bool`, which is a byte in Velt and
 has no place in a buffer there, is an error that names the field. `GpuType.name` and `stored` are the
 struct's name in the text, `items` holds it whether or not the function uses the array, and `fields`
-says where each field lies, by its name in Velt.
+says where each field lies, by its name in Velt. A struct with a vector may have a `stored` of its own
+("Vectors and matrices" below).
 
 **As a plain parameter** of the marked function a struct lies in the uniform block ("Values" above).
 
@@ -633,8 +636,9 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
   compiler knows both ("`Math`").
 
 **In the text** a vector is the graphics card's own type, and its operators and methods are its
-operators and functions. In a buffer and in a field of a struct it is its numbers, so `Body[]` and
-`Vec3f[]` have the same bytes on both sides without a gap:
+operators and functions, also in a struct that is a value: a parameter, a result, a `const`. In a
+buffer it is its numbers, so `Body[]` and `Vec3f[]` have the same bytes on both sides without a gap. An
+element is changed over once, where it is read or written, and only the field that is read of `b[i].at`:
 
 ```ts ignore
 struct Body { at: Vec3f; speed: Vec3f; kind: u32 }
@@ -656,9 +660,15 @@ struct velt_vec3f {
   z: f32,
 }
 
-struct Body_fe2vhv {
+struct Body_numbers_q4hcx3 {
   at: velt_vec3f,
   speed: velt_vec3f,
+  kind: u32,
+}
+
+struct Body_7w3ts5 {
+  at: vec3<f32>,
+  speed: vec3<f32>,
   kind: u32,
 }
 
@@ -666,14 +676,22 @@ fn velt_load3(v: velt_vec3f) -> vec3<f32> {
   return vec3<f32>(v.x, v.y, v.z);
 }
 
+fn load_Body_numbers_k12nk0(v: Body_numbers_q4hcx3) -> Body_7w3ts5 {
+  return Body_7w3ts5(velt_load3(v.at), velt_load3(v.speed), v.kind);
+}
+
 fn velt_store3(v: vec3<f32>) -> velt_vec3f {
   return velt_vec3f(v.x, v.y, v.z);
 }
 
+fn store_Body_numbers_t3rb3r(v: Body_7w3ts5) -> Body_numbers_q4hcx3 {
+  return Body_numbers_q4hcx3(velt_store3(v.at), velt_store3(v.speed), v.kind);
+}
+
 fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
-  let b: Body_fe2vhv = step_zk092m_bodies[i];
-  let speed: vec3<f32> = velt_load3(b.speed) + wind * dt;
-  step_zk092m_bodies[i] = Body_fe2vhv(velt_store3(velt_load3(b.at) + speed * dt), velt_store3(speed), b.kind);
+  let b: Body_7w3ts5 = load_Body_numbers_k12nk0(step_zk092m_bodies[i]);
+  let speed: vec3<f32> = b.speed + wind * dt;
+  step_zk092m_bodies[i] = store_Body_numbers_t3rb3r(Body_7w3ts5(b.at + speed * dt, speed, b.kind));
 }
 ```
 
@@ -681,12 +699,19 @@ fn step_zk092m(wind: vec3<f32>, dt: f32, i: u32) {
 8, one of three or four and a `Mat4f` at a multiple of 16, in a struct whose size is a multiple of the
 same, or as an element of an array by itself, but for a `Vec3f`, whose elements have 12 bytes. There it
 is a `vec3<f32>` or `mat4x4<f32>`, read at once; with the numbers of a matrix, each vertex of an object
-would read 16. A struct that holds one so begins at such a multiple itself: where a larger one has it
-at another place, it is a struct of its numbers there (`Item_numbers_…`, `load_Item_…`). The bytes are
-Velt's in every case, which `velt_gpu_check` holds against naga's layout, and nothing of it shows in
-the program.
+would read 16. So a struct has up to three forms in the text:
 
-For a struct that is read often: matrices and `Vec4f`s first, and a size that is a multiple of 16. A
+- `Item_…`, the value, with WGSL's own vectors only. An array holds it as well where all of them lie as
+  Velt's do, and nothing is changed over.
+- `Item_placed_…`, where some do: WGSL's own there, and the numbers of the others. It begins at such a
+  multiple itself.
+- `Item_numbers_…`, where none do, or where a larger struct has it at another place.
+
+`load_Item_…` and `store_Item_…` make one of the other. The bytes in memory are Velt's in every
+case, which `velt_gpu_check` holds against naga's layout, and nothing of it shows in the program.
+
+For a struct that is read often: matrices and `Vec4f`s first, and a size that is a multiple of 16.
+`GpuType.missingBytes` says how many bytes that is short of where nothing else is wrong. A
 loop that read a matrix 16.8 million times took 2.7 to 4.7 times as long with the 16 numbers on an
 NVIDIA card, and the same on an Intel one.
 
@@ -1091,13 +1116,21 @@ and prints as the graphics card's own function: `abs`, `sign`, `min`, `max`, `fl
 |---|---|
 | `Math.round(x)` | `floor(x)`, and 1 more from a half on. WGSL's `round` takes a half to the even number, and `floor(x + 0.5)` rounds its sum |
 | `Math.pow(x, 2.0)` | `x * x` |
-| `Math.pow(x, 3.0)` | `pow(abs(x), 3.0)` with the sign of `x`: WGSL's `pow` is for a base above 0 only |
+| `Math.pow(x, 3.0)` | `pow(abs(x), 3.0)` with the sign of `x`: WGSL's `pow` is for a base above 0 only. `pow(x, 3.0)` where `x` is known not to be below 0 |
 | `Math.pow(x, 0.5)`, a fraction written out | `pow(x, 0.5)`. For a base below 0, where Velt gives `NaN`, it may be any value |
 | `Math.pow(x, y)` | `pow(abs(x), y)`, with the sign where `y` is odd, and 1 where it is 0. For a base below 0 and a fraction, which is `NaN` in Velt, it gives the power of `abs(x)` |
+| `Math.pow(x, y)`, `x` known not to be below 0 | `pow(x, y)`, and 1 where `y` is 0: WGSL's may be `exp2(0 * log2(0))`. Without that where `x` or `y` is known to be above 0 |
 | `Math.hypot(x, y)` | `sqrt(x * x + y * y)`, which may overflow where Velt's doesn't |
 
 `cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. `min` and
 `max` may give either value where one is a `NaN`.
+
+**A number known not to be below 0** (velt_sema gpu/build/sign.rs) is a constant, `Math.max(x, 0)`,
+`Math.abs`, `sqrt`, `exp`, a length, `x * x`, a `u32`, `clamp` between two such, and sums, products and
+quotients of them; a `const` holds what is known of its value, a `let` or a parameter nothing. Above 0
+are a constant, `Math.max` with one, and a sum with one. For what the compiler can't see there is
+`pow(x, y)` of velt/gpu, the card's own whatever `x` is: on the processor an `x` below 0 stops the
+program, as an index outside an array does.
 
 **How exact they are.** This is what the [WGSL specification](https://www.w3.org/TR/WGSL/) promises
 at worst; a device may do better. One ULP is one step of the last digit.

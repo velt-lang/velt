@@ -124,6 +124,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         proxy_field_errors,
         any_generators,
         closes_delegates,
+        gives_cause,
         upcasts,
         upcast_impls,
         cpu_targets,
@@ -193,6 +194,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ),
         ("any_generators", one(any_generators)),
         ("closes_delegates", one(closes_delegates)),
+        ("gives_cause", one(gives_cause)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
         ("cpu_targets", set(cpu_targets)),
@@ -241,6 +243,11 @@ fn build(
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
         cx.defs.absent_unread();
     }
+    cx.pair_literal_views();
+    let instances: Vec<_> = generated.keys().cloned().collect();
+    crate::timings::pass("key_order_seen", || {
+        crate::key_order_seen::forget_unseen(&mut cx, &instances)
+    });
     let type_names = readonly::erase(&mut cx, &mut generated);
     let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
     cx.key_orders.extend(instances);
@@ -252,6 +259,7 @@ fn build(
     let dyn_members = any::dyn_members(&mut cx);
     let (array_methods_open, any_call_names) = body::expr::proxy_method_values::finish(&mut cx);
     let closes_delegates = crate::delegate_close::finish(&mut cx, &any_call_names);
+    let gives_cause = crate::names_cause::gives_cause(&cx);
     let (upcasts, upcast_impls) = cx.upcast_tables();
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
@@ -355,6 +363,7 @@ fn build(
         proxy_field_errors,
         any_generators,
         closes_delegates,
+        gives_cause,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,

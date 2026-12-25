@@ -108,6 +108,7 @@ table! {
     lang_hooks_any_text => "lang/hooks/any_text",
     lang_hooks_any_values => "lang/hooks/any_values",
     lang_hooks_any_walk => "lang/hooks/any_walk",
+    lang_hooks_any_walker => "lang/hooks/any_walker",
     lang_hooks_array => "lang/hooks/array",
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
@@ -330,6 +331,7 @@ table! {
     gpu_fract => "gpu/fract",
     gpu_atomic_add => "gpu/atomic_add",
     gpu_blend => "gpu/blend",
+    gpu_pow => "gpu/pow",
     gpu_texture_2d => "gpu/texture_2d",
     gpu_writable_texture_2d => "gpu/writable_texture_2d",
     gpu_sampler => "gpu/sampler",
@@ -424,12 +426,13 @@ macro_rules! std_dir {
 /// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user
 /// module's do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap
 /// sites (`ProxyHandler`).
-pub const PROXY_MODULES: [&str; 5] = [
+pub const PROXY_MODULES: [&str; 6] = [
     "std/lang/proxy",
     "std/lang/proxy/descriptor",
     "std/lang/proxy/keys",
     "std/lang/proxy/reflect",
     "std/lang/proxy/traps",
+    "std/lang/hooks/any_walker",
 ];
 
 /// The array methods a proxy of an array runs generically (std/lang/proxy/array_names.velt's
@@ -469,7 +472,8 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
 /// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
 /// proxy, the accessors of an object literal whose keys are known at run time, the function
-/// `toJSON` an object of the program has as a member):
+/// `toJSON` an object of the program has as a member, the `[Symbol.iterator]()` of a class that
+/// extends `Set` for a loop over one held as `any`):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
 pub const ANY_CALL_MODULES: &[&str] = &[
@@ -477,6 +481,8 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
+    "std/lang/hooks/any_walk",
+    "std/lang/hooks/any_walker",
     "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
@@ -608,6 +614,7 @@ mod tests {
             "lang_proxy_keys",
             "lang_proxy_reflect",
             "lang_proxy_traps",
+            "lang_hooks_any_walker",
         ];
         let paths: Vec<String> = names
             .iter()

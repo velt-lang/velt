@@ -1,0 +1,22 @@
+2 All promises were rejected AggregateError true true
+e1 e2
+s5,e2,s1 true
+l30
+l10
+l20
+3 t null
+[] All promises were rejected
+15
+true e5 e6
+2
+again e7
+e9,e10
+AggregateError: both 2 true [ 'Error', 'TypeError' ]
+[] true AggregateError undefined
+[ 1, 2 ] why
+[ 3, 4 ] [ [ 'k', 1 ] ] [ 'a', 'b' ]
+Several: several here [ 'x', 'y' ] true
+3
+[ 9 ] both true
+[ 1, 2 ] 2 true false false
+[ 'new' ]
