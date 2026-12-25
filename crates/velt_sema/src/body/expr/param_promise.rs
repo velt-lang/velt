@@ -50,14 +50,17 @@ impl FnCx<'_, '_> {
         let test = self.intrinsic(Intrinsic::AnyIsPromise, vec![boxed, within], b, span);
         let read = self.mk(H::Local(l, UseMode::Borrow), t, span);
         let boxed = self.generic_as_any(read).ok()?;
-        let off = self.any_errors_kept();
+        // PROBE, not for merging: as if no value of a type parameter ever held a promise that rejects.
+        let probe = std::env::var_os("VELT_HELD_AS_BEFORE").is_none();
+        let off = self.any_errors_kept() || probe;
         let rejects = match !off && self.cx.any_calls_now() {
             true => any,
             false => self.cx.ty.never,
         };
         let to = self.cx.ty.promise_rejecting(t, rejects);
         let promise = self.cast_dynamic(boxed, to);
-        if off {
+        if probe {
+        } else if off {
             self.note_any_off();
         } else {
             self.cx.held_errors.insert(span);
