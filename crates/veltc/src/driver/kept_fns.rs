@@ -54,6 +54,8 @@ pub(super) struct Store {
     others: Option<Mutex<BTreeMap<String, usize>>>,
     /// The versions that are compared, not taken (kept_check.rs).
     check: Option<kept_check::Fits>,
+    /// The functions whose mark was passed over (kept_marks.rs).
+    pub(super) tried: Mutex<HashSet<Vec<u8>>>,
 }
 
 impl Store {
@@ -91,12 +93,6 @@ impl Store {
                 },
             }
         }
-    }
-
-    /// Is `id` the mark of a function that can't be kept (`velt_vir::NeverKept`)? It has no code and
-    /// no signature.
-    pub(super) fn is_mark(&self, id: VersionId) -> bool {
-        (self.kept.outside(id)).is_none_or(|of| of.signature.is_empty())
     }
 
     /// `id` as lowering takes it.
@@ -137,7 +133,7 @@ impl KeptFunctions for Store {
                 continue;
             }
             if self.is_mark(id) {
-                never = true;
+                never |= self.holds(function);
                 continue;
             }
             if let Some(check) = &self.check {
@@ -264,6 +260,7 @@ pub(super) fn open(
         found: Mutex::default(),
         others: std::env::var_os("VELT_LOWER_PROFILE").map(|_| Mutex::default()),
         check: kept_check::wanted(),
+        tried: Mutex::default(),
     };
     sess.kept_scope = Some((cache, scope));
     Some((Arc::new(store), scope, cache))
@@ -690,7 +687,7 @@ impl Lowered {
             };
             writer.add_numbered(&version);
         }
-        for mark in &self.out.never {
+        for mark in self.marked() {
             let asked: Vec<Pair> = mark.asked.iter().map(|p| pairs[*p as usize]).collect();
             let (function, signature) = (writer.text(&mark.function), writer.text(&[]));
             writer.add_numbered(&Numbered {

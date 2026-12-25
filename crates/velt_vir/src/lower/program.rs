@@ -319,6 +319,10 @@ impl<'h> Cx<'h> {
 
     fn func_in(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         let id = self.find_func_in(work, mode);
+        if record::on() && self.works.is_some() && self.shapes.insts.contains_key(&id) {
+            // Its name has the places of types in it.
+            record::own("it calls a body that several types share");
+        }
         record::called(id);
         id
     }
@@ -451,6 +455,9 @@ impl<'h> Cx<'h> {
         if let Some(d) = work_def(work) {
             // One of the program makes the function the program's own.
             record::asked("def", || d.say(), || Said::Content(d));
+            if record::on() && self.works.is_some() && self.digest(d).is_none() {
+                record::own("a definition without a digest");
+            }
         }
         record::asked("debug_info", || ().say(), || self.debug.is_some().say());
         record::asked("debug_std", || ().say(), || self.debug_std.say());

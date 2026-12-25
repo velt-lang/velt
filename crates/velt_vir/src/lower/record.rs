@@ -220,6 +220,8 @@ thread_local! {
             answer: false,
         })
     };
+    /// Whether a function that is never kept has no more noted ([`start`]).
+    static STOPS: Cell<bool> = const { Cell::new(false) };
     /// The innermost function's `Open::serial`.
     static SERIAL: Cell<u32> = const { Cell::new(0) };
     /// Questions the function of a serial noted already: the kind's address, and the serial with
@@ -248,9 +250,11 @@ fn noted(kind: usize, of: &Said) -> bool {
     NOTED.with(|n| n[at].replace(entry) == entry)
 }
 
-/// Note what is asked from now on; `fields` are the places of the counted types' fields.
-pub(super) fn start(fields: impl Iterator<Item = (usize, &'static str)>) {
+/// Note what is asked from now on; `fields` are the places of the counted types' fields. `for_store`:
+/// for the store of kept functions, which has no use for the rest of one that is never kept.
+pub(super) fn start(fields: impl Iterator<Item = (usize, &'static str)>, for_store: bool) {
     RECORDING.set(true);
+    STOPS.set(for_store);
     // Between functions there is nobody to note it for.
     STATE.set(State::default());
     RECORDER.with_borrow_mut(|r| {
@@ -436,6 +440,9 @@ fn note_own(why: &'static str, at: &'static std::panic::Location<'static>) {
             open.own.get_or_insert((why, at));
         }
     });
+    if STOPS.get() {
+        STATE.set(State::default());
+    }
 }
 
 /// `what` was asked about `of`, and `is` is the answer. Here and below the test is inlined where

@@ -8,6 +8,11 @@ mod test_dir;
 
 /// Builds `src` as `dir`'s program: what the compiler said.
 fn build(dir: &Path, src: &str) -> String {
+    build_env(dir, src, &[])
+}
+
+/// [`build`] with the variables `env`.
+fn build_env(dir: &Path, src: &str, env: &[(&str, &str)]) -> String {
     let (file, exe) = (dir.join("main.velt"), dir.join("program.exe"));
     std::fs::write(&file, src).unwrap();
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
@@ -20,6 +25,7 @@ fn build(dir: &Path, src: &str) -> String {
         .env("VELT_KEPT_FUNCTIONS", "1")
         .env("VELT_KEPT_FROM_FIRST", "1")
         .env("VELT_LOWER_PROFILE", "1")
+        .envs(env.iter().copied())
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -31,17 +37,22 @@ fn build(dir: &Path, src: &str) -> String {
 fn run(dir: &Path, src: &str) -> (String, usize) {
     let err = build(dir, src);
     let exe = dir.join("program.exe");
-    let taken = err.lines().find_map(|l| {
-        let (_, rest) = l.strip_prefix("velt: ")?.split_once(" functions: ")?;
-        rest.split_once(" taken")?.0.parse().ok()
-    });
     let ran = no_window::command(&exe).output().unwrap();
     let said = String::from_utf8_lossy(&ran.stderr);
     // An error the program ends with is what it does; a signal is not.
     let ended = ran.status.code().is_some_and(|c| c < 100);
     assert!(ended, "{:?} {said}", ran.status);
     let printed = String::from_utf8_lossy(&ran.stdout).into_owned();
-    (printed, taken.expect("how many functions were taken"))
+    (printed, taken_in(&err))
+}
+
+/// How many functions a build took, by what it `said`.
+fn taken_in(said: &str) -> usize {
+    let taken = said.lines().find_map(|l| {
+        let (_, rest) = l.strip_prefix("velt: ")?.split_once(" functions: ")?;
+        rest.split_once(" taken")?.0.parse().ok()
+    });
+    taken.expect("how many functions were taken")
 }
 
 /// Builds `first`, then `second` twice: what each printed. The last build finds nearly all of it.
@@ -330,7 +341,64 @@ function turned(): number {{
 turned();
 "
     );
-    kept((SRC, PRINTED), (&edited, PRINTED));
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let lib = include_str!("../../../tests/golden/lang/_partial_interface_lib.velt");
+    std::fs::write(dir.join("_partial_interface_lib.velt"), lib).unwrap();
+    assert_eq!(run(dir, SRC).0, PRINTED);
+    let (printed, taken) = run(dir, &edited);
+    assert_eq!(printed, PRINTED);
+    assert!(taken > 100, "{taken} taken after the edit");
+}
+
+/// A mark is passed over now and then: a function whose reason has gone is kept again.
+#[test]
+fn what_couldnt_be_kept_is_tried_again() {
+    const SRC: &str = r#"class P { constructor(public n: number) {} }
+const ns: number[] = [1, 2];
+const ps: P[] = [new P(1)];
+const all: any = { ns, ps };
+function grow(xs: any): number { xs.push(xs[0]); xs.splice(0, 1); return xs.length; }
+for (const k of Object.keys(all)) { console.log(k, grow(all[k])); }
+"#;
+    // With arrays of one type only, nothing is shared.
+    let alone = SRC.replace("{ ns, ps }", "{ ns }");
+    let taken = |retry: &str| {
+        let dir = test_dir::TestDir::new();
+        let dir = dir.path();
+        build(dir, SRC);
+        let env = [("VELT_KEPT_RETRY", retry)];
+        build_env(dir, &alone, &env);
+        taken_in(&build_env(dir, &alone, &env))
+    };
+    let (without, with) = (taken("0"), taken("1"));
+    assert!(
+        with > without,
+        "{with} taken, {without} where no mark is passed over"
+    );
+}
+
+/// Functions that call a body several types share can't be kept. A build that finds so leaves a
+/// mark, and the next one doesn't record them again.
+#[test]
+fn what_cant_be_kept_is_recorded_once() {
+    const SRC: &str = r#"class P { constructor(public n: number) {} }
+const ns: number[] = [1, 2];
+const ps: P[] = [new P(1)];
+const all: any = { ns, ps };
+function grow(xs: any): number { xs.push(xs[0]); xs.splice(0, 1); return xs.length; }
+for (const k of Object.keys(all)) { console.log(k, grow(all[k])); }
+console.log(ns.length, ps[0].n);
+"#;
+    let why = "it calls a body that several types share";
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    let first = build(dir, SRC);
+    assert!(first.contains(why), "{first}");
+    let second = build(dir, &SRC.replace("ns.length", "ns.length + 1"));
+    assert!(!second.contains(why), "{second}");
+    let printed = run(dir, SRC).0;
+    assert_eq!(printed, "ns 2\nps 1\n2 1\n");
 }
 
 /// The drop of an `async` function's state and the program's entry know a poll function from the

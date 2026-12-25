@@ -305,7 +305,10 @@ fn lower_passes<'h>(
             cx.boxing = counted.clone();
         }
         match of_pass.records {
-            true => record::start((cx.boxing.fields().into_iter()).chain(cx.facts.fields())),
+            true => record::start(
+                (cx.boxing.fields().into_iter()).chain(cx.facts.fields()),
+                opts.kept.is_some() && !of_pass.records_all,
+            ),
             // One before this that was given up in the middle (`crate::refusing`) may still note.
             false => drop(record::off()),
         }
