@@ -12,7 +12,6 @@ use velt_syntax::ast;
 pub(crate) use super::callable::{Callable, Checked};
 use super::native_handle_args::CCall;
 use super::ops::untyped;
-use crate::body::recheck::Mark;
 use crate::body::{FnCx, Want};
 use crate::defs::ParamSig;
 use crate::hir::{self, ExprKind as H, PassMode, TyId, TyKind};
@@ -144,23 +143,11 @@ impl FnCx<'_, '_> {
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
-        // Type arguments known already are what the arguments are checked as: with the errors of a
-        // wrapper given back as them (`throws::wrappers`).
-        self.wrapper_errors(c, &mut slots);
-        let again = self.frameless() && self.may_wrap(c);
-        let first = again.then(|| (Mark::here(self.cx), self.trial_frames()));
-        let mut checked = self.beside_f32s(&receiver, |s| {
-            s.args_in_rounds(c, &mut slots, &context, args, flags)
+        let checked = self.args_of_wrapper((c, args.len()), &mut slots, (span, exp), |s, slots| {
+            s.beside_f32s(&receiver, |s| {
+                s.args_in_rounds(c, slots, &context, args, flags)
+            })
         });
-        // Those the arguments gave: a literal in them (`() => () => null` for a `() => T`) has the
-        // type without. Where no frame holds a wrapper that converts it, it is checked again.
-        if let Some((first, frames)) = first.filter(|_| self.wrapper_errors(c, &mut slots)) {
-            first.rollback(self.cx);
-            self.restore_trial_frames(frames);
-            checked = self.beside_f32s(&receiver, |s| {
-                s.args_in_rounds(c, &mut slots, &context, args, flags)
-            });
-        }
         self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
