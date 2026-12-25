@@ -247,6 +247,10 @@ fn field_getters(
                 setters.push(src);
             }
         } else {
+            if let Some((_, ty)) = have {
+                // `kind = "circle" as const` is a `string` until something needs the literal.
+                cx.ask_literals(want, ty, p.span);
+            }
             let tn = cx.display(want);
             let (cname, iname) = (&p.cname, &p.iname);
             let mut d = Diagnostic::error(

@@ -8,6 +8,9 @@
 //! (#4651). One whose traps all `return true;` compiles as before. Where it isn't counted, the
 //! `TypeError` is a runtime fault: a `catch` of the function making the write takes it, and elsewhere
 //! the program stops (velt_common `std_hooks::fault_variants`).
+//!
+//! The write of a value an object can't hold, through a record that views the object (#379), counts
+//! the same way ([`FnCx::view_refusal_src`]).
 
 use velt_common::{std_key, Span};
 use velt_syntax::ast;
@@ -22,7 +25,15 @@ pub(super) const REFUSING: [&str; 2] = ["set", "deleteProperty"];
 impl FnCx<'_, '_> {
     /// What a refusal of trap `trap` throws (module docs); `None` in a program with none.
     pub(super) fn refusal_error(&mut self, trap: &str) -> Option<TyId> {
-        if self.cx.fn_sites.seeds.proxy_fields_off || !self.program_refuses(trap) {
+        if !self.program_refuses(trap) {
+            return None;
+        }
+        self.counted_type_error()
+    }
+
+    /// `TypeError`, unless a check without these errors is under way.
+    fn counted_type_error(&mut self) -> Option<TyId> {
+        if self.cx.fn_sites.seeds.proxy_fields_off {
             return None;
         }
         let d = self.cx.prelude_adt("TypeError")?;
@@ -39,28 +50,61 @@ impl FnCx<'_, '_> {
         if leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here()) {
             return;
         }
-        let Some(te) = self.refusal_error(trap) else {
+        if let Some(te) = self.refusal_error(trap) {
+            if self.count_refusal(te, leaves, span) {
+                self.cx.fn_sites.proxy_fields = true;
+            }
+        }
+    }
+
+    /// The write or `delete` at `span`, by `Record`'s method `method` on a record of type `t` that
+    /// may be a view of an object (#379), throws the `TypeError` of a value the object can't hold,
+    /// as [`Self::refusal_src`] counts a trap's.
+    pub(super) fn view_refusal_src(&mut self, t: TyId, method: &str, span: Span) {
+        let writes = [
+            std_key!(record_set),
+            std_key!(record_delete),
+            std_key!(record_extend),
+        ];
+        if !writes.contains(&method) || !self.record_of_strings(t) {
             return;
-        };
+        }
+        if self.cx.scopes[self.module].is_std || self.cx.is_generated_module(self.module) {
+            return;
+        }
+        let leaves = self.f.catch_depth == 0;
+        if leaves && (self.f.proxy_kept || self.f.refusals_kept || self.proxy_fields_off_here()) {
+            return;
+        }
+        if let Some(te) = self.counted_type_error() {
+            if self.count_refusal(te, leaves, span) {
+                self.cx.fn_sites.view_refusals = true;
+            }
+        }
+    }
+
+    /// The error `te` of the operation at `span`, counted (`leaves`: outside a `try` with a
+    /// `catch` in its function); whether it was.
+    fn count_refusal(&mut self, te: TyId, leaves: bool, span: Span) -> bool {
         // A `throws` clause that names other errors: the refusal stays a fault there.
         let clause = (self.body_def.filter(|_| leaves && self.outer.is_empty()))
             .and_then(|d| self.cx.fn_info(d).declared_throws)
             .filter(|t| !t.from_body);
         if clause.is_some_and(|c| self.cx.error_outside(c.ty, Some(te)).is_some()) {
-            return;
+            return false;
         }
         let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
         if (list.iter()).any(|s| matches!(s, ThrowSrc::Direct(t, _) if *t == te)) {
-            return;
+            return false;
         }
-        self.cx.fn_sites.proxy_fields = true;
         self.proxy_field_spans.insert(span);
         self.throw_src(ThrowSrc::Direct(te, span));
+        true
     }
 
     /// Does `err`, the `throws` clause of a closure, leave out what a refused write throws?
     pub(super) fn clause_keeps_refusals(&mut self, err: Option<TyId>) -> bool {
-        let te = REFUSING.iter().find_map(|t| self.refusal_error(t));
+        let te = self.counted_type_error();
         te.is_some() && self.cx.error_outside(err, te).is_some()
     }
 
