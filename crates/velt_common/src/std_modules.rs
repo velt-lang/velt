@@ -176,6 +176,7 @@ table! {
     lang_hooks_cpu => "lang/hooks/cpu",
     lang_hooks_cpu_found => "lang/hooks/cpu_found",
     lang_hooks_frozen => "lang/hooks/frozen",
+    lang_hooks_any_range => "lang/hooks/any_range",
     lang_hooks_range_array => "lang/hooks/range_array",
     lang_hooks_range_date => "lang/hooks/range_date",
     lang_hooks_range_fixed => "lang/hooks/range_fixed",

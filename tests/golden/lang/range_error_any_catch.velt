@@ -1,0 +1,129 @@
+// Where the `catch` that takes such an error is, and what it does with it (#4186).
+// check: no leaks
+const num: any = 1.5;
+const d0: any = new Date(NaN);
+const ok: any = new Date(0);
+
+function iso(v: any): string | null {
+  try {
+    return v.toISOString();
+  } catch {
+    return null;
+  }
+}
+
+console.log(iso(d0), iso(ok), iso({ toISOString: () => "own" }));
+
+function re(n: number): string {
+  try {
+    return num.toFixed(n);
+  } catch (e) {
+    if (e instanceof RangeError) {
+      return "R" + e.message.length;
+    }
+    throw e;
+  } finally {
+    console.log("fin");
+  }
+}
+
+console.log(re(101), re(1));
+
+async function as(n: number): Promise<string> {
+  try {
+    await null;
+    return num.toPrecision(n);
+  } catch (e) {
+    return (e as Error).name;
+  }
+}
+
+console.log(await as(0), await as(2));
+
+function* g(n: number): Generator<string> {
+  try {
+    yield num.toString(n);
+  } catch (e) {
+    yield "c" + (e as Error).name;
+  }
+}
+
+console.log([...g(99)].join(), [...g(2)].join());
+const ar = (n: number) => {
+  try {
+    return num.toFixed(n);
+  } catch (e) {
+    return "arrow";
+  }
+};
+console.log(ar(-1), ar(0));
+
+function nest(n: number): string {
+  try {
+    try {
+      return num.toFixed(n);
+    } catch (e) {
+      throw new Error("in:" + (e as Error).message.slice(0, 9));
+    }
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(nest(500));
+let c = 0;
+for (let i = 98; i < 104; i++) {
+  try {
+    num.toFixed(i);
+    c++;
+  } catch (e) {
+    if (i === 102) {
+      break;
+    }
+    continue;
+  }
+}
+console.log(c);
+
+class K {
+  v: any = 7;
+  go(n: number): string {
+    try {
+      return this.v.toString(n);
+    } catch (e) {
+      return `K${(e as Error).message.length}`;
+    }
+  }
+}
+
+console.log(new K().go(1), new K().go(16));
+
+function mix(n: number): string {
+  try {
+    if (n === 5) {
+      throw new TypeError("mine");
+    }
+    return num.toFixed(n);
+  } catch (e) {
+    return e instanceof TypeError ? "T" : "other";
+  }
+}
+
+console.log(mix(5), mix(101), mix(1));
+
+function user(n: number): string {
+  try {
+    return ({
+      toFixed: (x: number) => {
+        if (x > 100) {
+          throw new Error("own" + x);
+        }
+        return "u" + x;
+      },
+    } as any).toFixed(n);
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+console.log(user(200), user(3));
