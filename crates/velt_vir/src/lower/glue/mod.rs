@@ -69,6 +69,7 @@ mod generic_slots;
 mod hash_words;
 mod literals;
 mod many;
+mod one_for_functions;
 mod rc;
 mod slot_uses;
 mod thunk;
