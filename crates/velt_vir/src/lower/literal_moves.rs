@@ -75,6 +75,7 @@ impl FnLower<'_, '_> {
         for (i, ((e, later), part)) in es.iter().zip(later).zip(parts).enumerate() {
             // Nothing: the object is made of zeros there (`sparse_agg`).
             if sparse && is_field_absent(e) {
+                self.note_absent(e);
                 vals.push(unit());
                 continue;
             }

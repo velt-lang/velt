@@ -9,8 +9,11 @@ use super::operand::proj;
 use super::{cint, ice, unit, FnLower, VtableKey};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
 
-/// From how many absent fields on a literal is made of zeros (`sparse_literal`).
+/// From how many absent fields on a literal is made of zeros (`sparse_literal`), in a debug build
+/// and in one that is optimized: there each absent field written by itself is one the optimizer
+/// knows to hold nothing, so that it leaves the field's drop out, and a small object altogether.
 const SPARSE_FIELDS: usize = 16;
+const SPARSE_FIELDS_OPT: usize = 100;
 
 /// Where a literal is and what it says of the objects it is made from (`AdtLit::spread`).
 pub(super) type LitAt<'e> = (velt_common::Span, Option<&'e hir::spread_lit::SpreadLit>);
@@ -128,7 +131,11 @@ impl FnLower<'_, '_> {
     /// elements of an array of objects of `n` shapes have the fields of all of them, so written
     /// one by one the array was `n * n` statements.
     fn sparse_literal(&mut self, ty: TyId, fields: &[hir::Expr]) -> bool {
-        if fields.iter().filter(|f| is_field_absent(f)).count() < SPARSE_FIELDS {
+        let from = match self.cx.calls_for_size() {
+            true => SPARSE_FIELDS,
+            false => SPARSE_FIELDS_OPT,
+        };
+        if fields.iter().filter(|f| is_field_absent(f)).count() < from {
             return false;
         }
         // An absent `a?: any` holds the dynamic `undefined`, which is no zero.
@@ -185,9 +192,10 @@ impl FnLower<'_, '_> {
         }
         let ops = self.stored_fields(ty, ops);
         let sparse = (ops.iter()).any(|o| matches!(o, Operand::Const(Const::Unit, _)));
-        if sparse && self.cx.boxed(ty) {
-            // Made where it stays: one of each literal on the stack is a frame of megabytes for
-            // an array of a thousand shapes.
+        // A debug build makes it where it stays: one of each literal on the stack is a frame of
+        // megabytes for an array of a thousand shapes. The optimizer takes one on the stack apart,
+        // and writes only what is read of it.
+        if sparse && self.cx.boxed(ty) && self.cx.calls_for_size() {
             let p = self.counted_alloc_of(Ty::Agg(a), ty);
             let at = self.operand_place(p.clone(), Ty::Ptr);
             self.sparse_agg(&proj(&at, Proj::Deref(Ty::Agg(a))), a, ops);
