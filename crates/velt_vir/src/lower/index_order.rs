@@ -227,14 +227,7 @@ impl FnLower<'_, '_> {
         if anon || self.cx.boxing.any_writes.get() {
             return true;
         }
-        let hir = self.cx.hir;
-        let af = self
-            .cx
-            .assigned_fields
-            .get_or_insert_with(|| assigned_fields(hir));
-        let yes = af.any_key || af.fields.contains(&(d, index));
-        super::record::asked("field_assigned", || (d, index).say(), || yes.say());
-        yes
+        self.cx.def_field_assigned(d, index)
     }
 
     /// Can code in `index` reach the container `c` to store into it? A counted container has
@@ -422,6 +415,18 @@ impl FnLower<'_, '_> {
             TyKind::Adt(d, _) => Some(d),
             _ => None,
         }
+    }
+}
+
+impl super::Cx<'_> {
+    /// Does some code assign field `index` of the definition `d` (a class: its hierarchy's root), or
+    /// a field by a key known only at run time ([`AssignedFields`])?
+    pub(super) fn def_field_assigned(&mut self, d: hir::DefId, index: u32) -> bool {
+        let hir = self.hir;
+        let af = (self.assigned_fields).get_or_insert_with(|| assigned_fields(hir));
+        let yes = af.any_key || af.fields.contains(&(d, index));
+        super::record::asked("field_assigned", || (d, index).say(), || yes.say());
+        yes
     }
 }
 

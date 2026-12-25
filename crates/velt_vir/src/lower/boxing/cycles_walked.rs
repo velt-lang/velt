@@ -51,6 +51,12 @@ impl Cx<'_> {
         let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
         let mut walked = FxHashSet::default();
         let (mut boxes, mut any) = (FxHashSet::default(), false);
+        let comps: Vec<Vec<usize>> = comps.into_iter().collect();
+        let made = |cx: &mut Self, c: &Vec<usize>| {
+            let of: Vec<RefNode> = c.iter().map(|&i| nodes[i]).collect();
+            cx.links_later(&of)
+        };
+        let comps: Vec<Vec<usize>> = (comps.into_iter()).filter(|c| made(self, c)).collect();
         for i in comps.into_iter().flatten() {
             match nodes[i] {
                 RefNode::Ty(t) if self.trackable_box(t) => _ = boxes.insert(self.ph_rep(t)),
@@ -60,6 +66,42 @@ impl Cx<'_> {
             }
         }
         (walked, boxes, any)
+    }
+
+    /// May code close a cycle through the types `of`, which lead to one another? A literal's fields
+    /// are given values that exist already, so one of its links is written after the objects were
+    /// made: into a field of an object type, where the program gives such a field another value at all
+    /// (`Cx::field_assigned`). A class's constructor, an array's elements and a dynamic value are not looked into: they may.
+    fn links_later(&mut self, of: &[RefNode]) -> bool {
+        for n in of {
+            let RefNode::Ty(t) = *n else {
+                return true;
+            };
+            match self.kind(t) {
+                TyKind::Adt(d, _)
+                    if !self.is_class(t) && matches!(self.hir.def(d), Def::Adt(_)) =>
+                {
+                    // By name for an anonymous type: its shape has one definition here, which may not
+                    // be the one an assignment names.
+                    let anon = matches!(self.hir.def(d), Def::Adt(a) if a.kind == AdtKind::Anon);
+                    let tys = self.adt_field_tys(t);
+                    for (i, f) in tys.into_iter().enumerate() {
+                        if self.refers(f)
+                            && self.field_assigned(t, i as u32)
+                            && (anon
+                                || self.boxing.any_writes.get()
+                                || self.has_proxies()
+                                || self.def_field_assigned(d, i as u32))
+                        {
+                            return true;
+                        }
+                    }
+                }
+                TyKind::Adt(..) | TyKind::Array(_) => return true,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Can the boxes of the array or object type `t` be tracked: no view, whose object is another, nor the
