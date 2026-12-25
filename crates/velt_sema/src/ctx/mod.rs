@@ -300,6 +300,9 @@ pub(crate) struct Ctx<'m> {
     /// checked inside the module constant being checked: a read of the constant there runs
     /// later, once it is initialized (`body::driver::ensure_global`).
     pub fn_value_depth: u32,
+    /// The program converts an `any` to a type that is or holds a generator type
+    /// (`body::expr::dynamic_generator`).
+    pub any_generator_casts: bool,
     /// The type written in the assertion being checked, whose value is converted from `any`
     /// (`crate::throws` `promise_sites.rs`).
     pub cast_range: Option<velt_common::Span>,

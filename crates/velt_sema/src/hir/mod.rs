@@ -297,6 +297,10 @@ pub struct Program {
     /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
     /// a call through `any` by name, a generic union (`IteratorResult<T>`) isn't boxed for `any`.
     pub any_generators: bool,
+    /// The program converts an `any` to a type that is or holds a generator type that throws
+    /// `any` (#5864): a generator of another error type is one as it is, and its table then has
+    /// an entry giving its error as an `any` (velt_vir `lower/async_fn/gen_error.rs`). Additive.
+    pub any_generator_casts: bool,
     /// A `yield*` passes on the values of a sync generator that is a value (`delegate_close.rs`):
     /// others may hold it, so it is closed where the outer generator is closed, not where that
     /// one is dropped. Leaving a loop over an embedded generator then closes it. Additive.
