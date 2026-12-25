@@ -513,7 +513,7 @@ fn check_locked_access_of(cx: &mut Ctx) {
         return;
     }
     let from: Vec<DefId> = match used {
-        true => facts.keys().copied().collect(),
+        true => facts.all(),
         false => (callbacks.iter().copied())
             .filter(|&c| crate::body::lazy_std::walks(cx, c))
             .collect(),

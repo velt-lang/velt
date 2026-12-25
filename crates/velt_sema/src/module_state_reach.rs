@@ -5,6 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Diagnostic;
 
+use super::facts::AllFacts;
 use super::Facts;
 use crate::ctx::Ctx;
 use crate::hir::{self, DefId};
@@ -82,7 +83,7 @@ pub(super) fn propagate(facts: &FxHashMap<DefId, Facts>) -> FxHashMap<DefId, Rea
 /// value whose body is not known.
 pub(super) fn none_reaches<'e>(
     cx: &Ctx,
-    facts: &FxHashMap<DefId, Facts>,
+    facts: &AllFacts,
     im: &crate::replaced_holders::implicit::Implicit,
     withs: impl Iterator<Item = &'e hir::Expr>,
 ) -> bool {
@@ -99,9 +100,10 @@ pub(super) fn none_reaches<'e>(
     let mut seen: FxHashSet<DefId> = FxHashSet::default();
     let mut generators = false;
     while let Some(d) = todo.pop() {
-        let Some(f) = facts.get(&d).filter(|_| seen.insert(d)) else {
+        if !seen.insert(d) {
             continue;
-        };
+        }
+        let Some(f) = facts.get(cx, d) else { continue };
         super::count_work(f.edges.len());
         if f.direct.is_some() {
             return false;
@@ -118,7 +120,7 @@ pub(super) fn none_reaches<'e>(
     true
 }
 
-/// Of `facts`, those of the code `from` may run, with what each body may run without a call added to
+/// Of all `facts`, those of the code `from` may run, with what each body may run without a call added to
 /// its edges: the hooks of the values it handles, and any generator's body where it resumes one.
 pub(super) fn run_from(
     cx: &Ctx,
@@ -126,7 +128,7 @@ pub(super) fn run_from(
         &super::locked_props::Dispatch,
         &crate::replaced_holders::implicit::Implicit,
     ),
-    mut facts: FxHashMap<DefId, Facts>,
+    mut facts: AllFacts,
     mut from: Vec<DefId>,
 ) -> FxHashMap<DefId, Facts> {
     let mut out: FxHashMap<DefId, Facts> = FxHashMap::default();
@@ -134,9 +136,12 @@ pub(super) fn run_from(
     while let Some(d) = from.pop() {
         // A body that resumes a generator may run any generator's body: one edge to the node
         // standing for them all, which has one to each (#4046), not one to each from every body.
-        let found = match d == super::ANY_GENERATOR && !out.contains_key(&d) {
+        if out.contains_key(&d) {
+            continue;
+        }
+        let found = match d == super::ANY_GENERATOR {
             true => Some(Facts::any_generator(im.generators.clone())),
-            false => facts.remove(&d),
+            false => facts.take(cx, d),
         };
         let Some(mut f) = found else { continue };
         let mut hooks: Vec<DefId> = vec![];
