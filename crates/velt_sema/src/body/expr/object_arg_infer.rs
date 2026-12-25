@@ -15,7 +15,7 @@
 //! …`, sigx's `serverFn({ handler })`, #5216): its written parameters and result are candidates,
 //! and a parameter of an interface type offers its fields (`({ input }: { input: number })` for
 //! `HandlerArgs<S>` gives `S = number`). The slots only the left-out parameters name get their
-//! defaults (`open_slots`).
+//! defaults (`open_slots`). A generator function expression says as much as an arrow does.
 
 use velt_syntax::ast;
 
@@ -78,17 +78,11 @@ impl FnCx<'_, '_> {
             // its result is better typed by the call's context where that gives the slot
             // (`const n: i32 = pick({ get: () => 1 })`).
             let (takes, bare) = match &value.kind {
-                ast::ExprKind::Arrow {
-                    type_params,
-                    params,
-                    ret: written_ret,
-                    ..
-                } => {
-                    if !type_params.is_empty() || params.iter().any(|p| p.ty.is_none() || p.rest) {
+                ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_) => {
+                    let Some((taken, written_ret)) = written_parts(value) else {
                         continue;
-                    }
-                    let bare = params.is_empty() && written_ret.is_none();
-                    (Some(params.len()), bare)
+                    };
+                    (Some(taken), taken == 0 && !written_ret)
                 }
                 // The type of a function named there is its own.
                 ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } => (None, false),
@@ -332,5 +326,26 @@ pub(super) fn named(name: &ast::Ident) -> ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Ident(name.clone()),
         span: name.span,
+    }
+}
+
+/// How many parameters the arrow or generator function expression `e` takes, all with a written
+/// type, and whether its result is written; `None` for one with type parameters or a rest
+/// parameter, and for any other expression.
+fn written_parts(e: &ast::Expr) -> Option<(usize, bool)> {
+    match &e.kind {
+        ast::ExprKind::Arrow {
+            type_params,
+            params,
+            ret,
+            ..
+        } => (type_params.is_empty() && params.iter().all(|p| p.ty.is_some() && !p.rest))
+            .then_some((params.len(), ret.is_some())),
+        ast::ExprKind::Function(d) if d.sig.is_generator => {
+            let own = |p: &ast::Param| !p.rest && !ast::is_method_this(&p.name);
+            (d.sig.generics.is_empty() && d.sig.params.iter().all(own))
+                .then_some((d.sig.params.len(), d.sig.ret.is_some()))
+        }
+        _ => None,
     }
 }
