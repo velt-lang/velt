@@ -51,9 +51,10 @@ pub(super) fn flow(
     (shapes, with_rows): (FxHashSet<Vec<String>>, Vec<TyId>),
     held: &[DefId],
 ) -> Flow {
-    let fns: FxHashMap<DefId, &FnDef> = (cx.defs.iter().enumerate())
-        .filter_map(|(i, d)| match d {
-            Some(Def::Fn(f)) if !std.contains(&f.span.file) => Some((DefId(i as u32), f)),
+    let own: Vec<DefId> = cx.defs_outside_std_unit().collect();
+    let fns: FxHashMap<DefId, &FnDef> = (own.iter())
+        .filter_map(|&d| match cx.defs.get(d.0 as usize)? {
+            Some(Def::Fn(f)) if !std.contains(&f.span.file) => Some((d, f)),
             _ => None,
         })
         .collect();
@@ -72,10 +73,9 @@ pub(super) fn flow(
         carries: RefCell::default(),
         flow: Flow::default(),
     };
-    for (i, info) in cx.info.iter().enumerate() {
-        let d = DefId(i as u32);
+    for d in own {
         edges.f = (d, 0);
-        match info {
+        match &cx.info[d.0 as usize] {
             DefInfo::Global(g) => {
                 if let Some(e) = g.init.as_ref().filter(|e| !std.contains(&e.span.file)) {
                     visit::expr(e, &mut edges);
