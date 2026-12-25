@@ -56,7 +56,7 @@ fn own(
     made: &mut Made,
     others: &mut Vec<(usize, usize)>,
 ) {
-    made.add(&n.lists.made);
+    n.noted.made().into_iter().for_each(|m| made.add(m));
     let mut before = Lens::default();
     for c in &n.children {
         let start = at.plus(c.at).plus(before);
@@ -166,7 +166,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         places: vec![],
     };
     each_list(cx, &mut lists);
-    drop_own(&mut cx.diags, &own(&|l| l.diags), |_| true);
+    drop_own(&mut cx.diags, &own(&|l| l.diags as usize), |_| true);
     // The functions of interface implementations stay (`super::keep_impl_fns`), and closures of
     // theirs.
     let mut fns = std::mem::take(&mut cx.fn_defs);
@@ -179,7 +179,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     let kept: Vec<DefId> = (closures.iter().copied())
         .filter(|c| cx.object_impls.keeps(*c))
         .collect();
-    let own_closures = lists.dropped(&mut closures, &|l| l.closures, |c| {
+    let own_closures = lists.dropped(&mut closures, &|l| l.closures as usize, |c| {
         !cx.object_impls.keeps(*c)
     });
     cx.closure_defs = closures;
