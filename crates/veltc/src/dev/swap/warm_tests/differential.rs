@@ -21,6 +21,8 @@ pub(super) struct Differential {
     pub(super) last: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
     /// How many warm reloads were spliced into the kept lowering (the rest lowered whole).
     pub(super) spliced: usize,
+    /// How many warm reloads took an edit of literals alone (`velt_sema::LiteralEdit`).
+    pub(super) literals: usize,
     /// Why the last warm reload lowered the program whole, if it did.
     pub(super) whole: Option<String>,
     /// The running version's interfaces (`Carried::interfaces`).
@@ -121,6 +123,7 @@ impl Differential {
             lowering: sess.kept_lowering.take(),
             last,
             spliced: 0,
+            literals: 0,
             whole: None,
             interfaces: sess.interfaces.take(),
             last_own: None,
@@ -176,6 +179,7 @@ impl Differential {
         let whole = warm.splice_refused.take();
         self.spliced += usize::from(whole.is_none());
         self.whole = whole;
+        self.literals += usize::from(warm.literals_only);
         // What the next version starts from, as `swap::reload_with` carries it.
         self.lowering = warm.kept_lowering.take();
         self.interfaces = warm.interfaces.take();

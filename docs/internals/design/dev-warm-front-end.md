@@ -201,6 +201,26 @@ before them.
   does each body's (`recheck_records::record_global`). The refusals listed under "When a save takes the warm path" are in
   `crates/velt_sema/src/kept_reload.rs`.
 
+**Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
+while writing it change a text or a number in a body. After the edited bodies are checked again
+(C3), they are compared with the running version's, as that version's check left them. When they
+differ in the values of literals alone, which no check, pass or lowering reads, the passes would
+answer as they did: the finished program, which the kept lowering holds, gets the new values and
+positions (`LiteralEdit::apply`) and is lowered again for the edited files, without comparing or
+making anew what lowering knows of the whole program.
+
+A literal counts only where its value goes to the running program and nowhere else: an operand, a
+value assigned, returned, stored or printed, an argument of one of the program's own functions.
+Not a key, an index, a pattern, a format, or an argument of std's functions; and one whose type
+changes with it (a literal type) makes another body. The bodies are compared by their whole text,
+without the free literals and positions, so whatever else differs takes the way above. So does
+an edit in a `@gpu` function or in one it may call: `gpuCode`'s text of them, printed from their
+bodies, is in the finished program.
+
+What a reload can do before or after someone waits for it is done then: the clone of the kept
+context is made once the host has answered the reload before (`KeptCheck::prepare`), and the used
+one is dropped there.
+
 **E. Splicing into the lowering** (`crates/velt_vir/src/lower/kept.rs`, `velt_opt`,
 `velt_codegen_cl`). A dev build keeps its final lowering pass (`KeptLowering`), its optimized
 program and what the debug optimizer learned (`velt_opt::DebugKept`). A warm reload's program is
@@ -236,7 +256,7 @@ an answer lowering keeps between functions changes. Each such answer has a rule
 
 | Rule | Answers |
 |---|---|
-| taken out, answered anew from the new program, and compared | about an edited function: whether it runs user code or is a known CPU check, an async function's state, a closure's environment, by-pointer params; about the whole program: what each function and direct callee stores, the fields, slots and globals code assigns, the params that may reach a function value |
+| taken out, answered anew from the new program, and compared (those about the whole program are kept when only literals changed) | about an edited function: whether it runs user code or is a known CPU check, an async function's state, a closure's environment, by-pointer params; about the whole program: what each function and direct callee stores, the fields, slots and globals code assigns, the params that may reach a function value |
 | taken out and made again for the edited function alone | what only the edited files' functions name, such as an async function's promise wrapper |
 | kept | the rest, which depends only on declarations or on std |
 
