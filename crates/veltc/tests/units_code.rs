@@ -7,7 +7,7 @@
 //!
 //! The programs of `units_code/programs` have methods, traps and callbacks that change what std was
 //! given. With them go a few goldens; `VELT_UNITS_CODE=all` takes every golden of `lang` and `std`
-//! that overrides, implements or wraps something, and `VELT_UNITS_CODE=<text>` those whose path has
+//! that overrides, implements or wraps something, the servers and the examples, and `VELT_UNITS_CODE=<text>` those whose path has
 //! it.
 
 #[path = "units_code/compare.rs"]
@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-/// Goldens for every run: a proxy, overrides of std's classes, iterables, a cast, frozen values.
-const GOLDENS: [&str; 10] = [
+/// Goldens for every run, and an example: a proxy, overrides of std's classes, iterables, a cast, frozen values.
+const GOLDENS: [&str; 11] = [
     "lang/error_cause",
     "lang/instanceof_class_chains",
     "lang/operators_index",
@@ -33,6 +33,8 @@ const GOLDENS: [&str; 10] = [
     "lang/part_replaced_to_json_inner",
     "lang/union_classes",
     "std/set_map_return_this",
+    // A server, whose state is what tasks share.
+    "../../examples/http_hello",
     "std/json_own_tojson_throws_to_caller",
 ];
 
@@ -166,7 +168,7 @@ fn goldens() -> Vec<PathBuf> {
         return GOLDENS.into_iter().map(file).collect();
     };
     let mut all = vec![];
-    for dir in ["lang", "std"] {
+    for dir in ["lang", "std", "std/http_server", "../../examples"] {
         for e in std::fs::read_dir(goldens.join(dir)).unwrap() {
             let path = e.unwrap().path();
             if path.extension().is_none_or(|e| e != "velt") {
@@ -174,7 +176,7 @@ fn goldens() -> Vec<PathBuf> {
             }
             let of_kind = || {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
-                KINDS.iter().any(|k| text.contains(k))
+                !matches!(dir, "lang" | "std") || KINDS.iter().any(|k| text.contains(k))
             };
             let slashed = path.to_string_lossy().replace('\\', "/");
             if if asked == "all" {

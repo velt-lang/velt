@@ -13,11 +13,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What a function promises about the memory behind a parameter.
 const PROMISES: [&str; 3] = ["readonly", "frozen", "noalias"];
 
-/// The code of one program: its functions by symbol, and how many variables its module state has.
+/// The code of one program: its functions by symbol, and its module state.
 #[derive(Default)]
 pub struct Vir {
     pub fns: BTreeMap<String, Func>,
-    pub module_slots: usize,
+    /// The variables of its module state, by their place, each by its type's text.
+    variables: Vec<String>,
+    /// The places of those that code reads or writes, besides what sets the state up and drops it.
+    touched: BTreeSet<usize>,
+    /// Code takes the state as a whole, so that no variable can be told untouched.
+    taken_whole: bool,
     /// The layout of each class's object, by the class.
     objects: BTreeMap<String, String>,
 }
@@ -131,9 +136,6 @@ impl Vir {
             if line == "}" {
                 let (symbol, mut f) = now.take().expect("a function is open");
                 f.calls = f.calls_in_order(&symbols, &texts);
-                if symbol == "_Gmodule_drop" {
-                    out.module_slots = f.slots();
-                }
                 out.fns.insert(symbol, f);
                 continue;
             }
@@ -152,13 +154,79 @@ impl Vir {
             }
             f.body.push(line.trim().to_string());
         }
+        out.find_module_state(text);
         out
+    }
+
+    /// The module state's variables, and which of them code uses (`(*_3 as agg#7).1`, where `agg#7`
+    /// is the state's type, which `_Gmodule_init` fills and `_Gmodule_drop` drops).
+    fn find_module_state(&mut self, text: &str) {
+        let of_state = |symbol: &str| symbol.starts_with("_Gmodule_");
+        let state = (self.fns.iter())
+            .filter(|(s, _)| s.starts_with("_Gmodule_init") || *s == "_Gmodule_drop")
+            .flat_map(|(_, f)| &f.body)
+            .find_map(|l| Some(l.split_once("(*_0 as agg#")?.1.split_once(')')?.0));
+        let Some(state) = state.map(str::to_string) else {
+            return;
+        };
+        let start = format!("agg#{state} ");
+        let types: BTreeMap<&str, &str> = (text.lines())
+            .filter_map(|l| l.strip_prefix("agg#")?.split_once(' '))
+            .collect();
+        let line = text.lines().find(|l| l.starts_with(&start)).unwrap_or("");
+        let fields = line.rsplit_once('{').map_or("", |(_, f)| f);
+        self.variables = (fields.trim_end_matches('}').split(','))
+            .filter_map(|f| f.trim().split_once('@').map(|(t, _)| t))
+            .map(
+                |t| match t.strip_prefix("agg#").and_then(|n| types.get(n)) {
+                    Some(named) => named.split(" { ").next().unwrap_or(named).to_string(),
+                    None => t.to_string(),
+                },
+            )
+            .collect();
+        let used = format!(" as agg#{state})");
+        for f in self
+            .fns
+            .iter()
+            .filter(|(s, _)| !of_state(s))
+            .map(|(_, f)| f)
+        {
+            for after in f.body.iter().flat_map(|l| l.split(&used).skip(1)) {
+                let place = after.strip_prefix('.').map(|r| {
+                    let end = r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len());
+                    r[..end].parse::<usize>()
+                });
+                match place {
+                    Some(Ok(place)) => _ = self.touched.insert(place),
+                    _ => self.taken_whole = true,
+                }
+            }
+        }
+    }
+
+    /// Has the module state of `whole` variables more than this one's, all of them untouched by code?
+    /// Those are of std's modules that the program links and doesn't use. What only such a variable
+    /// could reach, nothing reaches while a function runs.
+    fn only_unused_variables_more(&self, whole: &Vir) -> bool {
+        let mut left: Vec<&String> = self.variables.iter().collect();
+        let mut used = whole.touched.iter().map(|&p| whole.variables.get(p));
+        let known = used.all(|t| {
+            let at = left.iter().position(|l| Some(*l) == t);
+            at.map(|at| left.remove(at)).is_some()
+        });
+        whole.variables.len() > self.variables.len() && !whole.taken_whole && known
     }
 
     /// What of this program, built by units, is more closed than in `whole`: a line each.
     pub fn faults(&self, whole: &Vir) -> Vec<String> {
         let mut out = vec![];
         for (symbol, f) in &self.fns {
+            // Named by the places of the variables it sets, which are others where the whole build
+            // has one more: not the same function then.
+            let by_place = symbol.starts_with("_Gmodule_init_");
+            if by_place && self.variables.len() != whole.variables.len() {
+                continue;
+            }
             let Some(w) = whole.fns.get(symbol) else {
                 continue;
             };
@@ -205,16 +273,16 @@ impl Vir {
     }
 
     /// Is promise `p` of parameter `name`, which only units make, no fault?
-    /// - The whole build has a variable of module state more, which nothing by units reads: what
-    ///   may be reached through module state is not `frozen` and not `noalias`
-    ///   (velt_vir `param_attrs.rs`). `readonly` doesn't hang on it.
+    /// - The whole build's module state has a variable more, which none of its code touches: what may
+    ///   be reached through module state is not `frozen` and not `noalias` (velt_vir
+    ///   `boxing/module_reach.rs`). `readonly` doesn't hang on it.
     /// - The whole build takes the value over, and units take a copy of it: whole moves all of it
     ///   out of the parameter and writes nothing through it, units hand it to one call more.
     /// - Units take the parameter as one the function changes, whole as one it reads: `noalias`
     ///   stands for that, and the caller lends it out alone.
     fn excuse_promise(&self, whole: &Vir, (f, w): (&Func, &Func), name: &str, p: &str) -> bool {
         let has = |f: &Func, p: &str| f.promises.get(name).is_some_and(|h| h.contains(p));
-        let slot = p != "readonly" && whole.module_slots > self.module_slots;
+        let slot = p != "readonly" && self.only_unused_variables_more(whole);
         let same_but = has(f, "readonly") == has(w, "readonly");
         let copied = !has(w, "noalias") && w.moves_out(name) && f.hands_on(name) > w.hands_on(name);
         let changed = p == "noalias" && has(w, "readonly") && !has(f, "readonly");
@@ -334,21 +402,6 @@ impl Func {
         out
     }
 
-    /// Of `_Gmodule_drop`: the variables of module state it drops, by their place in the state.
-    fn slots(&self) -> usize {
-        let state = |l: &String| {
-            let (_, rest) = l.split_once("(*_0 as agg#")?;
-            let (_, rest) = rest.split_once(").")?;
-            let place: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            place.parse::<usize>().ok()
-        };
-        self.body
-            .iter()
-            .filter_map(state)
-            .collect::<BTreeSet<_>>()
-            .len()
-    }
-
     /// Is all of what `name` points to read at once, and nothing written through it?
     fn moves_out(&self, name: &str) -> bool {
         let through = format!("(*{name} as ");
@@ -383,12 +436,19 @@ mod tests {
         format!("fn#1 internal _f(ptr) -> unit {{\n  param _0: ptr [{attrs} nonnull] // v\n  bb0:\n{body}    return ()\n}}\n")
     }
 
-    /// Module state with `n` variables.
-    fn state(n: usize) -> String {
-        let drops = (0..n).map(|i| format!("    _{} = (*_0 as agg#3).{i}\n", i + 1));
+    /// Module state of `n` variables, and a function that touches those at `used`.
+    fn state(n: usize, used: &[usize]) -> String {
+        let types: Vec<String> = (0..n).map(|i| format!("ptr@{}", i * 8)).collect();
+        let set = (0..n).map(|i| format!("    (*_0 as agg#3).{i} = 0_ptr\n"));
+        let touch = used
+            .iter()
+            .map(|i| format!("    _{} = (*_1 as agg#3).{i}\n", i + 2));
         format!(
-            "fn#9 internal _Gmodule_drop(ptr) -> unit {{\n  param _0: ptr\n  bb0:\n{}    return ()\n}}\n",
-            drops.collect::<String>()
+            "agg#3 tuple size={} align=8 {{ {} }}\nfn#9 internal _Gmodule_init(ptr) -> unit {{\n  bb0:\n{}}}\nfn#8 internal _user() -> unit {{\n  bb0:\n{}}}\n",
+            n * 8,
+            types.join(", "),
+            set.collect::<String>(),
+            touch.collect::<String>()
         )
     }
 
@@ -488,10 +548,18 @@ mod tests {
 
     #[test]
     fn a_variable_of_module_state_more_excuses_what_hangs_on_it_alone() {
-        let (units, whole) = (state(1), state(2));
+        let (units, whole) = (state(1, &[0]), state(2, &[1]));
         let frozen = one("readonly frozen", "") + &units;
         assert_eq!(faults(&frozen, &(one("readonly", "") + &whole)), 0);
         assert_eq!(faults(&frozen, &(one("readonly", "") + &units)), 1);
+        // The whole build's code uses the variable units leave out, or takes the state as a whole.
+        let both = one("readonly", "") + &state(2, &[0, 1]);
+        assert_eq!(faults(&frozen, &both), 1);
+        let taken = both.replace("_2 = (*_1 as agg#3).0", "_2 = (*_1 as agg#3)");
+        assert_eq!(
+            faults(&frozen, &taken.replace("_3 = (*_1 as agg#3).1", "nop")),
+            1
+        );
         // The whole build has the parameter changed: no variable of module state is why.
         assert_eq!(faults(&frozen, &(one("noalias", "") + &whole)), 1);
         assert_eq!(faults(&frozen, &(one("", "") + &whole)), 1);
