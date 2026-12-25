@@ -1,0 +1,481 @@
+rets 0 0 endown body;f1,f2;g1
+rets 0 1 threw @own 
+rets 0 2 caught1 f1,f2;c@body;g1
+rets 0 3 caught1 body;c@f1;g1
+rets 0 4 caught1 body;c@f2;g1
+rets 0 5 threw @g1 body;f1,f2
+rets 0 6 endown body;f1,f2;g1
+rets 1 0 r1x1 f1,f2;g1
+rets 1 1 threw @own 
+rets 1 2 caught1 f1,f2;c@x1;g1
+rets 1 3 caught1 c@f1;g1
+rets 1 4 caught1 c@f2;g1
+rets 1 5 threw @g1 f1,f2
+rets 1 6 r1x1 f1,f2;g1
+rets 2 0 own f1,f2;g1
+rets 2 1 threw @own 
+rets 2 2 caught1 c@f1;g1
+rets 2 3 caught1 c@f2;g1
+rets 2 4 threw @g1 f1,f2
+rets 2 5 own f1,f2;g1
+rets 3 0 z1 f1,f2;g1
+rets 3 1 threw @own 
+rets 3 2 caught1 f1,f2;c@z;g1
+rets 3 3 caught1 c@f1;g1
+rets 3 4 caught1 c@f2;g1
+rets 3 5 threw @g1 f1,f2
+rets 3 6 z1 f1,f2;g1
+rets 4 0 override body;f1,f2;g1
+rets 4 1 threw @own 
+rets 4 2 override f1,f2;g1
+rets 4 3 caught1 body;c@f1;g1
+rets 4 4 caught1 body;c@f2;g1
+rets 4 5 threw @g1 body;f1,f2
+rets 4 6 override body;f1,f2;g1
+rets 5 0 endown body;f1,f2;g1
+rets 5 1 threw @own 
+rets 5 2 threw @body f1,f2;c@body;g1
+rets 5 3 threw @f1 body;c@f1;g1
+rets 5 4 threw @f2 body;c@f2;g1
+rets 5 5 threw @g1 body;f1,f2
+rets 5 6 endown body;f1,f2;g1
+rets 6 0 g-ret body;f1,f2;g1;deep
+rets 6 1 threw @own 
+rets 6 2 g-ret f1,f2;c@body;g1;deep
+rets 6 3 g-ret body;c@f1;g1;deep
+rets 6 4 g-ret body;c@f2;g1;deep
+rets 6 5 threw @g1 body;f1,f2
+rets 6 6 threw @deep body;f1,f2;g1
+rets 6 7 g-ret body;f1,f2;g1;deep
+num 0 0 0 fin100
+num 0 1 threw @n fin100
+num 0 2 threw @fin 
+num 0 3 0 fin100
+num 1 0 0 fin100
+num 1 1 threw @fin 
+num 1 2 0 fin100
+num 2 0 5 fin100
+num 2 1 threw @fin 
+num 2 2 5 fin100
+num 3 0 0 fin100
+num 3 1 threw @n fin100
+num 3 2 threw @fin 
+num 3 3 0 fin100
+flag 0 0 false 
+flag 0 1 threw @q 
+flag 0 2 threw @fl 
+flag 0 3 false 
+flag 1 0 true 
+flag 1 1 threw @fl 
+flag 1 2 true 
+flag 2 0 undefined 
+flag 2 1 threw @fl 
+flag 2 2 undefined 
+flag 3 0 false 
+flag 3 1 threw @q 
+flag 3 2 threw @fl 
+flag 3 3 false 
+voids 0 0 undefined s;vf;after
+voids 0 1 threw @s 
+voids 0 2 threw @v s;vf
+voids 0 3 threw @vf s
+voids 0 4 undefined s;vf;after
+voids 1 0 undefined vf
+voids 1 1 threw @s 
+voids 1 2 threw @vf 
+voids 1 3 undefined vf
+voids 2 0 undefined s;vf
+voids 2 1 threw @s 
+voids 2 2 threw @vf s
+voids 2 3 undefined s;vf
+voids 3 0 undefined s;vf;after
+voids 3 1 threw @s 
+voids 3 2 threw @v s;vf
+voids 3 3 threw @vf s
+voids 3 4 undefined s;vf;after
+loops 0 0 a|b|c|row0;1a|b|c|row1;1a|b|c|row2;1 
+loops 0 1 threw @row0 
+loops 0 2 E@a;1a|b|c|row1;1a|b|c|row2;1 
+loops 0 3 aE@|;1a|b|c|row1;1a|b|c|row2;1 
+loops 0 4 a|E@b;1a|b|c|row1;1a|b|c|row2;1 
+loops 0 5 a|bE@|;1a|b|c|row1;1a|b|c|row2;1 
+loops 0 6 a|b|E@c;1a|b|c|row1;1a|b|c|row2;1 
+loops 0 7 a|b|cE@|;1a|b|c|row1;1a|b|c|row2;1 
+loops 0 8 threw @; 
+loops 0 9 threw @row1 
+loops 0 10 a|b|c|row0;1E@a;1a|b|c|row2;1 
+loops 0 11 a|b|c|row0;1aE@|;1a|b|c|row2;1 
+loops 0 12 a|b|c|row0;1a|E@b;1a|b|c|row2;1 
+loops 0 13 a|b|c|row0;1a|bE@|;1a|b|c|row2;1 
+loops 0 14 a|b|c|row0;1a|b|E@c;1a|b|c|row2;1 
+loops 0 15 a|b|c|row0;1a|b|cE@|;1a|b|c|row2;1 
+loops 0 16 threw @; 
+loops 0 17 threw @row2 
+loops 0 18 a|b|c|row0;1a|b|c|row1;1E@a;1 
+loops 0 19 a|b|c|row0;1a|b|c|row1;1aE@|;1 
+loops 0 20 a|b|c|row0;1a|b|c|row1;1a|E@b;1 
+loops 0 21 a|b|c|row0;1a|b|c|row1;1a|bE@|;1 
+loops 0 22 a|b|c|row0;1a|b|c|row1;1a|b|E@c;1 
+loops 0 23 a|b|c|row0;1a|b|c|row1;1a|b|cE@|;1 
+loops 0 24 threw @; 
+loops 0 25 a|b|c|row0;1a|b|c|row1;1a|b|c|row2;1 
+loops 1 0 a||c|row0;1a||c|row1;1a||c|row2;1 
+loops 1 1 threw @row0 
+loops 1 2 E@a;1a||c|row1;1a||c|row2;1 
+loops 1 3 aE@|;1a||c|row1;1a||c|row2;1 
+loops 1 4 a|E@b;1a||c|row1;1a||c|row2;1 
+loops 1 5 a|E@|;1a||c|row1;1a||c|row2;1 
+loops 1 6 a||E@c;1a||c|row1;1a||c|row2;1 
+loops 1 7 a||cE@|;1a||c|row1;1a||c|row2;1 
+loops 1 8 threw @; 
+loops 1 9 threw @row1 
+loops 1 10 a||c|row0;1E@a;1a||c|row2;1 
+loops 1 11 a||c|row0;1aE@|;1a||c|row2;1 
+loops 1 12 a||c|row0;1a|E@b;1a||c|row2;1 
+loops 1 13 a||c|row0;1a|E@|;1a||c|row2;1 
+loops 1 14 a||c|row0;1a||E@c;1a||c|row2;1 
+loops 1 15 a||c|row0;1a||cE@|;1a||c|row2;1 
+loops 1 16 threw @; 
+loops 1 17 threw @row2 
+loops 1 18 a||c|row0;1a||c|row1;1E@a;1 
+loops 1 19 a||c|row0;1a||c|row1;1aE@|;1 
+loops 1 20 a||c|row0;1a||c|row1;1a|E@b;1 
+loops 1 21 a||c|row0;1a||c|row1;1a|E@|;1 
+loops 1 22 a||c|row0;1a||c|row1;1a||E@c;1 
+loops 1 23 a||c|row0;1a||c|row1;1a||cE@|;1 
+loops 1 24 threw @; 
+loops 1 25 a||c|row0;1a||c|row1;1a||c|row2;1 
+loops 2 0 a||row0;1a||row1;1a||row2;1 
+loops 2 1 threw @row0 
+loops 2 2 E@a;1a||row1;1a||row2;1 
+loops 2 3 aE@|;1a||row1;1a||row2;1 
+loops 2 4 a|E@b;1a||row1;1a||row2;1 
+loops 2 5 a|E@|;1a||row1;1a||row2;1 
+loops 2 6 threw @; 
+loops 2 7 threw @row1 
+loops 2 8 a||row0;1E@a;1a||row2;1 
+loops 2 9 a||row0;1aE@|;1a||row2;1 
+loops 2 10 a||row0;1a|E@b;1a||row2;1 
+loops 2 11 a||row0;1a|E@|;1a||row2;1 
+loops 2 12 threw @; 
+loops 2 13 threw @row2 
+loops 2 14 a||row0;1a||row1;1E@a;1 
+loops 2 15 a||row0;1a||row1;1aE@|;1 
+loops 2 16 a||row0;1a||row1;1a|E@b;1 
+loops 2 17 a||row0;1a||row1;1a|E@|;1 
+loops 2 18 threw @; 
+loops 2 19 a||row0;1a||row1;1a||row2;1 
+loops 3 0 a||;1a||;1a||;1 
+loops 3 1 threw @row0 
+loops 3 2 E@a;1a||;1a||;1 
+loops 3 3 aE@|;1a||;1a||;1 
+loops 3 4 a|E@b;1a||;1a||;1 
+loops 3 5 a|E@|;1a||;1a||;1 
+loops 3 6 threw @; 
+loops 3 7 threw @row1 
+loops 3 8 a||;1E@a;1a||;1 
+loops 3 9 a||;1aE@|;1a||;1 
+loops 3 10 a||;1a|E@b;1a||;1 
+loops 3 11 a||;1a|E@|;1a||;1 
+loops 3 12 threw @; 
+loops 3 13 threw @row2 
+loops 3 14 a||;1a||;1E@a;1 
+loops 3 15 a||;1a||;1aE@|;1 
+loops 3 16 a||;1a||;1a|E@b;1 
+loops 3 17 a||;1a||;1a|E@|;1 
+loops 3 18 threw @; 
+loops 3 19 a||;1a||;1a||;1 
+loops 4 0 a||;1 
+loops 4 1 threw @row0 
+loops 4 2 E@a;1a||;1 
+loops 4 3 aE@|;1a||;1 
+loops 4 4 a|E@b;1a||;1 
+loops 4 5 a|E@|;1a||;1 
+loops 4 6 threw @; 
+loops 4 7 a||;1 
+loops 5 0 a|b 
+loops 5 1 threw @row0 
+loops 5 2 E@a;1a|b 
+loops 5 3 aE@|;1a|b 
+loops 5 4 a|E@b;1a|b 
+loops 5 5 a|E@|;1a|b 
+loops 5 6 threw @; 
+loops 5 7 a|b 
+loops 6 0 a|b|c|row0;1a|b|c|row1;1a|b|c|row2;1 
+loops 6 1 threw @row0 
+loops 6 2 E@a;1a|b|c|row1;1a|b|c|row2;1 
+loops 6 3 aE@|;1a|b|c|row1;1a|b|c|row2;1 
+loops 6 4 a|E@b;1a|b|c|row1;1a|b|c|row2;1 
+loops 6 5 a|bE@|;1a|b|c|row1;1a|b|c|row2;1 
+loops 6 6 a|b|E@c;1a|b|c|row1;1a|b|c|row2;1 
+loops 6 7 a|b|cE@|;1a|b|c|row1;1a|b|c|row2;1 
+loops 6 8 threw @; 
+loops 6 9 threw @row1 
+loops 6 10 a|b|c|row0;1E@a;1a|b|c|row2;1 
+loops 6 11 a|b|c|row0;1aE@|;1a|b|c|row2;1 
+loops 6 12 a|b|c|row0;1a|E@b;1a|b|c|row2;1 
+loops 6 13 a|b|c|row0;1a|bE@|;1a|b|c|row2;1 
+loops 6 14 a|b|c|row0;1a|b|E@c;1a|b|c|row2;1 
+loops 6 15 a|b|c|row0;1a|b|cE@|;1a|b|c|row2;1 
+loops 6 16 threw @; 
+loops 6 17 threw @row2 
+loops 6 18 a|b|c|row0;1a|b|c|row1;1E@a;1 
+loops 6 19 a|b|c|row0;1a|b|c|row1;1aE@|;1 
+loops 6 20 a|b|c|row0;1a|b|c|row1;1a|E@b;1 
+loops 6 21 a|b|c|row0;1a|b|c|row1;1a|bE@|;1 
+loops 6 22 a|b|c|row0;1a|b|c|row1;1a|b|E@c;1 
+loops 6 23 a|b|c|row0;1a|b|c|row1;1a|b|cE@|;1 
+loops 6 24 threw @; 
+loops 6 25 a|b|c|row0;1a|b|c|row1;1a|b|c|row2;1 
+loops 7 0 a|b|row0;1a|b|row1;1a|b|row2;1 
+loops 7 1 threw @row0 
+loops 7 2 E@a;1a|b|row1;1a|b|row2;1 
+loops 7 3 aE@|;1a|b|row1;1a|b|row2;1 
+loops 7 4 a|E@b;1a|b|row1;1a|b|row2;1 
+loops 7 5 a|bE@|;1a|b|row1;1a|b|row2;1 
+loops 7 6 threw @; 
+loops 7 7 threw @row1 
+loops 7 8 a|b|row0;1E@a;1a|b|row2;1 
+loops 7 9 a|b|row0;1aE@|;1a|b|row2;1 
+loops 7 10 a|b|row0;1a|E@b;1a|b|row2;1 
+loops 7 11 a|b|row0;1a|bE@|;1a|b|row2;1 
+loops 7 12 threw @; 
+loops 7 13 threw @row2 
+loops 7 14 a|b|row0;1a|b|row1;1E@a;1 
+loops 7 15 a|b|row0;1a|b|row1;1aE@|;1 
+loops 7 16 a|b|row0;1a|b|row1;1a|E@b;1 
+loops 7 17 a|b|row0;1a|b|row1;1a|bE@|;1 
+loops 7 18 threw @; 
+loops 7 19 a|b|row0;1a|b|row1;1a|b|row2;1 
+loops 8 0 a|b|;1a|b|;1a|b|;1 
+loops 8 1 threw @row0 
+loops 8 2 E@a;1a|b|;1a|b|;1 
+loops 8 3 aE@|;1a|b|;1a|b|;1 
+loops 8 4 a|E@b;1a|b|;1a|b|;1 
+loops 8 5 a|bE@|;1a|b|;1a|b|;1 
+loops 8 6 threw @; 
+loops 8 7 threw @row1 
+loops 8 8 a|b|;1E@a;1a|b|;1 
+loops 8 9 a|b|;1aE@|;1a|b|;1 
+loops 8 10 a|b|;1a|E@b;1a|b|;1 
+loops 8 11 a|b|;1a|bE@|;1a|b|;1 
+loops 8 12 threw @; 
+loops 8 13 threw @row2 
+loops 8 14 a|b|;1a|b|;1E@a;1 
+loops 8 15 a|b|;1a|b|;1aE@|;1 
+loops 8 16 a|b|;1a|b|;1a|E@b;1 
+loops 8 17 a|b|;1a|b|;1a|bE@|;1 
+loops 8 18 threw @; 
+loops 8 19 a|b|;1a|b|;1a|b|;1 
+loops 9 0 a|b|c|row0;1a|b|c|row1;1a|b|c|row2;1 
+loops 9 1 threw @row0 
+loops 9 2 threw rethrow 
+loops 9 3 threw rethrow 
+loops 9 4 threw rethrow 
+loops 9 5 threw rethrow 
+loops 9 6 threw rethrow 
+loops 9 7 threw rethrow 
+loops 9 8 threw @; 
+loops 9 9 threw @row1 
+loops 9 10 threw rethrow 
+loops 9 11 threw rethrow 
+loops 9 12 threw rethrow 
+loops 9 13 threw rethrow 
+loops 9 14 threw rethrow 
+loops 9 15 threw rethrow 
+loops 9 16 threw @; 
+loops 9 17 threw @row2 
+loops 9 18 threw rethrow 
+loops 9 19 threw rethrow 
+loops 9 20 threw rethrow 
+loops 9 21 threw rethrow 
+loops 9 22 threw rethrow 
+loops 9 23 threw rethrow 
+loops 9 24 threw @; 
+loops 9 25 a|b|c|row0;1a|b|c|row1;1a|b|c|row2;1 
+moves 0 0 a+c+b2+extra 3b2mf
+moves 0 1 threw @a 
+moves 0 2 threw @b 
+moves 0 3 threw @m1 1bmf
+moves 0 4 threw @c 1bmf
+moves 0 5 threw @m2 1bmf
+moves 0 6 threw @b2 2bmf
+moves 0 7 threw @m3 2b2mf
+moves 0 8 threw @mf 
+moves 0 9 threw @extra 3b2mf
+moves 0 10 a+c+b2+extra 3b2mf
+moves 1 0 a+c+b2+extra 3b2mf
+moves 1 1 threw @a 
+moves 1 2 threw @b 
+moves 1 3 threw @m1 1bmf
+moves 1 4 threw @c 1-mf
+moves 1 5 threw @m2 1-mf
+moves 1 6 threw @b2 2-mf
+moves 1 7 threw @m3 2b2mf
+moves 1 8 threw @mf 
+moves 1 9 threw @extra 3b2mf
+moves 1 10 a+c+b2+extra 3b2mf
+moves 2 0 a,c 2bmf
+moves 2 1 threw @a 
+moves 2 2 threw @b 
+moves 2 3 threw @m1 1bmf
+moves 2 4 threw @c 1bmf
+moves 2 5 threw @m2 1bmf
+moves 2 6 threw @mf 
+moves 2 7 threw @extra 2bmf
+moves 2 8 a,c 2bmf
+as 0 0 ownend ab;ac;af1;ag1;ab;ac;af1;ag1
+as 0 1 threw @own 
+as 0 2 threw @it0 
+as 0 3 ownend af1;ac@abah;ag1;ab;ac;af1;ag1
+as 0 4 ownend af1;ac@acah;ag1;ab;ac;af1;ag1
+as 0 5 ownend ab;ac;ac@afah;ag1;ab;ac;af1;ag1
+as 0 6 ownend ab;ac;af1;ac@af2ah;ag1;ab;ac;af1;ag1
+as 0 7 threw @ag ab;ac;af1
+as 0 8 threw @it1 ab;ac;af1;ag1
+as 0 9 ownend ab;ac;af1;ag1;af1;ac@abah;ag1
+as 0 10 ownend ab;ac;af1;ag1;af1;ac@acah;ag1
+as 0 11 ownend ab;ac;af1;ag1;ab;ac;ac@afah;ag1
+as 0 12 ownend ab;ac;af1;ag1;ab;ac;af1;ac@af2ah;ag1
+as 0 13 threw @ag ab;ac;af1;ag1;ab;ac;af1
+as 0 14 threw @end ab;ac;af1;ag1;ab;ac;af1;ag1
+as 0 15 ownend ab;ac;af1;ag1;ab;ac;af1;ag1
+as 1 0 ar af1;ag1
+as 1 1 threw @own 
+as 1 2 threw @it0 
+as 1 3 ar af1;ac@arah;ag1;af1;ag1
+as 1 4 ar ac@afah;ag1;af1;ag1
+as 1 5 ar af1;ac@af2ah;ag1;af1;ag1
+as 1 6 threw @ag af1
+as 1 7 ar af1;ag1
+as 2 0 ownend af1;ag1;af1;ag1
+as 2 1 threw @own 
+as 2 2 threw @it0 
+as 2 3 ownend ac@afah;ag1;af1;ag1
+as 2 4 ownend af1;ac@af2ah;ag1;af1;ag1
+as 2 5 threw @ag af1
+as 2 6 threw @it1 af1;ag1
+as 2 7 ownend af1;ag1;ac@afah;ag1
+as 2 8 ownend af1;ag1;af1;ac@af2ah;ag1
+as 2 9 threw @ag af1;ag1;af1
+as 2 10 threw @end af1;ag1;af1;ag1
+as 2 11 ownend af1;ag1;af1;ag1
+as 3 0 ownend af1;ag1
+as 3 1 threw @own 
+as 3 2 threw @it0 
+as 3 3 ownend ac@afah;ag1;af1;ag1
+as 3 4 ownend af1;ac@af2ah;ag1;af1;ag1
+as 3 5 threw @ag af1
+as 3 6 threw @end af1;ag1
+as 3 7 ownend af1;ag1
+as 4 0 aover ab;ac;af1;ag1
+as 4 1 threw @own 
+as 4 2 threw @it0 
+as 4 3 aover af1;ag1
+as 4 4 aover af1;ag1
+as 4 5 aover ab;ac;ac@afah;ag1;ab;ac;af1;ag1
+as 4 6 threw @ag ab;ac;af1
+as 4 7 aover ab;ac;af1;ag1
+as 5 0 ownend ab;ac;af1;ag1;ab;ac;af1;ag1
+as 5 1 threw @own 
+as 5 2 threw @it0 
+as 5 3 threw @ab af1;ac@abah;ag1
+as 5 4 threw @ac af1;ac@acah;ag1
+as 5 5 threw @af ab;ac;ac@afah;ag1
+as 5 6 threw @af2 ab;ac;af1;ac@af2ah;ag1
+as 5 7 threw @ag ab;ac;af1
+as 5 8 threw @it1 ab;ac;af1;ag1
+as 5 9 threw @ab ab;ac;af1;ag1;af1;ac@abah;ag1
+as 5 10 threw @ac ab;ac;af1;ag1;af1;ac@acah;ag1
+as 5 11 threw @af ab;ac;af1;ag1;ab;ac;ac@afah;ag1
+as 5 12 threw @af2 ab;ac;af1;ag1;ab;ac;af1;ac@af2ah;ag1
+as 5 13 threw @ag ab;ac;af1;ag1;ab;ac;af1
+as 5 14 threw @end ab;ac;af1;ag1;ab;ac;af1;ag1
+as 5 15 ownend ab;ac;af1;ag1;ab;ac;af1;ag1
+walk 0 0 hs2s3 sf1;sg
+walk 0 1 threw @h 
+walk 0 2 threw @w sf1;sg
+walk 0 3 hgc@s2 sf1;sg
+walk 0 4 threw @w sf1;sg
+walk 0 5 hs2gc@s3 sf1;sg
+walk 0 6 threw @w sf1;sg
+walk 0 7 hs2s3 sf1;sg
+walk 1 0 h sf1;sg
+walk 1 1 threw @h 
+walk 1 2 threw @w sf1;sg
+walk 1 3 h sf1;sg
+walk 2 0 h sf1;sg
+walk 2 1 threw @h 
+walk 2 2 h sf1;sg
+walk 3 0 h sf1;sg
+walk 3 1 threw @h 
+walk 3 2 h sf1;sg
+walk 4 0 hs2s3s2 sf1;sg;sf1;sg
+walk 4 1 threw @h 
+walk 4 2 threw @w sf1;sg
+walk 4 3 hgc@s2s2 sf1;sg;sf1;sg
+walk 4 4 threw @w sf1;sg
+walk 4 5 hs2gc@s3s2 sf1;sg;sf1;sg
+walk 4 6 threw @w sf1;sg
+walk 4 7 threw @h sf1;sg
+walk 4 8 hs2s3gc@s2 sf1;sg;sf1;sg
+walk 4 9 hs2s3s2 sf1;sg;sf1;sg
+awalk 0 0 hg2g3 gf1;gg
+awalk 0 1 threw @h 
+awalk 0 2 threw @aw gg
+awalk 0 3 threw @g2 gf1;gg
+awalk 0 4 threw @aw gf1;gg
+awalk 0 5 threw @g3 gf1;gg
+awalk 0 6 threw @aw gf1;gg
+awalk 0 7 hg2g3 gf1;gg
+awalk 1 0 h gg
+awalk 1 1 threw @h 
+awalk 1 2 threw @aw gg
+awalk 1 3 h gg
+awalk 2 0 h gg
+awalk 2 1 threw @h 
+awalk 2 2 h gg
+resources 0 0 cok closec;closeb;closea
+resources 0 1 threw @ctora 
+resources 0 2 threw @ctorb closea
+resources 0 3 threw @ctorc closeb;closea
+resources 0 4 threw @ok closec;closeb;closea
+resources 0 5 threw @clc closec;closeb;closea
+resources 0 6 threw @clb closec;closeb;closea
+resources 0 7 threw @cla closec;closeb;closea
+resources 0 8 cok closec;closeb;closea
+resources 1 0 use closec;closeb;closea
+resources 1 1 threw @ctora 
+resources 1 2 threw @ctorb closea
+resources 1 3 threw @ctorc closeb;closea
+resources 1 4 threw @use closec;closeb;closea
+resources 1 5 threw @clc closec;closeb;closea
+resources 1 6 threw @clb closec;closeb;closea
+resources 1 7 threw @cla closec;closeb;closea
+resources 1 8 use closec;closeb;closea
+resources 2 0 threw mine closec;closeb;closea
+resources 2 1 threw @ctora 
+resources 2 2 threw @ctorb closea
+resources 2 3 threw @ctorc closeb;closea
+resources 2 4 threw @clc closec;closeb;closea
+resources 2 5 threw @clb closec;closeb;closea
+resources 2 6 threw @cla closec;closeb;closea
+resources 2 7 threw mine closec;closeb;closea
+nested 0 0 i1m1,m2 i2;i2;i1
+nested 0 1 threw @i1 i2;i2;i1
+nested 0 2 threw @i2 i2;i1
+nested 0 3 threw @m1 i2;i2;i1
+nested 0 4 threw @m2 i2;i2;i1
+nested 0 5 threw @i1 i2;i2
+nested 0 6 threw @i2 i2
+nested 0 7 i1m1,m2 i2;i2;i1
+nested 1 0 i1m1,m2 i2;i2;i1
+nested 1 1 threw @i1 i2;i2;i1
+nested 1 2 threw @i2 i2;i1
+nested 1 3 threw @m1 i2;i2;i1
+nested 1 4 threw @mm i2;i2;i1
+nested 1 5 threw @m2 i2;i2;i1
+nested 1 6 threw @mm i2;i2;i1
+nested 1 7 threw @i1 i2;i2
+nested 1 8 threw @i2 i2
+nested 1 9 i1m1,m2 i2;i2;i1

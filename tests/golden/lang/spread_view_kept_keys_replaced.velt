@@ -1,0 +1,78 @@
+// check: no leaks
+// A spread of a view whose object has a key more than the type, in a literal that gives a field
+// a new value made from the old one: `{ ...r, tags: [...r.tags, "x"] }`. The object made for the
+// spread has only the fields the literal reads.
+interface Row {
+  id: number;
+  tags: string[];
+}
+type Two = { a: number[]; b: string[]; n: number };
+type Deep = { name: string; row: Row; list: Row[] };
+type Mixed = { s: string; o: { k: number }; f: () => number; x: any; m: Map<string, number> };
+
+class Holder {
+  tags = ["class"];
+  id = 9;
+  more = "c";
+}
+
+class Getter {
+  get tags(): string[] {
+    return ["got"];
+  }
+  id = 8;
+  more = "g";
+}
+
+function edit(r: Row): Row {
+  return { ...r, tags: [...r.tags, "x"] };
+}
+
+async function later(r: Row): Promise<Row> {
+  return { ...r, tags: [...r.tags, await Promise.resolve("later")] };
+}
+
+function show(o: unknown): void {
+  console.log(JSON.stringify(o));
+}
+
+const raw: any = { id: 1, tags: ["a"], more: "m" };
+const plain: any = { id: 2, tags: ["b"] };
+const row = raw as Row;
+show({ ...row, tags: [...row.tags, "x"] });
+show(edit(row));
+show(edit(plain as Row));
+show(edit(edit(row)));
+show(edit({ id: 3, tags: [] }));
+show({ ...row, tags: ["one"], id: row.id + 1 });
+show({ tags: ["first"], ...row });
+show({ ...row, ...{ tags: ["second"] }, id: 5 });
+show(row);
+
+const two = { a: [1], b: ["p"], n: 2, z: [0] } as any as Two;
+show({ ...two, a: [...two.a, 2], b: [...two.b, "q"] });
+show({ ...two, b: two.a.map(String), a: two.b.map((s) => s.length) });
+
+const deep = { name: "d", row: raw, list: [raw, plain], z: 1 } as any as Deep;
+show({ ...deep, row: { ...deep.row, tags: [...deep.row.tags, "deep"] } });
+show({ ...deep, list: deep.list.map((r) => ({ ...r, tags: [...r.tags, "l"] })) });
+
+const mixed = { s: "s", o: { k: 1, l: 2 }, f: () => 1, x: [1], m: new Map([["k", 1]]), z: 0 } as any as Mixed;
+const changed = { ...mixed, s: mixed.s + "!", o: { ...mixed.o, k: 2 }, f: () => mixed.f() + 1, x: [mixed.x], m: new Map(mixed.m) };
+changed.m.set("n", 2);
+console.log(changed.s, changed.o.k, changed.f(), JSON.stringify(changed.x), changed.m.size, mixed.m.size);
+show(changed.o);
+
+const held: any = new Holder();
+const got: any = new Getter();
+show(edit(held as Row));
+show(edit(got as Row).tags);
+
+async function main(): Promise<void> {
+  show(await later(row));
+  const many = await Promise.all([row, plain as Row].map(later));
+  show(many);
+  show(row);
+}
+
+main();

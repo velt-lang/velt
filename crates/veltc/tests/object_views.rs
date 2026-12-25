@@ -1,5 +1,5 @@
-//! Views of objects (#4709, velt_sema `view_refusal.rs`): only the casts the program writes
-//! make them. A program that does what a view can't take makes none and is the program it is
+//! Views of objects (#4709, velt_sema `view_refusal.rs`): the casts the program writes make them,
+//! and the places that are given an `any` without one (#5908). A program that does what a view can't take makes none and is the program it is
 //! without them, down to its VIR.
 
 mod no_window;
@@ -7,9 +7,10 @@ mod test_dir;
 
 use std::collections::BTreeSet;
 
-/// Conversions to one type: a cast of the object, of an array and of a record with it, which make
-/// views, and of a parameter and an assignment, which copy it (#5908).
-const OTHERS: &str = "interface Helper { isServer: boolean; ctx?: { url: string } }
+/// Conversions to one type: a cast of the object, of an array and of a record with it, and an
+/// assignment (#5908), which make views, and of an argument of a function called through `any`,
+/// which copies it (#6632).
+const CONVERSIONS: &str = "interface Helper { isServer: boolean; ctx?: { url: string } }
 interface P { h: Helper }
 const make = () => ({ h: { isServer: true, ctx: { url: \"/\" } }, z: 1 });
 const o = make();
@@ -57,17 +58,15 @@ fn output_of(src: &str, views: bool) -> String {
 }
 
 #[test]
-fn only_casts_make_views_of_their_type() {
-    let (with, without) = (output_of(OTHERS, true), output_of(OTHERS, false));
-    let others = "parameter true\nassigned true\n";
-    assert_eq!(
-        with,
-        format!("cast false\nelement false\nvalue false\n{others}")
-    );
-    assert_eq!(
-        without,
-        format!("cast true\nelement true\nvalue true\n{others}")
-    );
+fn conversions_make_views_but_for_a_call_through_any() {
+    let (with, without) = (output_of(CONVERSIONS, true), output_of(CONVERSIONS, false));
+    let printed = |copied: bool| {
+        format!(
+            "cast {copied}\nelement {copied}\nvalue {copied}\nparameter true\nassigned {copied}\n"
+        )
+    };
+    assert_eq!(with, printed(false));
+    assert_eq!(without, printed(true));
 }
 
 /// The VIR of the golden `lang/<name>`, with or without views.
@@ -109,8 +108,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_class_throws",
         "object_view_refused_delete",
         "object_view_refused_fn",
-        "object_view_refused_frozen",
-        "object_view_refused_frozen_part",
         "object_view_refused_getter",
         "object_view_refused_key",
         "object_view_refused_param",
@@ -130,9 +127,16 @@ fn a_refused_program_is_the_program_without_views() {
 /// The functions called by the glue converting an `any` to the type `R` of the other conversions,
 /// in a program that makes a view elsewhere, are those without views; the glue of the view's own
 /// type calls one more. The quick tests of the source's type may differ: beside a view more types
-/// are held as `any` (`"x" in e`), and an object of one keeps its other keys (#5360).
+/// are held as `any` (`"x" in e`), and an object of one keeps its other keys (#5360). So may
+/// its key order: std's code for views lists an object's keys, and an object of `R` keeps the order
+/// of the source's then (velt_vir `key_order_word.rs`), read from the list of them.
 #[test]
 fn other_conversions_are_those_of_a_program_without_views() {
+    let ordered = |f: &str| {
+        f.contains("arrayViewSync")
+            || f.starts_with("_Gdrop_12string_5b_5d")
+            || f.ends_with("strEquals")
+    };
     let glue = |vir: &str, of: fn(&str) -> bool| -> Vec<BTreeSet<String>> {
         vir.split("\nfn#")
             .filter(|f| {
@@ -142,6 +146,7 @@ fn other_conversions_are_those_of_a_program_without_views() {
             .map(|f| {
                 (f.lines().filter(|l| l.contains("call fn#")))
                     .filter_map(|l| l.split("call fn#").nth(1)?.split([' ', '(']).nth(1))
+                    .filter(|f| !ordered(f))
                     .map(str::to_owned)
                     .collect()
             })

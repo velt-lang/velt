@@ -25,6 +25,9 @@
 //! does one naming a type parameter of an enclosing function or class (`function none():
 //! Res<T>`): a declaration is collected outside the function, without its type parameters.
 //!
+//! One named as a variable of an enclosing function becomes one too: a variable is found before
+//! a declaration, which the function shadows in its block (#6761).
+//!
 //! Declarations that capture nothing, generic ones, overloaded ones and ones using `this` stay
 //! nested functions (`collect::nested`).
 
@@ -337,10 +340,14 @@ impl Rw {
                 inits: scan::param_inits(&f.sig.params),
             });
         }
-        // Those capturing a local, then those using one of those (a closure constant).
+        // Those capturing a local or named as one, then those using one of those (a closure
+        // constant).
         let mut conv: Vec<bool> = cands
             .iter()
-            .map(|c| c.encloses || c.free.iter().any(|n| locals.contains(n)))
+            .map(|c| {
+                let shadows = locals.contains(&c.name.name);
+                c.encloses || shadows || c.free.iter().any(|n| locals.contains(n))
+            })
             .collect();
         // And those the block holds as values, with the ones using them (`held`).
         held::mark(stmts, &cands, &scan::held_in(stmts), &pinned, &mut conv);

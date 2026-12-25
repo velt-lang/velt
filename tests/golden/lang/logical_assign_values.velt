@@ -1,0 +1,66 @@
+// check: no leaks
+// `??=`, `||=` and `&&=` on a field of a record's entry, and as a value: the field is there after
+// it, as TypeScript has it (#6740).
+type Group = { sum?: number; items?: string[] };
+
+const groups: Record<string, Group> = {};
+for (const word of ["ab", "cd", "a"]) {
+  const k = word[0];
+  groups[k] ??= {};
+  groups[k].items ??= [];
+  groups[k].items.push(word);
+  groups[k].sum ??= 0;
+  groups[k].sum += word.length;
+}
+console.log(JSON.stringify(groups));
+
+const r: Record<string, Group> = {};
+r.x ??= {};
+r.x.items ??= [];
+r.x.items.push("named");
+r["x"].items.push("quoted");
+console.log(r.x.items.join());
+
+class Store {
+  private entries: Record<string, { list?: number[] }> = {};
+
+  add(key: string, n: number): number {
+    this.entries[key] ??= {};
+    this.entries[key].list ??= [];
+    this.entries[key].list.push(n);
+    return this.entries[key].list.length;
+  }
+}
+
+const store = new Store();
+store.add("a", 1);
+console.log(store.add("a", 2), store.add("b", 3));
+
+class Node2 {
+  next: Node2 | null = null;
+
+  constructor(public v: number) {}
+}
+
+const head = new Node2(1);
+head.next = new Node2(2);
+const third = (head.next.next ??= new Node2(3));
+console.log(third.v, head.next.next.v, third === head.next.next);
+
+const opts: { list?: number[]; n?: number } = {};
+const size = (opts.list ||= [1, 2]).length;
+console.log(size, opts.list.length);
+console.log((opts.n ??= 4), opts.n + 1);
+const more = (opts.n &&= opts.n * 2);
+console.log(more, opts.n + 1);
+
+const p = new Node2(1);
+const q = new Node2(2);
+p.next = q.next = new Node2(3);
+console.log(p.next.v + q.next.v);
+
+// The right side puts another entry in its place: what was written isn't in that one.
+const s: Record<string, Group> = { k: {} };
+const kept = (s.k.items ??= ((s.k = { sum: 5 }), ["old"]));
+const now = s.k.items;
+console.log(kept.length, now === undefined, s.k.sum);

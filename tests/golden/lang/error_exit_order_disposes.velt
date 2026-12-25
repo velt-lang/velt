@@ -1,0 +1,50 @@
+// `using` in a function whose exits for an error share their clean-up (#6744): each value is
+// disposed once, innermost first, wherever the error comes from. (Node 22 has no `using`.)
+
+class Held {
+  constructor(public name: string) {}
+  [Symbol.dispose](): void {
+    console.log("dispose", this.name);
+  }
+}
+
+let calls = 0;
+let failAt = 0;
+
+function text(name: string): string {
+  calls += 1;
+  if (calls === failAt) {
+    throw new RangeError("at " + name);
+  }
+  return name + "!";
+}
+
+function disposes(): string {
+  using one = new Held("one");
+  const a = text("a");
+  using two = new Held("two");
+  const b = text("b");
+  {
+    using three = new Held("three");
+    text("c");
+  }
+  return a + b + text("d");
+}
+
+function attempt(name: string, f: () => string): void {
+  for (failAt = 0, calls = 0;; failAt++) {
+    calls = 0;
+    let shown: string;
+    try {
+      shown = f();
+    } catch (e) {
+      shown = "threw " + (e as Error).message;
+    }
+    console.log(name, failAt, shown);
+    if (failAt > calls) {
+      return;
+    }
+  }
+}
+
+attempt("disposes", disposes);

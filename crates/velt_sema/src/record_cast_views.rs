@@ -24,6 +24,7 @@ use crate::defs::DefInfo;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Stmt, StmtKind as S, TyId, TyKind,
 };
+use crate::object_copies::holders::Holders;
 use crate::view_refusal::Fit;
 use crate::visit_ref::{self as visit, Visit};
 
@@ -444,11 +445,11 @@ impl Ctx<'_> {
         let writes: Vec<_> = (views.writes.iter().filter(|w| !w.2))
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
-        let mut out = vec![];
+        let (mut out, mut told_in) = (vec![], Holders::default());
         for (from, to, direct) in casts {
             let told = direct
                 || self.object_impls.views.looked.contains(&to)
-                || self.holds_written(to, &writes);
+                || self.holds_written(to, &writes, &mut told_in);
             if told && !out.contains(&(from, to)) {
                 out.push((from, to));
             }
@@ -479,7 +480,7 @@ impl Ctx<'_> {
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
         writes.extend(wrote.into_iter().map(|t| (Some(t), String::new())));
-        let mut out = vec![];
+        let (mut out, mut told_in) = (vec![], Holders::default());
         for c in all {
             let views = &self.object_impls.views;
             let told = views.late.contains(&c.at) || views.looked.contains(&c.to);
@@ -503,8 +504,8 @@ impl Ctx<'_> {
                 out.push(c.at);
                 continue;
             }
-            let written = self.holds_written(c.to, &writes)
-                || converted && of.is_some_and(|v| self.holds_written(v, &writes));
+            let written = self.holds_written(c.to, &writes, &mut told_in)
+                || converted && of.is_some_and(|v| self.holds_written(v, &writes, &mut told_in));
             if told || written {
                 out.push(c.at);
             }
@@ -518,7 +519,9 @@ impl Ctx<'_> {
     /// (`FnCx::stopped_record_cast`), as all of them do otherwise.
     pub(crate) fn build_records(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
         let views = &self.object_impls.views;
-        let built = views.built || !self.any.is_some_and(|a| a.members);
+        // What only conversions of objects with more fields brought (`Views::fills`) is no such
+        // program's.
+        let built = views.built || !views.fills.is_empty() || !self.any.is_some_and(|a| a.members);
         if !self.copies_checked || views.records.is_empty() || !built {
             return false;
         }

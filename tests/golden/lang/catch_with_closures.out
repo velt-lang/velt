@@ -1,0 +1,17 @@
+x44,y44 there
+1: Cannot read properties of null (reading 'b')
+8 one.f is not a function
+Cannot,Symbol,a,a,convert,string,to,value
+[ 2, 4 ]
+[ 2 ]
+[ 1 ]
+7 d [ 'b1Cannot', 'b2Cannot', 'd1Cannot', 'd2Cannot' ] 1 1
+Cannot read properties of null (reading 'b')
+[ 1 ] false Cannot read properties of null (reading 'b')
+[ 2 ] true own
+[ 's', 's', 's' ] [ 1, 1, 1 ]
+[ 1, 45, 46 ]
+[ '5TypeError', '10TypeError' ]
+Cannot read properties of null (reading 'b')
+1 Cannot read properties of null (reading 'b')
+goes on

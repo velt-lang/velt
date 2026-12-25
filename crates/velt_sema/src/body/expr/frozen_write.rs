@@ -139,7 +139,7 @@ impl FnCx<'_, '_> {
             return h;
         };
         let at = args.first().map(|a| a.span);
-        if !at.is_some_and(|at| self.cx.object_impls.views.stopped.contains(&at)) {
+        if !at.is_some_and(|at| self.cx.object_impls.views.record_stopped.contains(&at)) {
             return h;
         }
         self.cx

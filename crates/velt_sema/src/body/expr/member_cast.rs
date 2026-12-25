@@ -264,7 +264,17 @@ impl FnCx<'_, '_> {
         // field's type, as TypeScript compares the literal's type with `Product` (TS2352).
         let lit = matches!(arrow.kind, ast::ExprKind::Object(..)).then_some(arrow.span);
         let outer_lit = std::mem::replace(&mut self.asserted_lit, lit);
+        // A literal of functions (`[async () => …] as Load[]`): what they throw goes into the
+        // function types written there, as for a variable of that type (`throws::fn_flows`).
+        let container = matches!(
+            arrow.kind,
+            ast::ExprKind::Object(..) | ast::ExprKind::Array(..)
+        );
+        let target_site = container.then(|| self.set_target(Some(written.span)));
         let inner = self.asserted_operand(expr, hint, want);
+        if let Some(outer) = target_site {
+            self.set_target(outer);
+        }
         // `(o as any).k = v` in a `try` with a `catch`: the variable shared, not moved, as one
         // already dynamic is (`shares_in_catch`): a `try` that moves a variable declared outside
         // it keeps its `catch` from the `TypeError` the write may raise (a frozen object's
@@ -295,6 +305,7 @@ impl FnCx<'_, '_> {
         if self.dropped_rest_value(inner.ty, target, span) {
             return self.error_expr(span);
         }
+        let inner = self.unknown_promise_operand(inner, target);
         // `v as Promise<T>` of a dynamic `v` may reject with anything (any_promise_cast.rs).
         let open = open && self.cx.dynamic(inner.ty).is_some();
         let target = match open {
@@ -334,6 +345,9 @@ impl FnCx<'_, '_> {
                 .unwrap_or_else(|h| self.cast_error(h, target, span)),
         };
         self.note_view_cast(&h);
+        if let Some(site) = site {
+            self.cx.note_cast_site(h.span, site);
+        }
         let h = self.stopped_record_cast(h);
         // The cast's own span, which names the site a `push` argument is stored into
         // (`throws::promise_sites`): its rejections go there.

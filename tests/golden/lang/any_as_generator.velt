@@ -1,0 +1,95 @@
+// A generator held as `any` cast to `Generator<T>` throws what its body throws, wherever the type is
+// written: alone, a parameter, a result, in an object type, an array, a union (#5864).
+// Node twin: any_as_generator.mjs.
+// check: no leaks
+function* gen(fail: boolean): Generator<string> {
+  yield "a";
+  if (fail) throw new Error("x");
+  yield "b";
+}
+function read(at: string, h: Generator<string> | null) {
+  if (h === null) {
+    console.log(at, "null");
+    return;
+  }
+  try {
+    for (const v of h) console.log(at, v);
+  } catch (e) {
+    console.log(at, "caught", (e as Error).message);
+  }
+}
+
+const held: any = gen(true);
+try {
+  for (const v of held as Generator<string>) console.log("loop", v);
+} catch (e) {
+  console.log("loop caught", (e as Error).message);
+}
+const fine: any = gen(false);
+for (const v of fine as Generator<string>) console.log("fine", v);
+
+const stepped = (gen(true) as any) as Generator<string>;
+console.log(stepped.next().value);
+try {
+  stepped.next();
+} catch (e) {
+  console.log("next caught", (e as Error).message);
+}
+console.log(stepped.next().done);
+
+function* outer(inner: any): Generator<string> {
+  yield "before";
+  yield* inner as Generator<string>;
+  yield "after";
+}
+read("delegate", outer(gen(true)));
+read("delegate", outer(gen(false)));
+
+const arg: any = gen(true);
+read("argument", arg);
+function result(x: any): Generator<string> {
+  return x as Generator<string>;
+}
+read("result", result(gen(true)));
+function untyped(x: any): Generator<string> {
+  return x;
+}
+read("untyped", untyped(gen(true)));
+function generic<T>(x: any): Generator<T> {
+  return x as Generator<T>;
+}
+read("generic", generic<string>(gen(true)));
+
+type Box = { inner: { items: Generator<string>; name: string }; list: Generator<string>[] };
+const object: any = { inner: { items: gen(true), name: "box" }, list: [gen(true), gen(false)] };
+const box = object as Box;
+read(box.inner.name, box.inner.items);
+for (const h of box.list) read("list", h);
+
+const nothing: any = null;
+read("nothing", nothing as Generator<string> | null);
+const some: any = gen(true);
+read("some", some as Generator<string> | null);
+const either: any = gen(true);
+const text = either as Generator<string> | string;
+if (typeof text === "string") console.log("text");
+else read("union", text);
+type Slot = { k: Generator<string> | string };
+const slot: any = { k: gen(true) };
+const k = (slot as Slot).k;
+if (typeof k !== "string") read("slot", k);
+
+class Reader {
+  items: Generator<string>;
+  constructor(x: any) {
+    this.items = x as Generator<string>;
+  }
+}
+read("field", new Reader(gen(true)).items);
+
+const five: any = 5;
+try {
+  for (const v of five as Generator<string>) console.log(v);
+} catch (e) {
+  console.log("not a generator", e instanceof TypeError);
+}
