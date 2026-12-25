@@ -17,6 +17,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{callee_name, in_library, Memo, Root, Roots};
 use super::fed::field_of;
+use super::settled::{body, give_back};
 
 /// Calls that return a new value, not one reached from their arguments.
 const FRESH: &[&str] = &[
@@ -128,9 +129,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
     if plain(cx, ret) || sharing(cx, ret) {
         return None;
     }
-    let Some(Def::Fn(f)) = cx.defs[k.0 as usize].take() else {
-        return None;
-    };
+    let f = body(cx, k, memo)?;
     let roots: Roots = (f.captures.iter())
         .filter_map(|c| taint.get(&c.outer).map(|&r| (c.inner, r)))
         .collect();
@@ -146,7 +145,7 @@ fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option
         }
         memo.closures -= 1;
     }
-    cx.defs[k.0 as usize] = Some(Def::Fn(f));
+    give_back(cx, k, f, memo);
     found
 }
 

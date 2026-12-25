@@ -58,7 +58,7 @@ impl Cx<'_> {
     /// one for every instance the program's code calls, so a function with none at all is called by
     /// no code that runs.
     pub(super) fn code_of(&mut self, d: DefId, targs: Vec<TyId>) -> Option<(DefId, Vec<TyId>)> {
-        if self.hir.generated().is_empty() || !self.generated().fns.contains(&d) {
+        if !self.generated().fns.contains(&d) {
             return Some((d, targs));
         }
         let canon: Vec<TyId> = targs.iter().map(|t| self.canon(*t)).collect();

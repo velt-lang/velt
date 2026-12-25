@@ -49,7 +49,7 @@ use super::events::{Event, Events};
 use super::reach::{constructor, plain, reached_locals, reaches, sharing};
 use super::readers::reader;
 use super::record::writer;
-use super::settled::{body, give_back};
+use super::settled::{any_change, asking, body, give_back};
 use super::targets::{any_apply_skip, Read};
 use super::worker_callbacks::{named_fn_in, only_stores};
 use super::worker_uses::shared;
@@ -84,18 +84,14 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     let fed = std::rc::Rc::new(super::fed::fed_fields(cx, keyed.keys().copied().collect()));
     let fed_sites = std::rc::Rc::new(keyed);
     let mut reported: FxHashSet<(DefId, String)> = FxHashSet::default();
+    // Asked of each callback first, with answers kept from one to the next: a program's callbacks
+    // call into the same functions, and few change anything. One that does is walked for the
+    // message.
+    let mut ask = asking(&lits);
+    (ask.fed, ask.fed_sites) = (fed.clone(), fed_sites.clone());
     for x in list {
-        let Some(Def::Fn(f)) = cx.defs[x.closure.0 as usize].take() else {
+        let Some(f) = body(cx, x.closure, &ask) else {
             continue;
-        };
-        // One per callback: an answer found while another body was being walked (a recursive
-        // call) is not reused for the next callback.
-        let mut memo = Memo {
-            fed: fed.clone(),
-            fed_sites: fed_sites.clone(),
-            lits: lits.clone(),
-            held: true,
-            ..Memo::default()
         };
         let span = f.span;
         // What [`super`] reported already (a write in the handler itself) is not reported again.
@@ -115,6 +111,19 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
                 (c.inner, (Root { local: c.inner, ty }, true))
             })
             .collect();
+        if !any_change(cx, &f, &roots, &mut ask) {
+            continue;
+        }
+        cx.defs[x.closure.0 as usize] = None;
+        // One per callback: an answer found while another body was being walked (a recursive
+        // call) is not reused for the next callback.
+        let mut memo = Memo {
+            fed: fed.clone(),
+            fed_sites: fed_sites.clone(),
+            lits: lits.clone(),
+            held: true,
+            ..Memo::default()
+        };
         let mut found = vec![];
         changes(
             cx,
