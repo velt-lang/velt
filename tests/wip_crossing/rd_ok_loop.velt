@@ -1,0 +1,6 @@
+async function use(p: Promise<number, any>): Promise<void> { try { await p; } catch (e) { await (e as any)(); } }
+async function useOf(p: Promise<number, any>, k: string): Promise<void> { try { await p; } catch (e) { await (e as any)[k](); } }
+async function main() {
+  for (let i = 0; i < 200; i++) { const go = async (): Promise<number, any> => { let n = i; const f: any = async () => { await null; n += 1; return n; }; throw f; }; try { await spawn(go(), { worker: 1 }); } catch (e) { const g = e as any; await g(); if ((await g()) !== i + 2) { console.log("bad", i); } } } console.log("done");
+}
+main();
