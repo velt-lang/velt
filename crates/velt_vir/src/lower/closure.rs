@@ -725,17 +725,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(&(_, _, ty)) = uncopyable {
             lw.panic_cannot_copy("a function value that captured a", ty);
         }
-        // The function a wrapper stands for stays the one it is: a copy of the wrapper that a callee
-        // keeps (closure/lent_adapter.rs) refers to it, as the wrapper does. Not where a copy is made
-        // for another task (`shared(...)`).
-        let wraps = matches!(lw.cx.fn_wrapper(def), Some(fn_wrappers::Wrapper::Captured))
-            && !lw.cx.boxing.shared_fns.get();
         for (field, mode, ty) in caps {
-            if mode == PassMode::Owned && wraps {
-                let held = Operand::Copy(proj(&src, Proj::Field(field)));
-                let held = lw.share_value(held, ty);
-                lw.assign(proj(&dst, Proj::Field(field)), Rvalue::Use(held));
-            } else if mode == PassMode::Owned {
+            if mode == PassMode::Owned {
                 lw.clone_into(
                     proj(&src, Proj::Field(field)),
                     proj(&dst, Proj::Field(field)),
