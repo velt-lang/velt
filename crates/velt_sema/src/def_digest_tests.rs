@@ -135,7 +135,7 @@ fn what_is_said_beside_a_definition_counts() {
         let was = digest(&p);
         assert_eq!(was, digest(&p));
         type Change = Box<dyn Fn(&mut Program)>;
-        let sets: [fn(&mut Program) -> &mut std::collections::HashSet<DefId>; 11] = [
+        let sets: [fn(&mut Program) -> &mut super::DefSet; 11] = [
             |p| &mut p.assigned_objects,
             |p| &mut p.kept_closures,
             |p| &mut p.freezable,
@@ -214,7 +214,7 @@ fn a_type_that_reaches_itself_has_a_digest() {
     let mut back: Vec<_> = all.iter().rev().map(|&t| of.ty(t)).collect();
     back.reverse();
     assert_eq!(forward, back);
-    let own: std::collections::HashSet<_> = forward.iter().flatten().collect();
+    let own: rustc_hash::FxHashSet<_> = forward.iter().flatten().collect();
     assert!(
         own.len() * 100 > forward.len() * 95,
         "types have digests of their own"

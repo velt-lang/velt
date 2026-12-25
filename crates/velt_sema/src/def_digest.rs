@@ -282,8 +282,11 @@ impl Ty {
     }
 }
 
+/// A set of definitions as the program has it.
+pub type DefSet = std::collections::HashSet<DefId>;
+
 /// The program's sets of definitions that say something of each: part of its digest.
-pub fn sets_of_defs(p: &Program) -> [(&'static str, &std::collections::HashSet<DefId>); 11] {
+pub fn sets_of_defs(p: &Program) -> [(&'static str, &DefSet); 11] {
     [
         ("assigned_objects", &p.assigned_objects),
         ("kept_closures", &p.kept_closures),
