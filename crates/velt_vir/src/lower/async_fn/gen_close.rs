@@ -97,10 +97,7 @@ impl FnLower<'_, '_> {
         let Some(e) = self.cx.error_ty(Some(e)) else {
             return;
         };
-        let threw = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, r.clone(), code),
-        );
+        let threw = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, r.clone(), code));
         let (err_bb, ok_bb) = (self.new_block(), self.new_block());
         self.branch(threw, err_bb, ok_bb);
         self.switch_to(err_bb);
