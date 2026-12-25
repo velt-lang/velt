@@ -557,3 +557,76 @@ function main() {
         assert!(matches!(out, Reload::Warm), "{out:?}");
     }
 }
+
+/// A constant that is a literal, a text or a list, or computed of these, is written into the code
+/// that uses it: an edit of it checks and lowers that code again, in every file, and nothing else.
+#[test]
+fn an_edited_literal_reloads_warm_with_the_code_that_uses_it() {
+    let lib = "export const GAP = 18;
+export const RATE = 0.5;
+export const WIDE = GAP * 2;
+export const ON = true;
+export const BASE = \"api\";
+export const USERS = BASE + \"/users\";
+export const SIZES: readonly number[] = [1, 2, 3];
+export const NAMES = [\"a\", \"b\"];
+export const CARD = { gap: GAP, wide: WIDE };
+export class Theme { static readonly pad = GAP + 1; }
+export let count = 3;
+export function near(n: number): number { return n + GAP; }
+";
+    let main = "import { BASE, CARD, count, GAP as G, near, NAMES, ON, RATE, SIZES, Theme, USERS, WIDE } from \"./lib\";
+import { kind, sum } from \"./other\";
+function show(): string {
+  return `${G / 4} ${RATE} ${WIDE} ${ON ? \"on\" : \"off\"} ${BASE}/x ${USERS} ${CARD.gap} ${CARD.wide}`;
+}
+function rest(): string {
+  return [near(1), SIZES[1], SIZES.length, NAMES.join(), Theme.pad, count, kind(19), sum()].join(\" \");
+}
+function main() { console.log(show(), rest()); }
+";
+    let other = "import * as lib from \"./lib\";
+export function kind(n: number): string {
+  switch (n) { case lib.GAP: return \"gap\"; default: return \"other\"; }
+}
+export function sum(): number { let s = 0; for (const n of lib.SIZES) s += n; return s; }
+";
+    let files = [
+        ("main.velt", main),
+        ("lib.velt", lib),
+        ("other.velt", other),
+    ];
+    let mut d = Differential::start(&files).expect("the program builds");
+    let mut now = lib.to_string();
+    for (from, to) in [
+        ("GAP = 18", "GAP = 19"),
+        ("RATE = 0.5", "RATE = 0.12345"),
+        ("GAP * 2", "GAP * 20 + 1"),
+        ("ON = true", "ON = false"),
+        ("BASE = \"api\"", "BASE = \"other/api\""),
+        ("[1, 2, 3]", "[1, 20, 3, 4]"),
+        ("[\"a\", \"b\"]", "[\"a\", \"bcd\", \"\"]"),
+        ("GAP + 1", "GAP + 100"),
+        ("count = 3", "count = 4"),
+        ("GAP = 19", "GAP = -7"),
+        ("GAP = -7", "GAP = 18"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("lib.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        assert_eq!(d.whole, None, "{to}: only what changed is lowered again");
+    }
+}
+
+/// A symbol is written as a call and is known where it is used, by its description too.
+#[test]
+fn an_edited_symbol_is_checked_cold() {
+    let src = "const KEY = Symbol(\"a\");
+function show(): string { return String(KEY.description); }
+function main() { console.log(show()); }
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let out = d.reload(&[("main.velt", &src.replace("\"a\"", "\"b\""))]);
+    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+}
