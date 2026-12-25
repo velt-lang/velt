@@ -1,0 +1,54 @@
+// The result of a function that gives a part of what it is given, or holds one, is a part of the
+// `RwLock`'s value too; so is what a callback of `map` gives when it gives its element, or a
+// captured part.
+class Part {
+  n = 1;
+  self(): Part {
+    return this;
+  }
+}
+
+class Store {
+  part = new Part();
+  parts: Part[] = [new Part()];
+}
+
+class Bag {
+  #parts: Part[] = [];
+  anys: { inner: Part }[] = [];
+  get parts(): Part[] {
+    return this.#parts;
+  }
+}
+
+function same(p: Part): Part {
+  return p;
+}
+
+function throughThis(p: Part): Part {
+  return p.self();
+}
+
+function holding(p: Part): { inner: Part } {
+  const o = { inner: new Part() };
+  o.inner = p;
+  return o;
+}
+
+function main() {
+  const lk = new RwLock(new Store());
+  const bag = new Bag();
+  lk.read((s) => {
+    bag.parts.push(same(s.part));
+    bag.parts.push(throughThis(s.part));
+    bag.anys.push(holding(s.part));
+    bag.parts.push(...s.parts.map((p) => p));
+    bag.parts.push(...s.parts.map(same));
+    bag.parts.push(...s.parts.map((_) => s.part));
+    bag.anys.push(...s.parts.map((p) => ({ inner: p })));
+    bag.parts.push(...s.parts.filter((p) => p.n > 0));
+  });
+  console.log(bag.parts.length);
+}
+
+main();

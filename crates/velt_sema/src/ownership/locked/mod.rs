@@ -26,6 +26,7 @@
 mod callbacks;
 mod candidates;
 mod dispatch;
+mod gives;
 mod handles;
 mod kept;
 mod later;
@@ -315,6 +316,7 @@ fn crossings(
     (moved, read, all_lock_tys): Taking,
 ) -> Crossings {
     let mut r = regions::Regions::new(c, bodies, moved);
+    r.sums = s.sums.clone();
     r.read = read;
     if read.is_some() {
         let value = bodies.iter().find(|(d, _)| *d == c).and_then(|(_, f)| {

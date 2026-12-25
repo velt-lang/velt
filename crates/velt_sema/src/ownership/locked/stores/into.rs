@@ -47,7 +47,7 @@ impl Stores<'_, '_, '_, '_> {
     pub(super) fn sources(&mut self, e: &Expr) -> Vec<LocalId> {
         let mut out = vec![];
         let r = &*self.r;
-        sources(self.cx, e, &|n| r.captures(n), &mut out);
+        sources(self.cx, &r.sums, e, &|n| r.captures(n), &mut out);
         out
     }
 

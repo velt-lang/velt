@@ -7,10 +7,13 @@
 //! reach; the parameters of one passed to a call reach what the call's other arguments reach
 //! (`v.items.forEach((x) => out.push(x))`), and those of any other closure reach both regions.
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
+use super::gives::{held, results, Results, Sums};
 use super::links::{Link, Links};
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -76,6 +79,8 @@ pub(super) struct Regions {
     pub(super) roots: FxHashMap<Key, Vec<Key>>,
     /// What the variables may be a part of, or hold (`super::links`).
     links: Links<Key>,
+    /// What the program's functions do with their arguments (`super::summary`).
+    pub(super) sums: Rc<Sums>,
     /// The sets hold what the variables reach by themselves: stores are followed through
     /// `links` from now on. Before, a store into what belongs to the outside is not told yet from
     /// one into an object made here.
@@ -114,6 +119,7 @@ impl Regions {
             made_locals: FxHashSet::default(),
             roots: FxHashMap::default(),
             links: Links::default(),
+            sums: Rc::default(),
             follow: false,
             call_locals: FxHashSet::default(),
             outed: vec![],
@@ -315,7 +321,7 @@ impl Regions {
     pub(super) fn mentions(&self, cx: &mut Ctx, d: DefId, e: &Expr) -> u8 {
         let local = |l: LocalId| u64::from(self.get(d, l));
         let captured = |n: DefId| self.captured.get(&n).cloned().unwrap_or_default();
-        reach(cx, e, &local, &captured) as u8
+        reach(cx, &self.sums, e, &local, &captured) as u8
     }
 }
 
@@ -324,6 +330,7 @@ impl Regions {
 /// (immutable, with atomic counts) reach nothing.
 pub(super) fn reach<F: Facts + ?Sized>(
     cx: &mut F,
+    sums: &Sums,
     e: &Expr,
     local: &dyn Fn(LocalId) -> u64,
     captured: &dyn Fn(DefId) -> Vec<LocalId>,
@@ -338,13 +345,13 @@ pub(super) fn reach<F: Facts + ?Sized>(
         E::Block(b) => b
             .value
             .as_ref()
-            .map_or(0, |v| reach(cx, v, local, captured)),
+            .map_or(0, |v| reach(cx, sums, v, local, captured)),
         E::If { then, els, .. } => {
-            reach(cx, then, local, captured) | reach(cx, els, local, captured)
+            reach(cx, sums, then, local, captured) | reach(cx, sums, els, local, captured)
         }
         E::Match { arms, .. } => arms
             .iter()
-            .fold(0, |b, a| b | reach(cx, &a.body, local, captured)),
+            .fold(0, |b, a| b | reach(cx, sums, &a.body, local, captured)),
         // A copy of anything (`x.clone()`, `structuredClone(x)`) is a new value holding nothing
         // of either side.
         E::Call {
@@ -355,11 +362,22 @@ pub(super) fn reach<F: Facts + ?Sized>(
             callee: Callee::Def(g, _),
             ..
         } if Some(*g) == cx.structured_clone() => 0,
+        E::Call {
+            callee: Callee::Def(g, _),
+            args,
+        } => match held(cx, sums, *g, args, captured) {
+            Some((of, vars)) => {
+                let b = vars.iter().fold(0, |b, l| b | local(*l));
+                of.iter()
+                    .fold(b, |b, a| b | reach(cx, sums, a, local, captured))
+            }
+            None => (args.iter()).fold(0, |b, a| b | reach(cx, sums, a, local, captured)),
+        },
         _ => {
             let mut kids = vec![];
             children(e, &mut kids);
             kids.iter()
-                .fold(0, |b, k| b | reach(cx, k, local, captured))
+                .fold(0, |b, k| b | reach(cx, sums, k, local, captured))
         }
     }
 }
@@ -376,6 +394,10 @@ pub(super) trait Facts {
     /// May a value of argument type `t` hold a shared value ([`holds_shared`])?
     fn holds_shared(&mut self, t: TyId) -> bool;
     fn structured_clone(&self) -> Option<DefId>;
+    /// Where the result of function `g` comes from (`super::gives`).
+    fn results(&mut self, _g: DefId) -> Results {
+        Results::Any
+    }
 }
 
 impl Facts for Ctx<'_> {
@@ -393,6 +415,10 @@ impl Facts for Ctx<'_> {
 
     fn structured_clone(&self) -> Option<DefId> {
         self.prelude_fn("structuredClone")
+    }
+
+    fn results(&mut self, g: DefId) -> Results {
+        results(self, g)
     }
 }
 

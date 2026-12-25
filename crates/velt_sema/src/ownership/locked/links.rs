@@ -12,11 +12,12 @@ use std::hash::Hash;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::gives::{held, Sums};
 use super::regions::{children, Facts};
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId};
 
 /// What a variable is of another.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Link {
     /// The same object.
     Same,
@@ -28,7 +29,7 @@ pub(super) enum Link {
 
 /// The links of the variables `K`.
 pub(super) struct Links<K> {
-    of: FxHashMap<K, Vec<(K, Link)>>,
+    of: FxHashMap<K, FxHashSet<(K, Link)>>,
 }
 
 impl<K> Default for Links<K> {
@@ -42,12 +43,7 @@ impl<K> Default for Links<K> {
 impl<K: Copy + Eq + Hash> Links<K> {
     /// `k` is `link` of `of`; `true` when that is new.
     pub(super) fn add(&mut self, k: K, link: Link, of: K) -> bool {
-        let to = self.of.entry(k).or_default();
-        if k == of || to.contains(&(of, link)) {
-            return false;
-        }
-        to.push((of, link));
-        true
+        k != of && self.of.entry(k).or_default().insert((of, link))
     }
 
     /// The variables that a store into `k` may be a store into, `k` first. `part`: into a part of
@@ -60,7 +56,7 @@ impl<K: Copy + Eq + Hash> Links<K> {
             if !seen.insert((k, part)) {
                 continue;
             }
-            if !out.contains(&k) {
+            if !seen.contains(&(k, !part)) {
                 out.push(k);
             }
             for &(to, link) in self.of.get(&k).into_iter().flatten() {
@@ -80,6 +76,7 @@ impl<K: Copy + Eq + Hash> Links<K> {
 /// `super::regions::reach` asks about); `captured`: the variables a closure captures.
 pub(super) fn sources<F: Facts + ?Sized>(
     cx: &mut F,
+    sums: &Sums,
     e: &Expr,
     captured: &dyn Fn(DefId) -> Vec<LocalId>,
     out: &mut Vec<LocalId>,
@@ -90,14 +87,17 @@ pub(super) fn sources<F: Facts + ?Sized>(
     match &e.kind {
         E::Local(l, _) => out.push(*l),
         E::Closure(n) => out.extend(captured(*n)),
-        E::Block(b) => b.value.iter().for_each(|v| sources(cx, v, captured, out)),
+        E::Block(b) => b
+            .value
+            .iter()
+            .for_each(|v| sources(cx, sums, v, captured, out)),
         E::If { then, els, .. } => {
-            sources(cx, then, captured, out);
-            sources(cx, els, captured, out);
+            sources(cx, sums, then, captured, out);
+            sources(cx, sums, els, captured, out);
         }
         E::Match { arms, .. } => {
             for a in arms {
-                sources(cx, &a.body, captured, out);
+                sources(cx, sums, &a.body, captured, out);
             }
         }
         E::Call {
@@ -108,10 +108,23 @@ pub(super) fn sources<F: Facts + ?Sized>(
             callee: Callee::Def(g, _),
             ..
         } if Some(*g) == cx.structured_clone() => {}
+        E::Call {
+            callee: Callee::Def(g, _),
+            args,
+        } => match held(cx, sums, *g, args, captured) {
+            Some((of, vars)) => {
+                out.extend(vars);
+                of.iter().for_each(|a| sources(cx, sums, a, captured, out));
+            }
+            None => args
+                .iter()
+                .for_each(|a| sources(cx, sums, a, captured, out)),
+        },
         _ => {
             let mut kids = vec![];
             children(e, &mut kids);
-            kids.iter().for_each(|k| sources(cx, k, captured, out));
+            kids.iter()
+                .for_each(|k| sources(cx, sums, k, captured, out));
         }
     }
 }
