@@ -1,0 +1,72 @@
+// `xs[i] = { … }` writes into the array `xs` held before the value ran, as JavaScript does, when
+// the value is an object literal, a spread, a tuple or a `new` whose parts replace the array; and
+// the element is written where nothing does.
+type Row = { a: number; b: number };
+
+class Cell {
+  constructor(public v: number, public w: number) {}
+}
+
+function twice(n: number): number {
+  return n * 2;
+}
+
+function plain(rows: Row[], cells: Cell[], pairs: [number, number][]): void {
+  for (let i = 0; i < rows.length; i++) {
+    rows[i] = { ...rows[i], a: twice(rows[i].a) };
+    cells[i] = new Cell(twice(cells[i].v), cells[i].w);
+    pairs[i] = [pairs[i][1], twice(pairs[i][0])];
+  }
+}
+
+function replaced(): void {
+  let rows: Row[] = [{ a: 1, b: 2 }];
+  const first = rows;
+  const swap = (n: number): number => {
+    rows = [{ a: 100, b: 200 }];
+    return n;
+  };
+  rows[0] = { ...rows[0], a: swap(7) };
+  console.log(first[0], rows[0]);
+  rows = first;
+  rows[0] = { b: swap(8), a: rows[0].a };
+  console.log(first[0], rows[0]);
+
+  let cells: Cell[] = [new Cell(1, 2)];
+  const old = cells;
+  cells[0] = new Cell(((cells = [new Cell(50, 60)]), 3), cells[0].w);
+  console.log(old[0], cells[0]);
+
+  let pairs: [number, number][] = [[1, 2]];
+  const before = pairs;
+  pairs[0] = [9, (pairs = [[5, 6]])[0][1]];
+  console.log(before[0], pairs[0]);
+}
+
+class Table {
+  rows: Row[] = [{ a: 1, b: 2 }];
+  reset(): number {
+    this.rows = [{ a: 0, b: 0 }];
+    return 5;
+  }
+  set(): Row[] {
+    const was = this.rows;
+    this.rows[0] = { ...this.rows[0], b: this.reset() };
+    return was;
+  }
+}
+
+const rows: Row[] = [
+  { a: 1, b: 2 },
+  { a: 3, b: 4 },
+];
+const cells = [new Cell(1, 2), new Cell(3, 4)];
+const pairs: [number, number][] = [
+  [1, 2],
+  [3, 4],
+];
+plain(rows, cells, pairs);
+console.log(rows, cells, pairs);
+replaced();
+const t = new Table();
+console.log(t.set(), t.rows);
