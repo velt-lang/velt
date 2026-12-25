@@ -207,23 +207,11 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Vec<Diagnostic>, Option<Vec<
         crate::par::module_weight(modules),
         |&(m, wanted)| {
             let mut diags = vec![];
-            let mut ast = m.ast.clone();
-            if wanted {
-                let mut w = Bodies { diags: &mut diags };
-                ast.items.iter_mut().for_each(|i| w.item(i));
+            if !wanted {
+                return (m.clone(), diags);
             }
-            let m = SourceModule {
-                path: m.path.clone(),
-                is_std: m.is_std,
-                package: m.package.clone(),
-                worker_class: m.worker_class,
-                extra: m.extra,
-                file: m.file,
-                ast,
-                imports: m.imports.clone(),
-                jsx_runtime: m.jsx_runtime.clone(),
-                lazy_bodies: m.lazy_bodies.clone(),
-            };
+            let mut w = Bodies { diags: &mut diags };
+            let m = m.changed(|items| items.iter_mut().for_each(|i| w.item(i)));
             (m, diags)
         },
     );
