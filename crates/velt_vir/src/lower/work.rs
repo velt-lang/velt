@@ -28,6 +28,9 @@ pub(super) enum Work {
     /// `(env: ptr) -> ptr`: the environment of closure `(def, targs)` made safe for another
     /// thread (glue/transfer.rs).
     EnvTransfer(DefId, Vec<TyId>),
+    /// `(slot: ptr)`: what a transfer of closure `(def, targs)` held until it ended, given back,
+    /// or reported when something else holds it still (glue/closure_left.rs).
+    EnvLeft(DefId, Vec<TyId>, super::glue::closure_left::Watched),
     /// `(code, env, out: ptr)`: the function the function value `{ code, env }` leads to through
     /// wrappers, written to `out` (closure/fn_wrappers.rs).
     FnRoot,
@@ -201,6 +204,7 @@ impl Cx<'_> {
             | Work::EnvClone(def, _)
             | Work::EnvTrace(def, _)
             | Work::EnvTransfer(def, _)
+            | Work::EnvLeft(def, ..)
             | Work::AsyncDrop(def, _)
             | Work::AsyncCloseStart(def, _)
             | Work::GenThrow(def, _)

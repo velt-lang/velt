@@ -115,6 +115,57 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     }
 }
 
+/// Records in `Ctx::closure_changes` the closures that change what they captured, for the report
+/// where one leaves its task on a way the analysis doesn't follow (velt_vir glue/closure_left.rs),
+/// with what each changes itself. An async one always (with nothing, when it only calls a closure
+/// that does). A plain one where what the program `threw` may cross, unless the analysis saw it
+/// cross (`flags`): then it was refused, or runs on a copy as documented. Else only where an async
+/// closure changes something through it.
+pub(super) fn record_closure_changes(
+    cx: &mut Ctx,
+    g: &super::graph::Graph,
+    flags: &[u8],
+    threw: bool,
+) {
+    let mut closures: Vec<(DefId, bool)> = (g.nodes.iter().zip(flags))
+        .filter_map(|(n, f)| match n {
+            super::graph::Node::Lit(c) => Some((*c, f & super::CROSSES != 0)),
+            _ => None,
+        })
+        .collect();
+    closures.extend(g.skipped.iter().map(|&c| (c, false)));
+    let is_async = |cx: &Ctx, c: DefId| match &cx.defs[c.0 as usize] {
+        Some(Def::Fn(f)) if !f.is_generator => Some(f.is_async),
+        _ => None,
+    };
+    let mut through = FxHashSet::default();
+    for &(c, _) in &closures {
+        if is_async(cx, c) == Some(true) {
+            let info = cx.fn_info(c);
+            if info.mutated_captures.is_empty() && info.mutated_through.is_empty() {
+                continue;
+            }
+            through.extend(info.mutated_through.iter().cloned());
+            let own = info.mutated_captures.clone();
+            cx.closure_changes.insert(c, (true, own));
+        }
+    }
+    if through.is_empty() && !threw {
+        return;
+    }
+    for &(c, crosses) in &closures {
+        if is_async(cx, c) != Some(false) {
+            continue;
+        }
+        let own = &cx.fn_info(c).mutated_captures;
+        let alone = threw && !crosses && !own.is_empty() && !in_library(cx, c);
+        if alone || own.iter().any(|m| through.contains(m)) {
+            let own = own.clone();
+            cx.closure_changes.insert(c, (alone, own));
+        }
+    }
+}
+
 /// Does the program put a value that may hold a function in `shared(...)`, outside a lock?
 fn shares_a_function(cx: &mut Ctx) -> bool {
     let mut tys: Vec<TyId> = vec![];

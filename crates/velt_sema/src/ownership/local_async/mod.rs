@@ -45,6 +45,12 @@
 //! captured variable's cell, that are still shared when they cross are copied (velt_vir
 //! glue/transfer_env.rs), and a local closure that becomes callable from several threads at
 //! once panics in the many-threads check (glue/many.rs).
+//!
+//! What a value of a dynamic type the program threw or rejected with holds (`catch (e)`, the
+//! error of a `Promise<T, any>`) is one of them: followed here it would be every value the program
+//! throws anywhere. A closure in it that changes what it captured (`Program::closure_changes`,
+//! record.rs) is reported where it crosses, when the task that made it still holds it or the
+//! variable (glue/closure_left.rs).
 
 mod as_error;
 mod call_sites;
@@ -172,7 +178,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
     let mut rooted = 0;
     let mut resolved = 0;
-    let mut dyn_done = (0, 0);
+    let mut dyn_done = 0;
     // The types a stored closure literal's type has in its function's instantiations, by the
     // function and the type.
     let mut lit_insts: FxHashMap<(DefId, TyId), Vec<TyId>> = FxHashMap::default();
@@ -255,7 +261,6 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         // Once nothing else changes: a crossing value of a dynamic type takes what was made
         // dynamic with it (#2865). Last, so that a value that crosses by a more direct path keeps
         // that reason (a node keeps the first one it gets).
-        // Of a type that only throws or rejects with one, what was thrown.
         loop {
             let more = p.cross_made(cx, &g, &mut dyn_done);
             if !more {
@@ -269,6 +274,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             break;
         }
     }
+    record::record_closure_changes(cx, &g, &p.flags, !p.thrown.is_empty());
     let reported = callbacks::check_crossing_callbacks(cx, &g, &p.flags);
     for &c in &g.skipped {
         finish(cx, c, true, None);
@@ -532,8 +538,8 @@ struct Propagation {
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
     /// it (`Graph::dynamic`).
     dynamic: Vec<Why>,
-    /// Why a value crosses whose type throws or rejects with a dynamic type: what the program
-    /// throws crosses with it, of what it made dynamic.
+    /// Why a value crosses whose type throws or rejects with a dynamic type: anything the program
+    /// throws may cross with it, which the run time looks at (module docs).
     thrown: Vec<Why>,
     /// The untraced inputs of conversions that cross (`DynConv::untraced`), as `hits`, queued
     /// until the program's flow is done.
