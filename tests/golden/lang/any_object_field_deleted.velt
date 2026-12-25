@@ -75,3 +75,11 @@ const { tag, ...rest } = kept;
 const copy = { ...kept };
 delete copy.tag;
 console.log(tag, rest, copy, kept);
+
+// A field that is always there and may hold `undefined` is none that may be absent: the object of a
+// declared type keeps it, and what is seen through the cast is without it.
+const fixed = { x: 1 as number | undefined, y: { on: true } };
+const held: unknown = fixed;
+const loose = held as { x?: number; y: { on: boolean } };
+delete loose.x;
+console.log(Object.keys(loose), fixed.y.on);

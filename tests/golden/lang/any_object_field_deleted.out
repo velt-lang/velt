@@ -13,3 +13,4 @@ true
 { tag: 'l', n: 2 } 1 true
 { tag: 'x', n: 4 }
 l { n: 2 } { n: 2 } { tag: 'l', n: 2 }
+[ 'y' ] true

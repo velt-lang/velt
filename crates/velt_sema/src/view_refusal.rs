@@ -276,6 +276,10 @@ impl Ctx<'_> {
             return false;
         };
         let names: Vec<&str> = fits.iter().map(|f| f.0.as_str()).collect();
+        let optional: Vec<String> = (self.view_fields(from).into_iter().flatten())
+            .filter(|f| f.2)
+            .map(|f| f.0)
+            .collect();
         // A spread lists the type's fields, where Node lists the object's own keys.
         let array = self.is_list(from);
         let more = array
@@ -308,8 +312,9 @@ impl Ctx<'_> {
                 Fit::Wide(parts) => parts,
             };
             let hit = |n: &str| n.is_empty() || n == name;
-            // A field that may be absent can be deleted.
-            let absent = self.undefined_option(*have);
+            // An optional field can be deleted, unlike one that is always there and may hold
+            // `undefined`.
+            let absent = optional.contains(name);
             for w in uses.writes.iter().filter(|w| hit(&w.name)) {
                 let here = match w.at {
                     None => true,

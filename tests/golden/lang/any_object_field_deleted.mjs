@@ -106,3 +106,13 @@ const copy = {
 };
 delete copy.tag;
 console.log(tag, rest, copy, kept);
+const fixed = {
+    x: 1,
+    y: {
+        on: true
+    }
+};
+const held = fixed;
+const loose = held;
+delete loose.x;
+console.log(Object.keys(loose), fixed.y.on);
