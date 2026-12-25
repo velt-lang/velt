@@ -56,6 +56,7 @@ pub(crate) mod impls;
 mod imports;
 mod iterable;
 mod lookup;
+mod member_halves;
 mod method_fields;
 mod narrow_overrides;
 mod nested;
