@@ -1,0 +1,24 @@
+s1:x1,y1
+s1:x1,y1
+s1:x1,y1
+s1:x1,y1
+s1:x1,y1
+s1:y1,y1
+s1:x1,y1,z
+s9!:x9,y9
+s3:x3,y3 s4:x4,y4
+s3:x4,y4 s4:x4,y4
+s3s3 s3s3:x4,y4 s4:x4,y4 s5s5
+s3s3 s3s3:x4,y4 s6 s6:x6,y6 s3s3 s4:x4,y4 s8 s7:x7,y7
+s1:x1,y1
+s1:x1,y1
+s1:x1,y1
+s1:x1,y1
+s1:x1,y1
+s1:y1,y1
+s1:x1,y1,z
+s9!:x9,y9
+s3:x3,y3 s4:x4,y4
+s3:x4,y4 s4:x4,y4
+s3s3 s3s3:x4,y4 s4:x4,y4 s5s5
+s3s3 s3s3:x4,y4 s6 s6:x6,y6 s3s3 s4:x4,y4 s8 s7:x7,y7
