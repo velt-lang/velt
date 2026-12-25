@@ -29,6 +29,7 @@ mod no_inline;
 mod personality;
 pub(crate) mod prebuilt;
 mod prebuilt_object;
+mod prebuilt_pair;
 mod select;
 mod serve;
 pub(crate) mod shipped;
@@ -189,6 +190,17 @@ impl Place {
     /// Link (or copy) the cached file `from` in as object `n`.
     fn put(&self, n: usize, from: &std::path::Path) -> Result<PathBuf, String> {
         self.put_named(&n.to_string(), from)
+    }
+
+    /// Write `object` as object `name`.
+    fn put_bytes(&self, name: &str, object: &[u8]) -> Result<PathBuf, String> {
+        let to = self.dir.join(format!("{name}.{}", self.ext));
+        // As in `put_named`: what is there may be a hard link to a cached file.
+        let _ = std::fs::remove_file(&to);
+        (std::fs::create_dir_all(&self.dir))
+            .and_then(|()| std::fs::write(&to, object))
+            .map(|()| to.clone())
+            .map_err(|e| format!("{}: {e}", to.display()))
     }
 
     /// Link (or copy) the cached file `from` in as object `name`.
