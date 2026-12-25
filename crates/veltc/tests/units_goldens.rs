@@ -409,7 +409,7 @@ fn errors_by_units(goldens: &[&str]) {
             cmd.arg("check")
                 .arg(file.file_name().unwrap())
                 .current_dir(file.parent().unwrap())
-                .env_remove("VELT_UNITS")
+                .env("VELT_UNITS", "off")
                 .env("VELT_BUILD_CACHE", "off");
             if units {
                 cmd.env("VELT_UNITS", "2")
