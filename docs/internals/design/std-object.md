@@ -254,8 +254,8 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   not (`LowerOptions::executor_object`): the executor's hooks track no caller, and
   `performance.now()`'s origin, the environment's lock and the off-task hub's link are process
   statics under their symbols (`prebuilt::shares_static`), which stay the program's internal
-  statics in every other build. On Windows, whose debug backend shares no thread-local storage,
-  it is a miss.
+  statics in every other build. On arm64 Windows, whose debug backend shares no thread-local
+  storage, it is a miss.
 - **Pinned.** Once sema has called the entry points the build must link the object, so a build
   hard-links (or copies) the object it finds into a temporary directory it holds until it is done;
   another build's garbage collection or `velt clean --cache` cannot fail it. An object that

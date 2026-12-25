@@ -71,9 +71,10 @@ async function main() {
 }
 "#;
 
-/// Without a build cache's thread-local storage of its own (Windows' debug backend) the object is
-/// a miss there, and every program compiles the executor.
-const SHARES: bool = !cfg!(windows);
+/// The debug backend shares no thread-local storage with an object on arm64 Windows
+/// (`velt_codegen_cl::has_thread_local_data`): the object is a miss there, and every program
+/// compiles the executor.
+const SHARES: bool = !cfg!(all(windows, target_arch = "aarch64"));
 
 const FILL: (&str, &str) = ("VELT_PREBUILT_HOOKS", "fill");
 const OFF: (&str, &str) = ("VELT_PREBUILT_HOOKS", "0");

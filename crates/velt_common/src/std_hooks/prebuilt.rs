@@ -329,6 +329,8 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_yield",
             "std/lang/hooks/sched_yield_list",
             "std/lang/hooks/sched_yield_turn",
+            // The reactor's wait on Windows: whether the timer resolution is raised.
+            "std/lang/hooks/wait_win32",
         ],
     ),
     // The command-line arguments, read once and kept (#2196): `argList` reaches them by role.
@@ -443,6 +445,21 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
         ],
     ),
 ];
+
+/// Per object: the std modules whose static atomics it may keep a copy of beside a program's own,
+/// as each copy only remembers what any thread works out again to the same value.
+const COPIED: &[(&str, &[&str])] = &[
+    // The performance counter's frequency, fixed at boot (Windows' `#sched-os`, which `RwLock`'s
+    // code imports too).
+    (EXECUTOR, &["std/lang/hooks/os_win32"]),
+];
+
+/// The modules whose static atomics object `object` may keep a copy of ([`COPIED`]).
+pub fn copied(object: &str) -> &'static [&'static str] {
+    (COPIED.iter())
+        .find(|(m, _)| *m == object)
+        .map_or(&[], |(_, list)| list)
+}
 
 /// Per object: the facts of a program its code reads (`stdUsed(name)`, which lowering answers
 /// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
