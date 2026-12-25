@@ -3,7 +3,7 @@
 //! needs, lowering refuses (`velt_vir::refusing`). Such a program is checked and lowered again
 //! whole-program, never an internal compiler error.
 
-use super::{all_std, BuildError, BuildOptions, CheckScope, Session, VirFor};
+use super::{all_std, units_pay, BuildError, BuildOptions, CheckScope, Session, VirFor};
 
 /// `f`, a lowering: with `refusing`, one whose internal errors are its refusal.
 pub(super) fn lower<T>(refusing: bool, f: impl FnOnce() -> T) -> Result<T, velt_vir::Refusal> {
@@ -92,9 +92,10 @@ pub(super) fn load_check(
     load_where_it_pays(sess, opts, scope, by_units, super::load_modules)
 }
 
-/// Load the program with `load`, in the scope `by_units` where std's unit on disk pays ([`pays`]),
+/// Load the program with `load`, in the scope `by_units` where std's unit on disk pays
+/// ([`units_pay::pays`]),
 /// which `scope` then is. Only the program's own load tells; its root file's text tells it of most
-/// programs before ([`names_tasks`]), and only one guessed wrong is loaded twice.
+/// programs before ([`units_pay::loads_for_unit`]), and only one guessed wrong is loaded twice.
 fn load_where_it_pays(
     sess: &mut Session,
     opts: &BuildOptions,
@@ -108,17 +109,19 @@ fn load_where_it_pays(
     }
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let again = |sess: &mut Session| {
+        velt_sema::units_say(format_args!("loaded again"));
         sess.sm.truncate(before.0);
         sess.diagnostics.truncate(before.1);
         sess.stubbed = false;
         sess.units_unserved = None;
     };
-    if names_tasks(opts) {
+    let note = units_pay::Note::of(opts, scope);
+    if units_pay::loads_for_unit(opts, &note) {
         // Loaded for the unit at once. What it reports it reports again below, as the load of a
         // whole-program check does.
         let loaded = load(sess, opts, &by_units);
         if let (Ok(loaded), None) = (loaded, sess.units_unserved) {
-            if pays(&loaded, scope) {
+            if units_pay::pays(sess, scope, &note, &loaded) {
                 *scope = by_units;
                 return Ok(loaded);
             }
@@ -127,7 +130,7 @@ fn load_where_it_pays(
         return load(sess, opts, scope);
     }
     let loaded = load(sess, opts, scope)?;
-    if !pays(&loaded, scope) || !served(sess, &by_units, &loaded) {
+    if !units_pay::pays(sess, scope, &note, &loaded) || !served(sess, &by_units, &loaded) {
         return Ok(loaded);
     }
     again(sess);
@@ -135,74 +138,8 @@ fn load_where_it_pays(
     load(sess, opts, scope)
 }
 
-/// With `VELT_UNITS=auto`, does `loaded`, the program's load in `scope`, take less to check from
-/// std's unit than whole? The one place that decides it, from the program's modules alone, before
-/// anything is checked.
-///
-/// Reading the unit costs the same whatever the program is, about 80 M instructions, and what it
-/// saves is the check of the std the program reaches. A program with `async` code reaches the
-/// executor at the least ([`runs_tasks`]). One without is checked sooner from the unit only when it
-/// loads much of std ([`LOADS_MUCH`]), and is built sooner whole however large it is (#5249).
-fn pays(loaded: &velt_loader::Loaded, scope: &CheckScope) -> bool {
-    let much = || {
-        let std = loaded
-            .modules
-            .iter()
-            .filter(|m| m.is_std && !m.ast.items.is_empty());
-        std.count() >= LOADS_MUCH
-    };
-    if !(runs_tasks(loaded) || (scope.check_only && much())) {
-        return false;
-    }
-    // The unit can't serve it: checked by units first, it would be checked again.
-    let refused = velt_sema::may_have_error_message_getters(&loaded.modules);
-    if refused {
-        velt_sema::units_say(format_args!(
-            "built whole-program: `get message()` on a class extending `Error`"
-        ));
-    }
-    !refused
-}
-
-/// How many modules of std a program without `async` code loads from which on its check costs less
-/// from std's unit (#7066): of fifteen programs with 183 (what every one loads) to 716, those with
-/// up to 299 cost up to 1.9 times as much from it, and those with 331 and more the same or less.
-const LOADS_MUCH: usize = 320;
-
 /// Is a unit on disk for the std that `loaded` has, a load of a whole-program build?
 fn served(sess: &mut Session, by_units: &CheckScope, loaded: &velt_loader::Loaded) -> bool {
     let key = super::units_key::units_std_key(sess, by_units, loaded);
     key.is_some_and(|k| velt_sema::units_std_modules(k).is_some())
-}
-
-/// Does the text of the program's root file have the word `async` or `await`, and no `get
-/// message()`? A guess at [`pays`] before the program is loaded, which tells whether to load it for std's unit or
-/// for a whole-program build: the two load std differently, and a wrong guess costs a second
-/// load. A server's root file starts it, so it has one.
-fn names_tasks(opts: &BuildOptions) -> bool {
-    let read = || std::fs::read_to_string(&opts.input).ok();
-    let text = opts.root_source.clone().or_else(read).unwrap_or_default();
-    (text.contains("async") || text.contains("await")) && !text.contains("get message(")
-}
-
-/// Does code outside std have an `async` function? (An `await` is in one: a module with a
-/// top-level `await` is parsed into an `async` main.) Such a program runs on the
-/// executor, whose part of std costs more to check than reading std's unit does, however small the
-/// program is (measured on #5249).
-fn runs_tasks(loaded: &velt_loader::Loaded) -> bool {
-    use velt_syntax::ast;
-    struct Tasks(bool);
-    impl<'a> velt_syntax::visit::Visit<'a> for Tasks {
-        fn function(&mut self, sig: &'a ast::FnSig, _: &'a ast::Block) {
-            self.0 |= sig.is_async;
-        }
-        fn expr(&mut self, e: &'a ast::Expr) {
-            self.0 |= matches!(e.kind, ast::ExprKind::Arrow { is_async: true, .. });
-        }
-    }
-    (loaded.modules.iter().filter(|m| !m.is_std)).any(|m| {
-        let mut tasks = Tasks(false);
-        velt_syntax::visit::walk_module(&m.ast, &mut tasks);
-        tasks.0
-    })
 }

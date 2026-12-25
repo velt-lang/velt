@@ -188,7 +188,8 @@ fn method(name: ast::Ident, ret: Option<ast::TypeExpr>, init: ast::Expr) -> ast:
                 span,
             }],
             span,
-        },
+        }
+        .into(),
         overloads: vec![],
     };
     ast::Method {

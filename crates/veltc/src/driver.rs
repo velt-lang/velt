@@ -34,6 +34,7 @@ mod std_load;
 mod std_summary;
 mod units_key;
 mod units_lowering;
+mod units_pay;
 mod verify_stage;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;
@@ -385,7 +386,11 @@ fn compile_to_vir_linking(
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let loaded = units_lowering::load(sess, opts, &mut scope)?;
     let units = scope.units;
+    let rounds = units_pay::Rounds::count(sess, opts, &scope, &loaded);
     let checked = check_loaded(sess, opts, &scope, loaded, before.1)?;
+    if let Some(rounds) = rounds {
+        rounds.note(opts);
+    }
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
     match refused {

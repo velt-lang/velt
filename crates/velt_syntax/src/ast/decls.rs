@@ -3,7 +3,7 @@
 
 use velt_common::Span;
 
-use super::{Block, CallSig, Decorator, Expr, FnDecl, FnSig, GenericParam, Ident, TypeExpr};
+use super::{Body, CallSig, Decorator, Expr, FnDecl, FnSig, GenericParam, Ident, TypeExpr};
 
 #[derive(Clone, Debug)]
 pub struct Field {
@@ -107,7 +107,7 @@ pub struct InterfaceDecl {
 #[derive(Clone, Debug)]
 pub struct InterfaceMethod {
     pub sig: FnSig,
-    pub body: Option<Block>,
+    pub body: Option<Body>,
     /// `get name(): T` — read as a property, no parameters.
     pub is_getter: bool,
     /// `set name(v: T)` — called by `x.name = v`; one parameter; it always mutates `this`.

@@ -222,7 +222,7 @@ impl<'a> Parser<'a> {
         Ok(Member::Method(Method {
             decl: FnDecl {
                 sig,
-                body,
+                body: body.into(),
                 overloads: vec![],
             },
             is_static: mods.is_static,
@@ -492,7 +492,7 @@ impl<'a> Parser<'a> {
         Ok((
             FnDecl {
                 sig,
-                body,
+                body: body.into(),
                 overloads: vec![],
             },
             fields,
@@ -589,7 +589,7 @@ impl<'a> Parser<'a> {
         };
         decl.methods.push(InterfaceMethod {
             sig,
-            body,
+            body: body.map(Body::from),
             is_getter: mods.is_getter,
             is_setter: mods.is_setter,
         });

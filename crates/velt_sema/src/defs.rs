@@ -141,7 +141,7 @@ pub(crate) enum RetWant {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FnSource<'m> {
     Decl(&'m ast::FnDecl),
-    Default(&'m ast::FnSig, &'m ast::Block),
+    Default(&'m ast::FnSig, &'m ast::Body),
 }
 
 /// Something inside a body that may throw (see `crate::throws`).

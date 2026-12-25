@@ -490,7 +490,7 @@ impl<'a> Parser<'a> {
         let body = self.parse_body_of(false)?;
         Ok(Some(ObjectProp::Method(Box::new(FnDecl {
             sig,
-            body,
+            body: body.into(),
             overloads: vec![],
         }))))
     }
@@ -539,7 +539,7 @@ impl<'a> Parser<'a> {
         let span = self.span_from(lo);
         let f = FnDecl {
             sig,
-            body,
+            body: body.into(),
             overloads: vec![],
         };
         let f = self.mk_expr(ExprKind::Function(Box::new(f)), span);

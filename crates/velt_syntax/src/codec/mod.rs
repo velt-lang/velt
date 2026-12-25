@@ -34,7 +34,7 @@ use velt_common::{FileId, Span};
 use crate::ast;
 
 /// The version of the encoding: the first bytes of every encoded module.
-pub const FORMAT: &[u8; 8] = b"vast\x00\x00\x00\x16";
+pub const FORMAT: &[u8; 8] = b"vast\x00\x00\x00\x18";
 
 /// How deeply decoded nodes may nest: far more than a parse produces (the parser stops at 256
 /// syntactic levels, each a handful of nodes), so only a damaged value reaches it.
@@ -142,6 +142,7 @@ fragments!(
     FnDecl,
     FnSig,
     Block,
+    Body,
     TypeDecl,
     EnumDecl,
     InterfaceDecl,
@@ -496,6 +497,32 @@ impl Codec for Span {
             r.file
         };
         Span { file, lo, hi }
+    }
+}
+
+/// The name of the function a left-out body was left out of, and its place; else none, and the block.
+impl Codec for ast::Body {
+    fn enc(&self, w: &mut Writer) {
+        match self.left_out_of() {
+            Some(name) => {
+                true.enc(w);
+                name.to_string().enc(w);
+                self.span.enc(w);
+            }
+            None => {
+                false.enc(w);
+                ast::Block::enc(self, w);
+            }
+        }
+    }
+    fn dec(r: &mut Reader) -> Self {
+        match bool::dec(r) {
+            true => {
+                let name = String::dec(r);
+                ast::Body::left_out(&name, Span::dec(r))
+            }
+            false => ast::Block::dec(r).into(),
+        }
     }
 }
 

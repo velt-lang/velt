@@ -177,7 +177,7 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
         .unwrap();
     let said = String::from_utf8_lossy(&vir.stderr).into_owned();
     assert!(
-        vir.status.success() && !said.contains("velt-units"),
+        vir.status.success() && !said.contains("std's unit loaded"),
         "{said}"
     );
 

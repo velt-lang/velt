@@ -558,10 +558,22 @@ pub(crate) fn refuse_stubs(why: &str) {
 
 /// Was the last check by units refused ([`refuse_stubs`]): with stubs of std's modules
 /// (`CheckOptions::std_stubs`), for want of std's unit or its facts on disk, or for what the
-/// program does? Then nothing it gave is the program's, and the driver checks it again. Clears
-/// the answer.
+/// program does, or for a function's body its unit left out, which the check read ([`left_out_read`])?
+/// Then nothing it gave is the program's, and the driver checks it again. Clears the answer.
 pub fn take_stubs_refused() -> bool {
-    STUBS_REFUSED.swap(false, std::sync::atomic::Ordering::SeqCst)
+    let read = left_out_read();
+    STUBS_REFUSED.swap(false, std::sync::atomic::Ordering::SeqCst) || read
+}
+
+/// Did a check, on any of its threads, read a body its unit left out
+/// ([`velt_syntax::ast::take_left_out_read`]) since the last call? A debug compiler stops at such a
+/// read; a released one goes on, and what it made of it must not be used.
+pub fn left_out_read() -> bool {
+    let read = velt_syntax::ast::take_left_out_read();
+    if let Some(what) = &read {
+        at::units_say(format_args!("std's unit can't serve this check: {what}"));
+    }
+    read.is_some()
 }
 
 /// The paths of std's modules kept with std's unit on disk for the key of std's sources
