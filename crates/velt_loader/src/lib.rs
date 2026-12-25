@@ -88,9 +88,7 @@ pub use edit_room::{is_edited_here, EditRoom};
 pub use globals::LaterGlobals;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
-pub use more::{
-    demand_std_on, executor_module, json_replace_module, load_more, tls_module, LoadState,
-};
+pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
 pub use options::{lazy_std_bodies, LoadOptions};
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;

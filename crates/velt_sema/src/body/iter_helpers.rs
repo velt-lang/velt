@@ -20,14 +20,8 @@ use super::consume::Synth;
 use super::FnCx;
 use crate::hir::{self, TyId, TyKind};
 
-/// The helpers for a source that throws nothing.
-pub(crate) const MODULE: &str = std_module!(lang_map_iterator_helpers);
-/// The helpers for a helper that throws (the `E` forms).
-pub(crate) const THROWING: &str = std_module!(lang_map_iterator_helpers_throwing);
-/// `take`, `drop` and the arms of a join.
-pub(crate) const SLICES: &str = std_module!(lang_map_iterator_slices);
 /// `IteratorHelper`'s module (not in the prelude: the helpers' modules import it).
-pub(crate) const CLASS_MODULE: &str = std_module!(lang_map_iterator_helper);
+const CLASS_MODULE: &str = std_module!(lang_map_iterator_helper);
 /// `IteratorHelper`, qualified.
 const CLASS: &str = std_item!(lang_map_iterator_helper, "IteratorHelper");
 
