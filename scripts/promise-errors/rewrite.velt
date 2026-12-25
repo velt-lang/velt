@@ -186,7 +186,9 @@ export function dropErrors(text: string): Rewritten {
   }
   const out: string[] = [];
   let done = 0;
-  for (const e of edits.sort((a, b) => a.start - b.start)) {
+  // A statement of its own: in 0.6.0 `sort` returns nothing.
+  edits.sort((a, b) => a.start - b.start);
+  for (const e of edits) {
     if (e.start < done) {
       // Inside an argument that went.
       continue;

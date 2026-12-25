@@ -17,7 +17,9 @@ function filesOf(path: string, out: string[]): void {
     out.push(path);
     return;
   }
-  for (const name of readDirSync(path).sort()) {
+  const names = readDirSync(path);
+  names.sort();
+  for (const name of names) {
     if (name.startsWith(".") || name == "node_modules" || name == "target") {
       continue;
     }
