@@ -25,6 +25,7 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, LocalId, UseMode};
 
 use super::boxing::ShareKind;
+use super::field_absent::is_field_absent;
 use super::place::part_root;
 use super::sequence::{any_operand, assigns_local, Later};
 use super::{unit, FnLower};
@@ -54,6 +55,11 @@ impl FnLower<'_, '_> {
     /// the scope's to drop until all of them are evaluated, as an owned argument does
     /// (`pending_owned`): an error a later one throws frees it (`[[i], boom()]`, #3126).
     pub(super) fn consume_each(&mut self, es: &[hir::Expr]) -> Vec<Operand> {
+        self.consume_parts(es, false)
+    }
+
+    /// [`Self::consume_each`]; `sparse`: a field left absent is a unit operand.
+    pub(super) fn consume_parts(&mut self, es: &[hir::Expr], sparse: bool) -> Vec<Operand> {
         // The elements of an array literal going into the caller's container in a `read`
         // callback (caller_stores.rs `Held::Elems`).
         let to_caller = std::mem::take(&mut self.read_info.elems_to_caller);
@@ -67,6 +73,11 @@ impl FnLower<'_, '_> {
         let mut deferred = vec![];
         let mut pending = vec![];
         for (i, ((e, later), part)) in es.iter().zip(later).zip(parts).enumerate() {
+            // Nothing: the object is made of zeros there (`sparse_agg`).
+            if sparse && is_field_absent(e) {
+                vals.push(unit());
+                continue;
+            }
             let shared = self.share_assigned(e, &es[i + 1..], later);
             let e = shared.as_ref().unwrap_or(e);
             let v = match part {

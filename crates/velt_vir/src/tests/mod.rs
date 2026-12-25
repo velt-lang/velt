@@ -67,6 +67,7 @@ mod read_own_called;
 mod rest_pads;
 mod shape_dicts;
 mod shape_guard;
+mod sparse_literals;
 mod spread_update;
 mod srclocs;
 mod start_up_allocs;
