@@ -186,6 +186,41 @@ fn generator_errors_are_shown_and_cleared() {
     server.notify("exit", Value::Null);
 }
 
+/// Generated code uses globals no source file of the program names (`toFixed`, `Math.cbrt`,
+/// `JSON`): right code is no error in the editor, and wrong code beside it still is one.
+#[test]
+fn generated_code_has_the_globals_it_uses() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let generator = r#"import { InstanceRequest, Output } from "velt/generate";
+export function show(req: InstanceRequest, out: Output): void {
+  const x = req.params[0];
+  out.line(`return ${x}.${"to" + "Fixed"}(2) + Math.${"cb" + "rt"}(27) + JSON.stringify(${x});`);
+}
+export function wrong(req: InstanceRequest, out: Output): void {
+  out.line(`return nowhere;`);
+}
+"#;
+    std::fs::write(tmp.path().join("gen.velt"), generator).expect("gen");
+    let text = "declare generated(\"./gen\") function show<T>(x: number): string;\n\
+        declare generated(\"./gen\") function wrong<T>(x: number): string;\n\
+        console.log(show<i64>(1.5));\nconsole.log(wrong<i64>(1.5));\n";
+    let main = tmp.path().join("main.velt");
+    std::fs::write(&main, text).expect("main");
+    let mut server = Server::start(tmp.path());
+    server.request(1, "initialize", json!({ "capabilities": {} }));
+    server.notify("initialized", json!({}));
+    let doc = json!({ "uri": url(&main), "languageId": "velt", "version": 1, "text": text });
+    server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+    assert_eq!(server.diagnostics(1), Vec::<Value>::new());
+    let found = server.diagnostics(1);
+    let lines: Vec<&Value> = (found.iter())
+        .map(|d| &d["range"]["start"]["line"])
+        .collect();
+    assert_eq!(lines, [3], "{found:#?}");
+    server.request(2, "shutdown", Value::Null);
+    server.notify("exit", Value::Null);
+}
+
 fn url(path: &Path) -> String {
     let path = path.canonicalize().expect("canonical path");
     let text = path.to_string_lossy().replace('\\', "/");

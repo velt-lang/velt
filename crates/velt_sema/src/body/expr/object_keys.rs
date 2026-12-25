@@ -280,8 +280,9 @@ impl FnCx<'_, '_> {
         // A value of a class that only declares an optional field (`declare x?: T`, a bodyless
         // `m?(): T`), or that may hold an instance of such a subclass: the dynamic class lists
         // that key while present, as the keys of an `any` do. So for an error, whose class says
-        // which keys it has (velt_vir `error_keys.rs`).
-        if self.keyed_by_instance(obj.ty) {
+        // which keys it has (velt_vir `error_keys.rs`), and for an object of an interface a view
+        // may have added a field to (#5791).
+        if self.keyed_by_instance(obj.ty) || self.may_gain_keys(obj.ty) {
             if let Some(any) = self.any_ty() {
                 let h = self.share_if_place(obj);
                 match self.box_dynamic(h, any) {
@@ -374,7 +375,9 @@ impl FnCx<'_, '_> {
             _ => return names,
         };
         let ordered = (self.cx.adt(d)).is_some_and(|a| a.kind != AdtKind::Class && !a.c_struct);
-        if !ordered || keys == 0 {
+        // A type without fields has keys only where its objects keep some.
+        let some = |d| crate::extra_keys::keeps(self.cx, d);
+        if !ordered || (keys == 0 && !some(d)) {
             return names;
         }
         let x = self.mk(H::Local(l, hir::UseMode::Borrow), ty, span);

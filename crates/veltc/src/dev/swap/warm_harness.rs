@@ -1,13 +1,14 @@
 //! What the warm-against-cold test (`warm_tests.rs`) compares programs by, and the random body
 //! edits it makes.
 
+use std::collections::{HashMap, HashSet};
+
 /// `vir` with every aggregate, extern and static named by what it is rather than by its index,
 /// and their own lines left out: a kept lowering adds new ones after its own and keeps those an
 /// edit no longer uses, where a cold lowering numbers what it meets in order. (An aggregate names
 /// the aggregates of its fields; a cycle stays a bare `agg#…`.) Functions are named too, and
 /// compared in name order.
 pub(super) fn by_content(vir: &str) -> String {
-    use std::collections::HashMap;
     let kinds = ["agg#", "extern#", "static#"];
     let mut defs: HashMap<String, String> = HashMap::new();
     for line in vir.lines() {
@@ -94,37 +95,56 @@ pub(super) fn by_content(vir: &str) -> String {
     // An internal function no code calls or names never runs: a kept program keeps those the
     // edit stopped reaching (some stay named by its tables), a cold one never builds them.
     blocks.retain(|b| !b.trim().is_empty());
-    loop {
-        let name = |b: &str| -> Option<String> {
-            let header = b.lines().next()?;
-            let rest = header.strip_prefix("fn[")?;
-            let end = rest.find(']')?;
-            let internal = rest[end..].starts_with("] internal ");
-            internal.then(|| format!("fn[{}]", &rest[..end]))
-        };
-        let unused: Vec<usize> = (0..blocks.len())
-            .filter(|&i| {
-                name(&blocks[i]).is_some_and(|n| {
-                    // Named in another block (past its header), or on a top-level line.
-                    !(blocks.iter().enumerate()).any(|(j, b)| {
-                        let body = match b.starts_with("fn[") {
-                            true => b.split_once('\n').map_or("", |(_, rest)| rest),
-                            false => b.as_str(),
-                        };
-                        j != i && body.contains(&n)
-                    })
-                })
-            })
-            .collect();
-        if unused.is_empty() {
-            break;
-        }
-        for i in unused.into_iter().rev() {
-            blocks.remove(i);
+    let mut blocks: Vec<Option<String>> = blocks.into_iter().map(Some).collect();
+    // The functions each block names (past its own header), and how many blocks name each one.
+    let named: Vec<HashSet<String>> = (blocks.iter().flatten())
+        .map(|b| match b.starts_with("fn[") {
+            true => fns_named(b.split_once('\n').map_or("", |(_, body)| body)),
+            false => fns_named(b),
+        })
+        .collect();
+    let internal: Vec<Option<String>> = (blocks.iter().flatten())
+        .map(|b| {
+            let (name, rest) = b.strip_prefix("fn[")?.split_once(']')?;
+            (rest.starts_with(" internal ")).then(|| name.to_string())
+        })
+        .collect();
+    let mut at: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, name) in internal.iter().enumerate() {
+        if let Some(name) = name {
+            at.entry(name).or_default().push(i);
         }
     }
+    // By other blocks than its own: a function only it calls is unused.
+    let mut users = vec![0usize; blocks.len()];
+    for (j, names) in named.iter().enumerate() {
+        for &i in names.iter().filter_map(|n| at.get(n.as_str())).flatten() {
+            users[i] += usize::from(i != j);
+        }
+    }
+    let mut unused: Vec<usize> = (0..blocks.len())
+        .filter(|&i| internal[i].is_some() && users[i] == 0)
+        .collect();
+    while let Some(j) = unused.pop() {
+        blocks[j] = None;
+        let names = named[j].iter().filter_map(|n| at.get(n.as_str()));
+        for &i in names.flatten().filter(|&&i| i != j) {
+            users[i] -= 1;
+            if users[i] == 0 {
+                unused.push(i);
+            }
+        }
+    }
+    let mut blocks: Vec<String> = blocks.into_iter().flatten().collect();
     blocks.sort();
     blocks.concat()
+}
+
+/// The names in the `fn[name]`s of `text`.
+fn fns_named(text: &str) -> HashSet<String> {
+    (text.split("fn[").skip(1))
+        .filter_map(|t| Some(t.split_once(']')?.0.to_string()))
+        .collect()
 }
 
 /// A small deterministic generator (xorshift), for the random edits.

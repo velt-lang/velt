@@ -15,7 +15,8 @@ use velt_syntax::ast;
 use super::assigned::{assigned_in_expr, assigned_in_stmt, Assigned};
 use super::cast_narrowed::tested;
 use super::expr::catch_kept::implies;
-use super::locals::{folded, NarrowState};
+use super::locals::NarrowState;
+use super::meet_narrowing::folded;
 use super::narrow::Fact;
 use super::recheck::Mark;
 use super::FnCx;
@@ -74,7 +75,7 @@ pub(crate) struct LoopExits {
 }
 
 impl LoopExits {
-    /// The states in the outermost `depth` scopes (`locals::folded`).
+    /// The states in the outermost `depth` scopes (`meet_narrowing::folded`).
     pub(super) fn folded(self, depth: usize) -> Self {
         let fold =
             |states: Vec<NarrowState>| (states.into_iter()).map(|st| folded(st, depth)).collect();

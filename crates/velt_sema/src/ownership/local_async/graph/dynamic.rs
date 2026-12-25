@@ -136,7 +136,7 @@ impl Walk<'_, '_> {
         .then_some(self.g.indirect.len() as u32);
         // Or a local such a call gave its value (`const v = await f(); v as unknown`).
         let local = match &inner.kind {
-            E::Local(l, _) => Some(self.local(*l)),
+            E::Local(l, _) => Some(self.local(*l, inner.ty)),
             _ => None,
         };
         self.g.dynamic.push(DynConv {
@@ -212,6 +212,7 @@ pub(in crate::ownership::local_async) fn inspects_only(i: crate::hir::Intrinsic)
         Intrinsic::AnyTypeof
             | Intrinsic::AnyTruthy
             | Intrinsic::AnyUnboundMethod
+            | Intrinsic::AnyHasAccessor
             | Intrinsic::AnyStrictEq
             | Intrinsic::AnyLooseEq
             | Intrinsic::AnyHas
