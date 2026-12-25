@@ -1,6 +1,8 @@
 //! What a call of `gpuCode` gives, as text for velt/gpu's `gpuCodeOf` (std/gpu/code.velt, which
 //! describes the parts), and that text put into the finished program.
 
+use std::hash::{Hash, Hasher};
+
 use rustc_hash::FxHashMap;
 
 use super::build::Root;
@@ -261,19 +263,36 @@ pub(crate) fn fill(p: &mut hir::Program, made: Option<DefId>, printed: &[Printed
     let Some(made) = made.filter(|_| !printed.is_empty()) else {
         return;
     };
-    let mut v = Fill { made, printed };
+    let mut v = Fill {
+        made,
+        printed,
+        texts: None,
+    };
+    let mut code = vec![];
     for d in &mut p.defs {
-        match d {
-            Def::Fn(f) => visit::block(&mut f.body.block, &mut v),
-            Def::Global(g) => visit::expr(&mut g.init, &mut v),
-            _ => {}
+        let file = match d {
+            Def::Fn(f) => {
+                visit::block(&mut f.body.block, &mut v);
+                f.span.file
+            }
+            Def::Global(g) => {
+                visit::expr(&mut g.init, &mut v);
+                g.span.file
+            }
+            _ => continue,
+        };
+        if let Some(texts) = v.texts.take() {
+            code.push((file, texts.finish()));
         }
     }
+    p.gpu_code = code;
 }
 
 struct Fill<'p> {
     made: DefId,
     printed: &'p [Printed],
+    /// The hash of what was put into the definition so far.
+    texts: Option<std::hash::DefaultHasher>,
 }
 
 impl VisitMut for Fill<'_> {
@@ -296,6 +315,11 @@ impl VisitMut for Fill<'_> {
             return;
         };
         text.clone_from(&printed.parts);
+        let texts = self.texts.get_or_insert_with(Default::default);
+        printed.parts.hash(texts);
+        for s in &printed.places {
+            (s.file.0, s.lo, s.hi).hash(texts);
+        }
         // Lowering knows the lines of files: each place is a constant string it makes.
         let place = |span: &velt_common::Span| hir::Expr {
             kind: H::Call {

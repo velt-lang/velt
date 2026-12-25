@@ -1,7 +1,7 @@
 //! What the random edits of the goldens found: warm versions that were not the cold program, each
 //! reduced to an edit.
 
-use super::differential::{edit, refused, reloads, Reload};
+use super::differential::{edit, refused, reloads, Differential, Reload};
 use super::{golden, random_edits};
 
 /// Which array literals an `any` writes later is told from the module's text, by where they are
@@ -138,6 +138,68 @@ fn an_edit_that_needs_another_round_refuses() {
 ";
         // (Not undone: the check kept then allows for a freeze or a view the program no longer has.)
         refused(&reloads(src, &[src.replacen(from, to, 1)]), why);
+    }
+}
+
+/// The parser's warnings (a line that goes on with the one before) are the edited file's as it is
+/// now, and are said again after each save.
+#[test]
+fn a_warm_reload_says_the_parser_s_warnings_again() {
+    let src = "function other(): number {
+  const c = 5
+  + 1
+  return c
+}
+function main() {
+  const f = other
+  const a = f
+  ()
+  console.log(a, \"x\")
+}
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    // Each reload compares the diagnostics with a cold build's; the last edit ends the warning.
+    for (from, to) in [("\"x\"", "\"y\""), ("f\n  ()", "f()\n  ")] {
+        let now = src.replacen(from, to, 1);
+        let out = d.reload(&[("main.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{from}: {out:?}");
+    }
+}
+
+/// A shader's text is made of every function it calls: a save of a helper in another file than
+/// `gpuCode`'s caller gives the caller the new text, on the first save as on later ones.
+#[test]
+fn an_edited_shader_helper_in_another_file_changes_the_shader() {
+    let main = "import { gpu, gpuCode } from \"velt/gpu\";
+import { half } from \"./lib\";
+@gpu
+function shade(x: f32): f32 {
+  return half(x) + 1;
+}
+function main() {
+  console.log(gpuCode(shade).text);
+}
+";
+    let lib = "export function half(x: f32): f32 {
+  return x * 0.5;
+}
+";
+    let files = |lib: &str| {
+        [
+            ("main.velt", main.to_string()),
+            ("lib.velt", lib.to_string()),
+        ]
+    };
+    let first = files(lib);
+    let first: Vec<_> = first.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    let mut d = Differential::start(&first).expect("the program builds");
+    for factor in ["0.25", "0.75"] {
+        let out = d.reload(&[("lib.velt", &lib.replace("0.5", factor))]);
+        assert!(matches!(out, Reload::Warm), "{factor}: {out:?}");
+        assert_eq!(
+            d.whole, None,
+            "{factor}: only what changed is lowered again"
+        );
     }
 }
 

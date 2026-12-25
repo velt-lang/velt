@@ -277,6 +277,7 @@ impl PendingKept {
         Ok(KeptCheck {
             owned: self.owned,
             checked: self.checked,
+            load_said: vec![],
         })
     }
 }
@@ -294,6 +295,9 @@ pub struct KeptCheck {
     owned: Owned,
     /// Where the rewrites' copy the context checked is, when `owned.stage` holds it.
     checked: Place,
+    /// What the load of the program's files reported (warnings), before the check: the driver's to
+    /// set, for a reload that reads only the edited files.
+    pub load_said: velt_common::Diagnostics,
 }
 
 // SAFETY: as for `PendingKept`.

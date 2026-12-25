@@ -392,7 +392,9 @@ fn check_program(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<hir::Program, BuildError> {
+    let before = sess.diagnostics.len();
     let mut loaded = load_stage(sess, opts, scope)?;
+    let said = sess.diagnostics.get(before..).unwrap_or_default().to_vec();
     let hir = sema_stage(sess, opts, scope, &mut loaded);
     // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
     if let Some(h) = sess.pending_kept.take() {
@@ -405,7 +407,10 @@ fn check_program(
         // unchanged (`generate::check`, `check_offered`).
         let adopted = unsafe { h.pending.adopt(input, h.sources, h.loads) };
         sess.kept = match (&hir, adopted) {
-            (Ok(_), Ok(kept)) => Some(kept),
+            (Ok(_), Ok(mut kept)) => {
+                kept.load_said = said;
+                Some(kept)
+            }
             _ => None,
         };
     }

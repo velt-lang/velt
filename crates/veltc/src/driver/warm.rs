@@ -416,6 +416,8 @@ fn reparsed(
         }
     }
     let mut replaced = vec![];
+    // The load's warnings, those of the files parsed again as they are now.
+    let mut said = kept.load_said.clone();
     for id in changed {
         let Some(&m) = module_of.get(&id) else {
             return Fast::Load;
@@ -424,18 +426,25 @@ fn reparsed(
         let main = paths[m] == "main";
         // The file's previous text parses this way to the module the load made of it.
         let before = velt_loader::reparse(&path, id, cold_files.get(id).text(), main);
+        let before = before.map(|(ast, _)| ast);
         let loaded = kept.parsed_module(m).map(|m| &m.ast);
         if before.is_none() || format!("{before:?}") != format!("{:?}", loaded) {
             return Fast::Load;
         }
-        let Some(ast) = velt_loader::reparse(&path, id, sess.sm.get(id).text(), main) else {
+        let Some((ast, now)) = velt_loader::reparse(&path, id, sess.sm.get(id).text(), main) else {
             return Fast::Load;
         };
+        let file = |d: &velt_common::Diagnostic| d.labels.first().map(|l| l.span.file);
+        said.retain(|d| file(d) != Some(id));
+        let at = (said.iter().position(|d| file(d) > Some(id))).unwrap_or(said.len());
+        said.splice(at..at, now);
         replaced.push((m, ast));
     }
     match kept.reload_reparsed(replaced, root, &named, sema_opts) {
         Ok((checked, diags)) => {
-            // The warnings of the code the edit left alone, as the cold front end reports them.
+            // The warnings of the load and of the code the edit left alone, as the cold front end
+            // reports them.
+            sess.diagnostics.extend(said);
             sess.diagnostics.extend(diags);
             Fast::Checked(checked, edited_files, named)
         }
