@@ -172,7 +172,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // `review_u1.velt`; the output is the same).
     (
         "golden/lang/generic_callback_fields_reject.velt",
-        Kind::Vir(" () => f64 }"),
+        Kind::Vir("{ f: () => f64 }"),
     ),
     // `passed()` calls `total(rows: (() => number)[][])` outside a `try` with arrows that throw
     // nothing, after a call inside one with a row that throws `E2` (#4944): with variables,
@@ -206,7 +206,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // is the same).
     (
         "golden/lang/any_to_iface_generic_method.velt",
-        Kind::Vir(" unknown }"),
+        Kind::Vir("{ cause?: unknown }"),
     ),
     // A class field `f: (() => Promise<i64>) | null` written without `throws`, given async
     // closures (#2438): with variables, what they reject with is solved in a second check, as
@@ -266,7 +266,7 @@ const KNOWN: &[(&str, Kind)] = &[
     // `Q = () => Promise<number, E1>`: with variables `P`'s promise is known to reject with `E1`.
     (
         "site_vars_identity/review_rv5_c2.velt",
-        Kind::Vir(" () => Promise<f64, E1> }"),
+        Kind::Vir("{ g: () => Promise<f64, E1> }"),
     ),
     // A `const` read before it is set, in a closure called in a `try`, as in
     // `const_read_before_initialization_caught.velt` above: without variables the `catch` misses
@@ -298,7 +298,7 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     (
         "golden/lang/proxy_record_throws_plain.velt",
-        Kind::Vir(" unknown }"),
+        Kind::Vir("{ cause?: unknown }"),
     ),
     (
         "golden/std/http_server/handler_mutex_closure_returns.velt",
