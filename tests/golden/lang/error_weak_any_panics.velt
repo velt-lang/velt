@@ -1,0 +1,25 @@
+// An object with a weak set, thrown as an `any` from a spawned task.
+class Key {
+  n = 1;
+}
+
+async function job(): Promise<number> {
+  await Promise.resolve();
+  const k = new Key();
+  const seen = new WeakSet<Key>();
+  seen.add(k);
+  if (k.n === 1) {
+    throw { seen } as any;
+  }
+  return k.n;
+}
+
+async function main(): Promise<void> {
+  try {
+    await spawn(job());
+  } catch (e) {
+    console.log("got", typeof e);
+  }
+}
+
+await main();

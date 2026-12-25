@@ -1,0 +1,26 @@
+// A weak reference in an error's `cause`, inside an object, thrown from a spawned task. (An error in
+// a program that reads no `cause` keeps none, so nothing weak would cross.)
+class Key {
+  n = 1;
+}
+
+async function job(): Promise<number> {
+  await Promise.resolve();
+  const k = new Key();
+  const at = new WeakRef(k);
+  if (k.n === 1) {
+    throw new Error("missing", { cause: { at } });
+  }
+  return k.n;
+}
+
+async function main(): Promise<void> {
+  try {
+    await spawn(job());
+  } catch (e) {
+    const cause = (e as Error).cause as { at: WeakRef<Key> };
+    console.log("got", cause.at.deref() === undefined);
+  }
+}
+
+await main();

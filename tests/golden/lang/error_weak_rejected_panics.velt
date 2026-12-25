@@ -1,0 +1,30 @@
+// A promise rejected with an error that holds a weak map, given to a spawned task.
+class Key {
+  n = 1;
+}
+
+class Missing extends Error {
+  seen: WeakMap<Key, number>;
+  constructor(seen: WeakMap<Key, number>) {
+    super("missing");
+    this.seen = seen;
+  }
+}
+
+async function use(p: Promise<number>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    console.log("got", e instanceof Missing);
+  }
+}
+
+async function main(): Promise<void> {
+  const k = new Key();
+  const seen = new WeakMap<Key, number>();
+  seen.set(k, 5);
+  await spawn(use(Promise.reject<number>(new Missing(seen))));
+  console.log(k.n);
+}
+
+await main();
