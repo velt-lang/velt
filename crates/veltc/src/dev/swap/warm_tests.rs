@@ -9,8 +9,10 @@ use std::path::Path;
 use crate::dev::edits::{located, located_since, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
-use super::warm_harness::{by_content, mutate, Rng};
+use super::warm_harness::{by_content, lines, mutate, Rng};
 
+mod bodies;
+mod c_constants;
 mod lazy_return;
 mod plain_tuples;
 
@@ -32,6 +34,10 @@ struct Differential {
     /// The running version's sources (`Carried::own`): a body edited back to the kept check's
     /// text is still lowered again (`edits::located_since`).
     last_own: Option<Snapshot>,
+    /// The cold builds compared with have no room for edits (`velt_common::Room`): the program is
+    /// then the one of the text as written. Otherwise they have the kept build's, as names the
+    /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
+    roomless: bool,
 }
 
 /// What one reload did.
@@ -71,7 +77,11 @@ impl Differential {
     fn start(files: &[(&str, &str)]) -> Option<Differential> {
         let dir = tempfile::tempdir().expect("a temporary directory");
         write(dir.path(), files);
+        // With a manifest, the program is a package, its dependencies directories beside it.
+        let packages = (files.iter().any(|(name, _)| *name == "package.velt"))
+            .then(|| vpm::local::graph(dir.path(), None).expect("the packages"));
         let opts = BuildOptions {
+            packages,
             input: dir.path().join("main.velt"),
             ..BuildOptions::default()
         };
@@ -83,6 +93,9 @@ impl Differential {
             sess.keep_lowering = true;
             sess.counted_seed = Some(velt_vir::CountedSeed::default());
             let built = driver::compile_for_jit(&mut sess, &opts).ok();
+            if built.is_none() {
+                eprintln!("{}", sess.render_diagnostics());
+            }
             (sess, built)
         };
         let (mut sess, built) = cold_build();
@@ -105,6 +118,7 @@ impl Differential {
             spliced: 0,
             whole: None,
             last_own: None,
+            roomless: false,
         })
     }
 
@@ -146,7 +160,8 @@ impl Differential {
                 .map(|(p, t)| (p.as_str(), t.as_str()))
                 .collect();
             if let Some(next) = Differential::start(&now) {
-                *self = next;
+                let roomless = self.roomless;
+                *self = Differential { roomless, ..next };
             }
             return Reload::Refused(why);
         };
@@ -159,6 +174,9 @@ impl Differential {
         self.last_own = Some(Snapshot::of_build(&warm, &self.opts.input));
         let mut cold = Session::new();
         cold.counted_seed = Some(velt_vir::CountedSeed::default());
+        if !self.roomless {
+            cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
+        }
         let built = driver::compile_for_jit(&mut cold, &self.opts);
         let diags = cold.render_diagnostics();
         let built = built.unwrap_or_else(|e| panic!("warm, but cold fails: {e:?}\n{diags}"));
@@ -171,9 +189,9 @@ impl Differential {
         // lowering's), and numbers new static data after the kept data: compared without them.
         let comparable = |mut p: velt_vir::vir::Program| {
             velt_opt::remove_unused_functions(&mut p);
-            by_content(&p.to_string())
+            (by_content(&p.to_string()), lines(&p))
         };
-        let (warm, cold) = (comparable(program), comparable(built));
+        let ((warm, warm_lines), (cold, cold_lines)) = (comparable(program), comparable(built));
         if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
                 let dir = std::path::PathBuf::from(dir);
@@ -182,6 +200,13 @@ impl Differential {
             }
             let first = (warm.lines().zip(cold.lines())).find(|(w, c)| w != c);
             panic!("{files:?}: the warm program is not the cold one: {first:?}");
+        }
+        for (name, places) in &cold_lines {
+            let now = warm_lines.get(name).unwrap_or(places);
+            assert_eq!(
+                now, places,
+                "{files:?}: the line table of {name}, warm and cold"
+            );
         }
         Reload::Warm
     }
@@ -291,11 +316,7 @@ class T {
     let out = edit(setter, "this._v = x;", "this._v = x * 100;");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
     let getter = edit(setter, "return this._v;", "return this._v + 1;");
-    // The getter is followed by the setter, which the longer edit moves.
-    assert!(
-        matches!(&getter[0], Reload::Refused(why) if why.contains("moves")),
-        "{getter:?}"
-    );
+    assert!(matches!(getter[0], Reload::Warm), "{getter:?}");
     let methods = "function main() { console.log(K.make(), new K().make()); }
 class K {
   static make(): number { return 1; }
@@ -326,48 +347,6 @@ fn two_bodies_edited_at_once_leave_the_others_alone() {
     .replacen("\"finished\"", "\"finisheZ\"", 1);
     assert_ne!(both, src);
     let out = reloads(&src, &[both, src.clone()]);
-    assert!(matches!(out[0], Reload::Warm), "{out:?}");
-}
-
-/// An edit that changes a body's length moves what follows it in the file, whose kept code
-/// holds the old positions: refused. The last definition of a file moves nothing.
-#[test]
-fn a_length_changing_edit_refuses_unless_nothing_follows() {
-    let src = "function a(): string {
-  return \"x\";
-}
-function b(xs: number[]): number {
-  if (xs.length > 10) throw new Error(\"big\");
-  return xs[3] * 2;
-}
-function main() {
-  console.log(a());
-  try { console.log(b([1, 2, 3, 4])); } catch (e) { console.log(String(e)); }
-}
-";
-    refused(
-        &edit(
-            src,
-            "return \"x\";",
-            "const pad = 1;\n  return \"x\" + pad;",
-        ),
-        "moves",
-    );
-    // Even on its line: the next function's column moves.
-    let callback = "const handlers: Array<(n: number) => number> = [];
-function register(): void { handlers.push((n) => n + 1); } function f(): number { return 1; }
-function main() { register(); console.log(handlers[0](1), f()); }
-";
-    let out = edit(
-        callback,
-        "handlers.push((n) => n + 1);",
-        "let k = 5; handlers.push((n) => n + k); k = 6;",
-    );
-    refused(&out, "moves");
-    let last = "function main() { console.log(twice(2)); }
-function twice(n: number): number { return n * 2; }
-";
-    let out = edit(last, "return n * 2;", "const k = 2;\n  return n * k + 0;");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
