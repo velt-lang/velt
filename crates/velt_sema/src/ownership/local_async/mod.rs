@@ -431,10 +431,10 @@ fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
         // `unknown` or `any` has no rest: as a heap root it would reach every type there is.
         p.dynamic.push(w);
         if !types::is_dynamic(cx, t) {
-            p.roots.push((t, w));
+            p.push_root(cx, t, w);
         }
     } else {
-        p.roots.push((t, w));
+        p.push_root(cx, t, w);
     }
 }
 
@@ -725,7 +725,7 @@ impl Propagation {
             self.hits.push((d, ty, w));
         }
         if rooted && !matches!(g.nodes[n], Node::Lit(_)) {
-            self.roots.push((ty, w));
+            self.push_root(cx, ty, w);
         }
         if let (CROSSES, Node::Dyn(k)) = (f, g.nodes[n]) {
             let d = g.dynamic[k as usize];
@@ -761,7 +761,7 @@ impl Propagation {
                     continue;
                 };
                 if !(by_field && types::fn_like(cx, t)) {
-                    self.roots.push((t, w));
+                    self.push_root(cx, t, w);
                 }
                 if types::dynamic_root(cx, t) {
                     self.dynamic.push(w);

@@ -33,6 +33,9 @@ pub(super) fn no_error(cx: &Ctx, t: TyId) -> bool {
     if let Some(p) = cx.ty.opt_payload(t) {
         return no_error(cx, p);
     }
+    if let Some(all) = members(cx, t) {
+        return all.into_iter().all(|m| no_error(cx, m));
+    }
     match cx.ty.kind(t) {
         TyKind::Str
         | TyKind::Bool
@@ -74,10 +77,25 @@ pub(super) fn class(cx: &mut Ctx) -> Option<TyId> {
     Some(cx.ty.intern(TyKind::Adt(d, vec![])))
 }
 
-/// Does a type say nothing of a value of it: a type parameter or a dynamic one, or missing?
-fn bare(cx: &Ctx, t: TyId) -> bool {
+/// Does a type not say whether a value of it is an error, or gives one: a type parameter, a
+/// dynamic type, a union, a promise (awaited, it is what it settles with), or one that may be
+/// missing?
+fn open(cx: &Ctx, t: TyId) -> bool {
     let t = cx.ty.opt_payload(t).unwrap_or(t);
-    matches!(cx.ty.kind(t), TyKind::Param(_)) || types::is_dynamic(cx, t)
+    matches!(cx.ty.kind(t), TyKind::Param(_) | TyKind::Promise(..))
+        || types::is_dynamic(cx, t)
+        || matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.enum_info(*d).is_some_and(|e| e.is_union))
+}
+
+/// The members of union type `t`.
+fn members(cx: &Ctx, t: TyId) -> Option<Vec<TyId>> {
+    let TyKind::Adt(d, args) = cx.ty.kind(t) else {
+        return None;
+    };
+    // A generic one's members are written with its own parameters.
+    let e = cx.enum_info(*d).filter(|e| e.is_union && args.is_empty())?;
+    let all = e.variants.iter().flat_map(|v| v.payload.iter().copied());
+    Some(all.collect())
 }
 
 /// `w` for what flows into a value of type `to` that crosses for it: an error alone, where that is
@@ -100,7 +118,7 @@ pub(super) fn at_type(cx: &Ctx, t: TyId, w: Why) -> Option<Why> {
         return None;
     }
     Some(Why {
-        error: w.error && bare(cx, t),
+        error: w.error && open(cx, t),
         ..w
     })
 }
@@ -157,6 +175,27 @@ impl Propagation {
             None => self.set(n, CROSSES, None),
         }
         self.crossing != before
+    }
+
+    /// What a crossing value of type `t` holds crosses with it, by its type; as an error alone, what
+    /// an error among it holds.
+    pub(super) fn push_root(&mut self, cx: &Ctx, t: TyId, w: Why) {
+        if !w.error {
+            return self.roots.push((t, w));
+        }
+        let mut work = vec![t];
+        while let Some(t) = work.pop() {
+            let t = cx.ty.opt_payload(t).unwrap_or(t);
+            match cx.ty.kind(t) {
+                // What a promise rejects with is thrown (`types::throws_dynamic`).
+                TyKind::Promise(v, e) => work.extend([*v, *e]),
+                _ if no_error(cx, t) => {}
+                _ => match members(cx, t) {
+                    Some(all) => work.extend(all),
+                    None => self.roots.push((t, Why { error: false, ..w })),
+                },
+            }
+        }
     }
 
     /// A value of a type not known crosses: it may hold any closure, or as an error, be any error.
