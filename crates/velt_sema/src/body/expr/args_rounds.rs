@@ -171,6 +171,7 @@ impl FnCx<'_, '_> {
             if let Some(k) = keys {
                 self.add_literal_key(k, h.ty, slots);
             }
+            self.per_use_callback(&args[i], h.ty, p, c.js_numbers);
             let given_ty = self.narrowed_union_ty(&h);
             let candidate = self.widened_candidate(c, &args[i], p.ty, given_ty);
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
