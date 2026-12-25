@@ -1,5 +1,6 @@
 // A class that holds a wrapper as its own type parameter: what the wrapper throws reaches the
 // `catch`, also where the class's type is written out (#6841).
+// An object whose own closure holds it isn't freed yet (#3119), so nothing is said about leaks.
 type AnyFn = (...a: any[]) => any;
 type Fn = (k: number) => number;
 
