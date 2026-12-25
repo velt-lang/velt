@@ -173,7 +173,8 @@ impl KeptLowering {
         files: &[FileId],
         opts: &LowerOptions,
     ) -> Result<(Delta, KeptLowering), Refused> {
-        // Without one, `program` is the kept one, edited ([`Self::edited`]).
+        // Without one, `program` is the kept one with other literals ([`Self::edited`]).
+        let literals = self.hir.is_none();
         let refused = self
             .hir
             .as_deref()
@@ -195,7 +196,7 @@ impl KeptLowering {
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));
-        match cx.relower(files) {
+        match cx.relower(files, literals) {
             Ok(built) => {
                 let delta = cx.delta(built.into_iter());
                 Ok((delta, self))
@@ -242,7 +243,8 @@ fn refuse(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Option<St
 impl Cx<'_> {
     /// Lower the functions defined in `files` again, then what they reach that is not lowered
     /// yet, and the functions built from everything else (`velt_main`, the function tables).
-    fn relower(&mut self, files: &[FileId]) -> Result<Vec<usize>, String> {
+    /// `literals`: only values of literals changed.
+    fn relower(&mut self, files: &[FileId], literals: bool) -> Result<Vec<usize>, String> {
         let hir = self.hir;
         let edited = |d: DefId| match hir.def(d) {
             hir::Def::Fn(f) => files.contains(&f.span.file),
@@ -286,7 +288,7 @@ impl Cx<'_> {
         let facts = self.facts.clone();
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let asked = self.forget_answers(files);
+        let asked = self.forget_answers(files, literals);
         self.built_log = Some(vec![]);
         for (id, work) in &redo {
             self.build_now(*id, work);

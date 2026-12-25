@@ -108,7 +108,8 @@ pub(super) struct Asked {
     cpu_checks: FxHashMap<DefId, Option<bool>>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
-    whole: Whole,
+    /// `None`: kept, as only literals changed.
+    whole: Option<Whole>,
     /// The files edited (`edited`).
     files: Vec<velt_common::FileId>,
 }
@@ -172,7 +173,11 @@ impl Cx<'_> {
 
     /// Take out the answers lowering keeps about the functions `edited` decides, and about the
     /// whole program (module docs), so that lowering the edited files again answers anew.
-    pub(super) fn forget_answers(&mut self, files: &[velt_common::FileId]) -> Asked {
+    pub(super) fn forget_answers(
+        &mut self,
+        files: &[velt_common::FileId],
+        literals: bool,
+    ) -> Asked {
         let hir = self.hir;
         let edited = |d: DefId| edited(hir.program(), files, d);
         let quiet: Vec<_> = (self.quiet.iter())
@@ -206,7 +211,9 @@ impl Cx<'_> {
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
-        let whole = Whole {
+        // Of the whole program's code but for the values of literals, which none reads: kept as
+        // they are where only such values changed.
+        let whole = (!literals).then(|| Whole {
             reassigned_slots: self.reassigned_slots.take(),
             assigned_fields: self.assigned_fields.take(),
             key_orders: self.key_orders.take(),
@@ -215,7 +222,7 @@ impl Cx<'_> {
             value_params: self.value_params.take(),
             callee_stores: std::mem::take(&mut self.callee_stores),
             refs: std::mem::take(&mut self.refs),
-        };
+        });
         Asked {
             quiet,
             lazy_returns,
@@ -280,7 +287,7 @@ impl Cx<'_> {
         if self.no_await_steps && self.observers() > asked.observers {
             return Err("the edit makes `await` steps observable".into());
         }
-        self.same_whole(asked.whole)
+        asked.whole.map_or(Ok(()), |was| self.same_whole(was))
     }
 
     /// How many of the jobs that observe `await` steps (async_fn/await_order.rs) the program does:
