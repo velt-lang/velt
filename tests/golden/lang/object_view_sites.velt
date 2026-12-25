@@ -3,7 +3,7 @@
 // what they are in a program without views, and take every write.
 interface Helper { isServer: boolean; ctx?: { url: string } }
 interface P { h: Helper }
-interface R { x?: number }
+interface R { x?: number; q: number }
 interface W { x: number | string }
 interface D { r: Record<string, unknown> }
 class K {
@@ -31,7 +31,7 @@ async function main(): Promise<void> {
   const w = (l as W[])[0];
   w.x = "s";
   console.log("wider", w.x);
-  const rs: unknown = [{ r: { a: 1 } as Record<string, number>, q: 2 }];
+  const rs: unknown = [{ r: { a: 1 } as Record<string, number>, z: 2 }];
   const d = (rs as D[])[0];
   d.r["b"] = 2;
   console.log("record", Object.keys(d.r));

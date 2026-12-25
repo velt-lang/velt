@@ -1,0 +1,18 @@
+withThis -1 n,inc,toString
+3 2 2 true false n,inc,provides
+x provides,note,n,inc,toString {"n":2,"provides":{},"note":"x"}
+undefined false n,inc,provides
+numbers -1 n,inc,toString
+3 6 5 true false n,inc,provides
+x provides,note,n,inc,toString {"n":5,"provides":{},"note":"x"}
+undefined false n,inc,provides
+getter -1 n,inc,toString
+3 2 2 true false n,inc,provides
+x provides,note,n,inc,toString {"n":2,"provides":{},"note":"x"}
+undefined false n,inc,provides
+sub -1 n,inc,toString
+3 8 7 true false n,tag,inc,provides
+x provides,note,n,inc,toString {"n":7,"tag":"s","provides":{},"note":"x"}
+undefined false n,tag,inc,provides
+true false
+y 4 1 true
