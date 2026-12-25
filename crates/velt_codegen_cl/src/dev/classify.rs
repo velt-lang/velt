@@ -253,7 +253,8 @@ pub(crate) fn moved_closures<'a>(
         let (Some(b), Some(a)) = (before.unnumbered, after.unnumbered) else {
             continue;
         };
-        if let Some((parent, _)) = roles::closure_slot(key).filter(|_| a != b) {
+        let closure = roles::closure_code(key).filter(|_| a != b);
+        if let Some((parent, _)) = closure.and_then(roles::closure_slot) {
             was.insert((parent.clone(), b));
             now.push((parent, a));
         }

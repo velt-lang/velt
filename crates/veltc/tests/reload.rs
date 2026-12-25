@@ -447,6 +447,7 @@ reload_goldens! {
     awaited_in_loop
     closed_server_exits
     closure_captures
+    closure_moved_async
     closure_removed
     compile_error
     console_program

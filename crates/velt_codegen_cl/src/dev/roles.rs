@@ -46,6 +46,13 @@ pub(crate) fn closure_slot(symbol: &str) -> Option<(String, u32)> {
     Some((name[..start].to_string(), number.parse().ok()?))
 }
 
+/// The closure whose code the function `symbol` is, as its own symbol: an `async` one's code, and that of
+/// one that is a generator, is in the `$poll` of its state machine.
+pub(crate) fn closure_code(symbol: &str) -> Option<&str> {
+    let own = symbol.strip_suffix("$poll").unwrap_or(symbol);
+    closure_slot(own).map(|_| own)
+}
+
 /// The type a glue function was made for, as its symbol spells it (`_Gdyndrop_5Point`).
 pub(crate) fn glue_type(symbol: &str) -> Option<&str> {
     let (_, ty) = symbol.strip_prefix("_G")?.split_once('_')?;
@@ -98,6 +105,10 @@ mod tests {
         let closure = velt_vir::mangle::mangle("main::{closure#1}");
         assert_eq!(closure_slot(&closure), Some(("main".to_string(), 1)));
         assert_eq!(closure_slot(&format!("{closure}$poll")), None);
+        assert_eq!(closure_code(&format!("{closure}$poll")), Some(&*closure));
+        assert_eq!(closure_code(&closure), Some(&*closure));
+        assert_eq!(closure_code(&format!("{closure}$drop")), None);
+        assert_eq!(closure_code("_V4main$poll"), None);
         assert_eq!(closure_slot("_V4main"), None);
         assert_eq!(within(&format!("_Gthunk_env_{closure}")), closure);
         assert_eq!(within("_Gdrop_5Point"), "_Gdrop_5Point");

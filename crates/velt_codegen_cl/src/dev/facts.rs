@@ -235,8 +235,8 @@ pub(crate) fn function_facts(
         false => FxHashSet::default(),
     };
     let text = canon.text(func);
-    let unnumbered =
-        roles::closure_slot(&func.symbol).map(|_| unnumbered(program, canon, func, &text));
+    let unnumbered = roles::closure_code(&func.symbol)
+        .map(|closure| unnumbered(program, canon, func, &text, closure));
     let fn_facts = FunctionFacts {
         index,
         signature: (func.params.clone(), func.ret),
@@ -248,16 +248,21 @@ pub(crate) fn function_facts(
     (fn_facts, main)
 }
 
-/// [`FunctionFacts::unnumbered`] of the closure `func`, whose canonical text is `text`: its name, which
-/// has its number, is in its symbol and in the name of what it captures.
-fn unnumbered(program: &Program, canon: &Canon, func: &Function, text: &str) -> Fingerprint {
-    let name = roles::display(&func.symbol);
-    let mut own = text
-        .replace(&func.symbol, "itself")
-        .replace(&name, "itself");
+/// [`FunctionFacts::unnumbered`] of `func`, the code of `closure`, whose canonical text is `text`: the
+/// closure's name, which has its number, is in its symbol and in the name of what it captures, or of
+/// its state.
+fn unnumbered(
+    program: &Program,
+    canon: &Canon,
+    func: &Function,
+    text: &str,
+    closure: &str,
+) -> Fingerprint {
+    let name = roles::display(closure);
+    let mut own = text.replace(closure, "itself").replace(&name, "itself");
     let captured = deref_agg(func).filter(|a| {
-        let layout = &program.aggs[a.0 as usize].name;
-        layout.strip_suffix(" env") == Some(&name)
+        let layout = program.aggs[a.0 as usize].name.strip_prefix(&name);
+        matches!(layout, Some(" env" | " state"))
     });
     if let Some(a) = captured {
         let printed = format!("#{:x}", fingerprint(canon.agg(a)));
