@@ -10,12 +10,32 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
-use super::cycles::{Graph, Node};
+use super::cycles::{CycleCapable, Graph, Node};
 use super::cycles_scc::cyclic_components;
 use super::refs::Node as RefNode;
 use crate::lower::Cx;
 
 impl Cx<'_> {
+    /// Of the cycle-capable blocks `out`, the classes the collector tracks, with those the version
+    /// before had, and whether dropping one may run code of the program.
+    pub(super) fn close_walked(&mut self, g: &Graph, out: &mut CycleCapable) {
+        (out.walked, out.any_walked) = self.walked_roots(g, &out.roots);
+        if let Some(c) = &self.boxing.cycles.0 {
+            out.seeded = c.seeded.clone();
+        }
+        out.walked.extend(out.seeded.0.iter().copied());
+        out.any_walked |= out.seeded.1;
+        out.runs_code = g.nodes.iter().any(|n| match n {
+            Node::Ty(t) => match self.kind(*t) {
+                TyKind::Adt(d, _) if self.is_class(*t) => {
+                    out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
+                }
+                _ => false,
+            },
+            _ => false,
+        });
+    }
+
     /// The class hierarchies of `roots` (the cycle-capable ones, their types in `g`) with a class
     /// on a cycle of the references its objects' trace glue reports, and whether one of those cycles
     /// goes through a dynamic value.
