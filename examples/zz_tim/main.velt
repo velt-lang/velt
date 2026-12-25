@@ -1,3 +1,0 @@
-async function f(): Promise<number> { await null; return 1; }
-setTimeout(() => console.log("t"), 1);
-console.log(await f());

@@ -365,12 +365,9 @@ pub struct Program {
     /// unchecked (hir_encodings.md "Unchecked definitions"): each has a stub definition (an
     /// empty body, a `void` constant) that lowering never builds or reads. Additive.
     pub unchecked: HashSet<DefId>,
-    /// The plain functions of std that the build calls in std's prebuilt object
-    /// (`velt_sema::entries`), and whether each takes its caller's call site: stubs too, which
-    /// lowering declares under the object's symbols. Additive.
+    /// Std's functions the build calls in its prebuilt object, and whether each takes its caller's
+    /// site (hir_encodings.md "Entries"), and the facts that object notes. Additive.
     pub entries: HashMap<DefId, bool>,
-    /// With `entries`: the facts of a program that object's code notes (`noteStdUse`), true of
-    /// this program too. Additive.
     pub entry_facts: Vec<String>,
     /// The hooks lowering may call (velt_common `hook_demand.rs`): those the constructs of live
     /// code demand, and those no construct lists (hir_encodings.md "Unchecked definitions").

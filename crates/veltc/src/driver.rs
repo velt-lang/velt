@@ -231,9 +231,7 @@ pub struct Session {
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
     pub make_std_known: bool,
-    /// The std modules whose functions the check keeps as entries of std's prebuilt object, in
-    /// that object's world (`velt_sema::CheckOptions::entry_world`).
-    pub entry_world: bool,
+    pub entry_world: bool, // `velt_sema::CheckOptions`
     /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.

@@ -254,52 +254,6 @@ impl Finder {
         found.is_some()
     }
 
-    /// Does the executor's object define the plain function of std named `name`
-    /// (`velt_sema::entries`), and does it take its callers' sites? Natively only.
-    pub(crate) fn entry(&self, name: &str) -> Option<bool> {
-        let wasm = velt_codegen_llvm::is_wasm(&self.target);
-        let (first, _) = prebuilt::of_module(prebuilt::EXECUTOR).next()?;
-        if wasm || !self.linked(first) {
-            return None;
-        }
-        // The objects it calls, which the link adds with it.
-        let theirs = prebuilt::calls_objects(prebuilt::EXECUTOR, wasm);
-        let there =
-            |o: &&'static str| (prebuilt::of_module(o).next()).is_some_and(|(i, _)| self.linked(i));
-        if !theirs.iter().all(there) {
-            return None;
-        }
-        let symbols = self.entries.get_or_init(|| {
-            let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-            let found = seen.get(prebuilt::EXECUTOR).and_then(|f| f.as_ref());
-            found.map_or_else(Default::default, |f| {
-                (f.entries.iter())
-                    .filter_map(|l| l.split(' ').next()?.strip_prefix(entries::PREFIX))
-                    .map(str::to_string)
-                    .collect()
-            })
-        });
-        let own = velt_vir::mangle::mangle(name);
-        match symbols.contains(&format!("{own}_LA")) {
-            true => Some(true),
-            false => symbols.contains(&own).then_some(false),
-        }
-    }
-
-    /// The facts of a program the executor's object notes, once [`Finder::entry`] found it.
-    pub(crate) fn entry_facts(&self) -> Vec<String> {
-        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        let found = seen.get(prebuilt::EXECUTOR).and_then(|f| f.as_ref());
-        (found.iter())
-            .flat_map(|f| {
-                f.entries
-                    .iter()
-                    .filter_map(|l| l.strip_prefix(entries::FACT))
-            })
-            .map(str::to_string)
-            .collect()
-    }
-
     /// The lookup key of module `module_entry`.
     fn lookup_key(&self, module_entry: &str) -> Key {
         let mut h = self.base.clone();
