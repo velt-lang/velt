@@ -106,25 +106,25 @@ fn mutex_with_gets_the_value_mutably_and_is_synchronous() {
 }
 
 #[test]
-fn awaiting_any_promise_rethrows_its_typed_error() {
+fn awaiting_any_promise_rethrows_its_error() {
     let src = |body: &str| {
         format!(
-            "class E {{ message: string = \"e\"; }}
-             async function f(): Promise<i64> {{ throw new E(); }}
+            "class E extends Error {{}}
+             async function f(): Promise<i64> {{ throw new E(\"e\"); }}
              async function main() {{ {body} }}"
         )
     };
     ok_src(&src(
         "try { await f(); } catch (e) { console.log(e.message); }",
     ));
-    // A stored or spawned promise carries its error type; awaiting it rethrows.
+    // Awaiting a stored or spawned promise rethrows.
     let p = ok_src(&src("const p = f(); await p; await spawn(f());"));
     assert!(common::hir_walk::func(&p, "main").throws.is_some());
     let p = ok_src(&src(
         "try { await Promise.all([f(), f()]); } catch (e) { console.log(e.message); }",
     ));
     assert!(common::hir_walk::func(&p, "main").throws.is_none());
-    ok_src(&src("const p: Promise<i64, E> = f(); await p;"));
+    ok_src(&src("const p: Promise<i64> = f(); await p;"));
 }
 
 #[test]
