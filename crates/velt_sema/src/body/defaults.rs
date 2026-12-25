@@ -186,25 +186,17 @@ pub(crate) fn in_callee(cx: &mut Ctx, e: &ast::Expr, ty: TyId) -> bool {
 }
 
 /// The `T` of a parameter type `T | undefined` (not `T | null | undefined`, whose `!` would
-/// drop the `null` too, nor one whose `T` holds a nothing in a member of its union, as a
-/// `OneOrMore<string | null>` does): a default of such a parameter is applied by the function itself, to a
+/// drop the `null` too): a default of such a parameter is applied by the function itself, to a
 /// passed `undefined` too (`default_prologue`), and the parameter is a `T` in the body.
 pub(crate) fn undefined_only(cx: &Ctx, ty: TyId) -> Option<TyId> {
-    let crate::hir::TyKind::Option(inner, crate::hir::Nothing::Undefined) = *cx.ty.kind(ty) else {
-        return None;
-    };
-    let nothing = |t: TyId| cx.ty.nothing_of(t).is_some();
-    // A member is one of the type arguments, or a type over them.
-    let member = |args: &[TyId], t: TyId| match *cx.ty.kind(t) {
-        crate::hir::TyKind::Param(i) => args.get(i as usize).copied().is_some_and(nothing),
-        _ => nothing(t),
-    };
-    let held = nothing(inner)
-        || cx.union_def(inner).is_some_and(|(d, args)| {
-            let variants = cx.enum_info(d).map_or(&[][..], |e| &e.variants);
-            variants.iter().any(|v| member(&args, v.payload[0]))
-        });
-    (!held && cx.dynamic(ty).is_none()).then_some(inner)
+    match cx.ty.kind(ty) {
+        crate::hir::TyKind::Option(inner, crate::hir::Nothing::Undefined)
+            if cx.ty.nothing_of(*inner).is_none() && cx.dynamic(ty).is_none() =>
+        {
+            Some(*inner)
+        }
+        _ => None,
+    }
 }
 
 /// The value of an optional parameter (`p?: T`) a call leaves out: `undefined`, as in
@@ -369,7 +361,10 @@ impl super::FnCx<'_, '_> {
                 }
                 None => (ty, self.expr_coerce(e, ty, Want::Move), param()),
             };
-            let els = self.expr_coerce(&value, ty, Want::Move);
+            let els = match self.present_param(name, ty) {
+                Some(h) => h,
+                None => self.expr_coerce(&value, ty, Want::Move),
+            };
             let pick = crate::hir::ExprKind::If {
                 cond: Box::new(cond),
                 then: Box::new(then),
@@ -395,6 +390,28 @@ impl super::FnCx<'_, '_> {
 }
 
 impl super::FnCx<'_, '_> {
+    /// The parameter `name`, a `T | undefined`, as the `T` `ty` where a `T` may hold a `null` in a
+    /// member of its union (`x: OneOrMore<string | null> = "a"`): its own `undefined` is ruled
+    /// out, the `null` is a value, which a `!` of the type written out would refuse. `None` for
+    /// any other.
+    fn present_param(&mut self, name: &ast::Ident, ty: TyId) -> Option<crate::hir::Expr> {
+        self.flat_type(ty, name.span)?;
+        let l = *self.f.scopes.last()?.names.get(&name.name)?;
+        let own = self.local_ty(l);
+        if undefined_only(self.cx, own) != Some(ty) {
+            return None;
+        }
+        let read = crate::hir::ExprKind::Local(l, crate::hir::UseMode::Move);
+        let read = self.mk(read, own, name.span);
+        Some(self.non_null_present(
+            read,
+            "a passed parameter is present",
+            None,
+            false,
+            name.span,
+        ))
+    }
+
     /// Is default `e` a choice (`a ? 1 : 2`) whose value is never `undefined`? Checked against a
     /// `T | undefined` it has that type whatever its branches are.
     fn present_choice(&mut self, e: &ast::Expr) -> bool {

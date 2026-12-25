@@ -106,3 +106,9 @@ async function later(f: OneOrMore<string | null>, d: Or<string | null, number> =
 }
 later("four").then((s) => console.log(s));
 later(null, "d").then((s) => console.log(s));
+
+// A default an arrow applies: a `null` passed is a value.
+const orD = (x: OneOrMore<string | null> = "dd"): string => {
+  return typeof x === "string" ? x : Array.isArray(x) ? "arr" : "null";
+};
+console.log(orD(), orD(null), orD("e"), orD([null]), orD(undefined));

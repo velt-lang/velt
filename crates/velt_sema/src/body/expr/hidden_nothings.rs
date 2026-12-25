@@ -166,7 +166,11 @@ impl FnCx<'_, '_> {
     /// (module docs): `T | string | undefined` at `T = number | null` becomes
     /// `number | string | null | undefined`. A place is read as a share.
     pub(crate) fn flatten_hidden_nothings(&mut self, mut h: hir::Expr) -> hir::Expr {
-        let Some(flat) = self.flat_type(h.ty, h.span) else {
+        let std = self.cx.scopes[self.module].is_std;
+        if std && self.hidden_nothing(h.ty).is_none() {
+            return h;
+        }
+        let Some(flat) = self.written_out(h.ty, h.span) else {
             return h;
         };
         if is_place(&h) {
@@ -177,9 +181,18 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// [`Self::written_out`] of the type of a variable or a field path of the program. Not in
+    /// std's code: what it generates for a union (`writeJson`) goes by the members as they are.
+    pub(crate) fn flat_type(&mut self, t: TyId, span: Span) -> Option<TyId> {
+        match self.cx.scopes[self.module].is_std {
+            true => None,
+            false => self.written_out(t, span),
+        }
+    }
+
     /// The written-out form of `t`, a union with a member that is a union or may be nothing
     /// (module docs); `None` when it is that form, or depends on a type parameter.
-    pub(crate) fn flat_type(&mut self, t: TyId, span: Span) -> Option<TyId> {
+    fn written_out(&mut self, t: TyId, span: Span) -> Option<TyId> {
         let core = self.cx.ty.core(t).unwrap_or(t);
         self.cx.union_def(core)?;
         let members = self.cx.union_members(core)?;
