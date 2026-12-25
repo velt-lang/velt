@@ -386,12 +386,6 @@ impl StateHooks {
         ])
     }
 
-    /// Is the function named `symbol` a hook that gives the block to reach a slot, its second
-    /// argument?
-    pub fn is_state(&self, symbol: &str) -> bool {
-        self.0[0] == symbol || self.0[2] == symbol
-    }
-
     /// The descriptor that `func`, one of `program`'s, reaches the block by, if it does.
     pub fn passed(&self, program: &Program, func: &Function) -> Option<StaticId> {
         // `velt_module_state(desc, slot)` for a slot, `velt_module_block(desc)` for the block.
