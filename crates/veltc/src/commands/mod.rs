@@ -89,6 +89,7 @@ pub fn execute(cmd: Command) -> ExitCode {
             cpu,
             jobs,
             no_cache,
+            no_fallback,
         } => {
             let opts = test::TestOptions {
                 release,
@@ -101,6 +102,7 @@ pub fn execute(cmd: Command) -> ExitCode {
                 cpu,
                 jobs,
                 no_cache,
+                no_fallback,
             };
             return test::test_command(path.as_deref(), &opts, watch);
         }
