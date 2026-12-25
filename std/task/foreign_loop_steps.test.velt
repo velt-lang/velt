@@ -72,6 +72,41 @@ describe("ForeignLoop.steps", () => {
     expect(grows(polls)).toBe(false);
   });
 
+  test("grows for a promise that a timer's turn wakes", async () => {
+    const [counts, polls] = await spawn(
+      async (): Promise<[i64[], i64[]]> => {
+        const counts: i64[] = [];
+        const polls: i64[] = [];
+        const note = () => {
+          counts.push(ForeignLoop.steps());
+          polls.push(ForeignLoop.polls());
+        };
+        const box = channel<i64>(1);
+        const take = async () => {
+          await box.receive();
+          note();
+        };
+        const wake = async () => {
+          // timing: the timer's turn is what wakes `take`, however late.
+          await sleep(1);
+          box.trySend(1);
+          note();
+        };
+        const taken = take();
+        const woke = wake();
+        // Nothing awaits their promises as they run: a reaction would count too.
+        await sleep(5);
+        await taken;
+        await woke;
+        return [counts, polls];
+      },
+      { on: firstThread },
+    );
+    expect(counts.length).toBe(2);
+    expect(grows(counts)).toBe(true);
+    expect(grows(polls)).toBe(false);
+  });
+
   test("grows by one or more for each microtask and each reaction", async () => {
     const [ran, grown] = await spawn(
       async (): Promise<[i64, i64]> => {
