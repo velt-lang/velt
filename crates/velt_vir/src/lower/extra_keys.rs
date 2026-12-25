@@ -75,13 +75,22 @@ impl Cx<'_> {
     /// `names`, tells by their table, and whether one can have a key `ty` lacks, now or later: a
     /// record, an object that keeps extra keys itself, or one whose type has another field.
     pub(super) fn extra_sources(&mut self, ty: TyId, names: &[String]) -> Vec<(TyId, bool)> {
+        super::record::answer("extra_sources", (ty, names), |o| {
+            self.find_extra_sources(ty, names, o)
+        })
+    }
+
+    fn find_extra_sources(
+        &mut self,
+        ty: TyId,
+        names: &[String],
+        o: super::record::Overview<'_>,
+    ) -> Vec<(TyId, bool)> {
         const MOST: usize = 8;
         let to = self.canon(ty);
         let hir = self.hir;
         let mut out: Vec<(TyId, bool)> = vec![];
-        for &s in hir.extra_sources().all(super::record::never_kept(
-            "the types objects with more keys come from",
-        )) {
+        for &s in hir.extra_sources().all(o) {
             let s = self.canon(s);
             if s == to || out.iter().any(|(o, _)| *o == s) {
                 continue;
