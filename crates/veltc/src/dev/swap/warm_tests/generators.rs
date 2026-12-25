@@ -21,8 +21,8 @@ const LIBRARY: [(&str, &str); 3] = [
 ];
 
 /// The first build of `files`, which must keep its check and run `stage`, one of the driver's: the
-/// kept check owns all it borrows.
-fn first_build(files: &[(&str, &str)], stage: &str) {
+/// kept check owns all it borrows. Its stages.
+fn first_build(files: &[(&str, &str)], stage: &str) -> Vec<&'static str> {
     let dir = tempfile::tempdir().expect("a temporary directory");
     write(dir.path(), files);
     let opts = BuildOptions {
@@ -45,6 +45,7 @@ fn first_build(files: &[(&str, &str)], stage: &str) {
     assert!(made > 0, "no generated module: {paths:?}");
     assert!(kept.borrows_only_what_it_owns());
     assert!(kept.items() > 0);
+    stages
 }
 
 /// The edits, each from the version before, all warm (`Differential::reload` compares each with a
@@ -102,6 +103,33 @@ function main() { console.log(names(), describe<Pair>(), twice(4)); }
         &[
             ("n * 2", "n * 3"),
             ("marked<Pair>();", "marked<Pair>() + \"!\";"),
+        ],
+    );
+}
+
+/// The code of another generator, which needs no check of its own (`JSON.stringify`), goes with
+/// the program into the check that generated code with a closure asks for: a check without it would
+/// have the generator write it again.
+#[test]
+fn the_check_again_has_what_every_generator_wrote() {
+    let main = "import { marked } from \"./_generators/index\";
+interface Pair { left: number; right: string; }
+function names(): string { return marked<Pair>(); }
+function text(p: Pair): string { return JSON.stringify(p); }
+function twice(n: number): number { return n * 2; }
+function main() { console.log(names(), text({ left: twice(4), right: \"b\" })); }
+";
+    let [index, gen, impure] = LIBRARY;
+    let files = [("main.velt", main), index, gen, impure];
+    let stages = first_build(&files, "sema (again)");
+    let again = stages.iter().position(|s| *s == "sema (again)");
+    let after = &stages[again.unwrap_or(0)..];
+    assert!(!after.contains(&"generate"), "written again: {stages:?}");
+    all_warm(
+        &files,
+        &[
+            ("n * 2", "n * 3"),
+            ("JSON.stringify(p);", "JSON.stringify(p) + \"!\";"),
         ],
     );
 }

@@ -8,7 +8,6 @@ use rustc_hash::FxHashMap;
 use velt_vir::vir::{self, Const, ExternFn};
 
 use super::{call_shape, Code, CodeData, CodeUnwind, KeptCode, SharedStatic, Target};
-use crate::debug_info::kept::KeptUnit;
 use crate::module::Declarations;
 use crate::unwind::Unwind;
 use crate::CodegenResult;
@@ -46,8 +45,6 @@ pub(crate) struct Giving<'a> {
     constants: FxHashMap<Contents, DataId>,
     /// Static atomics' words, by their id.
     words: FxHashMap<u64, DataId>,
-    /// Their debug information.
-    pub unit: KeptUnit,
 }
 
 impl<'a> Giving<'a> {
@@ -82,7 +79,6 @@ impl<'a> Giving<'a> {
             statics: &decls.statics,
             constants,
             words,
-            unit: KeptUnit::default(),
         }
     }
 

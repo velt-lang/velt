@@ -90,6 +90,10 @@ fn warm_inner(
             sess.warm_refused = Some("a C header changed".into());
             return Ok(None);
         }
+        if super::std_cache::library_waits() && is_small(kept, cold_files) {
+            sess.warm_refused = Some("std's prebuilt hook library is there now".into());
+            return Ok(None);
+        }
         let t = Instant::now();
         match reparsed(sess, opts, kept, cold_files, &edited, sema_opts) {
             Fast::Checked(checked, edited_files, edited) => {
@@ -124,10 +128,7 @@ fn warm_inner(
         for (_, f) in cold_files.files().skip(loaded_files) {
             sess.sm.add_file(f);
         }
-        sess.std_files = (files.iter())
-            .filter(|(_, std)| *std)
-            .map(|(f, _)| *f)
-            .collect();
+        sess.std_files.clone_from(&kept.std_files);
         let t = Instant::now();
         // The edited functions, each named by its module's path.
         let edited = match edited(sess) {
@@ -255,6 +256,15 @@ fn warm_lowered(
     sess.dev_program = None;
     sess.debug_kept = None;
     Ok(None)
+}
+
+/// Is the program's own code (std's files left out) so little that a cold check is quick? One is made
+/// of an edit that could be checked warm, once, for what only a cold check looks for
+/// (`std_cache/prebuilt_jit.rs` "Warm reloads").
+fn is_small(kept: &velt_sema::KeptCheck, files: &velt_common::SourceMap) -> bool {
+    const SMALL: usize = 100_000;
+    let own = files.files().filter(|(id, _)| !kept.std_files.contains(id));
+    own.map(|(_, f)| f.text().len()).sum::<usize>() < SMALL
 }
 
 /// A copy of a build's source files, under the same ids (`compile_for_jit_warm`'s `cold_files`).
@@ -428,10 +438,7 @@ fn reparsed(
         room.add(&mut sm, &f.path, now);
     }
     sess.sm = sm;
-    sess.std_files = (files.iter())
-        .filter(|(_, std)| *std)
-        .map(|(f, _)| *f)
-        .collect();
+    sess.std_files.clone_from(&kept.std_files);
     let located = match edited(sess) {
         Ok(found) => found,
         Err(why) => return Fast::Refused(why),

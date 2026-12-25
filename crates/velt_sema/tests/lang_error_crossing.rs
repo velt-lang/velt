@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::programs::{err_src, ok_src};
+use common::programs::ok_src;
 
 /// A job for another thread that awaits a promise of whatever a call through `any` throws.
 const PROGRAM: &str = r#"
@@ -74,10 +74,13 @@ fn an_object_a_generic_callback_gets_is_no_thrown_error() {
         "const all: Error[] = [new Stop(undoer(t))]; each(all[0], thrower);",
         "const e: (v: Error, f: (v: Error) => void) => void = each; e(new Stop(undoer(t)), thrower);",
     ] {
-        let errors = err_src(&format!("{}{STOP}\n", program(thrown)));
+        // The promise rejects with an `any` here, so the run time looks at what crosses
+        // (`Program::closure_changes`).
+        let p = ok_src(&format!("{}{STOP}\n", program(thrown)));
+        let mut all = p.closure_changes.values();
         assert!(
-            errors.contains("must stay on the task"),
-            "{thrown}: {errors}"
+            all.any(|(alone, changes)| *alone && changes.iter().any(|(name, _)| name == "t")),
+            "{thrown}"
         );
     }
 }

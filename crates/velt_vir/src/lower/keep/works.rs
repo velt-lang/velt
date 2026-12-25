@@ -5,6 +5,7 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::unsay::Unsay;
 use crate::lower::frozen::KnownFn;
+use crate::lower::glue::closure_left::Watched;
 use crate::lower::module_state::Access;
 use crate::lower::record::{Said, Say};
 use crate::lower::{Glue, ThunkKind, Work};
@@ -47,6 +48,7 @@ works! {
     EnvClone { 0 a: DefId, 1 b: Vec<TyId> }
     EnvTrace { 0 a: DefId, 1 b: Vec<TyId> }
     EnvTransfer { 0 a: DefId, 1 b: Vec<TyId> }
+    EnvLeft { 0 a: DefId, 1 b: Vec<TyId>, 2 c: Watched }
     FnRoot {}
     FnSame {}
     Oob { 0 a: bool }
@@ -133,6 +135,7 @@ macro_rules! named {
 }
 
 named! {
+    Watched { Env; Cell Object }
     Access { State Process Block Ready Touch With WithEnd }
     Glue {
         Drop Clone Share SharePoll Format Eq Same SameValue KeySame Hash BitsEq BitsHash

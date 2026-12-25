@@ -4,6 +4,8 @@
 //! returns new values); a part of a new value is reached when its type can hold the captured
 //! value.
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
@@ -556,6 +558,15 @@ pub(super) fn constructor(cx: &Ctx, d: DefId) -> Option<DefId> {
 /// Can a value of type `part` (a part of a new value) be, or hold, a value of type `root` or
 /// something it holds? A type parameter or an `any` may hold anything.
 pub(super) fn can_hold(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> bool {
+    if let Some(&b) = memo.can_hold.get(&(part, root)) {
+        return b;
+    }
+    let b = holds_part(cx, part, root, memo);
+    memo.can_hold.insert((part, root), b);
+    b
+}
+
+fn holds_part(cx: &mut Ctx, part: TyId, root: TyId, memo: &mut Memo) -> bool {
     let from_part = held_types(cx, part, memo);
     if !memo.exact && from_part.iter().any(|&t| open(cx, t)) {
         return true;
@@ -591,7 +602,7 @@ pub(super) fn open(cx: &Ctx, t: TyId) -> bool {
 
 /// The types a value of type `t` may be or hold, through fields (also of subclasses), elements,
 /// entries, union members and interface implementations (memoized).
-pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> FxHashSet<TyId> {
+pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> Rc<FxHashSet<TyId>> {
     if let Some(s) = memo.holds.get(&t) {
         return s.clone();
     }
@@ -614,6 +625,7 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> FxHashSet<Ty
             k => work.extend(crate::types::contents(&k)),
         }
     }
+    let seen = Rc::new(seen);
     memo.holds.insert(t, seen.clone());
     seen
 }

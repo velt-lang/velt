@@ -11,6 +11,8 @@ known only once every body was checked (velt_sema `rounds.rs`), so the check run
 - `core/services.velt`: services held as `any`, called with and without a `catch`;
 - `core/theme.velt`: themes, some of them frozen;
 - `core/jobs.velt`: closures that run on worker threads;
+- `core/parts.velt`: classes that never go behind a `Proxy`, taken by the methods of one that code
+  casts an `unknown` to. Counted as if they might, each brings some 50 functions more;
 - `data/layer<L>.velt`: layers of a data client. Each keeps the one below as an `async` function in
   a field and throws an error of its own for one of its: what a layer rejects with is known a round
   after the one below it. This is the depth of the program: the rounds grow with it;
@@ -26,6 +28,7 @@ import os
 import sys
 
 LAYERS = 10
+PARTS = 10
 
 REACTIVE = """\
 // Objects behind a `Proxy`, signals and effects, as the frameworks of the web have them.
@@ -312,6 +315,42 @@ export function open0(): Layer0 {
 }
 """
 
+PART = """\
+class Part@I@ {
+  size = @I@;
+  next: Part@I@ | null = null;
+
+  total(): number {
+    return this.size + (this.next?.total() ?? 0);
+  }
+}
+
+"""
+
+PUT = """\
+
+  put@I@(p: Part@I@): void {
+    if (p.size < 0) {
+      throw new Error("size @I@");
+    }
+    this.sum += p.total();
+  }
+"""
+
+
+def parts():
+    """`core/parts.velt`."""
+    def each(text):
+        return "".join(text.replace("@I@", str(i)) for i in range(PARTS))
+    return ("// Parts of a board, which nothing puts behind a `Proxy`.\n\n" + each(PART)
+            + "class Board {\n  sum = 0;\n" + each(PUT) + "}\n\n"
+            + "function board(v: unknown): Board {\n  return v as Board;\n}\n\n"
+            + "export function placed(): number {\n  const b = board(new Board());\n"
+            + each("  const p@I@ = new Part@I@();\n  p@I@.next = new Part@I@();\n"
+                   "  b.put@I@(p@I@);\n")
+            + "  return b.sum;\n}\n")
+
+
 LAYER = """\
 import { Layer@P@, LayerError@P@, open@P@ } from "./layer@P@";
 
@@ -563,6 +602,7 @@ def main():
     write("core/services.velt", SERVICES.replace("@DECOR@", "" if settled else DECOR))
     write("core/theme.velt", THEME)
     write("core/jobs.velt", JOBS)
+    write("core/parts.velt", parts())
     write("data/layer0.velt", LAYER0)
     for i in range(1, layers):
         write(f"data/layer{i}.velt", LAYER.replace("@L@", str(i)).replace("@P@", str(i - 1)))
@@ -572,6 +612,7 @@ def main():
     src = [f'import {{ demo{k} }} from "./ui/c{k}";\n' for k in range(n)]
     src.append(f'import {{ open{top} }} from "./data/layer{top}";\n')
     src.append('import { chart, runJob } from "./core/jobs";\n')
+    src.append('import { placed } from "./core/parts";\n')
     if not settled:
         src.append('import { decorations } from "./core/services";\n')
     start = "0" if settled else "decorations.map((d) => d()).join().length"
@@ -589,7 +630,7 @@ def main():
     failed = (e as Error).message;
   }}
   sum += await runJob(chart(log.map((text) => text.length)));
-  sum += await runJob(chart([]));
+  sum += await runJob(chart([])) + placed();
   console.log(sum, log.length, first, data.hits, failed.length);
 }}
 

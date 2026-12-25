@@ -90,3 +90,73 @@ fn the_report_sets_every_measured_row_against_its_target_and_no_target_fails_the
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The nightly's check against the budgets, of the user interface: the instructions, the rounds
+/// and the memory each have a row, and the failure says which rose.
+#[test]
+fn a_rise_over_the_budgets_says_which_of_them_rose() {
+    let Some(python) = python() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("xtask-yardstick-ui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let budgets = dir.join("budgets.tsv");
+    let budget = "budget\tui-check\t2\tinstr:all\t100000\nbudget\tui-check\t2\trounds\t6\n\
+                  budget\tui-check\t2\tpeak_mb\t400\n";
+    let saved = dir.join("ui-2").join("ui-check");
+    std::fs::create_dir_all(&saved).unwrap();
+    std::fs::write(&budgets, budget).unwrap();
+    let cases = [
+        ((102_000u64, 6, 430), None),
+        (
+            (104_000, 6, 400),
+            Some("instructions per line rose to 104000, budget 100000 (+3%)"),
+        ),
+        (
+            (100_000, 7, 400),
+            Some(
+                "rounds of the check (`VELT_SEMA_TIMINGS=1` names each) rose to 7, budget 6 (+0%)",
+            ),
+        ),
+        (
+            (100_000, 6, 450),
+            Some("peak memory (MB) rose to 450, budget 400 (+10%)"),
+        ),
+    ];
+    for ((instr, rounds, peak), want) in cases {
+        let (lines, all) = (300, instr * 300);
+        std::fs::write(
+            saved.join("result.json"),
+            format!(
+                r#"{{"mode": "ui-check", "size": 2, "lines": {lines}, "stages": {{"sema": {all}}},
+                    "instructions": {all}, "rounds": {rounds}, "peak_mb": {peak}}}"#
+            ),
+        )
+        .unwrap();
+        let out = Command::new(python)
+            .arg("-I")
+            .arg(script())
+            .args([
+                "--reuse",
+                "--check",
+                "--modes",
+                "ui-check",
+                "--ui-sizes",
+                "2",
+                "--velt",
+            ])
+            .arg(dir.join("no-velt"))
+            .arg("--out")
+            .arg(&dir)
+            .arg("--budgets")
+            .arg(&budgets)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.success(), want.is_none(), "{said}");
+        let line = said.lines().find(|l| l.starts_with("yardstick: "));
+        let want = want.map(|w| format!("yardstick: ui-check 2: {w}"));
+        assert_eq!(line, want.as_deref(), "{said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

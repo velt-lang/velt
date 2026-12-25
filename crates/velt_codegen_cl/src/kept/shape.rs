@@ -51,8 +51,9 @@ fn hash_ty(program: &Program, ty: Ty, h: &mut FxHasher) {
 
 impl Code {
     /// Whether this can be `func` in `program`: called the same way, and compiled for the CPU
-    /// `func` is for. A reader asks before it leaves out the function's VIR, and compares
-    /// [`Code::callees`] with the program's functions.
+    /// `func` is for. A reader asks before it leaves out the function's VIR; it also compares
+    /// [`Code::callees`] with the program's functions, and looks that the program describes every
+    /// type its variables name (`CodeLines::types`).
     pub fn fits(&self, program: &Program, func: &Function) -> Result<(), String> {
         if self.shape != call_shape(program, func) {
             return Err("compiled with another signature".into());

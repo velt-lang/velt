@@ -181,6 +181,7 @@ questions! {
         union_shapes: Vec<TyId> => DefId,
         fn_shapes: Span => FnShape,
         type_ops: TyId => TyId,
+        closure_changes: DefId => (bool, Vec<(String, Span)>),
         type_names: TyId => String,
         generated: (DefId, Vec<TyId>) => DefId,
         decorators: DecoratorTarget => Vec<Decorator>,
