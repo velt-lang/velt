@@ -1,0 +1,11 @@
+object 0 true [ 'list 0' ] true
+object 1 true [ 'list 1' ] true
+[ 'object 0', 'other 0', 'object 1', 'other 1' ] [
+  [ 'key 0', [ 'list 0' ] ],
+  [ 'more 0', [ 'list 0' ] ],
+  [ 'key 1', [ 'list 1' ] ],
+  [ 'more 1', [ 'list 1' ] ]
+]
+name 0 name 0 name 0: said 2
+name 1 name 1 name 1: said 2
+name 2 name 2 name 2: said 2

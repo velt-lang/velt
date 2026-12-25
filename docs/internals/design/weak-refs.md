@@ -231,7 +231,9 @@ point): the key types of `WeakMap`s and `WeakSet`s and the target types of `Weak
 (an object type used as one is counted for its identity), and they, the counted types a weak
 map's value refers to, and everything the trace glue reaches from those through fields, elements
 and payloads stored inline are weak-capable. Classes are weak-capable per hierarchy (the root
-class), since a release through a base class type releases a subclass object. A program that
+class), since a release through a base class type releases a subclass object. What a `WeakRef` or a `weak`
+reference refers to is weak-capable alone: nothing is followed from it, and the cycle collector tracks
+it ([cycles.md](cycles.md) "Weak references"). A program that
 never names a weak collection has none, and its VIR is unchanged
 (`crates/veltc/tests/bench_programs.rs` checks every benchmark for it).
 

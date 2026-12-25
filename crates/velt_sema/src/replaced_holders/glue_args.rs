@@ -13,6 +13,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PrintErr
         | I::ToString
         | I::ErrorText
+        | I::Uncaught
         | I::Inspect
         | I::TemplateToString
         | I::ConcatToString
@@ -123,6 +124,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArrayPop
         | I::ArraySwap
         | I::ArrayRemove
+        | I::ArrayTake
         | I::ArrayTruncate
         | I::ArrayClearPair
         | I::ArrayMove

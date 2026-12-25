@@ -18,6 +18,7 @@ import {
   unsupported,
   writeJsonAny,
 } from "velt/encoding/json/any";
+import { mayToJSON } from "velt/encoding/json/own_hook";
 import { JsonReads } from "velt/encoding/json/reads";
 import { jsonViewDeep } from "velt/encoding/json/deep";
 import { RuntimeType } from "velt/reflect/runtime_type";
@@ -81,7 +82,7 @@ function writeRaw(
     endVisit();
     return walked;
   }
-  const hooked = kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v);
+  const hooked = mayToJSON(t) && !holdsJsonValue(v);
   if (hooked && t.name == "Date") {
     // Its text: its `toJSON` is std's, with nothing the program sees run early.
     writeJsonAny(w, v, key);

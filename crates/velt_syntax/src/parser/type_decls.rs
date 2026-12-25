@@ -109,6 +109,7 @@ impl<'a> Parser<'a> {
         };
         let class = is_class.then(|| instance_type(&decl));
         let outer = std::mem::replace(&mut self.class_type, class);
+        let no_super = std::mem::take(&mut self.no_super);
         let members = self.parse_members(|p| {
             let member = p.parse_member()?;
             if !is_class {
@@ -136,7 +137,9 @@ impl<'a> Parser<'a> {
             Ok(())
         });
         self.class_type = outer;
+        self.no_super = no_super;
         members?;
+        self.type_setters(&mut decl.methods, &decl.fields, &decl.name.name);
         Ok(decl)
     }
 
@@ -376,6 +379,7 @@ impl<'a> Parser<'a> {
             p.error("`extend` blocks can only add methods", span);
             Ok(())
         })?;
+        self.type_setters(&mut methods, &[], "");
         Ok(ExtendDecl {
             generics,
             target,
