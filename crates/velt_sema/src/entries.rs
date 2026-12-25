@@ -1,7 +1,9 @@
 //! The functions of std's prebuilt object beside its hooks (velt_common `std_hooks/prebuilt.rs`
 //! "Entries", #5249): which functions can be entries, in the object's world and in a program.
 
-use velt_common::std_hooks::prebuilt::entry_module;
+use std::sync::LazyLock;
+
+use velt_common::std_hooks::prebuilt::{calls_out, entry_module};
 
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
@@ -19,8 +21,10 @@ fn program_s_own(name: &str) -> bool {
         velt_common::std_hook!(heap_exit),
         velt_common::std_hook!(process_exit),
     ];
-    BY_SYMBOL.contains(&name)
-        || velt_common::std_hooks::prebuilt::calls_out().any(|h| h.qualified() == name)
+    /// Asked of every function an entry could be, so the table of hooks is read once.
+    static CALLED: LazyLock<Vec<String>> =
+        LazyLock::new(|| calls_out().map(|h| h.qualified()).collect());
+    BY_SYMBOL.contains(&name) || CALLED.iter().any(|h| h == name)
 }
 
 /// Does a value of type `t` cross as a parameter or a result of a prebuilt hook does?
