@@ -406,8 +406,10 @@ impl FnLower<'_, '_> {
         let gty = self.sub(g.ty);
         let te = self.cx.gen_value_args(gty);
         // With an error type of its own for each function, std's `return()` has none.
-        let nowhere =
-            self.cx.hir.types().one_error.is_none() && self.throws.is_none() && !self.in_try();
+        let caught = |s: &crate::lower::Scope| matches!(s.kind, ScopeKind::Try { .. });
+        let nowhere = self.cx.hir.types().one_error.is_none()
+            && self.throws.is_none()
+            && !self.scopes.iter().any(caught);
         if nowhere {
             self.push_scope(ScopeKind::Uncaught);
         }
