@@ -144,6 +144,11 @@ impl FnCx<'_, '_> {
     /// the spread gives the keys.
     pub(super) fn plan_sources(&mut self, fields: &[(String, hir::Expr, Src)]) -> Vec<PlanItem> {
         let mut out: Vec<PlanItem> = vec![];
+        if let Some(base) = self.fieldless_source.take() {
+            if let TyKind::Adt(d, _) = *self.cx.ty.kind(base.ty) {
+                out.push(PlanItem::Source(d, self.source_at(&base), vec![]));
+            }
+        }
         for (n, h, _) in fields {
             let Some((d, j, at)) = self.source_field(h) else {
                 out.push(PlanItem::Key(n.clone()));

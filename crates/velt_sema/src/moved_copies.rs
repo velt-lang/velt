@@ -13,6 +13,10 @@
 //! A copy the conversion makes of a part of the object (`{ h: { a } }` as `{ h: { a?, … } }`)
 //! is the one object too when the variable's literal made that part new (`h: { a: 1 }`, not
 //! `h: x`, which something else may hold).
+//!
+//! A variable that holds a copy a conversion made (`const m: M = src; const s: Style = m`) holds
+//! `src`'s object, as the program sees it: converting it moves that object only where the first
+//! conversion moved it (#6526).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -24,11 +28,13 @@ use crate::visit::{self, VisitMut};
 
 /// The conversions among `spans` (each a copying conversion's span) that move a local holding a
 /// fresh value (module docs), by span and converted-to type: the outermost copy, and the copies
-/// it makes of parts the local's literal made new.
+/// it makes of parts the local's literal made new. `held`: every copy whose source something else
+/// may hold, by the same.
 pub(crate) fn moved_sources(
     cx: &mut Ctx,
     spans: &[Span],
     records: &[Span],
+    held: &FxHashSet<(Span, TyId)>,
 ) -> FxHashSet<(Span, TyId)> {
     let wanted: FxHashSet<Span> = spans.iter().copied().collect();
     let records: FxHashSet<Span> = records.iter().copied().collect();
@@ -74,19 +80,30 @@ pub(crate) fn moved_sources(
     }
     let cx = &*cx;
     let mut moved = FxHashSet::default();
-    for f in found {
-        let fresh =
-            !captured(cx, f.local, &f.closures) && crate::fresh_returns::fresh_value(cx, &f.init);
-        if kept.contains(&f.span) || !fresh {
-            continue;
-        }
-        moved.insert((f.span, f.to));
-        // A part of the moved object the literal made new is the copy's alone too.
-        for (ty, path) in &f.parts {
-            let part = literal_part(&f.init, path);
-            if part.is_some_and(|p| crate::fresh_returns::fresh_value(cx, p)) {
-                moved.insert((f.span, *ty));
+    // What a local holds may be a copy too (`const m: M = src; const s: Style = m`): the program
+    // sees one object there, `src`'s, so it is new only where that copy moves its source as well.
+    let new = |e: &Expr, moved: &FxHashSet<(Span, TyId)>| {
+        let old = copy_in(e, &records).map(|c| (c.span, c.ty));
+        old.is_none_or(|c| !held.contains(&c) || moved.contains(&c) || copies_new(cx, e))
+            && crate::fresh_returns::fresh_value(cx, e)
+    };
+    found.retain(|f| !kept.contains(&f.span) && !captured(cx, f.local, &f.closures));
+    loop {
+        let before = moved.len();
+        for f in &found {
+            if !new(&f.init, &moved) {
+                continue;
             }
+            moved.insert((f.span, f.to));
+            // A part of the moved object the literal made new is the copy's alone too.
+            for (ty, path) in &f.parts {
+                if literal_part(&f.init, path).is_some_and(|p| new(p, &moved)) {
+                    moved.insert((f.span, *ty));
+                }
+            }
+        }
+        if moved.len() == before {
+            break;
         }
     }
     moved
@@ -129,6 +146,35 @@ fn is_copy(e: &Expr, records: &FxHashSet<Span>) -> bool {
         E::Block(_) => records.contains(&e.span),
         _ => false,
     }
+}
+
+/// The conversion's copy ([`is_copy`]) the value of `e` is, if it is one.
+fn copy_in<'e>(e: &'e Expr, records: &FxHashSet<Span>) -> Option<&'e Expr> {
+    match &e.kind {
+        _ if is_copy(e, records) => Some(e),
+        E::Block(b) => copy_in(b.value.as_deref()?, records),
+        _ => None,
+    }
+}
+
+/// Is the conversion `e` the copy of a value nothing else holds, a call's new result: a block that
+/// holds it in a temporary first?
+fn copies_new(cx: &Ctx, e: &Expr) -> bool {
+    let E::Block(b) = &e.kind else {
+        return false;
+    };
+    let [Stmt {
+        kind: S::Let {
+            init: Some(init), ..
+        },
+        ..
+    }, rest @ ..] = &b.stmts[..]
+    else {
+        return false;
+    };
+    // (A second temporary holds a part of the first one.)
+    rest.iter().all(|s| matches!(s.kind, S::Let { .. }))
+        && crate::fresh_returns::fresh_value(cx, unshared(init))
 }
 
 /// Does a closure among `closures` capture local `l`?

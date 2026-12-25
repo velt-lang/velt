@@ -250,8 +250,7 @@ freezable type is never in a lock set, so bits 61 and 62's read-mode meanings (`
 
 **Count word.** A counted object's count word holds, from the top: bit 63 `RC_WEAK` and bit 62
 `RC_GATED` (weak references, below; bit 62 and bit 61 are `LOCAL` and `STORED` of a lock-set
-type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (reserved: no
-object carries it since the cycle collector tracks objects in sets, below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
+type's read mode instead), bit 60 `RC_FROZEN` (above), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
 (`1 << 40`, velt_vir `undefined_array.rs` `IMMORTAL`) marks a block that is never freed (static
 data, the `undefined` box, the box a string literal held as `any` shares, velt_vir `str_box.rs`):
 the cold release paths in std never write such a word (it may be read-only), and the cycle
@@ -261,14 +260,14 @@ collector never decrements, frees or enters such a block. A static block with a 
 **Cycle collector** (#3119; [cycles.md](../design/cycles.md) "Tracked sets"; std
 `std/lang/hooks/cycles*.velt`). An object of a tracked cycle-capable class (velt_vir
 `boxing/cycles.rs` `tracked_class`) has the header of any counted object, one count word, and no
-marks in it: bits 0 to 34 are its count, bits 35 to 63 the number of its slot in its owner's
+marks in it: bits 0 to 33 are its count, bits 34 to 61 the number of its slot in its owner's
 tracked set, 0 in none. So a uniqueness test of such an object leaves the upper bits out, and a
 retain adds 1 as elsewhere. Allocation writes the count 1 and zeroes the payload (a collection may
 reach the object through a field before its constructor has written the others). At its release a
 count of 1 is the last reference; any other is decremented, and an object with no slot then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
 that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
 called before the allocation of each `new` of a tracked class in the program's own code (never
-std's). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
+std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
 is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
 starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
 inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
@@ -281,10 +280,13 @@ While a collection in steps is under way (cycles.md "A collection in steps"), th
 the search, and slots move only in its first pass; compiled code reads neither.
 The collector finds a child's descriptor by its trace glue in the program's table
 (`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
-program's word for `T`). A descriptor is five
+program's word for `T`). A descriptor is six
 words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
 glue (the last three take the object as one 64-bit word), and 1 where an object may hold
-references its trace glue does not report (a function's captures, an `any`), else 0. Not tracked,
+references its trace glue does not report (a function's captures, an `any`), else 0, and the glue that clears the weak references to the
+object (`weakGone`; 0: the class is no target of any). An object of a class that `WeakRef`s and `weak`
+references alone refer to may have `RC_WEAK` set above its slot's number: its last release calls
+`weakGone` before the drop, and a uniqueness test takes in that bit. Not tracked,
 so a cycle through only such blocks stays allocated: cycles.md "What stays allocated".
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
@@ -339,7 +341,8 @@ the object's thread-local values (`velt_tls_data_<id>`). Design:
   held. Bit 62 (`RC_GATED`) is set besides once its record has a release gate (a weak map key, or
   an object on an entry's path back to its key): a release of an object without one needs the
   core only when it frees the object. The count proper is bits 0..58 (std's `RC_COUNT`); bit 60
-  is a frozen object's `RC_FROZEN` and bit 59 a possible root's `RC_BUFFERED` (above), which the core keeps when it clears its own bits. Retain is unchanged
+  is a frozen object's `RC_FROZEN`. The core keeps every bit but its own two (a tracked object's
+  slot number is among them, "Cycle collector" above). Retain is unchanged
   (`count += 1`).
 - **Release** of a *weak-capable* type (decided program-wide: weak keys, `WeakRef` targets, `weak`
   targets and every type reachable from a weak map's key and value types): `c = count; if (int64_t)c
@@ -410,6 +413,7 @@ the object's thread-local values (`velt_tls_data_<id>`). Design:
 | `weakRefDrop` | `(r: u32)` | |
 | `weakSlot` | `(obj: usize) -> usize` | the slot of a `weak T` reference to `obj`, a block `[count: usize][target: usize]` shared by every weak reference to it, with its count raised by one (the caller's); does not count `obj`; the slot's target reads 0 once `obj` was freed; 0 (`null`) gives 0, without the lock |
 | `weakSlotDrop` | `(slot: usize)` | gives up a reference to `slot`; 0 is none; takes no lock |
+| `weakGone` | `(obj: usize)` | an object of a class the cycle collector tracks is about to be freed: it leaves every `WeakRef` and `weak` slot, and loses `RC_WEAK` |
 | `weakRelease` | `(obj: usize) -> bool` | cold release of an object with `RC_WEAK` set, given the caller's reference: true = it was the last one (the object has left every map and `WeakRef`; the caller drops and frees it), false = the count was decremented (and an ephemeron cycle the object belonged to may have been freed; the release sequence makes a decrement of an object without `RC_GATED` itself); panics (ICE) when the object has no record |
 
 ## Symbols
@@ -1376,6 +1380,8 @@ made part by part, in the order the literal adds the keys: `extraSpread()`, then
 source that has kept keys. A kept key that the new type declares and no later part gives a value
 (`extraClaims(e, key)`, asked once the object is made) gives the field its value, `extraClaim(e,
 key)`, converted as `v as X` converts an `any`: a catchable `TypeError` where it doesn't fit.
+A view that is spread has no such field: the object made of its entries (`Glue::SpreadCopy`) gets
+one, `extraEntries(list, from, own)`, where they have keys its type lacks.
 Where no value of the literal runs code of the program (`SpreadLit::quiet`), the object is made as one
 without kept keys, and the sources' hidden fields are looked at last, or-ed in one test: an object
 that gets none costs that test. In a literal whose optional fields are set after it
