@@ -55,6 +55,33 @@ pub fn call_chain(n: usize) -> String {
     )
 }
 
+/// [`call_chain`], whose `with` callback reads a member of an `any`: whether it may reach a
+/// function's properties is asked of the code it runs.
+fn call_chain_beside_any_member(n: usize) -> String {
+    call_chain(n).replace(
+        "  const m = new Mutex<number>(0);\n",
+        "  const d: any = f0; d.k = 1;\n  const a = new Mutex<Held>(new Held());\n  \
+         a.with((h) => { h.n += h.f.k; });\n  const m = new Mutex<number>(0);\n",
+    ) + "class Held { n: number = 0; f: any = { k: 1 }; }\n"
+}
+
+/// Code no `with` callback runs costs that check nothing: which of them may reach a function's
+/// properties was asked over the reach graph of every body.
+#[test]
+fn locked_access_follows_what_the_callbacks_run() {
+    let _serial = super::serial();
+    let work = |n| {
+        let loaded = super::load_src(&call_chain_beside_any_member(n));
+        super::counted_work(&loaded, &|| [velt_sema::locked_access_work()])[0]
+    };
+    let (few, many) = (work(10), work(400));
+    assert!(few > 0, "the program asks what its callbacks run");
+    assert_eq!(
+        few, many,
+        "the functions beside the callbacks were followed"
+    );
+}
+
 /// The work of the check that module state is not reached from a `with` callback
 /// (`locked_access_work`: the reach graph's edges and its walks' steps) per generator function
 /// must not grow with their number (#4046): every body resuming a generator had an edge to every
