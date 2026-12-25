@@ -37,9 +37,9 @@ const WEBSOCKET_IDLE_MS: number = 120000;
  * handler that throws, or returns without sending, gets a 500 or an empty 200.
  */
 @variant("serveHttpPlain", { arg: 0, lacks: "tls" })
-export async function serveHttp<E>(
+export async function serveHttp(
   opts: HttpServeOptions,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
 ): Promise<HttpServer> {
   const addr = addressOf(opts);
   const tls = opts.tls;
@@ -55,9 +55,9 @@ export async function serveHttp<E>(
  * `serveHttp` with options written without `tls` (`@variant` makes such a call this one): a
  * program that serves only so neither loads nor builds the TLS server (velt/net's `listenTls`).
  */
-export async function serveHttpPlain<E>(
+export async function serveHttpPlain(
   opts: HttpServeOptions,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
 ): Promise<HttpServer> {
   return await servePlain(opts, handler, addressOf(opts));
 }
@@ -66,9 +66,9 @@ export async function serveHttpPlain<E>(
  * A plain server on `addr`: with a listener per worker where `ownListeners()`, the others bound
  * once the first connection came (`acceptEach`).
  */
-async function servePlain<E>(
+async function servePlain(
   opts: HttpServeOptions,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   addr: string,
 ): Promise<HttpServer> {
   if (!ownListeners()) {
@@ -108,9 +108,9 @@ function addressOf(opts: HttpServeOptions): string {
 // `serveHttp` on `listener`, bound for it (`secure`: with TLS), and with `later` (not "") on the
 // listeners of the other workers, bound at `later` (its port shared: `ownListeners`) once the
 // first connection came.
-async function serveOn<E>(
+async function serveOn(
   opts: HttpServeOptions,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
   listener: TcpListener,
   secure: bool,
   later: string,

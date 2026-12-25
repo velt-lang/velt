@@ -40,9 +40,9 @@ import { closeFailedSocket } from "./websocket/failed";
  * body stays readable until the response was written, so `new Response(req.body)` echoes it.
  */
 @variant("servePlain", { arg: 0, lacks: "tls" })
-export async function serve<E, F>(
+export async function serve(
   opts: HttpServeOptions,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ): Promise<HttpServer, IoError> {
   const secure = opts.tls != null;
   return await serveHttp(opts, async (hreq: HttpRequest, out: HttpResponse): Promise<void> => {
@@ -54,9 +54,9 @@ export async function serve<E, F>(
  * `serve` with options written without `tls` (`@variant` makes such a call this one): a program
  * that serves only so neither loads nor builds the TLS server.
  */
-async function servePlain<E, F>(
+async function servePlain(
   opts: HttpServeOptions,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ): Promise<HttpServer, IoError> {
   return await serveHttpPlain(opts, async (hreq: HttpRequest, out: HttpResponse): Promise<void> => {
     await serveOne(hreq, out, false, handler);
@@ -64,11 +64,11 @@ async function servePlain<E, F>(
 }
 
 /** Serves one request with the web-standard `handler` (`secure`: received over TLS). */
-async function serveOne<E, F>(
+async function serveOne(
   hreq: HttpRequest,
   out: HttpResponse,
   secure: bool,
-  handler: (req: Request, info: ServeInfo) => Response | Promise<Response, E> throws F,
+  handler: (req: Request, info: ServeInfo) => Response | Promise<Response>,
 ) {
   const received = new Received(hreq, out, secure);
   let res: Response | null = null;

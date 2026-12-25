@@ -1,5 +1,6 @@
 // velt/test (internal): `Rejects`, the matchers of `expect(p).rejects`.
 
+import { thrownInside } from "velt/lang/hooks/thrown";
 import { Pattern } from "velt/text/regex/pattern";
 import { Expect } from "velt/test/expect";
 import { errorMessage, thrownWhy } from "velt/test/matchers";
@@ -21,12 +22,12 @@ export class Rejects<V> {
   }
 
   /** The matchers for the error, once the promise rejects (for matchers added with `extend`). */
-  async settled(): Promise<Expect, unknown> {
+  async settled(): Promise<Expect<any>, unknown> {
     let value: V;
     try {
       value = await this.promise;
     } catch (e) {
-      return new Expect(e, this.negated);
+      return new Expect<any>(thrownInside(e), this.negated);
     }
     throw new AssertionError(`promise resolved "${errorText(value)}" instead of rejecting`);
   }
@@ -56,11 +57,11 @@ export class Rejects<V> {
     }
   }
 
-  async toBe(expected: E): Promise<void, unknown> {
+  async toBe(expected: any): Promise<void, unknown> {
     (await this.settled()).toBe(expected);
   }
 
-  async toEqual(expected: E): Promise<void, unknown> {
+  async toEqual(expected: any): Promise<void, unknown> {
     (await this.settled()).toEqual(expected);
   }
 }
