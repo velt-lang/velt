@@ -38,13 +38,13 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let recv = &args[0];
         let v = match super::moved_args::is_moved(recv) {
-            true => self.receiver(recv, false),
+            true => self.receiver(recv),
             false => {
                 let reach = self.dispatched_recv_reach(args);
                 self.stable_borrow_in(recv, &args[1..], true, reach)
             }
         };
-        let v = self.hold_receiver(v, args, false);
+        let v = self.hold_receiver(v, args);
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
         // One that keeps or gives back its object (`return this`) takes it owned.
         let this = self.sub(recv.ty);
