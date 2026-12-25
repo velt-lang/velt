@@ -141,6 +141,10 @@ impl FnLower<'_, '_> {
                 self.own_place(e.clone(), elem);
             }
             self.lend_element(binding);
+            if !is_view {
+                let place = (held == ArrayHeld::Frame).then_some(iter);
+                self.refers_to_element(binding, place);
+            }
             self.bind_declared((binding, how, share_elems), stores, &e, elem, false);
         }
         // Given to the object its conversion makes, when that is its only use (loop_element.rs).

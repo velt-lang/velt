@@ -1,3 +1,4 @@
+// check: no leaks
 // `for (const k in o)` over operands that the body reassigns or rebinds (an element, `this.s`,
 // a property of an `any`, a call, an `any` reassigned to a typed proxy, `n!`, an `await` and a
 // `yield` in the body): the loop keeps the object it began with, as in Node.
@@ -92,4 +93,3 @@ function run(): void {
 }
 
 run();
-// check: no leaks

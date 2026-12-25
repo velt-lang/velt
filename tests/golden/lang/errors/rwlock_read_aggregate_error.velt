@@ -1,0 +1,16 @@
+// An `AggregateError` made in the `read` callback can hold a part of the lock's value.
+class Store {
+  xs: number[] = [1];
+}
+
+async function main() {
+  const lk = new RwLock(new Store());
+  const errs: Error[] = [];
+  lk.read((s) => {
+    const e = new AggregateError([s.xs], "held");
+    errs.push(e);
+  });
+  console.log(errs.length, await Promise.any([Promise.resolve(1)]));
+}
+
+main();

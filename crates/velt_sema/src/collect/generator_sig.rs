@@ -3,6 +3,7 @@
 //! `Generator<T, E>` class provides — `Generator<T, E>`, `Iterator<T, E>` or `Iterable<T, E>` —
 //! or for an async generator (`async function*`, `async *name()`) those of `AsyncGenerator<T,
 //! E>`: `AsyncGenerator<T, E>`, `AsyncIterator<T, E>` or `AsyncIterable<T, E>`.
+//! Without a declared one it is inferred from the body (`body/yield_infer.rs`).
 //! Like an async function's `Promise<T, E>`, a written `E` is the same as `throws E`: it moves
 //! into the declared `throws`, and the signature keeps the result with `E = never`; a call's
 //! result carries the generator's final error type (`body/generators.rs`). Parameters are owned
@@ -30,6 +31,11 @@ pub(super) fn generator_sig(
         FnKind::Ctor => cx.err("a constructor cannot be a generator", sig.name.span),
         FnKind::Extern => {}
         _ => owned_async_params(cx, ps),
+    }
+    // Without one written, its body's `yield`s give it (`body::yield_infer`); a constructor and
+    // the like have none.
+    if sig.ret.is_none() && ret == cx.ty.error {
+        return (ret, throws);
     }
     let Some(args) = generator_args(cx, ret, sig.is_async) else {
         report_bad_result(cx, ret, sig);
@@ -107,7 +113,7 @@ fn report_bad_result(cx: &mut Ctx, ret: TyId, sig: &ast::FnSig) {
                 sig.name.span,
             )
             .with_note(format!(
-                "TypeScript allows this (it infers `{g}<T, void, unknown>`); Velt doesn't because the type of the values a generator yields is part of its signature, which is not inferred from its body; write `{g}<T>`, where `T` is the type of the values it yields"
+                "TypeScript allows this (it infers `{g}<T, void, unknown>`); Velt infers it of a function and of a class's method, but not of an interface's; write `{g}<T>`, where `T` is the type of the values it yields"
             )),
         );
         return;

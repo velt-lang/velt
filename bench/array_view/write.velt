@@ -1,0 +1,43 @@
+// Writes through views of arrays held as `any` (velt/lang/hooks/array_view): by index, `push`,
+// `pop`, a swap, `sort` and `fill`, over numbers and over strings.
+function numbers(v: number[]): number {
+  for (let i = 0; i < v.length; i++) {
+    v[i] = v[i] + 1;
+  }
+  for (let i = 1; i < v.length; i++) {
+    const t = v[i];
+    v[i] = v[i - 1];
+    v[i - 1] = t;
+  }
+  v.push(0);
+  v.push(3);
+  v.pop();
+  return v.length;
+}
+
+function texts(v: string[]): number {
+  for (let i = 0; i < v.length; i++) {
+    v[i] = v[v.length - 1 - i];
+  }
+  v.push("z");
+  v.pop();
+  return v.length;
+}
+
+const ns: (number | string)[] = [];
+const ts: (number | string)[] = [];
+for (let i = 0; i < 400; i++) {
+  ns.push(i % 7);
+  ts.push("t" + (i % 7));
+}
+const n: any = ns;
+const t: any = ts;
+let sum = 0;
+for (let r = 0; r < 200; r++) {
+  sum += numbers(n as number[]) + texts(t as string[]);
+  if (r % 50 === 0) {
+    (n as number[]).sort((a, b) => a - b);
+    (t as string[]).reverse();
+  }
+}
+console.log(sum, ns.length, ns[0], ts[0], ts.length);

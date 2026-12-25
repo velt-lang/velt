@@ -3,7 +3,7 @@
 
 import { ArrayMethod, proxyArrayMethod } from "velt/lang/proxy/array";
 import { inheritedMethod } from "velt/lang/proxy/inherited";
-import { anyTrySet, stdUsed } from "velt/lang/intrinsics";
+import { anyTrySet, share } from "velt/lang/intrinsics";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
 import { anyDeletePlain, keySpellsSymbol } from "velt/lang/hooks/any_object";
 import {
@@ -12,11 +12,9 @@ import {
   PROXY_DEFINES,
   PROXY_DELETE_PROPERTY,
   PROXY_GET,
-  PROXY_GET_GETTER,
   PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
   PROXY_HAS,
   PROXY_OWN_KEYS,
-  PROXY_READS_GETTER,
   PROXY_RECEIVE,
   PROXY_SET,
   RECORD_DESCRIPTOR,
@@ -30,65 +28,58 @@ import { PropertyDescriptor, proxyCompatible } from "velt/lang/proxy/descriptor"
 import {
   arrayElement,
   arrayHole,
-  classGetterValue,
   plainKey,
-  proxyGetterReceiverUnsupported,
   proxyIndex,
   proxyKey,
-  proxyReceiverUnsupported,
   reflectTarget,
 } from "velt/lang/proxy/keys";
+import { accessorOf, accessorOn, mayHaveAccessor } from "velt/lang/proxy/receiver";
 import { Proxy } from "velt/lang/proxy";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
 /** JavaScript's `Reflect`: the operations on objects as functions. */
 export class Reflect {
-  /** `target[key]`, with `receiver` (default: `target`) as the receiver a proxy target sees. */
+  /** `target[key]`, with `receiver` (default: `target`) as a getter's `this` and the receiver a proxy sees. */
   static get(target: any, key: any, receiver?: any): any {
-    if (receiver != null) {
-      if (target instanceof Proxy) {
-        return target[PROXY_GET](key, receiver);
-      }
-      if (receiver instanceof Proxy) {
-        // Only `brandGetterRead` (`[PROXY_GET_GETTER]`) marks such a read.
-        if (stdUsed("brandGetter") && receiver[PROXY_READS_GETTER](key)) {
-          // A brand's getter read (`Proxy[PROXY_GET_GETTER]`) forwarded with its receiver.
-          const value = Reflect.get(target, key);
-          if (classGetterValue(target, key, value)) {
-            // Node runs the getter with `this` = the receiver (the proxy): not supported yet.
-            proxyGetterReceiverUnsupported(key);
-          }
-          return value;
-        }
-      } else if (receiver !== target) {
-        proxyReceiverUnsupported("get");
-      }
-    }
-    // An array element named by its string (`"1"`), as a trap passes it on.
-    if (Array.isArray(target) && arrayElement(key) >= 0) {
-      const i = arrayElement(key);
-      return arrayHole(target, i) ? undefined : target[i];
-    }
-    if (typeof key === "string" && Array.isArray(target)) {
-      // `toJSON` (what `JSON.stringify` asks for): an array has none.
-      if (key === "toJSON") {
-        return undefined;
-      }
-      // A method that a call on a proxy runs through the proxy (`[PROXY_ARRAY_CALL]`).
-      if (proxyArrayMethod(key)) {
-        return new ArrayMethod(key);
-      }
-      // What `splice`, `map`, `filter` and `slice` read to make their result: Node's `Array`.
-      if (key === "constructor") {
-        return new ArrayMethod("Array");
-      }
-    }
-    if (typeof key === "symbol") {
+    // (Asked once, and one call for both: a second one would compile the traps' read once more.)
+    const symbol = typeof key === "symbol";
+    if (target instanceof Proxy && (receiver != null || symbol)) {
       const self: any = target;
-      if (target instanceof Proxy) {
-        return target[PROXY_GET](key, self);
+      return target[PROXY_GET](key, receiver != null ? receiver : self);
+    }
+    if (receiver != null) {
+      // A getter runs with `this` = the receiver; any other property is the target's.
+      if (mayHaveAccessor(target, key, false) && receiver !== target) {
+        const getter = accessorOf(target, key, false);
+        if (typeof getter === "function") {
+          // (Shared here: given away, it would be shared for every read.)
+          return getter(share(receiver));
+        }
       }
+    }
+    if (Array.isArray(target)) {
+      // An array element named by its string (`"1"`), as a trap passes it on.
+      const i = arrayElement(key);
+      if (i >= 0) {
+        return arrayHole(target, i) ? undefined : target[i];
+      }
+      if (typeof key === "string") {
+        // `toJSON` (what `JSON.stringify` asks for): an array has none.
+        if (key === "toJSON") {
+          return undefined;
+        }
+        // A method that a call on a proxy runs through the proxy (`[PROXY_ARRAY_CALL]`).
+        if (proxyArrayMethod(key)) {
+          return new ArrayMethod(key);
+        }
+        // What `splice`, `map`, `filter` and `slice` read to make their result: Node's `Array`.
+        if (key === "constructor") {
+          return new ArrayMethod("Array");
+        }
+      }
+    }
+    if (symbol) {
       if (target instanceof Record) {
         // A record's symbol table (std/lang/record/reflect.velt).
         return target[RECORD_SYM_GET](key);
@@ -110,6 +101,22 @@ export class Reflect {
       return target[PROXY_SET](key, value, receiver != null ? receiver : self);
     }
     if (receiver != null) {
+      if (mayHaveAccessor(target, key, true) && receiver !== target) {
+        const setter = accessorOf(target, share(key), true);
+        if (typeof setter === "function") {
+          setter(share(receiver), value);
+          return true;
+        }
+        if (setter === null) {
+          return anyTrySet<bool, any>(target, plainKey(share(key)), value);
+        }
+      }
+      // One with only a getter.
+      if (receiver !== target && accessorOn(target, share(key))) {
+        return false;
+      }
+    }
+    if (receiver != null) {
       if (receiver instanceof Proxy) {
         // JavaScript's OrdinarySet: the property is defined on a proxy receiver, whose traps
         // see that when it has them.
@@ -117,7 +124,11 @@ export class Reflect {
           return receiver[PROXY_RECEIVE](key, value);
         }
       } else if (receiver !== target) {
-        proxyReceiverUnsupported("set");
+        // The property is written on the receiver, unless that has it as an accessor of its own.
+        if (accessorOn(receiver, share(key))) {
+          return false;
+        }
+        return Reflect.set(receiver, share(key), value);
       }
     }
     if (Array.isArray(target) && (typeof key === "string" || typeof key === "number")) {

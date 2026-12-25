@@ -284,11 +284,45 @@ impl FnCx<'_, '_> {
         if !promise || !combines {
             return;
         }
+        let mut cleared = vec![];
         for x in items {
             if self.cleared_operand(x, true).is_some() {
-                self.mark_value(x, true);
+                cleared.push(x);
             }
         }
+        if cleared.is_empty() {
+            return;
+        }
+        let mark = self.as_is_spans.len();
+        cleared.into_iter().for_each(|x| self.mark_value(x, true));
+        // (Then each is read as what its test left, checked, as where the result is used.)
+        if !self.nothings_join(items) {
+            self.as_is_spans.truncate(mark);
+        }
+    }
+
+    /// Can what the promises `items` give, each beside the nothings of its place, be values of one
+    /// type? Not a value of a type parameter beside `null` and one beside `undefined`: a `T | null`
+    /// is no `T | null | undefined` yet (#930).
+    fn nothings_join(&mut self, items: &[ast::Expr]) -> bool {
+        let (mut all, mut each, mut generic) = (None, vec![], false);
+        for x in items {
+            let Some(t) = self.trial_type(x) else {
+                return false;
+            };
+            let given = self.cx.ty.core(t).unwrap_or(t);
+            let given = self.cx.ty.promise_payload(given).unwrap_or(given);
+            generic |= self.cx.has_type_params(given);
+            let own = match given == self.cx.ty.unit {
+                true => Some(Nothing::Undefined),
+                false => self.cx.ty.nothing_of(given),
+            };
+            let n = [self.cx.ty.nothing_of(t), own].into_iter().flatten();
+            let n = n.reduce(Nothing::join);
+            all = all.into_iter().chain(n).reduce(Nothing::join);
+            each.push(n);
+        }
+        !generic || all != Some(Nothing::Both) || each.iter().all(|n| *n == all)
     }
 
     /// The `TypeError` of tested place `e` that holds the nothing `n` where its value is needed.

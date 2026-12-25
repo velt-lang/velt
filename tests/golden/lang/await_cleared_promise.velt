@@ -241,9 +241,11 @@ await new Held().go(true);
 
 // A module variable that holds a promise.
 let shared: Promise<number> | null = null;
+
 function clearShared() {
   shared = null;
 }
+
 async function moduleVariable() {
   shared = Promise.resolve(1);
   if (shared) {
@@ -252,4 +254,49 @@ async function moduleVariable() {
     console.log("module variable", await shared);
   }
 }
+
 await moduleVariable();
+
+// Two promises of a type parameter, one beside `null` and one beside `undefined`, are read as what
+// the tests left.
+class Pair<T> {
+  q: Promise<T> | null = null;
+  u?: Promise<T>;
+  n = 0;
+  constructor(make: () => Promise<T>) {
+    this.q = make();
+    this.u = make();
+  }
+  count(): void {
+    this.n++;
+  }
+  async all(): Promise<void> {
+    if (this.q && this.u) {
+      this.count();
+      await Promise.all([this.q, this.u]);
+      await Promise.allSettled([this.q, this.u, Promise.resolve(1)]);
+      await Promise.race([this.q, this.u]);
+      console.log("pair", this.n);
+    }
+  }
+  // Both beside `null`: as they are.
+  async cleared(other: Promise<T>): Promise<void> {
+    if (this.q) {
+      this.q = null;
+      this.count();
+    }
+    this.q = other;
+    if (this.q) {
+      this.drop();
+      await Promise.all([this.q, other]);
+      console.log("cleared pair", this.n);
+    }
+  }
+  drop(): void {
+    this.q = null;
+  }
+}
+
+const pair = new Pair(async () => 7);
+await pair.all();
+await pair.cleared(Promise.resolve(8));

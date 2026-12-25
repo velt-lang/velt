@@ -91,7 +91,7 @@ impl Ctx<'_> {
                 }
             }
             (TyKind::Adt(..), _) if self.union_def(pat).is_some() => {
-                self.match_union_member(pat, actual, slots)
+                self.match_inside(pat, actual, |cx| cx.match_union_member(pat, actual, slots))
             }
             (TyKind::Adt(d, ps), TyKind::Adt(d2, as_)) if self.same_anon_shape(d, d2) => {
                 // Two anonymous defs of one shape (`{ v: T0; n: i64 }` and `{ v: string; n: i64 }`,
@@ -100,7 +100,7 @@ impl Ctx<'_> {
                 let af: Vec<TyId> = self.anon_field_tys(d2);
                 let pf: Vec<TyId> = pf.iter().map(|t| self.subst(*t, &ps)).collect();
                 let af: Vec<TyId> = af.iter().map(|t| self.subst(*t, &as_)).collect();
-                self.match_all(&pf, &af, slots)
+                self.match_inside(pat, actual, |cx| cx.match_all(&pf, &af, slots))
             }
             // A record view (an interface with named members next to its index signature) is
             // its record: `HeadMeta` against `Record<string, V>` binds `V` (#3091).

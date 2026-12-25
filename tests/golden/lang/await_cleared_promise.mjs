@@ -28,13 +28,15 @@ class Queue {
             console.log("statements");
         }
         this.fill();
-        if (this.q && this.clear())
+        if (this.q && this.clear()) {
             await this.q;
+        }
         this.fill();
         this.q && this.clear() && (await this.q);
         this.fill();
-        if (!this.q || !this.clear())
+        if (!this.q || !this.clear()) {
             return;
+        }
         await this.q;
         await Promise.all([this.q, Promise.resolve(1)]);
         console.log("after calls in the test");
@@ -134,8 +136,9 @@ async function record(state) {
 async function order() {
     const log = [];
     const tick = (n) => {
-        if (n === 0)
+        if (n === 0) {
             return;
+        }
         Promise.resolve().then(() => {
             log.push(`t${n}`);
             tick(n - 1);
@@ -178,8 +181,9 @@ class Held {
     base = Promise.resolve(new Sub());
     mixed = Promise.resolve(5);
     clear(all) {
-        if (all)
+        if (all) {
             this.shape = this.base = this.mixed = null;
+        }
     }
     async go(all) {
         if (this.shape && this.base && this.mixed) {
@@ -187,39 +191,88 @@ class Held {
             const shape = await this.shape;
             const base = await this.base;
             const mixed = await this.mixed;
-            if (base instanceof Sub)
+            if (base instanceof Sub) {
                 console.log(base.more());
-            else
+            }
+            else {
                 console.log("no base");
-            if (typeof mixed === "string")
+            }
+            if (typeof mixed === "string") {
                 console.log(mixed.length);
-            else if (typeof mixed === "number")
+            }
+            else if (typeof mixed === "number") {
                 console.log(mixed + 1);
-            else
+            }
+            else {
                 console.log("neither", mixed);
-            if (all)
+            }
+            if (all) {
                 return;
-            if (shape.kind === "box")
+            }
+            if (shape.kind === "box") {
                 console.log(shape.n);
-            else
+            }
+            else {
                 console.log(shape.s);
+            }
         }
     }
 }
 await new Held().go(false);
 await new Held().go(true);
-
 // A module variable that holds a promise.
 let shared = null;
 function clearShared() {
-  shared = null;
+    shared = null;
 }
 async function moduleVariable() {
-  shared = Promise.resolve(1);
-  if (shared) {
-    clearShared();
-    await shared;
-    console.log("module variable", await shared);
-  }
+    shared = Promise.resolve(1);
+    if (shared) {
+        clearShared();
+        await shared;
+        console.log("module variable", await shared);
+    }
 }
 await moduleVariable();
+// Two promises of a type parameter, one beside `null` and one beside `undefined`, are read as what
+// the tests left.
+class Pair {
+    q = null;
+    u;
+    n = 0;
+    constructor(make) {
+        this.q = make();
+        this.u = make();
+    }
+    count() {
+        this.n++;
+    }
+    async all() {
+        if (this.q && this.u) {
+            this.count();
+            await Promise.all([this.q, this.u]);
+            await Promise.allSettled([this.q, this.u, Promise.resolve(1)]);
+            await Promise.race([this.q, this.u]);
+            console.log("pair", this.n);
+        }
+    }
+    // Both beside `null`: as they are.
+    async cleared(other) {
+        if (this.q) {
+            this.q = null;
+            this.count();
+        }
+        this.q = other;
+        if (this.q) {
+            this.drop();
+            await Promise.all([this.q, other]);
+            console.log("cleared pair", this.n);
+        }
+    }
+    drop() {
+        this.q = null;
+    }
+}
+const pair = new Pair(async () => 7);
+await pair.all();
+await pair.cleared(Promise.resolve(8));

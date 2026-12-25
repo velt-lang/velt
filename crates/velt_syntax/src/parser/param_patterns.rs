@@ -167,11 +167,12 @@ impl Parser<'_> {
                 let in_order = !in_callee.is_empty() && !is_constant(d);
                 let blocker = if generator {
                     Some(Unmovable::Generator)
-                } else if let Some(t) = p.ty {
-                    has_null(t).then_some(Unmovable::Null)
                 } else {
-                    Some(Unmovable::Untyped)
+                    p.ty.is_none().then_some(Unmovable::Untyped)
                 };
+                // An arrow's callers place one of a type with `null` where it needs nothing of
+                // the function's.
+                let arrows = in_function && !p.ty.is_some_and(has_null);
                 if let Some(used) = first_use_of(d, &bound) {
                     self.diags
                         .push(earlier_param_error(used, Unmovable::Pattern));
@@ -185,10 +186,10 @@ impl Parser<'_> {
                     );
                 } else if let (Some(used), Some(why)) = (uses_plain, blocker) {
                     self.diags.push(earlier_param_error(used, why));
-                } else if let (true, Some(why)) = (in_order, blocker) {
-                    self.diags.push(out_of_order_error(d, why));
+                } else if in_order && blocker.is_some() {
+                    self.diags.push(out_of_order_error(d));
                 } else if blocker.is_none()
-                    && (in_function || uses_plain.is_some() || in_order || runs_in_body(d))
+                    && (arrows || uses_plain.is_some() || in_order || runs_in_body(d))
                 {
                     in_callee.push(i);
                 }
@@ -217,9 +218,6 @@ enum Unmovable {
     /// The parameter has no written type (an arrow's `(a: number, b = a)`), which the
     /// `T | undefined` callers see needs.
     Untyped,
-    /// The parameter's type includes `null`, which the body's `T` would drop with the
-    /// `undefined` (`p!`).
-    Null,
 }
 
 impl Unmovable {
@@ -229,7 +227,6 @@ impl Unmovable {
             Unmovable::Pattern => "Velt applies such a default when the call starts, before it unpacks destructured parameters, so it can't use a name one binds yet; compute the value in the body instead (`q?: number`, then `const r = q ?? p + 1;`)",
             Unmovable::Generator => "a generator's parameter defaults are evaluated where it is called, so they can't use earlier parameters yet; compute the value in the body instead (`q?: number`, then `const r = q ?? p + 1;`)",
             Unmovable::Untyped => "Velt applies such a default when the call starts, which needs the parameter's written type: write `q: T = …`, or take `q?: T` and write `const r = q ?? p + 1;` in the body",
-            Unmovable::Null => "Velt applies such a default when the call starts, which it can't do yet for a parameter whose type includes `null`; take `q?: T | null` and write `const r = q === undefined ? p + 1 : q;` in the body",
         }
     }
 }
@@ -246,23 +243,13 @@ fn earlier_param_error(used: &Ident, why: Unmovable) -> Diagnostic {
 }
 
 /// A non-constant default `d` after one the function applies itself: JavaScript runs it after
-/// that one, so it must run in the function too, which `why` prevents.
-fn out_of_order_error(d: &Expr, why: Unmovable) -> Diagnostic {
-    let what = match why {
-        Unmovable::Null => "cannot be on a parameter whose type includes `null` yet",
-        _ => "needs the parameter's written type",
-    };
+/// that one, so it must run in the function too, which needs the parameter's type.
+fn out_of_order_error(d: &Expr) -> Diagnostic {
     Diagnostic::error(
-        format!("a parameter default after one the function applies itself {what}"),
+        "a parameter default after one the function applies itself needs the parameter's written type",
         d.span,
     )
-    .with_note(format!(
-        "JavaScript runs parameter defaults in order. An earlier default uses an earlier parameter, `this` or a closure, so the function applies it when the call starts, and this one must run after it, there too. {}",
-        match why {
-            Unmovable::Null => "Velt can't apply it there for a type that includes `null`; take `q?: T | null` and write `const r = q === undefined ? f() : q;` in the body",
-            _ => "Write the parameter's type (`q: T = …`)",
-        }
-    ))
+    .with_note("JavaScript runs parameter defaults in order. An earlier default uses an earlier parameter, `this` or a closure, so the function applies it when the call starts, and this one must run after it, there too. Write the parameter's type (`q: T = …`)")
 }
 
 /// Give an arrow's untyped parameter whose default uses an earlier one (`(a: number, b = a * 2)`)
