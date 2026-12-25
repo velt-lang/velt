@@ -51,7 +51,8 @@ pub(in crate::driver) fn write(
     let mut meant = program.clone();
     if std::env::var_os("VELT_ASKED_OPTIMIZED").is_some() {
         let mut timings = velt_opt::PassTimings::new();
-        let inlined = velt_opt::optimize_debug_noting(&mut meant, &mut timings);
+        let inlined =
+            velt_opt::optimize_debug_noting(&mut meant, &Default::default(), &mut timings);
         hand_on(&mut asked.functions, &inlined);
     }
     for (i, role) in &asked.statics {
