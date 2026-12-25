@@ -349,6 +349,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Closure(d) => {
                 let key = (*d, self.targs.clone());
                 record::named("by_ref_param", || key.say());
+                debug_assert!(self.cx.is_closure_literal(*d));
                 self.cx.by_ref_params.insert(key);
                 true
             }

@@ -82,11 +82,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
-            let name = match self
-                .cx
-                .cur_def
-                .map(|d| &self.cx.hir.all_defs()[d.0 as usize])
-            {
+            let name = match self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
                 Some(hir::Def::Fn(f)) => f.name.as_str(),
                 _ => "?",
             };

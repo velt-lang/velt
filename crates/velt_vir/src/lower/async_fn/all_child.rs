@@ -92,7 +92,7 @@ impl FnLower<'_, '_> {
     /// is not needed: a single child, no `await` steps, or calls of async functions alone, which
     /// settle in a step of their own (none in an entry that is its reaction, a credit).
     pub(super) fn settle_mark(&mut self, elems: &[hir::Expr]) -> Option<SettleMark> {
-        if self.dead() || self.cx.no_await_steps || !self.takes_steps() {
+        if self.dead() || self.cx.takes_no_steps() || !self.takes_steps() {
             return None;
         }
         if elems.len() < 2 || elems.iter().all(|e| self.settles_in_own_step(e)) {

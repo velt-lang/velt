@@ -35,6 +35,7 @@ use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, Cx, FnLower, Work};
+use crate::lower::record::Overview;
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The weak slot of an `any` table (module docs), after the member slots (any_has.rs's 11).
@@ -376,14 +377,14 @@ impl Cx<'_> {
     /// The function types a dynamic value may hold in a box of its own (`trace_dyn_fn`) whose
     /// environment the trace glue visits, sorted; found once per pass.
     pub(in crate::lower) fn held_fns(&mut self) -> std::rc::Rc<[TyId]> {
-        crate::lower::record::answer("held_fns", (), || self.find_held_fns())
+        crate::lower::record::answer("held_fns", (), |o| self.find_held_fns(o))
     }
 
-    fn find_held_fns(&mut self) -> std::rc::Rc<[TyId]> {
+    fn find_held_fns(&mut self, o: Overview<'_>) -> std::rc::Rc<[TyId]> {
         if let Some(fns) = &self.refs.held_fns {
             return fns.clone();
         }
-        let mut fns: Vec<TyId> = (self.boxing.dyn_types.all().copied())
+        let mut fns: Vec<TyId> = (self.boxing.dyn_types.all(o).copied())
             .filter(|&t| matches!(self.kind(t), TyKind::FnPtr { .. }))
             .collect();
         fns.sort_by_key(|t| t.0);

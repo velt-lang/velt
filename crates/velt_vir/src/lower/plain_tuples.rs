@@ -176,7 +176,7 @@ impl Cx<'_> {
     /// Is each tuple function `d` returns one it has just made? One that returns what a call of
     /// itself gives is taken not to be.
     pub(super) fn returns_plain_tuples(&mut self, d: DefId) -> bool {
-        super::record::answer("returns_plain", d, || self.find_returns_plain(d))
+        super::record::answer("returns_plain", d, |_| self.find_returns_plain(d))
     }
 
     fn find_returns_plain(&mut self, d: DefId) -> bool {
