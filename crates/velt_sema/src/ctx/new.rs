@@ -226,6 +226,7 @@ impl<'m> Ctx<'m> {
             iface_adapters: FxHashMap::default(),
             dyn_iface_targets: vec![],
             fn_views: Default::default(),
+            never_seen: FxHashSet::default(),
             throw_checks: vec![],
             fn_sites: Default::default(),
             collected_defs: 0,

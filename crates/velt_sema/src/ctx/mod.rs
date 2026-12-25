@@ -449,6 +449,8 @@ pub(crate) struct Ctx<'m> {
         crate::body::expr::iface_adapt::AdapterKey,
         crate::body::expr::iface_adapt::Adapter,
     >,
+    /// The object types that may be seen at `never` as the same object (`iface_adapt_never`).
+    pub never_seen: FxHashSet<DefId>,
     /// Checked conversions of dynamic values to generic interfaces (`iface_adapt_dynamic`).
     pub(crate) dyn_iface_targets: Vec<crate::body::expr::iface_adapt_dynamic::DynIfaceTarget>,
     pub(crate) fn_views: crate::body::expr::dynamic_fn_views::FnViews, // dynamic_fn_views.rs

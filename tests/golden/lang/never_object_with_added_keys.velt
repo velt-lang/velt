@@ -1,0 +1,46 @@
+// An object made at `never` whose method takes an object that keeps keys added through an `any`:
+// the type seen at `never`, and a written one with the same fields, are laid out alike (#6287).
+type Ctx<T> = { readonly retry: () => void } & ({ readonly value: T; readonly hasValue: true } | {
+  readonly value: null;
+  readonly hasValue: false;
+});
+
+interface Arms<T, R> {
+  idle?: () => R;
+  pending?: () => R;
+  error?: (e: Error, ctx: Ctx<T>) => R;
+  ready: (v: T) => R;
+}
+
+interface State<T> {
+  readonly state: string;
+  readonly value: T | null;
+  match<R>(arms: Arms<T, R>): R | undefined;
+}
+
+const INERT: State<never> = {
+  state: "idle",
+  value: null,
+  match<R>(arms: Arms<never, R>): R | undefined {
+    return (arms.idle ?? arms.pending)?.();
+  },
+};
+
+function use<T>(): State<T> {
+  return INERT as State<T>;
+}
+
+type MA = {
+  idle?: () => any;
+  pending?: () => any;
+  error?: (e: Error, ctx: Ctx<string>) => any;
+  ready: (v: string) => any;
+};
+const first: MA = { idle: () => "ma", ready: (v) => v };
+console.log(first.ready("q"));
+const s = use<string>();
+const l: any = { ready: (v: number) => v, idle: () => "l", more: 1 };
+const m = l as Arms<number, any>;
+console.log(Object.keys(m).join());
+console.log(s.match<any>({ idle: () => "i", ready: (v) => v }));
+console.log(use<number>().match(m), s.match<any>(first));
