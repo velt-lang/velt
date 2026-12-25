@@ -318,15 +318,6 @@ impl Ctx<'_> {
         certain
     }
 
-    /// With `sets`: the function `d` generated for a declaration without `throws` throws what it
-    /// certainly does; an error of a call through a function value ends the program there.
-    pub(crate) fn keep_generated(&mut self, d: DefId) {
-        if common_sets() {
-            let certain = self.certain_error(d);
-            self.fn_info_mut(d).throws = certain;
-        }
-    }
-
     /// With `types`: does one of `srcs` call a function value whose body isn't known there, itself or
     /// through the functions it calls by name (up to their written clauses)?
     fn calls_unknown(&mut self, srcs: &[ThrowSrc], seen: &mut FxHashSet<DefId>) -> bool {

@@ -26,7 +26,7 @@ use crate::lower::module_state::Access;
 use crate::lower::operand::proj;
 use crate::lower::record::{self, Say as _};
 use crate::lower::rw_calls::LockCall;
-use crate::lower::{cint, ice, FnLower};
+use crate::lower::{cint, ice, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
 /// When a read of a `shared<T>` in its box retains the box for the statement. While the value or

@@ -83,6 +83,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
     for g in &groups.list {
         match &g.bound {
             Some(b) => {
+                super::own_clauses::check_members(cx, b, &g.members);
                 for &m in &g.members {
                     let own = member_final(cx, m);
                     let own = solved(cx, own);

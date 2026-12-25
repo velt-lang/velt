@@ -4,6 +4,7 @@
 // becomes an `unknown` or `any` (velt_sema `thrown_values.rs`): `catch (e: unknown)` gets the value,
 // as in JavaScript.
 
+import { anyString } from "velt/lang/hooks/any_text";
 import { ERROR_NAME } from "velt/lang/hooks/error";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { noteStdUse, stdUsed } from "velt/lang/intrinsics";
@@ -45,7 +46,7 @@ export class ThrownValue extends Error {
 /** `String(value)`; a value that has no text of its own keeps its error from hiding the thrown one. */
 function thrownText(value: unknown): string {
   try {
-    return String(value);
+    return anyString(value, "");
   } catch {
     return "a value without a text";
   }
