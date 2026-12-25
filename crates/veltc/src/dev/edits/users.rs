@@ -6,6 +6,10 @@
 //! name a constant computed of it (`const WIDE = GAP * 2`). One made by a function of its own
 //! (an object, a call: `Body::copied` is false) is asked for its value, whoever names it.
 //!
+//! What counts is not the new text alone: with `K = 5` made `K = next(1)`, the kept check and the
+//! running version hold the 5. So a constant is one that is copied if it was in any version the
+//! save starts from.
+//!
 //! By name, in the text: a body that has a variable of its own of that name is checked again
 //! for nothing, but none is missed. Where a constant is named outside a body (a type, a
 //! decorator, a parameter's default, the root file's statements), what it decides there isn't
@@ -19,21 +23,23 @@ use std::path::PathBuf;
 const MOST: usize = 400;
 
 /// `found` with the bodies of `new`'s files that may hold a copy of the value of one of its
-/// constants (module docs); why the save must be checked cold.
+/// constants (module docs); why the save must be checked cold. `before`: the versions the save
+/// starts from (the kept check's and the running one).
 pub(super) fn with_users(
+    before: &[&Snapshot],
     new: &Snapshot,
     mut found: Vec<(PathBuf, String)>,
 ) -> Result<Vec<(PathBuf, String)>, String> {
     let mut todo: Vec<(PathBuf, String)> = found.clone();
     let mut seen: HashSet<(PathBuf, String)> = todo.iter().cloned().collect();
     while let Some((path, body)) = todo.pop() {
-        let Some(file) = new.files.get(&path) else {
+        let Some(name) = body.strip_prefix("const ") else {
             continue;
         };
-        let copied = (file.defs.iter().flat_map(|d| &d.bodies)).any(|b| b.name == body && b.copied);
-        let Some(name) = body.strip_prefix("const ").filter(|_| copied) else {
+        let mut versions = before.iter().copied().chain([new]);
+        if !versions.any(|v| v.copies(&path, &body)) {
             continue;
-        };
+        }
         for user in users(new, &path, name)? {
             if seen.insert(user.clone()) {
                 found.push(user.clone());
@@ -45,6 +51,15 @@ pub(super) fn with_users(
         }
     }
     Ok(found)
+}
+
+impl Snapshot {
+    /// Is the value of the constant with this body copied to where it is read, in this version?
+    fn copies(&self, path: &PathBuf, body: &str) -> bool {
+        (self.files.get(path).into_iter())
+            .flat_map(|f| f.defs.iter().flat_map(|d| &d.bodies))
+            .any(|b| b.name == body && b.copied)
+    }
 }
 
 /// The bodies that name the constant `name` (`GAP`, `Theme.gap`) of the file `own`.
@@ -170,7 +185,7 @@ mod tests {
 
     fn users_of(files: &[(&str, &str)], edited: (&str, &str)) -> Result<Vec<String>, String> {
         let new = Snapshot::of(files.iter().map(|(p, t)| (Path::new(*p), *t)));
-        let found = with_users(&new, vec![(edited.0.into(), edited.1.into())])?;
+        let found = with_users(&[], &new, vec![(edited.0.into(), edited.1.into())])?;
         let mut out: Vec<String> = (found.iter().skip(1))
             .map(|(p, n)| format!("{}: {n}", p.display()))
             .collect();
@@ -215,6 +230,24 @@ export const d = () => lib.CARD.gap;
             .unwrap()
             .is_empty());
         assert!(users_of(&files, ("lib.velt", "near")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn what_a_version_before_copied_is_asked_for_too() {
+        let of = |k: &str| {
+            let src =
+                format!("const K = {k};\nconst WIDE = K * 2;\nfunction f() {{ return WIDE; }}");
+            Snapshot::of([(Path::new("main.velt"), &*src)])
+        };
+        let users = |before: &[&Snapshot], new: &Snapshot| {
+            let edited = vec![("main.velt".into(), "const K".to_string())];
+            with_users(before, new, edited).unwrap().len() - 1
+        };
+        let (copied, made) = (of("5"), of("next(1)"));
+        assert_eq!(users(&[&copied, &made], &made), 2);
+        assert_eq!(users(&[&made, &copied], &made), 2);
+        assert_eq!(users(&[&made, &made], &copied), 2);
+        assert_eq!(users(&[&made, &made], &made), 0);
     }
 
     #[test]
