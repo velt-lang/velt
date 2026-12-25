@@ -12,15 +12,20 @@ import { addressCall3, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics
 import { cycleAdopt, cycleTableSet, cycleUntrack } from "./cycles";
 import { COUNT, numberOf, slotOfObject } from "./cycles_slots";
 import { BLOCK } from "./cycles_table";
-import { alloc, ld, ld64, st, st64 } from "./weak_mem";
+import { alloc, free, ld, ld64, st, st64 } from "./weak_mem";
 
-const SIZE: usize = 40;
+const SIZE: usize = 56;
+/** In a listed object (`listNew`), the next one of the list, and the one before it; 0: none. */
+const NEXT: usize = 32;
+const PREV: usize = 40;
 /** The kind word a freed object is left with. */
 const FREED_KIND: usize = 0xdead;
 
 /** Test objects made and not yet freed, and disposes run, on every thread. */
 const LIVE = new Atomic<i64>(0);
 const DISPOSED = new Atomic<u64>(0);
+/** The head of the list new objects join, which is no object, or 0. */
+const LIST = new Atomic<u64>(0);
 
 /** The descriptors of the two types. */
 const DESC = new Atomic<u64>(0);
@@ -90,8 +95,57 @@ function make(kind: usize, a: usize, b: usize, c: usize): usize {
   st(block + 16, a);
   st(block + 24, b);
   st(block + 32, c);
+  st(block + 8 + NEXT, 0);
+  st(block + 8 + PREV, 0);
+  const head = LIST.load() as usize;
+  if (head !== 0) {
+    link(head, block + 8);
+  }
   LIVE.add(1);
   return block + 8;
+}
+
+/** Puts `o` first in the list of `head`. */
+function link(head: usize, o: usize): void {
+  const next = ld(head + NEXT);
+  st(o + NEXT, next);
+  st(o + PREV, head);
+  st(head + NEXT, o);
+  if (next !== 0) {
+    st(next + PREV, o);
+  }
+}
+
+/** Takes `o` out of the list it is in, if any. */
+function unlink(o: usize): void {
+  const prev = ld(o + PREV);
+  if (prev === 0) {
+    return;
+  }
+  const next = ld(o + NEXT);
+  st(prev + NEXT, next);
+  if (next !== 0) {
+    st(next + PREV, prev);
+  }
+}
+
+/** From now on objects are listed, for `freeListed`: for a test on one thread. */
+export function listNew(): void {
+  LIST.store(alloc(PREV + 8) as u64);
+}
+
+/**
+ * Frees the listed objects that are left, which nothing may use any more, and ends the list. What
+ * they refer to is not released: a cycle of blocks alone, which no collection frees, may refer to
+ * objects that one freed.
+ */
+export function freeListed(): void {
+  const head = LIST.load() as usize;
+  LIST.store(0);
+  while (ld(head + NEXT) !== 0) {
+    freeObj(ld(head + NEXT) as u64);
+  }
+  free(head);
 }
 
 /** Whether `o` was freed, as far as its memory still says so. */
@@ -214,6 +268,7 @@ export function dropFields(o: u64): void {
 /** The free glue: out of its set (as lowering's object free), and the block given back. */
 export function freeObj(o: u64): void {
   cycleUntrack(o as usize);
+  unlink(o as usize);
   st(o as usize, FREED_KIND);
   // SAFETY: a block `make` made, freed once.
   unsafe {
