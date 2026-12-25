@@ -33,6 +33,8 @@ pub(crate) struct Views {
     /// type it is cast to; `None`: known only at run time. Only these make a view that adds a
     /// field (`Ctx::cast_makes`).
     pub casts_from: Vec<(Option<TyId>, TyId)>,
+    /// `JSON.parse` gives a value as an `any`, whose objects are records (`Ctx::record_pairs`).
+    pub parsed: bool,
     /// The object types among the members of the unions dynamic values are cast to. A cast to a
     /// union tests its value first and copies the member: a pair is a view only where the program
     /// could tell the copy (`Ctx::member_pairs`).
@@ -201,7 +203,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, casts_from, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, generator_holders, uncopied, extended, extends, classes, ifaces, frozen, spreads, assigned }
+    Views { targets, casts_from, parsed, members, given, fills, stopped, no_fills, deletes, deleted, absent, unknown_keys, looked, elements, element_writes, element_casts, generic, expected, refused, literals, literals_taken, literal_views, literal_casts, literal_pairs, literals_anywhere, pairs, fields, writes, write_backs, casts, getters, accepted, generator_holders, uncopied, extended, extends, classes, ifaces, frozen, spreads, assigned }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -453,7 +455,9 @@ impl Ctx<'_> {
     /// with its target by its instantiations instead (`Ctx::generic_cast_views`).
     pub(crate) fn instantiated_view_targets(&mut self) -> Vec<TyId> {
         if !self.object_impls.views.generic
-            || self.object_impls.sources.is_empty() && !self.holds_lists_as_any()
+            || self.object_impls.sources.is_empty()
+                && !self.holds_lists_as_any()
+                && self.record_sources().is_empty()
         {
             return vec![];
         }

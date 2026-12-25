@@ -158,7 +158,7 @@ impl Ctx<'_> {
     }
 
     /// Is each value of type `t` a string, a number, a boolean, `null` or `undefined`?
-    fn only_primitives(&mut self, t: TyId) -> bool {
+    pub(super) fn only_primitives(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         match self.union_members(core) {
             Some(members) => members.into_iter().all(|m| self.only_primitives(m)),
@@ -187,7 +187,8 @@ impl Ctx<'_> {
 
     /// The object types cast to whose views are made only where the program could tell a copy
     /// (`Views::looked`): the members of a union, those given without a cast, and those with a field
-    /// that may be wider than an object's, which any is where an object has a field of type `any`.
+    /// that may be wider than an object's, which any is where an object has a field of type `any`, or
+    /// is what `JSON.parse` gives as one (`records.rs`).
     pub(crate) fn told_targets(&mut self) -> Vec<TyId> {
         let views = &self.object_impls.views;
         let mut out = views.members.clone();
@@ -198,7 +199,9 @@ impl Ctx<'_> {
         }
         let targets = views.targets.clone();
         let sources = self.object_impls.sources.clone();
-        let open = !targets.is_empty() && sources.into_iter().any(|s| self.has_open_field(s));
+        let open = !targets.is_empty()
+            && (self.object_impls.views.parsed
+                || sources.into_iter().any(|s| self.has_open_field(s)));
         let mut wide = Holders::default();
         for t in targets {
             if !out.contains(&t)
@@ -300,10 +303,14 @@ impl Ctx<'_> {
     /// a write to either, or to an object within, by a look at the whole object
     /// (`Views::looked`), or by code of the object's own?
     pub(super) fn cast_told(&mut self, from: TyId, to: TyId, known: &mut Known) -> bool {
-        let views = &self.object_impls.views;
-        if views.looked.contains(&to) {
-            return true;
-        }
+        self.object_impls.views.looked.contains(&to)
+            || self.told_within(to, known)
+            || self.told_within(from, known)
+    }
+
+    /// Does the program write to an object of type `t` or to one within it, or has one code of its
+    /// own ([`Self::cast_told`])?
+    pub(super) fn told_within(&mut self, t: TyId, known: &mut Known) -> bool {
         let mut is = |cx: &mut Ctx, x: TyId| {
             let views = &cx.object_impls.views;
             let (writes, elements) = (views.writes.len(), views.element_writes.len());
@@ -320,6 +327,6 @@ impl Ctx<'_> {
                     whole && cx.written_at(x, at, "")
                 })
         };
-        known.told.holds(self, to, &mut is) || known.told.holds(self, from, &mut is)
+        known.told.holds(self, t, &mut is)
     }
 }

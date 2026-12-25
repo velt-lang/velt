@@ -73,6 +73,7 @@ mod added;
 mod frozen;
 mod lists;
 mod only_read;
+mod records;
 mod same_type;
 mod strings;
 mod wide;
@@ -234,7 +235,8 @@ impl Ctx<'_> {
         pairs.extend(self.list_pairs(&casts, &sites));
         pairs.extend(self.generic_cast_views());
         pairs.retain(|&(s, _)| !self.declared_by_std(s));
-        if pairs.is_empty() && !given {
+        let records = self.record_sources();
+        if pairs.is_empty() && !given && records.is_empty() {
             return (vec![], true, vec![]);
         }
         let uses = self.view_uses();
@@ -287,6 +289,9 @@ impl Ctx<'_> {
             }
         }
         let extended = self.extended_by(&out, &uses, &mut known);
+        if !records.is_empty() {
+            self.record_pairs(&records, &casts, &mut known, &mut out);
+        }
         (out, all, extended)
     }
 
