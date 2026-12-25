@@ -82,7 +82,7 @@ mod tests {
         }
         let packable = |parts: &str| Parts::parse(parts).unwrap().packable();
         assert!(packable("integration") && packable("nextest"));
-        assert!(packable("golden,wasm") && packable("identity"));
+        assert!(packable("golden,wasm") && packable("identity") && packable("units"));
         for not in ["golden,steps", "nextest,golden", "test", "lint", "all"] {
             assert!(!packable(not), "{not}");
         }
