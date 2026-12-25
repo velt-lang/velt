@@ -163,6 +163,11 @@ def check(src, t):
             if not after.ok:
                 return f'EDIT{n + 1} BUILD ' + after.said, None
             why = differ(plain, after, cwd)
+            if why and why.startswith('PARTS'):
+                # The counted types it started from decide what a pass finds on the way: a function taken is not
+                # lowered again within a pass (velt_vir late_answers.rs), so a kept build may count less, never more
+                # than a build from nothing.
+                why = differ(Built(copy, t + '/cold', empty_cache(f'{t}/cold{n}.cache'), False), after, cwd)
             if why:
                 return f'EDIT{n + 1} {why}', after.taken
             same, taken = same + 1, after.taken
