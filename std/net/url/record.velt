@@ -1,5 +1,7 @@
 // velt/net/url (internal): the URL record and its serializer (WHATWG "URL serializer").
 
+import { arrayWithCapacity, noInline, strByteLen } from "velt/lang/intrinsics";
+
 /**
  * A parsed URL. `path` is serialized (it starts with "/" unless it is empty or `opaque`, e.g.
  * `mailto:` paths); `port` is "" when absent or the scheme's default. Optional components are
@@ -20,8 +22,15 @@ export class UrlRecord {
   fragment: string = "";
 }
 
-/** The serialized URL (WHATWG "URL serializer"). */
-export function serialize(r: UrlRecord): string {
+/** The serialized URL (WHATWG "URL serializer") up to its query. */
+@noInline
+export function serializeStart(r: UrlRecord): string {
+  if (r.hasHost && r.username.length == 0 && r.password.length == 0) {
+    // What most URLs are, in one piece.
+    return r.port.length == 0
+      ? `${r.scheme}://${r.host}${r.path}`
+      : `${r.scheme}://${r.host}:${r.port}${r.path}`;
+  }
   // Appended in place: one buffer that grows, not a new string per component.
   let out = `${r.scheme}:`;
   if (r.hasHost) {
@@ -36,14 +45,6 @@ export function serialize(r: UrlRecord): string {
     out += "/.";
   }
   out += r.path;
-  if (r.hasQuery) {
-    out += "?";
-    out += r.query;
-  }
-  if (r.hasFragment) {
-    out += "#";
-    out += r.fragment;
-  }
   return out;
 }
 
