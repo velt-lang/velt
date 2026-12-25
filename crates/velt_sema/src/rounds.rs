@@ -12,6 +12,7 @@ use crate::body::lazy_std::Assumed;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::object_copies::left_out;
+use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
 use crate::{
     body, error_count, generated, generating, retry_sharing, script_locals, throws, timings,
     union_views, Checked,
@@ -430,12 +431,13 @@ impl AnyFirst {
 
 /// Are the errors among `diags`, one or more, all about what crosses to another thread?
 fn of_threads(diags: &[Diagnostic]) -> bool {
-    const ABOUT: [&str; 2] = [
-        "so it must stay on the task that created it",
-        "and it runs on other threads",
-    ];
+    let about = |d: &Diagnostic| {
+        [MUST_STAY, RUNS_ELSEWHERE]
+            .iter()
+            .any(|a| d.message.contains(a))
+    };
     let mut errors = diags.iter().filter(|d| d.is_error()).peekable();
-    errors.peek().is_some() && errors.all(|d| ABOUT.iter().any(|a| d.message.contains(a)))
+    errors.peek().is_some() && errors.all(about)
 }
 
 /// The seeds to start over with when this check followed errors that are never a compile error (a
@@ -584,7 +586,18 @@ fn never_made_grown(cx: &mut Ctx, a: &mut Assumed) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::late_views_round;
+    use velt_common::{Diagnostic, Span};
+
+    use super::{late_views_round, of_threads};
+    use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
+
+    #[test]
+    fn errors_about_threads_are_known_when_they_are_the_only_ones() {
+        let error = |text: &str| Diagnostic::error(format!("this {text}"), Span::default());
+        let (stay, runs) = (error(MUST_STAY), error(RUNS_ELSEWHERE));
+        assert!(of_threads(&[stay.clone()]) && of_threads(&[runs, stay.clone()]));
+        assert!(!of_threads(&[stay, error("mismatched types")]) && !of_threads(&[]));
+    }
 
     #[test]
     fn the_first_two_late_views_rounds_are_taken() {
