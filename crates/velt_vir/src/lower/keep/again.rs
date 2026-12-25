@@ -284,6 +284,16 @@ impl<'h> Cx<'h> {
             widen: |t| TyId => cx.widen_agg(t);
             wrapper_env: |()| () => cx.wrapper_env_agg();
             written_as_any: |t| TyId => cx.written_as_any(t);
+            any_subclasses: |d| DefId => cx.any_subclasses(d);
+            arrow_defaults: |i, t| u32, TyId => cx.arrow_defaults(i, t);
+            extra_sources: |t, names| TyId, Vec<String> => cx.extra_sources(t, &names);
+            extra_tags: |()| () => cx.extra_tags();
+            held_generators: |d| DefId => cx.held_generators(d);
+            hook_call_keys: |()| () => cx.hook_call_keys();
+            instances_as: |d, base| DefId, TyId => cx.instances_as(d, base);
+            own_class_roots: |()| () => cx.lw().own_class_roots();
+            symbol_bit: |name| String => cx.symbol_bit(&name);
+            typed_array_base: |d| DefId => cx.lw().typed_array_base(d);
         }
     }
 

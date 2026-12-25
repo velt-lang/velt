@@ -88,17 +88,18 @@ impl Cx<'_> {
 
     /// The functions that give the default of parameter `i`, of type `ty`, of the arrows that
     /// have one a call through `any` fills in (`Program::arrow_defaults`), each with its arrow.
-    fn arrow_defaults(&mut self, i: u32, ty: TyId) -> Vec<(Span, DefId)> {
-        let o = super::record::never_kept("the arrows with a default");
-        let all = self.hir.arrow_defaults().all(o);
-        let ty = self.canon(ty);
-        (all.iter().filter(|(_, k, _)| *k == i))
-            .filter(|(.., e)| {
-                let ret = self.fn_def(*e).ret;
-                self.canon(ret) == ty
-            })
-            .map(|&(at, _, e)| (at, e))
-            .collect()
+    pub(super) fn arrow_defaults(&mut self, i: u32, ty: TyId) -> Vec<(Span, DefId)> {
+        super::record::answer("arrow_defaults", (i, ty), |o| {
+            let all = self.hir.arrow_defaults().all(o);
+            let ty = self.canon(ty);
+            (all.iter().filter(|(_, k, _)| *k == i))
+                .filter(|(.., e)| {
+                    let ret = self.fn_def(*e).ret;
+                    self.canon(ret) == ty
+                })
+                .map(|&(at, _, e)| (at, e))
+                .collect()
+        })
     }
 
     /// The code of each function that is the value of an arrow of `arrows` or stands for one, with
