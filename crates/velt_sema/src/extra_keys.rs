@@ -72,7 +72,8 @@ fn with_spreads(cx: &Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId> {
     }
     // Each spread's result, and its sources.
     let mut spreads: Vec<(DefId, Vec<DefId>)> = vec![];
-    for d in 0..cx.defs.len() {
+    // By units, those of the std code the program reaches: reading the others decodes them.
+    for d in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         let Some(Def::Fn(f)) = &cx.defs[d] else {
             continue;
         };
@@ -173,7 +174,7 @@ pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
         || (a.kind == AdtKind::Struct && !may_be_bits(cx, d, 0))
         || cx.field_only_of.contains_key(&d);
     object
-        && !a.fields.is_empty()
+        && (!a.fields.is_empty() || a.kind == AdtKind::Anon)
         && !crate::any_iface_sites::std_def(cx, d)
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }

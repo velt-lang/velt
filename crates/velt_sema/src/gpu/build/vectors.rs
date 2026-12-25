@@ -317,12 +317,16 @@ impl Builder<'_, '_> {
                 vector,
             ),
             ("clamp", [low, high]) => {
-                // The language's own may give the one in the middle where `low` is above `high`.
-                let from = Expr::Builtin(Builtin::Max, vec![first.e, self.splatted(low, vector)]);
-                value(
-                    Expr::Builtin(Builtin::Min, vec![from, self.splatted(high, vector)]),
-                    vector,
-                )
+                let low = value(self.splatted(low, vector), vector);
+                let high = value(self.splatted(high, vector), vector);
+                let e = match self.crossed(&low, &high, n) {
+                    true => {
+                        let from = Expr::Builtin(Builtin::Max, vec![first.e, low.e]);
+                        Expr::Builtin(Builtin::Min, vec![from, high.e])
+                    }
+                    false => Expr::Builtin(Builtin::Clamp, vec![first.e, low.e, high.e]),
+                };
+                value(e, vector)
             }
             ("step", [edge]) => value(
                 Expr::Builtin(Builtin::Step, vec![self.splatted(edge, vector), first.e]),
@@ -431,6 +435,38 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// `e`, of literals, with the numbers of what it holds written out ([`Expr::Held`]): a constant of
+    /// the module calls nothing.
+    pub(super) fn held(&self, e: Expr) -> Expr {
+        let each = |xs: Vec<Expr>| xs.into_iter().map(|x| self.held(x)).collect();
+        match e {
+            Expr::Make(s, xs) => Expr::Make(s, each(xs)),
+            Expr::Store(ty, e) => match (ty, *e) {
+                (Ty::Vec(n) | Ty::Ints(n), e) => {
+                    Expr::Held(ty, (0..n).map(|k| self.parts(&e, k, 1)).collect())
+                }
+                (Ty::Mat(n), Expr::Mat(_, columns)) => {
+                    let numbers = |c| self.held(Expr::Store(Ty::Vec(n), Box::new(c)));
+                    Expr::Held(ty, columns.into_iter().map(numbers).collect())
+                }
+                (Ty::Struct(s), Expr::Make(_, xs)) => {
+                    let s = &self.program.structs[s.0];
+                    let fields = xs.into_iter().zip(&s.fields).zip(&s.numbers);
+                    let numbers = fields.map(|((x, (_, t)), numbers)| {
+                        // One that is its numbers in both is so already.
+                        match self.program.has_numbers(*t) && !numbers {
+                            true => self.held(Expr::Store(*t, Box::new(x))),
+                            false => self.held(x),
+                        }
+                    });
+                    Expr::Held(ty, numbers.collect())
+                }
+                (ty, e) => Expr::Store(ty, Box::new(e)),
+            },
+            e => e,
+        }
+    }
+
     /// The number that `e`, a vector, has in all its parts; none for one made of another vector,
     /// `vec2f(at)`.
     fn one_number(&self, e: &Expr) -> Option<Expr> {
@@ -466,9 +502,9 @@ impl Builder<'_, '_> {
     }
 }
 
-/// Is it an element of an array the function made, which lies in no memory of Velt's?
+/// Is it an element of a table or of an array the function made, which lie in no memory of Velt's?
 fn is_own(e: &Expr) -> bool {
-    matches!(e, Expr::Elem(Array::Local(_), _))
+    matches!(e, Expr::Elem(Array::Local(_) | Array::Const(_), _))
 }
 
 fn first_of(vals: &[Val]) -> &Expr {

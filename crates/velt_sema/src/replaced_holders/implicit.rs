@@ -85,8 +85,29 @@ impl Reach {
     }
 }
 
-/// A type and what its type parameters stand for (`None`: it has none, or they are not known).
-type Walked = (TyId, Option<Vec<Reach>>);
+/// What the type parameters of an object type being walked stand for: its arguments. An argument is
+/// walked where a field has its type, and not at all for a class that has no such field
+/// (`WeakRef<T>`): walked at every use of the class, the arguments of classes that refer to each
+/// other took a walk down every simple path through them.
+#[derive(Clone)]
+struct Args {
+    /// The number of these arguments ([`Implicit::numbers`]).
+    number: u32,
+    given: std::rc::Rc<Vec<Arg>>,
+}
+
+/// One of [`Args`]: the argument, what its own type parameters stand for (`None`: it has none, or
+/// they are not known), and how many object types were being walked where it was given.
+#[derive(Clone)]
+struct Arg {
+    ty: TyId,
+    env: Option<Args>,
+    depth: usize,
+}
+
+/// A type and the number of what its type parameters stand for (`None`: it has none, or they are
+/// not known).
+type Walked = (TyId, Option<u32>);
 
 /// The implicit calls of the program: the hooks of each class, its generator functions and the
 /// initializers that run code.
@@ -110,17 +131,20 @@ pub(crate) struct Implicit {
     /// [`Reach`] of each type seen without type arguments known (types mentioning type
     /// parameters keep them as [`Reach::param`]).
     memo: RefCell<FxHashMap<TyId, std::rc::Rc<Reach>>>,
-    /// The lowest position on the walk's stack a walk below the current object type found its
-    /// way back to (`usize::MAX`: none): a type whose walk returned to no type above it is
-    /// complete, and its [`Reach`] goes into `memo` (#859: types sharing parts are walked once).
+    /// The lowest position on the walk's stack, from 1, a walk below the current object type
+    /// found its way back to (`usize::MAX`: none; 0: it left out what `visited` has, so nothing
+    /// around it is complete): a type whose walk returned to no type above it is complete, and
+    /// its [`Reach`] goes into `memo` (#859: types sharing parts are walked once).
     cut: std::cell::Cell<usize>,
     /// The object types this walk has entered, each with what its type parameters stand for.
     /// All of a walk's results reach its one [`Reach`], so a second visit adds nothing, and
     /// without this a walk goes down every simple path through types that refer to each other.
     /// A type's own [`Reach`] misses what the first visit found, so a second visit stops `memo`
-    /// from storing the types around it (`cut`). What a type's arguments reach goes elsewhere,
-    /// so that is a walk of its own (`adt_reach`).
+    /// from storing the types around it (`cut`).
     visited: RefCell<FxHashSet<Walked>>,
+    /// The number of each list of type arguments met, where an argument is told by its type and the
+    /// number of what that one's type parameters stand for.
+    numbers: RefCell<FxHashMap<Vec<Walked>, u32>>,
     /// The complete [`Reach`] of the types of several parts ([`Self::parts_in`]), each with what
     /// its type parameters stand for.
     parts: RefCell<FxHashMap<Walked, Reach>>,
@@ -217,6 +241,7 @@ impl Implicit {
             memo: RefCell::new(FxHashMap::default()),
             cut: std::cell::Cell::new(usize::MAX),
             visited: RefCell::default(),
+            numbers: RefCell::default(),
             parts: RefCell::default(),
         };
         im.captures_reach = im.captures.iter().any(|&t| {
@@ -252,7 +277,7 @@ impl Implicit {
         &self,
         cx: &Ctx,
         t: TyId,
-        env: Option<&[Reach]>,
+        env: Option<&Args>,
         stack: &mut Vec<DefId>,
         out: &mut Reach,
     ) {
@@ -268,8 +293,8 @@ impl Implicit {
             | TyKind::Ptr(_)
             | TyKind::Simd(_)
             | TyKind::Literal(_) => {}
-            TyKind::Param(i) => match env.and_then(|e| e.get(*i as usize)) {
-                Some(r) => out.add(r),
+            TyKind::Param(i) => match env.and_then(|e| e.given.get(*i as usize)) {
+                Some(a) => self.arg_in(cx, a, stack, out),
                 None => out.param = true,
             },
             TyKind::FnPtr { .. } | TyKind::Closure(_) => out.fns = true,
@@ -291,7 +316,7 @@ impl Implicit {
             TyKind::Adt(d, args) => {
                 let (d, args) = (*d, args.clone());
                 if let Some(at) = stack.iter().position(|x| *x == d) {
-                    self.cut.set(self.cut.get().min(at));
+                    self.cut.set(self.cut.get().min(at + 1));
                     // The same definition with other type arguments (`Box<Hooked>` inside
                     // `Box<number>`): the walk on the stack covers its fields, not what its
                     // arguments reach.
@@ -309,7 +334,7 @@ impl Implicit {
                     }
                 }
                 crate::check_work::add_type_search(1);
-                let key = (t, (!concrete).then(|| env.map(<[Reach]>::to_vec)).flatten());
+                let key = (t, env.filter(|_| !concrete).map(|e| e.number));
                 if !self.visited.borrow_mut().insert(key) {
                     self.cut.set(0);
                     return;
@@ -320,7 +345,7 @@ impl Implicit {
                 self.adt_reach(cx, (t, d, &args), env, stack, &mut mine);
                 let cut = self.cut.get();
                 self.cut.set(outer.min(cut));
-                if concrete && cut >= depth {
+                if concrete && cut > depth {
                     self.memo
                         .borrow_mut()
                         .insert(t, std::rc::Rc::new(mine.clone()));
@@ -343,14 +368,12 @@ impl Implicit {
         cx: &Ctx,
         t: TyId,
         parts: &[TyId],
-        env: Option<&[Reach]>,
+        env: Option<&Args>,
         stack: &mut Vec<DefId>,
         out: &mut Reach,
     ) {
         // A type without type parameters reaches the same whatever `env` is.
-        let known = env
-            .filter(|_| super::has_params(cx, t))
-            .map(<[Reach]>::to_vec);
+        let known = env.filter(|_| super::has_params(cx, t)).map(|e| e.number);
         let key = (t, known);
         if let Some(r) = self.parts.borrow().get(&key) {
             out.add(r);
@@ -369,7 +392,7 @@ impl Implicit {
         self.cut.set(outer.min(cut));
         out.add(&mine);
         // One that came back to a type on the stack is not complete: seen in this walk only.
-        match cut >= stack.len() {
+        match cut > stack.len() {
             true => drop(self.parts.borrow_mut().insert(key, mine)),
             false => drop(self.visited.borrow_mut().insert(key)),
         }
@@ -380,30 +403,21 @@ impl Implicit {
         &self,
         cx: &Ctx,
         (t, d, args): (TyId, DefId, &[TyId]),
-        env: Option<&[Reach]>,
+        env: Option<&Args>,
         stack: &mut Vec<DefId>,
         out: &mut Reach,
     ) {
-        let argr: Vec<Reach> = args
-            .iter()
-            .map(|&a| {
-                let mut r = Reach::default();
-                let walk = self.visited.take();
-                self.reach_in(cx, a, env, stack, &mut r);
-                self.visited.replace(walk);
-                r
-            })
-            .collect();
+        let given = self.args(cx, args, env, stack.len());
         stack.push(d);
         // A weak map drops its values (8).
         if Some(d) == self.weak_map {
-            if let Some(v) = argr.get(1) {
-                out.add(v);
+            if let Some(v) = given.given.get(1) {
+                self.arg_in(cx, v, stack, out);
             }
         } else if self.weak_map.is_some_and(|w| cx.class_extends(d, w)) {
             // A subclass of one: its base class, in terms of its own type parameters.
             if let Some(b) = cx.adt(d).and_then(|a| a.base) {
-                self.reach_in(cx, b, Some(&argr), stack, out);
+                self.reach_in(cx, b, Some(&given), stack, out);
             }
         }
         self.weak_values(cx, t, Some(d), stack, out);
@@ -415,12 +429,44 @@ impl Implicit {
                 }
             }
             // A relative's fields: its own type parameters are not this type's.
-            let e = if m == d { Some(&argr[..]) } else { None };
+            let e = if m == d { Some(&given) } else { None };
             for f in field_tys(cx, m) {
                 self.reach_in(cx, f, e, stack, out);
             }
         }
         stack.pop();
+    }
+
+    /// [`Self::reach_in`] of the type argument `a`, with the object types that were being walked
+    /// where it was given: the ones since then are not around it.
+    fn arg_in(&self, cx: &Ctx, a: &Arg, stack: &mut Vec<DefId>, out: &mut Reach) {
+        let inner = stack.split_off(a.depth.min(stack.len()));
+        self.reach_in(cx, a.ty, a.env.as_ref(), stack, out);
+        stack.extend(inner);
+    }
+
+    /// The type arguments `args`, given in a type whose own type parameters stand for `env`, with
+    /// `depth` object types being walked.
+    fn args(&self, cx: &Ctx, args: &[TyId], env: Option<&Args>, depth: usize) -> Args {
+        let arg = |&ty: &TyId| {
+            if let (TyKind::Param(i), Some(env)) = (cx.ty.kind(ty), env) {
+                if let Some(outer) = env.given.get(*i as usize) {
+                    return outer.clone();
+                }
+            }
+            let env = env.filter(|_| super::has_params(cx, ty)).cloned();
+            Arg { ty, env, depth }
+        };
+        let given: Vec<Arg> = args.iter().map(arg).collect();
+        let key = (given.iter())
+            .map(|a| (a.ty, a.env.as_ref().map(|e| e.number)))
+            .collect();
+        let mut numbers = self.numbers.borrow_mut();
+        let next = numbers.len() as u32;
+        Args {
+            number: *numbers.entry(key).or_insert(next),
+            given: std::rc::Rc::new(given),
+        }
     }
 
     /// What releasing a value of type `t` (an object type `d`, or an array) as a weak map's key
@@ -647,5 +693,81 @@ pub(super) fn glue_types(cx: &Ctx, a: &Expr, out: &mut Vec<TyId>) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::defs::{EnumInfo, VariantInfo};
+    use velt_common::{FileId, Span};
+
+    /// Three types with one part each: `A` holds a `B`, which has a hook and holds an `A`, and `X`
+    /// holds a `B`.
+    fn program() -> (Ctx<'static>, [TyId; 3]) {
+        let mut cx = Ctx::new(&[], 0);
+        let [a, b, x] = [0, 1, 2].map(|i| cx.ty.intern(TyKind::Adt(DefId(i), vec![])));
+        for (name, part) in [("A", b), ("B", a), ("X", b)] {
+            cx.info.push(DefInfo::Enum(Box::new(EnumInfo {
+                name: name.into(),
+                qual_name: name.into(),
+                span: Span::new(FileId(0), 0, 0),
+                generics: Default::default(),
+                variants: vec![VariantInfo {
+                    name: "part".into(),
+                    payload: vec![part],
+                    discriminant: 0,
+                    str_value: None,
+                }],
+                is_union: false,
+                decl: None,
+            })));
+        }
+        (cx, [a, b, x])
+    }
+
+    fn implicit() -> Implicit {
+        Implicit {
+            hooks: FxHashMap::from_iter([(DefId(1), (vec![DefId(9)], vec![]))]),
+            family: Default::default(),
+            generators: vec![],
+            captures: vec![],
+            captures_reach: false,
+            weak_map: None,
+            weak_entries: vec![],
+            memo: Default::default(),
+            cut: std::cell::Cell::new(usize::MAX),
+            visited: Default::default(),
+            numbers: RefCell::default(),
+            parts: Default::default(),
+        }
+    }
+
+    /// What a type reaches is the same whatever was asked before: a walk that leaves out what it
+    /// has seen (`X` after `A` in `[A, X]`, whose `B` the walk of `A` has entered) keeps nothing
+    /// for a later question, at the top of the walk too.
+    #[test]
+    fn what_a_type_reaches_does_not_depend_on_the_types_asked_before() {
+        let (mut cx, [a, b, x]) = program();
+        let s = cx.ty.intern(TyKind::Str);
+        let mut tys = vec![a, b, x];
+        for t in [[a, x], [x, a], [b, x], [x, s], [a, s], [b, s]] {
+            let t = cx.ty.intern(TyKind::Tuple(t.to_vec()));
+            let nested = cx.ty.intern(TyKind::Tuple(vec![a, t]));
+            tys.extend([t, nested, cx.ty.intern(TyKind::Map(t, x))]);
+        }
+        for &first in &tys {
+            for &then in &tys {
+                let im = implicit();
+                im.reach(&cx, first);
+                assert_eq!(
+                    im.hooks_reached(&cx, then),
+                    [DefId(9)],
+                    "{:?} after {:?}",
+                    cx.ty.kind(then),
+                    cx.ty.kind(first)
+                );
+            }
+        }
     }
 }

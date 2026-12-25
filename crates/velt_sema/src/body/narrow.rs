@@ -52,6 +52,18 @@ impl Fact {
             | Fact::Literals(l, _) => *l,
         }
     }
+
+    /// The same of local or token `l`.
+    pub(crate) fn about(&self, l: LocalId) -> Fact {
+        match self.clone() {
+            Fact::NonNull(_) => Fact::NonNull(l),
+            Fact::Excludes(_, n) => Fact::Excludes(l, n),
+            Fact::NotBool(_, b) => Fact::NotBool(l, b),
+            Fact::Members(_, vs) => Fact::Members(l, vs),
+            Fact::Class(_, t) => Fact::Class(l, t),
+            Fact::Literals(_, xs) => Fact::Literals(l, xs),
+        }
+    }
 }
 
 impl FnCx<'_, '_> {
@@ -484,9 +496,6 @@ impl FnCx<'_, '_> {
         let Some((l, nullable, u)) = found else {
             if let Some(token) = self.nullable_instance_field(e, class) {
                 return (vec![Fact::NonNull(token)], vec![]);
-            }
-            if let Some(facts) = self.dynamic_instance_field(e, class) {
-                return facts;
             }
             let facts = self.union_instance_field(e, class);
             if !facts.as_ref().is_some_and(|(_, whole)| *whole) {

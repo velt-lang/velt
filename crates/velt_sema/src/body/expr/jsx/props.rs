@@ -11,7 +11,7 @@ use velt_syntax::ast;
 use super::super::args::as_arrow;
 use super::attrs::attr_name;
 use super::children::{child_span, real_children};
-use super::component::Component;
+use super::component::{Component, TypeParams};
 use super::key::is_key;
 use super::provider::Provider;
 use crate::body::FnCx;
@@ -115,15 +115,22 @@ impl FnCx<'_, '_> {
             );
             return None;
         };
-        let mut slots = vec![None; c.slot_names.len()];
+        let mut slots = vec![None; c.type_params.names.len()];
         if let Some(span) = type_args_span(el) {
             let n = slots.len();
-            self.explicit_type_args(&mut slots, n, &el.type_args, (&[], &[]), span);
+            self.explicit_type_args(
+                &mut slots,
+                n,
+                &el.type_args,
+                (&c.type_params.defaults, &[]),
+                span,
+            );
         }
         // Shown with the type arguments as written, else the component's parameter names.
         let written = (el.type_args.len() == slots.len()).then_some(&el.type_args);
         let names: Vec<String> = c
-            .slot_names
+            .type_params
+            .names
             .iter()
             .enumerate()
             .map(|(i, n)| {
@@ -167,7 +174,7 @@ impl FnCx<'_, '_> {
         }
         self.missing_props(d, &shown, name_span, &mut filled);
         self.missing_common(name_span, &filled);
-        let type_args = self.solve_props_slots(&c.slot_names, tag, name_span, &filled.slots);
+        let type_args = self.solve_props_slots(&c.type_params, tag, name_span, &filled.slots);
         let what = format!("in the props of type '{shown}'");
         let mut values = vec![];
         for (i, v) in std::mem::take(&mut filled.values).into_iter().enumerate() {
@@ -416,17 +423,20 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The component's type arguments; unknown ones are errors.
+    /// The component's type arguments: those the props gave none take their defaults, as in a call;
+    /// the others are errors.
     pub(super) fn solve_props_slots(
         &mut self,
-        slot_names: &[String],
+        params: &TypeParams,
         tag: &str,
         span: Span,
         slots: &[Option<TyId>],
     ) -> Vec<TyId> {
         let mut out = vec![];
-        for (s, name) in slots.iter().zip(slot_names) {
-            out.push(s.unwrap_or_else(|| {
+        for (k, (s, name)) in slots.iter().zip(&params.names).enumerate() {
+            let default = params.defaults.get(k).copied().flatten();
+            let known = s.or_else(|| Some(self.cx.subst(default?, &out)));
+            out.push(known.unwrap_or_else(|| {
                 self.cx.error(
                     Diagnostic::error(
                         format!("cannot infer type parameter `{name}` of component <{tag}>"),
@@ -600,7 +610,7 @@ impl FnCx<'_, '_> {
                 .cx
                 .adt(d)
                 .and_then(|a| a.fields.get(i))
-                .is_some_and(|f| f.default.is_some() || f.optional);
+                .is_some_and(|f| f.default.is_some());
             if filled.values[i].is_some() || has_default || self.cx.ty.opt_payload(ty).is_some() {
                 continue;
             }

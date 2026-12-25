@@ -274,7 +274,7 @@ fn infer_body(
     // A param only moved into a cursor `let` stays borrowed (`exclusive::cursor_params`).
     let cursor_roots = super::exclusive::cursor_param_moves(cx, disposes, f);
     let mut changed = false;
-    let fixed = cx.fn_info(d).fixed_modes;
+    let fixed = cx.has_fixed_modes(d);
     let has_this = cx.fn_info(d).this.is_some();
     // `new` keeps the object it constructs: a constructor only borrows `this`, and what it
     // keeps of it (a closure capturing `this`, `list.push(this)`) becomes a share (#328).

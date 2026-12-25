@@ -113,7 +113,7 @@ fn keeps(cx: &Ctx, d: DefId, l: LocalId) -> bool {
     };
     let generic = cx.has_type_params(f.body.locals[l.0 as usize].ty);
     let info = cx.fn_info(d);
-    match info.fixed_modes {
+    match cx.has_fixed_modes(d) {
         // What std keeps of a type parameter's value it keeps once, and never compares with the
         // argument after that (`Set.add` behind an interface).
         true => !(generic && cx.scopes[info.module].is_std),
@@ -127,7 +127,7 @@ fn keeps(cx: &Ctx, d: DefId, l: LocalId) -> bool {
 /// Variable `l` of `d`, where a kept function comes from. One that is no parameter (`this`, a
 /// pattern's binding) may hold what any argument brought.
 fn keeper(cx: &Ctx, d: DefId, l: LocalId) -> Keeper {
-    let of = (!cx.fn_info(d).fixed_modes).then_some(d);
+    let of = (!cx.has_fixed_modes(d)).then_some(d);
     let any = Keeper {
         of,
         at: None,
@@ -154,7 +154,7 @@ fn keeper(cx: &Ctx, d: DefId, l: LocalId) -> Keeper {
 /// The arguments of a call that may reach a parameter in `keepers`.
 fn reaching<'e>(cx: &Ctx, keepers: &[Keeper], callee: &Callee, args: &'e [Expr]) -> Vec<&'e Expr> {
     let called = match callee {
-        Callee::Def(d, _) if !cx.fn_info(*d).fixed_modes => Some(*d),
+        Callee::Def(d, _) if !cx.has_fixed_modes(*d) => Some(*d),
         _ => None,
     };
     if called.is_none() && !may_keep_args(cx, callee, args) {

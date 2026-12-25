@@ -27,7 +27,7 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
         let mut errors = vec![];
         let mut copied_captures = vec![];
         let kinds = cx.fn_info(d).local_kinds.clone();
-        let fixed = cx.fn_info(d).fixed_modes;
+        let fixed = cx.has_fixed_modes(d);
         let keeps_fn_params = cx.fn_info(d).keeps_fn_params;
         let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
         let shared = match super::creates_no_closure(cx, d) {

@@ -158,6 +158,13 @@ fn std_dispatches_over_the_program_s_classes() {
     ]);
 }
 
+/// A std body with a `catch` that only the program's generated code reaches (`ownToJSON` of
+/// `JSON.stringify`) asks what the functions it calls throw for the program (`glue::before_throws`).
+#[test]
+fn a_catch_generated_code_reaches_has_the_program_s_errors() {
+    run_by_units(&["lang/proxy_throws_reason_one"]);
+}
+
 /// std's calls through an interface the program implements reject with what the program's
 /// implementations throw: a `Promise<T, E>` std's unit typed without those is typed again.
 #[test]
@@ -348,6 +355,17 @@ fn std_s_types_are_not_the_program_s() {
     ]);
 }
 
+/// std's members that a program's class inherits and implements an interface with keep their modes
+/// beside std's frozen unit (`units::raised`, `Ctx::fix_modes`): the unit is not written.
+#[test]
+fn a_class_implements_an_interface_with_std_s_members() {
+    run_by_units(&[
+        "lang/iface_inherited_std_members",
+        "std/error_own_keys",
+        "std/set_map_return_this",
+    ]);
+}
+
 /// The passes over a unit's bodies run on std's bodies checked again for the program: without
 /// the moves of one, an object's rest was freed twice. (The second golden's std unit is loaded
 /// from disk, as the first one's check left it.)
@@ -468,4 +486,54 @@ fn a_programs_void_members_are_the_same_beside_stds_unit() {
         "lang/void_type_argument_async",
         "lang/in_on_function",
     ]);
+}
+
+/// A field std's TLS code writes through `any`, which the program never reaches, is no write of the
+/// program's: it kept the copy a view sees a copy, which showed too few fields and missed a write.
+#[test]
+fn a_write_in_std_out_of_the_program_s_reach_keeps_no_copy() {
+    let golden = ["lang/object_view_of_copy"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
+}
+
+/// The program's own `ProxyHandler<T>` is the type std's `Proxy` takes in a round without error-set
+/// variables too: the seeded errors of the traps in one and their variable in the other were two
+/// types, and the round after the report lost what the traps throw.
+#[test]
+fn a_handler_of_the_program_is_the_type_std_s_proxy_takes() {
+    run_by_units(&[
+        "lang/proxy_typed_field_handler_destructured",
+        "lang/proxy_rest_throws",
+        "lang/proxy_trap_throws_async",
+    ]);
+}
+
+/// The closures std puts around the traps of a handler held as `any` throw what the program's traps
+/// do: std's unit had them throwing nothing, and a call through the trap read a result they never
+/// wrote.
+#[test]
+fn std_s_closures_around_traps_throw_the_program_s_errors() {
+    run_by_units(&["lang/proxy_method_throws", "lang/proxy_json_key_list_reads"]);
+}
+
+/// Which object types may keep keys they lack (#5360) is asked by std's generators, of what the
+/// program's live code converts an `any` to: by units the walk that knows had put its state away, so
+/// `JSON.stringify` and a deep comparison left such keys out.
+#[test]
+fn the_generators_know_the_types_that_keep_keys() {
+    run_by_units(&[
+        "lang/any_object_extra_keys_equal",
+        "lang/any_object_extra_keys_spread",
+        "lang/any_object_extra_keys_written",
+    ]);
+}
+
+/// The symbol constants that name the program's members (`Ctx::symbol_members`) are found with the
+/// program's code: std's check asked first, found none, and `{ ...o }` of an `any` lost them.
+#[test]
+fn a_spread_of_an_any_keeps_the_members_symbols_name() {
+    let golden = ["lang/any_spread_symbol_keys"];
+    run_by_units(&golden);
+    run_by_units_in("1", &golden);
 }

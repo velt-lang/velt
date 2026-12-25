@@ -1,0 +1,22 @@
+// Tuples of numbers as results: a turn of a point and the order of its coordinates.
+function polar(x: number, y: number): [number, number] {
+  return [x * 0.6 - y * 0.8, x * 0.8 + y * 0.6];
+}
+
+function minmax(a: number, b: number): [number, number] {
+  return a < b ? [a, b] : [b, a];
+}
+
+function run(n: number): number {
+  let x = 1;
+  let y = 0.5;
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    [x, y] = polar(x, y);
+    const [lo, hi] = minmax(x, y);
+    s += hi - lo;
+  }
+  return s;
+}
+
+console.log(run(10000000));
