@@ -8,6 +8,7 @@
 
 use velt_common::{std_hook, std_item, Span};
 
+use super::sign::Sign;
 use super::{Builder, Reported, Val, R};
 use crate::defs::DefInfo;
 use crate::gpu::fold;
@@ -185,7 +186,8 @@ impl Builder<'_, '_> {
         two(BinOp::Mul, v.e.clone(), v.e)
     }
 
-    /// `x ** y`. There `pow` is only for `x` above 0, being `exp2(y * log2(x))`.
+    /// `x ** y`. There `pow` is only for `x` above 0, being `exp2(y * log2(x))`, and for 0 with `y`
+    /// above it. What makes the rest right is left out where their signs are known ([`super::sign`]).
     pub(super) fn power(&mut self, x: Val, y: Val, span: Span) -> R<Val> {
         if let (Some(Lit::F32(a)), Some(Lit::F32(b))) = (x.known, y.known) {
             return self.lit(Lit::F32(f64::from(a).powf(b.into()) as f32), span);
@@ -194,11 +196,19 @@ impl Builder<'_, '_> {
         let pow = |x: Expr, y: Expr| Expr::Builtin(Builtin::Pow, vec![x, y]);
         let minus = |e: Expr| Expr::Unary(UnOp::Neg, Box::new(e));
         let below = |x: &Val| two(BinOp::Lt, x.e.clone(), float(0.0));
+        let (base, up) = (self.sign(&x.e), self.sign(&y.e));
         let Some(Lit::F32(n)) = y.known else {
+            if base == Sign::Above || base == Sign::NotBelow && up == Sign::Above {
+                return Ok(runtime(pow(x.e, y.e)));
+            }
             let (mut x, at) = (x, self.f.out.len());
             let y = self.once(y);
             if self.f.out.len() > at {
                 self.keep_before(std::slice::from_mut(&mut x), at);
+            }
+            if base == Sign::NotBelow {
+                let none = two(BinOp::Eq, y.e.clone(), float(0.0));
+                return Ok(runtime(select(none, float(1.0), pow(x.e, y.e))));
             }
             let x = self.once(x);
             let p = self.once(runtime(pow(abs(&x.e), y.e.clone())));
@@ -220,7 +230,7 @@ impl Builder<'_, '_> {
             return Ok(runtime(self.square(x)));
         }
         let exponent = float(n);
-        if n.fract() != 0.0 {
+        if n.fract() != 0.0 || base != Sign::Any {
             return Ok(runtime(pow(x.e, exponent)));
         }
         let x = self.once(x);
@@ -238,6 +248,7 @@ impl Builder<'_, '_> {
     pub(super) fn math_hook(&mut self, d: DefId, args: &[hir::Expr], span: Span) -> Option<R<Val>> {
         let f = match self.cx.try_fn(d).map(|f| f.name.as_str()) {
             Some(std_item!(gpu_fract, "fract")) => Builtin::Fract,
+            Some(std_item!(gpu_pow, "pow")) => return Some(self.own_pow(args, span)),
             Some(std_item!(gpu_blend, "clamp")) => return Some(self.clamp(args, span)),
             Some(std_item!(gpu_blend, "mix")) => Builtin::Mix,
             Some(std_item!(gpu_blend, "smoothstep")) => return Some(self.smoothstep(args, span)),
@@ -261,6 +272,25 @@ impl Builder<'_, '_> {
             Ok(vals) => self.builtin(f, vals, span),
             Err(r) => Err(r),
         })
+    }
+
+    /// `pow(x, y)` of velt/gpu: the card's own, for an `x` that isn't below 0.
+    fn own_pow(&mut self, args: &[hir::Expr], span: Span) -> R<Val> {
+        let vals = self.values(args.iter())?;
+        if matches!(vals.first().and_then(|x| x.known), Some(Lit::F32(x)) if x < 0.0) {
+            return Err(
+                self.refuse_with("calls `pow` with a base below 0", span, |d| {
+                    d.with_note("it is for a base from 0 on: `Math.pow` takes any")
+                }),
+            );
+        }
+        match &vals[..] {
+            // Two constants there would have to be in its range as well.
+            [x, y] if x.known.is_some() && y.known.is_some() => {
+                self.power(x.clone(), y.clone(), span)
+            }
+            _ => self.builtin(Builtin::Pow, vals, span),
+        }
     }
 
     /// `clamp(x, low, high)` of numbers.
