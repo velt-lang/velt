@@ -679,12 +679,10 @@ pub(crate) struct Ctx<'m> {
     /// The functions that write a field of a type parameter, and that parameter
     /// (`struct_tuples::check_field_writes`).
     pub param_field_writes: Vec<(DefId, TyId)>,
-    /// The functions that make a `Proxy` of a type parameter, and that parameter
-    /// (`struct_tuples::check_proxy_targets`).
+    /// The same of those that make a `Proxy` of it (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
-    /// The spans of `hir::Program::throwing_ops`.
+    /// The spans of `hir::Program::throwing_ops`, and of the `super.m(args)` calls (its `super_calls`).
     pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
-    /// The spans of the `super.m(args)` calls (`hir::Program::super_calls`).
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).
     pub type_defaults: crate::type_defaults::TypeDefaults,

@@ -277,15 +277,14 @@ impl Ctx<'_> {
     /// without the flag found throwing keeps its error type: it is the compile error it is there
     /// ([`Ctx::without_any_calls`]).
     pub(crate) fn kept_errors(&mut self, d: hir::DefId, t: Option<TyId>) -> Option<TyId> {
-        let any = self.any_type();
-        if t.is_none() || any.is_none() || !self.any_calls_flagged() {
+        let sets = super::common::common().sets;
+        if t.is_none() || self.any_type().is_none() || !(sets || self.any_calls_flagged()) {
             return t;
         }
-        if !crate::hooks::cannot_throw(self, d) {
-            return t;
-        }
-        if super::common::common().sets {
-            return self.certain_error(d);
+        match crate::hooks::cannot_throw(self, d) {
+            false => return t,
+            true if sets => return self.certain_error(d),
+            true => {}
         }
         let at = self.fn_info(d).name_span;
         // `found` holds the seeds' and what this check's inference without the flag found.

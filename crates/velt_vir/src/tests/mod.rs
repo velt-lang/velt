@@ -83,6 +83,7 @@ mod transfer_passes;
 mod transfer_sites;
 mod trimmed_lists;
 mod unknown_call_shares;
+mod unreduced_types;
 mod verifier;
 mod vir_ext;
 mod vtable_word;
