@@ -8,20 +8,20 @@
 
 use std::time::{Duration, Instant};
 
-use cranelift_codegen::ir::UserFuncName;
 use cranelift_codegen::isa::{CallConv, TargetIsa};
-use cranelift_codegen::Context;
 use cranelift_frontend::FunctionBuilderContext;
-use cranelift_module::{DataId, FuncId, Linkage, Module, ModuleReloc};
+use cranelift_module::{DataId, FuncId, Linkage, Module};
 use rustc_hash::FxHashMap;
 use target_lexicon::BinaryFormat;
 use velt_vir::vir;
 
 use crate::abi::{make_signature, validate_aggregates};
-use crate::cache::{compile_one, CacheStats, CodeCache};
+use crate::cache::{CacheStats, CodeCache};
+use crate::compile::{baseline_isa, compile_function, define_code, Outcome};
 use crate::debug_info::FunctionLines;
 use crate::eh_pads;
-use crate::function::{translate_function, LibFunction, Target, Translation};
+use crate::function::Target;
+use crate::kept::{into::Giving, out::Names, KeptCode};
 use crate::parallel;
 use crate::statics::{define_static, RelocTargets};
 use crate::unwind::FunctionUnwind;
@@ -42,6 +42,8 @@ pub(crate) struct Built {
     pub eh: Option<crate::eh::EhSymbols>,
     /// Line tables per defined function, when the program has source locations.
     pub lines: Vec<FunctionLines>,
+    /// The source paths `lines` index after `program.files`: those of kept functions (kept/).
+    pub files: Vec<String>,
     /// How many functions came from the cache.
     pub cache: CacheStats,
     /// The time of each step: declaring, translating and compiling (on every core), defining.
@@ -108,24 +110,25 @@ pub(crate) fn build_module<M: Module>(
         isa,
         program,
         naming,
-        None,
+        (None, None),
         velt_vir::parallel::jobs(),
     )
 }
 
 /// [`build_module`], translating and compiling the functions on `jobs` threads and through
-/// `cache` (see `cache`).
+/// `cache` (see `cache`), and taking those `kept` has as they are (kept/).
 pub(crate) fn build_module_cached<M: Module>(
     module: &mut M,
     isa: &dyn TargetIsa,
     program: &vir::Program,
     naming: &Naming,
-    cache: Option<&dyn CodeCache>,
+    (cache, kept): (Option<&dyn CodeCache>, Option<&dyn KeptCode>),
     jobs: usize,
 ) -> CodegenResult<Built> {
     let start = Instant::now();
     validate_aggregates(program)?;
-    let (mut decls, defs) = declare_all(module, program, naming)?;
+    let more = kept.map_or_else(Vec::new, |k| crate::kept::into::externs(program, k));
+    let (mut decls, defs) = declare_all(module, program, naming, &more)?;
     let target = Target::of(isa, module);
     // The code that runs before std's start-up check of the CPU (`vir::Function::baseline`):
     // translated and compiled for the baseline CPU, whatever `--cpu` says.
@@ -148,11 +151,16 @@ pub(crate) fn build_module_cached<M: Module>(
     let seh = crate::eh_seh::applies(module);
     let mut stopper = None;
     let mut lines = Vec::new();
-    let defined: Vec<(FuncId, &vir::Function)> = (program.funcs.iter().enumerate())
-        .filter_map(|(i, func)| Some((defs[i]?, func)))
+    let mut giving = kept.map(|k| Giving::new(program, &decls, k));
+    let names = kept.map(|k| Names::new(program, &decls, k));
+    let defined: Vec<(FuncId, &vir::Function, vir::FuncId)> = (program.funcs.iter().enumerate())
+        .filter_map(|(i, func)| Some((defs[i]?, func, vir::FuncId(i as u32))))
         .collect();
     let compile = |builder_ctx: &mut FunctionBuilderContext, i: usize| {
-        let (id, func) = defined[i];
+        let (id, func, at) = defined[i];
+        if let Some(code) = kept.and_then(|k| k.code(at)) {
+            return Ok(Outcome::Kept(code));
+        }
         compile_function(
             target_of(func),
             program,
@@ -165,7 +173,7 @@ pub(crate) fn build_module_cached<M: Module>(
     };
     let mut own_builder_ctx = FunctionBuilderContext::new();
     let define = |i: usize, outcome: CodegenResult<Outcome>| -> CodegenResult<()> {
-        let (id, func) = defined[i];
+        let (id, func, at) = defined[i];
         let mut outcome = outcome?;
         // A function calling a C library function the module has not declared: declare it here
         // (in the functions' order, so its id does not depend on the workers either) and
@@ -184,33 +192,69 @@ pub(crate) fn build_module_cached<M: Module>(
             }
             outcome = compile(&mut own_builder_ctx, i)?;
         }
-        let Outcome::Compiled(compiled) = outcome else {
-            unreachable!("ICE: a function still needs a C library function");
-        };
         let start = Instant::now();
-        define_code(module, id, &compiled.code, &compiled.ctx.func, &func.symbol)?;
-        // Its cleanup pads: an LSDA (and the personality, once).
-        if let Some(code) = decls.unwinds.then_some(&compiled.code) {
-            let sites = crate::eh::sites(code, false);
-            if !sites.is_empty() {
-                crate::eh::add_lsda(module, decls.call_conv, &mut eh, id, &sites, &mut unwind)?;
+        // The code in the module, with what the object says about it.
+        let (info, sites, rets, rows) = match outcome {
+            Outcome::Compiled(compiled) => {
+                let (code, symbol) = (&compiled.code, &func.symbol);
+                let relocs = define_code(module, id, code, &compiled.ctx.func, symbol)?;
+                stats.add(CacheStats::of(&[compiled.hit]));
+                let sites = match decls.unwinds {
+                    true => crate::eh::sites(code, false),
+                    false => vec![],
+                };
+                let rets = match decls.seh_pads {
+                    Some(_) => eh_pads::return_offsets(code),
+                    None => vec![],
+                };
+                if let (Some(kept), Some(names)) = (kept.filter(|k| k.wants(at)), &names) {
+                    let pads = (
+                        sites.iter().map(|s| (s.ret_addr, s.pad)).collect(),
+                        rets.clone(),
+                    );
+                    let (unwind, lines) = (compiled.unwind.as_ref(), compiled.lines.as_ref());
+                    let declared = module.declarations();
+                    let code =
+                        crate::kept::out::take(names, declared, code, &relocs, unwind, pads, lines);
+                    kept.made(at, code);
+                }
+                (compiled.unwind, sites, rets, compiled.lines)
             }
+            Outcome::Kept(code) => {
+                let Some(giving) = &mut giving else {
+                    unreachable!("ICE: kept code without a store");
+                };
+                giving.define(module, id, func, code)?;
+                let size = code.bytes.len() as u32;
+                let info = crate::kept::into::unwind(code)?.map(|u| (id, size, u));
+                let sites = code.sites.iter().map(|&(ret_addr, pad)| crate::eh::Site {
+                    ret_addr,
+                    pad,
+                    catch: false,
+                });
+                let rows = code.lines.as_ref().filter(|_| !program.files.is_empty());
+                let rows = rows.map(|l| giving.lines(id, func, size, l));
+                (info, sites.collect(), code.pad_returns.clone(), rows)
+            }
+            Outcome::NeedsLib(_) => {
+                unreachable!("ICE: a function still needs a C library function")
+            }
+        };
+        // Its cleanup pads: an LSDA (and the personality, once).
+        if !sites.is_empty() {
+            crate::eh::add_lsda(module, decls.call_conv, &mut eh, id, &sites, &mut unwind)?;
         }
         defining += start.elapsed();
-        stats.add(CacheStats::of(&[compiled.hit]));
-        match compiled.unwind {
+        match info {
             // A function C calls stops a Velt panic's search on Windows x64 (eh_seh.rs).
             Some(info) if seh && func.stops_unwind => {
                 unwind.push(crate::eh_seh::stop_unwind(module, &mut stopper, info)?);
             }
             // With cleanup pads on Windows x64, their handler (eh_pads.rs).
-            Some(info) => {
-                let (pads, code) = (decls.seh_pads, &compiled.code);
-                unwind.push(eh_pads::with_pads(pads, code, info)?);
-            }
+            Some(info) => unwind.push(eh_pads::with_pads(decls.seh_pads, &rets, info)?),
             None => {}
         }
-        lines.extend(compiled.lines);
+        lines.extend(rows);
         Ok(())
     };
     parallel::ordered(
@@ -221,9 +265,11 @@ pub(crate) fn build_module_cached<M: Module>(
         define,
     )?;
     let compiling = start.elapsed();
+    let files = giving.map_or_else(Vec::new, |g| g.new_files);
     Ok(Built {
         funcs: defs,
         statics: decls.statics,
+        files,
         eh,
         references: decls.funcs,
         unwind,
@@ -237,99 +283,13 @@ pub(crate) fn build_module_cached<M: Module>(
     })
 }
 
-/// The ISA of the start-up code (`vir::Function::baseline`): `isa`'s target and settings for the
-/// baseline CPU of its architecture. `None` when the program has none, for WebAssembly, and for a
-/// `velt dev` version, which runs on the machine that compiles it.
-fn baseline_isa(
-    isa: &dyn TargetIsa,
-    program: &vir::Program,
-    naming: &Naming,
-) -> CodegenResult<Option<cranelift_codegen::isa::OwnedTargetIsa>> {
-    use target_lexicon::Architecture;
-    let arch = isa.triple().architecture;
-    let native_arch = matches!(arch, Architecture::X86_64 | Architecture::Aarch64(_));
-    if matches!(naming, Naming::Dev(..))
-        || !native_arch
-        || !program.funcs.iter().any(|f| f.baseline)
-    {
-        return Ok(None);
-    }
-    crate::isa::baseline_of(isa).map(Some)
-}
-
-/// A function translated and compiled by a worker, ready to define.
-struct Compiled {
-    ctx: Context,
-    /// Its machine code (`cache::compile_cached` gives it rather than leaving it in `ctx`).
-    code: cranelift_codegen::CompiledCode,
-    /// Its code came from the cache.
-    hit: bool,
-    unwind: Option<FunctionUnwind>,
-    lines: Option<FunctionLines>,
-}
-
-enum Outcome {
-    Compiled(Box<Compiled>),
-    /// It calls a C library function the module has not declared yet.
-    NeedsLib(LibFunction),
-}
-
-/// Translate and compile `func` (declared as `id`), on any thread.
-fn compile_function(
-    target: &Target,
-    program: &vir::Program,
-    decls: &Declarations,
-    id: FuncId,
-    func: &vir::Function,
-    builder_ctx: &mut FunctionBuilderContext,
-    cache: Option<&dyn CodeCache>,
-) -> CodegenResult<Outcome> {
-    let mut ctx = Context::new();
-    ctx.func.signature = crate::abi::func_signature(decls.call_conv, program, func)?;
-    ctx.func.name = UserFuncName::user(0, id.as_u32());
-    let translated = translate_function(target, program, decls, func, &mut ctx.func, builder_ctx)
-        .map_err(|e| format!("codegen: in function `{}`: {e}", func.symbol))?;
-    let srclocs = match translated {
-        Translation::Done(srclocs) => srclocs,
-        Translation::NeedsLib(lib) => return Ok(Outcome::NeedsLib(lib)),
-    };
-    let (code, hit) = match cache {
-        Some(cache) => crate::cache::compile_cached(target.isa(), &mut ctx, &func.symbol, cache)?,
-        None => {
-            compile_one(target.isa(), &mut ctx, &func.symbol)?;
-            let code = (ctx.take_compiled_code())
-                .ok_or_else(|| format!("ICE: function `{}` was not compiled", func.symbol))?;
-            (code, false)
-        }
-    };
-    // A function C calls has none, so an unwind can't pass it (`Function::stops_unwind`); on
-    // Windows it keeps it, as the unwinder takes a function without one for a leaf and would
-    // misread the stack past it; on x64 a language handler stops a Velt panic there instead
-    // (eh_seh.rs `stop_unwind`, added where the function is defined).
-    let windows =
-        target.isa().triple().operating_system == target_lexicon::OperatingSystem::Windows;
-    let unwind = match func.stops_unwind && !windows {
-        true => None,
-        false => unwind_of(target.isa(), id, &code, &func.symbol)?,
-    };
-    let lines = match program.files.is_empty() {
-        true => None,
-        false => FunctionLines::new(id, func, &code, &srclocs),
-    };
-    Ok(Outcome::Compiled(Box::new(Compiled {
-        ctx,
-        code,
-        hit,
-        unwind,
-        lines,
-    })))
-}
-
-/// Declarations of everything, plus the ids of the function code this module defines.
+/// Declarations of everything, plus the ids of the function code this module defines. `more`:
+/// externs beyond the program's, which kept code uses.
 pub(crate) fn declare_all<M: Module>(
     module: &mut M,
     program: &vir::Program,
     naming: &Naming,
+    more: &[vir::ExternFn],
 ) -> CodegenResult<(Declarations, Vec<Option<FuncId>>)> {
     let call_conv = module.isa().default_call_conv();
     let (funcs, defs) = match naming {
@@ -350,8 +310,14 @@ pub(crate) fn declare_all<M: Module>(
     let (mut unwind_resume, mut has_pads) = (None, false);
     // `velt_simd_cpuid` and `velt_simd_xgetbv` on x86-64: functions this module defines (cpuid.rs).
     let mut asks: [Option<FuncId>; 2] = [None, None];
-    let used = crate::externs::used(program);
-    for (e, used) in program.externs.iter().zip(used) {
+    let used = crate::externs::used(program).into_iter();
+    let used = used.chain(std::iter::repeat_n(true, more.len()));
+    for (i, (e, used)) in program.externs.iter().chain(more).zip(used).enumerate() {
+        // One of the kept code's that the program has too.
+        if i >= program.externs.len() && module.declarations().get_name(&e.symbol).is_some() {
+            externs.push(None);
+            continue;
+        }
         let asked = velt_vir::simd::SimdCall::of_symbol(&e.symbol)
             .and_then(|call| crate::cpuid::kind(module, &call).map(|k| (k, call)));
         if let Some((is_cpuid, call)) = asked {
@@ -649,72 +615,4 @@ fn declare_function<M: Module>(
     module
         .declare_function(symbol, linkage, &sig)
         .map_err(|e| format!("codegen: declaring function `{symbol}`: {e}"))
-}
-
-/// Compile `ctx`'s function and define it as `id` in `module`.
-pub(crate) fn define<M: Module>(
-    module: &mut M,
-    id: FuncId,
-    ctx: &mut Context,
-    symbol: &str,
-) -> CodegenResult<()> {
-    compile_one(module.isa(), ctx, symbol)?;
-    define_compiled(module, id, ctx, symbol)
-}
-
-/// Define `id` in `module` with the code compiled in `ctx`.
-fn define_compiled<M: Module>(
-    module: &mut M,
-    id: FuncId,
-    ctx: &Context,
-    symbol: &str,
-) -> CodegenResult<()> {
-    let code = ctx
-        .compiled_code()
-        .ok_or_else(|| format!("ICE: function `{symbol}` was not compiled"))?;
-    define_code(module, id, code, &ctx.func, symbol)
-}
-
-/// Define `id` in `module` with `code`, compiled from `func`.
-fn define_code<M: Module>(
-    module: &mut M,
-    id: FuncId,
-    code: &cranelift_codegen::CompiledCode,
-    func: &cranelift_codegen::ir::Function,
-    symbol: &str,
-) -> CodegenResult<()> {
-    let relocs: Vec<ModuleReloc> = code
-        .buffer
-        .relocs()
-        .iter()
-        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, func, id))
-        .collect();
-    let alignment = u64::from(code.buffer.alignment);
-    module
-        .define_function_bytes(id, alignment, code.buffer.data(), &relocs)
-        .map_err(|e| format!("codegen: defining function `{symbol}` failed: {e:?}"))
-}
-
-pub(crate) fn unwind_info(
-    isa: &dyn TargetIsa,
-    id: FuncId,
-    ctx: &Context,
-    symbol: &str,
-) -> CodegenResult<Option<FunctionUnwind>> {
-    let Some(code) = ctx.compiled_code() else {
-        return Ok(None);
-    };
-    unwind_of(isa, id, code, symbol)
-}
-
-/// [`unwind_info`] of `code`.
-fn unwind_of(
-    isa: &dyn TargetIsa,
-    id: FuncId,
-    code: &cranelift_codegen::CompiledCode,
-    symbol: &str,
-) -> CodegenResult<Option<FunctionUnwind>> {
-    let info = crate::unwind::function_unwind(code, isa)
-        .map_err(|e| format!("codegen: unwind info for `{symbol}`: {e}"))?;
-    Ok(info.map(|info| (id, code.code_info().total_size, info)))
 }

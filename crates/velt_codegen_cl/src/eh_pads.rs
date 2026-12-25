@@ -111,21 +111,21 @@ pub(crate) fn declare<M: Module>(
     }))
 }
 
-/// `info`, the unwind info of `code`, with the handler and [`add_handler`]'s data if `code` has
-/// calls with cleanup pads (`pads`: the module's, if any).
+/// `info`, the unwind info of a function whose calls returning to `rets` ([`return_offsets`]) have
+/// cleanup pads, with the handler and [`add_handler`]'s data if there are any (`pads`: the
+/// module's).
 pub(crate) fn with_pads(
     pads: Option<SehPads>,
-    code: &CompiledCode,
+    rets: &[u32],
     info: FunctionUnwind,
 ) -> CodegenResult<FunctionUnwind> {
     let Some(pads) = pads else {
         return Ok(info);
     };
-    let rets = return_offsets(code);
     if rets.is_empty() {
         return Ok(info);
     }
-    add_handler(pads.handler, info, &rets)
+    add_handler(pads.handler, info, rets)
 }
 
 /// The return addresses of `code`'s calls with cleanup pads (offsets from its start).
@@ -254,7 +254,12 @@ fn define_handler<M: Module>(
     b.ins().return_(&[v]);
     b.seal_all_blocks();
     b.finalize();
-    crate::module::define(module, id, &mut ctx, HANDLER)?;
-    unwind.extend(crate::module::unwind_info(module.isa(), id, &ctx, HANDLER)?);
+    crate::compile::define(module, id, &mut ctx, HANDLER)?;
+    unwind.extend(crate::compile::unwind_info(
+        module.isa(),
+        id,
+        &ctx,
+        HANDLER,
+    )?);
     Ok(id)
 }

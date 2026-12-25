@@ -32,10 +32,12 @@ use super::{build_unit, FunctionLines};
 use crate::CodegenResult;
 use velt_vir::vir;
 
-/// Append the debug sections describing `functions` of `program`.
+/// Append the debug sections describing `functions` of `program`, whose locations index
+/// `program.files` and then `files`.
 pub(crate) fn add_debug_info(
     product: &mut ObjectProduct,
     program: &vir::Program,
+    files: &[String],
     functions: &[FunctionLines],
 ) -> CodegenResult<()> {
     let format = product.object.format();
@@ -53,6 +55,7 @@ pub(crate) fn add_debug_info(
     let frame = super::frame_register(product.object.architecture());
     let mut dwarf = build_unit(
         program,
+        files,
         functions,
         |i| Address::Symbol {
             symbol: i,
