@@ -613,7 +613,7 @@ with_outside_hooks! {
     /// was replaced, not written into).
     array_view_flush_at => lang_hooks_array_view, "arrayViewFlushAt", sig(<A>(&ArrayView(A), usize, bool) -> void), lowered;
     /// `sort(cmp)` of a view: the mirror sorted by the stable sort and written back.
-    array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &Fn((A, A) -> B), &Fn((B) -> bool)) -> void), lowered;
+    array_view_sort => lang_hooks_array_view, "arrayViewSort", sig(<A, B>(&mut ArrayView(A), &mut Fn((A, A) -> B), &mut Fn((B) -> bool)) -> void), lowered;
 
     // tuple_view.velt: a tuple viewed as a tuple of other element types (`velt_vir` `tuple_view.rs`).
     /// One tuple view's state: the original.

@@ -277,7 +277,7 @@ impl FnLower<'_, '_> {
                 _ => this,
             };
             let targs = self.cx.method_targs(m, ty);
-            let f = self.cx.func_for_direct(m, targs, self.mode);
+            let f = self.cx.calm_fn(m, targs, self.mode);
             let out = self.temp(Ty::Ptr);
             // User code runs outside a transfer under way (std's transfer map): its own
             // copies are not looked up in the transfer's map.
@@ -366,7 +366,7 @@ impl FnLower<'_, '_> {
         };
         let m = DefId(i as u32);
         let targs = self.cx.method_targs(m, ty);
-        let f = self.cx.func_for_direct(m, targs, self.mode);
+        let f = self.cx.calm_fn(m, targs, self.mode);
         self.call(vir::Callee::Func(f), vec![new], None, false);
     }
 
