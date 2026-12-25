@@ -66,7 +66,7 @@ pub(super) struct Boxing {
     pub(super) boxes: Set<TyId>,
     /// Types of values borrowed in place inside a counted object: a pointer to one may have
     /// other owners, so params of these types are never `noalias`.
-    interior: Set<TyId>,
+    pub(super) interior: Set<TyId>,
     /// Interface types whose values are compared by identity: an object type converted to one
     /// is counted, so the interface value points at the object itself (`make_dyn`).
     identity_dyns: Set<TyId>,
@@ -296,6 +296,25 @@ impl Boxing {
         let mut a = self.clone();
         a.any_call_keys.clone_from(&next.any_call_keys);
         a == *next
+    }
+
+    /// Does `next` differ in no more than the types borrowed inside a counted object?
+    pub(in crate::lower) fn same_but_interior(&self, next: &Boxing) -> bool {
+        let mut a = self.clone();
+        a.interior.clone_from(&next.interior);
+        a == *next
+    }
+
+    /// No type is known to be borrowed inside a counted object (`VELT_LOWER_LATE_INTERIOR`).
+    pub(in crate::lower) fn forget_interior(&mut self) {
+        self.interior = Set::default();
+    }
+
+    /// The types `next` has among those and this set lacks.
+    pub(in crate::lower) fn new_interior(&self, next: &Boxing) -> Vec<TyId> {
+        let new = |t: &&TyId| !self.interior.contains(*t);
+        let all = next.interior.all(record::between());
+        all.filter(new).copied().collect()
     }
 
     pub(super) fn initial(hir: Whole<'_>) -> Boxing {

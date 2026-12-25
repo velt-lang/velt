@@ -172,6 +172,10 @@ fn lower_passes<'h>(
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
+    // `VELT_LOWER_LATE_INTERIOR`: no pass is told what the one before learned to be borrowed inside
+    // counted objects, so the last one learns all of it itself (`Cx::kept_but_interior`; tests
+    // compare the program).
+    let mut untold = std::env::var_os("VELT_LOWER_LATE_INTERIOR").is_some();
     // One more pass when the `await` steps turn out to be unobservable (await_order.rs).
     // A pass that only finds more names called through `any` doesn't count (a finite set: the
     // string literals of the program).
@@ -272,6 +276,21 @@ fn lower_passes<'h>(
             continue;
         }
         let mut next = cx.close_boxing();
+        // Not where the pass's context or its types are kept for a later version.
+        if next != counted && !keep && !want_seed && !seeded {
+            if let Some(complete) = cx.kept_but_interior(&next) {
+                if profile {
+                    let n = cx.late.again;
+                    eprintln!("velt-lower: pass {pass} kept: {n} functions lowered again for what is borrowed inside counted objects");
+                }
+                (next, counted) = (complete.clone(), complete);
+            } else if counted.same_but_interior(&next) {
+                untold = false;
+            }
+            if let Some(why) = cx.late.not_kept.take().filter(|_| profile) {
+                eprintln!("velt-lower: pass {pass} not kept: {why}");
+            }
+        }
         if cx.late.on && next != counted {
             next = cx.again_late(next);
             if profile {
@@ -456,6 +475,9 @@ fn lower_passes<'h>(
             counted_passes += 1;
         }
         counted = next;
+        if untold {
+            counted.forget_interior();
+        }
     }
     ice("the counted types did not converge")
 }
