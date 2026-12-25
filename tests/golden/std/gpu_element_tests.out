@@ -1,0 +1,30 @@
+[ 68, 100, 77, 71, 197 ]
+[ 84, 116, 93, 87, 213 ]
+[ 68, 100, 77, 71, 197 ]
+const ODD_04hhgk: array<bool, 4> = array<bool, 4>(false, true, false, true);
+
+fn tested_w7zaem(at: i32, i: u32) {
+  var own: array<bool, 3> = array<bool, 3>(i > 1u, false, true);
+  var bits: u32 = 0u;
+  bits += select(0u, 1u, own[0u]);
+  let t_3: u32 = bits;
+  let t: u32 = i % 3u;
+  var t_2: bool = own[t];
+  if (t_2) {
+    let t_1: u32 = i & 3u;
+    t_2 = ODD_04hhgk[t_1];
+  }
+  bits = t_3 + select(0u, 2u, t_2);
+  bits += select(0u, 4u, own[2u] || own[1u]);
+  bits += select(0u, 8u, (i < 3u) && own[i]);
+  bits += select(0u, 16u, (at >= 0i) && ((at < 0i) || (u32(at) < 4u)) && ODD_04hhgk[at]);
+  let t_5: u32 = bits;
+  let t_4: u32 = i + 2u;
+  bits = t_5 + select(0u, 32u, (t_4 < arrayLength(&tested_w7zaem_xs)) && (tested_w7zaem_xs[t_4] != 0u));
+  bits += select(0u, 64u, !((1u < arrayLength(&tested_w7zaem_xs)) && (tested_w7zaem_xs[1u] != 0u)));
+  let either: bool = own[1u] || (i > 3u);
+  tested_w7zaem_out[i] = bits + select(0u, 128u, either);
+}
+
+{"target":"wgsl","name":"tested","symbol":"tested_w7zaem","params":[{"name":"out","symbol":"tested_w7zaem_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"xs","symbol":"tested_w7zaem_xs","kind":"buffer","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"at","symbol":"at","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"ODD","symbol":"ODD_04hhgk","text":"const ODD_04hhgk: array<bool, 4> = array<bool, 4>(false, true, false, true);\n","file":"gpu_element_tests.velt","lines":[7]},{"name":"tested","symbol":"tested_w7zaem","text":"fn tested_w7zaem(at: i32, i: u32) {\n  var own: array<bool, 3> = array<bool, 3>(i > 1u, false, true);\n  var bits: u32 = 0u;\n  bits += select(0u, 1u, own[0u]);\n  let t_3: u32 = bits;\n  let t: u32 = i % 3u;\n  var t_2: bool = own[t];\n  if (t_2) {\n    let t_1: u32 = i & 3u;\n    t_2 = ODD_04hhgk[t_1];\n  }\n  bits = t_3 + select(0u, 2u, t_2);\n  bits += select(0u, 4u, own[2u] || own[1u]);\n  bits += select(0u, 8u, (i < 3u) && own[i]);\n  bits += select(0u, 16u, (at >= 0i) && ((at < 0i) || (u32(at) < 4u)) && ODD_04hhgk[at]);\n  let t_5: u32 = bits;\n  let t_4: u32 = i + 2u;\n  bits = t_5 + select(0u, 32u, (t_4 < arrayLength(&tested_w7zaem_xs)) && (tested_w7zaem_xs[t_4] != 0u));\n  bits += select(0u, 64u, !((1u < arrayLength(&tested_w7zaem_xs)) && (tested_w7zaem_xs[1u] != 0u)));\n  let either: bool = own[1u] || (i > 3u);\n  tested_w7zaem_out[i] = bits + select(0u, 128u, either);\n}\n","file":"gpu_element_tests.velt","lines":[9,11,12,14,15,15,15,15,15,15,15,15,16,18,19,20,20,20,21,22,23,9]}]}
+{"block":"tested","variable":"gpu_block","size":4,"members":"  at: i32,\n","fields":["gpu_block.at"]}
