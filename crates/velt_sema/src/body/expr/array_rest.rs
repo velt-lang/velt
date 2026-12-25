@@ -353,7 +353,7 @@ impl FnCx<'_, '_> {
         let fits = from.len() >= parts.0.len()
             && (from.iter().enumerate()).all(|(k, &x)| {
                 let at = Ctx::array_rest_at(&parts, k);
-                self.tuple_element_fits(x, at)
+                self.element_viewed(x, at)
             });
         if !fits || self.cx.holds_lock(h.ty) || self.unread_in(&from, elem).is_some() {
             return Err(h);
@@ -433,7 +433,7 @@ impl FnCx<'_, '_> {
                 let parts = (fixed, rest);
                 let off = (xs.iter().enumerate())
                     .map(|(k, &x)| (k, x, Ctx::array_rest_at(&parts, k)))
-                    .find(|&(_, x, at)| !self.tuple_element_fits(x, at));
+                    .find(|&(_, x, at)| !self.element_viewed(x, at));
                 if let Some((k, x, at)) = off {
                     let (x, at) = (self.cx.display(x), self.cx.display(at));
                     d = d.with_note(format!("element {k} is `{x}`, where `{at}` is expected"));
