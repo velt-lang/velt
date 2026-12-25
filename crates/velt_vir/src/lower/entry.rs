@@ -448,7 +448,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(error_bb);
         let error = self.cx.intern(TyKind::Adt(root, vec![]));
         let obj = self.downcast_place(ep.clone(), (err, error));
-        self.push_error_header(buf, &obj, error);
+        self.push_error_or_thrown(buf, &obj, error);
         self.goto(done);
         self.switch_to(value_bb);
         self.push_thrown_value(buf, ep, err);

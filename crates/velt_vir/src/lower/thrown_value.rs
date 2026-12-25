@@ -30,6 +30,12 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
+    /// Is `[INSPECT]()` method `m` that of `ThrownValue`?
+    pub(super) fn is_thrown_value(&self, m: DefId) -> bool {
+        let owner = self.cx.fn_def(m).self_ty.map(|t| self.cx.kind(t));
+        matches!(owner, Some(TyKind::Adt(d, _)) if self.cx.adt_def(d).name == CLASS)
+    }
+
     /// `ThrownValue`, its field `value` and that field's type, where an `err` can be one: `err` is
     /// `Error`, and the program throws a value that may be none.
     fn thrown_value_class(&mut self, err: TyId) -> Option<(DefId, u32, TyId)> {

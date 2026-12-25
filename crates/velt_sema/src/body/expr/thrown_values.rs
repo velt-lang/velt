@@ -81,10 +81,17 @@ impl FnCx<'_, '_> {
         self.error_rules() && Some(t) == self.error_ty()
     }
 
-    /// Is `h` the variable of a plain `catch (e)`, read here or in a closure?
-    fn is_plain_catch(&self, h: &hir::Expr) -> bool {
-        let H::Local(l, _) = h.kind else {
-            return false;
+    /// Is `h` the variable of a plain `catch (e)`, read here or in a closure, or a value whose type
+    /// was taken from one: a variable declared with it, what a function without a written result
+    /// returns?
+    pub(crate) fn is_plain_catch(&self, h: &hir::Expr) -> bool {
+        let l = match &h.kind {
+            H::Local(l, _) => *l,
+            H::Call {
+                callee: hir::Callee::Def(d, _),
+                ..
+            } => return self.cx.returns_caught.contains(d),
+            _ => return false,
         };
         let (mut l, mut frame) = (l, &self.f);
         let mut outer = self.outer.iter().rev();
@@ -113,9 +120,40 @@ impl FnCx<'_, '_> {
         true
     }
 
+    /// The variable `l` takes its type from its first value `h`.
+    pub(crate) fn note_caught_copy(&mut self, l: hir::LocalId, h: &hir::Expr) {
+        if self.is_plain_catch(h) {
+            self.f.plain_catch.push(l);
+        }
+    }
+
+    /// A function whose result isn't written returns `h`.
+    pub(crate) fn note_caught_return(&mut self, h: &hir::Expr) {
+        if let (Some(d), true) = (self.body_def, self.outer.is_empty()) {
+            if self.is_plain_catch(h) {
+                self.cx.returns_caught.insert(d);
+            }
+        }
+    }
+
+    /// Reports `op` (`||`, `&&`, `??`) and `switch` of a caught error `e`, whose outcome is known.
+    pub(crate) fn decides_by_caught(&mut self, e: &ast::Expr, op: &str, span: Span) -> bool {
+        let e = super::object_builtins::strip_parens(e);
+        let of = match &e.kind {
+            ast::ExprKind::Unary {
+                op: ast::UnaryOp::TypeOf,
+                expr,
+            } if op == "switch" => super::object_builtins::strip_parens(expr),
+            _ => e,
+        };
+        self.caught_named(of, &format!("`{op}`"), span)
+    }
+
     /// [`Self::tests_caught`] of the argument `e`, not checked yet.
     pub(super) fn caught_named(&mut self, e: &ast::Expr, what: &str, span: Span) -> bool {
-        if !self.error_rules() || !matches!(e.kind, ast::ExprKind::Ident(_)) {
+        let none =
+            self.f.plain_catch.is_empty() && self.outer.iter().all(|f| f.plain_catch.is_empty());
+        if none || !self.error_rules() || !matches!(e.kind, ast::ExprKind::Ident(_)) {
             return false;
         }
         let h = self.expr(e, None, crate::body::Want::Borrow);
@@ -136,11 +174,37 @@ impl FnCx<'_, '_> {
         if !dynamic || !self.error_rules() {
             return None;
         }
-        let caught = elems.iter().any(|e| {
-            matches!(e.kind, ast::ExprKind::Ident(_))
-                && self.trial_type(e).is_some_and(|t| self.is_plain_error(t))
-        });
+        let caught = elems.iter().any(|e| self.lists_caught(e));
         caught.then(|| self.cx.any_type()).flatten()
+    }
+
+    /// Is `e`, part of a literal that becomes an `any`, an `Error` that may stand for a thrown value,
+    /// or a literal with one in it? It becomes an `any` by itself then, not as part of the literal's
+    /// type.
+    pub(super) fn lists_caught(&mut self, e: &ast::Expr) -> bool {
+        if !self.error_rules() {
+            return false;
+        }
+        let e = super::object_builtins::strip_parens(e);
+        match &e.kind {
+            ast::ExprKind::Ident(_) => self.trial_type(e).is_some_and(|t| self.is_plain_error(t)),
+            ast::ExprKind::Array(xs) => xs.iter().any(|x| self.lists_caught(x)),
+            ast::ExprKind::Object(props) => props.iter().any(|p| match p {
+                ast::ObjectProp::KeyValue(_, v) => self.lists_caught(v),
+                ast::ObjectProp::Shorthand(id) => self.names_caught(id),
+                _ => false,
+            }),
+            _ => false,
+        }
+    }
+
+    fn names_caught(&mut self, id: &ast::Ident) -> bool {
+        let e = ast::Expr {
+            kind: ast::ExprKind::Ident(id.clone()),
+            span: id.span,
+            id: ast::NodeId(u32::MAX),
+        };
+        self.lists_caught(&e)
     }
 
     /// Does class `d` extend `Error`?

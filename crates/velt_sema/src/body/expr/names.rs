@@ -232,6 +232,11 @@ impl FnCx<'_, '_> {
             let value = self.coerce(share, target);
             return hooks::any_original(ty::Any::of(value)).emit(self, target, span);
         }
+        // `e instanceof Failed` of a caught error and a generic class.
+        if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any) && self.is_plain_error(e.ty) {
+            let share = self.share_if_place(e);
+            return self.caught_as_any(share);
+        }
         if !self.downcast_applies(e.ty, target) {
             // `typeof x === "string"` on a `T | string` (`typeof_facts`).
             return self.open_view(l, e, target).unwrap_or_else(|e| e);

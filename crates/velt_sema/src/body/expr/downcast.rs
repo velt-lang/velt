@@ -69,16 +69,25 @@ impl FnCx<'_, '_> {
             _ => return Ok(Instance::No),
         };
         let Some(pattern) = pattern else {
-            return Err(());
+            return self.caught_generic(t);
         };
         let mut slots = vec![None; n];
         if !self.cx.match_ty(pattern, t, &mut slots) {
             return Ok(Instance::No);
         }
         if slots.iter().any(Option::is_none) && !self.erased_args(class, from_class, &mut slots) {
-            return Err(());
+            return self.caught_generic(t);
         }
         Ok(Instance::Maybe(self.cx.subst_known(own, &slots)))
+    }
+
+    /// A caught error (`t`) tested for a generic class: which instance it is of is known only when it
+    /// runs, so where the test holds it is an `any`, as an `any` so tested is.
+    fn caught_generic(&mut self, t: TyId) -> Result<Instance, ()> {
+        match self.is_plain_error(t) {
+            true => self.any_ty().map(Instance::Maybe).ok_or(()),
+            false => Err(()),
+        }
     }
 
     /// `x as C` of a local `x` of a base class of class `C` (`target`, with its type

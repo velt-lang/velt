@@ -241,7 +241,7 @@ impl FnLower<'_, '_> {
     /// conversions)? One of a union, each error of it: a `set` trap that throws a `RangeError`
     /// throws `RangeError | TypeError`, a part of a body's three classes (#5493).
     pub(super) fn takes_error(&mut self, to: TyId, from: TyId) -> bool {
-        if to == from || self.cx.is_dynamic(to) {
+        if to == from || self.cx.is_dynamic(to) || self.is_every_error(to, from) {
             return true;
         }
         if self.cx.is_union(from) {
@@ -255,6 +255,13 @@ impl FnLower<'_, '_> {
             return self.member_variant(to, from).is_some() || self.dynamic_member(to).is_some();
         }
         self.cx.is_class(to) && self.cx.bases_of(from).contains(&to)
+    }
+
+    /// Is `to` the class every error is of, and `from` an `any` (what a call through one threw)?
+    pub(super) fn is_every_error(&self, to: TyId, from: TyId) -> bool {
+        self.cx.hir.types().one_error == Some(to)
+            && self.cx.is_dynamic(from)
+            && self.cx.is_class(to)
     }
 
     /// After a call through `any` whose status is `st`: `ST_CLASS_CALL` (a class object called

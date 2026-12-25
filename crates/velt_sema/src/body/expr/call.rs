@@ -484,6 +484,14 @@ impl FnCx<'_, '_> {
         }
         if closure.is_none() {
             self.throw_through(f.ty, span);
+            let known = self.called_closure(&f).filter(|&c| {
+                let f = self.cx.fn_info(c);
+                crate::throws::common::common().rules && !f.is_async && !f.is_generator
+            });
+            if let Some(c) = known {
+                // Declared further out: its errors are known, its defaults are its caller's.
+                self.throw_src(crate::defs::ThrowSrc::Call(c, vec![], span));
+            }
         }
         // Through a function type written without `throws` in a user module, it may throw what
         // is stored into the type (`throws::fn_types`); a `const` holding a closure throws what

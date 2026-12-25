@@ -260,12 +260,15 @@ impl Ctx<'_> {
     /// With `types`: `d` is called by C, which takes no error. What it may throw through values ends the
     /// program there; what it certainly throws is reported by the caller of this.
     pub(crate) fn called_by_c(&mut self, d: crate::hir::DefId, span: crate::Span) {
-        if common().types && self.fn_info(d).declared_throws.is_none() {
+        let never = self.ty.never;
+        let clause = self.fn_info(d).declared_throws;
+        let written = clause.and_then(|t| t.written);
+        if common().types && (clause.is_none() || written == Some(never)) {
             self.fn_info_mut(d).declared_throws = Some(crate::defs::DeclaredThrows {
                 ty: None,
-                span,
+                span: clause.map_or(span, |t| t.span),
                 from_body: false,
-                written: None,
+                written,
             });
         }
     }
@@ -283,7 +286,9 @@ impl Ctx<'_> {
 
     /// With `types`: a written clause takes what calls through values throw too, the common type.
     pub(crate) fn open_clause(&mut self, t: Option<TyId>) -> Option<TyId> {
-        match common().types && t.is_some_and(|t| !self.ty.is_bottom(t)) {
+        // `throws never` is checked against the body alone (`throws::own_clauses`).
+        let c = common();
+        match c.types && (c.rules || t.is_some_and(|t| !self.ty.is_bottom(t))) {
             true => self.common_error(),
             false => t,
         }

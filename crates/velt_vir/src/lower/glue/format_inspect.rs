@@ -74,6 +74,20 @@ impl FnLower<'_, '_> {
         let (name, base) = self.inspect_name(ty, m);
         if let Some(kind) = self.std_iterator_inspect(m) {
             self.format_std_iterator(buf, &res, rty, kind, depth);
+        } else if self.is_thrown_value(m) {
+            // What was thrown, as if it stood here: a string raw where it is printed itself, and
+            // quoted in an object.
+            let (top_bb, nested_bb, done) = (self.new_block(), self.new_block(), self.new_block());
+            let top = Rvalue::Binary(BinOp::Eq, depth.clone(), super::format::top_depth());
+            let top = self.rvalue_temp(Ty::Bool, top);
+            self.branch(top, top_bb, nested_bb);
+            self.switch_to(top_bb);
+            self.log_top(buf, &res, rty);
+            self.goto(done);
+            self.switch_to(nested_bb);
+            self.format_nested(buf, &res, rty, depth);
+            self.goto(done);
+            self.switch_to(done);
         } else if matches!(self.cx.kind(rty), TyKind::Str) {
             self.push_inspect_text(buf, &res);
         } else if self.is_named_inspect(rty) {

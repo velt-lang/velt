@@ -222,6 +222,7 @@ impl<'m> Ctx<'m> {
             any_endings: vec![],
             held_errors: Default::default(),
             catch_spans: Default::default(),
+            returns_caught: Default::default(),
             written_throws_fns: Default::default(),
             literal_display: Default::default(),
             written_literals: Default::default(),

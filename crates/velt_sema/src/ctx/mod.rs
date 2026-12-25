@@ -442,6 +442,8 @@ pub(crate) struct Ctx<'m> {
     pub held_errors: FxHashSet<Span>,
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
+    /// Functions without a written result that return a caught error (`thrown_values.rs`).
+    pub returns_caught: FxHashSet<DefId>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
     pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members

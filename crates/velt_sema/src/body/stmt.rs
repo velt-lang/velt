@@ -662,6 +662,9 @@ impl FnCx<'_, '_> {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
+        if let (None, Some(h)) = (ann, &init) {
+            self.note_caught_copy(local, h);
+        }
         self.note_index_local(local, v, init.as_ref());
         if let (LocalKind::Const, Some(h)) = (kind, &init) {
             self.note_const_init(local, v, h);

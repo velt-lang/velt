@@ -370,6 +370,9 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let b = self.cx.ty.bool_;
         let is_and = op == ast::BinaryOp::And;
+        if self.decides_by_caught(lhs, if is_and { "&&" } else { "||" }, lhs.span) {
+            return self.error_expr(span);
+        }
         // `a || b || c` is `a || (b || c)`, the same value: the inner chain gets the expected
         // type, and each left side is one operand, narrowed as it is tested (#3370).
         if let ast::ExprKind::Binary {

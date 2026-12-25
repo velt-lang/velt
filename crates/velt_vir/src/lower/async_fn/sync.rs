@@ -451,10 +451,15 @@ impl FnLower<'_, '_> {
                 None
             }
         };
+        let throws = match self.cx.kind(fty) {
+            TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
+            _ => None,
+        };
         // A panic in the callback, or in the walk after it, unwinds through this frame with the
         // lock held: a program that catches it would wait for the lock at its next `with` for
-        // good (#2438). Its cleanup pads unlock, as the end of the `with` does.
-        let unlock_key = self.cx.unwind_pads().then(|| {
+        // good (#2438). Its cleanup pads unlock, as the end of the `with` does. So does the way out
+        // of an error the callback throws.
+        let unlock_key = (self.cx.unwind_pads() || throws.is_some()).then(|| {
             let key = self.temp(Ty::U8);
             let (lock, how, took) = (lock.clone(), how.clone(), module_took.clone());
             let unlock: Awaited = Rc::new(move |lw| {
@@ -490,7 +495,7 @@ impl FnLower<'_, '_> {
             _ if by_ref => (self.addr(value.clone()), Ty::Ptr),
             s => (Operand::Copy(value.clone()), s),
         };
-        let abi = self.cx.ret_abi(ret, None);
+        let abi = self.cx.ret_abi(ret, throws);
         let mut params = vec![Ty::Ptr, pt];
         if abi.out.is_some() {
             params.push(Ty::Ptr);
@@ -500,7 +505,11 @@ impl FnLower<'_, '_> {
             params,
             ret: abi.ret,
         };
-        let r = self.finish_call(callee, vec![env, arg], ret, None);
+        let argv = vec![env, arg];
+        let r = match throws {
+            Some(e) => self.lock_call(callee, argv, (ret, e), (&value, vty)),
+            None => self.finish_call(callee, argv, ret, None),
+        };
         // The callback's environment, holding what it took along, is released under the lock;
         // released after it, it would race the next holder.
         if let Some((key, p)) = env_key {
@@ -546,6 +555,45 @@ impl FnLower<'_, '_> {
             self.module_lock(Access::WithEnd, vec![Operand::Copy(took)], None);
         }
         r
+    }
+
+    /// The call of a callback that may throw `e` while the lock of `value` (a `vty`) is held. Its error
+    /// leaves the lock as a result does ([`Self::leave_lock`]), so nothing the lock protects is
+    /// reached through it, and goes on after the unlock.
+    fn lock_call(
+        &mut self,
+        callee: vir::Callee,
+        argv: Vec<Operand>,
+        (ret, e): (TyId, TyId),
+        (value, vty): (&Place, TyId),
+    ) -> Operand {
+        let vt = self.cx.ty(e);
+        let caught = self.new_local(vt, Some("threw".into()));
+        let handler = self.new_block();
+        self.push_scope(ScopeKind::Try {
+            handler,
+            slot: caught,
+            ty: e,
+        });
+        let v = self.finish_call(callee, argv, ret, Some(e));
+        // The result is the caller's, not the scope's that ends here.
+        let owned = matches!(&v, Operand::Copy(p) if self.take_temp(&p.clone()));
+        self.pop_scope();
+        let next = self.new_block();
+        self.goto(next);
+        self.switch_to(handler);
+        let err = Operand::Copy(Place::local(caught));
+        let err = match self.cx.holds_counted(e) {
+            true => self.transfer_value(err, e),
+            false => err,
+        };
+        self.many_walk(false, value.clone(), vty);
+        self.route_error(err, e);
+        self.switch_to(next);
+        match owned {
+            true => self.own_value(v, ret),
+            false => v,
+        }
     }
 
     /// Under `velt dev` (`LowerOptions::jit`): the `Mutex` a `with` holds counted for the
