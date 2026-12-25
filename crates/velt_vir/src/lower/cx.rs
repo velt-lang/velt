@@ -210,6 +210,8 @@ pub(super) struct Cx<'h> {
     pub(super) locs: Option<srcloc::LocMap>,
     /// Debug types of source variables (`LowerOptions::debug_info`, debug_vars.rs).
     pub(super) debug: Option<debug_vars::DebugTypes>,
+    /// `LowerOptions::debug_std`.
+    pub(super) debug_std: bool,
     /// Memoized `tracks_caller` answers.
     pub(super) tracked: FxHashMap<DefId, bool>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).

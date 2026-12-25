@@ -128,6 +128,7 @@ impl<'h> Cx<'h> {
             glue_slots: Default::default(),
             locs: None,
             debug: None,
+            debug_std: false,
             tracked: FxHashMap::default(),
             tracked_size: FxHashMap::default(),
             quiet: FxHashMap::default(),
@@ -358,6 +359,7 @@ impl<'h> Cx<'h> {
             record::asked("body", || d.say(), || Said::Content(d, true));
         }
         record::asked("debug_info", || ().say(), || self.debug.is_some().say());
+        record::asked("debug_std", || ().say(), || self.debug_std.say());
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
         if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {

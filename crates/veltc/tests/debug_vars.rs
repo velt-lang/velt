@@ -78,11 +78,16 @@ fn compile_with(release: bool, debug_vars: bool) -> Program {
 }
 
 fn compile_source(src: &str, release: bool, debug_vars: bool) -> Program {
+    compile_opts(src, release, debug_vars, false)
+}
+
+fn compile_opts(src: &str, release: bool, debug_vars: bool, debug_std: bool) -> Program {
     let opts = BuildOptions {
         input: PathBuf::from("main.velt"),
         root_source: Some(src.to_string()),
         release,
         debug_vars,
+        debug_std,
         // An object: whatever links it keeps the line information variables need (on Windows
         // an executable linked by `link.exe` has none).
         emit: veltc::cli::Emit::Obj,
@@ -101,6 +106,10 @@ fn vars(p: &Program, name: &str) -> BTreeMap<String, (String, u32, bool)> {
         .iter()
         .find(|f| f.symbol.ends_with(name))
         .unwrap_or_else(|| panic!("no function {name}"));
+    vars_of(p, f)
+}
+
+fn vars_of(p: &Program, f: &velt_vir::vir::Function) -> BTreeMap<String, (String, u32, bool)> {
     f.locals
         .iter()
         .filter_map(|l| {
@@ -229,6 +238,54 @@ fn a_narrowed_number_stays_described() {
         "n was not narrowed; the test needs another counter"
     );
     assert_eq!(vars(&p, "4main")["n"].0, "number");
+}
+
+/// Std's functions describe no variables unless the build asks; the program's all do, also a
+/// function std calls and a generic function of std's over a class of the program.
+#[test]
+fn std_describes_its_variables_only_when_asked() {
+    const CALLED: &str = r#"class Named {
+  name: string = "n";
+}
+
+function main() {
+  const xs = [new Named(), new Named()];
+  xs.sort((left, right) => {
+    const order = left.name.localeCompare(right.name);
+    return order;
+  });
+  console.log(xs.length);
+}
+"#;
+    let std = |f: &velt_vir::vir::Function| f.symbol.starts_with("_V3std");
+    let described = |p: &Program, in_std: bool| {
+        let funcs = p.funcs.iter().filter(|f| std(f) == in_std);
+        funcs
+            .flat_map(|f| &f.locals)
+            .filter(|l| l.debug.is_some())
+            .count()
+    };
+    let plain = compile_opts(CALLED, false, true, false);
+    let all = compile_opts(CALLED, false, true, true);
+    assert_eq!(described(&plain, true), 0);
+    assert!(described(&all, true) > 100, "{}", described(&all, true));
+    assert_eq!(described(&plain, false), described(&all, false));
+    let callback = plain.funcs.iter().filter(|f| !std(f)).find(|f| {
+        let mut names = f
+            .locals
+            .iter()
+            .filter(|l| l.debug.is_some())
+            .filter_map(|l| l.name.as_ref());
+        names.any(|n| n == "order")
+    });
+    let vars = vars_of(
+        &plain,
+        callback.expect("the callback describes its variables"),
+    );
+    let at = |name: &str| vars[name].clone();
+    assert_eq!(at("left"), ("Named".into(), 7, true));
+    assert_eq!(at("right"), ("Named".into(), 7, true));
+    assert_eq!(at("order"), ("number".into(), 8, false));
 }
 
 #[test]
@@ -451,6 +508,7 @@ fn every_golden_compiles_with_variables(shard: usize) {
                 let opts = BuildOptions {
                     input: path.clone(),
                     debug_vars: true,
+                    debug_std: true,
                     emit: veltc::cli::Emit::Obj,
                     ..BuildOptions::default()
                 };

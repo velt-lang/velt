@@ -185,6 +185,7 @@ pub(super) fn lower_program_kept<'h>(
                 .map(|sm| srcloc::LocMap::new(sm, opts.std_root))
         });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
+        cx.debug_std = opts.debug_std;
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
             seeded = !seed.is_empty();
             counted = cx.with_seed(counted, seed);

@@ -23,6 +23,12 @@ Variables are described only in debug (Cranelift) builds made for debugging: `ve
 `velt test --no-run`. `velt run` and `velt test` do not describe them, because keeping each
 described variable in a stack slot costs run time. Release builds are unchanged.
 
+Std's functions keep their names and lines but describe no variables: those were most of a
+program's, took half the time its debug information cost (21 of 42 ms for `http_hello`), and are
+hardly what anyone debugs. A function the program hands to std (a comparator for `sort`, a timer's callback) is the
+program's and described as such. `VELT_DEBUG_STD=1` in the build's environment describes std's
+too, to debug std itself.
+
 A variable is in scope from its declaration to the end of the block that declares it; parameters
 and the variables of a function's own block are in scope until the function ends. A debugger hides
 variables not yet declared and those of a finished loop.
