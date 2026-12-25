@@ -5,6 +5,9 @@
 //! a value into `any`.
 //! Unions built by substituting into generic unions may nest; members are found recursively.
 
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::operand::proj;
@@ -153,7 +156,16 @@ impl FnLower<'_, '_> {
     /// The tag in union `to` of each member of union `from`, where widening changes nothing but
     /// the tag: every member is a class, whose payload both hold at one place. `None` for other
     /// unions, for a few members ([`MIN_TABLE`]), and where a value may be no member.
-    fn new_tags(&mut self, from: TyId, to: TyId) -> Option<Vec<u32>> {
+    fn new_tags(&mut self, from: TyId, to: TyId) -> Option<Rc<[u32]>> {
+        if let Some(known) = self.cx.new_tags.get(&(from, to)) {
+            return known.clone();
+        }
+        let tags = self.find_new_tags(from, to).map(Rc::from);
+        self.cx.new_tags.insert((from, to), tags.clone());
+        tags
+    }
+
+    fn find_new_tags(&mut self, from: TyId, to: TyId) -> Option<Vec<u32>> {
         let n = self.union_len(from);
         if n < MIN_TABLE || !self.cx.is_union(to) || self.may_be_undefined(from) {
             return None;
@@ -163,13 +175,20 @@ impl FnLower<'_, '_> {
             lw.cx.aggs[view.0 as usize].fields.get(1).copied()
         };
         let place = at(self, from, 0)?;
+        let mut own = FxHashMap::default();
+        for k in 0..self.union_len(to) {
+            own.entry(self.cx.variant_tys(to, k)[0]).or_insert(k);
+        }
         let mut tags = Vec::with_capacity(n as usize);
         for k in 0..n {
             let m = self.cx.variant_tys(from, k)[0];
             if !self.cx.is_class(m) {
                 return None;
             }
-            let into = self.member_variant(to, m)?;
+            let into = match own.get(&m) {
+                Some(&k) => k,
+                None => self.member_variant(to, m)?,
+            };
             let held = self.cx.variant_tys(to, into)[0];
             if !self.cx.is_class(held)
                 || at(self, from, k)? != place
