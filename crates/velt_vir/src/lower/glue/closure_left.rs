@@ -21,7 +21,7 @@ use crate::lower::closure::closure_name;
 use crate::lower::frozen_mark::FROZEN;
 use crate::lower::operand::proj;
 use crate::lower::rc_tracked::TRACKED_COUNT;
-use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
+use crate::lower::{cfunc, cint, unit, Cx, FnLower, Glue, Work};
 use crate::vir::{AggId, BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// What the transfer holds until it ends, of a closure's environment.
@@ -244,6 +244,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(done);
     }
 
+    /// The trace glue of what is watched; `None` where it leads to no object that could hold it.
+    fn watched_trace(&mut self, def: DefId, targs: &[TyId], w: Watched) -> Option<Operand> {
+        match w {
+            Watched::Env => (self.cx.env_refers(def, targs))
+                .then(|| cfunc(self.cx.func(Work::EnvTrace(def, targs.to_vec())))),
+            Watched::Cell(field) => {
+                let ty = self.captured_ty(def, field);
+                (self.cx.refers(ty))
+                    .then(|| cfunc(self.cx.func(Work::Glue(Glue::WeakBoxTrace, ty))))
+            }
+            Watched::Object(field) => {
+                let ty = self.captured_ty(def, field);
+                (self.cx.object_refers(ty)).then(|| self.trace_fn(ty))
+            }
+        }
+    }
+
     /// `(slot: ptr)`: the transfer that held the object in `slot` is over. Gives it back when
     /// nothing else holds it, and clears `slot`; else reports closure `def`, or leaves it be while
     /// `slot` has the mark ([`WATCHED`]): another watched object may hold it.
@@ -271,6 +288,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let zero = lw.rvalue_temp(Ty::Bool, zero);
         lw.branch(zero, last, done);
         lw.switch_to(last);
+        // Held by a ring of its own, an arrow in a field of the object it captured: given back too.
+        if let Some(trace) = lw.watched_trace(def, targs, w) {
+            if lw.has_xfer() {
+                let report = lw.new_block();
+                let held = lw.xfer_held(p.clone(), trace);
+                lw.branch(held, report, alone);
+                lw.switch_to(report);
+            }
+        }
         lw.report_left(def, w);
         lw.goto(done);
         lw.switch_to(alone);

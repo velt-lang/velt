@@ -184,7 +184,24 @@ function clearMap(t: usize): void {
  * The bit marking an object the transfer only holds to ask, when all else is released, whether
  * something still holds it (velt_vir glue/closure_left.rs). An object's address has it clear.
  */
-const WATCHED: usize = 1;
+export const WATCHED: usize = 1;
+
+/** The deferred pairs whose watched objects are asked for the last time, and how many (`watchedList`). */
+const ASKED = new ThreadLocal<u64>(0);
+const ASKED_N = new ThreadLocal<u64>(0);
+
+/**
+ * The pairs (object, glue) among which a watched object is asked now whether something holds it:
+ * those still to ask have the mark (transfer_held.velt).
+ */
+export function watchedList(): usize {
+  return ASKED.get() as usize;
+}
+
+/** How many pairs `watchedList` has. */
+export function watchedCount(): usize {
+  return ASKED_N.get() as usize;
+}
 
 /**
  * Releases the `n` pairs at `list`, watched objects among them, and then asks these. The glue
@@ -224,6 +241,8 @@ function releaseWatched(list: usize, n: usize): void {
     const object = ld(at);
     if ((object & WATCHED) != 0) {
       st(at, object - WATCHED);
+      ASKED.set(list as u64);
+      ASKED_N.set(n as u64);
       // SAFETY: as above.
       unsafe {
         stateDrop(ld(at + W), at);

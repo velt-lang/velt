@@ -121,6 +121,20 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, took, zero))
     }
 
+    /// Whether something outside holds the object `obj`, or one that leads to it, by its trace glue
+    /// (std's transfer_held.velt).
+    pub(in crate::lower) fn xfer_held(&mut self, obj: Operand, trace: Operand) -> Operand {
+        let (obj, trace) = (self.as_usize(obj), self.as_usize(trace));
+        let held = hooks::xfer_held(
+            self,
+            Construct::Transfer,
+            ty::USize::arg(obj),
+            ty::USize::arg(trace),
+        );
+        let held = held.emit(self).op();
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, held, cint(0, Ty::U8)))
+    }
+
     /// Into `dest` (a `u32`): the transfer under way set aside while user code runs, its depth
     /// (0: none).
     pub(in crate::lower) fn xfer_suspend(&mut self, dest: Place) {

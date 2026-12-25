@@ -41,6 +41,9 @@ macro_rules! with_transfer_hooks {
             /// `(object, drop glue)`: its reference released at the end of the transfer (1), or 0
             /// outside one (the caller releases it now).
             xfer_defer => lang_hooks_transfer, "xferDefer", sig((usize, usize) -> u8), lowered, constructs(Transfer);
+            /// `(object, its trace glue)`: whether something outside holds an object the transfer
+            /// watched, or one that leads to it, asked before a report (glue/closure_left.rs).
+            xfer_held => lang_hooks_transfer_held, "xferHeld", sig((usize, usize) -> u8), lowered, constructs(Transfer);
             /// The transfer set aside while user code runs: its depth.
             xfer_suspend => lang_hooks_transfer, "xferSuspend", sig(() -> u32), lowered, constructs(Transfer);
             /// `(depth)`: the transfer `xfer_suspend` set aside, continued.

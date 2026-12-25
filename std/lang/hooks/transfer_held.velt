@@ -1,0 +1,175 @@
+// velt/lang/hooks (internal): whether something still holds what a transfer watched (transfer.velt
+// `WATCHED`; velt_vir glue/closure_left.rs), asked before a closure that changes a variable is
+// reported as another task's and this one's at once.
+//
+// A count above the transfer's own reference is not enough: an arrow in a class field captured the
+// object that holds it (`new C().d`), and a closure may be kept in a list it captured. Such a ring
+// holds itself, and nothing in the program reaches it any more. So the references to everything the
+// watched object leads to are counted from inside, by the trace glue the cycle collector uses. An
+// object among them with more references than that is held from outside, and so is what it leads
+// to. What a trace doesn't look into (an interface value) counts as outside.
+//
+// Runs only where the report would otherwise be made. Past `LIMIT` objects it answers no: a
+// change that may be lost goes without a report there, rather than a right program being stopped.
+
+import { addressCall3, fnAddress } from "velt/lang/intrinsics";
+import { WATCHED, watchedCount, watchedList } from "./transfer";
+import * as m from "./weak_mem";
+
+/** The objects looked at, at most. */
+const LIMIT: usize = 100_000;
+
+/** The count in a count word: above it are marks and a tracked object's slot (rc_tracked.rs). */
+const COUNT: u64 = 0x3_ffff_ffff;
+
+// The state of one question, a word each: the vectors of the objects, of their trace glue, of the
+// references found from inside, of those reached from one held outside, and the table of their
+// numbers with its size.
+const OBJECTS: usize = 0;
+const TRACES: usize = 8;
+const REFS: usize = 16;
+const REACHED: usize = 24;
+const TABLE: usize = 32;
+const CAP: usize = 40;
+const STATE: usize = 48;
+
+/** Where `object` is in the table of `s`, or the free place for it. */
+function placeOf(s: usize, object: usize): usize {
+  const cap = m.ld(s + CAP);
+  const table = m.ld(s + TABLE);
+  let i = m.slotOf(object, cap);
+  while (true) {
+    const at = table + i * 16;
+    const k = m.ld(at);
+    if (k === 0 || k === object) {
+      return at;
+    }
+    i = (i + 1) & (cap - 1);
+  }
+}
+
+/** A table of twice the size, with the objects known. */
+function grow(s: usize): void {
+  const cap = m.ld(s + CAP) * 2;
+  m.free(m.ld(s + TABLE));
+  m.st(s + TABLE, m.alloc(cap * 16));
+  m.st(s + CAP, cap);
+  const all = m.ld(s + OBJECTS);
+  for (let i: usize = 0; i < m.vlen(all); i++) {
+    const at = placeOf(s, m.vat(all, i));
+    m.st(at, m.vat(all, i));
+    m.st(at + 8, i);
+  }
+}
+
+/** The number of `object` in `s`, new there with the trace glue `trace` when it isn't known. */
+function numberOf(s: usize, object: usize, trace: usize): usize {
+  const at = placeOf(s, object);
+  if (m.ld(at) !== 0) {
+    return m.ld(at + 8);
+  }
+  const n = m.vlen(m.ld(s + OBJECTS));
+  m.st(at, object);
+  m.st(at + 8, n);
+  m.st(s + OBJECTS, m.vpush(m.ld(s + OBJECTS), object));
+  m.st(s + TRACES, m.vpush(m.ld(s + TRACES), trace));
+  m.st(s + REFS, m.vpush(m.ld(s + REFS), 0));
+  if ((n + 1) * 2 > m.ld(s + CAP)) {
+    grow(s);
+  }
+  return n;
+}
+
+/** Trace glue's visit: `child` has a reference from inside. */
+function visitInside(ctx: u64, child: u64, trace: u64): void {
+  const s = ctx as usize;
+  if (child === 0 || m.vlen(m.ld(s + OBJECTS)) > LIMIT) {
+    return;
+  }
+  const n = numberOf(s, child as usize, trace as usize);
+  const refs = m.ld(s + REFS);
+  m.vset(refs, n, m.vat(refs, n) + 1);
+}
+
+/** Trace glue's visit: `child` is reached from an object held outside. */
+function visitHeld(ctx: u64, child: u64, trace: u64): void {
+  const s = ctx as usize;
+  if (child !== 0) {
+    m.st(s + REACHED, m.vpush(m.ld(s + REACHED), child as usize));
+  }
+}
+
+/** Runs the trace glue of object `n` with `visit`. */
+function traceOne(s: usize, n: usize, visit: usize): void {
+  const glue = m.vat(m.ld(s + TRACES), n);
+  if (glue !== 0) {
+    // SAFETY: the trace glue `(object, visit, ctx)` of the object's type; the object is alive, held
+    // by one of those before it or by the transfer, and tracing changes nothing.
+    unsafe {
+      addressCall3(glue, m.vat(m.ld(s + OBJECTS), n), visit, s);
+    }
+  }
+}
+
+/** Does something outside hold `object` (its trace glue `trace`), or an object that leads to it? */
+export function xferHeld(object: usize, trace: usize): u8 {
+  const s = m.alloc(STATE);
+  m.st(s + CAP, 64);
+  m.st(s + TABLE, m.alloc(64 * 16));
+  numberOf(s, object, trace);
+  for (let i: usize = 0; i < m.vlen(m.ld(s + OBJECTS)); i++) {
+    traceOne(s, i, fnAddress(visitInside));
+  }
+  const held = m.vlen(m.ld(s + OBJECTS)) <= LIMIT && heldOutside(s);
+  m.free(m.ld(s + OBJECTS));
+  m.free(m.ld(s + TRACES));
+  m.free(m.ld(s + REFS));
+  if (m.ld(s + REACHED) !== 0) {
+    m.free(m.ld(s + REACHED));
+  }
+  m.free(m.ld(s + TABLE));
+  m.free(s);
+  return held ? 1 : 0;
+}
+
+/** Is the first object of `s` held from outside, or reached from one of its objects that is? */
+function heldOutside(s: usize): bool {
+  const all = m.ld(s + OBJECTS);
+  const refs = m.ld(s + REFS);
+  // The transfer's own references are no one's: to the object asked about, whose mark is off, and to
+  // those still to ask.
+  m.vset(refs, 0, m.vat(refs, 0) + 1);
+  const list = watchedList();
+  for (let i: usize = 0; i < watchedCount(); i++) {
+    const object = m.ld(list + i * 16);
+    if ((object & WATCHED) !== 0) {
+      const at = placeOf(s, object - WATCHED);
+      if (m.ld(at) !== 0) {
+        const k = m.ld(at + 8);
+        m.vset(refs, k, m.vat(refs, k) + 1);
+      }
+    }
+  }
+  for (let i: usize = 0; i < m.vlen(all); i++) {
+    if ((m.ld64(m.rcWord(m.vat(all, i))) & COUNT) > (m.vat(refs, i) as u64)) {
+      m.st(s + REACHED, m.vpush(m.ld(s + REACHED), m.vat(all, i)));
+    }
+  }
+  // `refs` marks the objects seen from here on.
+  const SEEN: usize = 1 << 62;
+  while (m.ld(s + REACHED) !== 0 && m.vlen(m.ld(s + REACHED)) !== 0) {
+    const at = placeOf(s, m.vecPop(s + REACHED));
+    if (m.ld(at) === 0) {
+      continue;
+    }
+    const k = m.ld(at + 8);
+    if (k === 0) {
+      return true;
+    }
+    if (m.vat(refs, k) < SEEN) {
+      m.vset(refs, k, SEEN);
+      traceOne(s, k, fnAddress(visitHeld));
+    }
+  }
+  return false;
+}

@@ -157,6 +157,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",
+    // Whether something holds what a transfer watched, demanded with the transfer map.
+    "std/lang/hooks/transfer_held",
     // The many-threads walk past its budget (#2438), demanded with the transfer map.
     "std/lang/hooks/many_walk",
     // The table of live views (#2196), demanded by a construct that may make a view
