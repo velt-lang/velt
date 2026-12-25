@@ -216,6 +216,9 @@ fn a_record_copy_given_to_a_callee_that_only_reads_it_is_accepted() {
         "return Object.keys(obj).join(\",\");",
         "return Object.values(obj).join(\",\");",
         "return String(obj[\"name\"] ?? \"none\");",
+        "return (\"name\" in obj) ? \"has\" : \"not\";",
+        "const k: string = \"na\" + \"me\"; return String(k in obj);",
+        "return String(Object.hasOwn(obj, \"name\"));",
     ] {
         ok_src(&copy_given_to(body));
     }
