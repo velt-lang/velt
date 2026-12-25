@@ -93,6 +93,18 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".xfer_begin_here(",
         AsyncClosure,
     ),
+    (
+        "async_fn/hand.rs",
+        "build_async_hand",
+        ".transfer_root_in_place(",
+        SPAWN,
+    ),
+    (
+        "async_fn/hand.rs",
+        "build_async_hand",
+        ".xfer_begin()",
+        SPAWN,
+    ),
     ("async_fn/spawn.rs", "spawn", "Glue::TransferRoot,", SPAWN),
     (
         "async_fn/spawn.rs",

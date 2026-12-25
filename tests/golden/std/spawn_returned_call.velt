@@ -1,0 +1,172 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=8
+// A call that a function, a method or a plain closure returns to `spawn` was made by the task that
+// spawns, and runs there: both change the same objects, and every change is kept, as in Node. A
+// new task used to run it, on the first one's objects.
+type Item = { n: number; tags: string[] };
+
+/** Goes on for a while, together with whoever else uses `items`. */
+async function work(items: Item[], by: number): Promise<number> {
+  let seen = 0;
+  for (let i = 0; i < 400; i++) {
+    for (const item of items) {
+      const tags = item.tags;
+      seen += tags.length;
+      item.n += by;
+      item.tags = [...tags, `a tag that is a text on the heap ${i}`].slice(-3);
+    }
+    if (i % 100 === 0) {
+      await null;
+    }
+  }
+  return seen;
+}
+
+function given(items: Item[]): Promise<number> {
+  return work(items, 1);
+}
+
+function either(items: Item[], one: boolean): Promise<number> {
+  if (one) {
+    return given(items);
+  }
+  return work(items, 2);
+}
+
+function called(f: (items: Item[]) => Promise<number>, items: Item[]): Promise<number> {
+  return f(items);
+}
+
+class Holder {
+  constructor(public items: Item[]) {}
+
+  async all(): Promise<number> {
+    return await work(this.items, 1);
+  }
+
+  go(): Promise<number> {
+    return this.all();
+  }
+}
+
+function fresh(): Item[] {
+  return [1, 2, 3].map((n) => ({ n, tags: [`tag ${n}`, "another tag of the item"] }));
+}
+
+/** Spawns a call given `items` and uses them meanwhile: how often each was changed. */
+async function check(name: string, start: (items: Item[]) => Promise<number>): Promise<void> {
+  const items = fresh();
+  const task = start(items);
+  let own = 0;
+  for (let i = 0; i < 400; i++) {
+    for (const item of items) {
+      own += item.tags.length;
+      item.tags = item.tags.slice();
+    }
+  }
+  const seen = await task;
+  console.log(name, items.map((item) => item.n).join(), seen > 0 && own > 0);
+}
+
+class Shared {
+  items: Item[] = [{ n: 1, tags: ["the tag of the one item"] }];
+}
+
+const shared = new Shared();
+
+/** The call is given `items`, into which working out its first argument put the shared item. */
+async function counted(count: number, items: Item[]): Promise<number> {
+  return count + (await work(items, 1));
+}
+
+function pushed(items: Item[]): Promise<number> {
+  return counted(items.push(shared.items[0]), items);
+}
+
+async function named(name: string, items: Item[]): Promise<number> {
+  return name.length + (await work(items, 1));
+}
+
+function written(items: Item[]): Promise<number> {
+  return named(`${items.push(shared.items[0])} items`, items);
+}
+
+class Taking {
+  constructor(public items: Item[]) {}
+
+  get taken(): number {
+    return this.items.push(shared.items[0]);
+  }
+}
+
+interface Taker {
+  go(taking: Taking): Promise<number>;
+}
+
+class Took implements Taker {
+  go(taking: Taking): Promise<number> {
+    return counted(taking.taken, taking.items);
+  }
+}
+
+async function defaulted(items: Item[], last: Item = shared.items[0]): Promise<number> {
+  return await work([...items, last], 1);
+}
+
+class Gave implements Taker {
+  go(taking: Taking): Promise<number> {
+    return defaulted(taking.items);
+  }
+}
+
+const plain = (): Promise<number> => work(shared.items, 1);
+
+// What a call written in the `spawn` is given is the new task's own, also in the function it calls.
+async function walk(item: Item, depth: number): Promise<number> {
+  const below = depth === 0 ? [] : [spawn(walk(item, depth - 1)), spawn(walk(item, depth - 1))];
+  let sum = 0;
+  for (let i = 0; i < 300; i++) {
+    const tags = item.tags;
+    sum += tags.length;
+    item.tags = [...tags, `a tag of depth ${depth}`].slice(-2);
+  }
+  for (const task of below) {
+    sum += await task;
+  }
+  return sum;
+}
+
+await check("function", (items) => spawn(given(items)));
+await check("one of two", (items) => spawn(either(items, false)));
+await check("closure", (items) => spawn(() => work(items, 1)));
+await check("function value", (items) => spawn(called(work1, items)));
+await check("method", (items) => {
+  const holder = new Holder(items);
+  return spawn(holder.go());
+});
+
+async function work1(items: Item[]): Promise<number> {
+  return await work(items, 1);
+}
+
+const tasks: Promise<number>[] = [];
+for (let i = 0; i < 4; i++) {
+  tasks.push(spawn(plain()));
+}
+for (const task of tasks) {
+  await task;
+}
+console.log("module object", shared.items.map((item) => item.n).join());
+
+const takers: Taker[] = [new Took(), new Gave()];
+const put = [pushed, written];
+const puts: Promise<number>[] = [];
+for (let i = 0; i < 2; i++) {
+  puts.push(spawn(put[i]([])), spawn(takers[i].go(new Taking([]))));
+}
+for (const task of puts) {
+  await task;
+}
+console.log("put in as an argument", shared.items.map((item) => item.n).join());
+console.log("in itself", await walk({ n: 0, tags: ["a", "b"] }, 4));
