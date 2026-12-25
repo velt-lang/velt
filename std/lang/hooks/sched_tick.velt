@@ -33,12 +33,26 @@ const BACKLOG: usize = 256;
 export function ioDue(e: usize, mode: u32): bool {
   // Before a round's idle look leaves the rest out: a worker in an endless round of yields still
   // writes the output it holds back (sched_output.velt). The polls until its next look at it.
-  const held = out.due(e, yr.marked(e));
-  if (yr.marked(e) && pk.roundIdle(e)) {
-    // The round's look finds nothing to fire (sched_park.velt `roundIdle`).
+  const held = out.due(e);
+  const rest = m.ld(e + t.E_HELD_REST);
+  const round = yr.marked(e);
+  m.st(e + t.E_HELD_REST, 0);
+  if (round ? yr.heldOnly(e, rest) : rest !== 0 && !io.anyDue(m.ld(e + t.E_IO))) {
+    // The tick came for that look alone: the I/O waits for its own.
+    if (mode === 0) {
+      m.st(e + t.E_LOOKS, m.ld(e + t.E_LOOKS) + 1);
+    }
+    if (!round) {
+      countOn(e, rest, held);
+    }
     return false;
   }
-  if (yr.marked(e) && yr.putOff(e, IO_INTERVAL)) {
+  if (round && pk.roundIdle(e)) {
+    // The round's look finds nothing to fire (sched_park.velt `roundIdle`).
+    countOn(e, m.ld(e + t.E_TICK), held);
+    return false;
+  }
+  if (round && yr.putOff(e, IO_INTERVAL)) {
     // The countdown ran out before the round was reached (#4630).
     reactorLook(e, mode);
     return true;
@@ -47,13 +61,25 @@ export function ioDue(e: usize, mode: u32): bool {
     // With the I/O tick, a lazy worker 0's progress (sched_monitor.velt `lazyDuties`).
     m.st(e + t.E_LOOKS, m.ld(e + t.E_LOOKS) + 1);
   }
-  const next = interval(e, mode);
-  m.st(e + t.E_TICK, held !== 0 && held < next ? held : next);
-  const round = yr.marked(e);
+  countOn(e, interval(e, mode), held);
   // The timers due are looked at now: the next yield starts the next round.
   yr.looked(e);
   ioTick(e, m.ld(e + t.E_IO), round);
   return true;
+}
+
+/**
+ * The I/O tick of worker `e` comes in `left` polls, or in `held` (0: none) when the look at the
+ * output held back is due before (sched_output.velt): `E_HELD_REST` has the polls after that one.
+ */
+@inline("always")
+function countOn(e: usize, left: usize, held: usize): void {
+  if (held !== 0 && held < left) {
+    m.st(e + t.E_TICK, held);
+    m.st(e + t.E_HELD_REST, left - held);
+  } else {
+    m.st(e + t.E_TICK, left);
+  }
 }
 
 /**
