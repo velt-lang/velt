@@ -18,6 +18,26 @@ pub(crate) struct AdtDefs {
 pub(crate) type ClassesBelow = std::rc::Rc<[(DefId, DefId)]>;
 
 impl Ctx<'_> {
+    /// Is `i` an implementation by a type the program loads ([`Self::loads_def`])? For what a
+    /// checked body asks of the values of an interface: by units std's unit has the
+    /// implementations of every std class.
+    pub(crate) fn loads_impl(&self, i: &crate::hir::ImplDef) -> bool {
+        match self.ty.kind(i.ty) {
+            TyKind::Adt(d, _) => self.loads_def(*d),
+            _ => true,
+        }
+    }
+
+    /// May a value of the program's be of the type of implementation `i`? No only once it is known
+    /// that the program doesn't have the type (`lazy_std::exists`): for the passes that must see
+    /// every value there may be, a module demanded while the bodies were checked included.
+    pub(crate) fn has_impl(&self, i: &crate::hir::ImplDef) -> bool {
+        match self.ty.kind(i.ty) {
+            TyKind::Adt(d, _) => crate::body::lazy_std::exists(self, *d) || self.loads_def(*d),
+            _ => true,
+        }
+    }
+
     /// The definitions after those of std's unit, in a check by units; otherwise every one, std's
     /// too. For the answer to `q`.
     pub(crate) fn defs_past_std_unit(&self, q: Question) -> impl Iterator<Item = DefId> {

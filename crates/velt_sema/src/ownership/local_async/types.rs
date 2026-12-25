@@ -99,7 +99,7 @@ fn crossing_parts(
             adt_parts_below(cx, d, &args, subs)
         }
         TyKind::Dyn(iface, _) => (cx.impls.iter())
-            .filter(|i| i.iface == iface)
+            .filter(|i| i.iface == iface && cx.has_impl(i))
             .map(|i| i.ty)
             .collect(),
         // What it rejects with is a value the program threw (`throws_dynamic`).

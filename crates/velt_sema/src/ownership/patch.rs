@@ -85,7 +85,7 @@ pub(super) fn patch_calls(
                 if let (true, Callee::ParamMethod { iface, slot, .. }) = (frozen, &*callee) {
                     let (iface, slot) = (*iface, *slot as usize);
                     modified = (cx.impls.iter())
-                        .filter(|m| m.iface == iface)
+                        .filter(|m| m.iface == iface && cx.has_impl(m))
                         .filter_map(|m| m.methods.get(slot))
                         .fold(0, |bits, &g| bits | cx.fn_info(g).modified_params);
                 }
@@ -396,7 +396,7 @@ fn iface_modes(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
         let getters: Vec<DefId> = cx
             .impls
             .iter()
-            .filter(|m| m.iface == iface)
+            .filter(|m| m.iface == iface && cx.has_impl(m))
             .filter_map(|m| m.methods.get(slot as usize).copied())
             .collect();
         let mutates = getters

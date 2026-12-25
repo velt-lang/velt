@@ -131,7 +131,7 @@ impl HeldTypes {
 /// The types that implement each interface.
 fn implementations(cx: &Ctx) -> FxHashMap<DefId, Vec<TyId>> {
     let mut out: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
-    for i in cx.impls.iter() {
+    for i in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         out.entry(i.iface).or_default().push(i.ty);
     }
     out
