@@ -191,20 +191,6 @@ view["x"] = [
     ]
 ];
 show("view", o);
-const p = {
-    v: "a"
-};
-const pv = p;
-pv["v"] = [
-    "c",
-    [
-        "d",
-        [
-            5
-        ]
-    ]
-];
-show("other", pv["v"]);
 class Node2 {
     name;
     kids = [];

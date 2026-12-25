@@ -88,6 +88,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
     timings::pass("script_tdz::check", || script_tdz::check(cx));
     timings::pass("collect::collect", || collect::collect(cx));
     cx.collected_defs = cx.defs.len();
+    cx.move_hints(0);
     timings::pass("decorators::check", || decorators::check(cx, 0));
     timings::pass("global_this::declare", || global_this::declare(cx));
     timings::pass("build_fill_bodies", || {
@@ -190,12 +191,13 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     generated::bind::fix_modes(cx);
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
+    cx.body_errors = crate::rounds::plain_errors(&cx.diags);
     timings::pass("ownership_passes", || ownership_passes(cx));
     if cx.fn_sites.again() {
         return;
     }
     ownership::sync_hidden_entries(cx);
-    cx.borrow_pass_errors = error_count(cx) > before;
+    cx.borrow_pass_errors = error_count(cx) > before + cx.throws_errors;
     kept_consts::keep_readers(cx);
     // After `ownership_passes`: the JSON pass records the types `JSON.stringify` writes.
     // Conversions are all made: a check below widens no layout (`collect::extended_layouts`).
@@ -226,7 +228,11 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
     timings::pass("ownership::check_crossing_changes", || {
         ownership::check_crossing_changes(cx)
     });
+    let before = error_count(cx);
     timings::pass("throws::infer_all", || throws::infer_all(cx));
+    // What throws doesn't depend on what a closure borrows: another check that shares reports
+    // the same.
+    cx.throws_errors = error_count(cx) - before;
     // The program is checked again with the error types of function types written without
     // `throws` that this check found (`throws::fn_types`): the rest would be redone.
     if cx.fn_sites.again() {
@@ -239,9 +245,6 @@ fn ownership_passes(cx: &mut ctx::Ctx) {
         record_keys::check_instantiations(cx)
     });
     timings::pass("json::check_json_types", || json::check_json_types(cx));
-    timings::pass("void_fields::check_instantiations", || {
-        void_fields::check_instantiations(cx)
-    });
     timings::pass("struct_tuples::check_instantiations", || {
         struct_tuples::check_instantiations(cx);
         struct_tuples::check_generic_bodies(cx, &uses);

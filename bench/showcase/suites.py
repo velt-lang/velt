@@ -146,7 +146,9 @@ GAME_THREADS = {
         ("js", "main"): MT if p in _JS_WORKERS else ST, ("js", "main_st"): ST}
     for p in _GAME_MT + ["n-body", "pidigits"]
 }
-GAME_THREADS["binary-trees"].update({("rust", "binary-trees_box"): ST, ("velt", "main_arena"): ST})
+GAME_THREADS["binary-trees"].update({("rust", "binary-trees_box"): ST, ("velt", "main_arena"): ST,
+                                    ("velt", "main_arena_mt"): MT})
+GAME_THREADS["mandelbrot"].update({("velt", "main_opt_mt"): MT})
 GAME_THREADS["pidigits"].update({("rust", "pidigits_limbs"): ST, ("velt", "main_limbs"): ST})
 
 
