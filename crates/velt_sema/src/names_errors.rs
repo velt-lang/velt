@@ -66,7 +66,7 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
             return;
         };
         // A member by a key known only at run time may be the array (`(e as any)[k]`).
-        if by_key(cx, callee) && !args.get(1).is_some_and(written_out) {
+        if by_key(cx, callee) && !args.get(1).is_some_and(other_name) {
             known = false;
         }
         let Callee::Def(d, targs) = callee else {
@@ -116,12 +116,16 @@ fn find_reasons(cx: &Ctx) -> Option<Vec<TyId>> {
     known.then_some(out)
 }
 
-/// Does a call of `callee` read or write the member its second argument names: of an `any`, or of a
-/// record, which may be a view of an error?
+/// Does a call of `callee` read or write the member its second argument names: of an `any`, of a
+/// record, which may be a view of an error, or of a `T` of a generic function (`t[k]`), which may be
+/// an `any` in a call of it?
 fn by_key(cx: &Ctx, callee: &Callee) -> bool {
     use hir::Intrinsic as I;
     match callee {
-        Callee::Intrinsic(i) => matches!(i, I::AnyGet | I::AnySet | I::AnyCall | I::AnyApplyThis),
+        Callee::Intrinsic(i) => matches!(
+            i,
+            I::AnyGet | I::AnySet | I::AnyCall | I::AnyApplyThis | I::KeyRead | I::KeyWrite
+        ),
         Callee::Def(m, _) => {
             let record = cx.prelude_adt("Record");
             record.is_some() && cx.try_fn(*m).is_some_and(|f| f.owner == record)
@@ -130,8 +134,13 @@ fn by_key(cx: &Ctx, callee: &Callee) -> bool {
     }
 }
 
-fn written_out(key: &hir::Expr) -> bool {
-    matches!(key.kind, hir::ExprKind::Lit(_))
+/// Is `key` known and none of [`NAMES`]? The compiler puts constant texts together (`"err" + "ors"`),
+/// which the source doesn't show as a name.
+fn other_name(key: &hir::Expr) -> bool {
+    match &key.kind {
+        hir::ExprKind::Lit(hir::Lit::Str(s)) => !NAMES.contains(&s.as_str()),
+        k => matches!(k, hir::ExprKind::Lit(_)),
+    }
 }
 
 /// Is `d` std's `promiseAny`?
