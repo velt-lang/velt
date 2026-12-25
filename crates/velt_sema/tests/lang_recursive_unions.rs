@@ -124,3 +124,21 @@ fn an_array_literal_is_the_array_member_it_fits() {
     ));
     assert!(e.contains("mismatched types"), "{e}");
 }
+
+#[test]
+fn a_type_that_names_itself_is_not_converted_to_a_wider_one() {
+    // Each wrapper of the function holds another for its result: this overflowed the stack.
+    let e = err_src(
+        "type W = number | ((x: number) => W);\n\
+         type V = number | string | ((x: number) => V);\n\
+         const w: W = (x) => x; const v: V = w; console.log(typeof v);",
+    );
+    assert!(e.contains("mismatched types"), "{e}");
+    assert!(e.contains("names itself"), "{e}");
+    let e = err_src(
+        "interface A { v: number; next: () => A | string }\n\
+         interface B { v: number; next: () => B | string | boolean }\n\
+         const a: A = { v: 1, next: () => \"x\" }; const b: B = a; console.log(b.v);",
+    );
+    assert!(e.contains("mismatched types"), "{e}");
+}
