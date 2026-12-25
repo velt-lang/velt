@@ -160,7 +160,7 @@ const UNSEEDED_SETS: [&str; 3] = [
 ];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 23;
+const FLAG_COUNT: usize = 24;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -188,6 +188,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "the scoped many-threads walk of values that can hold cycles",
     "functions whose call can't be made held as `any`",
     "what a function made from an `any` with properties is as an `any`",
+    "how the arguments of an async call that did not start go to another task",
 ];
 
 impl CountedSeed {
@@ -317,6 +318,7 @@ impl Cx<'_> {
             cycle_walks,
             any_delete,
             array_owners,
+            lazy_spawns,
             any_keys,
             any_reflect,
             any_named_reads,
@@ -404,6 +406,7 @@ impl Cx<'_> {
             cycle_walks.get(),
             any_never_calls.get(),
             callable_anys.get(),
+            lazy_spawns.get(),
         ];
         let proxies = proxies_anywhere.get() && lock_values.is_empty();
         let held = [
@@ -576,6 +579,7 @@ impl Cx<'_> {
             &mut b.cycle_walks,
             &mut b.any_never_calls,
             &mut b.callable_anys,
+            &mut b.lazy_spawns,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;

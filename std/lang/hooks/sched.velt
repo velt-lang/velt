@@ -30,6 +30,7 @@ import {
   inline,
   noInline,
   noteStdUse,
+  stateDrop,
   statePoll,
   stdUsed,
 } from "velt/lang/intrinsics";
@@ -172,39 +173,50 @@ export function schedCurrentWorker(): u64 {
  * A lazy boxed promise of the initial state at `state` (on any thread: a C
  * library's thread's start hands it to worker 0, sched_foreign.velt). Inlined: it is every async
  * call's entry point, and a program split into codegen units keeps it inlined into a large `main`
- * only so (#3097). `align`: the state's alignment, which every allocation has; the bits from 32 on
- * are 1 where the promise awaits others that the task making it runs (`schedPromiseStays`).
+ * only so (#3097). `hand`: what `spawn` does with the promise while it is lazy (`schedHandLazy`):
+ * 0, `STAYS`, or a function that hands the state over.
  */
 @inline("always")
-export function schedBox(poll: usize, drop: usize, state: usize, size: u64, align: u64): usize {
+export function schedBox(poll: usize, drop: usize, state: usize, size: u64, hand: usize): usize {
   exec();
-  const stays = (align >> 32) as usize;
   return node.boxed(
     poll,
     drop,
     state,
     size,
-    stays,
+    hand,
     fnAddress(node.nodePoll),
     fnAddress(node.nodeDrop),
   );
 }
 
 /**
- * Whether promise `f`, which a call gave for `spawn`, is a lazy one that awaits what the task that
- * made it runs: a `Promise.all` a function returned, a converted promise. It is started there
- * then, as any promise handed over is: its result is transferred where the promises it awaits
- * finish, and not on the new task while the first one may still change the objects (velt_vir
- * `async_fn/kept.rs` `start_staying`). An async call that didn't run yet awaits nothing: the new
- * task runs it from its start.
+ * Promise `f`, which a call gave for `spawn`, goes to a new task: whether this one is to start it.
+ * That is so for a lazy one that awaits what this task runs (`STAYS`), a `Promise.all` a function
+ * returned or a converted promise: as any promise handed over, its result is transferred where the
+ * promises it awaits finish, and not on the new task while this one may still change the objects
+ * (velt_vir `async_fn/hand.rs`). An async function's call that didn't run yet awaits nothing: the
+ * new task runs it from its start, on arguments of its own (its state's function in `N_CX`), as
+ * when the call is written in the `spawn`.
  */
-export function schedPromiseStays(f: usize): bool {
+export function schedHandLazy(f: usize): bool {
   if (m.ld(f) !== fnAddress(node.nodePoll)) {
     return false;
   }
   const n = node.nodeOf(f);
-  const unstarted = (m.load32(n + node.N_FLAGS) & (node.STARTED | node.FINISHED)) === 0;
-  return unstarted && m.ld(n + node.N_CX) === node.STAYS;
+  if ((m.load32(n + node.N_FLAGS) & (node.STARTED | node.FINISHED)) !== 0) {
+    return false;
+  }
+  const hand = m.ld(n + node.N_CX);
+  if (hand <= node.STAYS) {
+    return hand === node.STAYS;
+  }
+  m.st(n + node.N_CX, 0);
+  // SAFETY: the function the compiler gave with this state, which only this task has.
+  unsafe {
+    stateDrop(hand, f + 16);
+  }
+  return false;
 }
 
 /** `velt_sched_task_id`: the id of the task being polled, 0 outside a task (sched_id.velt). */

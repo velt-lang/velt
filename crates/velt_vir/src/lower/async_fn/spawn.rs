@@ -108,7 +108,7 @@ impl FnLower<'_, '_> {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
                 let v = self.call_indirect(p, &[], pty, false);
                 let v = self.take_owned(v);
-                self.start_staying(p, &v, pty);
+                self.hand_lazy(p, &v, pty);
                 v
             }
             _ if dynamic_call(p) => {
@@ -124,12 +124,19 @@ impl FnLower<'_, '_> {
                     "ICE: spawned call did not take transfer_call"
                 );
                 self.pop_scope();
-                self.start_staying(p, &fut, pty);
+                self.hand_lazy(p, &fut, pty);
                 fut
             }
             _ => match self.spawned_all(spawned(p), pty) {
                 Some(fut) => fut,
                 None => {
+                    self.spawned_widen = matches!(
+                        &spawned(p).kind,
+                        hir::ExprKind::Call {
+                            callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+                            ..
+                        }
+                    );
                     let fut = self.take_promise(p);
                     self.spawned_value(spawned(p), fut, pty)
                 }

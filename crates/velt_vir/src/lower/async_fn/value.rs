@@ -68,9 +68,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// Box a heap-future form (see [`value_future`](Self::value_future)) with `schedBox`.
-    pub(super) fn box_future(&mut self, (poll, drop, s): (FuncId, FuncId, Local)) -> Operand {
+    /// `hand`: what `spawn` does with it unstarted (hand.rs).
+    pub(super) fn box_future(
+        &mut self,
+        (poll, drop, s): (FuncId, FuncId, Local),
+        hand: Operand,
+    ) -> Operand {
         let st = self.locals[s.0 as usize].ty;
-        let (size, align) = self.cx.size_align(st);
+        let (size, _) = self.cx.size_align(st);
         let a = self.addr(Place::local(s));
         let d = self.temp(Ty::Ptr);
         let args = vec![
@@ -78,7 +83,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cfunc(drop),
             a,
             cint(size as i128, Ty::U64),
-            cint(align as i128, Ty::U64),
+            hand,
         ];
         self.sched_job(Job::FutBox, args, Some(Place::local(d)));
         Operand::Copy(Place::local(d))

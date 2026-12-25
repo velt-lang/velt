@@ -8,6 +8,8 @@
 //! - `quiet`: whether a function runs user code (quiet.rs), from its body and its callees'.
 //! - `lazy_returns`: whether a synchronous function returns a call's promise unstarted
 //!   (async_fn/lazy_return.rs), from its body and its callees'.
+//! - `lazy_hands`: what `spawn` does with such a promise (async_fn/hand.rs), from the same;
+//!   transitive, so the whole map is compared.
 //! - `cpu_checks.known`: whether a call is a CPU check this build answers (cpu_checks.rs), from
 //!   the body of a function that only returns checks; transitive, so the whole map is compared.
 //! - `plain_returns`: whether a function only returns tuples it has just made (plain_tuples.rs),
@@ -108,6 +110,7 @@ use crate::vir;
 pub(super) struct Asked {
     quiet: Vec<((DefId, quiet::Quiet), bool)>,
     lazy_returns: Vec<(DefId, bool)>,
+    lazy_hands: FxHashMap<DefId, u32>,
     states: Vec<((DefId, Vec<TyId>), Shape)>,
     envs: Vec<((DefId, Vec<TyId>), Shape)>,
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
@@ -192,6 +195,7 @@ impl Cx<'_> {
             .map(|(d, r)| (*d, *r))
             .collect();
         self.lazy_returns.retain(|d, _| !edited(*d));
+        let lazy_hands = std::mem::take(&mut self.lazy_hands);
         let states: Vec<_> = (self.asyncs.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, info)| (k.clone(), self.state_shape(info)))
@@ -227,6 +231,7 @@ impl Cx<'_> {
         Asked {
             quiet,
             lazy_returns,
+            lazy_hands,
             states,
             envs,
             by_ref,
@@ -252,6 +257,14 @@ impl Cx<'_> {
                 let name = name(self, d);
                 return Err(format!(
                     "the edit changes whether `{name}` returns a promise unstarted"
+                ));
+            }
+        }
+        for (d, was) in asked.lazy_hands {
+            if self.lazy_hands(d) != was {
+                let name = name(self, d);
+                return Err(format!(
+                    "the edit changes how the promise `{name}` returns goes to another task"
                 ));
             }
         }

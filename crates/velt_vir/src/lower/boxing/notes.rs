@@ -124,6 +124,11 @@ impl Cx<'_> {
         self.facts.any_has.set();
     }
 
+    /// Record that a `spawn` may get an async call that didn't start (`Boxing::lazy_spawns`).
+    pub(in crate::lower) fn note_lazy_spawn(&mut self) {
+        self.facts.lazy_spawns.set();
+    }
+
     /// Record that an array whose buffer has an owner is made (`addressArrayOwned`).
     pub(in crate::lower) fn note_array_owner(&mut self) {
         self.facts.array_owners.set();

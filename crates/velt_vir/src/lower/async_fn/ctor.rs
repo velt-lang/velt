@@ -52,7 +52,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     ) -> Function {
         let (mut lw, params, info, s, _) = Self::ctor_state(cx, def, targs, false);
         let form = lw.value_future(def, targs, &info, s, false);
-        let fut = lw.box_future(form);
+        let hand = lw.state_hand(def, targs, &info);
+        let fut = lw.box_future(form, hand);
         lw.terminate(Terminator::Return(fut));
         let sym = lw.cx.instance_symbol(&lw.cx.fn_def(def).name, targs);
         lw.finish(sym, params, Ty::Ptr)

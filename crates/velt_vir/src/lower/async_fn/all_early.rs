@@ -230,7 +230,7 @@ impl FnLower<'_, '_> {
         let res = self.child_result(&Child::Heap(f), rv);
         let own = self.copy_to_temp(Operand::Copy(res), rv);
         self.fut_drop_call(vec![Operand::Copy(Place::local(f))]);
-        let (size, align) = self.cx.size_align(rv);
+        let (size, _) = self.cx.size_align(rv);
         let poll = cfunc(self.cx.func(Work::SettledPoll));
         let drop = self.unclaimed_drop_fn(pty);
         let a = self.addr(Place::local(own));
@@ -239,7 +239,7 @@ impl FnLower<'_, '_> {
             drop.clone(),
             a,
             cint(size as i128, Ty::U64),
-            cint(align as i128, Ty::U64),
+            cint(0, Ty::U64),
         ];
         self.sched_job(Job::FutBox, args, Some(Place::local(f)));
         self.assign(Place::local(done), Rvalue::Use(Self::cbool(false)));

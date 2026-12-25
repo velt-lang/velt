@@ -37,6 +37,7 @@ impl Boxing {
             any_has,
             any_delete,
             array_owners,
+            lazy_spawns,
             any_keys,
             any_reflect,
             any_named_reads,

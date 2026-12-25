@@ -615,6 +615,8 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is spawned through a function value, vtable or interface: its
     /// arguments are transferred (transfer.rs). Taken by that call before anything else.
     transfer_call: bool,
+    /// The conversion lowered next is what `spawn` gets (async_fn/hand.rs).
+    spawned_widen: bool,
     /// The direct method call being lowered has a receiver of a proxiable class: once the
     /// receiver is lowered, a proxy with a `get` trap reads the method through it
     /// (proxy_method.rs), before the other arguments.

@@ -121,6 +121,9 @@ pub(super) struct Boxing {
     /// drop tests for one (lower/array `free_buffer`). Without, a drop frees a buffer of
     /// nonzero capacity, and nothing else (#4107).
     pub(in crate::lower) array_owners: Known<bool>,
+    /// A `spawn` may get an async call that didn't start, through a function that returns it: a
+    /// boxed promise of one says how its arguments go to another task (async_fn/hand.rs).
+    pub(in crate::lower) lazy_spawns: Known<bool>,
     /// The program lists the keys of an `any` (`AnyKeys`): the `any` tables have the keys slot
     /// (any_keys.rs).
     pub(super) any_keys: Known<bool>,
@@ -460,6 +463,8 @@ pub(super) struct Facts {
     any_delete: Note,
     /// An array with an owner is made (`Boxing::array_owners`).
     array_owners: Note,
+    /// A `spawn` may get an async call that didn't start (`Boxing::lazy_spawns`).
+    lazy_spawns: Note,
     /// `Object.keys` of an `any` is listed.
     any_keys: Note,
     /// An `any` is reflected on.
@@ -582,6 +587,7 @@ impl Cx<'_> {
         next.cycle_walks |= self.facts.cycle_walks.get();
         next.any_delete |= self.facts.any_delete.get();
         next.array_owners |= self.facts.array_owners.get();
+        next.lazy_spawns |= self.facts.lazy_spawns.get();
         next.any_keys |= self.facts.any_keys.get();
         next.any_reflect |= self.facts.any_reflect.get();
         next.any_named_reads |= self.facts.any_named_reads.get();

@@ -42,6 +42,7 @@ impl Facts {
             cycle_walks
             any_delete
             array_owners
+            lazy_spawns
             any_keys
             any_reflect
             any_named_reads

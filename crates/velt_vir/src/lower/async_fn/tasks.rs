@@ -15,7 +15,7 @@ use velt_sema::hir::{self, Intrinsic, TyId, TyKind};
 
 use velt_common::std_hooks::Construct;
 
-use super::kept::STAYS;
+use super::hand::STAYS;
 use crate::lower::hook_calls as hooks;
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
@@ -138,7 +138,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The wrapper state `w` of a `Promise.all` (`all_join`) of type `ty`, boxed.
     pub(super) fn all_boxed(&mut self, w: crate::vir::Local, slot: TyId, ty: TyId) -> Operand {
         let wa = self.cx.all_state_agg(slot);
-        let (size, align) = self.cx.size_align(Ty::Agg(wa));
+        let (size, _) = self.cx.size_align(Ty::Agg(wa));
         let poll = cfunc(self.cx.func(Work::AllPoll(slot)));
         let drop = cfunc(self.cx.func(Work::AllDrop(slot)));
         let wp = self.addr(Place::local(w));
@@ -153,7 +153,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             drop,
             wp,
             cint(size as i128, Ty::U64),
-            cint(align as i128 | stays, Ty::U64),
+            cint(stays, Ty::U64),
         ];
         self.job_value(Job::FutBox, args, ty)
     }

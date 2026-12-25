@@ -364,15 +364,15 @@ impl FnLower<'_, '_> {
             self.cx.sched_does(STEPS);
         }
         let v = match (r, <[Operand; 5]>::try_from(args.clone())) {
-            (Job::FutBox, Ok([poll, drop, state, size, align])) => {
-                let [poll, drop, state] = [poll, drop, state].map(|o| self.as_usize(o));
+            (Job::FutBox, Ok([poll, drop, state, size, hand])) => {
+                let [poll, drop, state, hand] = [poll, drop, state, hand].map(|o| self.as_usize(o));
                 let c = hooks::sched_box(
                     self,
                     ty::USize::arg(poll),
                     ty::USize::arg(drop),
                     ty::USize::arg(state),
                     ty::U64::arg(size),
-                    ty::U64::arg(align),
+                    ty::USize::arg(hand),
                 );
                 Some(c.emit(self).op())
             }

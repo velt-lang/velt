@@ -87,7 +87,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let aa = self.cx.adopt_agg(p);
         let w = self.temp(Ty::Agg(aa));
         self.assign(proj(&Place::local(w), Proj::Field(1)), Rvalue::Use(fut));
-        let (size, align) = self.cx.size_align(Ty::Agg(aa));
+        let (size, _) = self.cx.size_align(Ty::Agg(aa));
         let poll = cfunc(self.cx.func(Work::AdoptPoll(p)));
         let drop = cfunc(self.cx.func(Work::AdoptDrop(p)));
         let wp = self.addr(Place::local(w));
@@ -96,7 +96,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             drop,
             wp,
             cint(size as i128, Ty::U64),
-            cint(align as i128, Ty::U64),
+            cint(0, Ty::U64),
         ];
         let d = self.temp(Ty::Ptr);
         self.sched_job(Job::FutBox, args, Some(Place::local(d)));
