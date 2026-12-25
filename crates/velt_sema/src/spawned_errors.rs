@@ -116,7 +116,7 @@ fn thrown(cx: &mut Ctx, c: &Called, seen: &mut FxHashSet<DefId>, out: &mut Vec<T
         let written = cx.fn_info(c.f).declared_throws.and_then(|t| t.written);
         let t = written.or_else(|| cx.certain_error(c.f));
         found.extend(t.map(|t| cx.error_members(t)).unwrap_or_default());
-        found.retain(|&t| !cx.ty.is_bottom(t) && !cx.hides_thrown(t));
+        found.retain(|&t| !cx.ty.is_bottom(t) && !cx.hides_thrown(t) && says(cx, t));
     } else if let Some(Def::Fn(f)) = &cx.defs[c.f.0 as usize] {
         // One that returns the promise of a call; what it throws itself doesn't cross.
         let mut made = Returned::default();
@@ -131,6 +131,17 @@ fn thrown(cx: &mut Ctx, c: &Called, seen: &mut FxHashSet<DefId>, out: &mut Vec<T
             None => t,
         });
     }
+}
+
+/// Does the class `t` say what an error of it holds? One that others extend may be one of those: it
+/// is looked at when it crosses.
+fn says(cx: &mut Ctx, t: TyId) -> bool {
+    let class = cx.class_of(t).map(|(d, _)| d);
+    let extended = |cx: &Ctx, d: DefId| {
+        let all = cx.adt_defs();
+        all.iter().any(|&s| s != d && cx.class_extends(s, d))
+    };
+    class.is_none_or(|d| !extended(cx, d)) || cx.holds_weak(t)
 }
 
 /// The calls whose promises a function returns.
