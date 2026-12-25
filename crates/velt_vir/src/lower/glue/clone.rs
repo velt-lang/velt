@@ -315,7 +315,7 @@ impl FnLower<'_, '_> {
         let np = self.operand_place(new.clone(), Ty::Ptr);
         let dst = proj(&np, Proj::Deref(Ty::Agg(oa)));
         self.assign(dst, Rvalue::Use(Operand::Copy(src)));
-        let tys = self.cx.adt_field_tys(ty);
+        let tys = self.cx.part_types(ty);
         // A record's copy has its own enumerable string keys only, as JavaScript's structured
         // clone (`structuredClone`, a value sent to another task) makes it: not its symbol keys
         // or accessors (fields 2 and 3, std/lang/record/symbols.velt).
