@@ -1,6 +1,6 @@
 // Routing: method + path + query + body in, status + JSON body out. No sockets and no files of
 // its own (only the store's), so the tests call it directly; src/server.velt puts it behind
-// std/http. Generic over the store, so it works on the JSON and the SQLite one alike.
+// std/http. Generic over the store (src/repository.velt).
 import { TodoRepository, must } from "./repository";
 import { Todo, NewTodoBody, TodoPatchBody, ApiError } from "./model";
 import { decodeURIComponent } from "velt/net/url";

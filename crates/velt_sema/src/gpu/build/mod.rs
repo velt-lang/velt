@@ -15,11 +15,14 @@ mod ops;
 mod own;
 mod pixels;
 mod shared;
+mod sign;
 mod split;
 mod stmt;
 mod structs;
+mod taken;
 mod textures;
 mod vectors;
+mod words;
 mod written;
 
 use rustc_hash::FxHashMap;
@@ -117,6 +120,8 @@ struct Body {
     vars: Vec<ir::Var>,
     /// The value of each variable that is declared as a constant's and never assigned.
     known: Vec<Option<Lit>>,
+    /// The variables never assigned again that can't be below 0 ([`sign`]).
+    signs: FxHashMap<VarId, sign::Sign>,
     out: Vec<Stmt>,
     targets: Vec<Target>,
     returns: usize,
@@ -172,6 +177,8 @@ pub(crate) struct Builder<'c, 'm> {
     split: Option<split::Split>,
     /// `root` returns `null` somewhere.
     discards: bool,
+    /// Where `root` calls `atomicAdd` first.
+    takes: Option<Span>,
     /// What an error in std's code says, for the call that led there.
     in_std: Option<String>,
 }
@@ -191,6 +198,7 @@ impl<'c, 'm> Builder<'c, 'm> {
             arrows: FxHashMap::default(),
             split: None,
             discards: false,
+            takes: None,
             in_std: None,
         }
     }
@@ -208,6 +216,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         let span = self.cx.fn_info(d).name_span;
         self.split = None;
         self.discards = false;
+        self.takes = None;
         let func = self.instance((d, vec![], arrays), span).ok()?;
         let split = self.split.take();
         self.no_bool_in_block(d, func).ok()?;
@@ -252,6 +261,10 @@ impl<'c, 'm> Builder<'c, 'm> {
                 let row = split.as_ref().and_then(|s| s.row.as_ref()).map(|r| r.run);
                 let layer = split.as_ref().and_then(|s| s.layer.as_ref()).map(|r| r.run);
                 self.own(root, func, (run, row, layer), name).ok()?
+            }
+            None if self.takes.is_some() => {
+                self.takes_without_runs(frame(self));
+                return None;
             }
             None => FxHashMap::default(),
         };
@@ -571,6 +584,7 @@ impl<'c, 'm> Builder<'c, 'm> {
     fn keep(&mut self, v: &mut Val, at: usize) -> usize {
         let var = self.var("", v.ty, false, v.known);
         self.is_line(var, &v.e);
+        self.learn_sign(var, &v.e);
         let e = std::mem::replace(&mut v.e, Expr::Var(var));
         let span = self.f.at.unwrap_or(Span::DUMMY);
         let kind = StmtKind::Let(var, Some(e));
@@ -598,8 +612,8 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Bits(_, x)
             | Expr::Part(x, ..)
             | Expr::Column(x, _)
-            | Expr::Load(_, x)
-            | Expr::Store(_, x) => self.stays(x),
+            | Expr::Load(.., x)
+            | Expr::Store(.., x) => self.stays(x),
             Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
             Expr::Field(x, ..) => self.stays(x),
             Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
@@ -609,13 +623,13 @@ impl<'c, 'm> Builder<'c, 'm> {
             | Expr::Make(_, xs)
             | Expr::Vec(_, xs)
             | Expr::List(_, xs)
-            | Expr::Held(_, xs)
             | Expr::Ints(_, xs)
             | Expr::Bools(_, xs)
             | Expr::Texture(.., xs)
             | Expr::Mat(_, xs) => xs.iter().all(|x| self.stays(x)),
             Expr::Elem(Array::Const(_), i) => self.stays(i),
-            Expr::Elem(Array::Buffer(_) | Array::Local(_), _) | Expr::Call(..) => false,
+            Expr::Elem(Array::Buffer(_) | Array::Local(_), _) => false,
+            Expr::Call(..) | Expr::AtomicAdd(..) => false,
         }
     }
 }

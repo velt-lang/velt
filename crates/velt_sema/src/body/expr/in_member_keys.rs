@@ -91,6 +91,10 @@ impl FnCx<'_, '_> {
                     let k = cx.expr(k, None, Want::Borrow);
                     return cx.any_has(o, k, span, span);
                 }
+                // A typed proxy, or a view of an object with more keys, answers itself.
+                if let Some(h) = cx.proxy_in(k, o, span) {
+                    return h;
+                }
                 let test = key_test(k, o, &always, &tested, span);
                 let b = cx.cx.ty.bool_;
                 let test = cx.expr(&test, Some(b), Want::Move);

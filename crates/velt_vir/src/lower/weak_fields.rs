@@ -113,7 +113,7 @@ impl Cx<'_> {
         };
         self.note_identity(t);
         self.note_share(t);
-        self.note_weak_seed(t);
+        self.note_weak_target(t);
         if self.proxiable(t) {
             let pty = self.proxy_class_ty();
             self.note_weak_seed(pty);

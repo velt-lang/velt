@@ -1,7 +1,7 @@
 //! The optional fields of a view (`crate::view_refusal`) that the object lacks: which of them a write
 //! may add to it, and the objects that get one (#5791, `Views::extended`).
 
-use super::{Fit, Uses};
+use super::{Fit, Known, Uses};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 
@@ -45,10 +45,15 @@ impl Ctx<'_> {
     }
 
     /// Those of the objects of the accepted `pairs` that a write through a view adds a field to.
-    pub(super) fn extended_by(&mut self, pairs: &[(TyId, TyId)], uses: &Uses) -> Vec<TyId> {
+    pub(super) fn extended_by(
+        &mut self,
+        pairs: &[(TyId, TyId)],
+        uses: &Uses,
+        known: &mut Known,
+    ) -> Vec<TyId> {
         let mut out = vec![];
         for &(from, to) in pairs {
-            let fits = self.view_fits(from, to, true).unwrap_or_default();
+            let fits = (self.view_fits(from, to, Some(&mut *known))).unwrap_or_default();
             let missing: Vec<&str> = (fits.iter().filter(|f| matches!(f.2, Fit::Missing)))
                 .map(|f| f.0.as_str())
                 .collect();

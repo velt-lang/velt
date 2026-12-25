@@ -36,7 +36,7 @@ impl Cx<'_> {
         let block = matches!(self.kind(c), TyKind::Array(_)) || self.is_record_shaped(c);
         block
             && self.collects_cycles()
-            && !self.has_weak()
+            && !self.weak_graph()
             && !self.lock_counted(c)
             && !self.proxiable(c)
     }
