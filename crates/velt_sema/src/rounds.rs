@@ -66,12 +66,124 @@ pub(crate) fn run<'m>(
     run.expect("ICE: only a check with everything off ends early")
 }
 
-/// In a round that is followed by another once the sets are settled: the fills that stop
-/// (`Ctx::fills_stopped`) stop in that one, not in one more. They still would after it: more types
-/// that may be frozen make fewer views, and records' views are of no object types.
-fn stop_fills(cx: &Ctx, object_views: bool, assumed: &mut Assumed) {
-    if !object_views {
-        cx.fills_stopped(assumed);
+/// Why there is another round: [`late_facts`].
+struct Late {
+    why: &'static str,
+    /// The round may accept what this one refused.
+    mends: bool,
+}
+
+/// Is each of [`late_facts`] to get a round of its own (`VELT_LATE_ALONE=1`)? For the test that the
+/// program comes out the same (velt's tests/late_facts.rs).
+fn alone() -> bool {
+    std::env::var_os("VELT_LATE_ALONE").is_some_and(|v| v == "1")
+}
+
+/// What a round whose sets are settled found that the next is to assume, all of it at once, as
+/// each round after the sets are settled runs every pass: why there is another round, the first of
+/// them. `object_views`: views of objects were found (`Ctx::views_changed`);
+/// `deleted`: names of properties that may be deleted (`Ctx::deleted_grown`).
+///
+/// Each only adds to what is assumed, and none takes away what another found: the round after them
+/// has found all of it, in whatever order ([`alone`]).
+fn late_facts(
+    cx: &mut Ctx,
+    (object_views, deleted): (bool, bool),
+    late_views: &mut u32,
+    a: &mut Assumed,
+) -> Option<Late> {
+    let no_errors = error_count(cx) == 0;
+    let mut late: Option<Late> = None;
+    for fact in Fact::ALL {
+        let (why, mends) = fact.round();
+        if late.is_some() && alone() {
+            break;
+        }
+        let found = match fact {
+            Fact::Frozen => crate::freezable::grown(cx, &mut a.frozen),
+            Fact::Records => crate::object_copies::record_views::grown(cx, &mut a.record_views),
+            Fact::LeftOut => no_errors && left_out::grown(cx, &mut a.left_out),
+            Fact::Views => {
+                if object_views && late.is_none() {
+                    *late_views = late_views_round(*late_views);
+                }
+                object_views
+            }
+            // They still would after the others: more types that may be frozen make fewer views,
+            // and records' views are of no object types.
+            Fact::Deleted => deleted,
+            Fact::Fills => !object_views && cx.fills_stopped(a),
+            Fact::Made => never_made_grown(cx, a),
+            Fact::Returned => body::literal_unions::grown(cx, &mut a.literal_unions),
+            Fact::Refusals => no_errors && cx.record_views_late(a),
+            Fact::Code => no_errors && body::lazy_std::too_late(cx, a),
+        };
+        if found {
+            let mended = late.as_ref().is_some_and(|l| l.mends);
+            let why = late.map_or(why, |l| l.why);
+            let mends = mended || mends;
+            late = Some(Late { why, mends });
+        }
+    }
+    late
+}
+
+/// What [`late_facts`] asks for.
+#[derive(Clone, Copy)]
+enum Fact {
+    /// Types whose values may be frozen at run time, known once every body was checked
+    /// (`crate::freezable`): their writes are checked against the mark.
+    Frozen,
+    /// Records passed as records of a wider value type, whose copy a write or an identity test may
+    /// tell from them: views of them from the next round on.
+    Records,
+    /// Object literals that lost a field of a spread, which the program could see.
+    LeftOut,
+    /// Views of objects turned on once the bodies were checked.
+    Views,
+    /// Properties that may be deleted, by name (`crate::deleted_props`).
+    Deleted,
+    /// Conversions of an object with more fields, which can't be views and would lose a write as
+    /// copies: they stop, without the member slots only they needed.
+    Fills,
+    /// An interface an `in` took as never made was made (`crate::never_made`).
+    Made,
+    /// A union a field was refused in is one a function was found to return later.
+    Returned,
+    /// A record may be a view of an object after all, whose refusals weren't counted.
+    Refusals,
+    /// Code of std the program was found to need (`body::lazy_std::too_late`).
+    Code,
+}
+
+impl Fact {
+    const ALL: [Fact; 10] = [
+        Fact::Frozen,
+        Fact::Records,
+        Fact::LeftOut,
+        Fact::Views,
+        Fact::Deleted,
+        Fact::Fills,
+        Fact::Made,
+        Fact::Returned,
+        Fact::Refusals,
+        Fact::Code,
+    ];
+
+    /// The name of the round it starts, and whether that round may accept what this one refused.
+    fn round(self) -> (&'static str, bool) {
+        match self {
+            Fact::Frozen => ("round: freezable types", false),
+            Fact::Records => ("round: record views", false),
+            Fact::LeftOut => ("round: left out fields", false),
+            Fact::Views => ("round: views known too late", true),
+            Fact::Deleted => ("round: deleted properties", true),
+            Fact::Fills => ("round: stopped fills", false),
+            Fact::Made => ("round: made interfaces", true),
+            Fact::Returned => ("round: returned objects", true),
+            Fact::Refusals => ("round: record refusals", false),
+            Fact::Code => ("round: known too late", false),
+        }
     }
 }
 
@@ -195,59 +307,21 @@ fn run_from<'m>(
                 held = false;
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: sharing retry", false, &seeds, last, &views);
-            } else if crate::freezable::grown(&mut cx, &mut assumed.borrow_mut().frozen) {
-                // Types whose values may be frozen at run time, known once every body was
-                // checked (`crate::freezable`): their writes are checked against the mark.
-                stop_fills(&cx, object_views, &mut assumed.borrow_mut());
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
-            } else if crate::object_copies::record_views::grown(
-                &mut cx,
-                &mut assumed.borrow_mut().record_views,
-            ) {
-                // Records passed as records of a wider value type, whose copy a write or an
-                // identity test may tell from them: views of them from the next round on.
-                stop_fills(&cx, object_views, &mut assumed.borrow_mut());
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: record views", held, &seeds, last, &views);
-            } else if error_count(&cx) == 0
-                && left_out::grown(&mut cx, &mut assumed.borrow_mut().left_out)
-            {
-                // Object literals that lost a field of a spread, which the program could see.
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: left out fields", held, &seeds, last, &views);
-            } else if object_views {
-                late_views = late_views_round(late_views);
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
-            } else if deleted {
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: deleted properties", held, &seeds, last, &views);
-            } else if cx.fills_stopped(&mut assumed.borrow_mut()) {
-                // A conversion of an object with more fields, which can't be a view and would lose
-                // a write as a copy: it stops, without the member slots only it needed.
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: stopped fills", held, &seeds, last, &views);
-            } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
-                // An interface an `in` took as never made was made (`crate::never_made`).
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: made interfaces", held, &seeds, last, &views);
-            } else if body::literal_unions::grown(&mut cx, &mut assumed.borrow_mut().literal_unions)
-            {
-                // A union a field was refused in is one a function was found to return later.
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: returned objects", held, &seeds, last, &views);
-            } else if error_count(&cx) == 0 && cx.record_views_late(&mut assumed.borrow_mut()) {
-                // A record may be a view of an object after all, whose refusals weren't counted.
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: record refusals", held, &seeds, last, &views);
-            } else if error_count(&cx) == 0
-                && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
-            {
-                let last = rounds == FN_SITE_ROUNDS;
-                (cx, entry) = new_cx("round: known too late", held, &seeds, last, &views);
             } else {
-                break;
+                let found = late_facts(
+                    &mut cx,
+                    (object_views, deleted),
+                    &mut late_views,
+                    &mut assumed.borrow_mut(),
+                );
+                // What takes no error away starts no round of a check that has errors and is
+                // started over for them (`give_up`), with what was found.
+                let again = |f: &Late| f.mends || !cx.starts_over_with_errors();
+                let Some(Late { why, .. }) = found.filter(again) else {
+                    break;
+                };
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx(why, held, &seeds, last, &views);
             }
         }
         union_views::finish(&mut cx);

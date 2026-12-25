@@ -119,6 +119,15 @@ impl Ctx<'_> {
         self.any_calls_flagged() && !seeds.any_calls_off && seeds.any_calls_tried == 0
     }
 
+    /// Is a check with the errors reported so far started over without some errors of proxies or of
+    /// calls through `any` ([`Self::without_proxy_fields`], [`Self::without_any_calls`]), whatever
+    /// a further round adds to them?
+    pub(crate) fn starts_over_with_errors(&self) -> bool {
+        let s = &self.fn_sites;
+        let any_calls = self.any_calls_flagged() && !s.seeds.any_calls_off;
+        crate::error_count(self) > 0 && (s.counts_proxy_fields() || any_calls)
+    }
+
     /// The functions that throw nothing in this check, in which no call through `any` does, and
     /// whose calls say so by their definition (`ThrowSrc::Call`): no closures, async functions or
     /// generators, whose errors go by their types, nor methods of the program, which an override or
