@@ -212,6 +212,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.switch_to(unique);
             // Moved out of a `read` callback: no longer the reader's own (locks.rs).
             self.leave_read(o.clone(), ty);
+            self.leave_set(o.clone(), ty);
             self.unless_kept_before(o.clone(), done, entered);
         }
         // A view leaves the table of views before its target may be copied (any_view.rs).
@@ -300,10 +301,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(unique);
         // Moved out of a `read` callback: no longer the reader's own (locks.rs).
         self.leave_read(p.clone(), ty);
-        // Moved to another task: out of this task's tracked set (std's cycles.velt).
-        if self.cx.tracked_class(ty) {
-            self.untrack(p.clone(), true);
-        }
+        self.leave_set(p.clone(), ty);
         self.unless_kept_before(p.clone(), done, entered);
         let pp = self.operand_place(p, Ty::Ptr);
         let value = proj(&pp, Proj::Deref(payload));
@@ -326,6 +324,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.goto(done);
         self.switch_to(done);
         self.leave_kept(entered);
+    }
+
+    /// The object or box of type `ty` at `p` is moved to another task: out of this task's tracked
+    /// set (std's cycles.velt).
+    fn leave_set(&mut self, p: Operand, ty: TyId) {
+        if self.cx.tracked_class(ty) {
+            self.untrack(p, true);
+        }
     }
 
     /// The still-shared counted value `v` (a pointer) of type `ty`: a deep copy made by `copy`

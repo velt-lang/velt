@@ -1,0 +1,55 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// An object that was shared once is in its task's set, where a collection starts from. Moved to
+// another task it leaves that set: the task that has it now finds the cycle it closes with it, and
+// a collection of the first task has nothing of it.
+import { cycles } from "velt/mem";
+
+class Node {
+  next: Node | null = null;
+  kids: Node[] = [];
+  readonly label: string;
+
+  constructor(label: string) {
+    this.label = label;
+  }
+}
+
+// The last of the two references is let go of while the object is shared.
+function shareOnce(x: Node): void {
+  x.kids.push(x);
+  x.kids.pop();
+}
+
+function made(): Node {
+  const x = new Node("a node with a label on the heap");
+  shareOnce(x);
+  return x;
+}
+
+async function close(x: Node): Promise<string> {
+  x.next = x;
+  x.kids.push(new Node("a kid with a label on the heap"));
+  shareOnce(x);
+  return x.label;
+}
+
+async function work(x: Node): Promise<string> {
+  const label = await close(x);
+  const before = cycles.stats().freed;
+  cycles.collect();
+  return `${label}: ${cycles.stats().freed - before}`;
+}
+
+async function nothing(): Promise<void> {}
+
+async function main(): Promise<void> {
+  // From here on this is a task with a set of its own.
+  await spawn(nothing());
+  console.log(await spawn(work(made())));
+  const before = cycles.stats().freed;
+  cycles.collect();
+  console.log(cycles.stats().freed - before);
+}
+
+main();
