@@ -18,13 +18,13 @@ import {
   nullAs,
   share,
 } from "velt/lang/intrinsics";
-import { bitAt, place, shiftIn } from "velt/lang/map/slots";
+import { bitAt, freeSlot, place, shiftIn } from "velt/lang/map/slots";
 import {
+  countSpread,
   LOOK_EVERY,
   mapLook,
   mapPlaceOf,
   mapWatch,
-  ONE_SPREAD,
   SPREAD,
 } from "velt/lang/map/spread";
 import { mapNextSeq, mapSeqTail } from "velt/lang/map/order";
@@ -226,12 +226,18 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
     mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
     if (dropMayDispose(key)) {
       p = hash(key) * (holdsString(key) ? FIB : m.secret);
-    }
-    s = m.lookup(key, p);
-    if (dropMayDispose(key) && s >= 0) {
-      // Added meanwhile, by a `[Symbol.dispose]` of a dead key the resize dropped.
-      m.entryValues[s as usize] = value;
-      return;
+      s = m.lookup(key, p);
+      if (s >= 0) {
+        // Added meanwhile, by a `[Symbol.dispose]` of a dead key the resize dropped.
+        m.entryValues[s as usize] = value;
+        return;
+      }
+    } else if (holdsString(key) && m.shift >= SPREAD) {
+      // Placed by the map's secret, which `p` isn't made with.
+      s = m.lookup(key, p);
+    } else {
+      // The key is in none of the new slots: only its place is looked for.
+      s = -(freeSlot(m.slots, m.shift, p) as i64) - 1;
     }
   }
   const word = (p & ~POS_MASK) | (m.entryKeys.length as u64 + 1);
@@ -253,7 +259,7 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
     if (secret != 0) {
       m.secret = secret;
       m.shift |= SPREAD;
-      m.edits += ONE_SPREAD;
+      m.edits = countSpread(m.edits);
     }
   }
 }

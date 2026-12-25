@@ -1,0 +1,117 @@
+// http-server (internal): `OpenBody`, whether the streamed response a handler was given may still be
+// written. A task the handler gave the stream to writes with a copy of the response, so what both
+// must agree on is shared: whether the body ended. A piece is queued on the connection under the same
+// lock as the check, so none follows the end into the next response.
+
+import { clientGone } from "velt/net/http";
+import { TcpStream } from "velt/net";
+import { HttpStream } from "../http_stream";
+import { lastChunk, writePiece } from "./chunks";
+import { Out } from "./out";
+import { Http1Response } from "./response";
+
+/// The streamed body open on an HTTP/1.1 connection.
+class OpenBody {
+  /// How many the connection had, and the number of the open one (0: none).
+  count: i64 = 0;
+  now: i64 = 0;
+  /// The connection failed or is closing: a write from another task then hears that the client went
+  /// away, as in the handler, whichever of the two finds out first.
+  gone: bool = false;
+}
+
+/// Shared by the copies of the connection's response.
+export type SharedBody = shared<Mutex<OpenBody>>;
+
+/// The stream the handler of `r` gets, once its head is queued.
+export async function handOut(r: Http1Response): Promise<HttpStream> {
+  r.watch.listen(r);
+  await r.queue();
+  const open = r.open ?? shared(new Mutex<OpenBody>(new OpenBody()));
+  r.open = open;
+  r.streamNo = open.with((b) => {
+    b.count++;
+    b.now = b.count;
+    return b.count;
+  });
+  return new HttpStream(r, r.streamNo);
+}
+
+/// `Out.left` when the connection failed, when it had failed before, and when the body had ended.
+const FAILED: i64 = -1;
+const GONE: i64 = -2;
+const ENDED: i64 = -3;
+
+/// Hands what is in `out` to `conn`: `out.left` is what is still to be sent, below 0 when it failed.
+export function later(conn: TcpStream, out: Out) {
+  try {
+    out.left = conn.writeBytesLater(out.buf, 0, out.length as number);
+  } catch (e) {
+    out.left = FAILED;
+    out.failed = e.code;
+  }
+  out.written();
+}
+
+/// Queues `data` as the next piece of the body of `r`, if it is open (one no handler was given is):
+/// as `later`.
+export function writeOpen(r: Http1Response, data: string | u8[] | Uint8Array) {
+  const out = r.out;
+  const conn = r.conn;
+  const chunked = r.chunked;
+  const n = r.streamNo;
+  const open = r.open;
+  if (n == 0 || open == null) {
+    writePiece(out, data, chunked);
+    later(conn, out);
+    return;
+  }
+  open.with((b) => {
+    if (b.gone || b.now != n) {
+      out.left = b.gone ? GONE : ENDED;
+      return;
+    }
+    writePiece(out, data, chunked);
+    later(conn, out);
+  });
+  if (out.left < FAILED) {
+    throw out.left == GONE ? clientGone() : new Error("the streamed response has ended");
+  }
+}
+
+/// Ends the body of `r`, unless another task did: as `later`.
+export function endOpen(r: Http1Response) {
+  const out = r.out;
+  out.left = 0;
+  const conn = r.conn;
+  const n = r.streamNo;
+  const open = r.open;
+  if (n != 0 && open != null) {
+    const closing = r.stopped.aborted;
+    const chunks = r.chunked && !r.noBody;
+    const trailers = r.trailers;
+    open.with((b) => {
+      if (b.now != n) {
+        return;
+      }
+      b.now = 0;
+      b.gone = b.gone || closing;
+      if (chunks) {
+        lastChunk(out, trailers);
+        later(conn, out);
+      }
+    });
+    return;
+  }
+  r.endChunks();
+  if (out.length > 0) {
+    later(conn, out);
+  }
+}
+
+/// The connection failed, or closes without the end of the body.
+export function bodyGone(r: Http1Response) {
+  r.open?.with((b) => {
+    b.gone = true;
+  });
+}

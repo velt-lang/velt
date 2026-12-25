@@ -4,11 +4,84 @@
 
 use std::path::Path;
 
+/// How many of a golden's lines the harness reads its `// check:` lines on.
+pub const FIRST_LINES: usize = 10;
+
+/// The `// check:` lines of a golden's source that no check reads, with what is wrong: one past the
+/// first lines, or one that asks for nothing known. Such a line looks like a check and is none.
+pub fn unread_checks(src: &str) -> Vec<String> {
+    (src.lines().enumerate())
+        .filter_map(|(i, l)| {
+            let l = l.trim();
+            let comment = l.strip_prefix("//")?.trim_start();
+            comment.to_ascii_lowercase().strip_prefix("check:")?;
+            let why = if !known_check(l) {
+                "is no check the harness knows (tests/golden.rs lists them)"
+            } else if i >= FIRST_LINES {
+                "is not read: move it to the first 10 lines"
+            } else {
+                return None;
+            };
+            Some(format!("line {}, `{l}`, {why}", i + 1))
+        })
+        .collect()
+}
+
+/// Whether `line` is a `// check:` line as the harness reads it.
+fn known_check(line: &str) -> bool {
+    let number = |n: &str| n.trim().parse::<u64>().is_ok();
+    let vars = |v: &str| {
+        let mut all = v.split_whitespace().peekable();
+        all.peek().is_some() && all.all(|kv| kv.split_once('=').is_some_and(|(n, _)| !n.is_empty()))
+    };
+    let Some(asked) = line.strip_prefix("// check: ") else {
+        return false;
+    };
+    asked == "no leaks"
+        || (asked.strip_prefix("unfreed blocks at most ")).is_some_and(number)
+        || (asked.strip_prefix("heap blocks at most ")).is_some_and(number)
+        || (asked.strip_prefix("also with ")).is_some_and(vars)
+        || (asked.strip_prefix("only with ")).is_some_and(vars)
+}
+
+#[test]
+fn a_check_line_that_is_not_read_is_reported() {
+    let read = [
+        "// check: no leaks",
+        "// check: heap blocks at most 5",
+        "// check: also with A=1 B=2",
+        "// check: only with A=1",
+        "// check: unfreed blocks at most 12",
+        "// checked elsewhere",
+    ];
+    assert_eq!(unread_checks(&read.join("\n")), Vec::<String>::new());
+    assert_eq!(unread_checks(&read.join("\r\n")), Vec::<String>::new());
+    let at = |lines: usize| format!("{}// check: no leaks", "//\n".repeat(lines));
+    assert_eq!(unread_checks(&at(FIRST_LINES - 1)).len(), 0);
+    let late = unread_checks(&at(FIRST_LINES));
+    assert!(
+        late[0].starts_with("line 11, `// check: no leaks`, is not read"),
+        "{late:?}"
+    );
+    for unknown in [
+        "// check: no leak",
+        "// check: no leaks of any kind",
+        "// check:no leaks",
+        "//check: no leaks",
+        "// Check: no leaks",
+        "// check: heap blocks at most few",
+        "// check: also with",
+        "// check: only with VELT_THREADS",
+    ] {
+        assert_eq!(unread_checks(unknown).len(), 1, "{unknown}");
+    }
+}
+
 /// The blocks a golden may leave unfreed when it asks for a leak check: 0 for `// check: no
 /// leaks`, N for `// check: unfreed blocks at most N` (on one of its first lines).
 pub fn leak_allowance(file: &Path) -> Option<u64> {
     let src = std::fs::read_to_string(file).ok()?;
-    src.lines().take(10).find_map(|l| match l.trim() {
+    src.lines().take(FIRST_LINES).find_map(|l| match l.trim() {
         "// check: no leaks" => Some(0),
         l => l
             .strip_prefix("// check: unfreed blocks at most ")
@@ -25,7 +98,7 @@ pub fn heap_block_limit(file: &Path) -> Option<u64> {
     let src = std::fs::read_to_string(file).ok()?;
     let limit = src
         .lines()
-        .take(10)
+        .take(FIRST_LINES)
         .find_map(|l| l.trim().strip_prefix("// check: heap blocks at most "))?;
     Some(
         limit

@@ -6,6 +6,7 @@ import { TcpStream } from "velt/net";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
 import { HttpRequest } from "../request";
 import { HttpResponse } from "../response";
+import { closeDoor } from "./far_writer";
 import { H2Connection } from "./connection";
 import { H2Options } from "./options";
 import { H2Request } from "./request";
@@ -58,4 +59,5 @@ export async function serveH2<E>(
     }
   });
   await c.run(initial);
+  closeDoor(c);
 }

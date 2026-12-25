@@ -3,7 +3,7 @@
 //! errors of promises and of functions returning promises, a function the never-ending ones
 //! convert to.
 
-use crate::body::defaults::undefined_only;
+use crate::body::defaults::without_undefined;
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
@@ -147,7 +147,10 @@ impl FnCx<'_, '_> {
         else {
             return elem;
         };
-        if !params.iter().any(|t| undefined_only(self.cx, *t).is_some()) {
+        if !params
+            .iter()
+            .any(|t| crate::body::defaults::takes_undefined(self.cx, *t))
+        {
             return elem;
         }
         for (i, e) in elems.iter().enumerate() {
@@ -165,7 +168,7 @@ impl FnCx<'_, '_> {
                 continue;
             };
             for (t, o) in params.iter_mut().zip(own) {
-                if undefined_only(self.cx, *t) == Some(o) {
+                if without_undefined(self.cx, *t) == Some(o) {
                     *t = o;
                 }
             }

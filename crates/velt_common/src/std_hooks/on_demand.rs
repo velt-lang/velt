@@ -53,6 +53,12 @@ pub const ADDED_PROPS_ENTRY: &str = "std/lang/hooks/added_props::Added";
 /// classes a dynamic value may hold, as [`ADDED_PROPS_ENTRY`].
 pub const FN_PROP_DEFINE: &str = "std/lang/hooks/fn_props_define::FnPropDefine";
 
+/// The walk of a `for...of` through `any` (`any_walk`). It lives in the loop's own local and never
+/// reaches a dynamic value, and a program with such a loop has the class only once that loop is
+/// checked: listed in a dispatch over the classes a dynamic value may hold, it would make the
+/// dispatch depend on whether the loop or the dispatch was checked first.
+pub const ANY_WALK: &str = "std/lang/hooks/any_walk::AnyWalk";
+
 /// The std modules of hooks no program needs by default: not loaded with the prelude. Sema demands
 /// each when it finds the hook needed, during the check (#2161 (a1): `velt_sema` `std_load`), so
 /// each follows the rule of `velt_loader::std_index`. `VELT_EAGER_STD=1` loads them all up front,
@@ -136,6 +142,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The keys an object has that its type lacks (#5360), demanded where the program's code
     // converts an `any` to an object type (`Construct::ExtraKeys`).
     "std/lang/hooks/extra_keys",
+    // The static members of a class held as `any` (#5478), demanded where the program uses such a
+    // class as a plain value.
+    "std/lang/hooks/class_statics",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
     // Its waiting, which mutex.velt calls by role, and its checked lock.
@@ -146,6 +155,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // a `try` whose `catch` may take one. Those of `take` and `drop` (`range_iter`) are not here,
     // as the methods' own module isn't: they load `IteratorHelper`, which a program without the
     // methods doesn't have.
+    "std/lang/hooks/any_range",
     "std/lang/hooks/range_array",
     "std/lang/hooks/range_date",
     "std/lang/hooks/range_fixed",

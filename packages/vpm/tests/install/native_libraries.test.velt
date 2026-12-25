@@ -99,9 +99,10 @@ describe("a published library", () => {
 
   it("that the author adds later is picked up, but not with --locked", async () => {
     const w = await world();
+    setEnv(VAR, "0");
     await w.install(FOR_LINUX);
     expect(await w.error(FOR_WINDOWS)).toBe(
-      `\`db 1.0.0\` has no prebuilt native library for ${WINDOWS} (published: ${MAC}, ${LINUX}).\nSet ${VAR}=1 to build its C sources here with the pinned zig, or ask the package author to publish this target.`,
+      `\`db 1.0.0\` has no prebuilt native library for ${WINDOWS} (published: ${MAC}, ${LINUX}), and ${VAR}=0 says that none is built here.\nTake the variable away to build its C sources here with the pinned zig, or ask the package author to publish this target.`,
     );
     const db = join(w.root, "published/db-1.0.0");
     await addNative(db, w.loc, new Map([[WINDOWS, placed(bundle(WINDOWS, "windows v1"))]]));
@@ -111,6 +112,7 @@ describe("a published library", () => {
     const installed = await w.install(FOR_WINDOWS);
     expect(installed.lockChanged).toBe(true);
     expect(shared(prebuilt(installed), WINDOWS)).toBe("windows v1");
+    removeEnv(VAR);
   });
 
   it("that changed under its locked checksum is refused", async () => {
@@ -188,16 +190,16 @@ describe("C sources", () => {
     expect(await from(w, null)).toBe("");
   });
 
-  it("of a registry package build only when the user allows it", async () => {
+  it("of a registry package build unless the user says never", async () => {
     const w = await world();
-    setEnv(VAR, "1");
     expect(await from(w, WINDOWS)).toBe(
       join(w.loc.cachedNativeRoot("db", Version.parse("1.0.0")), `${WINDOWS}-source`),
     );
     // A published library is still the one used.
     expect(await from(w, LINUX)).toBe("");
-    removeEnv(VAR);
+    setEnv(VAR, "0");
     expect(await w.error(FOR_WINDOWS)).toContain("has no prebuilt native library");
+    removeEnv(VAR);
   });
 
   it("of packages whose names differ in `-` and `_` would share symbols", async () => {

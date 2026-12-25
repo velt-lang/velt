@@ -12,6 +12,8 @@ use crate::vir::SrcLoc;
 pub(super) enum Work {
     /// A user function instance (monomorphized with concrete type args).
     Fn(DefId, Vec<TyId>),
+    /// One whose caller takes the tuple it returns apart (apart_returns.rs).
+    Apart(DefId, Vec<TyId>),
     /// Per-type compiler-generated glue.
     Glue(Glue, TyId),
     /// Borrow-ABI adapter around a function instance (function values, virtual/dyn calls).
@@ -112,6 +114,9 @@ pub(super) enum Work {
     /// `(state: ptr) -> u32`: close a generator instance for `return()` and report how
     /// (async_fn/generator.rs `build_gen_return`).
     GenReturn(DefId, Vec<TyId>),
+    /// `(state: ptr, out: ptr)`: the error a generator instance threw, from its result slot, as
+    /// an `any` (async_fn/gen_error.rs).
+    GenError(DefId, Vec<TyId>),
     /// Poll / drop of the promise-value wrapper of a throwing async function (async_fn/value.rs).
     ValuePoll(DefId, Vec<TyId>),
     ValueDrop(DefId, Vec<TyId>),
@@ -189,6 +194,7 @@ impl Cx<'_> {
             | Work::ByMode(w)
             | Work::Deferred(w) => return self.place_of(w),
             Work::Fn(def, _)
+            | Work::Apart(def, _)
             | Work::Tracked(def, ..)
             | Work::Frozen(def, ..)
             | Work::Poll(def, _) => ("lowering", *def),
@@ -202,6 +208,7 @@ impl Cx<'_> {
             | Work::AsyncCloseStart(def, _)
             | Work::GenThrow(def, _)
             | Work::GenReturn(def, _)
+            | Work::GenError(def, _)
             | Work::ValuePoll(def, _)
             | Work::ValueDrop(def, _)
             | Work::GenNew(def, _)

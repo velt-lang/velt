@@ -21,6 +21,7 @@ use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, ExprKind as H, Intrinsic, Nothing, PatKind as P, TyId, TyKind, UseMode};
 use crate::types::collect_params;
 
+use super::assertion_fits::Seen;
 use super::union_coerce::outer_mode;
 
 impl FnCx<'_, '_> {
@@ -260,6 +261,7 @@ impl FnCx<'_, '_> {
             guard: None,
             body: value,
         }];
+        let mut seen = Seen::default();
         for (i, &m) in members.iter().enumerate() {
             if i != v && (self.instance_valued(m) || self.instance_valued(target)) {
                 arms.push(self.member_as_dynamic(def, i, m, h.ty, target, consume, span));
@@ -268,8 +270,15 @@ impl FnCx<'_, '_> {
             } else if i != v {
                 // A member whose values are `target`'s too (a subclass, an implementing class,
                 // a literal of it) or may be (a base class): assertion_overlaps.rs.
-                let overlap = self.overlap_member_arm(def, i, m, h.ty, target, consume, span);
-                arms.extend(overlap);
+                // Or whose values fit it as they stand (a tuple as a wider array):
+                // assertion_fits.rs.
+                let arm = match self.overlap_member_arm(def, i, m, h.ty, target, consume, span) {
+                    Some(arm) => Some(arm),
+                    None => {
+                        self.fitting_member_arm(def, i, m, h.ty, target, consume, span, &mut seen)
+                    }
+                };
+                arms.extend(arm);
             }
         }
         arms.push(hir::Arm {
@@ -499,31 +508,6 @@ impl FnCx<'_, '_> {
             }
         }
         true
-    }
-
-    /// Union value `h` as `to`, which has the members `want` of `h`'s: each of those converts,
-    /// any other member panics (`type assertion failed`, naming `shown`).
-    fn members_or_panic(
-        &mut self,
-        h: hir::Expr,
-        to: TyId,
-        want: &[TyId],
-        shown: TyId,
-        span: Span,
-    ) -> Result<hir::Expr, hir::Expr> {
-        let name = self.cx.display(shown);
-        let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
-        let never = self.cx.ty.never;
-        self.map_members(h, to, &mut |s, value| match want.contains(&value.ty) {
-            true => {
-                let value = s.share_borrowed(value);
-                s.try_coerce(value, to).ok()
-            }
-            false => {
-                let m = s.str_lit(&msg, span);
-                Some(s.intrinsic(Intrinsic::Panic, vec![m], never, span))
-            }
-        })
     }
 
     /// `x as T` with `x: T | undefined` (or `| null`) in generic code: the value, checked to be

@@ -1,10 +1,11 @@
 //! The JSX runtime of a module (docs/internals/contracts/jsx.md "Required exports"): its factory
-//! functions and `JSX` types, looked up once per module (`Ctx::jsx_providers`). A runtime that
+//! functions and `JSX` types, looked up once per module (`Ctx::jsx`). A runtime that
 //! lacks a required export is reported once, at the first JSX of the module; its JSX is then
 //! skipped.
 
 use std::rc::Rc;
 
+use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -94,12 +95,22 @@ const DEFAULT_CHILDREN: &str = "children";
 /// The runtime module path suffix the loader appends to the import source.
 const RUNTIME_SUFFIX: &str = "/jsx-runtime";
 
+/// The runtime of each JSX module (`Ctx::jsx`).
+#[derive(Clone, Default)]
+pub(crate) struct Runtimes {
+    /// Resolved on first use (`None` after its errors).
+    pub(crate) providers: FxHashMap<usize, Option<Rc<Provider>>>,
+    /// The first error behind each `None`: a trial's rollback can take it away, and then the `None`
+    /// no longer stands (`FnCx::jsx_provider`).
+    pub(crate) refusals: FxHashMap<usize, (String, Span)>,
+}
+
 impl FnCx<'_, '_> {
     /// The current module's JSX runtime (`None` once the reason was reported at `at`). A refusal
     /// is one error, however many elements the module has, for as long as that error stands: a
     /// first check inside a trial loses it to the rollback, and the next check reports it again.
     pub(super) fn jsx_provider(&mut self, at: Span) -> Option<Rc<Provider>> {
-        if let Some(p) = self.cx.jsx_providers.get(&self.module) {
+        if let Some(p) = self.cx.jsx.providers.get(&self.module) {
             if p.is_some() || self.jsx_refusal_stands() {
                 return p.clone();
             }
@@ -108,20 +119,20 @@ impl FnCx<'_, '_> {
         let p = load(self.cx, self.module, at)
             .filter(|p| self.component_attrs_fit(p, at))
             .map(Rc::new);
-        self.cx.jsx_refusals.remove(&self.module);
+        self.cx.jsx.refusals.remove(&self.module);
         if let (None, Some(d)) = (&p, self.cx.diags.get(reported)) {
             if let Some(label) = d.labels.first() {
                 let reason = (d.message.clone(), label.span);
-                self.cx.jsx_refusals.insert(self.module, reason);
+                self.cx.jsx.refusals.insert(self.module, reason);
             }
         }
-        self.cx.jsx_providers.insert(self.module, p.clone());
+        self.cx.jsx.providers.insert(self.module, p.clone());
         p
     }
 
     /// Is the error behind this module's cached `None` still among the diagnostics?
     fn jsx_refusal_stands(&self) -> bool {
-        let Some((message, span)) = self.cx.jsx_refusals.get(&self.module) else {
+        let Some((message, span)) = self.cx.jsx.refusals.get(&self.module) else {
             return true;
         };
         self.cx

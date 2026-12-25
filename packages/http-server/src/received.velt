@@ -9,7 +9,7 @@
 import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
 import { AbortSignal } from "velt/task";
-import { RequestSource } from "velt/net/http";
+import { clientGone, RequestSource } from "velt/net/http";
 import { HttpRequest } from "./request";
 import { Http1Request } from "./http1/request";
 import { HttpResponse } from "./response";
@@ -180,7 +180,7 @@ function received(e: IoError | BodyTooLarge | RangeError): IoError {
     return e;
   }
   if (e instanceof BodyTooLarge) {
-    return new IoError("EMSGSIZE", e.message);
+    return clientGone("EMSGSIZE", e.message);
   }
-  return new IoError("EPROTO", e.message);
+  return clientGone("EPROTO", e.message);
 }

@@ -112,8 +112,8 @@ impl FnCx<'_, '_> {
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) if self.cx.same_anon_shape(d, e) => {
                 self.join_anon((d, &xs), (e, &ys))
             }
-            // Functions of the same parameters (`fn_array`): their results joined, throwing what
-            // either throws.
+            // Functions of the same parameters (`fn_array`), but that one may be called without some:
+            // their results joined, throwing what either throws.
             (
                 TyKind::FnPtr {
                     params: pa,
@@ -156,9 +156,9 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of a parameter that is an `x` in one function and a `y` in another, for values of
-    /// both: the same, or the one that may not be left out (`fn_left_out`).
-    fn join_param(&self, x: TyId, y: TyId) -> Option<TyId> {
-        let given = |t: TyId| crate::body::defaults::undefined_only(self.cx, t);
+    /// both: the same, or the one that may not be left out.
+    fn join_param(&mut self, x: TyId, y: TyId) -> Option<TyId> {
+        let mut given = |t: TyId| crate::body::defaults::without_undefined(self.cx, t);
         match x == y || given(y) == Some(x) {
             true => Some(x),
             false => (given(x) == Some(y)).then_some(y),

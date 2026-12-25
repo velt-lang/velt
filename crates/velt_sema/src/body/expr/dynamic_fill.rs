@@ -2,9 +2,9 @@
 //! (velt_vir `any_object_fill.rs`): an object type with optional or literal-typed fields, or
 //! fields an object literal's own field types may differ from (`any`, `unknown` and `object`,
 //! options and unions: `{ reason: 1 }` held as `unknown`, then converted to an interface with
-//! `reason: unknown`, #2554; `never`, which no value is, #3121), and a function with properties
-//! (`#call` first), built from the
-//! members of a value of another type, which lowering reads through `any`.
+//! `reason: unknown`, #2554; tuples and arrays of such types; `never`, which no value is, #3121),
+//! and a function with properties (`#call` first), built from the members of a value of another
+//! type, which lowering reads through `any`.
 
 use velt_common::Span;
 
@@ -34,6 +34,54 @@ impl FnCx<'_, '_> {
         });
         if fill {
             self.cx.note_dyn_members(self.body_def);
+        } else if fields.iter().any(|f| self.array_of_wider(f.ty)) {
+            self.note_wider_fill(vec![exp]);
+        }
+    }
+
+    /// [`Self::note_object_fill`] of a dynamic value given as `exp` without a cast, in the program's
+    /// own code: of any object type, or one `exp` holds as an option or a member of a union, as the
+    /// object may have more fields than the type. A cast of such an object is a view, or stops.
+    pub(super) fn note_given_fill(&mut self, exp: TyId) {
+        if self.cx.modules[self.module].is_std {
+            return;
+        }
+        let core = self.cx.ty.opt_payload(exp).unwrap_or(exp);
+        let mut types = self.cx.union_members(core).unwrap_or_default();
+        types.push(core);
+        types.retain(|&t| match self.cx.ty.kind(t) {
+            TyKind::Adt(d, _) => {
+                self.cx.is_object_type(t) && self.cx.adt(*d).is_some_and(|a| !a.fields.is_empty())
+            }
+            _ => false,
+        });
+        self.note_wider_fill(types);
+    }
+
+    /// Notes that an object with other fields may be converted to `types`: not where the program
+    /// could tell the copy from an object that can't be a view (`Ctx::fills_stopped`).
+    fn note_wider_fill(&mut self, types: Vec<TyId>) {
+        if self.cx.object_impls.views.no_fills || types.is_empty() {
+            return;
+        }
+        self.cx.object_impls.views.fills.extend(types);
+        self.cx.note_dyn_members(self.body_def);
+    }
+
+    /// Is `t` a tuple, or an array whose elements an array literal's own may differ from: an
+    /// object type (`{ n: number }[]` of a literal whose objects have more fields), a union, an
+    /// option or a dynamic type?
+    fn array_of_wider(&self, t: TyId) -> bool {
+        match *self.cx.ty.kind(t) {
+            TyKind::Tuple(_) => true,
+            TyKind::Array(e) => {
+                self.cx.is_object_type(e)
+                    || self.cx.dynamic(e).is_some()
+                    || self.cx.ty.opt_payload(e).is_some()
+                    || self.cx.union_def(e).is_some()
+                    || self.array_of_wider(e)
+            }
+            _ => false,
         }
     }
 }

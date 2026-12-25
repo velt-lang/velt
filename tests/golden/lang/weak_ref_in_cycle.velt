@@ -1,0 +1,92 @@
+// check: no leaks
+// Objects that a `WeakRef` refers to lie on cycles, and lead to others: the cycle collector frees both,
+// and `deref()` gives `undefined` from then on. A reference that `deref()` gave keeps the object and
+// all it leads to. Disposes count what is freed: Node runs none, so there is no Node twin.
+let gone = 0;
+
+class Item {
+  other: Item | null = null;
+  constructor(public id: number) {}
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+class App {
+  self: App | null = null;
+  items: Item[] = [];
+  constructor(public name: string) {
+    this.self = this;
+  }
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+class Junk {
+  self: Junk | null = null;
+}
+
+/** Objects enough for a collection to run. */
+function collect(): void {
+  for (let i = 0; i < 20_000; i++) {
+    const j = new Junk();
+    j.self = j;
+  }
+}
+
+function pair(id: number): Item {
+  const a = new Item(id);
+  const b = new Item(id + 1);
+  a.other = b;
+  b.other = a;
+  return a;
+}
+
+function make(name: string): WeakRef<App> {
+  const app = new App(name);
+  app.items.push(pair(1), pair(3));
+  const ref = new WeakRef(app);
+  console.log(ref.deref()?.name, ref.deref() === app);
+  return ref;
+}
+
+function main(): void {
+  // What a weakly held object leads to is collected while it lives.
+  const app = new App("live");
+  const ref = new WeakRef(app);
+  for (let i = 0; i < 100; i++) {
+    app.items = [pair(i)];
+  }
+  collect();
+  console.log("replaced:", gone, ref.deref() === app, app.items[0].other?.id);
+
+  // The weakly held object itself, on a cycle of its own.
+  gone = 0;
+  const dead = make("dead");
+  collect();
+  console.log("dead:", gone, dead.deref() === undefined);
+
+  // One that `deref()` gave back stays.
+  gone = 0;
+  const kept = make("kept");
+  let held: App | undefined = kept.deref();
+  collect();
+  console.log("held:", gone, held?.items[1].other?.id, kept.deref() === held);
+  held = undefined;
+  collect();
+  console.log("let go:", gone, kept.deref() === undefined);
+
+  // Two references to one object, one dropped before it.
+  gone = 0;
+  const one = make("two");
+  {
+    const two = new WeakRef(one.deref()!);
+    console.log(two.deref() === one.deref());
+  }
+  collect();
+  console.log("two:", gone, one.deref() === undefined);
+  app.self = null;
+}
+
+main();

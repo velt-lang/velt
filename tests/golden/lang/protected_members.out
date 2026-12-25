@@ -1,0 +1,12 @@
+square: 4m2 square: 24m2 54 4
+false false true
+Square { name: 'square', side: 2, unit: 'm2' } {"name":"square","side":3,"unit":"m2"} name,side,unit
+#101 101 b none b 7 4 #4
+4+52
+y
+a!2
+undefined undefined 1 6 9 -1 1 4,7,14,12
+4
+6 none gone 5 why bad
+{ q: 'q', y: 2, z: [ 3 ] } {"q":"q","y":5,"z":[3]} { q: 'q', y: 2, z: [ 3 ] } 2 { q: 'q', z: [ 3 ] }
+{ w: 1, q: 'q', y: 2, z: [ 3 ] } [ 'q', 'y', 'z' ] 2

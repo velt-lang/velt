@@ -1,11 +1,13 @@
 // vpm (internal): replacing a file whole. A temporary file in the same directory is written, synced
 // and renamed over it, so a concurrent reader (a registry answering while a package is published, a
 // build reading the lockfile) sees the old file or the new one, and a crash leaves neither an empty
-// nor a cut one.
+// nor a cut one. On Windows a reader keeps the file from being replaced, so the rename waits for it
+// (replace_file_win32.velt).
 
+import { replaceFile } from "#replace-file";
 import { syncDir } from "#sync-dir";
 import { writeNewFile } from "./file_handle";
-import { renameSync, rmSync } from "velt/fs";
+import { rmSync } from "velt/fs";
 import { utf8Encode } from "velt/encoding";
 import { IoError } from "velt/io";
 import { basename, dirname, join } from "velt/path";
@@ -39,7 +41,7 @@ function replace(path: string, text: string, owner: bool): void throws VpmError 
   let tmp = "";
   try {
     tmp = writeTemporary(dir, basename(path), utf8Encode(text), owner);
-    renameSync(tmp, path);
+    replaceFile(tmp, path);
   } catch (e) {
     const why = (e as Error).message;
     try {

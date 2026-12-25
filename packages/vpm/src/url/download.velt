@@ -24,6 +24,11 @@ function withoutFragment(url: string): string {
   return url.split("#")[0];
 }
 
+/** `url` for a message: a storage service's query is a signature that lets anyone have the file. */
+function withoutQuery(url: string): string {
+  return url.split("?")[0];
+}
+
 /** Whether `url` is plain `http`, in any case of the scheme. */
 export function isPlainHttp(url: string): bool {
   return url.slice(0, 7).toLowerCase() == "http://";
@@ -82,14 +87,17 @@ export function resolveLocation(base: string, location: string): string | null {
 export function checkHop(at: string, next: string): void throws VpmError {
   if (isPlainHttp(next) && !isPlainHttp(at)) {
     throw new VpmError(
-      `${at} redirects to plain http (${next}): a download that started on https stays on https`,
+      `${withoutQuery(at)} redirects to plain http (${withoutQuery(next)}): a download that started on https stays on https`,
     );
   }
   const problem = problemWith(next.split("?")[0]);
   if (problem != null) {
-    throw new VpmError(`${at} redirects to ${next}: ${problem}`);
+    throw new VpmError(`${withoutQuery(at)} redirects to ${withoutQuery(next)}: ${problem}`);
   }
 }
+
+/** The error of a download that is larger than it may be: there is a file, and it is the wrong one. */
+export class TooLarge extends VpmError {}
 
 /** The bytes at `url`, at most `max` of them. */
 export async function download(url: string, max: i64 = MAX_ARCHIVE): Promise<u8[]> throws VpmError {
@@ -107,25 +115,26 @@ export async function download(url: string, max: i64 = MAX_ARCHIVE): Promise<u8[
         limits: { idle: 60_000, total: 600_000, maxBody: max },
       });
     } catch (e) {
-      throw new VpmError(`cannot download ${at}: ${e.message}`);
+      const message = `cannot download ${withoutQuery(at)}: ${e.message}`;
+      throw e.tooLarge ? new TooLarge(message) : new VpmError(message);
     }
     const status = response.status;
     if (status == 200) {
       return response.body;
     }
     if (status == 404) {
-      throw new VpmError(`${at} doesn't exist (HTTP 404)`);
+      throw new VpmError(`${withoutQuery(at)} doesn't exist (HTTP 404)`);
     }
     if (![301, 302, 303, 307, 308].includes(status)) {
-      throw new VpmError(`cannot download ${at}: HTTP ${status}`);
+      throw new VpmError(`cannot download ${withoutQuery(at)}: HTTP ${status}`);
     }
     const location = response.header("Location");
     if (location == null) {
-      throw new VpmError(`${at}: a redirect without a Location`);
+      throw new VpmError(`${withoutQuery(at)}: a redirect without a Location`);
     }
     const next = resolveLocation(at, location);
     if (next == null) {
-      throw new VpmError(`${at}: a redirect to \`${location}\`, which isn't a URL`);
+      throw new VpmError(`${withoutQuery(at)}: a redirect to \`${location}\`, which isn't a URL`);
     }
     checkHop(at, withoutFragment(next));
     at = withoutFragment(next);

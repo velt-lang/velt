@@ -1,0 +1,141 @@
+// The ways out of a function an error takes share the code that gives back what it owns: every
+// place that throws leaves with the same order of `using` disposals, the same `finally` blocks
+// and the same error as before, whatever was made by then.
+class Res {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose](): void {
+    console.log("  dispose", this.name);
+  }
+}
+
+type Style = {
+  a?: number | string;
+  b?: number | string;
+  c?: string[];
+  d?: { x: number };
+  e?: number | string;
+};
+
+let bad = "";
+let reads = 0;
+const target: any = { a: 1, b: "two", c: ["x", "y"], d: { x: 4 }, e: 5 };
+const p: any = new Proxy(target, {
+  get(t: any, k: string | symbol): any {
+    reads++;
+    if (k === bad) {
+      throw new RangeError("read " + String(k));
+    }
+    return t[k];
+  },
+});
+const viewed = p as Style;
+
+// A literal whose every field may throw: what the fields before it hold goes on each way out.
+function over(base: Style, top: Style): Style {
+  return {
+    a: top.a ?? base.a,
+    b: top.b ?? base.b,
+    c: top.c ?? base.c,
+    d: top.d ?? base.d,
+    e: top.e ?? base.e,
+  };
+}
+
+function may(at: number, n: number): string {
+  if (at === n) {
+    throw new Error("step " + n);
+  }
+  return "s" + n;
+}
+
+// Throws at several depths, out of the function and to a `catch` inside it.
+function steps(at: number): string {
+  using a = new Res("a");
+  const one = may(at, 1);
+  using b = new Res("b");
+  const list = [one, may(at, 2), may(at, 3)];
+  try {
+    using c = new Res("c");
+    list.push(may(at, 4));
+    using d = new Res("d");
+    list.push(may(at, 5) + may(at, 6));
+  } catch (e) {
+    list.push("caught " + (e as Error).message);
+  }
+  for (let i = 7; i < 10; i++) {
+    using r = new Res("loop" + i);
+    const t = may(at, i);
+    if (i === 8) {
+      continue;
+    }
+    list.push(t + may(at, i + 10));
+  }
+  try {
+    using f = new Res("f");
+    list.push(may(at, 11));
+  } finally {
+    console.log("  finally");
+    using g = new Res("g");
+    list.push(may(at, 12));
+  }
+  return list.join(",") + a.name + b.name;
+}
+
+async function later(at: number): Promise<string> {
+  using a = new Res("async a");
+  const one = may(at, 1);
+  await null;
+  using b = new Res("async b");
+  const two = [one, may(at, 2)];
+  await null;
+  return two.concat([may(at, 3), may(at, 4)]).join(" ") + a.name + b.name;
+}
+
+function* items(at: number): Generator<string> {
+  using a = new Res("gen a");
+  yield may(at, 1);
+  using b = new Res("gen b");
+  yield may(at, 2) + may(at, 3);
+}
+
+function main(): void {
+  const base: Style = { a: "base", d: { x: 9 } };
+  for (const k of ["", "a", "b", "c", "d", "e"]) {
+    bad = k;
+    reads = 0;
+    try {
+      console.log(over(base, viewed), reads);
+    } catch (e) {
+      console.log(k, (e as Error).name, (e as Error).message, reads);
+    }
+  }
+  for (const at of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 17, 19]) {
+    console.log("at", at);
+    try {
+      console.log(steps(at));
+    } catch (e) {
+      console.log("threw", (e as Error).message);
+    }
+  }
+  for (const at of [0, 1, 2, 3]) {
+    try {
+      for (const s of items(at)) {
+        console.log(s);
+      }
+    } catch (e) {
+      console.log("generator threw", (e as Error).message);
+    }
+  }
+}
+
+main();
+for (const at of [0, 1, 2, 3, 4]) {
+  try {
+    console.log(await later(at));
+  } catch (e) {
+    console.log("rejected", (e as Error).message);
+  }
+}

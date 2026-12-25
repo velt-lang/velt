@@ -4,9 +4,12 @@
 // no `host` field came), the body as DATA frames arrive, giving their window back as it reads.
 
 import { IoError } from "velt/io";
+import { clientGone } from "velt/net/http";
+import { ended, pieceOf } from "../body_ask";
 import { BodyTooLarge } from "../errors";
 import { HttpRequest } from "../request";
 import { H2Connection } from "./connection";
+import { askBody } from "./far_reader";
 import { H2Stream } from "./stream";
 import { consumed } from "./streams";
 import { copyBytes } from "../bytes";
@@ -16,9 +19,8 @@ import { copyBytes } from "../bytes";
 export class H2Request extends HttpRequest {
   private c: H2Connection;
   private s: H2Stream;
-  private overLimit: bool = false;
-  private cut: bool = false;
-  private continued: bool = false;
+  /// A copy in another task read the body to its end.
+  private readAway: bool = false;
 
   constructor(c: H2Connection, s: H2Stream) {
     super();
@@ -165,7 +167,14 @@ export class H2Request extends HttpRequest {
    */
   async read(): Promise<u8[] | null, IoError | RangeError> {
     const s = this.s;
+    if (this.elsewhere()) {
+      return await pieceOf(this.asked(false));
+    }
+    const id = s.id;
     while (true) {
+      if (!s.running || s.id != id) {
+        throw ended();
+      }
       const piece = s.take();
       if (piece != null) {
         consumed(this.c, s, piece.length as i64);
@@ -176,11 +185,11 @@ export class H2Request extends HttpRequest {
         return null;
       }
       if (s.late) {
-        throw new IoError("ETIMEDOUT", "the request body did not arrive in time");
+        throw clientGone("ETIMEDOUT", "the request body did not arrive in time");
       }
       if (s.reset) {
-        this.cut = true;
-        throw new IoError("ECONNRESET", "the client reset the stream before the end of its body");
+        s.cut = true;
+        throw clientGone("ECONNRESET", "the client reset the stream before the end of its body");
       }
       this.sendContinue();
       await s.waitForWake();
@@ -189,9 +198,12 @@ export class H2Request extends HttpRequest {
 
   /// The whole body (what `read()` has not taken yet); `BodyTooLarge` beyond `maxBodySize`.
   async body(): Promise<u8[], IoError | BodyTooLarge | RangeError> {
+    if (this.elsewhere()) {
+      return (await this.asked(true)) ?? [];
+    }
     const limit = this.c.opts.maxBodySize;
     if (this.s.info.contentLength > limit) {
-      this.overLimit = true;
+      this.s.overLimit = true;
       throw new BodyTooLarge(limit);
     }
     const pieces: u8[][] = [];
@@ -200,7 +212,7 @@ export class H2Request extends HttpRequest {
     while (piece != null) {
       total += piece.length as i64;
       if (total > limit) {
-        this.overLimit = true;
+        this.s.overLimit = true;
         throw new BodyTooLarge(limit);
       }
       pieces.push(piece);
@@ -225,17 +237,31 @@ export class H2Request extends HttpRequest {
 
   /// Whether the body was read to its end, or there is none.
   bodyRead(): bool {
-    return this.s.remoteEnded && this.s.buffered == 0;
+    return this.readAway || (this.s.remoteEnded && this.s.buffered == 0);
+  }
+
+  /// Whether this is the copy another task has, made before the whole body was there.
+  private elsewhere(): bool {
+    return !this.s.remoteEnded && !this.c.door.home.isHere();
+  }
+
+  private async asked(whole: bool): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+    if (this.readAway) {
+      return null;
+    }
+    const piece = await askBody(this.c.door, this.s.id, whole);
+    this.readAway = whole || piece == null;
+    return piece;
   }
 
   /// Whether `body()` found the body larger than the limit (internal: answered 413).
   bodyTooLarge(): bool {
-    return this.overLimit;
+    return this.s.overLimit;
   }
 
   /// Whether the body was cut short by a reset (internal: not the handler's failure).
   bodyMalformed(): bool {
-    return this.cut;
+    return this.s.cut;
   }
 
   /// Whether the body did not arrive within `requestTimeout` (internal: answered 408).
@@ -247,10 +273,10 @@ export class H2Request extends HttpRequest {
   /// the body (RFC 9110 §10.1.1).
   private sendContinue() {
     const s = this.s;
-    if (this.continued || s.headersSent || s.received > 0) {
+    if (s.continued || s.headersSent || s.received > 0) {
       return;
     }
-    this.continued = true;
+    s.continued = true;
     const e = this.header("expect");
     if (e != null && e.toLowerCase() == "100-continue") {
       const c = this.c;

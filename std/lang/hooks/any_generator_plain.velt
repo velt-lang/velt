@@ -1,0 +1,74 @@
+// velt/lang/hooks (internal): a generator held as `any` as one of a generator type that throws
+// nothing (`velt_sema` `body/expr/dynamic_generator.rs`): its values pass through a generator of
+// that type, as in any_generator_view.velt. What it throws has no way out by the type, and ends the
+// program as an error nothing catches: this module's calls through `any` are not the program's
+// (`velt_common::std_modules::ANY_CALL_MODULES`), so such an error is reported where it leaves one.
+
+import { closeAny, closeAnyAsync } from "velt/lang/hooks/any_generator_view";
+import { generatorClosing } from "velt/lang/intrinsics";
+
+/** The values of the generator `g`, each converted to `T`. */
+export function* anyGeneratorPlain<T>(g: any): Generator<T> {
+  if (generatorClosing()) {
+    closeAny(g);
+    return;
+  }
+  try {
+    while (true) {
+      const r = g.next();
+      if (r.done) {
+        return;
+      }
+      yield r.value as T;
+    }
+  } finally {
+    if (generatorClosing()) {
+      closeAny(g);
+    }
+  }
+}
+
+/** The values of the async generator `g`, each converted to `T`. */
+export async function* anyAsyncGeneratorPlain<T>(g: any): AsyncGenerator<T> {
+  if (generatorClosing()) {
+    await closeAnyAsync(g);
+    return;
+  }
+  try {
+    while (true) {
+      const r = await asyncNext(g);
+      if (r.done) {
+        return;
+      }
+      yield r.value as T;
+    }
+  } finally {
+    if (generatorClosing()) {
+      await closeAnyAsync(g);
+    }
+  }
+}
+
+// The next result of `g`. As an object: an `any` an async function returns is awaited.
+async function asyncNext(g: any): Promise<{ done: bool; value: any }> {
+  try {
+    const r = await g.next();
+    return { done: r.done === true, value: r.value };
+  } catch (e) {
+    uncaught(e);
+    return { done: true, value: null };
+  }
+}
+
+declare function velt_sched_uncaught_now();
+
+// Reports `e` as uncaught and ends the process: the rejection of a promise nothing awaits,
+// reported when it is dropped.
+function uncaught(e: unknown) {
+  velt_sched_uncaught_now();
+  const p = rejectWith(e);
+}
+
+async function rejectWith(e: unknown): Promise<void, unknown> {
+  throw e;
+}

@@ -15,7 +15,7 @@ use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::graph::{Graph, Node, CROSSES, STORED};
-use super::{instances, outermost, types, Propagation};
+use super::{as_error, instances, outermost, types, Propagation};
 
 /// A call through a function value.
 pub(super) struct Indirect {
@@ -27,6 +27,8 @@ pub(super) struct Indirect {
     pub span: Span,
     /// The call is in a library (std or a package the program depends on).
     pub library: bool,
+    /// The function the call is in.
+    pub owner: DefId,
     /// The function whose closures alone the callee may be (a variable of
     /// `crate::defined_accessors`), if known.
     pub only: Option<DefId>,
@@ -87,7 +89,7 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
         for (k, (local, pty)) in declared.into_iter().enumerate() {
             if let Some(&i) = g.ids.get(&Node::Local(d, local)) {
                 if p.flags[i] & CROSSES != 0 && carries_fn(cx, pty) {
-                    found.push((ty, k, p.why[i], d, None, false));
+                    found.push((ty, k, i, d, None, false));
                 }
             }
         }
@@ -110,7 +112,7 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
             if p.flags[i] & CROSSES != 0 && carries_fn(cx, pty) {
                 let reached = held_in_locals(g, fwd.get_or_insert_with(|| forward(cx, g)), n);
                 for ty in instances(cx, g, c, g.tys[n]) {
-                    found.push((ty, k, p.why[i], c, reached.clone(), false));
+                    found.push((ty, k, i, c, reached.clone(), false));
                 }
             }
         }
@@ -150,11 +152,12 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                 t
             }
         };
-        found.push((ty, k, p.why[i], c, None, true));
+        found.push((ty, k, i, c, None, true));
     }
     // A closure with no literal node can only be reached through a callee that may hold a value
     // the graph doesn't trace (a field, a module binding, the heap).
-    for (ty, k, why, c, reached, unseen) in found {
+    for (ty, k, param, c, reached, unseen) in found {
+        let why = p.why[param];
         // Calls are grouped by the type called through (`Graph::indirect_by_ty`): one type test
         // per group, not per call.
         let calls = (g.indirect_by_ty.iter())
@@ -178,7 +181,10 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                 continue;
             }
             if let Some(&a) = call.args.get(k) {
-                if p.flags[a] & CROSSES == 0 {
+                if let Some(w) = why {
+                    p.cross_passed(cx, g, call, a, param, w);
+                }
+                if p.may_add(a, why) {
                     let arg_why = match why {
                         Some(w) => match w.step(false, Some((call.span, call.library))) {
                             Some(w) => Some(w),
@@ -186,8 +192,7 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
                         },
                         None => None,
                     };
-                    p.set(a, CROSSES, arg_why);
-                    changed = true;
+                    changed |= p.flow_from(cx, g, a, param, arg_why);
                 }
             }
         }
@@ -208,19 +213,24 @@ fn crossing_method_args(cx: &Ctx, g: &Graph, p: &mut Propagation) -> bool {
         };
         for (pos, a) in args.iter().enumerate() {
             let Some(a) = *a else { continue };
-            if p.flags[a] & CROSSES != 0 {
+            if !p.may_add(a, None) {
                 continue;
             }
             // The method's parameters start with `this`, the receiver at position 0.
-            let why = all.iter().find_map(|m| {
+            let found = all.iter().filter_map(|m| {
                 let Some(Def::Fn(f)) = &cx.defs[m.0 as usize] else {
                     return None;
                 };
                 let local = f.params.get(pos)?.local;
                 let &i = g.ids.get(&Node::Local(*m, local))?;
-                (p.flags[i] & CROSSES != 0).then_some(p.why[i])
+                (p.flags[i] & CROSSES != 0).then_some((i, p.why[i]))
             });
-            let Some(why) = why else { continue };
+            // One it crosses whole for goes before one that takes errors alone.
+            let found = found.min_by_key(|&(i, w)| as_error::takes_errors(cx, g.tys[i], w));
+            let Some((param, why)) = found else { continue };
+            if !p.may_add(a, why) {
+                continue;
+            }
             let arg_why = match why {
                 Some(w) => match w.step(false, Some((*span, *library))) {
                     Some(w) => Some(w),
@@ -228,8 +238,7 @@ fn crossing_method_args(cx: &Ctx, g: &Graph, p: &mut Propagation) -> bool {
                 },
                 None => None,
             };
-            p.set(a, CROSSES, arg_why);
-            changed = true;
+            changed |= p.flow_from(cx, g, a, param, arg_why);
         }
     }
     changed
@@ -415,7 +424,8 @@ fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
             continue;
         }
         for f in [CROSSES, STORED] {
-            if p.flags[m] & f != 0 && p.results_done.insert((m, f)) {
+            let error = f == CROSSES && p.why[m].is_some_and(|w| w.error);
+            if p.flags[m] & f != 0 && p.results_done.insert((m, f, error)) {
                 todo.extend(cs.iter().map(|&c| (m, c, f)));
             }
         }
@@ -447,9 +457,14 @@ fn crossing_results(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> bool {
         let why = if f == CROSSES { p.why[m] } else { None };
         let rets = p.result_targets[&ci].clone();
         for r in rets {
-            if p.flags[r] & f == 0 {
-                p.set(r, f, why);
-                changed = true;
+            match f {
+                CROSSES if p.may_add(r, why) => changed |= p.flow_from(cx, g, r, m, why),
+                CROSSES => {}
+                _ if p.flags[r] & f == 0 => {
+                    p.set(r, f, why);
+                    changed = true;
+                }
+                _ => {}
             }
         }
     }
@@ -465,6 +480,7 @@ pub(super) fn keeps_result(node: &Node) -> bool {
     matches!(
         node,
         Node::Local(..)
+            | Node::ConstLocal(..)
             | Node::Callee(_)
             | Node::Dyn(_)
             | Node::Scrut(_)

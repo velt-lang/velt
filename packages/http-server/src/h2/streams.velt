@@ -23,6 +23,8 @@ import {
   STREAM_CLOSED,
 } from "velt/net/http/h2";
 import { H2Connection } from "./connection";
+import { readsBegin, readsOver } from "./far_reader";
+import { closeSink } from "./far_writer";
 import { endBody, pumpAll, pumpStream, writeHead } from "./outbound";
 import { H2Request } from "./request";
 import { H2Response } from "./response";
@@ -369,12 +371,14 @@ function trailers(c: H2Connection, s: H2Stream, flags: i64, src: u8[], start: i6
 async function serve(c: H2Connection, s: H2Stream) {
   const req = new H2Request(c, s);
   const res = new H2Response(c, s);
+  readsBegin(c, s);
   await c.handler(req, res);
   try {
     await res.complete();
   } catch (e) {
     // The stream was reset or the connection ended meanwhile.
   }
+  closeSink(s);
   // A tunnel's data is the tunnel's (h2/tunnel.velt), also after the handler returned.
   if (!s.reset && s.tunnel == null) {
     giveBack(c, s);
@@ -387,6 +391,7 @@ async function serve(c: H2Connection, s: H2Stream) {
     }
   }
   s.running = false;
+  readsOver(c, s);
   if (c.streams.get(s.id) !== s) {
     c.recycle(s);
   }

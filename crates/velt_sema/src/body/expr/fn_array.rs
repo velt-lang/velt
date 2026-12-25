@@ -154,7 +154,7 @@ impl FnCx<'_, '_> {
                 rest,
             } => {
                 let params = (params.iter())
-                    .map(|&p| crate::body::defaults::undefined_only(self.cx, p).unwrap_or(p))
+                    .map(|&p| crate::body::defaults::without_undefined(self.cx, p).unwrap_or(p))
                     .collect();
                 self.cx.ty.intern(TyKind::FnPtr {
                     params,

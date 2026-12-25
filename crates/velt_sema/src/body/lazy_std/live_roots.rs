@@ -19,13 +19,15 @@ use crate::hir::{self, DefId, TyId, TyKind};
 /// std module.
 pub(super) fn seed(cx: &mut Ctx) {
     let from = std::mem::replace(&mut cx.lazy.live.seeded, cx.info.len());
+    super::class_methods::note_cause(cx);
     // Generated code may add methods.
     cx.lazy.live.methods = None;
     // The root module is the program's even in std (a source generator's).
     let program: Vec<bool> = (cx.modules.iter().enumerate())
         .map(|(m, sm)| (!sm.is_std && !sm.is_dependency()) || m == cx.root)
         .collect();
-    let exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
+    let mut exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
+    crate::entries::leave_exports(cx, &mut exported);
     let any_live_type = !cx.lazy.live.adts.is_empty();
     // A check nothing lowers has neither (`crate::body::lazy_std::lowers`).
     let lowers = crate::body::lazy_std::lowers(cx);
@@ -46,6 +48,15 @@ pub(super) fn seed(cx: &mut Ctx) {
     }
     if lowers {
         seed_std(cx, from);
+    }
+    if cx.entry_world {
+        for i in from..cx.info.len() {
+            let d = DefId(i as u32);
+            if crate::entries::may_be(cx, d) {
+                cx.lazy.live.waiting.remove(&d);
+                mark(cx, d);
+            }
+        }
     }
 }
 
@@ -111,6 +122,7 @@ pub(super) fn seed_units(cx: &mut Ctx, base: usize, loaded: &[bool]) {
 /// ones of the loaded modules are std's, which nothing adds to).
 pub(super) fn seed_units_from(cx: &mut Ctx, from: usize) {
     cx.lazy.live.seeded = cx.info.len();
+    super::class_methods::note_cause(cx);
     cx.lazy.live.methods = None;
     let any_live_type = !cx.lazy.live.adts.is_empty();
     for i in from..cx.info.len() {

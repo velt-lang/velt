@@ -9,42 +9,13 @@ use velt_syntax::ast;
 use crate::body::narrow::{literal_of, nothing_word};
 use crate::body::places::is_place;
 use crate::body::{FnCx, LocalKind, Want};
-use crate::hir::{self, ExprKind as H, PatKind as P, TyId, TyKind, UseMode};
+use crate::hir::{self, ExprKind as H, PatKind as P, TyId, UseMode};
 use crate::literals::{display_lit, lit_matches};
 
 /// A property, the literal written for it, which no member of the union has, and where.
 type WrongLiteral = (ast::Ident, ast::SignedLit, Span);
 
 impl FnCx<'_, '_> {
-    /// `recv.prop(args)` on a union value whose members all have a field `prop` that holds a
-    /// function: a call of the field as it is read (`union_field`), where one call fits each.
-    /// `recv` back where it is none.
-    pub(super) fn union_field_call(
-        &mut self,
-        recv: hir::Expr,
-        prop: &ast::Ident,
-        args: &[ast::Expr],
-        span: Span,
-    ) -> Result<hir::Expr, hir::Expr> {
-        let members = match self.cx.union_def(recv.ty) {
-            Some(_) => self.cx.union_members(recv.ty).unwrap_or_default(),
-            None => return Err(recv),
-        };
-        let mut fns = vec![];
-        for m in members {
-            match self.field_of(m, &prop.name) {
-                Some((_, t)) if matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. }) => fns.push(t),
-                _ => return Err(recv),
-            }
-        }
-        let one = self.cx.union_of(&fns, false, span);
-        if !matches!(self.cx.ty.kind(one), TyKind::FnPtr { .. }) {
-            return Err(recv);
-        }
-        let f = self.union_field(recv, prop, Want::Borrow, span)?;
-        Ok(self.call_value(f, args, span))
-    }
-
     /// `obj.prop` on a union value whose (possible) members all have field `prop`: a match on
     /// the member reading the field; its type is the union of the fields' types (a literal
     /// field reads as its constant, a non-Copy field as a copy — `.clone()`; narrow the value to
@@ -295,6 +266,9 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.ctor_name_read(object, prop, e.span) {
             return Err(Some(h));
         }
+        if let Some(h) = self.known_key_member(object, prop, Want::Borrow, e.span) {
+            return Err(Some(h));
+        }
         let obj = self.expr(object, None, Want::Borrow);
         let Some(values) = self.cx.discriminant_values(obj.ty, &prop.name) else {
             return Err(Some(self.member_of(obj, prop, Want::Borrow, e.span)));
@@ -440,7 +414,7 @@ impl FnCx<'_, '_> {
                 ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => None,
             })
             .collect();
-        let holders = self.holders(props, &cands, &names);
+        let mut holders = self.holders(props, &cands, &names);
         // One that has a spread's fields too, which are left out of the others (#6115).
         let spread = self.spread_names(props);
         let mut all = names.clone();
@@ -450,6 +424,11 @@ impl FnCx<'_, '_> {
             }
         }
         let mut exact = self.with_just(&cands, &all);
+        if exact.is_empty() && !spread.is_empty() {
+            // Or has them, and what else it has may be left out (`{ ...n, a: 1 }` for a member
+            // with `a`, `b?` and `n`'s fields).
+            exact = self.with_spread(props, &cands, &all);
+        }
         if exact.is_empty() {
             exact = self.with_just(&cands, &names);
         }
@@ -464,6 +443,31 @@ impl FnCx<'_, '_> {
         }
         if let &[one] = &fit[..] {
             return Ok(Some(one));
+        }
+        // Of several, the one with a place for what is spread in the values
+        // (`{ k: 1, o: { a: 1, ...n } }`).
+        if fit.len().max(holders.len()) > 1 && self.spreads_below(props) {
+            fit.retain(|&m| self.keeps_spreads(props, m));
+            if let &[one] = &fit[..] {
+                return Ok(Some(one));
+            }
+            let keep: Vec<TyId> = (holders.iter().copied())
+                .filter(|&m| self.keeps_spreads(props, m))
+                .collect();
+            if !keep.is_empty() {
+                holders = keep;
+            }
+        }
+        // A literal that needs no room is the written type's (`spread_room.rs`).
+        let several = if fit.len() > 1 { &fit } else { &holders };
+        let left = &self.cx.object_copies.left_out;
+        let named: Vec<TyId> = (several.iter().copied())
+            .filter(|&m| !left.is_room(m))
+            .collect();
+        if let (true, &[one]) = (several.len() > 1, &named[..]) {
+            if several.iter().any(|&m| left.is_room(m)) {
+                return Ok(Some(one));
+            }
         }
         if let Some(other) = self.only_record_member(u).or(dynamic) {
             return Ok(Some(other));
@@ -480,6 +484,41 @@ impl FnCx<'_, '_> {
     fn with_just(&mut self, cands: &[TyId], names: &[&str]) -> Vec<TyId> {
         let has = |m: &&TyId| (self.field_names(**m)).is_some_and(|fs| same_names(&fs, names));
         cands.iter().filter(has).copied().collect()
+    }
+
+    /// Those of `cands` that have `all`, the fields that the literal `props` writes and spreads, for
+    /// values of those types, and whose others are optional.
+    fn with_spread(
+        &mut self,
+        props: &[ast::ObjectProp],
+        cands: &[TyId],
+        all: &[&str],
+    ) -> Vec<TyId> {
+        let mut out = vec![];
+        for &m in cands {
+            let fits = self.can_have_just(m, all)
+                && props.iter().all(|p| match p {
+                    ast::ObjectProp::Spread(x) => self.spread_fits_member(x, m),
+                    _ => true,
+                });
+            if fits {
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    /// Do the fields of member `m` hold those of `x`, which is spread?
+    fn spread_fits_member(&mut self, x: &ast::Expr, m: TyId) -> bool {
+        let Some(t) = self.spread_type(x) else {
+            return false;
+        };
+        (self.field_names(t).unwrap_or_default().iter()).all(|f| {
+            match (self.field_of(t, f), self.field_of(m, f)) {
+                (Some((_, from)), Some((_, to))) => self.converts_to(from, to),
+                _ => false,
+            }
+        })
     }
 
     /// Those of `cands` that can hold a literal of `props`, named `names`: they have them all, for

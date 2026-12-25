@@ -13,6 +13,8 @@ import { FieldList } from "velt/net/http/h2";
 import { SourceHold } from "../source_hold";
 import { RequestFields } from "./validate";
 import { copyBytes } from "../bytes";
+import { FarQueue } from "./far_body";
+import { closeFar, H2BodySink } from "./far_writer";
 
 // States (RFC 9113 §5.1). A stream the server knows is open or half-closed; an idle one has no
 // object, a closed one is forgotten.
@@ -50,6 +52,11 @@ export class H2Stream {
   /// What the peer may still send before a WINDOW_UPDATE, and what was read since the last one.
   recvWindow: i64 = 0;
   consumed: i64 = 0;
+  /// `body()` found it larger than the server's limit; a reset cut it short; its 100 was sent, if it
+  /// was asked for.
+  overLimit: bool = false;
+  cut: bool = false;
+  continued: bool = false;
 
   // The response.
   /// What the stream may still send (the peer's window for it; may go below 0 after SETTINGS).
@@ -91,6 +98,12 @@ export class H2Stream {
   tunnelIn: bool = false;
   /// The source of a streamed body being written.
   source: SourceHold | null = null;
+  /// What tasks other than the connection's write of a streamed body (h2/far_writer.velt).
+  far: FarQueue[] = [];
+  /// What a handler was given to stream the response (`stream`, `sse`), until it returned.
+  sink: H2BodySink | null = null;
+  /// `far` has something, which waits until `out` was sent.
+  farHeld: bool = false;
   private aborter: AbortController | null = null;
 
   /// Prepares a pooled stream for request `id`.
@@ -104,6 +117,9 @@ export class H2Stream {
     this.remoteEnded = false;
     this.recvWindow = recvWindow;
     this.consumed = 0;
+    this.overLimit = false;
+    this.cut = false;
+    this.continued = false;
     this.sendWindow = sendWindow;
     this.outStart = 0;
     this.outEnd = 0;
@@ -123,6 +139,9 @@ export class H2Stream {
     this.tunnelIn = false;
     this.aborter = null;
     this.source = null;
+    this.far.length = 0;
+    this.sink = null;
+    this.farHeld = false;
   }
 
   /// The END_STREAM of the request arrived.
@@ -160,6 +179,7 @@ export class H2Stream {
     }
     this.wake();
     this.wakeOut();
+    closeFar(this, true);
   }
 
   /// A DATA payload of the request.
@@ -217,7 +237,8 @@ export class H2Stream {
 
   /// A promise that settles at the next `wake()`: a handler waiting for body or window.
   waitForWake(): Promise<void> {
-    const w = new AbortController();
+    // The handler may wait beside a read for another task.
+    const w = this.waiter ?? new AbortController();
     this.waiter = w;
     return w.signal.whenAborted();
   }

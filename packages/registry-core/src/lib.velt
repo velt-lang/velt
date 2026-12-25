@@ -34,11 +34,13 @@ export {
   isSafePath,
   LEGACY_MANIFEST_FILE,
   MANIFEST_FILE,
+  NATIVE_LIBRARIES_FILE,
   OLD_MANIFEST_FILE,
   packArchive,
   readArchive,
   SRC_DIR,
 } from "./archive";
+export { beginsAsLicense, isLicenseFile } from "./license_names";
 export { isValidRequirement, Requirement } from "./semver/requirement";
 export { AllowNative } from "./manifest/allow_native";
 export { C_SOURCES_DIR } from "./manifest/c_checks";
@@ -49,6 +51,13 @@ export { HostConfig } from "./manifest/host_config";
 export { LintConfig } from "./manifest/lint_config";
 export { Manifest } from "./manifest/manifest";
 export { hasSources, NativeConfig } from "./manifest/native_config";
+export { prebuiltFile, prebuiltUrl, prebuiltUrlProblem } from "./manifest/prebuilt_url";
+export {
+  librariesOf,
+  nativeLibrariesJson,
+  parseNativeLibraries,
+  ReleasedLibrary,
+} from "./native/native_libraries";
 export { checkPrefix, escaped, gitIdentity, prefixMatches } from "./manifest/source_url";
 export {
   archiveUrlProblem,
@@ -108,7 +117,7 @@ export { tokens } from "./manifest/lexer";
 export { Token, TokenKind } from "./manifest/token";
 // For a server that answers requests of its own beside `Registry`'s (`registry-server`'s native
 // libraries), with the same callers, refusals and upload limits.
-export { isRegistryUrl, NATIVE_TARGETS } from "./manifest/checks";
+export { checkNativeTarget, isRegistryUrl, NATIVE_TARGETS } from "./manifest/checks";
 export { authorize, ownerOf, writer } from "./server/access";
 export {
   archive as archiveAnswer,
@@ -116,6 +125,7 @@ export {
   text as textAnswer,
 } from "./server/answer";
 export { publishPathProblem } from "./server/publish_policy";
+export { shownPath } from "./shown_path";
 export { Refusal } from "./server/refusal";
 export { isRegistryName } from "./server/registry_name";
 export { uploadBody } from "./server/upload_body";
