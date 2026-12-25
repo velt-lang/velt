@@ -349,6 +349,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Closure(d) => {
                 let key = (*d, self.targs.clone());
                 record::named("by_ref_param", || key.say());
+                debug_assert!(self.cx.is_closure_literal(*d));
                 self.cx.by_ref_params.insert(key);
                 true
             }
@@ -500,11 +501,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target: code,
-            params,
-            ret: abi.ret,
-        };
+        let callee = vir::Callee::ptr(code, params, abi.ret);
         let r = self.finish_call(callee, vec![env, arg], ret, throws);
         // The callback's environment, holding what it took along, is released under the lock;
         // released after it, it would race the next holder.

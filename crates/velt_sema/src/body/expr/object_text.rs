@@ -13,6 +13,7 @@
 use super::any_text::Hint;
 use crate::body::FnCx;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::iteration_wrappers::ITERATION_WRAPPERS;
 
 impl FnCx<'_, '_> {
     /// The text of `h`, which [`Self::printable`] refused (`what` names the site in errors):
@@ -197,9 +198,15 @@ impl FnCx<'_, '_> {
             return true;
         }
         let parts: Vec<TyId> = match self.cx.ty.kind(t).clone() {
+            // Not by a class of std's that the program doesn't load: by units they are all there.
             TyKind::Dyn(d, _) => (self.cx.impls.iter())
                 .filter(|i| i.iface == d || self.cx.iface_extends_def(i.iface, d, 0))
+                .filter(|i| match self.cx.ty.kind(i.ty) {
+                    TyKind::Adt(c, _) => self.cx.loads_def(*c),
+                    _ => true,
+                })
                 .map(|i| i.ty)
+                .filter(|&t| !self.wraps_iteration(t))
                 .collect(),
             TyKind::Adt(d, args) => match self.cx.adt(d) {
                 Some(a) => a.fields.iter().map(|f| f.ty).collect::<Vec<_>>(),
@@ -212,5 +219,16 @@ impl FnCx<'_, '_> {
             k => crate::types::contents(&k),
         };
         parts.into_iter().any(|p| self.may_hold_lock(p, seen))
+    }
+
+    /// Is `t` one of the prelude's wrappers of iterables and iterators? One holds a value of the
+    /// interface it was made from and nothing else, whose own classes tell of a lock. Followed, it
+    /// leads from `AsyncIterable` to every `AsyncIterator`, those that read a `Response`'s body
+    /// among them, which no value of the first is.
+    fn wraps_iteration(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.cx.ty.kind(t) else {
+            return false;
+        };
+        (self.cx.adt(*d)).is_some_and(|a| ITERATION_WRAPPERS.contains(&a.qual_name.as_str()))
     }
 }

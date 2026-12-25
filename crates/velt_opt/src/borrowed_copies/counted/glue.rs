@@ -76,11 +76,11 @@ pub(super) fn release_glue(func: &Function) -> bool {
     };
     let q = qd.local;
     let count_ok = is_local(base, x)
-        && matches!(off, Operand::Const(Const::Int(-8), _))
+        && matches!(off, Operand::Const(Const::Int(n), _) if n.get() == -8)
         && cw.local == q
         && cw.proj == [Proj::Deref(Ty::U64)]
         && is_local(n, nd.local)
-        && matches!(one, Operand::Const(Const::Int(1), _));
+        && matches!(one, Operand::Const(Const::ONE, _));
     let Terminator::Branch {
         cond: Operand::Copy(t),
         els: dec,
@@ -103,7 +103,7 @@ pub(super) fn release_glue(func: &Function) -> bool {
     let dec_ok = match &stmts[..] {
         [Stmt::Assign(md, Rvalue::Binary(BinOp::Sub, l, o)), Stmt::Assign(st, Rvalue::Use(v))] => {
             is_local(l, nd.local)
-                && matches!(o, Operand::Const(Const::Int(1), _))
+                && matches!(o, Operand::Const(Const::ONE, _))
                 && st.local == q
                 && st.proj == [Proj::Deref(Ty::U64)]
                 && is_local(v, md.local)
@@ -118,5 +118,5 @@ fn is_local(op: &Operand, l: Local) -> bool {
 }
 
 fn is_null(op: &Operand) -> bool {
-    matches!(op, Operand::Const(Const::Int(0), _))
+    matches!(op, Operand::Const(Const::ZERO, _))
 }

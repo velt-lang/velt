@@ -41,6 +41,7 @@ use velt_common::std_hooks::Mode;
 use velt_sema::hir::{self, DefId, PassMode, TyId};
 
 use super::{ice, unit, Cx, FnLower};
+use crate::lower::record::Overview;
 use crate::vir::{Callee, Const, ExternId, FuncId, Operand, Place, Proj, StaticId, Ty};
 
 /// The marker types of the hooks' type language (velt_common `hook_sig.rs`): what a builder's
@@ -266,14 +267,18 @@ impl Cx<'_> {
     /// The function sema declared for prebuilt hook `hook` in place of loading its module
     /// (`velt_sema` `lazy_std/hook_stubs.rs` `declared_lowered`), if it did.
     pub(super) fn hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
-        crate::lower::record::answer("hook", hook.name, || self.find_hook_declared(hook))
+        crate::lower::record::answer("hook", hook.name, |o| self.find_hook_declared(hook, o))
     }
 
-    fn find_hook_declared(&self, hook: &velt_common::std_hooks::Hook) -> Option<DefId> {
+    fn find_hook_declared(
+        &self,
+        hook: &velt_common::std_hooks::Hook,
+        o: Overview<'_>,
+    ) -> Option<DefId> {
         let hir = self.hir;
         let externs = self.hook_externs.get_or_init(|| {
             let mut externs = rustc_hash::FxHashMap::default();
-            for (i, d) in hir.all_defs().iter().enumerate() {
+            for (i, d) in hir.all_defs(o).iter().enumerate() {
                 if let hir::Def::ExternFn(x) = d {
                     externs.entry(x.symbol.as_str()).or_insert(DefId(i as u32));
                     externs.entry(x.name.as_str()).or_insert(DefId(i as u32));

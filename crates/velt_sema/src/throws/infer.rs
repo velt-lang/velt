@@ -312,8 +312,8 @@ impl Guarded {
             ty: &'a crate::types::Types,
             out: Vec<(Span, u64)>,
         }
-        impl crate::visit::VisitMut for Ranges<'_> {
-            fn stmt(&mut self, s: &mut crate::hir::Stmt) {
+        impl crate::visit_ref::Visit for Ranges<'_> {
+            fn stmt(&mut self, s: &crate::hir::Stmt) {
                 let crate::hir::StmtKind::If { cond, then, .. } = &s.kind else {
                     return;
                 };
@@ -327,7 +327,7 @@ impl Guarded {
             }
         }
         for &d in fns {
-            let Some(Some(Def::Fn(f))) = cx.defs.get_mut(d.0 as usize) else {
+            let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
                 continue;
             };
             if f.generics == 0 {
@@ -337,7 +337,7 @@ impl Guarded {
                 ty: &cx.ty,
                 out: vec![],
             };
-            crate::visit::block(&mut f.body.block, &mut r);
+            crate::visit_ref::block(&f.body.block, &mut r);
             if !r.out.is_empty() {
                 g.ranges.insert(d, r.out);
             }

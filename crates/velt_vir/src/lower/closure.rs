@@ -204,6 +204,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // code takes the tuple's elements, as its normalized function type does (`abi.rs`).
         if matches!(self.cx.raw_kind(ty), TyKind::FnPtr { rest: true, .. }) {
             super::record::named("rest_closure", || def.say());
+            debug_assert!(self.cx.is_closure_literal(def));
             self.cx.rest_closures.insert(def);
         }
         let adapt = self.closure_adapter(def, ty);

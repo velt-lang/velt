@@ -25,6 +25,8 @@ mod concat_operands;
 mod held_stores;
 #[path = "scaling/held_types.rs"]
 mod held_types;
+#[path = "scaling/kept_scans.rs"]
+mod kept_scans;
 #[path = "scaling/keyed_stores.rs"]
 mod keyed_stores;
 #[path = "scaling/left_out_fields.rs"]
@@ -35,6 +37,8 @@ mod literal_receivers;
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]
 mod many_loops;
+#[path = "scaling/method_chains.rs"]
+mod method_chains;
 #[path = "scaling/nested_loops.rs"]
 mod nested_loops;
 #[path = "scaling/or_any.rs"]
@@ -45,12 +49,18 @@ mod part_access;
 mod promise_tuples;
 #[path = "scaling/repeated_types.rs"]
 mod repeated_types;
+#[path = "scaling/replaced_once.rs"]
+mod replaced_once;
 #[path = "scaling/run_time_accessors.rs"]
 mod run_time_accessors;
+#[path = "scaling/shared_closures.rs"]
+mod shared_closures;
 #[path = "scaling/stringify_args.rs"]
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
 mod struct_tuples;
+#[path = "scaling/wide_types.rs"]
+mod wide_types;
 #[path = "scaling/worker_held.rs"]
 mod worker_held;
 #[path = "scaling/wrapper_args.rs"]

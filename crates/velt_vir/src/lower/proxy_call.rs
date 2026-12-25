@@ -107,11 +107,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             pts.push(Ty::Ptr);
         }
-        let callee = vir::Callee::Ptr {
-            target: code,
-            params: pts,
-            ret: abi.ret,
-        };
+        let callee = vir::Callee::ptr(code, pts, abi.ret);
         let r = self.finish_call(callee, av, ret, None);
         if let Operand::Copy(p) = &r {
             self.take_temp(&p.clone());

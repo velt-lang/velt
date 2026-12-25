@@ -69,6 +69,6 @@ function uncaught(e: unknown) {
   const p = rejectWith(e);
 }
 
-async function rejectWith(e: unknown): Promise<void, unknown> {
+async function rejectWith(e: unknown): Promise<void> throws unknown {
   throw e;
 }

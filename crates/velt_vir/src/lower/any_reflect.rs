@@ -146,11 +146,11 @@ impl FnLower<'_, '_> {
         let value_arg = self.addr(Place::local(value));
         let f = self.dispatch(desc, SLOT_REFLECT);
         let out = Place::local(self.temp(Ty::U64));
-        let callee = Callee::Ptr {
-            target: f,
-            params: vec![Ty::Ptr, Ty::U64, Ty::U64, Ty::Ptr, Ty::Ptr],
-            ret: Ty::U64,
-        };
+        let callee = Callee::ptr(
+            f,
+            vec![Ty::Ptr, Ty::U64, Ty::U64, Ty::Ptr, Ty::Ptr],
+            Ty::U64,
+        );
         let args = vec![data, cint(op, Ty::U64), index, text_arg, value_arg];
         self.call(callee, args, Some(out.clone()), false);
         match op {

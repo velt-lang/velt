@@ -167,7 +167,7 @@ fn read_chain(
             Rvalue::Binary(
                 BinOp::Ne,
                 Operand::Copy(Place::local(*ptr_local)),
-                Operand::Const(Const::Int(0), Ty::Ptr),
+                Operand::Const(Const::int(0), Ty::Ptr),
             ),
         );
         next = add_block(
@@ -195,6 +195,6 @@ fn zero(ty: Ty) -> Const {
     match ty {
         Ty::F32 | Ty::F64 => Const::Float(0.0),
         Ty::Bool => Const::Bool(false),
-        _ => Const::Int(0),
+        _ => Const::int(0),
     }
 }

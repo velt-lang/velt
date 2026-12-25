@@ -16,7 +16,6 @@ fn loops(n: u32) -> FunctionLines {
         rows.push((14 + 20 * k, Some(loc(2 * k + 10, 5))));
     }
     FunctionLines {
-        id: cranelift_module::FuncId::from_u32(0),
         symbol: "_V4main".into(),
         name: "main".into(),
         external: false,

@@ -10,10 +10,36 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{AdtKind, Def, DefId, TyId, TyKind};
 
-use super::cycles::{CycleCapable, Graph, Node};
+use super::cycles::{ClosedCycles, CycleCapable, Graph, Node};
 use super::cycles_scc::cyclic_components;
 use super::refs::Node as RefNode;
 use crate::lower::Cx;
+
+impl PartialEq for ClosedCycles {
+    fn eq(&self, other: &Self) -> bool {
+        // Every field, so that a new one is compared or said not to be.
+        let read = |c: &Self| {
+            c.0.as_ref().map(|c| {
+                let CycleCapable {
+                    walked,
+                    runs_code,
+                    any_walked,
+                    seeded: _,
+                    // No code reads these (`ClosedCycles`).
+                    roots: _,
+                    tys: _,
+                    closures: _,
+                    ifaces: _,
+                    dynamics: _,
+                } = c;
+                (walked.clone(), *runs_code, *any_walked)
+            })
+        };
+        read(self) == read(other)
+    }
+}
+
+impl Eq for ClosedCycles {}
 
 impl Cx<'_> {
     /// Of the cycle-capable blocks `out`, the classes the collector tracks, with those the version
@@ -75,12 +101,12 @@ impl Cx<'_> {
             // A cycle has an object given a reference after it was made.
             let closes = (comp.iter()).any(|&i| match nodes[i] {
                 RefNode::Ty(t) => self.counted(t) && !self.holds_older(t),
-                RefNode::Held => false,
+                RefNode::Held | RefNode::Below(..) => false,
             });
             for i in comp.into_iter().filter(|_| closes) {
                 match nodes[i] {
                     RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
-                    RefNode::Ty(_) => {}
+                    RefNode::Ty(_) | RefNode::Below(..) => {}
                     RefNode::Held => any = true,
                 }
             }
@@ -106,12 +132,16 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(ty) else {
             return true;
         };
-        let root = self.class_root(d);
-        crate::lower::record::answer("collected", root, || {
+        self.collected_root(self.class_root(d))
+    }
+
+    /// [`Self::collected`] of the hierarchy whose root is `root`.
+    pub(in crate::lower) fn collected_root(&mut self, root: DefId) -> bool {
+        crate::lower::record::answer("collected", root, |o| {
             if let Some(&known) = self.lay.collected.get(&root) {
                 return known;
             }
-            let all = (0..self.hir.all_defs().len() as u32).map(DefId);
+            let all = (0..self.hir.all_defs(o).len() as u32).map(DefId);
             let mut left_out = all.filter(|&c| {
                 matches!(self.hir.def(c), Def::Adt(a) if a.kind == AdtKind::Class)
                     && (self.keeps_this(c) || self.hir.freezable().contains(&c))

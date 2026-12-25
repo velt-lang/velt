@@ -322,7 +322,7 @@ fn an_address_stored_in_memory_escapes() {
 #[test]
 fn described_locals_and_params_keep_keyed_slots() {
     let mut f = sequential(3);
-    f.locals[1].debug = Some(LocalDebug {
+    f.locals[1].debug = Some(Box::new(LocalDebug {
         decl: SrcLoc {
             file: 0,
             line: 1,
@@ -332,7 +332,7 @@ fn described_locals_and_params_keep_keyed_slots() {
         ty: DebugTyId(0),
         by_ref: false,
         param: false,
-    });
+    }));
     f.locals[1].name = Some("s".into());
     let p = plan(&program(), &f, &memory(&f), &|i| {
         f.locals[i].debug.is_some()

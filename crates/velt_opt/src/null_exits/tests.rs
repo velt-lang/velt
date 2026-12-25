@@ -129,7 +129,7 @@ fn guarded(p: &Program, user: usize, drop: FuncId) -> bool {
     let Terminator::Branch { cond, then, els } = &f.blocks[0].term else {
         return false;
     };
-    let reads = matches!(&f.blocks[0].stmts[..], [Stmt::Assign(t, Rvalue::Use(Operand::Copy(src))), Stmt::Assign(c, Rvalue::Binary(BinOp::Ne, Operand::Copy(t2), Operand::Const(Const::Int(0), Ty::Ptr)))]
+    let reads = matches!(&f.blocks[0].stmts[..], [Stmt::Assign(t, Rvalue::Use(Operand::Copy(src))), Stmt::Assign(c, Rvalue::Binary(BinOp::Ne, Operand::Copy(t2), Operand::Const(Const::ZERO, Ty::Ptr)))]
         if *src == deref(Local(0), Ty::Ptr) && t == t2 && Operand::Copy(c.clone()) == *cond);
     let calls = matches!(&f.blocks[then.0 as usize].term, Terminator::Call { callee: Callee::Func(d), next, .. }
         if p.funcs[d.0 as usize].symbol == "drop$present" && next == els);

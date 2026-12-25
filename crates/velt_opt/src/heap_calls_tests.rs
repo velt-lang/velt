@@ -314,3 +314,24 @@ fn unused_functions_keep_a_hook_while_its_extern_is_called() {
     assert_eq!(p.funcs.len(), 6, "the hooks and the wrappers are called");
     assert_valid(&p);
 }
+
+/// The passes add to a function's lists one entry at a time (a rewritten call's casts here); an
+/// optimized program holds them without spare room, as lowering gave them.
+#[test]
+fn an_optimized_program_keeps_no_spare_room() {
+    for level in [crate::OptLevel::None, crate::OptLevel::Speed] {
+        let mut p = program(true);
+        crate::optimize(&mut p, level);
+        assert_valid(&p);
+        for f in &p.funcs {
+            let full = f.blocks.iter().all(|b| b.stmts.capacity() == b.stmts.len());
+            assert!(
+                full,
+                "{level:?}: `{}`'s statements have spare room",
+                f.symbol
+            );
+            assert_eq!(f.blocks.capacity(), f.blocks.len(), "{level:?}");
+            assert_eq!(f.locals.capacity(), f.locals.len(), "{level:?}");
+        }
+    }
+}

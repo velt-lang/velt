@@ -692,8 +692,8 @@ impl Cx<'_> {
 
 impl FnLower<'_, '_> {
     /// The class object at `place`, of type `ty`, as Node prints it: the `Number` kind's
-    /// `[Function: Number]`; one `classObject` or `classObjectMethods` made by the text it keeps (its
-    /// closure's capture `printed`: `[class A]`, `[Function: Map]`); one `classObjectStatics` made
+    /// `[Function: Number]`; one the hook `classObject` made by the text it keeps (its
+    /// closure's first capture: `[class A]`, `[Function: Map]`); one `classObjectStatics` made
     /// stops, as its static fields are not supported yet.
     fn format_class_object(&mut self, buf: &Operand, place: &Place, ty: TyId) {
         let Some(tag) = self.cx.class_object_tag(ty) else {
@@ -705,16 +705,13 @@ impl FnLower<'_, '_> {
                 "TypeError: printing the object of a class with static fields or accessors is not supported yet (#926)",
             ),
             _ => {
-                let def = self.class_maker(tag).and_then(|m| self.prelude_closure(m));
-                let Some(def) = def else {
+                let Some(def) = self.prelude_closure(velt_common::std_hook!(class_object)) else {
                     return self.push_text(buf, "[Function (anonymous)]");
                 };
                 let ea = self.cx.env_agg(def, &[]);
                 let env = proj(place, Proj::Field(1));
-                let Some(k) = self.capture_field(def, "printed") else {
-                    return self.push_text(buf, "[Function (anonymous)]");
-                };
-                let printed = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(k));
+                let first = self.cx.env_header(def);
+                let printed = proj(&proj(&env, Proj::Deref(Ty::Agg(ea))), Proj::Field(first));
                 let a = self.addr(printed);
                 self.push_str(buf, a);
             }
@@ -726,12 +723,6 @@ impl FnLower<'_, '_> {
     /// (velt_sema `recheck.rs`, #1838).
     pub(in crate::lower) fn prelude_closure(&self, f: &str) -> Option<DefId> {
         let name = format!("{f}::{{closure#0}}");
-        let at = self
-            .cx
-            .hir
-            .all_defs()
-            .iter()
-            .position(|d| matches!(d, velt_sema::hir::Def::Fn(def) if def.name == name))?;
-        Some(DefId(at as u32))
+        self.cx.fn_named(&name)
     }
 }

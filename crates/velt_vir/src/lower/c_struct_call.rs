@@ -347,7 +347,7 @@ impl FnLower<'_, '_> {
 
     /// The aggregate of C struct `t`.
     pub(super) fn agg_of(&mut self, t: TyId) -> AggId {
-        crate::lower::record::answer("c_agg", t, || self.find_agg_of(t))
+        crate::lower::record::answer("c_agg", t, |_| self.find_agg_of(t))
     }
 
     fn find_agg_of(&mut self, t: TyId) -> AggId {
@@ -392,7 +392,7 @@ impl FnLower<'_, '_> {
 fn zero(t: Ty) -> Operand {
     match t.is_float() {
         true => Operand::Const(vir::Const::Float(0.0), t),
-        false => Operand::Const(vir::Const::Int(0), t),
+        false => Operand::Const(vir::Const::int(0), t),
     }
 }
 

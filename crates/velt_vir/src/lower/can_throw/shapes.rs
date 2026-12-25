@@ -22,12 +22,12 @@ pub(in crate::lower) struct AnsweredShapes {
 impl Cx<'_> {
     /// Finds [`AnsweredShapes`], before any type is asked for: canonical types depend on them.
     pub(in crate::lower) fn find_answered_shapes(&mut self) {
-        let hir = self.hir;
+        let (hir, o) = (self.hir, crate::lower::record::between());
         for _ in 0..ROUNDS {
             let mut found = AnsweredShapes::default();
             // Of two definitions of one shape the first stands for both, whatever the order here.
             let first = |at: &mut DefId, d: DefId| *at = (*at).min(d);
-            for (key, &d) in hir.anon_shapes().all() {
+            for (key, &d) in hir.anon_shapes().all(o) {
                 let of = |cx: &mut Self, f: &(String, TyId, bool, bool)| {
                     (f.0.clone(), cx.canon(f.1), f.2, f.3)
                 };
@@ -36,7 +36,7 @@ impl Cx<'_> {
                     first(found.objects.entry(own).or_insert(d), d);
                 }
             }
-            for (key, &d) in hir.union_shapes().all() {
+            for (key, &d) in hir.union_shapes().all(o) {
                 let mut own: Vec<TyId> = key.iter().map(|&t| self.canon(t)).collect();
                 own.sort_unstable();
                 own.dedup();

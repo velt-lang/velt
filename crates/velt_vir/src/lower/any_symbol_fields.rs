@@ -21,7 +21,8 @@ impl Cx<'_> {
     /// The bit of `name`, by its place among the names the pass before asked for; the names
     /// past the last bit share it. `None` for a name first asked for in this pass.
     fn symbol_bit(&self, name: &str) -> Option<u64> {
-        let keys = self.boxing.any_call_keys.all();
+        let o = crate::lower::record::never_kept("the names of symbols asked for");
+        let keys = self.boxing.any_call_keys.all(o);
         let asked = keys.filter_map(|k| k.strip_prefix('\u{1}')?.strip_prefix(ASKED));
         let at = asked.into_iter().position(|k| k == name)?;
         Some(1 << (FIRST + at).min(63))

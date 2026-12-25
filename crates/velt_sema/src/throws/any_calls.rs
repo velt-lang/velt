@@ -31,7 +31,7 @@
 //! functions the errors come from ([`Ctx::without_any_calls`], `any_call_fns`).
 
 use rustc_hash::FxHashSet;
-use velt_common::std_modules::{calls_any_for_caller, PROXY_FN_KEYS};
+use velt_common::std_modules::{calls_any_for_caller, is_any_builtin, PROXY_FN_KEYS};
 use velt_common::Span;
 
 use crate::body::FnCx;
@@ -84,8 +84,10 @@ impl FnCx<'_, '_> {
         let path = self.cx.modules[self.module].path.as_str();
         if user || calls_any_for_caller(path) || calls_any_for_caller(&self.fn_name) {
             // Such a module's calls are the program's own (a program that loads `ThisFn`
-            // calls through `any` with its helpers).
-            self.cx.fn_sites.any_calls = true;
+            // calls through `any` with its helpers). A built-in method's of an `any` are not: the
+            // program has those by holding one, and runs one by a call that counts itself.
+            self.cx.fn_sites.any_calls |=
+                user || !(is_any_builtin(path) || is_any_builtin(&self.fn_name));
             // The keys glue is called with (`instantiation_cycles::any_growth`), as lowering
             // notes them: a literal key by its text, any other key as every name.
             if matches!(i, hir::Intrinsic::AnyCall) {

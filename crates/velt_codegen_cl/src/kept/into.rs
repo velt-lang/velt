@@ -8,7 +8,6 @@ use rustc_hash::FxHashMap;
 use velt_vir::vir::{self, Const, ExternFn};
 
 use super::{call_shape, Code, CodeData, CodeUnwind, KeptCode, SharedStatic, Target};
-use crate::debug_info::kept::KeptUnit;
 use crate::module::Declarations;
 use crate::unwind::Unwind;
 use crate::CodegenResult;
@@ -46,8 +45,6 @@ pub(crate) struct Giving<'a> {
     constants: FxHashMap<Contents, DataId>,
     /// Static atomics' words, by their id.
     words: FxHashMap<u64, DataId>,
-    /// Their debug information.
-    pub unit: KeptUnit,
 }
 
 impl<'a> Giving<'a> {
@@ -82,17 +79,17 @@ impl<'a> Giving<'a> {
             statics: &decls.statics,
             constants,
             words,
-            unit: KeptUnit::default(),
         }
     }
 
-    /// Defines `func` (declared as `id`) with `code`.
+    /// Defines `func` (declared as `id`) with `code`, its lines counted from `line`.
     pub(crate) fn define<M: Module>(
         &mut self,
         module: &mut M,
         id: FuncId,
         func: &vir::Function,
         code: &Code,
+        line: u32,
     ) -> CodegenResult<()> {
         let at = |what: String| format!("codegen: the kept code of `{}`: {what}", func.symbol);
         let mut found = Found {
@@ -127,6 +124,12 @@ impl<'a> Giving<'a> {
             let id = self.shared(module, s).map_err(at)?;
             found.shared.push((false, id.as_u32()));
         }
+        for p in &code.positions {
+            let line = i64::from(line) + i64::from(p.below);
+            let text = format!("{}:{line}:{}", p.before, p.column);
+            let id = self.position(module, &text).map_err(at)?;
+            found.positions.push((false, id.as_u32()));
+        }
         for d in &code.data {
             let id = self.constant(module, d, &found).map_err(at)?;
             found.data.push((false, id.as_u32()));
@@ -144,6 +147,24 @@ impl<'a> Giving<'a> {
         module
             .define_function_bytes(id, u64::from(code.align), &code.bytes, &relocs)
             .map_err(|e| at(e.to_string()))
+    }
+
+    /// The string object of `text` (`vir::StaticData::position`).
+    fn position<M: Module>(&mut self, module: &mut M, text: &str) -> Result<DataId, String> {
+        let bytes = CodeData {
+            bytes: text.into(),
+            align: 1,
+            relocs: vec![],
+        };
+        let mut found = Found::default();
+        let bytes = self.constant(module, &bytes, &found)?;
+        found.data.push((false, bytes.as_u32()));
+        let object = CodeData {
+            bytes: velt_vir::vir::position_words(text).to_vec(),
+            align: 8,
+            relocs: vec![(0, Target::Data(0))],
+        };
+        self.constant(module, &object, &found)
     }
 
     fn constant<M: Module>(
@@ -233,6 +254,7 @@ struct Found {
     data: Vec<Address>,
     shared: Vec<Address>,
     tables: Vec<Address>,
+    positions: Vec<Address>,
 }
 
 impl Found {
@@ -242,6 +264,7 @@ impl Found {
             Target::Data(n) => (&self.data, n),
             Target::Shared(n) => (&self.shared, n),
             Target::Table(n) => (&self.tables, n),
+            Target::Position(n) => (&self.positions, n),
             other => return Err(format!("{other:?} in a constant")),
         };
         let found = list.get(*n as usize).copied();

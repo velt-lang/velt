@@ -61,9 +61,9 @@ fn a_call_through_a_c_function_pointer_passes_c_s_words() {
         let through: Vec<_> = (main.blocks.iter())
             .filter_map(|b| match &b.term {
                 Terminator::Call {
-                    callee: Callee::Ptr { params, ret, .. },
+                    callee: Callee::Ptr(through),
                     ..
-                } => Some((params.clone(), *ret)),
+                } => Some((through.params.clone(), through.ret)),
                 _ => None,
             })
             .collect();

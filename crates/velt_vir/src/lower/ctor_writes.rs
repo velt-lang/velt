@@ -34,7 +34,7 @@ impl<'h> Cx<'h> {
     /// Does some code write field `index` of a value of type `base` once others may see the
     /// value: `field_written`, or a constructor late?
     pub(super) fn field_rewritten(&mut self, base: TyId, index: u32) -> bool {
-        crate::lower::record::answer("field_rewritten", (base, index), || {
+        crate::lower::record::answer("field_rewritten", (base, index), |_| {
             self.find_field_rewritten(base, index)
         })
     }

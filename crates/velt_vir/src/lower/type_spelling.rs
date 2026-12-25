@@ -85,7 +85,7 @@ struct Graph<'a, 'h> {
 impl Cx<'_> {
     /// The spelling of `t` (module docs), e.g. `i64`, `Map<string, Point[]>`, `Box<i64>`.
     pub(super) fn spell_type(&self, t: TyId) -> String {
-        super::record::answer("spelling", t, || self.find_spelling(t))
+        super::record::answer("spelling", t, |_| self.find_spelling(t))
     }
 
     fn find_spelling(&self, t: TyId) -> String {

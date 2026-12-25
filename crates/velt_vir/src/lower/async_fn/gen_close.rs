@@ -13,7 +13,7 @@ use velt_sema::hir::{self, DefId, Intrinsic, TyId, TyKind};
 use super::generator::{GenRef, GEN_RETURNED, GEN_RUNNING, GEN_THREW};
 use super::generator::{RETURN_CLOSED, RETURN_RETURNED, RETURN_RUNNING};
 use super::{DONE, DROP_BIT};
-use crate::lower::{can_throw, cint, Cx, FnLower, ScopeKind};
+use crate::lower::{cint, Cx, FnLower, ScopeKind};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The generator's return function's result where its `finally` threw: the error is in the state.
@@ -29,7 +29,7 @@ impl FnLower<'_, '_> {
         let e = self.cx.gen_value_args(gty).1;
         self.cx.error_ty(Some(e)).is_some()
             && self.cx.value_throws(gty)
-            && can_throw::finally_may_throw(self.cx.hir.program(), &f.body.block)
+            && self.cx.finally_may_throw(def)
     }
 
     /// Lowers the loop `lower` with the condition `cond`: where that resumes a generator held in

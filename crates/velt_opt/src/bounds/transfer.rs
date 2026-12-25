@@ -424,9 +424,9 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
                 // A signed comparison of a cast unsigned value with a constant 0 or more.
                 let view = |op: &Operand| match op {
                     Operand::Const(Const::Int(c), t)
-                        if t.is_signed() && crate::constfold::normalize(*c, *t) >= 0 =>
+                        if t.is_signed() && crate::constfold::normalize(c.get(), *t) >= 0 =>
                     {
-                        Some(Term::Const(crate::constfold::normalize(*c, *t)))
+                        Some(Term::Const(crate::constfold::normalize(c.get(), *t)))
                     }
                     Operand::Copy(pl) if pl.proj.is_empty() => st
                         .casts
@@ -555,7 +555,7 @@ pub(super) fn operand_unsigned(cx: &Cx, op: &Operand) -> bool {
 pub(super) fn term_of(cx: &Cx, op: &Operand) -> Option<Term> {
     match op {
         Operand::Const(Const::Int(c), ty) if unsigned(*ty) => {
-            Some(Term::Const(crate::constfold::normalize(*c, *ty)))
+            Some(Term::Const(crate::constfold::normalize(c.get(), *ty)))
         }
         Operand::Copy(p) if p.proj.is_empty() => {
             let l = cx.func.locals.get(p.local.0 as usize)?;
@@ -570,7 +570,7 @@ pub(super) fn val_of(cx: &Cx, st: &State, op: &Operand) -> Option<Val> {
     match op {
         // A constant is its value in its type (a VIR constant may be written out of range).
         Operand::Const(Const::Int(c), ty) if unsigned(*ty) => {
-            let c = crate::constfold::normalize(*c, *ty);
+            let c = crate::constfold::normalize(c.get(), *ty);
             Some(Val {
                 base: None,
                 lo: c,

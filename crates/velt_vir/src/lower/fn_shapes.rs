@@ -91,7 +91,8 @@ impl Cx<'_> {
     /// The functions that give the default of parameter `i`, of type `ty`, of the arrows that
     /// have one a call through `any` fills in (`Program::arrow_defaults`), each with its arrow.
     fn arrow_defaults(&mut self, i: u32, ty: TyId) -> Vec<(Span, DefId)> {
-        let all = self.hir.arrow_defaults().all();
+        let o = super::record::never_kept("the arrows with a default");
+        let all = self.hir.arrow_defaults().all(o);
         let ty = self.canon(ty);
         (all.iter().filter(|(_, k, _)| *k == i))
             .filter(|(.., e)| {
@@ -311,7 +312,6 @@ impl FnLower<'_, '_> {
         // A class object: one closure type for every class, whose code says nothing of the
         // class; its `name` is read from the text it prints, its `length` stops as before (#924).
         if let Some(tag) = self.cx.class_object_tag(ty) {
-            self.class_static_get(data, key, out, ty);
             return self.class_object_name(data, key, out, ty, tag);
         }
         let vp = self.any_value_place(data, ty);
@@ -331,7 +331,7 @@ impl FnLower<'_, '_> {
 
     /// `name` of the class object in `data` (of type `ty`, tag `tag`: `class_object_tag`), as
     /// Node gives it: `Number` for the `Number` kind's; otherwise the capture `name` of the
-    /// closure the hook `classObject` (or one like it, `class_maker`) made (std/lang/hooks/
+    /// closure the hook `classObject` (or `classObjectStatics`) made (std/lang/hooks/
     /// class_object.velt), which velt_sema gives each class's name.
     fn class_object_name(
         &mut self,
@@ -341,7 +341,11 @@ impl FnLower<'_, '_> {
         ty: TyId,
         tag: TyId,
     ) {
-        let maker = self.class_maker(tag);
+        let maker = match self.cx.kind(tag) {
+            TyKind::Float(_) => None,
+            TyKind::Bool => Some(velt_common::std_hook!(class_object_statics)),
+            _ => Some(velt_common::std_hook!(class_object)),
+        };
         let field = match maker {
             Some(m) => match self.prelude_closure(m) {
                 Some(d) => match self.capture_field(d, "name") {
@@ -370,7 +374,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The field of closure `def`'s environment that holds its capture `name`.
-    pub(in crate::lower) fn capture_field(&self, def: DefId, name: &str) -> Option<u32> {
+    fn capture_field(&self, def: DefId, name: &str) -> Option<u32> {
         let f = self.cx.fn_def(def);
         let k = (f.captures.iter()).position(|c| f.body.locals[c.inner.0 as usize].name == name)?;
         Some(self.cx.env_header(def) + k as u32)

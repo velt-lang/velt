@@ -68,6 +68,7 @@ impl<'h> Cx<'h> {
             sketched: 0,
             late: Default::default(),
             cycle_facts: false,
+            report_sites: false,
             proxy_loaded: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],
@@ -131,6 +132,7 @@ impl<'h> Cx<'h> {
             glue_slots: Default::default(),
             locs: None,
             debug: None,
+            debug_std: false,
             tracked: FxHashMap::default(),
             tracked_size: FxHashMap::default(),
             quiet: FxHashMap::default(),
@@ -166,6 +168,7 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
+            digests: Default::default(),
             spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
@@ -209,11 +212,8 @@ impl<'h> Cx<'h> {
     pub(super) fn finish(mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = self
-            .funcs
-            .into_iter()
-            .map(|f| f.unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs,
@@ -229,9 +229,8 @@ impl<'h> Cx<'h> {
     pub(super) fn finish_copy(&mut self) -> vir::Program {
         self.fill_registry();
         self.prune_glue_slots();
-        let mut funcs: Vec<Function> = (self.funcs.iter())
-            .map(|f| f.clone().unwrap_or_else(|| ice("function never lowered")))
-            .collect();
+        self.assert_all_built();
+        let mut funcs: Vec<Function> = self.funcs.iter().flatten().cloned().collect();
         super::keys::disambiguate(&mut funcs);
         vir::Program {
             aggs: self.aggs.clone(),
@@ -249,6 +248,24 @@ impl<'h> Cx<'h> {
                 .map(|d| d.types.clone())
                 .unwrap_or_default(),
         }
+    }
+
+    /// Every function asked for is built: one asked for after the queue was empty for good is an
+    /// internal error, which says what it is.
+    fn assert_all_built(&self) {
+        let Some(i) = self.funcs.iter().position(Option::is_none) else {
+            return;
+        };
+        let work = (self.work_map.iter()).find(|(_, id)| id.0 as usize == i);
+        let name = work
+            .and_then(|(w, _)| work_def(w))
+            .map(|d| &self.fn_def(d).name);
+        ice(format_args!(
+            "function never lowered: {} {:?}, asked for by {:?}",
+            name.map_or("", |n| n.as_str()),
+            work.map(|(w, _)| w),
+            self.fn_sites.get(&FuncId(i as u32)),
+        ));
     }
 
     /// The function for `work` (queued for building on first request), whose address may be taken: it may run in any mode.
@@ -357,10 +374,11 @@ impl<'h> Cx<'h> {
         let outer_noes = self.late.enter();
         super::record::enter();
         if let Some(d) = work_def(work) {
-            // Its body: one of the program makes the function the program's own.
-            record::asked("body", || d.say(), || Said::Content(d, true));
+            // One of the program makes the function the program's own.
+            record::asked("def", || d.say(), || Said::Content(d));
         }
         record::asked("debug_info", || ().say(), || self.debug.is_some().say());
+        record::asked("debug_std", || ().say(), || self.debug_std.say());
         let deferred_mark = self.deferred_new.len();
         let outer = self.cur_def;
         if let Some(d) = work_def(work).filter(|d| self.hir.unchecked().contains(d)) {
@@ -691,22 +709,21 @@ impl<'h> Cx<'h> {
     }
 
     /// The string object of `s`, a text that says where in the source something is
-    /// (`StaticData::position`). Memoized apart from other strings of that text.
-    pub(super) fn position_object(&mut self, s: &str) -> StaticId {
+    /// (`StaticData::position`), at `place`. Memoized apart from other strings of that text.
+    pub(super) fn position_object(&mut self, s: &str, place: Option<vir::SrcLoc>) -> StaticId {
         let key = format!("{POSITION}{s}");
         if let Some(&id) = self.str_objects.get(&key) {
             return id;
         }
         let text = self.static_bytes(s.as_bytes().to_vec(), 1);
-        let mut object = vec![0u8; 24];
-        object[8..16].copy_from_slice(&super::strings::str_w1(s).to_le_bytes());
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
-            bytes: object,
+            bytes: vir::position_words(s).to_vec(),
             align: 8,
             relocs: vec![(0, vir::Const::Static(text))],
             address_free: true,
             position: true,
+            place,
             ..Default::default()
         });
         self.str_objects.insert(key, id);

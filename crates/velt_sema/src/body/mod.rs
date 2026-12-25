@@ -125,6 +125,7 @@ pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
+pub(crate) mod made_again;
 mod meet_narrowing;
 pub(crate) mod moved_const;
 mod moved_elements;
@@ -239,8 +240,6 @@ pub(crate) struct FnCx<'a, 'm> {
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
-    /// Trying whether a class's static member can be an `any` (`expr::class_statics`).
-    pub tries_static: bool,
     /// In a static method of an `extend` block of a primitive type: the type's name and the
     /// type, what `this` is (`expr::primitive_statics`).
     pub this_primitive: Option<(&'static str, TyId)>,
@@ -330,6 +329,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// In a trial of a call's object, how many functions that is in (`expr/this_fn_call.rs`).
+    pub object_trial: Option<usize>,
     /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
     null_set: Vec<String>,
     /// Has a variable of this function (or one it is in) a hidden one?
@@ -646,7 +647,6 @@ impl<'a, 'm> FnCx<'a, 'm> {
             inside: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
-            tries_static: false,
             this_primitive: None,
             enclosing_locals: vec![],
             generic_arrow: false,
@@ -699,6 +699,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            object_trial: None,
             null_set: vec![],
             null_flags: false,
             null_ok: vec![],

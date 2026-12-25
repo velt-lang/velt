@@ -7,7 +7,7 @@ use std::ops::Deref;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::record::{own, told_field, Say};
+use super::record::{so_far, told_field, Say};
 
 /// Facts of one kind: types, pairs of types, names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,8 +59,9 @@ impl<T: Eq + Hash> Default for Notes<T> {
 /// depends on which others were built before: such a function is the program's own.
 impl<T: Eq + Hash> Deref for Notes<T> {
     type Target = FxHashSet<T>;
+    #[track_caller]
     fn deref(&self) -> &FxHashSet<T> {
-        own("what the pass was told so far");
+        so_far();
         &self.0
     }
 }
@@ -89,8 +90,9 @@ impl Note {
     }
 
     /// Was it done, as far as the pass has come (as [`Notes`]' `deref`)?
+    #[track_caller]
     pub(super) fn get(self) -> bool {
-        own("what the pass was told so far");
+        so_far();
         self.0
     }
 }
@@ -134,8 +136,9 @@ impl<K: Eq + Hash, V> Default for Table<K, V> {
 
 impl<K: Eq + Hash, V> Deref for Table<K, V> {
     type Target = FxHashMap<K, V>;
+    #[track_caller]
     fn deref(&self) -> &FxHashMap<K, V> {
-        own("what the pass was told so far");
+        so_far();
         &self.0
     }
 }

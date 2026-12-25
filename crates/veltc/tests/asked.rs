@@ -303,3 +303,113 @@ fn a_question_asked_again_has_its_answer() {
     }
     assert!(all > 100_000, "only {all} questions were asked again");
 }
+
+/// Reads that once went round the questions: a function kept with one missing would have been
+/// wrong. Each with two programs, the function of std it was found in, and the question it is
+/// now; without one, the function is the second program's own.
+const READS: [(&str, &str, &str, &str, Option<&str>); 5] = [
+    (
+        "the frame of a called `async` function",
+        "setTimeout(() => console.log(1), 1);\n",
+        "class N { s = \"a\"; }\nconst m = new WeakMap<object, string>();\nconst n = new N();\nm.set(n, \"x\");\nsetTimeout(() => console.log(m.get(n)), 1);\n",
+        "P6timers",
+        Some("frame (std/prelude/timers::fireOnce"),
+    ),
+    (
+        "whether a method is called through its class's table",
+        "console.log(new Date(0).toISOString());\n",
+        "class Day extends Date { toISOString(): string { return \"day \" + super.toISOString(); } }\nconst d: Date = new Day(0);\nconsole.log(d.toISOString(), new Date(0).toISOString());\n",
+        "P4dateN4DateM11toISOString",
+        Some("has_header std/prelude/date::Date"),
+    ),
+    (
+        "whether a callee is given its caller's place",
+        "const o: any = { a: 1 };\nconsole.log(Reflect.has(o, \"a\"));\n",
+        "const o: any = { a: 1 };\nconsole.log(Reflect.has(o, \"a\"));\nclass P { get a(): number { return 1; } }\nconst p: any = new Proxy(new P(), { has(): boolean { return true; } });\nconsole.log(Reflect.has(p, \"a\"));\n",
+        "P7reflectN7ReflectM3has",
+        Some("tracks_caller "),
+    ),
+    (
+        "what a callee throws",
+        "const o: any = { a: 1 };\nconsole.log(Reflect.has(o, \"a\"));\n",
+        "const p: any = new Proxy({ a: 1 }, { has(t: any, k: any): boolean { throw new Error(\"no\"); } });\ntry { console.log(Reflect.has(p, \"a\")); } catch (e) { console.log(String(e)); }\n",
+        "P7reflectN7ReflectM3has",
+        Some("def "),
+    ),
+    (
+        "the program's classes an `any` may hold",
+        "const u: any = [1, \"a\"];\nconsole.log(`${u}`);\n",
+        "class P { toString(): string { return \"P!\"; } }\nconst u: any = [1, new P()];\nconsole.log(`${u}`);\n",
+        "P9any__textN9anyString",
+        None,
+    ),
+];
+
+/// What the functions of `src` with `part` in their symbol asked in the last pass, and whether each
+/// is the program's own.
+fn asked_by(dir: &Path, name: &str, src: &str, part: &str) -> Vec<(bool, String)> {
+    let file = dir.join(format!("{name}.velt"));
+    std::fs::write(&file, src).unwrap();
+    let asked = dir.join("asked");
+    let mut c = no_window::command(env!("CARGO_BIN_EXE_velt"));
+    c.arg("build").arg(&file).args(["--emit", "vir"]);
+    c.env("VELT_HOME", dir.join("home"))
+        .env("VELT_BUILD_STAMP", "off")
+        .env("VELT_ASKED", &asked)
+        .env("VELT_ASKED_NAME", name)
+        .env("VELT_ASKED_TEXTS", "1");
+    let out = c.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{name}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines = std::fs::read_to_string(asked.join(format!("{name}.asked"))).unwrap();
+    (lines.lines())
+        .map(|l| l.split(' ').collect::<Vec<_>>())
+        .filter(|f| f[0].contains(part) && f[2] != "-")
+        .map(|f| {
+            let asked = std::fs::read_to_string(asked.join("texts").join(f[3])).unwrap();
+            (f[1] != "-", asked)
+        })
+        .collect()
+}
+
+#[test]
+fn what_once_went_round_the_questions_is_one() {
+    let dir = test_dir::TestDir::new();
+    for (i, (read, a, b, part, question)) in READS.into_iter().enumerate() {
+        let one = asked_by(dir.path(), &format!("r{i}_a"), a, part);
+        let other = asked_by(dir.path(), &format!("r{i}_b"), b, part);
+        assert!(!one.is_empty() && !other.is_empty(), "{read}: no {part}");
+        let Some(question) = question else {
+            assert!(other.iter().any(|(own, _)| *own), "{read}: {part} is kept");
+            continue;
+        };
+        let asks = |all: &[(bool, String)]| -> Vec<String> {
+            let mut out: Vec<String> = (all.iter())
+                .flat_map(|(_, q)| q.lines())
+                .filter(|q| q.starts_with(question))
+                .map(String::from)
+                .collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        assert!(
+            !asks(&one).is_empty(),
+            "{read}: {part} doesn't ask `{question}`"
+        );
+        // The others have one answer in both: that they are asked is what was missing.
+        if ["has_header", "def "]
+            .iter()
+            .any(|q| question.starts_with(q))
+        {
+            assert_ne!(
+                asks(&one),
+                asks(&other),
+                "{read}: the same answers to `{question}`"
+            );
+        }
+    }
+}

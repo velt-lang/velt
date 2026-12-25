@@ -118,9 +118,11 @@ fn executable(
     // Builds of the same host (two `velt` processes) take turns; a host runs under a shared
     // lock, so it is never rebuilt while it runs.
     let _ = std::fs::create_dir_all(&home);
-    let lock = std::fs::File::create(home.join("lock")).ok();
+    let lock = std::fs::File::create(home.join(velt_build_cache::HOST_LOCK)).ok();
     if let Some(l) = &lock {
         let _ = l.lock();
+        // Used now, for the cache's collection.
+        let _ = l.set_modified(std::time::SystemTime::now());
     }
     // Its source, for `velt cache generator-host` ([`super::shipped::ship`]).
     if std::fs::read_to_string(home.join(SOURCE)).ok().as_deref() != Some(src) {
@@ -135,7 +137,11 @@ fn executable(
     };
     let mut sess = Session::new();
     sess.generator_build = true;
+    let before = velt_build_cache::Cache::host_bytes(&home);
     let built = stamp::required(|| driver::build(&mut sess, &opts));
+    if let Some(cache) = crate::build_cache::cache() {
+        cache.host_built(&home, before);
+    }
     let exe = match built {
         Ok(Artifact::Executable(p)) => p,
         Ok(_) => return Some(Err("the generator host is not an executable".into())),
@@ -177,7 +183,7 @@ fn home(root: &Path, src: &str) -> Option<std::path::PathBuf> {
             .unwrap_or_default()
             .as_bytes(),
     ]);
-    Some(dir.join("generate-host").join(&key.hex()[..32]))
+    Some(dir.join(velt_build_cache::HOSTS).join(&key.hex()[..32]))
 }
 
 /// `velt __generate-host <root>`, whose program's arguments (std/process/args_read.velt) are
