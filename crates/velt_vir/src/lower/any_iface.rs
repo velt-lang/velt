@@ -88,6 +88,9 @@ impl Cx<'_> {
                 }
                 let (ty, n, args) = (imp.ty, imp.generics, imp.iface_args.clone());
                 if n == 0 {
+                    // The value's type is canonical, its functions' types as found (can_throw/).
+                    let ty = self.canon(ty);
+                    let args: Vec<TyId> = args.iter().map(|a| self.canon(*a)).collect();
                     if ty == cur && args.as_slice() == to {
                         return Some((j as u32, cur, args));
                     }
