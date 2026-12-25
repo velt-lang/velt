@@ -1,7 +1,7 @@
 //! A field read through a view (any_view.rs) of an object of a type the program has a view of at
 //! this one (`Program::object_views`): where the object has that very field, of the same type, it
 //! is loaded from the object, as from one that is no view, without the read by name through
-//! `any`, the box of its answer and the check of its type.
+//! `any`, the box of its answer and the check of its type. A write of one goes the same way.
 
 use velt_sema::hir::{self, TyId, TyKind};
 
@@ -63,15 +63,59 @@ impl FnLower<'_, '_> {
         (name, fty): (&str, TyId),
         out: &Place,
     ) -> Option<BlockId> {
-        // A property defined on an object may answer for its field.
-        if self.added_props() || self.cx.is_class(bty) || self.cx.view_fn().is_none() {
+        let known = self.viewed_fields(bty, name, fty);
+        self.viewed_object(u, &known, |lw, at| {
+            lw.assign(out.clone(), Rvalue::Use(Operand::Copy(at)));
+        })
+    }
+
+    /// [`Self::view_field_read`] for a write of the owned `v` to the field `index` of `bty`, at
+    /// `place` in the program.
+    pub(in crate::lower) fn view_field_write(
+        &mut self,
+        u: &Operand,
+        (bty, index): (TyId, u32),
+        place: &hir::Expr,
+        v: &Operand,
+    ) -> Option<BlockId> {
+        let TyKind::Adt(d, _) = self.cx.kind(bty) else {
             return None;
+        };
+        let f = &self.cx.adt_def(d).fields[index as usize];
+        // One a write also makes present, or that is held elsewhere.
+        if f.optional || f.presence || f.cell || f.weak {
+            return None;
+        }
+        let (name, fty) = self.proxy_field(bty, index);
+        let known = self.viewed_fields(bty, &name, fty);
+        let drops = self.cx.needs_drop(fty);
+        self.viewed_object(u, &known, |lw, at| {
+            lw.store_assigned(place, at, v.clone(), fty, true, drops);
+        })
+    }
+
+    /// [`Cx::viewed_fields`], none where a property defined on an object may answer for its field.
+    fn viewed_fields(&mut self, bty: TyId, name: &str, fty: TyId) -> Vec<(TyId, u32)> {
+        if self.added_props() || self.cx.is_class(bty) || self.cx.view_fn().is_none() {
+            return vec![];
         }
         let mut known = self.cx.viewed_fields(bty, name, fty);
         known.retain(|&(s, _)| match self.cx.kind(s) {
             TyKind::Adt(d, _) => self.dyn_members_of(d).iter().all(|m| m.name != name),
             _ => false,
         });
+        known
+    }
+
+    /// Where the `Proxy` at `u` is a view of an object of a type of `known`, `each` with the place
+    /// of the field in it, and on to the block returned; anything else goes on in the current
+    /// block. `None` where `known` is empty.
+    fn viewed_object(
+        &mut self,
+        u: &Operand,
+        known: &[(TyId, u32)],
+        mut each: impl FnMut(&mut Self, Place),
+    ) -> Option<BlockId> {
         if known.is_empty() {
             return None;
         }
@@ -84,14 +128,14 @@ impl FnLower<'_, '_> {
         let target = self.proxy_hot_place(u, pty, i);
         let word = |k: u32| Operand::Copy(proj(&target, Proj::Field(k)));
         let (data, table) = (word(0), word(1));
-        for (s, i) in known {
+        for &(s, i) in known {
             let of = self.extra_table(s);
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table.clone(), of));
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);
             let at = self.proxy_hot_place(&data, s, i);
-            self.assign(out.clone(), Rvalue::Use(Operand::Copy(at)));
+            each(self, at);
             self.goto(done);
             self.switch_to(no);
         }
