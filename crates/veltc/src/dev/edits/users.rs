@@ -149,16 +149,40 @@ impl File {
     }
 }
 
-/// Is the word at `at` of `text` a property's name (`a.b`, `a?.b`)?
+/// Is the word at `at` of `text` a property's name (`a.b`, `a?.b`), or may it be?
 fn is_property(text: &str, at: usize) -> bool {
-    let before = text[..at].trim_end();
-    before.ends_with('.') && !before.ends_with("...")
+    follows(&text[..at], &|code| {
+        code.ends_with('.') && !code.ends_with("...")
+    })
 }
 
-/// Is the word at `at` of `text` a property's name as a text (`a["b"]`)?
+/// Is the word at `at` of `text` a property's name as a text (`a["b"]`), or may it be?
 fn in_brackets(text: &str, at: usize) -> bool {
     let quoted = text[..at].strip_suffix(['"', '\'', '`']);
-    quoted.is_some_and(|before| before.trim_end().ends_with('['))
+    quoted.is_some_and(|before| follows(before, &|code| code.ends_with('[')))
+}
+
+/// Does what stands after `text` follow code that `is` says yes to, whatever blanks and comments are
+/// between them? Where a comment starts can't be told from its end alone (`/* a /* b */`, a `//` in a
+/// string): yes, if it does for one of the places.
+fn follows(text: &str, is: &dyn Fn(&str) -> bool) -> bool {
+    let mut ends = vec![text.trim_end().len()];
+    let mut seen = HashSet::new();
+    while let Some(end) = ends.pop() {
+        if !seen.insert(end) {
+            continue;
+        }
+        let code = &text[..end];
+        if is(code) {
+            return true;
+        }
+        let line = code.rfind('\n').map_or(0, |i| i + 1);
+        let blocks = code.ends_with("*/").then(|| code.match_indices("/*"));
+        let lines = code[line..].match_indices("//").map(|(i, _)| line + i);
+        let starts = blocks.into_iter().flatten().map(|(i, _)| i).chain(lines);
+        ends.extend(starts.map(|i| text[..i].trim_end().len()));
+    }
+    false
 }
 
 /// The identifiers of `text`, comments and strings included, with where they start.
@@ -247,12 +271,27 @@ function shown(): string { return Theme.name; }
             "function f(n = Theme.name): void {}",
             "function f(n: string = Theme[\"name\"]): void {}",
             "type T = typeof Theme.name;",
+            "function f(n = Theme./* the */name): void {}",
+            "function f(n = Theme. /* a /* b */ /* c */\n  name): void {}",
+            "function f(n = Theme. // the\n  name): void {}",
+            "function f(n = Theme\n  // its\n  .name): void {}",
+            "function f(n: string = Theme?.name): void {}",
         ] {
             let said = of(rest);
             assert!(
                 (said.as_ref()).is_err_and(|s| s.contains("outside a body")),
                 "{rest}: {said:?}"
             );
+        }
+    }
+
+    #[test]
+    fn many_comments_before_a_word_are_skipped_once_each() {
+        let comments = "/* a // b */ // c\n".repeat(200);
+        let text = |code: &str| format!("{code} {comments}name");
+        for (code, property) in [("Theme.", true), ("Theme;", false), ("f(...", false)] {
+            let text = text(code);
+            assert_eq!(is_property(&text, text.len() - 4), property, "{code}");
         }
     }
 

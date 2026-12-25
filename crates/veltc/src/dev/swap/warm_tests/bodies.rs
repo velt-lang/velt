@@ -621,6 +621,19 @@ export function sum(): number { let s = 0; for (const n of lib.SIZES) s += n; re
     }
 }
 
+/// Its value is in the callers that leave the parameter out.
+#[test]
+fn an_edited_static_field_named_after_a_comment_is_checked_cold() {
+    let lib = "export class Theme { static readonly size = 3; }\n";
+    let main = "import { Theme } from \"./lib\";
+function g(n: number = Theme./* the */size): number { return n; }
+function main() { console.log(g()); }
+";
+    let mut d = Differential::start(&[("main.velt", main), ("lib.velt", lib)]).expect("it builds");
+    let out = d.reload(&[("lib.velt", &lib.replace("= 3", "= 40"))]);
+    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+}
+
 /// A symbol is written as a call and is known where it is used, by its description too.
 #[test]
 fn an_edited_symbol_is_checked_cold() {
