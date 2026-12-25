@@ -32,7 +32,7 @@ fn what_only_asks_makes_no_error_and_hides_none() {
     let types = hir.types.len() as u32;
     let mut cx = Cx::new(Whole::new(&hir), hir.types.clone(), Default::default());
     let op = (0..types).find_map(|t| match cx.raw_kind(TyId(t)) {
-        TyKind::Op(op, args) if args.len() == 1 => Some(op.clone()),
+        TyKind::Op(op, args) if args.len() == 1 => Some(*op),
         _ => None,
     });
     let held = object_of(&cx, types, |k| matches!(k, TyKind::Op(..)));
