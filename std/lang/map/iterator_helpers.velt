@@ -22,6 +22,13 @@ export function keep<T>(slot: T[], v: T) {
   }
 }
 
+/** Closes `src` for an error that is thrown on: one that closing throws gives way to it. */
+function closeThrown<T>(src: IteratorHelper<T>): void {
+  try {
+    src.return();
+  } catch {}
+}
+
 /** `src.map(f)`: `f` of each value, as they are read. */
 export function iterMap<T, U>(
   src: IteratorHelper<T>,
@@ -41,7 +48,7 @@ export function iterMap<T, U>(
       try {
         keep(slot, f(x, i));
       } catch (e) {
-        src.return();
+        closeThrown(src);
         throw e;
       }
       return true;
@@ -69,7 +76,7 @@ export function iterFilter<T>(
         try {
           kept = pick(src[MAP_KEY_AT](c), i);
         } catch (e) {
-          src.return();
+          closeThrown(src);
           throw e;
         }
         if (kept) {
@@ -113,7 +120,7 @@ export function iterFlatMap<T, U>(
         try {
           inner = f(src[MAP_KEY_AT](c), i)[Symbol.iterator]();
         } catch (e) {
-          src.return();
+          closeThrown(src);
           throw e;
         }
       }
@@ -141,7 +148,7 @@ export function iterReduce<T, A>(
     try {
       acc = f(acc, src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeThrown(src);
       throw e;
     }
     at++;
@@ -167,7 +174,7 @@ export function iterReduceFirst<T>(
     try {
       acc = f(acc, src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeThrown(src);
       throw e;
     }
     at++;
@@ -184,7 +191,7 @@ export function iterSome<T>(src: IteratorHelper<T>, pred: (x: T, i: number) => b
     try {
       passed = pred(src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeThrown(src);
       throw e;
     }
     if (passed) {
@@ -205,7 +212,7 @@ export function iterEvery<T>(src: IteratorHelper<T>, pred: (x: T, i: number) => 
     try {
       passed = pred(src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeThrown(src);
       throw e;
     }
     if (!passed) {
@@ -230,7 +237,7 @@ export function iterFind<T>(
     try {
       passed = pred(v, at);
     } catch (e) {
-      src.return();
+      closeThrown(src);
       throw e;
     }
     if (passed) {
@@ -250,7 +257,7 @@ export function iterForEach<T>(src: IteratorHelper<T>, f: (x: T, i: number) => v
     try {
       f(src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeThrown(src);
       throw e;
     }
     at++;

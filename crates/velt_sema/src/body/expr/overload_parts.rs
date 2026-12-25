@@ -31,7 +31,11 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
         let part = self.overload_part(&obj, span, |v| member_of(v, name, span));
+        let generic = want != Want::BorrowMut && self.is_generic_instance(&obj);
         let h = self.dynamic_get_plain(obj, name, want, span)?;
+        if generic {
+            return Ok(self.generic_member(h, name));
+        }
         Ok(self.as_overload_part(h, part))
     }
 

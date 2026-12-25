@@ -86,6 +86,11 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
+            // C, or glue, takes no error.
+            let ends = |d: hir::DefId| self.cx.hir.ends_uncaught().contains(&d);
+            if self.cx.cur_def.is_some_and(ends) {
+                return self.uncaught_error(err, from);
+            }
             let name = match self
                 .cx
                 .cur_def

@@ -282,6 +282,9 @@ impl Ctx<'_> {
         if !crate::hooks::cannot_throw(self, d) {
             return t;
         }
+        if super::common::common().rules {
+            return super::own_clauses::certain(self, d);
+        }
         if super::common::common().sets {
             return self.certain_error(d);
         }

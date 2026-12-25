@@ -104,6 +104,56 @@ impl FnCx<'_, '_> {
         frame.plain_catch.contains(&l)
     }
 
+    /// What a handler of a rejection gets for `reason` where its parameter has no type: an `any` in
+    /// a `.ts` file, as a `catch` does.
+    pub(super) fn handled(&mut self, reason: TyId) -> Vec<TyId> {
+        let ts = self.cx.modules[self.module].ast.typescript;
+        let any = (ts && self.is_plain_error(reason)).then(|| self.cx.any_type());
+        vec![any.flatten().unwrap_or(reason)]
+    }
+
+    /// The member `name`, read as `h`, of a caught error `obj` tested for a generic class, which is an
+    /// `any` there: an `unknown` where its type is one of the class's parameters, which the test
+    /// doesn't tell.
+    pub(super) fn generic_member(&mut self, h: hir::Expr, name: &str) -> hir::Expr {
+        let of_parameter = |cx: &crate::ctx::Ctx, d: hir::DefId| {
+            let field = (cx.adt(d)).and_then(|a| a.fields.iter().find(|f| f.name == name));
+            field.is_some_and(|f| cx.mentions_params(f.ty))
+        };
+        let defs = self.cx.adt_defs().to_vec();
+        let open = defs
+            .into_iter()
+            .any(|d| of_parameter(self.cx, d) && self.extends_error(d));
+        let unknown = self.cx.any.map(|a| a.unknown).filter(|_| open);
+        match unknown.map(|d| self.cx.ty.intern(TyKind::Dyn(d, vec![]))) {
+            Some(unknown) => self.coerce(h, unknown),
+            None => h,
+        }
+    }
+
+    /// Is `obj` a caught error tested for a generic class (`caught_generic`)?
+    pub(super) fn is_generic_instance(&self, obj: &hir::Expr) -> bool {
+        let inside = match crate::throws::common::common().rules {
+            true => self.cx.prelude_fn(&HOOKS[ix::thrown_inside].qualified()),
+            false => return false,
+        };
+        // The caught error is shared into the call.
+        let shared = |a: &hir::Expr| match &a.kind {
+            H::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } => args.iter().any(|a| self.is_plain_catch(a)),
+            _ => self.is_plain_catch(a),
+        };
+        match &obj.kind {
+            H::Call {
+                callee: hir::Callee::Def(d, _),
+                args,
+            } => Some(*d) == inside && args.iter().any(shared),
+            _ => false,
+        }
+    }
+
     /// Reports the test `what` of a plain `catch`'s variable `h`, which only a thrown value that is no
     /// `Error` could pass: JavaScript would see that value, and `h` is an `Error`.
     pub(crate) fn tests_caught(&mut self, h: &hir::Expr, what: &str, span: Span) -> bool {

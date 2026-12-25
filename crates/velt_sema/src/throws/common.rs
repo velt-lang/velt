@@ -94,6 +94,22 @@ impl crate::body::FnCx<'_, '_> {
     }
 }
 
+/// The functions whose callers take no error (`hir::Program::ends_uncaught`).
+pub(crate) fn ends_uncaught(cx: &Ctx) -> Vec<DefId> {
+    if !common().types {
+        return vec![];
+    }
+    (0..cx.info.len() as u32)
+        .map(DefId)
+        .filter(|&d| {
+            let by_c = |t: DeclaredThrows| t.by_c;
+            cx.try_fn(d).is_some_and(|f| {
+                f.declared_throws.is_some_and(by_c) || crate::hooks::cannot_throw(cx, d)
+            })
+        })
+        .collect()
+}
+
 /// The value the operand `x` of a `throw` throws: in `throw thrownError(v)`, which the compiler
 /// writes for a `v` that may be no `Error`, `v` as it was.
 pub(crate) fn thrown<'e>(cx: &Ctx, x: &'e crate::hir::Expr) -> &'e crate::hir::Expr {

@@ -100,6 +100,15 @@ enum Out {
     Call,
 }
 
+/// The first error that `d`, or a function it calls by name, is known to let out: not what a call
+/// through a value may throw.
+pub(super) fn certain(cx: &mut Ctx, d: DefId) -> Option<TyId> {
+    match lets_out(cx, d, true) {
+        Some((Out::Error(m), _)) => Some(m),
+        _ => None,
+    }
+}
+
 /// The first of what `d`, or a function it calls by name, lets out, and where in `d`; with `certain`
 /// no call whose errors nothing says.
 fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
@@ -189,6 +198,23 @@ fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
 /// `bound`, that itself throws an error the clause leaves out.
 pub(super) fn check_members(cx: &mut Ctx, bound: &GroupBound, members: &[DefId]) {
     if !super::common::common().rules || bound.decl.written.is_none() {
+        return;
+    }
+    if bound.decl.written == Some(cx.ty.never) {
+        for &d in members {
+            // One with a clause of its own is checked against that (`check`), and the clause
+            // against this one.
+            let own = cx.try_fn(d).map(|f| (f.module, f.declared_throws));
+            let Some((module, own)) = own else {
+                continue;
+            };
+            if cx.scopes[module].is_std || own.is_some_and(|t| t.written == Some(cx.ty.never)) {
+                continue;
+            }
+            if let Some((what, at)) = lets_out(cx, d, false) {
+                report_never(cx, d, bound.decl.span, what, at);
+            }
+        }
         return;
     }
     let mut written = bound.clone();

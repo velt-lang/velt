@@ -195,6 +195,7 @@ impl FnCx<'_, '_> {
         ptys.extend(&extra);
         let std_callback = std::mem::take(&mut self.std_callback);
         let promise_callback = std::mem::take(&mut self.promise_callback);
+        let rejection = std::mem::take(&mut self.rejection_handler);
         // Trailing parameters with defaults beyond the expected function type's
         // (`apply((x, k = 2) => x * k)`): never passed, so they are locals set to the default.
         let n_params = exp_params
@@ -319,6 +320,9 @@ impl FnCx<'_, '_> {
             }
             let l = self.declare_local_mut(&p.name, *ty, LocalKind::Param, false);
             self.note_readonly_array(l, p.ty.as_ref());
+            if rejection && p.ty.is_none() && self.is_plain_error(*ty) {
+                self.f.plain_catch.push(l);
+            }
             if std_int && p.ty.is_none() && self.cx.ty.is_int(*ty) {
                 locals.push(self.number_shadow(l));
             }

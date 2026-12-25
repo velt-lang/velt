@@ -411,8 +411,13 @@ impl FnCx<'_, '_> {
                 (_, Some(arrow)) if nothing_body(arrow) == Some(true) => self.cx.ty.null_alone(),
                 _ => error,
             };
+            let handler = !(method == "finally" || method == "then" && i == 0);
+            let given = match handler {
+                true => self.handled(reason),
+                false => params.clone(),
+            };
             let hint = self.cx.ty.intern(TyKind::FnPtr {
-                params: params.clone(),
+                params: given,
                 ret,
                 throws: error,
                 rest: false,
@@ -424,8 +429,10 @@ impl FnCx<'_, '_> {
                 None => {
                     // Only the callback itself (an arrow), not one nested in another callee.
                     self.promise_callback = super::args::as_arrow(a).is_some();
+                    self.rejection_handler = handler && self.promise_callback;
                     let h = self.expr(a, Some(hint), Want::Move);
                     self.promise_callback = false;
+                    self.rejection_handler = false;
                     h
                 }
             };

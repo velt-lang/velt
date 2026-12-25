@@ -378,6 +378,10 @@ pub struct Program {
     /// lowering takes the module lock before the lock of every other such call in a program
     /// whose functions may have properties. Additive.
     pub lock_free_callbacks: HashSet<DefId>,
+    /// With one error type, the functions whose callers take no error: C calls them, or glue does
+    /// (a class's `toString`). What a call through a value throws in one, uncaught there, ends the
+    /// program. Additive.
+    pub ends_uncaught: HashSet<DefId>,
     /// The files with a function or a module constant that a shader's text was put in (`gpuCode`,
     /// `crate::gpu::fill`), each with a hash of the texts it got: `velt dev` lowers such a file
     /// again when a function of another one changed them. Additive.
