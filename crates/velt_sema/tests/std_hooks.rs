@@ -506,6 +506,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_entries",
             "extra_placed",
             "extra_taken",
+            "extra_into",
             "extra_claims",
             "extra_claim",
             "extra_delete",
