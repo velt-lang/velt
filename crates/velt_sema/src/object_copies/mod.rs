@@ -61,6 +61,7 @@ use crate::object_views::Why;
 mod built;
 mod call_local;
 mod call_results;
+mod literal_flow;
 mod sees;
 mod verdict;
 mod view_spreads;
@@ -391,7 +392,12 @@ pub(crate) fn check(cx: &mut Ctx) {
     // Conversions that keep the one object, as views (module docs); a type with its own
     // methods (a class) has no view, nor has a copy with no conversion in the source to rewrite.
     let views = |cx: &Ctx, c: &Copy| {
-        proxies && !c.generic && !c.record && c.span != Span::DUMMY && cx.class_of(c.to).is_none()
+        proxies
+            && !c.generic
+            && !c.record
+            && !c.literal
+            && c.span != Span::DUMMY
+            && cx.class_of(c.to).is_none()
     };
     let built = match proxies {
         true => Built::of(cx),
@@ -404,6 +410,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut strict = vec![];
     // The record copies that only live during a call (`call_local`), found once one is needed.
     let mut call_local: Option<call_local::CallLocal> = None;
+    let read = literal_flow::read_only(cx, &copies, &seen);
     let facts = verdict::Facts {
         record_writes: &record_writes,
         writes: &writes,
@@ -412,6 +419,10 @@ pub(crate) fn check(cx: &mut Ctx) {
         looks: &looks,
     };
     for (ci, c) in copies.iter().enumerate() {
+        // Of a literal nothing but fields may be read.
+        if c.literal && read.contains(&c.span) {
+            continue;
+        }
         let mut found = verdict::verdict(cx, (c, ci), &facts, None);
         // A record copy passed straight to a call that only reads it: only what runs during
         // the call can tell it (`call_local`).
@@ -431,7 +442,10 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
             continue;
         }
-        let proxy_only = proxies && !c.record && !built.all.iter().any(|&t| related(cx, t, c.from));
+        let proxy_only = proxies
+            && !c.record
+            && !c.literal
+            && !built.all.iter().any(|&t| related(cx, t, c.from));
         match found {
             None => {}
             Some(Verdict::RecordWrite(at)) => record_widen::report_write(cx, c, at),

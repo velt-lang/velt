@@ -68,9 +68,12 @@ pub(super) fn report_seen(
     how: Seen,
     in_keys: &[String],
 ) {
+    let (what, why) = look_words(cx, t, how, in_keys);
+    if c.literal {
+        return report_literal(cx, c, what, span);
+    }
     cx.object_copies.left_out.note_refused(c);
     let (from, to) = (cx.display(c.from), cx.display(c.to));
-    let (what, why) = look_words(cx, t, how, in_keys);
     let d = Diagnostic::error(
         format!("a value of type `{from}` converts to `{to}` by copying its fields, and this program {what}: {why}"),
         // A copy an interface's getter makes (`object_assigns.rs`) has no place of its own.
@@ -78,6 +81,39 @@ pub(super) fn report_seen(
     )
     .with_label(span, "here, or in the function this calls");
     let d = with_notes(cx, d, c);
+    let d = cx.with_layout_note(d, c.to);
+    cx.error(d);
+}
+
+/// An object literal that spreads fields its type has no place for (`Copy::literal`), where the
+/// program `what`.
+fn report_literal(cx: &mut Ctx, c: &Copy, what: String, span: Span) {
+    cx.object_copies.left_out.lost += 1;
+    let to = cx.display(c.to);
+    let lost: Vec<String> = (super::derived::lost_fields(cx, c).iter())
+        .map(|f| match cx.key_spelling(f) {
+            Some(k) => format!("`{k}`"),
+            None => format!("`{f}`"),
+        })
+        .collect();
+    let (fields, it) = match &lost[..] {
+        [one] => (format!("field {one}"), "it"),
+        _ => (format!("fields {}", lost.join(", ")), "them"),
+    };
+    let d = Diagnostic::error(
+        format!(
+            "this object literal is {} `{to}`, which has no {fields} that it spreads, and this program {what}: Node would find {it} there",
+            article(&to)
+        ),
+        c.span,
+    )
+    .with_label(span, "here, or in the function this calls")
+    .with_note(format!(
+        "TypeScript allows this and keeps {it} in the object; Velt's object types have fixed layouts, so the `{to}` made here has only that type's fields"
+    ))
+    .with_note(format!(
+        "to keep {it}, declare {it} in `{to}` as optional; to leave {it} out in Node too, write the fields `{to}` has instead of the spread, or take {it} out of what is spread (`const {{ field, ...rest }} = value`)"
+    ));
     let d = cx.with_layout_note(d, c.to);
     cx.error(d);
 }
@@ -90,13 +126,7 @@ pub(super) fn look_words(
     in_keys: &[String],
 ) -> (String, &'static str) {
     let shown = cx.display(t);
-    // `an` before a vowel sound: `an any`, `an unknown`, `a User`.
-    let a = match shown.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o'])
-        || shown.starts_with("un")
-    {
-        true => "an",
-        false => "a",
-    };
+    let a = article(&shown);
     let what = match how {
         Seen::Printed => format!("prints {a} `{shown}`"),
         Seen::Serialized => format!("serializes {a} `{shown}`"),
@@ -125,6 +155,14 @@ pub(super) fn look_words(
         _ => "Node would show the original object's fields, in its order",
     };
     (what, why)
+}
+
+/// `an` before a vowel sound: `an any`, `an unknown`, `a User`.
+fn article(shown: &str) -> &'static str {
+    match shown.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o']) || shown.starts_with("un") {
+        true => "an",
+        false => "a",
+    }
 }
 
 pub(super) fn with_notes(cx: &mut Ctx, d: Diagnostic, c: &Copy) -> Diagnostic {

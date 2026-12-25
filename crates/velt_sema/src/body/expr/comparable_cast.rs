@@ -149,6 +149,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: true,
             assign: false,
+            literal: false,
             callees: vec![],
         });
     }

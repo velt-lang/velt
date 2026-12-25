@@ -78,7 +78,8 @@ pub(crate) fn add_literal_slot() {
 }
 
 /// Adds `n` spreads and looks asked for one kind of literal that lost a field
-/// (`object_copies::left_out`).
+/// (`object_copies::left_out`), or bodies walked and spreads asked for such literals
+/// (`object_copies::literal_flow`, `derived`).
 pub(crate) fn add_left_out(n: u64) {
     add(&LEFT_OUT, n);
 }

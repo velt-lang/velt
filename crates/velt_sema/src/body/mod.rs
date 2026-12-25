@@ -414,6 +414,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The keys the spread being checked leaves out, those an object pattern took before its
     /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
     pub rest_taken: Vec<String>,
+    /// The literal being checked is such a `...rest`: it leaves fields out on purpose.
+    pub making_rest: bool,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -717,6 +719,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             proxy_keys_inner: false,
             typed_proxy_branch: false,
             rest_taken: vec![],
+            making_rest: false,
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,

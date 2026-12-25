@@ -1,6 +1,8 @@
 //! The object literals a copy was spread into (#2956): an error only where one is looked at
 //! (module docs of `object_copies`).
 
+use rustc_hash::FxHashMap;
+
 use velt_common::{Diagnostic, Span};
 
 use super::{anon, look_words, related, with_notes, Copy, Dynamic, Seen};
@@ -215,6 +217,8 @@ pub(super) fn derived_targets(
     if all_spreads.is_empty() {
         return (into, all, refused);
     }
+    // The spreads of each type asked for, in order: a program may have many copies and spreads.
+    let mut of: FxHashMap<TyId, Vec<usize>> = FxHashMap::default();
     loop {
         let mut changed = false;
         for (ci, c) in copies.iter().enumerate() {
@@ -231,10 +235,14 @@ pub(super) fn derived_targets(
             while i < work.len() {
                 let (from, first, lost) = work[i].clone();
                 i += 1;
-                for s in all_spreads {
-                    if cx.dynamic(s.part).is_some() || !spreads(cx, s.part, from) {
-                        continue;
-                    }
+                let these = of.entry(from).or_insert_with(|| {
+                    crate::check_work::add_left_out(all_spreads.len() as u64);
+                    let spread =
+                        |s: &SpreadInto| cx.dynamic(s.part).is_none() && spreads(cx, s.part, from);
+                    let all = all_spreads.iter().map(spread).enumerate();
+                    all.filter(|s| s.1).map(|s| s.0).collect()
+                });
+                for s in these.iter().map(|&i| &all_spreads[i]) {
                     let hit =
                         (lost.iter()).find(|f| !s.after.contains(f) && declares(cx, s.into, f));
                     if let Some(f) = hit {
