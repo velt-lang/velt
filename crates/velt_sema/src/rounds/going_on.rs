@@ -96,6 +96,7 @@ impl<'m> Kept<'m> {
         let mut sets = Some(fresh);
         for _ in 0..WIDENED {
             let mut cx = self.cx.clone();
+            (cx.goes_on, cx.went_on) = (false, true);
             let fresh = sets.take()?;
             cx.ty = fresh.ty.clone();
             patch(&mut cx, &fresh, &changed);
@@ -118,6 +119,7 @@ impl<'m> Kept<'m> {
                 }
             }
             if !more {
+                crate::round_probe::went_on(&cx, &again.iter().copied().collect::<Vec<_>>(), &changed);
                 return Some(cx);
             }
         }

@@ -483,6 +483,8 @@ pub(crate) struct Ctx<'m> {
     /// A later round may go on from this one (`crate::rounds::going_on`): its bodies' checks are
     /// recorded, and the declarations as collected are kept as `collected_keys`.
     pub goes_on: bool,
+    /// This round goes on from an earlier one: it only finds what the sets grow by.
+    pub went_on: bool,
     pub collected_keys: Option<std::rc::Rc<Vec<u64>>>,
     /// Generator methods implementing an interface method (`Iterable.[Symbol.iterator]`) with an
     /// inferred error type, which must be `never` (the interface's is fixed; throws/checks.rs).

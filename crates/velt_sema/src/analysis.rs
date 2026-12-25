@@ -16,6 +16,7 @@ pub(crate) fn analyze<'m>(
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return None;
     }
+    crate::round_probe::whole(cx);
     // A later round may go on from here.
     if cx.goes_on {
         *kept_round.borrow_mut() = Some(timings::pass("keep the round", || rounds::Kept::new(cx)));
@@ -206,7 +207,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
     timings::pass("ownership_passes", || ownership_passes(cx));
-    if cx.fn_sites.again() {
+    if cx.fn_sites.again() || cx.went_on {
         return;
     }
     ownership::sync_hidden_entries(cx);
