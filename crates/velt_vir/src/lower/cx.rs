@@ -99,6 +99,8 @@ pub(super) struct Cx<'h> {
     /// cycle analysis reads (closure environments by key, interface tables, generator states)
     /// are recorded in every pass (`Boxing::cycles`).
     pub(super) cycle_facts: bool,
+    /// The program has loaded the prelude's `Proxy`: it may make proxies.
+    pub(super) proxy_loaded: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the
     /// counted types are complete, and those of the functions being built (deferred_versions.rs).
     pub(super) deferred: FxHashMap<FuncId, deferred_versions::Deferred>,

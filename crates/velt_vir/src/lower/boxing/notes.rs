@@ -407,7 +407,7 @@ impl Cx<'_> {
         found
     }
 
-    /// The counted types of `boxing`, by name.
+    /// The counted types of `boxing`, those borrowed inside one and those a transfer copies, by name.
     fn names_of(&self, boxing: &super::Boxing) -> Vec<String> {
         let roots = boxing.roots.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
@@ -418,7 +418,10 @@ impl Cx<'_> {
             velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
             _ => "?".into(),
         });
-        let mut out: Vec<String> = roots.chain(boxes).chain(recursive).collect();
+        let interior = (boxing.interior.all()).map(|&t| format!("inside {}", self.type_name(t)));
+        let moved = (boxing.transferred.all()).map(|&t| format!("moved {}", self.type_name(t)));
+        let counted = roots.chain(boxes).chain(recursive);
+        let mut out: Vec<String> = counted.chain(interior).chain(moved).collect();
         out.sort();
         out
     }
