@@ -40,7 +40,7 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
-mod asked_defaults;
+pub(crate) mod asked_defaults;
 mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
