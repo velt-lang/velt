@@ -29,8 +29,10 @@ impl FnCx<'_, '_> {
     /// value of `A` converts to (`Promise<number>` as `Promise<number | string>`, #4011;
     /// `Promise<Dog>` as `Promise<Animal>` or of an interface `Dog` implements, #5885), or
     /// `void` for an `A` that is `undefined` (TypeScript relates them; issue #1185):
-    /// `p.then((v): B => v)` (or `p.then(() => {})` for `void`), a promise settling with the
-    /// same value as `B` once `p` does, and rejecting as `p` does.
+    /// the same promise with the value as a `B` (`Intrinsic::PromiseWiden`) where it converts as it
+    /// is stored (`covariant::settles_as`), else `p.then((v): B => v)` (or `p.then(() => {})` for
+    /// `void`), a promise settling with the same value as `B` once `p` does, and rejecting as `p`
+    /// does. That one settles a step later than `p` when it has several handlers (#6158).
     pub(super) fn promise_retype(
         &mut self,
         h: hir::Expr,
@@ -52,6 +54,15 @@ impl FnCx<'_, '_> {
         let widens = e == f || self.cx.error_outside(Some(f), Some(e)).is_none();
         if a == b || !widens || !(dynamic || to_void || converts) || self.cx.ty.is_bottom(a) {
             return Err(h);
+        }
+        // Stored as the wider type when it settles, which is when `h` does.
+        if converts && crate::collect::covariant::settles_as(self.cx, a, b) {
+            let span = h.span;
+            let widen = hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+                args: vec![h],
+            };
+            return Ok(self.mk(widen, exp, span));
         }
         // The `then` call converts nothing of its own; guard against meeting this again.
         thread_local!(static IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
@@ -110,9 +121,9 @@ impl FnCx<'_, '_> {
         // A union is named for the callback alone (`TyEnv::locals`).
         let b_name = match self.cx.dynamic(b) {
             Some(crate::any::Dynamic::Any) => "any",
-            Some(_) => "unknown",
+            Some(crate::any::Dynamic::Unknown) => "unknown",
             None if to_void => "void",
-            None => VALUE_NAME,
+            _ => VALUE_NAME,
         };
         let b_ty = ast::TypeExpr {
             kind: ast::TypeExprKind::Named {
@@ -175,7 +186,8 @@ impl FnCx<'_, '_> {
 
     /// The target of `p as Promise<B>` for a promise `p` that rejects with `E`: `Promise<B, E>`.
     /// TypeScript's promise has no error type, so `Promise<B>` written in a cast keeps `p`'s, as
-    /// an annotation does (`const q: Promise<B> = p`); any other target as it is.
+    /// an annotation does (`const q: Promise<B> = p`), and so does a generator type; any other
+    /// target as it is.
     pub(super) fn cast_keeps_rejections(&mut self, inner: &hir::Expr, target: TyId) -> TyId {
         // A union holding one promise type (`xs[0] as Promise<never>` for
         // `xs = [Promise.reject(e), 1]`, a `f64 | Promise<never, Error>`): that member, its
@@ -203,6 +215,18 @@ impl FnCx<'_, '_> {
                 if f == self.cx.ty.never && !self.cx.ty.is_bottom(e) =>
             {
                 self.cx.ty.promise_rejecting(b, e)
+            }
+            // A generator's error type is written nowhere either: `(a as Generator<T>) as
+            // Generator<T>` throws what the first does.
+            (TyKind::Adt(d, from), TyKind::Adt(c, to))
+                if d == c
+                    && self.cx.is_generator_class(*d)
+                    && to.get(1) == Some(&self.cx.ty.never)
+                    && from.get(1).is_some_and(|&e| !self.cx.ty.is_bottom(e)) =>
+            {
+                let (d, mut args) = (*d, to.clone());
+                args[1] = from[1];
+                self.cx.ty.intern(TyKind::Adt(d, args))
             }
             _ => target,
         }

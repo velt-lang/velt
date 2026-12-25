@@ -1,0 +1,2 @@
+std_path.velt:2:19: error: the package `velt/net` has the path of a standard library module
+remove `velt/net` from `dependencies` and run `velt install`, or rename the package

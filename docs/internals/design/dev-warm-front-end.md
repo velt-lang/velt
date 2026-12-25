@@ -23,7 +23,8 @@ its work is std and the packages, which do not change during a session: on
 `examples/http_hello.velt` (about 20 lines of program code over std and the `http-server`
 package), sema's whole-program passes, `check_bodies` and lowering together take several hundred
 milliseconds per save, while the program's own code is a few functions. `VELT_SEMA_TIMINGS`
-prints sema's time per pass; `velt dev -v` prints the time of each stage of a reload.
+prints sema's time per pass; `velt dev -v` prints the time of each stage of a reload, and which
+functions it lowered again, or why all of them.
 
 ## Design
 
@@ -31,7 +32,7 @@ prints sema's time per pass; `velt dev -v` prints the time of each stage of a re
 
 A program in `velt dev` has two parts:
 
-- the **library**: std and every package (`SourceModule::is_std`, `is_dependency`), which
+- the **library**: std and every package (`SourceModule::is_std`, `is_dependency()`), which
   essentially never changes during a session (an edit there, or of `package.velt` or the
   lockfile, takes the cold front end);
 - the **app**: the program's own modules.
@@ -179,7 +180,11 @@ kept check or since the running version is lowered again, with what those newly 
 the rebuilt functions come back (`Delta`). The delta is applied to the running version's
 optimized program; only the changed functions are verified (`velt_vir::verify_changed`, with the
 program-wide checks), optimized (`velt_opt::optimize_debug_delta`) and compared by the JIT
-(`DevSession::reload_changed`, `Facts::update`, which fingerprints only the changed functions).
+(`DevSession::reload_changed`). The session keeps the spellings of the running version's types and
+statics and indexes over its facts (`dev/kept.rs`, made after a swap, when nobody waits), so only
+the changed functions are fingerprinted and classified; where the program's tables did more than
+grow, the facts are gathered whole again (`Facts::update`). `VELT_DEV_VERIFY=1` does both and
+compares. The code is compiled from the part of the program it names (`dev/part.rs`).
 
 The splice is refused, and the program lowered whole (still from the warm check), when the type
 table differs; an interface other than that of a closure of an edited file changes; lowering
@@ -254,9 +259,6 @@ memory.
   newly reaches ([build-architecture.md](build-architecture.md) describes the unit split). Each
   whole-program pass states what it reads of other definitions, with a test comparing its output
   after an app edit with the cold build's; a pass that cannot state it stays whole-program.
-- **No settle delay.** With content hashes, the host starts the build at the first change
-  notification and restarts it if another write arrives, instead of waiting 30 ms
-  (`watch::SETTLE`) every time.
 - **Verify mode.** `VELT_DEV_VERIFY=1` also runs the cold front end on every reload and compares
   the swapped functions' VIR fingerprints and the diagnostics; the reload tests run in this mode
   in CI.

@@ -3,9 +3,13 @@
 
 import {
   arrayClearPair,
+  arrayTake,
   hash,
+  hashBySecret,
   holdsNull,
+  holdsString,
   keyEq,
+  needsDrop,
   nullAs,
   share,
   strByteAt,
@@ -23,6 +27,7 @@ import {
   MAP_MARK,
   MAP_NEWEST_KEY_DIGIT,
   MAP_VALUE_AT,
+  MAP_WALK,
 } from "velt/lang/hooks/keys";
 import { equalByContent, equalByFields } from "velt/lang/equal/generated";
 import { applyTo, mutateWith, place, sharedValue, visit } from "velt/lang/map/slots";
@@ -36,11 +41,11 @@ import {
 } from "velt/lang/map/order";
 import {
   mapAppend,
-  mapCompact,
+  mapCompactSparse,
   mapForgetEntries,
   mapRehash,
+  mapStoreAgain,
   mapRemoveSlot,
-  mapResize,
 } from "velt/lang/map/table";
 import {
   mapDeepEquals,
@@ -50,11 +55,12 @@ import {
   mapLivePositions,
   mapValues,
 } from "velt/lang/map/live";
-import { MapCursor } from "velt/lang/map/cursor";
-import { mapStep } from "velt/lang/map/place";
+import { AnyEntries } from "velt/lang/map/any_entries";
+import { cursorStep, iteratorCursor, MapCursor } from "velt/lang/map/cursor";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
-import { COMPACT_MIN_DEAD, FIB, INITIAL_SLOTS, POS_MASK } from "velt/lang/map/layout";
+import { SPREAD, textBySecret } from "velt/lang/map/spread";
+import { COMPACT_MIN_DEAD, FIB, POS_MASK } from "velt/lang/map/layout";
 
 /**
  * A collection of key/value pairs that remembers insertion order, with JS `Map` semantics:
@@ -75,7 +81,8 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   // Tombstones (deleted but not yet compacted) in the dense arrays.
   private dead: usize = 0;
   private slots: u64[] = [];
-  // 64 - log2(slots.length): home slot = p >> shift.
+  // 64 - log2(slots.length): home slot = p >> shift, which reads its low six bits; above them the
+  // mark `SPREAD` (std/lang/map/spread.velt).
   private shift: u64 = 64;
   // Counts insertions, deletions and clears: a lookup's result (a slot or an entry position)
   // stays valid while it is unchanged, which a callback changing the map through another
@@ -88,6 +95,10 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   // until a renumbering needs one, else starting at position 0; both null or both non-empty.
   private seqPos: usize[] | null = null;
   private seqOff: usize[] | null = null;
+  // What a key's hash is multiplied by to scramble it: `FIB`, until the keys pile up and the map draws
+  // a secret in its place (`shift` has `SPREAD` then). `lookup` takes a string's hash times `FIB` all the
+  // same, which for a literal key is worked out at compile time, and sees to the secret itself.
+  private secret: u64 = FIB;
 
   /**
    * A map holding `entries` (like JS `new Map(entries)`), in order; a later entry with the same
@@ -118,7 +129,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * Inserts or replaces (a replaced entry keeps its key and position, as in JS); returns the map.
    */
   set(key: K, value: V): this {
-    const p = hash(key) * FIB;
+    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
     const e = this.lookup(key, p);
     if (e >= 0) {
       this.entryValues[e as usize] = value;
@@ -133,7 +144,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * itself: an object is shared (another reference to it), a number or string is copied.
    */
   get(key: K): V | undefined {
-    const e = this.lookup(key, hash(key) * FIB);
+    const e = this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret));
     if (e < 0) {
       return undefined;
     }
@@ -145,7 +156,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * unlike `get(key)!` it reads a live entry holding null as that null.
    */
   [MAP_AT](key: K): V {
-    const e = this.lookup(key, hash(key) * FIB);
+    const e = this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret));
     if (e < 0) {
       panic("ICE: Map[MAP_AT] of a missing key");
     }
@@ -154,7 +165,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** Whether the map has an entry for `key`, matched as `get` matches it. */
   has(key: K): bool {
-    return this.lookup(key, hash(key) * FIB) >= 0;
+    return this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret)) >= 0;
   }
 
   /**
@@ -163,7 +174,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * `m.upsert(word, 1, (n) => n + 1)` counts words.
    */
   upsert<E>(key: K, init: V, f: (value: V) => V throws E) throws E {
-    const p = hash(key) * FIB;
+    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
     const found = this.lookup(key, p);
     if (found >= 0) {
       const e = found as usize;
@@ -173,15 +184,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
         this.entryValues[e] = next;
         return;
       }
-      // `f` changed the map through another reference: find the key again.
-      const again = this.lookup(key, p);
-      if (again >= 0) {
-        this.entryValues[again as usize] = next;
-      } else if (next != null) {
-        mapAppend(this, key, next, p, again);
-      } else if (holdsNull(nullAs<V>())) {
-        mapAppend(this, key, nullAs<V>(), p, again);
-      }
+      mapStoreAgain(this, key, next);
       return;
     }
     mapAppend(this, key, init, p, found);
@@ -194,7 +197,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * Returns whether `key` was present.
    */
   update<E>(key: K, f: (value: V) => void throws E): bool throws E {
-    const e = this.lookup(key, hash(key) * FIB);
+    const e = this.lookup(key, hash(key) * (holdsString(key) ? FIB : this.secret));
     if (e < 0) {
       return false;
     }
@@ -204,13 +207,14 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** The value stored for `key`, inserting `make()` first if `key` is absent. */
   getOrInsert<E>(key: K, make: () => V throws E): V throws E {
-    const p = hash(key) * FIB;
+    let p = hash(key) * (holdsString(key) ? FIB : this.secret);
     let e = this.lookup(key, p);
     if (e < 0) {
       const edits = this.edits;
       const v = make();
       if (this.edits != edits) {
         // `make` changed the map through another reference: find the key again.
+        p = hash(key) * (holdsString(key) ? FIB : this.secret);
         e = this.lookup(key, p);
         if (e >= 0) {
           this.entryValues[e as usize] = v;
@@ -225,7 +229,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** Removes `key`; returns whether it was present. The value is dropped immediately. */
   delete(key: K): bool {
-    const p = hash(key) * FIB;
+    const p = hash(key) * (holdsString(key) ? FIB : this.secret);
     const found = this.lookup(key, p);
     if (found < 0) {
       return false;
@@ -252,19 +256,20 @@ export class Map<K, V> implements ReadonlySetLike<K> {
       return true;
     }
     this.dead++;
+    if (needsDrop(this.entryKeys[e])) {
+      // Taken before the value goes: a `[Symbol.dispose]` the value's drop runs may change the map,
+      // and another entry may be at `e` then. The key is dropped at the end, as the newest
+      // entry's.
+      const oldKey = arrayTake(this.entryKeys, e);
+      this.entryValues[e] = null;
+      if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
+        mapCompactSparse(this);
+      }
+      return true;
+    }
     this.entryValues[e] = null;
     if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
-      // Compacting renumbers every slot, so shrink an index that has become mostly empty
-      // first: that keeps repeated compactions of a draining map proportional to its size.
-      let fit = INITIAL_SLOTS;
-      while (this._size * 8 > fit * 3) {
-        fit = fit * 2;
-      }
-      if (fit < this.slots.length) {
-        mapResize(this, fit);
-      } else {
-        mapCompact(this);
-      }
+      mapCompactSparse(this);
     }
     return true;
   }
@@ -274,7 +279,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     this.edits++;
     mapForgetEntries(this);
     this.slots = [];
-    this.shift = 64;
+    this.shift = 64 | (this.shift & SPREAD);
     arrayClearPair(this.entryKeys, this.entryValues);
   }
 
@@ -283,7 +288,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * keys added while it runs and skips deleted ones (`[...m.keys()]` makes an array of them).
    */
   keys(): MapIterator<K> {
-    return new MapIterator<K>(keyWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<K>(keyWalk(share(this)), iteratorCursor(this));
   }
 
   /** Marks this map as the entries of a record that `mark` describes (`NULL_PROTO`, `DEFINES`). */
@@ -321,7 +326,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   /** An iterator over the values, in insertion order, which walks the map live, as `keys()`. */
   values(): MapIterator<V> {
-    return new MapIterator<V>(valueWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<V>(valueWalk(share(this)), iteratorCursor(this));
   }
 
   /**
@@ -329,7 +334,12 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * `keys()` does; so does `for (const [k, v] of m)`.
    */
   entries(): MapIterator<[K, V]> {
-    return new MapIterator<[K, V]>(entryWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<[K, V]>(entryWalk(share(this)), iteratorCursor(this));
+  }
+
+  /** What a loop over the map held as `any` walks: the map itself, no subclass's `entries`. */
+  [MAP_WALK](): AnyEntries<K, V> {
+    return new AnyEntries<K, V>(share(this));
   }
 
   /**
@@ -374,22 +384,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * started); false at the end.
    */
   [MAP_ADVANCE](c: MapCursor): bool {
-    const p = mapStep(this, {
-      pos: c.pos,
-      at: c.at,
-      next: c.next,
-      renumbers: c.renumbers,
-      off: c.off,
-      segEnd: c.segEnd,
-      found: false,
-    });
-    c.pos = p.pos;
-    c.at = p.at;
-    c.next = p.next;
-    c.renumbers = p.renumbers;
-    c.off = p.off;
-    c.segEnd = p.segEnd;
-    return p.found;
+    return cursorStep(this, c);
   }
 
   /** The key of the entry `c` is at (after `[MAP_ADVANCE]` returned true). */
@@ -438,6 +433,9 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     if (this.slots.length == 0) {
       return -1;
     }
+    if (holdsString(key) && this.shift >= SPREAD) {
+      p = textBySecret(key, this.secret);
+    }
     const mask = this.slots.length - 1;
     let s = (p >> this.shift) as usize;
     let dist: usize = 0;
@@ -462,6 +460,9 @@ export class Map<K, V> implements ReadonlySetLike<K> {
 
   // The slot holding entry position `e` (scrambled hash `p`), which is present.
   private slotOf(p: u64, e: usize): usize {
+    if (this.shift >= SPREAD) {
+      p = hashBySecret(this.entryKeys[e], this.secret);
+    }
     const mask = this.slots.length - 1;
     let s = (p >> this.shift) as usize;
     while ((this.slots[s] & POS_MASK) != e as u64 + 1) {

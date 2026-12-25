@@ -34,6 +34,14 @@ pub(super) enum UncaughtVia {
     StdErrorGlue,
 }
 
+/// Node's message of a write of a key a frozen object has, around the key.
+pub(super) const FROZEN_KEY: (&str, &str) = (
+    "Cannot assign to read only property '",
+    "' of object '#<Object>'",
+);
+/// The same of a key it doesn't have.
+pub(super) const FROZEN_ADD: (&str, &str) = ("Cannot add property ", ", object is not extensible");
+
 /// The frozen bit of a counted object's count word.
 pub(super) const FROZEN: i128 = 1 << 60;
 
@@ -90,7 +98,7 @@ impl FnLower<'_, '_> {
         match self.proxied(t) {
             true => self.proxy_split(
                 &v,
-                |lw, u| lw.behind_proxy(u, |lw, data| lw.set_frozen(data)),
+                |lw, u| lw.behind_proxy(u, false, |lw, data| lw.set_frozen(data)),
                 mark,
             ),
             false => mark(self),
@@ -131,15 +139,19 @@ impl FnLower<'_, '_> {
 
     /// `then` on the data pointer of the object behind the `Proxy` object `u` (a view's object, a
     /// typed proxy's target, through proxies of proxies), where it is of a type that keeps a
-    /// frozen mark; nothing for any other.
-    fn behind_proxy(&mut self, u: Operand, then: impl Fn(&mut Self, Operand)) {
+    /// frozen mark; nothing for any other. `write`: nor for a proxy with a `set` trap.
+    fn behind_proxy(&mut self, u: Operand, write: bool, then: impl Fn(&mut Self, Operand)) {
         let any = self.cx.any_ty();
         let table = self.proxy_table();
         let held = self.any_from_parts(&u, &table);
         let avt = self.cx.ty(any);
         let inner = Place::local(self.temp(avt));
         let held = ty::Any::arg(self.addr(held));
-        hooks::proxy_innermost(self, held).emit_to(self, inner.clone());
+        let hook = match write {
+            true => hooks::proxy_write_innermost,
+            false => hooks::proxy_innermost,
+        };
+        hook(self, held).emit_to(self, inner.clone());
         let imp = self.cx.hir.any_impl().unwrap_or(0);
         let defs: Vec<hir::DefId> = (0..self.cx.hir.all_defs().len() as u32)
             .map(hir::DefId)
@@ -203,8 +215,9 @@ impl FnLower<'_, '_> {
     }
 
     /// `Object.isFrozen(v)` of an object type's value (`Intrinsic::IsFrozen`): its mark, or
-    /// `false` for a type that is not freezable (none of its values can be frozen).
-    pub(super) fn is_frozen(&mut self, a: &hir::Expr) -> Operand {
+    /// `false` for a type that is not freezable (none of its values can be frozen). `write`: asked
+    /// before a write, `false` for a proxy with a `set` trap, which the write runs.
+    pub(super) fn is_frozen(&mut self, a: &hir::Expr, write: bool) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
         let t = self.sub(a.ty);
         // At an instance of a generic body (#5092), a value sema refuses outside generics (an
@@ -237,15 +250,19 @@ impl FnLower<'_, '_> {
             let _ = self.expr(a);
             return no;
         }
-        let place = self.place_expr(a);
+        // An object in a field of a view or a typed proxy has no place there: it is read.
+        let v = match self.proxied(t) || self.proxy_field_root(a) {
+            true => self.expr(a),
+            false => Operand::Copy(self.place_expr(a)),
+        };
         if self.dead() {
             return no;
         }
         if !self.proxied(t) {
-            let p = self.count_ptr(Operand::Copy(place), t);
+            let p = self.count_ptr(v, t);
             return self.has_frozen(p);
         }
-        let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
+        let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
         let out = Place::local(self.temp(Ty::Bool));
         self.assign(out.clone(), Rvalue::Use(no));
         let into = |lw: &mut Self, p: Operand| {
@@ -254,7 +271,7 @@ impl FnLower<'_, '_> {
         };
         self.proxy_split(
             &v,
-            |lw, u| lw.behind_proxy(u, into),
+            |lw, u| lw.behind_proxy(u, write, into),
             |lw| {
                 let p = lw.count_ptr(v.clone(), t);
                 into(lw, p);
@@ -442,13 +459,7 @@ impl FnLower<'_, '_> {
     /// `catch` of this function that takes it, else Node's `Uncaught TypeError: …` report. Ends the
     /// block.
     pub(super) fn frozen_key_fault(&mut self, key: &Operand) {
-        let before = "Cannot assign to read only property '";
-        self.type_error_key_fault(before, key, "' of object '#<Object>'");
-    }
-
-    /// As [`Self::frozen_key_fault`], of a key the frozen object doesn't have.
-    pub(super) fn frozen_add_fault(&mut self, key: &Operand) {
-        self.type_error_key_fault("Cannot add property ", key, ", object is not extensible");
+        self.type_error_key_fault(FROZEN_KEY.0, key, FROZEN_KEY.1);
     }
 
     /// Node's `TypeError: <before><key><after>`, the key the string at address `key`, as a

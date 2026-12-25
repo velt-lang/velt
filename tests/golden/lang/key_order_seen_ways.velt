@@ -1,0 +1,43 @@
+// Every way a program lists the keys of a spread's result, each with a type of its own: as Node lists them.
+type A = { x?: number; y?: number; z?: number };
+type B = { x?: number; y?: number; z?: number; tb?: 1 };
+type C = { x?: number; y?: number; z?: number; tc?: 1 };
+type D = { x?: number; y?: number; z?: number; td?: 1 };
+type E = { x?: number; y?: number; z?: number; te?: 1 };
+type F = { x?: number; y?: number; z?: number; tf?: 1 };
+type G = { x?: number; y?: number; z?: number; tg?: 1 };
+type H = { x?: number; y?: number; z?: number; th?: 1 };
+type I = { x?: number; y?: number; z?: number; ti?: 1 };
+type J = { x?: number; y?: number; z?: number; tj?: 1 };
+type K = { x?: number; y?: number; z?: number; tk?: 1 };
+type L = { x?: number; y?: number; z?: number; tl?: 1 };
+const a: A = { ...({ z: 1 } as A), ...({ y: 2, x: 3 } as A) };
+console.log(a);
+const b: B = { ...({ z: 1 } as B), ...({ y: 2, x: 3 } as B) };
+console.log(`${JSON.stringify(b)}`);
+const c: C = { ...({ z: 1 } as C), ...({ y: 2, x: 3 } as C) };
+for (const k in c) console.log(k);
+const d: D = { ...({ z: 1 } as D), ...({ y: 2, x: 3 } as D) };
+console.log(Object.keys(d).join(), String(Object.keys(d).length));
+const e: E = { ...({ z: 1 } as E), ...({ y: 2, x: 3 } as E) };
+class Box { v: E; constructor(v: E) { this.v = v; } }
+console.log(new Box(e));
+const f: F = { ...({ z: 1 } as F), ...({ y: 2, x: 3 } as F) };
+function keys<T extends object>(t: T): string { return Object.keys(t).join(); }
+function via<T extends object>(t: T): string { return keys(t); }
+console.log(via(f));
+const g: G = { ...({ z: 1 } as G), ...({ y: 2, x: 3 } as G) };
+const m = new Map<string, G[]>([["k", [g]]]);
+console.log(m);
+const h: H = { ...({ z: 1 } as H), ...({ y: 2, x: 3 } as H) };
+const later = (): unknown => h;
+console.log(Object.keys(later() as object).join());
+const i: I = { ...({ z: 1 } as I), ...({ y: 2, x: 3 } as I) };
+const { y, ...rest } = i;
+console.log(y, rest);
+const j: J = { ...({ z: 1 } as J), ...({ y: 2, x: 3 } as J) };
+console.log([j, { ...j }]);
+const k: K = { ...({ z: 1 } as K), ...({ y: 2, x: 3 } as K) };
+try { throw k; } catch (err) { console.log(err); }
+const l: L = { ...({ z: 1 } as L), ...({ y: 2, x: 3 } as L) };
+Promise.resolve(l).then((v) => console.log("p", v));

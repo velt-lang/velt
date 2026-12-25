@@ -101,6 +101,13 @@ impl FnCx<'_, '_> {
         if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
             self.f.any_reads += 1;
         }
+        if i == hir::Intrinsic::AnyIndex && !std {
+            // What `o[i]` is where `o` holds a string (velt_vir `any_index_body`).
+            let hook = &velt_common::std_hooks::HOOKS
+                [velt_common::std_hooks::hook_index::any_string_index];
+            self.cx.hook_fn(hook, span);
+        }
+        self.count_any_read(i, &args, span);
         if i == hir::Intrinsic::AnyGet {
             match args.get(1).map(|k| &k.kind) {
                 Some(H::Lit(hir::Lit::Str(name))) => self.note_named_read(&name.clone()),
@@ -180,7 +187,10 @@ impl FnCx<'_, '_> {
     /// (a function reading a field passed where a function type allows no throw) checks the
     /// program again without them (`Ctx::without_proxy_fields`).
     pub(crate) fn proxy_field_src(&mut self, t: hir::TyId, write: bool, span: Span) {
-        if !self.proxy_errors_count() || !self.program_has_traps() {
+        // A view of an object literal with accessors runs those (`object_view_cast.rs`; #3926).
+        let accessors = self.cx.object_impls.views.literals_taken
+            && (self.program_accessor_throws(false) || self.program_accessor_throws(write));
+        if !self.proxy_errors_count() || !(self.program_has_traps() || accessors) {
             return;
         }
         // A type parameter's value whose field is read (`T extends { name: string }`) may be one
@@ -342,6 +352,10 @@ impl FnCx<'_, '_> {
         let Some(impl_index) = self.cx.any_impl() else {
             return h;
         };
+        // What names a refused write through it, where the target may have a getter alone.
+        if self.program_getter_only() {
+            self.cx.set_refusal(span);
+        }
         // No write is noted here: every write that reaches the target through a proxy starts
         // at a write the program's own code makes (`p.k = v`, `Reflect.set`), noted there.
         self.cx.note_dyn_members(self.body_def);
@@ -351,7 +365,20 @@ impl FnCx<'_, '_> {
             expr: Box::new(h),
             impl_index,
         };
-        self.mk(kind, any, span)
+        let made = self.mk(kind, any, span);
+        // The proxy may have traps: std compiles what runs them (std/lang/proxy/index.velt). A
+        // program with views alone has none, though its views are `Proxy` objects too.
+        let name = vec![self.str_lit("proxy", span)];
+        let note = self.intrinsic(hir::Intrinsic::NoteStdUse, name, self.cx.ty.unit, span);
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Expr(note),
+                span,
+            }],
+            value: Some(Box::new(made)),
+            span,
+        };
+        self.mk(H::Block(block), any, span)
     }
 
     /// A call of the static method `name` of class `d`: `Reflect.*` in the program's own code
@@ -383,13 +410,28 @@ impl FnCx<'_, '_> {
                 "preventExtensions",
             ];
             if changes.contains(&name) {
-                self.note_dynamic_write("", span);
+                // `Reflect.set(o, "k", v)` writes that field, any other one the call may name. (A
+                // delete needs no room for its key in the object: as one of any key.)
+                let key = match args {
+                    [o, k, _] if name == "set" && !matches!(o.kind, ast::ExprKind::Spread(_)) => {
+                        match &k.kind {
+                            ast::ExprKind::Lit(ast::Lit::Str(k)) => k.as_str(),
+                            _ => "",
+                        }
+                    }
+                    _ => "",
+                };
+                let unknown = key.is_empty() && !self.cx.scopes[self.module].is_std;
+                self.note_dynamic_write(key, span);
+                self.cx.object_impls.views.unknown_keys |= unknown;
             }
         }
     }
 
     /// Does the program's own code construct a `Proxy` anywhere (`new Proxy(...)`)? Then a
     /// value of a class or object type may be a typed proxy, whose keys its traps list.
+    /// An object literal with accessors that stands where data is expected counts as one: it is a
+    /// view of its own object (`crate::object_view_demand::Views::literals`).
     pub(crate) fn constructs_proxies(&mut self) -> bool {
         if let Some(b) = self.cx.object_copies.makes_proxies {
             return b;
@@ -409,6 +451,13 @@ impl FnCx<'_, '_> {
 }
 
 impl crate::ctx::Ctx<'_> {
+    /// [`FnCx::program_makes_proxies`] after the bodies are checked: may a frozen object be written,
+    /// or frozen, through a typed proxy or a view of it (`crate::freezable`)?
+    pub(crate) fn sees_through_objects(&mut self) -> bool {
+        self.object_impls.views.expected && self.loads_adt("Proxy")
+            || self.program_constructs_proxies()
+    }
+
     /// [`FnCx::constructs_proxies`] after the bodies are checked.
     pub(crate) fn program_constructs_proxies(&mut self) -> bool {
         if let Some(b) = self.object_copies.makes_proxies {
@@ -417,6 +466,10 @@ impl crate::ctx::Ctx<'_> {
         if !self.loads_adt("Proxy") {
             self.object_copies.makes_proxies = Some(false);
             return false;
+        }
+        if self.object_impls.views.literals_taken {
+            self.object_copies.makes_proxies = Some(true);
+            return true;
         }
         struct Find(bool);
         impl<'a> velt_syntax::visit::Visit<'a> for Find {
@@ -441,7 +494,12 @@ impl FnCx<'_, '_> {
     /// Can a value of type `t` be a typed proxy (a class instance or an object, not a record)
     /// in a program that makes proxies?
     pub(crate) fn may_be_typed_proxy(&mut self, t: hir::TyId) -> bool {
-        let object = match self.cx.ty.kind(t) {
+        self.data_object(t) && self.program_makes_proxies()
+    }
+
+    /// Is `t` a class instance's type or an object type of fields (not a record)?
+    pub(super) fn data_object(&mut self, t: hir::TyId) -> bool {
+        match self.cx.ty.kind(t) {
             hir::TyKind::Adt(d, _) => {
                 let d = *d;
                 self.record_args(t).is_none()
@@ -452,8 +510,7 @@ impl FnCx<'_, '_> {
                     })
             }
             _ => false,
-        };
-        object && self.program_makes_proxies()
+        }
     }
 
     /// `Object.keys(x)` / `for (k in x)` of a class instance or an object `x` that may be a

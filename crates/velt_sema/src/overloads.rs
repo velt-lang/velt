@@ -139,7 +139,8 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
         out.modules.push(SourceModule {
             path: m.path.clone(),
             is_std: m.is_std,
-            is_dependency: m.is_dependency,
+            package: m.package.clone(),
+            worker_class: m.worker_class,
             extra: m.extra,
             file: m.file,
             ast: ast::Module {
@@ -336,6 +337,7 @@ fn methods(
                 decl: signature_fn(sig, k, &name, true, &m.decl.sig),
                 is_static: m.is_static,
                 is_private: m.is_private,
+                is_protected: m.is_protected,
                 is_getter: false,
                 is_setter: false,
                 is_override,
@@ -685,7 +687,8 @@ mod tests {
         SourceModule {
             path: path.into(),
             is_std,
-            is_dependency: false,
+            package: None,
+            worker_class: Default::default(),
             extra: false,
             file: velt_common::FileId(0),
             ast,

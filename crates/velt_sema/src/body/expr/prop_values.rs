@@ -4,21 +4,25 @@
 use velt_syntax::ast;
 
 use crate::body::{FnCx, Want};
-use crate::hir::{self, TyId};
+use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// The value of field `name` of an object literal of its own type. Converted to an `any`
     /// or `unknown` (`dynamic`: `const u: unknown = { a: null }`), a `null` field (TypeScript's
     /// type `null`) is an `any` holding `null`, and so is one in a nested object or array
     /// literal (`{ b: { c: null } }`, `{ a: [null, 1] }`). A conditional, `&&`, `||` or `??`
-    /// with an `any` value is an `any` there too (`{ q: c ? 1 : a.q }`, `any_join`).
+    /// with an `any` value is an `any` there too (`{ q: c ? 1 : a.q }`, `any_join`), and so is an
+    /// array whose elements are written through the property (`written_literals.rs`).
     pub(super) fn anon_prop_value(
         &mut self,
         name: &ast::Ident,
         value: Option<&ast::Expr>,
         dynamic: bool,
     ) -> hir::Expr {
-        let any = match value.is_some_and(|v| dynamic && super::any_hints::dynamic_hinted(v)) {
+        let hinted = value.is_some_and(|v| {
+            dynamic && (super::any_hints::dynamic_hinted(v) || self.holds_written_literal(v))
+        });
+        let any = match hinted {
             true => self.any_ty(),
             false => None,
         };
@@ -46,20 +50,32 @@ impl FnCx<'_, '_> {
             true => self.any_ty(),
             false => any,
         };
-        // `{ t: "b" } as const`.
+        // `{ t: "b" } as const`, and `{ t: [1, "b"] } as const`.
         let any = match (any, value) {
-            (None, Some(v)) if self.in_as_const => self.kept_literal(v),
+            (None, Some(v)) if self.in_as_const => {
+                (self.kept_literal(v)).or_else(|| self.as_const_tuple_ty(v))
+            }
             _ => any,
         };
         // `{ m: a }` (or `{ a }`) of a value of widening literals: a `string` field, unless
         // under `as const`.
         let h = self.prop_value(name, value, any, true);
+        // An array of anything is the field's value as an `any`: a field that holds anything is one
+        // a view of the object can have at `number[]` (`crate::view_refusal`).
+        let h = match any {
+            Some(t) if hinted && self.array_of_any(h.ty) => self.coerce(h, t),
+            _ => h,
+        };
         match (any, value) {
             _ if self.in_as_const => h,
             (None, Some(v)) => self.widened_ref(v, h),
             (None, None) if self.widening_name(name) => self.widen_value(h),
             _ => h,
         }
+    }
+
+    fn array_of_any(&self, t: TyId) -> bool {
+        matches!(*self.cx.ty.kind(t), TyKind::Array(e) if self.is_any(e))
     }
 
     /// The generic function of this module's scope (not a local) `id` names.
@@ -89,6 +105,14 @@ impl FnCx<'_, '_> {
         self.note_answer(name, value, exp);
         // Where a union is expected (`union_context.rs`).
         let exp = exp.or_else(|| value.and_then(|v| self.context_of(v)));
+        // A function no context types, whose callers leave out what has a default.
+        let typed = match value.map(|v| (v, &v.kind)) {
+            Some((v, ast::ExprKind::Arrow { params, .. })) if exp.is_none() => {
+                self.defaults_typed(v, params)
+            }
+            _ => None,
+        };
+        let value = typed.as_ref().or(value);
         if let Some(h) = self.adapted_prop_fn(name, value, exp) {
             return h;
         }
@@ -133,5 +157,23 @@ impl FnCx<'_, '_> {
             self.cx.object_copies.null_literals.push(store);
         }
         h
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// Arrow `e` with its untyped parameters typed by their defaults (`typed_by_defaults`), when
+    /// a caller leaves one out (`body::asked_defaults`).
+    fn defaults_typed(&mut self, e: &ast::Expr, params: &[ast::ArrowParam]) -> Option<ast::Expr> {
+        let typed = velt_syntax::typed_by_defaults(params)?;
+        let given = |p: &ast::ArrowParam| p.default.is_none() && !p.optional && !p.rest;
+        let first = params.iter().rposition(given).map_or(0, |i| i + 1);
+        if !self.cx.defaults_left_out(e.span, params.len(), first) {
+            return None;
+        }
+        let mut e = e.clone();
+        if let ast::ExprKind::Arrow { params, .. } = &mut e.kind {
+            *params = typed;
+        }
+        Some(e)
     }
 }

@@ -391,9 +391,11 @@ impl FnCx<'_, '_> {
                 // So may a frozen object's field (`crate::freezable`) or a property
                 // `Object.defineProperty` made on a function (velt_vir any_fn_props.rs) refuse
                 // it, with Node's `TypeError`, a runtime fault a `catch` here takes, also one
-                // typed by what its `try` throws (`expr::catch_any`).
+                // typed by what its `try` throws (`expr::catch_any`). So may a key with only a
+                // getter.
                 let objects = &self.cx.objects;
-                if !(objects.brands.added.is_empty() && objects.frozen_keys.is_empty()) {
+                let added = !objects.brands.added.is_empty();
+                if self.may_refuse_writes() || added {
                     self.note_frozen_fault();
                 }
                 self.any_call_op(Intrinsic::AnySet, vec![obj, k, v], unit, span)
@@ -403,6 +405,11 @@ impl FnCx<'_, '_> {
                 let (o, n, k) = (ty::Any::of(obj), ty::Str::of(n), ty::Symbol::of(k));
                 match self.uses_proxy() {
                     true => hooks::any_set_sym(o, n, k, ty::Any::of(v)).emit(self, unit, span),
+                    false if self.may_refuse_writes() => {
+                        self.demand_any_sym();
+                        hooks::any_set_sym_fault(o, n, k, ty::Any::of(v))
+                            .emit_fault(self, unit, span)
+                    }
                     false => {
                         self.demand_any_sym();
                         hooks::any_set_sym_plain(o, n, k, ty::Any::of(v)).emit(self, unit, span)
@@ -483,6 +490,12 @@ impl FnCx<'_, '_> {
         } else {
             // A key known only at run time may name any field.
             self.note_dynamic_write("", index.span);
+            if !self.cx.scopes[self.module].is_std {
+                let kind = self.cx.ty.kind(kt);
+                let number = matches!(kind, hir::TyKind::Int(_) | hir::TyKind::Float(_));
+                let element = number && self.is_element_index(index.span);
+                self.cx.object_impls.views.unknown_keys |= !element;
+            }
         }
         if self.cx.dynamic(k.ty) == Some(Dynamic::Any) || kt == str_ {
             let k = if kt == str_ { self.coerce(k, str_) } else { k };

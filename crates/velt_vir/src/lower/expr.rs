@@ -36,6 +36,12 @@ impl FnLower<'_, '_> {
             let owned = matches!(inner.kind, K::Local(_, hir::UseMode::Move));
             return self.downcast_value(v, (inner.ty, e.ty), owned, true);
         }
+        // What the branch moves (`l` of `x ?? d` on an `x` that is no view) is the consumer's: read
+        // as a place, it would be shared, and the moved one never dropped (#6162).
+        if let Some(b) = self.known_branch(e) {
+            self.read_copy = read;
+            return self.consume(b);
+        }
         if let K::Call {
             callee: hir::Callee::Intrinsic(hir::Intrinsic::SharedRead),
             args,
@@ -172,6 +178,9 @@ impl FnLower<'_, '_> {
                 if let Some(v) = self.float_param_ordering(*op, lhs, rhs, e.ty) {
                     return v;
                 }
+                if let Some(v) = self.any_string_test(*op, lhs, rhs) {
+                    return v;
+                }
                 let later = self.later_of(rhs);
                 let l = self.expr_held(lhs, later);
                 let r = self.expr(rhs);
@@ -206,19 +215,16 @@ impl FnLower<'_, '_> {
                 v
             }
             K::Cast(inner) => self.cast_expr(inner, e.ty),
-            // The text of a type parameter's value: the branch this instantiation takes, as
-            // if it were the expression (no join temporary).
-            K::If { cond, then, els } if super::template::is_holds_dynamic(cond) => {
-                let dynamic = self.const_cond(cond) == Some(true);
-                self.expr(if dynamic { then } else { els })
-            }
-            // A view chain's test where no view can be (view_options.rs): its other branch.
-            K::If { els, cond, .. } if self.no_view_test(cond) => self.expr(els),
-            // A test for a rest wrapper where no value is one (closure/rest_unwrap.rs).
-            K::If { els, cond, .. } if self.no_rest_wrappers(cond, e.ty) => self.expr(els),
-            // `typeof` of a field no constructor leaves unset (sema type_tests.rs): its own.
-            K::If { els, cond, .. } if self.never_left_unset(cond) => self.expr(els),
-            K::If { cond, then, els } => self.if_expr(cond, then, els, e.ty),
+            K::If { cond, then, els } => match self.known_branch(e) {
+                // Moved out of its variable: a value of its own, which whoever reads it drops.
+                Some(b) if matches!(b.kind, K::Local(_, UseMode::Move)) && self.tracked(b.ty) => {
+                    let v = self.consume(b);
+                    let ty = self.sub(b.ty);
+                    self.own_value(v, ty)
+                }
+                Some(b) => self.expr(b),
+                None => self.if_expr(cond, then, els, e.ty),
+            },
             K::Block(b) => self.block_expr(b, e.ty),
             _ => self.expr_m2(e),
         }
@@ -251,7 +257,10 @@ impl FnLower<'_, '_> {
             K::ConstArray(c) => self.array_lit(&c.exprs(e.span.file), e.ty),
             K::Tuple(es) => self.tuple(es, e.ty),
             K::Closure(d) => self.closure(*d, e.ty),
-            K::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, e.ty),
+            K::Match { scrutinee, arms } => match self.instance_folded(scrutinee, arms) {
+                Some(is) => Operand::Const(vir::Const::Bool(is), Ty::Bool),
+                None => self.match_expr(scrutinee, arms, e.ty),
+            },
             K::WrapSome(inner) => self.wrap_some(inner, e.ty),
             K::UnwrapSome(inner, mode) => self.unwrap_some(inner, *mode, e.ty),
             K::UnwrapVariant {
@@ -445,14 +454,25 @@ impl FnLower<'_, '_> {
                 Some(self.cx.holds_dynamic(t))
             }
             hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsString),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                Some(self.may_be_string(t))
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
+                args,
+            } => self.promise_folded(args),
+            hir::ExprKind::Match { scrutinee, arms } => self.instance_folded(scrutinee, arms),
+            hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::HoldsDynamicOrClass),
                 args,
             } => {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
             }
-            // Nothing changes a frozen array: its methods are the plain loop, which reads no count
-            // (frozen.rs).
+            // Nothing changes a frozen array: its methods are the plain loop, no count (frozen.rs).
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::MayAlias),
                 args,
@@ -483,27 +503,6 @@ impl FnLower<'_, '_> {
             } if args.is_empty() && targs.is_empty() => self.cx.cpu_check(*d),
             _ => None,
         }
-    }
-
-    /// The test `g(x)` of a condition `g(x) && MayHoldPrimitive(x)` whose `MayHoldPrimitive`
-    /// is `false` in this instantiation (sema `primitive_guard`).
-    pub(super) fn ruled_out_guard<'e>(&mut self, cond: &'e hir::Expr) -> Option<&'e hir::Expr> {
-        let hir::ExprKind::Logical {
-            op: hir::LogicOp::And,
-            lhs,
-            rhs,
-        } = &cond.kind
-        else {
-            return None;
-        };
-        let guard = matches!(
-            rhs.kind,
-            hir::ExprKind::Call {
-                callee: hir::Callee::Intrinsic(hir::Intrinsic::MayHoldPrimitive),
-                ..
-            }
-        );
-        (guard && self.const_cond(rhs) == Some(false)).then_some(&**lhs)
     }
 
     /// Value-producing `if` (ternary): each branch stores its (owned) value into a join temp.
@@ -639,6 +638,12 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(t))
     }
 
+    /// `e`'s value moved into a fresh owned temporary.
+    pub(super) fn own_consumed(&mut self, e: &hir::Expr) -> Operand {
+        let (v, t) = (self.consume(e), self.sub(e.ty));
+        self.own_value(v, t)
+    }
+
     /// Place of a local read in place-expression position (`x = …`, `x.f = …`).
     pub(super) fn local_target(&mut self, id: LocalId) -> Option<Place> {
         self.info[id.0 as usize].vir?;
@@ -661,108 +666,6 @@ impl FnLower<'_, '_> {
         if !matches!(v, Operand::Const(Const::Unit, _)) {
             self.assign(p, Rvalue::Use(v));
         }
-    }
-}
-
-impl FnLower<'_, '_> {
-    /// Is `e` an `Upcast` that copies an object type's fields into a new object of the
-    /// target type (`part_copy`): a fresh owned temporary, not a place rooted in its operand?
-    pub(super) fn part_copy_upcast(&mut self, e: &hir::Expr) -> bool {
-        let hir::ExprKind::Upcast(inner) = &e.kind else {
-            return false;
-        };
-        let (from, to) = (self.sub(inner.ty), self.sub(e.ty));
-        self.part_copy(from, to) || self.callable_copy(from, to)
-    }
-
-    /// Is the `Upcast` of a `from` to a `to` a function with properties seen as one whose call
-    /// can't be made (`callable_retyped`) that is built as a new value? Both types are counted
-    /// boxes once the program has been lowered with the view (it notes both as shared, so the
-    /// next pass boxes them): then the view is the same box, the one object, as sema promises
-    /// (`===` holds, property writes are shared). Until then the value is built from the same
-    /// fields.
-    pub(super) fn callable_copy(&mut self, from: TyId, to: TyId) -> bool {
-        if !self.callable_retyped(from, to) {
-            return false;
-        }
-        // Counted boxes, whatever else the program does with either type: a box is the
-        // object's identity, which `===` compares (an identity fact boxes a type that is only
-        // copied, `note_identity`).
-        self.cx.note_share(from);
-        self.cx.note_share(to);
-        self.cx.note_identity(from);
-        self.cx.note_identity(to);
-        !(self.cx.boxed(from) && self.cx.boxed(to))
-    }
-
-    /// Is the `Upcast` of a `from` to a `to` a function with properties seen as one whose call
-    /// can't be made (sema's `never_call`): two callable object types of one layout, the same
-    /// fields in order, of different defs? Its value is built as a `to` from the same fields.
-    pub(super) fn callable_retyped(&mut self, from: TyId, to: TyId) -> bool {
-        let (hir::TyKind::Adt(a, _), hir::TyKind::Adt(b, _)) =
-            (self.cx.kind(from), self.cx.kind(to))
-        else {
-            return false;
-        };
-        if a == b {
-            return false;
-        }
-        let (hir::Def::Adt(da), hir::Def::Adt(db)) = (self.cx.hir.def(a), self.cx.hir.def(b))
-        else {
-            return false;
-        };
-        let call = |d: &hir::AdtDef| d.fields.first().is_some_and(|f| f.name == "#call");
-        let same_names = call(da)
-            && call(db)
-            && da.fields.len() == db.fields.len()
-            && da
-                .fields
-                .iter()
-                .zip(&db.fields)
-                .all(|(f, g)| f.name == g.name);
-        // Only a view: the target's call takes only `never` (sema's `never_call`).
-        same_names && self.call_takes_only_never(to)
-    }
-
-    /// Does callable object type `t`'s call (its first field, a function type) take only
-    /// `never`?
-    fn call_takes_only_never(&mut self, t: TyId) -> bool {
-        let Some(&f) = self.cx.adt_field_tys(t).first() else {
-            return false;
-        };
-        match self.cx.kind(f).clone() {
-            hir::TyKind::FnPtr { params, .. } => {
-                !params.is_empty()
-                    && params
-                        .iter()
-                        .all(|&p| matches!(self.cx.kind(p), hir::TyKind::Never))
-            }
-            _ => false,
-        }
-    }
-
-    /// Is the `Upcast` of a `from` to a `to` a copy of some of `from`'s fields (both object
-    /// types, `to` with fewer fields; sema accepted it as such, `generic_spread::part_copy`)?
-    /// Two forms of one layout are the same value.
-    pub(super) fn part_copy(&mut self, from: TyId, to: TyId) -> bool {
-        let (hir::TyKind::Adt(a, _), hir::TyKind::Adt(b, _)) =
-            (self.cx.kind(from), self.cx.kind(to))
-        else {
-            return false;
-        };
-        if a == b || self.cx.is_class(from) || self.cx.is_class(to) {
-            return false;
-        }
-        let (hir::Def::Adt(da), hir::Def::Adt(db)) = (self.cx.hir.def(a), self.cx.hir.def(b))
-        else {
-            return false;
-        };
-        if da.fields.len() <= db.fields.len() {
-            return false;
-        }
-        db.fields
-            .iter()
-            .all(|f| da.fields.iter().any(|g| g.name == f.name))
     }
 }
 

@@ -285,10 +285,15 @@ impl FnLower<'_, '_> {
         // Parts of a counted value have other owners: moving bindings inside it take shares of
         // them (a binding of the whole value just takes it over).
         let outer = self.share_binds;
+        let private = self.part_private;
         self.share_binds |=
             !self.frozen_binds && self.cx.counted(ty) && !matches!(pat.kind, PatKind::Binding(..));
+        if matches!(pat.kind, PatKind::Adt { .. } | PatKind::Tuple(_)) {
+            self.part_private = private.saturating_sub(1);
+        }
         self.bind_parts(pat, place, ty, register);
         self.share_binds = outer;
+        self.part_private = private;
     }
 
     fn bind_parts(&mut self, pat: &Pat, place: &Place, ty: TyId, register: bool) {
@@ -307,7 +312,12 @@ impl FnLower<'_, '_> {
                     UseMode::Borrow => self.may_lose_part(*id),
                     _ => false,
                 };
-                if shares && !self.frozen_binds {
+                // Text of a copy only this pattern has: the copy keeps it, and one text is as good
+                // as another (an object would have to be the one it was read from).
+                let kept = self.part_private == 1
+                    && *mode == UseMode::Borrow
+                    && self.cx.is_str_or_null(self.info[id.0 as usize].ty);
+                if shares && !kept && !self.frozen_binds {
                     return self.bind_share(*id, place);
                 }
                 // A tuple taken as plain bits (sema's `Copy`) that is a counted object here: a
@@ -362,14 +372,20 @@ impl FnLower<'_, '_> {
                 let elem = self.elem_ty(ty);
                 let place = &self.content(place, ty);
                 // A destructuring `let` is not tested first: an array shorter than the pattern
-                // panics like indexing its first missing element (`xs[2]`).
-                if let Some(last) = elems.len().checked_sub(1) {
+                // panics like indexing its first missing element (`xs[2]`), or gives an
+                // `undefined` as that does.
+                let undefined = rest.is_none() && self.undefined_past_end(ty);
+                if let Some(last) = elems.len().checked_sub(1).filter(|_| !undefined) {
                     self.elem_place_checked(place, ty, cint(last as i128, Ty::U64), Ty::U64);
                 }
                 // An element may always be replaced or removed.
                 let outer = std::mem::replace(&mut self.part_written, true);
                 for (i, p) in elems.iter().enumerate() {
-                    let ep = self.elem_place(place, cint(i as i128, Ty::U64), elem);
+                    let i = cint(i as i128, Ty::U64);
+                    let ep = match undefined {
+                        true => self.elem_or_undefined(place, ty, i, Ty::U64),
+                        false => self.elem_place(place, i, elem),
+                    };
                     self.bind_pat(p, &ep, elem, register);
                 }
                 self.part_written = outer;

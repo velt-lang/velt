@@ -14,6 +14,7 @@ use super::forwarders::{synth_method, Host, Target};
 use super::impl_sigs::check_method_sig;
 use super::lookup::{lookup_method, Found};
 use super::shapes::self_type;
+use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
 use crate::defs::{Bound, IfaceMethod};
 use crate::hir::{DefId, ImplDef, TyId};
@@ -246,6 +247,10 @@ fn field_getters(
                 setters.push(src);
             }
         } else {
+            if let Some((_, ty)) = have {
+                // `kind = "circle" as const` is a `string` until something needs the literal.
+                cx.ask_literals(want, ty, p.span);
+            }
             let tn = cx.display(want);
             let (cname, iname) = (&p.cname, &p.iname);
             let mut d = Diagnostic::error(
@@ -349,7 +354,7 @@ pub(super) fn accessor_slot(
     want: TyId,
 ) -> DefId {
     let def = f.def();
-    cx.fn_info_mut(def).fixed_modes = true;
+    cx.fix_modes(def);
     match cx.vslot(d, key) {
         Some(slot) => trampoline(cx, d, self_ty, f, (slot, Some(want))),
         None => def,
@@ -387,7 +392,7 @@ fn impl_method(
                 check_method_sig(cx, def, &owner_args, names, &full_args, Some(imp), shorter);
             let later = cx.unless_converts.take();
             this_result_impl(cx, p, m, def, before);
-            cx.fn_info_mut(def).fixed_modes = true;
+            cx.fix_modes(def);
             // A result that converts to the interface's (`super::covariant`).
             let conv = want.and_then(|w| match later.is_some() {
                 true => Some(super::covariant::Conv::Later(w)),
@@ -424,8 +429,13 @@ fn impl_method(
             };
             let (host, names) = ((p.d, imp), (p.iname.as_str(), m.name.as_str()));
             let entry = super::covariant::entry(cx, host, names, entry, conv, pending);
-            if let Some(d) = later {
-                cx.converted_results.push((entry, d));
+            if let Some(unless) = later {
+                cx.converted_results.push(ConvertedResult {
+                    entry,
+                    method: def,
+                    site: cx.written_range(m.span),
+                    unless,
+                });
             }
             Some(entry)
         }

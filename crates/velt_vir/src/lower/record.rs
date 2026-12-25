@@ -34,8 +34,6 @@ pub(super) enum Said {
     Content(DefId, bool),
     /// A function, by its symbol.
     Func(FuncId),
-    /// A source file.
-    File(u32),
     /// An implementation (`Program::impls`).
     Imp(u32),
     /// It has no text that holds in other programs: whoever asks is the program's own.
@@ -211,6 +209,15 @@ fn note_told(at: usize, of: Said) {
     });
 }
 
+/// The function being built names function `f`, which its symbol says: what it does with its
+/// answers, not one of them.
+#[inline(always)]
+pub(super) fn called(f: FuncId) {
+    if on() {
+        note(|a| _ = a.told.insert(("callee", Said::Func(f))));
+    }
+}
+
 /// The function being built names a static that is one per program: `what` of `of`.
 #[inline(always)]
 pub(super) fn named(what: &'static str, of: impl FnOnce() -> Said) {
@@ -318,6 +325,9 @@ impl super::Cx<'_> {
         };
         for (key, id) in &self.lay.vtables {
             role(*id, "table", key.say());
+        }
+        for (t, id) in &self.lay.marks {
+            role(*id, "table mark", t.say());
         }
         for ((i, t, slot), id) in &self.lay.slot_tables {
             role(
@@ -553,7 +563,7 @@ impl super::Cx<'_> {
     }
 
     /// Append the text of `said`; does it hold in every program?
-    fn spell_said(&self, said: &Said, out: &mut String) -> bool {
+    pub(super) fn spell_said(&self, said: &Said, out: &mut String) -> bool {
         use std::fmt::Write as _;
         match said {
             Said::Num(n) => _ = write!(out, "{n}"),
@@ -567,13 +577,6 @@ impl super::Cx<'_> {
             Said::Func(f) => {
                 let f = self.funcs.get(f.0 as usize).and_then(Option::as_ref);
                 out.push_str(f.map_or("?", |f| &f.symbol));
-            }
-            Said::File(f) => {
-                let start = velt_common::Span {
-                    file: velt_common::FileId(*f),
-                    ..velt_common::Span::DUMMY
-                };
-                return self.spell_said(&Said::At(start), out);
             }
             Said::Imp(i) => {
                 let i = self.hir.imp(*i);

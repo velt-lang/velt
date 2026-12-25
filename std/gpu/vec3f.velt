@@ -6,7 +6,9 @@ import type { Mat3f } from "velt/gpu/mat3f";
 import type { Vec2f } from "velt/gpu/vec2f";
 import type { Vec3b } from "velt/gpu/vec3b";
 import type { Vec3i } from "velt/gpu/vec3i";
+import { exp2, inverseSqrt, roundEven } from "velt/gpu/numbers";
 import "velt/lang/math/exp_functions";
+import "velt/lang/math/trig_functions";
 
 /**
  * A vector of three `f32`: a struct like any other on the processor, 12 bytes in an array or
@@ -102,6 +104,16 @@ export struct Vec3f {
     return this - n * (2 * this.dot(n));
   }
 
+  /**
+   * The vector, of length 1, as a surface with the normal `n` bends it, by the quotient `eta` of the
+   * two materials' refraction. The zero vector where it is thrown back.
+   */
+  refract(n: Vec3f, eta: f32): Vec3f {
+    const by = this.dot(n);
+    const k = 1 - eta * eta * (1 - by * by);
+    return k < 0 ? Vec3f.splat(0) : this * eta - n * (eta * by + Math.sqrt(k));
+  }
+
   /** The smaller of each part and `o`'s, or one number, as `Math.min`. */
   min(o: Vec3f): Vec3f;
   min(k: f32): Vec3f;
@@ -121,6 +133,8 @@ export struct Vec3f {
   /** Each part between `low` and `high`; `high` where `low` is above it. */
   clamp(low: Vec3f, high: Vec3f): Vec3f;
   clamp(low: f32, high: f32): Vec3f;
+  clamp(low: f32, high: Vec3f): Vec3f;
+  clamp(low: Vec3f, high: f32): Vec3f;
   clamp(low: Vec3f | f32, high: Vec3f | f32): Vec3f {
     const least = typeof low == "number" ? Vec3f.splat(low) : low;
     const most = typeof high == "number" ? Vec3f.splat(high) : high;
@@ -141,6 +155,18 @@ export struct Vec3f {
   step(edge: Vec3f | f32): Vec3f {
     const e = typeof edge == "number" ? Vec3f.splat(edge) : edge;
     return { x: e.x <= this.x ? 1 : 0, y: e.y <= this.y ? 1 : 0, z: e.z <= this.z ? 1 : 0 };
+  }
+
+  /** The step of each part from 0, up to `low`, to 1, from `high` on, along a smooth curve. */
+  smoothstep(low: Vec3f, high: Vec3f): Vec3f;
+  smoothstep(low: f32, high: f32): Vec3f;
+  smoothstep(low: f32, high: Vec3f): Vec3f;
+  smoothstep(low: Vec3f, high: f32): Vec3f;
+  smoothstep(low: Vec3f | f32, high: Vec3f | f32): Vec3f {
+    const from = typeof low == "number" ? Vec3f.splat(low) : low;
+    const to = typeof high == "number" ? Vec3f.splat(high) : high;
+    const t = ((this - from) / (to - from)).clamp(0, 1);
+    return t * t * (3 - 2 * t);
   }
 
   /** Each part without its sign. */
@@ -172,12 +198,64 @@ export struct Vec3f {
     return { x: Math.exp(this.x), y: Math.exp(this.y), z: Math.exp(this.z) };
   }
 
+  /** `Math.sin` of each part. */
+  sin(): Vec3f {
+    return { x: Math.sin(this.x), y: Math.sin(this.y), z: Math.sin(this.z) };
+  }
+
+  /** `Math.cos` of each part. */
+  cos(): Vec3f {
+    return { x: Math.cos(this.x), y: Math.cos(this.y), z: Math.cos(this.z) };
+  }
+
+  /** The smallest whole number not below each part. */
+  ceil(): Vec3f {
+    return { x: Math.ceil(this.x), y: Math.ceil(this.y), z: Math.ceil(this.z) };
+  }
+
+  /** Each part without what is behind its point. */
+  trunc(): Vec3f {
+    return { x: Math.trunc(this.x), y: Math.trunc(this.y), z: Math.trunc(this.z) };
+  }
+
+  /** The nearest whole number to each part, a half to the even one. */
+  roundEven(): Vec3f {
+    return { x: roundEven(this.x), y: roundEven(this.y), z: roundEven(this.z) };
+  }
+
+  /** 2 to the power of each part. */
+  exp2(): Vec3f {
+    return { x: exp2(this.x), y: exp2(this.y), z: exp2(this.z) };
+  }
+
+  /** `1 / Math.sqrt(x)` of each part, which has to be above 0. */
+  inverseSqrt(): Vec3f {
+    return { x: inverseSqrt(this.x), y: inverseSqrt(this.y), z: inverseSqrt(this.z) };
+  }
+
   /** Each part to the power of that part of `by`, or of one number: `**`. */
   pow(by: Vec3f): Vec3f;
   pow(by: f32): Vec3f;
   pow(by: Vec3f | f32): Vec3f {
     const p = typeof by == "number" ? Vec3f.splat(by) : by;
     return { x: this.x ** p.x, y: this.y ** p.y, z: this.z ** p.z };
+  }
+
+  /**
+   * The part with the number `i`: 0 is `x`. Outside the vector it is the nearest one, the first or
+   * the last, on the graphics card as well; `-1` is no way to the last.
+   */
+  component(i: number): f32 {
+    return i < 1 ? this.x : i < 2 ? this.y : this.z;
+  }
+
+  /** This vector with `value` for the part `component(i)` gives. */
+  withComponent(i: number, value: f32): Vec3f {
+    return {
+      x: i < 1 ? value : this.x,
+      y: i >= 1 && i < 2 ? value : this.y,
+      z: !(i < 2) ? value : this.z,
+    };
   }
 
   /** Which parts are the same as those of `o`, or one number. */
@@ -234,13 +312,14 @@ export struct Vec3f {
   }
 }
 
-/** The vector of `x`, `y` and `z`, of a smaller one and `z`, or of the parts of a `Vec3i`. */
+/** The vector of `x`, `y` and `z`, of one number, of a smaller one and `z`, or of a `Vec3i`'s parts. */
 export function vec3f(x: f32, y: f32, z: f32): Vec3f;
+export function vec3f(all: f32): Vec3f;
 export function vec3f(xy: Vec2f, z: f32): Vec3f;
 export function vec3f(v: Vec3i): Vec3f;
 export function vec3f(a: f32 | Vec2f | Vec3i, b?: f32, c?: f32): Vec3f {
   if (typeof a == "number") {
-    return { x: a, y: b ?? 0, z: c ?? 0 };
+    return { x: a, y: b ?? a, z: c ?? a };
   }
   if (b != null) {
     const xy = a as Vec2f;

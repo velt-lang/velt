@@ -446,23 +446,71 @@ pub(crate) fn await_forwarded(cx: &mut Ctx, def: DefId, ret: TyId, err: TyId, sp
     {
         p.mode = sig.map_or(PassMode::Owned, |s| s.mode);
     }
-    for s in &mut f.body.block.stmts {
-        if let hir::StmtKind::Return(Some(e)) = &mut s.kind {
-            let call = std::mem::replace(
-                e,
-                hir::Expr {
+    await_returned(&mut f.body.block.stmts, v, Some(ret));
+}
+
+/// The returns among `stmts` give what the promise they returned gives, a `v`: the promise is a
+/// `ret`, or of its call's own type (a base class's method called first,
+/// `method_fields::base_call`).
+fn await_returned(stmts: &mut [hir::Stmt], v: TyId, ret: Option<TyId>) {
+    for s in stmts {
+        match &mut s.kind {
+            hir::StmtKind::Return(Some(e)) => {
+                let span = e.span;
+                let null = hir::Expr {
                     kind: H::Lit(hir::Lit::Null),
                     ty: v,
                     span,
-                },
-            );
-            let call = hir::Expr { ty: ret, ..call };
-            *e = hir::Expr {
-                kind: H::Await(Box::new(call)),
-                ty: v,
-                span,
-            };
+                };
+                let call = std::mem::replace(e, null);
+                let ty = ret.unwrap_or(call.ty);
+                *e = hir::Expr {
+                    kind: H::Await(Box::new(hir::Expr { ty, ..call })),
+                    ty: v,
+                    span,
+                };
+            }
+            hir::StmtKind::Expr(hir::Expr {
+                kind: H::If { then, .. },
+                ..
+            }) => {
+                if let H::Block(b) = &mut then.kind {
+                    await_returned(&mut b.stmts, v, None);
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+/// Is `def` a synthesized method that returns the promise a method gives, called by another
+/// entry only (`short_overrides::forwarding`)? What it throws rejects that promise.
+pub(crate) fn forwards_promise(cx: &Ctx, def: DefId) -> bool {
+    let Some(f) = cx.try_fn(def) else {
+        return false;
+    };
+    let entry = !f.is_async && !f.source.is_some() && f.this.is_some();
+    entry
+        && matches!(f.throw_srcs[..], [ThrowSrc::Call(..)])
+        && cx.ty.promise_payload(f.ret).is_some()
+        && forwarded(cx, def).is_some_and(|e| matches!(e.kind, H::Call { .. }))
+}
+
+/// What synthesized method `def` returns the result of: its call, also where it was converted
+/// before.
+fn forwarded<'c>(cx: &'c Ctx, def: DefId) -> Option<&'c hir::Expr> {
+    let Some(Def::Fn(f)) = &cx.defs[def.0 as usize] else {
+        return None;
+    };
+    let hir::StmtKind::Return(Some(e)) = &f.body.block.stmts.last()?.kind else {
+        return None;
+    };
+    match &e.kind {
+        H::Call {
+            callee: Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
+            args,
+        } => args.first(),
+        _ => Some(e),
     }
 }
 
@@ -480,16 +528,25 @@ pub(crate) fn widen_forwarded(cx: &mut Ctx, def: DefId, group: Option<TyId>) {
     let Some(v) = cx.ty.promise_payload(ret) else {
         return;
     };
-    // A synchronous method's promise also rejects with what its own result type holds.
+    // The value of the promise called for may be narrower (`covariant::Conv::Promise`).
+    let called = forwarded(cx, def).and_then(|e| cx.ty.promise_payload(e.ty));
+    // A synchronous method's promise also rejects with what its own result type holds. The
+    // entry's holds that of the method it stands for.
     let never = cx.ty.never;
-    let written = cx.ty.promise_error(ret).filter(|e| *e != never);
+    let given = cx.fn_info(target).ret;
+    let e = cx.ty.promise_error(given);
+    let given = match e.is_some_and(|e| !cx.mentions_params(e)) {
+        true => given,
+        false => ret,
+    };
+    let written = cx.ty.promise_error(given).filter(|e| *e != never);
     let own = cx.fn_throws(target);
     let own = cx.join_errors(own, written);
-    let mut promise = |e: Option<TyId>| {
+    let mut promise = |v: TyId, e: Option<TyId>| {
         let e = cx.canon_error(e.filter(|e| *e != never));
         cx.ty.promise_rejecting(v, e.unwrap_or(never))
     };
-    let (from, to) = (promise(own), promise(group));
+    let (from, to) = (promise(called.unwrap_or(v), own), promise(v, group));
     if from == to {
         return;
     }

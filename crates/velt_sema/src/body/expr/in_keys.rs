@@ -173,6 +173,11 @@ impl FnCx<'_, '_> {
         Vec<crate::body::narrow::Fact>,
     ) {
         use crate::symbols::Presence;
+        if let Some(k) = self.constant_key(lhs) {
+            if let Some(fact) = self.object_key_fact(&k, rhs) {
+                return (vec![fact], vec![]);
+            }
+        }
         let Some(key) = self.in_key_of(lhs) else {
             return (vec![], vec![]);
         };

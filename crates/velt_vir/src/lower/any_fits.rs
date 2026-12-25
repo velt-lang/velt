@@ -26,8 +26,8 @@
 use velt_sema::hir::{LitValue, TyId, TyKind};
 
 use super::any::{
-    SLOT_NUMBER, TAG_ARRAY_BIT, TAG_BOOLEAN, TAG_FUNCTION, TAG_NULL, TAG_NUMBER, TAG_OBJECT,
-    TAG_STRING, TAG_UNDEFINED,
+    SLOT_NUMBER, TAG_ARRAY_BIT, TAG_BOOLEAN, TAG_FUNCTION, TAG_MASK, TAG_NULL, TAG_NUMBER,
+    TAG_OBJECT, TAG_STRING, TAG_UNDEFINED,
 };
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -114,7 +114,7 @@ impl FnLower<'_, '_> {
                 let other = self.new_block();
                 self.branch(own, yes, other);
                 self.switch_to(other);
-                if ask != Fits::Own {
+                if ask != Fits::Own && !self.when_members_fit(vp, t, yes) {
                     self.when_converts(vp, t, yes);
                 }
             }
@@ -142,14 +142,23 @@ impl FnLower<'_, '_> {
         match items {
             Some((e, want)) => {
                 if self.converts_when_read(e) {
+                    // Without the bits of the symbol keys (any_symbol_fields.rs).
                     let word = self.any_tag_word(desc);
+                    let kind = cint((TAG_MASK | TAG_ARRAY_BIT) as i128, Ty::U64);
+                    let word = Rvalue::Binary(BinOp::BitAnd, word, kind);
+                    let word = self.rvalue_temp(Ty::U64, word);
                     let want = cint(want as i128, Ty::U64);
                     let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, want));
                     let look = self.new_block();
                     self.branch(is, look, no);
                     self.switch_to(look);
-                    let ok = self.items_fit(vp, e);
-                    self.branch(ok, yes, no);
+                    if self.first_items > 0 {
+                        self.when_first_fits(vp, e, yes);
+                        self.goto(no);
+                    } else {
+                        let ok = self.items_fit(vp, e);
+                        self.branch(ok, yes, no);
+                    }
                 } else {
                     self.goto(no);
                 }
@@ -178,6 +187,36 @@ impl FnLower<'_, '_> {
     /// says it does?
     fn converts_when_read(&mut self, t: TyId) -> bool {
         self.cx.any_unboxable(t) || self.str_literals(t).is_some()
+    }
+
+    /// Goes to `yes` when type `e` takes the first element of the array the `any` at `vp` holds, or it
+    /// has none there (an empty array, a record); on in the current block when not.
+    fn when_first_fits(&mut self, vp: &Place, e: TyId, yes: BlockId) {
+        if self.first_items == 1 {
+            self.goto(yes);
+            let next = self.new_block();
+            return self.switch_to(next);
+        }
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let at = Place::local(self.temp(avt));
+        let ta = self.addr(at.clone());
+        let key = self.str_lit("0");
+        let key = self.operand_addr(key, Ty::Agg(STR_AGG));
+        let part = |i| Operand::Copy(proj(vp, Proj::Field(i)));
+        self.any_get_str(&part(0), &part(1), key, ta);
+        let (fits, misfit) = (self.new_block(), self.new_block());
+        let desc = Operand::Copy(proj(&at, Proj::Field(1)));
+        self.when_tag(&desc, TAG_UNDEFINED, fits);
+        self.first_items -= 1;
+        self.when_fits(&at, e, Fits::Inner, fits);
+        self.first_items += 1;
+        self.goto(misfit);
+        self.switch_to(fits);
+        self.drop_glue(at.clone(), any);
+        self.goto(yes);
+        self.switch_to(misfit);
+        self.drop_glue(at, any);
     }
 
     /// Does type `e` take each element of the array, or entry of the object, the `any` at `vp`

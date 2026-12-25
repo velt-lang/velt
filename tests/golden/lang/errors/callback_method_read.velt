@@ -1,0 +1,92 @@
+// A function kept in an object literal, of the type of a method that uses `this` which the program
+// reads as a value in one of the ways there are: passed on, held, bound, or destructured.
+class A {
+  x = 1;
+  m1(a: number): string {
+    return "A" + this.x + a;
+  }
+}
+
+class B {
+  x = 1;
+  m2(a: string): string {
+    return "B" + this.x + a;
+  }
+}
+
+class C {
+  x = 1;
+  m3(a: boolean): string {
+    return "C" + this.x + a;
+  }
+}
+
+class F {
+  x = 1;
+  m6(a: string[]): string {
+    return "F" + this.x + a.length;
+  }
+}
+
+class G {
+  x = 1;
+  m7(a: boolean[]): string {
+    return "G" + this.x + a.length;
+  }
+}
+
+interface I {
+  x: number;
+  m5(a: string, b: string): string;
+}
+
+function keep1(f: (a: number) => string) {
+  return { x: 9, run: f };
+}
+
+function keep2(f: (a: string) => string) {
+  return { x: 9, run: f };
+}
+
+function keep3(f: (a: boolean) => string) {
+  return { x: 9, run: f };
+}
+
+function keep5(f: (a: string, b: string) => string) {
+  return { x: 9, run: f };
+}
+
+function keep6(f: (a: string[]) => string) {
+  return { x: 9, run: f };
+}
+
+function keep7(f: (a: boolean[]) => string) {
+  return { x: 9, run: f };
+}
+
+const i: I = {
+  x: 1,
+  m5(a, b) {
+    return "I" + this.x + a + b;
+  },
+};
+const a = new A();
+const b = new B();
+const c = new C();
+const g = new G();
+const f = new F();
+console.log(keep1(a.m1).run(1));
+const held = b.m2;
+console.log(keep2(held).run("s"));
+console.log(keep3(c.m3.bind(c)).run(true));
+
+function param({ m5 }: I) {
+  return keep5(m5).run("p", "q");
+}
+
+console.log(param(i));
+const { m6 } = f;
+console.log(keep6(m6).run([]));
+let m7: (a: boolean[]) => string;
+({ m7 } = g);
+console.log(keep7(m7).run([]));

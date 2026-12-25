@@ -15,7 +15,14 @@
 //!
 //! A literal under an `as const` outside an array (`{ t: "b" as const }`, `{ t: "b" } as const`,
 //! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
-//! to one of a `string`, until a mismatch asks for the `"b"`.
+//! to one of a `string`, until a mismatch asks for the `"b"`, or a test of it (`tag_tests`). So does
+//! a class's field `kind = "b" as const`, which a member missing on a union of such classes asks for
+//! as well.
+//!
+//! So does an array literal of different types `as const` (`["a", { id: 7 }] as const`, #6287): an
+//! array of their union, which may be written through a cast, until errors are left after every
+//! other check but those for tags; then those whose values the errors are about are TypeScript's tuples
+//! ([`Ctx::const_tuple_at`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Diagnostics, Span};
@@ -28,16 +35,24 @@ mod flow;
 #[path = "retries.rs"]
 pub(crate) mod retries;
 
+use super::asked_defaults::LeftOut;
 use super::asked_guards::{self, GuardCalls};
 
 /// What the next check of a program with errors assumes: the array literals that keep their
 /// literal types ([`KeptLiterals::narrowed`]), with none those `super::number_reads` reads
-/// otherwise, and the calls of type guards that narrow (`asked_guards`).
+/// otherwise, the calls of type guards that narrow (`asked_guards`), and the functions whose
+/// defaulted parameters callers may leave out (`asked_defaults`).
 #[derive(Clone, Default)]
 pub(crate) struct Kept {
     literals: Vec<(Span, Vec<LitValue>)>,
     guards: Vec<Span>,
+    /// The mixed array literals `as const` that are tuples, and what is in them.
+    tuples: Vec<Span>,
+    left_out: Vec<Span>,
 }
+
+/// Array literals and literals, each with the literals its type has besides its own.
+type Literals = Vec<(Span, Vec<LitValue>)>;
 
 /// How deep the types of a mismatch are compared.
 const MAX_DEPTH: u32 = 8;
@@ -54,6 +69,12 @@ pub(crate) struct KeptLiterals {
     asked: Vec<Ask>,
     /// The calls of type guards (`asked_guards`).
     pub(crate) guards: GuardCalls,
+    /// The mixed array literals `as const` that are tuples in this round, and what is in them.
+    tuples: Vec<Span>,
+    /// Those the program has.
+    mixed: Vec<Span>,
+    /// The functions whose callers may leave out a parameter (`asked_defaults`).
+    pub(crate) left_out: LeftOut,
 }
 
 /// A mismatch that literal types would solve.
@@ -78,8 +99,8 @@ struct Wanted {
 }
 
 crate::units::codec::structs! {
-    Kept { literals, guards, }
-    KeptLiterals { narrowed, candidates, asked, guards, }
+    Kept { literals, guards, left_out, tuples, }
+    KeptLiterals { narrowed, candidates, asked, guards, left_out, tuples, mixed, }
     Ask { at, literals, inside, }
 }
 
@@ -87,6 +108,20 @@ impl Ctx<'_> {
     /// Does the array literal at `span` keep its elements' literal types in this round?
     pub(crate) fn keeps_literals(&self, span: Span) -> bool {
         self.objects.kept_literals.at(span).is_some()
+    }
+
+    /// Does some literal or array literal keep its literal types in this round?
+    pub(crate) fn keeps_some_literal(&self) -> bool {
+        !self.objects.kept_literals.narrowed.is_empty()
+    }
+
+    /// Is the mixed array literal `as const` at `span` a tuple in this round? Notes that the
+    /// program has it.
+    pub(crate) fn const_tuple_at(&mut self, span: Span) -> bool {
+        let k = &mut self.objects.kept_literals;
+        k.mixed.push(span);
+        let around = |t: &Span| t.file == span.file && t.lo <= span.lo && span.hi <= t.hi;
+        k.tuples.iter().any(around)
     }
 
     /// The literal types the array literal at `span` has besides its elements'.
@@ -133,6 +168,15 @@ impl Ctx<'_> {
         });
     }
 
+    /// Literals `v` that could keep their type are to keep it.
+    pub(crate) fn ask_literal(&mut self, v: LitValue) {
+        self.objects.kept_literals.asked.push(Ask {
+            at: None,
+            literals: vec![v],
+            inside: false,
+        });
+    }
+
     /// Where `want` has literal types and `have`, a type of the same form, their base type: the
     /// literals of each such place, and how deep it is.
     fn literals_wanted(&mut self, want: TyId, have: TyId, depth: u32, out: &mut Wanted) {
@@ -146,6 +190,13 @@ impl Ctx<'_> {
             let base = self.widened(want);
             if base == have || (self.ty.is_numeric(base) && self.ty.is_numeric(have)) {
                 out.places.push((ls, depth));
+            }
+            return;
+        }
+        // A union of values made with different tags: each of them.
+        if let Some(members) = self.union_members(have) {
+            for h in members {
+                self.literals_wanted(want, h, depth, out);
             }
             return;
         }
@@ -199,6 +250,16 @@ impl Ctx<'_> {
 }
 
 impl KeptLiterals {
+    /// May errors ask for literal types, for the narrowing of a guard's call, or for tuples?
+    fn may_ask(&self) -> bool {
+        !self.asked.is_empty() || self.guards.any() || !self.mixed.is_empty()
+    }
+
+    /// Is there a literal or an array literal that could keep its literal types?
+    fn has_candidates(&self) -> bool {
+        !self.candidates.is_empty()
+    }
+
     fn at(&self, span: Span) -> Option<&Vec<LitValue>> {
         self.narrowed
             .iter()
@@ -207,22 +268,35 @@ impl KeptLiterals {
     }
 }
 
-/// What the errors of the check that ended in `cx` ask the next to assume.
-fn asked(cx: &mut Ctx) -> Kept {
-    let k = std::mem::take(&mut cx.objects.kept_literals);
+/// What the errors of the check that ended in `cx` ask the next to assume, and what the last ones do
+/// when errors are left: with the tags tested, then with every tag of those names (`tag_tests`).
+fn asked(cx: &mut Ctx) -> (Kept, [Kept; 2]) {
+    let mut k = std::mem::take(&mut cx.objects.kept_literals);
+    cx.objects.kept_literals.guards.several = std::mem::take(&mut k.guards.several);
     let guards = asked_guards::chosen(cx, &k.guards);
-    let literals = literals(cx, &k).unwrap_or_default();
-    Kept { literals, guards }
+    let left_out = k.left_out.chosen();
+    let [asked, tags, named] = literals(cx, &k).unwrap_or_default().map(|literals| Kept {
+        literals,
+        guards: guards.clone(),
+        left_out: left_out.clone(),
+        tuples: vec![],
+    });
+    (asked, [tags, named])
 }
 
 /// The array literals the next check keeps the literal types of (module docs): those the values
-/// of the mismatches come from, whose literals are among the ones expected.
-fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<Vec<(Span, Vec<LitValue>)>> {
-    if k.asked.is_empty() || k.candidates.is_empty() {
+/// of the mismatches come from, whose literals are among the ones expected; those and the tags
+/// tested; those and every tag of their names.
+fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<[Literals; 3]> {
+    let tags = match cx.tag_tests.may_cause(cx.diags.iter()) {
+        true => cx.tag_tests.found(),
+        false => &[],
+    };
+    if (k.asked.is_empty() && tags.is_empty()) || k.candidates.is_empty() {
         return None;
     }
     let mut flow = flow::Flow::of(cx, k.candidates.iter().map(|(s, _)| *s));
-    let mut out: Vec<(Span, Vec<LitValue>)> = vec![];
+    let mut out: Literals = vec![];
     // Where each is in `out`.
     let mut kept: FxHashMap<Span, usize> = FxHashMap::default();
     for ask in &k.asked {
@@ -256,7 +330,30 @@ fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<Vec<(Span, Vec<LitValue>)>> {
             }
         }
     }
-    (!out.is_empty()).then_some(out)
+    if tags.is_empty() {
+        return Some([out.clone(), out.clone(), out]);
+    }
+    let mut tested = out.clone();
+    let mut named = out.clone();
+    let known: FxHashSet<Span> = out.iter().map(|(s, _)| *s).collect();
+    let (mut in_tested, mut in_named) = (known.clone(), known);
+    for (at, name) in tags {
+        let from: FxHashSet<usize> = flow.arrays(*at).into_iter().map(|(i, _)| i).collect();
+        let members: Vec<usize> = (0..k.candidates.len())
+            .filter(|&i| flow.is_member(k.candidates[i].0, name))
+            .collect();
+        let near = members.iter().any(|i| from.contains(i));
+        for i in members {
+            let s = k.candidates[i].0;
+            if (!near || from.contains(&i)) && in_tested.insert(s) {
+                tested.push((s, vec![]));
+            }
+            if in_named.insert(s) {
+                named.push((s, vec![]));
+            }
+        }
+    }
+    Some([out, tested, named])
 }
 
 /// Of a program that has errors both without kept literal types (`before`) and `with` them: is
@@ -287,6 +384,8 @@ pub(crate) fn assume(cx: &mut Ctx, kept: &Kept) {
     cx.objects.kept_literals = KeptLiterals {
         narrowed: kept.literals.clone(),
         guards: GuardCalls::assuming(kept.guards.clone()),
+        tuples: kept.tuples.clone(),
+        left_out: LeftOut::assuming(kept.left_out.clone()),
         ..KeptLiterals::default()
     };
 }

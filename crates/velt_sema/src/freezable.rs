@@ -29,7 +29,7 @@
 //! (`object_views::check_frozen`): `Object.freeze` sets the mark through the interface value
 //! (velt_vir `frozen_mark.rs`).
 //!
-//! In a program that makes proxies, `Object.freeze` of a typed proxy or a view marks the object
+//! In a program that makes proxies or views, `Object.freeze` of a typed proxy or a view marks the object
 //! behind it, of whatever type ([`frozen_peers`], #4730): the types it may be of keep the mark
 //! too, and those it is seen as test it. They are keyed apart ([`PEER`]): a write of one that
 //! can't be tested goes on untested, as in a program that doesn't freeze them.
@@ -38,7 +38,7 @@ use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
-use crate::object_copies::Seen;
+use crate::object_copies::{holds_by, Seen};
 
 /// Starts the key (`Assumed::frozen`) of a type that keeps the mark only for the proxies and
 /// views of it, or it is one of (module docs).
@@ -84,10 +84,18 @@ impl Ctx<'_> {
     /// it, and the one that names what refused a write through a proxy.
     pub(crate) fn frozen_through_proxy(&mut self, span: velt_common::Span) {
         use velt_common::std_hooks::{hook_index, HOOKS};
-        if self.program_constructs_proxies() {
+        self.write_refusals = true;
+        if self.sees_through_objects() {
             self.hook_fn(&HOOKS[hook_index::proxy_innermost], span);
-            self.hook_fn(&HOOKS[hook_index::proxy_set_refused], span);
+            self.set_refusal(span);
         }
+    }
+
+    /// Demands the hook that gives the message of a refused write through a proxy.
+    pub(crate) fn set_refusal(&mut self, span: velt_common::Span) {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        self.hook_fn(&HOOKS[hook_index::proxy_set_refused], span);
+        self.hook_fn(&HOOKS[hook_index::proxy_write_innermost], span);
     }
 
     /// Does the freezable type `t` keep the mark only for proxies and views (module docs)?
@@ -156,9 +164,16 @@ pub(crate) fn frozen_peers(
     let mut out: Vec<TyId> = vec![];
     let of = |how: fn(Seen) -> bool| seen.iter().filter(move |s| how(s.2)).map(|s| s.0);
     let mut types: Vec<TyId> = of(|h| matches!(h, Seen::Dynamic(_))).collect();
+    let mut views: Vec<TyId> = of(|h| h == Seen::FromDynamic).collect();
+    views.extend(&cx.object_impls.views.targets);
+    if cx.object_impls.views.expected {
+        // An object within a viewed one is seen as a view of it too (`w.part.x = 1`).
+        views.extend(&cx.object_impls.views.elements);
+        types = held(cx, types);
+        views = held(cx, views);
+    }
     let objects = types.len();
-    types.extend(of(|h| h == Seen::FromDynamic));
-    types.extend(&cx.object_impls.views.targets);
+    types.extend(views);
     let mut asked = FxHashSet::default();
     for (i, x) in types.into_iter().enumerate() {
         if i == objects {
@@ -176,6 +191,19 @@ pub(crate) fn frozen_peers(
         {
             out.push(x);
         }
+    }
+    out
+}
+
+/// `types`, and the types of what their values hold, each once.
+fn held(cx: &mut Ctx, types: Vec<TyId>) -> Vec<TyId> {
+    let (mut out, mut looked) = (vec![], FxHashSet::default());
+    for t in types {
+        let mut note = |_: &mut Ctx, x: TyId| {
+            out.push(x);
+            false
+        };
+        holds_by(cx, t, &mut note, &mut looked);
     }
     out
 }

@@ -1,7 +1,7 @@
 //! The rows of the hook table for ES2025's iterator helpers and for loops and spreads through
 //! `any` (#2197): std/lang/map/iterator_helpers.velt (`iterator_helpers_throwing.velt`,
 //! `iterator_slices.velt`), whose functions sema calls for `it.map(f)` & co. on a `Map`'s or a
-//! `Set`'s iterator or an `IteratorHelper` (`velt_sema` `iter_helpers.rs`), and
+//! `Set`'s iterator, a generator or an `IteratorHelper` (`velt_sema` `iter_helpers.rs`), and
 //! std/lang/hooks/any_walk.velt, any_values.velt and any_generators.velt, which a `for...of`, a
 //! spread and an array pattern of an `any` call (`velt_sema` `for_any.rs`, `any_take.rs`). A
 //! program loads their modules only where its code makes such a call (`Ctx::demand_std`). Sema
@@ -69,6 +69,8 @@ macro_rules! with_iter_hooks {
             join_open => lang_map_iterator_slices, "joinOpen", sig(<A>(move MapIterator(A)) -> IteratorHelper(A, never));
             /// A set's iterator as a helper, as `join_open` makes a map's.
             join_open_set => lang_map_iterator_slices, "joinOpenSet", sig(<A>(move SetIterator(A)) -> IteratorHelper(A, never));
+            /// A generator as the helper the helpers read (closing the helper closes it).
+            open_generator => lang_map_iterator_slices, "openGenerator", sig(<A, B, C>(move Generator(A, B, C)) -> IteratorHelper(A, B));
             /// A helper that throws as a join's arm.
             join_iter => lang_map_iterator_slices, "joinIter", sig(<A, B>(move IteratorHelper(A, B)) -> IteratorHelper(A, B));
             /// An array as a join's arm.
@@ -85,13 +87,20 @@ macro_rules! with_iter_hooks {
             any_gen_values => lang_hooks_any_generators, "anyGenValues", sig((move any, bool) -> any);
             /// `const [a, b] = v` of an `any` `v`: the reads of the pattern's elements, one at a
             /// time from a generator (closed after the last), by index from anything else.
-            any_take => lang_hooks_any_generators, "anyTake", sig((move any) -> AnyTake);
+            any_take => lang_hooks_any_generators, "anyTake", sig((move any, usize, bool) -> AnyTake throws TypeError);
+            /// `const [a, b] = v` of an `any` `v` that holds no generator: what the pattern's
+            /// (here 2) elements are read from by index.
+            any_elements => lang_hooks_any_elements, "anyElements", sig((move any, usize, bool) -> any throws TypeError);
             // any_generator_view.velt: a generator held as `any` where one that may throw anything
             // is expected (`velt_sema` `body/expr/dynamic_generator.rs`).
             /// What a function held as `any` returns as a `Generator<T, E>`, `E` being `any`.
             any_generator => lang_hooks_any_generator_view, "anyGenerator", sig(<A, B>(move any) -> Generator(A, B, never) throws B);
             /// The same as an `AsyncGenerator<T, E>`.
             any_async_generator => lang_hooks_any_generator_view, "anyAsyncGenerator", sig(async <A, B>(move any) -> AsyncGenerator(A, B) throws B);
+            /// The same as a `Generator<T>` that throws nothing (any_generator_plain.velt).
+            any_generator_plain => lang_hooks_any_generator_plain, "anyGeneratorPlain", sig(<A>(move any) -> Generator(A, never, never));
+            /// As an `AsyncGenerator<T>` that throws nothing.
+            any_async_generator_plain => lang_hooks_any_generator_plain, "anyAsyncGeneratorPlain", sig(async <A>(move any) -> AsyncGenerator(A, never));
         }
     };
 }

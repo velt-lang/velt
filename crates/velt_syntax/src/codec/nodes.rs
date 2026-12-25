@@ -60,7 +60,7 @@ structs! {
     Item { kind, exported, span }
     Import { names, from, from_span, namespace, all, default_import, type_only }
     ImportName { name, alias, type_only }
-    GenericParam { name, bounds, default }
+    GenericParam { name, constant, bounds, default }
     Param { name, pattern, ty, default, decorators, optional, rest, span }
     FnSig {
         name, generics, params, ret, throws, is_async, is_unsafe, is_decorator,
@@ -87,8 +87,8 @@ structs! {
     Namespace { name, items, declare }
     Augment { module, items }
     // decls
-    Field { name, ty, default, readonly, optional, is_private, is_static, decorators, declared_only, span }
-    Method { decl, is_static, is_private, is_getter, is_setter, is_override, is_abstract, is_property }
+    Field { name, ty, default, readonly, optional, is_private, is_protected, is_static, decorators, declared_only, span }
+    Method { decl, is_static, is_private, is_protected, is_getter, is_setter, is_override, is_abstract, is_property }
     TypeDecl {
         name, generics, extends, implements, fields, constructor, ctor_visibility, methods,
         is_abstract, c_type, c_struct, decorators,

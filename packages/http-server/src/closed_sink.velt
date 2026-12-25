@@ -1,0 +1,23 @@
+// http-server (internal): `ClosedSink`, what a streamed body is written to once it is over.
+
+import { clientGone } from "velt/net/http";
+import { BodySink } from "./http_stream";
+
+/// Refuses every piece: the client left (`gone`), or the handler returned.
+export class ClosedSink implements BodySink {
+  private gone: bool;
+
+  constructor(gone: bool) {
+    this.gone = gone;
+  }
+
+  here(no: i64): BodySink {
+    return this;
+  }
+
+  async piece(data: string | u8[] | Uint8Array): Promise<void> {
+    throw this.gone ? clientGone() : new Error("the streamed response has ended");
+  }
+
+  async finishStream(): Promise<void> {}
+}

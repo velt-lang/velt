@@ -29,12 +29,16 @@
 //! run on another type's layout). A program without typed proxies has no views: there `P` holds
 //! only its own layout, and the conversion stays checked by type.
 
+use velt_common::Span;
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::any::{TAG_FUNCTION, TAG_NULL, TAG_OBJECT};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
+
+/// The class of `Cx::nothing_carrier`.
+const NOTHING_CARRIER: &str = concat!(velt_common::std_module!(lang_proxy), "/array::ArrayMethod");
 
 /// The qualified name of the prelude function that makes a view.
 const PROXY_VIEW: &str = concat!(
@@ -55,7 +59,7 @@ impl super::Cx<'_> {
 
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
-    pub(super) fn view_site(&self, span: velt_common::Span) -> bool {
+    pub(super) fn view_site(&self, span: Span) -> bool {
         let views = &self.hir.object_views();
         !views.pairs.is_empty()
             && (views.casts.contains(&span)
@@ -148,6 +152,26 @@ impl FnLower<'_, '_> {
         self.switch_to(no);
     }
 
+    /// `any_unbox` of the value written at `span`, as `Program::object_views` says it converts.
+    pub(super) fn any_unbox_at(&mut self, p: &Place, from: TyId, ty: TyId, span: Span) -> Operand {
+        self.string_site = self.cx.hir.object_views().strings.contains(&span);
+        let v = match self.cx.view_site(span) {
+            true => self.any_unbox_view(p, from, ty),
+            false => self.any_unbox(p, from, ty),
+        };
+        self.string_site = false;
+        v
+    }
+
+    /// A dynamic value of type `from` is made a view of: the view and the program's own variable
+    /// are one object, which is counted, not copied into the value (boxing/mod.rs
+    /// `identity_dyns`).
+    pub(super) fn note_viewed(&mut self, from: TyId) {
+        let any = self.cx.any_ty();
+        self.cx.note_identity(from);
+        self.cx.note_identity(any);
+    }
+
     /// `any_unbox` at a conversion of `Program::object_views`, and of a field read through a view
     /// (whose object's field may be an object of another layout too): an object of a type with
     /// a pair of `ty` (or its payload) becomes a view of it, unless a member of it is no value of
@@ -157,27 +181,19 @@ impl FnLower<'_, '_> {
             TyKind::Option(inner, _) => inner,
             _ => ty,
         };
+        if self.cx.is_union(core) {
+            return self.any_unbox_union_view(p, from, ty, core);
+        }
         let sources = self.view_sources(core);
         if sources.is_empty() {
             return self.any_unbox(p, from, ty);
         }
+        self.note_viewed(from);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let val = Place::local(self.temp(Ty::Ptr));
         let (made, done) = (self.new_block(), self.new_block());
-        self.for_view_sources(p, &sources, |lw| {
-            match lw.literal_members_fit(p, &sources, core) {
-                None => lw.any_view(p, core, &val, made),
-                Some(fits) => {
-                    let (view, not) = (lw.new_block(), lw.new_block());
-                    lw.branch(fits, view, not);
-                    lw.switch_to(view);
-                    lw.any_view(p, core, &val, made);
-                    lw.goto(not);
-                    lw.switch_to(not);
-                }
-            }
-        });
+        self.any_view_of_sources(p, core, &val, made);
         let v = self.any_unbox(p, from, ty);
         if !self.dead() {
             self.assign(out.clone(), Rvalue::Use(v));
@@ -199,6 +215,59 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
+    /// An object the `any` at `p` (owned) holds, of a type with a pair of `core`, as a view of it
+    /// into `val`, and on to `made`, unless a member of it is no value of `core`'s literal type for
+    /// it; anything else goes on in the current block.
+    pub(super) fn any_view_of_sources(
+        &mut self,
+        p: &Place,
+        core: TyId,
+        val: &Place,
+        made: vir::BlockId,
+    ) {
+        let sources = self.view_sources(core);
+        self.for_view_sources(p, &sources, |lw| {
+            match lw.literal_members_fit(p, &sources, core) {
+                None => lw.any_view(p, core, val, made),
+                Some(fits) => {
+                    let (view, not) = (lw.new_block(), lw.new_block());
+                    lw.branch(fits, view, not);
+                    lw.switch_to(view);
+                    lw.any_view(p, core, val, made);
+                    lw.goto(not);
+                    lw.switch_to(not);
+                }
+            }
+        });
+    }
+
+    /// [`Self::any_unbox_view`] at the union `core` (`ty`, or its payload): the view as the member
+    /// it is one of (any_unbox_slow/union_literal_fields.rs).
+    fn any_unbox_union_view(&mut self, p: &Place, from: TyId, ty: TyId, core: TyId) -> Operand {
+        let (vt, ct) = (self.cx.ty(ty), self.cx.ty(core));
+        let (out, val) = (Place::local(self.temp(vt)), Place::local(self.temp(ct)));
+        let (made, done) = (self.new_block(), self.new_block());
+        self.union_member_views(p, core, &val, made);
+        let v = self.any_unbox(p, from, ty);
+        if !self.dead() {
+            self.assign(out.clone(), Rvalue::Use(v));
+            self.goto(done);
+        }
+        self.switch_to(made);
+        let v = match vt {
+            _ if ty == core => Rvalue::Use(Operand::Copy(val)),
+            Ty::Agg(a) => {
+                let some = Operand::Const(Const::Bool(true), Ty::Bool);
+                Rvalue::Aggregate(a, vec![some, Operand::Copy(val)])
+            }
+            t => super::ice(format_args!("a view of type {t:?}")),
+        };
+        self.assign(out.clone(), v);
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+
     /// In any other `AnyTo` to `ty`, which would copy the object the `any` at `p` (owned) holds:
     /// one that a live view at `ty` may stand for is that view, into `out` and on to `done`
     /// (a view the program holds, converted to `any`, is its object there: converted back
@@ -210,7 +279,7 @@ impl FnLower<'_, '_> {
 
     /// The object types whose objects may be a view at `ty` (`Program::object_views`); none
     /// where every conversion makes views.
-    fn view_sources(&mut self, ty: TyId) -> Vec<TyId> {
+    pub(super) fn view_sources(&mut self, ty: TyId) -> Vec<TyId> {
         if self.cx.boxing.proxies_anywhere.get() || !self.cx.proxiable(ty) {
             return vec![];
         }
@@ -394,12 +463,16 @@ impl FnLower<'_, '_> {
     /// The hash of the object at `p` (of type `ty`), given `h`, its identity's: a view of a
     /// nothing hashes as every other view of one, as `same_nothing` compares them.
     pub(super) fn nothing_hash(&mut self, p: &Place, ty: TyId, h: Operand) -> Operand {
-        if !self.holds_view(ty) {
+        let v = match self.cx.is_fn_or_dyn(ty) && !self.parts_hold_view(ty) {
+            true => None,
+            false => self.view_ptr(p, ty),
+        };
+        let Some(v) = v else {
             return h;
-        }
+        };
         let out = Place::local(self.temp(Ty::U64));
         self.assign(out.clone(), Rvalue::Use(h));
-        let nil = self.view_nothing(Operand::Copy(p.clone()), true);
+        let nil = self.view_nothing(v, true);
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(nil, yes, join);
         self.switch_to(yes);
@@ -410,16 +483,25 @@ impl FnLower<'_, '_> {
     }
 
     /// Does the option at `p` (of type `ty`) hold a value, as a pattern and `=== null` see it.
-    /// An option never holds a view of a nothing (view_options.rs): it is the option's own test.
+    /// An option never holds a view of a nothing (view_options.rs): it is the option's own test,
+    /// but for a `void` in one with `undefined` (`T | undefined` at `T = void`), which is it.
     pub(super) fn option_present(&mut self, p: &Place, ty: TyId) -> Operand {
-        self.option_is_some(p, ty)
+        let some = self.option_is_some(p, ty);
+        match self.void_in(p, ty) {
+            Some(void) => {
+                let not = self.rvalue_temp(Ty::Bool, Rvalue::Unary(vir::UnOp::Not, void));
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, some, not))
+            }
+            None => some,
+        }
     }
 
     /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (owned) that holds none
     /// of its members, as glue converts it (the prelude's `x as T` at a union `T`, such as an
-    /// array view's element): an object of another type is a view of it as the union's first
-    /// proxiable object member, into `out`, and on to `done` (what sema's own conversion of a
-    /// union does member by member); anything else (an array too) goes on in the current block.
+    /// array view's element): an object of another type is a view of it as the first
+    /// proxiable object member it fits (any_union_object.rs), into `out`, and on to `done` (what
+    /// sema's own conversion of a union does member by member); anything else (an array too) goes
+    /// on in the current block.
     pub(super) fn union_object_view(
         &mut self,
         p: &Place,
@@ -429,43 +511,45 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
+        let mut members = vec![];
         for v in 0..n {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };
             let object = matches!(self.cx.kind(pt), TyKind::Adt(..)) && !self.cx.is_class(pt);
-            if !object || !self.cx.proxiable(pt) {
-                continue;
+            if object && self.cx.proxiable(pt) {
+                members.push((v, pt));
             }
-            // An array (or tuple) is never an object's view: it stays an array (a view of it
-            // as an array member is `union_array_view`).
-            let id = self.vtable_class_id(desc);
-            let want = cint(super::any_set_site::ARRAY_ID as i128, Ty::U64);
-            let array = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
-            let (object, other) = (self.new_block(), self.new_block());
-            self.branch(array, other, object);
-            self.switch_to(object);
-            let vt = self.cx.ty(pt);
-            let val = Place::local(self.temp(vt));
-            let made = self.new_block();
-            self.any_view(p, pt, &val, made);
-            self.goto(other);
-            self.switch_to(made);
-            let view = self.cx.view(ty, v);
-            let vp = proj(out, Proj::Cast(view));
-            self.assign(
-                proj(&vp, Proj::Field(0)),
-                Rvalue::Use(cint(v as i128, Ty::U32)),
-            );
-            self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
-            self.goto(done);
-            self.switch_to(other);
+        }
+        if members.is_empty() {
             return;
         }
+        // An array (or tuple) is never an object's view: it stays an array (a view of it
+        // as an array member is `union_array_view`).
+        let id = self.vtable_class_id(desc);
+        let want = cint(super::any_set_site::ARRAY_ID as i128, Ty::U64);
+        let array = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+        let (object, other) = (self.new_block(), self.new_block());
+        self.branch(array, other, object);
+        self.switch_to(object);
+        self.union_object_member(p, ty, &members, |lw, v, pt| {
+            let vt = lw.cx.ty(pt);
+            let val = Place::local(lw.temp(vt));
+            let made = lw.new_block();
+            lw.any_view(p, pt, &val, made);
+            let next = lw.new_block();
+            lw.goto(next);
+            lw.switch_to(made);
+            lw.union_member_into(ty, v, val, out);
+            lw.goto(done);
+            lw.switch_to(next);
+        });
+        self.goto(other);
+        self.switch_to(other);
     }
 
     /// The `Proxy` class and its type.
-    fn proxy_def(&mut self) -> (DefId, TyId) {
+    pub(super) fn proxy_def(&mut self) -> (DefId, TyId) {
         let pty = self.cx.proxy_class_ty();
         match self.cx.kind(pty) {
             TyKind::Adt(d, _) => (d, pty),
@@ -520,8 +604,43 @@ impl FnLower<'_, '_> {
         self.switch_to(join);
     }
 
+    /// May a value of the object type `t` be a view of an object of another type?
+    pub(super) fn object_viewed(&mut self, t: TyId) -> bool {
+        self.cx.proxiable(t)
+            && !self.cx.is_class(t)
+            && self.cx.view_fn().is_some()
+            && (self.cx.boxing.proxies_anywhere.get() || !self.view_sources(t).is_empty())
+    }
+
+    /// Where the value at `p`, of a type [`Self::object_viewed`] says so of, is a view: it keeps
+    /// its numbers from here on (any_kept.rs).
+    pub(super) fn keep_object_view(&mut self, p: &Place) {
+        let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p.clone())));
+        self.proxy_split(
+            &v,
+            |lw, u| {
+                let (pd, pty) = lw.proxy_def();
+                let view = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#view"));
+                let done = lw.new_block();
+                lw.when(Operand::Copy(view), done);
+                let kept = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#kept"));
+                lw.assign(kept, Rvalue::Use(Self::ctrue()));
+                lw.goto(done);
+                lw.switch_to(done);
+            },
+            |_| {},
+        );
+    }
+
+    /// Whether the `Proxy` at `u` (untagged) is a view that keeps its numbers.
+    pub(super) fn object_view_kept(&mut self, u: &Operand) -> Operand {
+        let (pd, pty) = self.proxy_def();
+        let i = self.proxy_field_index(pd, "#kept");
+        Operand::Copy(self.proxy_hot_place(u, pty, i))
+    }
+
     /// The index of the `Proxy` class's field `name`.
-    fn proxy_field_index(&self, pd: DefId, name: &str) -> u32 {
+    pub(super) fn proxy_field_index(&self, pd: DefId, name: &str) -> u32 {
         let fields = &self.cx.adt_def(pd).fields;
         match fields.iter().position(|f| f.name == name) {
             Some(i) => i as u32,
@@ -553,7 +672,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `Proxy[PROXY_IS_VIEW]()` of the (untagged, borrowed) `Proxy` object at `obj`.
-    fn proxy_is_view(&mut self, pd: DefId, obj: &Place) -> Operand {
+    pub(super) fn proxy_is_view(&mut self, pd: DefId, obj: &Place) -> Operand {
         let m = self.class_method(pd, velt_common::std_key!(proxy_is_view));
         let f = self.cx.func_for_direct(m, vec![], self.mode);
         let b = self.temp(Ty::Bool);
@@ -563,7 +682,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `Proxy[PROXY_TARGET]()` of the (untagged, borrowed) `Proxy` object at `obj`: an owned `any`.
-    fn proxy_view_target(&mut self, pd: DefId, obj: &Place) -> Place {
+    pub(super) fn proxy_view_target(&mut self, pd: DefId, obj: &Place) -> Place {
         let m = self.class_method(pd, velt_common::std_key!(proxy_target));
         let f = self.cx.func_for_direct(m, vec![], self.mode);
         let any = self.cx.any_ty();
@@ -621,6 +740,20 @@ impl FnLower<'_, '_> {
 }
 
 impl super::Cx<'_> {
+    /// The class of the `Proxy` module whose glue a view of a nothing behind an interface has
+    /// (view_options.rs `nothing_table_type`): any class would do, as the glue of one that may be
+    /// a proxy drops, shares and prints the view itself. No program names this one.
+    pub(super) fn nothing_carrier(&mut self) -> Option<TyId> {
+        if let Some(t) = self.nothing_carrier {
+            return t;
+        }
+        let is = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.name == NOTHING_CARRIER);
+        let found = self.hir.all_defs().iter().position(is);
+        let t = found.map(|i| self.intern(TyKind::Adt(DefId(i as u32), vec![])));
+        self.nothing_carrier = Some(t);
+        t
+    }
+
     /// The prelude's `Proxy[PROXY_VIEW]`, in a program that has loaded `Proxy`.
     pub(super) fn view_fn(&mut self) -> Option<DefId> {
         crate::lower::record::answer("view_fn", (), || self.find_view_fn())

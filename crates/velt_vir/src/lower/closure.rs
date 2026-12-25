@@ -27,8 +27,9 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 /// entries (module docs).
 pub(super) const ENV_HEADER: u32 = 3;
 
-mod fn_wrappers;
+pub(super) mod fn_wrappers;
 mod kept_copy;
+mod lent_adapter;
 mod rest_unwrap;
 
 impl super::Cx<'_> {
@@ -49,7 +50,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn borrowed_arg(&mut self, a: &hir::Expr) -> Operand {
         match a.kind {
             hir::ExprKind::Closure(def) => self.closure_value(def, a.ty, true),
-            _ => self.expr(a),
+            _ => match self.lent_adapter(a) {
+                Some(v) => v,
+                None => self.expr(a),
+            },
         }
     }
 
@@ -83,17 +87,33 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `Intrinsic::FieldUnset` of field place `f`: its slot's first word is 0 (the field holds
     /// no value yet). The place is formed, never read as a value: an unset class pointer must
     /// not be counted. Only a value of a slot type (`unset_slot_ty`) never has 0 there once set; a
-    /// field of any other type here (a type parameter's other instances) is never unset: it
-    /// reads its zero (sema `ctor_logical`).
+    /// field of any other type here (also a type parameter's other instances) is unset until the
+    /// flag beside it is set (velt_sema `set_flags`); one without a flag never is: it reads its
+    /// zero (sema `ctor_logical`).
     pub(super) fn field_unset(&mut self, f: &hir::Expr) -> Operand {
         let t = self.sub(f.ty);
         if !self.unset_slot_ty(t) {
-            return Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+            return match self.field_set(f) {
+                Some(set) => self.rvalue_temp(Ty::Bool, Rvalue::Unary(crate::vir::UnOp::Not, set)),
+                None => Operand::Const(crate::vir::Const::Bool(false), Ty::Bool),
+            };
         }
         // The test itself isn't a read the slot test guards (unset_reads.rs).
         self.unset_exempt = Some(f.span);
         let p = self.place_expr(f);
         self.slot_empty(p, t)
+    }
+
+    /// The value of the flag beside the field `f` reads (`Cx::set_slot`), if it has one.
+    fn field_set(&mut self, f: &hir::Expr) -> Option<Operand> {
+        let hir::ExprKind::Field { base, index, .. } = &f.kind else {
+            return None;
+        };
+        let bty = self.sub(base.ty);
+        self.cx.set_slot(bty, *index)?;
+        self.unset_exempt = Some(f.span);
+        let p = self.place_expr(f);
+        self.written_place(f, &p).map(Operand::Copy)
     }
 
     /// `Intrinsic::FieldLeftUnset` of field read `f`: as [`Self::field_unset`] where the field is
@@ -278,7 +298,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // A closure holding shared cells owns references too: a frame env of one would have a
         // drop entry, and sharing an env with a drop entry retains it as a heap env, so a kept
         // copy would point into this frame.
-        let owns = f.captures.iter().any(|c| c.mode == PassMode::Owned)
+        // An adapter's function stays this frame's (closure/lent_adapter.rs).
+        let lent = self.lent_capture.is_some();
+        let owns = !lent && f.captures.iter().any(|c| c.mode == PassMode::Owned)
             || !self.cell_captures(def).is_empty()
             || !self.weak_env_captures(def).is_empty();
         let heap = !in_frame && (owns || !borrowed) && self.cx.closure_env_is_heap(def);
@@ -297,10 +319,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 false => cint(0, Ty::Ptr),
             };
             // One that owns captures drops them with the closure value, and stays in place.
-            let owned = self
-                .frame_captures(def)
-                .iter()
-                .any(|c| c.1 == PassMode::Owned)
+            let captures = self.frame_captures(def);
+            let owned = !lent && captures.iter().any(|c| c.1 == PassMode::Owned)
                 || !self.cell_captures(def).is_empty()
                 || !self.weak_env_captures(def).is_empty();
             let d = match owned {
@@ -400,6 +420,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let header = self.cx.env_header(def);
         for (k, c) in f.captures.iter().enumerate() {
             let mut c = *c;
+            if let Some(v) = self.lent_capture.take() {
+                let slot = proj(&base, Proj::Field(header + k as u32));
+                self.assign(slot, Rvalue::Use(v));
+                continue;
+            }
             if from_own {
                 c.outer = hir::LocalId(k as u32);
                 c.share = true;
@@ -432,25 +457,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.capture_weak(outer, slot, read);
                 continue;
             }
+            if c.counted {
+                let ty = self.info[c.outer.0 as usize].ty;
+                self.cx.note_share(ty);
+            }
             let v = match c.mode {
                 PassMode::Borrow | PassMode::BorrowMut => self.addr(outer),
                 // A frozen value is not counted or taken over: the env gets a copy (frozen.rs).
                 PassMode::Owned if self.frozen.contains(&c.outer) => {
                     let ty = self.info[c.outer.0 as usize].ty;
-                    let v = self.clone_value(Operand::Copy(outer), ty);
-                    self.maybe_transfer(v, ty)
+                    self.clone_value(Operand::Copy(outer), ty)
                 }
                 // Also a tuple out of a variable that does not own it (a borrowed parameter):
                 // sema moves it as a value, but it may be counted (boxing/tuples.rs).
                 PassMode::Owned if c.share || self.borrowed_tuple(c.outer) => {
                     let ty = self.info[c.outer.0 as usize].ty;
-                    let v = self.share_value(Operand::Copy(outer), ty);
-                    self.maybe_transfer(v, ty)
+                    self.share_value(Operand::Copy(outer), ty)
                 }
-                PassMode::Owned => {
-                    let ty = self.info[c.outer.0 as usize].ty;
-                    self.maybe_transfer(Operand::Copy(outer), ty)
-                }
+                PassMode::Owned => Operand::Copy(outer),
                 _ => {
                     // A copy the closure keeps: a tuple in it is the captured one, which a heap
                     // env holds a share of where its type is counted (`value_captures`). The
@@ -542,10 +566,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn capture_copy(&mut self, v: Operand, ty: TyId) -> Operand {
         self.cx.note_tuple_copy(ty);
         match self.cx.needs_drop(ty) {
-            true => {
-                let v = self.share_value(v, ty);
-                self.maybe_transfer(v, ty)
-            }
+            true => self.share_value(v, ty),
             false => v,
         }
     }
@@ -738,7 +759,10 @@ impl FnLower<'_, '_> {
             let l = &f.body.locals[c.inner.0 as usize];
             if l.boxed && !l.weak && matches!(c.mode, PassMode::Copy | PassMode::Owned) {
                 let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
-                out.push((header + k as u32, ty));
+                // A `void` variable has no storage, so no cell (abi.rs).
+                if self.cx.ty(ty) != Ty::Unit {
+                    out.push((header + k as u32, ty));
+                }
             }
         }
         out

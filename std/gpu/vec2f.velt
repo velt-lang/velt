@@ -4,7 +4,9 @@
 
 import type { Vec2b } from "velt/gpu/vec2b";
 import type { Vec2i } from "velt/gpu/vec2i";
+import { exp2, inverseSqrt, roundEven } from "velt/gpu/numbers";
 import "velt/lang/math/exp_functions";
+import "velt/lang/math/trig_functions";
 
 /**
  * A vector of two `f32`: a struct like any other on the processor, 8 bytes in an array or
@@ -76,6 +78,16 @@ export struct Vec2f {
     return this - n * (2 * this.dot(n));
   }
 
+  /**
+   * The vector, of length 1, as a surface with the normal `n` bends it, by the quotient `eta` of the
+   * two materials' refraction. The zero vector where it is thrown back.
+   */
+  refract(n: Vec2f, eta: f32): Vec2f {
+    const by = this.dot(n);
+    const k = 1 - eta * eta * (1 - by * by);
+    return k < 0 ? Vec2f.splat(0) : this * eta - n * (eta * by + Math.sqrt(k));
+  }
+
   /** The smaller of each part and `o`'s, or one number, as `Math.min`. */
   min(o: Vec2f): Vec2f;
   min(k: f32): Vec2f;
@@ -95,6 +107,8 @@ export struct Vec2f {
   /** Each part between `low` and `high`; `high` where `low` is above it. */
   clamp(low: Vec2f, high: Vec2f): Vec2f;
   clamp(low: f32, high: f32): Vec2f;
+  clamp(low: f32, high: Vec2f): Vec2f;
+  clamp(low: Vec2f, high: f32): Vec2f;
   clamp(low: Vec2f | f32, high: Vec2f | f32): Vec2f {
     const least = typeof low == "number" ? Vec2f.splat(low) : low;
     const most = typeof high == "number" ? Vec2f.splat(high) : high;
@@ -115,6 +129,18 @@ export struct Vec2f {
   step(edge: Vec2f | f32): Vec2f {
     const e = typeof edge == "number" ? Vec2f.splat(edge) : edge;
     return { x: e.x <= this.x ? 1 : 0, y: e.y <= this.y ? 1 : 0 };
+  }
+
+  /** The step of each part from 0, up to `low`, to 1, from `high` on, along a smooth curve. */
+  smoothstep(low: Vec2f, high: Vec2f): Vec2f;
+  smoothstep(low: f32, high: f32): Vec2f;
+  smoothstep(low: f32, high: Vec2f): Vec2f;
+  smoothstep(low: Vec2f, high: f32): Vec2f;
+  smoothstep(low: Vec2f | f32, high: Vec2f | f32): Vec2f {
+    const from = typeof low == "number" ? Vec2f.splat(low) : low;
+    const to = typeof high == "number" ? Vec2f.splat(high) : high;
+    const t = ((this - from) / (to - from)).clamp(0, 1);
+    return t * t * (3 - 2 * t);
   }
 
   /** Each part without its sign. */
@@ -142,12 +168,60 @@ export struct Vec2f {
     return { x: Math.exp(this.x), y: Math.exp(this.y) };
   }
 
+  /** `Math.sin` of each part. */
+  sin(): Vec2f {
+    return { x: Math.sin(this.x), y: Math.sin(this.y) };
+  }
+
+  /** `Math.cos` of each part. */
+  cos(): Vec2f {
+    return { x: Math.cos(this.x), y: Math.cos(this.y) };
+  }
+
+  /** The smallest whole number not below each part. */
+  ceil(): Vec2f {
+    return { x: Math.ceil(this.x), y: Math.ceil(this.y) };
+  }
+
+  /** Each part without what is behind its point. */
+  trunc(): Vec2f {
+    return { x: Math.trunc(this.x), y: Math.trunc(this.y) };
+  }
+
+  /** The nearest whole number to each part, a half to the even one. */
+  roundEven(): Vec2f {
+    return { x: roundEven(this.x), y: roundEven(this.y) };
+  }
+
+  /** 2 to the power of each part. */
+  exp2(): Vec2f {
+    return { x: exp2(this.x), y: exp2(this.y) };
+  }
+
+  /** `1 / Math.sqrt(x)` of each part, which has to be above 0. */
+  inverseSqrt(): Vec2f {
+    return { x: inverseSqrt(this.x), y: inverseSqrt(this.y) };
+  }
+
   /** Each part to the power of that part of `by`, or of one number: `**`. */
   pow(by: Vec2f): Vec2f;
   pow(by: f32): Vec2f;
   pow(by: Vec2f | f32): Vec2f {
     const p = typeof by == "number" ? Vec2f.splat(by) : by;
     return { x: this.x ** p.x, y: this.y ** p.y };
+  }
+
+  /**
+   * The part with the number `i`: 0 is `x`. Outside the vector it is the nearest one, the first or
+   * the last, on the graphics card as well; `-1` is no way to the last.
+   */
+  component(i: number): f32 {
+    return i < 1 ? this.x : this.y;
+  }
+
+  /** This vector with `value` for the part `component(i)` gives. */
+  withComponent(i: number, value: f32): Vec2f {
+    return { x: i < 1 ? value : this.x, y: !(i < 1) ? value : this.y };
   }
 
   /** Which parts are the same as those of `o`, or one number. */
@@ -204,9 +278,10 @@ export struct Vec2f {
   }
 }
 
-/** The vector of `x` and `y`, or of the parts of a `Vec2i`. */
+/** The vector of `x` and `y`, of one number, or of the parts of a `Vec2i`. */
 export function vec2f(x: f32, y: f32): Vec2f;
+export function vec2f(all: f32): Vec2f;
 export function vec2f(v: Vec2i): Vec2f;
 export function vec2f(a: f32 | Vec2i, b?: f32): Vec2f {
-  return typeof a == "number" ? { x: a, y: b ?? 0 } : { x: a.x as f32, y: a.y as f32 };
+  return typeof a == "number" ? { x: a, y: b ?? a } : { x: a.x as f32, y: a.y as f32 };
 }

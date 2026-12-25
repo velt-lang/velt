@@ -1,0 +1,15 @@
+1 { x: 2 }
+b 1
+1 true undefined false undefined false
+type,next {"type":"b","next":null}
+1 true undefined null
+1 false b
+2 3
+undefined false b undefined
+4 true
+true false true
+true undefined false
+undefined b
+1 true 1 type,next
+undefined undefined same same
+undefined false undefined undefined
