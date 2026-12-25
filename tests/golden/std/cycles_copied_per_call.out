@@ -1,0 +1,5 @@
+a function 100000 true
+an async function, in a task 100000 true
+disposed 6000 6000 0
+kept /r1 4 true
+passed on true

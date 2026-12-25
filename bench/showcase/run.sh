@@ -93,6 +93,10 @@ if [[ -z $VELT ]]; then
   VELT="$TARGET/release/velt"
 fi
 export VELT_STD=${VELT_STD:-$ROOT/std}
+# The chat server's sqlite package is fetched, and the SQLite workloads are velt-lang/db's.
+. "$ROOT/bench/velt_cli.sh" "$VELT"
+VELT_DB=$("$ROOT/bench/velt_db.sh")
+export VELT_DB
 BUILD="$TARGET/showcase"
 DATE=$(date +%Y-%m-%d)
 if [[ -z $OUT ]]; then

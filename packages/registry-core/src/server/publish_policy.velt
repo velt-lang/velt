@@ -14,50 +14,8 @@
 import { ArchiveEntry } from "../archive";
 import { C_SOURCES_DIR } from "../manifest/c_checks";
 import { isWindowsDeviceName } from "../names";
+import { isUnseen, shownPath, unicodeName } from "../shown_path";
 import { compareUtf8 } from "./json_text";
-
-/** How much of a path a refusal shows (the rest is cut, so an answer stays small). */
-export const SHOWN_PATH_CHARS = 100;
-
-/** `code` as Unicode writes it: `U+00E9`. */
-function unicodeName(code: i64): string {
-  return `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
-}
-
-/** Whether a terminal shows nothing for `code`, or shows what follows it in another order. */
-function isUnseen(code: i64): bool {
-  return (
-    (code >= 0x80 && code < 0xa0) ||
-    code == 0xad ||
-    code == 0x61c ||
-    (code >= 0x200b && code <= 0x200f) ||
-    (code >= 0x2028 && code <= 0x202e) ||
-    (code >= 0x2060 && code <= 0x206f) ||
-    code == 0xfeff
-  );
-}
-
-/**
- * `path` as a refusal shows it: control and unseen characters escaped, at most `SHOWN_PATH_CHARS`
- * long.
- */
-export function shownPath(path: string): string {
-  let out = "";
-  let n = 0;
-  for (const c of path) {
-    if (n == SHOWN_PATH_CHARS) {
-      return `${out}…`;
-    }
-    const code = (c.codePointAt(0) ?? 0) as i64;
-    if (code < 32 || code == 127) {
-      out += `\\x${code < 16 ? "0" : ""}${code.toString(16)}`;
-    } else {
-      out += isUnseen(code) ? `<${unicodeName(code)}>` : c;
-    }
-    n++;
-  }
-  return out;
-}
 
 function hasControl(path: string): bool {
   for (const c of path) {

@@ -375,7 +375,11 @@ impl FnCx<'_, '_> {
         }
         self.check_extension_ambiguity(&r, &prop.name, prop.span);
         self.check_private(self.method_private_to(&r), &prop.name, prop.span);
+        self.check_method_protected(recv.ty, &r, prop);
         self.rec_method(prop.span, &r);
+        if getter {
+            self.proxy_field_src(recv.ty, false, span);
+        }
         if self.is_getter(&r) && !getter {
             // `o.g(args)` with `g` a getter: TypeScript reads the getter and calls what it returns
             // (#2762). A getter returning no function is an error naming the fix.
@@ -390,6 +394,9 @@ impl FnCx<'_, '_> {
                 )
                 .with_note(format!("read it as a property: `.{}`", prop.name)),
             );
+        }
+        if let Some(f) = self.field_called_as_typed(&recv, &r, prop, args, span) {
+            return self.call_value(f, args, span);
         }
         match r {
             Resolved::Def {
@@ -454,7 +461,7 @@ impl FnCx<'_, '_> {
                     iface_args,
                     slot,
                     rest: method.rest,
-                    method,
+                    method: *method,
                 };
                 self.iface_call(recv, s, type_args, args, exp, span)
             }
@@ -664,6 +671,7 @@ impl FnCx<'_, '_> {
             d = d.with_note(self.unreadable_shared_note(recv.ty));
         } else if let Some(note) = self.narrowing_note(recv.ty) {
             d = d.with_note(note);
+            self.cx.ask_told_apart(recv.ty);
         } else if let Some(note) = self.unnarrowed_note(recv.span) {
             d = d.with_note(note);
         } else if self.is_record_read(&recv) {

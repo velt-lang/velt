@@ -1,3 +1,4 @@
+// check: no leaks
 // `Array.isArray` of a proxy of an array (and of a proxy of one) is `true`, and `JSON.stringify` of
 // them writes an array, as in Node.
 const o1: any = new Proxy([1, 2, 3] as any, {});
@@ -10,4 +11,3 @@ console.log(
   o2.length,
 );
 console.log(o2.join("+"), JSON.stringify(o2.map((x: any) => x)));
-// check: no leaks
