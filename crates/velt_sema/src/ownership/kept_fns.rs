@@ -56,8 +56,15 @@ pub(crate) struct KeptFns {
     /// The function creating each closure.
     pub parents: FxHashMap<DefId, DefId>,
     /// The functions of `fns` whose bodies create no closure: no local of theirs holds one
-    /// (`evidence::closure_locals`). The inference only changes modes, it adds no closures.
+    /// (`evidence::closure_locals`). Neither the inference nor a pass after it adds a closure to a
+    /// body, so those that look for one pass these bodies over ([`creates_no_closure`]).
     pub closure_free: FxHashSet<DefId>,
+}
+
+/// Does the body of function `d` create no closure? Known from the mode inference on
+/// ([`KeptFns::closure_free`]); false where it isn't.
+pub(crate) fn creates_no_closure(cx: &Ctx, d: DefId) -> bool {
+    cx.kept_fns.closure_free.contains(&d)
 }
 
 /// Record the function creating each closure of `fns`, and those creating none.

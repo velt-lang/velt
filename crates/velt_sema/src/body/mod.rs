@@ -45,6 +45,7 @@ mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod callable_later;
 mod cast_narrowed;
 mod checked_copies;
 pub(crate) mod closure_arrays;
@@ -158,8 +159,9 @@ pub(crate) mod returns;
 mod scopes;
 mod shown_objects;
 mod stmt;
-mod stmt_shapes;
+pub(crate) mod stmt_shapes;
 mod stored_all;
+pub(crate) mod tag_tests;
 mod this_patterns;
 mod tuple_cast_reads;
 mod tuple_length;
@@ -282,6 +284,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The object-literal method written at `.0` takes the object it is called on, of type
     /// `.1`, as its `this` parameter (`expr/literal_this.rs`).
     pub method_this: Option<(Span, TyId)>,
+    /// In a member's copy for another `this` (`expr/literal_receiver.rs`).
+    pub receiver_copy: bool,
     /// Hidden temporaries of the call being checked, evaluated before it (`spread_args`): the
     /// call's expression is a block with these first (`FnCx::expr`).
     pub call_temps: Vec<hir::Stmt>,
@@ -357,7 +361,7 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Whether a `catch` body (by span, with the enclosing locals it names as they read) takes
     /// Node's `TypeError` (`expr::catch_any`), by the type its variable would have: decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
-    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>, TyId), bool>,
+    pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>, TyId), Option<TyId>>,
     /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
     /// the spans of those found.
     pub rethrow_types: FxHashMap<Span, TyId>,
@@ -398,6 +402,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The compound assignment or update being checked has an asserted target
     /// (`crate::asserted_targets`), until its read uses the mark (`expr/asserted_rmw.rs`).
     pub asserted_target: bool,
+    /// The keys `"k" in x` found in an `object` (`Fact::HasKey`).
+    pub known_keys: Vec<String>,
     /// The call about to be checked is of a host or C function: its buffer parameters take
     /// views too (`system_args.rs`).
     pub system_args: bool,
@@ -411,6 +417,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The `any` being converted is an object literal with accessors, which its object type views
+    /// (`object_view_cast.rs`): no copy of it is made, so a `Partial<I>` takes it too.
+    pub literal_view: bool,
     /// The keys the spread being checked leaves out, those an object pattern took before its
     /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
     pub rest_taken: Vec<String>,
@@ -668,6 +677,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             promise_callback: false,
             literal_slot: None,
             method_this: None,
+            receiver_copy: false,
             call_temps: vec![],
             array_form_trial: None,
             defining: false,
@@ -714,11 +724,13 @@ impl<'a, 'm> FnCx<'a, 'm> {
             weak_key_args: false,
             species_ctor: false,
             asserted_target: false,
+            known_keys: vec![],
             system_args: false,
             c_args: expr::CCall::No,
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            literal_view: false,
             rest_taken: vec![],
             fieldless_source: None,
             unsafe_depth: 0,

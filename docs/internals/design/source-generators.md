@@ -274,9 +274,10 @@ Generator work is cached in the build cache (`crates/veltc/src/generate/cache.rs
   generators and what they import) are recorded as build-stamp entries, so a changed generator
   misses the cache. A build that switches to another std tree misses it too: the recorded files
   are the other tree's, unchanged, so the key carries the tree (#4209).
-- **Offers** (kind `generated-offer`): per program root, std tree and what is checked
-  (the program, or with `velt check` in a package all of its modules and tests, which need other
-  instances), the generated modules its last build used, each instance with a fingerprint (`Model::fingerprint`: the model reachable
+- **Offers** (kind `generated-offer`): per program root, std tree and what is checked (the
+  program, or with `velt check` in a package all of its modules and tests, which need other
+  instances; and `velt check` does without some of the code a build needs, below), the generated
+  modules its last build used, each instance with a fingerprint (`Model::fingerprint`: the model reachable
   from its type arguments, renumbered from them, without positions, and the function's
   signature). The first check is offered them; when they cover the demand, the program is
   checked once and no generator runs. An offered module whose instances are no longer demanded
@@ -375,7 +376,7 @@ compiles as well as code built directly in VIR. It does because:
 Measured against per-type code built directly in VIR by the compiler (Apple M4, instructions
 retired, `/usr/bin/time -l`, median of 5 or more, interleaved): `bench/json/stringify.velt`
 release -3.7%; `bench/json/parse_typed.velt` release +0.9%, debug +0.6%;
-`bench/sqlite/rows.velt` and `bench/db/` within ±1.2%; a comparison-heavy `deepEqual`/`toEqual`
+`bench/sqlite/rows.velt` and `bench/db/` (now in velt-lang/db) within ±1.2%; a comparison-heavy `deepEqual`/`toEqual`
 program release -2.6%, debug +1.0%.
 
 **Compile time.** A program that uses no generated function pays only a scan of its modules for
@@ -386,7 +387,7 @@ of a 60 ms check of a small program), and once per build cache for building the 
 warm, +6.2% cold; `velt check bench/json/parse_typed.velt` +2.6% warm; a program of 40 object
 types and 40 classes each compared with `deepEqual` and `toEqual` (about 240 generated
 functions) +22% warm, +32% cold. Typical programs generate a few functions: the test suites of
-`packages/sqlite` and `packages/http-server` check within 2.5% either way.
+the `velt/db/sqlite` package and `packages/http-server` check within 2.5% either way.
 
 ## Diagnostics
 

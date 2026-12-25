@@ -318,6 +318,11 @@ fn is_extended(cx: &mut Ctx, table: &StdKnown, id: u16) -> bool {
     })
 }
 
+/// Does the check rely on what the table says?
+pub(crate) fn in_use(cx: &Ctx) -> bool {
+    cx.std_known.on
+}
+
 /// Can the check do without std function `d`'s body?
 pub(crate) fn skips(cx: &Ctx, d: DefId) -> bool {
     cx.std_known.skips.contains_key(&d)

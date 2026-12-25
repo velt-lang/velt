@@ -154,7 +154,7 @@ impl Cx<'_> {
     }
 
     /// The types that implement interface `d`, or `None` when an impl is generic.
-    fn implementor_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+    pub(super) fn implementor_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
         let impls = self.impls_of(d);
         let mut tys = vec![];
         for &i in impls.iter() {
@@ -168,7 +168,7 @@ impl Cx<'_> {
     }
 
     /// The types of the classes that extend class `d` directly, or `None` when one is generic.
-    fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
+    pub(super) fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
         let mut subs = vec![];
         for (i, def) in self.hir.all_defs().iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
@@ -568,17 +568,6 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
-    /// An owned argument of an async call: transferred when the call starts a spawned task.
-    pub(super) fn maybe_transfer(&mut self, v: Operand, ty: TyId) -> Operand {
-        match self.transfer_args {
-            true => {
-                let ty = self.sub(ty);
-                self.transfer_value(v, ty)
-            }
-            false => v,
-        }
-    }
-
     /// A borrow-ABI argument `v` (of type `ty`, still owned by the caller) for a spawned call:
     /// a copy for the task in a temporary of the enclosing scope when it can reach a counted
     /// object. The caller keeps its reference, so everything reachable is copied.

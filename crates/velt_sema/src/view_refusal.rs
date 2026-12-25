@@ -45,8 +45,10 @@
 //! that object yet. The readers of a whole object (`Object.keys`, `in`,
 //! `for...in`, `JSON.stringify`, `structuredClone`, `console.log`) read a view's object itself.
 //!
-//! **Frozen objects.** A view's write goes to the object through `any`, which a frozen object's
-//! own writes' test doesn't see, so no pair holding a type the program freezes is one
+//! **Frozen objects.** A view's write goes to the object through `any`, which tests the mark of a
+//! frozen object of an object type (`crate::freezable`). It doesn't see that an array, a class's
+//! instance or an object of a generic type is frozen, so no pair holding one the program freezes is
+//! a view
 //! ([`Ctx::may_hold_frozen`]).
 
 use rustc_hash::FxHashSet;
@@ -55,13 +57,13 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, TyId, TyKind,
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, StmtKind, TyId, TyKind,
 };
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::holders::{Held, Holders};
-use crate::object_copies::related;
 use crate::visit_ref as visit;
 
+mod frozen;
 mod lists;
 mod only_read;
 mod same_type;
@@ -493,18 +495,6 @@ impl Ctx<'_> {
         self.ty.opt_payload(t).unwrap_or(t)
     }
 
-    /// May a value of type `t`, or one it holds, be one the program froze?
-    fn may_hold_frozen(&mut self, t: TyId, known: &mut Known) -> bool {
-        let frozen = self.object_impls.views.frozen.clone();
-        if frozen.is_empty() {
-            return false;
-        }
-        let mut is = |cx: &mut Ctx, x: TyId| {
-            (frozen.iter()).any(|&f| related(cx, x, f) || cx.one_type(x, f))
-        };
-        known.frozen.holds(self, t, &mut is)
-    }
-
     /// Does the program store a value that may be of type `to`, which an object's field of type
     /// `from` can't hold as it is, into a field of an interface, whose object's field it may be?
     fn setter_stores(&mut self, from: TyId, to: TyId, uses: &Uses) -> bool {
@@ -740,9 +730,20 @@ fn absent(e: &Expr) -> bool {
     )
 }
 
-/// The type of the value `e` stores, out of the option or the union it is wrapped in.
+/// The type of the value `e` stores, out of the option or the union it is wrapped in, and out of the
+/// temporary it waits in for the test of a frozen mark (`FnCx::frozen_after_value`).
 fn stored(e: &Expr) -> TyId {
     match &e.kind {
+        E::Block(b) => match b.value.as_deref() {
+            Some(v) => {
+                let init = (b.stmts.iter()).find_map(|s| match (&s.kind, &v.kind) {
+                    (StmtKind::Let { local, init }, E::Local(l, _)) if local == l => init.as_ref(),
+                    _ => None,
+                });
+                stored(init.unwrap_or(v))
+            }
+            None => e.ty,
+        },
         E::WrapSome(inner) => stored(inner),
         E::Variant { args, .. } if args.len() == 1 => stored(&args[0]),
         _ => e.ty,

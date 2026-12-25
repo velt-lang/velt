@@ -293,6 +293,11 @@ impl FnCx<'_, '_> {
             return h;
         }
         let cast = self.cast_member_read(object, prop, optional, want, span);
+        // `x?.k` where a test found `k` in `x`, which is an object then.
+        let cast = match cast {
+            None if optional => self.known_key_member(object, prop, want, span),
+            cast => cast,
+        };
         if let (true, None) = (optional, &cast) {
             // `a?.b` reads `b` as a test of the path narrowed it (`typeof a?.b === "function"`
             // failed: not the function member).
@@ -436,7 +441,9 @@ impl FnCx<'_, '_> {
             at: At::Index(index),
             optional,
         };
-        if let Some(h) = self.cast_literal_read(read, exp, want, span) {
+        let cast = self.cast_literal_read(read, exp, want, span);
+        if let Some(h) = cast.or_else(|| self.cast_index_read(object, index, optional, want, span))
+        {
             return h;
         }
         if optional {
@@ -490,6 +497,9 @@ impl FnCx<'_, '_> {
             return h;
         }
         if let Some(h) = self.generic_key_index(object, index, want, span) {
+            return h;
+        }
+        if let Some(h) = self.known_key_index(object, index, want, span) {
             return h;
         }
         let obj = self.receiver_expr(object);

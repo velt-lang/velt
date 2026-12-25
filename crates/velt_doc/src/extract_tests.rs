@@ -223,3 +223,13 @@ fn private_constructors_are_hidden() {
         .collect();
     assert_eq!(b, ["protected constructor(x: i64)"]);
 }
+
+#[test]
+fn protected_members_say_so() {
+    let src = "export class A {\n  protected x: i64 = 1;\n  protected f(): void {}\n  private y: i64 = 2;\n}\n";
+    let m = extract("demo", src);
+    let shown: Vec<&str> = (m.items[0].members.iter())
+        .map(|m| m.signature.as_str())
+        .collect();
+    assert_eq!(shown, ["protected x: i64 = 1", "protected f(): void"]);
+}

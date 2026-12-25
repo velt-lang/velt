@@ -1,0 +1,95 @@
+// check: no leaks
+// A loop over a string, a `Map` or a `Set` held as `any`, and a spread of one, give what the same
+// of a typed one gives, as in Node. Before, a loop stopped with "`for...of` through `any` iterates
+// arrays" and a spread with "the value is not an any[]".
+function each(x: any): void {
+  for (const v of x) {
+    console.log(v);
+  }
+}
+
+each("a😀b");
+each("");
+each(
+  new Map([
+    ["a", 1],
+    ["b", 2],
+  ]),
+);
+each(new Map<number, { n: number }>([[1, { n: 1 }]]));
+each(new Set([3, "x"]));
+each(new Map<string, number>());
+
+const s: any = "abc";
+const m: any = new Map([
+  ["a", 1],
+  ["b", 2],
+]);
+const set: any = new Set([1, 2, 1]);
+console.log([...s], [0, ...set, 9], [...m], [...m, ...s].length, [...new Set("aab") as any]);
+console.log(Math.max(...set), [..."" as any].length);
+
+for (const [k, v] of m) {
+  console.log(k + v);
+}
+const o: any = { tags: new Set(["t1", "t2"]), name: "hé" };
+let all = "";
+for (const t of o.tags) {
+  all += t;
+}
+for (const c of o.name) {
+  all += "." + c;
+}
+console.log(all);
+
+// What is added while the loop runs is visited, and what is deleted before is not.
+const live: any = new Map([
+  [1, "one"],
+  [2, "two"],
+]);
+for (const [k] of live) {
+  console.log(k);
+  if (k === 1) {
+    live.delete(2);
+    live.set(3, "three");
+  }
+}
+const grows: any = new Set([1]);
+for (const v of grows) {
+  if (v < 4) {
+    grows.add(v + 1);
+  }
+}
+console.log(grows.size);
+
+// Left early, the next loop starts from the beginning; the objects are the collection's own.
+for (const v of set) {
+  console.log(v);
+  break;
+}
+console.log([...set].length);
+const rows: any = new Map([["r", { n: 1 }]]);
+for (const [, row] of rows) {
+  row.n++;
+}
+const kept: any = new Set([{ n: 5 }]);
+for (const row of kept) {
+  row.n++;
+}
+console.log(rows.get("r").n, [...kept][0].n);
+
+const u: unknown = new Map([["k", 1]]);
+if (u instanceof Map) {
+  for (const [k, v] of u) {
+    console.log(k, v);
+  }
+}
+
+outer: for (const a of s) {
+  for (const b of set) {
+    if (b === 2) {
+      continue outer;
+    }
+    console.log(a, b);
+  }
+}
