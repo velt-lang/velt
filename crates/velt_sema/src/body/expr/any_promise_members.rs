@@ -188,7 +188,7 @@ impl FnCx<'_, '_> {
         if !PROMISE_MEMBERS.contains(&prop.name.as_str()) || self.cx.scopes[self.module].is_std {
             return false;
         }
-        self.trial_type(object)
+        self.remembered_type(object)
             .is_some_and(|t| matches!(self.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Unknown)))
     }
 
