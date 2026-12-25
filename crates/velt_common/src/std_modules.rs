@@ -96,6 +96,7 @@ table! {
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
     lang_hooks_any_generator_plain => "lang/hooks/any_generator_plain",
+    lang_hooks_any_elements => "lang/hooks/any_elements",
     lang_hooks_any_generator_view => "lang/hooks/any_generator_view",
     lang_hooks_any_generators => "lang/hooks/any_generators",
     lang_hooks_any_memo => "lang/hooks/any_memo",
@@ -473,7 +474,7 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
 /// callback of `then`, `catch` and `finally` on a promise held as `any`, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
-/// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
+/// spread or an array pattern of one (or of another iterator), or for one a typed function returns, the callback or comparator of an array method run on a
 /// proxy, the accessors of an object literal whose keys are known at run time, the function
 /// `toJSON` an object of the program has as a member, the `[Symbol.iterator]()` of a class that
 /// extends `Set` for a loop over one held as `any`):
@@ -486,6 +487,7 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/hooks/any_values",
     "std/lang/hooks/any_walk",
     "std/lang/hooks/any_walker",
+    "std/lang/hooks/any_elements",
     "std/lang/hooks/any_promise",
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
