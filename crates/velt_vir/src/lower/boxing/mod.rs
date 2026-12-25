@@ -188,6 +188,10 @@ pub(super) struct Boxing {
     /// The program has weak maps (or a weak `object`): the weak core walks trace glue.
     pub(super) weak_graph: Known<bool>,
     pub(super) dyn_types: Set<TyId>,
+    /// The class hierarchies (by root class) with an object some dynamic value holds, in a program
+    /// that writes fields by names its run knows: such a write can reach no other class's
+    /// (replaceable.rs `written_by_name`). Empty in every other program.
+    pub(super) any_held: Set<DefId>,
     /// The function types values held as `any` have, of those a closure calling one of them looks
     /// for (any_same_fn.rs). Empty in a program where none is held.
     pub(super) direct_fns: Set<TyId>,
@@ -571,6 +575,7 @@ impl Cx<'_> {
         next.any_identity |= self.facts.any_identity.get();
         next.any_writes |= self.facts.any_set.get();
         next.any_try_writes |= self.facts.any_try_set.get();
+        self.close_any_held(&mut next);
         next.any_members |= self.facts.any_member_call.get();
         next.any_has |= self.facts.any_has.get();
         next.shared_fns |= self.facts.shared_fns.get();

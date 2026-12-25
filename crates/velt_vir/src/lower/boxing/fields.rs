@@ -72,6 +72,7 @@ fields! {
     weak_object
     weak_graph
     dyn_types
+    any_held
     direct_fns
     env_traced
     built_classes

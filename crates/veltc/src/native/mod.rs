@@ -153,5 +153,16 @@ pub fn check_trust(
     report::native_packages(graph, &sites, sm, target)
 }
 
+/// Do the modules a `velt dev` reload edited (by their index in `modules`, with their new code)
+/// still pass [`check_trust`]?
+pub(crate) fn trust_holds(
+    edited: &[(usize, &velt_syntax::ast::Module)],
+    modules: &[velt_sema::SourceModule],
+    sm: &SourceMap,
+    graph: Option<&PackageGraph>,
+) -> bool {
+    trust::holds(edited, modules, sm, graph)
+}
+
 #[cfg(test)]
 mod tests;

@@ -21,7 +21,7 @@
 //! `TypeError` saying it is not supported through `any` yet, never a loop over the wrong values.
 
 use velt_common::std_hooks::{hook_index as ix, Hook, HOOKS};
-use velt_common::{std_module, Span};
+use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
 
 use super::consume::Synth;
@@ -29,13 +29,6 @@ use super::for_iter::ForOfParts;
 use super::FnCx;
 use crate::hir::{self, ExprKind as H, StmtKind as S, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
-
-/// The loops' module.
-pub(crate) const MODULE: &str = std_module!(lang_hooks_any_walk);
-/// The spreads' module.
-pub(crate) const VALUES: &str = std_module!(lang_hooks_any_values);
-/// The spreads' and array patterns' module in a program that may hold a generator as `any`.
-pub(crate) const GENERATORS: &str = std_module!(lang_hooks_any_generators);
 
 impl FnCx<'_, '_> {
     /// `for (kind pattern of it) body` where `it` is an `any`.
