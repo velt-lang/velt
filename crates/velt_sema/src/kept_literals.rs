@@ -14,6 +14,13 @@
 //! everything else of the body (its types, definitions and locals), must be as it was: two bodies
 //! are compared by their whole `Debug` text, positions and the free literals left out.
 //!
+//! **Constants.** `const GAP = 18` is written into the code that reads it, by its check or by
+//! lowering, so a save that changes it checks and lowers the bodies that name it again (`veltc`
+//! `dev/edits/users.rs`). Its value is free where each of these reads the constant as it would a
+//! free literal: not as a key, an index or a format. The value of one that is made (an object, a
+//! call: `hir::is_made`) is the code of a function of its own, whose literals are free as any
+//! function's.
+//!
 //! **Positions.** A literal of another length moves what follows it in the body: every position
 //! in the old body is paired with the new body's, which the finished body then gets.
 
@@ -177,7 +184,12 @@ fn in_gpu_code(cx: &Ctx, changed: &[(DefId, Span)]) -> bool {
                 }
                 format!("{f:?}")
             }
-            (_, Some(DefInfo::Global(g))) => format!("{:?}", g.init),
+            (_, Some(DefInfo::Global(g))) => {
+                if changed.iter().any(|&(c, _)| c == d) {
+                    return true;
+                }
+                format!("{:?}", g.init)
+            }
             _ => continue,
         };
         todo.extend(text.split("DefId(").skip(1).filter_map(|n| {
@@ -202,6 +214,10 @@ pub(crate) fn between(cx: &Ctx, old: &Bodies, new: &Bodies, types: usize) -> Opt
     };
     // The functions of which a value or a position is another.
     let mut changed: Vec<(DefId, Span)> = vec![];
+    // The constants whose value is another, and where the bodies read one: how often, and how
+    // often freely.
+    let mut values = rustc_hash::FxHashSet::default();
+    let mut reads: FxHashMap<DefId, (usize, usize)> = FxHashMap::default();
     for (d, a) in old {
         let f = new.get(d)?;
         let (a, b) = (Shape::of(cx, a, types)?, Shape::of(cx, f, types)?);
@@ -211,11 +227,14 @@ pub(crate) fn between(cx: &Ctx, old: &Bodies, new: &Bodies, types: usize) -> Opt
         if a.spans != b.spans || a.lits != b.lits {
             changed.push((*d, f.span()));
         }
-        // The passes put the value of a constant where it is read, whose code keeps its lines: nothing
-        // in it but its functions' bodies may move.
-        let starts = |s: &Shape| s.spans.iter().map(|s| s.lo).collect::<Vec<_>>();
-        if matches!(f, Body::Init(_)) && starts(&a) != starts(&b) {
-            return None;
+        if matches!(f, Body::Init(e) if !crate::hir::is_made(e)) && a.lits != b.lits {
+            values.insert(*d);
+        }
+        for d in &b.read {
+            reads.entry(*d).or_default().0 += 1;
+        }
+        for d in &b.read_freely {
+            reads.entry(*d).or_default().1 += 1;
         }
         for (x, y) in a.spans.into_iter().zip(b.spans) {
             if *edit.spans.entry(x).or_insert(y) != y {
@@ -234,7 +253,9 @@ pub(crate) fn between(cx: &Ctx, old: &Bodies, new: &Bodies, types: usize) -> Opt
         }
         edit.fns.push(*d);
     }
-    if in_gpu_code(cx, &changed) {
+    // A constant's value stands where the constant is read (module docs).
+    let told = |d: &DefId| reads.get(d).is_some_and(|(all, freely)| all != freely);
+    if values.iter().any(told) || in_gpu_code(cx, &changed) {
         return None;
     }
     edit.lits.retain(|(_, x, y)| x != y);
@@ -305,7 +326,11 @@ impl LiteralEdit {
         }
         let orders = p.literal_orders.iter_mut().map(|(s, _)| s);
         let arrows = p.arrow_defaults.iter_mut().map(|(s, ..)| s);
-        for s in orders.chain(arrows).chain(&mut p.object_views.casts) {
+        // Where a closure changes what it captured, which an error at run time says.
+        let changes = p.closure_changes.values_mut().flat_map(|(_, all)| all);
+        let changes = changes.map(|(_, s)| s);
+        let casts = &mut p.object_views.casts;
+        for s in orders.chain(arrows).chain(casts).chain(changes) {
             *s = moved(s);
         }
         Ok(())
@@ -357,29 +382,58 @@ struct Shape {
     text: String,
     spans: Vec<Span>,
     lits: Vec<(Span, Lit)>,
+    /// The module variables it reads, one entry for each time, and those it reads where a literal
+    /// would be free.
+    read: Vec<DefId>,
+    read_freely: Vec<DefId>,
 }
 
 impl Shape {
     /// `None` when it names a type not among the first `types`.
     fn of(cx: &Ctx, f: &Body, types: usize) -> Option<Shape> {
         let mut f = f.clone();
-        let mut free = Free { cx, lits: vec![] };
-        // A constant's own value may be put where it is read, or decide what it is kept as: only the
-        // literals of its functions are free.
-        if let Body::Fn(f) = &mut f {
-            if let Some(v) = &mut f.body.block.value {
-                free.take(v);
+        let mut read = vec![];
+        let mut reads = |e: &Expr| {
+            if let E::Global(d) = e.kind {
+                read.push(d);
             }
-            crate::visit::block(&mut f.body.block, &mut free);
+        };
+        match &f {
+            Body::Fn(f) => crate::visit_ref::exprs(&f.body.block, &mut reads),
+            Body::Init(e) => crate::visit_ref::exprs_in(e, &mut reads),
         }
-        let lits = free.lits;
+        let mut free = Free {
+            cx,
+            lits: vec![],
+            read: vec![],
+        };
+        match &mut f {
+            Body::Fn(f) => {
+                if let Some(v) = &mut f.body.block.value {
+                    free.take(v);
+                }
+                crate::visit::block(&mut f.body.block, &mut free);
+            }
+            // Its own value too: the bodies that read it are in the edit (`Shape::read_freely`).
+            Body::Init(e) => {
+                free.take(e);
+                crate::visit::expr(e, &mut free);
+            }
+        }
+        let (lits, read_freely) = (free.lits, free.read);
         let (text, spans) = cut_spans(&format!("{f:?}"))?;
         let known = |n: &str| {
             let end = n.find(')')?;
             Some(n[..end].parse::<usize>().ok()? < types)
         };
         let all = text.split("TyId(").skip(1).all(|n| known(n) == Some(true));
-        all.then_some(Shape { text, spans, lits })
+        all.then_some(Shape {
+            text,
+            spans,
+            lits,
+            read,
+            read_freely,
+        })
     }
 }
 
@@ -409,6 +463,8 @@ pub(crate) fn cut_spans(text: &str) -> Option<(String, Vec<Span>)> {
 struct Free<'a, 'm> {
     cx: &'a Ctx<'m>,
     lits: Vec<(Span, Lit)>,
+    /// The module variables read where a literal would be free.
+    read: Vec<DefId>,
 }
 
 impl Free<'_, '_> {
@@ -423,6 +479,7 @@ impl Free<'_, '_> {
                 };
                 self.lits.push((e.span, std::mem::replace(l, blank)));
             }
+            E::Global(d) => self.read.push(*d),
             E::WrapSome(x)
             | E::Upcast(x)
             | E::ToDyn { expr: x, .. }
