@@ -1,0 +1,44 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// Records and maps of dynamic values that hold each other, in a program without a class of its own:
+// a collection frees such a cycle as one of objects (#3119).
+import { cycles } from "velt/mem";
+
+function itself(i: number): void {
+  const r: Record<string, any> = {};
+  r["n"] = i;
+  r["self"] = r;
+}
+
+function tree(i: number): void {
+  const root: Record<string, any> = { name: `root ${i}`, children: [] };
+  const child: Record<string, any> = { name: "child", parent: root };
+  root["children"].push(child);
+}
+
+function maps(i: number): void {
+  const a = new Map<string, any>();
+  const b = new Map<string, any>();
+  a.set("b", b);
+  b.set("a", a);
+  b.set("n", i);
+}
+
+function main(): void {
+  const kept: Record<string, any> = { n: 1 };
+  kept["self"] = kept;
+  const makes: [string, (i: number) => void][] = [
+    ["itself", itself],
+    ["tree", tree],
+    ["maps", maps],
+  ];
+  for (const [name, make] of makes) {
+    const before = cycles.stats().freed;
+    for (let i = 0; i < 1000; i++) make(i);
+    cycles.collect();
+    console.log(name, cycles.stats().freed > before);
+  }
+  console.log(kept["self"]["self"]["n"]);
+}
+
+main();

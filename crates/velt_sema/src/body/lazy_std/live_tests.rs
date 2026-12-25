@@ -607,7 +607,7 @@ fn a_check_nothing_lowers_has_no_cycle_collector() {
 /// The cycle collector (`Cycles`) is demanded where live code has a class whose objects may form a
 /// cycle a collection can walk: a parent pointer, an array of its own objects, two classes that
 /// hold each other, through a struct, a union, a type argument, a base class or an interface, or a
-/// class with an `any` that one of its own objects is put into. A program whose classes hold one
+/// class, a record or a map with an `any` that one of its own objects is put into. A program whose classes hold one
 /// another in one direction, or hold only callbacks and dynamic values that lead nowhere, never
 /// loads it.
 #[test]
@@ -626,6 +626,9 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class A { n = 1; }\nclass B extends A { v: any = null; }\nfunction main() { const b = new B(); b.v = b; console.log(1); }",
         "class A { v: any = null; }\nfunction main() { const a = new A(); a.v = a; console.log(1); }",
         "class A { b: B | null = null; }\nclass B { list: unknown[] = []; }\nfunction main() { const a = new A(); const b = new B(); a.b = b; b.list.push(a); console.log(1); }",
+        "function main() { const r: Record<string, any> = {}; r[\"me\"] = r; console.log(1); }",
+        "function main() { const a = new Map<string, any>(); const b = new Map<string, any>(); a.set(\"b\", b); console.log(a.size); }",
+        "class A { s: S | null = null; }\nclass S { v: any = null; }\nfunction hold<T>(s: S, v: T): void { s.v = v; }\nfunction main() { const a = new A(); const s = new S(); a.s = s; hold(s, a); console.log(1); }",
     ] {
         let (present, _) = live(with);
         assert!(present & Construct::Cycles.bit() != 0, "{with}: {present:#x}");
@@ -642,6 +645,9 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class Cfg { v: any = 1; }\nfunction main() { console.log(new Cfg().v); }",
         "class Leaf { n = 1; }\nclass Cfg { v: any = null; }\nfunction main() { const c = new Cfg(); c.v = new Leaf(); console.log(c.v.n); }",
         "class Fail extends Error { why = 1; }\nfunction main() { try { throw new Fail(\"x\"); } catch (e) { console.log((e as any).message); } }",
+        "function main() { const r: Record<string, any> = {}; r[\"n\"] = 1; r[\"s\"] = \"x\"; console.log(1); }",
+        "function main() { const r: Record<string, number> = { n: 1 }; const v: any = r; console.log(typeof v); }",
+        "class A { n = 1; }\nclass S { v: any = null; }\nfunction hold<T>(s: S, v: T): void { s.v = v; }\nfunction main() { const s = new S(); hold(s, new A()); hold(s, 2); console.log(1); }",
     ] {
         let (present, _) = live(without);
         assert_eq!(present & Construct::Cycles.bit(), 0, "{without}: {present:#x}");

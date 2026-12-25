@@ -1,7 +1,7 @@
 //! When a build computes the cycle-capable set: on request, or on every pass of a program with
 //! the cycle collector.
 
-use super::{has, has_closures, vir_and_stderr};
+use super::{has, has_closures, vir_and_stderr, vir_out};
 
 #[test]
 fn only_a_build_that_asks_for_the_set_computes_it_and_the_program_is_the_same() {
@@ -111,6 +111,20 @@ fn a_class_only_on_cycles_the_collector_cannot_walk_is_not_tracked() {
     );
     let frees = vir.matches("internal _Gcyclefree_").count();
     assert_eq!(frees, 1, "a class held by a closure only is tracked");
+}
+
+#[test]
+fn a_map_of_dynamic_values_that_may_hold_it_is_tracked() {
+    let src = "function main() {
+                 const r: Record<string, any> = {};
+                 r[\"self\"] = r;
+                 const s = r;
+                 console.log(Object.keys(s).length);
+               }";
+    assert!(vir_out(src).contains("cycleAdopt"));
+    // One that holds plain values alone is not.
+    let plain = src.replace("r[\"self\"] = r;", "r[\"self\"] = 1;");
+    assert!(!vir_out(&plain).contains("cycleAdopt"));
 }
 
 #[test]

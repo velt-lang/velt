@@ -1,0 +1,48 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// A cycle whose objects only generic functions put into an `any` (#3119): the types such a function is
+// used with are held as dynamic values, also where the functions of several types share one body.
+import { cycles } from "velt/mem";
+
+class Slot {
+  held: any = null;
+}
+
+class Left {
+  slot: Slot | null = null;
+  constructor(public n: number) {}
+}
+
+class Right {
+  slot: Slot | null = null;
+  constructor(public name: string) {}
+}
+
+function hold<T>(slot: Slot, value: T): void {
+  slot.held = value;
+}
+
+function left(i: number): void {
+  const a = new Left(i);
+  const s = new Slot();
+  a.slot = s;
+  hold(s, a);
+}
+
+function right(i: number): void {
+  const a = new Right(`right ${i}`);
+  const s = new Slot();
+  a.slot = s;
+  hold(s, a);
+}
+
+function main(): void {
+  for (const make of [left, right]) {
+    const before = cycles.stats().freed;
+    for (let i = 0; i < 1000; i++) make(i);
+    cycles.collect();
+    console.log(cycles.stats().freed - before);
+  }
+}
+
+main();

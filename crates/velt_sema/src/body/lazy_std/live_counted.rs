@@ -34,8 +34,11 @@ fn note_cycles(cx: &mut Ctx) {
         return;
     }
     let live = &cx.lazy.live;
+    // What an `any` may hold: these only grow, so their sum tells that one did.
+    let own = cx.lazy.own_held.len() + cx.lazy.own_targs.len();
+    let held = cx.lazy.dyn_held.len() + own + usize::from(cx.lazy.dyn_generic);
     let now = (
-        (live.adts.len(), cx.impls.len(), cx.lazy.dyn_held.len()),
+        (live.adts.len(), cx.impls.len(), held),
         (live.extra_targets.len(), live.present),
     );
     if std::mem::replace(&mut cx.lazy.live.cycles_asked, now) == now {
@@ -56,7 +59,14 @@ fn note_cycles(cx: &mut Ctx) {
 /// `any`, or a class those lead to, holds an `any` itself, which may hold any of them, or an object
 /// that keeps one ([`keeps_source`])?
 fn through_dynamic(cx: &Ctx, held_by: &Implementers) -> bool {
-    let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
+    // `slot.held = value` with `value: T`: of whatever type the program's generic code is used with.
+    let targs = cx.lazy.own_targs.iter().filter(|_| cx.lazy.dyn_generic);
+    // Not what std's code puts into one: it has maps of `any` in most programs.
+    let mut own = cx.lazy.own_held.iter().chain(targs.clone());
+    if own.any(|&t| class_of_any(cx, t)) {
+        return true;
+    }
+    let held: Vec<TyId> = cx.lazy.dyn_held.iter().chain(targs).copied().collect();
     let (mut todo, _) = classes_in(cx, held_by, held);
     let mut met = FxHashSet::default();
     while let Some(d) = todo.pop() {
@@ -68,6 +78,39 @@ fn through_dynamic(cx: &Ctx, held_by: &Implementers) -> bool {
             return true;
         }
         todo.extend(more);
+    }
+    false
+}
+
+/// Does a value of `t` lead to an object of a generic class with an `any` for a type argument
+/// (`Record<string, any>`, `Map<string, any[]>`), which may hold what holds it? The fields of the class
+/// name only its type parameters, so [`held_classes`] doesn't tell.
+fn class_of_any(cx: &Ctx, t: TyId) -> bool {
+    let (mut todo, mut seen) = (vec![t], FxHashSet::default());
+    while let Some(t) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        let kind = cx.ty.kind(t);
+        match kind {
+            TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Promise(..) | TyKind::Shared(_) => {
+                continue
+            }
+            TyKind::Adt(c, args) => match cx.adt(*c) {
+                Some(a) if a.kind == AdtKind::Class => {
+                    let none = Implementers(FxHashMap::default());
+                    if !crate::decorators::acyclic::marked(cx, *c)
+                        && classes_in(cx, &none, args.to_vec()).1
+                    {
+                        return true;
+                    }
+                }
+                Some(a) => todo.extend(a.fields.iter().map(|f| f.ty)),
+                None => {}
+            },
+            _ => {}
+        }
+        todo.extend(crate::types::contents(kind));
     }
     false
 }
