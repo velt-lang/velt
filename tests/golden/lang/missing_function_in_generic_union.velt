@@ -1,0 +1,101 @@
+// check: no leaks
+// A function that may be missing as the type argument of a generic union (`R | Promise<R>`, `R |
+// R[]`): the union keeps its `null` or `undefined` in the member `R` (#6769). It stopped the
+// compiler.
+type Clean = void | (() => void);
+
+let log = "";
+
+function effect<R>(f: () => R | Promise<R>): string {
+  const r = f();
+  return r instanceof Promise ? "promise" : typeof r;
+}
+
+console.log(
+  effect((): Clean => () => {}),
+  effect((): Clean => {}),
+  effect(async (): Promise<Clean> => () => {}),
+);
+
+// An effect that gives its clean-up, now or later, run through generic code.
+class Scope<R> {
+  private made: (R | Promise<R>)[] = [];
+  constructor(private use: (r: R) => void) {}
+  run(f: () => R | Promise<R>): this {
+    this.made.push(f());
+    return this;
+  }
+  async stop(): Promise<number> {
+    for (const m of this.made) {
+      this.use(m instanceof Promise ? await m : m);
+    }
+    return this.made.length;
+  }
+}
+
+const scope = new Scope<Clean>((c) => {
+  log += typeof c === "function" ? "c" : "-";
+  if (typeof c === "function") {
+    c();
+  }
+});
+scope
+  .run(
+    () => () => {
+      log += "1";
+    },
+  )
+  .run(() => {})
+  .run(
+    async () => () => {
+      log += "2";
+    },
+  );
+console.log(await scope.stop(), log);
+
+type OneOrMore<R> = R | R[];
+
+class Box<R> {
+  held: OneOrMore<R> | undefined = undefined;
+  get(): OneOrMore<R> | undefined {
+    return this.held;
+  }
+}
+
+type Handler = ((n: number) => number) | null;
+
+function call(b: Box<Handler>): string {
+  const h = b.get();
+  if (h === undefined || h === null) {
+    return h === null ? "null" : "undefined";
+  }
+  return typeof h === "function" ? String(h(4)) : h.map((x) => (x === null ? 0 : x(4))).join();
+}
+
+const box = new Box<Handler>();
+console.log(call(box));
+const twice: Handler = (n) => n * 2;
+box.held = twice;
+console.log(call(box));
+box.held = [twice, null, (n) => n + 1];
+console.log(call(box));
+
+// Written out, and given to a union written without the alias.
+const one: OneOrMore<Handler> = twice;
+const same: Handler | Handler[] = one;
+console.log(one === twice, same === twice, typeof one);
+
+// One that throws keeps what it throws.
+const bad: Handler = (n) => {
+  if (n > 2) {
+    throw new Error("no " + n);
+  }
+  return n;
+};
+
+box.held = bad;
+try {
+  console.log(call(box));
+} catch (e) {
+  console.log((e as Error).message);
+}
