@@ -47,9 +47,33 @@ pub(super) fn any_writer(name: &str) -> Option<&'static str> {
     }
 }
 
+thread_local! {
+    static UNSEEN: std::cell::RefCell<Vec<DefId>> = const { std::cell::RefCell::new(vec![]) };
+}
+
 /// Put every closure and class `clone()` that changes what it holds in `Ctx::changes_held` (module
 /// docs).
 pub(crate) fn record_changed_captures(cx: &mut Ctx) {
+    for c in UNSEEN.with(|u| u.borrow().clone()) {
+        let bits = cx.try_fn(c).map_or(0, |i| i.modified_captures);
+        let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
+            continue;
+        };
+        if f.is_generator || bits == 0 {
+            continue;
+        }
+        let more: Vec<(String, velt_common::Span)> = (f.captures.iter().enumerate())
+            .filter(|(i, _)| *i < 64 && bits & (1 << i) != 0)
+            .map(|(_, k)| (f.body.locals[k.inner.0 as usize].name.clone(), f.span))
+            .collect();
+        let e = cx.closure_changes.entry(c).or_insert((true, vec![]));
+        e.0 = true;
+        for m in more {
+            if e.1.iter().all(|(n, _)| *n != m.0) {
+                e.1.push(m);
+            }
+        }
+    }
     crate::body::lazy_std::prepare_walk(cx);
     // In a check by units (`crate::units`) a unit's closures get the flag whatever the program
     // shares (D2: a finished unit's facts can't depend on a later unit), and only the unit's
@@ -134,6 +158,18 @@ pub(super) fn record_closure_changes(
         })
         .collect();
     closures.extend(g.skipped.iter().map(|&c| (c, false)));
+    // A trial, for counting only: every closure of the program the analysis saw stay.
+    UNSEEN.with(|u| {
+        let mut u = u.borrow_mut();
+        u.retain(|c| closures.iter().all(|(d, _)| d != c));
+        if threw {
+            u.extend(
+                (closures.iter())
+                    .filter(|(c, x)| !x && !in_library(cx, *c))
+                    .map(|c| c.0),
+            );
+        }
+    });
     let is_async = |cx: &Ctx, c: DefId| match &cx.defs[c.0 as usize] {
         Some(Def::Fn(f)) if !f.is_generator => Some(f.is_async),
         _ => None,
