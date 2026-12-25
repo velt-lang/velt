@@ -15,6 +15,9 @@ import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
 
 /// More than the sockets' buffers of both ends hold.
 const BIG = 32 * 1024 * 1024;
+/// The same over TLS, which encrypts all of it before the client's time begins: 32 MiB take 7 s of a
+/// debug build with the checking allocator, 8 MiB half a second.
+const TLS_BIG = 8 * 1024 * 1024;
 
 const GET = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
 
@@ -88,13 +91,22 @@ describe("a client that never reads its response", () => {
 
   it("is closed over TLS too", async () => {
     const tls = { cert: TEST_CERT, key: TEST_KEY };
-    const server = await serving({ port: 0, tls, writeTimeout: 100 }, whole);
+    const server = await serving({ port: 0, tls, writeTimeout: 100 }, async (
+      req: HttpRequest,
+      res: HttpResponse,
+    ) => {
+      res.sendBytes(new Array<u8>(TLS_BIG).fill(120));
+    });
     const c = await connectTls(`127.0.0.1:${server.port}`, {
       serverName: "localhost",
       ca: TEST_CA,
     });
     await c.write(GET);
     await timeout(server.shutdown(), 10000);
+    // Windows takes a send of any size while its buffer has room.
+    if (platform() != "win32") {
+      expect(await rest(c)).toBeLessThan(TLS_BIG);
+    }
     c.close();
   });
 
