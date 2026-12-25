@@ -13,7 +13,9 @@
 use velt_syntax::ast;
 
 use super::args::{as_arrow, Callable};
-use super::error_slots::{error_only, nested_member_only, occurs_plain, union_member_only};
+use super::error_slots::{
+    error_only, member_only, nested_member_only, occurs_plain, union_member_only,
+};
 use super::method_value::strip_parens;
 use super::ops::untyped;
 use super::setters::synth;
@@ -66,17 +68,7 @@ impl FnCx<'_, '_> {
             // One only ever a member of a parameter's union (`x: T | string`) that the arguments left
             // open (`f("s")`) holds nothing here: TypeScript infers `unknown`, under which
             // `T | string` is `unknown`; `never` keeps it `string`.
-            let mut member_only = || {
-                let mut any_member = false;
-                for t in &tys {
-                    match union_member_only(self.cx, *t, k as u32) {
-                        Some(m) => any_member |= m,
-                        None => return false,
-                    }
-                }
-                any_member
-            };
-            let member = !unconstrained_error && member_only();
+            let member = !unconstrained_error && member_only(self.cx, &tys, k as u32);
             // Not where the function makes values of it, by a parameter's default (`k: K | undefined =
             // n as unknown as K`) or in its body where every such parameter is left out (`k ?? (n as
             // unknown as K)`): `unknown` then (below).
