@@ -258,7 +258,7 @@ impl FnLower<'_, '_> {
     pub(super) fn fn_own_get(&mut self, data: vir::Local, key: vir::Local, out: &Place, ty: TyId) {
         // A class object: one closure type for every class, whose code says nothing of the
         // class; its `name` is read from the text it prints, its `length` stops as before (#924).
-        if let Some(tag) = self.class_object_tag(ty) {
+        if let Some(tag) = self.cx.class_object_tag(ty) {
             return self.class_object_name(data, key, out, ty, tag);
         }
         let vp = self.any_value_place(data, ty);
