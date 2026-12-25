@@ -348,6 +348,8 @@ impl FnCx<'_, '_> {
         let thrown = crate::body::returns::srcs_now(self.cx, &srcs);
         // Error-set variables are assumed empty (`throws::vars`).
         let thrown = self.cx.assume_vars_empty(thrown);
+        let common = crate::throws::common::common().sets.then(|| self.cx.common_error());
+        let thrown = thrown.filter(|t| common.flatten() != Some(*t));
         if let Some(t) = thrown.filter(|t| *t != self.cx.ty.never) {
             let tn = self.cx.display(t);
             let at = srcs.first().map_or(b.span, ThrowSrc::span);
