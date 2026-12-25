@@ -120,7 +120,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `h`, or the thrown value it stands for where it is an `Error` that becomes part of an `any`.
-    pub(super) fn held_as_any(&mut self, h: hir::Expr) -> hir::Expr {
+    pub(super) fn caught_as_any(&mut self, h: hir::Expr) -> hir::Expr {
         match self.cx.any_type() {
             Some(any) => self.thrown_inside(h, any).unwrap_or_else(|h| h),
             None => h,

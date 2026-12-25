@@ -55,7 +55,7 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         let s = self.param_as_any(s);
-        let s = self.held_as_any(s);
+        let s = self.caught_as_any(s);
         let s = self.missing_option(s);
         self.unset_typeof(s, span)
     }
