@@ -111,6 +111,25 @@ function gotten(x: Holder) {
   return one > 0 ? x.item.key : one;
 }
 
+function reflected(x: Holder) {
+  x.item ??= new Item();
+  x.item.key ??= "t";
+  Reflect.set(x.item, "key", null);
+  return x.item.key;
+}
+
+function literalGetter(x: Holder) {
+  x.item ??= new Item();
+  x.item.key ??= "t";
+  const { v } = {
+    get v(): number {
+      clear(x);
+      return 1;
+    },
+  };
+  return v > 0 ? x.item.key : v;
+}
+
 const target = new EventTarget();
 
 function dispatched(x: Holder) {
@@ -135,6 +154,7 @@ console.log(pushed(new Holder()).length, counted(new Holder(), "n").size);
 console.log(others(new Holder()).length, callbacks(new Holder()).join());
 console.log(called(new Holder()), inCallback(new Holder()), byName(new Holder()));
 console.log(aliased(new Holder()), gotten(new Holder()));
+console.log(reflected(new Holder()), literalGetter(new Holder()));
 const kept = new Holder();
 target.addEventListener("wipe", () => {
   clear(kept);

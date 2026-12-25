@@ -29,22 +29,32 @@ function counted(x, name) {
 }
 function others(x) {
   x.item ??= new Item();
-  x.item.list ??= ["c", "bb"];
+  x.item.list ??= [
+    "c",
+    "bb"
+  ];
   let k = 0;
   k += Math.max(1, 2);
   x.item.id = k;
   x.item.id++;
-  console.log("others", x.item.id, JSON.stringify([k]), new Date(0).getTime());
+  console.log("others", x.item.id, JSON.stringify([
+    k
+  ]), new Date(0).getTime());
   return x.item.list;
 }
 function callbacks(x) {
   x.item ??= new Item();
-  x.item.list ??= ["c", "bb"];
-  if (!x.item.list.some((v) => v === "k")) {
+  x.item.list ??= [
+    "c",
+    "bb"
+  ];
+  if (!x.item.list.some((v)=>v === "k")) {
     x.item.list.push("k");
   }
-  x.item.list.sort((a, b) => a.length - b.length);
-  for (const v of ["l"]) {
+  x.item.list.sort((a, b)=>a.length - b.length);
+  for (const v of [
+    "l"
+  ]){
     x.item.list.push(v.toUpperCase());
   }
   return x.item.list;
@@ -64,8 +74,12 @@ function called(x) {
 function inCallback(x) {
   x.item ??= new Item();
   x.item.key ??= "t";
-  [1].forEach(() => {
-    [2].forEach(() => {
+  [
+    1
+  ].forEach(()=>{
+    [
+      2
+    ].forEach(()=>{
       clear(x);
     });
   });
@@ -74,10 +88,12 @@ function inCallback(x) {
 function byName(x) {
   x.item ??= new Item();
   x.item.key ??= "t";
-  const wipe = () => {
+  const wipe = ()=>{
     clear(x);
   };
-  [1].forEach(wipe);
+  [
+    1
+  ].forEach(wipe);
   return x.item.key;
 }
 function aliased(x) {
@@ -93,6 +109,23 @@ function gotten(x) {
   const one = x.item.wiped;
   return one > 0 ? x.item.key : one;
 }
+function reflected(x) {
+  x.item ??= new Item();
+  x.item.key ??= "t";
+  Reflect.set(x.item, "key", null);
+  return x.item.key;
+}
+function literalGetter(x) {
+  x.item ??= new Item();
+  x.item.key ??= "t";
+  const { v } = {
+    get v () {
+      clear(x);
+      return 1;
+    }
+  };
+  return v > 0 ? x.item.key : v;
+}
 const target = new EventTarget();
 function dispatched(x) {
   x.item ??= new Item();
@@ -105,8 +138,7 @@ function branched(x, wipe) {
   if (wipe) {
     x.item.key ??= "t";
     clear(x);
-  }
-  else {
+  } else {
     x.item.key ??= "u";
   }
   return x.item.key;
@@ -115,8 +147,9 @@ console.log(pushed(new Holder()).length, counted(new Holder(), "n").size);
 console.log(others(new Holder()).length, callbacks(new Holder()).join());
 console.log(called(new Holder()), inCallback(new Holder()), byName(new Holder()));
 console.log(aliased(new Holder()), gotten(new Holder()));
+console.log(reflected(new Holder()), literalGetter(new Holder()));
 const kept = new Holder();
-target.addEventListener("wipe", () => {
+target.addEventListener("wipe", ()=>{
   clear(kept);
 });
 console.log(dispatched(kept));

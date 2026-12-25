@@ -32,9 +32,11 @@ pub(crate) struct PathClears {
 }
 
 /// The parts of std whose functions run code of the program's that no argument shows: operations
-/// on an `any`, and what is registered with the process or run by the scheduler.
-const RUNS_CODE: [&str; 5] = [
+/// on an `any`, `Reflect` (which also writes the object it is given), and what is registered with
+/// the process or run by the scheduler.
+const RUNS_CODE: [&str; 6] = [
     "std/lang/hooks/any",
+    "std/lang/proxy/",
     "std/prelude/dynamic",
     "std/prelude/process",
     "std/process/",
@@ -100,15 +102,41 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `e` was checked as `h`: a call, `new` or `await` that may clear a written path counts.
+    /// `e` was checked as `h`: a call, `new` or `await` that may clear a written path counts, and so
+    /// does the read of a getter of an interface (an object literal's own, too).
     pub(crate) fn note_cleared_by(&mut self, e: &ast::Expr, h: &hir::Expr) {
         use ast::ExprKind as A;
-        if matches!(e.kind, A::Call { .. } | A::New { .. } | A::Await(_))
-            && self.writes_paths()
-            && (matches!(e.kind, A::Await(_)) || self.may_clear(h))
-        {
+        let clears = match e.kind {
+            A::Await(_) => true,
+            A::Call { .. } | A::New { .. } => self.writes_paths() && self.may_clear(h),
+            A::Member { .. } => self.writes_paths() && self.runs_iface_getter(h),
+            _ => false,
+        };
+        if clears && self.writes_paths() {
             self.f.clears.count += 1;
         }
+    }
+
+    /// A pattern takes a value apart by its properties, whose getters may clear a written path.
+    pub(crate) fn note_getters_run(&mut self) {
+        if self.writes_paths() {
+            self.f.clears.count += 1;
+        }
+    }
+
+    /// Is `h` the read of an interface's getter, not of one of its fields?
+    fn runs_iface_getter(&self, h: &hir::Expr) -> bool {
+        let H::Call {
+            callee: Callee::Dyn { slot, .. },
+            args,
+        } = &h.kind
+        else {
+            return false;
+        };
+        // The slots of an interface's methods come before those of its fields.
+        let iface = args.first().map(|a| self.cx.ty.kind(a.ty));
+        matches!(iface, Some(TyKind::Dyn(i, _))
+            if self.cx.iface(*i).is_some_and(|i| (*slot as usize) < i.methods.len()))
     }
 
     /// `e`, an assignment, `x++` or `delete`, is checked next: one to a field of a name that a
