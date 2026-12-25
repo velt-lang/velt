@@ -11,6 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
+use super::links::{Link, Links};
 use crate::ctx::Ctx;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat, PatKind, TyId, TyKind,
@@ -73,6 +74,12 @@ pub(super) struct Regions {
     /// Variables bound to a place rooted in another variable of the bodies (`const d = c`,
     /// `const r = c.rows`) → those roots: what is stored into the first reaches the root too.
     pub(super) roots: FxHashMap<Key, Vec<Key>>,
+    /// What the variables may be a part of, or hold (`super::links`).
+    links: Links<Key>,
+    /// The sets hold what the variables reach by themselves: stores are followed through
+    /// `links` from now on. Before, a store into what belongs to the outside is not told yet from
+    /// one into an object made here.
+    pub(super) follow: bool,
     /// Variables of the bodies bound to a call's result (`const g = first(mine)`).
     pub(super) call_locals: FxHashSet<Key>,
     /// Stores of a variable of the bodies into the caller's containers (body, variable, where).
@@ -106,6 +113,8 @@ impl Regions {
             made_fns: FxHashMap::default(),
             made_locals: FxHashSet::default(),
             roots: FxHashMap::default(),
+            links: Links::default(),
+            follow: false,
             call_locals: FxHashSet::default(),
             outed: vec![],
             inbound: vec![],
@@ -224,6 +233,30 @@ impl Regions {
             rs.push(r);
             self.changed = true;
         }
+    }
+
+    /// Local `l` of body `d` is `link` of the locals `to` of body `of`.
+    pub(super) fn relate(&mut self, d: DefId, l: LocalId, link: Link, of: DefId, to: &[LocalId]) {
+        let k = self.key((d, l));
+        for &t in to {
+            let t = self.key((of, t));
+            self.changed |= self.links.add(k, link, t);
+        }
+    }
+
+    /// What reaches `b` is stored into local `l` of body `d`, or (`part`) into a part of what it
+    /// holds: the variables it may be a part of reach `b` too.
+    pub(super) fn stored(&mut self, d: DefId, l: LocalId, b: u8, part: bool) {
+        for (d, l) in self.links.stored(self.key((d, l)), part) {
+            if !self.homes.contains(&(d, l)) {
+                self.add(d, l, b);
+            }
+        }
+    }
+
+    /// The variables closure `n` captures (in the body that makes it).
+    pub(super) fn captures(&self, n: DefId) -> Vec<LocalId> {
+        self.captured.get(&n).cloned().unwrap_or_default()
     }
 
     /// The variable of the function making the callback that local `l` of body `d` is (a
@@ -657,7 +690,7 @@ fn closure_sites(bodies: &mut [(DefId, FnDef)]) -> Sites {
 }
 
 /// The direct subexpressions of `e` whose values may become part of `e`'s value.
-fn children<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+pub(super) fn children<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
     match &e.kind {
         E::Unary { expr: x, .. }
         | E::Cast(x)

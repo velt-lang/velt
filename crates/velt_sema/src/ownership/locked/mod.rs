@@ -29,6 +29,7 @@ mod dispatch;
 mod handles;
 mod kept;
 mod later;
+mod links;
 mod moves;
 mod opaque;
 mod promises;
@@ -328,15 +329,7 @@ fn crossings(
     }
     r.resolved = resolved;
     r.named = named;
-    loop {
-        r.changed = false;
-        for (d, f) in bodies.iter_mut() {
-            stores::visit(cx, &mut r, s, *d, f, false);
-        }
-        if !r.changed {
-            break;
-        }
-    }
+    stores::grow(cx, &mut r, s, bodies);
     let std = cx.scopes[cx.fn_info(c).module].is_std;
     let mut made = vec![];
     for (d, f) in bodies.iter_mut() {

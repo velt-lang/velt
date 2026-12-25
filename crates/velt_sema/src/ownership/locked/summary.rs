@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 use velt_common::Span;
 
 use super::dispatch::{dispatched, Dispatch};
+use super::links::{given, link_of, sources, Link, Links};
 use super::regions::{pat_locals, reach, Facts, TypeFacts};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
@@ -69,7 +70,9 @@ impl Summaries {
             .filter(|d| {
                 let info = cx.fn_info(*d);
                 info.state == BodyState::Done
-                    && (info.kind != FnKind::Closure || dispatch.runs_closure(*d))
+                    && (info.kind != FnKind::Closure
+                        || dispatch.runs_closure(*d)
+                        || stores_between_captures(cx, *d))
             })
             .collect();
         let captures = (dispatch.made.iter())
@@ -225,6 +228,11 @@ impl Summaries {
     }
 }
 
+/// May closure `d` store a part of one variable it captures into another?
+fn stores_between_captures(cx: &Ctx, d: DefId) -> bool {
+    matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.captures.len() > 1)
+}
+
 /// The named functions argument `a` passes as values: itself (`f`), or held inside it (`[f]`,
 /// `{ cb: f }`, `k ? f : g`). A function a closure there calls is the closure's, not passed.
 pub(super) fn passed_fns(a: &Expr) -> Vec<DefId> {
@@ -258,6 +266,7 @@ fn summarize<F: Facts + ?Sized>(
         s,
         bits: FxHashMap::default(),
         alias: FxHashMap::default(),
+        links: Links::default(),
         out: Summary::default(),
         changed: false,
         spawned: FxHashSet::default(),
@@ -285,6 +294,8 @@ struct Walk<'a, 's, F: Facts + ?Sized> {
     /// `bits`: a local also reaches what is stored into it (`const out = []; out.push(this.x)`),
     /// which a store into the local itself does not change (`out.push(other)`).
     alias: FxHashMap<LocalId, u64>,
+    /// What the locals may be a part of, or hold (`super::links`).
+    links: Links<LocalId>,
     out: Summary,
     changed: bool,
     /// Spans of the calls `spawn` takes.
@@ -319,13 +330,38 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         }
     }
 
-    /// A value reaching `b` stored into `place`.
-    fn store(&mut self, place: &Expr, b: u64) {
+    fn sources(&mut self, e: &Expr) -> Vec<LocalId> {
+        let s = self.s;
+        let mut out = vec![];
+        sources(self.facts, e, &|n| s.captured(n), &mut out);
+        out
+    }
+
+    /// Local `l` is `link` of what `e` gives (`super::links`).
+    fn relate(&mut self, l: LocalId, link: Link, e: &Expr) {
+        for t in self.sources(e) {
+            self.changed |= self.links.add(l, link, t);
+        }
+    }
+
+    /// `value`, which reaches `b`, stored into `place`; assigned there, or by a callee, which
+    /// `own` says puts it into the object at `place` itself, not a part of it.
+    fn store(&mut self, place: &Expr, value: &Expr, b: u64, (assigned, own): (bool, bool)) {
+        let into = place_root(place).map_or_else(|| self.sources(place), |l| vec![l]);
+        let itself = match &place.kind {
+            E::Local(..) => own,
+            // An assignment, into the object the place is a field or an element of.
+            E::Field { base, .. } | E::Index { base, .. } => {
+                assigned && matches!(base.kind, E::Local(..))
+            }
+            _ => false,
+        };
+        let held = self.sources(value);
+        self.follow(&into, !itself, &held, b);
         if b == 0 {
             return;
         }
-        let root = place_root(place);
-        let dest = match root {
+        let dest = match place_root(place) {
             // Into the local's own object: what the local is a part of.
             Some(l) if matches!(place.kind, E::Local(..)) => {
                 self.alias.get(&l).copied().unwrap_or(0)
@@ -334,12 +370,11 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             Some(l) => self.bits.get(&l).copied().unwrap_or(0),
             None => self.mentions(place),
         };
-        if dest == 0 {
-            if let Some(l) = root {
-                self.add(l, b);
-            }
-            return;
-        }
+        self.flow(b, dest);
+    }
+
+    /// What reaches `b` goes into what reaches `dest`.
+    fn flow(&mut self, b: u64, dest: u64) {
         for i in bits_of(b) {
             for j in bits_of(dest) {
                 if i != j && self.out.flows.insert((i, j)) {
@@ -349,11 +384,47 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         }
     }
 
-    fn bind(&mut self, p: &Pat, b: u64) {
+    /// The locals `held`, which reach `b`, are stored into the locals `into` (`part`: into parts
+    /// of what they hold), and so into what those are parts of.
+    fn follow(&mut self, into: &[LocalId], part: bool, held: &[LocalId], b: u64) {
+        for &l in into {
+            for &h in held {
+                self.changed |= self.links.add(l, Link::Holds, h);
+            }
+            for t in self.links.stored(l, part) {
+                // What a parameter gets is told by the flows.
+                if self.alias.get(&t).is_none_or(|&a| a == 0) {
+                    self.add(t, b);
+                }
+            }
+        }
+    }
+
+    /// The closure `n`, made here, may run: what it stores of one captured variable into another
+    /// is stored.
+    fn closure(&mut self, n: DefId) {
+        let s = self.s;
+        if s.wanted.as_ref().is_some_and(|w| !w.contains(&n)) {
+            return;
+        }
+        let vars = s.captured(n);
+        self.callees.insert(n);
+        for &(i, j) in s.get(n).iter().flat_map(|sum| &sum.flows) {
+            let (Some(&from), Some(&to)) = (vars.get(i), vars.get(j)) else {
+                continue;
+            };
+            let [b, dest] = [from, to].map(|l| self.bits.get(&l).copied().unwrap_or(0));
+            self.follow(&[to], true, &[from], b);
+            self.flow(b, dest);
+        }
+    }
+
+    fn bind(&mut self, p: &Pat, b: u64, of: &Expr) {
         let mut ls = vec![];
         pat_locals(p, &mut ls);
         for l in ls {
             self.add_alias(l, b);
+            self.relate(l, Link::Part, of);
         }
     }
 
@@ -423,8 +494,17 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
                 // value (`u8[]`, `i64[]`, a struct of numbers) keeps nothing of another (as
                 // `super::stores` checks a call's stores).
                 Some(b) if !self.facts.holds_shared(args[b].ty) => {}
-                Some(b) => self.store(&args[b], bits[a]),
-                None => self.store_into_fn(fn_bits, bits[a]),
+                Some(b) => {
+                    let own = matches!(callee, Callee::Intrinsic(_));
+                    self.store(&args[b], &args[a], bits[a], (false, own));
+                }
+                None => {
+                    self.store_into_fn(fn_bits, bits[a]);
+                    if let Callee::Indirect(c) = callee {
+                        let (into, held) = (self.sources(c), self.sources(&args[a]));
+                        self.follow(&into, true, &held, bits[a]);
+                    }
+                }
             }
         }
         if !spawned {
@@ -506,7 +586,13 @@ pub(super) fn call_flows(
 fn unknown_flows(callee: &Callee, args: &[Expr]) -> Vec<(usize, Option<usize>)> {
     let mut out = vec![];
     for (b, d) in args.iter().enumerate() {
-        if is_place(d) && outer_mode(d) == Some(UseMode::BorrowMut) {
+        // What another call gave (`b.errors.push(x)`) has no mode: of the builtins `push` changes
+        // it, and a callee that isn't known may.
+        let taken = match callee {
+            Callee::Intrinsic(i) => b == 0 && *i == Intrinsic::ArrayPush,
+            _ => true,
+        };
+        if is_place(d) && outer_mode(d) == Some(UseMode::BorrowMut) || taken && given(d) {
             out.extend((0..args.len()).filter(|a| *a != b).map(|a| (a, Some(b))));
         }
     }
@@ -568,14 +654,15 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
             } => {
                 let b = self.mentions(init);
                 self.add_alias(*local, b);
+                self.relate(*local, link_of(init), init);
             }
             S::LetPat { pat, init } => {
                 let b = self.mentions(init);
-                self.bind(pat, b);
+                self.bind(pat, b, init);
             }
             S::ForOf { binding, iter, .. } => {
                 let b = self.mentions(iter);
-                self.bind(binding, b);
+                self.bind(binding, b, iter);
             }
             _ => {}
         }
@@ -587,11 +674,15 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
                 let b = self.mentions(value);
                 match place.kind {
                     // Rebinding a local only changes what it reaches.
-                    E::Local(l, _) => self.add_alias(l, b),
-                    _ => self.store(place, b),
+                    E::Local(l, _) => {
+                        self.add_alias(l, b);
+                        self.relate(l, link_of(value), value);
+                    }
+                    _ => self.store(place, value, b, (true, false)),
                 }
             }
             E::Call { callee, args } => self.call(e.ty, e.span, callee, args),
+            E::Closure(n) => self.closure(*n),
             // A `new` is the call by name of its constructor (`Dispatch::as_ctor_call`).
             E::New { args, .. } => {
                 let unit = self.s.dispatch.unit();
@@ -606,7 +697,7 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
             E::Match { scrutinee, arms } => {
                 let b = self.mentions(scrutinee);
                 for a in arms {
-                    self.bind(&a.pat, b);
+                    self.bind(&a.pat, b, scrutinee);
                 }
             }
             _ => {}
