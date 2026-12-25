@@ -1,0 +1,12 @@
+interface { v: null } [ null, 'z' ]
+interface { v: 'a string that is long enough' } [ 'a string that is long enough', 'z' ]
+size { w: 'a string that is long enough' } 28
+dropOne { v: null }
+give { v: null }
+value { v: null }
+index { v: null }
+record { v: null }
+result { v: null }
+any { v: null }
+generic function { v: null }
+getter { v: null }

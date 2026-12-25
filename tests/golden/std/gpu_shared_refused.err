@@ -4,7 +4,7 @@ gpu_shared_refused.velt:8:7: error: this writes `counts` at another place than `
   = note: `reads` is marked `@gpu`
 
 gpu_shared_refused.velt:16:14: error: this reads `next`, which the loop writes, at another place than `i`, so the loop can't be split into runs for the graphics card
-  = note: turns may add to `next` at once, but what is in it before the last one is done depends on their order: read it after the loop, where the function is called
+  = note: turns may add to `next` at once, but what is in it before the last one is done depends on their order: read it after the loop, where the function is called; a number that no other turn gets is `atomicAdd(next, k, 1)`
   = note: `uses` is marked `@gpu`
 
 gpu_shared_refused.velt:23:5: error: this writes `counts` at another place than `i`, so the loop can't be split into runs for the graphics card
