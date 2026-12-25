@@ -69,6 +69,22 @@ impl Propagation {
             dynamic.containers.extend(containers);
             dynamic.holders.extend(held.holders.into_iter().map(inside));
         }
+        self.cross_filled(g, &dynamic.fields);
+        let keyed = (dynamic.fields.into_iter()).map(|(name, w)| {
+            let key = w.field.and_then(|(d, i)| field_key(cx, d, i));
+            (key.unwrap_or(FieldKey::Name(name)), w)
+        });
+        for (key, w) in by_name(cx, keyed) {
+            for n in g.field_nodes(&key) {
+                changed |= self.cross_stored(cx, g, n, w);
+            }
+        }
+        for w in &dynamic.holders {
+            super::labels::trace(cx, "DYNAMIC a holder's field", None, w);
+        }
+        for w in &dynamic.thrown {
+            super::labels::trace(cx, "thrown a type's error", None, w);
+        }
         self.dynamic.extend(dynamic.holders);
         self.thrown.extend(dynamic.thrown);
         let sent = std::mem::take(&mut self.sent);
@@ -213,6 +229,11 @@ impl Propagation {
             };
             let any = best(&of(&dynamic));
             let thrown = best(&of(&threw));
+            if let Some(w) = &any {
+                super::labels::trace(cx, "ALL MADE DYNAMIC crosses", None, w);
+            } else if let Some(w) = &thrown {
+                super::labels::trace(cx, "ALL THROWN crosses", None, w);
+            }
             for d in &g.dynamic {
                 let why = any.or(thrown.filter(|_| d.ty.is_none()));
                 let (n, Some(why)) = (d.node, why) else {
@@ -251,6 +272,7 @@ impl Propagation {
             || g.std_given.contains(&n)
             || g.std_fed.binary_search(&n).is_ok();
         if (untraced || g.opaque[n]) && types::throws_dynamic(cx, ty) {
+            super::labels::trace(cx, "thrown value", Some((g.nodes[n], ty)), &w);
             self.thrown.push(w);
         }
         if !untraced || !types::dynamic_root(cx, ty) {
@@ -258,10 +280,12 @@ impl Propagation {
         }
         // A `catch` variable, or what is thrown on: a value the program threw.
         if g.caught.contains(&n) || matches!(w.made_dyn, Some((_, None))) {
+            super::labels::trace(cx, "thrown value", Some((g.nodes[n], ty)), &w);
             self.thrown.push(w);
         } else if matches!(g.nodes[n], Node::Local(..)) && followed(cx, ty) {
             self.sent.push((n, given_by_std(g, n, w)));
         } else {
+            super::labels::trace(cx, "DYNAMIC untraced value", Some((g.nodes[n], ty)), &w);
             self.dynamic.push(given_by_std(g, n, w));
         }
     }
@@ -277,6 +301,7 @@ impl Propagation {
         exact: Why,
     ) -> bool {
         let Some(put) = put else {
+            super::labels::trace(cx, "DYNAMIC a container's", None, &any);
             self.dynamic.push(any);
             return false;
         };
