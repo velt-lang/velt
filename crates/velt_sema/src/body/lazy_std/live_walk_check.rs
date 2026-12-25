@@ -9,9 +9,8 @@ use crate::defs::DefInfo;
 use crate::hir::DefId;
 
 /// `VELT_UNITS_WALK_CHECK`: every units walk that goes on from an earlier one is compared with a
-/// walk from the roots, and what a pass takes from std's unit with what it finds itself; a
-/// difference is an internal error.
-pub(crate) fn walk_check() -> bool {
+/// walk from the roots, and a difference is an internal error.
+pub(super) fn walk_check() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VELT_UNITS_WALK_CHECK").is_some_and(|v| v != "0"))
 }

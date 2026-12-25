@@ -86,7 +86,7 @@ impl Summaries {
     /// (`super::of_unit`).
     pub(super) fn compute(cx: &mut Ctx, asked: Option<FxHashSet<DefId>>) -> Self {
         let kept = asked.as_ref().map(|_| Holding::find(cx));
-        let check = (asked.clone()).filter(|_| crate::body::lazy_std::walk_check());
+        let check = (asked.clone()).filter(|_| crate::body::lazy_std::kept_check());
         let s = Self::compute_with(cx, asked, &kept.unwrap_or_default());
         if let Some(asked) = check {
             let whole = Self::compute_with(cx, Some(asked), &Holding::default());

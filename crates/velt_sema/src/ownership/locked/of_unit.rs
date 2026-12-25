@@ -221,7 +221,7 @@ fn extended(cx: &Ctx) -> FxHashSet<DefId> {
     out
 }
 
-/// `VELT_UNITS_WALK_CHECK`: the summaries `s`, some of them the unit's, are those of a check that
+/// `VELT_UNITS_KEPT_CHECK`: the summaries `s`, some of them the unit's, are those of a check that
 /// summarized every function (`whole`).
 pub(super) fn check(cx: &Ctx, s: &Summaries, whole: &Summaries) {
     for (d, sum) in s.sums.iter() {
