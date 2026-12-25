@@ -99,3 +99,36 @@ fn types_spelled_twice_are_compared_once_per_part() {
         "no part is compared"
     );
 }
+
+/// A generic function that converts `n` object types of its own to `any`, called with ten types, in a
+/// program that stores a function held as `any` as a type and widens that.
+fn boxed_in_generic(n: usize) -> String {
+    let held: String = (0..n)
+        .map(|i| {
+            format!(
+                "  const h{i}: any = {{ v{i}: x, n{i}: {i} }};\n  sum += h{i} === null ? 1 : 0;\n"
+            )
+        })
+        .collect();
+    let calls: String = (0..10)
+        .map(|i| format!("sum += hold({{ c{i}: {i} }});\n"))
+        .collect();
+    format!(
+        "function hold<T>(x: T): number {{\n  let sum = 0;\n{held}  return sum;\n}}\n\
+         const a: any = () => 9;\nconst f = a as () => number;\n\
+         const g: (x: number) => number = f;\nlet sum = g(5);\n{calls}console.log(sum);\n"
+    )
+}
+
+/// What a generic body holds as `any` is asked for its functions and its type parameters: each
+/// type was made anew for each call before.
+#[test]
+fn types_held_in_a_generic_body_are_not_made_at_each_call() {
+    let steps = || [check_work().boxed_types];
+    let _serial = serial();
+    let work = |n| counted_work(&load_src(&boxed_in_generic(n)), &steps)[0];
+    let (few, many) = (work(10), work(60));
+    eprintln!("types looked into: {few} for 10, {many} for 60");
+    assert!(few > 0, "no type is looked into");
+    assert!(many < 2 * few, "{few} types for 10 held, {many} for 60");
+}
