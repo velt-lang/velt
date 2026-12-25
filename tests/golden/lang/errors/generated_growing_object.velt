@@ -1,0 +1,16 @@
+// Generic code that calls itself with a bigger object each time has no end of instances, also where
+// it calls generated code (`JSON.stringify`): reported, for each way the object grows.
+function field<T>(v: T, n: number): string {
+  return n > 0 ? field({ a: { b: v } }, n - 1) : JSON.stringify({ v });
+}
+
+console.log(field(1, 3));
+
+class Box<T> {
+  constructor(public v: T) {}
+  wrap(n: number): string {
+    return n > 0 ? new Box({ v: this.v }).wrap(n - 1) : JSON.stringify({ v: this.v });
+  }
+}
+
+console.log(new Box(1).wrap(2));
