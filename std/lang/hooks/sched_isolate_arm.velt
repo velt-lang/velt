@@ -9,7 +9,7 @@ import { SHARE_OFF_LINK } from "./process_statics";
 import * as ib from "./sched_isolate_blocks";
 import { copyingAt } from "./sched_isolate_pin";
 import * as m from "./sched_mem";
-import { shareOffArm } from "./share_off";
+import { armHub } from "./share_off";
 import { L_COPYING } from "./share_off_link";
 
 /** 1 once the hub is armed for the installs. */
@@ -23,7 +23,7 @@ export function armIsolates(): void {
   // One install at a time: two would each make a link.
   ib.lock();
   if (ARMED.load("relaxed") === 0) {
-    shareOffArm();
+    armHub();
     m.st((SHARE_OFF_LINK.load("relaxed") as usize) + L_COPYING, fnAddress(copyingAt));
     ARMED.store(1, "release");
   }
