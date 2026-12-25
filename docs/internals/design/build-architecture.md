@@ -88,10 +88,10 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
-A debug build (`velt build`, `run` and `test` for this machine) goes by units where a unit of std
-kept on disk serves the program and that pays (below), and as a whole program otherwise, with the
+A debug build (`velt build`, `run` and `test` for this machine) and `velt check` go by units where a unit of std
+kept on disk serves the program and that pays (below), and otherwise as a whole program, with the
 same answer and without a word about it (`VELT_UNITS_SAY=1` says which). `VELT_UNITS=auto` asks
-the same of `velt check`, release builds and `--emit`; `VELT_UNITS=off` turns it off. A program
+the same of release builds and `--emit`; `VELT_UNITS=off` turns it off. A program
 built from the unit does the same as one built without it but is not byte for byte the same, so
 debug builds of one source may differ between machines, or before and after the unit is made. A
 release build is the same for the same inputs, so it takes the unit only when asked to
@@ -102,13 +102,13 @@ of every std file, the build's conditions, what the source scans found and the u
 an upgrade makes its own; it is written beside its place and renamed there, and a file that fails
 its checksum is none.
 
-With `VELT_UNITS=auto` `velt check` asks for the unit whatever the program is; `velt build`,
-`run` and `test` only for a program whose own code, outside std, has an `async` function (`units_lowering::load`). It runs on
-the executor, whose part of std costs more to check than reading the unit does; one without is
-built sooner with only the std it reaches checked, however large it is (measured on #5249). The
-program's own load tells which it is, and the two builds load std differently: a build guesses by
-the words `async` and `await` in the root file's text, and loads a program it guessed wrong a
-second time. A build by units
+The unit pays for a program whose own code, outside std, has an `async` function: it runs on the
+executor, whose part of std costs more to check than reading the unit does. One without is built
+sooner with only the std it reaches checked, however large it is (measured on #5249), and checked
+sooner from the unit only when it loads much of std (`units_lowering::pays`). The program's own
+load tells which it is, and the two ways load std differently: a build or check guesses by the
+words `async` and `await` in the root file's text, and loads a program it guessed wrong a second
+time. A build by units
 links none of std's prebuilt hook objects, and one whose lowering meets what the unit left out is
 built again whole-program.
 

@@ -15,8 +15,8 @@ pub(crate) fn wanted() -> bool {
 /// What `VELT_UNITS` asks for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Asked {
-    /// Unset or empty: a debug build goes by units where a unit of std on disk serves it
-    /// ([`by_default`]), checks and release builds don't.
+    /// Unset or empty: a debug build ([`by_default`]) and `velt check` ([`check_by_default`]) go
+    /// by units where a unit of std on disk serves them, release builds don't.
     Nothing,
     /// `off`: nothing goes by units.
     Off,
@@ -60,9 +60,20 @@ pub(crate) fn auto() -> bool {
 /// warm` makes serves.
 pub(crate) fn by_default(opts: &BuildOptions, scope: &CheckScope) -> bool {
     let executable = scope.prebuilt && !scope.jit;
-    executable
-        && !opts.release
-        && opts.target.is_none()
+    executable && !opts.release && unasked(opts)
+}
+
+/// Does this check go by units where a unit of std on disk serves it and that pays, with nothing
+/// asked for? `velt check` of a file or a package does; one of std's own files (`--std`) has all of
+/// std to check.
+pub(crate) fn check_by_default(opts: &BuildOptions, scope: &CheckScope) -> bool {
+    scope.check_only && !scope.eager_std && unasked(opts)
+}
+
+/// Is nothing about units asked for, and is it for this machine, as the unit `velt cache warm`
+/// makes is?
+fn unasked(opts: &BuildOptions) -> bool {
+    opts.target.is_none()
         && Asked::now() == Asked::Nothing
         && std::env::var_os("VELT_STD_SUMMARY_EAGER").is_none()
 }

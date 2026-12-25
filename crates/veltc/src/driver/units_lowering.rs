@@ -79,13 +79,14 @@ pub(super) fn load(
 }
 
 /// Load the program of a `velt check` in `scope`, which becomes the scope of a check by units with
-/// `VELT_UNITS=auto` and a unit of std on disk where that pays ([`load_where_it_pays`]).
+/// a unit of std on disk where that pays (`all_std::check_by_default`, [`load_where_it_pays`]).
 pub(super) fn load_check(
     sess: &mut Session,
     opts: &BuildOptions,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
-    if sess.generator_build || scope.units || !all_std::auto() || all_std::wanted() {
+    let where_it_pays = all_std::auto() || all_std::check_by_default(opts, scope);
+    if sess.generator_build || scope.units || !where_it_pays || all_std::wanted() {
         return super::load_modules(sess, opts, scope);
     }
     let by_units = all_std::auto_units(scope.clone());
@@ -135,8 +136,7 @@ fn load_where_it_pays(
     load(sess, opts, scope)
 }
 
-/// With `VELT_UNITS=auto`, does `loaded`, the program's load in `scope`, take less to check from
-/// std's unit than whole? The one place that decides it, from the program's modules alone, before
+/// Does `loaded`, the program's load in `scope`, take less to check from std's unit than whole? The one place that decides it, from the program's modules alone, before
 /// anything is checked.
 ///
 /// Reading the unit costs the same whatever the program is, about 80 M instructions, and what it
