@@ -49,12 +49,8 @@ impl<K: Copy + Eq + Hash> Links<K> {
     /// `k` is `link` of `of`; `true` when that is new.
     pub(super) fn add(&mut self, k: K, link: Link, of: K) -> bool {
         let new = k != of && self.of.entry(k).or_default().insert((of, link));
-        if new
-            && [false, true]
-                .map(|p| (k, p))
-                .iter()
-                .any(|n| self.followed.contains_key(n))
-        {
+        let followed = |part| self.followed.contains_key(&(k, part));
+        if new && (followed(false) || followed(true)) {
             self.followed.clear();
         }
         new
@@ -81,8 +77,11 @@ impl<K: Copy + Eq + Hash> Links<K> {
     /// The variables among [`Links::stored`]'s that a store into `k` of what reaches the
     /// parameters `b` tells something new of: not those an earlier one of the same led to.
     pub(super) fn given(&mut self, k: K, part: bool, b: u64) -> Vec<K> {
-        let mut todo = vec![(k, part)];
         let mut out = vec![];
+        if b == 0 {
+            return out;
+        }
+        let mut todo = vec![(k, part)];
         while let Some((k, part)) = todo.pop() {
             crate::check_work::add_lock_steps(1);
             let was = self.followed.entry((k, part)).or_insert(0);

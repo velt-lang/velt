@@ -39,27 +39,27 @@ fn calls(n: usize) -> String {
     out + "  return n;\n}\n" + MAIN
 }
 
+fn steps(src: &str) -> u64 {
+    let [s] = counted_work(&load_src(src), &|| [check_work().lock_steps]);
+    s
+}
+
 #[test]
 fn what_functions_store_is_found_in_steps_that_grow_with_the_program() {
     let _serial = serial();
     let sizes = [20, 40, 80, 160];
-    let programs: [(&str, &dyn Fn(usize) -> String); 3] = [
-        ("stores of new values", &|n| stores(n, "new Row()")),
-        ("stores of the argument's", &|n| stores(n, "rows[0]")),
+    let programs: [(&str, &dyn Fn(usize) -> String); 2] = [
+        ("stores", &|n| stores(n, "rows[0]")),
         ("calls by name", &calls),
     ];
     for (name, program) in programs {
-        let steps: Vec<u64> = (sizes.iter())
-            .map(|&n| {
-                let loaded = load_src(&program(n));
-                let [s] = counted_work(&loaded, &|| [check_work().lock_steps]);
-                eprintln!("{name}, {n:>3}: {s} steps");
-                s
-            })
-            .collect();
-        assert!(steps[0] > 0, "{name}: nothing was counted");
-        if let Err(e) = slopes_within(&sizes, &steps, 1.1) {
+        let found: Vec<u64> = sizes.iter().map(|&n| steps(&program(n))).collect();
+        eprintln!("{name}: {found:?} steps");
+        if let Err(e) = slopes_within(&sizes, &found, 1.1) {
             panic!("{name}: {e}");
         }
     }
+    // A store of what no argument reaches tells nothing.
+    let own = [20, 160].map(|n| steps(&stores(n, "new Row()")));
+    assert_eq!(own[0], own[1], "stores of the function's own values");
 }

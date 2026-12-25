@@ -98,6 +98,7 @@ pub(super) fn none_reaches<'e>(
     }
     let mut seen: FxHashSet<DefId> = FxHashSet::default();
     let mut generators = false;
+    let mut handled: FxHashSet<hir::TyId> = FxHashSet::default();
     while let Some(d) = todo.pop() {
         let Some(f) = facts.get(&d).filter(|_| seen.insert(d)) else {
             continue;
@@ -107,8 +108,8 @@ pub(super) fn none_reaches<'e>(
             return false;
         }
         todo.extend(&f.edges);
-        for &t in &f.tys {
-            todo.extend(im.hooks_reached(cx, t));
+        for &t in f.tys.iter().filter(|t| handled.insert(**t)) {
+            todo.extend(im.hooks_reached(cx, t).iter());
         }
         if f.resumes && !generators {
             generators = true;

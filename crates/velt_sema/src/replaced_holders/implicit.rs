@@ -148,6 +148,9 @@ pub(crate) struct Implicit {
     /// The complete [`Reach`] of the types of several parts ([`Self::parts_in`]), each with what
     /// its type parameters stand for.
     parts: RefCell<FxHashMap<Walked, Reach>>,
+    /// [`Self::hooks_reached`] found so far, and what it gives for a type parameter.
+    reached: RefCell<FxHashMap<TyId, std::rc::Rc<[DefId]>>>,
+    all: std::cell::OnceCell<std::rc::Rc<[DefId]>>,
 }
 
 impl Implicit {
@@ -243,6 +246,8 @@ impl Implicit {
             visited: RefCell::default(),
             numbers: RefCell::default(),
             parts: RefCell::default(),
+            reached: RefCell::default(),
+            all: std::cell::OnceCell::new(),
         };
         im.captures_reach = im.captures.iter().any(|&t| {
             let r = im.reach(cx, t);
@@ -497,22 +502,31 @@ impl Implicit {
     /// copied, with no type arguments known: a type parameter may run any class's. A function
     /// value's captures are left to the closure that captures them (module_state.rs counts what
     /// a closure's body handles where the closure is made).
-    pub(crate) fn hooks_reached(&self, cx: &Ctx, t: TyId) -> Vec<DefId> {
-        let r = self.reach(cx, t);
-        if r.param {
-            let mut all: Vec<DefId> = self
-                .hooks
-                .values()
-                .flat_map(|(d, g)| d.iter().chain(g))
-                .copied()
-                .collect();
-            all.sort();
-            all.dedup();
-            return all;
+    /// Found once per type; every type that may run any class's gives the same list.
+    pub(crate) fn hooks_reached(&self, cx: &Ctx, t: TyId) -> std::rc::Rc<[DefId]> {
+        if let Some(v) = self.reached.borrow().get(&t) {
+            return v.clone();
         }
-        let mut v = self.hooks_of(&r, true);
-        v.extend(self.hooks_of(&r, false));
+        let r = self.reach(cx, t);
+        let v = match r.param {
+            true => self.all.get_or_init(|| self.all_hooks()).clone(),
+            false => {
+                let mut v = self.hooks_of(&r, true);
+                v.extend(self.hooks_of(&r, false));
+                v.into()
+            }
+        };
+        self.reached.borrow_mut().insert(t, v.clone());
         v
+    }
+
+    /// The hooks of every class.
+    fn all_hooks(&self) -> std::rc::Rc<[DefId]> {
+        let hooks = self.hooks.values().flat_map(|(d, g)| d.iter().chain(g));
+        let mut all: Vec<DefId> = hooks.copied().collect();
+        all.sort();
+        all.dedup();
+        all.into()
     }
 
     /// The `[Symbol.dispose]()` hooks (`dispose`) or glue hooks of the classes in `r`.
@@ -723,6 +737,8 @@ mod tests {
             visited: Default::default(),
             numbers: RefCell::default(),
             parts: Default::default(),
+            reached: Default::default(),
+            all: Default::default(),
         }
     }
 
@@ -744,7 +760,7 @@ mod tests {
                 let im = implicit();
                 im.reach(&cx, first);
                 assert_eq!(
-                    im.hooks_reached(&cx, then),
+                    im.hooks_reached(&cx, then)[..],
                     [DefId(9)],
                     "{:?} after {:?}",
                     cx.ty.kind(then),
