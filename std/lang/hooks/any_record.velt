@@ -13,6 +13,7 @@ import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
 import { writeRefusal } from "velt/lang/hooks/record_refusal";
 import { recordShapedExtendCaught, viewSetCaught } from "velt/lang/hooks/record_shaped";
 import {
+  anyDelete,
   anyReflectCount,
   anyReflectInfo,
   anyReflectName,
@@ -64,7 +65,7 @@ function anyEntry(o: any, k: string): any {
 // record, sends a keyed read or write to the source (`recordViewGetOne` and the others) and
 // rebuilds the mirror before a read of the whole record (`recordViewSyncAll`), through `any`. A key
 // an object of a fixed shape (a class instance, an object type's value, an array) has no field
-// for can't be added to it, nor one of its fields deleted. Node adds or deletes it on the object
+// for can't be added to it, nor one of its fields deleted (an object type's optional one can). Node adds or deletes it on the object
 // itself; here the write, the delete or a spread's write of such keys stops the program with
 // Node's strict-mode `TypeError` for an object that takes no new keys (#4472, owner decisions
 // q206 and q212): "Cannot add property k, object is not extensible" (`writeRefusal`), "Cannot
@@ -370,7 +371,8 @@ function described(t: any, kind: i32): string {
 
 /**
  * The key `k` deleted from the source: of a fixed shape, one it doesn't have is deleted already
- * (as in Node), and one it has stops the program with Node's `TypeError` (module docs).
+ * (as in Node), an optional one is made absent, and any other it has stops the program with Node's
+ * `TypeError` (module docs).
  */
 export function recordViewDeleteOne(s: RecordViewSource, k: string) {
   if (!viewDeletes(s, k)) {
@@ -393,11 +395,15 @@ export function recordViewDeleteOneOrThrow(s: RecordViewSource, k: string): void
   }
 }
 
-/** The key `k` deleted from the source of `s`, or `false`: a fixed shape's own, which stays. */
+/**
+ * The key `k` deleted from the source of `s`, or `false`: a fixed shape's own, which stays. An
+ * object type's optional property goes (absent, as `delete` of one through `any` leaves it).
+ */
 function viewDeletes(s: RecordViewSource, k: string): bool {
   const t = s.target;
-  if (viewShape(s) != OPEN) {
-    return !Object.hasOwn(t, k);
+  const kind = viewShape(s);
+  if (kind != OPEN) {
+    return !Object.hasOwn(t, k) || (kind == FIXED && anyDelete(t, k, true));
   }
   delete t[k];
   return true;

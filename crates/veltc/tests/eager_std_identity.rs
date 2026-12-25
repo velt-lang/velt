@@ -29,6 +29,7 @@ use std::sync::Mutex;
 /// sema's numbering (#2843).
 const KNOWN: &[(&str, u32)] = &[
     ("lang/union_erased_layout.velt", 2226),
+    ("lang/any_array_length_view.velt", 2926),
     ("lang/as_narrowing_panics.velt", 2926),
     ("lang/cast_class_union_checked.velt", 2926),
     ("lang/constructor_parameter_properties.velt", 2926),

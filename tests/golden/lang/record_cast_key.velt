@@ -1,4 +1,4 @@
-// As `record_cast_identity`, as a key (Node prints 1).
+// As `record_cast_identity`, as a key.
 const made = new Proxy({}, {});
 const o: { a?: string } = { a: "x" };
 const r = o as Record<string, string | undefined>;
