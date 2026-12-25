@@ -176,6 +176,8 @@ pub(crate) struct Copies {
     /// Whether one of those has a handler that is not an empty object literal
     /// (`FnCx::program_has_traps`), once asked.
     pub trap_proxies: Option<u16>,
+    /// Whether the program's own code names the type `any` (`FnCx::names_any`), once asked.
+    pub names_any: Option<bool>,
     /// The program's own code converts a dynamic value to a record with `string` keys: a record
     /// may be a view, and a write through one reaches an object (`Write::view`).
     pub dynamic_records: bool,
