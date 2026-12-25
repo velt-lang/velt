@@ -16,6 +16,10 @@ macro_rules! with_weak_hooks {
             /// (the caller drops and frees it).
             weak_release => lang_hooks_weak, "weakRelease", sig((usize) -> bool), lowered, constructs(Weak),
                 prebuilt;
+            /// An object of a class the cycle collector tracks is about to be freed: the weak
+            /// references to `(obj)` are cleared, and its mark.
+            weak_gone => lang_hooks_weak, "weakGone", sig((usize) -> void), lowered, constructs(Weak),
+                prebuilt;
             /// A new weak map: `(key trace, value retain, value release, value trace)`, its handle.
             weak_map_new => lang_hooks_weak, "weakMapNew", sig((usize, usize, usize, usize) -> u32),
                 lowered, constructs(Weak), prebuilt;
@@ -67,6 +71,23 @@ macro_rules! with_weak_hooks {
                 constructs(Cycles), prebuilt;
             /// The collection a safe point found due (cycles_due.velt).
             cycle_collect_due => lang_hooks_cycles, "cycleCollectDue", sig(() -> void), prebuilt;
+            // velt/mem `cycles` calls the next ones; the collector itself has no clock.
+            /// One step of a collection of the running owner's set, a new one only if the set grew
+            /// enough: is there more to do?
+            cycle_step => lang_hooks_cycles, "cycleStep", sig(() -> bool), prebuilt;
+            /// Everything the running owner's set has to collect.
+            cycle_collect_all => lang_hooks_cycles, "cycleCollectAll", sig(() -> void), prebuilt;
+            /// Collections of the running owner's set are held off until `cycle_hold_ends`
+            /// of the hold this returns, but
+            /// for one when `(growth)` objects joined.
+            cycle_hold_begins => lang_hooks_cycles, "cycleHoldBegins", sig((u64) -> usize),
+                prebuilt;
+            cycle_hold_ends => lang_hooks_cycles, "cycleHoldEnds", sig((usize) -> void), prebuilt;
+            /// The program's clock `(f)`, a function's address, that collections are timed with.
+            cycle_clock => lang_hooks_cycles, "cycleClock", sig((usize) -> void), prebuilt;
+            /// A pause of `(ns)` in `cycles.collect`; `(which)` count of `cycles.stats`.
+            cycle_paused => lang_hooks_cycles, "cyclePaused", sig((u64) -> void), prebuilt;
+            cycle_stat => lang_hooks_cycles, "cycleStat", sig((u32) -> u64), prebuilt;
             /// The normal end, module state dropped: the root set outside every task collected.
             cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered,
                 constructs(Cycles), prebuilt;

@@ -22,6 +22,9 @@ export type Package = {
   keywords?: string[];
   /// The program's root file, a `/`-separated path inside the package (default `"src/main.velt"`).
   entry?: string;
+  /// `true` for a package that must never be published: `velt publish` refuses it, whichever registry
+  /// it would go to.
+  private?: boolean;
   /// The registry for dependencies and `velt publish`: an `http://` or `https://` URL (default:
   /// the local registry; `VELT_REGISTRY` takes precedence). Only the root package's is used.
   registry?: string;
@@ -204,11 +207,21 @@ export type Workers = {
   checked?: string[];
 };
 
+/// Where a package's release has its prebuilt libraries.
+export type Prebuilt = {
+  /// The address of the library for one version and target, with `{version}` and `{triple}` in it: a
+  /// file `velt native build --archive` made. `https` only.
+  url: string;
+};
+
 /// A package's native code: the C libraries its `declare c` functions name.
 export type Native = {
   /// The targets `velt publish` publishes the libraries of the package's C `sources` and Rust
   /// crates for, such as `"x86_64-unknown-linux-gnu"` or `"aarch64-apple-darwin"`.
   targets?: string[];
+  /// Where the package's release has the libraries for `targets`. `velt publish` puts their
+  /// checksums into the package, and an install downloads the one it needs.
+  prebuilt?: Prebuilt;
   /// The C libraries the package's `declare c("<library>")` functions name, by that name: where
   /// each comes from on each target, and its headers. `"c"`, the platform's C library, needs no
   /// `system` (`c: { c: { headers: ["<string.h>"] } }`). A package with this object has native
