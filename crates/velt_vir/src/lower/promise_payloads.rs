@@ -12,7 +12,7 @@
 //! has the layout of what it holds in the end. A type parameter among the value types (a cast in a
 //! generic function) stands for every type: all the program's promises are such ones then.
 
-use velt_sema::hir::{self, TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::record;
 use super::Cx;
@@ -88,8 +88,9 @@ impl Cx<'_> {
     }
 
     /// What `f<targs>` throws: for an async function, what the promise of its call rejects with.
-    pub(super) fn fn_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = self.own_throws(f, targs);
+    pub(super) fn fn_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        let t = self.own_throws(d, targs);
+        let f = self.fn_def(d);
         if !f.is_async || f.is_generator || self.rejecting.is_empty() {
             return t;
         }
@@ -99,8 +100,14 @@ impl Cx<'_> {
     }
 
     /// What the code of `f<targs>` throws by its own type.
-    pub(super) fn own_throws(&mut self, f: &hir::FnDef, targs: &[TyId]) -> Option<TyId> {
-        let t = f.throws.map(|e| self.subst(e, targs));
+    pub(super) fn own_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        let t = self.type_throws(d, targs)?;
+        self.instance_throws(d, targs).then_some(t)
+    }
+
+    /// What the type of `f<targs>` says it throws at most, whether it does or not (can_throw/).
+    pub(super) fn type_throws(&mut self, d: DefId, targs: &[TyId]) -> Option<TyId> {
+        let t = self.fn_def(d).throws.map(|e| self.subst(e, targs));
         self.error_ty(t)
     }
 

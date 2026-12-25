@@ -206,7 +206,7 @@ impl FnLower<'_, '_> {
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
         let f = self.cx.fn_def(def);
         let own = (!f.is_async && !f.is_generator)
-            .then(|| self.cx.fn_throws(f, &targs))
+            .then(|| self.cx.fn_throws(def, &targs))
             .flatten();
         let wanted = match self.kind(ty) {
             TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),

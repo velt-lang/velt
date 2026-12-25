@@ -43,6 +43,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             reg_slot: None,
             ret_ty: None,
             throws: None,
+            never_throws: None,
             div_zero_bbs: vec![],
             ref_bindings: FxHashSet::default(),
             held_fns: FxHashMap::default(),
@@ -330,7 +331,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.apart_ret = apart.then(|| lw.cx.apart_ty(ret)).flatten();
         let ret = lw.apart_ret.unwrap_or(ret);
         lw.ret_ty = Some(ret);
-        lw.throws = lw.cx.fn_throws(f, targs);
+        lw.set_throws(def, targs);
         lw.ctor_self = lw.ctor_class(def, f);
         lw.epoch_exempt = f.name.starts_with(super::epoch_sections::EPOCH_MODULE);
         lw.in_reflect = f

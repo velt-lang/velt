@@ -1,0 +1,159 @@
+//! Which functions can throw, and which function types' values: one yes or no each, found once
+//! from the checked bodies, before anything is lowered (#7066).
+//!
+//! The checker's types say what may be thrown at most. Where the answer here is "no", a function
+//! returns its result plainly and a call of it has no test. The code of a function and its
+//! callers must agree, so everything that asks what a function or a function type throws asks
+//! here (`ask.rs`).
+//!
+//! - A function throws where its body has a `throw` or a call of one that throws, outside a `try`
+//!   with a `catch` (`scan.rs`).
+//! - The methods one table slot may hold have one answer.
+//! - A function type has one answer: whether a function that throws is made a value of a type
+//!   that may be it (`types.rs`). A closure's code is called through its type, so its answer is
+//!   its type's.
+//! - A generic function has the types of the functions it is given and calls, in its own type
+//!   parameters (`map` its callback's): an instance throws where a value of one of them does. A
+//!   closure made in a generic function likewise: what `compose(f, g)` gives throws where `f` or
+//!   `g` does.
+
+mod ask;
+mod scan;
+mod solve;
+mod types;
+
+use std::cell::RefCell;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_sema::hir::{DefId, Program, TyId, TyKind, TyTable};
+
+use types::{alike, fill};
+
+/// How long a chain of functions given to functions is followed.
+const CHAIN: u32 = 12;
+
+/// What may throw in a body.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Source {
+    /// It throws whatever its type arguments are.
+    Always,
+    /// A call of the function, with these type arguments.
+    Fn(DefId, Vec<TyId>),
+    /// A call through a slot of an interface.
+    Slot(DefId, u32),
+    /// What gives the class's fields their first values, for these type arguments (`None`: the
+    /// class's own parameters).
+    Inits(DefId, Option<Vec<TyId>>),
+    /// A call of a value of this function type.
+    Value(TyId),
+}
+
+/// A function made a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Made {
+    ty: TyId,
+    of: DefId,
+    /// The function types it throws by, in the type parameters `ty` is written with.
+    by: Vec<TyId>,
+}
+
+/// The answers of a program.
+#[derive(Default)]
+pub(super) struct CanThrow {
+    /// By definition: does it throw whatever its type arguments are?
+    fns: Vec<bool>,
+    /// The types of the functions a generic function is given and calls.
+    by: FxHashMap<DefId, Vec<TyId>>,
+    slots: FxHashSet<(DefId, u32)>,
+    /// The closures, each with its function type in its own terms.
+    closures: FxHashMap<DefId, TyId>,
+    /// The functions that may throw and are made values.
+    made: Vec<Made>,
+    /// The function types asked about so far.
+    values: RefCell<FxHashMap<TyId, bool>>,
+}
+
+impl CanThrow {
+    pub(super) fn of(p: &Program, types: &mut TyTable) -> CanThrow {
+        solve::Solver::new(p, types).solve()
+    }
+
+    fn throws(&self, d: DefId) -> bool {
+        self.fns.get(d.0 as usize).copied().unwrap_or(true)
+    }
+
+    /// Does a value of function type `t` (of lowering's types) throw?
+    fn value(&self, p: &Program, types: &mut TyTable, t: TyId) -> bool {
+        let mut seen = FxHashSet::default();
+        let yes = self.value_in(p, types, t, &mut seen, 0);
+        let mut known = self.values.borrow_mut();
+        if !yes {
+            known.extend(seen.into_iter().map(|t| (t, false)));
+        }
+        known.insert(t, yes);
+        yes
+    }
+
+    fn value_in(
+        &self,
+        p: &Program,
+        types: &mut TyTable,
+        t: TyId,
+        seen: &mut FxHashSet<TyId>,
+        chain: u32,
+    ) -> bool {
+        if let Some(&known) = self.values.borrow().get(&t) {
+            return known;
+        }
+        if chain > CHAIN {
+            return true;
+        }
+        if !seen.insert(t) {
+            return false;
+        }
+        self.made.iter().any(|m| {
+            let mut binds = vec![];
+            if !alike(p, types, m.ty, t, &mut binds) {
+                return false;
+            }
+            self.throws(m.of)
+                || m.by.iter().any(|&by| {
+                    let by = fill(types, by, &binds);
+                    may_throw(types, by) && self.value_in(p, types, by, seen, chain + 1)
+                })
+        })
+    }
+
+    /// Do both give every function the first knows the same answers?
+    pub(super) fn same_answers(&self, new: &CanThrow) -> bool {
+        new.fns.get(..self.fns.len()) == Some(&self.fns[..])
+            && self.by == new.by
+            && self.slots == new.slots
+            && self.closures == new.closures
+            && self.made == new.made
+    }
+}
+
+impl std::fmt::Display for CanThrow {
+    /// The counts, for `VELT_LOWER_PROFILE`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let known = self.values.borrow();
+        write!(
+            f,
+            "{} of {} functions, {} of {} function types called, {} made values",
+            self.fns.iter().filter(|y| **y).count(),
+            self.fns.len(),
+            known.values().filter(|y| **y).count(),
+            known.len(),
+            self.made.len(),
+        )
+    }
+}
+
+/// Does the function type `t` say that its values may throw?
+fn may_throw(types: &TyTable, t: TyId) -> bool {
+    match types.kind(t) {
+        TyKind::FnPtr { throws, .. } => !matches!(types.kind(*throws), TyKind::Never),
+        _ => true,
+    }
+}

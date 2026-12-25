@@ -136,6 +136,7 @@ mod callee_stores;
 mod caller_aliases;
 mod caller_stores;
 mod callers_own;
+mod can_throw;
 mod cell_fields;
 mod cells;
 mod cfg;
@@ -438,6 +439,9 @@ struct FnLower<'c, 'h> {
     /// Concrete return type and thrown type of the function being lowered.
     ret_ty: Option<TyId>,
     throws: Option<TyId>,
+    /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
+    /// would be lost.
+    never_throws: Option<TyId>,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.
     div_zero_bbs: Vec<(Option<SrcLoc>, BlockId)>,

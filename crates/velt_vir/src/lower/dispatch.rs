@@ -83,7 +83,8 @@ impl super::Cx<'_> {
         };
         let t = idef.methods[slot as usize].throws?;
         let t = self.subst(t, args);
-        self.error_ty(Some(t))
+        let t = self.error_ty(Some(t))?;
+        self.slot_can_throw(iface, slot).then_some(t)
     }
 }
 
@@ -147,14 +148,14 @@ impl FnLower<'_, '_> {
             .first()
             .unwrap_or_else(|| ice("virtual call without receiver"));
         let cls = self.sub(recv.ty);
-        let TyKind::Adt(d, cargs) = self.cx.kind(cls) else {
+        let TyKind::Adt(d, _) = self.cx.kind(cls) else {
             ice("virtual call on a non-class receiver")
         };
         let method = self.cx.adt_def(d).vtable[slot as usize];
         let modes = method_modes(self.cx.fn_def(method));
-        let throws = self.cx.call_sig(self.cx.fn_def(method)).1;
-        let throws = throws.map(|e| self.cx.subst(e, &cargs));
-        let throws = self.cx.error_ty(throws);
+        // It may be a base class's, which has type arguments of its own.
+        let targs = self.cx.method_targs(method, cls);
+        let throws = self.cx.call_sig(method, &targs).1;
         // The method or an argument may replace or free the receiver where it was read from
         // (`XS[0].m(clear())` where `clear` empties a module array, `this.items[0].m(reset())`),
         // so it is stabilized as a class method's receiver is (`lower_args`): a receiver read

@@ -170,7 +170,7 @@ impl FnLower<'_, '_> {
         let hook = velt_common::std_hook!(record_set_refusable);
         let h = self.cx.std_hook_if_loaded(hook)?;
         let own: Vec<PassMode> = self.cx.fn_def(h).params.iter().map(|p| p.mode).collect();
-        let throws = self.cx.call_sig(self.cx.fn_def(h)).1;
+        let throws = self.cx.call_sig(h, &[vty]).1;
         if own.len() != modes.len() || own[..2] != modes[..2] || !self.trap_error_goes(throws) {
             return None;
         }
@@ -212,7 +212,7 @@ impl FnLower<'_, '_> {
         if own != modes {
             return None;
         }
-        let throws = self.cx.call_sig(self.cx.fn_def(h)).1;
+        let throws = self.cx.call_sig(h, &[value]).1;
         let fid = self.cx.func_for(h, vec![value]);
         // (Without where the caller is, which std's method takes last.)
         Some((fid, argv.get(..own.len())?.to_vec(), throws))

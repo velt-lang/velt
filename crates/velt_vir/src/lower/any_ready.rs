@@ -71,11 +71,10 @@ impl FnLower<'_, '_> {
         {
             return None;
         }
-        let throws = self.cx.fn_throws(f, &targs).filter(|_| !f.is_async);
+        let throws = self.cx.fn_throws(m.def, &targs).filter(|_| !f.is_async);
         (throws.is_none() || throwing || self.literal_accessor(owner, m) || self.is_proxy(owner))
             .then_some(())?;
-        let (ret, _) = self.cx.call_sig(f);
-        let ret = self.cx.subst(ret, &targs);
+        let (ret, _) = self.cx.call_sig(m.def, &targs);
         if !self.cx.any_boxable(ret) || self.grows_past_bound(ty, ret) {
             return None;
         }

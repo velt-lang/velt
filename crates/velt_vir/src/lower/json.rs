@@ -101,7 +101,7 @@ impl FnLower<'_, '_> {
     /// A direct call of the std function `def` with lowered arguments.
     fn json_std_call(&mut self, def: DefId, pre: Vec<Operand>) -> Operand {
         let f = self.cx.fn_def(def);
-        let (ret, _) = self.cx.call_sig(f);
+        let (ret, _) = self.cx.call_sig(def, &[]);
         // A string the callee takes (`Reader.of` keeps its source) gets a reference of its own:
         // the caller still owns and drops its own.
         let owned: Vec<bool> = f
