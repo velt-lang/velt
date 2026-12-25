@@ -10,6 +10,7 @@ use std::rc::Rc;
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::drops::Carried;
+use super::error_exits::ExitTo;
 use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
@@ -50,6 +51,9 @@ impl FnLower<'_, '_> {
                 ty,
                 tag: None,
             };
+            if self.error_exit(depth + 1, ExitTo::Block(handler), &carried) {
+                return;
+            }
             self.emit_exit(depth + 1, Some(carried));
             self.goto(handler);
             return;
@@ -92,14 +96,13 @@ impl FnLower<'_, '_> {
         };
         let err = self.widen_error(err, from, to);
         let carried = self.write_err(err, to);
+        if self.error_exit(0, ExitTo::Caller(None), &carried) {
+            return;
+        }
         let saved = self.save_throw_loc(0);
         self.emit_exit(0, Some(carried));
         self.restore_throw_loc(saved);
-        if self.asyncx.is_some() && !self.dead() {
-            self.finish_poll_err();
-        } else {
-            self.exit_return(unit());
-        }
+        self.error_return();
     }
 
     /// An error that leaves a module state initializer (`ScopeKind::Uncaught`): print
@@ -126,6 +129,23 @@ impl FnLower<'_, '_> {
             self.drop_glue(p, from);
         }
         self.exit_uncaught();
+    }
+
+    /// `uncaught(e)` (`Intrinsic::Uncaught`): [`Self::uncaught_error`] of `e`, by the glue of its
+    /// type, and nothing after it.
+    pub(super) fn uncaught_value(&mut self, e: &hir::Expr) -> Operand {
+        let v = self.consume(e);
+        if self.dead() {
+            return unit();
+        }
+        let t = self.sub(e.ty);
+        let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
+        self.uncaught_error(v, t);
+        self.uncaught_glue = via;
+        if !self.dead() {
+            self.terminate(vir::Terminator::Unreachable);
+        }
+        unit()
     }
 
     /// Write `Err(err)` through the out-pointer (`ret_ty` is the declared or implied Result), an
@@ -300,7 +320,7 @@ impl FnLower<'_, '_> {
     /// per-thread slot holds only the last throw). `None` when no `finally` runs or without
     /// source locations. The saved location is a local, so it survives an `await` in the
     /// `finally`, after which the task may run on another thread.
-    fn save_throw_loc(&mut self, depth: usize) -> Option<vir::Local> {
+    pub(super) fn save_throw_loc(&mut self, depth: usize) -> Option<vir::Local> {
         if self.cx.locs.is_none() || self.dead() {
             return None;
         }
@@ -311,7 +331,7 @@ impl FnLower<'_, '_> {
     }
 
     /// After the `finally` blocks: put back the location [`FnLower::save_throw_loc`] saved.
-    fn restore_throw_loc(&mut self, saved: Option<vir::Local>) {
+    pub(super) fn restore_throw_loc(&mut self, saved: Option<vir::Local>) {
         if let Some(p) = saved {
             if !self.dead() {
                 self.set_thrown_at(Operand::Copy(Place::local(p)));

@@ -1,0 +1,8 @@
+gpu_block_write_refused.velt:17:1: error: an array of `boolean` can't be lent to C as bytes
+  = note: a `boolean` is no number: C takes the elements of an array of numbers, or of a `struct` of numbers
+
+gpu_block_write_refused.velt:18:1: error: an array of `Camera` can't be lent to C as bytes
+  = note: a `Camera` is no `struct`: C takes the elements of an array of numbers, or of a `struct` of numbers
+
+gpu_block_write_refused.velt:19:1: error: an array of `string` can't be lent to C as bytes
+  = note: a `string` is no number: C takes the elements of an array of numbers, or of a `struct` of numbers

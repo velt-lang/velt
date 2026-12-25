@@ -1,0 +1,33 @@
+// velt/lang/hooks (internal): `s.repeat(n)` and `String.fromCodePoint(…)` where a `catch` of the
+// calling function takes a `RangeError` (velt_common `std_hooks/range_faults.rs`, #4186): each
+// throws Node's error where the prelude's method stops the program. The compiler calls them.
+
+import { strByteLen } from "velt/lang/intrinsics";
+
+// The largest and the smallest count: what an infinite `number` converts to.
+const MOST: i64 = 9223372036854775807;
+// The most bytes a string holds (std/prelude/string.velt `MAX_BYTES`).
+const MAX_BYTES: i64 = 2147483647;
+
+/** `s.repeat(n)`, throwing for a count below 0 or infinite, and for a text too long. */
+export function repeatOrThrow(s: string, n: i64): string {
+  if (n < 0 || n == MOST) {
+    const count = n == MOST ? "Infinity" : n == -MOST - 1 ? "-Infinity" : `${n}`;
+    throw new RangeError("Invalid count value: " + count);
+  }
+  const bytes = strByteLen(s) as i64;
+  if (bytes != 0 && n > MAX_BYTES / bytes) {
+    throw new RangeError("Invalid string length");
+  }
+  return s.repeat(n);
+}
+
+/** `String.fromCodePoint(...codePoints)`, throwing for a number that is no code point. */
+export function fromCodePointOrThrow(codePoints: f64[]): string {
+  for (const cp of codePoints) {
+    if (!(cp >= 0 && cp <= 0x10ffff) || Math.trunc(cp) != cp) {
+      throw new RangeError(`Invalid code point ${cp}`);
+    }
+  }
+  return String.fromCodePoint(...codePoints);
+}

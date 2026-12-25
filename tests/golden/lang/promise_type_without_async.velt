@@ -1,0 +1,67 @@
+// A program that calls a function of a type that returns a promise, and that makes no promise
+// anywhere: the optional `load` below is never given, so no executor is there to start it on
+// (#6638).
+// check: no leaks
+interface Hooks {
+  load?: () => Promise<number>;
+}
+
+interface Loader {
+  load(): Promise<string>;
+}
+
+abstract class Base {
+  abstract open(): Promise<string>;
+  go(): void {
+    void this.open();
+  }
+}
+
+class Held {
+  p: Promise<number> | null = null;
+  constructor(f?: () => Promise<number>) {
+    if (f) {
+      this.p = f();
+    }
+  }
+}
+
+function optional(h: Hooks): void {
+  const p = h.load?.();
+  console.log("optional", p === undefined);
+}
+
+function returned(h: Hooks): Promise<number> | undefined {
+  return h.load?.();
+}
+
+function dropped(ls: (Loader | undefined)[], i: number): void {
+  void ls[i]?.load();
+  console.log("dropped");
+}
+
+function mapped(ls: Loader[]): number {
+  const ps = ls.map((l) => l.load());
+  return ps.length;
+}
+
+function kept(f?: () => Promise<number>): void {
+  const m = new Map<string, Promise<number>>();
+  if (f) {
+    m.set("a", f());
+  }
+  console.log("kept", m.size);
+}
+
+function method(b?: Base): void {
+  b?.go();
+  console.log("method");
+}
+
+optional({});
+console.log(returned({}));
+dropped([undefined], 0);
+console.log("mapped", mapped([]));
+kept();
+method();
+console.log(new Held().p);

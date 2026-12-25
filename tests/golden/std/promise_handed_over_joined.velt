@@ -1,0 +1,125 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// Started promises that wait for good, handed to a task that waits for them in a combinator, in a
+// promise of its own or in two places (#4163): with nothing left to wake it, the receiving task
+// is found parked for ever and dropped, and the promise goes back to its own task, which gives it
+// up. Beside them the same with an input that settles, before or after the lost one is found.
+// timing: the promises sleep before they settle or are lost, so that they are handed over while
+// they wait, and main waits for the ones that settle and for the lost ones to be found.
+type Item = { id: number; tags: string[] };
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  await sleep(1);
+  return await never();
+}
+
+async function soon(v: number): Promise<number> {
+  await sleep(2);
+  return v;
+}
+
+async function item(id: number): Promise<Item> {
+  await sleep(1);
+  return { id, tags: [`t${id}`, "x"] };
+}
+
+async function lostItem(): Promise<Item> {
+  await later();
+  return { id: 0, tags: [] };
+}
+
+async function fails(): Promise<number> {
+  await sleep(1);
+  throw new Error("no");
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+let got = 0;
+
+async function raced(p: Promise<number>): Promise<number> {
+  return await Promise.race([p]);
+}
+
+async function settledAll(p: Promise<number>): Promise<number> {
+  return (await Promise.allSettled([one(p), later()])).length;
+}
+
+async function timedOut(p: Promise<number>): Promise<number> {
+  const r = await Promise.race([p, soon(1)]);
+  got += r;
+  return r + (await p);
+}
+
+async function handedOn(p: Promise<number>): Promise<number> {
+  const q = one(p);
+  void spawn(one(q));
+  return await never();
+}
+
+async function awaitedTwice(p: Promise<number>): Promise<number> {
+  const again = async (): Promise<number> => await p;
+  return (await Promise.all([again(), again()])).length;
+}
+
+async function anyOf(p: Promise<number>): Promise<void> {
+  const v = await Promise.any([p, fails(), soon(1)]);
+  got += v;
+}
+
+async function allOf(p: Promise<number>, q: Promise<number>): Promise<void> {
+  const [a, b] = await Promise.all([p, q]);
+  got += a + b;
+}
+
+async function sends(i: number): Promise<number> {
+  void spawn(raced(one(later())));
+  void spawn(settledAll(one(later())));
+  void spawn(timedOut(one(later())));
+  void spawn(handedOn(one(later())));
+  void spawn(awaitedTwice(one(later())));
+  void spawn(anyOf(one(later())));
+  void spawn(allOf(one(soon(1)), one(soon(1))));
+  void spawn(Promise.all([one(later())]));
+  void spawn(Promise.all([one(later()), soon(1)]));
+  void spawn(Promise.all([lostItem(), item(i)]));
+  void spawn(Promise.all([Promise.race([later(), later()]), soon(1)]));
+  return await never();
+}
+
+// The results of a spawned `Promise.all`, whose promises the task that made it drives.
+async function results(i: number): Promise<number> {
+  const items = await spawn(Promise.all([item(i), item(i + 1)]));
+  const none = await spawn(Promise.all<Item>([]));
+  let message = "";
+  try {
+    await spawn(Promise.all([soon(1), fails()]));
+  } catch (e) {
+    message = e instanceof Error ? e.message : "?";
+  }
+  items[0].tags.push(message);
+  return items[0].id + items[1].id + items[0].tags.length + none.length;
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    void spawn(sends(i));
+  }
+  let sum = 0;
+  for (let i = 0; i < 5; i++) {
+    sum += await results(i);
+  }
+  for (let k = 0; k < 500 && got < 80; k++) {
+    await sleep(1);
+  }
+  await sleep(5);
+  console.log("got", got, "sum", sum);
+}
+
+await main();

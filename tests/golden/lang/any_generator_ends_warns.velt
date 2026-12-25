@@ -1,0 +1,59 @@
+// A generator that throws what a function called through `any` does, given to a parameter whose
+// type names no error: the warning says that such an error ends the program there. Taken as a
+// `Generator<T>`, its errors reach the `catch`, as in Node.
+const api: any = {
+  check: (k: number) => {
+    if (k === 2) {
+      throw new RangeError(`check ${k}`);
+    }
+    return k;
+  },
+};
+
+function* checks(ks: number[]): Generator<number> {
+  try {
+    for (const k of ks) {
+      yield api.check(k) as number;
+    }
+  } finally {
+    console.log("closed");
+  }
+}
+
+function sum(from: Iterable<number>): number {
+  let n = 0;
+  for (const k of from) {
+    n += k;
+  }
+  return n;
+}
+
+function first(from: Iterable<number>): number {
+  for (const k of from) {
+    return k;
+  }
+  return 0;
+}
+
+function sumOf(from: Generator<number>): number {
+  let n = 0;
+  for (const k of from) {
+    n += k;
+  }
+  return n;
+}
+
+// Printed as the generator it is.
+const held: Iterable<number> = checks([]);
+console.log(held, { held });
+console.log(sum(checks([1, 3])), first(checks([3, 2])));
+try {
+  console.log(sumOf(checks([1, 2])));
+} catch (e) {
+  console.log("caught", String(e));
+}
+try {
+  console.log(sum(checks([1, 2])));
+} catch (e) {
+  console.log("caught", String(e));
+}

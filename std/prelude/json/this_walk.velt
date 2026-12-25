@@ -21,7 +21,7 @@ import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonString } from "velt/encoding/json/append";
 import {
   holdsJsonValue,
-  jsonHookResult,
+  jsonCalledValue,
   jsonMemberValue,
   jsonPresent,
   recordOrder,
@@ -152,9 +152,7 @@ function replaced(
       }
       t = typeOf(value);
     }
-    if (t.kind == "proxy" || (t.kind == "class" && t.hasHook("toJSON"))) {
-      value = jsonHookResult(value, key);
-    }
+    value = jsonCalledValue(value, t, key);
   }
   // What a `toJSON` or a getter threw ends the walk.
   jsonStopIfFaulted();

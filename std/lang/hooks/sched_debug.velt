@@ -75,8 +75,8 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
  * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting`, `deciding`, `relay`,
- * `origdrop`, `exiting`, `starting`, `acked` or `looked`, `handlePause(window)` holds the calling
- * thread for 50 ms there (`adopt` and `exiting` for 200 ms, computing; `hosting` wakes instead):
+ * `origdrop`, `exiting`, `starting`, `acked`, `looked` or `exited`, `handlePause(window)` holds the
+ * calling thread for 50 ms there (`adopt` and `exiting` for 200 ms, computing; `hosting` wakes instead):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;
@@ -137,10 +137,12 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  *   about to run must be marked already (#4293).
  * - `looked` (22): sched_turn_ack.velt `parkedEmpty`, a decision between its looks at a worker's
  *   queues and at its park word: the worker may wake meanwhile and take its queued work (#4293).
+ * - `exited` (23): std/process/child/exit_win32.velt, a child's exit given to its waiter by a system
+ *   thread that still holds the closure it ran: the program may end meanwhile.
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs,
- * std_scheduler_false_end.rs and foreign_loop_windows.rs run the programs that failed through
+ * std_scheduler_false_end.rs, child_exit_windows.rs and foreign_loop_windows.rs run the programs that failed through
  * them; std_scheduler_handed_promises.rs sets `acked` and `looked` itself.
  */
 export const HANDLE_PAUSE = new Atomic<u64>(0);
@@ -221,6 +223,9 @@ export const ACKED: u64 = 21;
 
 /** The window `looked`. */
 export const LOOKED: u64 = 22;
+
+/** The window `exited`. */
+export const EXITED: u64 = 23;
 
 /**
  * The window `checkpoint` (sched_node_report.velt `report`): until the flags at `at` have `bit`,
@@ -356,6 +361,8 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(ACKED, "relaxed");
   } else if (v === "looked") {
     HANDLE_PAUSE.store(LOOKED, "relaxed");
+  } else if (v === "exited") {
+    HANDLE_PAUSE.store(EXITED, "relaxed");
   }
 }
 

@@ -1,0 +1,63 @@
+// check: no leaks
+// An array inside an object held as `any`, at a type that has only the array's `length`
+// (`v as { items: { length: number } }`), is that array: a later `push` shows and a write cuts it.
+// What Node prints.
+interface Shape {
+  items: { length: number };
+  name: string;
+}
+
+const plain: any = { items: [1, 2] };
+const kept = plain as { items: { length: number } };
+plain.items.push(3);
+console.log(kept.items.length);
+kept.items.length = 1;
+console.log(plain.items, (kept.items as unknown) === plain.items);
+
+class Page {
+  items: number[] = [1];
+  name = "p";
+}
+
+const page = new Page();
+const held: any = page;
+const shape = held as Shape;
+page.items.push(2);
+shape.name = "q";
+console.log(shape.items.length, page.name, JSON.stringify(shape));
+
+function cut(x: Shape): void {
+  x.items.length = 0;
+}
+
+cut(held);
+console.log(page.items.length, shape.items.length);
+
+// Another array in the field.
+page.items = [4, 5, 6];
+console.log(shape.items.length);
+
+// Deeper, in an optional field, and a type that holds itself.
+type Tree = { kids: { length: number }; sub?: Tree };
+const nested: any = { kids: ["a"], sub: { kids: ["b", "c"] } };
+const tree = nested as Tree;
+nested.kids.push("d");
+nested.sub.kids.push("e");
+console.log(tree.kids.length, tree.sub?.kids.length);
+
+function cast<T>(x: unknown): T {
+  return x as T;
+}
+
+const deep: any = { a: { items: ["x"] } };
+const seen = cast<{ a: { items: { length: number } } }>(deep);
+deep.a.items.push("y");
+console.log(seen.a.items.length);
+
+async function later(x: Shape): Promise<number> {
+  await null;
+  return x.items.length;
+}
+
+later(held).then((n) => console.log(n));
+page.items.push(7);

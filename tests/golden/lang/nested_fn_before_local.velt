@@ -1,0 +1,60 @@
+// A nested function used before a local it uses is declared (#6287): it runs once the local has
+// its value, or throws JavaScript's error when it runs before that.
+function outer(): () => string {
+  const run = () => pump();
+  function pump(): string { return w.name; }
+  const w = { name: "w" };
+  return run;
+}
+console.log(outer()());
+
+// An async generator, with a type parameter of the function around it.
+function stream<T>(items: T[]): () => AsyncIterable<T> {
+  const call = () => pump();
+  const n = { from: 0 };
+  async function* pump(): AsyncGenerator<T> { for (const x of items.slice(n.from)) yield x; }
+  return call;
+}
+
+// A local that changes, and one assigned by the function.
+function counter(): () => number {
+  const run = () => add(step);
+  function add(by: number): number { total += by; return total; }
+  let total = 10;
+  const step = 5;
+  total += 1;
+  return run;
+}
+const count = counter();
+console.log(count(), count());
+
+// Called before the local has its value.
+function early(): string {
+  let out = "";
+  try {
+    out = String(size());
+  } catch (e) {
+    out = (e as Error).name + ": " + (e as Error).message + ", ";
+  }
+  const v = [1, 2];
+  function size(): number { return v.length; }
+  return out + size();
+}
+console.log(early());
+
+// Functions that call each other, and one that uses another.
+function parity(n: number): string {
+  const start = () => text();
+  function text(): string { return even(n) ? yes : "odd"; }
+  function even(x: number): boolean { return x === zero ? true : odd(x - 1); }
+  function odd(x: number): boolean { return x === zero ? false : even(x - 1); }
+  const zero = 0;
+  const yes = "even";
+  return start();
+}
+console.log(parity(4), parity(3));
+
+async function main(): Promise<void> {
+  for await (const x of stream(["a", "b"])()) console.log(x);
+}
+main();

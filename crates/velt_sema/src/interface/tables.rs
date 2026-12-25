@@ -23,6 +23,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        closure_changes: _,     // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
         code_writes_values,     // "declarations" (with `code_written`)
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
@@ -48,7 +49,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         refusals_caught,        // "flags"
         proxy_field_errors,     // "flags"
         any_generators,         // "flags"
+        any_generator_casts,    // "flags"
         closes_delegates,       // "flags"
+        gives_cause,            // "flags"
         upcasts,                // "implementations"
         upcast_impls,           // "implementations"
         cpu_targets: _,         // Per function.
@@ -243,7 +246,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     let objects: Vec<(u64, u64)> = (object_views.pairs.iter())
         .map(|&(s, t)| (h.ty(s), h.ty(t)))
         .collect();
-    let views = (views, objects);
+    let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
+    let extended = h.sorted_names(object_views.extended.iter().copied());
+    let views = (views, objects, uncopied, extended);
     let dynamic = finish((
         members,
         array_methods_open,
@@ -292,7 +297,8 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         (any_calls_throw, refusals_caught),
         proxy_field_errors,
         any_generators,
-        closes_delegates,
+        any_generator_casts,
+        (closes_delegates, gives_cause),
     );
     let flags = finish((bits, format!("{hooks_demanded:?} {c_callbacks}")));
     vec![

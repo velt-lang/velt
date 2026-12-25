@@ -1,0 +1,32 @@
+// A generator whose `yield`s need its own result needs that written (TypeScript's TS7023), an
+// inferred result is checked where it is used, and an error in the body is reported once.
+function* count(n: number) {
+  yield n;
+  if (n > 0) yield* count(n - 1);
+}
+
+function* ping(n: number) {
+  if (n > 0) yield* pong(n);
+}
+function* pong(n: number) {
+  yield* ping(n - 1);
+}
+
+function* ones() {
+  yield 1;
+}
+const s: Generator<string> = ones();
+for (const x of ones()) x.toUpperCase();
+
+function* wrong() {
+  yield missing;
+}
+
+interface Names {
+  names(): Generator<string>;
+}
+class Numbers implements Names {
+  *names() {
+    yield 1;
+  }
+}
