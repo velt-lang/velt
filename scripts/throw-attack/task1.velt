@@ -1,0 +1,16 @@
+class Bad extends Error { constructor(public code: number) { super("bad" + code); } }
+function boom(n: number): number { if (n > 1) { throw new Bad(n); } return n; }
+type Fn = (n: number) => number;
+async function viaValue(n: number): Promise<number> { const f: Fn = boom; return f(n); }
+async function viaMap(n: number): Promise<number> { const m = new Map<string, Fn>([["k", boom]]); return m.get("k")!(n) + 1; }
+async function viaGeneric(n: number): Promise<number> { const id = <T>(x: T): T => x; return id(boom)(n) + 2; }
+async function deep(n: number): Promise<number> { await null; const held = ["x".repeat(30)]; const w = (f: Fn): Fn => (k) => f(k) + held.length; return w(w(boom))(n); }
+async function quiet(n: number): Promise<number> { return n; }
+async function inner(n: number): Promise<number> { try { return await viaValue(n); } finally { await null; } }
+for (const n of [1, 2]) {
+  const ts = [spawn(viaValue(n)), spawn(viaMap(n)), spawn(viaGeneric(n)), spawn(deep(n)), spawn(quiet(n)), spawn(inner(n))];
+  let i = 0;
+  for (const t of ts) { try { console.log(n, i, await t); } catch (e) { console.log(n, i, e instanceof Bad ? `Bad ${e.code}` : String(e)); } i++; }
+}
+const many = Array.from({ length: 60 }, (_, i) => spawn(deep(i % 3)));
+let ok = 0, bad = 0; for (const t of many) { try { await t; ok++; } catch { bad++; } } console.log(ok, bad);
