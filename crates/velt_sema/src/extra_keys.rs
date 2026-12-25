@@ -250,7 +250,9 @@ pub(crate) fn program_types(
     let mut out = targets_of(cx, targets);
     out.retain(|&d| sources.may_exceed(cx, d));
     out.extend(extended);
-    out.extend(any_literals::grown(cx));
+    let grown = any_literals::grown(cx).into_iter();
+    let grown = grown.map(|d| cx.ty.intern(TyKind::Adt(d, vec![]))).collect();
+    out.extend(lowered_alike(cx, grown));
     if out.is_empty() {
         return Default::default();
     }
@@ -272,6 +274,12 @@ fn field_names(cx: &Ctx, d: DefId) -> Vec<String> {
 /// every one that is the same type once lowered, sorted.
 pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
     let types = std::mem::take(&mut cx.object_impls.views.extended);
+    lowered_alike(cx, types)
+}
+
+/// The definitions of the object types `types`, with every one that is the same type once lowered,
+/// sorted.
+fn lowered_alike(cx: &mut Ctx, types: Vec<TyId>) -> Vec<DefId> {
     let mut out: Vec<DefId> = vec![];
     if types.is_empty() {
         return out;
