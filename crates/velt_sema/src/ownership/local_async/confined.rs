@@ -21,11 +21,12 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk;
 
-use super::body_parts::{mentions, Mentions, Parts};
+use super::body_parts::{mentions, Mentions};
 use super::changes::Memo;
 use super::holds::library_fn;
 use super::module_installs::installers;
 use super::reach::{constructor, held_types, open};
+use super::shares::{call_mentions, locals_of, BodyVars, Else};
 use super::targets::{self, Literals, Read};
 use super::types;
 use super::worker_held::parents;
@@ -62,10 +63,11 @@ pub(super) struct Confined {
 }
 
 #[derive(Default)]
-struct Facts {
-    bodies: FxHashMap<DefId, Option<Rc<BodyVars>>>,
-    /// Whether a function of the program may return what a module variable holds.
-    state: FxHashMap<DefId, bool>,
+pub(super) struct Facts {
+    pub(super) bodies: FxHashMap<DefId, Option<Rc<BodyVars>>>,
+    /// Whether a function of the program may put or return what something else has
+    /// (`shares.rs`), what it captured counted or not.
+    pub(super) touching: FxHashMap<(DefId, bool), Else>,
     /// Whether a value of a type may hold a function.
     holds: FxHashMap<TyId, bool>,
     /// The function types a value of a type may hold.
@@ -75,7 +77,7 @@ struct Facts {
 
 impl Facts {
     /// May a value of type `t` hold a function?
-    fn holds(&mut self, cx: &mut Ctx, t: TyId) -> bool {
+    pub(super) fn holds(&mut self, cx: &mut Ctx, t: TyId) -> bool {
         if let Some(&r) = self.holds.get(&t) {
             return r;
         }
@@ -96,7 +98,12 @@ impl Facts {
                 return true;
             }
             match cx.ty.kind(x).clone() {
-                TyKind::Adt(d, args) => work.extend(types::adt_parts(cx, d, &args)),
+                // What it holds may be behind a handle its fields don't show (a `WeakMap`, a
+                // generator).
+                TyKind::Adt(d, args) => {
+                    work.extend(types::adt_parts(cx, d, &args));
+                    work.extend(args);
+                }
                 k => work.extend(crate::types::contents(&k)),
             }
         }
@@ -238,18 +245,8 @@ struct Flow<'a> {
     escapes: bool,
 }
 
-/// A body, with what its variables share.
-struct BodyVars {
-    f: FnDef,
-    parts: Parts,
-    /// Which variables may hold parts of the same objects: those of one group.
-    groups: FxHashMap<LocalId, usize>,
-    /// The groups that may hold what a module variable does.
-    state: FxHashSet<usize>,
-}
-
 /// What a promise of type `t` resolves with; any other type itself.
-fn settled(cx: &Ctx, t: TyId) -> TyId {
+pub(super) fn settled(cx: &Ctx, t: TyId) -> TyId {
     match cx.ty.kind(t) {
         TyKind::Promise(v, _) => *v,
         _ => t,
@@ -286,11 +283,6 @@ impl Flow<'_> {
         self.holds(cx, f.body.locals[l.0 as usize].ty)
     }
 
-    /// Is variable `l` one of an object that may hold a function?
-    fn object(&mut self, cx: &mut Ctx, f: &FnDef, l: LocalId) -> bool {
-        !types::fn_like(cx, f.body.locals[l.0 as usize].ty) && self.local_holds(cx, f, l)
-    }
-
     /// May `e`, an expression of body `d`, be or hold `g`?
     fn carries(&mut self, cx: &mut Ctx, d: DefId, e: &Expr) -> bool {
         match &e.kind {
@@ -299,6 +291,11 @@ impl Flow<'_> {
             E::Closure(k) => *k == self.g || self.captured(cx, *k),
             E::Local(l, _) => self.tracked.contains(&(d, *l)),
             _ if !self.holds(cx, e.ty) => false,
+            // What `next(value)` gives a generator.
+            E::Call {
+                callee: Callee::Intrinsic(I::Yield),
+                ..
+            } => true,
             E::Block(b) => b.value.as_deref().is_some_and(|v| self.carries(cx, d, v)),
             // Not given it: what it returns holds `g` when such a function returns it.
             E::Call {
@@ -325,128 +322,14 @@ impl Flow<'_> {
     }
 
     fn body(&mut self, cx: &mut Ctx, d: DefId) -> Option<Rc<BodyVars>> {
-        if let Some(b) = self.facts.bodies.get(&d) {
-            return b.clone();
-        }
-        let f = match &cx.defs[d.0 as usize] {
-            Some(Def::Fn(f)) => Some(f.clone()),
-            _ => None,
-        };
-        let b = f.map(|f| Rc::new(self.grouped(cx, f)));
-        self.facts.bodies.insert(d, b.clone());
-        b
+        let lits = self.of.lits.clone();
+        self.facts.body(cx, &lits, d)
     }
 
-    /// Puts the variables of `f` that may share an object in one group: those a value is made from,
-    /// and those given to one call.
-    ///
-    /// A function is in none: what a call gives it, its body puts where it captured, and that is
-    /// followed there (one written as a property of it is not followed: `call`, `read`).
-    fn grouped(&mut self, cx: &mut Ctx, f: FnDef) -> BodyVars {
-        let mut p = Parts::default();
-        walk::block(&f.body.block, &mut p);
-        let mut groups: FxHashMap<LocalId, usize> = FxHashMap::default();
-        let mut state: FxHashSet<usize> = FxHashSet::default();
-        let n = f.body.locals.len();
-        for l in 0..n {
-            groups.insert(LocalId(l as u32), l);
-        }
-        let mut together: Vec<(Vec<LocalId>, Mentions)> = vec![];
-        for (ls, e) in &p.binds {
-            together.push((ls.clone(), mentions(e)));
-        }
-        for (place, value) in &p.assigns {
-            let mut m = mentions(value);
-            let of = mentions(place);
-            m.globals.extend(of.globals);
-            m.calls.extend(of.calls);
-            together.push((of.locals, m));
-        }
-        together.extend(p.calls.iter().map(|c| (vec![], mentions(c))));
-        for (mut ls, m) in together {
-            ls.retain(|&l| self.object(cx, &f, l));
-            let bound = !ls.is_empty();
-            for l in self.locals_of(cx, &m) {
-                if self.object(cx, &f, l) {
-                    ls.push(l);
-                }
-            }
-            let shared = bound && self.names_state(cx, &m);
-            let Some(&first) = ls.first() else { continue };
-            let to = groups[&first];
-            for l in ls {
-                let from = groups[&l];
-                if from != to {
-                    groups
-                        .values_mut()
-                        .filter(|x| **x == from)
-                        .for_each(|x| *x = to);
-                    if state.remove(&from) {
-                        state.insert(to);
-                    }
-                }
-            }
-            if shared {
-                state.insert(to);
-            }
-        }
-        BodyVars {
-            f,
-            parts: p,
-            groups,
-            state,
-        }
-    }
-
-    /// The variables an expression names, also those its closures capture.
-    fn locals_of(&self, cx: &Ctx, m: &Mentions) -> Vec<LocalId> {
-        let mut out = m.locals.clone();
-        for k in &m.closures {
-            if let Some(Def::Fn(f)) = &cx.defs[k.0 as usize] {
-                out.extend(f.captures.iter().map(|c| c.outer));
-            }
-        }
-        out
-    }
-
-    /// May an expression that names `m` be what a module variable of the program holds?
-    fn names_state(&mut self, cx: &mut Ctx, m: &Mentions) -> bool {
-        for &(d, t) in &m.globals {
-            // What a constant function holds doesn't change.
-            let constant = cx.global(d).is_none_or(|g| !g.mutable) && types::fn_like(cx, t);
-            let ours = (cx.global(d)).is_some_and(|g| !cx.modules[g.module].is_std);
-            if ours && !constant && self.holds(cx, t) {
-                return true;
-            }
-        }
-        for &(d, t) in &m.calls {
-            let Some(d) = d else { continue };
-            if !library_fn(cx, d) && self.holds(cx, t) && self.returns_state(cx, d) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn returns_state(&mut self, cx: &mut Ctx, d: DefId) -> bool {
-        if let Some(&s) = self.facts.state.get(&d) {
-            return s;
-        }
-        // One that calls itself returns what its other calls do.
-        self.facts.state.insert(d, false);
-        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-            return true;
-        };
-        let mut m = Mentions::default();
-        walk::block(&f.body.block, &mut m);
-        // A call through a value or a slot runs a function this doesn't follow.
-        let unknown: Vec<TyId> = (m.calls.iter())
-            .filter(|c| c.0.is_none())
-            .map(|c| c.1)
-            .collect();
-        let s = unknown.into_iter().any(|t| self.holds(cx, t)) || self.names_state(cx, &m);
-        self.facts.state.insert(d, s);
-        s
+    /// `g` is put in an object `e` may have too.
+    fn kept_by(&mut self, e: Else) {
+        self.library |= e == Else::Library;
+        self.escapes |= e == Else::Anyone;
     }
 
     fn track(&mut self, cx: &mut Ctx, d: DefId, l: LocalId) {
@@ -479,7 +362,7 @@ impl Flow<'_> {
             return;
         }
         let group = b.groups[&l];
-        self.escapes |= b.state.contains(&group);
+        self.kept_by(b.shared(l));
         let all: Vec<LocalId> = (b.groups.iter())
             .filter(|x| *x.1 == group)
             .map(|x| *x.0)
@@ -598,16 +481,17 @@ impl Flow<'_> {
 
     /// `g` may be put in what an expression that names `m` holds.
     fn put_all(&mut self, cx: &mut Ctx, d: DefId, m: &Mentions) {
-        self.escapes |= self.names_state(cx, m);
+        let e = self.facts.named(cx, m);
+        self.kept_by(e);
         let Some(b) = self.body(cx, d) else {
             self.escapes = true;
             return;
         };
-        for l in self.locals_of(cx, m) {
+        for l in locals_of(cx, m) {
             if self.escapes {
                 return;
             }
-            if self.object(cx, &b.f, l) {
+            if !types::fn_like(cx, b.f.body.locals[l.0 as usize].ty) {
                 self.put(cx, d, l);
             }
         }
@@ -629,14 +513,7 @@ impl Flow<'_> {
         if self.of.installs.contains(&c.span) {
             self.escapes = true;
         }
-        let mut m = Mentions::default();
-        args.iter().for_each(|a| walk::expr(a, &mut m));
-        if let Some(Callee::Indirect(f)) = callee {
-            // A constant is called, not changed.
-            if !matches!(f.kind, E::Global(_)) {
-                walk::expr(f, &mut m);
-            }
-        }
+        let m = call_mentions(c);
         if given || self.puts {
             self.put_all(cx, d, &m);
         }

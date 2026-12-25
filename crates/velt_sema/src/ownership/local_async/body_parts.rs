@@ -92,12 +92,38 @@ impl Visit for Mentions {
             E::FnRef(d, _) => self.fns.push(*d),
             E::Call { callee, .. } => match callee {
                 Callee::Def(d, _) => self.calls.push((Some(*d), e.ty)),
-                Callee::Intrinsic(_) => {}
+                Callee::Intrinsic(i) if of_args(i) => {}
                 _ => self.calls.push((None, e.ty)),
             },
             _ => {}
         }
     }
+}
+
+/// Is what intrinsic `i` returns new, one of its arguments, or a part of one?
+fn of_args(i: &I) -> bool {
+    matches!(
+        i,
+        I::Clone
+            | I::Share
+            | I::Freeze
+            | I::SpreadObject
+            | I::SharedNew
+            | I::SharedGet
+            | I::ToAny
+            | I::AnyTo
+            | I::AnyToExact
+            | I::ArrayWithCapacity
+            | I::ArrayPop
+            | I::ArrayRemove
+            | I::ArrayTake
+            | I::Spawn
+            | I::PromiseAll
+            | I::PromiseRace
+            | I::PromiseAny
+            | I::PromiseWiden
+            | I::WorkerInstall
+    )
 }
 
 pub(super) fn mentions(e: &Expr) -> Mentions {
