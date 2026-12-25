@@ -1,0 +1,5 @@
+// On the processor velt/gpu's `pow` of a number below 0 stops the program: on a card it would give any.
+import { pow } from "velt/gpu";
+
+console.log(pow(2, 3), pow(0, 0), pow(0, 2), pow(0.5, -1));
+console.log(pow(-0.5, 2));

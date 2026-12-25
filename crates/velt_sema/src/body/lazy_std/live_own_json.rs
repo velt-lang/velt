@@ -2,8 +2,8 @@
 //! function, which `JSON.stringify` calls (std/encoding/json/own_hook.velt, #5873)? Either a type
 //! of the program's declares one (`{ toJSON() { … } }`, a class field), or its code writes the text
 //! `"toJSON"`, which may be a record's key or that of a write through `any`. Noted for `stdUsed`
-//! then, which lowering takes from here ([`own_json_used`]), so that other programs carry none of
-//! that code.
+//! then, which lowering takes from here ([`program_notes`]), so that other programs carry none of
+//! that code. [`FN_METHODS`], which only the program's own code notes too, goes the same way.
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -16,6 +16,20 @@ pub const OWN_TO_JSON: &str = "ownToJSON";
 /// The std module that reads and calls the member, in code only such a program compiles: checking
 /// it doesn't add the member slots (`FnCx::note_dyn_members`), noting [`OWN_TO_JSON`] does.
 pub(crate) const OWN_JSON_MODULE: &str = "std/encoding/json/own_hook";
+
+/// The `stdUsed` name of "the program's own code calls `bind`, `call` or `apply` through `any`": only
+/// then does `Reflect.get` give a method of a `Map` or a `Set` as a function
+/// (std/lang/proxy/collection.velt, #6898), code that other programs with a proxy don't carry.
+pub const FN_METHODS: &str = "fnMethods";
+
+/// Is `args`, those of a call through `any`, one of `bind`, `call` or `apply` ([`FN_METHODS`])?
+pub(super) fn calls_fn_method(args: &[crate::hir::Expr]) -> bool {
+    use crate::hir::{ExprKind, Lit};
+    let Some(ExprKind::Lit(Lit::Str(name))) = args.get(1).map(|k| &k.kind) else {
+        return false;
+    };
+    velt_common::std_modules::PROXY_FN_KEYS.contains(&name.as_str())
+}
 
 /// Notes [`OWN_TO_JSON`] when a type of the program's declares such a member, of the definitions
 /// from `from` on.
@@ -39,9 +53,15 @@ pub(super) fn own_json_root(cx: &mut Ctx, from: usize) {
     }
 }
 
-/// [`OWN_TO_JSON`] when it was noted, as lowering keeps the `stdUsed` names among those called
-/// through `any` (`Program::any_call_names`).
-pub(crate) fn own_json_used(cx: &Ctx) -> Option<String> {
-    let noted = cx.lazy.live.std_noted.contains(OWN_TO_JSON);
-    noted.then(|| format!("\u{1}{OWN_TO_JSON}"))
+/// [`OWN_TO_JSON`] and [`FN_METHODS`] where they were noted, as lowering keeps the `stdUsed` names
+/// among those called through `any` (`Program::any_call_names`). By units it is the walk of the
+/// program's code that notes them (`units_live_set`), whose state is its own.
+pub(crate) fn program_notes(cx: &Ctx) -> Vec<String> {
+    let walked = cx.units_walk.state.as_ref().map(|w| &w.lazy.live);
+    let lives: Vec<_> = walked.into_iter().chain([&cx.lazy.live]).collect();
+    [OWN_TO_JSON, FN_METHODS]
+        .into_iter()
+        .filter(|n| lives.iter().any(|l| l.std_noted.contains(*n)))
+        .map(|n| format!("\u{1}{n}"))
+        .collect()
 }

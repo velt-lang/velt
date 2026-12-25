@@ -17,7 +17,8 @@ import {
   generatorValue,
   share,
 } from "velt/lang/intrinsics";
-import { GENERATOR_RETURN_VALUE, INSPECT, MAP_CURSOR } from "velt/lang/hooks/keys";
+import { GENERATOR_RETURN_VALUE, INSPECT } from "velt/lang/hooks/keys";
+import { iteratorCursor } from "velt/lang/map/cursor";
 import { entryWalk } from "velt/lang/map/walk";
 import { ArrayKeys } from "velt/lang/array/keys";
 import { iteratorDone } from "velt/lang/iterator/done";
@@ -155,7 +156,7 @@ extend<K, V> Map<K, V> {
    * JS's does. It reads the map itself, never a subclass's `entries`, as in JS.
    */
   [Symbol.iterator](): Iterator<[K, V]> {
-    return new MapIterator<[K, V]>(entryWalk(share(this)), this[MAP_CURSOR]());
+    return new MapIterator<[K, V]>(entryWalk(share(this)), iteratorCursor(this));
   }
 }
 
@@ -340,4 +341,51 @@ class EndingGenerator<T, E> implements Iterator<T>, Iterable<T>, IterableIterato
 
 function generatorEnding<T, E>(g: Generator<T, E>): EndingGenerator<T, E> {
   return new EndingGenerator<T, E>(g);
+}
+
+// An iterable where one that may throw more is expected (`Iterable<T, E>` as an `Iterable<T, F>`,
+// `F` allowing every `E`): a result of `next()` is laid out by the error type, so its iterators
+// pass on what the ones of `of` give, and convert what those throw.
+class WidenedIterable<T, E, F> implements Iterable<T, F> {
+  #of: Iterable<T, E>;
+
+  constructor(of: Iterable<T, E>) {
+    this.#of = of;
+  }
+
+  [Symbol.iterator](): Iterator<T, F> {
+    return new WidenedIterator<T, E, F>(this.#of[Symbol.iterator]());
+  }
+}
+
+class WidenedIterator<T, E, F> implements Iterator<T, F>, Iterable<T, F>, IterableIterator<T, F>, IteratorObject<T, F> {
+  #of: Iterator<T, E>;
+
+  constructor(of: Iterator<T, E>) {
+    this.#of = of;
+  }
+
+  next(): IteratorResult<T> throws F {
+    try {
+      return this.#of.next();
+    } catch (e) {
+      throw e as F;
+    }
+  }
+
+  return(): IteratorResult<T> {
+    return this.#of.return();
+  }
+
+  [Symbol.iterator](): Iterator<T, F> {
+    return this;
+  }
+}
+
+function iterableWiden<T, E, F>(of: Iterable<T, E>): WidenedIterable<T, E, F> {
+  return new WidenedIterable<T, E, F>(of);
+}
+
+function iteratorWiden<T, E, F>(of: Iterator<T, E>): WidenedIterator<T, E, F> {
+  return new WidenedIterator<T, E, F>(of);
 }

@@ -82,6 +82,7 @@ impl Ctx<'_> {
         if self.fn_sites.target.is_none() && self.fn_sites.closure_return.is_none() {
             return false;
         }
+        let from = self.as_iterated(from, to).unwrap_or(from);
         let (Some(from), Some(to)) = (self.promise_part(from), self.promise_part(to)) else {
             // Promises inside the value (`Promise<T>[]`, `[Promise<T>, number]`,
             // `Box<Promise<T>>`): each one seeds the site written at its place (#4362), so
@@ -708,7 +709,7 @@ impl Ctx<'_> {
     }
 
     /// All of them.
-    fn promise_sites_in(&self, range: Span, promise: TyId) -> Vec<Span> {
+    pub(super) fn promise_sites_in(&self, range: Span, promise: TyId) -> Vec<Span> {
         self.matching_sites(range, promise).collect()
     }
 

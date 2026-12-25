@@ -70,8 +70,12 @@ pub(super) enum ViewFlush {
     All,
     /// The elements from this index (`u64`) on, and the length (`arrayViewFlushFrom`).
     From(Operand),
-    /// The elements at these indices (`u64` operands) (`arrayViewFlushAt`).
+    /// The elements at these indices (`u64` operands) (`arrayViewFlushAt`), written into (`v[i].x = 1`)
+    /// or replaced (`x += 1`).
     Slots(Vec<Operand>),
+    /// The same, each given a value: it goes back also when it is the one the original has, since a
+    /// proxy's `set` trap sees that (#6772).
+    Stored(Vec<Operand>),
     /// The elements a write by address changed since [`FnLower::view_keep`]
     /// (`arrayViewFlushKept`).
     Kept,
@@ -247,7 +251,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         let v = self.array_view_new(p, ty);
-        if self.cast_error_caught() {
+        if self.checks_views() {
             self.array_view_checked(&v, p, ty);
         }
         self.assign(out.clone(), Rvalue::Use(v));
@@ -484,6 +488,7 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, join);
         self.switch_to(yes);
         let view = || ty::ArrayView::arg(v.clone());
+        let stored = matches!(what, ViewFlush::Stored(_));
         match what {
             ViewFlush::All => _ = hooks::array_view_flush(self, [e], view()).emit(self),
             ViewFlush::Kept => _ = hooks::array_view_flush_kept(self, [e], view()).emit(self),
@@ -491,12 +496,13 @@ impl FnLower<'_, '_> {
                 let i = ty::USize::arg(i);
                 _ = hooks::array_view_flush_from(self, [e], view(), i).emit(self);
             }
-            ViewFlush::Slots(at) => {
+            ViewFlush::Slots(at) | ViewFlush::Stored(at) => {
                 for i in at {
                     let seen = self.view_field(&v, e, "seen");
                     let kept = self.extras_aside((&seen, t), &i, e);
                     let i = ty::USize::arg(i);
-                    _ = hooks::array_view_flush_at(self, [e], view(), i).emit(self);
+                    let stored = ty::Bool::arg(cint(i128::from(stored), Ty::Bool));
+                    _ = hooks::array_view_flush_at(self, [e], view(), i, stored).emit(self);
                     self.extras_restore(kept);
                 }
             }
@@ -578,7 +584,7 @@ impl FnLower<'_, '_> {
         if view && !self.read_target && !self.dead() {
             let bx = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p.clone())));
             if let Some(w) = &mut self.view_writes {
-                w.push((bx, ty, None));
+                w.push((bx, ty, ViewFlush::All));
             }
         }
         if !self.read_target && self.cx.lock_counted(ty) && !self.dead() {
@@ -594,11 +600,7 @@ impl FnLower<'_, '_> {
         let outer = self.view_writes.replace(vec![]);
         let r = f(self);
         let ws = std::mem::replace(&mut self.view_writes, outer).unwrap_or_default();
-        for (bx, t, at) in ws {
-            let what = match at {
-                Some(i) => ViewFlush::Slots(vec![i]),
-                None => ViewFlush::All,
-            };
+        for (bx, t, what) in ws {
             match self.cx.tuple_view(t) {
                 true => self.tuple_view_flush(bx, t, &what),
                 false => self.view_flush(bx, t, what),

@@ -41,6 +41,11 @@ static BOXED_TYPES: AtomicU64 = AtomicU64::new(0);
 static SOURCE_LISTS: AtomicU64 = AtomicU64::new(0);
 static ELEMENT_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 static TYPE_SPELLING: AtomicU64 = AtomicU64::new(0);
+static RELATED: AtomicU64 = AtomicU64::new(0);
+static VIEW_COPY_STEPS: AtomicU64 = AtomicU64::new(0);
+static SLOT_PAIRS: AtomicU64 = AtomicU64::new(0);
+static ALIKE_TYPES: AtomicU64 = AtomicU64::new(0);
+static CLASS_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -50,6 +55,11 @@ fn add(counter: &AtomicU64, n: u64) {
 /// As [`add`], for work that threads of one check do at the same time: none is lost.
 fn add_shared(counter: &AtomicU64, n: u64) {
     counter.fetch_add(n, Ordering::Relaxed);
+}
+
+/// Adds `n` types looked at to find the object types that are one once lowered (`extra_keys`).
+pub(crate) fn add_alike_types(n: u64) {
+    add(&ALIKE_TYPES, n);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -80,7 +90,8 @@ pub(crate) fn add_literal_slot() {
 }
 
 /// Adds `n` spreads and looks asked for one kind of literal that lost a field
-/// (`object_copies::left_out`).
+/// (`object_copies::left_out`), or bodies walked and spreads asked for such literals
+/// (`object_copies::literal_flow`, `derived`).
 pub(crate) fn add_left_out(n: u64) {
     add(&LEFT_OUT, n);
 }
@@ -99,6 +110,18 @@ pub(crate) fn add_memo_trial() {
 /// function value may run.
 pub(crate) fn add_keyed_work(n: u64) {
     add(&KEYED, n);
+}
+
+/// Adds `n` definitions looked at to find the classes that extend one
+/// (`ownership::local_async::types`).
+pub(crate) fn add_class_steps(n: usize) {
+    add(&CLASS_STEPS, n as u64);
+}
+
+/// Counts a part of a parameter's type compared with the argument's for a promise that never
+/// settles (`FnCx::never_promise_slot`).
+pub(crate) fn add_slot_pair() {
+    add(&SLOT_PAIRS, 1);
 }
 
 /// Adds a type looked into for what its values hold (`crate::object_copies::holds_by`).
@@ -179,6 +202,19 @@ pub(crate) fn add_type_spelling(n: u64) {
     add(&TYPE_SPELLING, n);
 }
 
+/// Two types compared as object types (`object_copies::related`).
+pub(crate) fn add_related() {
+    add(&RELATED, 1);
+}
+
+/// The types `f` compared so, which finds the copies a view sees.
+pub(crate) fn of_view_copies<T>(f: impl FnOnce() -> T) -> T {
+    let start = RELATED.load(Ordering::Relaxed);
+    let out = f();
+    add(&VIEW_COPY_STEPS, RELATED.load(Ordering::Relaxed) - start);
+    out
+}
+
 /// The work of these kinds done in this process so far (checks run at the same time may lose
 /// counts). A deterministic cost measure, like [`crate::InstantiationWork`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -205,6 +241,9 @@ pub struct CheckWork {
     /// Summary entries applied, key sets combined and fields looked at by the check of stores by
     /// key, and function values tried against the type of a call through a function value.
     pub keyed: u64,
+    /// Parts of parameters' types compared with their arguments' for a promise that never settles
+    /// (`FnCx::never_promise_slot`).
+    pub slot_pairs: u64,
     /// Types looked into for what their values hold (`object_copies::holds_by`).
     pub held_types: u64,
     /// Types looked into, or carried to a caller of a generic body, for the functions held as `any`
@@ -244,6 +283,12 @@ pub struct CheckWork {
     pub element_flow_steps: u64,
     /// Parts of types written in the spellings that unions order their members by (`canon_key`).
     pub type_spelling: u64,
+    /// Types compared to find the copies a view sees (`object_copies::view_spreads`).
+    pub view_copy_steps: u64,
+    pub alike_types: u64,
+    /// Definitions looked at to find the classes that extend one
+    /// (`ownership::local_async::types`).
+    pub class_steps: u64,
 }
 
 /// See [`CheckWork`].
@@ -273,6 +318,10 @@ pub fn check_work() -> CheckWork {
         guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
         element_flow_steps: ELEMENT_FLOW_STEPS.load(Ordering::Relaxed),
         type_spelling: TYPE_SPELLING.load(Ordering::Relaxed),
+        view_copy_steps: VIEW_COPY_STEPS.load(Ordering::Relaxed),
+        slot_pairs: SLOT_PAIRS.load(Ordering::Relaxed),
+        alike_types: ALIKE_TYPES.load(Ordering::Relaxed),
+        class_steps: CLASS_STEPS.load(Ordering::Relaxed),
     }
 }
 

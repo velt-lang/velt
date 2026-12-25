@@ -6,7 +6,8 @@
 //!   initializer, keeps its value for good. Every body is scanned once, on the first question,
 //!   for assignments and for places used to modify or move. Fields are told apart by class and
 //!   name, and by name for object types, which are structural. A write through `any` or a proxy
-//!   can reach any field, so a program with one has no such fields.
+//!   can reach any field of an object type, and of a class whose objects some `any` holds or a
+//!   proxy may stand for, so a program with one has no such fields there.
 //! - a direct callee, with the type arguments of the call, writes only the fields its body names,
 //!   in itself and in what it calls directly. One that runs code it can't see (a function value but
 //!   those of known_calls.rs, a virtual or interface method, a `dispose` a drop may run, which no
@@ -22,7 +23,7 @@ use super::callee_stores::Stores;
 use super::ctor_writes::LateWrites;
 use super::frame_envs::children;
 use super::known_calls::{Held, KnownCalls};
-use super::quiet::pure_intrinsic;
+use super::scan_intrinsics::{changes_array, runs_nothing};
 use super::Cx;
 
 /// The fields some code writes outside constructors.
@@ -52,7 +53,7 @@ pub(super) struct FieldWrites {
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
     /// The direct subclasses of each class.
-    subclasses: rustc_hash::FxHashMap<DefId, Vec<DefId>>,
+    pub(super) subclasses: rustc_hash::FxHashMap<DefId, Vec<DefId>>,
 }
 
 /// A direct callee with the type arguments of a call (`Cx::callee_id`).
@@ -85,6 +86,8 @@ pub(super) struct Scan {
     /// The place being marked is moved from.
     moving: bool,
     pub(super) tuples: bool,
+    /// An element of an array that holds something to release may be replaced or removed.
+    pub(super) arrays: bool,
     pub(super) keyed: bool,
     /// It calls a closure whose body is known.
     pub(super) closures: bool,
@@ -176,7 +179,7 @@ impl<'h> Cx<'h> {
         moves: bool,
         of: impl Fn(&FieldWrites) -> &Written,
     ) -> bool {
-        if self.boxing.any_writes.get() || self.has_proxies() {
+        if self.written_by_name(base) {
             return true;
         }
         if self.field_writes.is_none() {
@@ -348,69 +351,6 @@ impl<'h> Cx<'h> {
         super::record::answer("drops_dispose", t, || self.find_drops_dispose(t))
     }
 
-    fn find_drops_dispose(&mut self, t: TyId) -> bool {
-        if let Some(&d) = self.dispose_types.get(&t) {
-            return d;
-        }
-        // A type shared by several instances answers for all of them, through its representative.
-        let rep = self.ph_rep(t);
-        let d = self.mentions_ph(rep) || self.drops_dispose_in(rep, false, &mut Vec::new());
-        self.dispose_types.insert(t, d);
-        d
-    }
-
-    fn drops_dispose_in(&mut self, t: TyId, in_adt: bool, seen: &mut Vec<TyId>) -> bool {
-        if seen.contains(&t) {
-            return false;
-        }
-        seen.push(t);
-        match self.raw_kind(t).clone() {
-            TyKind::Param(_) => !in_adt,
-            TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) => {
-                self.drops_dispose_in(x, in_adt, seen)
-            }
-            TyKind::Map(a, b) | TyKind::Result(a, b) => {
-                self.drops_dispose_in(a, in_adt, seen) || self.drops_dispose_in(b, in_adt, seen)
-            }
-            TyKind::Tuple(xs) => xs.iter().any(|&x| self.drops_dispose_in(x, in_adt, seen)),
-            TyKind::Adt(d, args) => {
-                args.iter().any(|&x| self.drops_dispose_in(x, in_adt, seen))
-                    || self.def_drops_dispose(d, seen)
-            }
-            TyKind::Dyn(..)
-            | TyKind::FnPtr { .. }
-            | TyKind::Closure(_)
-            | TyKind::Promise(..)
-            | TyKind::Op(..) => true,
-            _ => false,
-        }
-    }
-
-    /// [`drops_dispose_in`](Self::drops_dispose_in) for what definition `d` holds.
-    fn def_drops_dispose(&mut self, d: DefId, seen: &mut Vec<TyId>) -> bool {
-        let hir = self.hir;
-        match hir.def(d) {
-            hir::Def::Adt(a) => {
-                let subclasses = self
-                    .field_writes
-                    .clone()
-                    .and_then(|w| w.subclasses.get(&d).cloned());
-                a.dispose.is_some()
-                    || a.fields
-                        .iter()
-                        .any(|f| self.drops_dispose_in(f.ty, true, seen))
-                    || subclasses
-                        .iter()
-                        .flatten()
-                        .any(|&c| self.def_drops_dispose(c, seen))
-            }
-            hir::Def::Enum(e) => (e.variants.iter())
-                .flat_map(|v| v.payload.iter())
-                .any(|&p| self.drops_dispose_in(p, true, seen)),
-            _ => true,
-        }
-    }
-
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
     pub(super) fn held_fn_at(&mut self, at: velt_common::Span) -> Option<Held> {
         let hir = self.hir;
@@ -479,9 +419,11 @@ impl<'h> Cx<'h> {
                     }
                 }
             }
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => {
-                self.scan_expr(init, s)
+            S::LetPat { pat, init } => {
+                self.scan_pat(pat, s);
+                self.scan_expr(init, s);
             }
+            S::Expr(init) | S::Return(Some(init)) => self.scan_expr(init, s),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.scan_expr(cond, s);
@@ -495,7 +437,13 @@ impl<'h> Cx<'h> {
                 self.scan_block(body, s);
                 step.iter().for_each(|e| self.scan_expr(e, s));
             }
-            S::ForOf { iter, body, .. } => {
+            S::ForOf {
+                binding,
+                iter,
+                body,
+                ..
+            } => {
+                self.scan_pat(binding, s);
                 // Only an array's loop calls nothing.
                 s.opaque |= !matches!(self.raw_kind(iter.ty), TyKind::Array(_));
                 self.scan_expr(iter, s);
@@ -530,7 +478,20 @@ impl<'h> Cx<'h> {
             s.atomics = Some(self.changes_atomics_holder(e, &s.targs));
         }
         note_taken(e, s);
+        self.scan_view(e.ty, s);
+        // An object lent to be changed is passed as its address: what it is read from keeps it.
+        let t = self.subst(e.ty, &s.targs);
+        let object = self.is_class(t);
         match &e.kind {
+            K::Field {
+                mode: hir::UseMode::BorrowMut,
+                ..
+            }
+            | K::UnwrapSome(_, hir::UseMode::BorrowMut)
+            | K::UnwrapVariant {
+                mode: hir::UseMode::BorrowMut,
+                ..
+            } if object => {}
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
                 // The value the place held is dropped.
                 if s.drops && !s.unknown {
@@ -561,7 +522,13 @@ impl<'h> Cx<'h> {
                 self.scan_place(base, s);
                 s.moving = false;
             }
+            K::Index {
+                base,
+                mode: hir::UseMode::BorrowMut | hir::UseMode::Move,
+                ..
+            } => self.mark_array(base.ty, s),
             K::Await(_) => s.opaque = true,
+            K::Match { arms, .. } => arms.iter().for_each(|a| self.scan_pat(&a.pat, s)),
             K::New { .. } if s.drops => {
                 self.scan_new(e.ty, s);
                 if let K::New { args, .. } = &e.kind {
@@ -570,6 +537,8 @@ impl<'h> Cx<'h> {
             }
             K::New { .. } => s.opaque = true,
             K::Call { callee, args } => match callee {
+                // An error's options, in a program that makes none (`Cx::never_made`).
+                Callee::Def(..) if s.drops && args.iter().any(|x| self.never_made(x.ty)) => return,
                 Callee::Def(def, t) => {
                     let targs = t.iter().map(|&x| self.subst(x, &s.targs)).collect();
                     let fns = args.iter().map(|x| self.held_fn(x)).collect();
@@ -614,7 +583,12 @@ impl<'h> Cx<'h> {
                 // Two objects (or null) are compared by address.
                 Callee::Intrinsic(hir::Intrinsic::Same)
                     if s.drops && args.iter().all(|a| self.holds_object(a.ty, &s.targs)) => {}
-                Callee::Intrinsic(i) => s.opaque |= !runs_nothing(*i),
+                Callee::Intrinsic(i) => {
+                    s.opaque |= !runs_nothing(*i);
+                    if changes_array(*i) {
+                        args.iter().take(1).for_each(|a| self.mark_array(a.ty, s));
+                    }
+                }
                 Callee::Indirect(_)
                 | Callee::Virtual { .. }
                 | Callee::Dyn { .. }
@@ -626,11 +600,12 @@ impl<'h> Cx<'h> {
     }
 
     /// `new C(…)`: the constructor and the first values of the fields of `C` and its base classes.
-    /// A generic class's are given up on, and so is a `new` before which the cycle collector may run
-    /// code of the program (a `dispose` of any garbage).
+    /// A generic class's are given up on. Before the `new` the cycle collector may run code of the
+    /// program (a `dispose` of any garbage).
     fn scan_new(&mut self, t: TyId, s: &mut Scan) {
         let ty = self.subst(t, &s.targs);
-        s.opaque |= self.new_may_run_code(ty);
+        // Code nobody calls by name, which `unknown` stands for (loose.rs).
+        s.unknown |= self.new_may_run_code(ty);
         let hir = self.hir;
         let outer = std::mem::take(&mut s.targs);
         let mut at = Some(ty);
@@ -684,9 +659,31 @@ impl<'h> Cx<'h> {
         }
     }
 
+    /// A pattern reads the elements of every array and tuple it takes apart, also those inside
+    /// others, which no expression names.
+    fn scan_pat(&mut self, p: &hir::Pat, s: &mut Scan) {
+        use hir::PatKind as P;
+        match &p.kind {
+            P::Adt { fields } => {
+                self.scan_view(p.ty, s);
+                fields.iter().for_each(|(_, p)| self.scan_pat(p, s));
+            }
+            P::Tuple(parts) | P::Array { elems: parts, .. } => {
+                self.scan_view(p.ty, s);
+                parts.iter().for_each(|p| self.scan_pat(p, s));
+            }
+            P::Variant { args: parts, .. } | P::Or(parts) => {
+                parts.iter().for_each(|p| self.scan_pat(p, s));
+            }
+            P::Some(p) => self.scan_pat(p, s),
+            P::Wildcard | P::Binding(..) | P::Lit(_) | P::None | P::InstanceOf(_) => {}
+        }
+    }
+
     /// An assignment's target: every field on the way changes (a part stored inline), except
     /// `this.f` in a constructor. Index operands are evaluated.
     fn scan_place(&mut self, p: &hir::Expr, s: &mut Scan) {
+        self.scan_view(p.ty, s);
         if let (K::Field { base, .. }, Some(this)) = (&p.kind, s.ctor_this) {
             if matches!(base.kind, K::Local(l, _) if l == this) {
                 return;
@@ -698,6 +695,7 @@ impl<'h> Cx<'h> {
                 self.scan_place(base, s);
             }
             K::Index { base, index, .. } => {
+                self.mark_array(base.ty, s);
                 let moving = std::mem::take(&mut s.moving);
                 self.scan_expr(index, s);
                 s.moving = moving;
@@ -713,6 +711,19 @@ impl<'h> Cx<'h> {
                 s.moving = false;
                 self.scan_expr(p, s)
             }
+        }
+    }
+
+    /// An element of an array of type `t` may be replaced or removed.
+    fn mark_array(&mut self, t: TyId, s: &mut Scan) {
+        // Asked of what a callee or a scope does, not of the whole program.
+        if s.drops && !s.arrays {
+            let t = self.subst(t, &s.targs);
+            let number = |k: &TyKind| matches!(k, TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool);
+            s.arrays = match self.kind(t) {
+                TyKind::Array(e) => !number(&self.kind(e)),
+                _ => true,
+            };
         }
     }
 
@@ -755,36 +766,4 @@ fn note_taken(e: &hir::Expr, s: &mut Scan) {
 pub(super) fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
     let ctor = f.self_ty.is_some() && f.name.ends_with(".constructor");
     ctor.then(|| f.params.first().map(|p| p.local)).flatten()
-}
-
-/// Does intrinsic `i` run no code but its own, whatever it is given?
-fn runs_nothing(i: hir::Intrinsic) -> bool {
-    use hir::Intrinsic as I;
-    pure_intrinsic(i)
-        || matches!(
-            i,
-            I::Share
-                | I::HoldsNull
-                | I::IsExactClass
-                | I::NullAs
-                | I::Panic
-                | I::StrConcat
-                | I::ArrayWithCapacity
-                | I::ArrayZeroed
-                | I::ArrayPush
-                | I::ArrayPop
-                | I::ArraySwap
-                | I::ArrayRemove
-                | I::ArrayTake
-                | I::ArrayTruncate
-                | I::ArrayClearPair
-                | I::ArraySetLen
-                | I::ArrayReserve
-                | I::ArrayDataPtr
-                | I::MayAlias
-                | I::AddressArray
-                | I::StrbufPushAsciiWord
-                | I::StrStoreWords
-                | I::StrbufPushAsciiWords
-        )
 }

@@ -20,14 +20,8 @@ use super::consume::Synth;
 use super::FnCx;
 use crate::hir::{self, TyId, TyKind};
 
-/// The helpers for a source that throws nothing.
-pub(crate) const MODULE: &str = std_module!(lang_map_iterator_helpers);
-/// The helpers for a helper that throws (the `E` forms).
-pub(crate) const THROWING: &str = std_module!(lang_map_iterator_helpers_throwing);
-/// `take`, `drop` and the arms of a join.
-pub(crate) const SLICES: &str = std_module!(lang_map_iterator_slices);
 /// `IteratorHelper`'s module (not in the prelude: the helpers' modules import it).
-pub(crate) const CLASS_MODULE: &str = std_module!(lang_map_iterator_helper);
+const CLASS_MODULE: &str = std_module!(lang_map_iterator_helper);
 /// `IteratorHelper`, qualified.
 const CLASS: &str = std_item!(lang_map_iterator_helper, "IteratorHelper");
 
@@ -45,8 +39,10 @@ impl FnCx<'_, '_> {
         if !generator && !self.is_iterator_value(recv.ty) {
             return Err(recv);
         }
-        // An `IteratorHelper`'s own method, which a generator has once it is wrapped (#6220).
-        if generator && prop.name == "toArray" && self.cx.loads.is_some() {
+        // An `IteratorHelper`'s own method, which a generator has once it is wrapped (#6220). A
+        // check by units loads nothing: it has all of std from the start.
+        let has_std = self.cx.loads_std() || self.cx.std_def(std_hook!(open_generator)).is_some();
+        if generator && prop.name == "toArray" && has_std {
             let helper = self.open_helper(recv);
             return Ok(self.method_call_at(helper, prop, &[], args, None, span, false));
         }
@@ -61,7 +57,7 @@ impl FnCx<'_, '_> {
             // Reported; the callback is not checked again (without its parameters' types).
             return Ok(self.error_expr(span));
         }
-        if self.cx.loads.is_none() && self.cx.std_def(std_hook!(iter_map)).is_none() {
+        if !self.cx.loads_std() && self.cx.std_def(std_hook!(iter_map)).is_none() {
             // A check that cannot load the helpers (`check_for_ide` without a load callback, as
             // `velt check --perf` runs it): the callbacks are checked with the parameter types
             // the helper gives them.
@@ -115,7 +111,7 @@ impl FnCx<'_, '_> {
         // checked by `unloaded_helper_args`; a join's arm is left unchecked, as an unloaded
         // hook's call is (`hook_call.rs`). A loaded check without it is an internal error.
         let Some(d) = self.cx.hook_fn(hook, span) else {
-            if self.cx.loads.is_some() {
+            if self.cx.loads_std() {
                 self.check_args_loose(rest);
             }
             return self.error_expr(span);

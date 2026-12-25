@@ -1,0 +1,147 @@
+// check: no leaks
+// A trap of a proxied array replaces a value that a const, a loop's variable or a parameter of the
+// function that reads the array still holds: each keeps what it had.
+class Leaf {
+  name: string;
+  kid: Leaf | null = null;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+let made = 0;
+
+function text(): string {
+  made += 1;
+  return `a text with a long name, number ${made}`;
+}
+
+function make(): Leaf {
+  const leaf = new Leaf(text());
+  leaf.kid = new Leaf(text());
+  return leaf;
+}
+
+class Holder {
+  leaf: Leaf = make();
+  leaves: Leaf[] = [make(), make()];
+  texts: string[] = [text(), text()];
+}
+
+const holder = new Holder();
+
+// The first trap of a way replaces the values: how many run is not the same in Node.
+let armed = false;
+
+function swap(): void {
+  if (!armed) {
+    return;
+  }
+  armed = false;
+  holder.leaf = make();
+  holder.leaves[0] = make();
+  holder.leaves[1] = make();
+  holder.texts[0] = text();
+  holder.texts[1] = text();
+}
+
+const handler: any = {
+  get(t: any, k: any): any {
+    swap();
+    return t[k];
+  },
+  set(t: any, k: any, v: any): boolean {
+    swap();
+    t[k] = v;
+    return true;
+  },
+};
+const numbers: number[] = new Proxy([1, 2, 3], handler) as any as number[];
+let total = 0;
+
+function inConst(h: Holder): string {
+  const leaf = h.leaf;
+  total += numbers[0];
+  return leaf.name;
+}
+
+function byWrite(h: Holder): string {
+  const leaf = h.leaf;
+  numbers[1] = 2;
+  return leaf.name;
+}
+
+function byLength(h: Holder): string {
+  const leaf = h.leaf;
+  total += numbers.length;
+  return leaf.name;
+}
+
+function byPattern(h: Holder): string {
+  const leaf = h.leaf;
+  const [n] = numbers;
+  total += n;
+  return leaf.name;
+}
+
+function inWalk(h: Holder): string {
+  let names = "";
+  let leaf: Leaf | null = h.leaf;
+  while (leaf !== null) {
+    total += numbers[0];
+    names += leaf.name;
+    leaf = leaf.kid;
+  }
+  return names;
+}
+
+function inElement(h: Holder): string {
+  const leaf = h.leaves[0];
+  total += numbers[0];
+  return leaf.name;
+}
+
+function inForOf(h: Holder): string {
+  let names = "";
+  for (const leaf of h.leaves) {
+    total += numbers[0];
+    names += leaf.name;
+  }
+  return names;
+}
+
+function inPattern(h: Holder): string {
+  const { leaf, leaves: [first] } = h;
+  total += numbers[0];
+  return leaf.name + first.name;
+}
+
+function lengthOf(s: string, xs: number[]): number {
+  return xs[1] + s.charCodeAt(s.length - 1);
+}
+
+function inArgument(h: Holder): string {
+  return String(lengthOf(h.leaf.name, numbers));
+}
+
+const ways = [
+  inConst,
+  byWrite,
+  byLength,
+  byPattern,
+  inWalk,
+  inElement,
+  inForOf,
+  inPattern,
+  inArgument,
+];
+for (let i = 0; i < 2; i++) {
+  for (const way of ways) {
+    made = 0;
+    armed = true;
+    swap();
+    armed = true;
+    console.log(way(holder));
+  }
+}
+console.log(total);

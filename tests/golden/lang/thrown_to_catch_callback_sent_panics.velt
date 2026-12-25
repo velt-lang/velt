@@ -1,0 +1,46 @@
+// A function thrown on its own task goes to a callback of `catch`, and from there to a spawned job
+// (#6679): the job would change a copy of what it captured.
+import { installOnWorkers } from "velt/task";
+
+const workers = installOnWorkers({ n: 1 });
+
+function run(job: () => Promise<number>): Promise<number> {
+  return workers.spawnOn(0, (x) => job());
+}
+
+class Tool {
+  n = 0;
+}
+
+function boom(t: Tool): void {
+  const f: any = (e: number): number => {
+    t.n += e;
+    return t.n;
+  };
+  if (t.n >= 0) {
+    throw f;
+  }
+}
+
+async function fails(t: Tool): Promise<number> {
+  await null;
+  boom(t);
+  return 1;
+}
+
+async function main(): Promise<void> {
+  const t = new Tool();
+  let got: any = null;
+  await fails(t).catch((e) => {
+    got = e;
+    return 0;
+  });
+  const caught = got;
+  await run(async () => {
+    console.log("job", caught(5));
+    return 1;
+  });
+  console.log("own", t.n);
+}
+
+await main();

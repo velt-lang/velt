@@ -5,7 +5,8 @@
 //! points to.
 //! Such borrows are kept alive for the statement: where the callee, or code it can reach, can assign
 //! the place (replaceable.rs), the value is shared into a temporary the callee gets instead of a
-//! pointer into the place; a counted value always is. Anything else is read through containers that
+//! pointer into the place; a counted value always is, but for an object that what it is read from
+//! holds for the call (lent_read.rs `held_for_call`). Anything else is read through containers that
 //! are retained ([`FnLower::retained_hop`]).
 //! Every borrow examined here is recorded (`Cx::note_projection`), so a container that becomes
 //! counted makes the values borrowed through it counted too. A variable held in a shared cell
@@ -17,11 +18,11 @@ use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
 use super::call::Stabilize;
-use super::cint;
+use super::lent_read::Writes;
 use super::operand::proj;
 use super::sequence::root_local;
 use super::FnLower;
-use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// A borrowed argument (or receiver) of a call that may run user code (see the module docs).
@@ -60,11 +61,28 @@ impl FnLower<'_, '_> {
         }
         let ty = self.sub(a.ty);
         let by_value = self.cx.ty(ty).is_scalar() && self.cx.share_kind(ty) == ShareKind::Plain;
-        if by_value
-            || !(self.through_counted(a, ty)
-                || self.in_shared_cell(a)
-                || (reach.sibling || reach.moved) && is_part(a))
+        if by_value {
+            return self.borrowed_arg(a);
+        }
+        let shared = self.through_counted(a, ty)
+            || self.in_shared_cell(a)
+            || (reach.sibling || reach.moved) && is_part(a);
+        // An object that what it is read from holds for the call needs no share, neither here nor
+        // against the later arguments (`hold`).
+        let writes = match share {
+            true => Writes::Of(reach.callee),
+            false => Writes::None,
+        };
+        if self.cx.counted(ty)
+            && (is_part(a) || matches!(a.kind, hir::ExprKind::Global(_)))
+            && !reach.moved
+            && !reach.sibling
+            && (shared && share || later.iter().any(|x| self.may_write(x)))
+            && self.held_for_call(a, writes, later)
         {
+            return self.lent_arg(a, ty);
+        }
+        if !shared {
             return self.borrowed_arg(a);
         }
         // An `any` holds a counted box (or a plain value its share copies): the callee may
@@ -124,6 +142,23 @@ impl FnLower<'_, '_> {
         let v = self.borrowed_arg(a);
         self.retain_hops = prev;
         v
+    }
+
+    /// The argument `a`, an object that what it is read from holds for the call
+    /// (`held_for_call`): the pointer to it, without a share. The boxing pass is told what a share
+    /// would tell it.
+    fn lent_arg(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
+        self.cx.note_share(ty);
+        if let hir::ExprKind::Field { base, .. } = &a.kind {
+            let bty = self.sub(base.ty);
+            self.cx.note_part_out(bty, ty);
+        }
+        let v = self.expr(a);
+        let t = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
+        if let Operand::Copy(p) = &t {
+            self.locals[p.local.0 as usize].lent = true;
+        }
+        t
     }
 
     /// Does the place `e` stay where it is whatever a call does: a path from a variable no closure
@@ -291,16 +326,16 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// An element `xs[i]` of a boxed array held by a local (or param) that no cell holds:
-    /// when the array's count is 1 just before the call, nothing else reaches it (borrows
-    /// through counted objects and cells share it for the call), so the element is borrowed in
-    /// place; otherwise it is shared into a temporary, dropped after the call only then. The
-    /// count is read after every argument is evaluated ([`Self::finish_borrows`]). Only when no
-    /// later argument runs code ([`runs_no_code`]): one that does may create another reference
-    /// and change the array through it before the call (`show(xs[0], wrapAndPop(xs))`), which
-    /// leaves the element dangling whether the count is read before or after it, so the caller
-    /// shares the element right away instead. The common case, an array no alias exists for,
-    /// costs a load and a branch.
+    /// An element `xs[i]` of a boxed array held by a local (or param) that no cell holds: when the
+    /// array's count is 1 just before the call, and it is no view of another ([`Self::alone`]),
+    /// nothing else reaches it (borrows through counted objects and cells share it for the call), so
+    /// the element is borrowed in place; otherwise it is shared into a temporary, dropped after the
+    /// call only then. The count is read after every argument is evaluated
+    /// ([`Self::finish_borrows`]). Only when no later argument runs code ([`runs_no_code`]): one that
+    /// does may create another reference and change the array through it before the call
+    /// (`show(xs[0], wrapAndPop(xs))`), which leaves the element dangling whether the count is read
+    /// before or after it, so the caller shares the element right away instead. The common case, an
+    /// array no alias exists for, costs a load and a branch.
     fn unique_array_elem(&mut self, a: &hir::Expr, ty: TyId) -> Option<Operand> {
         let hir::ExprKind::Index { base, .. } = &a.kind else {
             return None;
@@ -330,6 +365,7 @@ impl FnLower<'_, '_> {
         self.own_flagged(Place::local(tmp), ty, shared);
         self.pending_borrows.push(PendingBorrow {
             array: bp,
+            array_ty: aty,
             elem,
             tmp,
             shared,
@@ -355,11 +391,7 @@ impl FnLower<'_, '_> {
     pub(super) fn finish_borrows(&mut self, outer: Vec<PendingBorrow>) {
         let mine = std::mem::replace(&mut self.pending_borrows, outer);
         for p in mine {
-            let count = self.count_place(p.array);
-            let unique = self.rvalue_temp(
-                Ty::Bool,
-                Rvalue::Binary(BinOp::Eq, Operand::Copy(count), cint(1, Ty::U64)),
-            );
+            let unique = self.alone(p.array, p.array_ty);
             let (in_place, shared, join) = (self.new_block(), self.new_block(), self.new_block());
             self.branch(unique, in_place, shared);
             self.switch_to(in_place);
@@ -430,6 +462,7 @@ fn is_part(e: &hir::Expr) -> bool {
 pub(super) struct PendingBorrow {
     /// The array's box pointer.
     array: Operand,
+    array_ty: TyId,
     /// The element.
     elem: Place,
     /// The share, when one is taken.
@@ -460,7 +493,7 @@ impl FnLower<'_, '_> {
     /// Does evaluating `e` run no code that could reach an array: a local, a literal, a closure
     /// literal (which only captures), or a plain field, element or numeric cast of one of those?
     /// A copy of an object type's fields (`part_copy_upcast`) makes a new object.
-    fn runs_no_code(&mut self, e: &hir::Expr) -> bool {
+    pub(super) fn runs_no_code(&mut self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
             K::Lit(_) | K::Local(..) | K::FnRef(..) | K::Closure(_) => true,
