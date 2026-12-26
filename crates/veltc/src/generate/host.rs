@@ -82,6 +82,8 @@ pub(super) fn run(
             }
             ran => return ran,
         }
+    } else if verbose && !own && super::shipped::carried() {
+        eprintln!("velt: the toolchain's generator host doesn't serve this program, building one");
     }
     let host = prepare(root, src, packages).map_err(process::RunError::Failed)?;
     host.run(input)
