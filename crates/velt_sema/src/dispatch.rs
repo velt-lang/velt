@@ -210,6 +210,9 @@ pub(crate) struct Rounds {
     at: usize,
     /// The functions that read each def's requirements.
     readers: FxHashMap<DefId, Vec<usize>>,
+    /// Those of them found during a visit ([`Self::read`]): a def in the middle of a program has as
+    /// many readers as the program has functions.
+    found: FxHashSet<(DefId, usize)>,
 }
 
 impl Rounds {
@@ -227,6 +230,7 @@ impl Rounds {
             next: BTreeSet::new(),
             at: 0,
             readers,
+            found: FxHashSet::default(),
         }
     }
 
@@ -242,10 +246,15 @@ impl Rounds {
     /// The function at `reader` reads `d`'s requirements too (a dependency found during a
     /// visit: `inst_sites::resolve_param_calls`).
     pub(crate) fn read(&mut self, reader: usize, d: DefId) {
-        let rs = self.readers.entry(d).or_default();
-        if !rs.contains(&reader) {
-            rs.push(reader);
+        // One that `new` was given too is there twice, which [`Self::changed`] doesn't show.
+        if self.found.insert((d, reader)) {
+            self.readers.entry(d).or_default().push(reader);
         }
+    }
+
+    /// The functions that read `d`'s requirements.
+    pub(crate) fn readers(&self, d: DefId) -> &[usize] {
+        self.readers.get(&d).map_or(&[], Vec::as_slice)
     }
 
     /// The requirements of `d` grew while visiting the current function.
