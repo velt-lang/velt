@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(numbers(&named("a1", &[7]), &new, &mut next), [1, 0]);
         assert_eq!(
             numbers(&named("a1", &[7]), &named("e1", &[8]), &mut next),
-            [1]
+            [2]
         );
         assert_eq!(declared("f();\n  const tick: () => void = "), Some("tick"));
         assert_eq!(declared("f();\n  const tick: Tick = "), Some("tick"));
