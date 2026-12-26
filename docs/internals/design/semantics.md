@@ -232,7 +232,9 @@ box, count and all, is made in the caller's frame (`frame_literals.rs`, #7470), 
 object costs no block because of code far from the call. Whether a function keeps a parameter is asked
 of the checked program (`kept_params.rs`): it may only read and write the object's fields, test it for
 `null`, and give it to functions that don't keep it either. The count starts at 2, so no release in
-the call is the last one; the caller drops the fields at the end of the statement. Not in `velt dev`,
+the call is the last one; the caller drops the fields at the end of the statement. That holds for a
+function that owns its parameter too (one that takes the object apart with default values): it
+releases the object once more than it retains it, and 1 is left. Not in `velt dev`,
 where an edit may give the caller a version of the function that keeps the object.
 
 **Why the count lives at `-8`:** a pointer to a boxed value is exactly the pointer the borrow
