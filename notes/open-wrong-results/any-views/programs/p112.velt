@@ -1,0 +1,19 @@
+type T1 = { kind: "p"; v: number } | { kind: "q"; w: string };
+interface T2 { name: string; list: boolean }
+type T3 = { name: number; a: T1; pos: boolean; tag: T2 };
+interface T4 { c?: string | null; tag?: number }
+type T5 = { c: T3; tag: T4 };
+type T6 = { list?: number; id?: number[]; tag: T5 };
+const raw: unknown = JSON.parse("{\"tag\": {\"c\": {\"a\": {\"kind\": \"q\", \"w\": \"yy\"}, \"pos\": true, \"tag\": {\"list\": true, \"name\": \"é\"}, \"name\": 2.5}, \"tag\": {\"c\": \"é\", \"zz\": {\"q\": 1}, \"tag\": 1}, \"zz\": {\"q\": 1}}}");
+const c = raw as T6;
+console.log(2, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+delete (raw as any).tag.tag.tag;
+(raw as any).list = 2.5;
+(raw as any).tag = {"c": {"pos": false, "name": 100, "a": {"kind": "q", "w": "yy"}, "tag": {"name": "é", "list": true}}, "tag": {}};
+c.tag.c.name = 2;
+console.log(7, JSON.stringify(c.tag.c.name));
+console.log(8, c.tag.c.name + 1, typeof c.tag.c.name);
+console.log(9, JSON.stringify(c.tag.c));
+console.log(10, (c.tag.c.tag as unknown) === (raw as any).tag.c.tag);
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

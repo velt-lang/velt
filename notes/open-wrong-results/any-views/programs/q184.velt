@@ -1,0 +1,24 @@
+interface T2 { id?: string; c?: string; tag: string }
+interface T3 { b: string[]; pos: string[]; id?: T2; list: string }
+type T1 = { kind: "p"; v: T3 } | { kind: "q"; w?: number };
+interface T4 { tag: number | null; b?: number }
+type T5 = { a: number; list?: T1; c: T4 };
+const raw: unknown = JSON.parse("{\"a\": 2.5, \"list\": {\"kind\": \"q\", \"w\": 7}, \"c\": {\"b\": 100, \"tag\": null}}");
+const c = raw as T5;
+c.c.b = 2;
+console.log(3, JSON.stringify(raw));
+c.a = 100;
+(raw as any).c.b = 0;
+console.log(6, (c.c as unknown) === (raw as any).c);
+c.a = 1;
+console.log(8, JSON.stringify(c.c.b ?? "none"));
+(raw as any).a = 2;
+c.c = {"tag": 1};
+console.log(11, JSON.stringify(raw));
+delete c.list;
+{ const s = { ...c }; console.log(13, JSON.stringify(s), Object.keys(c).join()); }
+c.c = {"tag": 2.5};
+(raw as any).list = {"kind": "q", "w": 0};
+for (const k in c) console.log(16, k);
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

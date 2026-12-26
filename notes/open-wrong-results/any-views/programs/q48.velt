@@ -1,0 +1,19 @@
+type T1 = { kind: "p"; v: number } | { kind: "q"; w?: number };
+type T2 = { b?: string; id: T1 };
+interface T3 { id: number; a: T2 }
+const rec: Record<string, any> = {"a": {"id": {"kind": "p", "v": 0}}, "id": 1};
+const raw: unknown = rec;
+const c = raw as T3;
+const same: any = raw;
+c.a.id = {"kind": "p", "v": -3};
+c.a = {"id": {"kind": "q", "w": 7}, "b": "yy"};
+console.log(6, c);
+{ const s = { ...c }; console.log(7, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).a.id = {"kind": "p", "v": -3};
+c.a = {"b": "k1", "id": {"kind": "p", "v": 0}};
+console.log(10, JSON.stringify(c.a));
+c.id = 2.5;
+(raw as any).a.b = "é";
+console.log(13, JSON.stringify(c.a));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

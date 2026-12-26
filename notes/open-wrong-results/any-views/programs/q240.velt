@@ -1,0 +1,19 @@
+interface T1 { name: number }
+type T2 = { kind: "p"; v: string } | { kind: "q"; w?: (number | string)[] };
+interface T3 { a?: string; id: T1[] | null; pos: T2 }
+const rec: Record<string, any> = {"extra": {"q": 1}, "pos": {"kind": "q", "w": ["n", 4, "n"]}, "id": [{"name": 0, "zz": [1]}, {"name": 2.5}]};
+const raw: any = rec;
+const c = raw as T3;
+{ const s = { ...c }; console.log(3, JSON.stringify(s), Object.keys(c).join()); }
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+for (const k in c) console.log(5, k);
+console.log(6, JSON.stringify(c.pos));
+c.a = "k1";
+c.pos = {"kind": "p", "v": "yy"};
+c.id![1].name = -3;
+function use(x: T3): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(11, use(c), use(raw));
+for (const k in c) console.log(12, k);
+c.a = "é";
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

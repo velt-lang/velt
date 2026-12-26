@@ -1,0 +1,14 @@
+3 {"extra":{"q":1},"pos":{"kind":"q","w":["n",4,"n"]},"id":[{"name":0,"zz":[1]},{"name":2.5}]} extra,pos,id
+4 {"extra":{"q":1},"pos":{"kind":"q","w":["n",4,"n"]},"id":[{"name":0,"zz":[1]},{"name":2.5}]} extra,pos,id
+5 extra
+5 pos
+5 id
+6 {"kind":"q","w":["n",4,"n"]}
+11 "k1"true "k1"true
+12 extra
+12 pos
+12 id
+12 a
+14 {"extra":{"q":1},"pos":{"kind":"p","v":"yy"},"id":[{"name":0,"zz":[1]},{"name":-3}],"a":"é"}
+15 {"extra":{"q":1},"pos":{"kind":"p","v":"yy"},"id":[{"name":0,"zz":[1]},{"name":-3}],"a":"é"}
+rc 0

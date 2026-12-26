@@ -1,0 +1,14 @@
+type T1 = { b?: number };
+const raw: any = JSON.parse("{\"zz\": \"e\"}");
+const c = raw as T1;
+console.log(2, c);
+console.log(3, JSON.stringify(c.b ?? "none"));
+c.b = -3;
+console.log(5, c);
+delete c.b;
+console.log(7, JSON.stringify(raw));
+raw.b = 2;
+console.log(9, JSON.stringify(c.b ?? "none"));
+{ const s = { ...c }; console.log(10, JSON.stringify(s), Object.keys(c).join()); }
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

@@ -1,0 +1,28 @@
+2 null
+4 {"u":1}
+5 {"pos":{"kind":"q","zz":"e","w":false},"extra":{"q":1}}
+6 {"pos":{"kind":"q","zz":"e","w":false},"extra":{"q":1}}
+7 {"pos":{"kind":"q","zz":"e","w":false},"extra":{"q":1}}
+8 {
+  c: { list: null },
+  name: { b: -3, a: { u: 1 }, list: [ [Object] ], zz: 'e' },
+  extra: 1,
+  tag: [ -3, 7 ],
+  list: { pos: { kind: 'q', zz: 'e', w: false }, extra: { q: 1 } }
+}
+9 {"u":1}
+10 {
+  c: { list: null },
+  name: { b: -3, a: { u: 1 }, list: [ [Object] ], zz: 'e' },
+  extra: 1,
+  tag: [ -3, 7 ],
+  list: { pos: { kind: 'q', zz: 'e', w: false }, extra: { q: 1 } }
+}
+12 true true 1
+13 true true 1
+14 {"kind":"q","zz":"e","w":false}
+16 {"pos":{"kind":"q","zz":"e","w":false},"extra":{"q":1}}true {"pos":{"kind":"q","zz":"e","w":false},"extra":{"q":1}}true
+17 null
+18 {"c":{"list":null},"name":{"b":-3,"a":{"u":1},"list":[{"id":false,"tag":"x"}],"zz":"e"},"extra":1,"tag":[-3,7,-3],"list":{"pos":{"kind":"q","zz":"e","w":false},"extra":{"q":1}}}
+19 {"c":{"list":null},"name":{"b":-3,"a":{"u":1},"list":[{"id":false,"tag":"x"}],"zz":"e"},"extra":1,"tag":[-3,7,-3],"list":{"pos":{"kind":"q","zz":"e","w":false},"extra":{"q":1}}}
+rc 0

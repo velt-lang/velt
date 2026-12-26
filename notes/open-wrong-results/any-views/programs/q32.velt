@@ -1,0 +1,25 @@
+interface T1 { a: Record<string, boolean> }
+type T2 = { c: boolean; list?: number; b?: T1; id?: Record<string, number> };
+const raw: any = JSON.parse("{\"id\": {\"m\": -3, \"z\": 2.5, \"k\": 0}, \"extra\": [1], \"c\": true, \"b\": {\"a\": {\"z\": true, \"m\": false, \"k\": false}, \"zz\": 1}}");
+const c = raw as T2;
+const same: any = raw;
+raw.id = {"z": 7};
+delete c.b;
+for (const k in c) console.log(5, k);
+for (const k in c) console.log(6, k);
+c.list = 7;
+c.id = {"m": 7, "k": 2.5, "z": 100};
+raw.c = true;
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c.id!["z"]));
+console.log(12, c.id!["z"] + 1, typeof c.id!["z"]);
+function use(x: T2): string { return JSON.stringify(x.c ?? 0) + (x === raw); }
+console.log(14, use(c), use(raw));
+raw.id["m"] = 2;
+raw.c = false;
+console.log(17, JSON.stringify(c.id ?? "none"));
+c.id!["m"] = 7;
+c.id!["z"] = 2.5;
+raw.id["m"] = 0;
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

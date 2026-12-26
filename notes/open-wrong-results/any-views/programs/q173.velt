@@ -1,0 +1,12 @@
+interface T1 { pos: string; tag?: number | string }
+const raw: any = JSON.parse("{\"zz\": [1], \"pos\": \"yy\"}");
+const c = raw as T1;
+console.log(2, JSON.stringify(c.tag ?? "none"));
+raw.pos = "é";
+raw.pos = "x";
+c.pos = "x";
+raw.tag = "n";
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.pos = "";
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(c));

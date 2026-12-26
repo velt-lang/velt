@@ -1,0 +1,21 @@
+type T1 = { pos?: number; a: number | string | null; b: string; list: number };
+const raw: unknown = JSON.parse("{\"list\": -3, \"pos\": 7, \"b\": \"k1\", \"a\": 4}");
+const c = raw as T1;
+const same: any = raw;
+(raw as any).a = 4;
+c.b = "k1";
+console.log(5, JSON.stringify(c.b));
+console.log(6, c.b.length);
+c.a = 4;
+console.log(8, JSON.stringify(c.b));
+console.log(9, c.b.length);
+console.log(10, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+function use(x: T1): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(12, use(c), use((raw as any)));
+(raw as any).a = 4;
+(raw as any).list = -3;
+(raw as any).list = 7;
+console.log(16, JSON.stringify(c.list));
+console.log(17, c.list + 1, typeof c.list);
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

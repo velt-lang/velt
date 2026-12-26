@@ -1,0 +1,32 @@
+type T1 = { kind: "p"; v: number | string } | { kind: "q"; w: string | null };
+type T3 = { kind: "p"; v: string } | { kind: "q"; w: number };
+type T2 = { kind: "p"; v: T3 } | { kind: "q"; w?: string | null };
+type T4 = { pos?: number; tag: string };
+type T5 = { b: [number, boolean, string[]][]; pos?: T1; c: T2[]; id: T4 };
+const raw: any = JSON.parse("{\"b\": [], \"c\": [{\"kind\": \"q\"}, {\"kind\": \"p\", \"extra\": 1, \"v\": {\"kind\": \"q\", \"w\": 2}}], \"id\": {\"tag\": \"x\"}, \"pos\": {\"kind\": \"q\", \"extra\": \"e\", \"w\": \"\"}}");
+const c = raw as T5;
+const same: any = raw;
+c.c[0] = {"kind": "q"};
+c.pos = {"kind": "q", "w": null};
+c.b.push([0, false, ["x", "", "k1"]]);
+c.id = {"tag": "yy", "pos": 1};
+console.log(7, JSON.stringify(raw));
+raw.id.pos = 7;
+c.b[0] = [0, false, ["é"]];
+function use(x: T5): string { return JSON.stringify(x.b ?? 0) + (x === raw); }
+console.log(11, use(c), use(raw));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c.b[0][1]));
+{ const s = { ...c }; console.log(14, JSON.stringify(s), Object.keys(c).join()); }
+c.pos = {"kind": "p", "v": "n"};
+console.log(16, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+for (const k in c) console.log(17, k);
+raw.id = {"tag": ""};
+console.log(19, JSON.stringify(c.c[0]));
+raw.c[0] = {"kind": "p", "v": {"kind": "p", "v": ""}};
+c.id.tag = "k1";
+delete raw.pos;
+console.log(23, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.pos = {"kind": "p", "v": "n"};
+console.log(25, JSON.stringify(raw));
+console.log(26, JSON.stringify(c));

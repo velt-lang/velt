@@ -1,0 +1,33 @@
+interface T1 { c?: number }
+interface T2 { list: number; id: string; c: T1; a: number[] }
+type T3 = { list: boolean; c?: string; a: boolean };
+type T4 = { list: T3 };
+type T5 = { c: number | string; tag: string };
+interface T6 { pos: T5 }
+type T7 = { c: number; pos: T2; name: T4[]; a: T6 };
+const rec: Record<string, any> = {"c": 100, "name": [{"list": {"list": true, "extra": 1, "a": true}}, {"zz": "e", "list": {"a": true, "c": "é", "list": false, "extra": 1}}], "pos": {"a": [2.5, 7, -3], "c": {"c": 2}, "extra": [1], "id": "k1", "list": -3}, "a": {"pos": {"c": 4, "tag": "yy"}}, "zz": "e"};
+const raw: any = rec;
+const c = raw as T7;
+raw.pos.c = {"c": 2};
+c.pos.a = [0];
+console.log(5, c);
+console.log(6, JSON.stringify(c.pos));
+console.log(7, JSON.stringify(raw));
+raw.name[0].list.list = false;
+console.log(9, c);
+console.log(10, (c.pos.a as unknown) === raw.pos.a);
+raw.pos.a[0] = 2.5;
+c.name[0] = {"list": {"list": true, "a": true}};
+{ const s = { ...c }; console.log(13, JSON.stringify(s), Object.keys(c).join()); }
+console.log(14, c);
+raw.pos.a.push(7);
+console.log(16, (c.name[0].list as unknown) === raw.name[0].list);
+delete raw.pos.c.c;
+c.a.pos = {"tag": "k1", "c": "n"};
+console.log(19, c);
+raw.a.pos.c = "n";
+c.name[1] = {"list": {"c": "", "list": true, "a": true}};
+c.pos.a = [];
+raw.a.pos.c = 4;
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

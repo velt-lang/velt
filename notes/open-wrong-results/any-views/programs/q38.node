@@ -1,0 +1,19 @@
+4 {
+  a: 7,
+  c: {
+    zz: 1,
+    c: 0,
+    pos: 'n',
+    a: { c: 'é', id: false, zz: [Object], list: 'x', tag: true },
+    name: false
+  },
+  list: 2
+}
+6 {"a":7,"c":{"zz":1,"c":0,"pos":"n","a":{"c":"é","id":false,"zz":{"q":1},"list":"x","tag":true},"name":false},"list":2}
+7 true true 1
+8 true
+9 true
+11 {"zz":1,"c":0,"pos":"n","a":{"c":"é","id":false,"zz":{"q":1},"list":"x","tag":true},"name":false}true {"zz":1,"c":0,"pos":"n","a":{"c":"é","id":false,"zz":{"q":1},"list":"x","tag":true},"name":false}true
+13 {"a":7,"c":{"zz":1,"c":0,"pos":"n","a":{"c":"é","id":false,"zz":{"q":1},"list":"yy","tag":true},"name":false},"list":2}
+14 {"a":7,"c":{"zz":1,"c":0,"pos":"n","a":{"c":"é","id":false,"zz":{"q":1},"list":"yy","tag":true},"name":false},"list":2}
+rc 0

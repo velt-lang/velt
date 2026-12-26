@@ -1,0 +1,24 @@
+type T1 = { a?: (number[] | null)[] };
+const raw: unknown = JSON.parse("{\"zz\": 1}");
+const c = raw as T1;
+const same: any = raw;
+console.log(3, JSON.stringify(raw));
+(raw as any).a = [null, [0]];
+delete (raw as any).a;
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).a = [[100, 7, 100], null, [7, 2, 0]];
+c.a![1] = [1, 7, 100];
+c.a!.push([100, 0, 2.5]);
+c.a![3] = [];
+console.log(11, (c.a! as unknown) === (raw as any).a);
+{ const s = { ...c }; console.log(12, JSON.stringify(s), Object.keys(c).join()); }
+c.a = [];
+console.log(14, JSON.stringify(raw));
+(raw as any).a.push([]);
+(raw as any).a = [null, null, []];
+{ const s = { ...c }; console.log(17, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).a[0] = null;
+(raw as any).a[1] = [7];
+c.a![1] = null;
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

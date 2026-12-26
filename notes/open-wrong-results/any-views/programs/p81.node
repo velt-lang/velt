@@ -1,0 +1,17 @@
+6 "yy"
+7 2
+8 pos
+8 id
+8 tag
+8 name
+12 "k1"
+13 2
+14 { pos: 'k1', id: true, tag: 'x', name: [] }
+16 {"pos":"k1","id":true,"tag":"é","name":[]} pos,id,tag,name
+19 true true 1
+23 "é"true "é"true
+24 {"pos":"k1","id":false,"tag":"é","name":null} pos,id,tag,name
+26 null
+27 {"pos":"é","id":false,"tag":"é","name":null}
+28 {"pos":"é","id":false,"tag":"é","name":null}
+rc 0

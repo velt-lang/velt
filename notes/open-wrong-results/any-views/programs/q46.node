@@ -1,0 +1,14 @@
+3 {
+  pos: { pos: 'é', zz: 1, list: 2 },
+  c: 'x',
+  list: [ 'yy' ],
+  extra: [ 1 ]
+}
+6 true
+7 { pos: { pos: '', list: 2.5 }, c: 'x', list: [ 'x' ], extra: [ 1 ] }
+11 0true 0true
+12 true true 1
+13 true true 1
+14 {"pos":{"pos":"","list":2.5},"c":"x","list":["x"],"extra":[1]}
+15 {"pos":{"pos":"","list":2.5},"c":"x","list":["x"],"extra":[1]}
+rc 0

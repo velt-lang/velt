@@ -1,0 +1,19 @@
+3 {"id":{"kind":"q","w":2},"zz":{"q":1},"tag":2.5} id,zz,tag
+4 { id: { kind: 'q', w: 2 }, zz: { q: 1 }, tag: 2.5 }
+5 { id: { kind: 'q', w: 2 }, zz: { q: 1 }, tag: 2.5 }
+6 id
+6 zz
+6 tag
+8 2.5true 2.5true
+10 {"id":{"kind":"q","w":2},"zz":{"q":1},"tag":0} id,zz,tag
+11 {"kind":"q","w":2}
+12 id
+12 zz
+12 tag
+13 {"kind":"q","w":2}
+15 {"id":{"kind":"p","v":["k1",{"a":-3,"pos":false,"id":"é"},{"pos":true,"name":"x","tag":-3}]},"zz":{"q":1},"tag":0} id,zz,tag
+16 true true 1
+18 "none"
+19 {"id":{"kind":"p","v":["k1",{"a":-3,"pos":false,"id":"é"},{"pos":true,"name":"x","tag":-3}]},"zz":{"q":1},"tag":100}
+20 {"id":{"kind":"p","v":["k1",{"a":-3,"pos":false,"id":"é"},{"pos":true,"name":"x","tag":-3}]},"zz":{"q":1},"tag":100}
+rc 0

@@ -1,0 +1,9 @@
+5 nulltrue nulltrue
+6 {"extra":1,"id":{"m":"x","z":"","k":""},"name":null}
+8 true true 1
+14 undefined
+16 ""
+17 0
+18 {"extra":1,"id":{"m":"k1","z":"é","k":""},"name":null}
+19 {"extra":1,"id":{"m":"k1","z":"é","k":""},"name":null}
+rc 0

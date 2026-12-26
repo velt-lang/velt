@@ -1,0 +1,14 @@
+4 [{"kind":"q","extra":1,"w":100},0,{"kind":"q","w":2.5}]true [{"kind":"q","extra":1,"w":100},0,{"kind":"q","w":2.5}]true
+7 true
+9 [{"kind":"q","w":2},2.5,{"kind":"q","w":100}]
+10 {"name":[{"kind":"q","w":2},2.5,{"kind":"q","w":100}],"c":{"kind":"q","w":"x"}}
+11 {"name":[{"kind":"q","w":2},2.5,{"kind":"q","w":100}],"c":{"kind":"q","w":"x"}}
+12 [{"kind":"q","w":2},2.5,{"kind":"q","w":100}]
+14 true true 1
+15 {"name":[{"kind":"q","w":2.5},0,{"kind":"q","w":100}],"c":{"kind":"q","w":"x"}} name,c
+17 {"kind":"q","w":100}
+18 0
+19 1 number
+21 {"name":[{"kind":"p","v":{"c":2.5}},7,{"kind":"q","w":100}],"c":{"kind":"q","w":"x"}}
+22 {"name":[{"kind":"p","v":{"c":2.5}},7,{"kind":"q","w":100}],"c":{"kind":"q","w":"x"}}
+rc 0

@@ -1,0 +1,18 @@
+interface T1 { list: Record<string, number> }
+interface T2 { tag: T1[] }
+const raw: any = JSON.parse("{\"zz\": [1], \"tag\": [{\"list\": {\"k\": 100}}]}");
+const c = raw as T2;
+c.tag[0] = {"list": {"m": 1, "k": 7, "z": 100}};
+raw.tag.push({"list": {"z": -3}});
+console.log(4, JSON.stringify(c.tag[0].list["m"]));
+console.log(5, c.tag[0].list["m"] + 1, typeof c.tag[0].list["m"]);
+raw.tag[1].list["z"] = 2.5;
+c.tag[0].list["k"] = -3;
+function use(x: T2): string { return JSON.stringify(x.tag ?? 0) + (x === raw); }
+console.log(9, use(c), use(raw));
+{ const s = { ...c }; console.log(10, JSON.stringify(s), Object.keys(c).join()); }
+c.tag[1].list["z"] = 1;
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

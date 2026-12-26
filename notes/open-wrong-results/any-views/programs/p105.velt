@@ -1,0 +1,25 @@
+type T1 = { c?: [boolean, number]; pos: Record<string, string>; list: boolean };
+interface T2 { pos: number; name: string }
+type T3 = { c: boolean; a: number; name: string };
+interface T4 { a: T2; c: Record<string, number>; name: T3 }
+type T5 = { a: string; list: string };
+interface T6 { b: T1; a: T4; c: T5 }
+const raw: any = JSON.parse("[{\"b\": {\"list\": false, \"pos\": {}}, \"c\": {\"list\": \"x\", \"a\": \"x\"}, \"a\": {\"c\": {\"k\": 100}, \"a\": {\"zz\": 1, \"pos\": 7, \"name\": \"k1\"}, \"name\": {\"extra\": [1], \"name\": \"k1\", \"a\": 2.5, \"c\": true}}}, {\"c\": {\"zz\": [1], \"a\": \"x\", \"list\": \"é\"}, \"zz\": 1, \"a\": {\"a\": {\"name\": \"yy\", \"pos\": 100, \"zz\": 1}, \"c\": {}, \"name\": {\"c\": true, \"a\": 0, \"name\": \"yy\"}}, \"b\": {\"list\": false, \"c\": [false, 2], \"zz\": \"e\", \"pos\": {\"m\": \"x\", \"k\": \"yy\"}}}]");
+const c = raw as T6[];
+const same: any = raw;
+console.log(3, JSON.stringify(raw));
+console.log(4, JSON.stringify(c[1].a.a));
+console.log(5, c);
+c[1].b.c![1] = -3;
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(8, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+delete raw[1].b.c;
+c[0] = {"c": {"list": "yy", "a": "yy"}, "b": {"pos": {}, "list": false}, "a": {"a": {"pos": 7, "name": "é"}, "name": {"name": "k1", "c": true, "a": 1}, "c": {"z": 2, "m": 0}}};
+console.log(11, JSON.stringify(raw));
+c[1].c.list = "é";
+raw[1].a = {"a": {"pos": -3, "name": "yy"}, "c": {}, "name": {"name": "x", "a": 0, "c": false}};
+raw[1].a.c = {"z": 2.5, "m": 2};
+console.log(15, (c[0].c as unknown) === raw[0].c);
+console.log(16, c);
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

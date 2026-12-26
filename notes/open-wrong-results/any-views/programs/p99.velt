@@ -1,0 +1,21 @@
+interface T1 { c?: number | null; b: string[] }
+const raw: any = JSON.parse("{\"b\": [\"yy\"]}");
+const c = raw as T1;
+const same: any = raw;
+raw.b[0] = "k1";
+console.log(4, (c.b as unknown) === raw.b);
+raw.b = [];
+raw.c = 1;
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(8, JSON.stringify(raw));
+raw.c = 2.5;
+c.b = ["k1"];
+console.log(11, (c.b as unknown) === raw.b);
+c.c = 100;
+raw.b = [];
+c.c = null;
+c.b = [""];
+console.log(16, (c.b as unknown) === raw.b);
+c.b = ["yy"];
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

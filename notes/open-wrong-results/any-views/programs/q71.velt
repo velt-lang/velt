@@ -1,0 +1,15 @@
+interface T1 { tag?: number }
+interface T2 { a: string; name: string | null | null; tag: boolean; list: T1 }
+const raw: any = JSON.parse("{\"name\": null, \"list\": {\"extra\": [1], \"tag\": 7}, \"a\": \"x\", \"tag\": true}");
+const c = raw as T2;
+const same: any = raw;
+console.log(3, JSON.stringify(c.a));
+console.log(4, c.a.length);
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.list.tag = 1;
+c.name = null;
+c.tag = false;
+raw.name = "é";
+c.list = {};
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

@@ -1,0 +1,12 @@
+6 true
+7 { a: [ [ [Array] ] ], b: 'yy', pos: { kind: 'q' } }
+8 "yy"
+9 2
+16 {"kind":"p","v":""}true {"kind":"p","v":""}true
+17 {"a":[[["","k1",""]]],"b":"yy","pos":{"kind":"p","v":""}} a,b,pos
+21 a
+21 b
+21 pos
+25 {"a":[[[],[]]],"b":"k1","pos":{"kind":"q","w":"yy"}}
+26 {"a":[[[],[]]],"b":"k1","pos":{"kind":"q","w":"yy"}}
+rc 0

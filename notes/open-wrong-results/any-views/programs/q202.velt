@@ -1,0 +1,17 @@
+type T1 = { name: string };
+interface T2 { list: T1; id?: number[]; b?: string | null; name?: string }
+type T3 = { pos: boolean; tag?: T2; b?: number | string; a?: boolean };
+const raw: any = JSON.parse("{\"a\": false, \"pos\": true, \"zz\": {\"q\": 1}, \"b\": \"n\"}");
+const c = raw as T3;
+function use(x: T3): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(3, use(c), use(raw));
+c.b = 4;
+delete c.a;
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.pos = false;
+c.pos = false;
+c.a = true;
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c.b ?? "none"));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

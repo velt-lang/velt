@@ -1,0 +1,11 @@
+6 "k1"
+7 2
+9 {"list":"yy"} list
+10 {"list":"yy"} list
+13 { list: 'k1' }
+14 {"list":"k1"} list
+15 { list: 'k1' }
+16 list
+20 {"list":""}
+21 {"list":""}
+rc 0

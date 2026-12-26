@@ -1,0 +1,15 @@
+interface T1 { list?: number | null; pos?: boolean }
+type T2 = { list: string; name: boolean; c: boolean; tag: T1 };
+const raw: unknown = JSON.parse("{\"tag\": {\"pos\": \"bad\", \"extra\": 1}, \"zz\": {\"q\": 1}, \"list\": \"k1\", \"name\": false, \"c\": false}");
+const c = raw as T2;
+const same: any = raw;
+console.log(3, JSON.stringify(c.list));
+console.log(4, c.list.length);
+console.log(5, JSON.stringify(c.tag));
+console.log(6, (c.tag as unknown) === (raw as any).tag);
+console.log(7, JSON.stringify(c.c));
+console.log(8, JSON.stringify(c.tag));
+console.log(9, JSON.stringify(c.tag));
+console.log(10, JSON.stringify(c.name));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

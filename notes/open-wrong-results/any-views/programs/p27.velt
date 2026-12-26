@@ -1,0 +1,21 @@
+interface T1 { id: string[] | null; list: boolean | null | null }
+type T2 = { name?: Record<string, boolean>; b: T1; a: string[] };
+const raw: any = {"b": {"list": false, "id": null}, "a": [], "zz": [1], "name": {"z": false}};
+const c = raw as T2;
+c.b.id = ["yy", "", "yy"];
+c.b.id![0] = "x";
+c.a.push("k1");
+c.b.list = null;
+console.log(6, JSON.stringify(c.b.id![2]));
+console.log(7, c.b.id![2].length);
+raw.name["z"] = true;
+{ const s = { ...c }; console.log(9, JSON.stringify(s), Object.keys(c).join()); }
+console.log(10, JSON.stringify(c.name!["z"]));
+raw.b.list = null;
+c.name = {"k": false, "m": false};
+console.log(13, JSON.stringify(c.name!));
+console.log(14, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.b = {"id": null, "list": null};
+raw.a[0] = "";
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

@@ -1,0 +1,14 @@
+type T1 = { b?: number };
+interface T2 { c?: T1 }
+type T3 = { c?: [string[], boolean[]]; b: [boolean, [boolean, string, string], number | string]; name: T2; a: number };
+const raw: any = JSON.parse("[{\"b\": [true, [true, \"é\", \"x\"], 4], \"name\": {\"c\": {\"b\": -3}, \"zz\": 1}, \"a\": 0, \"c\": [[\"\", \"\", \"k1\"], []]}]");
+const c = raw as T3[];
+console.log(2, c);
+console.log(3, JSON.stringify(c[0].b[1]));
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw[0] = {"name": {}, "a": -3, "b": [false, [true, "k1", "é"], 4]};
+console.log(6, JSON.stringify(raw));
+console.log(7, JSON.stringify(c[0].b));
+console.log(8, c);
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(c));

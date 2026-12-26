@@ -1,0 +1,22 @@
+3 "none"
+4 {"list":null,"a":{"b":{"zz":[1]},"name":"x"}}
+5 1
+6 "none"
+7 [
+  { list: null, a: { b: [Object], name: 'x' } },
+  { list: 0, a: { name: 'k1', b: {}, extra: [Object] } },
+  { list: 1, a: { b: [Object], name: 'é' }, extra: 1 }
+]
+8 {"b":{"zz":[1]},"name":"x"}
+9 [
+  { list: null, a: { b: [Object], name: 'x' } },
+  { list: 0, a: { name: 'k1', b: {}, extra: [Object] } },
+  { list: 1, a: { b: [Object], name: 'é' }, extra: 1 }
+]
+10 0
+11 {"b":{"zz":[1]},"name":"x"}
+12 true true 1
+13 {}
+14 [{"list":null,"a":{"b":{"zz":[1]},"name":"x"}},{"list":0,"a":{"name":"k1","b":{},"extra":{"q":1}}},{"list":1,"a":{"b":{"b":"k1","zz":"e"},"name":"é"},"extra":1}]
+15 [{"list":null,"a":{"b":{"zz":[1]},"name":"x"}},{"list":0,"a":{"name":"k1","b":{},"extra":{"q":1}}},{"list":1,"a":{"b":{"b":"k1","zz":"e"},"name":"é"},"extra":1}]
+rc 0

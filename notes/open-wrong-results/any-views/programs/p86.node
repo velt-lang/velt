@@ -1,0 +1,22 @@
+2 { tag: 'bad' }
+3 "bad"
+4 { tag: 'bad' }
+5 "bad"
+6 "bad"
+7 "bad"
+8 "bad"
+9 "bad"
+10 "bad"
+11 {"tag":"bad"} tag
+12 "bad"
+13 "bad"
+14 true true 1
+15 "bad"
+16 "bad"
+17 { tag: 'bad' }
+18 {"tag":"bad"} tag
+19 "bad"
+21 "bad"true "bad"true
+22 {"tag":"bad"}
+23 {"tag":"bad"}
+rc 0

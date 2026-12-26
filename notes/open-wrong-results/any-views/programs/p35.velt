@@ -1,0 +1,35 @@
+type T2 = { kind: "p"; v: number } | { kind: "q"; w?: number };
+type T1 = { kind: "p"; v: boolean } | { kind: "q"; w: T2 };
+type T3 = { tag: string };
+type T4 = { list: string };
+type T5 = { a: T1; tag?: T3; name?: T4 };
+interface T6 { b: number }
+type T7 = { kind: "p"; v: string } | { kind: "q"; w: number };
+type T8 = { tag?: number | null; id: number | null; name: T6; pos?: T7 };
+interface T9 { tag?: T5; pos?: T8 | null }
+const raw: any = {"pos": null};
+const c = raw as T9;
+c.pos = {"tag": 2.5, "name": {"b": -3}, "pos": {"kind": "p", "v": "k1"}, "id": null};
+raw.pos.name.b = 0;
+raw.pos.name = {"b": 0};
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+for (const k in c) console.log(6, k);
+console.log(7, JSON.stringify(c.pos!.name.b));
+console.log(8, c.pos!.name.b + 1, typeof c.pos!.name.b);
+function use(x: T9): string { return JSON.stringify(x.tag) + (x === raw); }
+console.log(10, use(c), use(raw));
+raw.pos.id = 2.5;
+delete raw.pos;
+{ const s = { ...c }; console.log(13, JSON.stringify(s), Object.keys(c).join()); }
+raw.tag = {"tag": {"tag": ""}, "a": {"kind": "q", "w": {"kind": "p", "v": 100}}};
+raw.tag.tag.tag = "k1";
+console.log(16, JSON.stringify(c.tag!.a));
+console.log(17, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(18, c);
+c.tag!.tag = {"tag": "k1"};
+c.pos = {"name": {"b": 1}, "id": 1, "tag": 7};
+console.log(21, JSON.stringify(c.pos!.name));
+console.log(22, JSON.stringify(c.pos!.tag));
+delete c.tag!.tag;
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

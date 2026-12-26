@@ -1,0 +1,9 @@
+5 "é"
+6 1
+11 true true 1
+12 {"a":{"k":"é","m":"é","z":"x"},"extra":[1],"list":-3}
+18 { a: {}, extra: [ 1 ], list: 0 }
+22 true true 1
+23 {"a":{"z":""},"extra":[1],"list":0}
+24 {"a":{"z":""},"extra":[1],"list":0}
+rc 0

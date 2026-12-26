@@ -1,0 +1,25 @@
+interface T1 { id?: string[]; b: number }
+const raw: unknown = {"id": [], "b": 0};
+const c = raw as T1;
+console.log(2, JSON.stringify(c.id!));
+console.log(3, JSON.stringify(c.b));
+console.log(4, c.b + 1, typeof c.b);
+c.b = 2.5;
+console.log(6, c);
+function use(x: T1): string { return JSON.stringify(x.id) + (x === raw); }
+console.log(8, use(c), use((raw as any)));
+(raw as any).id = ["", "x"];
+console.log(10, (c.id! as unknown) === (raw as any).id);
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+console.log(12, JSON.stringify(raw));
+for (const k in c) console.log(13, k);
+(raw as any).id[1] = "x";
+c.b = 100;
+c.id![0] = "yy";
+delete c.id;
+c.id = [""];
+console.log(19, (c.id! as unknown) === (raw as any).id);
+(raw as any).b = 2.5;
+c.id = ["é", ""];
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

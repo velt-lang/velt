@@ -1,0 +1,24 @@
+type T1 = { kind: "p"; v: number } | { kind: "q"; w: number };
+type T2 = { id?: T1 };
+const rec: Record<string, any> = {"zz": [1], "id": {"kind": "p", "v": 7, "extra": {"q": 1}}};
+const raw: any = rec;
+const c = raw as T2;
+raw.id = {"kind": "q", "w": -3};
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(5, JSON.stringify(raw));
+for (const k in c) console.log(6, k);
+console.log(7, JSON.stringify(raw));
+c.id = {"kind": "q", "w": 7};
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+function use(x: T2): string { return JSON.stringify(x.id ?? 0) + (x === raw); }
+console.log(11, use(c), use(raw));
+console.log(12, JSON.stringify(raw));
+raw.id = {"kind": "q", "w": 0};
+raw.id = {"kind": "p", "v": 100};
+c.id = {"kind": "p", "v": 7};
+console.log(16, c);
+c.id = {"kind": "q", "w": 7};
+console.log(18, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.id = {"kind": "p", "v": 100};
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

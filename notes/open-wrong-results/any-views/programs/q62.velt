@@ -1,0 +1,24 @@
+interface T1 { a: number }
+type T2 = { tag: Record<string, boolean | null>; id: number; list: number[][] };
+interface T3 { b?: T1; pos: T2; tag: [number | string, number | string] }
+const raw: unknown = JSON.parse("{\"pos\": {\"list\": [[2, 100, 7], [2, 2], []], \"id\": 100, \"tag\": {\"z\": true}}, \"b\": {\"a\": 0}, \"tag\": [\"n\", 4]}");
+const c = raw as T3;
+(raw as any).pos.list[0].push(1);
+c.pos.tag["z"] = null;
+console.log(4, JSON.stringify(c.pos.list[2]));
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+console.log(6, JSON.stringify(raw));
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+{ const s = { ...c }; console.log(8, JSON.stringify(s), Object.keys(c).join()); }
+console.log(9, (c.pos.list as unknown) === (raw as any).pos.list);
+c.pos.list[1][1] = 2.5;
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+{ const s = { ...c }; console.log(12, JSON.stringify(s), Object.keys(c).join()); }
+c.pos.list[0][0] = 1;
+(raw as any).pos.list[1][0] = 1;
+c.tag[1] = "n";
+console.log(16, JSON.stringify(c.pos));
+c.tag = ["n", 4];
+c.tag[1] = 4;
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(c));

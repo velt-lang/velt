@@ -1,0 +1,20 @@
+type T1 = { a?: string };
+type T2 = { name: Record<string, number[]>; a: T1 | null; b: boolean; pos: number };
+type T3 = { kind: "p"; v: number[] | null } | { kind: "q"; w: [boolean, number, string][] };
+type T4 = { tag: number; a: boolean };
+type T5 = { list: string; tag: boolean; a?: number };
+type T6 = { a?: T4; id: T5; tag: number };
+interface T7 { name?: T2; list?: T3; c: T6[]; pos: number[] }
+const raw: unknown = JSON.parse("{\"zz\": 1, \"c\": [{\"id\": {\"tag\": false, \"list\": \"k1\"}, \"tag\": 0, \"extra\": 1}], \"pos\": [7], \"name\": {\"b\": true, \"name\": {\"z\": [1]}, \"a\": null, \"pos\": 0}}");
+const c = raw as T7;
+(raw as any).name.a = {"a": "yy"};
+c.c[0].id.list = "é";
+function use(x: T7): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(5, use(c), use((raw as any)));
+(raw as any).name.name["z"].push(100);
+c.c[0].id.list = "yy";
+for (const k in c) console.log(8, k);
+c.c[0].a = {"tag": 7, "a": true};
+c.pos = [];
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

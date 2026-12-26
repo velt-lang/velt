@@ -1,0 +1,5 @@
+2 true
+5 {}true {}true
+11 {"a":[{"list":7,"b":{"kind":"p","v":true},"c":{"tag":false},"name":{"kind":"q","w":"é"}},{"list":2.5,"b":{"kind":"q","w":"x"},"name":{"kind":"p","v":"x"},"c":{"tag":true}}],"name":{}}
+12 {"a":[{"list":7,"b":{"kind":"p","v":true},"c":{"tag":false},"name":{"kind":"q","w":"é"}},{"list":2.5,"b":{"kind":"q","w":"x"},"name":{"kind":"p","v":"x"},"c":{"tag":true}}],"name":{}}
+rc 0

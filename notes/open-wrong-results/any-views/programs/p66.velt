@@ -1,0 +1,22 @@
+type T1 = { kind: "p"; v: number } | { kind: "q"; w: number };
+type T2 = { id?: [T1 | null, (number | null)[]]; pos: number; list: number | string; c: [(number | string)[], boolean] };
+const rec: Record<string, any> = {"pos": 1, "c": [["n", 4], true], "list": "n", "id": [null, []]};
+const raw: unknown = rec;
+const c = raw as T2;
+const same: any = raw;
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.c[1] = true;
+delete (raw as any).id;
+console.log(7, c);
+console.log(8, JSON.stringify(c.c));
+c.c[0][0] = "n";
+{ const s = { ...c }; console.log(10, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).c[0][0] = "n";
+(raw as any).list = "n";
+(raw as any).pos = 2;
+c.c[0][0] = 4;
+c.id = [null, [2.5]];
+console.log(16, JSON.stringify(c.id![1]));
+console.log(17, JSON.stringify(c.id![0]));
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

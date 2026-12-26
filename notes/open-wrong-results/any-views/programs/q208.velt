@@ -1,0 +1,27 @@
+type T2 = { kind: "p"; v: boolean } | { kind: "q"; w: number };
+type T1 = { kind: "p"; v: [[number, string, string], T2, string[]] } | { kind: "q"; w: number };
+type T3 = { pos?: string };
+interface T4 { id: T3 }
+interface T5 { list: T1; id?: number; c: T4 | null; pos: string }
+const raw: unknown = JSON.parse("{\"zz\": \"e\", \"c\": {\"id\": {\"pos\": \"\"}, \"zz\": \"e\"}, \"list\": {\"kind\": \"p\", \"v\": [[0, \"x\", \"\"], {\"kind\": \"p\", \"v\": true, \"zz\": \"e\"}, [\"x\", \"é\", \"yy\"]], \"zz\": [1]}, \"pos\": \"x\"}");
+const c = raw as T5;
+console.log(2, (c.c!.id as unknown) === (raw as any).c.id);
+(raw as any).pos = "é";
+function use(x: T5): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(5, use(c), use((raw as any)));
+delete c.c!.id.pos;
+console.log(7, JSON.stringify(raw));
+console.log(8, (c.list as unknown) === (raw as any).list);
+c.pos = "x";
+console.log(10, JSON.stringify(c.c));
+(raw as any).id = 2.5;
+c.id = 1;
+for (const k in c) console.log(13, k);
+console.log(14, (c.c!.id as unknown) === (raw as any).c.id);
+console.log(15, (c.c!.id as unknown) === (raw as any).c.id);
+console.log(16, JSON.stringify(c.c!.id.pos ?? "none"));
+console.log(17, (c.list as unknown) === (raw as any).list);
+(raw as any).pos = "x";
+console.log(19, c);
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

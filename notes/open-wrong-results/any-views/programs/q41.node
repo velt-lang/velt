@@ -1,0 +1,11 @@
+5 "k1"
+6 2
+8 "k1"
+9 2
+10 true true 1
+12 7true 7true
+16 7
+17 8 number
+18 {"list":7,"pos":7,"b":"k1","a":4}
+19 {"list":7,"pos":7,"b":"k1","a":4}
+rc 0

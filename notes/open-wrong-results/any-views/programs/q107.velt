@@ -1,0 +1,18 @@
+interface T1 { pos: [boolean, number][]; c: (string | null)[] }
+const raw: any = JSON.parse("{\"c\": [\"é\"], \"pos\": [[true, 0], [true, 0], [true, 2.5]]}");
+const c = raw as T1;
+console.log(2, JSON.stringify(c.pos[1][1]));
+console.log(3, c.pos[1][1] + 1, typeof c.pos[1][1]);
+c.pos.push([false, 1]);
+console.log(5, JSON.stringify(c.pos[1][0]));
+raw.pos[0] = [true, 2];
+c.pos[3][0] = false;
+console.log(8, JSON.stringify(c.c));
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(10, JSON.stringify(c.pos[2][1]));
+console.log(11, c.pos[2][1] + 1, typeof c.pos[2][1]);
+raw.pos[1] = [false, 0];
+console.log(13, (c.c as unknown) === raw.c);
+raw.c[0] = "é";
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c));

@@ -1,0 +1,29 @@
+type T1 = { kind: "p"; v: string } | { kind: "q"; w?: string };
+interface T2 { pos: T1; b: string; a: string[][][] }
+const raw: any = JSON.parse("{\"a\": [], \"b\": \"yy\", \"pos\": {\"kind\": \"q\"}}");
+const c = raw as T2;
+c.a = [[]];
+c.b = "yy";
+raw.a[0].push(["x", "k1", "yy"]);
+raw.pos = {"kind": "q"};
+console.log(6, (c.a as unknown) === raw.a);
+console.log(7, c);
+console.log(8, JSON.stringify(c.b));
+console.log(9, c.b.length);
+c.a[0][0] = ["", "k1"];
+raw.a[0][0].push("x");
+c.a[0][0][2] = "x";
+c.pos = {"kind": "p", "v": ""};
+raw.a[0][0][2] = "";
+function use(x: T2): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(16, use(c), use(raw));
+{ const s = { ...c }; console.log(17, JSON.stringify(s), Object.keys(c).join()); }
+c.a[0][0][1] = "yy";
+c.b = "k1";
+raw.a[0][0] = [];
+for (const k in c) console.log(21, k);
+c.pos = {"kind": "p", "v": ""};
+c.pos = {"kind": "q", "w": "yy"};
+c.a[0] = [[], []];
+console.log(25, JSON.stringify(raw));
+console.log(26, JSON.stringify(c));

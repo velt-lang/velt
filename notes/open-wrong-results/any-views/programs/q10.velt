@@ -1,0 +1,27 @@
+interface T1 { name?: boolean; list: string; tag: string }
+interface T2 { b: number; id: [Record<string, T1>, number | string] }
+const raw: any = JSON.parse("{\"id\": [{}, 4], \"b\": 100}");
+const c = raw as T2;
+c.b = -3;
+console.log(3, JSON.stringify(c.b));
+console.log(4, c.b + 1, typeof c.b);
+raw.id = [{"k": {"list": "yy", "tag": "k1"}}, 4];
+for (const k in c) console.log(6, k);
+console.log(7, JSON.stringify(c.id[0]["k"].list));
+console.log(8, c.id[0]["k"].list.length);
+c.id = [{"m": {"tag": "k1", "list": ""}, "z": {"list": "yy", "tag": "", "name": false}, "k": {"list": "k1", "tag": ""}}, 4];
+console.log(10, c);
+c.id[1] = "n";
+console.log(12, c);
+raw.id[0]["z"].list = "";
+c.id[0] = {};
+console.log(15, JSON.stringify(c.id));
+c.id = [{"m": {"list": "yy", "name": false, "tag": "k1"}}, "n"];
+raw.id[0]["m"] = {"list": "é", "tag": ""};
+console.log(18, (c.id[0]["m"] as unknown) === raw.id[0]["m"]);
+console.log(19, JSON.stringify(c.b));
+console.log(20, c.b + 1, typeof c.b);
+c.id[1] = 4;
+{ const s = { ...c }; console.log(22, JSON.stringify(s), Object.keys(c).join()); }
+console.log(23, JSON.stringify(raw));
+console.log(24, JSON.stringify(c));

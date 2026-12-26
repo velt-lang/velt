@@ -1,0 +1,22 @@
+type T1 = { id?: string };
+interface T2 { b: [number, number][][]; c: T1 }
+const rec: Record<string, any> = {"c": {"id": "é"}, "b": [[[-3, 2.5], [2.5, 100], [7, 2]], [[1, 2.5], [2, 100], [1, 100]]]};
+const raw: any = rec;
+const c = raw as T2;
+console.log(3, JSON.stringify(c.b[1][2][1]));
+console.log(4, c.b[1][2][1] + 1, typeof c.b[1][2][1]);
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.b[1][2][0] = 100;
+function use(x: T2): string { return JSON.stringify(x.b) + (x === raw); }
+console.log(8, use(c), use(raw));
+c.b[1][1][1] = 100;
+c.c.id = "";
+raw.b[1][1] = [1, 2.5];
+delete raw.c.id;
+raw.b[0][0][1] = 7;
+raw.b[1][0] = [100, 1];
+console.log(15, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+for (const k in c) console.log(16, k);
+c.b[0][2][1] = 1;
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

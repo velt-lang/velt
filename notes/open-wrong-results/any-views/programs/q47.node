@@ -1,0 +1,20 @@
+4 {"zz":[1],"name":{"b":[{"tag":false},["é","x"],[2,true]]},"tag":{},"id":"n"} zz,name,tag,id
+5 true true 1
+7 true
+8 true true 1
+10 {
+  zz: [ 1 ],
+  name: { b: [ [Object], [Array], [Array] ] },
+  tag: {},
+  id: 'n'
+}
+18 true true 1
+19 true true 1
+20 zz
+20 name
+20 tag
+20 id
+20 pos
+21 {"zz":[1],"name":{"b":[{"tag":true,"c":0,"b":true},[""],[1,false]],"a":[["x","é","yy"],"k1","k1"]},"tag":{"z":{"kind":"q","w":"k1"},"k":{"kind":"p","v":""}},"id":"n","pos":"n"}
+22 {"zz":[1],"name":{"b":[{"tag":true,"c":0,"b":true},[""],[1,false]],"a":[["x","é","yy"],"k1","k1"]},"tag":{"z":{"kind":"q","w":"k1"},"k":{"kind":"p","v":""}},"id":"n","pos":"n"}
+rc 0

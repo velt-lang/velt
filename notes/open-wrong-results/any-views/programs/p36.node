@@ -1,0 +1,16 @@
+3 ""
+4 0
+8 { name: 'é', extra: 1 }
+9 {"name":"é","extra":1} name,extra
+10 name
+10 extra
+12 "é"true "é"true
+13 "é"
+14 1
+15 true true 1
+20 "yy"
+21 2
+23 true true 1
+24 {"name":"k1","extra":1}
+25 {"name":"k1","extra":1}
+rc 0

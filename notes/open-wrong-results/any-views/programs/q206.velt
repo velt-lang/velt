@@ -1,0 +1,19 @@
+interface T1 { id: boolean }
+type T2 = { name: boolean[]; c: [number, string][]; tag?: boolean; pos: boolean[] | null };
+interface T3 { name?: T1; c: boolean; a: T2; list?: string[] }
+const raw: any = JSON.parse("{\"extra\": \"e\", \"list\": [\"yy\", \"\"], \"c\": false, \"name\": {\"id\": false, \"extra\": [1]}, \"a\": {\"c\": [[0, \"x\"], [-3, \"k1\"]], \"pos\": null, \"name\": []}}");
+const c = raw as T3;
+function use(x: T3): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(3, use(c), use(raw));
+console.log(4, JSON.stringify(c.a.c[0][0]));
+console.log(5, c.a.c[0][0] + 1, typeof c.a.c[0][0]);
+c.list!.push("");
+console.log(7, (c.a.name as unknown) === raw.a.name);
+c.a.c[1][1] = "k1";
+delete c.list;
+console.log(10, c);
+for (const k in c) console.log(11, k);
+c.a.c[1][1] = "k1";
+console.log(13, JSON.stringify(c.c));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

@@ -1,0 +1,38 @@
+3 {"tag":100,"name":{"extra":[1],"c":"","id":"x"},"list":{"list":[{"c":false,"b":"yy","id":"yy","pos":[1],"zz":1}],"name":{"m":{"tag":2,"b":""},"k":{"tag":2,"b":"k1"}},"id":{"name":"x","id":100},"extra":1}}
+4 true true 1
+6 {"m":{"tag":2,"b":""},"k":{"tag":2,"b":"k1"}}
+7 100
+8 false
+10 100true 100true
+11 true
+12 [1]
+13 11 object
+14 "none"
+15 {"tag":100,"name":{"extra":[1],"c":"","id":"x"},"list":{"list":[{"c":false,"b":"yy","id":"yy","pos":[1],"zz":1},{"b":"","pos":1,"id":"é","c":false}],"name":{"m":{"tag":2,"b":""},"k":{"tag":2,"b":"k1"}},"id":{"name":"x","id":100},"extra":1}}
+16 {"c":false,"b":"yy","id":"yy","pos":[1],"zz":1}
+17 true
+18 {
+  tag: 100,
+  name: { extra: [ 1 ], c: '', id: 'x' },
+  list: {
+    list: [ [Object], [Object] ],
+    name: { m: [Object], k: [Object] },
+    id: { name: 'x', id: 100 },
+    extra: 1
+  }
+}
+19 "é"
+20 1
+21 [1]
+22 11 object
+23 ""
+24 0
+25 {"c":false,"b":"yy","id":"yy","pos":[1],"zz":1}
+26 true
+27 true true 1
+28 "x"
+29 1
+30 true
+31 {"tag":100,"name":{"extra":[1],"c":"","id":"x"},"list":{"list":[{"c":false,"b":"yy","id":"yy","pos":[1],"zz":1},{"b":"","pos":1,"id":"é","c":false}],"name":{"m":{"tag":2,"b":""},"k":{"tag":2,"b":"k1"}},"id":{"name":"x","id":100},"extra":1}}
+32 {"tag":100,"name":{"extra":[1],"c":"","id":"x"},"list":{"list":[{"c":false,"b":"yy","id":"yy","pos":[1],"zz":1},{"b":"","pos":1,"id":"é","c":false}],"name":{"m":{"tag":2,"b":""},"k":{"tag":2,"b":"k1"}},"id":{"name":"x","id":100},"extra":1}}
+rc 0

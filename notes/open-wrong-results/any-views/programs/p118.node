@@ -1,0 +1,14 @@
+3 true true 1
+5 7true 7true
+6 {
+  name: 7,
+  a: [ { c: [Object], name: [Array], zz: 'e', pos: [] }, 'x', 0 ]
+}
+7 true
+9 {"name":7,"a":[{"c":{"id":0},"name":["x"],"zz":"e","pos":[]},"x",2]}
+11 {"name":7,"a":[{"c":{"id":0},"name":[],"zz":"e","pos":[]},"x",2]} name,a
+12 name
+12 a
+14 {"name":7,"a":[{"pos":[],"c":{"id":100},"name":[]},"x",2]}
+15 {"name":7,"a":[{"pos":[],"c":{"id":100},"name":[]},"x",2]}
+rc 0

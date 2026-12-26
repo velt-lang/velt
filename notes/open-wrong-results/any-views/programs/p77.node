@@ -1,0 +1,18 @@
+4 { id: 2, b: 4, zz: 'e' }
+5 {"id":2,"b":4,"zz":"e"} id,b,zz
+6 {"id":2,"b":4,"zz":"e"}
+9 id
+9 b
+9 zz
+9 pos
+10 {"id":100,"b":4,"zz":"e","pos":{"name":{"kind":"q","w":{}}}}
+11 4
+13 {"kind":"p","v":"x"}
+16 {"id":0,"b":4,"zz":"e","pos":{"name":{"kind":"p","v":"yy"}}}
+17 { id: 0, b: 4, zz: 'e', pos: { name: { kind: 'p', v: 'yy' } } }
+18 0
+19 1 number
+20 true
+21 {"id":0,"b":4,"zz":"e","pos":{"name":{"kind":"p","v":"yy"}}}
+22 {"id":0,"b":4,"zz":"e","pos":{"name":{"kind":"p","v":"yy"}}}
+rc 0

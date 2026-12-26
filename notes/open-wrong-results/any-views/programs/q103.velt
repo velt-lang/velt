@@ -1,0 +1,32 @@
+type T1 = { kind: "p"; v: number } | { kind: "q"; w?: number };
+interface T2 { id: string }
+type T3 = { id: T2 };
+interface T4 { c?: Record<string, number>[]; list: Record<string, T1>; name: T3 }
+type T5 = { list?: number; pos: T4; b: number | string; tag?: string };
+const raw: unknown = JSON.parse("{\"pos\": {\"list\": {\"z\": {\"kind\": \"p\", \"v\": 0}, \"k\": {\"kind\": \"q\", \"extra\": {\"q\": 1}, \"w\": 2}}, \"name\": {\"zz\": [1], \"id\": {\"id\": \"yy\"}}, \"c\": [{}, {\"m\": 2, \"z\": 7}, {\"z\": 1}]}, \"tag\": \"x\", \"b\": 4}");
+const c = raw as T5;
+(raw as any).pos.c[2] = {"m": 2.5};
+function use(x: T5): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(4, use(c), use((raw as any)));
+delete (raw as any).tag;
+console.log(6, JSON.stringify(raw));
+(raw as any).pos.c.push({"m": 0});
+console.log(8, JSON.stringify(c.pos.c![3]));
+console.log(9, JSON.stringify(c.pos.c![0]));
+console.log(10, (c.pos.list["k"] as unknown) === (raw as any).pos.list["k"]);
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.pos.name.id.id = "é";
+console.log(13, c);
+(raw as any).pos.name.id = {"id": "é"};
+c.pos.list = {"z": {"kind": "q", "w": -3}, "k": {"kind": "q", "w": -3}};
+(raw as any).pos.list["k"] = {"kind": "q", "w": 2.5};
+c.pos = {"list": {}, "name": {"id": {"id": "é"}}, "c": [{"z": 1, "k": 7, "m": 100}, {"z": 2, "k": 1}, {"k": -3}]};
+(raw as any).pos.c[0]["k"] = -3;
+console.log(19, c);
+console.log(20, c);
+console.log(21, (c.pos as unknown) === (raw as any).pos);
+console.log(22, JSON.stringify(c.tag ?? "none"));
+console.log(23, JSON.stringify(raw));
+{ const s = { ...c }; console.log(24, JSON.stringify(s), Object.keys(c).join()); }
+console.log(25, JSON.stringify(raw));
+console.log(26, JSON.stringify(c));

@@ -1,0 +1,16 @@
+type T1 = { kind: "p"; v: number } | { kind: "q"; w: string };
+type T2 = { list: T1[]; id: number; c: string; name?: ([number | string, number | string])[] };
+const raw: unknown = JSON.parse("{\"c\": \"\", \"id\": 100, \"list\": [{\"kind\": \"q\", \"w\": \"x\"}, {\"kind\": \"q\", \"w\": \"é\"}, {\"kind\": \"q\", \"w\": \"x\"}], \"name\": [[\"n\", 4], [4, 4], [4, 4]]}");
+const c = raw as T2;
+console.log(2, JSON.stringify(c.list));
+console.log(3, JSON.stringify(c.name![2]));
+(raw as any).list[2] = {"kind": "q", "w": ""};
+(raw as any).name[2][0] = "n";
+console.log(6, JSON.stringify(c.name![0]));
+console.log(7, c);
+for (const k in c) console.log(8, k);
+c.name![2][0] = "n";
+c.list[2] = {"kind": "p", "v": 2};
+(raw as any).name[1][1] = "n";
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

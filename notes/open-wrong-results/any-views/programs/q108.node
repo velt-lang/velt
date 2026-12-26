@@ -1,0 +1,11 @@
+3 {"list":{"b":[true,true],"a":[{"k":false,"z":true},{"k":true,"z":false}],"c":"é"},"name":null,"zz":"e","tag":"bad"}
+4 {"list":{"b":[true,true],"a":[{"k":false,"z":true},{"k":true,"z":false}],"c":"é"},"name":null,"zz":"e","tag":"bad"} list,name,zz,tag
+5 true
+6 "é"
+7 false
+8 "bad"
+9 true
+10 "bad"
+11 {"list":{"b":[true,true],"a":[{"k":false,"z":true},{"k":true,"z":false}],"c":"é"},"name":null,"zz":"e","tag":"bad"}
+12 {"list":{"b":[true,true],"a":[{"k":false,"z":true},{"k":true,"z":false}],"c":"é"},"name":null,"zz":"e","tag":"bad"}
+rc 0

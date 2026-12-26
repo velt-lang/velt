@@ -1,0 +1,25 @@
+interface T1 { a?: boolean; tag?: number; pos: number }
+type T2 = { name?: T1 };
+const raw: any = JSON.parse("{}");
+const c = raw as T2;
+c.name = {"pos": 100, "a": false};
+console.log(3, (c.name! as unknown) === raw.name);
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.name.a = false;
+raw.name.pos = 0;
+delete raw.name;
+raw.name = {"pos": 1, "tag": 1, "a": true};
+raw.name.tag = 2;
+function use(x: T2): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(12, use(c), use(raw));
+c.name!.pos = 7;
+console.log(14, c);
+delete c.name;
+raw.name = {"pos": 2, "tag": 100};
+console.log(17, (c.name! as unknown) === raw.name);
+raw.name.pos = 2;
+c.name!.tag = -3;
+c.name!.tag = 1;
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

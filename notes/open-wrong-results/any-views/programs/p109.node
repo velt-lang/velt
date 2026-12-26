@@ -1,0 +1,25 @@
+3 true true 1
+6 extra
+6 name
+6 a
+6 tag
+6 list
+8 {"list":"","pos":"k1","b":"k1"}true {"list":"","pos":"k1","b":"k1"}true
+10 "x"
+11 1
+13 extra
+13 name
+13 a
+13 tag
+17 true
+18 ""
+19 0
+20 {"extra":{"q":1},"name":["k1","x"],"a":[false,2.5,[2.5,0,0]],"tag":false,"list":{"list":"é","b":"x","pos":""}} extra,name,a,tag,list
+21 extra
+21 name
+21 a
+21 tag
+21 list
+24 {"extra":{"q":1},"name":["k1","x"],"a":[false,2.5,[2.5,0,0]],"tag":false}
+25 {"extra":{"q":1},"name":["k1","x"],"a":[false,2.5,[2.5,0,0]],"tag":false}
+rc 0

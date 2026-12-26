@@ -1,0 +1,18 @@
+type T1 = { kind: "p"; v: string } | { kind: "q"; w?: number };
+type T2 = { a: boolean };
+type T3 = { id: number | string; tag?: T1; list: Record<string, boolean>; b: T2 };
+interface T4 { id: number; list?: T3[] }
+const raw: unknown = JSON.parse("{\"id\": 100, \"list\": []}");
+const c = raw as T4;
+c.id = 1;
+(raw as any).list.push({"b": {"a": true}, "list": {"z": false, "k": true}, "id": 4});
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.list = [{"b": {"a": true}, "tag": {"kind": "q"}, "list": {"m": false, "z": false, "k": true}, "id": 4}];
+c.list![0] = {"b": {"a": true}, "tag": {"kind": "q"}, "list": {"k": true, "z": true, "m": false}, "id": 4};
+(raw as any).list.push({"id": "n", "list": {"k": false, "z": true, "m": true}, "tag": {"kind": "p", "v": "k1"}, "b": {"a": true}});
+c.list!.push({"b": {"a": false}, "list": {"k": true, "m": true, "z": true}, "id": 4, "tag": {"kind": "p", "v": "x"}});
+c.list![2].list["k"] = true;
+c.list!.push({"tag": {"kind": "q", "w": 1}, "id": 4, "list": {"z": false}, "b": {"a": true}});
+console.log(11, JSON.stringify(c.list![2].id));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

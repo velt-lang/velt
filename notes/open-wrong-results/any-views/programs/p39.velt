@@ -1,0 +1,30 @@
+type T1 = { kind: "p"; v: number } | { kind: "q"; w?: boolean };
+type T2 = { tag: string; name: number; a: boolean };
+type T4 = { kind: "p"; v: string } | { kind: "q"; w?: number };
+type T3 = { kind: "p"; v: number | null } | { kind: "q"; w?: T4 };
+type T5 = { pos?: T3; a?: string[][] };
+type T6 = { a: boolean; b: T1[]; pos: [number, T2, number | string] | null; id: T5 };
+const raw: any = JSON.parse("{\"zz\": 1, \"pos\": [100, {\"name\": 100, \"a\": false, \"tag\": \"x\"}, \"n\"], \"id\": {\"a\": [[\"k1\"], [\"k1\"]], \"zz\": [1]}, \"a\": false, \"b\": [{\"kind\": \"p\", \"v\": 7}]}");
+const c = raw as T6;
+raw.id.a[0].push("yy");
+c.pos![1] = {"a": true, "name": -3, "tag": "yy"};
+c.a = false;
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+c.pos![0] = 2.5;
+raw.id.a[0].push("x");
+delete c.id.a;
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+{ const s = { ...c }; console.log(10, JSON.stringify(s), Object.keys(c).join()); }
+c.pos![1].name = 1;
+c.pos![1].tag = "k1";
+console.log(13, c);
+console.log(14, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.pos = [0, {"a": false, "name": 2.5, "tag": "k1"}, "n"];
+c.b = [{"kind": "q", "w": false}, {"kind": "q", "w": false}, {"kind": "q", "w": true}];
+console.log(17, JSON.stringify(c.a));
+console.log(18, c);
+console.log(19, (c.b[0] as unknown) === raw.b[0]);
+console.log(20, (c.b[0] as unknown) === raw.b[0]);
+raw.b = [{"kind": "q", "w": true}, {"kind": "p", "v": 0}];
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

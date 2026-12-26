@@ -1,0 +1,32 @@
+4 false
+5 {
+  a: false,
+  id: [ { b: false, tag: 1 }, { b: true, tag: 1 } ],
+  pos: [ { zz: 'e', c: [Object] }, {} ],
+  list: { zz: { q: 1 }, tag: [ [Array], [Array], [] ], a: [ null, true ] }
+}
+7 falsetrue falsetrue
+9 {"a":false,"id":[{"b":false,"tag":1},{"b":true,"tag":1}],"pos":[{"zz":"e","c":{"list":"x","tag":2.5,"a":false}},{}],"list":{"zz":{"q":1},"tag":[[100],[0],[]],"a":[null,true]}}
+10 true
+11 false
+12 {
+  a: false,
+  id: [ { b: false, tag: 1 }, { b: true, tag: 1 } ],
+  pos: [ { zz: 'e', c: [Object] }, {} ],
+  list: { zz: { q: 1 }, tag: [ [Array], [Array], [] ], a: [ null, true ] }
+}
+15 {"a":false,"id":[{"b":false,"tag":1},{"b":true,"tag":1}],"pos":[{},{},{}],"list":{"zz":{"q":1},"tag":[[100],[0],[100]],"a":[null,true]}} a,id,pos,list
+17 true
+18 {
+  a: false,
+  id: [ { b: false, tag: 0 }, { b: true, tag: 1 } ],
+  pos: [ {}, {}, {} ],
+  list: {
+    zz: { q: 1 },
+    tag: [ [Array], [Array], [Array] ],
+    a: [ null, true ]
+  }
+}
+20 {"a":false,"id":[{"b":false,"tag":0},{"b":true,"tag":1}],"pos":[{},{},{"c":{"list":"yy","tag":2.5,"a":true}}],"list":{"zz":{"q":1},"tag":[[100],[0],[100]],"a":[null,true]}}
+21 {"a":false,"id":[{"b":false,"tag":0},{"b":true,"tag":1}],"pos":[{},{},{"c":{"list":"yy","tag":2.5,"a":true}}],"list":{"zz":{"q":1},"tag":[[100],[0],[100]],"a":[null,true]}}
+rc 0

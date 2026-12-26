@@ -1,0 +1,24 @@
+type T1 = { pos?: string; list?: boolean };
+const raw: any = JSON.parse("{\"pos\": \"k1\", \"list\": false, \"zz\": 1}");
+const c = raw as T1;
+console.log(2, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(3, JSON.stringify(c.list ?? "none"));
+raw.pos = "k1";
+raw.list = false;
+console.log(6, JSON.stringify(c.list ?? "none"));
+c.list = false;
+c.list = false;
+raw.list = false;
+console.log(10, JSON.stringify(c.pos ?? "none"));
+function use(x: T1): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(12, use(c), use(raw));
+c.pos = "é";
+c.list = true;
+raw.pos = "é";
+console.log(16, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+delete raw.list;
+c.pos = "é";
+c.pos = "x";
+c.list = true;
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

@@ -1,0 +1,9 @@
+6 2.5
+7 3.5 number
+8 {"tag":[2.5]}
+10 {"b":{},"id":{"list":2},"zz":[1],"tag":"k1","list":{"kind":"q","w":0,"extra":[1]}}true {"b":{},"id":{"list":2},"zz":[1],"tag":"k1","list":{"kind":"q","w":0,"extra":[1]}}true
+12 {"pos":{"b":{},"id":{"list":2},"zz":[1],"tag":"k1","list":{"kind":"q","w":-3}},"b":{"tag":{"tag":[2.5]}}} pos,b
+13 true
+19 {"pos":{"b":{},"id":{"list":2.5},"zz":[1],"tag":"k1","list":{"kind":"q","w":-3}},"b":{"tag":{"tag":[2.5,-3]},"name":[[2.5,2],[2.5,1]]}}
+20 {"pos":{"b":{},"id":{"list":2.5},"zz":[1],"tag":"k1","list":{"kind":"q","w":-3}},"b":{"tag":{"tag":[2.5,-3]},"name":[[2.5,2],[2.5,1]]}}
+rc 0

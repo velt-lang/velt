@@ -1,0 +1,16 @@
+4 true
+8 {"name":[false,[0,2.5],"x"],"a":{"id":false,"extra":{"q":1},"b":{"kind":"q"}},"c":{"pos":[{"z":"","m":"k1","k":"x"}],"a":"n","b":[[1,0],["é",-3],{"c":-3,"list":"yy"}],"tag":0}}
+9 {"kind":"q"}
+12 {"pos":[{"z":"","m":"k1","k":"x"}],"a":"n","b":[[1,0],["é",-3],{"c":-3,"list":"yy"}],"tag":1}true {"pos":[{"z":"","m":"k1","k":"x"}],"a":"n","b":[[1,0],["é",-3],{"c":-3,"list":"yy"}],"tag":1}true
+13 true true 1
+14 [false,[0,2.5],"x"]
+15 {"name":[false,[0,2.5],"x"],"a":{"id":false,"extra":{"q":1},"b":{"kind":"q"}},"c":{"pos":[{"z":"","m":"k1","k":"x"}],"a":"n","b":[[1,0],["é",-3],{"c":-3,"list":"yy"}],"tag":1}} name,a,c
+16 {"name":[false,[0,2.5],"x"],"a":{"id":false,"extra":{"q":1},"b":{"kind":"q"}},"c":{"pos":[{"z":"","m":"k1","k":"x"}],"a":"n","b":[[1,0],["é",-3],{"c":-3,"list":"yy"}],"tag":1}}
+18 false
+19 0
+20 1 number
+21 "none"
+22 true true 1
+24 {"name":[false,[0,2.5],"x"],"a":{"extra":{"q":1},"b":{"kind":"q"}}}
+25 {"name":[false,[0,2.5],"x"],"a":{"extra":{"q":1},"b":{"kind":"q"}}}
+rc 0

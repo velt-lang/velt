@@ -1,0 +1,11 @@
+3 "bad"
+4 true
+5 true
+6 "bad"
+7 true
+8 "bad"
+9 true true 1
+10 true
+11 {"name":2,"list":"bad","a":true}
+12 {"name":2,"list":"bad","a":true}
+rc 0

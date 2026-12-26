@@ -1,0 +1,9 @@
+2 {"pos":[{"name":null,"c":{"kind":"q","w":"x"}},{"extra":[1],"a":true,"tag":{"tag":0,"name":"","id":"yy"},"id":1}],"zz":1,"tag":[{},{"m":[7,false],"k":[1,false]}],"list":"é"}
+6 "none"
+8 [{},{"m":[7,false],"k":[1,false]},{"m":[2,true],"z":[100,true]}]true [{},{"m":[7,false],"k":[1,false]},{"m":[2,true],"z":[100,true]}]true
+11 true
+14 true true 1
+17 "none"
+20 {"pos":[{"name":null,"c":{"kind":"q","w":"x"}},{"tag":{"tag":2,"id":"k1"},"id":0,"name":100,"a":false}],"zz":1,"tag":[{"m":[1,true],"z":[1,true],"k":[0,true]},{"m":[2.5,false]}]}
+21 {"pos":[{"name":null,"c":{"kind":"q","w":"x"}},{"tag":{"tag":2,"id":"k1"},"id":0,"name":100,"a":false}],"zz":1,"tag":[{"m":[1,true],"z":[1,true],"k":[0,true]},{"m":[2.5,false]}]}
+rc 0

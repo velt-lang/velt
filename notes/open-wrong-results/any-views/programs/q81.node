@@ -1,0 +1,46 @@
+3 {"kind":"q","zz":1}
+4 {"list":2.5,"zz":1,"name":{"kind":"q","zz":1},"b":[{"extra":{"q":1},"list":[false,false],"c":{"u":1}},{"list":[true],"c":"k1"}]} list,zz,name,b
+6 [{"extra":{"q":1},"list":[false,false],"c":{"u":1}},{"list":[true],"c":"k1"}]true [{"extra":{"q":1},"list":[false,false],"c":{"u":1}},{"list":[true],"c":"k1"}]true
+7 [true]
+8 {"list":2.5,"zz":1,"name":{"kind":"q","zz":1},"b":[{"extra":{"q":1},"list":[false,false],"c":{"u":1}},{"list":[true],"c":"k1"}]}
+9 [{"extra":{"q":1},"list":[false,false],"c":{"u":1}},{"list":[true],"c":"k1"}]
+10 {"list":[true],"c":"k1"}
+11 {
+  list: 2.5,
+  zz: 1,
+  name: { kind: 'q', zz: 1 },
+  b: [
+    { extra: [Object], list: [Array], c: [Object] },
+    { list: [Array], c: 'k1' }
+  ]
+}
+12 "k1"
+13 2
+14 false
+15 {
+  list: 2.5,
+  zz: 1,
+  name: { kind: 'q', zz: 1 },
+  b: [
+    { extra: [Object], list: [Array], c: [Object] },
+    { list: [Array], c: 'k1' }
+  ]
+}
+16 [false,false]
+18 {"kind":"q","zz":1}
+19 false
+20 true
+21 list
+21 zz
+21 name
+21 b
+22 {"list":2.5,"zz":1,"name":{"kind":"q","zz":1},"b":[{"extra":{"q":1},"list":[false,false],"c":{"u":1}},{"list":[true,true],"c":"k1"}]} list,zz,name,b
+23 list
+23 zz
+23 name
+23 b
+24 true true 1
+25 false
+26 {"list":2.5,"zz":1,"name":{"kind":"q","zz":1},"b":[{"extra":{"q":1},"list":[false,false],"c":{"u":1}},{"list":[true,true],"c":"k1"}]}
+27 {"list":2.5,"zz":1,"name":{"kind":"q","zz":1},"b":[{"extra":{"q":1},"list":[false,false],"c":{"u":1}},{"list":[true,true],"c":"k1"}]}
+rc 0

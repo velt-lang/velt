@@ -1,0 +1,22 @@
+3 "x"
+4 1
+5 true
+6 a
+6 tag
+6 b
+6 c
+7 a
+7 tag
+7 b
+7 c
+10 { a: 'x', tag: [ [ 'x' ] ], b: { tag: false }, c: { list: 2, a: [] } }
+13 a
+13 tag
+13 b
+13 c
+18 {"a":"é","tag":[["k1"]],"b":{"tag":false},"c":{"list":2,"a":[],"c":{"id":{"name":100,"pos":false,"id":-3}}}}
+19 true
+20 {"id":{"name":100,"pos":false,"id":-3}}
+24 {"a":"é","tag":[["k1"]],"b":{"tag":false},"c":{"list":2,"a":[],"c":{"id":{"pos":false,"id":2,"name":-3},"b":{"a":1,"b":"k1","name":"","c":"x"}}}}
+25 {"a":"é","tag":[["k1"]],"b":{"tag":false},"c":{"list":2,"a":[],"c":{"id":{"pos":false,"id":2,"name":-3},"b":{"a":1,"b":"k1","name":"","c":"x"}}}}
+rc 0

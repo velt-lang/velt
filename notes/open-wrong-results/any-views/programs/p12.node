@@ -1,0 +1,6 @@
+3 true
+5 true true 1
+10 true true 1
+11 {"id":{"extra":{"q":1},"id":"x"},"c":{"name":0,"pos":{"name":{"list":"yy","pos":"é","a":true,"tag":1},"a":{"m":2.5,"z":7,"k":2.5}},"a":1}}
+12 {"id":{"extra":{"q":1},"id":"x"},"c":{"name":0,"pos":{"name":{"list":"yy","pos":"é","a":true,"tag":1},"a":{"m":2.5,"z":7,"k":2.5}},"a":1}}
+rc 0

@@ -1,0 +1,16 @@
+4 {"tag":{"tag":null,"zz":"e","pos":["é"]},"id":{"tag":"n","id":{"id":0,"tag":{"b":1,"zz":1}}}}
+12 {
+  tag: { zz: 'e', pos: [ 'é', 'yy', '', 'yy' ], list: [ [Array] ] },
+  id: { tag: 'n', id: { tag: [Object] } }
+}
+15 true true 1
+16 tag
+16 id
+17 "none"
+19 {"zz":"e","pos":["k1","k1",""],"list":[[]]}true {"zz":"e","pos":["k1","k1",""],"list":[[]]}true
+20 "k1"
+21 2
+23 "n"
+25 {"tag":{"zz":"e","pos":["k1","k1","é"],"list":[[]]},"id":{"id":{"id":7,"tag":{"b":7}},"tag":"n"}}
+26 {"tag":{"zz":"e","pos":["k1","k1","é"],"list":[[]]},"id":{"id":{"id":7,"tag":{"b":7}},"tag":"n"}}
+rc 0

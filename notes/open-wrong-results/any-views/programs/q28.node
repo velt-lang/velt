@@ -1,0 +1,10 @@
+5 true
+8 {"pos":[{"name":false,"b":1,"c":7},[false,{"id":"k1","a":2,"b":2},["é","é"]]],"id":[1,""],"name":{"list":1}} pos,id,name
+13 {"name":false,"b":1,"c":7}
+16 {"list":7,"a":null}true {"list":7,"a":null}true
+18 pos
+18 id
+18 name
+19 {"pos":[{"name":true,"b":1,"c":7},[false,{"id":"k1","a":2,"b":2},["","é",""]]],"id":[2.5,""],"name":{"list":7,"a":null}}
+20 {"pos":[{"name":true,"b":1,"c":7},[false,{"id":"k1","a":2,"b":2},["","é",""]]],"id":[2.5,""],"name":{"list":7,"a":null}}
+rc 0

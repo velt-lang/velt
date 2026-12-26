@@ -1,0 +1,27 @@
+type T1 = { name: number[] };
+type T2 = { tag?: T1 };
+interface T3 { id: T2; tag: string; list: boolean }
+const rec: Record<string, any> = {"list": true, "tag": "é", "id": {}};
+const raw: unknown = rec;
+const c = raw as T3;
+const same: any = raw;
+c.id.tag = {"name": [100]};
+c.list = false;
+c.id = {"tag": {"name": [2.5]}};
+(raw as any).list = true;
+c.id.tag!.name.push(7);
+c.id.tag!.name[0] = 1;
+c.id.tag!.name.push(0);
+delete (raw as any).id.tag;
+console.log(12, c);
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(14, c);
+console.log(15, JSON.stringify(c.list));
+c.tag = "x";
+c.list = false;
+console.log(18, JSON.stringify(c.id));
+c.list = false;
+(raw as any).list = true;
+(raw as any).id.tag = {"name": [0, 100]};
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

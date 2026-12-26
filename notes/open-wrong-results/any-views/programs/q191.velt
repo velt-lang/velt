@@ -1,0 +1,39 @@
+type T1 = { tag: number; b: string };
+type T2 = { pos: number; id: string; b: string; c: boolean };
+interface T3 { id?: number; name: string }
+type T4 = { name: Record<string, T1>; list: T2[]; pos?: number | null; id: T3 | null };
+type T5 = { id: string; c: string; list?: string };
+interface T6 { tag: number; list: T4; name: T5 | null }
+const raw: unknown = JSON.parse("{\"tag\": 100, \"name\": {\"extra\": [1], \"c\": \"\", \"id\": \"x\"}, \"list\": {\"list\": [{\"c\": false, \"b\": \"yy\", \"id\": \"yy\", \"pos\": [1], \"zz\": 1}], \"name\": {\"m\": {\"tag\": 2, \"b\": \"\"}, \"k\": {\"tag\": 2, \"b\": \"k1\"}}, \"id\": {\"name\": \"x\", \"id\": 100}, \"extra\": 1}}");
+const c = raw as T6;
+const same: any = raw;
+console.log(3, JSON.stringify(raw));
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.list.list.push({"b": "", "pos": 1, "id": "é", "c": false});
+console.log(6, JSON.stringify(c.list.name));
+console.log(7, JSON.stringify(c.list.id!.id ?? "none"));
+console.log(8, JSON.stringify(c.list.list[0].c));
+function use(x: T6): string { return JSON.stringify(x.tag ?? 0) + (x === raw); }
+console.log(10, use(c), use((raw as any)));
+console.log(11, (c.list.list[0] as unknown) === (raw as any).list.list[0]);
+console.log(12, JSON.stringify(c.list.list[0].pos));
+console.log(13, c.list.list[0].pos + 1, typeof c.list.list[0].pos);
+console.log(14, JSON.stringify(c.name!.list ?? "none"));
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c.list.list[0]));
+console.log(17, (c.list.list[1] as unknown) === (raw as any).list.list[1]);
+console.log(18, c);
+console.log(19, JSON.stringify(c.list.list[1].id));
+console.log(20, c.list.list[1].id.length);
+console.log(21, JSON.stringify(c.list.list[0].pos));
+console.log(22, c.list.list[0].pos + 1, typeof c.list.list[0].pos);
+console.log(23, JSON.stringify(c.list.list[1].b));
+console.log(24, c.list.list[1].b.length);
+console.log(25, JSON.stringify(c.list.list[0]));
+console.log(26, (c.list.list[1] as unknown) === (raw as any).list.list[1]);
+console.log(27, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(28, JSON.stringify(c.name!.id));
+console.log(29, c.name!.id.length);
+console.log(30, (c.list.list as unknown) === (raw as any).list.list);
+console.log(31, JSON.stringify(raw));
+console.log(32, JSON.stringify(c));

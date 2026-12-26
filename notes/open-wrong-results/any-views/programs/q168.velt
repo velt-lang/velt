@@ -1,0 +1,15 @@
+type T1 = { id: boolean };
+const rec: Record<string, any> = {"id": null};
+const raw: any = rec;
+const c = raw as T1;
+const same: any = raw;
+console.log(4, JSON.stringify(c.id));
+console.log(5, JSON.stringify(c.id));
+console.log(6, JSON.stringify(c.id));
+console.log(7, JSON.stringify(c.id));
+console.log(8, JSON.stringify(c.id));
+console.log(9, JSON.stringify(c.id));
+console.log(10, JSON.stringify(c.id));
+console.log(11, JSON.stringify(c.id));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

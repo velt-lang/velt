@@ -1,0 +1,23 @@
+interface T1 { tag: string; a: Record<string, string> }
+type T2 = { a?: T1 };
+type T3 = { kind: "p"; v: string } | { kind: "q"; w: string };
+type T4 = { tag: boolean };
+type T5 = { kind: "p"; v: boolean } | { kind: "q"; w: string };
+type T6 = { name: T3; c: T4; list: number; b: T5 };
+type T7 = { kind: "p"; v: number } | { kind: "q"; w: number };
+type T8 = { a: string };
+interface T9 { c: T7; id: T8; b: string; list?: string }
+interface T10 { name: T2; a: T6[]; list?: T9 | null }
+const raw: unknown = JSON.parse("{\"list\": null, \"a\": [{\"name\": {\"kind\": \"p\", \"extra\": \"e\", \"v\": \"k1\"}, \"b\": {\"kind\": \"p\", \"v\": true}, \"c\": {\"tag\": false}, \"list\": -3}], \"name\": {}}");
+const c = raw as T10;
+console.log(2, (c.a[0].name as unknown) === (raw as any).a[0].name);
+c.a = [{"list": 0, "b": {"kind": "p", "v": false}, "c": {"tag": false}, "name": {"kind": "q", "w": "é"}}, {"b": {"kind": "q", "w": "yy"}, "list": 2.5, "name": {"kind": "q", "w": "é"}, "c": {"tag": true}}];
+function use(x: T10): string { return JSON.stringify(x.name) + (x === raw); }
+console.log(5, use(c), use((raw as any)));
+delete (raw as any).list;
+c.a[1] = {"list": 2.5, "b": {"kind": "q", "w": "x"}, "name": {"kind": "p", "v": "x"}, "c": {"tag": true}};
+(raw as any).a[1].c = {"tag": true};
+(raw as any).a[0].list = 7;
+c.a[0].b = {"kind": "p", "v": true};
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

@@ -1,0 +1,22 @@
+5 ["é"]true ["é"]true
+7 { extra: 1, tag: [], name: 'yy', list: [ 'k1' ] }
+12 {"extra":1,"tag":[{"k":-3,"m":-3},null,{"k":2,"z":-3,"m":1}],"name":"yy","list":["x"]} extra,tag,name,list
+14 {
+  extra: 1,
+  tag: [ { k: -3, m: -3 }, null, { k: 2, z: -3, m: 1 }, {} ],
+  name: 'yy',
+  list: [ 'x' ]
+}
+16 true true 1
+17 {"extra":1,"tag":[{"k":-3,"m":-3},null,{"k":2,"z":-3,"m":1},null],"name":"yy","list":["x"]} extra,tag,name,list
+18 {"extra":1,"tag":[{"k":-3,"m":-3},null,{"k":2,"z":-3,"m":1},null],"name":"yy","list":["x"]} extra,tag,name,list
+19 {
+  extra: 1,
+  tag: [ { k: -3, m: -3 }, null, { k: 2, z: -3, m: 1 }, null ],
+  name: 'yy',
+  list: [ 'x' ]
+}
+20 {"extra":1,"tag":[{"k":-3,"m":-3},null,{"k":2,"z":-3,"m":1},null],"name":"yy","list":["x"]}
+21 {"extra":1,"tag":[{"k":-3,"m":-3},null,{"k":2,"z":-3,"m":1},null],"name":"yy","list":["x"]}
+22 {"extra":1,"tag":[{"k":-3,"m":-3},null,{"k":2,"z":-3,"m":1},null],"name":"yy","list":["x"]}
+rc 0

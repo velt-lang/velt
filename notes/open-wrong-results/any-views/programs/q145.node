@@ -1,0 +1,24 @@
+3 true true 1
+4 list
+4 tag
+4 b
+6 true
+9 ""
+10 0
+13 true true 1
+14 2
+15 3 number
+17 [100]true [100]true
+20 true
+25 {
+  list: { list: 'x' },
+  tag: [ 100 ],
+  b: {
+    name: [ 2, [Array] ],
+    tag: { tag: [Array], id: [Array], c: [Object] },
+    list: { a: 'x', id: [Object], pos: [Array], extra: [Object] }
+  }
+}
+27 {"list":{"list":"x"},"tag":[100],"b":{"name":[0,[100,false]],"tag":{"tag":[2,2],"id":["k1",""],"c":{"m":1}},"list":{"a":"x","id":{"k":true,"m":false,"z":true},"pos":[-3,1],"extra":{"q":1}}}}
+28 {"list":{"list":"x"},"tag":[100],"b":{"name":[0,[100,false]],"tag":{"tag":[2,2],"id":["k1",""],"c":{"m":1}},"list":{"a":"x","id":{"k":true,"m":false,"z":true},"pos":[-3,1],"extra":{"q":1}}}}
+rc 0

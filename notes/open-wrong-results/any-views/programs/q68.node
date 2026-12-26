@@ -1,0 +1,21 @@
+2 {
+  zz: 1,
+  name: {
+    name: { name: [Object], zz: [Object], list: [Object] },
+    extra: { q: 1 },
+    a: []
+  },
+  pos: { extra: 'e', id: [ 4, 'n' ] }
+}
+3 true
+5 {"zz":1,"name":{"name":{"name":{"kind":"q","zz":1,"w":2.5},"zz":{"q":1},"list":{"extra":1,"list":1}},"extra":{"q":1},"a":[[1],[1,2,2],[2,1]]},"pos":{"extra":"e","id":[4,"n"]}}
+6 true
+7 2
+8 3 number
+12 {"name":{"name":{"kind":"q","zz":1,"w":2.5},"zz":{"q":1},"list":{"list":2.5}},"extra":{"q":1},"a":[[1],[1,2,2],[100,1]]}
+16 zz
+16 name
+16 pos
+17 {"zz":1,"name":{"name":{"name":{"kind":"p","v":"k1"},"list":{"list":0}},"a":[[-3,2],[7,7]]},"pos":{"extra":"e"}}
+18 {"zz":1,"name":{"name":{"name":{"kind":"p","v":"k1"},"list":{"list":0}},"a":[[-3,2],[7,7]]},"pos":{"extra":"e"}}
+rc 0

@@ -1,0 +1,11 @@
+3 {"name":0,"pos":[true,false,true],"b":2.5}
+4 {"name":0,"pos":[true,false,true],"b":2.5}
+7 {"name":-3,"pos":[],"b":2.5}
+9 -3true -3true
+11 { name: 7, pos: [], b: 2.5 }
+12 true
+14 undefined
+19 true
+20 {"name":7,"pos":[false],"b":7,"tag":true}
+21 {"name":7,"pos":[false],"b":7,"tag":true}
+rc 0

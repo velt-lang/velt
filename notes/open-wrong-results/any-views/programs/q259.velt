@@ -1,0 +1,18 @@
+interface T1 { a: string; name: string; b: number }
+type T2 = { id: T1[]; pos: number };
+type T3 = { pos?: number; name: number; tag?: boolean | null | null; a: [boolean, string, number] | null };
+type T4 = { list: T2; a?: T3 };
+const raw: any = JSON.parse("{\"list\": {\"pos\": 100, \"id\": [{\"extra\": [1], \"b\": 2.5, \"a\": \"\", \"name\": \"x\"}, {\"a\": \"x\", \"name\": \"\", \"b\": -3, \"zz\": [1]}, {\"name\": \"k1\", \"extra\": [1], \"a\": \"k1\", \"b\": 2.5}]}, \"extra\": {\"q\": 1}}");
+const c = raw as T4;
+const same: any = raw;
+c.list.id[1].name = "x";
+console.log(4, (c.list.id[1] as unknown) === raw.list.id[1]);
+c.list.id[0].name = "é";
+raw.list.id[2].a = "é";
+raw.list.id[0].a = "é";
+raw.list.id[2].name = "yy";
+raw.list.id[1].a = "x";
+raw.list = {"id": [{"b": 7, "name": "k1", "a": "k1"}, {"a": "", "b": 1, "name": "é"}], "pos": 0};
+console.log(11, (c.list.id as unknown) === raw.list.id);
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

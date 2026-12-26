@@ -1,0 +1,5 @@
+4 true true 1
+11 4
+12 {"id":1,"list":[{"b":{"a":true},"tag":{"kind":"q"},"list":{"k":true,"z":true,"m":false},"id":4},{"id":"n","list":{"k":false,"z":true,"m":true},"tag":{"kind":"p","v":"k1"},"b":{"a":true}},{"b":{"a":false},"list":{"k":true,"m":true,"z":true},"id":4,"tag":{"kind":"p","v":"x"}},{"tag":{"kind":"q","w":1},"id":4,"list":{"z":false},"b":{"a":true}}]}
+13 {"id":1,"list":[{"b":{"a":true},"tag":{"kind":"q"},"list":{"k":true,"z":true,"m":false},"id":4},{"id":"n","list":{"k":false,"z":true,"m":true},"tag":{"kind":"p","v":"k1"},"b":{"a":true}},{"b":{"a":false},"list":{"k":true,"m":true,"z":true},"id":4,"tag":{"kind":"p","v":"x"}},{"tag":{"kind":"q","w":1},"id":4,"list":{"z":false},"b":{"a":true}}]}
+rc 0

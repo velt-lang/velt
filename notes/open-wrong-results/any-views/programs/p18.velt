@@ -1,0 +1,16 @@
+type T1 = { tag: boolean; b: boolean; pos: string; id: [string, string | null] | null };
+const rec: Record<string, any> = {"tag": false, "zz": [1], "pos": "é", "b": false, "id": null};
+const raw: unknown = rec;
+const c = raw as T1;
+(raw as any).b = true;
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+c.id = null;
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(8, c);
+c.pos = "k1";
+for (const k in c) console.log(10, k);
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+for (const k in c) console.log(12, k);
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(c));

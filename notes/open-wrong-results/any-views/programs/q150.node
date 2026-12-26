@@ -1,0 +1,13 @@
+4 true true 1
+5 {"zz":[1],"id":{"kind":"q","w":-3}}
+6 zz
+6 id
+7 {"zz":[1],"id":{"kind":"q","w":-3}}
+9 true true 1
+11 {"kind":"q","w":7}true {"kind":"q","w":7}true
+12 {"zz":[1],"id":{"kind":"q","w":7}}
+16 { zz: [ 1 ], id: { kind: 'p', v: 7 } }
+18 true true 1
+20 {"zz":[1],"id":{"kind":"p","v":100}}
+21 {"zz":[1],"id":{"kind":"p","v":100}}
+rc 0

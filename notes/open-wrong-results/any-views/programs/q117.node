@@ -1,0 +1,20 @@
+4 {"kind":"q","w":[]}
+5 extra
+5 name
+6 {"extra":{"q":1},"name":{"kind":"q","w":[]}} extra,name
+7 {"kind":"q","w":[]}
+11 true true 1
+12 {"kind":"q","w":[[true,true],[]]}
+14 {"kind":"q","w":[[true,true],[]]}true {"kind":"q","w":[[true,true],[]]}true
+15 extra
+15 name
+17 true
+19 {
+  extra: { q: 1 },
+  name: { kind: 'p', v: [ [Object], [Object], [Object] ] }
+}
+20 {"kind":"p","v":[{"name":0,"list":0,"tag":2.5,"c":"k1"},{"c":"é","tag":7,"list":2,"name":0},{"list":100,"name":2,"c":"é","tag":-3}]}
+22 {"extra":{"q":1},"name":{"kind":"p","v":[{"list":-3,"name":2,"c":"é","tag":1},{"c":"yy","tag":100,"name":0,"list":7},{"list":2.5,"tag":2,"name":2,"c":"k1"}]}} extra,name
+25 {"extra":{"q":1},"name":{"kind":"p","v":[]}}
+26 {"extra":{"q":1},"name":{"kind":"p","v":[]}}
+rc 0

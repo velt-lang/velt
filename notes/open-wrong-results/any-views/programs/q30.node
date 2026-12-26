@@ -1,0 +1,113 @@
+2 [
+  {
+    id: { zz: [Object], pos: [Object], a: [Array], id: 4 },
+    c: { b: 'é', tag: null, list: [Array], id: true },
+    zz: { q: 1 },
+    b: { pos: [Array], c: [Array] },
+    tag: { c: true, pos: [Array], b: [Object], extra: [Object] }
+  },
+  {
+    id: { pos: [Object], a: [Array], id: 'n' },
+    tag: { c: false, b: [Object], pos: [], extra: [Array] },
+    b: { pos: [Array], id: [Object] },
+    c: { b: 'é', tag: null, list: [Array] }
+  },
+  {
+    id: { id: 'n', a: [Array], pos: [Object] },
+    b: { pos: [Array] },
+    c: { list: [], tag: false, b: 'é' },
+    tag: { c: false, zz: 1, b: [Object], pos: [Array] }
+  }
+]
+3 [
+  {
+    id: { zz: [Object], pos: [Object], a: [Array], id: 4 },
+    c: { b: 'é', tag: null, list: [Array], id: true },
+    zz: { q: 1 },
+    b: { pos: [Array], c: [Array] },
+    tag: { c: true, pos: [Array], b: [Object], extra: [Object] }
+  },
+  {
+    id: { pos: [Object], a: [Array], id: 'n' },
+    tag: { c: false, b: [Object], pos: [], extra: [Array] },
+    b: { pos: [Array], id: [Object] },
+    c: { b: 'é', tag: null, list: [Array] }
+  },
+  {
+    id: { id: 'n', a: [Array], pos: [Object] },
+    b: { pos: [Array] },
+    c: { list: [], tag: false, b: 'é' },
+    tag: { c: false, zz: 1, b: [Object], pos: [Array] }
+  }
+]
+8 true
+9 ["yy","yy"]
+10 false
+11 true true 1
+17 [
+  {
+    id: { pos: [Object], id: 'n', a: [Array] },
+    c: { b: 'é', tag: null, list: [Array], id: true },
+    zz: { q: 1 },
+    b: { pos: [Array], c: [Array] },
+    tag: { c: true, pos: [Array], b: [Object], extra: [Object] }
+  },
+  {
+    id: { pos: [Object], a: [Array], id: 'n' },
+    tag: { c: false, b: [Object], pos: [], extra: [Array] },
+    b: { pos: [Array], id: [Object], c: [Array] },
+    c: { b: 'é', tag: null, list: [Array] }
+  },
+  {
+    id: { id: 'n', a: [Array], pos: [Object] },
+    b: { pos: [Array] },
+    c: { list: [], tag: false, b: 'é' },
+    tag: { c: false, zz: 1, b: [Object], pos: [Array] }
+  }
+]
+19 [
+  {
+    id: { pos: [Object], id: 'n', a: [Array] },
+    c: { b: 'é', tag: null, list: [Array], id: true },
+    zz: { q: 1 },
+    b: { pos: [Array], c: [Array] },
+    tag: { c: true, pos: [Array], b: [Object], extra: [Object] }
+  },
+  {
+    id: { pos: [Object], a: [Array], id: 'n' },
+    tag: { c: false, b: [Object], pos: [], extra: [Array] },
+    b: { pos: [Array], id: [Object], c: [Array] },
+    c: { b: 'é', tag: null, list: [Array] }
+  },
+  {
+    id: { id: 'n', a: [Array], pos: [Object] },
+    b: { pos: [Array] },
+    c: { list: [], tag: false, b: 'é' },
+    tag: { c: false, zz: 1, b: [Object], pos: [Array] }
+  }
+]
+21 [
+  {
+    id: { pos: [Object], id: 'n', a: [Array] },
+    c: { b: 'é', tag: null, list: [Array], id: true },
+    zz: { q: 1 },
+    b: { pos: [Array], c: [Array] },
+    tag: { c: true, pos: [Array], b: [Object], extra: [Object] }
+  },
+  {
+    id: { pos: [Object], a: [Array], id: 'n' },
+    tag: { c: false, b: [Object], pos: [], extra: [Array] },
+    b: { pos: [Array], id: [Object] },
+    c: { b: 'é', tag: null, list: [Array] }
+  },
+  {
+    id: { id: 'n', a: [Array], pos: [Object] },
+    b: { pos: [Array] },
+    c: { list: [], tag: false, b: 'é' },
+    tag: { c: false, zz: 1, b: [Object], pos: [Array] }
+  }
+]
+23 true
+24 [{"id":{"pos":{"id":7,"list":100},"id":"n","a":[2.5]},"c":{"b":"é","tag":null,"list":["k1","k1"],"id":true},"zz":{"q":1},"b":{"pos":["yy","é"],"c":[true,"yy",100]},"tag":{"c":true,"pos":["k1"],"b":{"id":"","zz":{"q":1},"tag":"","name":7},"extra":{"q":1}}},{"id":{"pos":{"zz":"e","list":2,"id":0},"a":[2.5,7,2],"id":"n"},"b":{"pos":["yy","x","x"],"id":{"id":100,"pos":"é"}},"c":{"b":"é","tag":null,"list":["é",""]}},{"id":{"id":"n","a":[-3,0],"pos":{"list":0,"extra":{"q":1}}},"b":{"pos":["yy","yy","é"]},"c":{"list":[],"tag":false,"b":"é"},"tag":{"c":false,"zz":1,"b":{"id":"k1","name":7,"c":"é","tag":"yy"},"pos":["x","","x"]}}]
+25 [{"id":{"pos":{"id":7,"list":100},"id":"n","a":[2.5]},"c":{"b":"é","tag":null,"list":["k1","k1"],"id":true},"zz":{"q":1},"b":{"pos":["yy","é"],"c":[true,"yy",100]},"tag":{"c":true,"pos":["k1"],"b":{"id":"","zz":{"q":1},"tag":"","name":7},"extra":{"q":1}}},{"id":{"pos":{"zz":"e","list":2,"id":0},"a":[2.5,7,2],"id":"n"},"b":{"pos":["yy","x","x"],"id":{"id":100,"pos":"é"}},"c":{"b":"é","tag":null,"list":["é",""]}},{"id":{"id":"n","a":[-3,0],"pos":{"list":0,"extra":{"q":1}}},"b":{"pos":["yy","yy","é"]},"c":{"list":[],"tag":false,"b":"é"},"tag":{"c":false,"zz":1,"b":{"id":"k1","name":7,"c":"é","tag":"yy"},"pos":["x","","x"]}}]
+rc 0

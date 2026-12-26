@@ -1,0 +1,21 @@
+2 true true 1
+4 true true 1
+7 true
+8 true true 1
+10 "é"
+11 1
+12 true
+14 {
+  list: { z: { tag: 'é', extra: 1 } },
+  id: [
+    { tag: [Object], c: [Object], name: [Array], id: [Array] },
+    { id: [Array], c: [Object], name: [Array] }
+  ]
+}
+17 list
+17 id
+20 ["k1","x","x"]
+21 true
+23 {"list":{"z":{"tag":"é","extra":1}},"id":[{"tag":{"kind":"q","zz":{"q":1}},"c":{"m":2,"k":2},"name":["k1","x","x"],"id":["","x"]},{"id":[""],"c":{},"name":["x","k1"],"tag":{"kind":"q"}}]}
+24 {"list":{"z":{"tag":"é","extra":1}},"id":[{"tag":{"kind":"q","zz":{"q":1}},"c":{"m":2,"k":2},"name":["k1","x","x"],"id":["","x"]},{"id":[""],"c":{},"name":["x","k1"],"tag":{"kind":"q"}}]}
+rc 0

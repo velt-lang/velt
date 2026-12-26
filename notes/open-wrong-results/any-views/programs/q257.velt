@@ -1,0 +1,18 @@
+type T1 = { id: number; tag: number };
+type T2 = { tag: [number[], [T1, boolean | null, Record<string, number>], number]; b?: boolean };
+const raw: unknown = JSON.parse("{\"zz\": {\"q\": 1}, \"tag\": [[100], [{\"zz\": \"e\", \"tag\": 0, \"id\": 5}, true, {\"m\": 2.5}], 2], \"b\": false}");
+const c = raw as T2;
+const same: any = raw;
+console.log(3, JSON.stringify(c.tag[2]));
+console.log(4, c.tag[2] + 1, typeof c.tag[2]);
+console.log(5, JSON.stringify(c.tag[1][0].tag));
+console.log(6, c.tag[1][0].tag + 1, typeof c.tag[1][0].tag);
+console.log(7, JSON.stringify(c.tag));
+console.log(8, JSON.stringify(c.tag[1]));
+console.log(9, JSON.stringify(c.tag[1][0].id));
+console.log(10, c.tag[1][0].id + 1, typeof c.tag[1][0].id);
+console.log(11, JSON.stringify(c.tag[1][0]));
+console.log(12, JSON.stringify(raw));
+console.log(13, c);
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

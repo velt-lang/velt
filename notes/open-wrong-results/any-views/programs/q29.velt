@@ -1,0 +1,26 @@
+type T1 = { id: boolean; b: string };
+interface T2 { tag: boolean; name: [number, string]; id: T1; a: [number, number] }
+type T3 = { name: T2 };
+type T4 = { pos: T3; c?: string };
+const raw: unknown = JSON.parse("{\"pos\": {\"name\": {\"a\": [0, -3], \"name\": [1, \"\"], \"id\": {\"b\": \"é\", \"id\": false}, \"tag\": false}}}");
+const c = raw as T4;
+const same: any = raw;
+c.pos = {"name": {"tag": true, "a": [7, 2], "name": [7, "x"], "id": {"b": "é", "id": true}}};
+c.pos.name.name[1] = "";
+console.log(5, c);
+c.c = "é";
+console.log(7, c);
+console.log(8, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).pos.name.name[0] = 2;
+(raw as any).pos.name = {"a": [1, 1], "tag": true, "name": [1, "x"], "id": {"b": "k1", "id": true}};
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+delete (raw as any).c;
+c.pos.name.id = {"id": false, "b": ""};
+console.log(14, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).pos.name = {"id": {"b": "é", "id": true}, "a": [1, 7], "tag": false, "name": [0, "k1"]};
+c.pos.name = {"id": {"b": "yy", "id": true}, "tag": false, "a": [1, 2], "name": [100, "x"]};
+c.pos.name.id.id = true;
+console.log(18, (c.pos.name as unknown) === (raw as any).pos.name);
+console.log(19, (c.pos.name as unknown) === (raw as any).pos.name);
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

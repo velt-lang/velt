@@ -1,0 +1,18 @@
+type T1 = { kind: "p"; v: boolean } | { kind: "q"; w?: string };
+type T2 = { tag: number | string; id: boolean; c?: T1[] };
+interface T3 { id: Record<string, number>; pos: T2 }
+const raw: unknown = JSON.parse("{\"id\": {\"m\": 0}, \"pos\": {\"c\": [], \"tag\": 4, \"id\": false, \"extra\": 1}}");
+const c = raw as T3;
+console.log(2, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(3, JSON.stringify(raw));
+(raw as any).pos.c.push({"kind": "q", "w": "k1"});
+console.log(5, JSON.stringify(raw));
+function use(x: T3): string { return JSON.stringify(x.id) + (x === raw); }
+console.log(7, use(c), use((raw as any)));
+console.log(8, (c.pos.c![0] as unknown) === (raw as any).pos.c[0]);
+c.pos.c![0] = {"kind": "q", "w": "é"};
+for (const k in c) console.log(10, k);
+c.pos.tag = 4;
+console.log(12, c);
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(c));

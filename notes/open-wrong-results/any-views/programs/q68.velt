@@ -1,0 +1,25 @@
+type T1 = { id?: (number | string)[] };
+interface T2 { list: number }
+type T3 = { kind: "p"; v: string } | { kind: "q"; w: number };
+type T4 = { list: T2; name?: T3 };
+type T5 = { name: T4; a: number[][] };
+type T6 = { pos: T1; name?: T5 };
+const raw: unknown = JSON.parse("{\"zz\": 1, \"name\": {\"name\": {\"name\": {\"kind\": \"q\", \"zz\": 1, \"w\": 2.5}, \"zz\": {\"q\": 1}, \"list\": {\"extra\": 1, \"list\": 1}}, \"extra\": {\"q\": 1}, \"a\": []}, \"pos\": {\"extra\": \"e\", \"id\": [4, \"n\"]}}");
+const c = raw as T6;
+console.log(2, c);
+console.log(3, (c.pos as unknown) === (raw as any).pos);
+c.name!.a = [[1], [1, 2, 2], [2, 1]];
+console.log(5, JSON.stringify(raw));
+console.log(6, (c.name!.name as unknown) === (raw as any).name.name);
+console.log(7, JSON.stringify(c.name!.a[2][0]));
+console.log(8, c.name!.a[2][0] + 1, typeof c.name!.a[2][0]);
+c.name!.a[2][0] = 100;
+delete (raw as any).pos.id;
+c.name!.name.list = {"list": 2.5};
+console.log(12, JSON.stringify(c.name ?? "none"));
+c.name!.a[0] = [2, 0, 1];
+c.name = {"name": {"name": {"kind": "p", "v": "k1"}, "list": {"list": 0}}, "a": [[-3, 2], [7, 0]]};
+(raw as any).name.a[1][1] = 7;
+for (const k in c) console.log(16, k);
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

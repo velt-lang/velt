@@ -1,0 +1,24 @@
+3 {"id":[{"c":{"c":1},"a":"","b":{"kind":"p","v":"","extra":[1]},"id":{"m":7,"k":2.5}},2.5,7],"a":100,"name":7}
+4 {
+  id: [ { c: [Object], a: '', b: [Object], id: [Object] }, 2.5, 7 ],
+  a: 100,
+  name: 7
+}
+5 id
+5 a
+5 name
+6 {
+  id: [ { c: [Object], a: '', b: [Object], id: [Object] }, 2.5, 7 ],
+  a: 100,
+  name: 7
+}
+7 id
+7 a
+7 name
+8 {"id":[{"c":{"c":1},"a":"","b":{"kind":"p","v":"","extra":[1]},"id":{"m":7,"k":2.5}},2.5,7],"a":100,"name":7} id,a,name
+14 true
+17 true
+18 {"id":[{"c":{"b":7,"c":0,"id":false},"a":"","b":{"kind":"q"},"id":{"m":7,"k":1}},2.5,7],"name":7}
+19 {"id":[{"c":{"b":7,"c":0,"id":false},"a":"","b":{"kind":"q"},"id":{"m":7,"k":1}},2.5,7],"name":7}
+20 {"id":[{"c":{"b":7,"c":0,"id":false},"a":"","b":{"kind":"q"},"id":{"m":7,"k":1}},2.5,7],"name":7}
+rc 0

@@ -1,0 +1,17 @@
+type T1 = { a: string; b?: string; list: number | string };
+type T2 = { pos: T1 };
+type T3 = { pos: number; c?: T2 };
+const rec: Record<string, any> = {"c": {"pos": {"a": "x", "list": "n", "b": ""}}, "pos": 100};
+const raw: any = rec;
+const c = raw as T3;
+const same: any = raw;
+c.c!.pos.list = 4;
+console.log(5, (c.c! as unknown) === raw.c);
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(7, JSON.stringify(c.c ?? "none"));
+for (const k in c) console.log(8, k);
+c.c!.pos.b = "x";
+raw.c.pos.list = 4;
+c.c!.pos = {"list": 4, "a": "", "b": "x"};
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

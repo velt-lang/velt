@@ -1,0 +1,15 @@
+interface T1 { c?: string | null; a: Record<string, boolean>[]; b: boolean[] }
+type T2 = { list: T1; tag: number | string; name: number[] | null };
+const rec: Record<string, any> = {"list": {"b": [true, true], "a": [{"k": false, "z": true}, {"k": true, "z": false}], "c": "é"}, "name": null, "zz": "e", "tag": "bad"};
+const raw: any = rec;
+const c = raw as T2;
+console.log(3, JSON.stringify(raw));
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+console.log(5, JSON.stringify(c.list.b[0]));
+console.log(6, JSON.stringify(c.list.c ?? "none"));
+console.log(7, JSON.stringify(c.list.a[1]["z"]));
+console.log(8, JSON.stringify(c.tag));
+console.log(9, JSON.stringify(c.list.a[0]["z"]));
+console.log(10, JSON.stringify(c.tag));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

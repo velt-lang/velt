@@ -1,0 +1,28 @@
+interface T1 { name: string; pos?: number | null }
+type T2 = { list?: string };
+interface T3 { b?: T1[]; pos: Record<string, T2[]> }
+const raw: unknown = JSON.parse("{\"pos\": {}, \"extra\": 1}");
+const c = raw as T3;
+console.log(2, JSON.stringify(c.b ?? "none"));
+console.log(3, JSON.stringify(c.pos));
+c.pos = {"m": [{}, {}, {}]};
+c.pos = {"k": [], "z": [{"list": ""}, {"list": "é"}, {}]};
+(raw as any).pos["z"][1] = {"list": "yy"};
+(raw as any).pos["z"][1].list = "x";
+delete (raw as any).pos["z"][0].list;
+console.log(9, (c.pos["z"][1] as unknown) === (raw as any).pos["z"][1]);
+delete c.pos["z"][1].list;
+console.log(11, JSON.stringify(c.b ?? "none"));
+function use(x: T3): string { return JSON.stringify(x.b ?? 0) + (x === raw); }
+console.log(13, use(c), use((raw as any)));
+console.log(14, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(15, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.pos["z"][1].list = "é";
+console.log(17, JSON.stringify(c.pos["z"][0]));
+c.pos["z"][2].list = "é";
+console.log(19, JSON.stringify(raw));
+c.pos["k"].push({"list": ""});
+console.log(21, JSON.stringify(c.pos["k"][0].list ?? "none"));
+c.pos["z"][2] = {};
+console.log(23, JSON.stringify(raw));
+console.log(24, JSON.stringify(c));

@@ -1,0 +1,9 @@
+2 {"tag":0,"list":null} tag,list
+4 true true 1
+9 ""
+10 0
+11 true true 1
+13 true true 1
+14 {"tag":0,"list":null,"pos":[{"c":""},["yy",["k1","x","x"]],{"list":{"id":"","b":7,"c":"k1"},"tag":{},"a":{"pos":100}}]}
+15 {"tag":0,"list":null,"pos":[{"c":""},["yy",["k1","x","x"]],{"list":{"id":"","b":7,"c":"k1"},"tag":{},"a":{"pos":100}}]}
+rc 0

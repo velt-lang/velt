@@ -1,0 +1,25 @@
+interface T2 { list?: string }
+interface T3 { pos: number; b?: string; a?: number }
+type T1 = { kind: "p"; v: T2 } | { kind: "q"; w: T3 };
+type T4 = { list: string; name: boolean; tag: number; c: boolean };
+type T5 = { tag?: string[]; b?: T4; name: number; id: boolean | null };
+interface T6 { id: number | string; name: [string, T1, string]; b: T5[] }
+const raw: any = JSON.parse("{\"id\": 4, \"zz\": 1, \"b\": [{\"b\": {\"name\": true, \"tag\": -3, \"extra\": \"e\", \"list\": \"k1\", \"c\": false}, \"id\": false, \"name\": 2}, {\"name\": 100, \"zz\": [1], \"id\": null, \"tag\": [\"x\"]}, {\"id\": null, \"tag\": [\"bad\", \"k1\"], \"name\": 1, \"b\": {\"list\": \"x\", \"tag\": 0, \"name\": true, \"c\": false}}], \"name\": [\"é\", {\"kind\": \"q\", \"zz\": 1, \"w\": {\"pos\": 1}}, \"x\"]}");
+const c = raw as T6;
+console.log(2, JSON.stringify(c.b[0].b!.name));
+console.log(3, JSON.stringify(c.b[0].id));
+console.log(4, JSON.stringify(c.b[1].b ?? "none"));
+console.log(5, (c.b as unknown) === raw.b);
+raw.b.push({"b": {"name": false, "tag": 7, "c": false, "list": "é"}, "id": false, "name": 2});
+console.log(7, JSON.stringify(c.b[3].b!.c));
+function use(x: T6): string { return JSON.stringify(x.id ?? 0) + (x === raw); }
+console.log(9, use(c), use(raw));
+console.log(10, JSON.stringify(c.b[0].b!.c));
+raw.b[1].tag.push("x");
+{ const s = { ...c }; console.log(12, JSON.stringify(s), Object.keys(c).join()); }
+console.log(13, JSON.stringify(c.b[2].b!.name));
+console.log(14, JSON.stringify(c.b[2].tag![0]));
+console.log(15, c.b[2].tag![0].length);
+for (const k in c) console.log(16, k);
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

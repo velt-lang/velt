@@ -1,0 +1,34 @@
+interface T1 { pos: string }
+interface T2 { id: string; pos: T1 }
+type T3 = { kind: "p"; v: boolean } | { kind: "q"; w: string };
+interface T4 { tag: boolean; name?: number; c: number }
+type T5 = { b: T3; name?: T4 };
+type T6 = { tag: string[]; b: Record<string, number>; pos: T2; list: T5[] };
+const raw: unknown = JSON.parse("{\"b\": {\"z\": 7}, \"list\": [{\"b\": {\"kind\": \"p\", \"extra\": [1], \"v\": true}}, {\"b\": {\"kind\": \"p\", \"extra\": {\"q\": 1}, \"v\": true}, \"name\": {\"c\": 2, \"tag\": false}}], \"pos\": {\"pos\": {\"pos\": \"\", \"extra\": \"e\"}, \"id\": \"yy\"}, \"tag\": [\"k1\", \"k1\", \"k1\"]}");
+const c = raw as T6;
+console.log(2, c);
+c.list[1].name!.c = 0;
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+for (const k in c) console.log(6, k);
+(raw as any).list[0].name = {"tag": true, "c": 2.5};
+c.pos = {"id": "", "pos": {"pos": "é"}};
+console.log(9, JSON.stringify(c.pos.id));
+console.log(10, c.pos.id.length);
+c.list[1] = {"b": {"kind": "q", "w": "é"}, "name": {"c": 1, "tag": true}};
+c.list[1].name!.name = 2.5;
+delete (raw as any).list[1].name.name;
+c.list[1].name!.name = 2;
+console.log(15, JSON.stringify(c.pos.id));
+console.log(16, c.pos.id.length);
+c.tag.push("é");
+c.tag.push("yy");
+(raw as any).tag.push("é");
+{ const s = { ...c }; console.log(20, JSON.stringify(s), Object.keys(c).join()); }
+console.log(21, JSON.stringify(c.tag[0]));
+console.log(22, c.tag[0].length);
+console.log(23, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(24, (c.list[0].b as unknown) === (raw as any).list[0].b);
+c.tag = ["", "é", "x"];
+console.log(26, JSON.stringify(raw));
+console.log(27, JSON.stringify(c));

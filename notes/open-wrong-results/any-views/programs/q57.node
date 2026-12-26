@@ -1,0 +1,8 @@
+5 true
+6 true true 1
+7 {"pos":{"a":"x","list":4,"b":""}}
+8 c
+8 pos
+12 {"c":{"pos":{"list":4,"a":"","b":"x"}},"pos":100}
+13 {"c":{"pos":{"list":4,"a":"","b":"x"}},"pos":100}
+rc 0

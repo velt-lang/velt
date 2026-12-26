@@ -1,0 +1,8 @@
+2 {"id":{"tag":{},"b":true},"list":[{"kind":"q","w":[0,0,1]},{"kind":"p","v":{"a":2,"zz":[1]}},"x"]} id,list
+8 {"b":{"tag":false,"pos":""}}
+12 [{"kind":"q"},{"kind":"p","v":{"a":0}},"x"]
+13 true
+15 {"id":{"tag":{"b":{"tag":false,"pos":""}},"b":true},"list":[{"kind":"q"},{"kind":"p","v":{"a":0}},"x"]} id,list
+17 {"id":{"tag":{"b":{"tag":false,"pos":""}},"b":true},"list":[{"kind":"q"},{"kind":"p","v":{"a":0}},"é"]}
+18 {"id":{"tag":{"b":{"tag":false,"pos":""}},"b":true},"list":[{"kind":"q"},{"kind":"p","v":{"a":0}},"é"]}
+rc 0

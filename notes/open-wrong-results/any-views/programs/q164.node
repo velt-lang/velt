@@ -1,0 +1,11 @@
+5 100
+6 101 number
+8 "none"
+13 {
+  c: {},
+  b: { tag: { name: [], pos: [Object], tag: '', b: true }, name: 100 }
+}
+15 true
+18 {"c":{},"b":{"tag":{"name":["k1","x",""],"b":false},"name":0}}
+19 {"c":{},"b":{"tag":{"name":["k1","x",""],"b":false},"name":0}}
+rc 0

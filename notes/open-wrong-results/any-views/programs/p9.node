@@ -1,0 +1,8 @@
+3 {"pos":null,"zz":{"q":1},"b":["yy"],"name":"é"} pos,zz,b,name
+8 ["yy"]
+9 { pos: 100, zz: { q: 1 }, b: [ 'yy' ], name: '' }
+19 "k1"
+20 2
+24 {"pos":null,"zz":{"q":1},"b":[],"name":""}
+25 {"pos":null,"zz":{"q":1},"b":[],"name":""}
+rc 0

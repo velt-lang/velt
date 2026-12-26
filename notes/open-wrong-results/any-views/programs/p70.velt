@@ -1,0 +1,18 @@
+type T1 = { b: number; a?: number; pos: number; id?: string };
+interface T2 { list: string; id?: Record<string, number>[]; b: T1 | null }
+const raw: any = JSON.parse("[]");
+const c = raw as T2[];
+console.log(2, JSON.stringify(raw));
+console.log(3, JSON.stringify(raw));
+console.log(4, JSON.stringify(raw));
+console.log(5, JSON.stringify(raw));
+console.log(6, JSON.stringify(raw));
+console.log(7, JSON.stringify(raw));
+console.log(8, JSON.stringify(raw));
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

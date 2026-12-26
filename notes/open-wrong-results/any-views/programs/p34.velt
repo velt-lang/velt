@@ -1,0 +1,18 @@
+type T1 = { kind: "p"; v: boolean } | { kind: "q"; w?: number[] };
+type T2 = { id: [T1, string, string] };
+const raw: any = {"extra": "e", "id": [{"kind": "p", "zz": {"q": 1}, "v": true}, "k1", "yy"]};
+const c = raw as T2;
+c.id = [{"kind": "q", "w": [2, 7, 0]}, "k1", "yy"];
+console.log(3, c);
+c.id[0] = {"kind": "p", "v": false};
+raw.id = [{"kind": "q", "w": [7, 100, 7]}, "yy", "x"];
+c.id[0] = {"kind": "p", "v": true};
+raw.id = [{"kind": "q"}, "x", "é"];
+function use(x: T2): string { return JSON.stringify(x.id) + (x === raw); }
+console.log(9, use(c), use(raw));
+raw.id[1] = "k1";
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+c.id = [{"kind": "p", "v": true}, "x", "é"];
+raw.id[1] = "yy";
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

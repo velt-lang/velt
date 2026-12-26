@@ -1,0 +1,26 @@
+type T1 = { b: number[]; tag: boolean[]; name: boolean; id: number | string };
+interface T2 { list: T1 }
+const rec: Record<string, any> = {"zz": [1], "list": {"name": true, "id": "n", "extra": "e", "tag": [true], "b": [2, 7]}};
+const raw: any = rec;
+const c = raw as T2;
+const same: any = raw;
+raw.list.b.push(-3);
+c.list = {"b": [1], "tag": [], "name": false, "id": 4};
+console.log(6, c);
+for (const k in c) console.log(7, k);
+console.log(8, c);
+raw.list.b.push(-3);
+c.list = {"b": [100, -3, 1], "name": true, "tag": [], "id": "n"};
+console.log(11, JSON.stringify(c.list.name));
+raw.list.b = [0, 2.5];
+c.list.b[1] = 7;
+raw.list.tag.push(true);
+c.list.b = [2, 0];
+c.list = {"b": [2], "name": true, "tag": [true, false], "id": 4};
+raw.list.b.push(100);
+c.list.tag[0] = true;
+c.list.tag = [];
+raw.list.b.push(100);
+raw.list.tag = [];
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

@@ -1,0 +1,14 @@
+3 {"kind":"p","zz":[1],"v":["k1"]}
+4 b
+4 name
+4 pos
+4 id
+6 b
+6 name
+6 pos
+7 {"m":["yy","é"]}
+10 { b: { kind: 'p', zz: [ 1 ], v: [ 'k1' ] }, pos: [], id: false }
+11 { b: { kind: 'p', zz: [ 1 ], v: [ 'k1' ] }, pos: [], id: false }
+13 {"b":{"kind":"p","zz":[1],"v":["k1"]},"pos":[],"id":false,"name":{"z":[],"m":["yy"],"k":[]}}
+14 {"b":{"kind":"p","zz":[1],"v":["k1"]},"pos":[],"id":false,"name":{"z":[],"m":["yy"],"k":[]}}
+rc 0

@@ -1,0 +1,15 @@
+interface T1 { c: [boolean, string, string]; a?: Record<string, boolean>; b: number }
+type T2 = { tag: string | null; c: T1 };
+interface T3 { a: T2; id: number | string; tag?: number }
+const rec: Record<string, any> = {"a": {"c": {"extra": [1], "a": {"z": true, "m": false}, "b": -3, "c": [true, "", "k1"]}, "tag": ""}, "tag": 2.5, "id": 4};
+const raw: unknown = rec;
+const c = raw as T3;
+c.a.c.c[2] = "yy";
+c.a.tag = null;
+(raw as any).a.c.a["z"] = true;
+console.log(6, JSON.stringify(c.a.c.c));
+console.log(7, JSON.stringify(c.a.c.c));
+console.log(8, (c.a as unknown) === (raw as any).a);
+{ const s = { ...c }; console.log(9, JSON.stringify(s), Object.keys(c).join()); }
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c));

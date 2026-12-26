@@ -1,0 +1,15 @@
+type T1 = { c: number; tag?: number; list: boolean };
+const raw: any = JSON.parse("{\"c\": 2.5, \"list\": true}");
+const c = raw as T1;
+c.c = 7;
+c.tag = 0;
+raw.c = 100;
+console.log(5, JSON.stringify(c.c));
+console.log(6, c.c + 1, typeof c.c);
+function use(x: T1): string { return JSON.stringify(x.c ?? 0) + (x === raw); }
+console.log(8, use(c), use(raw));
+for (const k in c) console.log(9, k);
+console.log(10, JSON.stringify(c.c));
+console.log(11, c.c + 1, typeof c.c);
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

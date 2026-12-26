@@ -1,0 +1,14 @@
+4 {
+  c: { id: { kind: 'p', v: [Array] }, pos: null, b: { z: 'é' } },
+  b: { name: { m: 1, z: 2, k: 1 }, b: 2.5, id: {} }
+}
+5 true true 1
+9 undefined
+10 "é"
+11 1
+12 undefined
+13 {"z":"é"}
+15 true true 1
+16 {"c":{"pos":null,"b":{"z":"é"}}}
+17 {"c":{"pos":null,"b":{"z":"é"}}}
+rc 0

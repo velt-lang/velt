@@ -1,0 +1,31 @@
+interface T1 { c: string; list: boolean[] }
+type T2 = { kind: "p"; v: string } | { kind: "q"; w?: boolean | null };
+interface T3 { b: T1[]; name: T2; list: number }
+const rec: Record<string, any> = {"list": 2.5, "zz": 1, "name": {"kind": "q", "zz": 1}, "b": [{"extra": {"q": 1}, "list": [false, false], "c": {"u": 1}}, {"list": [true], "c": "k1"}]};
+const raw: any = rec;
+const c = raw as T3;
+console.log(3, JSON.stringify(c.name));
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+function use(x: T3): string { return JSON.stringify(x.b ?? 0) + (x === raw); }
+console.log(6, use(c), use(raw));
+console.log(7, JSON.stringify(c.b[1].list));
+console.log(8, JSON.stringify(raw));
+console.log(9, JSON.stringify(c.b));
+console.log(10, JSON.stringify(c.b[1]));
+console.log(11, c);
+console.log(12, JSON.stringify(c.b[1].c));
+console.log(13, c.b[1].c.length);
+console.log(14, JSON.stringify(c.b[0].list[0]));
+console.log(15, c);
+console.log(16, JSON.stringify(c.b[0].list));
+c.b[1].list.push(true);
+console.log(18, JSON.stringify(c.name));
+console.log(19, JSON.stringify(c.b[0].list[1]));
+console.log(20, (c.b as unknown) === raw.b);
+for (const k in c) console.log(21, k);
+{ const s = { ...c }; console.log(22, JSON.stringify(s), Object.keys(c).join()); }
+for (const k in c) console.log(23, k);
+console.log(24, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(25, JSON.stringify(c.b[0].list[1]));
+console.log(26, JSON.stringify(raw));
+console.log(27, JSON.stringify(c));

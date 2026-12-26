@@ -1,0 +1,20 @@
+interface T1 { a: string; id: number }
+interface T2 { id: number }
+interface T3 { name: [T1, boolean, number]; tag: Record<string, T2> }
+const raw: unknown = JSON.parse("[{\"name\": [{\"zz\": 1, \"a\": \"yy\", \"id\": 2.5}, false, 1], \"tag\": {\"k\": {\"id\": 0}}}, {\"zz\": 1, \"tag\": {\"z\": {\"id\": 1, \"zz\": \"e\"}, \"m\": {\"id\": 2, \"zz\": \"e\"}}, \"name\": [{\"a\": \"x\", \"id\": 2.5}, false, 2.5]}]");
+const c = raw as T3[];
+console.log(2, JSON.stringify(c[0].name));
+console.log(3, c);
+c[1].name[0].id = -3;
+(raw as any)[0].name[0] = {"id": 2.5, "a": "k1"};
+c[0].tag["k"] = {"id": 2.5};
+c[1].tag["m"].id = 100;
+(raw as any)[0].name = [{"id": 1, "a": ""}, false, 2.5];
+c[0] = {"tag": {"k": {"id": 0}, "m": {"id": 1}}, "name": [{"a": "k1", "id": 1}, false, 7]};
+c[0].tag = {};
+(raw as any)[1].tag["z"].id = 7;
+console.log(12, c);
+console.log(13, (c[1].name[0] as unknown) === (raw as any)[1].name[0]);
+c[1].name = [{"id": 100, "a": "é"}, false, 2];
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c));

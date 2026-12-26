@@ -1,0 +1,30 @@
+interface T1 { name: number; id?: number }
+interface T2 { tag?: T1; id: boolean }
+const raw: unknown = JSON.parse("{\"tag\": {\"name\": 7}, \"extra\": [1], \"id\": {\"u\": 1}}");
+const c = raw as T2;
+console.log(2, JSON.stringify(c.tag!));
+console.log(3, JSON.stringify(c.tag!));
+console.log(4, JSON.stringify(c.tag!.id));
+console.log(5, JSON.stringify(c.tag!.name));
+console.log(6, c.tag!.name + 1, typeof c.tag!.name);
+console.log(7, JSON.stringify(raw));
+console.log(8, JSON.stringify(c.tag!.id));
+console.log(9, JSON.stringify(c.tag!.name));
+console.log(10, c.tag!.name + 1, typeof c.tag!.name);
+console.log(11, JSON.stringify(c.tag!.id));
+console.log(12, c);
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(14, JSON.stringify(c.tag!.id));
+for (const k in c) console.log(15, k);
+console.log(16, JSON.stringify(c.tag!));
+function use(x: T2): string { return JSON.stringify(x.tag) + (x === raw); }
+console.log(18, use(c), use((raw as any)));
+console.log(19, JSON.stringify(c.tag!.id));
+console.log(20, JSON.stringify(c.id));
+for (const k in c) console.log(21, k);
+console.log(22, JSON.stringify(c.id));
+{ const s = { ...c }; console.log(23, JSON.stringify(s), Object.keys(c).join()); }
+console.log(24, JSON.stringify(c.tag!.name));
+console.log(25, c.tag!.name + 1, typeof c.tag!.name);
+console.log(26, JSON.stringify(raw));
+console.log(27, JSON.stringify(c));

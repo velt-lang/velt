@@ -1,0 +1,22 @@
+type T1 = { kind: "p"; v: number | null } | { kind: "q"; w?: number };
+interface T2 { a: T1 | null; id: string; name?: number }
+const rec: Record<string, any> = {"id": "", "a": null, "extra": {"q": 1}};
+const raw: any = rec;
+const c = raw as T2;
+console.log(3, c);
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.name = 0;
+console.log(6, JSON.stringify(c.name ?? "none"));
+c.a = {"kind": "p", "v": null};
+raw.a = {"kind": "p", "v": null};
+function use(x: T2): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(10, use(c), use(raw));
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+c.id = "é";
+console.log(13, JSON.stringify(c.a));
+raw.id = "é";
+console.log(15, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+for (const k in c) console.log(16, k);
+c.id = "x";
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

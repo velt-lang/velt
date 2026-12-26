@@ -1,0 +1,14 @@
+interface T1 { tag: string; pos: number; list: boolean }
+interface T2 { name?: number[] | null; tag: [boolean, T1, number] }
+const rec: Record<string, any> = {"tag": [false, {"pos": -3, "list": false, "tag": ""}, 2.5], "name": []};
+const raw: unknown = rec;
+const c = raw as T2;
+c.tag = [true, {"list": true, "tag": "", "pos": 0}, 2.5];
+c.tag[2] = 2.5;
+c.tag[1].list = true;
+delete c.name;
+(raw as any).tag[2] = 100;
+console.log(8, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c));

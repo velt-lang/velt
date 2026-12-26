@@ -1,0 +1,12 @@
+3 "é"
+4 1
+5 [{"b":[{"name":"é"},{"name":"x"},{"name":"x","extra":{"q":1}}]},{"b":[]}]
+8 [ { b: [ [Object], [Object], [Object] ] }, { b: [] } ]
+9 [ { b: [ [Object], [Object], [Object] ] }, { b: [] } ]
+10 [ { b: [ [Object], [Object], [Object] ] }, { b: [] } ]
+11 [ { b: [ [Object], [Object], [Object] ] }, { b: [] } ]
+13 "é"
+14 1
+15 [{"b":[{"name":"é"},{"name":""},{"name":"x","extra":{"q":1}}]},{"b":[]}]
+16 [{"b":[{"name":"é"},{"name":""},{"name":"x","extra":{"q":1}}]},{"b":[]}]
+rc 0

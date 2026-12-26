@@ -1,0 +1,20 @@
+interface T1 { list?: boolean; b: boolean }
+interface T2 { a?: string; tag: string; id?: number }
+interface T3 { a: T1; id?: T2; name?: string | null; pos: string }
+interface T4 { b: number }
+type T5 = { kind: "p"; v: number } | { kind: "q"; w: string };
+type T6 = { c?: number; pos?: [string, T4, T5] };
+type T7 = { tag: T3[]; list: number; name: T6; b: string };
+const raw: any = JSON.parse("{\"list\": 100, \"tag\": [{\"id\": {\"id\": -3, \"a\": \"x\", \"tag\": \"x\"}, \"a\": {\"b\": true}, \"name\": null, \"pos\": \"\"}, {\"a\": {\"list\": true, \"b\": false}, \"name\": \"yy\", \"pos\": \"yy\"}], \"name\": {}, \"extra\": 1, \"b\": \"\"}");
+const c = raw as T7;
+{ const s = { ...c }; console.log(2, JSON.stringify(s), Object.keys(c).join()); }
+raw.tag[0].id = {"id": 0, "a": "", "tag": "x"};
+console.log(4, JSON.stringify(c.tag[1]));
+delete c.tag[1].name;
+c.tag = [];
+raw.list = 0;
+c.tag.push({"name": "yy", "a": {"b": true, "list": false}, "pos": ""});
+raw.tag[0].pos = "é";
+raw.list = 7;
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

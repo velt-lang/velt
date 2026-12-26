@@ -1,0 +1,12 @@
+2 {"a":true,"name":100}
+4 100
+5 101 number
+6 { a: true, name: 100 }
+8 {"a":true,"name":100}
+9 100
+10 101 number
+12 truetrue truetrue
+13 { a: true, name: 100 }
+17 {"a":false,"name":1}
+18 {"a":false,"name":1}
+rc 0

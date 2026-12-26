@@ -1,0 +1,9 @@
+2 [{"pos":1,"zz":"e","b":{"name":0,"extra":"e"}},{"pos":0}]
+3 [ { pos: 1, zz: 'e', b: { name: 0, extra: 'e' } }, { pos: 0 } ]
+6 [ { pos: 1, zz: 'e', b: { name: 0, extra: 'e', c: 'n' } }, { pos: 2 } ]
+8 [{"pos":2,"b":{"name":2.5,"b":{"tag":"x"}}},{"pos":2}]
+11 [{"pos":2,"b":{"name":2.5,"b":{"tag":"yy"}}},{"pos":2}]
+12 [{"pos":2,"b":{"name":2.5,"b":{"tag":"yy"}}},{"pos":2}]
+13 [{"pos":2,"b":{"name":2.5,"b":{"tag":"yy"}}},{"pos":2}]
+14 [{"pos":2,"b":{"name":2.5,"b":{"tag":"yy"}}},{"pos":2}]
+rc 0

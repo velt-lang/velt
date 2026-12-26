@@ -1,0 +1,17 @@
+7 { pos: [ '' ], name: [], b: { z: 4 } }
+8 { pos: [ '' ], name: [], b: { z: 4 } }
+9 true true 1
+11 true true 1
+14 {}true {}true
+15 "k1"
+16 2
+18 []
+19 true true 1
+20 {"pos":["k1","yy"],"name":[],"b":{}}
+21 {"pos":["k1","yy"],"name":[],"b":{}}
+24 {"pos":["k1","yy"],"name":[1],"b":{"z":"n"}}
+25 "yy"
+26 2
+28 {"pos":["k1","yy"],"name":[1],"b":{"z":"n"}}
+29 {"pos":["k1","yy"],"name":[1],"b":{"z":"n"}}
+rc 0

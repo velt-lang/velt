@@ -1,0 +1,15 @@
+6 7
+7 8 number
+8 true true 1
+9 7
+10 8 number
+11 {"a":{"a":{"m":"é","z":""},"tag":7,"c":"n","extra":[1]},"name":false,"c":{"tag":"x","name":"","list":false}}
+13 {"a":{"a":{"m":"é","z":""},"tag":7,"c":"n","extra":[1]},"name":false,"c":{"name":"é","tag":"yy"}} a,name,c
+20 {
+  a: { c: 4, a: { z: '', k: '', m: 'x' }, tag: 2 },
+  name: true,
+  c: { name: 'é', tag: 'yy', list: true }
+}
+23 {"a":{"c":4,"a":{"m":"k1","z":"k1"},"tag":2},"name":true,"c":{"name":"é","tag":"yy","list":true}}
+24 {"a":{"c":4,"a":{"m":"k1","z":"k1"},"tag":2},"name":true,"c":{"name":"é","tag":"yy","list":true}}
+rc 0

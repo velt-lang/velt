@@ -1,0 +1,28 @@
+type T2 = { c?: number };
+type T1 = { kind: "p"; v: T2 } | { kind: "q"; w: number };
+type T3 = { kind: "p"; v: [number, boolean] } | { kind: "q"; w: number };
+type T4 = { kind: "p"; v: string } | { kind: "q"; w: string };
+type T5 = { name: [T1, number, T3]; c: T4 };
+const raw: any = JSON.parse("{\"name\": [{\"kind\": \"q\", \"extra\": 1, \"w\": 100}, 0, {\"kind\": \"q\", \"w\": 2.5}], \"c\": {\"kind\": \"p\", \"v\": \"x\"}}");
+const c = raw as T5;
+const same: any = raw;
+function use(x: T5): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(4, use(c), use(raw));
+c.c = {"kind": "q", "w": "x"};
+raw.name = [{"kind": "q", "w": 2}, 2.5, {"kind": "q", "w": 100}];
+console.log(7, (c.name[2] as unknown) === raw.name[2]);
+c.name[0] = {"kind": "q", "w": 2};
+console.log(9, JSON.stringify(c.name));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c.name));
+c.name = [{"kind": "q", "w": 2.5}, 0, {"kind": "q", "w": 100}];
+console.log(14, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+{ const s = { ...c }; console.log(15, JSON.stringify(s), Object.keys(c).join()); }
+c.name[0] = {"kind": "p", "v": {"c": 2.5}};
+console.log(17, JSON.stringify(c.name[2]));
+console.log(18, JSON.stringify(c.name[1]));
+console.log(19, c.name[1] + 1, typeof c.name[1]);
+c.name[1] = 7;
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

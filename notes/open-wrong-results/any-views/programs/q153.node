@@ -1,0 +1,20 @@
+5 {
+  id: true,
+  name: {
+    c: false,
+    pos: { list: false },
+    zz: { q: 1 },
+    tag: { a: '', pos: false, c: -3 },
+    a: false
+  },
+  extra: 'e'
+}
+7 truetrue truetrue
+8 true
+10 true
+11 {"a":"","pos":false,"c":-3}
+15 -3
+16 -2 number
+17 {"id":null,"name":{"c":false,"pos":{"list":false},"zz":{"q":1},"tag":{"a":"","pos":false,"c":-3},"a":false},"extra":"e","list":{"b":1,"id":"n","list":{"c":{"pos":2.5},"tag":{"id":"x"}}}}
+18 {"id":null,"name":{"c":false,"pos":{"list":false},"zz":{"q":1},"tag":{"a":"","pos":false,"c":-3},"a":false},"extra":"e","list":{"b":1,"id":"n","list":{"c":{"pos":2.5},"tag":{"id":"x"}}}}
+rc 0

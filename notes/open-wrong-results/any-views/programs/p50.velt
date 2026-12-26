@@ -1,0 +1,15 @@
+interface T1 { tag: string | null; list: string[]; b: boolean }
+const rec: Record<string, any> = {"list": ["k1", "k1"], "b": true, "tag": null, "zz": [1]};
+const raw: unknown = rec;
+const c = raw as T1;
+c.list[1] = "yy";
+console.log(4, c);
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.b = true;
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).b = false;
+console.log(9, JSON.stringify(raw));
+c.b = true;
+console.log(11, c);
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

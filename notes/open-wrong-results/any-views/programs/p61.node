@@ -1,0 +1,18 @@
+6 [{"b":-3,"id":[false,false,false],"pos":{}},{"id":[false,true],"b":7}]true [{"b":-3,"id":[false,false,false],"pos":{}},{"id":[false,true],"b":7}]true
+8 {
+  tag: [ { b: -3, id: [Array], pos: [Object] }, { id: [Array], b: 7 } ],
+  c: 'n'
+}
+10 {
+  tag: [
+    { b: -3, id: [Array], pos: [Object] },
+    { id: [Array], b: 7, pos: [Object] }
+  ],
+  c: 'n'
+}
+14 undefined
+15 {"tag":[{"id":[true],"b":1},{"id":[true],"b":0},{"b":-3,"id":[true,false]}],"c":"n"} tag,c
+16 true
+17 {"tag":[{"id":[true],"b":1},{"id":[true],"b":0},{"b":-3,"id":[true,false]}],"c":"n"}
+18 {"tag":[{"id":[true],"b":1},{"id":[true],"b":0},{"b":-3,"id":[true,false]}],"c":"n"}
+rc 0

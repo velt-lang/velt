@@ -1,0 +1,13 @@
+type T1 = { id: number; c: boolean; a?: number | null; list: (number | string)[] };
+const rec: Record<string, any> = {"c": false, "id": 2, "list": [4, 4, 4]};
+const raw: any = rec;
+const c = raw as T1;
+c.list[2] = "n";
+c.list.push("n");
+c.id = -3;
+console.log(6, (c.list as unknown) === raw.list);
+console.log(7, c);
+console.log(8, JSON.stringify(c.list[1]));
+c.a = -3;
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c));

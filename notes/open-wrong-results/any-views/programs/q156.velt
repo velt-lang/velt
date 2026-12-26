@@ -1,0 +1,28 @@
+interface T1 { list?: [string, boolean] }
+interface T2 { pos?: number; tag: number; b: string }
+type T3 = { list?: number | string; b?: number | null; a?: T2 };
+type T4 = { a?: boolean; b: boolean; c?: number; tag: string };
+interface T5 { tag?: boolean; pos: number; id: boolean; list?: string }
+type T6 = { tag?: [T1, T3]; id: Record<string, string> | null; pos: boolean; list: [T4 | null, number, [T5, number, number[]]] };
+const rec: Record<string, any> = {"list": [null, 7, [{"pos": 100, "tag": false, "id": true, "list": "yy"}, -3, [0, 0]]], "pos": false, "id": {"k": "x"}};
+const raw: any = rec;
+const c = raw as T6;
+raw.list[2][0].tag = false;
+console.log(4, JSON.stringify(c.list[2]));
+function use(x: T6): string { return JSON.stringify(x.tag ?? 0) + (x === raw); }
+console.log(6, use(c), use(raw));
+console.log(7, JSON.stringify(raw));
+console.log(8, JSON.stringify(raw));
+for (const k in c) console.log(9, k);
+raw.list[0] = null;
+raw.list[0] = null;
+console.log(12, (c.list[2][0] as unknown) === raw.list[2][0]);
+c.list[2][1] = 2;
+console.log(14, JSON.stringify(c.list[2][0].pos));
+console.log(15, c.list[2][0].pos + 1, typeof c.list[2][0].pos);
+c.list[2][2].push(0);
+raw.list[2][2].push(-3);
+raw.list[2][2].push(2.5);
+console.log(19, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

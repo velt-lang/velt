@@ -1,0 +1,27 @@
+interface T1 { pos: number; id?: number; name: string; list: string }
+interface T2 { a: number; pos: string; c: string }
+type T3 = { tag: [T1, number[], T2][] };
+const raw: any = JSON.parse("{\"tag\": [], \"extra\": \"e\"}");
+const c = raw as T3;
+const same: any = raw;
+c.tag = [[{"pos": 7, "id": 100, "list": "", "name": "é"}, [100], {"c": "x", "pos": "", "a": -3}], [{"pos": 1, "list": "k1", "name": "yy"}, [100], {"pos": "", "a": 0, "c": "x"}], [{"name": "x", "pos": 2.5, "list": "é"}, [], {"c": "k1", "pos": "k1", "a": 7}]];
+c.tag[2][0].id = -3;
+console.log(5, JSON.stringify(raw));
+c.tag[2][2].pos = "x";
+c.tag[1][2].a = 7;
+console.log(8, JSON.stringify(raw));
+console.log(9, JSON.stringify(raw));
+console.log(10, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.tag[2][0].pos = 100;
+c.tag[0][2] = {"a": -3, "pos": "é", "c": "yy"};
+raw.tag[0][2] = {"c": "", "pos": "x", "a": -3};
+raw.tag[2][2].pos = "";
+raw.tag[0][1] = [7, 100, 100];
+console.log(16, JSON.stringify(c.tag[2][2].c));
+console.log(17, c.tag[2][2].c.length);
+raw.tag[0][1] = [];
+raw.tag[0][2] = {"a": 2, "c": "k1", "pos": "yy"};
+console.log(20, JSON.stringify(c.tag[1][2].pos));
+console.log(21, c.tag[1][2].pos.length);
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

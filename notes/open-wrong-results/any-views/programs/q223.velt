@@ -1,0 +1,21 @@
+type T2 = { kind: "p"; v: string } | { kind: "q"; w: string };
+type T1 = { kind: "p"; v: T2 } | { kind: "q"; w: number | null };
+interface T3 { id: boolean }
+type T4 = { tag?: boolean; c: string };
+interface T5 { list: T1; b?: number; c: [T3, number[]]; name: T4[] }
+const raw: any = JSON.parse("[{\"name\": [], \"c\": [{\"id\": false, \"zz\": {\"q\": 1}}, [2.5, -3, -3]], \"list\": {\"kind\": \"p\", \"v\": {\"kind\": \"p\", \"v\": \"yy\"}, \"zz\": 1}}, {\"c\": [{\"id\": false}, [7]], \"list\": {\"kind\": \"p\", \"extra\": 1, \"v\": {\"kind\": \"q\", \"w\": \"\"}}, \"b\": 2.5, \"name\": [{\"c\": \"k1\", \"tag\": false}, {\"c\": \"k1\", \"zz\": {\"q\": 1}, \"tag\": true}, {\"c\": \"yy\", \"zz\": {\"q\": 1}}]}, {\"list\": {\"kind\": \"q\", \"w\": 2.5}, \"name\": [{\"c\": \"yy\", \"tag\": false}, {\"extra\": [1], \"tag\": true, \"c\": \"yy\"}, {\"tag\": false, \"c\": \"k1\"}], \"b\": 1, \"c\": [{\"id\": true, \"zz\": \"e\"}, [2.5, 2.5, 1]]}]");
+const c = raw as T5[];
+const same: any = raw;
+raw[1].name.push({"c": ""});
+console.log(4, JSON.stringify(c[1].name[2].c));
+console.log(5, c[1].name[2].c.length);
+raw[1].name = [{"c": "", "tag": true}];
+raw[0].c = [{"id": false}, [-3, 0]];
+console.log(8, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(9, (c[1].name[0] as unknown) === raw[1].name[0]);
+c[0].name = [{"c": "x", "tag": false}, {"c": "x"}];
+raw[0].b = 1;
+c[2].name[2].tag = false;
+console.log(13, c);
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

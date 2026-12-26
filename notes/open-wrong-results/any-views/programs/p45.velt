@@ -1,0 +1,20 @@
+type T1 = { kind: "p"; v: Record<string, string> } | { kind: "q"; w?: string };
+interface T2 { name: T1 }
+interface T3 { name?: T2; a: number[]; c?: number; tag?: boolean }
+const raw: unknown = JSON.parse("{\"a\": [2, 100], \"tag\": false}");
+const c = raw as T3;
+c.name = {"name": {"kind": "p", "v": {"m": "é", "k": "é", "z": "x"}}};
+console.log(3, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).a.push(0);
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.a[1] = 2;
+(raw as any).a = [];
+console.log(8, (c.name! as unknown) === (raw as any).name);
+(raw as any).name = {"name": {"kind": "p", "v": {"z": "é", "m": "é"}}};
+c.a = [2.5];
+console.log(11, (c.a as unknown) === (raw as any).a);
+c.name = {"name": {"kind": "p", "v": {}}};
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).a[0] = 0;
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c));

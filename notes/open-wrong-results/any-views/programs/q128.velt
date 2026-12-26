@@ -1,0 +1,38 @@
+type T1 = { tag: string; c: boolean; a: boolean; name: number };
+type T2 = { kind: "p"; v: number } | { kind: "q"; w?: string };
+type T3 = { a: T1; c?: [string, number]; pos: T2 };
+type T4 = { c: boolean };
+type T5 = { list: Record<string, string>; id: [boolean, number]; b: T4; pos?: number };
+interface T6 { b: number }
+interface T7 { pos: T3; c?: T5; name: T6 }
+type T8 = { a: number; pos: string };
+type T9 = { pos?: string; b: boolean; tag?: string; c?: string };
+type T10 = { id: number | string; name: [number, number][]; b: [T8, T9]; tag: (boolean | null)[] };
+type T11 = { pos: T7; a: T10 };
+const raw: unknown = JSON.parse("{\"pos\": {\"c\": {\"b\": {\"c\": false}, \"extra\": \"e\", \"list\": {\"z\": \"é\"}, \"id\": [false, 100]}, \"extra\": {\"q\": 1}, \"pos\": {\"pos\": {\"kind\": \"q\", \"w\": \"\"}, \"c\": [\"yy\", 1], \"extra\": 1, \"a\": {\"a\": true, \"name\": 5, \"c\": true, \"tag\": \"é\"}}, \"name\": {\"b\": -3, \"zz\": 1}}, \"zz\": 1, \"a\": {\"id\": \"n\", \"b\": [{\"a\": -3, \"zz\": 1, \"pos\": \"yy\"}, {\"c\": \"yy\", \"pos\": \"\", \"b\": false}], \"tag\": [], \"name\": []}}");
+const c = raw as T11;
+console.log(2, JSON.stringify(c.pos.c ?? "none"));
+console.log(3, (c.a.b[0] as unknown) === (raw as any).a.b[0]);
+console.log(4, JSON.stringify(c.a.b[0].a));
+console.log(5, c.a.b[0].a + 1, typeof c.a.b[0].a);
+console.log(6, JSON.stringify(c.pos.name));
+console.log(7, c);
+console.log(8, JSON.stringify(c.pos.c!.list["z"]));
+console.log(9, c.pos.c!.list["z"].length);
+c.a.name.push([100, 100]);
+console.log(11, JSON.stringify(c.pos.name));
+for (const k in c) console.log(12, k);
+console.log(13, JSON.stringify(c.a.name));
+console.log(14, JSON.stringify(c.pos.c!.b.c));
+function use(x: T11): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(16, use(c), use((raw as any)));
+console.log(17, (c.pos.pos.pos as unknown) === (raw as any).pos.pos.pos);
+console.log(18, JSON.stringify(c.a.b));
+console.log(19, JSON.stringify(c.a.b[1].c ?? "none"));
+console.log(20, (c.pos as unknown) === (raw as any).pos);
+c.a.tag.push(true);
+(raw as any).a.tag.push(null);
+console.log(23, JSON.stringify(c.a.b));
+console.log(24, JSON.stringify(c.a.b));
+console.log(25, JSON.stringify(raw));
+console.log(26, JSON.stringify(c));

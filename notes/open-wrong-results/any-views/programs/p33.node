@@ -1,0 +1,21 @@
+3 4
+4 name
+4 id
+5 true
+6 false
+7 {"name":[true,[4,{"name":2.5,"tag":2,"a":-3,"pos":false,"zz":[1]},true]],"id":4} name,id
+8 true true 1
+9 {"name":2.5,"tag":2,"a":-3,"pos":false,"zz":[1]}
+10 [true,[4,{"name":2.5,"tag":2,"a":-3,"pos":false,"zz":[1]},true]]
+11 2
+12 3 number
+13 2.5
+14 3.5 number
+15 4
+16 -3
+17 -2 number
+18 true
+19 { name: [ true, [ 4, [Object], true ] ], id: 4 }
+20 {"name":[true,[4,{"name":2.5,"tag":2,"a":-3,"pos":false,"zz":[1]},true]],"id":4}
+21 {"name":[true,[4,{"name":2.5,"tag":2,"a":-3,"pos":false,"zz":[1]},true]],"id":4}
+rc 0

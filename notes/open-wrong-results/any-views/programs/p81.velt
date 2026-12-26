@@ -1,0 +1,30 @@
+interface T1 { tag: string; name: [string, string, string][] | null; pos: string; id: boolean }
+const rec: Record<string, any> = {"pos": "k1", "id": true, "tag": "x", "name": [["x", "é", ""], ["k1", "é", "yy"], ["yy", "yy", "yy"]]};
+const raw: unknown = rec;
+const c = raw as T1;
+const same: any = raw;
+c.name![0][0] = "x";
+c.name![0][2] = "k1";
+console.log(6, JSON.stringify(c.name![2][1]));
+console.log(7, c.name![2][1].length);
+for (const k in c) console.log(8, k);
+c.name![2][1] = "k1";
+c.name![0][0] = "é";
+(raw as any).name = [];
+console.log(12, JSON.stringify(c.pos));
+console.log(13, c.pos.length);
+console.log(14, c);
+c.tag = "é";
+{ const s = { ...c }; console.log(16, JSON.stringify(s), Object.keys(c).join()); }
+c.id = false;
+(raw as any).pos = "k1";
+console.log(19, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.id = false;
+(raw as any).name = null;
+function use(x: T1): string { return JSON.stringify(x.tag) + (x === raw); }
+console.log(23, use(c), use((raw as any)));
+{ const s = { ...c }; console.log(24, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).pos = "é";
+console.log(26, JSON.stringify(c.name));
+console.log(27, JSON.stringify(raw));
+console.log(28, JSON.stringify(c));

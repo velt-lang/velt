@@ -1,0 +1,11 @@
+2 {
+  c: 'é',
+  tag: { pos: true, b: '' },
+  id: { extra: 1, a: { b: false, list: [Object] } }
+}
+4 true
+6 true
+8 {"c":"é","tag":{"name":"é","pos":true,"b":"x"},"id":{"extra":1,"a":{"b":false,"list":{"c":0},"id":2.5}}}
+9 {"c":"é","tag":{"name":"é","pos":true,"b":"x"},"id":{"extra":1,"a":{"b":false,"list":{"c":0},"id":2.5}}}
+10 {"c":"é","tag":{"name":"é","pos":true,"b":"x"},"id":{"extra":1,"a":{"b":false,"list":{"c":0},"id":2.5}}}
+rc 0

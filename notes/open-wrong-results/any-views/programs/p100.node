@@ -1,0 +1,16 @@
+2 0
+3 1 number
+5 {"id":[["n","n"],0,{"pos":1,"c":["é","x"],"tag":0,"a":{"kind":"p","v":""}}],"list":{"kind":"q","zz":"e","w":{"kind":"p","v":"n"}},"tag":null,"zz":"e","c":{"m":{"extra":"e","list":["k1","yy","x"]},"k":{"list":[]},"z":{"list":["yy"]}}} id,list,tag,zz,c
+6 {"id":[["n","n"],0,{"pos":1,"c":["é","x"],"tag":0,"a":{"kind":"p","v":""}}],"list":{"kind":"q","zz":"e","w":{"kind":"p","v":"n"}},"tag":null,"zz":"e","c":{"m":{"extra":"e","list":["k1","yy","x"]},"k":{"list":[]},"z":{"list":["yy"]}}} id,list,tag,zz,c
+8 {"id":[["n","n"],0,{"pos":1,"c":["yy","x"],"tag":0,"a":{"kind":"p","v":""}}],"list":{"kind":"q","zz":"e","w":{"kind":"p","v":"n"}},"tag":null,"zz":"e","c":{"m":{"extra":"e","list":["k1","yy","x"]},"k":{"list":[]},"z":{"list":["yy"]}}}
+13 {"list":[]}
+14 {
+  id: [ [ 4, 4 ], 100, { a: [Object], tag: 0, c: [] } ],
+  list: { kind: 'q', zz: 'e', w: { kind: 'p', v: 'n' } },
+  tag: null,
+  zz: 'e',
+  c: { m: {}, k: { list: [] }, z: { list: [] } }
+}
+16 {"id":[[4,4],100,{"a":{"kind":"p","v":""},"tag":0,"c":[]}],"list":{"kind":"q","zz":"e","w":{"kind":"p","v":"n"}},"tag":null,"zz":"e","c":{"m":{},"k":{"list":[]},"z":{"list":[]}}}
+17 {"id":[[4,4],100,{"a":{"kind":"p","v":""},"tag":0,"c":[]}],"list":{"kind":"q","zz":"e","w":{"kind":"p","v":"n"}},"tag":null,"zz":"e","c":{"m":{},"k":{"list":[]},"z":{"list":[]}}}
+rc 0

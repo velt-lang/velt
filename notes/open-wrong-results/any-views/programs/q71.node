@@ -1,0 +1,6 @@
+3 "x"
+4 1
+5 true true 1
+11 {"name":"é","list":{},"a":"x","tag":false}
+12 {"name":"é","list":{},"a":"x","tag":false}
+rc 0

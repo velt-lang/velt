@@ -1,0 +1,20 @@
+type T1 = { a?: string };
+type T3 = { list: string };
+type T4 = { kind: "p"; v: number } | { kind: "q"; w?: number };
+type T2 = { kind: "p"; v: T3 } | { kind: "q"; w: T4 };
+interface T5 { b: T2; name?: number }
+type T6 = { name: Record<string, T1>[]; tag: T5 };
+const raw: any = JSON.parse("{\"name\": [{\"z\": {\"extra\": {\"q\": 1}}, \"m\": {\"a\": \"x\", \"zz\": {\"q\": 1}}, \"k\": {\"a\": \"k1\", \"zz\": \"e\"}}], \"tag\": {\"name\": 1, \"b\": {\"kind\": \"q\", \"w\": {\"kind\": \"p\", \"v\": -3}}}}");
+const c = raw as T6;
+console.log(2, JSON.stringify(c.name[0]["m"]));
+console.log(3, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+delete c.name[0]["k"].a;
+raw.name[0]["k"] = {};
+function use(x: T6): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(7, use(c), use(raw));
+raw.name[0]["z"] = {"a": "x"};
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.tag.name = 7;
+c.name.push({"z": {"a": "k1"}});
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

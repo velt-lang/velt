@@ -1,0 +1,14 @@
+3 true true 1
+4 pos
+4 tag
+7 "yy"true "yy"true
+8 {"pos":[null,null,{"zz":1,"pos":"x","id":-3}],"tag":"yy"}
+9 pos
+9 tag
+11 {"pos":[null,null,{"zz":1,"pos":"x","id":-3}],"tag":"yy"}
+12 pos
+12 tag
+13 [null,null,{"zz":1,"pos":"x","id":-3}]
+19 {"pos":[null,null,{"zz":1,"pos":"é"}],"tag":"é"}
+20 {"pos":[null,null,{"zz":1,"pos":"é"}],"tag":"é"}
+rc 0

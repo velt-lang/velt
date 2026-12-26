@@ -1,0 +1,32 @@
+type T1 = { name: string };
+const rec: Record<string, any> = {"extra": {"q": 1}, "name": "bad"};
+const raw: any = rec;
+const c = raw as T1;
+console.log(3, JSON.stringify(c.name));
+console.log(4, c.name.length);
+console.log(5, JSON.stringify(c.name));
+console.log(6, c.name.length);
+console.log(7, JSON.stringify(c.name));
+console.log(8, c.name.length);
+console.log(9, JSON.stringify(c.name));
+console.log(10, c.name.length);
+console.log(11, JSON.stringify(c.name));
+console.log(12, c.name.length);
+console.log(13, JSON.stringify(c.name));
+console.log(14, c.name.length);
+console.log(15, JSON.stringify(c.name));
+console.log(16, c.name.length);
+function use(x: T1): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(18, use(c), use(raw));
+console.log(19, JSON.stringify(c.name));
+console.log(20, c.name.length);
+for (const k in c) console.log(21, k);
+{ const s = { ...c }; console.log(22, JSON.stringify(s), Object.keys(c).join()); }
+console.log(23, JSON.stringify(c.name));
+console.log(24, c.name.length);
+console.log(25, JSON.stringify(c.name));
+console.log(26, c.name.length);
+console.log(27, JSON.stringify(raw));
+{ const s = { ...c }; console.log(28, JSON.stringify(s), Object.keys(c).join()); }
+console.log(29, JSON.stringify(raw));
+console.log(30, JSON.stringify(c));

@@ -1,0 +1,12 @@
+interface T1 { id: number; c?: string; name: [string[] | null, number]; a?: string }
+const rec: Record<string, any> = {"id": 7, "extra": {"q": 1}, "name": [null, 0], "c": "k1", "a": "x"};
+const raw: unknown = rec;
+const c = raw as T1;
+c.name = [null, -3];
+c.a = "k1";
+c.c = "";
+console.log(6, c);
+c.name[0] = ["é"];
+console.log(8, JSON.stringify(raw));
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(c));

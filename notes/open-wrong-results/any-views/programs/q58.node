@@ -1,0 +1,16 @@
+4 true true 1
+7 true true 1
+10 [1,100]true [1,100]true
+11 100
+12 101 number
+13 { id: [ 1, 100 ], zz: { q: 1 }, pos: 1 }
+15 id
+15 zz
+15 pos
+19 2
+20 3 number
+21 2
+22 3 number
+23 {"id":[2,2],"zz":{"q":1}}
+24 {"id":[2,2],"zz":{"q":1}}
+rc 0

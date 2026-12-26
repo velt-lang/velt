@@ -1,0 +1,13 @@
+3 falsetrue falsetrue
+4 pos
+4 tag
+5 true
+6 undefined
+7 true true 1
+8 false
+9 true
+10 undefined
+11 false
+12 {"pos":true,"tag":false}
+13 {"pos":true,"tag":false}
+rc 0

@@ -1,0 +1,15 @@
+type T1 = { a: string; pos: boolean; b: string[]; list?: [boolean, string] };
+type T2 = { c: T1[]; id?: string };
+const raw: unknown = {"zz": {"q": 1}, "c": [{"b": ["k1"], "a": "", "pos": true}]};
+const c = raw as T2;
+const same: any = raw;
+console.log(3, JSON.stringify(c.c[0].list));
+c.c[0].b.push("k1");
+c.c[0].list = [true, "x"];
+{ const s = { ...c }; console.log(6, JSON.stringify(s), Object.keys(c).join()); }
+console.log(7, JSON.stringify(c.id));
+console.log(8, c);
+console.log(9, JSON.stringify(c.c[0]));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

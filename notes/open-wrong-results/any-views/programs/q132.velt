@@ -1,0 +1,23 @@
+interface T1 { b: boolean }
+type T2 = { list: boolean; b: string };
+interface T3 { pos: string; a: string; b: T2 }
+type T4 = { b: number; c: string; tag: number; id?: string };
+interface T5 { b: string[]; c: T4; id: [string, string] }
+interface T6 { pos: T1; b: T3; tag: T5; a: boolean }
+type T7 = { kind: "p"; v: string[] } | { kind: "q"; w: boolean };
+type T8 = { list?: string; name?: T7; tag?: boolean; c?: string[][] };
+interface T9 { b: T6; c: T8 }
+const rec: Record<string, any> = {"b": {"a": false, "b": {"a": "é", "b": {"list": true, "zz": 1, "b": ""}, "pos": "yy"}, "tag": {"id": ["x", "é"], "c": {"id": "k1", "b": -3, "tag": 1, "c": "yy"}, "b": ["", "x", "x"]}, "pos": {"zz": 1, "b": false}}, "c": {"name": {"kind": "q", "w": true}, "c": [[""], ["x", "k1"], []], "tag": true}};
+const raw: any = rec;
+const c = raw as T9;
+c.b.b.a = "";
+console.log(4, (c.c.c![2] as unknown) === raw.c.c[2]);
+delete c.c.tag;
+raw.c.c[2] = ["", "é"];
+c.b.tag.c = {"b": 2, "c": "", "tag": -3};
+raw.c.c[2].push("x");
+c.c.c![1] = ["yy", "x", ""];
+raw.c.c[2].push("yy");
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

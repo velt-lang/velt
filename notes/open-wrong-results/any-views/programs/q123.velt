@@ -1,0 +1,18 @@
+interface T1 { a: number }
+const rec: Record<string, any> = {"a": 7, "zz": [1]};
+const raw: unknown = rec;
+const c = raw as T1;
+function use(x: T1): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(4, use(c), use((raw as any)));
+c.a = 7;
+c.a = 7;
+(raw as any).a = 100;
+c.a = 0;
+(raw as any).a = 1;
+console.log(10, JSON.stringify(raw));
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).a = 1;
+for (const k in c) console.log(13, k);
+c.a = 1;
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c));

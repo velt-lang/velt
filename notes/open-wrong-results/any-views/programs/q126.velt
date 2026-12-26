@@ -1,0 +1,14 @@
+interface T1 { a?: number | string; c: number | null }
+const rec: Record<string, any> = {"extra": "e", "a": "n", "c": {"u": 1}};
+const raw: any = rec;
+const c = raw as T1;
+console.log(3, JSON.stringify(c.c));
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+console.log(5, JSON.stringify(c.c));
+console.log(6, JSON.stringify(c.c));
+console.log(7, JSON.stringify(c.a ?? "none"));
+console.log(8, JSON.stringify(c.a ?? "none"));
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(c.c));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

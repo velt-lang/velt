@@ -1,0 +1,19 @@
+type T2 = { name: string; c: string; tag: string; id: string };
+type T3 = { name: number | null; id: T2; tag: Record<string, string> };
+type T1 = { kind: "p"; v: Record<string, boolean[]> } | { kind: "q"; w?: T3 };
+interface T4 { list: (string[] | null)[]; a: T1; tag: boolean }
+const rec: Record<string, any> = {"tag": true, "a": {"kind": "p", "v": {}}, "list": [["", "x", "k1"], ["é", "é"]]};
+const raw: unknown = rec;
+const c = raw as T4;
+function use(x: T4): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(4, use(c), use((raw as any)));
+c.list = [["yy"]];
+for (const k in c) console.log(6, k);
+console.log(7, JSON.stringify(c.a));
+(raw as any).list.push(["x"]);
+console.log(9, JSON.stringify(c.tag));
+c.a = {"kind": "p", "v": {}};
+console.log(11, JSON.stringify(c.list[1]![0]));
+console.log(12, c.list[1]![0].length);
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(c));

@@ -1,0 +1,26 @@
+type T1 = { c?: string };
+interface T2 { name: string; b: number | string | null; a: Record<string, Record<string, number>>; pos: T1 }
+const raw: any = JSON.parse("{\"pos\": {\"zz\": 1}, \"name\": \"\", \"b\": null, \"a\": {\"z\": {\"z\": 2.5, \"k\": 0}, \"m\": {}, \"k\": {\"m\": 2.5, \"k\": 1}}}");
+const c = raw as T2;
+const same: any = raw;
+console.log(3, (c.pos as unknown) === raw.pos);
+console.log(4, c);
+c.a = {};
+raw.name = "é";
+c.pos = {};
+c.a = {"z": {}};
+c.b = null;
+console.log(10, JSON.stringify(raw));
+c.b = 4;
+c.b = 4;
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(raw));
+c.a = {"m": {"z": 2.5, "m": -3, "k": 7}};
+console.log(16, JSON.stringify(c.a["m"]["m"]));
+console.log(17, c.a["m"]["m"] + 1, typeof c.a["m"]["m"]);
+c.a["m"]["m"] = 0;
+c.a = {"k": {"z": 100}, "m": {"z": 7, "k": 1, "m": 7}};
+console.log(20, JSON.stringify(raw));
+console.log(21, c);
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

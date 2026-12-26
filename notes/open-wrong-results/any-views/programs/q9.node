@@ -1,0 +1,8 @@
+6 true true 1
+8 true true 1
+10 {"b":[2,""],"name":{"extra":{"q":1},"list":{"tag":"","b":["x",-3],"list":"é"}},"tag":[0,0]} b,name,tag
+12 ""
+13 0
+15 {"b":[7,""],"name":{"extra":{"q":1},"list":{"tag":"","b":["x",1],"list":"é"}},"tag":[0,0]}
+16 {"b":[7,""],"name":{"extra":{"q":1},"list":{"tag":"","b":["x",1],"list":"é"}},"tag":[0,0]}
+rc 0

@@ -1,0 +1,19 @@
+4 true
+5 [{"b":false},{"b":false,"pos":2.5},{"b":true}]
+8 true true 1
+10 [{"b":false,"pos":2},{"b":false,"pos":7},{"b":true}]
+11 "none"
+12 true true 1
+15 "none"
+16 [{"b":true,"pos":2},{"tag":{"pos":4,"c":"é"},"b":false},{"b":true}]
+17 true true 1
+18 [{"b":true,"pos":2},{"tag":{"pos":4,"c":"é"},"b":false},{"b":true}]
+19 [
+  { b: true, pos: 2 },
+  { tag: { pos: 4, c: 'é' }, b: false },
+  { b: true }
+]
+20 [{"b":true,"pos":2},{"tag":{"pos":4,"c":"é"},"b":false},{"b":true}]
+23 [{"b":true,"pos":2},{"tag":{"pos":"n","c":"é"},"b":false},{"b":true,"pos":100}]
+24 [{"b":true,"pos":2},{"tag":{"pos":"n","c":"é"},"b":false},{"b":true,"pos":100}]
+rc 0

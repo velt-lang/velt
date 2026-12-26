@@ -1,0 +1,19 @@
+type T1 = { name: Record<string, number> | null };
+const rec: Record<string, any> = {"name": null};
+const raw: any = rec;
+const c = raw as T1;
+raw.name = null;
+console.log(4, JSON.stringify(c.name));
+c.name = {"m": -3, "k": 2.5, "z": 2.5};
+console.log(6, c);
+function use(x: T1): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(8, use(c), use(raw));
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(raw));
+c.name!["m"] = -3;
+console.log(12, JSON.stringify(raw));
+c.name = {"m": 1};
+c.name = {"m": 2, "k": 1};
+raw.name["k"] = 100;
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

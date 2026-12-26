@@ -1,0 +1,27 @@
+interface T1 { a?: boolean; tag?: string; c: string }
+interface T3 { b: boolean; pos: number }
+type T4 = { list: number; pos: boolean; name: string; a: string };
+type T2 = { kind: "p"; v: T3 } | { kind: "q"; w: T4 };
+type T5 = { tag: string; c?: boolean[] };
+type T6 = { c?: [T1, number]; name: T2; pos?: T5 };
+const raw: unknown = JSON.parse("[{\"name\": {\"kind\": \"p\", \"v\": {\"pos\": 2.5, \"b\": false}}, \"pos\": {\"tag\": \"yy\", \"c\": [true]}, \"c\": [{\"tag\": \"x\", \"c\": \"x\"}, 1]}, {\"pos\": [1], \"name\": {\"kind\": \"q\", \"w\": {\"a\": \"x\", \"pos\": false, \"zz\": {\"q\": 1}, \"list\": 7, \"name\": \"\"}}}]");
+const c = raw as T6[];
+(raw as any)[0].pos.c.push(true);
+console.log(3, JSON.stringify(c[0]));
+console.log(4, JSON.stringify(c[0].c![0]));
+console.log(5, JSON.stringify(c[0].pos!.c![0]));
+console.log(6, c);
+console.log(7, JSON.stringify(raw));
+c[0].pos!.c!.push(true);
+console.log(9, JSON.stringify(c[0].c![0].c));
+console.log(10, c[0].c![0].c.length);
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c[0].name));
+console.log(13, (c[0].pos!.c! as unknown) === (raw as any)[0].pos.c);
+console.log(14, JSON.stringify(c[0].c![0].tag ?? "none"));
+console.log(15, c);
+console.log(16, (c[1] as unknown) === (raw as any)[1]);
+console.log(17, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(18, JSON.stringify(c[1].pos ?? "none"));
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(c));

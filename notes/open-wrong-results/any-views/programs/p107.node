@@ -1,0 +1,24 @@
+4 {
+  list: { name: false },
+  pos: [ { kind: 'q', w: [Object] }, -3 ],
+  c: 'é',
+  b: { kind: 'p', v: { z: [Object], k: [Object], m: [Object] } }
+}
+7 true true 1
+8 {
+  list: { name: false },
+  pos: [ { kind: 'q' }, 0 ],
+  c: 'k1',
+  b: { kind: 'p', v: { z: [Object], k: [Object], m: [Object] } }
+}
+10 list
+10 pos
+10 c
+10 b
+11 list
+11 pos
+11 c
+11 b
+13 {"list":{"name":false},"pos":[{"kind":"p","v":null},1],"c":"x","b":{"kind":"p","v":{"z":{"kind":"q","extra":[1],"w":false},"k":{"kind":"p","v":2.5},"m":{"kind":"q","w":true,"extra":"e"}}}}
+14 {"list":{"name":false},"pos":[{"kind":"p","v":null},1],"c":"x","b":{"kind":"p","v":{"z":{"kind":"q","extra":[1],"w":false},"k":{"kind":"p","v":2.5},"m":{"kind":"q","w":true,"extra":"e"}}}}
+rc 0

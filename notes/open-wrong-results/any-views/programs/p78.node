@@ -1,0 +1,11 @@
+2 { name: 2.5 }
+3 2.5
+4 {"name":2.5}
+6 null
+9 null
+10 null
+11 { name: null }
+13 nulltrue nulltrue
+16 {"name":1}
+17 {"name":1}
+rc 0

@@ -1,0 +1,10 @@
+3 "é"true "é"true
+4 {"name":"é","zz":"e"}
+5 name
+5 zz
+6 "é"
+7 1
+10 true true 1
+14 {"name":"x","zz":"e"}
+15 {"name":"x","zz":"e"}
+rc 0

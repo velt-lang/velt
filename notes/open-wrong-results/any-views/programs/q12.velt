@@ -1,0 +1,27 @@
+interface T1 { list: number }
+type T2 = { kind: "p"; v: [string, string] } | { kind: "q"; w?: number };
+type T3 = { id: T1; tag: string; b: Record<string, [string, number, number]>; list: T2 };
+type T4 = { tag: number[] };
+interface T5 { tag: T4; name?: [number, number][] }
+interface T6 { pos: T3; b: T5 }
+const rec: Record<string, any> = {"pos": {"b": {}, "id": {"list": -3}, "zz": [1], "tag": "k1", "list": {"kind": "q", "w": 0, "extra": [1]}}, "b": {"tag": {"tag": [2.5]}}};
+const raw: any = rec;
+const c = raw as T6;
+const same: any = raw;
+raw.pos.id.list = 2;
+c.b.tag = {"tag": [2.5]};
+console.log(6, JSON.stringify(c.b.tag.tag[0]));
+console.log(7, c.b.tag.tag[0] + 1, typeof c.b.tag.tag[0]);
+console.log(8, JSON.stringify(c.b.tag));
+function use(x: T6): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(10, use(c), use(raw));
+raw.pos.list = {"kind": "q", "w": -3};
+{ const s = { ...c }; console.log(12, JSON.stringify(s), Object.keys(c).join()); }
+console.log(13, (c.pos as unknown) === raw.pos);
+c.pos.id.list = 0;
+c.b.name = [[2.5, 2], [100, 2.5]];
+c.pos.id.list = 2.5;
+c.b.tag.tag.push(-3);
+raw.b.name[1] = [2.5, 1];
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(c));

@@ -1,0 +1,16 @@
+2 "k1"
+3 2
+6 true true 1
+7 a
+7 extra
+7 c
+8 ""
+9 0
+10 {"a":["yy",""],"extra":1,"c":null} a,extra,c
+12 true
+14 2
+18 { a: [ 'k1', 'yy', 'yy' ], extra: 1, c: null }
+21 ["k1","yy","yy"]true ["k1","yy","yy"]true
+22 {"a":["k1","yy","yy"],"extra":1,"c":2.5}
+23 {"a":["k1","yy","yy"],"extra":1,"c":2.5}
+rc 0

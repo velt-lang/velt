@@ -1,0 +1,12 @@
+interface T1 { tag: string }
+const rec: Record<string, any> = {"tag": "k1"};
+const raw: any = rec;
+const c = raw as T1;
+raw.tag = "";
+console.log(4, c);
+c.tag = "yy";
+console.log(6, JSON.stringify(raw));
+c.tag = "k1";
+raw.tag = "";
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(c));

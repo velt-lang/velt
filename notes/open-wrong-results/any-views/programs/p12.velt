@@ -1,0 +1,22 @@
+type T1 = { tag?: Record<string, boolean>; b: number | null };
+type T2 = { a: boolean; tag: number; pos: string; list: string };
+type T3 = { a?: Record<string, number>; name: T2 };
+interface T4 { id?: T1; name: number; a: number; pos: T3 }
+type T5 = { id: string };
+type T6 = { name: string; id: string; pos: string };
+type T7 = { tag: T6; name?: boolean; list?: string | null; a: number | string };
+type T8 = { b?: T7; tag: boolean };
+type T9 = { c: T4; id: T5; a?: T8 };
+const raw: unknown = JSON.parse("{\"a\": {\"tag\": true, \"b\": {\"a\": \"n\", \"tag\": {\"pos\": \"é\", \"id\": \"\", \"name\": \"yy\"}, \"name\": false}}, \"id\": {\"extra\": {\"q\": 1}, \"id\": \"x\"}, \"c\": {\"name\": 0, \"pos\": {\"name\": {\"tag\": 2, \"list\": \"\", \"a\": true, \"extra\": \"e\", \"pos\": \"k1\"}, \"a\": {\"m\": 2.5, \"z\": 7, \"k\": 2.5}}, \"a\": 1}}");
+const c = raw as T9;
+(raw as any).a.tag = false;
+console.log(3, (c.c as unknown) === (raw as any).c);
+c.a!.b!.tag.name = "é";
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.c.pos.name.tag = 2;
+c.c.pos.name.a = true;
+c.c.pos.name = {"list": "yy", "pos": "é", "a": true, "tag": 1};
+delete c.a;
+console.log(10, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

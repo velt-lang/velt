@@ -1,0 +1,26 @@
+2 {"id":{"pos":true,"zz":[1],"c":{"kind":"q","w":"é"},"list":{"b":{"name":0},"a":7},"name":false},"list":true,"c":"k1"} id,list,c
+3 true
+6 {
+  id: {
+    list: { b: [Object], id: [Object], a: 100 },
+    pos: false,
+    c: { kind: 'p', v: 'n' },
+    name: true
+  },
+  list: true,
+  c: 'k1'
+}
+13 {
+  id: {
+    pos: false,
+    name: true,
+    c: { kind: 'p', v: 'n' },
+    list: { b: [Object], a: 100, id: [Object] }
+  },
+  list: true,
+  c: 'k1'
+}
+15 true true 1
+18 {"id":{"pos":false,"name":true,"c":{"kind":"p","v":"n"},"list":{"b":{"name":7},"a":100}},"list":true,"c":"x"}
+19 {"id":{"pos":false,"name":true,"c":{"kind":"p","v":"n"},"list":{"b":{"name":7},"a":100}},"list":true,"c":"x"}
+rc 0

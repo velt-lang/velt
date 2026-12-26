@@ -1,0 +1,9 @@
+3 zz
+8 {"zz":"e","list":true} zz,list
+12 { zz: 'e', list: true }
+18 { zz: 'e', list: true }
+19 {"zz":"e","list":true} zz,list
+21 truetrue truetrue
+23 {"zz":"e","list":true}
+24 {"zz":"e","list":true}
+rc 0

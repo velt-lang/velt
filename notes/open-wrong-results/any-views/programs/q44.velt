@@ -1,0 +1,22 @@
+type T1 = { pos?: number; tag?: string; c: string };
+type T2 = { id: string; b?: number; c?: string };
+type T3 = { pos: number };
+interface T4 { a?: string }
+type T5 = { list: T2; a: T3; tag: T4; id?: [boolean, boolean] };
+type T6 = { list: [string, string] | null | null; pos?: [T1 | null, [string, string[]], T5]; tag: number };
+const raw: any = JSON.parse("{\"tag\": 0, \"list\": null}");
+const c = raw as T6;
+{ const s = { ...c }; console.log(2, JSON.stringify(s), Object.keys(c).join()); }
+c.list = null;
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.pos = [{"c": ""}, ["yy", ["k1", "é", "k1"]], {"list": {"id": "k1", "b": 7, "c": "k1"}, "tag": {}, "a": {"pos": -3}}];
+c.pos![2].a.pos = 100;
+c.pos![1][1][1] = "x";
+c.pos![2].list.id = "";
+console.log(9, JSON.stringify(c.pos![0]!.c));
+console.log(10, c.pos![0]!.c.length);
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.pos![1][1][2] = "x";
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

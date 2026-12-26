@@ -1,0 +1,27 @@
+interface T1 { name: string }
+const raw: unknown = {"name": "é", "extra": 1};
+const c = raw as T1;
+c.name = "";
+console.log(3, JSON.stringify(c.name));
+console.log(4, c.name.length);
+c.name = "k1";
+c.name = "é";
+c.name = "é";
+console.log(8, c);
+{ const s = { ...c }; console.log(9, JSON.stringify(s), Object.keys(c).join()); }
+for (const k in c) console.log(10, k);
+function use(x: T1): string { return JSON.stringify(x.name) + (x === raw); }
+console.log(12, use(c), use((raw as any)));
+console.log(13, JSON.stringify(c.name));
+console.log(14, c.name.length);
+console.log(15, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.name = "k1";
+(raw as any).name = "x";
+(raw as any).name = "x";
+c.name = "yy";
+console.log(20, JSON.stringify(c.name));
+console.log(21, c.name.length);
+(raw as any).name = "k1";
+console.log(23, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

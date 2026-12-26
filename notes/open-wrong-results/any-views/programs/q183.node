@@ -1,0 +1,15 @@
+3 null
+4 null
+5 null
+6 null
+7 { list: null, extra: 1 }
+8 null
+9 {"list":null,"extra":1} list,extra
+10 null
+11 null
+12 null
+13 list
+13 extra
+14 {"list":null,"extra":1}
+15 {"list":null,"extra":1}
+rc 0

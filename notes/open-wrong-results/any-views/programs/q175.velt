@@ -1,0 +1,22 @@
+type T2 = { kind: "p"; v: string } | { kind: "q"; w?: boolean };
+type T3 = { b: T2; tag?: string; a?: boolean };
+type T1 = { kind: "p"; v: string } | { kind: "q"; w: T3 };
+interface T4 { name: string; id: T1; a?: ((number | string)[])[] }
+const raw: any = JSON.parse("{\"name\": \"x\", \"id\": {\"kind\": \"p\", \"v\": \"yy\"}, \"extra\": \"e\", \"a\": [[\"n\", 4, \"n\"]]}");
+const c = raw as T4;
+const same: any = raw;
+c.a![0].push(4);
+console.log(4, JSON.stringify(c.a ?? "none"));
+function use(x: T4): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(6, use(c), use(raw));
+for (const k in c) console.log(7, k);
+delete raw.a;
+c.name = "k1";
+console.log(10, JSON.stringify(c.id));
+raw.name = "yy";
+c.a = [["n"]];
+console.log(13, JSON.stringify(raw));
+c.id = {"kind": "p", "v": "é"};
+{ const s = { ...c }; console.log(15, JSON.stringify(s), Object.keys(c).join()); }
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

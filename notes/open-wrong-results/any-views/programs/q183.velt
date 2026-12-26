@@ -1,0 +1,17 @@
+type T1 = { list: string[] };
+const rec: Record<string, any> = {"list": null, "extra": 1};
+const raw: unknown = rec;
+const c = raw as T1;
+console.log(3, JSON.stringify(c.list));
+console.log(4, JSON.stringify(c.list));
+console.log(5, JSON.stringify(c.list));
+console.log(6, JSON.stringify(c.list));
+console.log(7, c);
+console.log(8, JSON.stringify(c.list));
+{ const s = { ...c }; console.log(9, JSON.stringify(s), Object.keys(c).join()); }
+console.log(10, JSON.stringify(c.list));
+console.log(11, JSON.stringify(c.list));
+console.log(12, JSON.stringify(c.list));
+for (const k in c) console.log(13, k);
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

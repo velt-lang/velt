@@ -1,0 +1,25 @@
+type T1 = { a: string[]; c?: number | null };
+const raw: any = JSON.parse("{\"a\": [\"yy\", \"k1\"], \"extra\": 1, \"c\": null}");
+const c = raw as T1;
+console.log(2, JSON.stringify(c.a[1]));
+console.log(3, c.a[1].length);
+c.a[1] = "";
+raw.a[0] = "yy";
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+for (const k in c) console.log(7, k);
+console.log(8, JSON.stringify(c.a[1]));
+console.log(9, c.a[1].length);
+{ const s = { ...c }; console.log(10, JSON.stringify(s), Object.keys(c).join()); }
+c.c = 2;
+console.log(12, (c.a as unknown) === raw.a);
+raw.a.push("yy");
+console.log(14, JSON.stringify(c.c ?? "none"));
+c.a = ["k1"];
+c.c = null;
+c.a = ["k1", "yy", "yy"];
+console.log(18, c);
+c.c = 2.5;
+function use(x: T1): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(21, use(c), use(raw));
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

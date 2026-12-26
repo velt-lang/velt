@@ -1,0 +1,17 @@
+3 true true 1
+4 {"z":true}
+5 {"z":true}
+6 {"z":true}
+7 {"z":true}
+8 true
+9 2 boolean
+10 {"z":true}
+11 {"z":true}
+12 {"z":true}
+13 true
+14 2 boolean
+16 {"z":true}true {"z":true}true
+17 {"z":true}
+18 {"list":{"z":true}}
+19 {"list":{"z":true}}
+rc 0

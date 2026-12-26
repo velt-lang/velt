@@ -1,0 +1,8 @@
+5 true true 1
+9 {"kind":"p","v":true}
+13 "none"
+14 true true 1
+20 true
+22 {"tag":{"tag":[{"kind":"p","v":true},{"kind":"p","v":true},{"kind":"q","extra":1,"w":true},{"kind":"q"},{"kind":"p","v":true}],"id":2,"extra":[1],"c":[{"m":true},{"k":false},{"k":false,"z":true,"m":true}]}}
+23 {"tag":{"tag":[{"kind":"p","v":true},{"kind":"p","v":true},{"kind":"q","extra":1,"w":true},{"kind":"q"},{"kind":"p","v":true}],"id":2,"extra":[1],"c":[{"m":true},{"k":false},{"k":false,"z":true,"m":true}]}}
+rc 0

@@ -1,0 +1,12 @@
+5 true true 1
+6 {"c":-3,"id":1,"name":"yy"} c,id,name
+7 { c: -3, id: 1, name: 'yy' }
+8 "yy"
+9 2
+11 true true 1
+14 "yy"
+15 2
+19 "yy"true "yy"true
+21 {"c":2,"name":"yy"}
+22 {"c":2,"name":"yy"}
+rc 0

@@ -1,0 +1,28 @@
+10 {
+  name: 100,
+  a: 'n',
+  list: { c: true, name: { c: 7, b: 7, pos: [Object] } },
+  b: {
+    tag: -3,
+    c: { kind: 'p', v: [Object] },
+    b: { id: 100, name: [Object], pos: 0 }
+  }
+}
+11 {"name":100,"a":"n","list":{"c":true,"name":{"c":7,"b":7,"pos":{"z":"k1","m":"yy"}}},"b":{"tag":-3,"c":{"kind":"p","v":{"list":"é","id":1,"c":"k1"}},"b":{"id":100,"name":{"name":0,"b":2.5,"pos":7,"id":-3},"pos":0}}} name,a,list,b
+12 true true 1
+14 {"name":100,"a":4,"list":{"c":true,"name":{"c":7,"b":7,"pos":{"z":"k1","m":"yy"}}},"b":{"tag":-3,"c":{"kind":"p","v":{"list":"é","id":1,"c":"k1"}},"b":{"id":100,"name":{"name":0,"b":2.5,"pos":7,"id":-3},"pos":0}}} name,a,list,b
+15 4
+16 {
+  name: 100,
+  a: 4,
+  list: { c: true, name: { c: 7, b: 7, pos: [Object] } },
+  b: {
+    tag: -3,
+    c: { kind: 'p', v: [Object] },
+    b: { id: 100, name: [Object], pos: 0 }
+  }
+}
+17 true
+18 {"name":100,"a":4,"list":{"c":true,"name":{"c":7,"b":7,"pos":{"z":"k1","m":"yy"}}},"b":{"tag":-3,"c":{"kind":"p","v":{"list":"é","id":1,"c":"k1"}},"b":{"id":100,"name":{"name":0,"b":2.5,"pos":7,"id":-3},"pos":0}}}
+19 {"name":100,"a":4,"list":{"c":true,"name":{"c":7,"b":7,"pos":{"z":"k1","m":"yy"}}},"b":{"tag":-3,"c":{"kind":"p","v":{"list":"é","id":1,"c":"k1"}},"b":{"id":100,"name":{"name":0,"b":2.5,"pos":7,"id":-3},"pos":0}}}
+rc 0

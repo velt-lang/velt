@@ -1,0 +1,30 @@
+interface T2 { name: number; c: string; list: number; tag: number }
+type T1 = { kind: "p"; v: T2[] } | { kind: "q"; w: boolean[][] };
+interface T3 { name: T1 }
+const rec: Record<string, any> = {"extra": {"q": 1}, "name": {"kind": "p", "v": [{"c": "é", "name": 1, "tag": 7, "extra": [1], "list": 1}, {"name": 7, "list": 2.5, "c": "yy", "tag": -3}]}};
+const raw: any = rec;
+const c = raw as T3;
+raw.name = {"kind": "q", "w": []};
+console.log(4, JSON.stringify(c.name));
+for (const k in c) console.log(5, k);
+{ const s = { ...c }; console.log(6, JSON.stringify(s), Object.keys(c).join()); }
+console.log(7, JSON.stringify(c.name));
+raw.name = {"kind": "p", "v": [{"tag": -3, "list": 7, "name": 7, "c": ""}]};
+c.name = {"kind": "p", "v": []};
+c.name = {"kind": "q", "w": [[true, true], []]};
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(12, JSON.stringify(c.name));
+function use(x: T3): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(14, use(c), use(raw));
+for (const k in c) console.log(15, k);
+c.name = {"kind": "p", "v": [{"list": 100, "c": "yy", "name": 100, "tag": 2}, {"tag": 1, "c": "é", "name": 2, "list": -3}, {"name": -3, "list": 2.5, "c": "é", "tag": 100}]};
+console.log(17, (c.name as unknown) === raw.name);
+c.name = {"kind": "p", "v": [{"name": 0, "list": 0, "tag": 2.5, "c": "k1"}, {"c": "é", "tag": 7, "list": 2, "name": 0}, {"list": 100, "name": 2, "c": "é", "tag": -3}]};
+console.log(19, c);
+console.log(20, JSON.stringify(c.name));
+raw.name = {"kind": "p", "v": [{"list": -3, "name": 2, "c": "é", "tag": 1}, {"c": "yy", "tag": 100, "name": 0, "list": 7}, {"list": 2.5, "tag": 2, "name": 2, "c": "k1"}]};
+{ const s = { ...c }; console.log(22, JSON.stringify(s), Object.keys(c).join()); }
+c.name = {"kind": "p", "v": [{"c": "k1", "name": 1, "list": 1, "tag": 100}, {"tag": 2, "name": 2, "c": "x", "list": 2}]};
+c.name = {"kind": "p", "v": []};
+console.log(25, JSON.stringify(raw));
+console.log(26, JSON.stringify(c));

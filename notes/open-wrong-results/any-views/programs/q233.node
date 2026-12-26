@@ -1,0 +1,11 @@
+5 100
+6 101 number
+8 100true 100true
+9 c
+9 list
+9 tag
+10 100
+11 101 number
+12 {"c":100,"list":true,"tag":0}
+13 {"c":100,"list":true,"tag":0}
+rc 0

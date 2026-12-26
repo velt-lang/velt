@@ -1,0 +1,15 @@
+type T1 = { tag: boolean; pos: string };
+const raw: unknown = JSON.parse("{\"pos\": true, \"tag\": false}");
+const c = raw as T1;
+function use(x: T1): string { return JSON.stringify(x.tag ?? 0) + (x === raw); }
+console.log(3, use(c), use((raw as any)));
+for (const k in c) console.log(4, k);
+console.log(5, JSON.stringify(c.pos));
+console.log(6, c.pos.length);
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(8, JSON.stringify(c.tag));
+console.log(9, JSON.stringify(c.pos));
+console.log(10, c.pos.length);
+console.log(11, JSON.stringify(c.tag));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

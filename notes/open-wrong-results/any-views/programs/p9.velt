@@ -1,0 +1,27 @@
+type T1 = { name: string; b: string[]; pos: number | null };
+const raw: unknown = JSON.parse("{\"pos\": null, \"zz\": {\"q\": 1}, \"b\": [\"x\"], \"name\": \"é\"}");
+const c = raw as T1;
+c.b[0] = "yy";
+{ const s = { ...c }; console.log(3, JSON.stringify(s), Object.keys(c).join()); }
+c.name = "é";
+c.pos = 1;
+c.pos = 100;
+c.name = "";
+console.log(8, JSON.stringify(c.b));
+console.log(9, c);
+c.name = "";
+c.name = "k1";
+c.pos = 1;
+(raw as any).name = "k1";
+c.name = "";
+(raw as any).b = ["k1", ""];
+c.b[1] = "x";
+c.pos = null;
+(raw as any).pos = 100;
+console.log(19, JSON.stringify(c.b[0]));
+console.log(20, c.b[0].length);
+c.pos = null;
+c.b = [];
+(raw as any).pos = null;
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

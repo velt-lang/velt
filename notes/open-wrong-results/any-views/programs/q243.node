@@ -1,0 +1,14 @@
+3 { id: '', a: null, extra: { q: 1 } }
+4 true true 1
+6 0
+10 {"kind":"p","v":null}true {"kind":"p","v":null}true
+11 {"id":"","a":{"kind":"p","v":null},"extra":{"q":1},"name":0} id,a,extra,name
+13 {"kind":"p","v":null}
+15 true true 1
+16 id
+16 a
+16 extra
+16 name
+18 {"id":"x","a":{"kind":"p","v":null},"extra":{"q":1},"name":0}
+19 {"id":"x","a":{"kind":"p","v":null},"extra":{"q":1},"name":0}
+rc 0

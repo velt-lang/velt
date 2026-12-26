@@ -1,0 +1,12 @@
+4 [["n",4,"n",4]]
+6 "x"true "x"true
+7 name
+7 id
+7 extra
+7 a
+10 {"kind":"p","v":"yy"}
+13 {"name":"yy","id":{"kind":"p","v":"yy"},"extra":"e","a":[["n"]]}
+15 {"name":"yy","id":{"kind":"p","v":"é"},"extra":"e","a":[["n"]]} name,id,extra,a
+16 {"name":"yy","id":{"kind":"p","v":"é"},"extra":"e","a":[["n"]]}
+17 {"name":"yy","id":{"kind":"p","v":"é"},"extra":"e","a":[["n"]]}
+rc 0

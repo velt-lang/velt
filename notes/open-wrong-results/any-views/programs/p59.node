@@ -1,0 +1,10 @@
+4 true true 1
+6 {"c":2,"b":{"k":{"zz":{"q":1},"tag":4,"list":false},"z":{"list":true}},"a":2} c,b,a
+8 {
+  c: 2,
+  b: { k: { zz: [Object], tag: 4, list: false }, z: { list: true } },
+  a: 2
+}
+12 {"c":2,"b":{"k":{"zz":{"q":1},"tag":4,"list":false},"z":{"list":false,"tag":4}},"a":2,"list":"é"}
+13 {"c":2,"b":{"k":{"zz":{"q":1},"tag":4,"list":false},"z":{"list":false,"tag":4}},"a":2,"list":"é"}
+rc 0

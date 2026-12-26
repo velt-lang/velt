@@ -1,0 +1,12 @@
+6 true true 1
+8 true
+9 {"zz":1,"id":{"id":{"tag":true,"zz":{"q":1},"list":false},"pos":[1,true],"tag":1}}
+12 false
+14 {"zz":1,"id":{"id":{"tag":true,"zz":{"q":1},"list":false},"pos":[1,true],"tag":1,"c":[2]}}
+15 {"zz":1,"id":{"id":{"tag":true,"zz":{"q":1},"list":false},"pos":[1,true],"tag":1,"c":[2]}} zz,id
+16 true true 1
+18 {"zz":1,"id":{"id":{"tag":true,"zz":{"q":1},"list":false},"pos":[1,true],"tag":1,"c":[2]}} zz,id
+21 { zz: 1, id: { pos: [ 2.5, false ], tag: 1, c: [ 2 ] } }
+23 {"zz":1,"id":{"pos":[2.5,true],"tag":1,"c":[2]}}
+24 {"zz":1,"id":{"pos":[2.5,true],"tag":1,"c":[2]}}
+rc 0

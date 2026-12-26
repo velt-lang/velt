@@ -1,0 +1,35 @@
+interface T1 { c?: string; name: string; a: string; id: number }
+interface T2 { pos: number; list: string }
+interface T3 { pos?: [Record<string, string>, T1, T2]; list: string; b: number | string; name: string }
+type T4 = { kind: "p"; v: boolean } | { kind: "q"; w?: string };
+interface T5 { b: number; pos?: boolean }
+interface T6 { id: T4; a: T5; c?: [number, boolean] }
+type T7 = { id: boolean | null; tag: boolean[] | null; c?: string; a: T6 };
+type T8 = { kind: "p"; v: number } | { kind: "q"; w?: number };
+type T9 = { b: number; id: number; a: number; name: number };
+interface T10 { list: string[]; id?: T8; b?: T9 }
+interface T11 { tag: T10 }
+type T12 = { name: T3; b: T7; pos: T11; c: boolean[][] | null };
+const rec: Record<string, any> = {"extra": [1], "pos": {"tag": {"zz": "e", "list": ["é"], "id": {"kind": "q", "w": 2.5}}, "zz": 1}, "c": [], "b": {"a": {"id": {"kind": "q"}, "extra": {"q": 1}, "a": {"b": 0}}, "id": null, "tag": null}, "name": {"b": 4, "name": "é", "pos": [{"k": "é", "z": "k1", "m": "x"}, {"a": "k1", "name": "k1", "id": 7, "c": "yy"}, {"list": "é", "pos": 2}], "list": "k1"}};
+const raw: unknown = rec;
+const c = raw as T12;
+(raw as any).name.pos[1].c = "é";
+function use(x: T12): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(5, use(c), use((raw as any)));
+c.b.a.c = [-3, false];
+delete (raw as any).b.a.c;
+c.b.a.c = [2, false];
+for (const k in c) console.log(9, k);
+console.log(10, JSON.stringify(c.b.a.id));
+(raw as any).name.pos[2] = {"list": "x", "pos": 7};
+(raw as any).c = null;
+console.log(13, c);
+c.pos = {"tag": {"list": [""]}};
+delete c.b.a.c;
+console.log(16, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.name.name = "é";
+(raw as any).pos = {"tag": {"list": ["x"], "b": {"b": 100, "a": 2, "id": 0, "name": 1}, "id": {"kind": "p", "v": -3}}};
+console.log(19, c);
+c.c = [[true], []];
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

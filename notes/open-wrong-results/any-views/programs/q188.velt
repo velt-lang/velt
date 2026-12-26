@@ -1,0 +1,21 @@
+interface T1 { list: string }
+const raw: any = JSON.parse("{\"list\": null}");
+const c = raw as T1;
+function use(x: T1): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(3, use(c), use(raw));
+console.log(4, JSON.stringify(c.list));
+console.log(5, c.list.length);
+console.log(6, JSON.stringify(c.list));
+console.log(7, c.list.length);
+console.log(8, JSON.stringify(c.list));
+console.log(9, c.list.length);
+console.log(10, JSON.stringify(c.list));
+console.log(11, c.list.length);
+console.log(12, JSON.stringify(c.list));
+console.log(13, c.list.length);
+console.log(14, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+for (const k in c) console.log(15, k);
+console.log(16, JSON.stringify(c.list));
+console.log(17, c.list.length);
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

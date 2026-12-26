@@ -1,0 +1,35 @@
+3 [{"b":{"list":false,"pos":{}},"c":{"list":"x","a":"x"},"a":{"c":{"k":100},"a":{"zz":1,"pos":7,"name":"k1"},"name":{"extra":[1],"name":"k1","a":2.5,"c":true}}},{"c":{"zz":[1],"a":"x","list":"é"},"zz":1,"a":{"a":{"name":"yy","pos":100,"zz":1},"c":{},"name":{"c":true,"a":0,"name":"yy"}},"b":{"list":false,"c":[false,2],"zz":"e","pos":{"m":"x","k":"yy"}}}]
+4 {"name":"yy","pos":100,"zz":1}
+5 [
+  {
+    b: { list: false, pos: {} },
+    c: { list: 'x', a: 'x' },
+    a: { c: [Object], a: [Object], name: [Object] }
+  },
+  {
+    c: { zz: [Array], a: 'x', list: 'é' },
+    zz: 1,
+    a: { a: [Object], c: {}, name: [Object] },
+    b: { list: false, c: [Array], zz: 'e', pos: [Object] }
+  }
+]
+7 true true 1
+8 true true 1
+11 [{"c":{"list":"yy","a":"yy"},"b":{"pos":{},"list":false},"a":{"a":{"pos":7,"name":"é"},"name":{"name":"k1","c":true,"a":1},"c":{"z":2,"m":0}}},{"c":{"zz":[1],"a":"x","list":"é"},"zz":1,"a":{"a":{"name":"yy","pos":100,"zz":1},"c":{},"name":{"c":true,"a":0,"name":"yy"}},"b":{"list":false,"zz":"e","pos":{"m":"x","k":"yy"}}}]
+15 true
+16 [
+  {
+    c: { list: 'yy', a: 'yy' },
+    b: { pos: {}, list: false },
+    a: { a: [Object], name: [Object], c: [Object] }
+  },
+  {
+    c: { zz: [Array], a: 'x', list: 'é' },
+    zz: 1,
+    a: { a: [Object], c: [Object], name: [Object] },
+    b: { list: false, zz: 'e', pos: [Object] }
+  }
+]
+17 [{"c":{"list":"yy","a":"yy"},"b":{"pos":{},"list":false},"a":{"a":{"pos":7,"name":"é"},"name":{"name":"k1","c":true,"a":1},"c":{"z":2,"m":0}}},{"c":{"zz":[1],"a":"x","list":"é"},"zz":1,"a":{"a":{"pos":-3,"name":"yy"},"c":{"z":2.5,"m":2},"name":{"name":"x","a":0,"c":false}},"b":{"list":false,"zz":"e","pos":{"m":"x","k":"yy"}}}]
+18 [{"c":{"list":"yy","a":"yy"},"b":{"pos":{},"list":false},"a":{"a":{"pos":7,"name":"é"},"name":{"name":"k1","c":true,"a":1},"c":{"z":2,"m":0}}},{"c":{"zz":[1],"a":"x","list":"é"},"zz":1,"a":{"a":{"pos":-3,"name":"yy"},"c":{"z":2.5,"m":2},"name":{"name":"x","a":0,"c":false}},"b":{"list":false,"zz":"e","pos":{"m":"x","k":"yy"}}}]
+rc 0

@@ -1,0 +1,11 @@
+3 true true 1
+5 { b: {}, a: false, pos: { k: {}, m: { z: 0, m: 2.5 } } }
+7 0true 0true
+8 {"k":{},"m":{"z":0,"m":2.5}}
+9 true true 1
+11 {}
+12 true true 1
+16 true
+18 {"b":{},"a":true,"pos":{"k":{},"m":{}}}
+19 {"b":{},"a":true,"pos":{"k":{},"m":{}}}
+rc 0

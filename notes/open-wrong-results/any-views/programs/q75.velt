@@ -1,0 +1,19 @@
+type T1 = { a: number[][]; pos?: string };
+const rec: Record<string, any> = {"zz": [1], "a": [[1, -3], []]};
+const raw: unknown = rec;
+const c = raw as T1;
+console.log(3, c);
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+console.log(5, JSON.stringify(c.a[0]));
+(raw as any).a[0][1] = 1;
+c.a[0] = [];
+console.log(8, (c.a[0] as unknown) === (raw as any).a[0]);
+(raw as any).a[1] = [];
+c.a = [[2, 2, 2.5], [0, 7], [2.5, 100]];
+function use(x: T1): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(12, use(c), use((raw as any)));
+c.a[0][0] = -3;
+c.a[0] = [7, 2.5, 2.5];
+for (const k in c) console.log(15, k);
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

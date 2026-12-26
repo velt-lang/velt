@@ -1,0 +1,30 @@
+interface T1 { list: number; id: string }
+type T2 = { c: boolean; pos: number; b: string; id: string };
+interface T3 { tag: number[]; a: [string, number, string]; pos: T2 }
+type T4 = { name?: T1; id: T3 };
+type T5 = { kind: "p"; v: string } | { kind: "q"; w?: boolean };
+interface T6 { a?: T5 }
+type T7 = { kind: "p"; v: boolean } | { kind: "q"; w: string };
+type T8 = { kind: "p"; v: number[] } | { kind: "q"; w?: string | null };
+interface T9 { a: T6; pos?: T7[]; c: T8 }
+interface T10 { name: number; list: boolean }
+interface T11 { id: T4; c: T9; pos: [number | null, T10[]]; b: boolean }
+const raw: any = JSON.parse("{\"id\": {\"name\": {\"extra\": {\"q\": 1}, \"list\": 0, \"id\": \"x\"}, \"id\": \"bad\"}, \"c\": {\"c\": {\"kind\": \"p\", \"extra\": [1], \"v\": [2, 2]}, \"pos\": [{\"kind\": \"q\", \"w\": \"x\"}, {\"kind\": \"q\", \"extra\": \"e\", \"w\": \"\"}], \"a\": {\"a\": {\"kind\": \"p\", \"v\": \"x\"}}}, \"b\": false, \"zz\": [1], \"pos\": [null, [{\"name\": 7, \"list\": false}, {\"name\": 100, \"list\": false}, {\"name\": 1, \"list\": true}]]}");
+const c = raw as T11;
+const same: any = raw;
+console.log(3, (c.c as unknown) === raw.c);
+console.log(4, JSON.stringify(c.pos));
+console.log(5, JSON.stringify(raw));
+{ const s = { ...c }; console.log(6, JSON.stringify(s), Object.keys(c).join()); }
+console.log(7, c);
+console.log(8, JSON.stringify(c.id.id));
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(c.pos[1][1].list));
+console.log(11, JSON.stringify(c.c.a));
+console.log(12, JSON.stringify(c.id.name!.list));
+console.log(13, c.id.name!.list + 1, typeof c.id.name!.list);
+console.log(14, JSON.stringify(c.pos[1][1]));
+function use(x: T11): string { return JSON.stringify(x.id ?? 0) + (x === raw); }
+console.log(16, use(c), use(raw));
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

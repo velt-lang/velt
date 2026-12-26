@@ -1,0 +1,27 @@
+3 zz
+3 tag
+3 list
+3 c
+3 name
+4 {"zz":1,"tag":{"zz":[1],"tag":{"pos":{"a":2,"list":true}},"list":"yy"},"list":{"z":"n","k":4,"m":4},"c":{"extra":{"q":1},"tag":"yy","b":[1,7]},"name":"x"}
+5 "yy"
+6 2
+8 zz
+8 tag
+8 list
+8 c
+8 name
+10 true
+13 {"zz":1,"tag":{"zz":[1],"tag":{"pos":{"a":2,"list":true}},"list":"yy"},"c":{"extra":{"q":1},"tag":"yy","b":[7,7,-3]},"name":"x"}
+14 "none"
+18 {"zz":1,"c":{"extra":{"q":1},"tag":"yy","b":[7,7,-3]},"name":"é"} zz,c,name
+19 {
+  zz: 1,
+  c: { extra: { q: 1 }, tag: 'yy', b: [ 7, 7, -3 ] },
+  name: 'é'
+}
+20 true true 1
+23 true true 1
+24 {"zz":1,"c":{"extra":{"q":1},"tag":"yy","b":[7,7,-3,-3]},"name":"é"}
+25 {"zz":1,"c":{"extra":{"q":1},"tag":"yy","b":[7,7,-3,-3]},"name":"é"}
+rc 0

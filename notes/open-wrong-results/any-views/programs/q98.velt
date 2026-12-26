@@ -1,0 +1,22 @@
+type T1 = { pos?: number };
+type T2 = { name: string; tag?: T1; id?: [number, number, number]; list: string[] };
+type T3 = { pos: string; b: boolean; a: Record<string, T2> };
+const raw: any = JSON.parse("{\"b\": false, \"a\": {\"z\": {\"zz\": {\"q\": 1}, \"name\": \"x\", \"list\": [\"yy\", \"k1\", \"k1\"]}, \"k\": {\"name\": \"\", \"list\": [\"\"]}}, \"pos\": \"x\"}");
+const c = raw as T3;
+c.a["z"] = {"list": ["k1"], "tag": {"pos": 7}, "name": "k1"};
+console.log(3, JSON.stringify(c.a["z"].list[0]));
+console.log(4, c.a["z"].list[0].length);
+raw.a["z"].tag = {"pos": 7};
+raw.a["k"].tag = {"pos": 7};
+function use(x: T3): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(8, use(c), use(raw));
+c.a["z"].list.push("x");
+c.a = {"m": {"list": ["é", "é", "k1"], "name": "x"}};
+c.a["m"].list.push("k1");
+console.log(12, JSON.stringify(c.a["m"].list));
+for (const k in c) console.log(13, k);
+raw.a["m"].list.push("k1");
+c.a["m"].id = [100, 2, 0];
+c.a["m"].list[1] = "yy";
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

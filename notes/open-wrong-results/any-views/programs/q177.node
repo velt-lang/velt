@@ -1,0 +1,8 @@
+6 "yy"true "yy"true
+7 true true 1
+8 { tag: 'é', a: 'yy', id: '', extra: [ 1 ], b: { a: 7 } }
+9 true
+11 { tag: 'é', a: 'yy', id: '', extra: [ 1 ], b: { a: -3 } }
+12 {"tag":"é","a":"yy","id":"","extra":[1],"b":{"a":-3}}
+13 {"tag":"é","a":"yy","id":"","extra":[1],"b":{"a":-3}}
+rc 0

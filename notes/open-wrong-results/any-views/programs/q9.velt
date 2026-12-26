@@ -1,0 +1,29 @@
+type T1 = { pos: boolean; a: boolean };
+type T2 = { tag: string; b: [string, number]; list: string };
+type T3 = { tag?: T1[]; list: T2 };
+type T4 = { name: string; c: number };
+type T5 = { name: string; pos: string; c: T4; id: Record<string, number> };
+type T6 = { list?: string };
+type T7 = { kind: "p"; v: string } | { kind: "q"; w: number };
+interface T8 { a: T6; tag: T7; c?: string[] }
+type T10 = { b: number };
+type T9 = { kind: "p"; v: [string, number] } | { kind: "q"; w: T10 };
+interface T11 { name: T5; b: T8; id: T9 }
+type T12 = { b: [number, string]; tag: number[]; name: T3; id?: T11 };
+const rec: Record<string, any> = {"b": [2, ""], "name": {"extra": {"q": 1}, "list": {"b": ["x", 2.5], "list": "k1", "tag": "yy"}}, "tag": []};
+const raw: unknown = rec;
+const c = raw as T12;
+const same: any = raw;
+(raw as any).tag.push(0);
+c.tag.push(0);
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.name.list = {"tag": "", "b": ["x", -3], "list": "yy"};
+console.log(8, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).name.list.list = "é";
+{ const s = { ...c }; console.log(10, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).b[0] = 7;
+console.log(12, JSON.stringify(c.b[1]));
+console.log(13, c.b[1].length);
+c.name.list.b[1] = 1;
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c));

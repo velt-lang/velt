@@ -1,0 +1,37 @@
+3 {
+  tag: { pos: [ 1, 0, 2.5 ] },
+  list: { pos: 2.5, c: { kind: 'q', extra: 'e', w: true } },
+  zz: [ 1 ],
+  b: 'yy'
+}
+4 {"pos":[1,0,2.5]}
+6 {"tag":{"pos":[1,0,2.5]},"list":{"pos":2.5,"c":{"kind":"q","extra":"e","w":true}},"zz":[1],"b":"yy"} tag,list,zz,b
+8 tag
+8 list
+8 zz
+8 b
+11 "yy"true "yy"true
+12 true true 1
+13 tag
+13 list
+13 zz
+13 b
+14 {"pos":[2,0,2.5]}
+16 {"pos":2,"c":{"kind":"q","w":true}}
+19 {
+  tag: { pos: [ 2, 0, 2.5 ] },
+  list: { pos: 0, c: { kind: 'q', w: false } },
+  zz: [ 1 ],
+  b: 'yy'
+}
+21 tag
+21 list
+21 zz
+21 b
+22 tag
+22 list
+22 zz
+22 b
+24 {"tag":{"pos":[2.5,1]},"list":{"pos":0,"c":{"kind":"q","w":false}},"zz":[1],"b":"é"}
+25 {"tag":{"pos":[2.5,1]},"list":{"pos":0,"c":{"kind":"q","w":false}},"zz":[1],"b":"é"}
+rc 0

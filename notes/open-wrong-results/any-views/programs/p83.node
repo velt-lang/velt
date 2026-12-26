@@ -1,0 +1,24 @@
+3 {"c":null,"a":-3}
+4 100
+5 101 number
+7 NaN NaN
+8 {"tag":{"kind":"q","w":7},"id":{"c":null,"a":-3}}
+9 {"c":null,"a":-3}
+10 undefined
+11 null
+12 1 object
+13 {"pos":{"tag":{"kind":"q","w":7},"id":{"c":null,"a":-3}},"list":[{"z":2,"k":100,"m":7},null]}
+14 "n"
+15 undefined
+16 true
+17 {"a":"n","id":{"pos":{"tag":{"kind":"q","w":7},"id":{"c":null,"a":-3}},"list":[{"z":2,"k":100,"m":7},null]}}
+18 true
+19 {
+  a: 'n',
+  id: { pos: { tag: [Object], id: [Object] }, list: [ [Object], null ] }
+}
+20 100
+21 101 number
+22 {"a":"n","id":{"pos":{"tag":{"kind":"q","w":7},"id":{"c":null,"a":-3}},"list":[{"z":2,"k":100,"m":7},null]}}
+23 {"a":"n","id":{"pos":{"tag":{"kind":"q","w":7},"id":{"c":null,"a":-3}},"list":[{"z":2,"k":100,"m":7},null]}}
+rc 0

@@ -1,0 +1,30 @@
+2 {"name":7}
+3 {"name":7}
+4 undefined
+5 7
+6 8 number
+7 {"tag":{"name":7},"extra":[1],"id":{"u":1}}
+8 undefined
+9 7
+10 8 number
+11 undefined
+12 { tag: { name: 7 }, extra: [ 1 ], id: { u: 1 } }
+13 true true 1
+14 undefined
+15 tag
+15 extra
+15 id
+16 {"name":7}
+18 {"name":7}true {"name":7}true
+19 undefined
+20 {"u":1}
+21 tag
+21 extra
+21 id
+22 {"u":1}
+23 {"tag":{"name":7},"extra":[1],"id":{"u":1}} tag,extra,id
+24 7
+25 8 number
+26 {"tag":{"name":7},"extra":[1],"id":{"u":1}}
+27 {"tag":{"name":7},"extra":[1],"id":{"u":1}}
+rc 0

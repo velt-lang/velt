@@ -1,0 +1,26 @@
+type T1 = { list?: boolean };
+const rec: Record<string, any> = {"zz": "e"};
+const raw: unknown = rec;
+const c = raw as T1;
+for (const k in c) console.log(3, k);
+c.list = false;
+c.list = true;
+c.list = true;
+c.list = true;
+{ const s = { ...c }; console.log(8, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).list = false;
+c.list = true;
+c.list = true;
+console.log(12, c);
+delete c.list;
+c.list = false;
+(raw as any).list = false;
+(raw as any).list = true;
+(raw as any).list = true;
+console.log(18, c);
+{ const s = { ...c }; console.log(19, JSON.stringify(s), Object.keys(c).join()); }
+function use(x: T1): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(21, use(c), use((raw as any)));
+c.list = true;
+console.log(23, JSON.stringify(raw));
+console.log(24, JSON.stringify(c));

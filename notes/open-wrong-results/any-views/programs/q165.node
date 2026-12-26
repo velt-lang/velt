@@ -1,0 +1,23 @@
+4 {"name":true} name
+5 name
+6 "none"
+7 true
+8 "none"
+9 "none"
+10 true
+11 true
+12 "none"
+13 true true 1
+14 true
+15 {"name":true}
+16 true
+17 "none"
+18 true true 1
+19 true true 1
+20 {"name":true} name
+21 { name: true }
+22 true
+23 { name: true }
+24 {"name":true}
+25 {"name":true}
+rc 0

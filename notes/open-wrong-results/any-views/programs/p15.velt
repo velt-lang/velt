@@ -1,0 +1,25 @@
+interface T1 { a?: number | string }
+const raw: unknown = JSON.parse("[{\"a\": \"n\", \"extra\": {\"q\": 1}}]");
+const c = raw as T1[];
+const same: any = raw;
+c[0].a = "n";
+c[0].a = 4;
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(6, c);
+delete c[0].a;
+(raw as any)[0].a = "n";
+console.log(9, JSON.stringify(c[0]));
+console.log(10, JSON.stringify(raw));
+c[0] = {"a": 4};
+(raw as any)[0].a = 4;
+console.log(13, c);
+c[0] = {};
+c[0].a = "n";
+console.log(16, JSON.stringify(raw));
+c[0].a = 4;
+c[0].a = 4;
+console.log(19, c);
+(raw as any)[0].a = "n";
+console.log(21, c);
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

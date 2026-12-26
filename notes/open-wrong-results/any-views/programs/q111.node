@@ -1,0 +1,10 @@
+4 list
+4 id
+5 { list: 'k1', id: { tag: [ -3, -3, 100 ], c: 100, zz: 'e' } }
+9 {"tag":null,"c":100,"zz":"e"}
+10 true true 1
+11 "k1"
+12 2
+14 {"list":"yy","id":{"tag":null,"c":100,"zz":"e"}}
+15 {"list":"yy","id":{"tag":null,"c":100,"zz":"e"}}
+rc 0

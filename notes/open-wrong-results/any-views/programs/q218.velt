@@ -1,0 +1,22 @@
+interface T1 { list: string; id: string }
+type T2 = { a: number[]; list?: T1 };
+type T3 = { id?: T2 };
+type T4 = { a: T3 };
+const raw: unknown = JSON.parse("{\"a\": {\"id\": {\"list\": {\"id\": \"k1\", \"list\": \"k1\"}, \"a\": []}}}");
+const c = raw as T4;
+console.log(2, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).a.id.a.push(1);
+(raw as any).a.id.list.id = "k1";
+c.a = {"id": {"list": {"id": "yy", "list": "k1"}, "a": [2]}};
+console.log(6, (c.a.id!.a as unknown) === (raw as any).a.id.a);
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+{ const s = { ...c }; console.log(8, JSON.stringify(s), Object.keys(c).join()); }
+c.a = {};
+console.log(10, (c.a as unknown) === (raw as any).a);
+c.a = {};
+console.log(12, JSON.stringify(c.a));
+c.a = {};
+console.log(14, JSON.stringify(c.a));
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

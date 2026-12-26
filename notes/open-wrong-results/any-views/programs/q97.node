@@ -1,0 +1,18 @@
+3 {"pos":{"id":{"b":null,"c":"k1"},"list":{"k":true,"m":true},"zz":1,"name":{"b":2.5,"pos":{"kind":"p","v":"yy"}}},"extra":1} pos,extra
+5 {"pos":{"id":{"b":null,"c":"k1"},"list":{"k":false,"m":true},"zz":1,"name":{"b":2.5,"pos":{"kind":"p","v":"yy"}}},"extra":1} pos,extra
+7 true
+10 {
+  pos: {
+    id: { b: null, c: 'k1' },
+    list: { k: true, m: true },
+    zz: 1,
+    name: { b: 2.5, pos: [Object] }
+  },
+  extra: 1
+}
+11 {"pos":{"id":{"b":null,"c":"k1"},"list":{"k":true,"m":true},"zz":1,"name":{"b":2.5,"pos":{"kind":"q"}}},"extra":1}
+12 {"k":true,"m":true}
+14 {"id":{"b":null,"c":"k1"},"list":{"k":true,"m":true},"zz":1,"name":{"b":2.5,"pos":{"kind":"q"}}}true {"id":{"b":null,"c":"k1"},"list":{"k":true,"m":true},"zz":1,"name":{"b":2.5,"pos":{"kind":"q"}}}true
+16 {"pos":{"list":{"k":false,"m":true},"id":{"c":"k1","b":null},"name":{"pos":{"kind":"p","v":""},"b":-3}},"extra":1}
+17 {"pos":{"list":{"k":false,"m":true},"id":{"c":"k1","b":null},"name":{"pos":{"kind":"p","v":""},"b":-3}},"extra":1}
+rc 0

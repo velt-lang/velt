@@ -1,0 +1,7 @@
+3 true
+4 true
+7 true true 1
+8 true true 1
+10 {"c":{"id":{"extra":"e","name":-3,"c":100,"tag":"yy","b":false},"name":{"pos":4,"c":[true],"tag":{"zz":1,"name":1}}},"extra":1,"name":[[{"kind":"p","v":""},{"kind":"p","v":"x"},{"kind":"q","extra":[1],"w":7}],[]]}
+11 {"c":{"id":{"extra":"e","name":-3,"c":100,"tag":"yy","b":false},"name":{"pos":4,"c":[true],"tag":{"zz":1,"name":1}}},"extra":1,"name":[[{"kind":"p","v":""},{"kind":"p","v":"x"},{"kind":"q","extra":[1],"w":7}],[]]}
+rc 0

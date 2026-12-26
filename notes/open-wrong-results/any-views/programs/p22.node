@@ -1,0 +1,19 @@
+2 [
+  { id: { tag: true, zz: 1 }, zz: { q: 1 }, a: [ [Object], [Object] ] },
+  { id: { tag: false }, a: [ [Object] ] }
+]
+6 true
+7 true
+9 [
+  { a: [ [Object], [Object] ], id: { tag: false } },
+  { a: [ [Object] ], id: { tag: true } }
+]
+11 [{"kind":"q","w":7}]
+12 {"tag":false}
+13 [
+  { a: [ [Object], [Object], [Object] ], id: { tag: false } },
+  { a: [ [Object] ], id: { tag: true } }
+]
+14 [{"a":[{"kind":"p","v":2},{"kind":"q","w":7},{"kind":"q","w":2.5}],"id":{"tag":false}},{"a":[{"kind":"q","w":7}],"id":{"tag":true}}]
+15 [{"a":[{"kind":"p","v":2},{"kind":"q","w":7},{"kind":"q","w":2.5}],"id":{"tag":false}},{"a":[{"kind":"q","w":7}],"id":{"tag":true}}]
+rc 0

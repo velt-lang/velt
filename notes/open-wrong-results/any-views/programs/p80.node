@@ -1,0 +1,12 @@
+3 100
+4 101 number
+7 {"id":{"extra":[1],"tag":{}},"tag":{"name":true,"a":{"tag":100},"list":"k1","id":{"kind":"q","w":0}},"name":2,"c":{"extra":[1],"a":100}}
+13 {"id":{"tag":{}},"tag":{"name":true,"a":{"tag":100},"list":"","id":{"kind":"q","w":0}},"name":2,"c":{"a":7}}
+15 {"id":{"tag":{}},"tag":{"name":true,"a":{"tag":100},"list":"é","id":{"kind":"q","w":0}},"name":2,"c":{"a":7}} id,tag,name,c
+16 true
+17 true
+21 2.5
+22 3.5 number
+23 {"id":{"tag":{"z":{"kind":"q","w":1}}},"tag":{"name":true,"a":{"tag":2.5},"list":"","id":{"kind":"q","w":0}},"name":2,"c":{"a":7}}
+24 {"id":{"tag":{"z":{"kind":"q","w":1}}},"tag":{"name":true,"a":{"tag":2.5},"list":"","id":{"kind":"q","w":0}},"name":2,"c":{"a":7}}
+rc 0

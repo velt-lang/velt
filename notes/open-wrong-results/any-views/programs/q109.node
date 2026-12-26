@@ -1,0 +1,46 @@
+2 ["x"]
+5 {"name":2,"a":{},"pos":{"c":[],"id":{"c":{}},"tag":true,"extra":{"q":1},"pos":[["é"]]},"b":[true,true]} name,a,pos,b
+8 {
+  name: 2,
+  a: {},
+  pos: {
+    c: [],
+    id: { c: {} },
+    tag: true,
+    extra: { q: 1 },
+    pos: [ [Array], [Array] ]
+  },
+  b: []
+}
+10 {
+  name: 2,
+  a: {},
+  pos: {
+    c: [ [Array] ],
+    id: { c: {} },
+    tag: true,
+    extra: { q: 1 },
+    pos: [ [Array], [Array] ]
+  },
+  b: []
+}
+16 true
+17 name
+17 a
+17 pos
+17 b
+18 {
+  name: 2,
+  a: {},
+  pos: {
+    tag: false,
+    c: [ [Array] ],
+    id: { c: [Object] },
+    pos: [ [Array], [Array] ]
+  },
+  b: []
+}
+19 {"tag":false,"c":[[true,"x",""]],"id":{"c":{"k":"x","m":"k1","z":""}},"pos":[["k1","k1","yy"],["é","yy"]]}
+22 {"name":2,"a":{},"pos":{"tag":false,"c":[[true,"x",""]],"id":{"c":{"k":"x","m":"k1","z":""}},"pos":[["k1","k1","yy"],["é","yy"]]},"b":[false,false,true]}
+23 {"name":2,"a":{},"pos":{"tag":false,"c":[[true,"x",""]],"id":{"c":{"k":"x","m":"k1","z":""}},"pos":[["k1","k1","yy"],["é","yy"]]},"b":[false,false,true]}
+rc 0

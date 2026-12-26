@@ -1,0 +1,8 @@
+2 {"a":-3,"tag":"é","pos":7}
+3 {"extra":1,"a":{"tag":{"pos":true},"b":2,"a":"n","pos":"é"},"list":{"zz":1,"tag":{"list":"é","pos":{"id":false,"pos":true,"tag":2.5},"extra":{"q":1},"b":2},"list":[{"a":-3,"pos":2.5,"tag":"k1"},{"pos":1,"a":2,"tag":""},{"a":-3,"tag":"é","pos":7}],"c":1},"id":2.5} extra,a,list,id
+8 true true 1
+12 2
+13 3 number
+15 {"extra":1,"a":{"tag":{"pos":false},"b":2,"a":"n","pos":"é"},"list":{"zz":1,"tag":{"b":0,"list":"","pos":{"tag":2,"id":false,"pos":true}},"list":[{"a":-3,"pos":2.5,"tag":"k1"},{"pos":1,"a":2,"tag":""},{"a":-3,"tag":"é","pos":7},{"a":7,"tag":"","pos":0}],"c":7},"id":2.5}
+16 {"extra":1,"a":{"tag":{"pos":false},"b":2,"a":"n","pos":"é"},"list":{"zz":1,"tag":{"b":0,"list":"","pos":{"tag":2,"id":false,"pos":true}},"list":[{"a":-3,"pos":2.5,"tag":"k1"},{"pos":1,"a":2,"tag":""},{"a":-3,"tag":"é","pos":7},{"a":7,"tag":"","pos":0}],"c":7},"id":2.5}
+rc 0

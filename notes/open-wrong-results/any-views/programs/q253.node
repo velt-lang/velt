@@ -1,0 +1,6 @@
+6 true true 1
+8 {"pos":2.5,"b":{"kind":"q","w":false}} pos,b
+10 2.5true 2.5true
+11 {"pos":2.5,"b":{"kind":"q","w":false}}
+12 {"pos":2.5,"b":{"kind":"q","w":false}}
+rc 0

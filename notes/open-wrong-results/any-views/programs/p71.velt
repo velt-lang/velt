@@ -1,0 +1,15 @@
+interface T1 { name: Record<string, number | string> }
+const raw: unknown = JSON.parse("{\"name\": {\"z\": 4}}");
+const c = raw as T1;
+(raw as any).name = {};
+(raw as any).name = {"z": "n", "k": "n", "m": "n"};
+function use(x: T1): string { return JSON.stringify(x.name) + (x === raw); }
+console.log(5, use(c), use((raw as any)));
+console.log(6, JSON.stringify(raw));
+c.name["z"] = 4;
+c.name["k"] = "n";
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.name["z"] = "n";
+c.name = {"k": "n"};
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

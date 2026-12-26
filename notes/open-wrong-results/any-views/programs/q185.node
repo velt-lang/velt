@@ -1,0 +1,8 @@
+4 "k1"
+5 2
+6 {"list":"k1"} list
+7 true true 1
+10 true true 1
+11 {"list":"k1"}
+12 {"list":"k1"}
+rc 0

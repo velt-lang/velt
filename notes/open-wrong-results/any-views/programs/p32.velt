@@ -1,0 +1,21 @@
+interface T1 { c: number; list: string }
+const rec: Record<string, any> = {"c": 0, "list": "k1"};
+const raw: any = rec;
+const c = raw as T1;
+c.c = 100;
+raw.c = 7;
+c.c = 0;
+console.log(6, JSON.stringify(raw));
+c.c = 7;
+c.c = 0;
+c.list = "yy";
+console.log(10, JSON.stringify(c.list));
+console.log(11, c.list.length);
+c.list = "k1";
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.c = -3;
+raw.list = "yy";
+c.list = "yy";
+c.list = "";
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

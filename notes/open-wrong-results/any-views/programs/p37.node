@@ -1,0 +1,9 @@
+3 true true 1
+7 {"list":0}
+11 {"list":2.5}
+12 { a: { list: 2.5 } }
+13 true
+16 true
+19 {"a":{"list":0}}
+20 {"a":{"list":0}}
+rc 0

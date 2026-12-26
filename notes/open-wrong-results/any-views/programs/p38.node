@@ -1,0 +1,18 @@
+3 {"c":{"kind":"p","v":2.5},"a":[["yy"],[]],"id":"yy","b":[true,false,true]}
+4 {"c":{"kind":"p","v":2.5},"a":[["yy"],[]],"id":"yy","b":[true,false,true]} c,a,id,b
+5 ["yy"]
+6 {
+  c: { kind: 'p', v: 2.5 },
+  a: [ [ 'yy' ], [] ],
+  id: 'yy',
+  b: [ true, false, true ]
+}
+7 true true 1
+9 true
+13 {"kind":"p","v":2.5}
+14 true
+19 [false,false,true,false]true [false,false,true,false]true
+21 true true 1
+22 {"c":{"kind":"p","v":2.5},"a":[["x","x"],[],["é","x"]],"id":"","b":[false,false,true,false]}
+23 {"c":{"kind":"p","v":2.5},"a":[["x","x"],[],["é","x"]],"id":"","b":[false,false,true,false]}
+rc 0

@@ -1,0 +1,31 @@
+3 {
+  b: '',
+  name: {
+    zz: 1,
+    list: [ [Object], [Object], [Object] ],
+    a: [ 'yy', 'yy', 'é' ]
+  },
+  pos: { m: 'x' }
+}
+5 {"b":"","name":{"zz":1,"list":[{"list":true,"name":1},{"c":-3,"list":true},{"list":true,"name":2}],"a":["é","yy","é"]},"pos":{"m":"x"}} b,name,pos
+6 undefined
+8 b
+8 name
+8 pos
+9 true
+12 b
+12 name
+12 pos
+13 true true 1
+15 {"b":"","name":{"zz":1,"list":[{"name":7,"c":1,"list":true},{"name":100,"list":false,"a":2.5},{"name":7,"list":false,"a":7},{"list":true,"a":7,"c":2.5}],"a":["é","yy","é"]},"pos":{"m":"x"}} b,name,pos
+18 true
+21 {"m":"x"}
+23 {
+  b: 'k1',
+  name: { zz: 1, list: [ [Object] ], a: [ 'x', 'yy' ] },
+  pos: { m: 'x' }
+}
+24 {"m":"x"}
+25 {"b":"k1","name":{"zz":1,"list":[{"list":true,"a":-3}],"a":["x","yy"]},"pos":{"m":"x"}}
+26 {"b":"k1","name":{"zz":1,"list":[{"list":true,"a":-3}],"a":["x","yy"]},"pos":{"m":"x"}}
+rc 0

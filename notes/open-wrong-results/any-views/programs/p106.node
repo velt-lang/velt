@@ -1,0 +1,13 @@
+5 2
+6 3 number
+7 {
+  name: { tag: [], list: { pos: 4, list: 2.5, tag: [Object] } },
+  id: 'yy',
+  pos: 2,
+  a: { k: { m: 2.5 }, m: { k: -3 } }
+}
+9 {"name":{"tag":[],"list":{"pos":4,"list":2.5,"tag":{"b":0}}},"id":"yy","pos":2,"a":{"k":{"m":2.5},"m":{"k":-3}}} name,id,pos,a
+13 {"name":{"tag":[{"kind":"p","v":false}],"list":{"pos":4,"list":2.5,"tag":{"b":100}}},"id":"yy","pos":2,"a":{"k":{"m":2.5},"m":{"k":-3}}} name,id,pos,a
+16 {"name":{"tag":[{"kind":"p","v":false}],"list":{"tag":{"b":2},"pos":4,"list":7}},"id":"yy","pos":2,"a":{"k":{"m":2.5},"m":{"k":-3}}}
+17 {"name":{"tag":[{"kind":"p","v":false}],"list":{"tag":{"b":2},"pos":4,"list":7}},"id":"yy","pos":2,"a":{"k":{"m":2.5},"m":{"k":-3}}}
+rc 0

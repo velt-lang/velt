@@ -1,0 +1,25 @@
+type T1 = { kind: "p"; v: string } | { kind: "q"; w: string };
+interface T2 { list: [number, number] }
+type T3 = { c: T1; name: T2 };
+type T4 = { b: string; id: number; pos: number; a: boolean };
+interface T5 { tag: string }
+type T6 = { pos?: number; b: string };
+type T7 = { name?: T3; tag?: [string, number[], T4][]; list?: T5[][]; a?: T6 };
+const raw: unknown = JSON.parse("{\"a\": {\"pos\": 2, \"b\": \"k1\"}, \"tag\": [[\"yy\", [1], {\"pos\": 2, \"b\": \"x\", \"a\": false, \"extra\": \"e\", \"id\": 0}]]}");
+const c = raw as T7;
+const same: any = raw;
+(raw as any).tag = [["k1", [1], {"b": "yy", "id": 2.5, "pos": 7, "a": true}]];
+c.tag![0][1].push(2.5);
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+delete (raw as any).a.pos;
+function use(x: T7): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(8, use(c), use((raw as any)));
+delete (raw as any).tag;
+c.list = [];
+delete (raw as any).list;
+console.log(12, JSON.stringify(c.a ?? "none"));
+c.tag = [];
+c.tag = [];
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

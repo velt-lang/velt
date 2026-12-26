@@ -1,0 +1,24 @@
+interface T1 { list?: string[] }
+type T2 = { kind: "p"; v: string } | { kind: "q"; w: string };
+interface T3 { c?: string[]; pos?: number; tag: number; a: T2 }
+type T5 = { kind: "p"; v: number | string } | { kind: "q"; w: number };
+type T4 = { kind: "p"; v: boolean[][] } | { kind: "q"; w: T5 };
+type T6 = { c: Record<string, T1>; tag: string | null; id?: [(number | string)[], number, T3]; list: T4 };
+const raw: any = {"id": [["n", "n"], 0, {"pos": 1, "c": ["x", "k1", ""], "tag": 0, "a": {"kind": "p", "v": ""}}], "list": {"kind": "q", "zz": "e", "w": {"kind": "p", "v": "n"}}, "tag": null, "zz": "e", "c": {"m": {"extra": "e", "list": ["k1", "yy", "x"]}, "k": {"list": []}, "z": {"list": ["yy"]}}};
+const c = raw as T6;
+console.log(2, JSON.stringify(c.id![1]));
+console.log(3, c.id![1] + 1, typeof c.id![1]);
+c.id![2].c = ["é", "x"];
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+{ const s = { ...c }; console.log(6, JSON.stringify(s), Object.keys(c).join()); }
+c.id![2].c![0] = "yy";
+console.log(8, JSON.stringify(raw));
+raw.c["z"] = {"list": []};
+c.c["m"] = {};
+raw.id = [[4, 4], 100, {"a": {"kind": "p", "v": ""}, "tag": 0, "c": ["é"]}];
+raw.id[2].c = [];
+console.log(13, JSON.stringify(c.c["z"]));
+console.log(14, c);
+c.id![0][1] = 4;
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

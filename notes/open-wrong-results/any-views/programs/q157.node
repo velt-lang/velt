@@ -1,0 +1,11 @@
+5 list
+5 a
+5 extra
+5 id
+5 name
+6 true true 1
+9 true true 1
+10 true true 1
+14 {"list":{"tag":{"a":"k1","b":{"pos":2.5,"id":""},"list":{"kind":"q","w":2}},"a":"n"},"extra":[1],"id":-3,"name":"k1","a":""}
+15 {"list":{"tag":{"a":"k1","b":{"pos":2.5,"id":""},"list":{"kind":"q","w":2}},"a":"n"},"extra":[1],"id":-3,"name":"k1","a":""}
+rc 0

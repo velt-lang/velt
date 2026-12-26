@@ -1,0 +1,23 @@
+2 true true 1
+4 [{"a":"","c":{}},{"id":{"kind":"p","v":1},"c":{"extra":1},"a":"é"}]
+8 true true 1
+9 "none"
+10 [
+  { a: '', c: {}, b: true },
+  { id: { kind: 'p', v: 2.5 }, c: { extra: 1, list: true }, a: 'é' }
+]
+12 true
+13 true true 1
+14 [
+  { c: { list: true }, a: 'é', b: true },
+  { id: { kind: 'p', v: 2.5 }, c: { extra: 1, list: true }, a: 'é' }
+]
+15 [
+  { c: { list: true }, a: 'é', b: true },
+  { id: { kind: 'p', v: 2.5 }, c: { extra: 1, list: true }, a: 'é' }
+]
+17 false
+19 [{"id":{"kind":"p","v":100},"c":{},"b":false,"a":"é"},{"id":{"kind":"p","v":2.5},"c":{"extra":1,"list":true},"a":"é"}]
+20 [{"id":{"kind":"p","v":100},"c":{},"b":false,"a":"é"},{"id":{"kind":"p","v":2.5},"c":{"extra":1,"list":true},"a":"é"}]
+21 [{"id":{"kind":"p","v":100},"c":{},"b":false,"a":"é"},{"id":{"kind":"p","v":2.5},"c":{"extra":1,"list":true},"a":"é"}]
+rc 0

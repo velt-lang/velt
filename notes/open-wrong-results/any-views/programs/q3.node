@@ -1,0 +1,8 @@
+12 { list: true, tag: 'é', id: {} }
+13 true true 1
+14 { list: true, tag: 'é', id: {} }
+15 true
+18 {}
+22 {"list":true,"tag":"x","id":{"tag":{"name":[0,100]}}}
+23 {"list":true,"tag":"x","id":{"tag":{"name":[0,100]}}}
+rc 0

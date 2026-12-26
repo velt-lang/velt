@@ -1,0 +1,14 @@
+interface T1 { pos: number; name: number; c: number }
+type T2 = { name: Record<string, T1[]> };
+const raw: unknown = {"name": true};
+const c = raw as T2;
+console.log(2, JSON.stringify(c.name));
+console.log(3, JSON.stringify(c.name));
+console.log(4, JSON.stringify(c.name));
+console.log(5, JSON.stringify(c.name));
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(7, JSON.stringify(c.name));
+console.log(8, JSON.stringify(c.name));
+console.log(9, JSON.stringify(c.name));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c));

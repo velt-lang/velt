@@ -1,0 +1,22 @@
+interface T1 { id: number | string }
+const raw: any = {"id": "n"};
+const c = raw as T1;
+const same: any = raw;
+console.log(3, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.id = "n";
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.id = "n";
+c.id = "n";
+console.log(10, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.id = "n";
+raw.id = "n";
+function use(x: T1): string { return JSON.stringify(x.id) + (x === raw); }
+console.log(14, use(c), use(raw));
+c.id = "n";
+c.id = 4;
+raw.id = "n";
+raw.id = 4;
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(c));

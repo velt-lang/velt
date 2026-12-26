@@ -1,0 +1,22 @@
+interface T1 { name: number | null }
+interface T2 { c: T1 | null; id: string[] }
+const rec: Record<string, any> = {"c": {"name": 100}, "id": ["yy"]};
+const raw: any = rec;
+const c = raw as T2;
+const same: any = raw;
+c.id.push("é");
+console.log(5, JSON.stringify(raw));
+raw.id = ["", "", "x"];
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(8, (c.id as unknown) === raw.id);
+raw.c = null;
+for (const k in c) console.log(10, k);
+console.log(11, (c.id as unknown) === raw.id);
+{ const s = { ...c }; console.log(12, JSON.stringify(s), Object.keys(c).join()); }
+c.id[2] = "";
+console.log(14, JSON.stringify(c.id[0]));
+console.log(15, c.id[0].length);
+for (const k in c) console.log(16, k);
+{ const s = { ...c }; console.log(17, JSON.stringify(s), Object.keys(c).join()); }
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

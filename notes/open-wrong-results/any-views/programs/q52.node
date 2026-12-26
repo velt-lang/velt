@@ -1,0 +1,8 @@
+4 true true 1
+8 true true 1
+11 [{"tag":{"a":[true,false,true],"id":[2,-3]}}]
+12 true
+13 true true 1
+14 [{"tag":{"a":[true,false,true],"id":[2,-3]}}]
+15 [{"tag":{"a":[true,false,true],"id":[2,-3]}}]
+rc 0

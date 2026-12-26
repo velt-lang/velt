@@ -1,0 +1,17 @@
+interface T1 { b: string; a: number | null; id: string | null }
+type T3 = { id: number; list: string; b?: string };
+type T2 = { kind: "p"; v: T3 | null } | { kind: "q"; w: Record<string, number> };
+type T4 = { name?: Record<string, T1>; id: number; tag?: boolean; c?: T2 };
+const raw: any = JSON.parse("{\"tag\": false, \"id\": 7, \"c\": {\"kind\": \"p\", \"v\": {\"list\": \"yy\", \"b\": \"yy\", \"zz\": [1], \"id\": 2.5}, \"zz\": 1}}");
+const c = raw as T4;
+const same: any = raw;
+raw.id = 0;
+delete raw.tag;
+raw.name = {"m": {"b": "é", "id": "é", "a": null}, "k": {"id": null, "a": null, "b": "x"}};
+c.id = 2;
+console.log(7, JSON.stringify(c.id));
+console.log(8, c.id + 1, typeof c.id);
+raw.id = 2.5;
+c.name!["k"].b = "k1";
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

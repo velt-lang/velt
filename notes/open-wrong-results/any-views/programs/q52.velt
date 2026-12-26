@@ -1,0 +1,18 @@
+type T1 = { a: boolean[]; id: number[]; b?: string };
+interface T2 { tag?: T1 }
+const raw: any = JSON.parse("[{\"tag\": {\"a\": [true, true], \"id\": [2, 1, 0], \"b\": \"x\"}, \"extra\": {\"q\": 1}}]");
+const c = raw as T2[];
+const same: any = raw;
+delete c[0].tag;
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c[0] = {};
+raw[0].tag = {"a": [], "id": [2, 1, 0]};
+c[0].tag!.a.push(true);
+console.log(8, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw[0].tag.id.push(100);
+raw[0] = {"tag": {"a": [true, false, true], "id": [2, -3]}};
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c[0].tag!.a[2]));
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

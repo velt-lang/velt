@@ -1,0 +1,16 @@
+interface T1 { pos: string; name: string }
+const raw: unknown = JSON.parse("{\"name\": \"\", \"pos\": \"\"}");
+const c = raw as T1;
+{ const s = { ...c }; console.log(2, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).name = "x";
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).name = "yy";
+(raw as any).pos = "k1";
+c.name = "k1";
+c.pos = "";
+c.name = "é";
+(raw as any).pos = "yy";
+(raw as any).pos = "é";
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(c));

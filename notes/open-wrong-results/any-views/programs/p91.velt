@@ -1,0 +1,22 @@
+type T1 = { id: string; b: number; name: number };
+interface T2 { c: string; id: string; tag: number }
+type T3 = { pos: T2[]; tag: string; list: Record<string, boolean>[] };
+type T4 = { c: Record<string, T1 | null>; id: T3 };
+const raw: unknown = {"extra": "e", "id": {"tag": "", "extra": [1], "pos": [{"extra": "e", "id": "", "tag": 7, "c": "k1"}], "list": [{"m": true}, {"z": false, "k": true, "m": false}]}, "c": {"z": {"name": 2, "id": "x", "b": 2.5}, "m": {"id": "x", "b": 2.5, "name": 2.5}, "k": null}};
+const c = raw as T4;
+console.log(2, JSON.stringify(raw));
+console.log(3, JSON.stringify(raw));
+console.log(4, (c.id.pos as unknown) === (raw as any).id.pos);
+console.log(5, (c.id as unknown) === (raw as any).id);
+console.log(6, JSON.stringify(c.id.list[1]["z"]));
+function use(x: T4): string { return JSON.stringify(x.c) + (x === raw); }
+console.log(8, use(c), use((raw as any)));
+c.c["m"] = {"id": "x", "name": 7, "b": -3};
+console.log(10, JSON.stringify(raw));
+(raw as any).c["k"] = null;
+console.log(12, c);
+c.id.list = [{"k": false}, {"k": false, "z": false}, {}];
+c.id.list.push({});
+(raw as any).id.list[0]["k"] = false;
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

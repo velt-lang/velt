@@ -1,0 +1,25 @@
+interface T1 { tag?: string | null; c: number[]; b: string | null | null }
+const rec: Record<string, any> = {"b": null, "c": [2, 0, 100]};
+const raw: any = rec;
+const c = raw as T1;
+const same: any = raw;
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.c = [-3];
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.b = "yy";
+c.c[0] = 0;
+console.log(9, c);
+raw.tag = "k1";
+delete raw.tag;
+c.c.push(7);
+{ const s = { ...c }; console.log(13, JSON.stringify(s), Object.keys(c).join()); }
+raw.c.push(2);
+c.tag = "x";
+c.b = "k1";
+console.log(17, JSON.stringify(c.c[1]));
+console.log(18, c.c[1] + 1, typeof c.c[1]);
+raw.c[0] = 2.5;
+{ const s = { ...c }; console.log(20, JSON.stringify(s), Object.keys(c).join()); }
+{ const s = { ...c }; console.log(21, JSON.stringify(s), Object.keys(c).join()); }
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

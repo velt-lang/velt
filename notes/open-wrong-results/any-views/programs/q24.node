@@ -1,0 +1,18 @@
+3 true
+5 "none"
+11 true
+13 {"pos":["k1",{"pos":"é","tag":2.5,"a":"k1"},""],"a":{"b":"yy","a":{"k":100,"m":7}}}true {"pos":["k1",{"pos":"é","tag":2.5,"a":"k1"},""],"a":{"b":"yy","a":{"k":100,"m":7}}}true
+17 {
+  name: {
+    z: { b: [Array], name: [Object], id: 'x' },
+    m: { name: [Object], b: [Array] },
+    k: { id: '', name: [Object], b: [Array] }
+  },
+  pos: { pos: [ 'yy', [Object], '' ], a: { b: 'yy', a: [Object] } },
+  c: null,
+  a: { tag: [ 1 ] }
+}
+21 {"name":{"z":{"b":["",7],"name":{"c":"é","a":false,"b":true,"list":"k1"},"id":"x"},"m":{"name":{"c":"x","b":false},"b":["é",2.5]},"k":{"id":"","name":{"c":"x","b":true,"a":false},"b":["x",1]}},"pos":{"pos":["yy",{"pos":"é","tag":2.5,"a":"k1"},""],"a":{"b":"yy","a":{"z":7,"m":2}}},"c":null,"a":{"tag":[1]}} name,pos,c,a
+23 {"name":{"z":{"b":["x",7],"name":{"c":"é","a":false,"b":true,"list":"k1"},"id":"x"},"m":{"name":{"c":"x","b":false},"b":["é",2.5]},"k":{"id":"","name":{"c":"x","b":true,"a":false},"b":["x",1]}},"pos":{"pos":["yy",{"pos":"é","tag":2.5,"a":"k1"},""],"a":{"b":"yy","a":{"z":7,"m":2}}},"c":null,"a":{"tag":[1]}}
+24 {"name":{"z":{"b":["x",7],"name":{"c":"é","a":false,"b":true,"list":"k1"},"id":"x"},"m":{"name":{"c":"x","b":false},"b":["é",2.5]},"k":{"id":"","name":{"c":"x","b":true,"a":false},"b":["x",1]}},"pos":{"pos":["yy",{"pos":"é","tag":2.5,"a":"k1"},""],"a":{"b":"yy","a":{"z":7,"m":2}}},"c":null,"a":{"tag":[1]}}
+rc 0

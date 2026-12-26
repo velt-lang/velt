@@ -1,0 +1,17 @@
+interface T1 { name: string }
+const raw: any = JSON.parse("{\"name\": \"é\", \"zz\": \"e\"}");
+const c = raw as T1;
+function use(x: T1): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(3, use(c), use(raw));
+console.log(4, JSON.stringify(raw));
+for (const k in c) console.log(5, k);
+console.log(6, JSON.stringify(c.name));
+console.log(7, c.name.length);
+c.name = "x";
+c.name = "k1";
+console.log(10, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.name = "é";
+c.name = "yy";
+c.name = "x";
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

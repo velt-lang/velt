@@ -1,0 +1,7 @@
+4 [{"tag":-3,"extra":[1]},{"tag":-3},{"tag":7}]
+5 [{"tag":-3,"extra":[1]},{"tag":-3},{"tag":7}]
+6 [ { tag: -3, extra: [ 1 ] }, { tag: -3 }, { tag: 7 } ]
+7 [ { tag: -3, extra: [ 1 ] }, { tag: -3 }, { tag: 7 } ]
+9 [{"tag":-3,"extra":[1]},{"tag":0},{"tag":7}]
+10 [{"tag":-3,"extra":[1]},{"tag":0},{"tag":7}]
+rc 0

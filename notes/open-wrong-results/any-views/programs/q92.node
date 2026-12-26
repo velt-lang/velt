@@ -1,0 +1,16 @@
+3 true
+6 {
+  name: [ 4, null ],
+  extra: 1,
+  pos: false,
+  c: { kind: 'q', w: { k: [Object] } },
+  b: [ 2, [ [Object], [Object], [Object] ] ]
+}
+7 true true 1
+8 true
+9 true
+10 [2,[{"c":1},{"c":2.5},{"c":2.5}]]
+11 true true 1
+12 {"name":[4,null],"extra":1,"pos":false,"c":{"kind":"q","w":{"k":{"a":7,"tag":"yy"}}},"b":[2,[{"c":1},{"c":2.5},{"c":2.5}]]}
+13 {"name":[4,null],"extra":1,"pos":false,"c":{"kind":"q","w":{"k":{"a":7,"tag":"yy"}}},"b":[2,[{"c":1},{"c":2.5},{"c":2.5}]]}
+rc 0

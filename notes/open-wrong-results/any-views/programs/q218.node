@@ -1,0 +1,11 @@
+2 true true 1
+6 true
+7 true true 1
+8 {"a":{"id":{"list":{"id":"yy","list":"k1"},"a":[2]}}} a
+10 true
+12 {}
+14 {}
+15 {"a":{}}
+16 {"a":{}}
+17 {"a":{}}
+rc 0

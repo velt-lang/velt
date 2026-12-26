@@ -1,0 +1,21 @@
+type T1 = { list: Record<string, number> };
+const raw: any = JSON.parse("{\"list\": {\"z\": true}}");
+const c = raw as T1;
+const same: any = raw;
+console.log(3, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(4, JSON.stringify(c.list));
+console.log(5, JSON.stringify(c.list));
+console.log(6, JSON.stringify(c.list));
+console.log(7, JSON.stringify(c.list));
+console.log(8, JSON.stringify(c.list["z"]));
+console.log(9, c.list["z"] + 1, typeof c.list["z"]);
+console.log(10, JSON.stringify(c.list));
+console.log(11, JSON.stringify(c.list));
+console.log(12, JSON.stringify(c.list));
+console.log(13, JSON.stringify(c.list["z"]));
+console.log(14, c.list["z"] + 1, typeof c.list["z"]);
+function use(x: T1): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(16, use(c), use(raw));
+console.log(17, JSON.stringify(c.list));
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

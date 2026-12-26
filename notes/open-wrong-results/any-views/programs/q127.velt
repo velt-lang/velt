@@ -1,0 +1,17 @@
+type T1 = { id: number; name?: number; b: number };
+type T2 = { list: string; pos?: T1 };
+type T3 = { id: T2; a: string };
+interface T4 { b: T3; list?: number | string | null | null; id?: boolean }
+const raw: any = JSON.parse("{\"list\": null, \"id\": true, \"b\": {\"id\": {\"list\": \"yy\"}, \"a\": \"k1\"}}");
+const c = raw as T4;
+const same: any = raw;
+console.log(3, (c.b.id as unknown) === raw.b.id);
+raw.b = {"a": "x", "id": {"list": "k1"}};
+c.b.id.pos = {"id": 2, "b": -3};
+console.log(6, (c.b.id.pos! as unknown) === raw.b.id.pos);
+{ const s = { ...c }; console.log(7, JSON.stringify(s), Object.keys(c).join()); }
+console.log(8, (c.b as unknown) === raw.b);
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.b.a = "x";
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

@@ -1,0 +1,10 @@
+5 0true 0true
+7 { tag: null, pos: true }
+10 {"tag":null,"pos":false} tag,pos
+11 true true 1
+14 true true 1
+15 null
+16 true true 1
+17 {"tag":null,"pos":true}
+18 {"tag":null,"pos":true}
+rc 0

@@ -1,0 +1,8 @@
+4 { list: [ 'k1', 'yy' ], b: true, tag: null, zz: [ 1 ] }
+5 true true 1
+7 true true 1
+9 {"list":["k1","yy"],"b":false,"tag":null,"zz":[1]}
+11 { list: [ 'k1', 'yy' ], b: true, tag: null, zz: [ 1 ] }
+12 {"list":["k1","yy"],"b":true,"tag":null,"zz":[1]}
+13 {"list":["k1","yy"],"b":true,"tag":null,"zz":[1]}
+rc 0

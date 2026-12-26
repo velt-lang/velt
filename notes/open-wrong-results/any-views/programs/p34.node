@@ -1,0 +1,6 @@
+3 { extra: 'e', id: [ { kind: 'q', w: [Array] }, 'k1', 'yy' ] }
+9 [{"kind":"q"},"x","é"]true [{"kind":"q"},"x","é"]true
+11 {"extra":"e","id":[{"kind":"q"},"k1","é"]} extra,id
+14 {"extra":"e","id":[{"kind":"p","v":true},"yy","é"]}
+15 {"extra":"e","id":[{"kind":"p","v":true},"yy","é"]}
+rc 0

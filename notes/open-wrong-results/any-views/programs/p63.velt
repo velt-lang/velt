@@ -1,0 +1,22 @@
+type T1 = { kind: "p"; v: string } | { kind: "q"; w?: string[] };
+type T2 = { name?: string | null; id: Record<string, string>; tag?: T1[] };
+const raw: any = JSON.parse("{\"extra\": 1, \"id\": {\"m\": \"x\", \"z\": \"\", \"k\": \"\"}}");
+const c = raw as T2;
+c.name = null;
+raw.name = null;
+function use(x: T2): string { return JSON.stringify(x.name) + (x === raw); }
+console.log(5, use(c), use(raw));
+console.log(6, JSON.stringify(raw));
+c.id["k"] = "x";
+console.log(8, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.tag = [{"kind": "p", "v": ""}, {"kind": "q"}, {"kind": "q", "w": ["yy"]}];
+delete c.tag;
+raw.id = {"k": "x", "m": ""};
+c.id = {"m": "k1", "z": "é", "k": ""};
+c.id["k"] = "";
+console.log(14, JSON.stringify(c.tag));
+raw.name = null;
+console.log(16, JSON.stringify(c.id["k"]));
+console.log(17, c.id["k"].length);
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

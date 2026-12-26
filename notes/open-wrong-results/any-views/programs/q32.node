@@ -1,0 +1,14 @@
+5 id
+5 extra
+5 c
+6 id
+6 extra
+6 c
+10 {"id":{"m":7,"k":2.5,"z":100},"extra":[1],"c":true,"list":7}
+11 100
+12 101 number
+14 truetrue truetrue
+17 {"m":2,"k":2.5,"z":100}
+21 {"id":{"m":0,"k":2.5,"z":2.5},"extra":[1],"c":false,"list":7}
+22 {"id":{"m":0,"k":2.5,"z":2.5},"extra":[1],"c":false,"list":7}
+rc 0

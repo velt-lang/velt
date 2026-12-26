@@ -1,0 +1,15 @@
+type T1 = { c: string };
+const raw: any = JSON.parse("{\"c\": \"x\"}");
+const c = raw as T1;
+raw.c = "yy";
+console.log(3, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(4, JSON.stringify(raw));
+console.log(5, JSON.stringify(c.c));
+console.log(6, c.c.length);
+console.log(7, JSON.stringify(c.c));
+console.log(8, c.c.length);
+c.c = "";
+c.c = "é";
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

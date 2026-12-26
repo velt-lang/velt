@@ -1,0 +1,17 @@
+interface T1 { pos?: string; a: number; id: boolean; b?: string }
+interface T2 { a?: [number, [string, T1, Record<string, number>]]; pos?: Record<string, string[]> | null; id: string }
+const raw: unknown = JSON.parse("{\"id\": \"é\"}");
+const c = raw as T2;
+for (const k in c) console.log(2, k);
+c.a = [1, ["é", {"pos": "yy", "a": 7, "id": true, "b": "x"}, {"z": 7, "k": 100, "m": 0}]];
+c.a![1][2] = {};
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+console.log(6, (c.a![1][1] as unknown) === (raw as any).a[1][1]);
+c.a![0] = 2;
+(raw as any).a = [100, ["k1", {"b": "", "a": 0, "id": false}, {"k": 7}]];
+c.a![1][1].b = "x";
+{ const s = { ...c }; console.log(10, JSON.stringify(s), Object.keys(c).join()); }
+c.pos = {"m": []};
+c.a![1] = ["x", {"id": true, "pos": "yy", "a": 0}, {"k": 100, "m": 100}];
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(c));

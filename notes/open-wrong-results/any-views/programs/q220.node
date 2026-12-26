@@ -1,0 +1,11 @@
+3 true
+6 "none"
+7 true true 1
+9 1
+10 2 number
+12 [null,null]
+14 {"c":[{"b":0,"list":"yy","name":"k1"},null],"extra":[1],"b":1} c,extra,b
+15 { c: [ { b: 0, list: 'yy', name: 'k1' }, null ], extra: [ 1 ], b: 1 }
+17 {"c":[{"b":100,"name":"yy","list":""},null],"extra":[1],"b":1}
+18 {"c":[{"b":100,"name":"yy","list":""},null],"extra":[1],"b":1}
+rc 0

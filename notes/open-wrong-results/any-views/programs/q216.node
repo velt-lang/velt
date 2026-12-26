@@ -1,0 +1,15 @@
+3 { id: {}, extra: [ 1 ] }
+5 {"id":{"id":"k1"},"extra":[1]} id,extra
+6 {"id":{"id":"k1"},"extra":[1]} id,extra
+8 true true 1
+10 ""
+11 true
+17 {"id":"é"}true {"id":"é"}true
+18 {"id":"é"}
+19 {"extra":[1],"id":{"id":"é"}}
+20 {"extra":[1],"id":{"id":"é"}}
+21 extra
+21 id
+22 {"extra":[1],"id":{"id":"é"}}
+23 {"extra":[1],"id":{"id":"é"}}
+rc 0

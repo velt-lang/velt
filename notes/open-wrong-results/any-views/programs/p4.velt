@@ -1,0 +1,25 @@
+interface T1 { pos: number }
+const raw: any = JSON.parse("{\"pos\": 2}");
+const c = raw as T1;
+c.pos = 2;
+c.pos = 100;
+raw.pos = 1;
+c.pos = 2.5;
+for (const k in c) console.log(6, k);
+console.log(7, JSON.stringify(raw));
+for (const k in c) console.log(8, k);
+raw.pos = 2.5;
+raw.pos = 1;
+c.pos = 0;
+function use(x: T1): string { return JSON.stringify(x.pos) + (x === raw); }
+console.log(13, use(c), use(raw));
+{ const s = { ...c }; console.log(14, JSON.stringify(s), Object.keys(c).join()); }
+console.log(15, JSON.stringify(raw));
+for (const k in c) console.log(16, k);
+c.pos = -3;
+console.log(18, JSON.stringify(c.pos));
+console.log(19, c.pos + 1, typeof c.pos);
+for (const k in c) console.log(20, k);
+raw.pos = 7;
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

@@ -1,0 +1,5 @@
+2 {"list":100,"tag":[{"id":{"id":-3,"a":"x","tag":"x"},"a":{"b":true},"name":null,"pos":""},{"a":{"list":true,"b":false},"name":"yy","pos":"yy"}],"name":{},"extra":1,"b":""} list,tag,name,extra,b
+4 {"a":{"list":true,"b":false},"name":"yy","pos":"yy"}
+11 {"list":7,"tag":[{"name":"yy","a":{"b":true,"list":false},"pos":"é"}],"name":{},"extra":1,"b":""}
+12 {"list":7,"tag":[{"name":"yy","a":{"b":true,"list":false},"pos":"é"}],"name":{},"extra":1,"b":""}
+rc 0

@@ -1,0 +1,31 @@
+interface T1 { pos?: number; tag: number; list: string }
+interface T3 { b: string }
+type T2 = { kind: "p"; v: boolean | null } | { kind: "q"; w?: T3 };
+interface T4 { pos: Record<string, number>[]; tag: T1[]; name: T2; list?: number[] }
+const raw: any = JSON.parse("[{\"pos\": [{\"k\": 7, \"m\": 2.5}], \"list\": [100, 2.5], \"tag\": [], \"name\": {\"kind\": \"p\", \"v\": true}}, {\"list\": [1, 7, -3], \"tag\": [], \"pos\": [{\"m\": 2.5, \"z\": 100, \"k\": 100}, {\"m\": 2}], \"name\": {\"kind\": \"q\", \"extra\": \"e\"}}, {\"pos\": [], \"tag\": [{\"tag\": 0, \"list\": \"\", \"extra\": \"e\"}, {\"list\": \"k1\", \"extra\": [1], \"tag\": 1, \"pos\": 1}, {\"pos\": 0, \"list\": \"x\", \"tag\": 0}], \"name\": {\"kind\": \"p\", \"v\": false, \"zz\": 1}}]");
+const c = raw as T4[];
+const same: any = raw;
+c[0] = {"pos": [{"m": 100}, {"k": 2.5}, {"k": 7}], "name": {"kind": "q"}, "tag": [{"list": "", "tag": 7, "pos": -3}, {"list": "x", "pos": 2, "tag": 1}]};
+delete raw[0].tag[0].pos;
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(6, c);
+delete raw[0].tag[1].pos;
+c[0].tag[0].list = "";
+console.log(9, JSON.stringify(c[2].tag[2]));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c[1].pos[1]["m"]));
+console.log(12, c[1].pos[1]["m"] + 1, typeof c[1].pos[1]["m"]);
+raw[2].tag[0].list = "k1";
+c[0].tag[0].list = "x";
+console.log(15, JSON.stringify(raw));
+c[0].pos[1] = {"z": 2, "m": -3};
+delete c[2].tag[2].pos;
+console.log(18, (c[2].tag[0] as unknown) === raw[2].tag[0]);
+delete c[2].tag[1].pos;
+console.log(20, c);
+console.log(21, JSON.stringify(raw));
+raw[2].name = {"kind": "q"};
+console.log(23, JSON.stringify(c[0].pos[1]));
+raw[2].pos.push({});
+console.log(25, JSON.stringify(raw));
+console.log(26, JSON.stringify(c));

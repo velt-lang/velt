@@ -1,0 +1,10 @@
+5 {"name":2.5,"pos":2,"id":[-3,[true,true,true],[]],"list":{"c":"yy","a":"é","zz":{"q":1},"pos":2.5,"id":"x"}}true {"name":2.5,"pos":2,"id":[-3,[true,true,true],[]],"list":{"c":"yy","a":"é","zz":{"q":1},"pos":2.5,"id":"x"}}true
+6 {"c":{"name":2.5,"pos":2,"id":[-3,[true,true,true],[]],"list":{"c":"yy","a":"é","zz":{"q":1},"pos":2.5,"id":"x"}}}
+7 true
+9 {"c":{"name":2.5,"pos":2,"id":[-3,[true,true,true],[]],"list":{"id":"x","a":"k1","pos":100,"c":"é"}}}
+10 true
+12 true true 1
+13 undefined
+15 {"c":{"name":2,"id":[2.5,[true],[]],"list":{"pos":1,"a":"","c":"k1","id":"é"}}}
+16 {"c":{"name":2,"id":[2.5,[true],[]],"list":{"pos":1,"a":"","c":"k1","id":"é"}}}
+rc 0

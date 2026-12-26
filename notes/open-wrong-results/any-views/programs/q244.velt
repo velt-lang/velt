@@ -1,0 +1,29 @@
+type T1 = { tag: string; a: number };
+interface T2 { id: number }
+interface T3 { pos?: string; tag: string }
+type T4 = { tag?: boolean | null; b: number; list?: T2; name: T3 };
+type T5 = { c: boolean | null; name: boolean };
+interface T6 { list: T1[]; c: T4; pos?: T5 }
+interface T7 { list: T6 }
+const raw: any = JSON.parse("{\"extra\": [1], \"list\": {\"c\": {\"b\": 7, \"name\": {\"tag\": \"x\"}, \"tag\": true}, \"list\": [{\"a\": 2.5, \"tag\": \"x\", \"zz\": {\"q\": 1}}, {\"a\": 2, \"extra\": {\"q\": 1}, \"tag\": \"é\"}], \"zz\": {\"q\": 1}}}");
+const c = raw as T7;
+raw.list.c = {"tag": true, "b": 7, "list": {"id": 7}, "name": {"pos": "k1", "tag": "k1"}};
+c.list.list.push({"a": -3, "tag": "k1"});
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+c.list.c.name.tag = "é";
+c.list.list[0].tag = "é";
+c.list.list.push({"tag": "yy", "a": 2.5});
+raw.list.list[2].tag = "yy";
+raw.list.list[1] = {"a": 7, "tag": "x"};
+c.list.list.push({"tag": "x", "a": 1});
+console.log(11, JSON.stringify(c.list.pos ?? "none"));
+c.list.list[0].tag = "é";
+c.list.list.push({"tag": "k1", "a": 2});
+function use(x: T7): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(15, use(c), use(raw));
+c.list.c.list = {"id": 100};
+console.log(17, JSON.stringify(raw));
+c.list.c.list!.id = -3;
+for (const k in c) console.log(19, k);
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

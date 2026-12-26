@@ -1,0 +1,13 @@
+5 100true 100true
+8 {"zz":1,"pos":-3}
+10 true true 1
+11 {"zz":1,"pos":7}
+12 zz
+12 pos
+14 zz
+14 pos
+15 {"zz":1,"pos":1}
+17 {"zz":1,"pos":2.5} zz,pos
+20 {"zz":1,"pos":2.5}
+21 {"zz":1,"pos":2.5}
+rc 0

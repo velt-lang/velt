@@ -1,0 +1,15 @@
+type T1 = { kind: "p"; v: string | null } | { kind: "q"; w: boolean };
+interface T2 { pos: number; b: T1 | null }
+const raw: any = JSON.parse("{\"pos\": -3, \"b\": null}");
+const c = raw as T2;
+c.b = {"kind": "q", "w": false};
+raw.pos = 2;
+raw.pos = 0;
+c.pos = 0;
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.pos = 2.5;
+{ const s = { ...c }; console.log(8, JSON.stringify(s), Object.keys(c).join()); }
+function use(x: T2): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(10, use(c), use(raw));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

@@ -1,0 +1,18 @@
+3 {"id":false,"extra":[1]}true {"id":false,"extra":[1]}true
+4 0
+5 1 number
+7 true
+10 {
+  extra: 'e',
+  c: false,
+  name: { id: false, extra: [ 1 ] },
+  a: { c: [ [Array], [Array] ], pos: null, name: [] }
+}
+11 extra
+11 c
+11 name
+11 a
+13 false
+14 {"extra":"e","c":false,"name":{"id":false,"extra":[1]},"a":{"c":[[0,"x"],[-3,"k1"]],"pos":null,"name":[]}}
+15 {"extra":"e","c":false,"name":{"id":false,"extra":[1]},"a":{"c":[[0,"x"],[-3,"k1"]],"pos":null,"name":[]}}
+rc 0

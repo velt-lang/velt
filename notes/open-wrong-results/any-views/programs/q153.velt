@@ -1,0 +1,27 @@
+type T1 = { pos: number };
+type T2 = { id: string };
+type T3 = { pos?: number[]; c: T1; tag: T2 };
+interface T4 { id?: number | string; b: number; list: T3 }
+type T5 = { list: boolean };
+interface T6 { a: string; c: number; pos?: boolean }
+interface T7 { pos: T5; tag: T6; a: boolean; c: boolean | null }
+interface T8 { id: boolean | null; list?: T4; name: T7 | null; a?: number }
+const rec: Record<string, any> = {"id": true, "name": {"c": false, "pos": {"list": false}, "zz": {"q": 1}, "tag": {"a": "", "pos": false, "c": -3}, "a": false}, "extra": "e"};
+const raw: any = rec;
+const c = raw as T8;
+c.list = {"list": {"tag": {"id": "é"}, "pos": [1, 2.5, 7], "c": {"pos": -3}}, "b": 1};
+delete raw.list;
+console.log(5, c);
+function use(x: T8): string { return JSON.stringify(x.id ?? 0) + (x === raw); }
+console.log(7, use(c), use(raw));
+console.log(8, (c.name!.tag as unknown) === raw.name.tag);
+c.id = null;
+console.log(10, (c.name!.pos as unknown) === raw.name.pos);
+console.log(11, JSON.stringify(c.name!.tag));
+c.list = {"b": 2, "id": "n", "list": {"c": {"pos": 100}, "tag": {"id": "x"}}};
+c.list!.list.c.pos = 2.5;
+raw.list.b = 1;
+console.log(15, JSON.stringify(c.name!.tag.c));
+console.log(16, c.name!.tag.c + 1, typeof c.name!.tag.c);
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

@@ -1,0 +1,21 @@
+interface T2 { pos: string }
+interface T3 { pos?: boolean }
+type T1 = { kind: "p"; v: T2 } | { kind: "q"; w: T3 };
+type T4 = { a: string; name: number; pos: number[]; b?: T1 };
+const raw: unknown = JSON.parse("[]");
+const c = raw as T4[];
+const same: any = raw;
+console.log(3, JSON.stringify(raw));
+console.log(4, JSON.stringify(raw));
+console.log(5, JSON.stringify(raw));
+console.log(6, JSON.stringify(raw));
+console.log(7, JSON.stringify(raw));
+console.log(8, JSON.stringify(raw));
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c));

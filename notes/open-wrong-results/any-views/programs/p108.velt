@@ -1,0 +1,16 @@
+interface T1 { name?: boolean }
+interface T2 { pos: T1 }
+const raw: unknown = JSON.parse("{\"pos\": {\"extra\": {\"q\": 1}, \"name\": {\"u\": 1}}}");
+const c = raw as T2;
+console.log(2, JSON.stringify(raw));
+console.log(3, JSON.stringify(c.pos));
+console.log(4, JSON.stringify(raw));
+console.log(5, JSON.stringify(c.pos));
+console.log(6, JSON.stringify(raw));
+console.log(7, JSON.stringify(c.pos.name!));
+console.log(8, JSON.stringify(c.pos.name!));
+console.log(9, JSON.stringify(c.pos));
+console.log(10, JSON.stringify(c.pos));
+console.log(11, JSON.stringify(c.pos.name!));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

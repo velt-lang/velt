@@ -1,0 +1,12 @@
+5 ""
+10 nulltrue nulltrue
+14 zz
+14 c
+14 list
+15 zz
+15 c
+15 list
+16 { zz: [ 1 ], c: [ 100, -3, 'é' ], list: null }
+17 {"zz":[1],"c":[100,-3,"é"],"list":null}
+18 {"zz":[1],"c":[100,-3,"é"],"list":null}
+rc 0

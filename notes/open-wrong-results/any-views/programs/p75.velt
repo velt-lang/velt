@@ -1,0 +1,33 @@
+interface T1 { a: string; id?: boolean; name: number; tag?: number }
+type T2 = { b: boolean | null; tag: T1; c?: number };
+type T3 = { kind: "p"; v: number } | { kind: "q"; w: string };
+type T4 = { id: number[]; pos: T3; b: boolean };
+interface T5 { tag: string; a: Record<string, boolean>; c: boolean; id: [string, string] }
+interface T6 { list: T5; tag: string; id: number; a: number[] | null }
+interface T7 { list: T2[]; a?: string; tag: T4[]; name: T6 }
+const raw: unknown = JSON.parse("{\"zz\": [1], \"list\": [], \"name\": {\"tag\": \"yy\", \"a\": [7, 2.5], \"list\": {\"id\": [\"yy\", \"k1\"], \"tag\": \"k1\", \"a\": {}, \"c\": false}, \"zz\": {\"q\": 1}, \"id\": 1}, \"tag\": [{\"pos\": {\"kind\": \"p\", \"v\": 7}, \"extra\": 1, \"id\": [1, 2], \"b\": false}]}");
+const c = raw as T7;
+c.name.a = [];
+c.name.list.tag = "x";
+(raw as any).name.a = null;
+console.log(5, JSON.stringify(c.tag[0].id[0]));
+console.log(6, c.tag[0].id[0] + 1, typeof c.tag[0].id[0]);
+for (const k in c) console.log(7, k);
+c.name = {"tag": "k1", "id": 7, "list": {"a": {"z": false, "k": true, "m": false}, "id": ["é", "x"], "tag": "é", "c": false}, "a": null};
+console.log(9, c);
+c.a = "yy";
+c.tag[0].id[0] = 1;
+function use(x: T7): string { return JSON.stringify(x.list) + (x === raw); }
+console.log(13, use(c), use((raw as any)));
+for (const k in c) console.log(14, k);
+console.log(15, JSON.stringify(c.name));
+console.log(16, (c.tag as unknown) === (raw as any).tag);
+delete c.a;
+c.name.list.id[1] = "é";
+console.log(19, JSON.stringify(raw));
+for (const k in c) console.log(20, k);
+c.tag[0].id[1] = 7;
+c.name.list.c = true;
+c.tag[0] = {"b": false, "id": [100, 0], "pos": {"kind": "q", "w": "k1"}};
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

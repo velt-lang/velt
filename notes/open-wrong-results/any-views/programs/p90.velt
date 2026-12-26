@@ -1,0 +1,21 @@
+type T1 = { name: string; c?: number; id: string; pos: number };
+interface T2 { list: T1[][] }
+const rec: Record<string, any> = {"list": [[{"pos": 0, "zz": "e", "name": "", "id": "é"}], []]};
+const raw: unknown = rec;
+const c = raw as T2;
+(raw as any).list[0][0].pos = 7;
+console.log(4, JSON.stringify(raw));
+console.log(5, c);
+c.list[0][0].id = "k1";
+console.log(7, JSON.stringify(c.list[0][0].pos));
+console.log(8, c.list[0][0].pos + 1, typeof c.list[0][0].pos);
+function use(x: T2): string { return JSON.stringify(x.list) + (x === raw); }
+console.log(10, use(c), use((raw as any)));
+(raw as any).list.push([{"pos": 7, "name": "x", "id": "k1"}, {"id": "k1", "pos": -3, "name": "", "c": 100}]);
+c.list[0][0].id = "yy";
+(raw as any).list[2][0].id = "";
+(raw as any).list[2][0] = {"id": "k1", "c": 2.5, "name": "é", "pos": 0};
+console.log(15, JSON.stringify(c.list[2][0].id));
+console.log(16, c.list[2][0].id.length);
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

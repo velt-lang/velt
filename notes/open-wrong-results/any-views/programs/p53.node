@@ -1,0 +1,10 @@
+3 true
+4 true true 1
+6 true
+7 {"list":{"kind":"p","v":{"list":true,"a":{"name":"","tag":"k1"},"pos":{}}}}
+8 {"list":{"kind":"p","v":{"list":true,"a":{"name":"","tag":"k1"},"pos":{}}}} list
+9 true
+10 {"kind":"p","v":{"list":true,"a":{"name":"","tag":"k1"},"pos":{}}}
+16 {"list":{"kind":"q","w":null},"name":{"c":[{"z":7,"k":7},{"z":1},{"k":-3,"z":2.5,"m":7}],"a":{"a":{"b":2,"list":"yy"},"id":{"k":"x"},"list":{}}}}
+17 {"list":{"kind":"q","w":null},"name":{"c":[{"z":7,"k":7},{"z":1},{"k":-3,"z":2.5,"m":7}],"a":{"a":{"b":2,"list":"yy"},"id":{"k":"x"},"list":{}}}}
+rc 0

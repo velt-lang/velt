@@ -1,0 +1,6 @@
+3 true
+9 {"pos":{"pos":"é","c":{"kind":"q","w":{"extra":[1]}},"list":0},"id":{"list":{"a":"x","id":{"tag":"","id":1,"list":"é"},"pos":{"a":false,"pos":"x"}},"extra":"e","id":{"b":{"name":false,"zz":1,"tag":-3},"a":100}},"b":[{"extra":{"q":1}},true]}
+22 "none"
+23 {"pos":{"list":2.5,"c":{"kind":"q","w":{}},"pos":""},"id":{"id":{"b":{"name":false,"tag":2}},"list":{"pos":{"pos":"x","a":false},"a":"k1","id":{"list":"k1","tag":"x","id":2.5}}}}
+24 {"pos":{"list":2.5,"c":{"kind":"q","w":{}},"pos":""},"id":{"id":{"b":{"name":false,"tag":2}},"list":{"pos":{"pos":"x","a":false},"a":"k1","id":{"list":"k1","tag":"x","id":2.5}}}}
+rc 0

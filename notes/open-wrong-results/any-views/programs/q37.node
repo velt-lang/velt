@@ -1,0 +1,11 @@
+3 pos
+3 a
+3 c
+3 b
+4 true
+14 true
+16 {"kind":"q","w":{"name":2,"a":-3,"list":"k1"}}
+18 {}true {}true
+20 {"pos":{"extra":"e","list":7,"a":{"kind":"q","w":{"name":2,"a":-3,"list":"k1"}}},"a":null,"c":{"kind":"q"},"b":{}}
+21 {"pos":{"extra":"e","list":7,"a":{"kind":"q","w":{"name":2,"a":-3,"list":"k1"}}},"a":null,"c":{"kind":"q"},"b":{}}
+rc 0

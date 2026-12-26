@@ -1,0 +1,28 @@
+interface T1 { tag: string; list?: boolean; name: string | null }
+interface T2 { c: number | string; id?: number | string; tag: number; a: Record<string, string> }
+interface T3 { name?: boolean; c: T1; a: T2 }
+const rec: Record<string, any> = {"a": {"a": {"m": "k1", "z": "é", "k": "x"}, "tag": 7, "c": "n", "extra": [1]}, "name": false, "c": {"tag": "x", "name": "", "list": false}};
+const raw: unknown = rec;
+const c = raw as T3;
+(raw as any).a.a["m"] = "";
+(raw as any).c.list = false;
+c.a.a = {"m": "é", "z": ""};
+console.log(6, JSON.stringify(c.a.tag));
+console.log(7, c.a.tag + 1, typeof c.a.tag);
+console.log(8, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(9, JSON.stringify(c.a.tag));
+console.log(10, c.a.tag + 1, typeof c.a.tag);
+console.log(11, JSON.stringify(raw));
+c.c = {"name": "é", "tag": "yy"};
+{ const s = { ...c }; console.log(13, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).c.list = true;
+c.name = false;
+(raw as any).a = {"a": {"k": "é"}, "tag": 2, "c": 4};
+c.a = {"c": 4, "id": "n", "a": {"z": "", "k": "", "m": "x"}, "tag": 2};
+delete c.a.id;
+c.name = true;
+console.log(20, c);
+c.a.a = {"z": "x", "k": "k1", "m": "é"};
+c.a.a = {"m": "k1", "z": "k1"};
+console.log(23, JSON.stringify(raw));
+console.log(24, JSON.stringify(c));

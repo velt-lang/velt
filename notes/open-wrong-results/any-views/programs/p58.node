@@ -1,0 +1,8 @@
+5 ""
+6 [""]
+11 {"a":["x","é"],"extra":1,"id":{"list":"","name":["",{"list":true}],"id":null}}
+13 {"a":["","é"],"extra":1,"id":{"list":"","name":["",{"list":true}],"id":null}} a,extra,id
+15 true
+16 {"a":["","é"],"extra":1,"id":{"list":"","name":["x",{"list":true}],"id":null}}
+17 {"a":["","é"],"extra":1,"id":{"list":"","name":["x",{"list":true}],"id":null}}
+rc 0

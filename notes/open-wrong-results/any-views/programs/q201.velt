@@ -1,0 +1,28 @@
+type T1 = { kind: "p"; v: number } | { kind: "q"; w?: [boolean[], number] };
+interface T2 { c?: T1; id: (number | string)[]; pos?: string[] }
+const rec: Record<string, any> = {"pos": ["é"], "id": ["n"], "extra": 1};
+const raw: any = rec;
+const c = raw as T2;
+function use(x: T2): string { return JSON.stringify(x.c ?? 0) + (x === raw); }
+console.log(4, use(c), use(raw));
+console.log(5, (c.id as unknown) === raw.id);
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.pos = ["yy", "yy"];
+c.pos![0] = "yy";
+console.log(9, JSON.stringify(raw));
+c.c = {"kind": "q"};
+c.pos![1] = "yy";
+c.pos![1] = "yy";
+c.pos = [];
+c.c = {"kind": "q"};
+raw.id = [4, "n"];
+c.id.push("n");
+console.log(17, c);
+console.log(18, JSON.stringify(c.id[2]));
+console.log(19, (c.pos! as unknown) === raw.pos);
+console.log(20, c);
+c.id[2] = 4;
+c.pos = ["yy", "é", "yy"];
+raw.c = {"kind": "q"};
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

@@ -1,0 +1,32 @@
+type T1 = { c: number };
+type T2 = { c?: [number, string, number][]; list: T1[]; name: boolean };
+type T3 = { kind: "p"; v: [number, number] } | { kind: "q"; w?: number };
+interface T4 { a: T3 }
+type T5 = { name: T2; c: T4 };
+const raw: any = JSON.parse("{\"zz\": [1], \"c\": {\"a\": {\"kind\": \"q\", \"w\": 2}, \"zz\": \"e\"}, \"name\": {\"zz\": {\"q\": 1}, \"name\": false, \"list\": [{\"c\": 1}, {\"c\": 2.5}, {\"c\": -3}], \"c\": [[\"bad\", \"yy\", -3], [7, \"x\", 2.5]]}}");
+const c = raw as T5;
+const same: any = raw;
+console.log(3, JSON.stringify(c.name.c![0]));
+console.log(4, JSON.stringify(c.c.a));
+console.log(5, JSON.stringify(raw));
+console.log(6, c);
+console.log(7, c);
+console.log(8, JSON.stringify(c.name.name));
+console.log(9, JSON.stringify(c.c));
+{ const s = { ...c }; console.log(10, JSON.stringify(s), Object.keys(c).join()); }
+console.log(11, JSON.stringify(c.name.c![1][0]));
+console.log(12, c.name.c![1][0] + 1, typeof c.name.c![1][0]);
+console.log(13, JSON.stringify(c.name.name));
+console.log(14, (c.name.c! as unknown) === raw.name.c);
+function use(x: T5): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(16, use(c), use(raw));
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c.name.c![0][2]));
+console.log(19, c.name.c![0][2] + 1, typeof c.name.c![0][2]);
+console.log(20, JSON.stringify(c.name.c![1]));
+console.log(21, JSON.stringify(c.name.c![1][2]));
+console.log(22, c.name.c![1][2] + 1, typeof c.name.c![1][2]);
+console.log(23, (c.name.list[0] as unknown) === raw.name.list[0]);
+console.log(24, JSON.stringify(c.name.name));
+console.log(25, JSON.stringify(raw));
+console.log(26, JSON.stringify(c));

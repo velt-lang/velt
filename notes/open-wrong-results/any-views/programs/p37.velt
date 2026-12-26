@@ -1,0 +1,23 @@
+type T1 = { list: number };
+interface T2 { a: T1 }
+const raw: any = JSON.parse("{\"a\": {\"list\": 1}}");
+const c = raw as T2;
+raw.a.list = 100;
+console.log(3, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.a = {"list": 100};
+c.a.list = 0;
+c.a.list = 0;
+console.log(7, JSON.stringify(c.a));
+c.a.list = -3;
+c.a = {"list": 2.5};
+c.a = {"list": 2.5};
+console.log(11, JSON.stringify(c.a));
+console.log(12, c);
+console.log(13, (c.a as unknown) === raw.a);
+raw.a = {"list": 7};
+c.a.list = -3;
+console.log(16, (c.a as unknown) === raw.a);
+c.a = {"list": 0};
+c.a.list = 0;
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(c));

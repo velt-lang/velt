@@ -1,0 +1,18 @@
+type T1 = { pos: string };
+type T2 = { tag?: number; id: boolean; a?: T1 };
+type T4 = { kind: "p"; v: number } | { kind: "q"; w: number };
+type T3 = { kind: "p"; v: number } | { kind: "q"; w: T4 };
+interface T5 { c: (number | string)[]; id: (string | null)[]; b?: T3 }
+type T6 = { b: (number | null)[]; c: T2[]; name: T5; tag: string };
+const raw: any = {"c": [{"id": false, "tag": 0}, {"id": true, "a": {"pos": "x"}, "tag": -3}], "b": [1, null], "name": {"c": ["n", 4], "extra": 1, "id": []}, "tag": "k1"};
+const c = raw as T6;
+c.c = [{"id": false, "tag": 2, "a": {"pos": "k1"}}, {"id": true}];
+delete raw.c[0].tag;
+console.log(4, JSON.stringify(c.name.c[1]));
+c.c = [{"a": {"pos": "k1"}, "id": false}, {"a": {"pos": "x"}, "id": true}, {"id": false, "a": {"pos": "x"}, "tag": -3}];
+delete c.c[0].a;
+c.c[2] = {"tag": -3, "a": {"pos": "x"}, "id": false};
+console.log(8, (c.c[1].a! as unknown) === raw.c[1].a);
+raw.b = [1, 2.5];
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c));

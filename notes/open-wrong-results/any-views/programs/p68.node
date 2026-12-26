@@ -1,0 +1,8 @@
+2 "bad"
+3 "bad"
+4 true true 1
+5 true true 1
+6 "bad"
+7 {"id":"bad","zz":1}
+8 {"id":"bad","zz":1}
+rc 0

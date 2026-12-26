@@ -1,0 +1,19 @@
+interface T1 { tag: Record<string, boolean> }
+type T2 = { kind: "p"; v: boolean } | { kind: "q"; w?: number };
+type T3 = { id: string; b?: boolean; c: number[]; a: T2 };
+interface T4 { pos: number[][]; a: T3; b: number; id: (number | null)[] }
+type T5 = { id: T1; list?: T4 };
+const rec: Record<string, any> = {"list": {"pos": [[0, 2.5], [2]], "a": {"a": {"kind": "q", "w": -3, "extra": 1}, "b": true, "id": "k1", "c": [0, 2.5, -3]}, "zz": 1, "id": [2], "b": -3}, "id": {"extra": [1], "tag": {"z": true, "m": false}}};
+const raw: unknown = rec;
+const c = raw as T5;
+c.list!.id[0] = null;
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.id.tag = {"z": true};
+(raw as any).list.a.b = false;
+(raw as any).list.pos.push([7]);
+c.list!.pos[0][0] = -3;
+(raw as any).id.tag["z"] = false;
+c.list!.pos[2].push(2.5);
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

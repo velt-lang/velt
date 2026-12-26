@@ -1,0 +1,19 @@
+3 {"id":"yy","extra":[1]}
+4 "yy"
+8 true
+11 true
+12 {
+  extra: [ 1 ],
+  id: 'k1',
+  tag: { name: { z: [Array], m: [Array], k: [Array] }, a: true }
+}
+13 [false]
+14 [false]
+15 extra
+15 id
+15 tag
+17 true true 1
+18 true true 1
+21 {"extra":[1],"id":"k1","tag":{"name":{"z":[false,true],"m":[false,false],"k":[true]},"a":true}}
+22 {"extra":[1],"id":"k1","tag":{"name":{"z":[false,true],"m":[false,false],"k":[true]},"a":true}}
+rc 0

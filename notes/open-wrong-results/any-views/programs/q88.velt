@@ -1,0 +1,27 @@
+interface T1 { list: number; id: boolean }
+type T2 = { a: string; tag: boolean };
+interface T3 { b: boolean | null; c: T1; list: T2 }
+type T4 = { kind: "p"; v: boolean } | { kind: "q"; w: string };
+interface T5 { b: T4[]; list?: number; a: string }
+type T6 = { kind: "p"; v: Record<string, string | null> } | { kind: "q"; w: number };
+type T7 = { id: number };
+type T8 = { tag?: Record<string, T3>; id: T5; b: T6; c: Record<string, [T7, [string, number], [number, boolean, string]]> };
+const raw: any = JSON.parse("{\"zz\": {\"q\": 1}, \"id\": {\"b\": [{\"kind\": \"q\", \"w\": \"é\"}, {\"kind\": \"q\", \"w\": \"k1\"}, {\"kind\": \"p\", \"zz\": \"e\", \"v\": true}], \"a\": \"yy\", \"list\": 2}, \"b\": {\"kind\": \"q\", \"w\": 2.5}, \"c\": {\"k\": [{\"id\": 7}, [\"yy\", 7], [-3, false, \"k1\"]]}}");
+const c = raw as T8;
+raw.tag = {"k": {"b": true, "c": {"list": 100, "id": true}, "list": {"tag": true, "a": "é"}}, "z": {"c": {"id": true, "list": -3}, "b": false, "list": {"a": "yy", "tag": true}}, "m": {"c": {"id": true, "list": 7}, "list": {"a": "k1", "tag": true}, "b": null}};
+console.log(3, (c.id.b[1] as unknown) === raw.id.b[1]);
+console.log(4, (c.tag!["z"].c as unknown) === raw.tag["z"].c);
+console.log(5, JSON.stringify(c.c["k"][0].id));
+console.log(6, c.c["k"][0].id + 1, typeof c.c["k"][0].id);
+c.tag!["k"].list = {"a": "yy", "tag": true};
+raw.id.b.push({"kind": "q", "w": "yy"});
+function use(x: T8): string { return JSON.stringify(x.tag ?? 0) + (x === raw); }
+console.log(10, use(c), use(raw));
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+for (const k in c) console.log(12, k);
+console.log(13, JSON.stringify(c.c["k"][2][0]));
+console.log(14, c.c["k"][2][0] + 1, typeof c.c["k"][2][0]);
+c.tag!["z"].list.a = "x";
+raw.id.b[3] = {"kind": "p", "v": false};
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

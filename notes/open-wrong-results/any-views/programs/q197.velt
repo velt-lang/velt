@@ -1,0 +1,20 @@
+interface T1 { pos: number }
+type T2 = { pos?: boolean; a: T1 };
+const raw: unknown = JSON.parse("[{\"a\": {\"extra\": {\"q\": 1}, \"pos\": 1}}, {\"zz\": 1, \"a\": {\"pos\": 7}}]");
+const c = raw as T2[];
+(raw as any)[0].a.pos = 2.5;
+(raw as any)[1].pos = true;
+console.log(4, c);
+console.log(5, c);
+c[0] = {"a": {"pos": -3}};
+console.log(7, c);
+console.log(8, JSON.stringify(c[1].a.pos));
+console.log(9, c[1].a.pos + 1, typeof c[1].a.pos);
+delete (raw as any)[1].pos;
+c[1] = {"a": {"pos": 100}, "pos": true};
+console.log(12, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c[1] = {"a": {"pos": 2}};
+c[0].pos = true;
+console.log(15, JSON.stringify(c[1].pos ?? "none"));
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

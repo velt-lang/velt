@@ -1,0 +1,12 @@
+3 {"pos":{"extra":[1],"name":{"k":100,"z":7,"m":2.5},"list":"k1"},"b":{"tag":{},"id":{"c":false},"pos":[1,"k1"]}}
+5 undefined
+7 true
+8 7
+9 8 number
+11 true
+12 true
+14 {"b":{"pos":[0,"x"],"tag":{"k":"yy","m":"k1","z":"é"}},"a":4,"pos":{"name":{"z":-3,"m":1},"list":"k1"}}true {"b":{"pos":[0,"x"],"tag":{"k":"yy","m":"k1","z":"é"}},"a":4,"pos":{"name":{"z":-3,"m":1},"list":"k1"}}true
+15 4
+16 {"list":"x","pos":{"c":7,"extra":1},"id":{"b":{"pos":[0,"x"],"tag":{"k":"yy","m":"k1","z":"é"}},"a":4,"pos":{"name":{"z":-3,"m":1},"list":"k1"}}}
+17 {"list":"x","pos":{"c":7,"extra":1},"id":{"b":{"pos":[0,"x"],"tag":{"k":"yy","m":"k1","z":"é"}},"a":4,"pos":{"name":{"z":-3,"m":1},"list":"k1"}}}
+rc 0

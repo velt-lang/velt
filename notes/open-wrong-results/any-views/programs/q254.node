@@ -1,0 +1,8 @@
+4 {"tag":true,"extra":[1],"pos":"é","id":"n"}
+5 true true 1
+8 "é"true "é"true
+10 {"tag":true,"extra":[1],"pos":"k1","id":"n"} tag,extra,pos,id
+11 "n"
+13 {"tag":true,"extra":[1],"pos":"","id":"n"}
+14 {"tag":true,"extra":[1],"pos":"","id":"n"}
+rc 0

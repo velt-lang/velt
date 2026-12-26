@@ -1,0 +1,16 @@
+2 undefined
+3 ""
+4 0
+7 true true 1
+9 [
+  { a: { pos: [Object], a: [Object] } },
+  { zz: 1, a: { pos: {}, c: '', a: [Object] } }
+]
+11 [
+  { a: { pos: [Object], a: [Object] } },
+  { zz: 1, a: { pos: {}, c: '', a: [Object] } }
+]
+12 [{"a":{"pos":{"z":true,"m":false,"k":true},"a":{"id":"k1","list":2}}},{"zz":1,"a":{"pos":{},"c":"","a":{"list":2.5,"id":""}}}]
+14 [{"a":{"a":{"id":"yy","list":0},"tag":"yy","pos":{"k":false,"m":false},"c":"é"}},{"zz":1,"a":{"pos":{},"c":"","a":{"list":2.5,"id":""}}}]
+15 [{"a":{"a":{"id":"yy","list":0},"tag":"yy","pos":{"k":false,"m":false},"c":"é"}},{"zz":1,"a":{"pos":{},"c":"","a":{"list":2.5,"id":""}}}]
+rc 0

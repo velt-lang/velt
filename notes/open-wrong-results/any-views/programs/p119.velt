@@ -1,0 +1,21 @@
+type T1 = { pos?: string; tag?: string; list: number };
+interface T2 { c: number; list: T1 }
+type T3 = { id: string; list: number };
+type T4 = { c?: string; pos: Record<string, boolean>; a: T3; tag?: string };
+type T5 = { pos?: T2; a?: T4 };
+const raw: unknown = JSON.parse("[{\"pos\": {\"c\": 1, \"list\": {\"zz\": {\"q\": 1}, \"list\": 1}}}, {\"zz\": 1, \"a\": {\"pos\": {}, \"c\": \"k1\", \"a\": {\"list\": 7, \"id\": \"\"}}}]");
+const c = raw as T5[];
+console.log(2, JSON.stringify(c[0].a));
+console.log(3, JSON.stringify(c[1].a!.a.id));
+console.log(4, c[1].a!.a.id.length);
+c[0].pos!.list.list = 0;
+(raw as any)[0] = {"a": {"pos": {"z": true, "m": false, "k": true}, "a": {"id": "k1", "list": 2}}};
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c[1].a!.c = "";
+console.log(9, c);
+c[1].a!.a.list = 2.5;
+console.log(11, c);
+console.log(12, JSON.stringify(raw));
+c[0] = {"a": {"a": {"id": "yy", "list": 0}, "tag": "yy", "pos": {"k": false, "m": false}, "c": "é"}};
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

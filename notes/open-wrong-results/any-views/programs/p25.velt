@@ -1,0 +1,15 @@
+interface T1 { id: number }
+const raw: any = JSON.parse("{\"extra\": {\"q\": 1}, \"id\": 100}");
+const c = raw as T1;
+raw.id = -3;
+raw.id = -3;
+c.id = -3;
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.id = 2.5;
+c.id = 0;
+c.id = -3;
+console.log(9, JSON.stringify(c.id));
+console.log(10, c.id + 1, typeof c.id);
+c.id = 100;
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

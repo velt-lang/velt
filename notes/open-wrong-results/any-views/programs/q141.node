@@ -1,0 +1,8 @@
+6 { zz: [ 1 ], list: { b: [ 1 ], tag: [], name: false, id: 4 } }
+7 zz
+7 list
+8 { zz: [ 1 ], list: { b: [ 1 ], tag: [], name: false, id: 4 } }
+11 true
+22 {"zz":[1],"list":{"b":[2,100,100],"name":true,"tag":[],"id":4}}
+23 {"zz":[1],"list":{"b":[2,100,100],"name":true,"tag":[],"id":4}}
+rc 0

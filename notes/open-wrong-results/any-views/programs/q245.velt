@@ -1,0 +1,20 @@
+interface T1 { a: boolean; name: number }
+const raw: any = JSON.parse("{\"a\": true, \"name\": 100}");
+const c = raw as T1;
+console.log(2, JSON.stringify(raw));
+c.name = 100;
+console.log(4, JSON.stringify(c.name));
+console.log(5, c.name + 1, typeof c.name);
+console.log(6, c);
+c.a = true;
+console.log(8, JSON.stringify(raw));
+console.log(9, JSON.stringify(c.name));
+console.log(10, c.name + 1, typeof c.name);
+function use(x: T1): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(12, use(c), use(raw));
+console.log(13, c);
+raw.name = 2;
+c.name = 1;
+c.a = false;
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

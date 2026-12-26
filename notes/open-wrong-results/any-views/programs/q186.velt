@@ -1,0 +1,14 @@
+type T1 = { b: string };
+const rec: Record<string, any> = {"extra": {"q": 1}, "b": "k1"};
+const raw: unknown = rec;
+const c = raw as T1;
+console.log(3, c);
+console.log(4, JSON.stringify(c.b));
+console.log(5, c.b.length);
+(raw as any).b = "";
+c.b = "é";
+console.log(8, JSON.stringify(c.b));
+console.log(9, c.b.length);
+c.b = "x";
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

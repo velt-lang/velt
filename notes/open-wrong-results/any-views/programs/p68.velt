@@ -1,0 +1,10 @@
+interface T1 { id: boolean }
+const raw: unknown = JSON.parse("{\"id\": \"bad\", \"zz\": 1}");
+const c = raw as T1;
+console.log(2, JSON.stringify(c.id));
+console.log(3, JSON.stringify(c.id));
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(6, JSON.stringify(c.id));
+console.log(7, JSON.stringify(raw));
+console.log(8, JSON.stringify(c));

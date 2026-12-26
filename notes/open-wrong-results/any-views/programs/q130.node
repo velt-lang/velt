@@ -1,0 +1,17 @@
+2 c
+2 id
+2 name
+2 tag
+5 true true 1
+6 { c: 4, id: 'x', name: 0, tag: {} }
+7 c
+7 id
+7 name
+7 tag
+8 c
+8 id
+8 name
+8 tag
+10 {"c":4,"id":"x","name":2.5,"tag":{}}
+11 {"c":4,"id":"x","name":2.5,"tag":{}}
+rc 0

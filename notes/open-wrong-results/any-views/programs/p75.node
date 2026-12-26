@@ -1,0 +1,33 @@
+5 1
+6 2 number
+7 zz
+7 list
+7 name
+7 tag
+9 {
+  zz: [ 1 ],
+  list: [],
+  name: {
+    tag: 'k1',
+    id: 7,
+    list: { a: [Object], id: [Array], tag: 'é', c: false },
+    a: null
+  },
+  tag: [ { pos: [Object], extra: 1, id: [Array], b: false } ]
+}
+13 []true []true
+14 zz
+14 list
+14 name
+14 tag
+14 a
+15 {"tag":"k1","id":7,"list":{"a":{"z":false,"k":true,"m":false},"id":["é","x"],"tag":"é","c":false},"a":null}
+16 true
+19 {"zz":[1],"list":[],"name":{"tag":"k1","id":7,"list":{"a":{"z":false,"k":true,"m":false},"id":["é","é"],"tag":"é","c":false},"a":null},"tag":[{"pos":{"kind":"p","v":7},"extra":1,"id":[1,2],"b":false}]}
+20 zz
+20 list
+20 name
+20 tag
+24 {"zz":[1],"list":[],"name":{"tag":"k1","id":7,"list":{"a":{"z":false,"k":true,"m":false},"id":["é","é"],"tag":"é","c":true},"a":null},"tag":[{"b":false,"id":[100,0],"pos":{"kind":"q","w":"k1"}}]}
+25 {"zz":[1],"list":[],"name":{"tag":"k1","id":7,"list":{"a":{"z":false,"k":true,"m":false},"id":["é","é"],"tag":"é","c":true},"a":null},"tag":[{"b":false,"id":[100,0],"pos":{"kind":"q","w":"k1"}}]}
+rc 0

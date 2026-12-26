@@ -1,0 +1,5 @@
+5 [["k1","yy","k1","é"],4]true [["k1","yy","k1","é"],4]true
+13 true true 1
+14 {"id":-3,"name":[["k1"],"n"],"b":{"list":null},"a":{"list":{"pos":"k1","c":"","list":2},"a":-3},"zz":{"q":1}}
+15 {"id":-3,"name":[["k1"],"n"],"b":{"list":null},"a":{"list":{"pos":"k1","c":"","list":2},"a":-3},"zz":{"q":1}}
+rc 0

@@ -1,0 +1,14 @@
+4 undefined
+6 0true 0true
+7 0
+8 1 number
+9 zz
+9 name
+11 { zz: { q: 1 }, name: -3 }
+15 true true 1
+16 -3
+17 -2 number
+20 4
+22 {"zz":{"q":1},"name":-3}
+23 {"zz":{"q":1},"name":-3}
+rc 0

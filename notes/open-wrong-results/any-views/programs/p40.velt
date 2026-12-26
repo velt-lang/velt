@@ -1,0 +1,22 @@
+type T1 = { id: number | string };
+const rec: Record<string, any> = {"id": 4};
+const raw: unknown = rec;
+const c = raw as T1;
+c.id = "n";
+for (const k in c) console.log(4, k);
+c.id = 4;
+c.id = 4;
+{ const s = { ...c }; console.log(7, JSON.stringify(s), Object.keys(c).join()); }
+console.log(8, JSON.stringify(c.id));
+(raw as any).id = "n";
+console.log(10, JSON.stringify(c.id));
+c.id = "n";
+c.id = "n";
+console.log(13, JSON.stringify(raw));
+console.log(14, c);
+c.id = 4;
+c.id = 4;
+c.id = 4;
+c.id = "n";
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(c));

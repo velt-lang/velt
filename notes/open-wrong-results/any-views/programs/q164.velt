@@ -1,0 +1,23 @@
+type T1 = { pos?: Record<string, boolean>; b: boolean; tag?: string; name: string[] };
+interface T2 { name: number; tag: T1 }
+interface T3 { b?: T2; c?: Record<string, number> | null }
+const raw: unknown = JSON.parse("{\"c\": {}}");
+const c = raw as T3;
+(raw as any).c = null;
+(raw as any).c = null;
+c.c = {"m": 2.5, "z": 100};
+console.log(5, JSON.stringify(c.c!["z"]));
+console.log(6, c.c!["z"] + 1, typeof c.c!["z"]);
+(raw as any).c = {};
+console.log(8, JSON.stringify(c.b ?? "none"));
+c.b = {"tag": {"name": [], "pos": {}, "tag": "yy", "b": true}, "name": 100};
+c.b!.tag.tag = "";
+c.b!.tag.pos = {"z": false, "k": true};
+c.b!.tag.name = [];
+console.log(13, c);
+(raw as any).b.tag = {"tag": "x", "b": false, "pos": {"k": true}, "name": ["é", "é", "k1"]};
+console.log(15, (c.b! as unknown) === (raw as any).b);
+c.b!.tag = {"name": ["k1", "x", ""], "b": false};
+c.b!.name = 0;
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

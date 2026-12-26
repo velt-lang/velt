@@ -1,0 +1,33 @@
+interface T1 { a: number }
+interface T2 { a?: T1; pos: string[]; tag?: number | null | null; list?: number[][] }
+type T3 = { b: number };
+type T4 = { tag: T3; id?: number };
+interface T5 { id: T4; tag: number | string }
+type T6 = { tag: T2; id: T5 };
+const rec: Record<string, any> = {"tag": {"tag": null, "zz": "e", "pos": ["é"]}, "id": {"tag": "n", "id": {"id": 2, "tag": {"b": 1, "zz": 1}}}};
+const raw: unknown = rec;
+const c = raw as T6;
+(raw as any).id.id.id = 0;
+console.log(4, JSON.stringify(raw));
+c.tag.pos.push("yy");
+(raw as any).tag.pos.push("");
+c.tag.pos.push("yy");
+delete c.id.id.id;
+c.tag.list = [];
+c.tag.list = [[7, -3, 2.5]];
+delete (raw as any).tag.tag;
+console.log(12, c);
+(raw as any).tag.pos = ["k1", "k1", ""];
+c.tag.list![0] = [];
+console.log(15, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+for (const k in c) console.log(16, k);
+console.log(17, JSON.stringify(c.tag.tag ?? "none"));
+function use(x: T6): string { return JSON.stringify(x.tag ?? 0) + (x === raw); }
+console.log(19, use(c), use((raw as any)));
+console.log(20, JSON.stringify(c.tag.pos[1]));
+console.log(21, c.tag.pos[1].length);
+c.tag.pos[2] = "é";
+console.log(23, JSON.stringify(c.id.tag));
+c.id = {"id": {"id": 7, "tag": {"b": 7}}, "tag": "n"};
+console.log(25, JSON.stringify(raw));
+console.log(26, JSON.stringify(c));

@@ -1,0 +1,6 @@
+4 true true 1
+5 { a: 4 }
+6 { a: 4 }
+11 {"a":"n","name":{"b":{"list":[],"a":[false,-3,"yy"]}}}
+12 {"a":"n","name":{"b":{"list":[],"a":[false,-3,"yy"]}}}
+rc 0

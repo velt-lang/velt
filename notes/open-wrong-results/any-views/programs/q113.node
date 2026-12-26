@@ -1,0 +1,9 @@
+6 { b: 100, extra: 'e', pos: { pos: 2.5 } }
+7 {"b":100,"extra":"e","pos":{"pos":2.5}} b,extra,pos
+9 0
+11 0
+12 1 number
+14 0
+15 {"b":0,"extra":"e","pos":{"pos":2.5}}
+16 {"b":0,"extra":"e","pos":{"pos":2.5}}
+rc 0

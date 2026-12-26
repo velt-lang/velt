@@ -1,0 +1,7 @@
+3 truetrue truetrue
+6 true true 1
+10 {"pos":false,"zz":{"q":1},"b":4,"a":true}
+11 4
+12 {"pos":false,"zz":{"q":1},"b":4,"a":true}
+13 {"pos":false,"zz":{"q":1},"b":4,"a":true}
+rc 0

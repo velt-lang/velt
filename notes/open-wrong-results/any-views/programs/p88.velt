@@ -1,0 +1,33 @@
+type T1 = { tag: number };
+interface T2 { a: string; b: number | string; pos: string[] }
+type T3 = { list?: string; name: number; a: string; id?: string };
+type T4 = { pos?: T2; b: T3; c: number };
+type T5 = { tag: T1; b: T4 };
+const rec: Record<string, any> = {"tag": {"tag": -3}, "b": {"b": [1], "c": 0}};
+const raw: any = rec;
+const c = raw as T5;
+{ const s = { ...c }; console.log(3, JSON.stringify(s), Object.keys(c).join()); }
+console.log(4, JSON.stringify(c.b.b));
+console.log(5, JSON.stringify(c.b));
+console.log(6, JSON.stringify(c.b));
+console.log(7, JSON.stringify(c.b.c));
+console.log(8, c.b.c + 1, typeof c.b.c);
+console.log(9, JSON.stringify(c.tag));
+console.log(10, JSON.stringify(c.b.pos));
+console.log(11, c);
+console.log(12, (c.tag as unknown) === raw.tag);
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c.b.c));
+console.log(16, c.b.c + 1, typeof c.b.c);
+console.log(17, JSON.stringify(c.b.c));
+console.log(18, c.b.c + 1, typeof c.b.c);
+console.log(19, JSON.stringify(raw));
+console.log(20, c);
+console.log(21, JSON.stringify(c.b.b));
+console.log(22, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(23, JSON.stringify(c.b.c));
+console.log(24, c.b.c + 1, typeof c.b.c);
+console.log(25, JSON.stringify(c.b.b));
+console.log(26, JSON.stringify(raw));
+console.log(27, JSON.stringify(c));

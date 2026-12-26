@@ -1,0 +1,8 @@
+6 true true 1
+8 [ { list: [ [Object], false, [Object] ], name: 0 } ]
+9 [ { list: [ [Object], false, [Object] ], name: 0 } ]
+10 true true 1
+11 true
+13 [{"list":[{"tag":"k1","name":"k1","id":false,"list":false},false,{"kind":"q","w":7}],"name":0}]
+14 [{"list":[{"tag":"k1","name":"k1","id":false,"list":false},false,{"kind":"q","w":7}],"name":0}]
+rc 0

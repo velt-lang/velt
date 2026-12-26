@@ -1,0 +1,13 @@
+interface T1 { id: Record<string, boolean>[][]; c?: number }
+const raw: any = JSON.parse("{\"id\": null, \"extra\": {\"q\": 1}}");
+const c = raw as T1;
+console.log(2, c);
+console.log(3, JSON.stringify(c.id));
+console.log(4, JSON.stringify(c.id));
+for (const k in c) console.log(5, k);
+console.log(6, JSON.stringify(c.c ?? "none"));
+function use(x: T1): string { return JSON.stringify(x.id ?? 0) + (x === raw); }
+console.log(8, use(c), use(raw));
+console.log(9, JSON.stringify(c.id));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c));

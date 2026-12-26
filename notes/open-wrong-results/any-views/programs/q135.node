@@ -1,0 +1,9 @@
+3 true true 1
+7 true
+8 true
+10 false
+11 { name: 'é', id: false }
+14 true
+16 {"name":"é","id":true}
+17 {"name":"é","id":true}
+rc 0

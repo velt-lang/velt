@@ -1,0 +1,10 @@
+4 7
+5 8 number
+6 true true 1
+7 {"tag":[[2],[]],"extra":1,"c":{"m":{"b":{"tag":-3,"name":0},"name":[]},"k":{"name":["x"],"b":{"tag":2.5,"zz":{"q":1},"name":7}}},"b":{"extra":[1],"tag":{}}} tag,extra,c,b
+9 {"tag":-3,"name":0}
+11 {"tag":[[2,2],[]],"extra":1,"c":{"m":{"b":{"tag":-3,"name":0},"name":[]},"k":{"name":["x"],"b":{"tag":7,"name":0}}},"b":{"extra":[1],"tag":{}}}
+12 true true 1
+14 {"tag":[[2,2],[],[-3,1]],"extra":1,"c":{"m":{"b":{"tag":-3,"name":0},"name":[]},"k":{"name":["x"],"b":{"tag":7,"name":0}}},"b":{"extra":[1],"tag":{}}}
+15 {"tag":[[2,2],[],[-3,1]],"extra":1,"c":{"m":{"b":{"tag":-3,"name":0},"name":[]},"k":{"name":["x"],"b":{"tag":7,"name":0}}},"b":{"extra":[1],"tag":{}}}
+rc 0

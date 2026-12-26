@@ -1,0 +1,14 @@
+4 [{"pos":100,"tag":false,"id":true,"list":"yy"},-3,[0,0]]
+6 0true 0true
+7 {"list":[null,7,[{"pos":100,"tag":false,"id":true,"list":"yy"},-3,[0,0]]],"pos":false,"id":{"k":"x"}}
+8 {"list":[null,7,[{"pos":100,"tag":false,"id":true,"list":"yy"},-3,[0,0]]],"pos":false,"id":{"k":"x"}}
+9 list
+9 pos
+9 id
+12 true
+14 100
+15 101 number
+19 true true 1
+20 {"list":[null,7,[{"pos":100,"tag":false,"id":true,"list":"yy"},2,[0,0,0,-3,2.5]]],"pos":false,"id":{"k":"x"}}
+21 {"list":[null,7,[{"pos":100,"tag":false,"id":true,"list":"yy"},2,[0,0,0,-3,2.5]]],"pos":false,"id":{"k":"x"}}
+rc 0

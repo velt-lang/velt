@@ -1,0 +1,20 @@
+type T1 = { id?: number; name: boolean; b: [number, number][] };
+type T2 = { a?: string; pos: T1 };
+const raw: any = JSON.parse("{\"pos\": {\"b\": [[2.5, 100]], \"name\": true}}");
+const c = raw as T2;
+const same: any = raw;
+c.pos.b = [[2, -3], [2, 100], [1, 2]];
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+raw.pos.b.push([1, 7]);
+console.log(6, JSON.stringify(raw));
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.pos.name = true;
+c.pos.b[3][1] = 2;
+for (const k in c) console.log(10, k);
+c.pos.b.push([1, 1]);
+raw.pos.b.push([-3, -3]);
+c.pos.b[4] = [-3, 1];
+c.pos.b[1] = [2.5, 0];
+c.pos.id = -3;
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

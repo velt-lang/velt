@@ -1,0 +1,27 @@
+type T1 = { name: number | string; b?: string };
+const rec: Record<string, any> = {"name": true};
+const raw: any = rec;
+const c = raw as T1;
+const same: any = raw;
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+for (const k in c) console.log(5, k);
+console.log(6, JSON.stringify(c.b ?? "none"));
+console.log(7, JSON.stringify(c.name));
+console.log(8, JSON.stringify(c.b ?? "none"));
+console.log(9, JSON.stringify(c.b ?? "none"));
+console.log(10, JSON.stringify(c.name));
+console.log(11, JSON.stringify(c.name));
+console.log(12, JSON.stringify(c.b ?? "none"));
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(14, JSON.stringify(c.name));
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c.name));
+console.log(17, JSON.stringify(c.b ?? "none"));
+console.log(18, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(19, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+{ const s = { ...c }; console.log(20, JSON.stringify(s), Object.keys(c).join()); }
+console.log(21, c);
+console.log(22, JSON.stringify(c.name));
+console.log(23, c);
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

@@ -1,0 +1,26 @@
+interface T2 { b: number; tag: string; id?: number; a: string }
+type T1 = { kind: "p"; v: T2[] } | { kind: "q"; w: number };
+interface T3 { id: T1; c: string; list: number }
+const raw: unknown = JSON.parse("{\"c\": 5, \"list\": 2, \"id\": {\"kind\": \"p\", \"v\": [{\"tag\": \"k1\", \"a\": \"\", \"b\": 1}, {\"tag\": \"yy\", \"b\": 7, \"id\": 7, \"zz\": \"e\", \"a\": \"é\"}, {\"b\": 0, \"id\": 2.5, \"a\": \"é\", \"tag\": \"k1\"}]}, \"zz\": [1]}");
+const c = raw as T3;
+console.log(2, JSON.stringify(c.c));
+console.log(3, c.c.length);
+console.log(4, JSON.stringify(c.c));
+console.log(5, c.c.length);
+console.log(6, JSON.stringify(raw));
+console.log(7, JSON.stringify(raw));
+console.log(8, JSON.stringify(c.id));
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(10, JSON.stringify(raw));
+console.log(11, c);
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c.c));
+console.log(14, c.c.length);
+console.log(15, JSON.stringify(c.list));
+console.log(16, c.list + 1, typeof c.list);
+console.log(17, JSON.stringify(c.list));
+console.log(18, c.list + 1, typeof c.list);
+console.log(19, JSON.stringify(c.c));
+console.log(20, c.c.length);
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

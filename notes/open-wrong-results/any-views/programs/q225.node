@@ -1,0 +1,14 @@
+4 {"zz":1,"c":{"list":{"zz":[1],"tag":"x"},"zz":[1],"a":{"list":7},"pos":{"name":{"name":0},"pos":true,"zz":"e"}},"a":"yy"} zz,c,a
+7 {"zz":1,"c":{"list":{"zz":[1],"tag":"x"},"zz":[1],"a":{"list":7},"pos":{"pos":false}},"a":"yy","list":true} zz,c,a,list
+9 "x"
+10 1
+11 true true 1
+16 truetrue truetrue
+17 {"zz":1,"c":{"list":{"tag":""},"pos":{"pos":false,"a":{"id":"k1","pos":true,"b":100}},"a":{"list":-3}},"a":"yy","list":true} zz,c,a,list
+18 true
+21 zz
+21 c
+21 a
+22 {"zz":1,"c":{"list":{"tag":""},"pos":{"pos":false,"a":{"id":"k1","pos":true,"b":100}},"a":{"list":2.5}},"a":"yy"}
+23 {"zz":1,"c":{"list":{"tag":""},"pos":{"pos":false,"a":{"id":"k1","pos":true,"b":100}},"a":{"list":2.5}},"a":"yy"}
+rc 0

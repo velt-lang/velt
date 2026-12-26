@@ -1,0 +1,33 @@
+interface T1 { name: number }
+interface T2 { pos: boolean; b: number; id: string }
+type T3 = { name?: T1; pos: boolean; a?: T2 };
+type T4 = { a: string };
+type T5 = { name: string[]; list?: T4; id: string; tag: number };
+type T6 = { tag: string };
+interface T7 { list: number }
+interface T8 { pos?: T3; name?: T5; list?: T6; a: T7 }
+type T9 = { list?: boolean; c?: T8; a: string };
+const rec: Record<string, any> = {"zz": 1, "list": true, "c": {"list": {"zz": [1], "tag": "x"}, "zz": [1], "a": {"list": 7}, "pos": {"name": {"name": 0}, "pos": true, "zz": "e"}}, "a": "yy"};
+const raw: unknown = rec;
+const c = raw as T9;
+delete c.list;
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).c.pos = {"pos": false};
+(raw as any).list = true;
+{ const s = { ...c }; console.log(7, JSON.stringify(s), Object.keys(c).join()); }
+c.c!.pos!.a = {"b": 1, "pos": false, "id": "yy"};
+console.log(9, JSON.stringify(c.c!.list!.tag));
+console.log(10, c.c!.list!.tag.length);
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).c = {"a": {"list": 0}, "list": {"tag": "x"}};
+c.c = {"list": {"tag": ""}, "pos": {"name": {"name": 0}, "pos": true}, "a": {"list": -3}};
+c.c!.pos = {"pos": false, "a": {"id": "k1", "pos": true, "b": 100}};
+function use(x: T9): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(16, use(c), use((raw as any)));
+{ const s = { ...c }; console.log(17, JSON.stringify(s), Object.keys(c).join()); }
+console.log(18, JSON.stringify(c.c!.pos!.a!.pos));
+c.c!.a.list = 2.5;
+delete c.list;
+for (const k in c) console.log(21, k);
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

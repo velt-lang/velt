@@ -1,0 +1,26 @@
+interface T1 { pos?: number }
+type T2 = { c?: string; tag?: string; list: number };
+type T3 = { c: number; id: boolean; name?: T2; tag: boolean | null };
+type T4 = { name?: [number, number]; list?: T1[]; id?: T3[] };
+const raw: any = JSON.parse("{\"id\": [], \"name\": [7, 2.5]}");
+const c = raw as T4;
+const same: any = raw;
+c.list = [{"pos": 2}, {}];
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.name[0] = 100;
+delete c.name;
+delete raw.list;
+c.list = [{}];
+for (const k in c) console.log(9, k);
+c.name = [0, -3];
+console.log(11, (c.id! as unknown) === raw.id);
+console.log(12, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.name = [0, 2.5];
+c.list![0] = {};
+c.id = [{"c": 2.5, "name": {"c": "", "list": 1, "tag": "é"}, "tag": false, "id": false}, {"id": false, "name": {"tag": "é", "list": -3, "c": "é"}, "c": 100, "tag": true}];
+console.log(16, c);
+raw.id.push({"tag": true, "id": true, "c": 100});
+for (const k in c) console.log(18, k);
+delete raw.id;
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

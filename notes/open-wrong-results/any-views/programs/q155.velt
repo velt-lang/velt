@@ -1,0 +1,28 @@
+interface T1 { id?: string[]; b?: (string | null)[]; a: number }
+const raw: any = JSON.parse("{\"a\": 100, \"id\": [\"yy\", \"x\"], \"b\": [\"yy\", null], \"zz\": 1}");
+const c = raw as T1;
+c.id = ["x"];
+raw.a = 0;
+c.a = 7;
+delete raw.id;
+function use(x: T1): string { return JSON.stringify(x.id ?? 0) + (x === raw); }
+console.log(7, use(c), use(raw));
+console.log(8, JSON.stringify(raw));
+raw.b[0] = "x";
+console.log(10, JSON.stringify(c.b![0]));
+raw.id = ["x", "yy", "yy"];
+console.log(12, (c.id! as unknown) === raw.id);
+for (const k in c) console.log(13, k);
+raw.id = ["k1"];
+{ const s = { ...c }; console.log(15, JSON.stringify(s), Object.keys(c).join()); }
+console.log(16, JSON.stringify(raw));
+c.b![1] = "yy";
+c.id![0] = "yy";
+console.log(19, JSON.stringify(c.b![1]));
+c.b![1] = null;
+console.log(21, JSON.stringify(c.id![0]));
+console.log(22, c.id![0].length);
+c.id = ["", "é"];
+{ const s = { ...c }; console.log(24, JSON.stringify(s), Object.keys(c).join()); }
+console.log(25, JSON.stringify(raw));
+console.log(26, JSON.stringify(c));

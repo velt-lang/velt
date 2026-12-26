@@ -1,0 +1,9 @@
+4 true true 1
+7 { pos: 1, c: [ [ 'n', 4 ], true ], list: 'n' }
+8 [["n",4],true]
+10 {"pos":1,"c":[["n",4],true],"list":"n"} pos,c,list
+16 [2.5]
+17 null
+18 {"pos":2,"c":[[4,4],true],"list":"n","id":[null,[2.5]]}
+19 {"pos":2,"c":[[4,4],true],"list":"n","id":[null,[2.5]]}
+rc 0

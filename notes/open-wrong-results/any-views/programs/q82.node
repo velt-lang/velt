@@ -1,0 +1,7 @@
+5 {"zz":"e","list":100}
+6 true true 1
+12 { zz: 'e', list: 2 }
+13 2
+16 {"zz":"e","list":1}
+17 {"zz":"e","list":1}
+rc 0

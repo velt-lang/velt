@@ -1,0 +1,16 @@
+type T1 = { id: number; a: string };
+interface T2 { a: [T1[], boolean] }
+const rec: Record<string, any> = {"a": [[], false]};
+const raw: unknown = rec;
+const c = raw as T2;
+const same: any = raw;
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.a[0] = [{"id": 7, "a": ""}, {"a": "", "id": 2}, {"id": 1, "a": "x"}];
+(raw as any).a[0][2].id = 100;
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.a[0].push({"a": "é", "id": 0});
+console.log(9, JSON.stringify(c.a));
+c.a[0][1] = {"a": "x", "id": -3};
+console.log(11, (c.a[0][0] as unknown) === (raw as any).a[0][0]);
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

@@ -1,0 +1,5 @@
+7 2
+8 3 number
+11 {"id":2.5,"c":{"kind":"p","v":{"list":"yy","b":"yy","zz":[1],"id":2.5},"zz":1},"name":{"m":{"b":"é","id":"é","a":null},"k":{"id":null,"a":null,"b":"k1"}}}
+12 {"id":2.5,"c":{"kind":"p","v":{"list":"yy","b":"yy","zz":[1],"id":2.5},"zz":1},"name":{"m":{"b":"é","id":"é","a":null},"k":{"id":null,"a":null,"b":"k1"}}}
+rc 0

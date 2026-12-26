@@ -1,0 +1,26 @@
+interface T1 { tag?: number; c: string; b: string }
+type T2 = { c: string; b: string };
+interface T3 { c: T1; list?: T2 }
+type T4 = { kind: "p"; v: boolean } | { kind: "q"; w: number };
+interface T5 { b: number }
+type T6 = { pos: number | string; list: number; tag: T5 };
+type T7 = { id?: T3; tag: T4[]; list?: T6 };
+type T8 = { a?: Record<string, Record<string, number>>; name: T7; pos: number; id: string };
+const raw: unknown = JSON.parse("{\"name\": {\"tag\": []}, \"id\": \"yy\", \"pos\": 2}");
+const c = raw as T8;
+const same: any = raw;
+(raw as any).a = {"k": {"m": 2.5}, "m": {"k": -3}};
+(raw as any).name.list = {"pos": 4, "list": 2.5, "tag": {"b": 2.5}};
+console.log(5, JSON.stringify(c.pos));
+console.log(6, c.pos + 1, typeof c.pos);
+console.log(7, c);
+c.name.list!.tag.b = 0;
+{ const s = { ...c }; console.log(9, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).name.tag.push({"kind": "p", "v": false});
+(raw as any).name.list.tag.b = 100;
+c.name.list!.pos = 4;
+{ const s = { ...c }; console.log(13, JSON.stringify(s), Object.keys(c).join()); }
+delete (raw as any).name.list;
+(raw as any).name.list = {"tag": {"b": 2}, "pos": 4, "list": 7};
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

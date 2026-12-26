@@ -1,0 +1,33 @@
+type T1 = { kind: "p"; v: [[string, string], number] } | { kind: "q"; w: [number[], number | null] };
+interface T2 { pos?: T1; id?: string; c: Record<string, number>[][]; b: string }
+const raw: any = JSON.parse("{\"b\": \"\", \"id\": \"x\", \"c\": \"bad\"}");
+const c = raw as T2;
+console.log(2, JSON.stringify(c.pos ?? "none"));
+console.log(3, JSON.stringify(c.b));
+console.log(4, c.b.length);
+for (const k in c) console.log(5, k);
+console.log(6, JSON.stringify(c.b));
+console.log(7, c.b.length);
+console.log(8, JSON.stringify(c.c));
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(c.pos ?? "none"));
+console.log(11, JSON.stringify(c.pos ?? "none"));
+console.log(12, JSON.stringify(c.id ?? "none"));
+console.log(13, JSON.stringify(c.b));
+console.log(14, c.b.length);
+console.log(15, JSON.stringify(c.b));
+console.log(16, c.b.length);
+console.log(17, JSON.stringify(c.b));
+console.log(18, c.b.length);
+console.log(19, JSON.stringify(c.b));
+console.log(20, c.b.length);
+console.log(21, JSON.stringify(c.id ?? "none"));
+for (const k in c) console.log(22, k);
+console.log(23, JSON.stringify(c.c));
+console.log(24, JSON.stringify(c.id ?? "none"));
+console.log(25, JSON.stringify(c.b));
+console.log(26, c.b.length);
+{ const s = { ...c }; console.log(27, JSON.stringify(s), Object.keys(c).join()); }
+console.log(28, JSON.stringify(c.c));
+console.log(29, JSON.stringify(raw));
+console.log(30, JSON.stringify(c));

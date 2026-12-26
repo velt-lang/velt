@@ -1,0 +1,6 @@
+2 {"name":"","pos":""} name,pos
+4 {"name":"x","pos":""} name,pos
+5 true true 1
+13 {"name":"é","pos":"é"}
+14 {"name":"é","pos":"é"}
+rc 0

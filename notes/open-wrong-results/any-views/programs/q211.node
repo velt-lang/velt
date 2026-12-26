@@ -1,0 +1,11 @@
+3 "k1"
+4 2
+5 {"pos":"bad","extra":1}
+6 true
+7 false
+8 {"pos":"bad","extra":1}
+9 {"pos":"bad","extra":1}
+10 false
+11 {"tag":{"pos":"bad","extra":1},"zz":{"q":1},"list":"k1","name":false,"c":false}
+12 {"tag":{"pos":"bad","extra":1},"zz":{"q":1},"list":"k1","name":false,"c":false}
+rc 0

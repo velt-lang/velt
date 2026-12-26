@@ -1,0 +1,8 @@
+6 {"list":100,"pos":[{"zz":[1],"c":{"zz":1,"id":-3},"tag":{"a":"","pos":1}}],"id":100} list,pos,id
+7 100
+8 101 number
+11 {"list":100,"pos":[{"c":{"id":2.5},"tag":{"pos":100,"a":"yy","b":"x"}}],"id":100} list,pos,id
+13 [{"c":{"id":2.5},"tag":{"pos":100,"a":"yy","b":"x"}}]true [{"c":{"id":2.5},"tag":{"pos":100,"a":"yy","b":"x"}}]true
+14 {"list":100,"pos":[{"c":{"id":2.5},"tag":{"pos":100,"a":"yy","b":"x"}}],"id":100}
+15 {"list":100,"pos":[{"c":{"id":2.5},"tag":{"pos":100,"a":"yy","b":"x"}}],"id":100}
+rc 0

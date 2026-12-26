@@ -1,0 +1,14 @@
+interface T1 { c?: number | string }
+interface T2 { list: T1 }
+const raw: unknown = JSON.parse("[[1], {\"list\": {}}]");
+const c = raw as T2[];
+console.log(2, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(3, (c[1] as unknown) === (raw as any)[1]);
+console.log(4, JSON.stringify(c[1]));
+console.log(5, JSON.stringify(c[1].list));
+console.log(6, JSON.stringify(c[1].list.c));
+console.log(7, c);
+console.log(8, (c[1] as unknown) === (raw as any)[1]);
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c));

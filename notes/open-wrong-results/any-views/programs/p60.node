@@ -1,0 +1,12 @@
+3 {"pos":[["x","k1",""]],"zz":1,"list":{"b":"k1","extra":[1]},"a":2}true {"pos":[["x","k1",""]],"zz":1,"list":{"b":"k1","extra":[1]},"a":2}true
+9 true
+10 true true 1
+13 -3
+14 -2 number
+15 name
+15 b
+15 extra
+17 {"name":{"list":{"b":"é"},"a":-3,"pos":[["k1","k1","x"]]},"b":"x","extra":[1]}
+18 {"name":{"list":{"b":"é"},"a":-3,"pos":[["k1","k1","x"]]},"b":"x","extra":[1]}
+19 {"name":{"list":{"b":"é"},"a":-3,"pos":[["k1","k1","x"]]},"b":"x","extra":[1]}
+rc 0

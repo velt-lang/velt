@@ -1,0 +1,21 @@
+interface T1 { c: string[] }
+type T2 = { c?: string; list?: number; b: string[]; a: T1 | null };
+const raw: any = JSON.parse("{\"c\": \"yy\", \"b\": [\"yy\", \"x\", \"yy\"], \"list\": 1, \"a\": {\"extra\": 1, \"c\": []}}");
+const c = raw as T2;
+const same: any = raw;
+console.log(3, JSON.stringify(c.b[1]));
+console.log(4, c.b[1].length);
+c.b[0] = "";
+console.log(6, JSON.stringify(raw));
+c.b[0] = "k1";
+console.log(8, c);
+delete raw.list;
+for (const k in c) console.log(10, k);
+console.log(11, c);
+console.log(12, JSON.stringify(c.a!.c));
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.b[1] = "é";
+c.b = [];
+for (const k in c) console.log(16, k);
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

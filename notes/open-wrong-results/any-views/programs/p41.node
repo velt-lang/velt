@@ -1,0 +1,12 @@
+3 undefined
+6 {"zz":{"q":1},"c":[{"b":["k1","k1"],"a":"","pos":true,"list":[true,"x"]}]} zz,c
+7 undefined
+8 {
+  zz: { q: 1 },
+  c: [ { b: [Array], a: '', pos: true, list: [Array] } ]
+}
+9 {"b":["k1","k1"],"a":"","pos":true,"list":[true,"x"]}
+10 {"zz":{"q":1},"c":[{"b":["k1","k1"],"a":"","pos":true,"list":[true,"x"]}]}
+11 {"zz":{"q":1},"c":[{"b":["k1","k1"],"a":"","pos":true,"list":[true,"x"]}]}
+12 {"zz":{"q":1},"c":[{"b":["k1","k1"],"a":"","pos":true,"list":[true,"x"]}]}
+rc 0

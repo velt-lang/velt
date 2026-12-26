@@ -1,0 +1,22 @@
+4 [
+  { name: {}, pos: [ [], [Array], [Array] ], b: [ true ] },
+  { name: {}, pos: [ [Array], [Array], [Array] ] }
+]
+5 true true 1
+7 "é"
+8 1
+12 [
+  { name: {}, pos: [ [], [Array], [Array] ] },
+  { name: {}, pos: [ [Array], [Array], [Array] ] }
+]
+15 [
+  { name: {}, pos: [ [Array], [Array], [Array] ] },
+  { name: {}, pos: [ [Array], [Array], [Array] ] }
+]
+16 [
+  { name: {}, pos: [ [Array], [Array], [Array] ] },
+  { name: {}, pos: [ [Array], [Array], [Array] ] }
+]
+17 [{"name":{},"pos":[["é",""],["yy","é","yy"],["é","","é"]]},{"name":{},"pos":[["x","",""],["k1"],["é","yy","x"]]}]
+18 [{"name":{},"pos":[["é",""],["yy","é","yy"],["é","","é"]]},{"name":{},"pos":[["x","",""],["k1"],["é","yy","x"]]}]
+rc 0

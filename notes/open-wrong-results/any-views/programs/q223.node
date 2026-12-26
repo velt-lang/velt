@@ -1,0 +1,27 @@
+4 "yy"
+5 2
+8 true true 1
+9 true
+13 [
+  {
+    name: [ [Object], [Object] ],
+    c: [ [Object], [Array] ],
+    list: { kind: 'p', v: [Object], zz: 1 },
+    b: 1
+  },
+  {
+    c: [ [Object], [Array] ],
+    list: { kind: 'p', extra: 1, v: [Object] },
+    b: 2.5,
+    name: [ [Object] ]
+  },
+  {
+    list: { kind: 'q', w: 2.5 },
+    name: [ [Object], [Object], [Object] ],
+    b: 1,
+    c: [ [Object], [Array] ]
+  }
+]
+14 [{"name":[{"c":"x","tag":false},{"c":"x"}],"c":[{"id":false},[-3,0]],"list":{"kind":"p","v":{"kind":"p","v":"yy"},"zz":1},"b":1},{"c":[{"id":false},[7]],"list":{"kind":"p","extra":1,"v":{"kind":"q","w":""}},"b":2.5,"name":[{"c":"","tag":true}]},{"list":{"kind":"q","w":2.5},"name":[{"c":"yy","tag":false},{"extra":[1],"tag":true,"c":"yy"},{"tag":false,"c":"k1"}],"b":1,"c":[{"id":true,"zz":"e"},[2.5,2.5,1]]}]
+15 [{"name":[{"c":"x","tag":false},{"c":"x"}],"c":[{"id":false},[-3,0]],"list":{"kind":"p","v":{"kind":"p","v":"yy"},"zz":1},"b":1},{"c":[{"id":false},[7]],"list":{"kind":"p","extra":1,"v":{"kind":"q","w":""}},"b":2.5,"name":[{"c":"","tag":true}]},{"list":{"kind":"q","w":2.5},"name":[{"c":"yy","tag":false},{"extra":[1],"tag":true,"c":"yy"},{"tag":false,"c":"k1"}],"b":1,"c":[{"id":true,"zz":"e"},[2.5,2.5,1]]}]
+rc 0

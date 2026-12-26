@@ -1,0 +1,22 @@
+interface T1 { list: number; id: number }
+interface T2 { tag?: T1[][]; b: Record<string, string>; a: boolean; pos: Record<string, Record<string, number>> }
+const raw: any = JSON.parse("{\"b\": {\"m\": \"x\", \"k\": \"yy\"}, \"a\": false, \"pos\": {\"k\": {\"k\": 2, \"m\": 0}}}");
+const c = raw as T2;
+c.b = {};
+console.log(3, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.pos = {"k": {}, "m": {"z": 0, "m": 2.5}};
+console.log(5, c);
+function use(x: T2): string { return JSON.stringify(x.tag ?? 0) + (x === raw); }
+console.log(7, use(c), use(raw));
+console.log(8, JSON.stringify(c.pos));
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.pos["m"] = {};
+console.log(11, JSON.stringify(c.pos["m"]));
+console.log(12, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.a = true;
+c.b = {};
+raw.a = true;
+console.log(16, JSON.stringify(c.a));
+c.a = true;
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

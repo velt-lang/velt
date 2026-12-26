@@ -1,0 +1,26 @@
+3 []true []true
+4 7
+5 8 number
+6 "yy"
+7 {"pos":"yy"}
+8 "yy"
+9 { tag: [], b: [ 1 ], a: { pos: 'yy' }, id: 7, zz: 1 }
+10 7
+11 8 number
+12 "yy"
+14 "x"
+15 {"pos":"yy"}
+16 [{"name":"x"}]
+17 "yy"
+18 {"name":"x"}
+20 {"name":"x"}
+21 {
+  tag: [ { name: 'x' }, { name: 'k1' } ],
+  b: [ 1 ],
+  a: { pos: 'yy' },
+  id: 7,
+  zz: 1
+}
+22 {"tag":[{"name":"x"},{"name":"k1"}],"b":[1],"a":{"pos":"yy"},"id":7,"zz":1}
+23 {"tag":[{"name":"x"},{"name":"k1"}],"b":[1],"a":{"pos":"yy"},"id":7,"zz":1}
+rc 0

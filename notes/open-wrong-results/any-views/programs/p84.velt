@@ -1,0 +1,15 @@
+interface T1 { list?: number | string }
+const rec: Record<string, any> = {};
+const raw: any = rec;
+const c = raw as T1;
+raw.list = 4;
+c.list = 4;
+c.list = "n";
+raw.list = 4;
+c.list = 4;
+raw.list = "n";
+c.list = 4;
+delete c.list;
+console.log(11, JSON.stringify(c.list));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

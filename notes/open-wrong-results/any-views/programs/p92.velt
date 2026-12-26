@@ -1,0 +1,31 @@
+interface T1 { b: Record<string, number | string>; name: number[]; pos: string[] }
+const raw: unknown = JSON.parse("{\"pos\": [\"\"], \"name\": [2.5, 2.5, 100], \"b\": {\"z\": \"n\"}}");
+const c = raw as T1;
+const same: any = raw;
+c.name = [-3];
+c.b["z"] = 4;
+(raw as any).name.push(7);
+(raw as any).name = [];
+console.log(7, c);
+console.log(8, c);
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.pos = ["k1"];
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).b = {};
+function use(x: T1): string { return JSON.stringify(x.b) + (x === raw); }
+console.log(14, use(c), use((raw as any)));
+console.log(15, JSON.stringify(c.pos[0]));
+console.log(16, c.pos[0].length);
+(raw as any).pos.push("yy");
+console.log(18, JSON.stringify(c.name));
+console.log(19, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(raw));
+(raw as any).name.push(1);
+c.b = {"z": "n"};
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c.pos[1]));
+console.log(26, c.pos[1].length);
+c.b["z"] = "n";
+console.log(28, JSON.stringify(raw));
+console.log(29, JSON.stringify(c));

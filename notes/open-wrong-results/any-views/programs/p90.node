@@ -1,0 +1,10 @@
+4 {"list":[[{"pos":7,"zz":"e","name":"","id":"é"}],[]]}
+5 { list: [ [ [Object] ], [] ] }
+7 7
+8 8 number
+10 [[{"pos":7,"zz":"e","name":"","id":"k1"}],[]]true [[{"pos":7,"zz":"e","name":"","id":"k1"}],[]]true
+15 "k1"
+16 2
+17 {"list":[[{"pos":7,"zz":"e","name":"","id":"yy"}],[],[{"id":"k1","c":2.5,"name":"é","pos":0},{"id":"k1","pos":-3,"name":"","c":100}]]}
+18 {"list":[[{"pos":7,"zz":"e","name":"","id":"yy"}],[],[{"id":"k1","c":2.5,"name":"é","pos":0},{"id":"k1","pos":-3,"name":"","c":100}]]}
+rc 0

@@ -1,0 +1,16 @@
+interface T1 { c: number }
+type T2 = { id?: number; b: boolean; list?: T1 };
+interface T3 { a: T2 }
+type T4 = { name?: string; pos: boolean; c?: string; b: string };
+interface T5 { id: T3; tag: T4; c: string }
+const raw: any = JSON.parse("{\"c\": \"é\", \"tag\": {\"pos\": true, \"b\": \"\"}, \"id\": {\"extra\": 1, \"a\": {\"b\": false, \"list\": {\"c\": -3}}}}");
+const c = raw as T5;
+console.log(2, c);
+raw.tag = {"name": "é", "pos": true, "b": "x"};
+console.log(4, (c.id.a.list! as unknown) === raw.id.a.list);
+c.id.a = {"b": false, "list": {"c": 0}};
+console.log(6, (c.id as unknown) === raw.id);
+c.id.a.id = 2.5;
+console.log(8, JSON.stringify(raw));
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(c));

@@ -1,0 +1,23 @@
+type T1 = { id?: number; pos: string };
+type T2 = { tag: string; pos: (T1 | null)[] };
+const raw: any = JSON.parse("{\"pos\": [null, null, {\"zz\": 1, \"pos\": \"x\"}], \"tag\": \"yy\"}");
+const c = raw as T2;
+raw.pos[2].id = 0;
+console.log(3, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+for (const k in c) console.log(4, k);
+raw.pos[2].id = -3;
+function use(x: T2): string { return JSON.stringify(x.tag ?? 0) + (x === raw); }
+console.log(7, use(c), use(raw));
+console.log(8, JSON.stringify(raw));
+for (const k in c) console.log(9, k);
+raw.tag = "yy";
+console.log(11, JSON.stringify(raw));
+for (const k in c) console.log(12, k);
+console.log(13, JSON.stringify(c.pos));
+c.pos[2]!.id = 2;
+raw.tag = "é";
+c.pos[2]!.pos = "k1";
+delete raw.pos[2].id;
+c.pos[2]!.pos = "é";
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(c));

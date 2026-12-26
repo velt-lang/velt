@@ -1,0 +1,7 @@
+2 true true 1
+4 true
+7 [-3,1,2.5]
+8 {"zz":1,"list":{"list":null,"id":{"a":[-3,1,2.5],"pos":{"b":2.5},"b":[true,false,false]}}} zz,list
+9 {"zz":1,"list":{"list":null,"id":{"a":[-3,1,2.5],"pos":{"b":2.5},"b":[true,false,false]}}}
+10 {"zz":1,"list":{"list":null,"id":{"a":[-3,1,2.5],"pos":{"b":2.5},"b":[true,false,false]}}}
+rc 0

@@ -1,0 +1,16 @@
+2 [
+  {
+    b: [ true, [Array], 4 ],
+    name: { c: [Object], zz: 1 },
+    a: 0,
+    c: [ [Array], [] ]
+  }
+]
+3 [true,"é","x"]
+4 true true 1
+6 [{"name":{},"a":-3,"b":[false,[true,"k1","é"],4]}]
+7 [false,[true,"k1","é"],4]
+8 [ { name: {}, a: -3, b: [ false, [Array], 4 ] } ]
+9 [{"name":{},"a":-3,"b":[false,[true,"k1","é"],4]}]
+10 [{"name":{},"a":-3,"b":[false,[true,"k1","é"],4]}]
+rc 0

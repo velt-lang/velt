@@ -1,0 +1,9 @@
+2 true
+3 {"a":{"a":false,"list":100,"zz":1,"b":"x"}}
+4 true
+6 true true 1
+7 {"a":{"a":false,"b":"x","list":-3}} a
+12 {"b":"é","a":false,"list":2.5}true {"b":"é","a":false,"list":2.5}true
+13 {"a":{"b":"é","a":false,"list":2.5}}
+14 {"a":{"b":"é","a":false,"list":2.5}}
+rc 0

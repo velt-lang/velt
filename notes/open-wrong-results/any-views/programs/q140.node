@@ -1,0 +1,10 @@
+5 [ { name: [ false ], pos: [ null, null, 1 ] } ]
+7 [ { name: [ false ], pos: [ null, 0, 1 ] } ]
+8 [ { name: [ false ], pos: [ null, 0, 1 ] } ]
+9 [null,0,1]
+12 true
+17 [{"name":[],"pos":[-3,7]}]
+19 [ { name: [], pos: [ -3, null ] } ]
+20 [{"name":[],"pos":[-3,null]}]
+21 [{"name":[],"pos":[-3,null]}]
+rc 0

@@ -1,0 +1,21 @@
+interface T1 { b: string; tag: number }
+type T2 = { b?: boolean[]; a?: number; pos: string[][]; name: Record<string, T1> };
+const raw: any = JSON.parse("[{\"name\": {}, \"pos\": [[\"é\"]]}, {\"name\": {}, \"pos\": [[\"x\", \"\", \"\"], [\"x\", \"\", \"k1\"], [\"x\"]]}]");
+const c = raw as T2[];
+raw[0].b = [true];
+raw[0].pos = [[], ["yy", "é", "yy"], ["é", "", "é"]];
+console.log(4, c);
+console.log(5, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c[1].pos[1] = ["yy", "yy", ""];
+console.log(7, JSON.stringify(c[0].pos[2][2]));
+console.log(8, c[0].pos[2][2].length);
+delete raw[0].b;
+c[1].pos[2] = ["é", "yy", "x"];
+raw[1].pos[1] = ["k1"];
+console.log(12, c);
+raw[0].pos[0] = ["é", ""];
+c[0].pos[0][1] = "";
+console.log(15, c);
+console.log(16, c);
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

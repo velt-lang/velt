@@ -1,0 +1,20 @@
+interface T1 { a: boolean; b: string; list: number }
+type T2 = { c: T1; list?: string | null; tag: string };
+interface T3 { pos?: number | string; id?: boolean; list: T2[] }
+const raw: any = JSON.parse("{\"list\": [{\"tag\": \"\", \"c\": {\"b\": \"k1\", \"list\": -3, \"zz\": 1, \"a\": false}}, {\"tag\": \"\", \"c\": {\"a\": true, \"list\": -3, \"b\": \"é\"}}], \"id\": false}");
+const c = raw as T3;
+const same: any = raw;
+raw.list[1].c.b = "k1";
+raw.list.push({"tag": "é", "c": {"a": true, "b": "yy", "list": 1}});
+c.list[1].c.b = "yy";
+c.list[2].list = null;
+console.log(7, (c.list as unknown) === raw.list);
+raw.pos = "n";
+delete c.id;
+delete raw.pos;
+console.log(11, (c.list[2] as unknown) === raw.list[2]);
+console.log(12, (c.list[2] as unknown) === raw.list[2]);
+raw.list.push({"list": "yy", "tag": "yy", "c": {"list": 2.5, "b": "", "a": false}});
+console.log(14, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c));

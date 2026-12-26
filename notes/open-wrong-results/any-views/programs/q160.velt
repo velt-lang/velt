@@ -1,0 +1,26 @@
+type T1 = { kind: "p"; v: string } | { kind: "q"; w?: number[] };
+type T3 = { a: number; name?: string };
+type T2 = { kind: "p"; v: T3 } | { kind: "q"; w: number };
+type T4 = { tag: boolean; list?: boolean; pos?: string };
+interface T5 { b?: T4 }
+interface T6 { name?: string; b: boolean; tag: T5 }
+type T7 = { list: [T1, T2, string]; id: T6 };
+const raw: any = JSON.parse("{\"id\": {\"tag\": {}, \"b\": true}, \"list\": [{\"kind\": \"q\", \"w\": [0, 0, 1]}, {\"kind\": \"p\", \"v\": {\"a\": 2, \"zz\": [1]}}, \"x\"]}");
+const c = raw as T7;
+{ const s = { ...c }; console.log(2, JSON.stringify(s), Object.keys(c).join()); }
+raw.list[1] = {"kind": "p", "v": {"a": 0}};
+c.id.tag.b = {"tag": false, "pos": ""};
+raw.list[2] = "x";
+c.list[0] = {"kind": "q"};
+c.id.name = "";
+console.log(8, JSON.stringify(c.id.tag));
+c.id.name = "k1";
+c.id.name = "";
+c.id.name = "k1";
+console.log(12, JSON.stringify(c.list));
+console.log(13, (c.list[1] as unknown) === raw.list[1]);
+delete raw.id.name;
+{ const s = { ...c }; console.log(15, JSON.stringify(s), Object.keys(c).join()); }
+raw.list[2] = "é";
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

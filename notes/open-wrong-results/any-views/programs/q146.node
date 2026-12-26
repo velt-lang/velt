@@ -1,0 +1,15 @@
+7 {"b":[[0,false,["x","","k1"]]],"c":[{"kind":"q"},{"kind":"p","extra":1,"v":{"kind":"q","w":2}}],"id":{"tag":"yy","pos":1},"pos":{"kind":"q","w":null}}
+11 [[0,false,["é"]]]true [[0,false,["é"]]]true
+12 {"b":[[0,false,["é"]]],"c":[{"kind":"q"},{"kind":"p","extra":1,"v":{"kind":"q","w":2}}],"id":{"tag":"yy","pos":7},"pos":{"kind":"q","w":null}}
+13 false
+14 {"b":[[0,false,["é"]]],"c":[{"kind":"q"},{"kind":"p","extra":1,"v":{"kind":"q","w":2}}],"id":{"tag":"yy","pos":7},"pos":{"kind":"q","w":null}} b,c,id,pos
+16 true true 1
+17 b
+17 c
+17 id
+17 pos
+19 {"kind":"q"}
+23 true true 1
+25 {"b":[[0,false,["é"]]],"c":[{"kind":"p","v":{"kind":"p","v":""}},{"kind":"p","extra":1,"v":{"kind":"q","w":2}}],"id":{"tag":"k1"},"pos":{"kind":"p","v":"n"}}
+26 {"b":[[0,false,["é"]]],"c":[{"kind":"p","v":{"kind":"p","v":""}},{"kind":"p","extra":1,"v":{"kind":"q","w":2}}],"id":{"tag":"k1"},"pos":{"kind":"p","v":"n"}}
+rc 0

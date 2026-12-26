@@ -1,0 +1,14 @@
+interface T1 { id: boolean }
+const raw: unknown = JSON.parse("{\"zz\": \"e\", \"id\": false}");
+const c = raw as T1;
+const same: any = raw;
+c.id = false;
+console.log(4, JSON.stringify(raw));
+console.log(5, JSON.stringify(c.id));
+console.log(6, JSON.stringify(c.id));
+(raw as any).id = false;
+(raw as any).id = false;
+for (const k in c) console.log(9, k);
+(raw as any).id = false;
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

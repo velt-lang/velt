@@ -1,0 +1,19 @@
+2 true
+4 truetrue truetrue
+5 [1]
+6 [1]
+7 true
+8 [1]
+9 true
+10 { extra: { q: 1 }, pos: [ 1 ], c: 'yy', b: true }
+11 {"extra":{"q":1},"pos":[1],"c":"yy","b":true} extra,pos,c,b
+12 [1]
+13 [1]
+14 true true 1
+15 {"extra":{"q":1},"pos":[1],"c":"yy","b":true} extra,pos,c,b
+16 {"extra":{"q":1},"pos":[1],"c":"yy","b":true} extra,pos,c,b
+17 true
+18 [1]
+19 {"extra":{"q":1},"pos":[1],"c":"yy","b":true}
+20 {"extra":{"q":1},"pos":[1],"c":"yy","b":true}
+rc 0

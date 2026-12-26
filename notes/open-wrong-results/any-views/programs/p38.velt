@@ -1,0 +1,28 @@
+type T2 = { c: string };
+interface T3 { pos: T2 }
+type T1 = { kind: "p"; v: number } | { kind: "q"; w?: T3 };
+interface T4 { b: boolean[]; a: string[][]; c: T1; id: string }
+const raw: unknown = JSON.parse("{\"c\": {\"kind\": \"p\", \"v\": 2.5}, \"a\": [[\"yy\"], []], \"id\": \"yy\", \"b\": [true, false, true]}");
+const c = raw as T4;
+const same: any = raw;
+console.log(3, JSON.stringify(raw));
+{ const s = { ...c }; console.log(4, JSON.stringify(s), Object.keys(c).join()); }
+console.log(5, JSON.stringify(c.a[0]));
+console.log(6, c);
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.a[0][0] = "x";
+console.log(9, JSON.stringify(c.b[0]));
+c.id = "";
+c.b.push(true);
+c.a[0].push("x");
+console.log(13, JSON.stringify(c.c));
+console.log(14, JSON.stringify(c.b[0]));
+c.a.push(["yy", "x"]);
+c.b[3] = false;
+(raw as any).b[0] = false;
+function use(x: T4): string { return JSON.stringify(x.b) + (x === raw); }
+console.log(19, use(c), use((raw as any)));
+c.a[2][0] = "é";
+console.log(21, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

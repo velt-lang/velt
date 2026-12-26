@@ -1,0 +1,8 @@
+2 true true 1
+7 2
+8 3 number
+9 {"pos":false,"name":2,"a":{"kind":"q","w":"yy"},"tag":{"name":"é","list":true}}
+10 true
+11 {"tag":{"c":{"pos":false,"name":2,"a":{"kind":"q","w":"yy"},"tag":{"name":"é","list":true}},"tag":{}},"list":2.5}
+12 {"tag":{"c":{"pos":false,"name":2,"a":{"kind":"q","w":"yy"},"tag":{"name":"é","list":true}},"tag":{}},"list":2.5}
+rc 0

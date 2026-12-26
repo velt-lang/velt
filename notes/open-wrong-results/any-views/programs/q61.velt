@@ -1,0 +1,26 @@
+type T1 = { name: number };
+interface T2 { pos: string; b: number; c: boolean }
+interface T3 { b: T1; a: number; id?: T2 }
+type T4 = { kind: "p"; v: number | string } | { kind: "q"; w: string };
+interface T5 { list: T3; c: T4; name: boolean | null; pos: boolean }
+interface T6 { c: string; id: T5; list: boolean }
+const raw: unknown = JSON.parse("{\"id\": {\"pos\": true, \"zz\": [1], \"c\": {\"kind\": \"q\", \"w\": \"é\"}, \"list\": {\"b\": {\"name\": 0}, \"a\": 7}, \"name\": false}, \"list\": true, \"c\": \"k1\"}");
+const c = raw as T6;
+{ const s = { ...c }; console.log(2, JSON.stringify(s), Object.keys(c).join()); }
+console.log(3, (c.id.list as unknown) === (raw as any).id.list);
+(raw as any).id.name = true;
+c.id = {"list": {"b": {"name": 7}, "id": {"c": false, "b": -3, "pos": ""}, "a": 100}, "pos": false, "c": {"kind": "p", "v": "n"}, "name": true};
+console.log(6, c);
+delete (raw as any).id.list.id;
+c.id = {"pos": false, "name": true, "c": {"kind": "q", "w": "x"}, "list": {"a": -3, "id": {"c": false, "pos": "", "b": -3}, "b": {"name": 0}}};
+c.id.list = {"b": {"name": 0}, "a": 100, "id": {"b": 0, "pos": "k1", "c": true}};
+c.id.c = {"kind": "p", "v": "n"};
+(raw as any).id.list.id = {"b": 1, "c": true, "pos": "yy"};
+(raw as any).id.list.b.name = -3;
+console.log(13, c);
+delete c.id.list.id;
+console.log(15, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.c = "x";
+c.id.list.b.name = 7;
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

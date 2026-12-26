@@ -1,0 +1,19 @@
+interface T1 { pos?: string[][]; c: boolean; a: number[] }
+interface T2 { b: [string[], number] }
+type T3 = { b: (Record<string, number> | null)[]; pos: T1; id: T2 };
+const raw: unknown = JSON.parse("{\"b\": [{\"z\": 100, \"m\": 2, \"k\": 1}, {\"k\": 2, \"z\": -3}], \"zz\": \"e\", \"pos\": {\"a\": [7], \"zz\": {\"q\": 1}, \"c\": true}, \"id\": {\"b\": [[], 7], \"zz\": 1}}");
+const c = raw as T3;
+function use(x: T3): string { return JSON.stringify(x.b ?? 0) + (x === raw); }
+console.log(3, use(c), use((raw as any)));
+console.log(4, (c.b as unknown) === (raw as any).b);
+console.log(5, JSON.stringify(c.pos.a[0]));
+console.log(6, c.pos.a[0] + 1, typeof c.pos.a[0]);
+c.b[0]!["k"] = 7;
+(raw as any).id.b[0].push("");
+{ const s = { ...c }; console.log(9, JSON.stringify(s), Object.keys(c).join()); }
+console.log(10, JSON.stringify(raw));
+(raw as any).pos.a[0] = 2;
+c.id.b[0] = [];
+(raw as any).pos = {"c": false, "pos": [], "a": []};
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

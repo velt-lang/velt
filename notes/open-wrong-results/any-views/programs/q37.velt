@@ -1,0 +1,34 @@
+interface T2 { name: number }
+type T3 = { kind: "p"; v: number } | { kind: "q"; w?: string };
+type T1 = { kind: "p"; v: T2 } | { kind: "q"; w: T3 };
+interface T4 { a?: string; name?: T1 }
+type T5 = { kind: "p"; v: string } | { kind: "q"; w?: number };
+interface T6 { b: number | null; c: T5 }
+type T8 = { a: number; c: string; id: string };
+interface T9 { a: number; name: number; list: string; b?: number }
+type T7 = { kind: "p"; v: T8 } | { kind: "q"; w: T9 };
+interface T10 { name?: number | null; list: number; a?: T7 }
+type T11 = { kind: "p"; v: number } | { kind: "q"; w?: string[] };
+interface T12 { b: T4; a: T6 | null; pos: T10; c?: T11 }
+const raw: any = JSON.parse("{\"pos\": {\"extra\": \"e\", \"list\": 2.5}, \"a\": null, \"c\": {\"kind\": \"q\", \"w\": [\"x\", \"é\"], \"extra\": 1}, \"b\": {}}");
+const c = raw as T12;
+const same: any = raw;
+for (const k in c) console.log(3, k);
+console.log(4, (c.c! as unknown) === raw.c);
+c.pos.a = {"kind": "p", "v": {"a": 100, "c": "é", "id": "x"}};
+c.pos.list = 100;
+c.c = {"kind": "q"};
+raw.pos.a = {"kind": "q", "w": {"name": 2, "a": -3, "list": "k1"}};
+c.b.a = "k1";
+raw.pos.list = 1;
+c.b.a = "x";
+c.b.name = {"kind": "q", "w": {"kind": "q"}};
+delete c.b.name;
+console.log(14, (c.b as unknown) === raw.b);
+c.b = {};
+console.log(16, JSON.stringify(c.pos.a ?? "none"));
+function use(x: T12): string { return JSON.stringify(x.b ?? 0) + (x === raw); }
+console.log(18, use(c), use(raw));
+raw.pos.list = 7;
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

@@ -1,0 +1,26 @@
+interface T1 { id: number | string; list?: boolean; b?: string; name: Record<string, boolean> }
+type T2 = { kind: "p"; v: number } | { kind: "q"; w: string };
+type T3 = { a: boolean };
+type T4 = { tag?: T2; list: T3; pos: [string, number] };
+interface T5 { name?: T1; b: T4; id: boolean; list: string }
+interface T6 { b: boolean | null }
+type T7 = { name: number; id: string; pos: number; c: T6 };
+type T8 = { tag: T5; b?: T7 };
+const raw: unknown = JSON.parse("{\"extra\": [1], \"tag\": {\"b\": {\"list\": {\"zz\": {\"q\": 1}, \"a\": false}, \"pos\": [\"k1\", 2.5], \"tag\": {\"kind\": \"p\", \"v\": -3}}, \"id\": false, \"list\": \"é\"}}");
+const c = raw as T8;
+c.tag.list = "k1";
+c.tag.b.list = {"a": false};
+c.tag.list = "yy";
+console.log(5, c);
+console.log(6, JSON.stringify(c.tag.list));
+console.log(7, c.tag.list.length);
+(raw as any).tag.b.pos[1] = 0;
+console.log(9, (c.tag.b.list as unknown) === (raw as any).tag.b.list);
+console.log(10, JSON.stringify(c.tag.name ?? "none"));
+(raw as any).tag.b.list = {"a": false};
+function use(x: T8): string { return JSON.stringify(x.tag ?? 0) + (x === raw); }
+console.log(13, use(c), use((raw as any)));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

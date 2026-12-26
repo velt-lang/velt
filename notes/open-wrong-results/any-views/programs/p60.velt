@@ -1,0 +1,23 @@
+interface T1 { b: string }
+type T2 = { a: number; pos?: [string, string, string][]; list: T1 };
+interface T3 { name: T2; b: string }
+const raw: any = {"name": {"pos": [["x", "k1", ""]], "zz": 1, "list": {"b": "k1", "extra": [1]}, "a": 2}, "b": "", "extra": [1]};
+const c = raw as T3;
+function use(x: T3): string { return JSON.stringify(x.name) + (x === raw); }
+console.log(3, use(c), use(raw));
+raw.name.pos.push(["", "é", "yy"]);
+c.b = "x";
+raw.name.a = -3;
+delete raw.name.pos;
+c.name = {"list": {"b": "é"}, "a": -3, "pos": [["", "x", "yy"]]};
+console.log(9, (c.name as unknown) === raw.name);
+console.log(10, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.name.pos![0][1] = "x";
+c.name.pos![0][0] = "é";
+console.log(13, JSON.stringify(c.name.a));
+console.log(14, c.name.a + 1, typeof c.name.a);
+for (const k in c) console.log(15, k);
+raw.name.pos[0] = ["k1", "k1", "x"];
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

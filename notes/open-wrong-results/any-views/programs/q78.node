@@ -1,0 +1,9 @@
+3 "yy"
+4 2
+5 {"tag":"é","a":"yy","extra":{"q":1}} tag,a,extra
+6 "none"
+7 {"tag":"é","a":"yy","extra":{"q":1}}
+13 {"tag":"é","a":"k1","extra":{"q":1},"c":-3,"pos":[]}
+14 {"tag":"é","a":"k1","extra":{"q":1},"c":-3,"pos":[]}
+15 {"tag":"é","a":"k1","extra":{"q":1},"c":-3,"pos":[]}
+rc 0

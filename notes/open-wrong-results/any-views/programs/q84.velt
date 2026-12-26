@@ -1,0 +1,23 @@
+interface T1 { id: number }
+interface T2 { pos: string; list: Record<string, string[]>; id: string; b: Record<string, T1[]> }
+const rec: Record<string, any> = {"list": {"k": ["x", "", "k1"]}, "id": "", "pos": "yy", "b": {"k": [{"zz": {"q": 1}, "id": 7}], "z": [{"id": 1}], "m": [{"zz": [1], "id": 100}, {"id": -3}, {"id": 0}]}};
+const raw: any = rec;
+const c = raw as T2;
+const same: any = raw;
+raw.b["k"][0].id = 7;
+console.log(5, JSON.stringify(raw));
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.b["z"].push({"id": 0});
+console.log(9, (c.b["m"][1] as unknown) === raw.b["m"][1]);
+{ const s = { ...c }; console.log(10, JSON.stringify(s), Object.keys(c).join()); }
+for (const k in c) console.log(11, k);
+raw.b["k"].push({"id": 0});
+console.log(13, JSON.stringify(c.b["k"][1].id));
+console.log(14, c.b["k"][1].id + 1, typeof c.b["k"][1].id);
+raw.b["m"][2] = {"id": 2};
+console.log(16, c);
+c.list = {"k": [], "m": ["é"]};
+console.log(18, (c.b["k"][1] as unknown) === raw.b["k"][1]);
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(c));

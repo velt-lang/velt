@@ -1,0 +1,33 @@
+type T1 = { tag?: number; name?: number; pos: string; a?: string };
+type T2 = { a: boolean; pos: string; list: number; b?: number };
+interface T3 { a: Record<string, number>; b: string }
+interface T4 { pos: [string, T1, string]; list?: T2[]; a: T3 }
+interface T5 { c: string; a?: boolean; b: boolean; list?: string }
+type T6 = { b: [string, number]; name: T5; id?: string };
+interface T7 { tag: number[] }
+type T8 = { pos: T4; c: string | null | null | null; name: Record<string, T6>; a?: T7 };
+const rec: Record<string, any> = {"name": {"k": {"b": ["x", 2], "name": {"b": true, "c": "x"}}}, "pos": {"pos": ["é", {"pos": "é", "tag": 2.5, "a": "k1"}, ""], "a": {"b": "yy", "a": {"k": 2, "m": 7}}}, "c": null, "a": {"tag": []}};
+const raw: any = rec;
+const c = raw as T8;
+console.log(3, (c.pos as unknown) === raw.pos);
+raw.name = {"z": {"b": ["é", 0], "name": {"a": true, "b": false, "c": "yy"}, "id": "x"}, "m": {"name": {"c": "é", "b": true}, "b": ["é", 1]}, "k": {"id": "k1", "name": {"c": "x", "b": true}, "b": ["x", 1]}};
+console.log(5, JSON.stringify(c.pos.pos[1].name ?? "none"));
+raw.pos.a.a["k"] = 100;
+c.a!.tag.push(1);
+raw.name["z"].b = ["", 7];
+raw.name["m"].name = {"a": false, "c": "é", "list": "é", "b": true};
+c.pos.pos[0] = "k1";
+console.log(11, (c.a!.tag as unknown) === raw.a.tag);
+function use(x: T8): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(13, use(c), use(raw));
+c.pos.pos[0] = "yy";
+c.name["m"] = {"name": {"c": "x", "b": false}, "b": ["é", 2.5]};
+c.name["k"].id = "";
+console.log(17, c);
+c.pos.a.a = {"z": 7, "m": 2};
+c.name["k"].name.a = false;
+c.name["z"].name = {"c": "é", "a": false, "b": true, "list": "k1"};
+{ const s = { ...c }; console.log(21, JSON.stringify(s), Object.keys(c).join()); }
+c.name["z"].b[0] = "x";
+console.log(23, JSON.stringify(raw));
+console.log(24, JSON.stringify(c));

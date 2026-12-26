@@ -1,0 +1,20 @@
+interface T1 { b?: string; pos: number; a: string }
+type T2 = { id: number };
+type T3 = { tag: T1; c: T2 };
+interface T4 { pos: T3[]; c?: Record<string, string>[]; list: number; id: number }
+const rec: Record<string, any> = {"list": 100, "pos": [{"zz": [1], "c": {"zz": 1, "id": 7}, "tag": {"pos": 2.5, "a": "x"}}], "c": [{"z": "", "m": "yy"}], "id": 100};
+const raw: any = rec;
+const c = raw as T4;
+c.pos[0].c.id = -3;
+delete c.c;
+raw.pos[0].tag = {"a": "", "pos": 1};
+{ const s = { ...c }; console.log(6, JSON.stringify(s), Object.keys(c).join()); }
+console.log(7, JSON.stringify(c.list));
+console.log(8, c.list + 1, typeof c.list);
+raw.pos[0] = {"c": {"id": 2.5}, "tag": {"pos": 100, "a": "é", "b": "x"}};
+c.pos[0].tag.a = "yy";
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+function use(x: T4): string { return JSON.stringify(x.pos ?? 0) + (x === raw); }
+console.log(13, use(c), use(raw));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

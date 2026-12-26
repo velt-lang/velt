@@ -1,0 +1,18 @@
+interface T1 { c: number }
+type T3 = { name?: string; tag: string; a: number };
+type T2 = { kind: "p"; v: number } | { kind: "q"; w: Record<string, T3> };
+type T4 = { name: (number | string | null)[]; b: [number, T1[]]; pos?: boolean; c: T2 };
+const raw: unknown = JSON.parse("{\"name\": [4, null], \"extra\": 1, \"pos\": false, \"c\": {\"kind\": \"q\", \"w\": {\"m\": {\"a\": 2.5, \"tag\": \"k1\"}}}, \"b\": [2, [{\"c\": 1}, {\"c\": 2.5}, {\"c\": 7}]]}");
+const c = raw as T4;
+(raw as any).c = {"kind": "q", "w": {"k": {"a": 7, "tag": "yy"}}};
+console.log(3, (c.name as unknown) === (raw as any).name);
+(raw as any).b[1][2] = {"c": 2.5};
+c.pos = false;
+console.log(6, c);
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(8, (c.b[1][1] as unknown) === (raw as any).b[1][1]);
+console.log(9, (c.name as unknown) === (raw as any).name);
+console.log(10, JSON.stringify(c.b));
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

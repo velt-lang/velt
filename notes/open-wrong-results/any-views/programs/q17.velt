@@ -1,0 +1,29 @@
+type T1 = { list: number; name: number; c?: number; tag?: string };
+type T2 = { a: boolean };
+interface T3 { pos?: number; a?: T2; list: boolean[]; tag?: boolean[] }
+interface T4 { b: number; a: number[][]; tag: T3 }
+interface T5 { id: number; pos: Record<string, Record<string, T1>>; a?: T4; c?: number }
+const raw: unknown = JSON.parse("{\"pos\": {\"m\": {\"z\": {\"c\": 7, \"tag\": \"k1\", \"name\": 100, \"zz\": {\"q\": 1}, \"list\": 7}, \"k\": {\"name\": 2.5, \"tag\": \"x\", \"list\": 2.5}}, \"z\": {}}, \"id\": 100}");
+const c = raw as T5;
+function use(x: T5): string { return JSON.stringify(x.id ?? 0) + (x === raw); }
+console.log(3, use(c), use((raw as any)));
+c.pos["m"]["k"].tag = "";
+console.log(5, (c.pos["m"]["k"] as unknown) === (raw as any).pos["m"]["k"]);
+(raw as any).pos["m"]["z"] = {"name": 2.5, "list": 0, "tag": "k1"};
+{ const s = { ...c }; console.log(7, JSON.stringify(s), Object.keys(c).join()); }
+c.pos["m"]["z"].list = -3;
+console.log(9, JSON.stringify(c.pos["m"]["k"].tag ?? "none"));
+delete (raw as any).pos["m"]["k"].tag;
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+c.a = {"a": [], "tag": {"a": {"a": true}, "list": []}, "b": -3};
+c.pos["m"]["k"].list = 2.5;
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(raw));
+(raw as any).a.tag.tag = [true, false, false];
+(raw as any).a.tag.tag = [true];
+{ const s = { ...c }; console.log(18, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).a.a = [];
+console.log(20, JSON.stringify(c.a!.tag.a!.a));
+for (const k in c) console.log(21, k);
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

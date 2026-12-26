@@ -1,0 +1,20 @@
+type T1 = { pos: number | null; b: string | null; tag: number };
+interface T2 { id: number; tag: T1 }
+type T3 = { list: string; id?: string; pos: number };
+type T4 = { a: T3 };
+type T5 = { c: string; name: string };
+type T6 = { tag: T4; b?: T5[] };
+interface T7 { tag?: T2; id?: T6 }
+const raw: any = {"tag": {"id": 100, "tag": {"b": "yy", "zz": [1], "tag": 2, "pos": 1}}, "extra": 1};
+const c = raw as T7;
+delete c.tag;
+c.id = {"b": [{"name": "k1", "c": "é"}], "tag": {"a": {"pos": 0, "list": "é"}}};
+c.id!.tag.a.id = "yy";
+raw.id.tag.a = {"pos": 2, "id": "yy", "list": "k1"};
+raw.id.b[0].c = "k1";
+c.id!.b![0] = {"c": "k1", "name": "yy"};
+c.id!.b![0] = {"c": "x", "name": "k1"};
+c.tag = {"id": 2.5, "tag": {"pos": null, "b": "", "tag": 2.5}};
+raw.id.b.push({"name": "yy", "c": ""});
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

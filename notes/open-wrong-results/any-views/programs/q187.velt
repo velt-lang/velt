@@ -1,0 +1,29 @@
+type T1 = { list: boolean; b: (string | null)[]; id?: boolean };
+interface T2 { list: string; b: boolean; c: number }
+type T3 = { name?: T1; c: T2[][] };
+const raw: unknown = JSON.parse("{\"extra\": [1], \"c\": [[{\"c\": 2, \"list\": \"x\", \"extra\": [1], \"b\": true}, {\"c\": 2, \"extra\": 1, \"b\": false, \"list\": \"é\"}, {\"b\": false, \"c\": 0, \"list\": \"k1\"}], []], \"name\": {\"id\": true, \"b\": [\"\", null, \"yy\"], \"list\": false}}");
+const c = raw as T3;
+console.log(2, (c.c[0][2] as unknown) === (raw as any).c[0][2]);
+console.log(3, (c.c[0][0] as unknown) === (raw as any).c[0][0]);
+(raw as any).c = [[{"list": "x", "c": 7, "b": true}, {"c": 100, "b": false, "list": "yy"}, {"b": true, "c": 1, "list": ""}]];
+c.c[0][2].c = 7;
+c.c[0][0].c = 1;
+c.c[0][0].b = false;
+for (const k in c) console.log(8, k);
+(raw as any).c[0][0].list = "yy";
+console.log(10, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).c[0].push({"list": "yy", "c": -3, "b": false});
+console.log(12, c);
+function use(x: T3): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(14, use(c), use((raw as any)));
+delete (raw as any).name;
+console.log(16, JSON.stringify(c.c[0][0].c));
+console.log(17, c.c[0][0].c + 1, typeof c.c[0][0].c);
+c.c[0][2].list = "";
+console.log(19, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(20, JSON.stringify(c.c[0][2]));
+console.log(21, (c.c[0][2] as unknown) === (raw as any).c[0][2]);
+console.log(22, JSON.stringify(c.name ?? "none"));
+(raw as any).c[0][3].b = false;
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

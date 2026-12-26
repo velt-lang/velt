@@ -1,0 +1,7 @@
+3 true
+4 true true 1
+9 {"list":[[{"pos":-3,"zz":1,"name":7},[],false],[{"list":"é","name":0,"pos":2.5},[false,false],true],[{"pos":1,"list":"","name":2.5},[true,false,true],false]],"id":null,"pos":{"b":[-3,2.5,7]}}
+11 [{"pos":1,"list":"","name":2.5},[true,false,true],false]
+12 {"list":[[{"pos":-3,"zz":1,"name":7},[],false],[{"pos":0,"name":7,"list":"k1"},[false,true],true],[{"pos":1,"list":"","name":2.5},[true,false,true],false]],"id":null,"pos":{"b":[-3,2.5,7]}}
+13 {"list":[[{"pos":-3,"zz":1,"name":7},[],false],[{"pos":0,"name":7,"list":"k1"},[false,true],true],[{"pos":1,"list":"","name":2.5},[true,false,true],false]],"id":null,"pos":{"b":[-3,2.5,7]}}
+rc 0

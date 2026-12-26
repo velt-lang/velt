@@ -1,0 +1,27 @@
+3 {
+  tag: { b: true, extra: [ 1 ], tag: [ [Array], [Array], [Array] ] },
+  zz: 1,
+  list: [ { pos: 2, tag: 'k1' }, { pos: '', list: 7, extra: 'e' }, 'n' ]
+}
+5 {
+  tag: { b: true, extra: [ 1 ], tag: [ [Array], [Array], [Array] ] },
+  zz: 1,
+  list: [ { pos: 2, tag: 'k1' }, { pos: '', list: 7, extra: 'e' }, 'n' ]
+}
+6 true
+7 0
+8 1 number
+9 {"tag":{"b":true,"extra":[1],"tag":[[-3,0,100],[-3,2.5,0],[7,2]]},"zz":1,"list":[{"pos":2,"tag":"k1"},{"pos":"","list":7,"extra":"e"},"n"]}
+10 true true 1
+11 tag
+11 zz
+11 list
+16 true
+19 tag
+19 zz
+19 list
+20 "n"
+21 {"tag":{"b":true,"tag":[[],[0,0,0],[2.5,0]]},"zz":1,"list":[{"pos":2,"tag":"k1"},{"pos":"yy","list":7,"extra":"e"},"n"]} tag,zz,list
+23 {"tag":{"b":true,"tag":[[2.5],[0,0,0],[2.5,0]]},"zz":1,"list":[{"pos":2,"tag":"k1"},{"pos":"yy","list":7,"extra":"e"},"n"]}
+24 {"tag":{"b":true,"tag":[[2.5],[0,0,0],[2.5,0]]},"zz":1,"list":[{"pos":2,"tag":"k1"},{"pos":"yy","list":7,"extra":"e"},"n"]}
+rc 0

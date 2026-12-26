@@ -1,0 +1,15 @@
+3 100true 100true
+5 true
+7 {"pos":{"m":{"z":{"name":2.5,"list":0,"tag":"k1"},"k":{"name":2.5,"tag":"","list":2.5}},"z":{}},"id":100} pos,id
+9 ""
+11 {"pos":{"m":{"z":{"name":2.5,"list":-3,"tag":"k1"},"k":{"name":2.5,"list":2.5}},"z":{}},"id":100} pos,id
+14 {"pos":{"m":{"z":{"name":2.5,"list":-3,"tag":"k1"},"k":{"name":2.5,"list":2.5}},"z":{}},"id":100,"a":{"a":[],"tag":{"a":{"a":true},"list":[]},"b":-3}}
+15 {"pos":{"m":{"z":{"name":2.5,"list":-3,"tag":"k1"},"k":{"name":2.5,"list":2.5}},"z":{}},"id":100,"a":{"a":[],"tag":{"a":{"a":true},"list":[]},"b":-3}}
+18 {"pos":{"m":{"z":{"name":2.5,"list":-3,"tag":"k1"},"k":{"name":2.5,"list":2.5}},"z":{}},"id":100,"a":{"a":[],"tag":{"a":{"a":true},"list":[],"tag":[true]},"b":-3}} pos,id,a
+20 true
+21 pos
+21 id
+21 a
+22 {"pos":{"m":{"z":{"name":2.5,"list":-3,"tag":"k1"},"k":{"name":2.5,"list":2.5}},"z":{}},"id":100,"a":{"a":[],"tag":{"a":{"a":true},"list":[],"tag":[true]},"b":-3}}
+23 {"pos":{"m":{"z":{"name":2.5,"list":-3,"tag":"k1"},"k":{"name":2.5,"list":2.5}},"z":{}},"id":100,"a":{"a":[],"tag":{"a":{"a":true},"list":[],"tag":[true]},"b":-3}}
+rc 0

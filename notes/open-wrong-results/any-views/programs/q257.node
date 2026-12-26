@@ -1,0 +1,18 @@
+3 2
+4 3 number
+5 0
+6 1 number
+7 [[100],[{"zz":"e","tag":0,"id":5},true,{"m":2.5}],2]
+8 [{"zz":"e","tag":0,"id":5},true,{"m":2.5}]
+9 5
+10 6 number
+11 {"zz":"e","tag":0,"id":5}
+12 {"zz":{"q":1},"tag":[[100],[{"zz":"e","tag":0,"id":5},true,{"m":2.5}],2],"b":false}
+13 {
+  zz: { q: 1 },
+  tag: [ [ 100 ], [ [Object], true, [Object] ], 2 ],
+  b: false
+}
+14 {"zz":{"q":1},"tag":[[100],[{"zz":"e","tag":0,"id":5},true,{"m":2.5}],2],"b":false}
+15 {"zz":{"q":1},"tag":[[100],[{"zz":"e","tag":0,"id":5},true,{"m":2.5}],2],"b":false}
+rc 0

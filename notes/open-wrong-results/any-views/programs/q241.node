@@ -1,0 +1,26 @@
+3 true
+4 [null,[{"name":7,"list":false},{"name":100,"list":false},{"name":1,"list":true}]]
+5 {"id":{"name":{"extra":{"q":1},"list":0,"id":"x"},"id":"bad"},"c":{"c":{"kind":"p","extra":[1],"v":[2,2]},"pos":[{"kind":"q","w":"x"},{"kind":"q","extra":"e","w":""}],"a":{"a":{"kind":"p","v":"x"}}},"b":false,"zz":[1],"pos":[null,[{"name":7,"list":false},{"name":100,"list":false},{"name":1,"list":true}]]}
+6 {"id":{"name":{"extra":{"q":1},"list":0,"id":"x"},"id":"bad"},"c":{"c":{"kind":"p","extra":[1],"v":[2,2]},"pos":[{"kind":"q","w":"x"},{"kind":"q","extra":"e","w":""}],"a":{"a":{"kind":"p","v":"x"}}},"b":false,"zz":[1],"pos":[null,[{"name":7,"list":false},{"name":100,"list":false},{"name":1,"list":true}]]} id,c,b,zz,pos
+7 {
+  id: { name: { extra: [Object], list: 0, id: 'x' }, id: 'bad' },
+  c: {
+    c: { kind: 'p', extra: [Array], v: [Array] },
+    pos: [ [Object], [Object] ],
+    a: { a: [Object] }
+  },
+  b: false,
+  zz: [ 1 ],
+  pos: [ null, [ [Object], [Object], [Object] ] ]
+}
+8 "bad"
+9 {"id":{"name":{"extra":{"q":1},"list":0,"id":"x"},"id":"bad"},"c":{"c":{"kind":"p","extra":[1],"v":[2,2]},"pos":[{"kind":"q","w":"x"},{"kind":"q","extra":"e","w":""}],"a":{"a":{"kind":"p","v":"x"}}},"b":false,"zz":[1],"pos":[null,[{"name":7,"list":false},{"name":100,"list":false},{"name":1,"list":true}]]}
+10 false
+11 {"a":{"kind":"p","v":"x"}}
+12 0
+13 1 number
+14 {"name":100,"list":false}
+16 {"name":{"extra":{"q":1},"list":0,"id":"x"},"id":"bad"}true {"name":{"extra":{"q":1},"list":0,"id":"x"},"id":"bad"}true
+17 {"id":{"name":{"extra":{"q":1},"list":0,"id":"x"},"id":"bad"},"c":{"c":{"kind":"p","extra":[1],"v":[2,2]},"pos":[{"kind":"q","w":"x"},{"kind":"q","extra":"e","w":""}],"a":{"a":{"kind":"p","v":"x"}}},"b":false,"zz":[1],"pos":[null,[{"name":7,"list":false},{"name":100,"list":false},{"name":1,"list":true}]]}
+18 {"id":{"name":{"extra":{"q":1},"list":0,"id":"x"},"id":"bad"},"c":{"c":{"kind":"p","extra":[1],"v":[2,2]},"pos":[{"kind":"q","w":"x"},{"kind":"q","extra":"e","w":""}],"a":{"a":{"kind":"p","v":"x"}}},"b":false,"zz":[1],"pos":[null,[{"name":7,"list":false},{"name":100,"list":false},{"name":1,"list":true}]]}
+rc 0

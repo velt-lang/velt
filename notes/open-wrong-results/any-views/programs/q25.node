@@ -1,0 +1,15 @@
+3 {"u":1}
+4 undefined
+5 { id: { u: 1 } }
+6 {"u":1}
+7 undefined
+8 {"u":1}
+9 undefined
+10 true true 1
+11 {"u":1}
+12 undefined
+13 {"u":1}
+14 undefined
+15 {"id":{"u":1}}
+16 {"id":{"u":1}}
+rc 0

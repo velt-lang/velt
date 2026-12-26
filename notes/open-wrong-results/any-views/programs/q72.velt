@@ -1,0 +1,26 @@
+type T1 = { pos: number | null };
+type T2 = { kind: "p"; v: string } | { kind: "q"; w?: string };
+interface T3 { id?: boolean; c: number; b?: number }
+interface T4 { id: Record<string, number>; b: T2; c: T3; a: string }
+interface T5 { pos?: T1 | null; a?: number; name: number; id: [T4, number, number] }
+const rec: Record<string, any> = {"id": [{"c": {"c": 1}, "a": "", "b": {"kind": "p", "v": "", "extra": [1]}, "id": {"m": 7, "k": 2.5}}, 2.5, 7], "a": 100, "name": 7};
+const raw: unknown = rec;
+const c = raw as T5;
+console.log(3, JSON.stringify(raw));
+console.log(4, c);
+for (const k in c) console.log(5, k);
+console.log(6, c);
+for (const k in c) console.log(7, k);
+{ const s = { ...c }; console.log(8, JSON.stringify(s), Object.keys(c).join()); }
+c.id[0].id["k"] = 1;
+(raw as any).id[0].b = {"kind": "q"};
+delete c.a;
+c.id[0].c = {"b": 7, "c": 0, "id": false};
+c.id[0].id["k"] = 1;
+console.log(14, (c.id[0].c as unknown) === (raw as any).id[0].c);
+delete (raw as any).id[0].c.id;
+(raw as any).id[0].c.id = false;
+console.log(17, (c.id[0].c as unknown) === (raw as any).id[0].c);
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(c));

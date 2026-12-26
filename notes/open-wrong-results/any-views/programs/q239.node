@@ -1,0 +1,8 @@
+6 ["k1","","yy"]true ["k1","","yy"]true
+7 list
+7 pos
+7 a
+12 true true 1
+13 {"list":{"z":7,"k":1},"pos":{"z":null,"m":null,"k":null},"a":["k1","k1","yy"]}
+14 {"list":{"z":7,"k":1},"pos":{"z":null,"m":null,"k":null},"a":["k1","k1","yy"]}
+rc 0

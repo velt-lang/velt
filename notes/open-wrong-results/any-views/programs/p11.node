@@ -1,0 +1,8 @@
+2 true true 1
+5 { pos: true, b: 'yy' }
+7 NaN NaN
+8 {"pos":true,"b":"yy"}
+10 true true 1
+13 {"pos":true,"b":"k1","name":{"kind":"q"}}
+14 {"pos":true,"b":"k1","name":{"kind":"q"}}
+rc 0

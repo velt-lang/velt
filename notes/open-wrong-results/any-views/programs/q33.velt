@@ -1,0 +1,27 @@
+interface T1 { name: number; id: number[] }
+const raw: unknown = JSON.parse("[{\"zz\": {\"q\": 1}, \"name\": 0, \"id\": [2.5]}]");
+const c = raw as T1[];
+(raw as any)[0].id = [0, 2];
+console.log(3, JSON.stringify(c[0].id));
+c[0].id.push(2.5);
+c[0] = {"id": [], "name": 2};
+c[0].id.push(7);
+c[0].id = [];
+(raw as any)[0].id.push(2);
+console.log(9, (c[0].id as unknown) === (raw as any)[0].id);
+console.log(10, JSON.stringify(c[0].name));
+console.log(11, c[0].name + 1, typeof c[0].name);
+c[0].id[0] = 7;
+console.log(13, (c[0] as unknown) === (raw as any)[0]);
+c[0].name = -3;
+(raw as any)[0].name = 2;
+console.log(16, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(17, c);
+c[0].id = [0];
+c[0].id = [2];
+console.log(20, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c[0].name = 2.5;
+(raw as any)[0] = {"id": [0], "name": 7};
+c[0].id[0] = 1;
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

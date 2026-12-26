@@ -1,0 +1,26 @@
+type T1 = { kind: "p"; v: string } | { kind: "q"; w: Record<string, boolean> };
+interface T2 { name?: T1 }
+type T3 = { id: number; b: number | string; pos?: T2 };
+const raw: any = JSON.parse("{\"id\": 2, \"b\": \"n\", \"zz\": \"e\"}");
+const c = raw as T3;
+c.b = 4;
+c.b = 4;
+console.log(4, c);
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+console.log(6, JSON.stringify(raw));
+raw.pos = {"name": {"kind": "q", "w": {}}};
+raw.id = 100;
+for (const k in c) console.log(9, k);
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c.b));
+c.pos!.name = {"kind": "p", "v": "x"};
+console.log(13, JSON.stringify(c.pos!.name!));
+c.id = 0;
+c.pos = {"name": {"kind": "p", "v": "yy"}};
+console.log(16, JSON.stringify(raw));
+console.log(17, c);
+console.log(18, JSON.stringify(c.id));
+console.log(19, c.id + 1, typeof c.id);
+console.log(20, (c.pos! as unknown) === raw.pos);
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

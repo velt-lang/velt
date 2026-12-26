@@ -1,0 +1,16 @@
+type T1 = { a: number };
+interface T2 { a: string; b?: T1; tag: string; id: string }
+const rec: Record<string, any> = {"tag": "é", "a": "é", "id": "", "extra": [1]};
+const raw: any = rec;
+const c = raw as T2;
+c.b = {"a": 7};
+raw.a = "yy";
+function use(x: T2): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(6, use(c), use(raw));
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(8, c);
+console.log(9, (c.b! as unknown) === raw.b);
+c.b = {"a": -3};
+console.log(11, c);
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

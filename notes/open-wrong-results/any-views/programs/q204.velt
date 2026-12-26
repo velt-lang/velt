@@ -1,0 +1,20 @@
+interface T1 { a?: boolean; b?: string; list: boolean | null }
+type T2 = { pos: string; id?: boolean; list: number; c: string };
+type T3 = { a?: number; list: T2 };
+interface T4 { name: [string[], number | string]; b?: T1 | null; id: number; a: T3 | null }
+const rec: Record<string, any> = {"id": -3, "name": [["k1", "yy", "k1"], 4], "b": {"b": "k1", "list": true, "a": true}, "a": {"list": {"pos": "k1", "c": "", "list": 2}, "a": -3}, "zz": {"q": 1}};
+const raw: any = rec;
+const c = raw as T4;
+c.name[0].push("é");
+function use(x: T4): string { return JSON.stringify(x.name ?? 0) + (x === raw); }
+console.log(5, use(c), use(raw));
+raw.name[0].push("");
+raw.name[0].push("x");
+raw.name[1] = "n";
+c.b = {"b": "k1", "list": null};
+c.name[0].push("é");
+delete raw.b.b;
+c.name = [["k1"], "n"];
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

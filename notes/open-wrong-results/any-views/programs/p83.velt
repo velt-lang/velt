@@ -1,0 +1,29 @@
+type T1 = { kind: "p"; v: boolean } | { kind: "q"; w: number };
+type T2 = { a: number; c: number };
+type T3 = { tag: T1; id: T2 };
+interface T4 { list: [Record<string, number>, number | null]; pos: T3 }
+interface T5 { b?: boolean[]; list?: number | string; id: T4; a?: number | string }
+const raw: unknown = JSON.parse("{\"a\": \"n\", \"id\": {\"pos\": {\"tag\": {\"kind\": \"q\", \"w\": 7}, \"id\": {\"c\": null, \"a\": -3}}, \"list\": [{\"z\": 2, \"k\": 100, \"m\": 7}, null]}}");
+const c = raw as T5;
+const same: any = raw;
+console.log(3, JSON.stringify(c.id.pos.id));
+console.log(4, JSON.stringify(c.id.list[0]["k"]));
+console.log(5, c.id.list[0]["k"] + 1, typeof c.id.list[0]["k"]);
+function use(x: T5): string { return JSON.stringify(x.b) + (x === raw); }
+console.log(7, use(c), use((raw as any)));
+console.log(8, JSON.stringify(c.id.pos));
+console.log(9, JSON.stringify(c.id.pos.id));
+console.log(10, JSON.stringify(c.list));
+console.log(11, JSON.stringify(c.id.pos.id.c));
+console.log(12, c.id.pos.id.c + 1, typeof c.id.pos.id.c);
+console.log(13, JSON.stringify(c.id));
+console.log(14, JSON.stringify(c.a!));
+console.log(15, JSON.stringify(c.b));
+console.log(16, (c.id as unknown) === (raw as any).id);
+console.log(17, JSON.stringify(raw));
+console.log(18, (c.id as unknown) === (raw as any).id);
+console.log(19, c);
+console.log(20, JSON.stringify(c.id.list[0]["k"]));
+console.log(21, c.id.list[0]["k"] + 1, typeof c.id.list[0]["k"]);
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

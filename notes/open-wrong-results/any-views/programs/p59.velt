@@ -1,0 +1,16 @@
+type T1 = { tag?: number | string; list: boolean };
+type T2 = { a: number; b: Record<string, T1>; c: number; list?: string };
+const raw: unknown = {"c": 2.5, "b": {"k": {"zz": {"q": 1}, "tag": 4, "list": false}, "z": {"list": false}}, "a": 2};
+const c = raw as T2;
+(raw as any).c = 1;
+c.b["z"].list = true;
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.c = 2;
+{ const s = { ...c }; console.log(6, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).a = 2;
+console.log(8, c);
+(raw as any).b["z"].tag = 4;
+c.b["z"].list = false;
+c.list = "é";
+console.log(12, JSON.stringify(raw));
+console.log(13, JSON.stringify(c));

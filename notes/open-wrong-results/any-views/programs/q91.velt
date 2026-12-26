@@ -1,0 +1,23 @@
+interface T1 { name: number | string }
+const raw: any = JSON.parse("{\"name\": 4}");
+const c = raw as T1;
+raw.name = "n";
+c.name = 4;
+console.log(4, JSON.stringify(c.name));
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+console.log(6, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(7, JSON.stringify(c.name));
+c.name = 4;
+c.name = 4;
+c.name = "n";
+raw.name = 4;
+c.name = 4;
+raw.name = "n";
+c.name = 4;
+{ const s = { ...c }; console.log(15, JSON.stringify(s), Object.keys(c).join()); }
+c.name = "n";
+console.log(17, JSON.stringify(raw));
+c.name = 4;
+raw.name = "n";
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

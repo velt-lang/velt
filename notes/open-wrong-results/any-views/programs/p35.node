@@ -1,0 +1,14 @@
+5 true true 1
+6 pos
+7 0
+8 1 number
+10 NaN NaN
+13 {} 
+16 {"kind":"q","w":{"kind":"p","v":100}}
+17 true true 1
+18 { tag: { tag: { tag: 'k1' }, a: { kind: 'q', w: [Object] } } }
+21 {"b":1}
+22 7
+24 {"tag":{"a":{"kind":"q","w":{"kind":"p","v":100}}},"pos":{"name":{"b":1},"id":1,"tag":7}}
+25 {"tag":{"a":{"kind":"q","w":{"kind":"p","v":100}}},"pos":{"name":{"b":1},"id":1,"tag":7}}
+rc 0

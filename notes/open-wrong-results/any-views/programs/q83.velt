@@ -1,0 +1,30 @@
+interface T1 { tag?: number | null }
+interface T2 { b?: number }
+interface T3 { a?: T2 | null }
+interface T4 { tag?: ((number | string)[])[]; pos: (number | string)[]; c: T1; b?: T3 }
+const raw: any = JSON.parse("{\"c\": {\"tag\": null}, \"b\": {}, \"pos\": [], \"tag\": [[], [], []]}");
+const c = raw as T4;
+const same: any = raw;
+c.pos.push("n");
+c.tag![1].push(4);
+raw.pos = [4, "n", "n"];
+console.log(6, JSON.stringify(raw));
+raw.pos[2] = "n";
+c.tag![1] = [4];
+console.log(9, (c.tag![2] as unknown) === raw.tag[2]);
+c.c = {};
+console.log(11, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.pos[2] = "n";
+console.log(13, JSON.stringify(raw));
+raw.tag[1] = [];
+raw.pos[0] = 4;
+console.log(16, JSON.stringify(raw));
+raw.pos[0] = 4;
+raw.c.tag = null;
+{ const s = { ...c }; console.log(19, JSON.stringify(s), Object.keys(c).join()); }
+c.pos[0] = "n";
+console.log(21, (c.tag![2] as unknown) === raw.tag[2]);
+console.log(22, c);
+{ const s = { ...c }; console.log(23, JSON.stringify(s), Object.keys(c).join()); }
+console.log(24, JSON.stringify(raw));
+console.log(25, JSON.stringify(c));

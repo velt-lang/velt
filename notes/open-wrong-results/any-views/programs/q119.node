@@ -1,0 +1,9 @@
+3 true
+4 true true 1
+5 true true 1
+12 {"pos":1,"tag":2,"a":true}true {"pos":1,"tag":2,"a":true}true
+14 { name: { pos: 7, tag: 2, a: true } }
+17 true
+21 {"name":{"pos":2,"tag":1}}
+22 {"name":{"pos":2,"tag":1}}
+rc 0

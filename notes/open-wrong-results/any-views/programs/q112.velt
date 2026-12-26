@@ -1,0 +1,33 @@
+interface T1 { list: string }
+interface T2 { list: string; c?: T1; tag: [number, string, boolean] }
+type T3 = { tag?: string[] | null; name?: T2 };
+interface T4 { name?: string; tag?: number; b: string }
+type T6 = { kind: "p"; v: boolean } | { kind: "q"; w: boolean };
+type T5 = { kind: "p"; v: T6 } | { kind: "q"; w?: string };
+interface T7 { name?: string; list: number; a: boolean }
+type T8 = { id: number; name: string; tag?: number; pos: number };
+interface T9 { b: number }
+type T10 = { c: T7; tag: T8; a?: T9 };
+type T11 = { name: boolean; id?: boolean; a: string; tag: boolean };
+interface T12 { pos: string[]; name: T5; list: T10; a: Record<string, T11> }
+interface T13 { a: T3; id?: Record<string, T4>[]; list: T12 }
+const raw: any = JSON.parse("{\"list\": {\"name\": {\"kind\": \"p\", \"v\": {\"kind\": \"p\", \"v\": false}}, \"zz\": \"e\", \"list\": {\"c\": {\"a\": true, \"list\": 2.5, \"name\": \"\"}, \"tag\": {\"name\": \"\", \"tag\": 1, \"pos\": 0, \"id\": 0}}, \"a\": {}, \"pos\": []}, \"a\": {}}");
+const c = raw as T13;
+c.list.name = {"kind": "p", "v": {"kind": "q", "w": true}};
+c.a = {"name": {"tag": [-3, "k1", true], "list": "x"}};
+raw.list.pos.push("x");
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+function use(x: T13): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(7, use(c), use(raw));
+c.a.name!.list = "k1";
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(10, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+{ const s = { ...c }; console.log(11, JSON.stringify(s), Object.keys(c).join()); }
+c.list.pos.push("k1");
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.a.name!.tag = [7, "é", true];
+console.log(15, JSON.stringify(c.list.list.tag.id));
+console.log(16, c.list.list.tag.id + 1, typeof c.list.list.tag.id);
+c.a.name!.c = {"list": "x"};
+console.log(18, JSON.stringify(raw));
+console.log(19, JSON.stringify(c));

@@ -1,0 +1,33 @@
+interface T2 { list?: boolean; name: string }
+type T1 = { kind: "p"; v: T2 } | { kind: "q"; w: number };
+type T3 = { tag: number };
+interface T4 { id?: T1; name: boolean; a: T3; list: string }
+interface T5 { a: number }
+type T6 = { kind: "p"; v: number } | { kind: "q"; w?: number };
+type T7 = { tag: Record<string, T6> };
+type T8 = { tag: T4; c: T5 | null; name?: number; id: T7 };
+const raw: any = JSON.parse("{\"id\": {\"extra\": [1], \"tag\": {\"m\": {\"kind\": \"p\", \"v\": 2.5}, \"z\": {\"kind\": \"p\", \"v\": 1}}}, \"tag\": {\"name\": true, \"a\": {\"tag\": 100}, \"id\": {\"kind\": \"p\", \"v\": {\"name\": \"é\"}}, \"list\": \"k1\"}, \"name\": 2, \"c\": {\"extra\": [1], \"a\": 100}}");
+const c = raw as T8;
+delete raw.tag.id;
+console.log(3, JSON.stringify(c.c!.a));
+console.log(4, c.c!.a + 1, typeof c.c!.a);
+c.tag.id = {"kind": "q", "w": 0};
+c.id.tag = {};
+console.log(7, JSON.stringify(raw));
+raw.tag.list = "";
+raw.tag.name = true;
+raw.c = {"a": -3};
+c.c!.a = 7;
+raw.id = {"tag": {}};
+console.log(13, JSON.stringify(raw));
+c.tag.list = "é";
+{ const s = { ...c }; console.log(15, JSON.stringify(s), Object.keys(c).join()); }
+console.log(16, JSON.stringify(c.tag.name));
+console.log(17, (c.tag.a as unknown) === raw.tag.a);
+raw.tag.a.tag = 2.5;
+raw.id.tag = {"z": {"kind": "q", "w": 1}};
+c.tag.list = "";
+console.log(21, JSON.stringify(c.tag.a.tag));
+console.log(22, c.tag.a.tag + 1, typeof c.tag.a.tag);
+console.log(23, JSON.stringify(raw));
+console.log(24, JSON.stringify(c));

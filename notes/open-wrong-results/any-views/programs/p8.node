@@ -1,0 +1,23 @@
+4 []
+5 {"name":"bad"}
+6 {"tag":{"name":"bad"},"a":[]}
+7 undefined
+8 undefined
+9 "bad"
+10 bad1 string
+11 {"tag":{"name":"bad"},"a":[]} tag,a
+12 undefined
+13 true true 1
+14 undefined
+15 []
+16 "bad"
+17 bad1 string
+18 true true 1
+19 {"tag":{"name":"bad"},"a":[]} tag,a
+20 undefined
+21 "bad"
+22 bad1 string
+23 undefined
+24 {"tag":{"name":"bad"},"a":[]}
+25 {"tag":{"name":"bad"},"a":[]}
+rc 0

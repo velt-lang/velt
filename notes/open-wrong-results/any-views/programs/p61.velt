@@ -1,0 +1,21 @@
+interface T1 { b: number; id: boolean[]; pos?: Record<string, number> }
+interface T2 { tag: T1[]; c: number | string }
+const raw: any = JSON.parse("{\"tag\": [{\"b\": -3, \"id\": [false, false]}, {\"id\": [true, true, false], \"b\": 7}], \"c\": \"n\"}");
+const c = raw as T2;
+c.tag[1].id = [false, true];
+c.tag[0].id.push(false);
+c.tag[0].pos = {};
+function use(x: T2): string { return JSON.stringify(x.tag) + (x === raw); }
+console.log(6, use(c), use(raw));
+raw.tag[0].pos = {"k": 2.5, "m": 2, "z": 100};
+console.log(8, c);
+c.tag[1].pos = {"m": 2.5, "k": 1, "z": 100};
+console.log(10, c);
+c.tag = [{"id": [true], "pos": {"m": 0, "z": 2, "k": 100}, "b": 1}, {"id": [true], "b": 0}, {"b": -3, "id": [true, false]}];
+c.tag[0].pos = {"k": 7, "m": 1, "z": 7};
+delete raw.tag[0].pos;
+console.log(14, JSON.stringify(c.tag[2].pos));
+{ const s = { ...c }; console.log(15, JSON.stringify(s), Object.keys(c).join()); }
+console.log(16, JSON.stringify(c.tag[0].id[0]));
+console.log(17, JSON.stringify(raw));
+console.log(18, JSON.stringify(c));

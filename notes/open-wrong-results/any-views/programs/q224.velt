@@ -1,0 +1,31 @@
+interface T1 { name?: string; pos?: number; id: string; a: string }
+type T2 = { tag: number; a: T1[]; list: number };
+type T3 = { kind: "p"; v: boolean } | { kind: "q"; w: number };
+type T4 = { name: number; list?: number };
+type T5 = { pos?: number; b: string | null; a: T3; id: T4 };
+type T6 = { c: string; id: string; list: string };
+type T7 = { kind: "p"; v: boolean } | { kind: "q"; w: number };
+type T8 = { name: T6[]; c: T7[]; list: number | string };
+interface T9 { a: T2; pos: Record<string, T5>; id: number; tag?: T8 }
+const raw: any = JSON.parse("{\"id\": 0, \"extra\": {\"q\": 1}, \"pos\": {\"m\": {\"pos\": 1, \"b\": \"k1\", \"id\": {\"name\": 100}, \"extra\": {\"q\": 1}, \"a\": {\"kind\": \"q\", \"w\": 100, \"extra\": {\"q\": 1}}}, \"z\": {\"pos\": 2.5, \"zz\": [1], \"b\": \"yy\", \"id\": {\"name\": 2.5, \"zz\": {\"q\": 1}}, \"a\": {\"kind\": \"q\", \"w\": -3, \"extra\": 1}}}, \"a\": {\"list\": 7, \"a\": [], \"tag\": 1}}");
+const c = raw as T9;
+console.log(2, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+raw.a.a.push({"a": "", "id": "é", "name": ""});
+c.a.a[0].pos = 0;
+for (const k in c) console.log(5, k);
+console.log(6, JSON.stringify(raw));
+c.a.a[0].a = "k1";
+function use(x: T9): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(9, use(c), use(raw));
+console.log(10, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.a.a = [];
+raw.pos["z"].pos = 0;
+raw.a.a.push({"id": "", "a": "é"});
+c.a.a.push({"a": "k1", "id": "é"});
+console.log(15, JSON.stringify(c.pos["m"].a));
+console.log(16, JSON.stringify(c.pos["z"]));
+c.pos["m"].id.name = 2;
+for (const k in c) console.log(18, k);
+{ const s = { ...c }; console.log(19, JSON.stringify(s), Object.keys(c).join()); }
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

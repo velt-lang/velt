@@ -1,0 +1,26 @@
+interface T1 { id?: number[]; pos?: number }
+const raw: unknown = JSON.parse("{\"id\": [], \"zz\": {\"q\": 1}}");
+const c = raw as T1;
+const same: any = raw;
+(raw as any).pos = 2;
+console.log(4, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.id!.push(1);
+(raw as any).pos = 1;
+console.log(7, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).id.push(100);
+function use(x: T1): string { return JSON.stringify(x.id ?? 0) + (x === raw); }
+console.log(10, use(c), use((raw as any)));
+console.log(11, JSON.stringify(c.id![1]));
+console.log(12, c.id![1] + 1, typeof c.id![1]);
+console.log(13, c);
+(raw as any).id.push(2);
+for (const k in c) console.log(15, k);
+delete (raw as any).pos;
+(raw as any).id[2] = 2.5;
+c.id = [2, 2];
+console.log(19, JSON.stringify(c.id![0]));
+console.log(20, c.id![0] + 1, typeof c.id![0]);
+console.log(21, JSON.stringify(c.id![1]));
+console.log(22, c.id![1] + 1, typeof c.id![1]);
+console.log(23, JSON.stringify(raw));
+console.log(24, JSON.stringify(c));

@@ -1,0 +1,14 @@
+interface T1 { a?: string }
+const raw: unknown = JSON.parse("{}");
+const c = raw as T1;
+c.a = "é";
+console.log(3, JSON.stringify(raw));
+(raw as any).a = "yy";
+console.log(5, JSON.stringify(c.a ?? "none"));
+c.a = "k1";
+(raw as any).a = "x";
+console.log(8, c);
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(raw));
+console.log(12, JSON.stringify(c));

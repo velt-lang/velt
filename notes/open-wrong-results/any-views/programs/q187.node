@@ -1,0 +1,21 @@
+2 true
+3 true
+8 extra
+8 c
+8 name
+10 true true 1
+12 {
+  extra: [ 1 ],
+  c: [ [ [Object], [Object], [Object], [Object] ] ],
+  name: { id: true, b: [ '', null, 'yy' ], list: false }
+}
+14 {"id":true,"b":["",null,"yy"],"list":false}true {"id":true,"b":["",null,"yy"],"list":false}true
+16 1
+17 2 number
+19 true true 1
+20 {"b":true,"c":7,"list":""}
+21 true
+22 "none"
+24 {"extra":[1],"c":[[{"list":"yy","c":1,"b":false},{"c":100,"b":false,"list":"yy"},{"b":true,"c":7,"list":""},{"list":"yy","c":-3,"b":false}]]}
+25 {"extra":[1],"c":[[{"list":"yy","c":1,"b":false},{"c":100,"b":false,"list":"yy"},{"b":true,"c":7,"list":""},{"list":"yy","c":-3,"b":false}]]}
+rc 0

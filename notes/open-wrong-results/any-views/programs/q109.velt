@@ -1,0 +1,27 @@
+type T1 = { c: Record<string, string> };
+type T2 = { id: T1; tag: boolean; pos: string[][]; c?: [boolean, string, string][] };
+interface T3 { b: boolean[]; name: number; pos: T2; a: Record<string, [number[], [number, boolean]]> }
+const raw: unknown = JSON.parse("{\"name\": 2, \"a\": {}, \"pos\": {\"c\": [], \"id\": {\"c\": {}}, \"tag\": true, \"extra\": {\"q\": 1}, \"pos\": [[\"x\"]]}, \"b\": [true, true]}");
+const c = raw as T3;
+console.log(2, JSON.stringify(c.pos.pos[0]));
+c.b[0] = true;
+c.pos.pos[0][0] = "é";
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+c.pos.pos = [["k1", "é"], ["yy"]];
+c.b = [];
+console.log(8, c);
+c.pos.c!.push([true, "k1", ""]);
+console.log(10, c);
+c.pos = {"tag": false, "c": [[false, "k1", ""]], "id": {"c": {"k": "é", "z": "", "m": ""}}, "pos": [["k1", "k1", "yy"], ["é", "yy"]]};
+(raw as any).pos.id.c["m"] = "é";
+c.pos.id = {"c": {"k": "x", "m": "k1", "z": ""}};
+(raw as any).pos.c[0][1] = "x";
+c.pos.c![0][0] = true;
+console.log(16, (c.pos.id as unknown) === (raw as any).pos.id);
+for (const k in c) console.log(17, k);
+console.log(18, c);
+console.log(19, JSON.stringify(c.pos));
+c.pos.id.c["z"] = "";
+c.b = [false, false, true];
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

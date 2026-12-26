@@ -1,0 +1,8 @@
+3 true
+6 true
+7 {"list":null,"id":true,"b":{"a":"x","id":{"list":"k1","pos":{"id":2,"b":-3}}}} list,id,b
+8 true
+9 true true 1
+11 {"list":null,"id":true,"b":{"a":"x","id":{"list":"k1","pos":{"id":2,"b":-3}}}}
+12 {"list":null,"id":true,"b":{"a":"x","id":{"list":"k1","pos":{"id":2,"b":-3}}}}
+rc 0

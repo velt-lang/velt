@@ -1,0 +1,10 @@
+2 { pos: 1, id: { id: true }, a: 7 }
+4 { pos: -3, id: { id: true }, a: 7 }
+5 true
+7 7true 7true
+8 true
+10 {"pos":-3,"id":{},"a":7}
+12 true true 1
+13 {"pos":-3,"id":{},"a":7}
+14 {"pos":-3,"id":{},"a":7}
+rc 0

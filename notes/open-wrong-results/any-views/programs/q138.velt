@@ -1,0 +1,36 @@
+type T2 = { tag?: number };
+type T1 = { kind: "p"; v: string } | { kind: "q"; w: T2 };
+interface T3 { pos: string; list: number; c: T1 }
+type T4 = { list?: boolean };
+type T5 = { id?: number; a: boolean; pos: string };
+interface T6 { tag: string; id: number; list: string }
+interface T7 { pos: T5; id: T6; a: string | null }
+interface T8 { name: boolean; list?: number; tag: number }
+interface T9 { a?: number; b: T8 }
+interface T10 { c?: string; list: T7; id: T9 }
+interface T11 { pos: T3; b?: [T4, boolean]; id: T10 }
+const rec: Record<string, any> = {"pos": {"pos": "x", "c": {"kind": "q", "w": {"extra": [1]}}, "list": 0}, "id": {"list": {"id": {"tag": "", "id": 2, "list": "é"}, "a": "yy", "pos": {"a": true, "extra": [1], "pos": "é"}}, "extra": "e", "id": {"b": {"name": false, "zz": 1, "tag": -3}, "a": 100}}, "b": [{"extra": {"q": 1}}, true]};
+const raw: any = rec;
+const c = raw as T11;
+console.log(3, (c.id.list.pos as unknown) === raw.id.list.pos);
+c.id.list = {"id": {"list": "é", "id": 2.5, "tag": "yy"}, "a": "x", "pos": {"id": 100, "pos": "", "a": true}};
+raw.id.list.a = "";
+c.id.list = {"a": "x", "id": {"list": "yy", "tag": "k1", "id": 2.5}, "pos": {"a": false, "pos": "x"}};
+raw.pos.pos = "é";
+raw.id.list.id = {"tag": "", "id": 1, "list": "é"};
+console.log(9, JSON.stringify(raw));
+raw.id.list.id = {"id": -3, "list": "k1", "tag": "é"};
+c.id.list.pos = {"pos": "k1", "a": true};
+c.id.list.a = null;
+raw.id.c = "é";
+c.id.list.a = null;
+c.b![0].list = true;
+c.id.id.b.name = false;
+raw.pos.c = {"kind": "q", "w": {"tag": 100}};
+delete raw.b;
+c.pos = {"list": 2.5, "c": {"kind": "q", "w": {}}, "pos": ""};
+delete c.id.id.a;
+raw.id = {"id": {"b": {"name": false, "tag": 2}}, "list": {"pos": {"pos": "x", "a": false}, "a": "k1", "id": {"list": "k1", "tag": "x", "id": 2.5}}};
+console.log(22, JSON.stringify(c.b ?? "none"));
+console.log(23, JSON.stringify(raw));
+console.log(24, JSON.stringify(c));

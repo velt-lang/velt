@@ -1,0 +1,15 @@
+5 {
+  pos: { name: { tag: true, a: [Array], name: [Array], id: [Object] } }
+}
+7 {
+  pos: { name: { tag: true, a: [Array], name: [Array], id: [Object] } },
+  c: 'é'
+}
+8 true true 1
+11 {"pos":{"name":{"a":[1,1],"tag":true,"name":[1,"x"],"id":{"b":"k1","id":true}}},"c":"é"} pos,c
+14 true true 1
+18 true
+19 true
+20 {"pos":{"name":{"id":{"b":"yy","id":true},"tag":false,"a":[1,2],"name":[100,"x"]}}}
+21 {"pos":{"name":{"id":{"b":"yy","id":true},"tag":false,"a":[1,2],"name":[100,"x"]}}}
+rc 0

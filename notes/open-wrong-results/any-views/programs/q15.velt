@@ -1,0 +1,24 @@
+type T1 = { list: string[]; name: string; tag: (Record<string, number> | null)[] };
+const rec: Record<string, any> = {"extra": 1, "tag": [], "name": "yy", "list": ["x"]};
+const raw: unknown = rec;
+const c = raw as T1;
+c.list[0] = "é";
+function use(x: T1): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(5, use(c), use((raw as any)));
+c.list[0] = "k1";
+console.log(7, c);
+c.tag = [];
+c.list[0] = "x";
+c.tag = [null];
+c.tag = [{"k": -3, "m": -3}, null, {"k": 2, "z": -3, "m": 1}];
+{ const s = { ...c }; console.log(12, JSON.stringify(s), Object.keys(c).join()); }
+c.tag.push({});
+console.log(14, c);
+c.tag[3] = null;
+console.log(16, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+{ const s = { ...c }; console.log(17, JSON.stringify(s), Object.keys(c).join()); }
+{ const s = { ...c }; console.log(18, JSON.stringify(s), Object.keys(c).join()); }
+console.log(19, c);
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

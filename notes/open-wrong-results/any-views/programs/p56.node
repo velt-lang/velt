@@ -1,0 +1,10 @@
+5 [ { list: 'é', zz: [ 1 ] }, { zz: 1, list: 'x' }, { list: 'é' } ]
+6 [{"list":"é","zz":[1]},{"zz":1,"list":"x"},{"list":"é"}]
+7 [ { list: 'é', zz: [ 1 ] }, { zz: 1, list: 'x' }, { list: 'é' } ]
+9 {"zz":1,"list":"x"}
+11 true true 1
+14 true
+15 [ { list: 'x', zz: [ 1 ] }, { zz: 1, list: 'é' }, { list: '' } ]
+17 [{"list":"x","zz":[1]},{"zz":1,"list":"k1"},{"list":""}]
+18 [{"list":"x","zz":[1]},{"zz":1,"list":"k1"},{"list":""}]
+rc 0

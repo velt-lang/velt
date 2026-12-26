@@ -1,0 +1,26 @@
+type T1 = { id?: string };
+type T2 = { id?: T1 };
+const rec: Record<string, any> = {"id": {}, "extra": [1]};
+const raw: unknown = rec;
+const c = raw as T2;
+console.log(3, c);
+c.id!.id = "k1";
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+{ const s = { ...c }; console.log(6, JSON.stringify(s), Object.keys(c).join()); }
+c.id = {"id": "x"};
+console.log(8, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+(raw as any).id.id = "";
+console.log(10, JSON.stringify(c.id!.id ?? "none"));
+console.log(11, (c.id! as unknown) === (raw as any).id);
+delete c.id;
+c.id = {"id": "k1"};
+c.id!.id = "x";
+(raw as any).id = {"id": "é"};
+function use(x: T2): string { return JSON.stringify(x.id ?? 0) + (x === raw); }
+console.log(17, use(c), use((raw as any)));
+console.log(18, JSON.stringify(c.id ?? "none"));
+console.log(19, JSON.stringify(raw));
+console.log(20, JSON.stringify(raw));
+for (const k in c) console.log(21, k);
+console.log(22, JSON.stringify(raw));
+console.log(23, JSON.stringify(c));

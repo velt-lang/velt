@@ -1,0 +1,19 @@
+3 "none"
+4 "none"
+5 "bad"
+6 bad1 string
+7 "none"
+8 "none"
+9 {"c":"bad"}
+10 {"c":"bad"}
+11 {"c":"bad"}
+12 {"c":"bad"} c
+13 true true 1
+14 c
+15 "bad"
+16 bad1 string
+17 {"c":"bad"} c
+18 {"c":"bad"} c
+19 {"c":"bad"}
+20 {"c":"bad"}
+rc 0

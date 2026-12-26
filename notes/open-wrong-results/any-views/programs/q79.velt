@@ -1,0 +1,28 @@
+type T2 = { b: number };
+type T3 = { a: number; c?: number; name?: boolean };
+type T1 = { kind: "p"; v: T2 } | { kind: "q"; w?: T3 };
+interface T4 { tag?: T1; b: string[] }
+interface T5 { a: Record<string, number[]>[]; tag: T4; b: number[]; name: number }
+const raw: any = JSON.parse("{\"tag\": {\"b\": [\"yy\", \"é\", \"yy\"], \"tag\": {\"kind\": \"q\"}}, \"name\": 1, \"a\": [{\"z\": [], \"m\": [2.5, 2, 1], \"k\": []}], \"extra\": \"e\", \"b\": [1, 0, 2]}");
+const c = raw as T5;
+console.log(2, c);
+c.b[0] = 2;
+c.tag.b[2] = "";
+function use(x: T5): string { return JSON.stringify(x.a ?? 0) + (x === raw); }
+console.log(6, use(c), use(raw));
+console.log(7, JSON.stringify(raw));
+delete raw.tag.tag;
+raw.a = [{}, {"m": [-3], "z": [100], "k": [1, 100, 2.5]}];
+console.log(10, JSON.stringify(raw));
+for (const k in c) console.log(11, k);
+console.log(12, JSON.stringify(raw));
+console.log(13, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c.a[1]["k"][0] = 7;
+console.log(15, JSON.stringify(raw));
+c.a[1]["k"].push(-3);
+{ const s = { ...c }; console.log(17, JSON.stringify(s), Object.keys(c).join()); }
+raw.a[1]["z"][0] = 2.5;
+console.log(19, JSON.stringify(raw));
+for (const k in c) console.log(20, k);
+console.log(21, JSON.stringify(raw));
+console.log(22, JSON.stringify(c));

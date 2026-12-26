@@ -1,0 +1,9 @@
+3 true true 1
+6 {"a":100,"list":true,"c":{"name":"k1","tag":"é"}}
+7 true
+8 {"a":100,"list":true,"c":{"name":"k1","tag":"é"}}
+10 {"name":"k1","tag":"é"}true {"name":"k1","tag":"é"}true
+12 { a: 100, list: true, c: { name: 'k1', tag: 'é' } }
+13 {"a":100,"list":true,"c":{"name":"k1","tag":"é"}}
+14 {"a":100,"list":true,"c":{"name":"k1","tag":"é"}}
+rc 0

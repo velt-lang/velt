@@ -1,0 +1,20 @@
+interface T1 { c: string; id: string; pos: number; a: string | null }
+interface T2 { list: T1; pos?: number; id?: [number, boolean[], string[]]; name: number }
+type T3 = { c?: T2 };
+const raw: any = JSON.parse("{\"c\": {\"name\": 2.5, \"pos\": 2, \"id\": [0, [false, false], [\"\", \"\", \"é\"]], \"list\": {\"c\": \"yy\", \"a\": \"é\", \"zz\": {\"q\": 1}, \"pos\": 2.5, \"id\": \"x\"}}}");
+const c = raw as T3;
+raw.c.id = [-3, [true, true], []];
+c.c!.id![1].push(true);
+function use(x: T3): string { return JSON.stringify(x.c) + (x === raw); }
+console.log(5, use(c), use(raw));
+console.log(6, JSON.stringify(raw));
+console.log(7, JSON.stringify(c.c!.id![1][2]));
+raw.c.list = {"id": "x", "a": "k1", "pos": 100, "c": "é"};
+console.log(9, JSON.stringify(raw));
+console.log(10, JSON.stringify(c.c!.id![1][2]));
+delete raw.c;
+console.log(12, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(13, JSON.stringify(c.c));
+raw.c = {"name": 2, "id": [2.5, [true], []], "list": {"pos": 1, "a": "", "c": "k1", "id": "é"}};
+console.log(15, JSON.stringify(raw));
+console.log(16, JSON.stringify(c));

@@ -1,0 +1,19 @@
+type T1 = { a: string; name?: boolean; list: string };
+interface T2 { id: Record<string, number>; b: T1; list: string | null }
+type T3 = { pos?: T2[]; tag: string; c?: number; a: string };
+const rec: Record<string, any> = {"tag": "é", "a": "yy", "extra": {"q": 1}};
+const raw: any = rec;
+const c = raw as T3;
+console.log(3, JSON.stringify(c.a));
+console.log(4, c.a.length);
+{ const s = { ...c }; console.log(5, JSON.stringify(s), Object.keys(c).join()); }
+console.log(6, JSON.stringify(c.pos ?? "none"));
+console.log(7, JSON.stringify(raw));
+c.c = -3;
+raw.tag = "";
+c.a = "k1";
+c.pos = [];
+raw.tag = "é";
+console.log(13, JSON.stringify(raw));
+console.log(14, JSON.stringify(raw));
+console.log(15, JSON.stringify(c));

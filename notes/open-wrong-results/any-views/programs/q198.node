@@ -1,0 +1,16 @@
+6 true true 1
+9 {
+  name: 'x',
+  zz: 1,
+  pos: 2,
+  c: { b: { list: 'x', c: [Array], b: [Object] } }
+}
+12 {"name":"x","zz":1,"pos":2,"id":"k1"}
+13 2
+14 3 number
+15 { name: 'x', zz: 1, pos: 2, id: 'k1' }
+17 { name: 'x', zz: 1, pos: 0, id: 'k1' }
+21 0true 0true
+23 {"name":"x","zz":1,"pos":0}
+24 {"name":"x","zz":1,"pos":0}
+rc 0

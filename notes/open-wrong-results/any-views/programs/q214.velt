@@ -1,0 +1,17 @@
+type T1 = { pos: string; b?: string; id: number; name?: string };
+interface T2 { list?: number }
+type T3 = { a: boolean; id?: string; pos: number; c?: string };
+type T4 = { tag: T1; name: T2; list?: T3; pos: string };
+interface T5 { b: T4 }
+const raw: unknown = JSON.parse("[{\"b\": {\"name\": {\"list\": 2}, \"tag\": {\"extra\": 1, \"pos\": \"x\", \"id\": 7}, \"zz\": \"e\", \"pos\": \"yy\"}}]");
+const c = raw as T5[];
+delete (raw as any)[0].b.name.list;
+console.log(3, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+c[0].b.name = {"list": 7};
+console.log(5, JSON.stringify(c[0].b.pos));
+console.log(6, c[0].b.pos.length);
+console.log(7, JSON.stringify(raw));
+c[0].b.list = {"a": false, "id": "", "c": "", "pos": 1};
+console.log(9, c === raw, new Set<unknown>([raw]).has(c), new Map<unknown, number>([[c, 1]]).get(raw));
+console.log(10, JSON.stringify(raw));
+console.log(11, JSON.stringify(c));

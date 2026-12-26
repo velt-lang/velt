@@ -1,0 +1,27 @@
+type T1 = { name: number };
+interface T2 { b: string }
+type T3 = { pos: number; id: string };
+interface T4 { list: T3 }
+interface T5 { list?: [[T1, T2], T4, number] }
+const rec: Record<string, any> = {};
+const raw: unknown = rec;
+const c = raw as T5;
+const same: any = raw;
+c.list = [[{"name": 7}, {"b": ""}], {"list": {"id": "x", "pos": 100}}, 0];
+delete c.list;
+c.list = [[{"name": 0}, {"b": "é"}], {"list": {"pos": 7, "id": ""}}, 2];
+c.list![2] = 1;
+(raw as any).list[0][1].b = "é";
+delete (raw as any).list;
+(raw as any).list = [[{"name": 2.5}, {"b": ""}], {"list": {"id": "k1", "pos": 0}}, 1];
+c.list![1] = {"list": {"id": "x", "pos": 0}};
+c.list![0][1].b = "x";
+(raw as any).list[1] = {"list": {"pos": 2.5, "id": "é"}};
+c.list![1].list = {"id": "é", "pos": 2.5};
+for (const k in c) console.log(15, k);
+c.list![1] = {"list": {"id": "k1", "pos": 2}};
+c.list![1].list.pos = 1;
+function use(x: T5): string { return JSON.stringify(x.list ?? 0) + (x === raw); }
+console.log(19, use(c), use((raw as any)));
+console.log(20, JSON.stringify(raw));
+console.log(21, JSON.stringify(c));

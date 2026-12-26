@@ -1,0 +1,21 @@
+interface T1 { list: boolean }
+type T2 = { name: [string, T1]; id: string | null; list: string };
+interface T3 { id?: T2; a?: string[] }
+const rec: Record<string, any> = {"a": [""], "extra": 1};
+const raw: unknown = rec;
+const c = raw as T3;
+const same: any = raw;
+c.id = {"list": "x", "id": "", "name": ["k1", {"list": true}]};
+console.log(5, JSON.stringify(c.id!.id));
+console.log(6, JSON.stringify(c.a!));
+c.a = [""];
+c.a![0] = "x";
+c.id = {"list": "", "name": ["", {"list": true}], "id": null};
+(raw as any).a.push("é");
+console.log(11, JSON.stringify(raw));
+(raw as any).a[0] = "";
+{ const s = { ...c }; console.log(13, JSON.stringify(s), Object.keys(c).join()); }
+(raw as any).id.name = ["x", {"list": true}];
+console.log(15, (c.a! as unknown) === (raw as any).a);
+console.log(16, JSON.stringify(raw));
+console.log(17, JSON.stringify(c));

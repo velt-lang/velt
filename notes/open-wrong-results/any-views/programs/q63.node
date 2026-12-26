@@ -1,0 +1,9 @@
+6 4true 4true
+14 true
+16 [false,false,true]
+17 {"list":[[[false,false,true],[true,false,true],[true]],{"a":"x","zz":1,"name":"k1"}],"id":4,"name":{"a":{"kind":"p","v":{"tag":1,"c":0,"pos":true,"name":-3}}},"c":""}
+18 true true 1
+23 {"list":[[[true,false],[true],[true]],{"a":"x","zz":1,"name":"k1"}],"id":4,"name":{"a":{"kind":"p","v":{"tag":1,"c":0,"pos":true,"name":-3}}},"c":""}
+26 {"list":[[[true,false],[true,true],[true]],{"a":"x","zz":1,"name":"k1"}],"id":4,"name":{"a":{"kind":"p","v":{"tag":1,"c":0,"pos":true,"name":-3}}},"c":""}
+27 {"list":[[[true,false],[true,true],[true]],{"a":"x","zz":1,"name":"k1"}],"id":4,"name":{"a":{"kind":"p","v":{"tag":1,"c":0,"pos":true,"name":-3}}},"c":""}
+rc 0

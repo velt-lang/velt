@@ -1,0 +1,16 @@
+3 -3
+4 -2 number
+6 id
+6 b
+7 "yy"
+8 2
+10 { id: [ { m: [Object], z: [Object], k: [Object] }, 4 ], b: -3 }
+12 { id: [ { m: [Object], z: [Object], k: [Object] }, 'n' ], b: -3 }
+15 [{},"n"]
+18 true
+19 -3
+20 -2 number
+22 {"id":[{"m":{"list":"é","tag":""}},4],"b":-3} id,b
+23 {"id":[{"m":{"list":"é","tag":""}},4],"b":-3}
+24 {"id":[{"m":{"list":"é","tag":""}},4],"b":-3}
+rc 0
