@@ -120,6 +120,12 @@ impl FnCx<'_, '_> {
         self.error_rules() && Some(t) == self.error_ty()
     }
 
+    /// Is `t` the class `Error`, or it or `null` or `undefined`?
+    pub(super) fn may_be_caught(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        self.is_plain_error(t)
+    }
+
     /// Is `h` the variable of a plain `catch (e)`, read here or in a closure, or a value whose type
     /// was taken from one: a variable declared with it, what a function without a written result
     /// returns?
@@ -358,8 +364,10 @@ impl FnCx<'_, '_> {
     /// `h`, or the thrown value it stands for where it is an `Error` that becomes part of an `any`.
     pub(super) fn caught_as_any(&mut self, h: hir::Expr) -> hir::Expr {
         match self.cx.any_type() {
-            Some(any) => self.thrown_inside(h, any).unwrap_or_else(|h| h),
-            None => h,
+            Some(any) if self.may_be_caught(h.ty) && !matches!(h.kind, H::New { .. }) => {
+                self.coerce(h, any)
+            }
+            _ => h,
         }
     }
 
@@ -382,7 +390,7 @@ impl FnCx<'_, '_> {
         }
         let e = super::object_builtins::strip_parens(e);
         match &e.kind {
-            ast::ExprKind::Ident(_) => self.trial_type(e).is_some_and(|t| self.is_plain_error(t)),
+            ast::ExprKind::Ident(_) => self.trial_type(e).is_some_and(|t| self.may_be_caught(t)),
             ast::ExprKind::Array(xs) => xs.iter().any(|x| self.lists_caught(x)),
             ast::ExprKind::Object(props) => props.iter().any(|p| match p {
                 ast::ObjectProp::KeyValue(_, v) => self.lists_caught(v),

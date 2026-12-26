@@ -67,6 +67,7 @@ impl FnCx<'_, '_> {
         // a view of the object can have at `number[]` (`crate::view_refusal`).
         let h = match any {
             Some(t) if hinted && self.array_of_any(h.ty) => self.coerce(h, t),
+            _ if dynamic && self.may_be_caught(h.ty) => self.caught_as_any(h),
             _ => h,
         };
         match (any, value) {

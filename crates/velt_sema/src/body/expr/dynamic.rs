@@ -266,6 +266,11 @@ impl FnCx<'_, '_> {
     /// A typed value boxed as `exp` (`any` or `unknown`).
     pub(super) fn box_dynamic(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
         let span = h.span;
+        // The payload of an `Error | null` is the value that was thrown, as an `Error` is (#7066).
+        let h = match self.thrown_inside(h, exp) {
+            Ok(v) => return Ok(v),
+            Err(h) => h,
+        };
         // Already dynamic (the payload of an `any | null`): the same value, never a box in a
         // box.
         if self.cx.dynamic(h.ty).is_some() {
