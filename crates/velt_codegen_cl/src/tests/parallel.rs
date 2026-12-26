@@ -3,7 +3,8 @@
 //! use, and the line tables and unwind info of every function.
 
 use super::*;
-use crate::{emit_object_on, CodegenOptions};
+use crate::CodegenOptions;
+use crate::{bodies, compile_functions, emit_object_from, emit_object_on, emit_ready, module};
 
 /// A program of `n` functions of very different sizes (so threads finish out of order), some
 /// taking float remainders (`fmod`, `fmodf`: declared when a function first needs them), with
@@ -107,6 +108,110 @@ fn objects_are_the_same_on_any_number_of_threads() {
             let name = super::objects::obj_name(file.format(), lib);
             let n = file.symbols().filter(|s| s.name() == Ok(&name)).count();
             assert_eq!(n, 1, "{target}: `{lib}` symbols");
+        }
+    }
+}
+
+/// A caller that is done with the program gets the same object, though each function's code is
+/// freed once it is compiled (also one compiled again, after its first `fmod`), and nothing of
+/// the code or the statics is left in the program.
+#[test]
+fn freeing_the_program_on_the_way_gives_the_same_object() {
+    for target in ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"] {
+        let opts = CodegenOptions {
+            target: target.into(),
+            optimize: false,
+            cpu: None,
+        };
+        let program = many_functions(300);
+        let kept = emit_object_on(&program, &opts, None, &mut Vec::new(), 4).unwrap();
+        for jobs in [1, 4] {
+            let mut freed = program.clone();
+            let whole = bodies::Program::Freeing(&mut freed);
+            let how = module::How {
+                cache: None,
+                kept: None,
+                ready: None,
+                jobs,
+            };
+            let emitted = emit_object_from(whole, &opts, how, &mut Vec::new()).unwrap();
+            assert!(emitted.0 == kept.0, "{target}: {jobs} threads");
+            assert!(freed.statics.iter().all(|s| s.bytes.is_empty()));
+            for (f, before) in freed.funcs.iter().zip(&program.funcs) {
+                assert!(f.blocks.is_empty() && f.locs.is_empty(), "{}", f.symbol);
+                assert_eq!(f.locals.len(), f.params.len(), "{}", f.symbol);
+                assert_eq!((&f.symbol, f.ret), (&before.symbol, before.ret));
+            }
+        }
+    }
+}
+
+/// Functions compiled before the module is declared (ready.rs), some then removed from the program
+/// and the others renumbered: the object of the program without them. What the caller does with a
+/// function first is in its code, and its error stops the build at the first such function.
+#[test]
+fn functions_compiled_ahead_give_the_same_object() {
+    for target in ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"] {
+        let opts = CodegenOptions {
+            target: target.into(),
+            optimize: false,
+            cpu: None,
+        };
+        let program = many_functions(300);
+        // One more function before the others, so that every number changes, with an extern that
+        // only it calls.
+        let mut more = program.clone();
+        for block in more.funcs.iter_mut().flat_map(|f| &mut f.blocks) {
+            if let Terminator::Call {
+                callee: Callee::Func(id),
+                ..
+            } = &mut block.term
+            {
+                id.0 += 1;
+            }
+        }
+        let only = velt_vir::vir::ExternId(more.externs.len() as u32);
+        more.externs.push(velt_vir::vir::ExternFn {
+            symbol: "only_the_removed_one".into(),
+            params: vec![],
+            ret: Ty::Unit,
+            noreturn: false,
+            host: None,
+            c_decl: None,
+            variadic: false,
+            c_abi: None,
+        });
+        let mut fb = FuncBuilder::internal("removed", &[], Ty::Unit);
+        let b = fb.block();
+        let b = fb.call(b, Callee::Extern(only), vec![], None);
+        fb.term(b, Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)));
+        more.funcs.insert(0, fb.finish());
+        let wanted = emit_object_on(&program, &opts, None, &mut Vec::new(), 4).unwrap();
+        let mut ready = compile_functions(&mut more, &opts, None, &Refusing(&[])).unwrap();
+        assert!(more.funcs.iter().all(|f| f.blocks.is_empty()));
+        assert_eq!(ready.notes().len(), more.funcs.len());
+        assert_eq!(ready.notes()[0].extern_calls, [only]);
+        more.funcs.remove(0);
+        let to = (0..=more.funcs.len() as u32).map(|i| i.checked_sub(1).map(FuncId));
+        ready.renumbered(to.collect());
+        let emitted = emit_ready(&mut more, &opts, ready, &mut Vec::new()).unwrap();
+        assert!(emitted.0 == wanted.0, "{target}");
+
+        let refused = compile_functions(&mut program.clone(), &opts, None, &Refusing(&[7, 250]));
+        assert_eq!(refused.err().as_deref(), Some("function 7 is refused"));
+    }
+}
+
+/// Leaves every function as it is, and refuses these.
+struct Refusing(&'static [u32]);
+
+impl crate::Prepare for Refusing {
+    fn change(&self, _: &Program, _: FuncId, _: &mut Function) {}
+
+    fn check(&self, _: &Program, id: FuncId, _: &Function) -> Result<(), String> {
+        match self.0.contains(&id.0) {
+            true => Err(format!("function {} is refused", id.0)),
+            false => Ok(()),
         }
     }
 }

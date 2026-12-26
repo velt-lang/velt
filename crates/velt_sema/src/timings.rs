@@ -63,6 +63,25 @@ pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
     r
 }
 
+thread_local! {
+    /// The time of the bodies checked inside the one being checked ([`own`]).
+    static INSIDE: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// Run `f` as part of the pass `name`, counting only its own time: not what [`own`] times inside.
+pub(crate) fn own<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
+    if PASSES.with(|p| p.borrow().is_none()) {
+        return f();
+    }
+    let outer = INSIDE.replace(Duration::ZERO);
+    let t = Instant::now();
+    let r = f();
+    let all = t.elapsed();
+    record(name, all.saturating_sub(INSIDE.get()));
+    INSIDE.set(outer + all);
+    r
+}
+
 /// Record `d` as the time of the pass `name`, when timing is on.
 pub(crate) fn record(name: &'static str, d: Duration) {
     PASSES.with(|p| {
@@ -84,6 +103,19 @@ pub(crate) fn mark(name: &'static str) {
 
 /// Print the first error of `diags`, what a check starts over for, when timing is on.
 pub(crate) fn started_over_for(diags: &[velt_common::Diagnostic]) {
+    if std::env::var_os("VELT_WHY").is_some() {
+        for d in diags.iter().filter(|d| d.is_error()) {
+            eprintln!(
+                "OVER {} {:?} {:?}",
+                d.message,
+                d.labels
+                    .iter()
+                    .map(|l| (l.span, l.message.clone()))
+                    .collect::<Vec<_>>(),
+                d.notes
+            );
+        }
+    }
     if PASSES.with(|p| p.borrow().is_none()) {
         return;
     }

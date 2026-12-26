@@ -160,7 +160,7 @@ fn null_exit(f: &Function) -> Option<(usize, BlockId)> {
             Rvalue::Binary(op @ (BinOp::Ne | BinOp::Eq), a, b)
                 if test.is_none() && read.is_some() =>
             {
-                let null = |o: &Operand| matches!(o, Operand::Const(Const::Int(0), Ty::Ptr));
+                let null = |o: &Operand| matches!(o, Operand::Const(Const::ZERO, Ty::Ptr));
                 let t = match (a, b) {
                     (Operand::Copy(x), y) | (y, Operand::Copy(x))
                         if null(y) && x.proj.is_empty() =>
@@ -239,7 +239,7 @@ fn guard(func: &mut Function, bi: usize, k: usize, body: FuncId) {
     pointee.proj.push(Proj::Deref(Ty::Ptr));
     let read = Stmt::Assign(t.clone(), Rvalue::Use(Operand::Copy(pointee)));
     push_stmt(func, bi, read, at);
-    let null = Operand::Const(Const::Int(0), Ty::Ptr);
+    let null = Operand::Const(Const::int(0), Ty::Ptr);
     let test = Stmt::Assign(c, Rvalue::Binary(BinOp::Ne, Operand::Copy(t), null));
     push_stmt(func, bi, test, at);
 }

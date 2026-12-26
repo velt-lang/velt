@@ -94,6 +94,12 @@ pub(crate) fn add_impl(cx: &mut Ctx) {
         held_text: false,
         concat: false,
     });
+    if crate::throws::common::common().types {
+        cx.ty.table.one_error = cx.any_type();
+        cx.ty.table.iterators = cx.iterator_defs();
+        // What a call through a value throws is boxed as one.
+        cx.any_impl();
+    }
 }
 
 impl Ctx<'_> {
@@ -653,9 +659,8 @@ impl Ctx<'_> {
     /// (`Program::dyn_members`). `by`: the function whose body does; std's unit notes it, for
     /// the app's stage (`Summaries::member_readers`).
     pub(crate) fn note_dyn_members(&mut self, by: Option<DefId>) {
-        if let Some(a) = &mut self.any {
-            a.members = true;
-        }
+        self.fills_early.members_noted = true;
+        self.give_dyn_members();
         // std's bodies in one context too, before std's end is marked (`Ctx::both_std_end`).
         let std_bodies = match self.units_stage {
             crate::units::Stage::Std => true,
@@ -664,6 +669,27 @@ impl Ctx<'_> {
         };
         if std_bodies {
             self.unit_sums.member_readers.note(by);
+        }
+    }
+
+    /// The program's `any` tables have the member slots.
+    pub(crate) fn give_dyn_members(&mut self) {
+        if let Some(a) = &mut self.any {
+            a.members = true;
+        }
+    }
+
+    /// [`Self::note_dyn_members`] of code of `module` in the body `by`, unless the module's doesn't
+    /// count (`FnCx::note_dyn_members`).
+    pub(crate) fn note_dyn_members_in(&mut self, module: usize, by: Option<DefId>) {
+        let m = &self.modules[module];
+        if m.path == crate::body::lazy_std::OWN_JSON_MODULE {
+            return;
+        }
+        let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
+        self.fills_early.members_asked |= !m.is_std;
+        if !m.is_std || !by_name {
+            self.note_dyn_members(by);
         }
     }
 
@@ -676,6 +702,7 @@ impl Ctx<'_> {
                 false => a.concat = true,
             }
             a.members |= a.held_text && a.concat;
+            self.fills_early.members_noted |= a.held_text && a.concat;
         }
     }
 }

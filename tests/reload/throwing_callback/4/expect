@@ -1,0 +1,3 @@
+action: restart
+get /1: sum 105 5,5
+get /9: sum 913 13,13

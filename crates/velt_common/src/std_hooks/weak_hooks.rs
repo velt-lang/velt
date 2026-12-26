@@ -69,12 +69,23 @@ macro_rules! with_weak_hooks {
             /// running owner's set. It never collects.
             cycle_adopt => lang_hooks_cycles, "cycleAdopt", sig((usize, usize) -> void), lowered,
                 constructs(Cycles), prebuilt;
+            /// A tracked object `(obj)` is sent to another task: out of its set, if it is in one.
+            cycle_untrack => lang_hooks_cycles, "cycleUntrack", sig((usize) -> void), lowered,
+                constructs(Cycles), prebuilt;
+            /// The environment `(env, visit, ctx)` of a function value (0: none), visited for the trace
+            /// glue of what holds the value, where the program's table knows the closure.
+            cycle_env_visit => lang_hooks_cycles, "cycleEnvVisit",
+                sig((usize, usize, usize) -> void), lowered, constructs(Cycles), prebuilt;
             /// The collection a safe point found due (cycles_due.velt).
             cycle_collect_due => lang_hooks_cycles, "cycleCollectDue", sig(() -> void), prebuilt;
             // velt/mem `cycles` calls the next ones; the collector itself has no clock.
             /// One step of a collection of the running owner's set, a new one only if the set grew
             /// enough: is there more to do?
             cycle_step => lang_hooks_cycles, "cycleStep", sig(() -> bool), prebuilt;
+            /// The callback of a lock ends, or a panic leaves it, and objects joined its own set
+            /// (cycles_due.velt `cycleUnlocked`).
+            cycle_callback_ends => lang_hooks_cycles, "cycleCallbackEnds", sig(() -> void), prebuilt;
+            cycle_callback_left => lang_hooks_cycles, "cycleCallbackLeft", sig(() -> void), prebuilt;
             /// Everything the running owner's set has to collect.
             cycle_collect_all => lang_hooks_cycles, "cycleCollectAll", sig(() -> void), prebuilt;
             /// Collections of the running owner's set are held off until `cycle_hold_ends`
@@ -95,21 +106,29 @@ macro_rules! with_weak_hooks {
             /// descriptor)`, and the program's word for the address of the tracked objects' slots.
             cycle_table_set => lang_hooks_cycles, "cycleTableSet",
                 sig((usize, usize, usize) -> void), lowered, constructs(Cycles), prebuilt;
+            /// A lock is freed, its value next: the objects of its set join another.
+            cycle_lock_gone => lang_hooks_cycles, "cycleLockGone", sig((usize) -> void), lowered,
+                constructs(Cycles), prebuilt;
             // cycles_due.velt: compiled with the program, which inlines the test.
             /// Before a `new` of a tracked class in the program's code: a due collection runs.
             cycle_safepoint => lang_hooks_cycles_due, "cycleSafepoint", sig(() -> void), lowered,
                 constructs(Cycles);
             /// Around code of the program a drop runs: no collection starts in between.
-            cycle_hold => lang_hooks_cycles_due, "cycleHold", sig(() -> void), lowered,
+            cycle_hold => lang_hooks_cycles_due, "cycleHold", sig(() -> u64), lowered,
                 constructs(Cycles);
-            cycle_unhold => lang_hooks_cycles_due, "cycleUnhold", sig(() -> void), lowered,
+            cycle_unhold => lang_hooks_cycles_due, "cycleUnhold", sig((u64) -> void), lowered,
                 constructs(Cycles);
-            /// Around a `with` of a lock that may hold a tracked object: what is released meanwhile
-            /// joins no set.
-            cycle_locked => lang_hooks_cycles_due, "cycleLocked", sig(() -> void), lowered,
+            /// `(address of the word for the lock's set, may the callback reach tracked objects that
+            /// are not behind the lock)`: around a `with` of a lock that may hold a tracked object,
+            /// so that what is released meanwhile joins no task's set. The result goes to
+            /// `cycle_unlocked`.
+            cycle_locked => lang_hooks_cycles_due, "cycleLocked", sig((usize, usize) -> u64), lowered,
                 constructs(Cycles);
-            cycle_unlocked => lang_hooks_cycles_due, "cycleUnlocked", sig(() -> void), lowered,
+            cycle_unlocked => lang_hooks_cycles_due, "cycleUnlocked", sig((u64) -> void), lowered,
                 constructs(Cycles);
+            /// `cycle_unlocked` where a panic leaves the callback.
+            cycle_unlocked_unwinding => lang_hooks_cycles_due, "cycleUnlockedUnwinding",
+                sig((u64) -> void), lowered, constructs(Cycles);
             // fn_props.velt: the properties of function values (#924, #2196; rt_abi.md
             // "Function properties"), keyed by the function's environment (`env`), in a
             // program that writes through `any` (velt_vir `any_fn_props.rs`).

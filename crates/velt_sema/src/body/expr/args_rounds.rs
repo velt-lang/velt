@@ -43,6 +43,7 @@ impl FnCx<'_, '_> {
         let mut put_off = vec![];
         while let Some(i) = order.pop_front() {
             let p = &c.params[i];
+            let errors = self.open_error_slots(p.ty, slots, &given);
             if untyped(&args[i]) {
                 self.number_slot_from_callback(
                     c,
@@ -108,6 +109,7 @@ impl FnCx<'_, '_> {
             let open = tuple_shaped(&args[i]) && self.cx.has_tuple_rest_field(p.ty);
             let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
             let expected = self.cx.subst_known(p.ty, &known);
+            let expected = self.cx.open_to_context(p.ty, expected, (slots, context));
             self.cx.type_level.open_rest = shut;
             let expected = self.rest_form_target(c, i, expected, &args[i]);
             self.cx.type_level.use_site = outer;
@@ -196,6 +198,7 @@ impl FnCx<'_, '_> {
             // An `undefined` that stands for the parameter's default says nothing of its type.
             let takes = (self.cx.ty.nothing_of(p.ty)).is_some_and(|n| n.has_undefined());
             if p.default.is_some() && !takes && h.ty == self.cx.ty.undefined() {
+                self.join_error_slots(errors, slots);
                 out[i] = Some(h);
                 continue;
             }
@@ -215,6 +218,7 @@ impl FnCx<'_, '_> {
             if !matches!(self.cx.ty.kind(p.ty), TyKind::Param(k) if explicit(*k)) {
                 self.never_fn_slot(p.ty, h.ty, slots);
             }
+            self.join_error_slots(errors, slots);
             out[i] = Some(h);
         }
         for (p, h) in c.params.iter().zip(&out) {

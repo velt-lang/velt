@@ -403,7 +403,10 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): u32 {
   if ((g & CHECKS) !== 0) {
     tt.arrived(k);
     if ((g & 1) === 0) {
-      // No decision waits: as the fast path.
+      // No decision waits: as the fast path, which counts what a withdrawn flip left marked.
+      if (STALE.load("relaxed") !== 0) {
+        staleMark(w, k);
+      }
       if (mode !== 0) {
         m.st(w + t.E_TURN, was as usize);
       }
@@ -440,10 +443,9 @@ function runningSlow(w: usize, k: usize, was: u32, mode: u32): u32 {
     m.and32(k + t.T_SKIPPED, ~TURN);
     m.st(w + t.E_TURN, OLD);
   } else if (fresh) {
-    // A later turn's run while a decision waits: it tries the decision and waits for the
-    // monitor's moves first (sched_node_handed.velt `beforeRun`). A move that began after the
-    // flip, or ended just before this run, may hold the decision with this worker's flip
-    // acknowledged already, and the run's claim would count, though Node reports first (#4429).
+    // A later turn's run while a decision waits: it tries the decision and waits for the monitor's
+    // moves first (`beforeRun`). A move that began after the flip, or ended just now, may hold the
+    // decision with this flip acknowledged, and the run's claim would count too early (#4429).
     m.st(w + t.E_TURN, FRESH_RUN);
     decide = true;
   } else {
