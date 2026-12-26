@@ -43,9 +43,12 @@ enum Open {
     From(Place, Ty),
 }
 
+/// The blocks that go one way, each with the values its own way leaves open.
+type Leads = Vec<(usize, Vec<Operand>)>;
+
 /// Merge `func`'s calls of `fill` that go on the same way; returns whether any was.
 pub(crate) fn run(aggs: &[AggLayout], fill: FuncId, func: &mut Function) -> bool {
-    let mut ways: Vec<(Way, Vec<(usize, Vec<Operand>)>)> = vec![];
+    let mut ways: Vec<(Way, Leads)> = vec![];
     for (bi, b) in func.blocks.iter().enumerate() {
         let Terminator::Call {
             callee: Callee::Func(f),

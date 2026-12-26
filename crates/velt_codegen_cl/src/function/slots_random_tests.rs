@@ -44,7 +44,7 @@ fn random(r: &mut Random, locals: usize, blocks: usize) -> vir::Function {
                 fb.assign(b, word, Rvalue::Use(Operand::Copy(part)));
             }
         }
-        let mut to = |r: &mut Random| match r.below(8) {
+        let to = |r: &mut Random| match r.below(8) {
             0 => ids[r.below(blocks)],
             1 => ids[blocks - 1],
             _ => ids[(i + 1 + r.below(3)).min(blocks - 1)],
