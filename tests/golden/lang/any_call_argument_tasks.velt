@@ -1,0 +1,62 @@
+// check: no leaks
+// An object that a call through `any` gives a function which gives it to other tasks: moved or
+// copied there as in the direct call (#7010).
+import { channel } from "velt/sync";
+
+type P = { id: number };
+
+async function count(p: P, n: number): Promise<number> {
+  for (let i = 0; i < n; i++) {
+    p.id++;
+  }
+  return p.id;
+}
+
+const direct = async (p: P) => await spawn(count(p, 1000));
+const held: any = direct;
+
+async function run(i: number): Promise<boolean> {
+  try {
+    const a: any = { id: i, x: `s${i}` };
+    const b: any = { id: i, x: `s${i}` };
+    const x: number = await direct(a);
+    const y: number = await held(b);
+    return x === y && a.id === b.id;
+  } catch (e) {
+    console.log(e);
+    return false;
+  }
+}
+
+const c = channel<P>(1);
+const send = async (p: P) => {
+  p.id++;
+  await c.send(p);
+};
+const sendHeld: any = send;
+
+async function sent(through: boolean): Promise<string> {
+  const g: any = { id: 1, x: 2 };
+  if (through) {
+    await sendHeld(g);
+  } else {
+    await send(g);
+  }
+  const got = await c.receive();
+  if (got) {
+    got.id = 20;
+  }
+  return `${got?.id} ${g.id}`;
+}
+
+const tasks: Promise<boolean>[] = [];
+for (let i = 0; i < 64; i++) {
+  tasks.push(spawn(run(i)));
+}
+let same = 0;
+for (const t of tasks) {
+  if (await t) {
+    same++;
+  }
+}
+console.log(same, (await sent(true)) === (await sent(false)));

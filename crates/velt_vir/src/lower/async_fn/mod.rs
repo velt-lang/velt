@@ -39,6 +39,8 @@ mod gen_send;
 mod gen_trace;
 pub(in crate::lower) use gen_trace::TABLE_TRACE;
 mod generator;
+mod hand;
+pub(in crate::lower) use hand::own_params;
 mod kept;
 mod lazy_return;
 mod lazy_union;

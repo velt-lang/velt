@@ -1,0 +1,62 @@
+// check: no leaks
+// check: also with VELT_THREADS=1
+// check: also with VELT_THREADS=8
+// A `Promise<any>` cast to the promise of a type in the argument of `spawn`: the cast is another
+// promise for the one it was given, which is awaited where that is (#7353).
+type Item = { n: number; tags: string[] };
+
+async function work(n: number): Promise<any> {
+  await null;
+  return n;
+}
+
+async function change(item: Item): Promise<any> {
+  await null;
+  item.n++;
+  return item;
+}
+
+async function small(n: number): Promise<any, RangeError> {
+  await null;
+  if (n > 2) {
+    throw new RangeError("too large");
+  }
+  return n;
+}
+
+function given(n: number): Promise<any> {
+  return work(n);
+}
+
+function cast(n: number): Promise<number> {
+  return work(n) as Promise<number>;
+}
+
+const held: any = { go: (n: number) => work(n), plain: work };
+
+console.log("a call", await spawn(work(1) as Promise<number>));
+console.log("a function's", await spawn(given(2) as Promise<number>));
+console.log("cast in it", await spawn(cast(3)));
+console.log("a closure's", await spawn(() => work(4) as Promise<number>));
+console.log("through any", await spawn(held.go(5) as Promise<number>));
+console.log("a member", await spawn(held.plain(6) as Promise<number>));
+console.log("to unknown", await spawn(work(7) as Promise<unknown>));
+
+const kept = work(8);
+const same = kept;
+console.log("kept", await spawn(same as Promise<number>), await kept);
+
+const item: Item = { n: 1, tags: ["one"] };
+const got = await spawn(change(item) as Promise<Item>);
+console.log("an object", got.n, got.tags.join());
+
+try {
+  console.log(await spawn(small(3) as Promise<number, RangeError>));
+} catch (e) {
+  console.log("rejected", `${e}`);
+}
+
+const both = [work(1) as Promise<number>, spawn(work(2) as Promise<number>)];
+console.log("together", (await Promise.all(both)).join());
+console.log("one of two", await spawn(item.n > 5 ? cast(1) : (given(9) as Promise<number>)));
+spawn(work(3) as Promise<number>);

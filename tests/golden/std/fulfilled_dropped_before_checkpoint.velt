@@ -1,0 +1,45 @@
+// A loop that awaits only settled promises reaches no checkpoint of its task (its microtasks never
+// drain). A promise dropped there that could have rejected but was fulfilled has nothing to report:
+// its value goes as it settles, not when the loop ends, or a loop without a sleep would grow by
+// each (#7340). Velt-only (`[Symbol.dispose]()` runs as a value is dropped; Node never calls it),
+// so no Node twin.
+let dropped = 0;
+
+class Value {
+  [Symbol.dispose](): void {
+    dropped++;
+  }
+}
+
+/** A value for `n` that isn't negative. */
+function made(n: number): Value {
+  if (n < 0) {
+    throw new Error("negative");
+  }
+  return new Value();
+}
+
+async function loop(): Promise<number> {
+  let sum = 0;
+  for (let i = 0; i < 100; i++) {
+    let settle: (n: number) => void = (n: number) => {};
+    const p = new Promise<number>((resolve) => {
+      settle = resolve;
+    });
+    p.then((n) => made(n));
+    settle(i);
+    sum += await p;
+  }
+  return sum;
+}
+
+async function main() {
+  const sum = await loop();
+  // The last one's reaction may be queued still.
+  console.log(sum, dropped >= 99);
+  // timing: any later turn is the task's checkpoint; no order
+  await new Promise<void>((r) => setTimeout(r, 1));
+  console.log("after a turn", dropped);
+}
+
+main();

@@ -252,7 +252,11 @@ impl FnLower<'_, '_> {
         use hir::PatKind as P;
         match &pat.kind {
             P::Binding(id, UseMode::Move) => {
-                self.info[id.0 as usize].droppable = false;
+                // One of a global's or a field's initializer is declared when it is bound.
+                match self.init_local(*id) {
+                    true => _ = self.init_lent.insert(*id),
+                    false => self.info[id.0 as usize].droppable = false,
+                }
                 if frozen {
                     self.frozen.insert(*id);
                 }

@@ -77,6 +77,18 @@ impl FnLower<'_, '_> {
         acc.into_iter().find(|a| a.field == *name).map(|a| a.label)
     }
 
+    /// The properties of an object of `ty` that are accessors, each followed by how `console.log`
+    /// shows it.
+    pub(super) fn shown_accessors(&self, ty: TyId) -> Vec<String> {
+        let Some((d, _)) = self.plain_adt(ty) else {
+            return vec![];
+        };
+        (self.accessor_props(d).into_iter())
+            .filter_map(|a| Some([a.prop?, a.label.to_string()]))
+            .flatten()
+            .collect()
+    }
+
     /// Does struct `d` hold an object literal's accessors? Then it prints without a type name.
     pub(super) fn has_accessor_fields(&self, d: DefId) -> bool {
         !self.accessor_props(d).is_empty()
