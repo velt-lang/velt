@@ -41,6 +41,8 @@ impl FnCx<'_, '_> {
     pub(crate) fn uses_proxy(&self) -> bool {
         self.cx.ask(crate::units::asked::Question::Proxy);
         match self.cx.units_stage {
+            #[cfg(test)]
+            _ if crate::units::codec::hook::proxies(self.cx) => true,
             crate::units::Stage::Std => proxy_in_std_stage(&self.cx.modules[self.module].path),
             _ => self.cx.loads_adt("Proxy"),
         }
@@ -199,7 +201,7 @@ impl FnCx<'_, '_> {
             return;
         }
         self.cx.fn_sites.proxy_fields = true;
-        self.proxy_field_spans.insert(span);
+        self.note_throwing(span);
         if write {
             self.proxy_trap_src(hir::Intrinsic::AnySet, span);
         }
@@ -444,7 +446,9 @@ impl FnCx<'_, '_> {
     /// May a value be a typed proxy: one the program constructs, or a view of an object of
     /// another layout (`crate::object_view_demand`)?
     pub(crate) fn program_makes_proxies(&mut self) -> bool {
-        self.cx.object_impls.views.expected && self.uses_proxy() || self.constructs_proxies()
+        self.constructs_proxies()
+            || crate::view_refusal::early::expected(self.cx, "mark: views asked: proxies")
+                && self.uses_proxy()
     }
 }
 

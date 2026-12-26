@@ -45,7 +45,10 @@ pub(crate) fn compile_cached(
     if target.outline_atomics() {
         args.push("-moutline-atomics".into());
     }
-    if optimize && target.function_sections() {
+    if target.parts {
+        args[0] = "-Os".into();
+        args.extend(["-ffunction-sections", "-fdata-sections"].map(String::from));
+    } else if optimize && target.function_sections() {
         args.push("-ffunction-sections".into());
     }
     args.extend(["-", "-o", "-"].map(String::from));

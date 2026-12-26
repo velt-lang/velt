@@ -6,6 +6,7 @@ use velt_syntax::ast;
 
 use crate::body::{FnCx, Frame};
 use crate::hir::{self, DefId, TyId, TyKind};
+use crate::throws::common::{asks_open, common};
 
 /// The function type an arrow is checked against (each part `None` when unknown).
 pub(super) struct Expected {
@@ -235,13 +236,19 @@ impl FnCx<'_, '_> {
     ) -> Option<TyId> {
         let from_body = declared.is_none();
         let ty = match declared {
-            Some(t) => self.cx.canon_error(Some(t)),
+            Some(t) => {
+                let t = self.cx.canon_error(Some(t));
+                self.cx.open_clause(t)
+            }
+            None if common().types => self.cx.common_error(),
             None => self.body_error_now(frame),
         };
         self.cx.fn_info_mut(def).declared_throws = Some(crate::defs::DeclaredThrows {
             ty,
             span,
             from_body,
+            written: None,
+            by_c: false,
         });
         ty
     }
@@ -250,6 +257,18 @@ impl FnCx<'_, '_> {
     /// being checked (recursion, #1111) counts what that function's body throws before the
     /// closure (the final inference re-checks it): its error type is not known yet.
     pub(super) fn body_error_now(&mut self, frame: &Frame) -> Option<TyId> {
+        let (t, open) = asks_open(|| self.body_error_known(frame));
+        match open && common().sets {
+            // Anything, by rule.
+            true => {
+                let any = self.cx.common_error();
+                self.cx.join_errors(t, any)
+            }
+            false => t,
+        }
+    }
+
+    fn body_error_known(&mut self, frame: &Frame) -> Option<TyId> {
         let me = self.body_def.filter(|d| self.cx.checking.contains(d));
         let Some(me) = me.filter(|d| self.cx.fn_info(*d).throw_srcs.is_empty()) else {
             return crate::body::returns::srcs_now(self.cx, &frame.uncaught);

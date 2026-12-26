@@ -182,19 +182,18 @@ impl Cx<'_> {
     /// (cycles_walked.rs)? Its release then goes through the cycle collector's sequence, in a
     /// program that has it.
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
-        if !self.collects_cycles() {
-            return false;
-        }
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => self.cycle_root(self.class_root(d)),
             _ => false,
         }
     }
 
-    /// [`Self::cycle_class`] of the hierarchy whose root is `root`.
+    /// [`Self::cycle_class`] of the hierarchy whose root is `root`. Whether the program collects at
+    /// all is part of the answer: a function of a class on no cycle is the same in both.
     pub(in crate::lower) fn cycle_root(&self, root: DefId) -> bool {
         crate::lower::record::answer("cycle_class", root, |_| {
-            (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
+            self.collects_cycles()
+                && (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
         })
     }
 }
@@ -483,19 +482,10 @@ impl Cx<'_> {
     /// (callee.rs `impl_method`).
     fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
         let imp = self.hir.imp(index);
-        let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
-        let iface_args = imp.iface_args.clone();
-        let mut binds = vec![None; generics as usize];
-        let found = self.self_and_bases(t).into_iter().any(|c| {
-            binds = vec![None; generics as usize];
-            self.match_ty(pattern, c, &mut binds)
-        });
-        if !found {
+        let (iface, iface_args) = (imp.iface, imp.iface_args.clone());
+        let Some((_, targs)) = self.implementor(index, t) else {
             ice("an implementation table for a type its implementation does not match");
-        }
-        let targs: Vec<TyId> = (binds.into_iter())
-            .map(|b| b.unwrap_or_else(|| ice("an implementation's type parameter left unbound")))
-            .collect();
+        };
         let args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
         self.intern(TyKind::Dyn(iface, args))
     }

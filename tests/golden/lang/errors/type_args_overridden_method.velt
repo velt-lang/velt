@@ -1,0 +1,20 @@
+// Type arguments of a method that has no type parameters: an error also where a class overrides the
+// method, so that the call goes through its slot.
+class Shape {
+  area(): number {
+    return 1;
+  }
+  name(): string {
+    return "shape";
+  }
+}
+class Square extends Shape {
+  override area(): number {
+    return 4;
+  }
+}
+
+const s: Shape = new Square();
+console.log(s.area(), s.name());
+console.log(s.area<string>());
+console.log(s.name<string>());

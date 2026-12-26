@@ -21,6 +21,10 @@ mod catch_missed;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
+#[path = "scaling/copy_flow.rs"]
+mod copy_flow;
+#[path = "scaling/crossing_rounds.rs"]
+mod crossing_rounds;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
 #[path = "scaling/held_types.rs"]

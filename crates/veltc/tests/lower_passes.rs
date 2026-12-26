@@ -599,6 +599,88 @@ fn an_answer_that_turns_within_a_pass_takes_no_pass_more() {
     }
 }
 
+/// A loop over an `any` that holds a `Map` asks the map for its walk by a name that only std has.
+/// The class of the walk is found in the pass that finds the loop.
+const MAP_WALKED: &str = "
+const m: any = new Map<string, number>([[\"a\", 1]]);
+for (const e of m) {
+  console.log(e[0]);
+}
+";
+
+/// The same of a `Set`, whose walk is its iterator, and of a loop in an `async` function.
+const ALL_WALKED: &str = "
+class P { constructor(public n: number) {} }
+const s = new Set<P>([new P(2)]);
+const m = new Map<string, Set<P>>([[\"x\", s]]);
+const held: any[] = [s, m, [1], \"ab\"];
+for (const h of held) { for (const e of h) { console.log(typeof e); } }
+async function f(x: any): Promise<number> { let n = 0; for (const e of x) { n++; await Promise.resolve(); } return n; }
+console.log(await Promise.all(held.map((h) => f(h))));
+";
+
+#[test]
+fn the_walks_of_maps_and_sets_held_as_any_take_no_pass_of_their_own() {
+    for src in [MAP_WALKED, ALL_WALKED] {
+        let (_, err) = lower(src, &[("VELT_LOWER_PROFILE", "1")]);
+        assert_eq!(passes(&err).len(), 2, "{err}");
+    }
+}
+
+/// A golden of `lang`, as [`lower`] takes it.
+fn golden(name: &str) -> String {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/lang/");
+    std::fs::read_to_string(format!("{root}{name}.velt")).unwrap()
+}
+
+/// How many functions a pass that was kept lowered again (`Cx::kept_but_interior`).
+fn kept(stderr: &str) -> Vec<usize> {
+    (stderr.lines())
+        .filter_map(|l| l.split_once(" kept: ")?.1.split(' ').next()?.parse().ok())
+        .collect()
+}
+
+/// A pass that finds nothing but types borrowed inside counted objects is the program's, once the
+/// functions that asked about them are lowered again: no pass more, and the same program.
+#[test]
+fn a_pass_that_only_learns_of_borrowed_types_is_kept() {
+    let src = golden("rwlock_read_splice_copy");
+    let (vir, err) = lower(&src, &[("VELT_LOWER_PROFILE", "1")]);
+    assert_eq!((passes(&err).len(), kept(&err)), (3, vec![0]), "{err}");
+    let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+    let (whole, err) = lower(&src, &whole_env);
+    assert_eq!((passes(&err).len(), kept(&err)), (4, vec![]), "{err}");
+    assert!(vir == whole, "VIR differs from lowering every pass whole");
+}
+
+const LEARNED_LATE: [&str; 4] = [
+    "rwlock",
+    "proxy_has",
+    "widen_fresh_detached",
+    "tuple_result_infer",
+];
+
+/// With `VELT_LOWER_LATE_INTERIOR` every pass learns these types itself, so the last one lowers all
+/// that asked again: std's array methods, whose code asks whether two references may be to one
+/// array, and the functions whose params are marked by it. The program is the same.
+#[test]
+fn functions_lowered_again_for_borrowed_types_are_those_of_another_pass() {
+    for name in LEARNED_LATE {
+        let src = golden(name);
+        let (vir, _) = lower(&src, &[]);
+        let env = [
+            ("VELT_LOWER_LATE_INTERIOR", "1"),
+            ("VELT_LOWER_PROFILE", "1"),
+        ];
+        let (late, err) = lower(&src, &env);
+        assert!(
+            kept(&err).last().is_some_and(|n| *n > 20),
+            "{name}: no function lowered again\n{err}"
+        );
+        assert!(vir == late, "{name}: the VIR differs");
+    }
+}
+
 /// Asks for the keys of `any` values: the `any` tables made before that is known lack the slot,
 /// and all of std's code for it.
 const KEYS_OF_ANY: &str = "

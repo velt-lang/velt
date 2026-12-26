@@ -76,9 +76,13 @@ impl FnCx<'_, '_> {
         let ck = self.check_call(&c, slots, args, exp, span);
         if matches!(
             i,
-            Intrinsic::GeneratorResume | Intrinsic::GeneratorResumeWith | Intrinsic::GeneratorThrow
+            Intrinsic::GeneratorResume
+                | Intrinsic::GeneratorResumeWith
+                | Intrinsic::GeneratorThrow
+                | Intrinsic::GeneratorReturn
         ) {
-            // Resuming throws what the generator's body throws (its `E`).
+            // Resuming throws what the generator's body throws (its `E`), closing what a
+            // `finally` in it does.
             if let Some(&e) = ck.type_args.get(1) {
                 self.throw_src(crate::defs::ThrowSrc::Direct(e, span));
             }

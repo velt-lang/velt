@@ -56,6 +56,7 @@ fn std_s_unit_keeps_what_no_program_changes() {
     });
     let hook = Hook {
         inspect: Some(inspect),
+        program_facts: false,
     };
     let (program, diags) = check_by_units("console.log(1);", hook);
     assert!(program.is_some(), "{diags:?}");

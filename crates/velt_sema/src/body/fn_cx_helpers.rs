@@ -98,8 +98,22 @@ impl<'a, 'm> FnCx<'a, 'm> {
     }
 
     /// Record something that may throw at this point (caught by the innermost `try`, else
-    /// propagated by the function).
+    /// propagated by the function). What isn't a call says so by its place
+    /// (`hir::Program::throwing_ops`): the checked body may not show it.
     pub fn throw_src(&mut self, s: ThrowSrc) {
+        if let ThrowSrc::Direct(_, at) = s {
+            self.cx.throwing_ops.insert(at);
+        }
+        self.throw_src_shown(s);
+    }
+
+    /// A call at `span` of a function value whose type says it throws `t`: the body shows the
+    /// call and the type, by which it is found out whether it does.
+    pub fn throw_by_value(&mut self, t: TyId, span: Span) {
+        self.throw_src_shown(ThrowSrc::Direct(t, span));
+    }
+
+    fn throw_src_shown(&mut self, s: ThrowSrc) {
         if self.any_calls_only_in(&s) {
             self.note_any_off();
             return;

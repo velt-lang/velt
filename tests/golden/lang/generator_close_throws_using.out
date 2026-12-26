@@ -1,0 +1,22 @@
+dispose ok
+ok on
+dispose break
+break caught RangeError dispose break
+dispose return
+return caught RangeError dispose return
+dispose body
+body caught TypeError body 1
+dispose delegate
+delegate caught RangeError dispose delegate
+dispose call
+call caught RangeError dispose call
+dispose destructured
+destructured caught RangeError dispose destructured
+dispose async break
+async break caught RangeError dispose async break
+dispose caught inside
+in dispose caught inside
+caught inside on
+dispose end
+end caught RangeError dispose end
+end

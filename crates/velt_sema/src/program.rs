@@ -115,6 +115,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         unknown,
         object,
         function,
+        throwing_ops,
         super_calls,
         dyn_members,
         array_methods_open,
@@ -190,6 +191,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("module_state", one(module_state)),
         ("type_ops", set(type_ops)),
         ("any_impl", one((any_impl, unknown, object, function))),
+        ("throwing_ops", set(throwing_ops)),
         ("super_calls", set(super_calls)),
         ("dyn_members", one(dyn_members.as_ref().map(set))),
         ("array_methods_open", one(array_methods_open)),
@@ -267,7 +269,7 @@ fn build(
     // which write down what lowering reads of the code, have nothing to go through.
     let declared_only = cx.lazy.check_only && std::env::var_os("VELT_STD_SUMMARY").is_none();
     if declared_only {
-        cx.defs.leave_out_code();
+        body::lazy_std::leave_out_code(&mut cx);
     }
     cx.pair_literal_views();
     let instances: Vec<_> = generated.keys().cloned().collect();
@@ -349,6 +351,7 @@ fn build(
         any,
         gen_throw,
         void_members_kept,
+        throwing_ops,
         super_calls,
         cpu_targets,
         generic_called,
@@ -409,6 +412,7 @@ fn build(
         any_generator_casts,
         closes_delegates,
         gives_cause,
+        throwing_ops: throwing_ops.into_iter().collect(),
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,

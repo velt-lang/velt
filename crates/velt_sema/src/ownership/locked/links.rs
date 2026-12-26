@@ -12,8 +12,9 @@ use std::hash::Hash;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::facts::Facts;
 use super::gives::{held, Sums};
-use super::regions::{children, Facts};
+use super::regions::children;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId};
 
 /// What a variable is of another.

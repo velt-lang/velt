@@ -35,6 +35,9 @@ macro_rules! questions {
 pub(super) const CHANGING: [&str; 4] =
     ["by_ref_param", "closure_parent", "rest_closure", "sketches"];
 
+/// Those about a function and all it calls, whose answers are found together (cyclic.rs).
+const CIRCLES: [&str; 4] = ["quiet", "returns_lazy", "returns_plain", "tracks_caller"];
+
 /// How the questions of one pass did when asked again, for the test of the table
 /// (`VELT_ASKED_AGAIN`).
 #[derive(Default)]
@@ -59,7 +62,9 @@ impl std::fmt::Display for Again {
 }
 
 impl<'h> Cx<'h> {
-    /// Asks every question of `asked` again.
+    /// Asks every question of `asked` again, without the answers there are about functions that call
+    /// each other: whoever was asked first gave one that the others went by. Those of [`CIRCLES`]
+    /// are asked with none before them; then all in the other order, each after the ones before it.
     pub(in crate::lower) fn check_again(
         &mut self,
         asked: &rustc_hash::FxHashMap<crate::lower::FuncId, crate::lower::record::Asked>,
@@ -67,13 +72,36 @@ impl<'h> Cx<'h> {
         let mut out = Again::default();
         let mut seen = rustc_hash::FxHashSet::default();
         let all = asked.values().filter(|a| a.own.is_none());
-        for (what, of, is) in all.flat_map(|a| a.questions.iter()) {
-            if !seen.insert((*what, of, is)) {
-                continue;
+        let mut all: Vec<_> = (all.flat_map(|a| a.questions.iter()))
+            .filter(|(what, of, is)| seen.insert((*what, of, is)))
+            .collect();
+        all.sort_by_cached_key(|(what, of, _)| {
+            let mut text = what.to_string();
+            self.spell_said(of, &mut text);
+            text
+        });
+        let back = all.iter().rev().map(|q| (*q, 0));
+        let all: Vec<_> = all.iter().map(|q| (*q, 1)).chain(back).collect();
+        self.forget_circles();
+        for (i, ((what, of, is), counts)) in all.iter().enumerate() {
+            if i * 2 == all.len() || i * 2 < all.len() && CIRCLES.contains(what) {
+                self.forget_circles();
             }
-            let now = self.ask_again(what, of);
+            let mut now = self.ask_again(what, of);
+            if now.as_ref().is_some_and(|now| now != is) {
+                // One of a function lowered again in the pass (late_answers.rs).
+                let mut late = std::mem::take(&mut self.late.answers);
+                for then in &mut late {
+                    if now.as_ref() != Some(is) {
+                        std::mem::swap(&mut self.boxing, then);
+                        now = self.ask_again(what, of);
+                        std::mem::swap(&mut self.boxing, then);
+                    }
+                }
+                self.late.answers = late;
+            }
             let n = out.kinds.entry(what).or_default();
-            n[0] += 1;
+            n[0] += counts;
             match now {
                 Some(now) if now == *is || CHANGING.contains(what) => {}
                 Some(now) => {
@@ -88,10 +116,19 @@ impl<'h> Cx<'h> {
                         out.wrong.push(text);
                     }
                 }
-                None => n[1] += 1,
+                None => n[1] += counts,
             }
         }
         out
+    }
+
+    /// The answers about functions that may call each other are worked out anew.
+    fn forget_circles(&mut self) {
+        self.quiet = Default::default();
+        self.untracked = Default::default();
+        self.started_returns = Default::default();
+        self.plain_returns = Default::default();
+        self.dispose_types.clear();
     }
 
     /// The answer to `what` about `of` in this program.
@@ -154,6 +191,7 @@ impl<'h> Cx<'h> {
             absent_class: |d| DefId => cx.absent_class(d);
             adopt: |p| TyId => cx.adopt_agg(p);
             all_state: |t| TyId => cx.all_state_agg(t);
+            body_throws: |d| DefId => cx.body_throws(d);
             calls_members: |()| () => cx.calls_members();
             class_built: |t| TyId => cx.class_built(None, t);
             class_loaded: |n| String => cx.class_loaded(&n);
@@ -180,6 +218,12 @@ impl<'h> Cx<'h> {
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
             canon: |t| TyId => cx.canon(t);
+            closure_type: |d| DefId => cx.closure_type(d);
+            counted_throwing: |at| velt_common::Span => cx.counted_throwing(at);
+            finally_may_throw: |d| DefId => cx.finally_may_throw(d);
+            instance_throws: |d, ts| DefId, Vec<TyId> => cx.instance_throws(d, &ts);
+            slot_can_throw: |d, slot| DefId, u32 => cx.slot_can_throw(d, slot);
+            value_throws: |t| TyId => cx.value_throws(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
             collected: |d| DefId => cx.collected_root(d);

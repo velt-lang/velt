@@ -59,6 +59,7 @@ struct Handed {
     assigned_fields: Option<super::index_order::AssignedFields>,
     reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
     fn_writes: Option<super::write_effects::FnWrites>,
+    can_throw: Option<std::rc::Rc<super::can_throw::CanThrow>>,
 }
 
 impl Handed {
@@ -72,6 +73,7 @@ impl Handed {
             assigned_fields: cx.assigned_fields.take(),
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
+            can_throw: cx.can_throw.take(),
         }
     }
 
@@ -84,6 +86,7 @@ impl Handed {
         cx.assigned_fields = self.assigned_fields;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
+        cx.can_throw = self.can_throw;
         self.locs
     }
 }
@@ -120,7 +123,7 @@ pub(super) fn lower_program_kept<'h>(
     want_seed: bool,
     keep: bool,
 ) -> Kept<'h> {
-    let mut types = hir.types.clone();
+    let mut types = hir.types.for_lowering();
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = opts.counted_seed.is_some_and(|s| s.no_await_steps);
     let mut entry_no_steps = false;
@@ -133,6 +136,10 @@ pub(super) fn lower_program_kept<'h>(
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
+    // `VELT_LOWER_LATE_INTERIOR`: no pass is told what the one before learned to be borrowed inside
+    // counted objects, so the last one learns all of it itself (`Cx::kept_but_interior`; tests
+    // compare the program).
+    let mut untold = std::env::var_os("VELT_LOWER_LATE_INTERIOR").is_some();
     // One more pass when the `await` steps turn out to be unobservable (await_order.rs).
     // A pass that only finds more names called through `any` doesn't count (a finite set: the
     // string literals of the program).
@@ -154,6 +161,7 @@ pub(super) fn lower_program_kept<'h>(
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         cx.find_rejecting();
+        cx.find_answered_shapes();
         cx.proxy_loaded = cx.find_proxy_class().is_some();
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;
@@ -167,12 +175,12 @@ pub(super) fn lower_program_kept<'h>(
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
         cx.native_threads = opts.native_threads.to_vec();
         cx.jit = opts.jit;
+        cx.unwinding.always = opts.pads;
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
         cx.may_sketch = facts_only && may_sketch;
-        // Not where what a function asked is kept.
-        cx.late.on = facts_only && opts.asked.is_none();
+        cx.late.on = facts_only;
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
         // that has it computes the set on every pass (`ClosedCycles`).
         cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
@@ -233,6 +241,21 @@ pub(super) fn lower_program_kept<'h>(
             continue;
         }
         let mut next = cx.close_boxing();
+        // Not where the pass's context or its types are kept for a later version.
+        if next != counted && !keep && !want_seed && !seeded {
+            if let Some(complete) = cx.kept_but_interior(&next) {
+                if profile {
+                    let n = cx.late.again;
+                    eprintln!("velt-lower: pass {pass} kept: {n} functions lowered again for what is borrowed inside counted objects");
+                }
+                (next, counted) = (complete.clone(), complete);
+            } else if counted.same_but_interior(&next) {
+                untold = false;
+            }
+            if let Some(why) = cx.late.not_kept.take().filter(|_| profile) {
+                eprintln!("velt-lower: pass {pass} not kept: {why}");
+            }
+        }
         if cx.late.on && next != counted {
             next = cx.again_late(next);
             if profile {
@@ -393,6 +416,9 @@ pub(super) fn lower_program_kept<'h>(
             counted_passes += 1;
         }
         counted = next;
+        if untold {
+            counted.forget_interior();
+        }
     }
     ice("the counted types did not converge")
 }

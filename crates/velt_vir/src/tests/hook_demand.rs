@@ -46,7 +46,24 @@ fn every_way_of_formatting_a_class_builds_its_format_glue() {
         "function main() { throw new Q(); }",
         "async function main() { throw new Q(); }",
         "function f(): void throws P { throw new Q(); }\nfunction main() { f(); }",
-        // Inferred, with no `throw` and no `throws` on a function with a body.
+        "interface I { f(): void; }\nclass R extends P implements I { f() { } }\n\
+         function show(a: any) { console.log(a); }\n\
+         function main() { const i: I = new R(); show(i); }",
+    ] {
+        let v = lower_src(&format!("{class}{main}\n"));
+        assert!(
+            (v.funcs.iter()).any(|f| f.symbol.contains("format")),
+            "no format glue for\n{main}\n{v}"
+        );
+    }
+}
+
+/// A thrown class only an interface or a base class declares, with no function that throws it:
+/// velt_sema infers it for the call, and no code reports it (can_throw/, #7066).
+#[test]
+fn a_declared_error_nothing_throws_builds_no_format_glue() {
+    let class = "class P { v: u32 = 1; }\nclass Q extends P { w: i64 = 2; }\n";
+    for main in [
         "interface I { f(): void throws P; }\nclass C implements I { f(): void { } }\n\
          function main() { new C().f(); }",
         "interface I { f(): void throws P; }\nclass C implements I { f(): void { } }\n\
@@ -77,14 +94,11 @@ fn every_way_of_formatting_a_class_builds_its_format_glue() {
          class S { static g = new D<Q>(); }\nfunction main() { }",
         "abstract class A { abstract f(): void throws P; }\nclass C extends A { f(): void { } }\n\
          function main() { new C().f(); }",
-        "interface I { f(): void; }\nclass R extends P implements I { f() { } }\n\
-         function show(a: any) { console.log(a); }\n\
-         function main() { const i: I = new R(); show(i); }",
     ] {
         let v = lower_src(&format!("{class}{main}\n"));
         assert!(
-            (v.funcs.iter()).any(|f| f.symbol.contains("format")),
-            "no format glue for\n{main}\n{v}"
+            !(v.funcs.iter()).any(|f| f.symbol.contains("format")),
+            "format glue for\n{main}\n{v}"
         );
     }
 }

@@ -10,14 +10,14 @@ use crate::hir::DefId;
 
 /// `VELT_UNITS_WALK_CHECK`: every units walk that goes on from an earlier one is compared with a
 /// walk from the roots, and a difference is an internal error.
-pub(super) fn walk_check() -> bool {
+pub(crate) fn walk_check() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VELT_UNITS_WALK_CHECK").is_some_and(|v| v != "0"))
 }
 
 /// [`walk_check`]: the walk that went on found `more` and ended in `after`; the walk from the
-/// roots found `fresh` and ended in `cx.lazy`. The two are the same until the program's build
-/// (`UnitsWalk::building`), and the first has all of the second from then on.
+/// roots found `fresh` and ended in `cx.lazy`. The two are the same until bodies are replaced
+/// ([`replaced`]), and the first has all of the second from then on.
 pub(super) fn check_same(
     cx: &Ctx,
     more: &FxHashSet<DefId>,
@@ -36,12 +36,12 @@ pub(super) fn check_same(
     let (f, a) = (&cx.lazy.live, &after.live);
     let (more_code, fresh_code) = (std_and_code(more), std_and_code(fresh));
     let loaded_too = |m: usize| a.units_loaded.get(m).copied().unwrap_or(false);
-    // Once the build has begun the walk that went on lacks nothing; before, it has no more either.
+    // The walk that went on lacks nothing; until a body it read is replaced it has no more either.
     let same = fresh_code.is_subset(&more_code)
         && f.present & !a.present == 0
         && (f.units_loaded.iter().enumerate()).all(|(m, &l)| !l || loaded_too(m))
         && f.waiting == a.waiting
-        && (cx.units_walk.building
+        && (replaced(cx)
             || more_code.len() == fresh_code.len()
                 && f.present == a.present
                 && f.units_loaded == a.units_loaded);
@@ -75,26 +75,43 @@ pub(super) fn check_erased(cx: &mut Ctx) {
     );
 }
 
-/// Keeps what the stub about to replace function `i` of std's unit replaces, where the walk had
-/// reached it, for [`check_surplus`].
-pub(in crate::body::lazy_std) fn note_stubbed(cx: &mut Ctx, i: usize) {
-    let reached = |w: &UnitsWalked| w.lazy.live.live.contains(&DefId(i as u32));
-    if walk_check() && cx.units_walk.state.as_ref().is_some_and(reached) {
-        let def = cx.defs[i].clone();
-        cx.units_walk.stubbed.push((i, def));
+/// Has something the walk read been replaced: by the program's build, which has begun, or by a
+/// check of one of std's bodies for the program?
+pub(super) fn replaced(cx: &Ctx) -> bool {
+    cx.units_walk.building || !cx.units_walk.replaced.is_empty()
+}
+
+/// Keeps the bodies of `of`, of std's unit, that the walk has read and that are about to be
+/// replaced (by a stub, or checked again for the program), for [`check_surplus`].
+pub(crate) fn note_replaced(cx: &mut Ctx, of: &[DefId]) {
+    if !walk_check() {
+        return;
+    }
+    for &d in of {
+        let read = |w: &UnitsWalked| w.lazy.live.live.contains(&d);
+        let i = d.0 as usize;
+        let walk = &cx.units_walk;
+        if walk.state.as_ref().is_some_and(read)
+            && !walk.held.contains(&d)
+            && !walk.replaced.iter().any(|&(r, _)| r == i)
+        {
+            let def = cx.defs[i].clone();
+            cx.units_walk.replaced.push((i, def));
+        }
     }
 }
 
-/// [`walk_check`]: once the build has begun, the walk that went on, which found `more` and ended
-/// in `after`, may have more than one from the roots, but only for what the build took away: a
-/// walk from the roots over the bodies it put stubs for, and from the types it renamed, finds
+/// [`walk_check`]: once something is [`replaced`], the walk that went on, which found `more` and
+/// ended in `after`, may have more than one from the roots, but only for what was taken away: a
+/// walk from the roots over the bodies as they were, and from the types the build renamed, finds
 /// all of `more`.
 pub(super) fn check_surplus(
     cx: &mut Ctx,
     more: &FxHashSet<DefId>,
     after: &super::super::super::Lazy,
 ) {
-    let mut stubbed = std::mem::take(&mut cx.units_walk.stubbed);
+    let mut stubbed = std::mem::take(&mut cx.units_walk.replaced);
+    let held = std::mem::take(&mut cx.units_walk.held);
     let swap = |cx: &mut Ctx, stubbed: &mut Vec<(usize, Option<crate::hir::Def>)>| {
         for (i, def) in stubbed {
             let now = cx.defs[*i].clone();
@@ -117,7 +134,8 @@ pub(super) fn check_surplus(
     let loaded = cx.lazy.live.units_loaded.clone();
     let all = walk_units_on(cx, loaded);
     swap(cx, &mut stubbed);
-    cx.units_walk.stubbed = stubbed;
+    cx.units_walk.replaced = stubbed;
+    cx.units_walk.held = held;
     let mut surplus: Vec<String> = (more.difference(&all))
         .filter(|d| !own_type(cx, d))
         .map(|d| shown(cx, d))

@@ -107,7 +107,7 @@ pub(super) fn whole(m: &velt_sema::SourceModule) -> velt_syntax::ast::Module {
     for item in &mut ast.items {
         if let velt_syntax::ast::ItemKind::Function(f) = &mut item.kind {
             if let Some(kept) = m.lazy_bodies.at(f.body.span.lo) {
-                f.body = kept.block(m.file).clone();
+                f.body = kept.block(m.file).clone().into();
             }
         }
     }

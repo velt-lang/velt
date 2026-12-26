@@ -54,6 +54,8 @@ static GROUP_BUILDS: AtomicU64 = AtomicU64::new(0);
 static CHANGE_WALKS: AtomicU64 = AtomicU64::new(0);
 static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
 static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
+static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
+static CROSSING_CHECKS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -102,10 +104,20 @@ pub(crate) fn add_held_part() {
 }
 
 /// Adds `n` variables a store was followed to, functions looked at for a method's name, or types
-/// asked what they hold, for what
-/// the program's functions do with their arguments (`ownership::locked::summary`).
+/// asked what they hold, for what the program's functions do with their arguments
+/// (`ownership::locked::summary`).
 pub(crate) fn add_lock_steps(n: u64) {
     add(&LOCK_STEPS, n);
+}
+
+/// The closures that cross to other threads were checked for what they change, once more.
+pub(crate) fn add_crossing_check() {
+    add(&CROSSING_CHECKS, 1);
+}
+
+/// The flow of object values in one more body was worked out (`copy_flow`).
+pub(crate) fn add_flow_body() {
+    add(&FLOW_BODIES, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -357,9 +369,14 @@ pub struct CheckWork {
     /// Types looked into for what a value of a type may hold (`ownership::local_async::held_types`).
     pub held_parts: u64,
     /// Variables a store was followed to, functions looked at for a method's name and types asked
-    /// what they hold, for what
-    /// the functions do with their arguments (`ownership::locked::summary`).
+    /// what they hold, for what the functions do with their arguments
+    /// (`ownership::locked::summary`).
     pub lock_steps: u64,
+    /// Bodies whose flow of object values was worked out, as a copy got there (`copy_flow`).
+    pub flow_bodies: u64,
+    /// Rounds in which the closures that cross to other threads were checked for what they change
+    /// (`ownership::check_crossing_changes`).
+    pub crossing_checks: u64,
 }
 
 /// See [`CheckWork`].
@@ -401,6 +418,8 @@ pub fn check_work() -> CheckWork {
         change_walks: CHANGE_WALKS.load(Ordering::Relaxed),
         held_parts: HELD_PARTS.load(Ordering::Relaxed),
         lock_steps: LOCK_STEPS.load(Ordering::Relaxed),
+        flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
+        crossing_checks: CROSSING_CHECKS.load(Ordering::Relaxed),
     }
 }
 

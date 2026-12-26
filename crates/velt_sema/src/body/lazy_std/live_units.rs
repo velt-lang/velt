@@ -14,8 +14,8 @@ use crate::hir::DefId;
 mod check;
 #[path = "live_loaded.rs"]
 mod loaded;
-pub(in crate::body::lazy_std) use check::note_stubbed;
-use check::{check_erased, check_same, check_surplus, walk_check};
+use check::{check_erased, check_same, check_surplus, replaced};
+pub(crate) use check::{note_replaced, walk_check};
 pub(crate) use loaded::{first_loaded, units_loaded_modules};
 use loaded::{import_closure, units_loaded_more};
 
@@ -73,11 +73,19 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
     mark_slots(cx, &loaded);
     super::roots::seed_units_from(cx, from.max(program_base(cx) as usize));
     super::own_json::own_json_root(cx, from.max(program_base(cx) as usize));
+    super::impls::impls_again(cx);
     if new.contains(&true) {
         units_loaded_more(cx, &loaded, &new);
         seed_units_named(cx, program_base(cx) as usize, &new);
     }
     walk_units_on(cx, loaded)
+}
+
+/// Take the code out of every function of a program nothing lowers (`DefTable::leave_out_code`).
+/// A walk that goes on from an earlier one still has what the code reached.
+pub(crate) fn leave_out_code(cx: &mut Ctx) {
+    cx.defs.leave_out_code();
+    cx.units_walk.code_left_out = true;
 }
 
 /// The program's build erased its types (`crate::readonly::erase`): makes live in the walk kept
@@ -523,7 +531,7 @@ pub(crate) fn program_walk<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T 
 /// Runs `f`, which asks what live code does (`Lazy::live`), such as which types it converts an `any`
 /// to: in a check by units, with the state the program's walk ended in, as the check's own has
 /// nothing of it ([`units_live_set`]).
-pub(super) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
+pub(in crate::body::lazy_std) fn as_walked<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
     if !cx.units || cx.units_stage == crate::units::Stage::Std {
         return f(cx);
     }
@@ -555,6 +563,8 @@ pub(in crate::body::lazy_std) type ByKind = [Vec<(u32, u32)>; 8];
 /// The last units walk ([`units_live_set`], `Ctx::units_walk`).
 #[derive(Clone, Default)]
 pub(crate) struct UnitsWalk {
+    /// The program's own types, for what the unit's bodies asked of them (`units::asked`).
+    pub(crate) own: crate::units::asked::OwnTypes,
     /// Its state: the next walk goes on from it over the definitions added since, instead of
     /// walking again from the roots.
     pub(in crate::body::lazy_std) state: Option<UnitsWalked>,
@@ -579,8 +589,10 @@ pub(crate) struct UnitsWalk {
     /// program doesn't reach and gives types their erased names, so a walk from the roots may
     /// find less than one that went on ([`check_surplus`]).
     building: bool,
-    /// [`walk_check`]: what those stubs replaced, of the functions the walk had reached.
-    stubbed: Vec<(usize, Option<crate::hir::Def>)>,
+    /// The program's code is gone ([`leave_out_code`]): a walk from the roots finds next to nothing.
+    code_left_out: bool,
+    /// [`walk_check`]: the bodies the walk had read before they were replaced ([`note_replaced`]).
+    replaced: Vec<(usize, Option<crate::hir::Def>)>,
 }
 
 /// The state a units walk ended in, which the next one goes on from.
@@ -600,12 +612,12 @@ fn walk_units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         Some(w) => {
             cx.lazy = *w.lazy;
             let more = walk_units_more(cx, w.seen);
-            if walk_check() {
+            if walk_check() && !cx.units_walk.code_left_out {
                 let after = cx.lazy.clone();
                 cx.lazy = saved.clone();
                 let fresh = walk_units_program(cx, None);
                 check_same(cx, &more, &fresh, &after);
-                if cx.units_walk.building {
+                if replaced(cx) {
                     cx.lazy = saved.clone();
                     check_surplus(cx, &more, &after);
                 }

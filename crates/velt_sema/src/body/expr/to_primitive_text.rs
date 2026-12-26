@@ -13,6 +13,7 @@
 //! itself). An instance in a list or a union, which lowering writes, is written by the text hooks
 //! ([`FnCx::note_primitive_elements`]). A `Date` is written by its own rules (`concat_value_of`, `own_to_string`).
 
+use crate::units::asked::Question;
 use velt_common::std_hooks::hook_index;
 use velt_common::Span;
 use velt_syntax::ast;
@@ -538,13 +539,12 @@ impl FnCx<'_, '_> {
         // A type parameter's list may be one of interface values, which its class writes.
         let iface = !own
             && self.cx.mentions_params(t)
-            && self
-                .cx
-                .defs_past_std_unit()
-                .any(|d| match &self.cx.info[d.0 as usize] {
+            && self.cx.defs_past_std_unit(Question::Interfaces).any(|d| {
+                match &self.cx.info[d.0 as usize] {
                     DefInfo::Iface(i) => !self.cx.scopes[i.module].is_std,
                     _ => false,
-                });
+                }
+            });
         if own || iface {
             // Lowering puts the instance in an `any`, which the program may not use itself.
             self.cx.any_impl();
@@ -580,16 +580,9 @@ impl FnCx<'_, '_> {
         parts.into_iter().any(|p| self.holds_instance(p, depth + 1))
     }
 
-    /// The classes of the program that declare a `[Symbol.toPrimitive]`, found again when
-    /// definitions were added since (`Ctx::to_primitive_classes`).
+    /// The classes of the program that declare a `[Symbol.toPrimitive]`.
     fn primitive_classes(&mut self) -> Vec<DefId> {
-        let n = self.cx.info.len();
-        if self.cx.to_primitive_classes.0 != n {
-            let of_std = Some(&self.cx.unit_sums.primitive_classes[..]);
-            let found = self.cx.classes_declaring("[Symbol.toPrimitive]", of_std);
-            self.cx.to_primitive_classes = (n, found);
-        }
-        self.cx.to_primitive_classes.1.clone()
+        self.cx.classes_declaring(Question::ToPrimitive)
     }
 
     /// A string `+` operand `h` holding, inside `null` / `undefined`, an instance of a class

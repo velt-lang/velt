@@ -526,7 +526,7 @@ fn iface_sites(
     margs: &[TyId],
 ) -> Vec<(DefId, Vec<TyId>)> {
     let mut impls: Vec<_> = (cx.impls.iter())
-        .filter(|i| i.iface == iface)
+        .filter(|i| i.iface == iface && cx.has_impl(i))
         .map(|i| {
             (
                 i.methods.get(slot as usize).copied(),
@@ -545,7 +545,7 @@ fn iface_sites(
             let Some(at) = at else { continue };
             impls.extend(
                 (cx.impls.iter())
-                    .filter(|i| i.iface == have && i.generics == 0)
+                    .filter(|i| i.iface == have && i.generics == 0 && cx.has_impl(i))
                     .map(|i| (i.methods.get(at).copied(), 0, vec![], i.ty)),
             );
         }

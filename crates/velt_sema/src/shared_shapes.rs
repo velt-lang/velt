@@ -21,7 +21,6 @@ use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::extra_keys::alike::same_fields;
 use crate::hir::DefId;
-use crate::units::{kind, Stage, NO_MODULE};
 
 impl Ctx<'_> {
     fn is_std_module(&self, m: usize) -> bool {
@@ -93,33 +92,6 @@ impl Ctx<'_> {
             self.note_instances(d);
         }
     }
-
-    /// The types that aren't std's: the program's, those of packages in a unit before it, and the
-    /// object types of that unit that the program has too. Told without reading one of the unit's
-    /// definitions. In a check that is not by units, every definition from the unit's base on.
-    pub(crate) fn own_types(&self) -> Vec<DefId> {
-        let base = self.unit_base;
-        let mut of_unit: Vec<DefId> = (self.shared_shapes.iter().copied())
-            .filter(|d| d.0 < base)
-            .collect();
-        // Std's unit alone has none of a package, which its summary tells without a look at each.
-        if self.units_stage == Stage::App && self.unit_sums.known.packages() {
-            let places = self.unit_sums.places.iter().enumerate();
-            of_unit.extend(
-                (places.take(base as usize))
-                    .filter(|(_, (k, m))| {
-                        matches!(*k, kind::ADT | kind::IFACE)
-                            && *m != NO_MODULE
-                            && !self.modules[*m as usize].is_std
-                    })
-                    .map(|(i, _)| DefId(i as u32)),
-            );
-        }
-        of_unit.sort_unstable();
-        of_unit.dedup();
-        of_unit.extend((base..self.info.len() as u32).map(DefId));
-        of_unit
-    }
 }
 
 /// Are these the fields `names`, in this order?
@@ -130,6 +102,15 @@ fn named(fields: &[ShapeField], names: &[String]) -> bool {
 /// Is definition `d` std's (a function, a type or a module constant; a unit)? An object type the
 /// program has too is not ([`Ctx::note_shared_shape`]).
 pub(crate) fn std_def(cx: &Ctx, d: DefId) -> bool {
+    // One of std's unit: told by the unit's summary, reading it would decode it.
+    if cx.units_stage == crate::units::Stage::App && !cx.shared_shapes.contains(&d) {
+        use crate::units::kind;
+        match cx.unit_sums.places.get(d.0 as usize) {
+            Some((kind::ENUM | kind::IFACE, _)) => return false,
+            Some((_, m)) if m != crate::units::NO_MODULE => return cx.is_std_module(m as usize),
+            _ => {}
+        }
+    }
     let module = match cx.info.get(d.0 as usize) {
         Some(DefInfo::Fn(f)) => f.module,
         Some(DefInfo::Adt(a)) => a.module,

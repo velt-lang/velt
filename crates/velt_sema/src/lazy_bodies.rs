@@ -106,8 +106,10 @@ impl LazyBodies {
                 continue;
             };
             if let Some(b) = self.at(f.body.span.lo) {
-                f.body = velt_syntax::decode_fragment(&b.all[b.at.clone()], file, &[])
-                    .expect("ICE: a std function body kept encoded does not decode");
+                let body: ast::Block =
+                    velt_syntax::decode_fragment(&b.all[b.at.clone()], file, &[])
+                        .expect("ICE: a std function body kept encoded does not decode");
+                f.body = body.into();
             }
         }
     }
@@ -144,12 +146,13 @@ pub fn keep_lazy(module: &mut ast::Module, file: FileId) -> LazyBodies {
         if !eligible(f) {
             continue;
         }
-        let bytes = velt_syntax::encode_fragment(&f.body, file, &mut |other| other.0);
+        let bytes = velt_syntax::encode_fragment::<ast::Block>(&f.body, file, &mut |other| other.0);
         let span = f.body.span;
         f.body = ast::Block {
             stmts: Vec::new(),
             span,
-        };
+        }
+        .into();
         bodies.push(LazyBody {
             lo: span.lo,
             at: 0..bytes.len(),

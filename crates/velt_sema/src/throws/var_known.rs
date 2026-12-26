@@ -64,6 +64,9 @@ impl Ctx<'_> {
         if !self.mentions_err_var(t) {
             return Some(t);
         }
+        if super::common::common().sets {
+            return self.common_error();
+        }
         let mut keep = vec![];
         for m in self.error_members(t) {
             let Some(v) = self.err_var(m) else {

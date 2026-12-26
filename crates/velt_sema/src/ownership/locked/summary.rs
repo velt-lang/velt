@@ -21,11 +21,11 @@ use std::rc::Rc;
 use velt_common::Span;
 
 use super::dispatch::{dispatched, Dispatch};
-use super::facts::Asked;
+use super::facts::{Facts, Remembered, TypeFacts};
 use super::gives::{thrown, Sums};
 use super::links::{given, link_of, sources, Link, Links};
 use super::of_unit::Holding;
-use super::regions::{pat_locals, reach, Facts, TypeFacts};
+use super::regions::{pat_locals, reach};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, FnKind};
@@ -180,8 +180,8 @@ impl Summaries {
                         continue;
                     };
                     run += 1;
-                    let known = &mut learned;
-                    let r = summarize(&mut Asked { cx, known }, &s, d, &f);
+                    let facts = &mut learned;
+                    let r = summarize(&mut Remembered { cx, facts }, &s, d, &f);
                     cx.defs[i] = Some(Def::Fn(f));
                     r
                 };

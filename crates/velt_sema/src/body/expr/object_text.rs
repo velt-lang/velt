@@ -100,7 +100,8 @@ impl FnCx<'_, '_> {
     /// with the hint `"default"` (`valueOf()` first, #4795), any other object as `ToString` does.
     pub(super) fn concat_object_text(&mut self, h: hir::Expr) -> hir::Expr {
         let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
-        let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
+        let view = self.cx.view_object(core)
+            && crate::view_refusal::early::expected(self.cx, "mark: views asked: text");
         // A union's instance with a `[Symbol.toPrimitive]` takes the hint `"default"` too.
         let hint = view || self.note_primitive_elements(h.ty);
         let mut text = self.js_text(h, "a string concatenation");
@@ -202,10 +203,7 @@ impl FnCx<'_, '_> {
             // Not by a class of std's that the program doesn't load: by units they are all there.
             TyKind::Dyn(d, _) => (self.cx.impls_asked(Question::Implementers(d)).iter())
                 .filter(|i| i.iface == d || self.cx.iface_extends_def(i.iface, d, 0))
-                .filter(|i| match self.cx.ty.kind(i.ty) {
-                    TyKind::Adt(c, _) => self.cx.loads_def(*c),
-                    _ => true,
-                })
+                .filter(|i| self.cx.loads_impl(i))
                 .map(|i| i.ty)
                 .filter(|&t| !self.wraps_iteration(t))
                 .collect(),

@@ -378,7 +378,7 @@ fn implementations(cx: &Ctx, lits: &Literals, iface: DefId, slot: u32) -> Option
     }
     let name = &cx.iface(iface)?.methods.get(slot as usize)?.name;
     let mut out = vec![];
-    for i in cx.impls.iter().filter(|i| i.iface == iface) {
+    for i in (cx.impls.iter()).filter(|i| i.iface == iface && cx.has_impl(i)) {
         let TyKind::Adt(d, _) = cx.ty.kind(i.ty) else {
             return None;
         };

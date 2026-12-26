@@ -60,12 +60,14 @@ pub(super) struct Pads {
 pub(super) struct Unwinding {
     /// Whether calls get cleanup pads, once asked.
     on: Option<bool>,
+    /// They do whether or not the program catches (`LowerOptions::pads`).
+    pub(super) always: bool,
 }
 
 impl super::Cx<'_> {
-    /// Whether this program's calls get cleanup pads: it catches (sema demanded `panic_raise`,
-    /// so `catchUnwind` is live), the target unwinds, and `VELT_UNWIND_PADS=0` (for measuring
-    /// only) doesn't turn them off.
+    /// Whether this program's calls get cleanup pads: it catches (sema demanded `panic_raise`, so
+    /// `catchUnwind` is live) or every program's do (`LowerOptions::pads`), and the target unwinds.
+    /// `VELT_UNWIND_PADS`, for measuring only: `0` turns them off, `1` on where the target unwinds.
     pub(super) fn unwind_pads(&mut self) -> bool {
         crate::lower::record::answer("unwind_pads", (), |_| self.find_unwind_pads())
     }
@@ -75,9 +77,12 @@ impl super::Cx<'_> {
             return on;
         }
         let index = velt_common::std_hooks::hook_index::panic_raise;
-        let on = self.hir.hooks_demanded().contains(index)
-            && eh::Catching::of_triple(&self.target).catches()
-            && std::env::var("VELT_UNWIND_PADS").map_or(true, |v| v != "0");
+        let on = eh::Catching::of_triple(&self.target).catches()
+            && match std::env::var("VELT_UNWIND_PADS").as_deref() {
+                Ok("0") => false,
+                Ok("1") => true,
+                _ => self.unwinding.always || self.hir.hooks_demanded().contains(index),
+            };
         self.unwinding.on = Some(on);
         on
     }

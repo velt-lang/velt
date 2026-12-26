@@ -23,7 +23,7 @@
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
-use super::any::{SLOT_NUMBER, TAG_NUMBER, TAG_STRING};
+use super::any::{TAG_NUMBER, TAG_STRING};
 use super::any_awaited::Awaits;
 use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
@@ -87,8 +87,14 @@ impl Cx<'_> {
     /// Can the program or std call the member `m` through `any` ([`Self::any_called`])? One only std
     /// can name by that name alone.
     pub(super) fn any_calls(&self, m: &hir::DynMember) -> bool {
-        let keys = &self.boxing.any_call_keys;
-        keys.contains(&m.name) || !self.std_only(m) && self.any_called(&m.name)
+        if !self.std_only(m) {
+            return self.any_called(&m.name);
+        }
+        let yes = self.boxing.any_call_keys.contains(&m.name);
+        if !yes {
+            self.late.note(|| No::Only(m.name.clone()));
+        }
+        yes
     }
 
     /// Is the member `m` one only std can name: a method of its own keyed by a symbol no program
@@ -575,17 +581,6 @@ impl FnLower<'_, '_> {
             }
         }
         self.own_value(Operand::Copy(Place::local(out)), ty)
-    }
-
-    /// The number an `any` key at `kp` holds (`ToNumber`; its tag is `number`).
-    pub(super) fn any_key_number(&mut self, kp: &Place) -> Operand {
-        let kdata = Operand::Copy(proj(kp, Proj::Field(0)));
-        let kdesc = Operand::Copy(proj(kp, Proj::Field(1)));
-        let f = self.dispatch(kdesc, SLOT_NUMBER);
-        let out = Place::local(self.temp(Ty::F64));
-        let callee = Callee::ptr(f, vec![Ty::Ptr], Ty::F64);
-        self.call(callee, vec![kdata], Some(out.clone()), false);
-        Operand::Copy(out)
     }
 
     pub(super) fn any_get_str(

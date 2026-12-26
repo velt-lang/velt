@@ -683,6 +683,7 @@ impl FnCx<'_, '_> {
         }
         let site = self.site_of_value(&callee);
         self.throw_src(ThrowSrc::Indirect(callee.ty, site, span));
+        self.throw_through(callee.ty, span);
         let kind = H::Call {
             callee: Callee::Indirect(Box::new(callee)),
             args: hargs,

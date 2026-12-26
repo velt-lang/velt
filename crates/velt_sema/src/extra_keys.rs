@@ -10,6 +10,7 @@
 //! of the objects a view adds a field to (`crate::view_refusal`, #5791). A program with none has
 //! the slot nowhere.
 
+use crate::units::asked::Question;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::taken::Targets;
@@ -133,7 +134,7 @@ fn with_spreads(cx: &mut Ctx, mut keepers: FxHashSet<DefId>) -> FxHashSet<DefId>
 
 /// The object types of the program that can keep extra keys ([`keeps`]).
 fn program_objects(cx: &Ctx) -> Vec<DefId> {
-    let mut defs = cx.own_types();
+    let mut defs = cx.types_asked(Question::Pass);
     defs.retain(|&d| keeps(cx, d));
     defs
 }

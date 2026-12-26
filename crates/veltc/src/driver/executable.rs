@@ -63,6 +63,7 @@ pub(super) fn build_on_current_thread(
         link_stage(sess, opts, &target, objects, paths)?;
         return Ok(Artifact::Executable(paths.executable.clone()));
     }
+    sess.one_go = one_go::applies(sess, opts);
     // What module resolution looked at, for the stamp.
     let (program, seen) = match &stamped {
         Some(_) => vpm::probe::record_reusing(known, || {
@@ -74,6 +75,7 @@ pub(super) fn build_on_current_thread(
             vpm::probe::Seen::default(),
         ),
     };
+    sess.one_go = false;
     let mut program = memory::Noted::new(program?, "vir freed", &sess.lifetimes);
     check_generator_host(sess, &program)?;
     // For the stamp: what the program reaches outside itself (`velt test` keeps a result only
@@ -126,9 +128,14 @@ pub(super) fn build_on_current_thread(
     } else {
         codegen_units()
     };
-    let (objects, cached) = backend
-        .emit_objects(&mut program, &cg, units, &mut steps)
-        .map_err(|e| BuildError::Failed(format!("code generation failed: {e}")))?;
+    let emitted = match sess.ready.take() {
+        // Compiled function by function already.
+        Some(ready) => velt_codegen_cl::emit_ready(&mut program, &cg, ready, &mut steps)
+            .map(|(object, stats)| (vec![object], crate::build_cache::cache().map(|_| stats))),
+        None => backend.emit_objects(&mut program, &cg, units, &mut steps),
+    };
+    let (objects, cached) =
+        emitted.map_err(|e| BuildError::Failed(format!("code generation failed: {e}")))?;
     // The objects are all the rest of the build needs: the VIR is freed before they are written
     // and linked.
     drop(program);

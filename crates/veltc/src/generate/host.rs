@@ -179,6 +179,9 @@ fn home(root: &Path, src: &str) -> Option<std::path::PathBuf> {
         &crate::build_cache::compiler_identity().0,
         root.as_os_str().as_encoded_bytes(),
         src.as_bytes(),
+        std::env::var("VELT_COMMON_ERRORS")
+            .unwrap_or_default()
+            .as_bytes(),
     ]);
     Some(dir.join(velt_build_cache::HOSTS).join(&key.hex()[..32]))
 }
@@ -190,7 +193,7 @@ fn jit_command(root: &Path, src: &str) -> Result<Command, String> {
     let mut cmd = Command::new(exe);
     cmd.arg(HOST_COMMAND).arg(root).env(ROOT_SOURCE_ENV, src);
     cmd.env(ARGV_VAR, argv_env(&[root.display().to_string()]));
-    cmd.env_remove(SCRIPT_VAR);
+    cmd.env_remove(SCRIPT_VAR).env_remove("VELT_COMMON_ERRORS");
     guard::pass_depth(&mut cmd);
     Ok(cmd)
 }

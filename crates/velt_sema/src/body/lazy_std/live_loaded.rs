@@ -160,7 +160,10 @@ pub(super) fn units_loaded_more(cx: &mut Ctx, loaded: &[bool], new: &[bool]) {
     for d in adts {
         let ms = super::super::class_methods::with_class(cx, d);
         found.extend(ms.into_iter().filter(|&m| {
-            fn_module(cx, m).is_some_and(|module| new.get(module).copied().unwrap_or(false))
+            let new = |module: usize| new.get(module).copied().unwrap_or(false);
+            // As where the walk meets the class (`super::super::live_types_of`): which modules are
+            // new depends on the way it took.
+            fn_module(cx, m).is_some_and(new) && !crate::std_known::unseen(cx, m)
         }));
     }
     for m in found {

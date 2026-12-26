@@ -1,6 +1,6 @@
 //! A debug build, and every build with `VELT_UNITS=auto`: a program with `async` code outside std
-//! starts from std's checked unit where one is on disk, one without is built as without the unit,
-//! however much of std it uses (#5249). Whichever build runs, the program does the same, and
+//! that loads enough of std (`driver::units_pay`) starts from std's checked unit where one is on
+//! disk, one without is built as without the unit, however much of std it uses (#5249). Whichever build runs, the program does the same, and
 //! nothing is said about units. A release build and a check take the unit only when asked to, and
 //! nothing does with `VELT_UNITS=off`.
 
@@ -78,21 +78,30 @@ console.log(m.size, text.length > 0, JSON.stringify({ a: [1, 2] }), "a-b".replac
     ),
 ];
 
-/// Every form that makes a program's own code `async`.
+/// Every form that makes a program's own code `async`, with some of std.
 const TASKS: &[(&str, &str)] = &[
     (
-        "async function f(): Promise<number> {\n  return 1;\n}\nf().then((n) => console.log(n));\n",
+        "async function f(): Promise<number> {\n  return 1;\n}\nf().then((n) => console.log(JSON.stringify(n)));\n",
         "1",
     ),
+    (
+        "const f = async (n: number): Promise<number> => n;\nf(2).then((n) => console.log(JSON.stringify(n)));\n",
+        "2",
+    ),
+    (
+        "class A {\n  async f(): Promise<number> {\n    return 3;\n  }\n}\nnew A().f().then((n) => console.log(JSON.stringify(n)));\n",
+        "3",
+    ),
+    ("await sleep(1);\nconsole.log(JSON.stringify(4));\n", "4"),
+];
+
+/// Programs with `async` code that load too little of std for the unit to save what reading it takes.
+const LITTLE: &[(&str, &str)] = &[
+    ("await sleep(1);\nconsole.log(1);\n", "1"),
     (
         "const f = async (n: number): Promise<number> => n;\nf(2).then((n) => console.log(n));\n",
         "2",
     ),
-    (
-        "class A {\n  async f(): Promise<number> {\n    return 3;\n  }\n}\nnew A().f().then((n) => console.log(n));\n",
-        "3",
-    ),
-    ("await sleep(1);\nconsole.log(4);\n", "4"),
 ];
 
 #[test]
@@ -109,7 +118,7 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     for (src, prints) in TASKS {
         assert!(served(src, prints, &disk), "without the unit: {src}");
     }
-    for (src, prints) in PLAIN {
+    for (src, prints) in PLAIN.iter().chain(LITTLE) {
         assert!(!served(src, prints, &disk), "from the unit: {src}");
     }
 
@@ -136,7 +145,7 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
 
     // A test's program is a debug build of its own; `velt dev` runs what it compiles in place.
     let test = "import { expect, it } from \"velt/test\";\n\
-                it(\"adds\", async () => {\n  await sleep(1);\n  expect(1 + 1).toBe(2);\n});\n";
+                it(\"adds\", async () => {\n  await sleep(1);\n  expect(JSON.stringify(2)).toBe(\"2\");\n});\n";
     std::fs::write(tmp.path().join("main.test.velt"), test).unwrap();
     assert!(loads(&["test", "main.test.velt"], None));
     assert!(!loads(&["test", "main.test.velt"], Some("off")));
@@ -183,7 +192,7 @@ fn a_unit_made_with_another_std_compiler_or_target_is_not_read() {
     // `velt/probe` is what one std says and the other doesn't: same files, sizes and names.
     let probe = |n: u32| format!("/** Which std this is. */\nexport const WHICH: i32 = {n};\n");
     let std = std_copy::with_probe(dir, &probe(1));
-    let src = "import { WHICH } from \"velt/probe\";\nawait sleep(1);\nconsole.log(WHICH);\n";
+    let src = "import { WHICH } from \"velt/probe\";\nawait sleep(1);\nconsole.log(JSON.stringify(WHICH));\n";
     std::fs::write(dir.join("main.velt"), src).unwrap();
     let units = || -> Vec<PathBuf> {
         let files = std::fs::read_dir(&disk).unwrap().map(|f| f.unwrap().path());
@@ -332,4 +341,70 @@ fn a_background_warm_up_leaves_a_unit_the_next_build_starts_from() {
     in_background();
     assert_eq!(units(), made);
     assert!(started_from_unit());
+}
+
+/// A program with `get message()` on a class extending `Error` is one std's unit can't serve,
+/// which is told from its source: the unit isn't read for it, by a build nor by a check, also
+/// where the class is in another module or its base is. Any other error class, and other classes
+/// with such a getter, still start from the unit.
+#[test]
+fn a_program_with_a_message_getter_of_an_error_does_not_read_the_unit() {
+    let tmp = test_dir::TestDir::new();
+    let (dir, disk) = (tmp.path(), tmp.path().join("units"));
+    let made = velt(&["cache", "warm"], dir, &disk).output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let run = |command: &str, env: &[(&str, &str)]| {
+        let mut cmd = velt(&[command, "main.velt"], dir, &disk);
+        let out = cmd.envs(env.iter().copied()).output().unwrap();
+        let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
+        assert!(out.status.success(), "{env:?}: {}", text(out.stderr));
+        (text(out.stdout), text(out.stderr))
+    };
+    let getter = "  get message(): string {\n    return \"got\";\n  }\n";
+    let throws = "await sleep(1);\ntry {\n  throw new E();\n} catch (e) {\n  \
+                  console.log((e as Error).message, String(e));\n}\n";
+    let own = format!("class E extends Error {{\n{getter}}}\n{throws}");
+    let base = "export class Base extends Error {}\n";
+    let of_import = format!(
+        "import {{ Base as B }} from \"./other\";\nclass E extends B {{\n{getter}}}\n{throws}"
+    );
+    let imported = format!("import {{ E }} from \"./other\";\n{throws}");
+    let exported = format!("export class E extends Error {{\n{getter}}}\n");
+    let say = [("VELT_UNITS_SAY", "1")];
+    let auto = [("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "auto")];
+    let always = [("VELT_UNITS_SAY", "1"), ("VELT_UNITS", "always")];
+    let whole = [("VELT_UNITS", "off")];
+    for (main, other) in [
+        (&own, base),
+        (&of_import, base),
+        (&imported, exported.as_str()),
+    ] {
+        std::fs::write(dir.join("main.velt"), main).unwrap();
+        std::fs::write(dir.join("other.velt"), other).unwrap();
+        let (out, said) = run("run", &say);
+        assert_eq!(out, "got Error: got\n", "{main}");
+        let why = "`get message()` on a class extending `Error`";
+        assert!(
+            !said.contains(LOADED) && said.contains(why),
+            "{main}\n{said}"
+        );
+        assert_eq!(run("run", &[]), (out.clone(), String::new()), "{main}");
+        assert_eq!(run("run", &whole).0, out, "{main}");
+        let (_, said) = run("check", &auto);
+        assert!(!said.contains(LOADED) && said.contains(why), "{said}");
+    }
+
+    let plain = format!("class E extends Error {{\n  code: number = 1;\n}}\n{throws}");
+    let message = format!(
+        "class Base {{}}\nclass Chat extends Base {{\n{getter}}}\n\
+         await sleep(1);\nconsole.log(new Chat().message);\n"
+    );
+    for (main, prints) in [(plain, " Error\n"), (message, "got\n")] {
+        std::fs::write(dir.join("main.velt"), &main).unwrap();
+        // Programs this small are built whole where the build may choose.
+        let (out, said) = run("run", &always);
+        assert_eq!(out, prints, "{main}");
+        assert!(said.contains(LOADED), "{main}\n{said}");
+        assert_eq!(run("run", &whole).0, out, "{main}");
+    }
 }

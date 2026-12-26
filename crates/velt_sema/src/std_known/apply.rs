@@ -62,10 +62,7 @@ pub(crate) fn install<'m>(
     opts: CheckOptions,
     (modules, brands, global_namespaces, found): Source<'_>,
 ) {
-    let usable = || {
-        opts.check_only
-            && !crate::units::disk::shapes_std(modules, &Default::default(), &Default::default())
-    };
+    let usable = || opts.check_only && !crate::units::disk::shapes_std(modules);
     cx.std_known.plain_only = plain_only(brands, global_namespaces, found);
     cx.std_known.usable = opts.units && usable();
     cx.unit_objects = loads.filter(|l| !l.serves && opts.units && !opts.check_only);
@@ -311,6 +308,8 @@ fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
                 ty: thrown,
                 span: f.name_span,
                 from_body: false,
+                written: None,
+                by_c: false,
             });
             f.throws = thrown;
         }
