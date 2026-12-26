@@ -397,7 +397,7 @@ function main() {
     #[test]
     fn a_function_literal_in_an_initializer_is_a_body() {
         let v = "const App = component((n: number) => {\n  return n;\n}, 1);
-const on = { a: () => 1, b: () => 2 };
+const on = [() => 1, () => 2];
 class T { static f = () => { return 3; }; }
 const SPEED = 5;
 ";
@@ -413,8 +413,10 @@ const SPEED = 5;
             bodies(&["const on"])
         );
         assert_eq!(to("return 3;", "return 4;"), bodies(&["const T.f"]));
+        // One that makes its value is a body as a whole.
+        assert_eq!(to("}, 1);", "}, 2);"), bodies(&["const App"]));
         for (a, b) in [
-            ("}, 1);", "}, 2);"),
+            ("App = component(", "App: Part = component("),
             ("SPEED = 5", "SPEED = 6"),
             ("() => 1", "(x) => 1"),
         ] {
