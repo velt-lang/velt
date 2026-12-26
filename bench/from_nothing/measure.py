@@ -80,6 +80,7 @@ class Tool:
         self.root, *keys = rest.split(",")
         keys = dict(k.split("=", 1) for k in keys)
         self.sources, self.seed, self.warm = keys["sources"], keys.get("seed"), keys.get("warm")
+        self.settles = "settles" in keys  # makes a unit in the background after a build
         self.env = {k[4:]: v for k, v in keys.items() if k.startswith("env.")}
 
 
@@ -112,6 +113,17 @@ class Bench:
         cwd = os.path.dirname(self.file(tool, prog))
         return run(self.command(tool, prog, what), {**self.env(tool), **more}, cwd, self.log)
 
+    def settle(self, tool):
+        """Wait until nothing is made in the background any more; the units there are then, in bytes."""
+        d = self.home + "/build-cache/v5/std-unit/own"
+        names = lambda end: [f for f in (os.listdir(d) if os.path.isdir(d) else []) if f.endswith(end)]
+        for _ in range(1200 if tool.settles else 0):
+            busy = [f for f in names(".mark") if not open(f"{d}/{f}", errors="replace").read().startswith("refused")]
+            if not busy:
+                break
+            time.sleep(0.1)
+        return "+".join(str(os.path.getsize(f"{d}/{f}")) for f in sorted(names(".unit"))) or "-"
+
     def fill(self, state, tool, prog):
         """The cache a run starts with."""
         shutil.rmtree(self.home, ignore_errors=True)
@@ -141,8 +153,10 @@ class Bench:
         """What the compiler says it used, once per tool and program: a row without it is worth nothing."""
         self.fill("first", tool, prog)
         self.go(tool, prog, "build", {"VELT_UNITS_SAY": "1", "VELT_STD_OBJECT_STATS": "1"})
-        keep = [l for l in open(self.log, errors="replace").read().splitlines() if "velt-units" in l or "object " in l]
-        print(f"{tool.name} {prog}:", *[l[:160] for l in keep[:8]], sep="\n    ", flush=True)
+        said = open(self.log, errors="replace").read().splitlines()
+        objects = [l for l in said if "object found" in l]
+        keep = [l for l in said if "velt-units" in l or "no object" in l or "tls" in l]
+        print(f"{tool.name} {prog}: {len(objects)} prebuilt objects", *[l[:160] for l in keep[:12]], sep="\n    ", flush=True)
 
     def measure(self, state, tool, prog, what, i):
         self.fill(state, tool, prog)
@@ -156,6 +170,7 @@ class Bench:
         kept = open(file).read()
         text = edited(kept, i)
         before = self.go(tool, prog, "build")[2]
+        self.units = self.settle(tool)
         try:
             open(file, "w").write(text)
             ms, n, code = self.go(tool, prog, what)
@@ -196,11 +211,14 @@ def main():
                     for i in range(int(runs)):
                         turn = i % len(tools)
                         for t in tools[turn:] + tools[:turn]:
+                            b.units = "?"
                             ms, n, code = b.measure(state, t, prog, what, i)
+                            load, units = os.getloadavg()[0], b.units
+                            b.settle(t)
                             if code:
                                 shutil.copy(b.log, f"{b.work}/failed-{state}-{t.name}-{prog}-{what}.log")
                             got[t.name].append((ms, n, code))
-                            raw.write(f"{state}\t{prog}\t{what}\t{t.name}\t{i}\t{ms:.1f}\t{n}\t{code}\t{os.getloadavg()[0]:.1f}\n")
+                            raw.write(f"{state}\t{prog}\t{what}\t{t.name}\t{i}\t{ms:.1f}\t{n}\t{code}\t{load:.1f}\t{units}\n")
                             raw.flush()
                     for name, rows in got.items():
                         bad = " FAILED" if any(r[2] for r in rows) else ""
