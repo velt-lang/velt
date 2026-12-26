@@ -1,0 +1,67 @@
+// std's range errors and a record's missing key, caught by the caller, in a promise, a callback, a
+// finally and a generator.
+const minus = -1;
+const nan = NaN;
+const many = 200;
+const rec: Record<string, { b: number; f(): number; xs: number[] }> = {};
+const nested: Record<string, Record<string, number>> = {};
+const calls: [string, () => unknown][] = [
+  ["repeat", () => "abc".repeat(minus)],
+  ["toFixed", () => (1.5).toFixed(many)],
+  ["toPrecision", () => (1.5).toPrecision(many)],
+  ["toExponential", () => (1.5).toExponential(many)],
+  ["toString", () => (255).toString(many)],
+  ["toISOString", () => new Date(nan).toISOString()],
+  ["with", () => [1].with(9, 1)],
+  ["codePoint", () => String.fromCodePoint(minus)],
+  ["length", () => { const xs = [1, 2]; xs.length = minus; return xs; }],
+  ["key read", () => rec["a"].b],
+  ["key write", () => { rec["a"].b = 5; return 1; }],
+  ["key call", () => rec["a"].f()],
+  ["key element", () => rec["a"].xs[0]],
+  ["key push", () => rec["a"].xs.push(1)],
+  ["key in key", () => nested["a"]["b"]],
+];
+function say(what: string, e: unknown): void {
+  console.log(what, e instanceof RangeError, e instanceof TypeError, (e as Error).message);
+}
+for (const [name, call] of calls) {
+  try {
+    console.log(name, call());
+  } catch (e) {
+    say(name, e);
+  }
+}
+async function later(n: number): Promise<string> {
+  await Promise.resolve();
+  return "x".repeat(n);
+}
+await later(minus).catch((e: unknown) => say("promise", e));
+try {
+  [1, 2].map((x) => x.toFixed(x * many));
+} catch (e) {
+  say("callback", e);
+}
+function cleaned(n: number): string {
+  try {
+    return "x".repeat(n);
+  } finally {
+    console.log("finally");
+  }
+}
+try {
+  cleaned(minus);
+} catch (e) {
+  say("finally", e);
+}
+function* steps(n: number): Generator<string> {
+  yield "one";
+  yield "x".repeat(n);
+}
+try {
+  for (const s of steps(minus)) {
+    console.log(s);
+  }
+} catch (e) {
+  say("generator", e);
+}

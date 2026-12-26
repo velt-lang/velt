@@ -5,14 +5,13 @@
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic as I, Lit, Program};
 
 /// The code of std whose checks stay stops: hot loops call it, where a call that may throw costs a
-/// test and a place for the result, and no program relies on the error (an index of a vector, the
+/// test and a place for the result, and no program relies on the error (an index of a vector,
 /// bytes of a string, the growth of an array).
 const STAY: &[&str] = &[
     velt_common::std_dir!(simd),
     velt_common::std_dir!(arch),
     velt_common::std_dir!(half),
     velt_common::std_dir!(gpu),
-    velt_common::std_module!(lang_hooks_array),
     velt_common::std_module!(lang_array_range),
     velt_common::std_module!(encoding_string_bytes),
 ];
