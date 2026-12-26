@@ -94,14 +94,19 @@ impl Containers {
             let at = (d.owner, d.span);
             conversions.entry(at).or_default().push(d.node);
         }
-        for i in 0..cx.defs.len() {
+        // Of the program's own code alone, asked before a definition is read: reading one of std's
+        // unit decodes it.
+        for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
             let d = DefId(i as u32);
+            if !own_code(cx, d) {
+                continue;
+            }
             match &cx.defs[i] {
                 Some(Def::Fn(f)) => {
                     let Some(info) = cx.try_fn(d) else {
                         continue;
                     };
-                    if cx.scopes[info.module].is_std || info.state != BodyState::Done {
+                    if info.state != BodyState::Done {
                         continue;
                     }
                     let unseen = info.kind == FnKind::Closure
@@ -310,6 +315,15 @@ pub(super) fn is_element(cx: &Ctx, t: TyId) -> bool {
         _ => t,
     };
     types::is_dynamic(cx, t)
+}
+
+/// Is `d` a function or an object type of the program's own, not std's?
+fn own_code(cx: &Ctx, d: DefId) -> bool {
+    match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => !cx.scopes[f.module].is_std,
+        DefInfo::Adt(_) => !std_type(cx, d),
+        _ => false,
+    }
 }
 
 /// Is `d` a class or object type of std?
