@@ -1,0 +1,62 @@
+// check: no leaks
+// A record inside a record seen through a cast is the object's own (#7091): a write into it reaches
+// the object, as in Node, however deep, and whatever the cast is from.
+
+type Deep = Record<string, Record<string, number>>;
+
+function fromObject(): void {
+  const o: { a: { b: number } } = { a: { b: 1 } };
+  const r = o as Record<string, Record<string, number>>;
+  r["a"]!["b"] = 5;
+  console.log(o.a.b, r["a"]!["b"]);
+  const inner = r["a"]!;
+  inner["b"] = inner["b"]! + 1;
+  console.log(o.a.b, r["a"]!["b"]);
+  o.a.b = 9;
+  console.log(inner["b"]);
+}
+
+function fromAny(): void {
+  const c: Record<string, number> = { d: 2 };
+  const o: any = { a: { b: 1 }, c };
+  const r = o as Deep;
+  r["a"]!["b"] = 5;
+  r["c"]!["e"] = 7;
+  console.log(JSON.stringify(o));
+  delete r["c"]!["d"];
+  console.log(JSON.stringify(o), Object.keys(r["c"]!).join());
+}
+
+function fromRecord(): void {
+  const o: Record<string, { b: number }> = { a: { b: 1 }, z: { b: 2 } };
+  const r = o as any as Deep;
+  r["a"]!["b"] = 5;
+  for (const x of Object.values(r)) x["b"] = x["b"]! + 10;
+  for (const [k, x] of Object.entries(r)) x["b"] = x["b"]! + k.length;
+  console.log(o["a"].b, o["z"].b);
+}
+
+function deeper(): void {
+  const o = { a: { b: { c: 1 } } };
+  const r = o as any as Record<string, Record<string, Record<string, number>>>;
+  r["a"]!["b"]!["c"] = 5;
+  console.log(o.a.b.c);
+}
+
+function maybe(): void {
+  const o: any = { a: { b: 1 }, n: null };
+  const r = o as Record<string, Record<string, number> | null>;
+  const a = r["a"];
+  if (a !== null) a["b"] = 4;
+  console.log(o.a.b, r["n"]);
+  const u = o as Record<string, Record<string, number | string> | number | null>;
+  const x = u["a"];
+  if (typeof x === "object" && x !== null) x["b"] = 8;
+  console.log(o.a.b);
+}
+
+fromObject();
+fromAny();
+fromRecord();
+deeper();
+maybe();
