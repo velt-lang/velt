@@ -16,13 +16,53 @@ pub(in crate::lower) fn explains() -> bool {
     *WHY.get_or_init(|| std::env::var_os("VELT_CAN_THROW").is_some_and(|v| v == "why"))
 }
 
+/// `VELT_CAN_THROW=strict`: a function that throws where the answer was that it doesn't ends the
+/// compiler (the goldens run so), instead of a pass more.
+fn strict() -> bool {
+    static STRICT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STRICT.get_or_init(|| std::env::var_os("VELT_CAN_THROW").is_some_and(|v| v == "strict"))
+}
+
 impl Cx<'_> {
+    /// An error leaves the function being lowered, which was found to throw nothing.
+    pub(in crate::lower) fn miss(&mut self) {
+        let Some(d) = self.cur_def else {
+            ice("an error leaves code of no function, which can_throw did not find")
+        };
+        let name = &self.fn_def(d).name;
+        if strict() || self.counted_missed.contains(&d) {
+            ice(format_args!(
+                "`{name}` throws, which can_throw did not find"
+            ));
+        }
+        if explains() {
+            eprintln!("can_throw: missed that {name} throws");
+        }
+        self.missed.insert(d);
+    }
+
+    /// Counts what the pass that ends missed, for the next one: were there any?
+    pub(in crate::lower) fn count_missed(&mut self) -> bool {
+        if self.missed.is_empty() {
+            return false;
+        }
+        self.counted_missed.append(&mut self.missed);
+        self.can_throw = None;
+        #[cfg(test)]
+        super::missing::missed();
+        true
+    }
+
     pub(in crate::lower) fn can_throw(&mut self) -> Rc<CanThrow> {
         if let Some(c) = &self.can_throw {
             return c.clone();
         }
         let start = std::time::Instant::now();
-        let c = Rc::new(CanThrow::of(self.hir.program(), &mut self.types));
+        let c = Rc::new(CanThrow::of(
+            self.hir.program(),
+            &mut self.types,
+            &self.counted_missed,
+        ));
         if std::env::var_os("VELT_LOWER_PROFILE").is_some() {
             eprintln!("velt-lower: what can throw: {:?}, {c}", start.elapsed());
         }
