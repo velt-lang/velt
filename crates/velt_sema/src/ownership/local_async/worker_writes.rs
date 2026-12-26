@@ -20,6 +20,8 @@
 //! are those of the program's modules and of the dependencies `workers.checked` names
 //! (`WorkerClass::App`).
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
@@ -29,13 +31,13 @@ use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId
 use crate::ownership::local_closures::walk::{self, Visit};
 use crate::WorkerClass;
 
-use super::changes::{changes, in_library, Memo};
+use super::changes::{changes, in_library};
 use super::confined::Confined;
 use super::gives::{gives, Given, To};
 use super::holds::{library_fn, Holds};
 use super::module_installs::initializer;
 use super::reach::constructor;
-use super::settled::{any_change, asking};
+use super::settled::Asking;
 use super::targets::{self, Literals, Read};
 use super::traced::traced_installs;
 use super::worker_implicit::{
@@ -110,14 +112,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
-    // The fields a new value may get one of the app's in: `c.vars` of `new Ctx(app)` is its own.
-    let code: Vec<DefId> = (cx.unit_fns().into_iter())
-        .filter(|&d| !cx.modules[cx.fn_info(d).module].is_std)
-        .collect();
-    let keyed = super::keyed::keyed_fields(cx, &lits, &code);
-    let fed = std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
-    let mut ask = asking(&lits);
-    ask.fed = fed.clone();
+    let mut ask = Asking::new(&lits);
     let fns = isolate.fns.iter().map(|&d| (d, false));
     for (d, fields) in fns.chain(isolate.classes.iter().map(|&c| (c, true))) {
         // Only the app's code names the app's variables; a library's may change one it is
@@ -131,14 +126,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
             },
         };
         let Some(f) = f else { continue };
-        // One per body, as `check_crossing_changes` keeps one per callback.
-        let mut memo = Memo {
-            lits: lits.clone(),
-            held: true,
-            fed: fed.clone(),
-            ..Memo::default()
-        };
-        let sites = slot_changes(cx, &f, &mut rets, (&mut memo, &mut ask));
+        let sites = slot_changes(cx, &f, &mut rets, (&lits, &mut ask), false);
         for (slot, site) in sites {
             let list = found.entry(slot).or_default();
             if list.is_empty() {
@@ -153,7 +141,14 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
         report(cx, slot, &found[&slot], first);
     }
     let e1: FxHashSet<DefId> = order.into_iter().collect();
-    super::worker_late::check_late_writes(cx, &isolate, (&lits, uses, fed), &mut rets, &e1, &spans);
+    super::worker_late::check_late_writes(
+        cx,
+        &isolate,
+        (&lits, uses, &mut ask),
+        &mut rets,
+        &e1,
+        &spans,
+    );
 }
 
 /// The code the installed values may run.
@@ -451,12 +446,14 @@ impl Visit for SpawnOn<'_, '_> {
 }
 
 /// The changes body `f` makes to the app's module-level variables: an assignment to one, and
-/// what [`changes`] finds with each standing for a root (`worker_roots`).
+/// what [`changes`] finds with each standing for a root (`worker_roots`): of each, `every` one, or
+/// the first.
 pub(super) fn slot_changes(
     cx: &mut Ctx,
     f: &FnDef,
     rets: &mut Returns,
-    (memo, ask): (&mut Memo, &mut Memo),
+    (lits, ask): (&Rc<Literals>, &mut Asking),
+    every: bool,
 ) -> Vec<(DefId, Site)> {
     let mut assigned = Assigned { cx, out: vec![] };
     walk::block(&f.body.block, &mut assigned);
@@ -467,23 +464,22 @@ pub(super) fn slot_changes(
         let view = false;
         out.push((d, Site { span, text, view }));
     }
-    let lits = memo.lits.clone();
-    let r = rooted(cx, f, &lits, rets);
+    let r = rooted(cx, f, lits, rets);
     if r.roots.is_empty() {
         return out;
     }
     // The roots' reads carry no use mode (a module-level variable's read has none).
-    memo.modeless = r.roots.keys().copied().collect();
+    let modeless = r.roots.keys().copied().collect();
     let held = |&(d, l): &(DefId, _)| match cx.try_fn(d) {
         Some(_) => Some((l, d)),
         None => Some((l, made(initializer(cx, d)?)?)),
     };
-    memo.fns = r.slots.iter().filter_map(held).collect();
-    ask.modeless = memo.modeless.clone();
-    ask.fns = memo.fns.clone();
-    if !any_change(cx, &r.copy, &r.roots, ask) {
+    let fns = r.slots.iter().filter_map(held).collect();
+    if !ask.changes(cx, &r.copy, &r.roots, (&modeless, &fns)) {
         return out;
     }
+    // One per body, as `check_crossing_changes` keeps one per callback.
+    let mut memo = ask.memo(every);
     let mut found = vec![];
     changes(
         cx,
@@ -491,7 +487,7 @@ pub(super) fn slot_changes(
         &r.roots,
         &FxHashMap::default(),
         0,
-        memo,
+        &mut memo,
         &mut found,
     );
     for (local, span, place, via, _) in found {

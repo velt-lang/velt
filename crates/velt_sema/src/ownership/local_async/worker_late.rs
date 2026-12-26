@@ -40,11 +40,9 @@ use crate::ctx::{Ctx, Item};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::changes::Memo;
-use super::fed::Field;
 use super::module_installs::initializer;
 use super::reach::constructor;
-use super::settled::asking;
+use super::settled::Asking;
 use super::targets::{held_adts, Literals};
 use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
 use super::worker_callbacks::{named_fn, only_stores};
@@ -64,7 +62,7 @@ use super::worker_writes::{
 pub(super) fn check_late_writes(
     cx: &mut Ctx,
     isolate: &Isolate,
-    (lits, uses, fed): (&Rc<Literals>, Uses, Rc<Option<FxHashSet<Field>>>),
+    (lits, uses, ask): (&Rc<Literals>, Uses, &mut Asking),
     rets: &mut Returns,
     e1: &FxHashSet<DefId>,
     spans: &[Span],
@@ -117,18 +115,9 @@ pub(super) fn check_late_writes(
     codes.extend(slots.filter(|&d| app_slot(cx, d)).map(Code::Slot));
     let mut found: FxHashMap<DefId, Vec<(Site, Option<Why>)>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
-    let mut ask = asking(lits);
-    ask.fed = fed.clone();
     for code in codes {
         let Some(f) = body(cx, code) else { continue };
-        let mut memo = Memo {
-            lits: lits.clone(),
-            held: true,
-            every: true,
-            fed: fed.clone(),
-            ..Memo::default()
-        };
-        let mut sites = slot_changes(cx, &f, rets, (&mut memo, &mut ask));
+        let mut sites = slot_changes(cx, &f, rets, (lits, ask), true);
         sites.retain(|s| read.contains(&s.0));
         for (slot, site) in sites {
             let within = innermost(cx, code, &f, site.span);
