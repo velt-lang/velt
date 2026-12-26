@@ -376,7 +376,8 @@ fn the_counters_report_the_blocks() {
 /// A debug build links std functions compiled once, from the build cache (`velt cache warm`'s
 /// objects, `VELT_STD_OBJECT_FILL`): their blocks come from the program's allocator too, through
 /// the hooks they declare, so the program frees them, checks and counts them. An object that
-/// called the runtime's allocator instead would not link.
+/// called the runtime's allocator instead would not link. `process.exit` reports there as at the end
+/// of `main`: std's own function that ends the process is one of those linked.
 #[test]
 fn served_std_functions_allocate_from_the_programs_heap() {
     if std::process::Command::new("clang")
@@ -388,10 +389,12 @@ fn served_std_functions_allocate_from_the_programs_heap() {
         return;
     }
     let dir = test_dir::TestDir::new();
-    let main = "function main() {\n  const parts: string[] = [];\n  \
+    let source = |end: &str| {
+        let main = "function main() {\n  const parts: string[] = [];\n  \
                 for (let i = 0; i < 2000; i++) {\n    parts.push(`n${i}`.padStart(12, \"-\"));\n  }\n  \
-                const text = parts.join(\",\");\n  console.log(text.split(\",\").length, text.length);\n}\n";
-    std::fs::write(dir.path().join("served.velt"), main).unwrap();
+                const text = parts.join(\",\");\n  console.log(text.split(\",\").length, text.length);\n";
+        std::fs::write(dir.path().join("served.velt"), format!("{main}{end}}}\n")).unwrap();
+    };
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
     let velt = |args: &[&str], vars: &[(&str, &str)]| {
         let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
@@ -410,38 +413,42 @@ fn served_std_functions_allocate_from_the_programs_heap() {
     let exe = dir
         .path()
         .join(format!("served{}", std::env::consts::EXE_SUFFIX));
-    let built = velt(&["build", "served.velt", "-o", exe.to_str().unwrap()], &[]);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let stats = [("VELT_STD_OBJECT_STATS", "1")];
-    let linked = velt(
-        &["build", "served.velt", "-o", exe.to_str().unwrap()],
-        &stats,
-    );
-    let said = String::from_utf8_lossy(&linked.stderr);
-    assert!(
-        said.contains("std cache: links"),
-        "no std function served:\n{said}"
-    );
-    let ran = no_window::command(&exe)
-        .env("VELT_DEBUG_ALLOC", "1")
-        .env("VELT_RC_STATS", "1")
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert!(ran.status.success(), "{stderr}");
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "2000 25999\n");
-    let line = (stderr.lines())
-        .find(|l| l.starts_with("rc stats: retain="))
-        .unwrap_or_default();
-    let blocks = line
-        .split_once("blocks=")
-        .map(|(_, b)| b)
-        .unwrap_or_default();
-    let (a, f) = blocks.split_once('/').unwrap_or(("0", "1"));
-    assert_eq!(a, f, "{stderr}");
-    assert!(a.parse::<u64>().unwrap() > 0, "{stderr}");
+    for end in ["", "  process.exit(0);\n"] {
+        source(end);
+        let built = velt(&["build", "served.velt", "-o", exe.to_str().unwrap()], &[]);
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let stats = [("VELT_STD_OBJECT_STATS", "1")];
+        let linked = velt(
+            &["build", "served.velt", "-o", exe.to_str().unwrap()],
+            &stats,
+        );
+        let said = String::from_utf8_lossy(&linked.stderr);
+        assert!(
+            said.contains("std cache: links"),
+            "no std function served:\n{said}"
+        );
+        let ran = no_window::command(&exe)
+            .env("VELT_DEBUG_ALLOC", "1")
+            .env("VELT_RC_STATS", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "2000 25999\n");
+        let line = (stderr.lines())
+            .find(|l| l.starts_with("rc stats: retain="))
+            .unwrap_or_default();
+        let blocks = line
+            .split_once("blocks=")
+            .map(|(_, b)| b)
+            .unwrap_or_default();
+        let (a, f) = blocks.split_once('/').unwrap_or(("0", "1"));
+        // What the frames hold at `process.exit` stays, as in Node.
+        assert!(a == f || !end.is_empty(), "{stderr}");
+        assert!(a.parse::<u64>().unwrap() > 0, "{stderr}");
+    }
 }

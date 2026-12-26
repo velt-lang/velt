@@ -29,6 +29,7 @@ mod no_inline;
 mod personality;
 pub(crate) mod prebuilt;
 mod prebuilt_object;
+mod prebuilt_pair;
 mod select;
 mod serve;
 pub(crate) mod shipped;
@@ -191,6 +192,17 @@ impl Place {
         self.put_named(&n.to_string(), from)
     }
 
+    /// Write `object` as object `name`.
+    fn put_bytes(&self, name: &str, object: &[u8]) -> Result<PathBuf, String> {
+        let to = self.dir.join(format!("{name}.{}", self.ext));
+        // As in `put_named`: what is there may be a hard link to a cached file.
+        let _ = std::fs::remove_file(&to);
+        (std::fs::create_dir_all(&self.dir))
+            .and_then(|()| std::fs::write(&to, object))
+            .map(|()| to.clone())
+            .map_err(|e| format!("{}: {e}", to.display()))
+    }
+
     /// Link (or copy) the cached file `from` in as object `name`.
     fn put_named(&self, name: &str, from: &std::path::Path) -> Result<PathBuf, String> {
         let to = self.dir.join(format!("{name}.{}", self.ext));
@@ -268,13 +280,8 @@ pub(super) fn split(
             }
         };
         let symbol = program.funcs[i].symbol.clone();
-        let mut calls: Vec<String> = (select::inlinable(program, i, DEPTH_ALL).into_iter())
-            .flat_map(|j| select::referenced(&program.funcs[j]))
-            .filter(|c| *c != i && taken.contains(c))
-            .map(|c| program.funcs[c].symbol.clone())
-            .collect();
-        calls.sort();
-        calls.dedup();
+        let set = select::inlinable(program, i, DEPTH_ALL);
+        let calls = served_callees(program, i, &set, &taken);
         plan.entries.push(Entry {
             symbol,
             object,
@@ -302,6 +309,26 @@ pub(super) fn split(
     }
     take_out(program, &linked, DEPTH_ALL);
     plan
+}
+
+/// The functions of `taken` that the object of `i`, compiled with the bodies of `set`, calls: by
+/// name, in order. Also std's heap hooks its optimizer puts in ([`select::heap_hooks`]), whose
+/// objects the program links though its own code may call none of them.
+fn served_callees(
+    program: &vir::Program,
+    i: usize,
+    set: &[usize],
+    taken: &HashSet<usize>,
+) -> Vec<String> {
+    let mut calls: Vec<String> = (set.iter())
+        .flat_map(|&j| select::referenced(&program.funcs[j]))
+        .chain(select::heap_hooks(program, set))
+        .filter(|c| *c != i && taken.contains(c))
+        .map(|c| program.funcs[c].symbol.clone())
+        .collect();
+    calls.sort();
+    calls.dedup();
+    calls
 }
 
 /// What [`split`]'s objects (`VELT_STD_OBJECT=1`) are compiled with: the small functions they

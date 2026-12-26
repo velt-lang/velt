@@ -178,8 +178,25 @@ impl Known<'_> {
     }
 
     /// `[a = 1, b = 2] = []`: an array of the one type its defaults have, and the elements of the
-    /// literal `of`.
+    /// literal `of`. `[a, b] = [1, "x"]`, without defaults: a tuple of what `of` gives, as in
+    /// TypeScript.
     fn type_of_elements(&self, elems: &[Pattern], of: &Expr, e: &Expr) -> Option<TypeExpr> {
+        let plain = |p: &Pattern| !matches!(p.kind, PatternKind::Default { .. });
+        if let ExprKind::Array(given) = &of.kind {
+            if !elems.is_empty() && elems.iter().all(plain) && given.len() >= elems.len() {
+                let types = given.iter().enumerate().map(|(i, x)| match elems.get(i) {
+                    Some(p) => self.type_of_pattern(p, x),
+                    None => self.type_of(x),
+                });
+                return Some(TypeExpr {
+                    kind: TypeExprKind::Tuple {
+                        elems: types.collect::<Option<_>>()?,
+                        readonly: false,
+                    },
+                    span: e.span,
+                });
+            }
+        }
         let mut values = vec![];
         for p in elems {
             let PatternKind::Default { value, .. } = &p.kind else {
@@ -205,17 +222,24 @@ impl Known<'_> {
 
 /// The parameters of an arrow no context types, for callers that may leave out those with a
 /// default (`{ m(x: number, s = "z") { … } }`): each untyped one the words of its default give a
-/// type (`T | undefined` at calls, as for a written type). `None` when there is none.
+/// type (`T | undefined` at calls, as for a written type), and one of a written `T | null` too.
+/// `None` when there is none.
 pub fn typed_by_defaults(params: &[ArrowParam]) -> Option<Vec<ArrowParam>> {
     let mut out = params.to_vec();
     let mut typed = vec![];
     for i in 0..out.len() {
         let (before, p) = out.split_at_mut(i);
         let p = &mut p[0];
-        let Some(d) = (p.default.as_ref()).filter(|_| p.ty.is_none() && !p.optional && !p.rest)
-        else {
+        let Some(d) = (p.default.as_ref()).filter(|_| !p.optional && !p.rest) else {
             continue;
         };
+        if let Some(t) = &p.ty {
+            // Any other written type the parser has made optional (`check_param_defaults`).
+            if super::param_patterns::has_null(t) {
+                typed.push(i);
+            }
+            continue;
+        }
         let known = Known::of_arrow(before);
         let found = match &p.pattern {
             Some(q) => known.type_of_pattern(q, d),

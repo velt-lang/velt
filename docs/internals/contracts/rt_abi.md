@@ -269,7 +269,9 @@ that a collection is due and never collects). A due collection starts in `cycleS
 called before the allocation of each `new` of a tracked class in the program's own code (never
 std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
 is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
-starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
+starts in between. The callback of a `with`, `write` or exclusive `read` whose lock may hold a tracked object
+runs between `cycleLocked()` and `cycleUnlocked()`, also when a panic leaves it: `cycleAdopt` does nothing
+in between, and no collection starts. Its free, and a transfer that moves it in place to another task, empties its slot
 inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
 slot is two words, object and descriptor, whose upper 16 bits are a count used by collections (0 in
 an emptied one's first word). Slot `n` is at
@@ -909,6 +911,7 @@ struct ModuleDesc {
   void (*drop)(void *state);
   const char *names;   /* each slot's name, NUL-terminated, in slot order */
   void (*rest)(void *state); /* the root file's slots, or NULL */
+  void **refresh;     /* `velt dev`: the word with the last reload's record, else NULL */
 };
 /* no runtime defines these: lowering calls std's hooks (#2196 9c): */
 void *velt_module_state(const struct ModuleDesc *desc, uint64_t slot);
@@ -947,7 +950,10 @@ with code 1. The block is not dropped while the program runs (only at exit under
 runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized). A
 call with a different descriptor than the block was made with (code swapped in by `velt dev`)
 gets a block of its own, which `rest` (when not null) completes after `init`, as that code's
-`main` does not run again.
+`main` does not run again; or, when the record in the word at `refresh` names the descriptor, it
+takes over the block of the version before and runs the initializers the record lists over it
+(module_blocks.velt `takeOver`, design/hot-reload.md decision 2). Only a program for `velt dev` has
+that word.
 
 The call takes the process-wide *module lock* unless the thread holds it: inside a task until
 the end of the poll, and every later poll of that task takes it at its start; outside a task (a
@@ -992,8 +998,10 @@ every other access is the one above, and the first one after an install's ask ta
 Within one call the block stays valid as above: a task in an isolate never leaves its worker.
 Function properties held as `any` are the isolate's too (its own table, reached without the
 table's lock: "Function properties" below), so `schedModuleTouch` and `schedModuleWith` take no
-module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
-snapshot and their identities are dropped with the shared block.
+module lock in an isolate. A task in an isolate that installs takes its snapshot from its worker's
+copy. The copies and the snapshot of a released install go with its last task (`copy` with `src` 0
+drops the slots below `n`); what is left at a normal end with the debug counters on is dropped with
+the shared block, identities too.
 
 ## Process statics
 

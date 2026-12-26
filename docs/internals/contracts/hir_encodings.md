@@ -2490,7 +2490,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type of another layout (velt_vir `lower/any_view.rs`): an `AnyTo` of a value at one of `casts`
   (the value's span), or in one of the interface-field getters `getters`, and a field read through
   such a view. It makes one of an object of type `s` converted to `t` for a pair `(s, t)` of
-  `pairs`, which velt_sema `view_refusal.rs` accepts; an object of class `s` held as a base class
+  `pairs`, which velt_sema `view_refusal.rs` accepts (`s` may be a record with string keys,
+  whose entries the fields are, `record_cast_views.rs`); an object of class `s` held as a base class
   of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
@@ -2742,9 +2743,10 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   `Symbol("d")`, from 2^40 registry symbols of `Symbol.for("k")` (`desc` is the key;
   `SymbolRegistry`). With `described` false, no description (`desc` `""`).
 - `AddressArray`: std only: `addressArray<T>(address: usize, length: usize) -> T[]`, `T` a number
-  type or `bool` (sema checks it): an array over memory it does not own (`cap == 0`, velt_vir
+  type, `bool` or `string`, of strings that own nothing (sema checks the type): an array over memory it does not own (`cap == 0`, velt_vir
   `lower/array`): dropping it frees nothing, a copy is an ordinary array. Unchecked, never written
-  or grown: std hands it out only as `shared<T[]>` (`MappedFile`). Additive.
+  or grown: std hands it out only as `shared<T[]>` (`MappedFile`), or to a `for...in` loop, which
+  borrows its list of keys (`recordLoopKeys`). Additive.
 - `StrbufPushAsciiWords`: std only: `(buf: Mut<string>, w0: u64, w1: u64, w2: u64, len: usize)`:
   appends the first `len` (at most 24) bytes of the words, ASCII, to the builder `buf` (which the
   call writes): stored after its text when its plain heap buffer has room for 24 more bytes, shifted
