@@ -27,6 +27,7 @@ const ONLY_SHOWN: &[&str] = &[
     "VELT_KEPT_STRICT",
     "VELT_KEPT_SPOIL",
     "VELT_KEPT_CHECK",
+    "VELT_KEPT_CHECK_WHOLE",
     "VELT_PIECE_CHECK",
     // A question left out of what is kept, for the tests of the check.
     "VELT_ASKED_DROP",

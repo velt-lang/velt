@@ -69,7 +69,8 @@ fn alike(externs: &[ExternFn]) -> BTreeSet<String> {
     };
     let whole = |e: &ExternFn| {
         let mut e = e.clone();
-        e.c_decl = e.c_decl.map(|_| String::new());
+        // Of the runtime's own declaration or std's: said in an error alone.
+        e.c_decl = None;
         format!("{e:?}")
     };
     (externs.iter())
