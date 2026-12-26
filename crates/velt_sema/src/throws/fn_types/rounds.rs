@@ -16,6 +16,9 @@ impl FnSites {
         self.last = last;
         self.grew = false;
         self.sites_grew = false;
+        // Whether the calls through `any` throw is asked of this round's seeds and program: std's
+        // answer, as it was checked alone, had the types of fields found again in every round.
+        self.any_now = AnyNow::default();
         self.quiet.clear();
         self.target_defs.clear();
         // What this round refuses (`FnCx::proxy_fn_refused`) is this round's.
@@ -148,12 +151,16 @@ impl FnTypeSeeds {
     }
 
     /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of
-    /// calls through `any` off, and which functions give back a wrapper.
+    /// calls through `any` off, which functions give back a wrapper, and that the flag of calls
+    /// through `any` is found after inference only, where the reason for that stays: a check that
+    /// starts over and found it early again would be made for nothing once more.
     fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             wrappers: now.wrappers.clone(),
             wrappers_off: now.wrappers_off.clone(),
             any_loose_off: now.any_loose_off,
+            no_early: now.no_early && now.early_lasts,
+            early_lasts: now.early_lasts,
             held_in: now.held_in.clone(),
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),

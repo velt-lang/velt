@@ -41,6 +41,14 @@
 //! (`Cache::put_file`), so two `velt dev` at once each see a whole file, and garbage collection
 //! sweeps it as any entry.
 //!
+//! **Warm reloads.** One (`driver/warm.rs`) builds on the running version, whose modules are where
+//! its cold check found them, and looks for nothing. Where that check compiled the modules in
+//! because their library was still to be linked, the library is there soon after, and the program
+//! runs the JIT's code of std's hooks, which is slower than the objects', until a cold check: the
+//! first edit after the link of a program that is small, whose cold check is quick, is checked
+//! cold for it ([`waits`]). A large one keeps its warm reloads, and takes the library at its next
+//! cold check or start.
+//!
 //! **Fallback.** No build cache, no linker (or no clang for the thread-local values' unit), a link
 //! that fails or a library that doesn't load: every module is a miss, compiled into the program as
 //! before, and `-v` says why. Never an error.
@@ -65,6 +73,26 @@ pub(crate) fn library_files() -> Vec<PathBuf> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
+}
+
+/// The key of the library the last check compiled the modules in for want of, while it is linked,
+/// and whether it is there now.
+static WANTED: std::sync::Mutex<Option<(Key, bool)>> = std::sync::Mutex::new(None);
+
+fn wanted() -> std::sync::MutexGuard<'static, Option<(Key, bool)>> {
+    WANTED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Is the library there whose modules the last check compiled in only because it wasn't?
+pub(crate) fn waits() -> bool {
+    matches!(*wanted(), Some((_, true)))
+}
+
+/// The library of `key` is linked and open.
+fn is_there(key: Key) {
+    if let Some((k, there)) = &mut *wanted() {
+        *there |= *k == key;
+    }
 }
 
 /// A new directory in the temporary directory that only this user can write to, removed when
@@ -135,6 +163,7 @@ impl Finder {
     /// which modules it holds. One the cache lacks is linked in the background, for the checks
     /// that follow; this one compiles the modules in.
     pub(super) fn library(&self) -> Result<Modules, String> {
+        *wanted() = None;
         let cache = self.cache.ok_or("the build cache is off")?;
         let (found, key) = self.qualifying()?;
         let link = || Link {
@@ -146,6 +175,7 @@ impl Finder {
             verbose: self.jit.as_ref().is_some_and(|l| l.verbose),
         };
         let Some(library) = cache.path_of(LIB_KIND, &key) else {
+            *wanted() = Some((key, false));
             link_in_background(link());
             return Err("their library is being linked, for the next start or reload".into());
         };
@@ -310,7 +340,10 @@ fn link_in_background(link: Link) {
         .spawn(move || match child.wait() {
             Ok(status) if status.success() => match cache.path_of(LIB_KIND, &key) {
                 Some(library) => match velt_codegen_cl::open_hook_library(&library) {
-                    Ok(()) => say(" is linked and open"),
+                    Ok(()) => {
+                        is_there(key);
+                        say(" is linked and open");
+                    }
                     Err(e) => say(&format!(" is linked but does not open: {e}")),
                 },
                 None => say(" is linked but gone from the build cache"),
@@ -403,9 +436,9 @@ pub(crate) fn link_library(
     let key = parse_key(key).ok_or_else(|| format!("not a key: `{key}`"))?;
     let cache = crate::build_cache::cache().ok_or("the build cache is off")?;
     let root = crate::build_cache::root().ok_or("the build cache is off")?;
-    let dir = root.join("warm").join("hooks");
+    let dir = velt_build_cache::hooks_dir(&root);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let lock_path = dir.join(format!("{}.lock", key.hex()));
+    let lock_path = velt_build_cache::hook_manifest(&dir, &key).with_extension("lock");
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

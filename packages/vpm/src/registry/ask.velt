@@ -1,6 +1,7 @@
 // vpm (internal): a request to a registry.
 
 import { HttpResponse, request, RequestOptions } from "../http/request";
+import { HttpError } from "../http/http_error";
 import { VpmError } from "../vpm_error";
 import { sameRegistry } from "./credentials";
 import { DEFAULT_REGISTRY } from "./locations";
@@ -37,6 +38,8 @@ export async function ask(
   try {
     return await request(method, url, options);
   } catch (e) {
-    throw e.unanswered ? new Unreachable(e.message) : new VpmError(e.message);
+    throw e instanceof HttpError && e.unanswered
+      ? new Unreachable(e.message)
+      : new VpmError(e.message);
   }
 }
