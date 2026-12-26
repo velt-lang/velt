@@ -47,7 +47,7 @@ export class BodyDesk {
   }
 
   /// A read by such a task.
-  async ask(whole: bool): Promise<u8[] | null, IoError | BodyTooLarge | RangeError> {
+  async ask(whole: bool): Promise<u8[] | null> throws IoError | BodyTooLarge | RangeError {
     const n = this.request;
     const ask = new BodyAsk(n, whole);
     const reply = ask.reply;

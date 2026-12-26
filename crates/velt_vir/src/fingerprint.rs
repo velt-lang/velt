@@ -222,8 +222,9 @@ impl<'p> Canon<'p> {
     }
 
     /// The spelling of aggregate `id`, once per aggregate (`memo`; aggregates nest by value, never
-    /// in a cycle). Link: whole. Hot reload: one inside it by the digest of its spelling, state
-    /// machines by name.
+    /// in a cycle). Link: whole, but for a long one inside it, which goes by the digest of its
+    /// spelling: written out, types that hold two of the next one double at each level. Hot
+    /// reload: each one inside it by its digest, state machines by name.
     fn agg_text(&self, id: AggId, memo: &mut Vec<Option<String>>) -> String {
         let done = self.names.aggs.get(id.0 as usize);
         if let Some(done) = done.or_else(|| memo.get(id.0 as usize)?.as_ref()) {
@@ -240,7 +241,7 @@ impl<'p> Canon<'p> {
                 match ty {
                     Ty::Agg(inner) => {
                         let mut inner = self.agg_text(*inner, memo);
-                        if !link {
+                        if !link || inner.len() > WHOLE {
                             inner = digest(&inner);
                         }
                         let _ = write!(out, " {inner}@{offset}");
@@ -283,9 +284,16 @@ impl<'p> Canon<'p> {
         if data.position && self.mode == Mode::HotReload {
             return fingerprint("a position");
         }
+        // The cycle collector's list of types, given to it by `main`, which has run: what the list
+        // of a later version adds, the collector takes for something it can't look through.
+        let glue = |(_, t): &(u32, Const)| matches!(t, Const::Func(_));
+        if self.mode == Mode::HotReload && data.address_free && data.relocs.iter().any(glue) {
+            return fingerprint("a list of glue");
+        }
         let depth = path.len();
         path.push(id);
-        let mut out = format!("{} {:?}", data.align, data.bytes);
+        // Its bytes by their own hash: a program's images and fonts are megabytes of them.
+        let mut out = format!("{} {:x}", data.align, hash_twice(&data.bytes));
         // Static atomics with the same starting value are different words.
         if let Some(id) = data.mutable {
             let _ = write!(out, " M{id:x}");
@@ -666,6 +674,9 @@ fn hook_entries() -> &'static std::collections::HashMap<String, String> {
     })
 }
 
+/// The longest spelling of an aggregate that one around it repeats (`Canon::agg_text`).
+const WHOLE: usize = 256;
+
 /// The [`fingerprint`] of an aggregate's spelling, as a word of a text.
 fn digest(text: &str) -> String {
     format!("#{:x}", fingerprint(text))
@@ -674,10 +685,14 @@ fn digest(text: &str) -> String {
 /// Two independent 64-bit hashes of `text` (std's SipHash with fixed keys, so the result is the
 /// same for one compiler binary).
 pub fn fingerprint(text: &str) -> Fingerprint {
+    hash_twice(text)
+}
+
+fn hash_twice(value: &(impl Hash + ?Sized)) -> Fingerprint {
     let mut a = DefaultHasher::new();
-    text.hash(&mut a);
+    value.hash(&mut a);
     let mut b = DefaultHasher::new();
     0x5eed_u32.hash(&mut b);
-    text.hash(&mut b);
+    value.hash(&mut b);
     (u128::from(a.finish()) << 64) | u128::from(b.finish())
 }

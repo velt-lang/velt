@@ -1,0 +1,29 @@
+// Fields of a view of a record read directly from the record (#6114): strings, a union, an entry that
+// is deleted.
+type Texts = { a: string; b?: string };
+
+class Box {
+  r: Record<string, string>;
+  o: Texts;
+  constructor(r: Record<string, string>) {
+    this.r = r;
+    this.o = r as unknown as Texts;
+  }
+  put(k: string, v: string): void {
+    this.r[k] = v;
+  }
+}
+
+const box = new Box({ a: "one" });
+console.log(box.o.a, box.o.b);
+box.put("a", "tw" + "o");
+box.put("b", "three".toUpperCase());
+console.log(box.o.a + box.o.b, box.o.a.length);
+delete box.r["b"];
+console.log(box.o.a, box.o.b);
+const mixed: Record<string, string | number> = { a: 1, b: "x" };
+const m = mixed as unknown as { a: string | number; b?: string | number };
+mixed["a"] = "now";
+console.log(m.a, m.b);
+mixed["b"] = 7;
+console.log(m.a, m.b);

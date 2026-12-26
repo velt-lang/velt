@@ -15,8 +15,10 @@ mod bodies;
 mod c_constants;
 mod differential;
 mod found;
+mod generators;
 mod lazy_return;
 mod plain_tuples;
+mod same_types;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

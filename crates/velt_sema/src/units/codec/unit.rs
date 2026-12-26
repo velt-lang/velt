@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x8b";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x9d";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -92,7 +92,7 @@ unit_fields! {
         array_twins, any_fields, any_generic_entries,
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
-        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, weak_crossed,
+        nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, closure_changes, weak_crossed,
         lock_free_callbacks,
         module_scripts, state_refused, lazy, unions, recursive_unions, generic_recursive,
         recursive_union_insts, alias_names, generic_overrides, getter_only_setters,
@@ -119,7 +119,7 @@ unit_fields! {
         make_std_known, entry_world, entries, entry_facts, kept_entries,
         // Of the program's classes: a std field without a stated type has it written.
         field_inference,
-        loads_added, unit_base, both_std_end, program_walk, copies_checked, takes_never, unit_glue, units_stage,
+        loads_added, unit_base, both_std_end, program_walk, copies_checked, members_asked, added_keys, takes_never, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, settled_errors, ide, for_reload, body_records, std_missed,
         // std has none.
         protected_names,
@@ -157,7 +157,7 @@ unit_fields! {
     memo: [
         throwing_to_json, marked_aliases, wrapped_params, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_given, any_reasons, value_of_classes, to_primitive_classes,
+        shared_memo, pure_fns, subclasses, native_libraries, element_movers, cause_written, cause_given, any_reasons, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walk, erase_twins, without_readonly,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
         written_literals,
@@ -343,6 +343,7 @@ mod special {
                 op_modules,
                 intersection_parts,
                 converts,
+                converts_made,
                 spread_into,
                 reduced,
                 kept,
@@ -356,6 +357,7 @@ mod special {
             op_modules.enc(w);
             intersection_parts.enc(w);
             converts.enc(w);
+            converts_made.enc(w);
             spread_into.enc(w);
             reduced.enc(w);
             // Where each kept error was placed is this check's: not saved.
@@ -374,6 +376,7 @@ mod special {
             self.op_modules = Codec::dec(r);
             self.intersection_parts = Codec::dec(r);
             self.converts = Codec::dec(r);
+            self.converts_made = Codec::dec(r);
             self.spread_into = Codec::dec(r);
             self.reduced = Codec::dec(r);
             let of = Codec::dec(r);

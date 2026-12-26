@@ -120,6 +120,21 @@ fn layout_and_signature_changes_restart() {
     assert_eq!(reason, "the signature of label changed");
 }
 
+/// An object type without a name is another type once a field changes, whatever its last one is: a
+/// body that makes other objects swaps.
+#[test]
+fn an_object_type_without_a_name_is_known_by_all_its_fields() {
+    let items = |made: &str| {
+        format!(
+            "function label(n: number): string {{ const o = {made}; return JSON.stringify(o); }}\n\
+             async function tick() {{ await sleep(1); }}"
+        )
+    };
+    let before = program(&items("{ a: n, last: true }"), MAIN);
+    let after = program(&items("{ b: n, c: \"c\", last: true }"), MAIN);
+    assert!(swaps(&before, &after) >= 1);
+}
+
 #[test]
 fn main_and_closure_capture_changes_restart() {
     let items = "function label(n: number): string { return `${n}`; }\n\
@@ -444,20 +459,12 @@ fn warm_reload(
         input: dir.path().join("main.velt"),
         ..BuildOptions::default()
     };
-    // A check in which a generator ran is not kept: the next build uses its code from the cache.
-    let cold_build = || {
-        let mut sess = Session::new();
-        sess.keep_check = true;
-        sess.keep_lowering = true;
-        sess.counted_seed = Some(velt_vir::CountedSeed::default());
-        let program = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
-        sess.dev_program = Some(program);
-        sess
-    };
-    let mut sess = cold_build();
-    if sess.kept.is_none() {
-        sess = cold_build();
-    }
+    let mut sess = Session::new();
+    sess.keep_check = true;
+    sess.keep_lowering = true;
+    sess.counted_seed = Some(velt_vir::CountedSeed::default());
+    let program = driver::compile_for_jit(&mut sess, &opts).unwrap_or_else(|e| panic!("{e:?}"));
+    sess.dev_program = Some(program);
     assert!(sess.kept.is_some(), "a dev build keeps its check");
     assert!(
         sess.kept_lowering.is_some(),
