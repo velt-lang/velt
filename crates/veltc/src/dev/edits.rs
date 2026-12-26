@@ -267,6 +267,44 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
     Ok(changed)
 }
 
+/// The functions and methods whose text differs from `old` to `new`, in the files of the program
+/// whose root module is `root`, whatever else changed: other functions differ only by what they
+/// use. By the names the compiler gives them, with their module (`greet` in the root module,
+/// `ui/user::User.greet`).
+pub fn functions(old: &Snapshot, new: &Snapshot, root: &Path) -> Vec<String> {
+    let mut out = vec![];
+    let dir = own_dir(root);
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let main = canonical(root);
+    for (path, file) in &new.files {
+        let path_now = canonical(path);
+        let below = path_now.strip_prefix(&dir).unwrap_or(&path_now);
+        let below = below.to_string_lossy().replace('\\', "/");
+        let module = velt_loader::module_path(&below);
+        let named = |name: &String| match path_now == main {
+            true => name.clone(),
+            false => format!("{module}::{name}"),
+        };
+        let Some(before) = old.files.get(path) else {
+            continue;
+        };
+        let defs: HashMap<&str, &Def> = before.defs.iter().map(|d| (&*d.name, d)).collect();
+        for def in &file.defs {
+            let Some(was) = defs.get(&*def.name) else {
+                continue;
+            };
+            let bodies: HashMap<&str, &str> = (was.bodies.iter())
+                .map(|(name, text)| (&**name, &**text))
+                .collect();
+            let other = def.shape != was.shape;
+            let changed = (def.bodies.iter())
+                .filter(|(name, text)| other || bodies.get(&**name) != Some(&&**text));
+            out.extend(changed.map(|(name, _)| named(name)));
+        }
+    }
+    out
+}
+
 /// The function bodies a warm reload checks and lowers again: those changed from `base` (the kept
 /// check's sources) to `new`, and those changed from `last` (the running version's) to `new`. A
 /// body edited and then undone is the kept check's again, but not the running version's: its file
