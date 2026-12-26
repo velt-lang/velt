@@ -83,6 +83,9 @@ pub(crate) struct Frame {
     /// A forwarding `get` trap: its target and key parameters (`proxy_method_values.rs`), and its reads by it.
     pub trap_key: Option<(Span, Span)>,
     pub forward_reads: Vec<Span>,
+    /// The `const`s that hold a class instance cast to another type, with the class
+    /// (`expr/replaced_method.rs`).
+    pub cast_instances: Vec<(LocalId, TyId)>,
     /// Nesting depth of the `try` blocks with a `catch` being checked: in a program that calls
     /// a generator's `throw()`, a `yield` in one may throw (`generators.rs`).
     pub catch_depth: u32,
@@ -470,6 +473,7 @@ impl Frame {
         Frame {
             trap_key: None,
             forward_reads: vec![],
+            cast_instances: vec![],
             kind,
             target: None,
             cpu_guards: vec![],

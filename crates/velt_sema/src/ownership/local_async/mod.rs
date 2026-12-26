@@ -102,7 +102,7 @@ mod worker_writes;
 
 pub(crate) use keyed::components;
 pub(super) use types::subclass_map;
-pub(crate) use types::subclasses_from;
+pub(crate) use types::{subclasses, subclasses_from};
 
 use rustc_hash::FxHashMap;
 
