@@ -623,6 +623,11 @@ fn trampoline(
         .map(|mut p| {
             p.ty = cx.subst(p.ty, &owner_args);
             p.default = None;
+            // It calls through the table, which borrows what it is given: to own it (as an async
+            // method does) would only count it up and down again.
+            if p.mode == crate::hir::PassMode::Owned {
+                p.mode = crate::hir::PassMode::Borrow;
+            }
             p
         })
         .collect();
