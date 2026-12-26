@@ -1,6 +1,9 @@
 //! The impls of an interface by the type they are for, for the conversions of an `any` to it
 //! (any_iface.rs): each asks for every type an `any` may hold, a thousand in a large program, and
 //! an interface may have hundreds of impls, few of them for the type asked about.
+//!
+//! An index is made once, so what it asks to be made is in the record of its first asker alone
+//! (record.rs): a function whose code is kept must not use it.
 
 use std::rc::Rc;
 
@@ -71,7 +74,9 @@ impl Cx<'_> {
                 continue;
             }
             if imp.generics == 0 {
-                index.exact.entry(imp.ty).or_default().push(j);
+                // A value's type is canonical, its functions' types as found (can_throw/).
+                let ty = self.canon(imp.ty);
+                index.exact.entry(ty).or_default().push(j);
             } else if let Some(head) = Head::of(&self.kind(imp.ty)) {
                 index.generic.entry(head).or_default().push(j);
             }
@@ -99,7 +104,6 @@ impl Cx<'_> {
             let generic = generic.map_or(&[][..], |v| v);
             #[cfg(test)]
             iface_work(exact.len() + generic.len(), 0);
-            let args = |cx: &Self, j: u32| cx.hir.imp(j).iface_args.clone();
             let first = exact.first().copied();
             // A generic impl counts where it comes before every impl for this very type, else
             // only one of those at `to` or the first of them does.
@@ -121,9 +125,13 @@ impl Cx<'_> {
                 return fits;
             }
             if let Some(first) = first {
-                let at = exact.iter().find(|&&j| self.hir.imp(j).iface_args == to);
+                let mut args = |j: u32| -> Vec<TyId> {
+                    let args = &self.hir.imp(j).iface_args;
+                    args.iter().map(|a| self.canon(*a)).collect()
+                };
+                let at = exact.iter().find(|&&j| args(j) == to);
                 let j = at.copied().unwrap_or(first);
-                return Some((j, cur, args(self, j)));
+                return Some((j, cur, args(j)));
             }
             let TyKind::Adt(d, xs) = kind else {
                 return None;

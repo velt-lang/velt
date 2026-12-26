@@ -1,0 +1,88 @@
+// A function giving a `Promise<never>` that rejects, as the method of an interface that gives a
+// `Promise<number>`: in an object literal, by its name, through `?:`, and as a class's own method
+// (#7440).
+interface Src {
+  next(): Promise<number>;
+}
+
+interface Keyed {
+  get(key: string): Promise<string | number>;
+}
+
+interface Pair<T> {
+  next(): Promise<T>;
+  other(): Promise<T>;
+}
+
+async function failing(): Promise<never> {
+  throw new TypeError("no value");
+}
+
+async function missing(key: string): Promise<never> {
+  throw new RangeError("no " + key);
+}
+
+async function good(): Promise<number> {
+  return 1;
+}
+
+async function run(name: string, s: Src): Promise<void> {
+  try {
+    console.log(name, await s.next());
+  } catch (e) {
+    console.log(name, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+await run("arrow", { next: () => failing() });
+await run("name", { next: failing });
+await run("method", {
+  next() {
+    return failing();
+  },
+});
+await run("reject", { next: () => Promise.reject(new TypeError("at once")) });
+
+const held: Src = { next: failing };
+await run("held", held);
+for (const s of [held, { next: good }]) {
+  await run("listed", s);
+}
+
+function pick(first: boolean): Src {
+  return { next: first ? failing : good };
+}
+
+await run("picked", pick(true));
+await run("picked", pick(false));
+await run("arms", { next: held === pick(true) ? good : () => failing() });
+
+class Closed implements Src {
+  async next(): Promise<never> {
+    throw new TypeError("closed");
+  }
+}
+
+await run("class", new Closed());
+
+async function look(k: Keyed): Promise<void> {
+  try {
+    console.log(await k.get("x"));
+  } catch (e) {
+    console.log(e instanceof RangeError, (e as Error).message);
+  }
+}
+
+await look({ get: missing });
+await look({ get: (key) => missing(key + key) });
+
+async function either<T>(p: Pair<T>): Promise<T> {
+  try {
+    return await p.next();
+  } catch (e) {
+    console.log((e as Error).message);
+    return await p.other();
+  }
+}
+
+console.log(await either({ next: () => failing(), other: good }));

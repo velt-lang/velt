@@ -13,9 +13,12 @@ use crate::dev::handover::{ReadFile, Stream};
 use velt_codegen_cl::{DevSession, Reload};
 
 use super::native::{source_files, Fingerprint};
+use ahead::{Ahead, Changed};
+
 use crate::cli::BuildArgs;
 use crate::commands::{failure_code, report};
 use crate::driver::{self, BuildOptions, Session};
+use velt_vir::vir::Program;
 
 /// For tests: a host with this set crashes when asked to reload, as one whose swap faults
 /// would: `segv` by a write to an inaccessible page once the build is done, anything else by an
@@ -72,7 +75,8 @@ pub fn serve_reloads(
                 }
                 // The new code runs; what the next save's comparison needs is made while the
                 // user edits.
-                if let Some((running, _)) = &carried.dev_program {
+                let running = carried.dev_program.as_ref();
+                if let Some((running, _)) = running.filter(|_| carried.ahead.is_none()) {
                     session.keep_running(running);
                 }
                 carried.prepare();
@@ -144,9 +148,11 @@ pub struct Carried {
     /// The last version's lowering (velt_vir `KeptLowering`): a warm reload lowers the edited
     /// files' functions into it.
     pub kept_lowering: Option<velt_vir::KeptLowering>,
-    /// The running version's optimized program, and what the debug pipeline kept of it: a
+    /// The last version's optimized program, and what the debug pipeline kept of it: a
     /// splice changes only some of its functions (`driver::Session::dev_program`).
     pub dev_program: Option<(velt_vir::vir::Program, velt_opt::DebugKept)>,
+    /// What the last version changed of the running one, where it was not taken in.
+    pub ahead: Ahead,
 }
 
 impl Carried {
@@ -156,6 +162,15 @@ impl Carried {
         if let Some(kept) = self.kept.as_ref().filter(|_| self.warm) {
             kept.prepare();
         }
+    }
+
+    /// The version `sess` built, `program`, is not taken in: the next save changes only some of
+    /// its functions all the same, and `changed` is what it changed of the running one.
+    fn keep_untaken(&mut self, sess: &mut Session, program: Program, changed: Changed) {
+        self.dev_program = (sess.debug_kept.take())
+            .filter(|_| self.kept_lowering.is_some())
+            .map(|kept| (program, kept));
+        self.ahead.stays(changed);
     }
 }
 
@@ -311,7 +326,9 @@ fn attempt(
                     let mut cold = cold_session(flags, &running);
                     // Names the compiler makes hold offsets, which the room for edits moves.
                     cold.edit_room = Some(velt_loader::EditRoom::of(cold_files));
-                    if let Err(unlike) = compare::verify(opts, &sess, p, &mut cold) {
+                    let unlike = compare::verify(opts, &sess, p, &mut cold).err();
+                    // The cold build read the files later: they may hold the next save's text.
+                    if let Some(unlike) = unlike.filter(|_| !settled::torn(&sess, began)) {
                         let (built, why) = *unlike;
                         // The cold version is the right one: it goes on as if built first.
                         crate::style::error(&format!("velt dev: {UNLIKE_COLD}: {why}"));
@@ -375,23 +392,41 @@ fn attempt(
         carried.own = Some(own);
         carried.interfaces = interfaces;
     }
-    let program = program.and_then(|p| {
-        step(Step::Loading);
-        load(&sess).map_err(crate::driver::BuildError::Failed)?;
-        Ok(p)
-    });
+    // What this version changes of the running one, that of versions before it that were not taken
+    // in included.
+    let ahead = !carried.ahead.is_none();
+    let changes = Changed {
+        functions: sess.dev_changed.clone(),
+        edited,
+    };
     let program = match program {
-        Ok(program) => program,
+        Ok(p) => {
+            let changes = carried.ahead.with(changes);
+            step(Step::Loading);
+            match load(&sess) {
+                Ok(()) => Ok((p, changes)),
+                Err(why) => {
+                    carried.keep_untaken(&mut sess, p, changes);
+                    Err(crate::driver::BuildError::Failed(why))
+                }
+            }
+        }
+        Err(err) => {
+            carried.dev_program = unused;
+            Err(err)
+        }
+    };
+    let (program, changes) = match program {
+        Ok(built) => built,
         Err(err) => {
             carried.seed = Some(running);
-            carried.dev_program = unused;
             if !last && settled::unsettled(&sess, began, &missing) {
                 return None;
             }
             report(&sess, verbose);
             failure_code(&err);
             return Some(Reloaded::Failed {
-                files: files_read(&sess, opts),
+                files: files_read(&sess, opts, carried),
             });
         }
     };
@@ -399,8 +434,13 @@ fn attempt(
         settled::torn(&sess, began)
             || (changed.is_some() && settled::unsettled(&sess, began, &missing))
     };
-    if !last && again() {
+    // Other literals in the version that runs are no half of a save: they are shown at once, and
+    // the files read tell the supervisor that there is more. So a value that is dragged, a save
+    // every few milliseconds, is seen on its way.
+    let whole_save = sess.literals_only && !ahead && changed.is_none();
+    if !last && !whole_save && again() {
         carried.seed = Some(running);
+        carried.keep_untaken(&mut sess, program, changes);
         return None;
     }
     if verbose {
@@ -410,7 +450,7 @@ fn attempt(
     if let Some(reason) = changed {
         carried.seed = next;
         report(&sess, verbose);
-        let files = files_read(&sess, opts);
+        let files = files_read(&sess, opts, carried);
         return Some(Reloaded::Restart { reason, files });
     }
     step(Step::Swapping);
@@ -425,15 +465,16 @@ fn attempt(
     if let Some(memory) = crate::driver::memory::read() {
         session.memory_is(memory.rss);
     }
-    session.edited_are(edited);
-    let outcome = match sess.dev_changed.take() {
-        Some(changed) => session.reload_changed(&program, &changed, &mut steps),
+    session.edited_are(changes.edited.clone());
+    let outcome = match &changes.functions {
+        Some(changed) => session.reload_changed(&program, changed, &mut steps),
         None => session.reload_timed(&program, &mut steps),
     };
     // A restart is decided before anything of the running version is touched.
     let restarts = matches!(outcome, Ok(Reload::Restart(_)));
     if restarts && !last && settled::unsettled(&sess, began, &missing) {
         carried.seed = Some(running);
+        carried.keep_untaken(&mut sess, program, changes);
         return None;
     }
     carried.seed = next;
@@ -456,7 +497,7 @@ fn attempt(
     sess.record_details("jit", &steps);
     report(&sess, verbose);
     // Not before the swap: the new code doesn't wait for it.
-    let files = files_read(&sess, opts);
+    let files = files_read(&sess, opts, carried);
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },
         Ok(Reload::Restart(reason)) => Reloaded::Restart { reason, files },
@@ -467,6 +508,7 @@ fn attempt(
     })
 }
 
+mod ahead;
 mod compare;
 mod settled;
 
@@ -492,16 +534,19 @@ fn lowered(program: &velt_vir::vir::Program, changed: Option<&[usize]>, whole: &
     )
 }
 
-/// The files the build of `sess` read, for the supervisor to watch.
-fn files_read(sess: &Session, opts: &BuildOptions) -> Vec<ReadFile> {
+/// The files the build of `sess` read, for the supervisor to watch, and those of the hook library
+/// that the check the next reload starts from has: this build may have failed before it looked at
+/// them.
+fn files_read(sess: &Session, opts: &BuildOptions, carried: &Carried) -> Vec<ReadFile> {
     let mut files = super::read_files(sess);
     let named = source_files(opts.packages.as_ref()).into_iter();
     files.extend(named.map(Into::into));
-    files.extend(
-        crate::driver::prebuilt_library_files()
-            .into_iter()
-            .map(Into::into),
-    );
+    let mut library = crate::driver::prebuilt_library_entries();
+    library.extend(carried.kept.iter().flat_map(|k| k.library_files.clone()));
+    library.sort_unstable();
+    library.dedup();
+    let library = crate::driver::prebuilt_library_files(&library).into_iter();
+    files.extend(library.map(Into::into));
     files
 }
 

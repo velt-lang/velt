@@ -35,6 +35,7 @@ impl<'m> Ctx<'m> {
     /// Define the closure of a rolled-back check again as `info` (`body::recheck`).
     pub(crate) fn redefine_closure(&mut self, id: DefId, span: Span, info: DefInfo<'m>) {
         self.fn_defs.push(id);
+        self.made.fns.push(id);
         self.rec.orphans.remove(&id);
         self.defs[id.0 as usize] = None;
         self.info[id.0 as usize] = info;
@@ -45,6 +46,7 @@ impl<'m> Ctx<'m> {
         if let Some(id) = self.taken_again(&info) {
             if matches!(info, DefInfo::Fn(_)) && !self.fn_defs.contains(&id) {
                 self.fn_defs.push(id);
+                self.made.fns.push(id);
             }
             self.rec.orphans.remove(&id);
             self.defs[id.0 as usize] = None;
@@ -55,6 +57,7 @@ impl<'m> Ctx<'m> {
         let id = DefId(self.defs.len() as u32);
         if matches!(info, DefInfo::Fn(_)) {
             self.fn_defs.push(id);
+            self.made.fns.push(id);
         }
         self.defs.push(None);
         self.info.push(info);
@@ -162,6 +165,16 @@ impl Ctx<'_> {
         self.defs.freeze();
         self.info.freeze();
         self.def_spans.freeze();
+    }
+
+    /// Is module `m` of the unit checked before the program's (`crate::units`): std's, and the
+    /// packages' where they are checked with it (`units::at::first_unit`)?
+    pub(crate) fn in_first_unit(&self, m: usize) -> bool {
+        match self.units_stage {
+            crate::units::Stage::Both => self.modules[m].is_std,
+            crate::units::Stage::Std => true,
+            crate::units::Stage::App => m < self.app_modules,
+        }
     }
 
     /// Is `d` a finished unit's definition (`crate::units`), which nothing writes any more?

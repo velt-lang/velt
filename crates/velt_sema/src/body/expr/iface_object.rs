@@ -308,12 +308,18 @@ impl FnCx<'_, '_> {
                         continue;
                     }
                     let mut exp = self.method_fn_type(m);
-                    if let Some(t) = v
+                    if let Some((t, r)) = v
                         .filter(|_| m.throws.is_none())
                         .and_then(|v| self.branches_throw(v, exp))
                     {
                         let params = m.params.iter().map(|p| p.ty).collect();
-                        exp = self.fn_type_rest(params, m.ret, Some(t), m.rest);
+                        let ret = match self.cx.ty.kind(m.ret) {
+                            &TyKind::Promise(v, e) if e == self.cx.ty.never => {
+                                self.cx.ty.promise_rejecting(v, r)
+                            }
+                            _ => m.ret,
+                        };
+                        exp = self.fn_type_rest(params, ret, Some(t), m.rest);
                     }
                     self.note_literal_params(&m.params.clone(), v);
                     self.note_iterator_site(v, iface);
@@ -679,8 +685,8 @@ impl FnCx<'_, '_> {
         });
         self.cx.note_setters(impl_index, setters);
         self.cx.made_again(around);
-        // The dispatch groups gain the new methods (`throws/groups.rs`): built again on next use.
-        self.cx.groups = None;
+        // The dispatch groups gain the new methods (`throws/groups.rs`).
+        self.cx.groups_gain(impl_index);
         let type_args: Vec<TyId> = ps.iter().map(|p| self.cx.ty.param(*p)).collect();
         let ty = self.cx.ty.intern(TyKind::Adt(d, type_args.clone()));
         let fields = values.into_iter().map(|(_, h, _)| h).collect();
@@ -773,11 +779,12 @@ impl FnCx<'_, '_> {
             .into_iter()
             .chain(m.params.iter().map(|p| p.ty))
             .collect();
-        // An async method without a clause: its promise rejects with what the value's does.
+        // An async method without a clause: its promise rejects with what the value's does, also
+        // where that gives another value, which converts (`() => fails()` of a `Promise<never>`).
         let ret = match (m.throws, self.cx.ty.kind(m.ret).clone(), self.fn_ret(h.ty)) {
             (None, TyKind::Promise(v, e), Some(r)) if e == self.cx.ty.never => {
                 match self.cx.ty.kind(r).clone() {
-                    TyKind::Promise(w, f) if w == v => self.cx.ty.promise_rejecting(v, f),
+                    TyKind::Promise(_, f) => self.cx.ty.promise_rejecting(v, f),
                     _ => m.ret,
                 }
             }

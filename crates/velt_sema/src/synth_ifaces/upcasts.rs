@@ -446,7 +446,7 @@ impl Ctx<'_> {
         let throwing = theirs.iter().find_map(|(n, m)| match m {
             Member::Method(..) => ours.iter().find_map(|(o, x)| match x {
                 Member::Field(f, _) if o == n => match self.ty.kind(*f) {
-                    TyKind::FnPtr { throws, .. } if *throws != self.ty.never => Some(n.clone()),
+                    TyKind::FnPtr { throws, .. } if !self.no_errors(*throws) => Some(n.clone()),
                     _ => None,
                 },
                 _ => None,
@@ -601,7 +601,7 @@ impl Ctx<'_> {
                 ret,
                 throws,
                 rest,
-            } => !rest && *throws == self.ty.never && params == ps && *ret == r,
+            } => !rest && self.no_errors(*throws) && params == ps && *ret == r,
             _ => false,
         }
     }

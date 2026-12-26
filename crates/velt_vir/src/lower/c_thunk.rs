@@ -146,11 +146,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let cret = self.cx.c_fn_cty(ret);
         let vret = c_call::c_vir(cret, wasm);
-        let callee = vir::Callee::Ptr {
-            target,
-            params: tys,
-            ret: vret,
-        };
+        let callee = vir::Callee::ptr(target, tys, vret);
         let dest = (vret != Ty::Unit).then(|| self.temp(vret));
         let std = self.in_std();
         self.foreign_before_c(std);
@@ -169,7 +165,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let fd = cx.fn_def(def);
         let (name, ret, span) = (fd.name.clone(), fd.ret, fd.span);
         let taken = fd.params.len() - fd.captures.len();
-        let throws = cx.fn_throws(fd, &[]);
+        let throws = cx.fn_throws(def, &[]);
         let modes: Vec<hir::PassMode> = fd.params.iter().map(|p| p.mode).collect();
         let strs: Vec<usize> = (0..cparams.len())
             .filter(|&k| cx.is_c_str_or_null(cparams[k]))

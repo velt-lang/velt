@@ -1,0 +1,1 @@
+TypeError: `Sub.inc` of a class held as `any` is not supported yet (#5478)
