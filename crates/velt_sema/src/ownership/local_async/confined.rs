@@ -576,7 +576,9 @@ impl Flow<'_> {
             self.escapes = true;
         }
         let m = call_mentions(c);
-        if given || self.puts {
+        // One given a single value has nothing else to put it in.
+        let alone = matches!(callee, Some(Callee::Intrinsic(_))) && args.len() == 1;
+        if (given || self.puts) && !alone {
             self.put_all(cx, d, &m);
         }
         if !given || self.escapes {
