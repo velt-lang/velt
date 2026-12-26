@@ -31,12 +31,12 @@ pub(in crate::driver) fn optimize(
     };
     let place =
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
-    if wanted != Use::Off && sess.turn.is_none() {
+    if !matches!(wanted, Use::Off | Use::Hooks) && sess.turn.is_none() {
         sess.turn = place.lock(sess.verbose);
     }
     let t = Instant::now();
     match wanted {
-        Use::Off => optimize_stage(sess, opts, program),
+        Use::Off | Use::Hooks => optimize_stage(sess, opts, program),
         Use::Debug => {
             sess.std_objects = serve::serve(program, opts, &cg, &place);
             sess.record("std cache", t);
