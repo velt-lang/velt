@@ -1,0 +1,301 @@
+// check: no leaks
+// Tasks that change what locks hold, again and again: rings made, dropped, moved into the other lock,
+// taken along or half taken along, a lock behind a lock that goes with the ring that holds it, and
+// callbacks that reach an object outside their lock, objects with functions, interface values and an `any`.
+import { AsyncLocalStorage } from "velt/async_context";
+import { cycles } from "velt/mem";
+
+class Node {
+  next: Node | null = null;
+  kids: Node[] = [];
+  constructor(public id: number) {}
+}
+
+type Lock = shared<Mutex<Node[]>>;
+
+// Two nodes on a cycle.
+function ring(id: number): Node {
+  const a = new Node(id);
+  const b = new Node(id);
+  a.next = b;
+  b.next = a;
+  b.kids.push(a);
+  return a;
+}
+
+function drop(count: number): number {
+  let sum = 0;
+  for (let i = 0; i < count; i++) {
+    sum += ring(i).next!.id;
+  }
+  return sum;
+}
+
+function whole(n: Node): number {
+  return n.next!.next === n ? 1 : 0;
+}
+
+// Out of one lock into the other and back.
+async function moves(a: Lock, b: Lock, k: number): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 400; i++) {
+    const x = a.with((d) => {
+      const n = d.pop() ?? ring(i);
+      n.kids.push(n);
+      return n;
+    });
+    b.with((e) => {
+      e.push(x);
+      drop(1);
+      if (e.length > 5) {
+        e.shift();
+      }
+    });
+    const y = b.with((e) => e.pop() ?? ring(k));
+    done += whole(y);
+    a.with((d) => {
+      d.push(y);
+      if (d.length > 5) {
+        d.shift();
+      }
+    });
+    if (i % 50 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+// Taken along, and stored only sometimes.
+async function takes(a: Lock, k: number): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 400; i++) {
+    const t = ring(k);
+    t.kids.push(ring(i), t);
+    t.kids.shift();
+    a.with((d) => {
+      t.kids.push(t);
+      t.next!.kids.pop();
+      if (i % 3 === 0) {
+        d.push(t);
+      }
+      if (d.length > 5) {
+        d.splice(0, 3);
+      }
+    });
+    done++;
+    if (i % 50 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+interface Named {
+  name(): string;
+}
+
+class Label implements Named {
+  constructor(public of: Handled) {}
+  name(): string {
+    return `n${this.of.id}`;
+  }
+}
+
+// What a drop of these may run is asked of what the program puts into them: nothing of its own.
+class Handled {
+  me: Handled | null = null;
+  on: (() => number) | null = null;
+  label: Named | null = null;
+  extra: any = null;
+  constructor(public id: number) {}
+}
+
+async function handles(lock: shared<Mutex<Handled[]>>, k: number): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 400; i++) {
+    done += lock.with((d) => {
+      const h = new Handled(k);
+      h.me = h;
+      h.on = () => h.id;
+      h.label = new Label(h);
+      h.extra = [h];
+      d[i % 3] = h;
+      return h.on() === k && h.label.name() === `n${k}` ? 1 : 0;
+    });
+    if (i % 50 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+class Holder {
+  me: Holder | null = null;
+  constructor(public lock: Lock) {}
+}
+
+// A ring that holds the last reference to another lock.
+async function holds(all: shared<Mutex<Holder[]>>, k: number): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 200; i++) {
+    all.with((d) => {
+      const lock = shared(new Mutex([ring(0)]));
+      for (let j = 0; j < 12; j++) {
+        lock.with((e) => {
+          e[0] = ring(j);
+        });
+      }
+      const h = new Holder(lock);
+      h.me = h;
+      d.push(h);
+      if (d.length > 5) {
+        d.shift();
+      }
+    });
+    done += all.with(
+      (d) => d[0]!.lock.with((e) => {
+        e[0] = ring(k);
+        return e.length;
+      }),
+    );
+    if (i % 50 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return done;
+}
+
+class Store {
+  lock = new Mutex([ring(0)]);
+}
+
+// Used before it goes where others find it.
+function used(): Lock {
+  const lock = new Mutex([ring(0)]);
+  for (let i = 0; i < 40; i++) {
+    lock.with((d) => {
+      d[0] = ring(i);
+    });
+  }
+  return shared(lock);
+}
+
+async function early(k: number): Promise<number> {
+  let done = 0;
+  for (let i = 0; i < 20; i++) {
+    const lock = used();
+    const store = new Store();
+    for (let j = 0; j < 40; j++) {
+      lock.with((d) => {
+        d[0] = ring(j);
+      });
+      done += store.lock.with((d) => {
+        d[0] = ring(k);
+        return d.length;
+      });
+    }
+    await Promise.resolve();
+  }
+  return done;
+}
+
+// An object of the task's that a callback reaches: captured, and through the task's context.
+async function reaches(
+  a: Lock,
+  c: Lock,
+  storage: AsyncLocalStorage<Node>,
+  k: number,
+): Promise<number> {
+  let done = 0;
+  const mine = ring(k);
+  await storage.run(ring(k), async () => {
+    for (let i = 0; i < 400; i++) {
+      a.with((d) => {
+        const other = mine.next!;
+        other.kids.push(mine);
+        other.kids.pop();
+        d[i % 3] = ring(i);
+      });
+      a.with((d) => {
+        const own = storage.getStore()!;
+        own.next!.kids.push(own);
+        own.next!.kids.pop();
+        d[i % 3] = ring(i);
+      });
+      a.with((d) => {
+        d[i % 3] = ring(mine.id);
+      });
+      // Given to the callback of one lock, used in the one around it.
+      a.with((d) => {
+        let given: Node | null = null;
+        c.with((e) => {
+          e[0] = ring(i);
+          given = storage.getStore()!;
+        });
+        given!.next!.kids.push(given!);
+        given!.next!.kids.pop();
+        d[i % 3] = ring(i);
+      });
+      const own = storage.getStore()!;
+      own.next = new Node(k);
+      own.next!.next = own;
+      done += whole(own) + whole(mine);
+      if (i % 50 === 0) {
+        await Promise.resolve();
+      }
+    }
+  });
+  return done;
+}
+
+async function main(): Promise<void> {
+  const a = shared(new Mutex([ring(0), ring(1), ring(2)]));
+  const b = shared(new Mutex([ring(0)]));
+  const c = shared(new Mutex([ring(0), ring(1), ring(2)]));
+  const all = shared(new Mutex([new Holder(shared(new Mutex([ring(0)])))]));
+  const one = shared(new Mutex([ring(0)]));
+  const handled = shared(new Mutex([new Handled(0), new Handled(0), new Handled(0)]));
+  const storage = new AsyncLocalStorage<Node>();
+  const tasks: Promise<number>[] = [];
+  for (let k = 0; k < 4; k++) {
+    tasks.push(spawn(moves(a, b, k)));
+    tasks.push(spawn(takes(a, k)));
+    tasks.push(spawn(handles(handled, k)));
+    tasks.push(spawn(early(k)));
+    tasks.push(spawn(holds(all, k)));
+    tasks.push(spawn(reaches(c, one, storage, k)));
+  }
+  let done = 0;
+  for (const t of tasks) {
+    done += await t;
+  }
+  console.log("tasks", done);
+
+  // One callback that drops a big tree among many that only add and take off.
+  const big = shared(new Mutex([ring(0)]));
+  cycles.collect();
+  const before = cycles.stats().freed;
+  for (let i = 0; i < 20000; i++) {
+    big.with((d) => {
+      if (i % 100 === 0) {
+        const root = ring(i);
+        for (let j = 0; j < 50; j++) {
+          const kid = ring(j);
+          kid.next!.next = root;
+          root.kids.push(kid);
+        }
+        d[0] = root;
+      } else {
+        const kid = new Node(i);
+        kid.next = d[0]!;
+        d.push(kid);
+        d.pop();
+      }
+    });
+  }
+  // All but the last few of 200 trees of 102 nodes.
+  console.log("trees", cycles.stats().freed - before > 18000);
+}
+
+await main();

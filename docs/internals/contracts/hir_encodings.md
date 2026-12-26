@@ -292,7 +292,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 ## Async closures, locks and JSON
 - An async fn's `FnDef::ret` is the body's return type `T` (the call's type is `Promise<T>`).
 - `spawn` accepts a promise value or an async closure. Promise errors: see "Errors" below.
-- `Mutex<T>` is the prelude struct `{ lock: u64; value: T }` (std/prelude/sync.velt);
+- `Mutex<T>` is the prelude struct `{ lock: u64; value: T; suspects: u64 }` (std/prelude/sync.velt);
   `m.with(f)` is `Intrinsic::MutexWith`, which calls `f` with the value by reference.
 - `JsonError` and `JsonValue` are the prelude's classes, found by qualified name. Optional fields
   are `T | undefined` fields (`T | null | undefined` for `a?: T | null`) with an `undefined`

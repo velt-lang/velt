@@ -4,6 +4,7 @@
 // `contextEnter`).
 
 import { contextEnter, contextFrame, contextLeave } from "velt/lang/intrinsics";
+import { cycleOpens } from "velt/lang/hooks/cycles_due";
 import { Frame, frameWith } from "./frame";
 
 /** The id of the next storage made. */
@@ -44,6 +45,8 @@ export class AsyncLocalStorage<T> {
     if (i < 0) {
       return undefined;
     }
+    // In the callback of a lock: an object of the task's.
+    cycleOpens();
     return f.values[i as usize] as T;
   }
 }

@@ -2,7 +2,7 @@
 // (cycles_roots.velt): how many objects it holds, whether any, and its end.
 
 import { addressCallWord } from "velt/lang/intrinsics";
-import { RC_WEAK, free, ld, ld64, st64, vat, vlen } from "./weak_mem";
+import { RC_WEAK, ld, ld64, st64, vat, vlen, vpush } from "./weak_mem";
 import { D_GONE } from "./cycles_table";
 import {
   CH_END,
@@ -11,9 +11,10 @@ import {
   SLOT,
   clearNumber,
   giveChunk,
+  slotDesc,
   slotObject,
 } from "./cycles_slots";
-import { TS_END, TS_FIRST, dropRun } from "./cycles_roots";
+import { TS_END, TS_FIRST, dropRun, giveSet } from "./cycles_roots";
 import { dropHolds } from "./cycles_holds";
 
 /** Whether `s` is past the last slot of chunk `ch`. */
@@ -52,7 +53,7 @@ export function dropSet(ts: usize): void {
     giveChunk(ch);
     ch = next;
   }
-  free(ts);
+  giveSet(ts);
 }
 
 /** Whether every slot of `ts` is emptied (its objects all freed or sent away). */
@@ -73,6 +74,24 @@ export function isEmpty(ts: usize): bool {
     ch = ld(ch + CH_NEXT);
   }
   return true;
+}
+
+/** The objects of `ts`, pairs with their descriptors in a vector (0: none). */
+export function objectsOf(ts: usize): usize {
+  let out: usize = 0;
+  let ch = ld(ts + TS_FIRST);
+  const end = ld(ts + TS_END);
+  while (ch !== 0) {
+    let s = ch + CH_SLOTS;
+    while (s !== end && !atChunkEnd(ch, s)) {
+      if (slotObject(s) !== 0) {
+        out = vpush(vpush(out, slotObject(s)), slotDesc(s));
+      }
+      s += SLOT;
+    }
+    ch = s === end ? 0 : ld(ch + CH_NEXT);
+  }
+  return out;
 }
 
 /** Marks every object of `ts` as in no set (its owner ends; the set is dropped after). */

@@ -82,14 +82,35 @@ const TS_BIAS: usize = 64;
 export const TS_RUN: usize = 72;
 /** The holds on the set's collections (cycles_holds.velt). */
 export const TS_HOLDS: usize = 80;
-const TS: usize = 88;
+/** Of a lock's set: the address of the lock's word for it (cycles_callback.velt), else 0. */
+export const TS_LOCK: usize = 88;
+/** The least threshold. */
+export const TS_LEAST: usize = 96;
+const TS: usize = 104;
+
+/** The bound of a search that follows whatever it meets (cycles_collect.velt). */
+export const NO_BOUND: usize = 0xffff_ffff_ffff_ffff;
 
 /** The first threshold; after a collection, twice the objects it left (at least this). */
 export const FIRST_THRESHOLD: usize = 4096;
 
+/** The blocks of sets given back (by `TS_NEW`): they stay sets, as a lock's word may still say one. */
+const GIVEN = new ThreadLocal<u64>(0);
+
+/** Gives back the block of set `ts`, whose chunks are given back. */
+export function giveSet(ts: usize): void {
+  st(ts + TS_LOCK, 0);
+  st(ts + TS_NEW, GIVEN.get() as usize);
+  GIVEN.set(ts as u64);
+}
+
 /** A new, empty tracked set. */
 export function newSet(): usize {
-  const ts = alloc(TS);
+  const given = GIVEN.get() as usize;
+  if (given !== 0) {
+    GIVEN.set(ld(given + TS_NEW) as u64);
+  }
+  const ts = given === 0 ? alloc(TS) : given;
   st(ts + TS_FIRST, 0);
   st(ts + TS_LAST, 0);
   st(ts + TS_END, 0);
@@ -101,6 +122,8 @@ export function newSet(): usize {
   st(ts + TS_BIAS, 0);
   st(ts + TS_RUN, 0);
   st(ts + TS_HOLDS, 0);
+  st(ts + TS_LOCK, 0);
+  st(ts + TS_LEAST, FIRST_THRESHOLD);
   return ts;
 }
 
@@ -282,8 +305,13 @@ export function compact(ts: usize): usize {
   let w = s;
   let wEnd = rEnd;
   while (r !== end) {
-    const o = slotObject(r);
-    if (o !== 0) {
+    // Most slots are empty where objects come and go.
+    const stop = end >= r && end <= rEnd ? end : rEnd;
+    while (r !== stop && ld64(r + S_OBJ) === 0) {
+      r += SLOT;
+    }
+    if (r !== stop) {
+      const o = slotObject(r);
       fillCounted(w, o, slotDesc(r), countOf(o));
       if (w !== r) {
         clearNumber(o);
@@ -296,8 +324,8 @@ export function compact(ts: usize): usize {
         w = wch + CH_SLOTS;
         wEnd = wch + CH_END;
       }
+      r += SLOT;
     }
-    r += SLOT;
     if (r === rEnd && r !== end) {
       rch = ld(rch + CH_NEXT);
       r = rch + CH_SLOTS;
@@ -331,7 +359,8 @@ export function shrink(ts: usize, ch: usize, end: usize): void {
 
 /** After a collection that left `left` objects, `joined` of the program's joined meanwhile. */
 export function settle(ts: usize, left: usize, joined: usize): void {
-  st(ts + TS_THRESHOLD, left * 2 > FIRST_THRESHOLD ? left * 2 : FIRST_THRESHOLD);
+  const least = ld(ts + TS_LEAST);
+  st(ts + TS_THRESHOLD, left * 2 > least ? left * 2 : least);
   st(ts + TS_LEFT, left);
   setJoins(ts, joined);
 }

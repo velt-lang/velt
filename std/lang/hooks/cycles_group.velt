@@ -19,7 +19,7 @@ import {
   inBlock,
   traceBlocks,
 } from "./cycles_blocks";
-import { freeGarbage, resurrected } from "./cycles_collect";
+import { freeGarbage, resurrected } from "./cycles_garbage";
 import { pin } from "./cycles_walks";
 import { NEW, ONE, R_BLOCKS, R_MEMBERS, R_SET, R_STACK, lower, note, noteOf } from "./cycles_notes";
 import * as ts from "./cycles_roots";
