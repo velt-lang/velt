@@ -167,6 +167,13 @@ pub(crate) fn again() -> bool {
     which().again != Again::No
 }
 
+/// Will the packages of the program be looked for in the unit of the check that starts next, one
+/// by units? Generated code is another program's part then: a package's own instances are the
+/// unit's.
+pub fn units_with_packages() -> bool {
+    may_have_packages()
+}
+
 /// May this process's checks have packages in std's unit (`VELT_UNITS_PACKAGES`)?
 pub fn units_packages_asked() -> bool {
     packages().is_some()

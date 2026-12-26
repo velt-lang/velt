@@ -123,25 +123,22 @@ pub(super) struct OfferFile {
     pub access: Vec<String>,
 }
 
-/// The key of program `root`'s offer. Each kind of check needs its own instances: one that loads
-/// every std module (`whole_std`) or only those the program uses, one of every module of a
-/// package, its tests too (`whole_package`: `velt check` there), or of the program alone, and one
-/// that nothing lowers (`check_only`: velt_sema `generated/plain_data.rs`) or a build's.
-pub(super) fn offer_key(
-    root: &Path,
-    require_main: bool,
-    whole_std: bool,
-    whole_package: bool,
-    check_only: bool,
-) -> Option<Key> {
+/// The key of program `root`'s offer. Each kind of check needs its own instances: `kind` says whether
+/// it needs an entry point; whether it loads every std module or only those the program uses;
+/// whether it is of every module of a package, its tests too (`velt check` there), or of the
+/// program alone; whether nothing lowers it (velt_sema `generated/plain_data.rs`) or a build does;
+/// and whether the program's packages are in std's unit, with the code generated for them. Builds
+/// of one program that take turns between two kinds have an offer each: with one for both, each
+/// would find the other's and check the program twice.
+pub(super) fn offer_key(root: &Path, kind: [bool; 5]) -> Option<Key> {
     crate::build_cache::cache()?;
     let mut h = KeyHasher::new();
-    h.part(b"generate-offer-v5");
+    h.part(b"generate-offer-v6");
     h.part(&crate::build_cache::compiler_identity().0);
     std_part(&mut h);
     // Absolute: the same relative path in another directory is another program.
     h.part(vpm::relpath::absolute(root).as_os_str().as_encoded_bytes());
-    h.part(&[require_main, whole_std, whole_package, check_only].map(u8::from));
+    h.part(&kind.map(u8::from));
     Some(h.finish())
 }
 
