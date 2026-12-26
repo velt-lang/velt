@@ -1,0 +1,6 @@
+first: 1, undefined
+first: TypeError: Cannot read property 'a, undefined
+second: 2, undefined
+second: 2, TypeError: Cannot read property 'b
+first: TypeError: Cannot read property 'a, TypeError: Cannot read property 'b
+main: 2 3

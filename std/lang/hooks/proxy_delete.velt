@@ -160,11 +160,14 @@ export function proxySetRefused(p: any, k: any): string {
   return why.slice(0, 11) === "Cannot add " ? `Cannot define ${why.slice(11)}` : why;
 }
 
-/** Why `target`, not a proxy, refuses a write of `k`. */
+/**
+ * Why `target`, not a proxy, refuses a write of `k`: asked with a symbol, which no field takes that
+ * can refuse a value for its type (velt_sema `view_refusal/tested.rs`).
+ */
 function setRefused(target: any, k: any): string {
   return typeof k === "symbol"
-    ? anyTrySet<string, string>(target, symbolKeyName(k as symbol), undefined)
-    : anyTrySet<string, any>(target, k, undefined);
+    ? anyTrySet<string, string>(target, symbolKeyName(k as symbol), PROXY_TARGET)
+    : anyTrySet<string, any>(target, k, PROXY_TARGET);
 }
 
 /**

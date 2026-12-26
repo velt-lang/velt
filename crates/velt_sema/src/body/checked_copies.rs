@@ -489,19 +489,24 @@ impl FnCx<'_, '_> {
             super::narrow::literal_facts::scope_known(&self.f.scopes, t).is_some()
                 || self.allowed_members(t).is_some()
         });
+        // Or one that a test narrowed to some members of its union (`typeof`, a literal).
+        // A `switch` asserts what it leaves only where that is needed (`asked_guards`).
+        let members = further
+            && token.is_some_and(|t| !self.is_asserted(t) && self.left_members(t).is_some())
+            && self.only_shown_or_asked(&name.name);
         let copy = self.is_awaited_copy(inner);
-        let whole = moves || copy && !further || self.as_is_source(inner);
+        let whole = moves || copy && (!further || members) || self.as_is_source(inner);
         // But where something ran since the test that may have cleared it (`this.user = "ann";
         // this.logout(); const u = this.user`, #6847).
         let cleared = !whole
             && !copy
-            && !further
+            && (!further || members)
             && path
-            && narrowed
-            && self.cleared_operand(inner, false).is_some()
-            && !token.is_some_and(|t| self.stays_as_tested(t))
+            && (narrowed || members)
+            && token.is_some_and(|t| self.changed_since_test(t))
+            && !token.is_some_and(|t| self.stays_as_tested(t, members))
             && !self.loses_facts(&name.name);
-        if !path || !narrowed || !(whole || cleared) {
+        if !path || !(narrowed || members) || !(whole || cleared) {
             if !path && self.only_shown(inner, name) {
                 let mark = self.as_is_spans.len();
                 self.mark_shown(inner);
@@ -527,7 +532,7 @@ impl FnCx<'_, '_> {
         let outer = self.raw_read.replace(inner.span);
         let h = self.expr(e, None, want);
         self.raw_read = outer;
-        if cleared && self.cx.ty.opt_payload(h.ty).is_some() {
+        if cleared && (members || self.cx.ty.opt_payload(h.ty).is_some()) {
             self.note_cleared_copy(inner.span);
         }
         h
@@ -551,7 +556,14 @@ impl FnCx<'_, '_> {
         // `const r = await this.q`, or `const r = this.q`, where `q` was cleared after its test.
         if self.note_awaited_copy(local, inner) {
             self.f.checked_copies.insert(local);
-            return self.narrow(&Fact::NonNull(local));
+            let token = (self.existing_field_token(inner)).or_else(|| self.named_local(inner));
+            if let Some(vs) = token.and_then(|t| self.left_members(t)) {
+                self.narrow(&Fact::Members(local, vs));
+            }
+            if token.is_none_or(|t| self.is_narrowed(t)) {
+                self.narrow(&Fact::NonNull(local));
+            }
+            return;
         }
         // `const c = xs[0]!` after a test of `xs[0]!.kind`.
         if let ast::ExprKind::NonNull(x) = &inner.kind {
@@ -581,9 +593,12 @@ impl FnCx<'_, '_> {
         if !nullable {
             return;
         }
-        let token = self.narrowed_source(inner);
-        if token.is_some() {
+        if let Some(token) = self.narrowed_source(inner) {
             self.f.checked_copies.insert(local);
+            let copied = self.is_awaited_local(token);
+            if let Some(vs) = copied.then(|| self.left_members(token)).flatten() {
+                self.narrow(&Fact::Members(local, vs));
+            }
             self.narrow(&Fact::NonNull(local));
         }
     }
@@ -661,24 +676,36 @@ impl FnCx<'_, '_> {
         self.narrowed_source(inner).is_some() || self.member_source(inner).is_some()
     }
 
-    /// The member `m` (variant `variant`) of checked copy `l` that a `typeof` test narrowed it
+    /// The members a test left in the place or copy `l`, where they are some of its union's.
+    pub(crate) fn left_members(&mut self, l: LocalId) -> Option<Vec<u32>> {
+        let ty = match self.token_path(l) {
+            Some(_) => self.token_path_ty(l)?,
+            None => match self.token_global_ty(l) {
+                Some(t) => t,
+                None => self.local_ty(l),
+            },
+        };
+        let all = self.cx.union_members(self.cx.ty.core(ty).unwrap_or(ty))?;
+        (self.allowed_members(l)).filter(|vs| !vs.is_empty() && vs.len() < all.len())
+    }
+
+    /// The member `m` (variant `variant`) of `scrutinee`, the value of checked copy `l`, that a `typeof` test narrowed it
     /// to, checked: `match (l) { M(v) => v, _ => panic }` (a call may have changed the field
     /// it was copied from before the copy).
     pub(crate) fn checked_member_read(
         &mut self,
         l: LocalId,
-        variant: u32,
-        m: TyId,
+        scrutinee: hir::Expr,
+        (variant, m): (u32, TyId),
         span: Span,
     ) -> hir::Expr {
         use hir::PatKind as P;
-        let ty = self.local_ty(l);
+        let ty = scrutinee.ty;
         let def = self
             .cx
             .union_def(ty)
             .map(|(d, _)| d)
             .expect("ICE: a checked copy narrowed to a member is a union");
-        let scrutinee = self.mk(H::Local(l, hir::UseMode::Borrow), ty, span);
         let (sub, value) = if self.cx.lit_value(m).is_some() {
             (self.pat(P::Wildcard, m, span), self.lit_const(m, span))
         } else {

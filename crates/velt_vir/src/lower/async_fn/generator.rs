@@ -27,7 +27,7 @@ use velt_sema::hir::{self, DefId, FnDef, Intrinsic, PassMode, TyId, TyKind};
 use super::gen_close::RETURN_THREW;
 use super::{AsyncInfo, Unstarted, CLOSE_BIT, DONE, DROP_BIT};
 use crate::lower::operand::proj;
-use crate::lower::{cint, unit, Cx, FnLower, ScopeKind, Work};
+use crate::lower::{cint, unit, Cx, FnLower, LkMode, ScopeKind, Work};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// Resume results.
@@ -665,6 +665,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return true;
         }
+        self.note_generator(def, self.mode == LkMode::Plain);
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
         self.push_scope(crate::lower::ScopeKind::Temps);

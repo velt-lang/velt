@@ -1,0 +1,28 @@
+// A promise that only rejects, given through a generic interface and through a union with a
+// function in it: its error arrives (#7145).
+interface Src<T> { next(): Promise<T> }
+async function failing(): Promise<never> { throw new Error("no value"); }
+async function first<T>(s: Src<T>): Promise<string> {
+  try {
+    await s.next();
+    return "a value";
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+async function viaUnion<T extends { n: number }>(x: (() => Promise<T>) | number): Promise<T | string> {
+  if (typeof x === "number") return "number";
+  try {
+    return await x();
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+async function main() {
+  console.log(await first({ next: () => failing() }));
+  console.log(await first({ next: failing }));
+  console.log(await first({ next: async () => { throw new Error("arrow"); } }));
+  console.log(await first({ next: () => Promise.reject(new Error("rejected")) }));
+  console.log(await viaUnion(() => failing()));
+}
+main();

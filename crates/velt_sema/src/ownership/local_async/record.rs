@@ -52,6 +52,7 @@ pub(super) fn any_writer(name: &str) -> Option<&'static str> {
 /// docs).
 pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
+    add_object_changes(cx);
     // In a check by units (`crate::units`) a unit's closures get the flag whatever the program
     // shares (D2: a finished unit's facts can't depend on a later unit), and only the unit's
     // closures are looked at; a whole-program check looks only when it shares a function.
@@ -120,14 +121,16 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
 /// Records in `Ctx::closure_changes` the closures that change what they captured, for the report
 /// where one leaves its task on a way the analysis doesn't follow (velt_vir glue/closure_left.rs),
 /// with what each changes itself. An async one always (with nothing, when it only calls a closure
-/// that does). A plain one where what the program `threw` may cross, unless the analysis saw it
-/// cross (`flags`): then it was refused, or runs on a copy as documented. Else only where an async
-/// closure changes something through it.
+/// that does). A plain one of the program where anything `leaves` its task: also one the analysis saw
+/// cross (`flags`), which it may not have refused; what the program gives its own `spawn` runs on a copy
+/// as documented, which the run time tells apart. Else only where an async closure changes something
+/// through it. Where anything leaves its task also each closure not seen to cross that captures
+/// something, for [`add_object_changes`].
 pub(super) fn record_closure_changes(
     cx: &mut Ctx,
     g: &super::graph::Graph,
     flags: &[u8],
-    threw: bool,
+    leaves: bool,
 ) {
     let mut closures: Vec<(DefId, bool)> = (g.nodes.iter().zip(flags))
         .filter_map(|(n, f)| match n {
@@ -152,20 +155,46 @@ pub(super) fn record_closure_changes(
             cx.closure_changes.insert(c, (true, own));
         }
     }
-    if through.is_empty() && !threw {
+    if through.is_empty() && !leaves {
         return;
     }
     for &(c, crosses) in &closures {
-        if is_async(cx, c) != Some(false) {
+        let plain = is_async(cx, c) == Some(false);
+        if !plain && (is_async(cx, c).is_none() || cx.closure_changes.contains_key(&c)) {
             continue;
         }
         let own = &cx.fn_info(c).mutated_captures;
-        let alone = threw && !crosses && !own.is_empty() && !in_library(cx, c);
+        let alone = leaves && (!crosses || plain && !own.is_empty()) && !in_library(cx, c);
         if alone || own.iter().any(|m| through.contains(m)) {
             let own = own.clone();
             cx.closure_changes.insert(c, (alone, own));
         }
     }
+}
+
+/// Adds to what a closure of `Ctx::closure_changes` changes itself the objects it captured that it
+/// changes through a method or hands to a function that does (`FnInfo::known_captures`, found
+/// once modes are inferred), and drops the closures that then change nothing.
+fn add_object_changes(cx: &mut Ctx) {
+    let mut all = std::mem::take(&mut cx.closure_changes);
+    all.retain(|&c, (alone, own)| {
+        let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
+            return true;
+        };
+        let Some(info) = cx.try_fn(c) else {
+            return true;
+        };
+        if *alone && !in_library(cx, c) {
+            for (i, k) in f.captures.iter().enumerate().take(64) {
+                let name = &f.body.locals[k.inner.0 as usize].name;
+                if info.known_captures & (1 << i) != 0 && own.iter().all(|(n, _)| n != name) {
+                    own.push((name.clone(), f.span));
+                }
+            }
+        }
+        !own.is_empty() || (f.is_async && !info.mutated_through.is_empty())
+    });
+    cx.closure_changes = all;
 }
 
 /// Does the program put a value that may hold a function in `shared(...)`, outside a lock?

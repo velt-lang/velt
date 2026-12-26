@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 use velt_vir::vir;
 
 use crate::abi::func_signature;
+use crate::dev::notes::NoteCode;
 use crate::eh_pads::raise_signature;
 use crate::externs::Kind;
 use crate::ids::{Data, Func};
@@ -91,6 +92,14 @@ impl<'a> Target<'a> {
             Func::Resume => (resume_signature(self.call_conv)?, false),
             Func::Raise => (raise_signature(self.call_conv), false),
         })
+    }
+
+    /// In a `velt dev` version, how code notes what an initializer reads (dev/notes.rs).
+    pub(crate) fn notes(&self) -> Option<&'a NoteCode> {
+        match self.naming {
+            Naming::Dev(_, _, notes) => Some(notes),
+            Naming::Program => None,
+        }
     }
 
     pub(crate) fn isa(&self) -> &'a dyn TargetIsa {

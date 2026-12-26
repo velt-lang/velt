@@ -1,0 +1,5 @@
+action: swap
+get /: hello TWO 0
+jit get /log: plain greeting greeting
+exe get /log: plain greeting
+jit get /hits: kept

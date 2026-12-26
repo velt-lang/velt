@@ -1,0 +1,107 @@
+// What a proxy's trap throws while `for...in` lists its keys, and what the body throws, go to the
+// `catch` around the loop, or to one in the caller. The body calls a function, so that the loop
+// walks a list of the keys (`[RECORD_LOOP_KEYS]`).
+type Rec = Record<string, any>;
+
+let fail = "";
+let calls = 0;
+
+function trap(at: string): void {
+  if (at === fail) {
+    throw new Error(`trap ${at}`);
+  }
+}
+
+function proxied(): any {
+  return new Proxy({ a: 1, b: 2, c: 3 } as any, {
+    ownKeys(t: any): any {
+      trap("ownKeys");
+      return Reflect.ownKeys(t);
+    },
+    getOwnPropertyDescriptor(t: any, k: any): any {
+      trap(`descriptor ${String(k)}`);
+      return Reflect.getOwnPropertyDescriptor(t, k);
+    },
+  });
+}
+
+function visit(k: string, v: any): string {
+  calls++;
+  if (fail === `body ${k}`) {
+    throw new RangeError(`body ${k}`);
+  }
+  return `${k}=${String(v)} `;
+}
+
+// Leaves to the caller.
+function loop(r: Rec): string {
+  let s = "";
+  for (const k in r) {
+    s += visit(k, r[k]);
+  }
+  return s;
+}
+
+// Caught around the loop, which made what it made.
+function caught(r: Rec): string {
+  let s = "";
+  try {
+    for (const k in r) {
+      s += visit(k, r[k]);
+    }
+  } catch (e) {
+    return `${s}caught ${(e as Error).name}: ${(e as Error).message}`;
+  } finally {
+    s += "finally";
+  }
+  return s;
+}
+
+// Caught inside the body: the loop goes on.
+function inside(r: Rec): string {
+  let s = "";
+  for (const k in r) {
+    try {
+      s += visit(k, r[k]);
+    } catch (e) {
+      s += `(${(e as Error).message}) `;
+    }
+  }
+  return s;
+}
+
+// The key a variable of its own, which the body assigns.
+function assigned(r: Rec): string {
+  let s = "";
+  for (let k in r) {
+    k = k + "";
+    s += visit(k, r[k]);
+  }
+  return s;
+}
+
+function from(f: (r: Rec) => string, r: Rec): string {
+  try {
+    return f(r);
+  } catch (e) {
+    return `caller ${(e as Error).name}: ${(e as Error).message}`;
+  }
+}
+
+for (const at of ["", "ownKeys", "descriptor a", "body a", "body c"]) {
+  fail = at;
+  calls = 0;
+  console.log(`[${at}]`);
+  console.log(" loop", from(loop, proxied() as Rec));
+  console.log(" caught", caught(proxied() as Rec));
+  console.log(" inside", from(inside, proxied() as Rec));
+  console.log(" assigned", from(assigned, proxied() as Rec));
+  // A record that is no proxy, in the same loops.
+  console.log(" plain", from(loop, { a: 1, c: 3 }), caught({ a: 1, c: 3 }), calls);
+}
+
+// A handler that throws nothing, and an object without a proxy seen as a record.
+fail = "";
+const quiet: any = new Proxy({ x: 1 } as any, {});
+const open: any = { y: 2 };
+console.log(loop(quiet as Rec), caught(open as Rec), loop({}));

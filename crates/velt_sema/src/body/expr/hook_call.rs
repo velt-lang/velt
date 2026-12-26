@@ -52,7 +52,9 @@ impl FnCx<'_, '_> {
         // (std/prelude/global/proxy_record.velt), not with std's own use of it for object views.
         let absent = h.name == "json_write_proxy"
             && crate::collect::exports::std_module(self.cx, &h.module()).is_none();
-        if absent || h.name == "deep_eq_proxy" && !self.uses_proxy() {
+        // So is `Array.isArray` of a proxy, which std asks beside its own.
+        let of_proxies = matches!(h.name, "deep_eq_proxy" | "any_is_array_proxy");
+        if absent || of_proxies && !self.uses_proxy() {
             self.check_args_loose(rest);
             return self.mk(
                 hir::ExprKind::Lit(hir::Lit::Bool(false)),

@@ -167,8 +167,8 @@ fn check_renaming(
         void_members_kept: voids,
         in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
-    // What a kept check's reload compares with the edited program's: `kept::probe` stops here.
-    let facts = kept::wants_facts(input).then(|| {
+    // What a kept check's reload compares with the edited program's: `kept_probe` stops here.
+    let facts = kept_probe::wants_facts(input).then(|| {
         let lifted = lifted
             .as_ref()
             .map(|l| (&l.local_fns, &l.all_fns, &l.unsafe_fns));
@@ -191,9 +191,9 @@ fn check_renaming(
             &closures,
             &root,
         ];
-        std::sync::Arc::new(kept::Facts::of(modules, &rest))
+        std::sync::Arc::new(kept_reload::Facts::of(modules, &rest))
     });
-    if kept::probed(facts.as_deref(), modules) {
+    if kept_probe::probed(facts.as_deref(), modules) {
         return ((None, vec![]), Default::default());
     }
     // What a round found it needed once it was too late to demand or check it.
@@ -222,7 +222,7 @@ fn check_renaming(
     // unit's own check nothing.
     let ask_of_program = |cx: &mut ctx::Ctx| {
         #[cfg(test)]
-        let all = units::codec::hook::program_facts();
+        let all = opts.units && units::codec::hook::program_facts();
         #[cfg(not(test))]
         let all = false;
         let of = |found: bool| all || found && cx.units_stage != units::Stage::Std;

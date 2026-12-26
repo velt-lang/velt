@@ -1,0 +1,130 @@
+// check: no leaks
+// A rest pattern over records takes its keys out of the copy in one step where the record has a
+// shape (std/lang/hooks/record_shaped_taken.velt): the keys left keep the source's order, whatever
+// order the pattern names its keys in, which of them the record has, and how it was made (#379).
+type R = Record<string, any>;
+
+function split(r: R): R {
+  const { ref, children, key, "aria-label": label, slots: named, ...rest } = r;
+  console.log(ref, children, key, label, named);
+  return rest;
+}
+
+function show(r: R): void {
+  const before = JSON.stringify(r);
+  const rest = split(r);
+  console.log(rest, Object.keys(rest).join());
+  if (JSON.stringify(r) !== before) {
+    console.log("the source changed");
+  }
+}
+
+// All, some and none of the keys, first, last and between.
+show({ children: 1, key: 2, ref: 3, "aria-label": 4, slots: 5 });
+show({ z: 0, key: "k", a: 1, children: "c", m: 2 });
+show({ m: 2, a: 1, z: 0 });
+show({ key: null, z: undefined, ref: 0 });
+show({ ref: "last-named-first", b: [1, 2], a: { key: "inner" }, children: undefined });
+show({ h: 1, g: 2, f: 3, e: 4, key: 5, c: 6, b: 7, a: 8 });
+
+// Records with a shape of their own, and plain ones.
+const grown: R = { a: 1, children: 2 };
+
+function add(r: R, k: string, v: any): void {
+  r[k] = v;
+}
+
+add(grown, "z", 3);
+add(grown, "key", 4);
+add(grown, "b", 5);
+show(grown);
+const plain: R = {};
+for (const k of ["q", "children", "10", "ref", "2", "p", "slots", "o"]) {
+  plain[k] = k;
+}
+show(plain);
+const cut: R = { a: 1, key: 2, b: 3, children: 4, c: 5 };
+delete cut.a;
+show(cut);
+show({});
+
+// A rest of a rest, and keys that come back, which go last.
+function twice(r: R): R {
+  const { a, ...one } = r;
+  const { key, c, ...two } = one;
+  two.a = a;
+  two.c = c;
+  return two;
+}
+
+console.log(twice({ a: 1, b: 2, c: 3, key: 4, d: 5 }), twice({ d: 5, c: 3 }));
+
+// The values left are the source's own, and those taken are freed once.
+const shared = { n: 1 };
+
+function hold(r: R): R {
+  const { first, ...rest } = r;
+  first.n++;
+  return rest;
+}
+
+const held = [hold({ first: shared, second: shared }), hold({ second: shared, first: shared })];
+held[0].second.n++;
+console.log(shared, held);
+
+// A pattern in a parameter, a loop and a nested place.
+const names = ({ key, ...rest }: R): string => Object.keys(rest).join("+") + key;
+let line = "";
+for (const { b, ...rest } of [
+  { a: 1, b: 2 },
+  { b: 1, c: 2 },
+] as R[]) {
+  line += names(rest) + b + " ";
+}
+console.log(line, names({ x: 1, key: 2, y: 3 }));
+
+// Two patterns with the same keys in another order, and one with a key twice.
+const same: R = { a: 1, b: 2, c: 3 };
+const { a: a1, b: b1, ...left1 } = same;
+const { b: b2, a: a2, a: a3, ...left2 } = same;
+console.log(a1, b1, left1, b2, a2, a3, left2);
+const { "0": zero, x: gone, ...odd } = { a: 1, x: 2 } as R;
+console.log(zero, gone, odd);
+
+// An object of a fixed type and a proxy read as records.
+interface Props {
+  key: string;
+  title: string;
+  children: number[];
+}
+
+const typed: Props = { key: "k", title: "t", children: [1] };
+show(typed as unknown as R);
+const seen: string[] = [];
+const proxy = new Proxy({ key: 1, b: 2, a: 3 } as R, {
+  get(t: R, k: string | symbol): any {
+    seen.push(String(k));
+    return t[k as string];
+  },
+});
+const { key: pk, ...left3 } = proxy;
+console.log(pk, left3, seen.join());
+
+// A key a runtime adds when it is missing, then a pattern and a loop, over many records.
+function props(r: R): R {
+  const own: R = { ...r };
+  if (!("children" in own)) {
+    own.children = undefined;
+  }
+  own["data-" + String(r.n % 3)] = r.n;
+  return own;
+}
+
+let listed = "";
+for (let n = 0; n < 6; n++) {
+  const { children, key: k3, ...rest } = props(n % 2 === 0 ? { n, title: "t" } : { key: n, n });
+  for (const name in rest) {
+    listed += name + names({ [name]: 1, key: k3 }) + " ";
+  }
+}
+console.log(listed);
