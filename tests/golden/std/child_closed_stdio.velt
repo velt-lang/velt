@@ -15,6 +15,7 @@
 import { execSync, spawn, SpawnOptions } from "velt/process/child";
 import { argv, args } from "velt/process";
 import * as fs from "velt/fs";
+import { IoError } from "velt/io";
 import { platform, tmpdir } from "velt/os";
 
 const BOTH = "echo out; echo err >&2";
@@ -115,7 +116,7 @@ async function ownEnd(): Promise<string> {
   } catch (err) {
     // A child without its stdin (a broken build) still gets waited for, or killed: left
     // running, it would keep this copy's output open for the outer program.
-    wrote = `, write: ${err.code}`;
+    wrote = `, write: ${(err as IoError).code}`;
   }
   const code = await p.wait();
   clearTimeout(timer);
@@ -141,7 +142,7 @@ async function closedSlot(): Promise<string> {
     got = `ran, ${fs.readFileSync(path).trim()}`;
     fs.unlinkSync(path);
   } catch (err) {
-    got = `threw ${err.code}`;
+    got = `threw ${(err as IoError).code}`;
   }
   const want = platform() == "linux" ? "ran, rc=1" : "threw EBADF";
   return got == want ? "as Node on this OS" : `unexpected: ${got}`;
