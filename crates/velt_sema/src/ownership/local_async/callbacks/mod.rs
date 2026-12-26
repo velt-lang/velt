@@ -117,6 +117,8 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         let dynamic = &mut Default::default();
         types::crossing_fns(cx, &roots[rooted..], &below, &mut seen, &mut fns, dynamic);
         rooted = roots.len();
+        // By the closure's type and whether it is untraced: a program has many closures of few types.
+        let mut best: FxHashMap<(TyId, bool), Option<Why>> = FxHashMap::default();
         for (n, node) in g.nodes.iter().enumerate() {
             if !matches!(node, Node::Lit(_)) || flags[n] & STORED == 0 {
                 continue;
@@ -124,18 +126,19 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
             // One stored in no field that crosses ([`super`]) isn't reached by its type either.
             // What an installed value holds is no crossing of its own: its type says it.
             let untraced = flags[n] & CROSSES == 0;
-            let found = fns
-                .iter()
-                // Only what crosses from the program: a library's own boundary reaches the
-                // program's callbacks along the values the program hands it (`Why::step`), never
-                // by the shape of a closure the library keeps (fetch's HTTP/2 session holds an
-                // `onClose: (() => void) | null`; its helpers' closures are one per function).
-                .filter(|(_, w)| !w.library && (!untraced || w.boundary == Boundary::Install))
-                .filter(|(t, _)| !types::mentions_param(cx, **t) && fits(cx, g.tys[n], **t))
-                .map(|(_, w)| *w)
-                // The preferred reason (`Why::before`, holders named on a tie), never the first
-                // in the map's order, which unrelated types change.
-                .reduce(|best, w| if w.before(&best, cx) { w } else { best });
+            let found = *(best.entry((g.tys[n], untraced))).or_insert_with(|| {
+                (fns.iter())
+                    // Only what crosses from the program: a library's own boundary reaches the
+                    // program's callbacks along the values the program hands it (`Why::step`), never
+                    // by the shape of a closure the library keeps (fetch's HTTP/2 session holds an
+                    // `onClose: (() => void) | null`; its helpers' closures are one per function).
+                    .filter(|(_, w)| !w.library && (!untraced || w.boundary == Boundary::Install))
+                    .filter(|(t, _)| !types::mentions_param(cx, **t) && fits(cx, g.tys[n], **t))
+                    .map(|(_, w)| *w)
+                    // The preferred reason (`Why::before`, holders named on a tie), never the first
+                    // in the map's order, which unrelated types change.
+                    .reduce(|best, w| if w.before(&best, cx) { w } else { best })
+            });
             if let Some(w) = found.filter(|w| why[n].is_none_or(|old| w.before(&old, cx))) {
                 work.push((n, w));
             }

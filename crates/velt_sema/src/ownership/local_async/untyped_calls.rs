@@ -7,6 +7,7 @@
 //! program makes dynamic (#4713); a value of a class may be of a class extending it.
 
 use std::collections::hash_map::Entry;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -27,6 +28,8 @@ pub(super) struct Untyped {
     seen: Option<usize>,
     /// [`outside_values`], found once.
     outside: Option<FxHashMap<DefId, Vec<TyId>>>,
+    /// May a function value of this type be one of `made[i]`?
+    fits: FxHashMap<(usize, TyId), bool>,
 }
 
 /// What the values made the `any` of one call hold.
@@ -38,21 +41,19 @@ struct Made {
     adts: FxHashSet<DefId>,
     /// The functions a module constant holds, or an object in it.
     named: FxHashSet<DefId>,
+    /// `adts` of every value the program makes dynamic, where it may be any of them.
+    all: Option<Rc<FxHashSet<DefId>>>,
 }
 
 impl Made {
     fn is_empty(&self) -> bool {
-        self.fns.is_empty() && self.adts.is_empty() && self.named.is_empty()
+        let any = self.all.as_ref().is_some_and(|all| !all.is_empty());
+        self.fns.is_empty() && self.adts.is_empty() && self.named.is_empty() && !any
     }
 
-    /// The value may be any of `all`, whose method or field `name` is called.
-    fn add_named(&mut self, cx: &Ctx, all: &Made, name: &str) {
-        self.adts.extend(all.adts.iter().copied());
-        for d in &all.adts {
-            let Some(a) = cx.adt(*d) else { continue };
-            let t = a.fields.iter().find(|f| f.name == name).map(|f| f.ty);
-            self.fns.extend(t.filter(|t| types::fn_like(cx, *t)));
-        }
+    /// May the value be an object of class or object type `d`?
+    fn is_object(&self, d: DefId) -> bool {
+        self.adts.contains(&d) || self.all.as_ref().is_some_and(|all| all.contains(&d))
     }
 }
 
@@ -72,13 +73,20 @@ impl Untyped {
         self.seen = Some(p.crossing);
         let made = self.made.get_or_insert_with(|| {
             let mut all = None;
+            // The function types the fields of each name have, of the objects among them.
+            let mut fields: FxHashMap<&str, Vec<TyId>> = FxHashMap::default();
             let known = &mut Known::default();
             (g.untyped_calls.iter())
                 .map(|c| {
                     let mut m = made(cx, g, &[c.callee], below, known);
                     if let (Some(name), true) = (&c.name, untraced(cx, g, c.callee)) {
-                        let all = all.get_or_insert_with(|| made_dynamic(cx, g, below, known));
-                        m.add_named(cx, all, name);
+                        let all = all
+                            .get_or_insert_with(|| Rc::new(made_dynamic(cx, g, below, known).adts));
+                        let of = fields
+                            .entry(name)
+                            .or_insert_with(|| fields_of(cx, all, name));
+                        m.fns.extend(of.iter().copied());
+                        m.all = Some(all.clone());
                     }
                     m
                 })
@@ -113,7 +121,7 @@ impl Untyped {
                 continue;
             }
             let mut tys: Option<Vec<TyId>> = None;
-            for (call, made) in g.untyped_calls.iter().zip(made.iter()) {
+            for (i, (call, made)) in g.untyped_calls.iter().zip(made.iter()).enumerate() {
                 // The arguments of a spread are one array.
                 let a = match call.spread {
                     true => call.args.first(),
@@ -127,15 +135,18 @@ impl Untyped {
                     // A call of the value itself calls no method of it.
                     Some(t) => {
                         call.method
-                            && matches!(cx.ty.kind(t), TyKind::Adt(c, _) if made.adts.contains(c))
+                            && matches!(cx.ty.kind(t), TyKind::Adt(c, _) if made.is_object(*c))
                             && (call.name.is_none() || call.name == name)
                     }
                     None => {
                         made.named.contains(&d)
                             || !made.fns.is_empty() && {
                                 let tys = tys.get_or_insert_with(|| value_types(cx, g, outside, d));
-                                (tys.iter())
-                                    .any(|&t| made.fns.iter().any(|&m| types::may_be(cx, t, m)))
+                                (tys.iter()).any(|&t| {
+                                    *(self.fits.entry((i, t))).or_insert_with(|| {
+                                        made.fns.iter().any(|&m| types::may_be(cx, t, m))
+                                    })
+                                })
                             }
                     }
                 };
@@ -217,6 +228,18 @@ fn untraced(cx: &Ctx, g: &Graph, callee: usize) -> bool {
     untraced_field(cx, g, callee, &mut reads) || !reads.is_empty()
 }
 
+/// The function types that the fields `name` of `adts` have.
+fn fields_of(cx: &Ctx, adts: &FxHashSet<DefId>, name: &str) -> Vec<TyId> {
+    let mut out: Vec<TyId> = (adts.iter())
+        .filter_map(|d| cx.adt(*d)?.fields.iter().find(|f| f.name == name))
+        .map(|f| f.ty)
+        .filter(|t| types::fn_like(cx, *t))
+        .collect();
+    out.sort_by_key(|t| t.0);
+    out.dedup();
+    out
+}
+
 /// What all the values the program makes dynamic hold.
 fn made_dynamic(
     cx: &mut Ctx,
@@ -283,7 +306,12 @@ fn made(
             e.insert(held).clone()
         }
     };
-    Made { fns, adts, named }
+    Made {
+        fns,
+        adts,
+        named,
+        all: None,
+    }
 }
 
 /// The function types values of the types `roots` hold, and the classes and object types whose
