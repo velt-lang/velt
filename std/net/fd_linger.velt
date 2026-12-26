@@ -1,0 +1,136 @@
+// velt/net (internal): the end of a connection this side closes first, while its peer may still be
+// sending. A socket closed with input unread, or sent more once it is closed, resets the
+// connection: the peer's next write fails, and Windows drops what the peer had received and not
+// read, the last thing this side sent. So the socket stays open here, its writing side shut down,
+// until the peer has closed its side: what comes is read and dropped.
+//
+// Such a socket is worth less than any connection that still serves: each has a limit of time and
+// bytes, the process a number of them that follows its limit of descriptors, and the oldest is
+// closed for a new one, for an accept that finds no descriptor left (std/net/fd_accept.velt), and by
+// a server that is full (`TcpStream` `endLingering`). One that waits has a task with its handle, and
+// nothing of the connection it was. Its wait is an idle one (sched_io_wait.velt `waitIdle`): the
+// program doesn't stay alive for it.
+
+import { fnAddress, promiseAt } from "velt/lang/intrinsics";
+import { sysconf$net } from "#net-calls";
+import * as sys from "#net-sys";
+import * as io from "velt/lang/hooks/sched_io";
+import * as wt from "velt/lang/hooks/sched_io_wait";
+import { GIVES_WAY } from "velt/net/fd_accept";
+import * as fio from "velt/net/fd_io";
+import * as table from "velt/net/fd_linger_table";
+
+/** The part of the process's descriptors that may wait at once, at most `table.PLACES`. */
+const PART: u64 = 8;
+/** The longest pause in what the peer sends, and the longest it all lasts, in nanoseconds. */
+const PAUSE_NS: u64 = 2000000000;
+const MAX_NS: u64 = 10000000000;
+/** The most that is read from one. */
+const MAX_BYTES: i64 = 16777216;
+/** Read at a time: mostly a close frame, or nothing, and more once that was full. */
+const FIRST: usize = 64;
+const CHUNK: usize = 16384;
+
+/** The most that may wait; asked once (0: not yet). */
+const MOST = new Atomic<u64>(0);
+
+function most(): u64 {
+  const known = MOST.load("relaxed");
+  if (known !== 0) {
+    return known;
+  }
+  let part = 0u64;
+  if (sys.SC_OPEN_MAX !== 0) {
+    // SAFETY: no precondition. -1: there is no limit, or none is known.
+    const limit = unsafe { sysconf$net(sys.SC_OPEN_MAX) };
+    part = limit < 0 ? 0 : (limit as u64) / PART;
+  }
+  const n = part === 0 || part > (table.PLACES as u64) ? (table.PLACES as u64) : part;
+  MOST.store(n, "relaxed");
+  return n;
+}
+
+/**
+ * Closes the plain stream `h` (the socket of the stream `of`, a TLS stream or `h` itself): its
+ * socket once the peer has closed, or a limit above is reached.
+ */
+export function closeLingering(h: u64, of: u64): void {
+  const own = fio.renew(h);
+  if (own === 0) {
+    fio.close(h);
+    return;
+  }
+  // An accept without a descriptor asks for these.
+  GIVES_WAY.store(fnAddress(giveWay) as u64, "release");
+  const oldest = table.put(of, own, most() as u32);
+  if (oldest !== 0) {
+    // Its task finds it closed.
+    fio.close(oldest);
+  }
+  spawn(linger(own, of));
+}
+
+/** Whether the socket of the closed stream `of` still waits. */
+export function lingers(of: u64): bool {
+  return table.has(of);
+}
+
+/** The closed streams whose sockets wait, the oldest first. */
+export function lingering(): u64[] {
+  return table.handles();
+}
+
+/** Closes the socket of the closed stream `of` now, if it waits. */
+export function end(of: u64): void {
+  const own = table.take(of);
+  if (own !== 0) {
+    fio.close(own);
+  }
+}
+
+/** `GIVES_WAY`: closes the socket that waits longest. */
+function giveWay(_: usize): usize {
+  const own = table.takeOldest();
+  if (own === 0) {
+    return 0;
+  }
+  fio.close(own);
+  return 1;
+}
+
+async function linger(h: u64, of: u64): Promise<void> {
+  let now = wt.now();
+  const until = now + MAX_NS;
+  let left = MAX_BYTES;
+  const first = Buffer.alloc(FIRST);
+  let more = false;
+  while (left > 0) {
+    const pause = now + PAUSE_NS;
+    const deadline = pause < until ? pause : until;
+    // Ends at once when there is something. SAFETY: `waitIdle` makes a heap future, given up to
+    // the promise.
+    await unsafe { promiseAt<void>(wt.waitIdle(h, io.K_READ, 0, deadline)) };
+    // The large buffer isn't kept while the socket waits.
+    const n = dropped(h, more ? Buffer.alloc(CHUNK) : first);
+    if (n < 0) {
+      break;
+    }
+    now = wt.now();
+    // The pause was too long, or a counted run ends.
+    if (now >= deadline || wt.idleEnded()) {
+      break;
+    }
+    left -= n;
+    more = more || n === (FIRST as i64);
+  }
+  end(of);
+}
+
+/** Reads what is there into `chunk`: how many bytes, or -1 at the stream's end or a failure. */
+function dropped(h: u64, chunk: u8[]): i64 {
+  const r = fio.tryReadInto(h, chunk, 0, chunk.length as u64);
+  if (r.code !== 0 || r.value === 0) {
+    return -1;
+  }
+  return r.value > 0 ? r.value : 0;
+}

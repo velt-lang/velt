@@ -1,0 +1,54 @@
+// velt/net (tests): the table of the sockets that wait for their peers (std/net/fd_linger_table.velt),
+// beside a plain list that does the same.
+import { describe, expect, it } from "velt/test";
+import { handles, has, PLACES, put, take, takeOldest } from "velt/net/fd_linger_table";
+
+describe("the table of lingering sockets", () => {
+  it("keeps the order, and gives the oldest up when it is full", () => {
+    while (takeOldest() != 0) {}
+    let list: [u64, u64][] = [];
+    let seed: u64 = 12345;
+    const random = (n: u64): u64 => {
+      seed = (seed * 1103515245u64 + 12345u64) & 0x7fffffffu64;
+      return (seed >> 8) % n;
+    };
+    let next: u64 = 1;
+    for (let round = 0; round < 20000; round++) {
+      // Mostly added at first, so it is full for a while.
+      const step = random(10);
+      if (step < (round < 10000 ? 7u64 : 4u64)) {
+        // Handles that differ in their halves, as a slot's and its generations do.
+        const of = ((next % 64) << 32) | (next + 1);
+        const own = next * 3;
+        next++;
+        const most = round % 3000 < 1500 ? PLACES as u32 : 40u32;
+        const gone = put(of, own, most);
+        let left: u64 = 0;
+        if (list.length >= (most as number)) {
+          left = list[0][1];
+          list = list.slice(1);
+        }
+        list.push([of, own]);
+        expect(gone).toBe(left);
+      } else if (step < 9 && list.length > 0) {
+        const at = random(list.length as u64) as number;
+        const [of, own] = list[at];
+        expect(has(of)).toBe(true);
+        expect(take(of)).toBe(own);
+        expect(has(of)).toBe(false);
+        expect(take(of)).toBe(0);
+        list = list.filter((_, i) => i != at);
+      } else {
+        const own = list.length > 0 ? list[0][1] : 0u64;
+        expect(takeOldest()).toBe(own);
+        list = list.slice(1);
+      }
+      if (round % 500 == 0) {
+        expect(handles()).toEqual(list.map((e) => e[0]));
+      }
+    }
+    expect(handles()).toEqual(list.map((e) => e[0]));
+    while (takeOldest() != 0) {}
+    expect(handles()).toEqual([]);
+  });
+});
