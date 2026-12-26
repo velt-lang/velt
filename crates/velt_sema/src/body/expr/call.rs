@@ -372,13 +372,10 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(f) => f,
         };
-        let (params, ret, throws, rest) = match self.cx.ty.kind(f.ty).clone() {
+        let (params, ret, rest) = match self.cx.ty.kind(f.ty).clone() {
             TyKind::FnPtr {
-                params,
-                ret,
-                throws,
-                rest,
-            } => (params, ret, throws, rest),
+                params, ret, rest, ..
+            } => (params, ret, rest),
             TyKind::Error | TyKind::Never => {
                 // The arguments are checked, and never evaluated: the callee gives no function.
                 self.check_args_loose(args);
@@ -473,10 +470,32 @@ impl FnCx<'_, '_> {
         let mut ck = self.check_call(&c, vec![], args, None, span);
         let kept = self.cx.fn_sites.value_args.len() - noted;
         self.cx.fn_sites.value_args.truncate(kept);
-        // Of a closure whose body is known, its own errors count (below), not its type's.
-        let known = closure.is_some() && crate::throws::common::common().types;
-        if throws != self.cx.ty.never && !known {
-            self.throw_by_value(throws, span);
+        self.value_call_throws(&f, closure, span);
+        let mut f = f;
+        set_place_mode(&mut f, UseMode::Borrow);
+        let guard = ck.guard.take();
+        let kind = H::Call {
+            callee: Callee::Indirect(Box::new(f)),
+            args: ck.args,
+        };
+        let call = self.mk(kind, ck.ret, span);
+        self.guarded_call(call, guard)
+    }
+
+    /// What the call at `span` of the function value `f` throws; `closure` is the one the `const`
+    /// read holds, if known.
+    pub(super) fn value_call_throws(
+        &mut self,
+        f: &hir::Expr,
+        closure: Option<hir::DefId>,
+        span: Span,
+    ) {
+        if let TyKind::FnPtr { throws, .. } = *self.cx.ty.kind(f.ty) {
+            // Of a closure whose body is known, its own errors count (below), not its type's.
+            let known = closure.is_some() && crate::throws::common::common().types;
+            if throws != self.cx.ty.never && !known {
+                self.throw_by_value(throws, span);
+            }
         }
         if closure.is_none() {
             self.throw_through(f.ty, span);
@@ -503,21 +522,12 @@ impl FnCx<'_, '_> {
             self.throw_src(crate::defs::ThrowSrc::Call(c, vec![], span));
         } else if let Some((d, args)) = named {
             self.throw_src(crate::defs::ThrowSrc::Call(d, args, span));
-        } else if !self.cx.scopes[self.module].is_std && !self.std_fn_value(&f) {
-            let site = self.site_of_value(&f);
+        } else if !self.cx.scopes[self.module].is_std && !self.std_fn_value(f) {
+            let site = self.site_of_value(f);
             self.cx.note_value_call(span, f.ty, site);
             self.throw_src(crate::defs::ThrowSrc::Indirect(f.ty, site, span));
-            self.promise_call_throws(&f, span);
+            self.promise_call_throws(f, span);
         }
-        let mut f = f;
-        set_place_mode(&mut f, UseMode::Borrow);
-        let guard = ck.guard.take();
-        let kind = H::Call {
-            callee: Callee::Indirect(Box::new(f)),
-            args: ck.args,
-        };
-        let call = self.mk(kind, ck.ret, span);
-        self.guarded_call(call, guard)
     }
 
     #[allow(clippy::too_many_arguments)] // mirrors `obj.prop<T>(args)` plus the checking context

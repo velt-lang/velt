@@ -355,6 +355,7 @@ impl<'m> Ctx<'m> {
             widening_values: Default::default(),
             js_api_modules: std::cell::OnceCell::new(),
             native_libraries: std::cell::OnceCell::new(),
+            tag_written: Default::default(),
             cause_written: std::cell::OnceCell::new(),
             cause_given: std::cell::OnceCell::new(),
             any_reasons: std::cell::OnceCell::new(),
