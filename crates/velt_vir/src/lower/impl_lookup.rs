@@ -7,7 +7,7 @@
 //! sema's), so a lookup's answer does not depend on which lookups are running and is
 //! remembered (`Cx::ext_memo`).
 
-use velt_sema::hir::{self, DefId, TyId, TyKind};
+use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 use super::ice;
 
@@ -193,6 +193,9 @@ impl super::Cx<'_> {
     /// value's type is canonical: `pat` may name another definition of the same shape (`Job<T>`
     /// beside `Job<number>`), and is that type then too.
     fn fits(&mut self, pat: TyId, ty: TyId, binds: &mut Vec<Option<TyId>>) -> bool {
+        if self.other_class(pat, ty) {
+            return false;
+        }
         let before = binds.clone();
         if self.match_ty(pat, ty, binds) {
             return true;
@@ -210,6 +213,19 @@ impl super::Cx<'_> {
         let unknown = self.intern(TyKind::Error);
         let known: Vec<TyId> = binds.iter().map(|b| b.unwrap_or(unknown)).collect();
         self.subst(pat, &known) == ty
+    }
+
+    /// Are `a` and `b` of two classes, or of two interfaces? No type arguments make them one type:
+    /// only object types and unions have other definitions of the same shape. Nearly every
+    /// implementation asked about is one of another class.
+    fn other_class(&self, a: TyId, b: TyId) -> bool {
+        let class =
+            |d: DefId| matches!(self.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class);
+        match (self.raw_kind(a), self.raw_kind(b)) {
+            (TyKind::Adt(a, _), TyKind::Adt(b, _)) => a != b && class(*a) && class(*b),
+            (TyKind::Dyn(a, _), TyKind::Dyn(b, _)) => a != b,
+            _ => false,
+        }
     }
 
     /// Binds the parameters of `pat` not yet bound to the parts of `ty` in their places.
