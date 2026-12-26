@@ -1,0 +1,83 @@
+// Deletes from record literals lead to shapes the program makes once and keeps, in a table that
+// holds 512 of them (std/lang/hooks/record_shape_without.velt): every subset of the keys of four
+// literals of eight keys, more than the table takes, twice over, each record as in JavaScript (#379).
+type R = Record<string, number>;
+
+function literal(kind: number): R {
+  if (kind == 0) {
+    return { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 };
+  }
+  if (kind == 1) {
+    return { ab: 1, bb: 2, cb: 3, db: 4, eb: 5, fb: 6, gb: 7, hb: 8 };
+  }
+  if (kind == 2) {
+    return { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+  }
+  return { h: 1, g: 2, f: 3, e: 4, d: 5, c: 6, b: 7, a: 8 };
+}
+
+function show(r: R): string {
+  let s = "";
+  for (const k in r) {
+    s += `${k}${r[k]} `;
+  }
+  return s;
+}
+
+let sum = 0;
+let wrong = 0;
+for (let round = 0; round < 2; round++) {
+  for (let kind = 0; kind < 4; kind++) {
+    const names = Object.keys(literal(kind));
+    for (let set = 0; set < 256; set++) {
+      const r = literal(kind);
+      let want = "";
+      // The keys leave in two orders, which lead to the same keys by other shapes.
+      for (let i = 0; i < 8; i++) {
+        const at = round == 0 ? i : 7 - i;
+        if ((set & (1 << at)) != 0) {
+          delete r[names[at]];
+        }
+      }
+      for (let i = 0; i < 8; i++) {
+        if ((set & (1 << i)) == 0) {
+          want += `${names[i]}${i + 1} `;
+        } else if (names[i] in r || r[names[i]] !== undefined) {
+          wrong++;
+        }
+      }
+      if (show(r) !== want || Object.keys(r).length !== want.split(" ").length - 1) {
+        wrong++;
+      }
+      if (set % 85 == 1) {
+        console.log(kind, set, show(r), r);
+      }
+      sum += want.length;
+    }
+  }
+}
+console.log(sum, wrong);
+
+// Records that share a kept shape stay apart: a key added to one, or deleted from it.
+function without(r: Record<string, any>): Record<string, any> {
+  const { children, key, ...rest } = r;
+  return rest;
+}
+
+const one = without({ id: 1, children: "x", key: 2, title: "t" });
+const two = without({ id: 2, children: "y", key: 3, title: "u" });
+one.extra = true;
+delete two.id;
+const three = without({ id: 3, children: "z", key: 4, title: "v" });
+one.children = "back";
+console.log(one, two, three);
+for (const k in three) {
+  delete three.title;
+  three.title = "again";
+  console.log(k, three);
+}
+// Down to no key, and up again.
+const none = without({ children: 1, key: 2 });
+console.log(none, Object.keys(none).length);
+none.key = 5;
+console.log(none);

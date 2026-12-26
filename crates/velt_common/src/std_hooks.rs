@@ -91,6 +91,11 @@ pub use module_hooks::BLOCKS_MODULE_ENTRY;
 /// program holds a promise (velt_sema `lazy_std` `share_off_hooks`), wherever std is loaded.
 pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
+/// The modules of the methods of `Object.prototype` an object held as `any` answers
+/// (std/lang/hooks/any_own.velt, any_own_proxy.velt): their hooks are live only in a program that
+/// calls one (velt_sema `Ctx::calls_object_method`), wherever std is loaded.
+pub const OWN_MODULE_ENTRIES: [&str; 2] = ["lang_hooks_any_own", "lang_hooks_any_own_proxy"];
+
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
 with_outside_hooks! {
     // array.velt: array constructors.
@@ -411,8 +416,10 @@ with_outside_hooks! {
     sched_finish => lang_hooks_sched, "schedFinish", sig((i32) -> void), lowered, prebuilt;
     /// A boxed promise of an initial state: `(poll, drop, state, size, align)`, lazy.
     sched_box => lang_hooks_sched, "schedBox", sig((usize, usize, usize, u64, u64) -> usize), lowered, prebuilt;
-    /// Does a lazy promise await what the task that made it runs (`schedBox`'s mark)?
-    sched_stays => lang_hooks_sched, "schedPromiseStays", sig((usize) -> bool), lowered, prebuilt;
+    /// Is a lazy promise one that the task that made it runs (`schedBox`'s mark, `schedCallStays`'s)?
+    sched_stays => lang_hooks_sched_node_transfer, "schedPromiseStays", sig((usize) -> bool), lowered, prebuilt;
+    /// The promise of a call that a function returns is one that this task runs, if it is lazy.
+    sched_call_stays => lang_hooks_sched_node_transfer, "schedCallStays", sig((usize) -> void), lowered, prebuilt;
     /// A promise started now (`(f, result_drop, rejecting)`), and one its owner gives up
     /// without cancelling it (`(f, quiet_drop)`).
     sched_start => lang_hooks_sched, "schedStart", sig((usize, usize, bool) -> void), lowered, prebuilt;

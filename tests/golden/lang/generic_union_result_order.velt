@@ -1,0 +1,113 @@
+// check: no leaks
+// Calls of a generic function with the result `A | B` whose literals are a step away from the
+// argument: they need the types the expected union gives in its order (beside
+// generic_union_result_args, #7040).
+type K = { k: "k"; n: number };
+type L = { k: "l"; s: string };
+
+const yes: boolean = [1].length > 0;
+
+function one<A, B>(a: A, b: B): A | B {
+  return yes ? a : b;
+}
+
+function field<A, B>(o: { a: A; b: B }): A | B {
+  return yes ? o.a : o.b;
+}
+
+function run<A, B>(f: () => A, g: () => B): A | B {
+  return yes ? f() : g();
+}
+
+async function wait<A, B>(f: () => Promise<A>, g: () => Promise<B>): Promise<A | B> {
+  return yes ? await f() : await g();
+}
+
+const base = { n: 5 };
+const found = ([] as K[]).find((x) => x.n > 0);
+
+const r1: K | L = one(yes ? { k: "k", n: 1 } : { k: "k", n: 2 }, { k: "l", s: "s" });
+const r2: K | L = one({ k: "k", n: 1 }, yes ? { k: "l", s: "a" } : { k: "l", s: "b" });
+const r3: K | L = one(found ?? { k: "k", n: 2 }, { k: "l", s: "s" });
+const r4: K | L = one({ k: "k", ...base }, { k: "l", s: "t" });
+const r5: K | L = field({ a: { k: "k", ...base }, b: { k: "l", s: "t" } });
+const r6: K | L = run(
+  () => {
+    return { k: "k", n: 1 };
+  },
+  () => {
+    return { k: "l", s: "z" };
+  },
+);
+const r7: K | L = run(
+  () => (yes ? { k: "k", n: 1 } : { k: "k", n: 3 }),
+  () => ({ k: "l", s: "z" }),
+);
+const r8: K[] | L[] = one([{ k: "k", n: 1 }], [{ k: "l", s: "z" }]);
+const r9: "on" | "off" = one(yes ? "on" : "on", "off");
+console.log(JSON.stringify([r1, r2, r3, r4, r5, r6, r7, r8, r9]));
+
+function returned(): K | L {
+  return one({ k: "k", n: 7 }, yes ? { k: "l", s: "a" } : { k: "l", s: "b" });
+}
+
+console.log(JSON.stringify(returned()));
+
+const late: K | L = await wait(
+  async () => {
+    return { k: "k", n: 8 };
+  },
+  async () => {
+    return { k: "l", s: "z" };
+  },
+);
+console.log(JSON.stringify(late));
+
+// An arrow's parameter hides the variable of its name, whose type says nothing of it.
+const x = 1;
+const y = "s";
+const seen = { x: 2, y: "t" };
+
+function app<A, B>(f: (x: string) => A, g: (y: number) => B): A | B {
+  return yes ? f("q") : g(1);
+}
+
+function parts<A, B>(f: (o: { x: string }) => A, g: (o: [number, number]) => B): A | B {
+  return yes ? f({ x: "p" }) : g([1, 2]);
+}
+
+const h1: string | number = app((x) => x + 1, (y) => y);
+const h2: string | number = app(
+  (x) => {
+    return x + 1;
+  },
+  (y) => {
+    return y;
+  },
+);
+const h3: number | string = app((y) => y, (x) => x * 2);
+const h4: string | number = parts(({ x }) => x, ([y, x]) => y + x);
+const h5: string | number = app((seen) => seen, (seen) => -seen);
+const h6: string | number = app((x) => (yes ? x : x + 1), (y) => y);
+console.log(h1, h2, h3, h4, h5, h6, x, y, seen.x);
+
+// The variables of the module, which nothing hides, do say their types.
+const h7: number | string = app(() => y + 1, () => x);
+const h8: string | number = app((s) => s + x, (n) => n + x);
+console.log(h7, h8);
+
+// The other way round than the expected order.
+function turned<A, B>(f: (x: number) => A, g: (y: string) => B): A | B {
+  return yes ? f(2) : g("g");
+}
+
+const h9: string | number = turned(
+  (y) => {
+    return y;
+  },
+  (x) => {
+    return x;
+  },
+);
+const h10: K | L = turned((n) => ({ k: "k", n }), (s) => ({ k: "l", s }));
+console.log(h9, JSON.stringify(h10));

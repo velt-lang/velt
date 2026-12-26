@@ -15,6 +15,7 @@
 //! such values convert to them (`Ctx::is_object_ty`, `is_function_ty`), so `T extends object`
 //! tells objects from primitives; they convert to `any` / `unknown` as they are.
 
+use crate::any_defaults::iface_methods;
 use crate::ctx::Ctx;
 use rustc_hash::FxHashMap;
 
@@ -370,6 +371,7 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
             a.fields.iter().map(|f| f.name.clone()).collect()
         });
         let (mut cur, mut cur_args) = (d, args);
+        let mut levels = vec![];
         for _ in 0..64 {
             let Some(a) = cx.adt(cur) else { break };
             // A standard-library class's `private` members are not in its `any` table: no
@@ -436,10 +438,14 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
                     rest,
                 });
             }
+            levels.push((cur, owner));
             let Some(base) = base else { break };
             let base = cx.subst(base, &cur_args);
             let Some(next) = cx.class_of(base) else { break };
             (cur, cur_args) = next;
+        }
+        for level in levels.into_iter().rev() {
+            default_methods(cx, level, &fields, &mut members);
         }
         if cx.literal_structs.contains(&d) {
             literal_accessors(cx, d, &mut members);
@@ -470,6 +476,36 @@ pub(crate) fn dyn_members(cx: &mut Ctx) -> Option<FxHashMap<DefId, Vec<DynMember
         }
     }
     Some(out)
+}
+
+/// Adds to `members` the default methods class `d` (its type `owner`, where its members are) takes
+/// over from interfaces: after the methods of all its base classes, those of the class nearest to the
+/// root first, as `collect::lookup_method` finds them.
+fn default_methods(
+    cx: &mut Ctx,
+    (d, owner): (DefId, TyId),
+    fields: &[String],
+    members: &mut Vec<DynMember>,
+) {
+    for m in iface_methods::inherited(cx, d) {
+        if fields.contains(&m.name) || members.iter().any(|o| o.name == m.name) {
+            continue;
+        }
+        let kind = match cx.fn_info(m.def).is_getter {
+            true => DynMemberKind::Getter,
+            false => DynMemberKind::Method,
+        };
+        let rest = cx.fn_info(m.def).rest;
+        if let Some(def) = iface_methods::entry(cx, d, &m) {
+            members.push(DynMember {
+                name: m.name,
+                kind,
+                def,
+                owner,
+                rest,
+            });
+        }
+    }
 }
 
 /// Does the program make object literals with accessors in its own modules (the standard

@@ -1,0 +1,42 @@
+// TypeScript's library names around promises (#7031): `PromiseLike<T>` and the results of
+// `Promise.allSettled` with TypeScript's one type argument, whose `reason` is an `any`.
+async function half(n: number): Promise<number> {
+  if (n % 2) throw new RangeError("odd " + n);
+  return n / 2;
+}
+
+function describe(r: PromiseSettledResult<number>): string {
+  return r.status === "fulfilled" ? "ok " + r.value : "failed " + r.reason.message;
+}
+
+const rs: PromiseSettledResult<number>[] = await Promise.allSettled([half(1), half(2)]);
+for (const r of rs) console.log(describe(r));
+for (const r of await Promise.allSettled([half(3), half(4)])) console.log(describe(r));
+
+const values = rs
+  .filter((r): r is PromiseFulfilledResult<number> => r.status === "fulfilled")
+  .map((r) => r.value);
+const reasons = rs
+  .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+  .map((r) => r.reason.message);
+console.log(values, reasons);
+
+const good: PromiseFulfilledResult<string> = { status: "fulfilled", value: "x" };
+const bad: PromiseRejectedResult = { status: "rejected", reason: 3 };
+const mixed: PromiseSettledResult<string>[] = [good, bad];
+for (const r of mixed) console.log(r.status === "rejected" ? r.reason : r.value);
+
+async function attempt(p: PromiseLike<number>): Promise<string> {
+  try {
+    return "got " + (await p);
+  } catch (e) {
+    return e instanceof Error ? e.name + ": " + e.message : "?";
+  }
+}
+console.log(await attempt(half(6)), "|", await attempt(half(7)));
+
+type MaybeAsync<T> = T | PromiseLike<T>;
+async function twice(x: MaybeAsync<number>): Promise<number> {
+  return (await x) * 2;
+}
+console.log(await twice(3), await twice(half(8)));

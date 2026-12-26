@@ -1,0 +1,2 @@
+Uncaught TypeError: Cannot assign to 'hello': a method can't be replaced on an instance of Base (not supported yet) at
+class_method_replaced_by_cast.velt:22:1

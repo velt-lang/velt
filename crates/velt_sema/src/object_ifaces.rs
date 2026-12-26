@@ -179,9 +179,11 @@ impl Ctx<'_> {
                 }
                 TyKind::Adt(d, a) if self.is_object_type(t) => {
                     // One with type arguments (made in a generic function) does not convert
-                    // yet; its fields may hold functions (`{ setup }` in `inObj<P>`).
+                    // yet, but may be viewed; its fields may hold functions (`{ setup }`).
                     if a.is_empty() {
                         self.object_impls.sources.push(t);
+                    } else if !self.has_type_params(t) {
+                        self.object_impls.views.classes.push(t);
                     }
                     let fields: Vec<TyId> = (self.adt(d).into_iter())
                         .flat_map(|x| x.fields.iter().map(|f| f.ty))
@@ -320,10 +322,12 @@ impl Ctx<'_> {
         if self.dynamic(t).is_some() || !args.iter().any(|a| self.has_type_params(*a)) {
             return false;
         }
-        (self.object_impls.sources.iter()).any(|s| match self.ty.kind(*s) {
-            TyKind::Adt(d, _) => self.may_fill(*d, *iface),
-            _ => true,
-        })
+        // One may fit only with the fields a cast adds to it, a source once it has them.
+        !self.object_impls.widen.asks.is_empty()
+            || (self.object_impls.sources.iter()).any(|s| match self.ty.kind(*s) {
+                TyKind::Adt(d, _) => self.may_fill(*d, *iface),
+                _ => true,
+            })
     }
 
     /// May an object converted to `any` be some interface that needs an implementation (one

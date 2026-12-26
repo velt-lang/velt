@@ -102,7 +102,8 @@ impl FnCx<'_, '_> {
     /// `t`, a function whose promise never settles (`Promise<never, E>`, an `async` arrow that
     /// always throws), used as `to`, the same function type giving a promise of another value
     /// (`Promise<T, F>`): `to` giving `Promise<T, E>`, which `t` converts to by its value alone
-    /// (`adapt_fn`, the promise's value converted where it settles). `None` for anything else.
+    /// (`adapt_fn`, the promise's value converted where it settles). `None` for anything else, also
+    /// where the other value isn't known yet: the wrapper would have `t`'s type again.
     pub(super) fn never_promise_fn(&mut self, t: TyId, to: TyId) -> Option<TyId> {
         let (
             TyKind::FnPtr {
@@ -127,7 +128,7 @@ impl FnCx<'_, '_> {
         else {
             return None;
         };
-        if tp != op || tx != ox || v != never || w == never {
+        if tp != op || tx != ox || v != never || w == never || self.cx.ty.has_error(w) {
             return None;
         }
         let ret = self.cx.ty.promise_rejecting(w, e);

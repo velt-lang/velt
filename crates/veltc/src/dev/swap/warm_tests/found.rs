@@ -138,7 +138,7 @@ fn an_edit_that_needs_another_round_refuses() {
     for (from, to, why) in [
         (
             "console.log(o.a);",
-            "const p = o as { a: number; b?: string }; p.a = 2; console.log(o.a, p.b);",
+            "const p = o as { a: number; b?: string }; p.a = 2; console.log(o.a);",
             "other views of objects",
         ),
         (
@@ -223,17 +223,20 @@ function main() {
 
 /// Random edits that once gave another program than a cold build: by a kept check that made fewer
 /// steps than another, or a std class that was a case of a dispatch or not by which body was
-/// checked first.
+/// checked first, or by what an earlier round had decided of an expression the edit changes, or a
+/// cold build that loads the program twice and left no room for edits the second time.
 #[test]
 fn random_edits_that_once_gave_another_program_give_the_cold_one() {
     let mut warm = 0;
-    for (name, seed) in [
-        ("any_cast_failed_caught_members", 130),
-        ("any_function_properties_lock_sites", 191),
-        ("any_union_cast_own_code", 576),
-        ("class_ctor_name_compare", 1154),
+    for (name, seed, edits) in [
+        ("any_cast_failed_caught_members", 130, 6),
+        ("any_function_properties_lock_sites", 191, 6),
+        ("any_text_lists", 605, 10),
+        ("any_union_cast_own_code", 576, 6),
+        ("class_ctor_name_compare", 1154, 6),
+        ("spread_in_written_type_passed", 4845, 10),
     ] {
-        let ((w, _), _) = random_edits(name, seed, 6, false).expect("it keeps its check");
+        let ((w, _), ..) = random_edits(name, seed, edits, false).expect("it keeps its check");
         warm += w;
     }
     assert!(warm > 0, "every edit was refused");

@@ -1,0 +1,15 @@
+// `hasOwnProperty` through `any` with a key written as text only: nothing converts a key then. The
+// class has its own `toString()`, which an object given as a key would be asked for.
+class C {
+  m(): number {
+    return 3;
+  }
+  toString(): string {
+    return "m";
+  }
+}
+
+const c: any = new C();
+console.log(c.hasOwnProperty("m"), c.hasOwnProperty("x"), c.propertyIsEnumerable("m"));
+const o: any = { a: 1, m: 2 };
+console.log(o.hasOwnProperty("a"), o.hasOwnProperty("b"));

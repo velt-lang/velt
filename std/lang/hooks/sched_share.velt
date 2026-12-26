@@ -40,6 +40,7 @@
 
 import { fnAddress, futDrop, futPoll, inline, noInline, statePoll } from "velt/lang/intrinsics";
 import * as pt from "./program_thread";
+import { isCopying, isolated } from "./sched_isolate_pin";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
 import * as nc from "./sched_node_catch";
@@ -98,7 +99,12 @@ export const H_LEAF: usize = 104;
  * it, and makes, settles and gives up its role there.
  */
 export const H_PROXIES: usize = 112;
-export const H_BYTES: usize = 120;
+/**
+ * The worker whose isolate the promise is shared in (sched_isolate.velt), plus 1, or 0: any task of
+ * that isolate may drop a holder, as they all run on that worker (sched_share_drop.velt).
+ */
+export const H_ISO: usize = 120;
+export const H_BYTES: usize = 128;
 
 /** It settled: its result is in `H_RESULT`, or its node panicked (no result). */
 export const DONE: u32 = 1;
@@ -177,17 +183,22 @@ export function schedShare(p: usize, size: u64, share: usize, rdrop: usize): usi
     // copy, becomes the promise shared on this task (`f` goes on forwarding to it).
     f = fwd;
   }
-  if (task === 0) {
+  if (task === 0 || isCopying()) {
+    // Where no task is current, or for a worker's copy of module state, made on that worker's thread
+    // from the snapshot, which every worker copies: the hub behind a lock.
     return so.offShare(f, size, share, rdrop);
   }
+  const iso = isolated();
   let leaf: usize = 0;
   if (m.ld(f) !== fnAddress(nd.nodePoll)) {
-    if (so.isOffHolder(f)) {
+    if (iso === 0 && so.isOffHolder(f)) {
       // A holder of the off-task hub: another holder of it (one hub, one identity).
       return so.offShare(f, size, share, rdrop);
     }
     // Not a node (a join handle, a sleep, a race, a runtime leaf): a lazy node of this task drives
-    // it, and it becomes that node's holder in place (sched_share_leaf.velt).
+    // it, and it becomes that node's holder in place (sched_share_leaf.velt). In an isolate, a
+    // holder of the off-task hub too: the worker takes one copy of the result, which all its
+    // holders see.
     leaf = f;
     f = lf.adopt(f, size);
   }
@@ -210,6 +221,9 @@ export function schedShare(p: usize, size: u64, share: usize, rdrop: usize): usi
   }
   m.st(h + H_WATCH, 1);
   m.st(h + H_TASK, task);
+  if (iso !== 0) {
+    m.st(h + H_ISO, m.ld(iso + t.E_INDEX) + 1);
+  }
   m.st(n + N_HUB, h);
   m.st(f, fnAddress(holderPoll));
   m.st(f + 8, fnAddress(holderDrop));
@@ -240,7 +254,7 @@ export function schedFutId(f: usize): u64 {
       const r = m.ld(h + H_LEAF);
       if (r !== 0) {
         // A shared leaf's promise (sched_share_leaf.velt): the leaf's address, as before the share.
-        return lf.leafOf(r) as u64;
+        return so.offIdAs(lf.leafOf(r), lf.pollOf(r));
       }
       n = m.ld(h + H_NODE);
       g = n + nd.N_HEAD;

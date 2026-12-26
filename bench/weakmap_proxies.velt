@@ -1,0 +1,78 @@
+// Reactive objects as libraries keep them (sigx, Vue's `reactiveMap`): each object's proxy is found
+// again from the object and the object from its proxy, in weak maps. The proxy holds the object, so
+// the entry `raw -> proxy` is a ring that goes when nothing outside holds either. The handler's
+// closures share a few variables, as such a library's do, which makes the ring some 20 objects.
+type Cell = { value: number };
+
+const toProxy = new WeakMap<object, object>();
+const toRaw = new WeakMap<object, object>();
+
+function reactive(raw: Cell): Cell {
+  const known = toProxy.get(raw);
+  if (known) {
+    return known as Cell;
+  }
+  let readers: Map<string, number> | null = null;
+  let writes: number | null = null;
+  let id: number | null = null;
+  let reset: ((v: number) => void) | null = null;
+  const count = (k: string): void => {
+    if (!readers) {
+      readers = new Map();
+    }
+    readers.set(k, (readers.get(k) ?? 0) + 1);
+  };
+  const proxy = new Proxy(raw, {
+    get(o: any, k: any, self: any): any {
+      if (k === "readers") {
+        return readers?.size ?? 0;
+      }
+      if (k === "reset") {
+        return (
+          reset ??= (v: number) => {
+            self.value = v;
+          }
+        );
+      }
+      if (id !== null) {
+        count(k);
+      }
+      return Reflect.get(o, k);
+    },
+    set(o: any, k: any, v: any): bool {
+      writes = (writes ?? 0) + 1;
+      return Reflect.set(o, k, v);
+    },
+    has(o: any, k: any): bool {
+      count(String(k));
+      return Reflect.has(o, k);
+    },
+    deleteProperty(o: any, k: any): bool {
+      writes = (writes ?? 0) + 1;
+      return Reflect.deleteProperty(o, k);
+    },
+  });
+  toRaw.set(proxy, raw);
+  toProxy.set(raw, proxy);
+  return proxy as Cell;
+}
+
+function round(n: number): number {
+  const all: Cell[] = [];
+  for (let i = 0; i < n; i++) {
+    all.push(reactive({ value: i }));
+  }
+  let sum = 0;
+  for (const c of all) {
+    sum += c.value;
+  }
+  return sum;
+}
+
+function main(): void {
+  let sum = 0;
+  for (let i = 0; i < 5; i++) {
+    sum += round(50000);
+  }
+  console.log(sum);
+}

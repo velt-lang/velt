@@ -23,6 +23,7 @@ mod no_window;
 mod reload_support;
 mod test_dir;
 mod zig_env;
+mod zig_home;
 
 const HEADER: &str = include_str!("foreign_loop/fl.h");
 const SOURCE: &str = include_str!("foreign_loop/fl.c");
@@ -51,17 +52,6 @@ fn project(dir: &Path) -> PathBuf {
     .unwrap();
     std::fs::write(app.join("src/main.velt"), MAIN).unwrap();
     app
-}
-
-/// A home whose zig cache is shared across tests, as tests/c_sources.rs's.
-fn home(dir: &Path) -> PathBuf {
-    let home = dir.join("home");
-    let shared = std::env::temp_dir().join("velt-test-c-sources-zig-cache");
-    std::fs::create_dir_all(&shared).unwrap();
-    let cache = home.join("cache").join("zig");
-    std::fs::create_dir_all(&cache).unwrap();
-    let _ = std::os::unix::fs::symlink(&shared, cache.join("build-cache"));
-    home
 }
 
 /// `cmd` without the variables of the executor this file sets per run, which the test's own
@@ -221,7 +211,7 @@ fn a_foreign_loop_hosts_the_executor_on_the_first_thread() {
         return;
     };
     let dir = test_dir::TestDir::new();
-    let home = home(dir.path());
+    let home = zig_home::home(dir.path());
     let app = project(dir.path());
     for release in [false, true] {
         let exe = dir

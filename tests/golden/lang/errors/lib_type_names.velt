@@ -1,0 +1,13 @@
+// `ArrayLike<T>` is a read-only array in Velt: a string is none, and nothing is written to it.
+// `BufferEncoding` takes Node's names only.
+function count(xs: ArrayLike<string>): number {
+  return xs.length;
+}
+
+function clear(xs: ArrayLike<number>) {
+  xs[0] = 0;
+}
+
+console.log(count("abc"));
+const e: BufferEncoding = "utf7";
+clear([1]);

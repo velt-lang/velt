@@ -1,0 +1,24 @@
+// A symbol key added through a cast, as `console.log` shows it (#7208): `Symbol(d)`, after the
+// string keys.
+
+const KEY = Symbol("handlers");
+const QUOTED = Symbol("on it's");
+
+class El {
+  tag = "div";
+}
+
+type Slots = { [KEY]?: number; [QUOTED]?: string; title?: string };
+
+function fill(slots: Slots): void {
+  slots[KEY] = 4;
+  slots[QUOTED] = "q";
+  slots.title = "t";
+}
+
+const el = new El();
+fill(el as unknown as Slots);
+console.log(el);
+const plain = { tag: "span" };
+fill(plain as unknown as Slots);
+console.log(plain);
