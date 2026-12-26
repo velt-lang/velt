@@ -23,7 +23,7 @@ use super::changes::Memo;
 use super::confined::{Confined, Leaves};
 use super::held_types::can_hold;
 use super::module_installs::initializer;
-use super::reach::{constructor, plain, refers, sharing};
+use super::reach::{changeable, constructor};
 use super::shares::locals_of;
 use super::targets::{self, Literals, Read};
 use super::types;
@@ -293,11 +293,6 @@ impl<'a> Holders<'a> {
         b
     }
 
-    /// May a value of type `t` be changed, or hold what may? A `shared` one is no copy.
-    fn changeable(&self, cx: &mut Ctx, t: TyId) -> bool {
-        types::fn_like(cx, t) || !plain(cx, t) && !sharing(cx, t) || refers(cx, t).is_some()
-    }
-
     /// May a value of one of the types be, or hold, a part of one of the other?
     fn related(&mut self, cx: &mut Ctx, a: TyId, b: TyId) -> bool {
         types::fn_like(cx, a) || types::fn_like(cx, b) || can_hold(cx, a, b, &mut self.memo)
@@ -316,7 +311,7 @@ impl<'a> Holders<'a> {
             h.returned &= known.returned;
         }
         let Some(b) = self.body(cx, d) else { return };
-        if !self.changeable(cx, b.0.body.locals[l.0 as usize].ty) {
+        if !changeable(cx, b.0.body.locals[l.0 as usize].ty) {
             return;
         }
         self.found.insert((d, l), h);
@@ -338,12 +333,12 @@ impl<'a> Holders<'a> {
         e: &Expr,
         (to, returned): (TyId, bool),
     ) {
-        if !self.changeable(cx, e.ty) {
+        if !changeable(cx, e.ty) {
             return;
         }
         let m = mentions(e);
         for (g, t) in m.globals {
-            if self.changeable(cx, t) && self.related(cx, to, t) {
+            if changeable(cx, t) && self.related(cx, to, t) {
                 self.add_slot(cx, g);
             }
         }
@@ -351,7 +346,7 @@ impl<'a> Holders<'a> {
         let Some(b) = self.body(cx, d) else { return };
         for l in locals_of(cx, &mentions(e)) {
             let t = b.0.body.locals[l.0 as usize].ty;
-            if self.changeable(cx, t) && self.related(cx, to, t) {
+            if changeable(cx, t) && self.related(cx, to, t) {
                 self.add(
                     cx,
                     d,
@@ -608,7 +603,7 @@ impl<'a> Holders<'a> {
         };
         let mut out = vec![];
         for (j, a) in args.iter().enumerate() {
-            if at.contains(&j) || !self.changeable(cx, a.ty) {
+            if at.contains(&j) || !changeable(cx, a.ty) {
                 continue;
             }
             let puts = fns.iter().any(|&k| {
@@ -655,7 +650,7 @@ impl<'a> Holders<'a> {
                 if self.names(cx, e, &has) && !self.installs_in(e) {
                     for &x in ls {
                         if !has.contains(&x)
-                            && self.changeable(cx, ty(x))
+                            && changeable(cx, ty(x))
                             && self.related(cx, ty(x), root)
                         {
                             has.insert(x);
@@ -714,7 +709,7 @@ impl<'a> Holders<'a> {
 
     /// Does `e` name one of `has`, and may its value hold it?
     fn names(&self, cx: &mut Ctx, e: &Expr, has: &FxHashSet<LocalId>) -> bool {
-        self.changeable(cx, e.ty) && (locals_of(cx, &mentions(e)).iter()).any(|l| has.contains(l))
+        changeable(cx, e.ty) && (locals_of(cx, &mentions(e)).iter()).any(|l| has.contains(l))
     }
 
     /// Adds what call `c` puts one of `has` in.

@@ -27,6 +27,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
+use crate::defs::FnKind;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 use crate::WorkerClass;
@@ -46,7 +47,7 @@ use super::worker_implicit::{
 };
 use super::worker_line::never_made;
 use super::worker_roots::{app_fn, app_props, app_slot, rooted, Returns};
-use super::worker_uses::{made, Uses};
+use super::worker_uses::{made, Code, Uses, Way};
 use super::Crossing;
 
 /// Functions deeper than this in the call graph from an installed value are not followed.
@@ -109,6 +110,9 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     };
     for x in list.iter_mut().filter(|x| never.contains(&x.at)) {
         x.at = first;
+    }
+    if nothing_changes(cx, &uses, (list, &values)) {
+        return;
     }
     let of_types: FxHashSet<DefId> = installed.iter().map(|x| x.closure).collect();
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
@@ -221,6 +225,45 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     };
     let walks = (&lits, Rc::new(uses), &mut ask);
     super::worker_late::check_late_writes(cx, installed, walks, &mut rets, &e1);
+}
+
+/// Has the app nothing that differs between the workers' copies: no module variable, no function
+/// whose value is taken, which may be given properties, and no closure that captured and no
+/// installed object that holds what can change? Most small servers are so, and nothing more is asked about them.
+fn nothing_changes(
+    cx: &mut Ctx,
+    uses: &Uses,
+    (list, values): (&[Crossing], &[super::ValueInstall]),
+) -> bool {
+    let slot = |i: usize| app_slot(cx, DefId(i as u32));
+    if list.iter().any(|x| x.held.is_some()) || cx.unit_defs().into_iter().any(slot) {
+        return false;
+    }
+    // An object that is installed may change its own fields.
+    let mut held: FxHashSet<TyId> = (values.iter().flat_map(|x| x.types.iter().copied()))
+        .filter(|&t| !super::types::fn_like(cx, t))
+        .collect();
+    for d in cx.unit_fns() {
+        let taken = || {
+            let mut uses = uses.of(Code::Fn(d)).iter();
+            uses.any(|u| u.way == Way::Value)
+        };
+        let i = cx.fn_info(d);
+        if app_props(cx, d) && i.kind != FnKind::Closure && taken() {
+            return false;
+        }
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
+        };
+        if f.captures.is_empty() || !app_fn(cx, d) {
+            continue;
+        }
+        if !i.mutated_captures.is_empty() || !i.mutated_through.is_empty() {
+            return false;
+        }
+        held.extend(super::holds::captured(f));
+    }
+    !(held.into_iter()).any(|t| super::reach::changeable(cx, t))
 }
 
 /// The code the installed values may run.

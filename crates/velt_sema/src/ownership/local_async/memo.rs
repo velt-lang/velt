@@ -75,6 +75,8 @@ pub(crate) struct WholeProgram {
     /// The fields some code stores a value that is not new in ([`super::fed::fed_fields`]).
     fed: OnceCell<Option<Rc<FxHashSet<Field>>>>,
     pub(super) shares: super::passed::Shares,
+    /// What [`super::reach::sharing`] says of a type, whose parts it searches.
+    pub(super) sharing: RefCell<FxHashMap<TyId, bool>>,
 }
 
 impl WholeProgram {

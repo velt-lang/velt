@@ -654,6 +654,11 @@ pub(super) fn plain(cx: &mut Ctx, t: TyId) -> bool {
     }
 }
 
+/// May a value of type `t` be changed, or hold what may? A `shared` one is no copy.
+pub(super) fn changeable(cx: &mut Ctx, t: TyId) -> bool {
+    super::types::fn_like(cx, t) || !plain(cx, t) && !sharing(cx, t) || refers(cx, t).is_some()
+}
+
 /// Is a value of `t` never the root nor something that leads to it: one that holds no reference
 /// ([`plain`]), or is shared ([`sharing`])? In a check that reports an error (`Memo::held`), what
 /// a generator yields and a `WeakRef` refers to counts.
@@ -678,6 +683,15 @@ pub(super) fn refers(cx: &mut Ctx, t: TyId) -> Option<TyId> {
 /// `Mutex`, a library's handle struct such as a `Channel` or a `TcpStream`, whose copies share
 /// what they handle), or shared with each call (a resource without `clone()`)?
 pub(super) fn sharing(cx: &mut Ctx, t: TyId) -> bool {
+    if let Some(&known) = cx.local_async.sharing.borrow().get(&t) {
+        return known;
+    }
+    let found = sharing_of(cx, t);
+    cx.local_async.sharing.borrow_mut().insert(t, found);
+    found
+}
+
+fn sharing_of(cx: &mut Ctx, t: TyId) -> bool {
     let handle = match cx.ty.kind(t) {
         TyKind::Adt(d, _) | TyKind::Dyn(d, _) => cx.adt(*d).is_some_and(|a| {
             // An `AbortSignal` is a class around a `shared` cell.
