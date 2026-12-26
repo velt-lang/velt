@@ -86,7 +86,7 @@ export const TS_HOLDS: usize = 80;
 export const TS_LOCK: usize = 88;
 /** The least threshold. */
 export const TS_LEAST: usize = 96;
-/** The collections of the set, large, since one looked at all of it (cycles_steps.velt `youngEnds`). */
+/** The searches of the set, large, that begin without the pass over the new objects (cycles_steps.velt `tryYoung`). */
 export const TS_YOUNG: usize = 104;
 const TS: usize = 112;
 

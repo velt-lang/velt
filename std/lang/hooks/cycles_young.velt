@@ -6,7 +6,8 @@
 // A step takes the next slots, with what the new objects in them reach among the new ones, as one
 // group: the references to each are counted from the objects as they are, and those with none but
 // from the garbage of the group are freed (cycles_group.velt), all before the program runs on. So it holds
-// whatever the program does between two steps. An object of the group that has another reference is
+// whatever the program does between two steps. Only objects of the group are followed, so a step takes no
+// longer for what they lead to. An object of the group that has another reference is
 // marked live, as a search marks it, and isn't new any more.
 
 import { fnAddress } from "velt/lang/intrinsics";
@@ -16,21 +17,22 @@ import { blockLess } from "./cycles_blocks";
 import { buryFound, collectDead, mark, trace } from "./cycles_group";
 import { noteCollection } from "./cycles_stats";
 import {
-  GROUPED,
   NEW,
-  ONE,
+  OWN,
   R_AT,
   R_BLOCKS,
   R_CHUNK,
   R_FREED,
   R_HELD,
   R_JOINS,
+  R_KEPT,
   R_SET,
   R_SMALL,
   R_TO,
   R_TO_CHUNK,
   SLICE,
-  note,
+  isOwn,
+  noteOwn,
 } from "./cycles_notes";
 import { CH_BIAS, CH_END } from "./cycles_slots";
 import * as ts from "./cycles_roots";
@@ -77,7 +79,7 @@ export function youngStep(set: usize, r: usize): bool {
 /** The object in slot `s` is one of the group, `found` of the references to it known. */
 function join(r: usize, s: usize, found: usize): void {
   const k = ts.countOf(ts.slotObject(s));
-  note(s, k < found ? 0 : k - found);
+  noteOwn(s, k < found ? 0 : k - found);
   st(r + R_SMALL, vpush(ld(r + R_SMALL), s));
 }
 
@@ -130,7 +132,7 @@ function visitYoung(ctx: u64, child: u64, t: u64): void {
     if (!full) {
       join(r, s, 1);
     }
-  } else if (v > ONE && v < GROUPED) {
+  } else if (v !== OWN && isOwn(v)) {
     ts.setSlotRefs(s, v - 1);
   }
 }
@@ -139,10 +141,12 @@ function visitYoung(ctx: u64, child: u64, t: u64): void {
 function closeUp(r: usize, from: usize, stop: usize): void {
   let ch = ld(r + R_TO_CHUNK);
   let w = ld(r + R_TO);
+  let kept = ld(r + R_KEPT);
   for (let s = from; s !== stop; s += ts.SLOT) {
     if (ts.slotObject(s) === 0) {
       continue;
     }
+    kept++;
     if (w === ch + CH_END) {
       ch = ld(ch + ts.CH_NEXT);
       w = ch + ts.CH_SLOTS;
@@ -156,13 +160,14 @@ function closeUp(r: usize, from: usize, stop: usize): void {
   }
   st(r + R_TO_CHUNK, ch);
   st(r + R_TO, w);
+  st(r + R_KEPT, kept);
 }
 
-/** How many of the program's joins are left, of `joined`, once the search `r` freed what it did. */
-export function grown(set: usize, r: usize): usize {
-  const joined = ts.joins(set);
-  const less = ld(r + R_JOINS) + ld(r + R_FREED);
-  return joined > less ? joined - less : 0;
+/** By how much the set grew since the last collection, once the pass went over all of it. */
+export function grew(set: usize, r: usize): usize {
+  const kept = ld(r + R_KEPT);
+  const left = ld(set + ts.TS_LEFT);
+  return kept > left ? kept - left : 0;
 }
 
 /** Was it worth it: is half of what it looked at freed? */
@@ -170,9 +175,9 @@ export function paid(r: usize): bool {
   return ld(r + R_FREED) * 2 >= ld(r + R_HELD);
 }
 
-/** The pass alone was the collection. */
-export function youngOver(set: usize, left: usize): void {
+/** The pass alone was the collection: the set grew by `more`. */
+export function youngOver(set: usize, more: usize): void {
   ts.dropRun(set);
-  ts.setJoins(set, left);
+  ts.setJoins(set, more);
   noteCollection(1, 0);
 }

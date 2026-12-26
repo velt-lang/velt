@@ -230,8 +230,16 @@ export function tracedFreed(): u64 {
   return TRACED_FREED.load();
 }
 
+/** How many objects of the plain type a collection traced. */
+const TRACED = new Atomic<u64>(0);
+
+export function traced(): u64 {
+  return TRACED.load();
+}
+
 /** The plain type's trace glue. */
 export function traceObj(obj: usize, visit: usize, ctx: usize): void {
+  TRACED.add(1);
   if (isFreed(obj)) {
     TRACED_FREED.add(1);
     return;

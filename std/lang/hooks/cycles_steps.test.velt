@@ -25,11 +25,20 @@ import {
 import { DUE, STATE } from "velt/lang/hooks/cycles_due";
 import { beginHold, endHold, heldOff } from "velt/lang/hooks/cycles_holds";
 import { setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
-import { FIRST_THRESHOLD, TS_HOLDS, TS_RUN, joins, newSet } from "velt/lang/hooks/cycles_roots";
+import {
+  FIRST_THRESHOLD,
+  TS_HOLDS,
+  TS_RUN,
+  TS_YOUNG,
+  compact,
+  dropRun,
+  joins,
+  newSet,
+} from "velt/lang/hooks/cycles_roots";
 import { dropSet } from "velt/lang/hooks/cycles_walks";
-import { step } from "velt/lang/hooks/cycles_steps";
+import { YOUNG, step } from "velt/lang/hooks/cycles_steps";
 import { R_CANDIDATES, R_PHASE, SLICE } from "velt/lang/hooks/cycles_notes";
-import { ld, st64, vlen } from "velt/lang/hooks/weak_mem";
+import { ld, st, st64, vlen } from "velt/lang/hooks/weak_mem";
 import {
   clearsInDispose,
   count,
@@ -46,6 +55,7 @@ import {
   retain,
   setField,
   setUp,
+  traced,
   tracedFreed,
 } from "velt/lang/hooks/cycles_test_objects";
 
@@ -278,7 +288,7 @@ describe("a collection in steps", () => {
     expect(finished > 100).toBe(true);
   });
 
-  it("looks at the new objects first, and at all of them now and then", () => {
+  it("looks at the new objects first, and at the older ones in the other passes", () => {
     setUp();
     cycleCollectAll();
     const before = live();
@@ -292,7 +302,6 @@ describe("a collection in steps", () => {
     const old = live() - before;
     // Garbage among the objects a search found live, and new garbage around them.
     release(kept.pop()!);
-    let left: i64 = 0;
     for (let round = 0; round < 8; round++) {
       for (let i: i32 = 0; i < 200; i++) {
         const o = i % 2 === 0 ? ring(3, i % 7 === 0) : blockRing(9);
@@ -301,12 +310,12 @@ describe("a collection in steps", () => {
       }
       while (step(ownSet(), true, true)) {}
       expect(tracedFreed()).toBe(0);
-      left = live() - before;
-      if (round === 0) {
-        expect(left).toBe(old);
-      }
+      const left = live() - before;
+      expect(left === old || left === old - 4).toBe(true);
     }
-    expect(left).toBe(old - 4);
+    // The other passes look at the older ones too.
+    runSteps();
+    expect(live() - before).toBe(old - 4);
     for (const o of kept) {
       release(o);
     }
@@ -492,6 +501,75 @@ describe("a collection in steps", () => {
     expect(tracedFreed()).toBe(0);
     expect(wrong).toBe(0);
     expect(freed > 1000).toBe(true);
+  });
+
+  it("goes on when the program's objects join, not when the search's own do", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    // Of each ring one object joins, and the search adds the other.
+    for (let i = 0; i < 70_000; i++) {
+      release(ring(2, false));
+    }
+    expect(STATE.get() & DUE).toBe(DUE);
+    cycleSafepoint();
+    expect(ld(ownSet() + TS_RUN) !== 0).toBe(true);
+    expect(live() < before + 140_000).toBe(true);
+    expect(STATE.get() & DUE).toBe(0);
+    runSteps();
+    cycleCollectAll();
+    expect(live() - before).toBe(0);
+  });
+
+  it("looks at no older object in the first pass, whatever was left in its slot", () => {
+    setUp();
+    cycleCollectAll();
+    const before = live();
+    const old = ring(5000, false);
+    SLICE.store(4);
+    for (const left of ["live", "counted", "noted"]) {
+      // Each object of the ring joins, and is looked at by a search.
+      cycleCollectAll();
+      release(retain(old));
+      runSteps();
+      if (left !== "live") {
+        compact(ownSet());
+      }
+      if (left === "noted") {
+        // A search that is given up after its first pass, which wrote a note into every slot.
+        while (step(ownSet(), true) && ld(ld(ownSet() + TS_RUN) + R_PHASE) === 0) {}
+        dropRun(ownSet());
+      }
+      // New objects that the program holds, each with a reference to the ring.
+      const held: usize[] = [];
+      for (let i = 0; i < 40; i++) {
+        const o = newObj(0, 0, 0);
+        setField(o, 1, retain(old));
+        release(retain(o));
+        held.push(o);
+      }
+      st(ownSet() + TS_YOUNG, 0);
+      let most: u64 = 0;
+      let phase: usize = 0;
+      do {
+        const was = traced();
+        step(ownSet(), true, true);
+        most = traced() - was > most ? traced() - was : most;
+        const r = ld(ownSet() + TS_RUN);
+        phase = r === 0 ? 0 : ld(r + R_PHASE);
+      } while (phase === YOUNG);
+      expect(most > 0).toBe(true);
+      expect(most <= 64).toBe(true);
+      runSteps();
+      for (const o of held) {
+        release(o);
+      }
+      expect(live() - before).toBe(5000);
+    }
+    SLICE.store(64);
+    release(old);
+    runSteps();
+    expect(live() - before).toBe(0);
   });
 
   it("keeps a ring the program gets back between two steps, at whichever step", () => {
