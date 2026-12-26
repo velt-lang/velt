@@ -13,7 +13,7 @@ async function main() {
   try {
     console.log(await failNum(7));
   } catch (e) {
-    const err: IoError = e;
+    const err: IoError = e as IoError;
     console.log(`${err.code}: ${err.message}`);
   }
 }
