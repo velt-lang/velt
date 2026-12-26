@@ -1,0 +1,100 @@
+// velt/lang/hooks (internal): the shapes that deletes from static shapes lead to (record_shaped.velt).
+//
+// `const { children, ...rest } = props` copies a shaped record and deletes `children` from the
+// copy, for each record that comes by, and always from the same few shapes. So the shape without
+// the key is made once and kept: a table of the program's, keyed by the shape it came from and the
+// key's place in it, names it from then on. Such a shape is as good as a static one: aligned (bit
+// 0 clear), never freed or changed, shared by every record that got it, and itself a shape that a
+// further delete starts from.
+//
+// The table is made at the first such delete and holds `PLACES` shapes. A pair that finds no free
+// place in the `TRIES` it may take gets no kept shape (`shapeWithout` is 0), and its record a shape
+// of its own. So a program keeps at most `PLACES` shapes, however many it deletes from. Only
+// deletes lead here, not added keys, whose number has no bound.
+//
+// Threads share the table: a place is set once, from 0 to a finished block, with a compare and
+// swap, and the thread that loses the race for a pair uses the winner's block or the next place.
+// A block that lost is never freed: once per thread racing, at most.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressLoad,
+  addressStore,
+  recordShapeLen,
+} from "velt/lang/intrinsics";
+import { lastingZeroed } from "#mem-lasting";
+
+const PLACES: usize = 512;
+const TRIES: usize = 4;
+
+/** The table's address (0 until the first delete). */
+const TABLE = new Atomic<usize>(0);
+
+function table(): usize {
+  const t = TABLE.load("acquire");
+  if (t != 0) {
+    return t;
+  }
+  const mine = lastingZeroed(PLACES * 8);
+  const won = TABLE.compareExchange(0, mine, "acqrel", "acquire");
+  return won == 0 ? mine : won;
+}
+
+/**
+ * The shape at `from` without its key `drop`, written at `to`, which has room for it (a count, a
+ * tag per key, three words per key). Unsafe: `from` is a shape with more than `drop` keys, and
+ * `to` a block no one else has.
+ */
+export unsafe function writeShapeWithout(from: usize, drop: usize, to: usize) {
+  const n = recordShapeLen(from as u64);
+  const m = drop < n ? n - 1 : n;
+  addressStore<u64>(to, m as u64);
+  let j: usize = 0;
+  for (let i: usize = 0; i < n; i++) {
+    if (i != drop) {
+      addressStore<u64>(to + 8 + j * 8, addressLoad<u64>(from + 8 + i * 8));
+      const src = from + 8 + n * 8 + i * 24;
+      const dst = to + 8 + m * 8 + j * 24;
+      addressStore<u64>(dst, addressLoad<u64>(src));
+      addressStore<u64>(dst + 8, addressLoad<u64>(src + 8));
+      addressStore<u64>(dst + 16, addressLoad<u64>(src + 16));
+      j++;
+    }
+  }
+}
+
+/** The kept shape of `from` (static or kept: aligned) without its key `drop`, or 0 (module docs). */
+export function shapeWithout(from: u64, drop: usize): u64 {
+  // A shape is aligned to 8 and has at most 8 keys, so the pair is one word.
+  const pair = from | (drop as u64);
+  const t = table();
+  let at = (((from >> 3) ^ (from >> 12)) as usize) + drop * 37;
+  let made: usize = 0;
+  for (let k: usize = 0; k < TRIES; k++) {
+    const place = t + (at % PLACES) * 8;
+    // SAFETY: a word of the table, which is never freed.
+    let block = unsafe { addressAtomicLoad<usize>(place, "acquire") };
+    if (block == 0) {
+      if (made == 0) {
+        made = lastingZeroed(16 + (recordShapeLen(from) - 1) * 32);
+        // SAFETY: a new block with room for the pair and a shape of one key less.
+        unsafe {
+          addressStore<u64>(made, pair);
+          writeShapeWithout(from as usize, drop, made + 8);
+        }
+      }
+      // SAFETY: as above.
+      block = unsafe { addressAtomicCas<usize>(place, 0, made, "acqrel", "acquire") };
+      if (block == 0) {
+        return (made + 8) as u64;
+      }
+    }
+    // SAFETY: a finished block, never freed: its first word is its pair.
+    if (unsafe { addressLoad<u64>(block) } == pair) {
+      return (block + 8) as u64;
+    }
+    at++;
+  }
+  return 0;
+}
