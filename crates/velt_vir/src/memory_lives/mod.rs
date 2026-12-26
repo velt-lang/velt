@@ -31,10 +31,12 @@
 use crate::vir::{self, Callee, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty};
 
 mod cfg;
+mod kept;
 mod spans;
 #[cfg(test)]
 mod spans_tests;
 use cfg::Cfg;
+pub use kept::{kept, Kept};
 pub use spans::Spans;
 
 /// How an access at a point uses a local's bytes.

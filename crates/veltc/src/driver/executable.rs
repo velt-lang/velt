@@ -90,6 +90,12 @@ pub(super) fn build_on_current_thread(
     // again, after the optimizer inlined into it (`velt_vir::start_up`).
     cpu_check::fill(&mut program, required, &target);
     velt_vir::start_up::mark_baseline(&mut program);
+    if std::env::var_os("DBG_KEPT").is_some() {
+        let k = velt_vir::memory_lives::kept(&program);
+        for (f, i) in k.functions { eprintln!("KEPT {i} {f}"); }
+        for (f, i) in k.packed { eprintln!("PACK {i} {f}"); }
+        for e in k.externs { eprintln!("EXT {e}"); }
+    }
     if opts.emit == Emit::Vir {
         return Ok(Artifact::Vir(program.to_string()));
     }
