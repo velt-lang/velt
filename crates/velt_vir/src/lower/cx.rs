@@ -310,6 +310,9 @@ pub(super) struct Cx<'h> {
     pub(super) cur_own_deep: bool,
     /// For a `Work::ByMode` being built: the instance its entry calls in read mode.
     pub(super) by_mode_target: Option<FuncId>,
+    /// The functions that ask the thread's read mode (`Work::Checked`) and may run
+    /// the program's code: a generator's body, a dispose (boxing/reads_built.rs).
+    pub(super) asks_mode: FxHashSet<FuncId>,
     /// Each closure literal's function, and whether it is a `read` callback in read mode.
     pub(super) closure_parents: FxHashMap<DefId, (Option<DefId>, bool)>,
     /// Functions whose instances made an option of an option with another nothing (`T | null`
