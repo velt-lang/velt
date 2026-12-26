@@ -3,7 +3,7 @@
 
 use velt_common::Span;
 
-use super::{CTy, DefId, Expr, TyId};
+use super::{CTy, Callee, DefId, Expr, ExprKind, TyId};
 
 /// Module-level `let`s: one slot each in a process-wide tuple (hir_encodings.md "Module state").
 #[derive(Clone, Debug)]
@@ -54,6 +54,27 @@ pub struct GlobalDef {
     /// `Intrinsic::WeakRead` of the bare `Global(d)`, so a bare one is only that operand, an
     /// `Assign`'s place or the initializer's target. Additive.
     pub weak: bool,
+}
+
+impl GlobalDef {
+    /// Does the initializer make its value ([`is_made`])?
+    pub fn is_made(&self) -> bool {
+        is_made(&self.init)
+    }
+}
+
+/// Does the initializer `e` make an object, or call a function: is it more than a literal, a name or
+/// what those compute? In a program for `velt dev` a constant with such a one is a function of its
+/// own (velt_vir lower/constant_fn.rs), and no check of other code looks into it.
+pub fn is_made(mut e: &Expr) -> bool {
+    while let ExprKind::Upcast(x) | ExprKind::WrapSome(x) | ExprKind::Cast(x) = &e.kind {
+        e = x;
+    }
+    match &e.kind {
+        ExprKind::AdtLit { .. } | ExprKind::New { .. } | ExprKind::Tuple(_) => true,
+        ExprKind::Call { callee, .. } => !matches!(callee, Callee::Intrinsic(_)),
+        _ => false,
+    }
 }
 
 /// A variable of a C library: `Global(d)` reads it from memory at each use, and an assignment

@@ -123,7 +123,7 @@ impl Builder<'_> {
 
 /// Calls `visit` with every constant of `f`'s code and every function or extern it calls (as the
 /// constant naming it).
-fn for_each_id(f: &mut Function, visit: &mut impl FnMut(&mut Const)) {
+pub(crate) fn for_each_id(f: &mut Function, visit: &mut impl FnMut(&mut Const)) {
     // Call-site hints, which this backend ignores.
     f.inline_calls.clear();
     for block in &mut f.blocks {
