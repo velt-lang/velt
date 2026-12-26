@@ -5,7 +5,7 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::lower::WALK_ANSWERS;
+use crate::lower::{CYCLE_EDGES, WALK_ANSWERS};
 
 use super::std_src::check_src;
 
@@ -91,4 +91,92 @@ fn trace_glue_asks_about_each_type_once_per_pass() {
     assert_eq!(passes, more_passes);
     let (few, many) = (few.len(), many.len());
     assert!(many <= 5 * few, "{few} types walked for 10, {many} for 40");
+}
+
+/// `n` branches of `depth` classes below one base class, each at a type of its own, whose objects are
+/// on a cycle through the list of children: `n` instantiations of the base, each with the same
+/// classes below.
+fn components(n: usize, depth: usize) -> String {
+    let mut s = String::from(
+        "class Component<P> {\n  children: Component<P>[] = [];\n  props: P;\n  \
+         constructor(props: P) { this.props = props; }\n  size(): number { return 0; }\n}\n",
+    );
+    for i in 0..n {
+        s += &format!("interface P{i} {{ p{i}: number; }}\n");
+        let mut base = format!("Component<P{i}>");
+        for d in 0..depth {
+            s += &format!(
+                "class C{i}x{d} extends {base} {{ override size(): number {{ return this.props.p{i} + {d}; }} }}\n\
+                 function show{i}x{d}(): void {{\n  const c: Component<P{i}> = new C{i}x{d}({{ p{i}: {i} }});\n  \
+                 c.children.push(c);\n  console.log(c.size());\n}}\nshow{i}x{d}();\n"
+            );
+            base = format!("C{i}x{d}");
+        }
+    }
+    s
+}
+
+/// The edges the cycle analysis followed while lowering [`components`], over each of its graphs.
+fn cycle_edges(n: usize, depth: usize) -> [usize; 2] {
+    let hir = check_src(&components(n, depth));
+    CYCLE_EDGES.set([0; 2]);
+    let program = crate::lower(&hir);
+    if let Err(errs) = crate::verify(&program) {
+        panic!("verify failed:\n{}", errs.join("\n"));
+    }
+    CYCLE_EDGES.get()
+}
+
+#[test]
+fn the_classes_below_a_generic_base_are_walked_once_for_all_its_types() {
+    // A wide tree, and a deep one.
+    for (few, many, depth) in [(10, 40, 1), (3, 12, 6)] {
+        for (a, b) in (cycle_edges(few, depth).into_iter()).zip(cycle_edges(many, depth)) {
+            assert!(a >= few * depth, "{a} edges for {few} branches");
+            // Four times the classes: at most about four times the work.
+            assert!(
+                b <= 5 * a,
+                "{a} edges for {few} branches of {depth} classes, {b} for {many}"
+            );
+        }
+    }
+}
+
+/// `n` interface types whose values are held as `any` too and by a class weak maps look into, in a
+/// program where an `any` may hold `n` function types.
+fn any_interfaces(n: usize) -> String {
+    let mut s = any_functions(n);
+    for i in 0..n {
+        s += &format!(
+            "interface Shown{i} {{ show{i}(): any; }}\n\
+             class Part{i} implements Shown{i} {{ held: any = null; show{i}(): any {{ return this.held; }} }}\n\
+             class Keeps{i} {{ part: Shown{i}; constructor(part: Shown{i}) {{ this.part = part; }} }}\n\
+             function keep{i}(): void {{\n  const k = new Keeps{i}(new Part{i}());\n  \
+             const same: any = k.part;\n  keys.set(same, k);\n}}\nkeep{i}();\n"
+        );
+    }
+    s
+}
+
+#[test]
+fn what_an_any_may_hold_is_listed_in_one_trace_glue() {
+    let traced = |n: usize| {
+        let program = crate::lower(&check_src(&any_interfaces(n)));
+        if let Err(errs) = crate::verify(&program) {
+            panic!("verify failed:\n{}", errs.join("\n"));
+        }
+        let glue = (program.funcs.iter()).filter(|f| f.symbol.starts_with("_Gtracein_"));
+        let sizes: Vec<usize> = glue.map(|f| f.blocks.len()).collect();
+        (sizes.len(), sizes.into_iter().sum::<usize>())
+    };
+    let ((few_fns, few), (many_fns, many)) = (traced(5), traced(20));
+    assert!(
+        few_fns >= 5 && many_fns >= 20,
+        "an interface type without glue: {few_fns}, {many_fns}"
+    );
+    // Four times the types: at most about four times the code.
+    assert!(
+        many <= 5 * few,
+        "{few} blocks for 5 interface and function types, {many} for 20"
+    );
 }
