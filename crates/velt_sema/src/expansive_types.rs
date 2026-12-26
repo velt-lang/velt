@@ -23,7 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
+use crate::defs::{DefInfo, FnKind};
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, Mentions, Program, TyId, TyKind, TyTable,
 };
@@ -60,10 +60,15 @@ fn check_with(cx: &mut Ctx, members: Vec<(DefId, Vec<TyId>)>) -> bool {
     let bad = expansive.keys().map(|d| (*d, *d)).collect();
     let bad = reaching(&cx.ty.table, &members, bad);
     // The methods of an expansive type itself (and the closures in them) run only on its
-    // values, which are reported where they are made.
+    // values, which are reported where they are made. A static method runs without one, and may
+    // be where one is made.
     let own_methods: FxHashSet<String> = (cx.info.iter())
         .filter_map(|i| match i {
-            DefInfo::Fn(f) if f.owner.is_some_and(|o| bad.contains_key(&o)) => Some(f.name.clone()),
+            DefInfo::Fn(f)
+                if f.kind != FnKind::Static && f.owner.is_some_and(|o| bad.contains_key(&o)) =>
+            {
+                Some(f.name.clone())
+            }
             _ => None,
         })
         .collect();
@@ -223,27 +228,39 @@ pub fn mentions_one(ty: &TyTable, t: TyId, defs: &FxHashSet<DefId>) -> bool {
     found
 }
 
-/// `bad` and the definitions whose types reach one of it, each with the one it reaches.
+/// `bad` and the definitions whose types reach one of it, each with the one it reaches: a walk
+/// back over what mentions each, so a long chain of types is walked once.
 fn reaching(
     ty: &TyTable,
     members: &[(DefId, Vec<TyId>)],
     mut bad: FxHashMap<DefId, DefId>,
 ) -> FxHashMap<DefId, DefId> {
-    loop {
-        let mut grew = false;
-        for (d, tys) in members {
-            if bad.contains_key(d) {
-                continue;
-            }
-            if let Some(root) = tys.iter().find_map(|t| reaches(ty, *t, &bad)) {
-                bad.insert(*d, root);
-                grew = true;
-            }
-        }
-        if !grew {
-            return bad;
+    let mut mentioned_by: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for (d, tys) in members {
+        for t in tys {
+            named_in(ty, *t, &mut |g, _, _| {
+                let by = mentioned_by.entry(g).or_default();
+                if by.last() != Some(d) {
+                    by.push(*d);
+                }
+            });
         }
     }
+    // The nearest one, and of several as near the first: what an error names must not vary.
+    let mut found: Vec<DefId> = bad.keys().copied().collect();
+    found.sort();
+    let mut next = 0;
+    while let Some(g) = found.get(next).copied() {
+        next += 1;
+        let root = bad[&g];
+        for d in mentioned_by.get(&g).into_iter().flatten() {
+            if !bad.contains_key(d) {
+                bad.insert(*d, root);
+                found.push(*d);
+            }
+        }
+    }
+    bad
 }
 
 /// An edge from a type parameter of a definition to one of a type its members mention:
@@ -586,7 +603,8 @@ fn callee_name(cx: &Ctx, g: DefId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::hir::TyKind;
+    use super::reaching;
+    use crate::hir::{DefId, TyId, TyKind};
     use crate::types::{Types, MAX_ARG_DEPTH};
 
     /// Whether a type argument nests too deep is found by looking at each type once per level,
@@ -604,5 +622,23 @@ mod tests {
             assert_eq!(ty.args_too_deep(&[levels[depth]]), deep, "{depth} levels");
         }
         assert!(!ty.args_too_deep(&[]));
+    }
+
+    /// A long chain of types that ends at an endless one is walked once, not once per type: the
+    /// chain here takes minutes with a look at every definition for each one found.
+    #[test]
+    fn a_chain_that_reaches_an_endless_type_is_walked_once() {
+        const TYPES: u32 = 20_000;
+        let mut ty = Types::new();
+        let members: Vec<(DefId, Vec<TyId>)> = (0..TYPES)
+            .map(|i| (DefId(i), vec![ty.intern(TyKind::Adt(DefId(i + 1), vec![]))]))
+            .chain([(DefId(TYPES + 1), vec![ty.intern(TyKind::Bool)])])
+            .collect();
+        let end = DefId(TYPES);
+        let started = std::time::Instant::now();
+        let bad = reaching(&ty.table, &members, [(end, end)].into_iter().collect());
+        assert_eq!(bad.len() as u32, TYPES + 1);
+        assert!(bad.values().all(|&root| root == end));
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
 }
