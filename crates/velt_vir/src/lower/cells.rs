@@ -18,7 +18,8 @@ use velt_sema::hir::{self, FnDef, PassMode};
 
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::FnLower;
+use super::{cint, FnLower};
+use crate::tls::TlsCall;
 use crate::vir::{Operand, Place, Proj, Ty};
 
 /// What a cell check reports of a cell ([`FnLower::cell_check`]).
@@ -32,6 +33,16 @@ pub(super) enum CellCheck {
     Copy,
     /// The cell is about to be freed.
     Free,
+}
+
+/// What a body does to give its calls to other tasks (async_fn/spawn.rs).
+#[derive(Default)]
+pub(super) struct Spawning {
+    /// The next call lowered is spawned through a function value, vtable or interface: its
+    /// arguments are transferred (transfer.rs). Taken by that call before anything else.
+    pub(super) transfer_call: bool,
+    /// A call was made for another task since that was last said to be over (`call_handing`).
+    handing: bool,
 }
 
 impl FnLower<'_, '_> {
@@ -139,6 +150,39 @@ impl FnLower<'_, '_> {
             }
             _ => super::ice("a cell check with other arguments"),
         }
+    }
+
+    /// Report that a call starts (`on`), or is over, whose promise goes to another task with what the
+    /// call was given: the call's copies of these cells are made here, and are that task's.
+    pub(super) fn cell_check_handing(&mut self, on: bool) {
+        if self.cells_checked() {
+            hooks::sched_cell_handing(self, ty::U8::arg(cint(i128::from(on), Ty::U8))).emit(self);
+        }
+    }
+
+    /// Says that a call starts whose promise goes to another task with what the call was given: to the
+    /// check above, and where a promise may be among that (`promises`) to the first share of one, which
+    /// the call takes for the task and not for this one (std's sched_share.velt).
+    pub(super) fn call_handing(&mut self, promises: bool) {
+        self.cell_check_handing(true);
+        if promises && !self.dead() {
+            self.spawning.handing = true;
+            self.set_handing(1);
+        }
+    }
+
+    /// The calls [`Self::call_handing`] told of are made, and what they were given is released.
+    pub(super) fn call_handed(&mut self) {
+        self.cell_check_handing(false);
+        if std::mem::take(&mut self.spawning.handing) && !self.dead() {
+            self.set_handing(0);
+        }
+    }
+
+    fn set_handing(&mut self, on: i128) {
+        let id = crate::tls::stable_id(crate::tls::CALL_HANDING_SLOT);
+        let (bits, init) = (32, 0);
+        self.tls_call(TlsCall::Set { id, bits, init }, vec![cint(on, Ty::U32)]);
     }
 
     /// Report the new cell `ptr` of variable `name` to the executor in Velt's check.

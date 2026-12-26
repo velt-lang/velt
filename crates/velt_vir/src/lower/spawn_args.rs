@@ -27,6 +27,10 @@ impl SpawnedOn {
         let open = None;
         SpawnedOn { value, ty, open }
     }
+
+    pub(super) fn ty(&self) -> TyId {
+        self.ty
+    }
 }
 
 /// Values that are copied for a task as one.
@@ -50,7 +54,14 @@ impl FnLower<'_, '_> {
 
     /// Transfers `vals`, the values the state of a spawned call or async closure takes, as one;
     /// `owned` has the type of each the state owns (`None`: borrowed or a plain copy).
-    pub(super) fn transfer_given(&mut self, vals: &mut [Option<Operand>], owned: &[Option<TyId>]) {
+    /// `captured`: which of them the call has without naming them, what a closure captured or the object a
+    /// method runs on; a closure in those is reported where its maker still holds it.
+    pub(super) fn transfer_given(
+        &mut self,
+        vals: &mut [Option<Operand>],
+        owned: &[Option<TyId>],
+        captured: impl Fn(usize) -> bool,
+    ) {
         if self.dead() {
             return;
         }
@@ -66,7 +77,10 @@ impl FnLower<'_, '_> {
         }
         if let [(i, v, ty)] = given.as_slice() {
             let (i, v, ty) = (*i, v.clone(), *ty);
-            vals[i] = Some(self.transfer_spawned(v, ty));
+            vals[i] = Some(match captured(i) {
+                true => self.transfer_captured(v, ty),
+                false => self.transfer_spawned(v, ty),
+            });
             return;
         }
         // Owned by these temporaries while the transfers run, as in `transfer_value`.
@@ -81,8 +95,11 @@ impl FnLower<'_, '_> {
             return;
         }
         self.xfer_begin();
-        for (_, t, ty) in &temps {
-            self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty));
+        for (i, t, ty) in &temps {
+            match captured(*i) {
+                true => self.xfer_captured(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty)),
+                false => self.xfer_given(*ty, |lw| lw.transfer_root_in_place(t.clone(), *ty)),
+            }
         }
         self.xfer_end();
         for (i, t, _) in temps {
@@ -96,6 +113,34 @@ impl FnLower<'_, '_> {
     /// the array is needed, and a closure still held when the transfer asks is reported (#7373).
     pub(super) fn start_given(&mut self) {
         self.push_scope(ScopeKind::Temps);
+    }
+
+    /// What a call runs on, the receiver or function value that `on` works out: of a spawned one
+    /// (`transfer`) without the temporaries made for it, as its arguments ([`Self::start_given`]):
+    /// `make(counter())(1)` is done with the counter `make` was given.
+    pub(super) fn given_on(
+        &mut self,
+        (transfer, ty): (bool, TyId),
+        on: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        if !transfer {
+            return on(self);
+        }
+        self.start_given();
+        let v = on(self);
+        let tied = !self.owned_temp(&v);
+        self.end_given(&[(v.clone(), ty)], &[], tied);
+        v
+    }
+
+    /// May a promise be in what a spawned call through a function value, an interface or a class
+    /// gets: `on` it runs on, or an argument of one of the types `args`?
+    pub(super) fn promise_given(&mut self, on: TyId, args: &[TyId]) -> bool {
+        let mut all = vec![self.sub(on)];
+        for &a in args {
+            all.push(self.sub(a));
+        }
+        self.cx.reaches_promise(all)
     }
 
     /// How many temporaries the innermost scope owns.
@@ -191,7 +236,7 @@ impl FnLower<'_, '_> {
             TyKind::Closure(_) | TyKind::FnPtr { .. } => {
                 let at = self.place_of(on.value.clone(), on.ty);
                 let ty = on.ty;
-                self.xfer_given(ty, |lw| lw.transfer_root_in_place(at, ty));
+                self.xfer_captured(ty, |lw| lw.transfer_root_in_place(at, ty));
             }
             _ => on.value = self.transfer_arg(on.value.clone(), on.ty),
         }
@@ -210,15 +255,11 @@ impl FnLower<'_, '_> {
     }
 
     /// Hands over `v`, of type `ty`, for a spawned call that borrows it: the temporary the caller
-    /// owns itself, or a copy. A copy too where the value has a promise in it: the call takes a share
-    /// of each part for the task's state, and one of a promise already handed over would belong to
-    /// this task.
+    /// owns itself, or a copy.
     fn transfer_arg(&mut self, v: Operand, ty: TyId) -> Operand {
         let ty = self.sub(ty);
         match &v {
-            Operand::Copy(p)
-                if self.owned_temp(&v) && !self.dead() && !self.cx.has_promise_part(ty) =>
-            {
+            Operand::Copy(p) if self.owned_temp(&v) && !self.dead() => {
                 if self.cx.root_transfers(ty) {
                     self.transfer_root_in_place(p.clone(), ty);
                 }
