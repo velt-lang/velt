@@ -1,5 +1,6 @@
 //! The edges of [`super::Flow`]: a walk of the program's own bodies.
 
+use crate::units::asked::Question;
 use std::cell::RefCell;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -51,7 +52,7 @@ pub(super) fn flow(
     (shapes, with_rows): (FxHashSet<Vec<String>>, Vec<TyId>),
     held: &[DefId],
 ) -> Flow {
-    let own: Vec<DefId> = cx.defs_outside_std_unit().collect();
+    let own: Vec<DefId> = cx.defs_outside_std_unit(Question::Pass).collect();
     let fns: FxHashMap<DefId, &FnDef> = (own.iter())
         .filter_map(|&d| match cx.defs.get(d.0 as usize)? {
             Some(Def::Fn(f)) if !std.contains(&f.span.file) => Some((d, f)),
@@ -374,8 +375,9 @@ impl<'a> Edges<'a, '_> {
                 else {
                     return vec![];
                 };
-                (self.cx.info.iter())
-                    .filter_map(|i| match i {
+                // (A std class's methods are not among the program's.)
+                (self.cx.defs_outside_std_unit(Question::Pass))
+                    .filter_map(|d| match &self.cx.info[d.0 as usize] {
                         DefInfo::Adt(a) => a.methods.get(&m.name).map(|m| m.def),
                         _ => None,
                     })

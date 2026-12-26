@@ -56,7 +56,7 @@ impl Ctx<'_> {
             return vec![];
         }
         let mut out: Vec<TyId> = vec![];
-        for m in &self.impls {
+        for m in self.impls.iter().filter(|m| self.loads_impl(m)) {
             let object = |t: TyId| self.literal_struct(t) || self.is_object_type(t);
             let known = m.generics == 0 && !out.contains(&m.ty) && object(m.ty);
             if known && (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
@@ -101,7 +101,7 @@ impl Ctx<'_> {
             };
             let types = made.entry(f).or_insert_with(|| {
                 let mut types: FxHashSet<TyId> = (self.impls.iter())
-                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0))
+                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0) && self.loads_impl(m))
                     .map(|m| m.ty)
                     .collect();
                 types.extend(self.literal_object(f));

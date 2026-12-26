@@ -141,7 +141,7 @@ pub(crate) enum RetWant {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FnSource<'m> {
     Decl(&'m ast::FnDecl),
-    Default(&'m ast::FnSig, &'m ast::Block),
+    Default(&'m ast::FnSig, &'m ast::Body),
 }
 
 /// Something inside a body that may throw (see `crate::throws`).
@@ -350,6 +350,9 @@ pub(crate) struct FnInfo<'m> {
     /// Its declaration's result is written `this` ([`FnInfo::returns_this`], read without the
     /// declaration).
     pub ret_this: bool,
+    /// What its body says to checks of other functions, for a function of a finished unit
+    /// (`units::body_facts`, which answers for the others too).
+    pub body_facts: Option<crate::units::body_facts::BodyFacts>,
 }
 
 impl<'m> FnInfo<'m> {
@@ -366,6 +369,7 @@ impl<'m> FnInfo<'m> {
         self.ret_this = matches!(source, Some(FnSource::Decl(d))
             if d.sig.ret.as_ref().is_some_and(is_this_type));
         self.source = crate::units::codec::lazy_source::LazySource::ready(source);
+        self.body_facts = None;
     }
 }
 

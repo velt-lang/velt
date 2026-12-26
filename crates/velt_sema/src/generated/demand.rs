@@ -51,6 +51,9 @@ pub(crate) struct Walked {
     std_collected: FxHashSet<DefId>,
 }
 
+/// A call: the caller, the callee and the range of its type arguments ([`Calls`]).
+type Called = (u32, DefId, std::ops::Range<usize>);
+
 /// Every call and function value of the checked code ([`may_reach`]): caller (a function or a
 /// module constant), callee and the range of its type arguments in `targs`, recorded once per
 /// body; and the callees of the calls in fields' defaults, listed again each time.
@@ -60,9 +63,12 @@ struct Calls {
     /// recorded: one checked on demand after an earlier computation is recorded when it is
     /// checked (a checked body does not change).
     done: Vec<bool>,
-    calls: Vec<(u32, DefId, std::ops::Range<usize>)>,
+    calls: Vec<Called>,
     targs: Vec<TyId>,
     fields: Vec<DefId>,
+    /// In a check by units, the functions of std that only code the program doesn't reach calls,
+    /// and that lead to a generated one ([`record_unreached`]).
+    unreached: FxHashSet<DefId>,
 }
 
 /// Every concrete instance of a generated function the checked program reaches, in the order
@@ -108,9 +114,14 @@ pub(crate) fn none(cx: &mut Ctx) -> bool {
     none
 }
 
-/// The generated functions of the program.
+/// The generated functions of the program: in a check by units all of std's, as code the program
+/// doesn't reach may lead to one ([`record_unreached`]).
 fn generated_fns(cx: &Ctx) -> FxHashSet<DefId> {
-    cx.generated_fns().collect()
+    let of_std = match cx.units_stage == crate::units::Stage::App {
+        true => &cx.unit_sums.generated_fns[..],
+        false => &[],
+    };
+    (cx.generated_fns()).chain(of_std.iter().copied()).collect()
 }
 
 /// Do the types `targs` reach an error type, through their parts or the fields of the object
@@ -230,6 +241,7 @@ fn collect_std_reached(
     let base = cx.unit_base;
     (walked.std_collected).extend(new.iter().map(|(d, _)| *d).filter(|d| d.0 < base));
     let extra: FxHashSet<DefId> = (crate::body::lazy_std::units_live_set(cx).into_iter())
+        .chain(walked.calls.unreached.iter().copied())
         .filter(|d| d.0 < base && !walked.std_collected.contains(d))
         .collect();
     if extra.is_empty() {
@@ -364,6 +376,7 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
         calls,
         targs,
         fields,
+        unreached,
     } = recorded;
     done.resize(cx.info.len().max(cx.defs.len()), false);
     fields.clear();
@@ -377,10 +390,15 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
     crate::body::lazy_std::prepare_walk(cx);
     let cx = &*cx;
     let kept = kept_calls::Kept::of(cx, generated);
+    // The callees of the program's fields' defaults come after those of std's.
+    let mut own_fields = None;
     for (i, done) in done.iter_mut().enumerate().take(cx.info.len()) {
         let d = DefId(i as u32);
         if !crate::body::lazy_std::walks(cx, d) {
             continue;
+        }
+        if d.0 >= cx.unit_base {
+            own_fields.get_or_insert(fields.len());
         }
         match kept.field_calls(cx, d) {
             Some(callees) => fields.extend(callees.iter().map(|(_, callee)| *callee)),
@@ -398,6 +416,45 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
             }
             None => kept_calls::calls_in(cx, d, &mut |callee, args| look(d, callee, args)),
         };
+    }
+    let own_fields = &fields[own_fields.unwrap_or(fields.len())..];
+    record_unreached(cx, &kept, own_fields, (calls, targs), unreached);
+}
+
+/// In the app's stage of a check by units: record the calls of std's functions that lead to a
+/// generated one where only code calls them that the program doesn't reach: a dependency package's,
+/// or the default of a field (`own_fields`: their callees) of a class nothing makes. Such code is
+/// checked whole (`lazy_std`'s live set leaves it out, and with it what of std it alone calls), and
+/// a whole-program check has std's bodies it calls: what a generator refuses for a type there
+/// (`JSON.parse<{ a: number | undefined }>`) is an error of the program.
+fn record_unreached(
+    cx: &Ctx,
+    kept: &kept_calls::Kept,
+    own_fields: &[DefId],
+    (calls, targs): (&mut Vec<Called>, &mut Vec<TyId>),
+    unreached: &mut FxHashSet<DefId>,
+) {
+    if cx.units_stage != crate::units::Stage::App {
+        return;
+    }
+    let mut work: Vec<DefId> = (calls.iter())
+        .filter(|(caller, ..)| *caller >= cx.unit_base)
+        .map(|(_, callee, _)| *callee)
+        .chain(own_fields.iter().copied())
+        .collect();
+    while let Some(d) = work.pop() {
+        if unreached.contains(&d) || crate::body::lazy_std::walks(cx, d) {
+            continue;
+        }
+        let Some(of_d) = kept.calls(cx, d).filter(|c| !c.is_empty()) else {
+            continue;
+        };
+        unreached.insert(d);
+        for (caller, callee, args) in of_d {
+            calls.push((caller.0, *callee, targs.len()..targs.len() + args.len()));
+            targs.extend_from_slice(args);
+            work.push(*callee);
+        }
     }
 }
 
@@ -543,7 +600,7 @@ fn dispatch_targets(cx: &Ctx) -> FxHashSet<DefId> {
             out.extend(v.iter().copied());
         }
     }
-    for imp in &cx.impls {
+    for imp in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         out.extend(imp.methods.iter().copied());
     }
     out

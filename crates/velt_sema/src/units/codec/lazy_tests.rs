@@ -91,6 +91,7 @@ fn lazy_tables_read_as_eager_ones_on_every_path() {
     let (inspect, found) = inspect_once(read_paths);
     let hook = Hook {
         inspect: Some(inspect),
+        program_facts: false,
     };
     let (program, diags) = check_by_units(super::hir_tests::SRC, hook);
     assert!(program.is_some(), "the program checks: {diags:?}");

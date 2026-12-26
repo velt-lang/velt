@@ -354,7 +354,7 @@ impl Implicit {
             }
             TyKind::Dyn(i, _) => {
                 let i = *i;
-                for imp in cx.impls.iter().filter(|x| x.iface == i) {
+                for imp in (cx.impls.iter()).filter(|x| x.iface == i && cx.has_impl(x)) {
                     self.reach_in(cx, imp.ty, None, stack, out);
                 }
             }

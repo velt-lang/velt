@@ -148,7 +148,7 @@ pub(crate) struct Live {
     pub(super) units: bool,
     /// The names of the `noteStdUse(name)` calls in live code: std's `if (stdUsed(name) …)`
     /// blocks are walked from then on ([`walk::std_guard`]).
-    std_noted: FxHashSet<String>,
+    pub(super) std_noted: FxHashSet<String>,
     /// Live definitions with such a block whose name isn't noted yet, walked again once it is.
     std_guarded: Vec<(String, DefId)>,
     /// Live code may hold an overload set as an `any`, and the definitions walked without the
@@ -765,11 +765,11 @@ mod sets;
 mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
-pub(super) use units_walk::note_stubbed;
-pub(in crate::body::lazy_std) use units_walk::ByKind;
+pub(in crate::body::lazy_std) use units_walk::{as_walked, ByKind};
 pub(crate) use units_walk::{
-    first_loaded, forget_walk, hold_bodies, prepare_walk, program_walk, std_then_program,
-    types_erased, units_live_set, walk_base, walk_bodies_again, walk_throws, walks, UnitsWalk,
+    first_loaded, forget_walk, hold_bodies, leave_out_code, note_replaced, prepare_walk,
+    program_walk, std_then_program, types_erased, units_live_set, walk_base, walk_bodies_again,
+    walk_check, walk_throws, walks, UnitsWalk,
 };
 use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]

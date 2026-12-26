@@ -113,6 +113,7 @@ mod field_absent;
 mod frozen_mark;
 mod kept;
 mod passes;
+mod view_record;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
@@ -223,10 +224,12 @@ mod glue;
 mod half;
 mod hand_result;
 mod held_order;
+mod held_types;
 mod hidden_writes;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
+mod impl_index;
 mod impl_lookup;
 mod index_order;
 mod instance_unions;
@@ -397,6 +400,8 @@ pub(crate) use glue::Glue;
 use glue::VtableKey;
 #[cfg(test)]
 pub(crate) use glue::{inspect_key, inspect_quote};
+#[cfg(test)]
+pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
 #[cfg(test)]
@@ -743,8 +748,8 @@ struct FnLower<'c, 'h> {
     finally_left: Vec<(usize, usize)>,
     /// How many exits that carry a value or an error were emitted (drops.rs `emit_exit`).
     carrying_exits: u32,
-    /// The `finally` block being lowered runs on the way of an error (drops.rs `run_finally`).
-    leaving_by_error: bool,
+    /// Whether an error is what leaves the scopes (drops.rs `run_finally`).
+    leaving: drops::Leaving,
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,

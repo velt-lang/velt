@@ -20,6 +20,7 @@
 
 pub(crate) mod asked;
 pub(crate) mod at;
+pub(crate) mod body_facts;
 pub(crate) mod codec;
 pub(crate) mod disk;
 pub(crate) mod glue;
@@ -54,6 +55,15 @@ pub struct Summaries {
     /// What each body and initializer of the unit does with module state
     /// (`module_state::check_locked_access`).
     pub(crate) state_facts: codec::lazy_value::LazyValue<crate::module_state::StateFacts>,
+    /// What the `with` checks find of the unit's functions alone (`ownership::locked::of_unit`).
+    pub(crate) locked: codec::lazy_value::LazyValue<crate::ownership::LockedOfUnit>,
+    /// Which of the unit's functions call what (`ownership::std_callers`).
+    pub(crate) calls: codec::lazy_value::LazyValue<crate::ownership::StdCalls>,
+    /// The object types whose fields each of the unit's functions writes, for those that write one
+    /// (`crate::assigned_fields`).
+    pub(crate) assigned: codec::lazy_value::LazyValue<
+        rustc_hash::FxHashMap<crate::hir::DefId, Vec<crate::hir::DefId>>,
+    >,
     /// The modules each module of the unit names in its code (`crate::linked`).
     pub(crate) module_edges: crate::linked::ModuleEdges,
     /// The unit's functions that hand a parameter to a channel, with those parameters
@@ -264,7 +274,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, installers, shared_readers, asked, impls, member_readers, typed_throws,
+        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, asked, impls, member_readers, typed_throws,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, value_of_classes, gives_options, places, slots,
         generated_fns, leading_calls, leading_field_calls, host_fns, closures, private_fns, shares_lock, union_uses,
@@ -297,6 +307,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
             // What a hint may name (`throws::hints`): the definitions collected, before the
             // bodies make closures.
             cx.collected_defs = cx.defs.len();
+            crate::body::iface_defaults(cx, 0);
             crate::decorators::check(cx, 0);
             crate::body::expr::virtual_defaults::build_fill_bodies(cx, 0);
             crate::body::check_bodies(cx);
@@ -338,6 +349,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         crate::std_known::plan_unit(cx);
         cx.collected_defs = cx.defs.len();
         cx.move_hints(from.defs as usize);
+        crate::body::iface_defaults(cx, from.defs);
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
         // What a check that expects views demands, as a whole-program check does before its
@@ -412,6 +424,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     // The declared modes of what std's inference raised, for the app's bodies (`modes`).
     modes::keep_declared(cx);
     cx.unit_sums.trap_sites = cx.std_trap_sites();
+    body_facts::note(cx);
     // The hooks std's own bodies asked for: a program has those of the std code it reaches.
     cx.lazy.forget_asked();
     // What std's stage found of the program's own code (none of it) is asked again by the app's.
@@ -423,8 +436,8 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.object_copies.trap_proxies = None;
     cx.unit_sums.methods_by_owner = crate::body::lazy_std::methods_by_owner(cx, 0);
     cx.unit_sums.subclasses = crate::ownership::subclasses_from(cx, 0);
-    cx.unit_sums.primitive_classes = cx.classes_declaring("[Symbol.toPrimitive]", None);
-    cx.unit_sums.value_of_classes = cx.classes_declaring("valueOf", None);
+    cx.unit_sums.primitive_classes = cx.classes_declaring(asked::Question::ToPrimitive);
+    cx.unit_sums.value_of_classes = cx.classes_declaring(asked::Question::ValueOf);
     cx.unit_sums.gives_options = crate::names_cause::giving_options(cx);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
     cx.unit_sums.impls = cx.impls.len() as u32;
@@ -468,9 +481,15 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     crate::generated::demand::kept_calls::keep(cx);
     // std's own order: the app's is made anew, over the modules it links.
     cx.module_slots.clear();
-    codec::unit::clear_memos(cx);
     (cx.made, cx.checked) = Default::default();
     cx.freeze_defs();
+    let locked = crate::ownership::locked_of_unit(cx);
+    cx.unit_sums.locked = codec::lazy_value::LazyValue::ready(locked);
+    let calls = crate::ownership::std_calls_of_unit(cx);
+    cx.unit_sums.calls = codec::lazy_value::LazyValue::ready(calls);
+    let assigned = crate::assigned_fields::of_unit(cx);
+    cx.unit_sums.assigned = codec::lazy_value::LazyValue::ready(assigned);
+    codec::unit::clear_memos(cx);
     cx.unit_base = cx.defs.len() as u32;
 }
 
@@ -541,10 +560,22 @@ pub(crate) fn refuse_stubs(why: &str) {
 
 /// Was the last check by units refused ([`refuse_stubs`]): with stubs of std's modules
 /// (`CheckOptions::std_stubs`), for want of std's unit or its facts on disk, or for what the
-/// program does? Then nothing it gave is the program's, and the driver checks it again. Clears
-/// the answer.
+/// program does, or for a function's body its unit left out, which the check read ([`left_out_read`])?
+/// Then nothing it gave is the program's, and the driver checks it again. Clears the answer.
 pub fn take_stubs_refused() -> bool {
-    STUBS_REFUSED.swap(false, std::sync::atomic::Ordering::SeqCst)
+    let read = left_out_read();
+    STUBS_REFUSED.swap(false, std::sync::atomic::Ordering::SeqCst) || read
+}
+
+/// Did a check, on any of its threads, read a body its unit left out
+/// ([`velt_syntax::ast::take_left_out_read`]) since the last call? A debug compiler stops at such a
+/// read; a released one goes on, and what it made of it must not be used.
+pub fn left_out_read() -> bool {
+    let read = velt_syntax::ast::take_left_out_read();
+    if let Some(what) = &read {
+        at::units_say(format_args!("std's unit can't serve this check: {what}"));
+    }
+    read.is_some()
 }
 
 /// The paths of std's modules kept with std's unit on disk for the key of std's sources

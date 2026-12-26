@@ -61,6 +61,7 @@ const MAX_DEPTH: u32 = 48;
 /// Report the changes the recorded crossing callbacks make to what they captured (module
 /// docs). Runs after `infer_modes`.
 pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
+    crate::check_work::add_crossing_check();
     crate::body::lazy_std::prepare_walk(cx);
     let mut list = std::mem::take(&mut cx.crossing_callbacks);
     super::worker_writes::check_worker_writes(cx, &mut list);

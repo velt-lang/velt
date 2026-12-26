@@ -529,12 +529,16 @@ fn a_build_from_std_s_unit_calls_the_objects() {
         format!("{CALLBACK}\nasync function main() {{\n  onThread();\n  console.log(calls);\n}}\n");
     #[cfg(not(unix))]
     let calls_c = String::from(TASKS);
-    for src in [TASKS, SIGNAL, SERVER, CAUGHT, FAILS, &calls_c] {
+    // The unit serves no program with a `get message()` of an error.
+    let caught = CAUGHT.replace("override get message()", "own()");
+    assert_ne!(caught, CAUGHT);
+    for src in [TASKS, SIGNAL, SERVER, &caught, FAILS, &calls_c] {
         let (without, whole) = velt(dir, src, &[], &[("VELT_UNITS", "off")]);
         let say = ("VELT_UNITS_SAY", "1");
-        let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "auto")]);
+        let (err, ran) = velt(dir, src, &[], &[disk, say, ("VELT_UNITS", "always")]);
         assert!(err.contains("std's unit loaded from disk"), "{err}");
-        assert!(!err.contains("whole-program"), "{err}");
+        let whole_after_all = err.contains("whole-program") || err.contains("can't serve");
+        assert!(!whole_after_all, "{err}");
         assert_eq!(linked(&err), SHARES, "{err}");
         assert_eq!(text(&ran.stdout), text(&whole.stdout));
         assert_eq!(text(&ran.stderr), text(&whole.stderr));
@@ -552,4 +556,32 @@ fn a_build_from_std_s_unit_calls_the_objects() {
     assert!(err.contains("std's unit loaded from disk"), "{err}");
     assert!(!err.contains("whole-program"), "{err}");
     assert!(!linked(&err), "{err}");
+}
+
+/// The tests of std's own modules that reach state the executor's object works on, which no other
+/// program can import, with the object in the cache: the buffers of std's writer, whose object comes
+/// with the executor's and would keep others; a kept object of a class, which the program lays out by
+/// itself; and pauses of the scheduler that only they ask for, which the object's code lacks.
+#[test]
+fn std_s_tests_of_the_object_s_state_pass_beside_it() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    fill(dir);
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    for test in ["stdout_thread", "inspect_layout_text", "sched_order_grant"] {
+        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("test")
+            .arg(std.join(format!("lang/hooks/{test}.test.velt")))
+            .arg("--no-cache")
+            .current_dir(dir)
+            .env("VELT_STD", &std)
+            .env("VELT_BUILD_CACHE", dir.join("cache"))
+            .env_remove("VELT_STD_OBJECT_FILL")
+            .env_remove("VELT_PREBUILT_HOOKS")
+            .output()
+            .unwrap();
+        let out = text(&o.stdout);
+        assert!(o.status.success(), "{test}: {out}\n{}", text(&o.stderr));
+        assert!(out.contains(" passed; 0 failed"), "{test}: {out}");
+    }
 }

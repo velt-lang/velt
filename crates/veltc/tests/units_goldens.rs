@@ -615,3 +615,21 @@ fn a_type_without_end_is_refused_before_it_is_followed() {
     std::fs::write(&file, src).unwrap();
     assert_eq!(refused_as_endless(&file), 1);
 }
+
+/// Keys the program gives `Object.defineProperty` change what std's bodies that delete or write by
+/// key throw (`velt_sema` `units::asked`), and its brands' keys what a spread leaves out.
+#[test]
+fn properties_the_program_defines_are_known_to_std() {
+    run_by_units(&[
+        "std/define_property_object_destructured",
+        "std/define_property_brands",
+        "lang/any_delete_defined_caller_catch",
+        "lang/define_property_accessor_untyped_literal",
+        "lang/define_property_any_cast_added",
+        "lang/define_property_any_redefine",
+        "lang/define_property_brand_union",
+        "lang/define_property_record_read_only",
+        "lang/module_augment_type_only",
+        "lang/proxy_define_property_fixed",
+    ]);
+}

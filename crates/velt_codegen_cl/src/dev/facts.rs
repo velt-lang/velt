@@ -38,6 +38,9 @@ pub(crate) struct Facts {
     /// Keys whose address is taken (function values, closures, vtable slots): live data may
     /// still call them after an edit.
     pub address_taken: FxHashSet<String>,
+    /// The functions nothing reaches ([`unused`]). A version whose functions but a few are another
+    /// one's keeps those an edit leaves without a use, which a cold build doesn't have.
+    pub unused: FxHashSet<String>,
     /// `velt_main` and the user `main` functions it starts (already running, never re-run).
     pub main: FxHashSet<String>,
     /// The code of each, a call of a std hook spelled the same through its function or its entry in
@@ -85,6 +88,7 @@ impl Facts {
             funcs: FxHashMap::default(),
             layouts: FxHashMap::default(),
             address_taken: FxHashSet::default(),
+            unused: unused(program),
             main: FxHashSet::default(),
             main_code: FxHashMap::default(),
             module_state: None,
@@ -125,6 +129,7 @@ impl Facts {
             funcs: FxHashMap::default(),
             layouts: layouts(program, &canon),
             address_taken: FxHashSet::default(),
+            unused: unused(program),
             main: prev.main.clone(),
             main_code: FxHashMap::default(),
             module_state: None,
@@ -234,6 +239,30 @@ pub(crate) fn function_facts(
         address_refs,
     };
     (fn_facts, main)
+}
+
+/// The functions of `program` that no exported one reaches by calls and addresses, nor a static
+/// (velt_opt `dead_funcs`, whose rule this is).
+pub(crate) fn unused(program: &Program) -> FxHashSet<String> {
+    let funcs = &program.funcs;
+    let mut live: Vec<bool> = (funcs.iter())
+        .map(|f| f.linkage == velt_vir::vir::Linkage::Export)
+        .collect();
+    for (_, target) in program.statics.iter().flat_map(|s| &s.relocs) {
+        if let Const::Func(f) = target {
+            live[f.0 as usize] = true;
+        }
+    }
+    let mut work: Vec<usize> = (0..funcs.len()).filter(|&i| live[i]).collect();
+    while let Some(i) = work.pop() {
+        for (to, _) in references(&funcs[i]) {
+            if !std::mem::replace(&mut live[to as usize], true) {
+                work.push(to as usize);
+            }
+        }
+    }
+    let left = funcs.iter().zip(live).filter(|(_, live)| !live);
+    left.map(|(f, _)| f.symbol.clone()).collect()
 }
 
 /// Per layout name its structural spellings ([`Facts::layouts`]).
@@ -515,7 +544,7 @@ fn state_of(key: &str) -> &str {
 }
 
 /// Functions `func` refers to: (VIR function index, whether as an address rather than a call).
-fn references(func: &Function) -> Vec<(u32, bool)> {
+pub(crate) fn references(func: &Function) -> Vec<(u32, bool)> {
     let mut out = vec![];
     let operand = |op: &velt_vir::vir::Operand, out: &mut Vec<(u32, bool)>| {
         if let velt_vir::vir::Operand::Const(Const::Func(f), _) = op {

@@ -561,6 +561,7 @@ impl FnCx<'_, '_> {
             return false;
         };
         let impls: Vec<(TyId, DefId)> = (self.cx.impls_asked(Question::Implementers(i)).iter())
+            .filter(|m| self.cx.loads_impl(m))
             .map(|m| (m.ty, m.iface))
             .collect();
         let mut any = false;
@@ -734,7 +735,7 @@ impl FnCx<'_, '_> {
         // `in`, printing and `structuredClone` test the mark only when the scan of the modules
         // (`source_scans`) found this call.
         // A form the scan doesn't see would make a record those don't tell apart.
-        if !self.cx.objects.null_proto_records && !self.cx.scopes[self.module].is_std {
+        if !self.cx.has_null_prototypes() && !self.cx.scopes[self.module].is_std {
             self.cx.err(
                 "`Object.create(null)` written this way is not supported yet: write `Object.create(null)`",
                 span,

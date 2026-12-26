@@ -752,7 +752,7 @@ fn default_method<'m>(
     qual: &str,
     generics: &Generics,
     m: &'m ast::InterfaceMethod,
-    body: &'m ast::Block,
+    body: &'m ast::Body,
     module: usize,
 ) -> DefId {
     let name = &m.sig.name;

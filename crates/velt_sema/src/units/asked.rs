@@ -31,7 +31,7 @@ use rustc_hash::FxHashSet;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, TyKind};
-use crate::units::Stage;
+use crate::units::{kind, Stage, NO_MODULE};
 
 /// A question of the whole program, asked by the check of a body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -48,6 +48,34 @@ pub(crate) enum Question {
     Symbols,
     /// Which keys does the program test with `in` (`Ctx::in_keys`)?
     InKeys,
+    /// Which classes declare a `valueOf` ([`Ctx::classes_declaring`])?
+    ValueOf,
+    /// Which classes declare a `[Symbol.toPrimitive]` ([`Ctx::classes_declaring`])?
+    ToPrimitive,
+    /// Which classes declare a `toJSON` that may throw?
+    ToJson,
+    /// Does the program declare an interface?
+    Interfaces,
+    /// What does the program's code do, of what `FnCx::program_facts` looks for (the traps of its
+    /// proxies, getters and `toJSON` methods that throw, methods taken with their receiver)? The
+    /// bits asked for, and the answer the body had shifted over them ([`Ctx::ask_facts`]).
+    Facts(u32),
+    /// Which types of objects and arrays does the program freeze ([`Ctx::freezes_objects`],
+    /// `crate::freezable`)?
+    Freezes,
+    /// Which symbols does the program define a property with, and is it enumerable
+    /// (`Ctx::hidden_keys`, `Ctx::brand_attrs`)?
+    HiddenKeys,
+    /// Which string keys does the program give `Object.defineProperty` (`Ctx::adds_props`)?
+    AddedKeys,
+    /// Does the program call a generator's `throw` (`Ctx::throws_into_generators`)?
+    GeneratorThrow,
+    /// Does the program call `Object.create(null)` (`Ctx::has_null_prototypes`)?
+    NullPrototype,
+    /// Does the program read a `constructor` (`Ctx::reads_constructors`)?
+    Constructor,
+    /// Does the program define accessors, which a record may hold (`Ctx::defines_accessors`)?
+    RecordAccessors,
     /// Asked by a pass over the program after the bodies: such an answer is no part of a body, and
     /// each check runs its passes itself.
     Pass,
@@ -62,6 +90,18 @@ crate::units::codec::enums! {
         4 => Symbols,
         5 => InKeys,
         6 => Pass,
+        13 => ValueOf,
+        14 => ToPrimitive,
+        15 => ToJson,
+        16 => Interfaces,
+        17 => Facts(all),
+        18 => Freezes,
+        7 => HiddenKeys,
+        8 => AddedKeys,
+        9 => GeneratorThrow,
+        10 => NullPrototype,
+        11 => Constructor,
+        12 => RecordAccessors,
     }
 }
 
@@ -77,53 +117,110 @@ impl Question {
             Question::Classes => own.classes,
             Question::Symbols => cx.modules.iter().any(|m| !m.is_std),
             Question::InKeys => !cx.in_keys.is_empty(),
+            Question::ValueOf => own.declares("valueOf"),
+            Question::ToPrimitive => own.declares("[Symbol.toPrimitive]"),
+            Question::ToJson => own.declares("toJSON"),
+            Question::Interfaces => own.interfaces,
+            Question::Freezes => !cx.objects.frozen_keys.is_empty(),
+            Question::Facts(asked) => {
+                let now = cx.object_copies.trap_proxies.unwrap_or(u16::MAX);
+                facts(asked as u16, now) != asked
+            }
+            Question::HiddenKeys => {
+                (cx.objects.brands.sites.iter()).any(|b| !cx.in_first_unit(b.module))
+            }
+            Question::AddedKeys => {
+                (cx.objects.brands.added.iter()).any(|(m, _)| !cx.in_first_unit(*m))
+            }
+            Question::GeneratorThrow => cx.gen_throw,
+            Question::NullPrototype => cx.objects.null_proto_records,
+            Question::Constructor => cx.objects.ctor_reads,
+            Question::RecordAccessors => cx.objects.record_accessors,
             Question::Pass => false,
         }
     }
 }
 
-/// What the program's own types add to the answers.
-struct OwnTypes {
+/// What the program's own types add to the answers, of its definitions below `seen`.
+#[derive(Clone, Default)]
+pub(crate) struct OwnTypes {
+    seen: u32,
+    impls: usize,
     /// The classes of the unit that a class of the program extends, through any number of others.
     bases: FxHashSet<DefId>,
     /// The interfaces the program has an implementation of, or extends.
     ifaces: FxHashSet<DefId>,
     /// It has a class.
     classes: bool,
+    /// It has an interface.
+    interfaces: bool,
+    /// Those of [`NAMES`] that a class of it declares.
+    names: Vec<&'static str>,
 }
 
+/// The methods whose classes a body asks for by name.
+const NAMES: [&str; 3] = ["valueOf", "[Symbol.toPrimitive]", "toJSON"];
+
 impl OwnTypes {
+    /// Of all definitions there are.
     fn of(cx: &Ctx) -> OwnTypes {
-        let (mut bases, mut ifaces) = (FxHashSet::default(), FxHashSet::default());
-        let mut classes = false;
-        for i in cx.unit_base.max(cx.both_std_end)..cx.info.len() as u32 {
+        let mut own = OwnTypes::default();
+        own.add(cx);
+        own
+    }
+
+    /// Adds the definitions made since.
+    fn add(&mut self, cx: &Ctx) {
+        let first = cx.unit_base.max(cx.both_std_end).max(self.seen);
+        self.seen = cx.info.len() as u32;
+        for i in first..self.seen {
             match &cx.info[i as usize] {
-                DefInfo::Adt(a) => {
-                    classes |= a.kind == AdtKind::Class;
+                DefInfo::Adt(a) if a.kind == AdtKind::Class => {
+                    self.classes = true;
+                    for name in NAMES {
+                        if a.methods.contains_key(name) && !self.names.contains(&name) {
+                            self.names.push(name);
+                        }
+                    }
                     let mut base = a.base;
                     while let Some(TyKind::Adt(b, _)) = base.map(|b| cx.ty.kind(b)) {
-                        if !bases.insert(*b) {
+                        if !self.bases.insert(*b) {
                             break;
                         }
                         base = cx.adt(*b).and_then(|b| b.base);
                     }
                 }
-                DefInfo::Iface(_) => _ = ifaces.insert(DefId(i)),
+                DefInfo::Iface(_) => {
+                    self.interfaces = true;
+                    self.ifaces.insert(DefId(i));
+                }
                 _ => {}
             }
         }
-        let added = cx.impls.iter().skip(cx.unit_sums.impls as usize);
-        ifaces.extend(added.map(|i| i.iface));
-        OwnTypes {
-            bases,
-            ifaces,
-            classes,
-        }
+        let first = (cx.unit_sums.impls as usize).max(self.impls);
+        self.impls = cx.impls.len();
+        let added = cx.impls.iter().skip(first);
+        self.ifaces.extend(added.map(|i| i.iface));
+    }
+
+    fn declares(&self, name: &str) -> bool {
+        self.names.contains(&name)
     }
 }
 
-/// The unit's functions whose bodies asked a question the program answers otherwise.
-pub(crate) fn answered_otherwise(cx: &Ctx) -> Vec<DefId> {
+/// [`Question::Facts`]' number for the bits `mask` of `all`.
+fn facts(mask: u16, all: u16) -> u32 {
+    u32::from(mask) | u32::from(all & mask) << 16
+}
+
+/// The unit's functions whose bodies asked a question the program answers otherwise. Asked once the
+/// program's bodies are checked.
+pub(crate) fn answered_otherwise(cx: &mut Ctx) -> Vec<DefId> {
+    let asks = |qs: &Vec<Question>| qs.iter().any(|q| matches!(q, Question::Facts(_)));
+    if cx.unit_sums.asked.values().any(asks) {
+        crate::body::settle_program_facts(cx);
+    }
+    let cx = &*cx;
     let own = OwnTypes::of(cx);
     let changed = |d: DefId, qs: &[Question]| qs.iter().any(|q| q.changed(cx, d, &own));
     let mut out: Vec<DefId> = (cx.unit_sums.asked.iter())
@@ -134,13 +231,23 @@ pub(crate) fn answered_otherwise(cx: &Ctx) -> Vec<DefId> {
     out
 }
 
-/// Did the unit's function `d` ask one ([`answered_otherwise`])?
-pub(crate) fn is_answered_otherwise(cx: &Ctx, d: DefId) -> bool {
+/// Did the unit's function `d` ask one ([`answered_otherwise`])? Asked while bodies are checked, of
+/// each function of the unit whose errors one of them needs: the program's types are looked through
+/// once.
+pub(crate) fn is_answered_otherwise(cx: &mut Ctx, d: DefId) -> bool {
     let Some(qs) = cx.unit_sums.asked.get(&d) else {
         return false;
     };
-    let own = OwnTypes::of(cx);
-    qs.iter().any(|q| q.changed(cx, d, &own))
+    let settled = cx.object_copies.trap_proxies.is_some();
+    if !settled && qs.iter().any(|q| matches!(q, Question::Facts(_))) {
+        crate::body::settle_program_facts(cx);
+    }
+    let mut own = std::mem::take(&mut cx.units_walk.own);
+    own.add(cx);
+    let qs = &cx.unit_sums.asked[&d];
+    let changed = qs.iter().any(|q| q.changed(cx, d, &own));
+    cx.units_walk.own = own;
+    changed
 }
 
 /// The questions asked since [`begin`], by the body being checked.
@@ -189,10 +296,46 @@ impl Ctx<'_> {
         self.adt_defs()
     }
 
+    /// The bits `mask` of `all`, what `FnCx::program_facts` found of the program.
+    pub(crate) fn ask_facts(&self, mask: u16, all: u16) -> u16 {
+        self.ask(Question::Facts(facts(mask, all)));
+        all & mask
+    }
+
     /// The implementations there are, for the answer to `q`.
     pub(crate) fn impls_asked(&self, q: Question) -> &[crate::hir::ImplDef] {
         self.ask(q);
         &self.impls
+    }
+
+    /// Does the program call a generator's `throw`, by which a `yield` of any may throw?
+    pub(crate) fn throws_into_generators(&self) -> bool {
+        self.ask(Question::GeneratorThrow);
+        self.gen_throw
+    }
+
+    /// May a record have no prototype: does the program call `Object.create(null)`?
+    pub(crate) fn has_null_prototypes(&self) -> bool {
+        self.ask(Question::NullPrototype);
+        self.objects.null_proto_records
+    }
+
+    /// Does the program define accessors with `Object.defineProperty`, which a record may hold?
+    pub(crate) fn defines_accessors(&self) -> bool {
+        self.ask(Question::RecordAccessors);
+        self.objects.record_accessors
+    }
+
+    /// Does the program freeze objects or arrays, a write of which throws?
+    pub(crate) fn freezes_objects(&self) -> bool {
+        self.ask(Question::Freezes);
+        !self.objects.frozen_keys.is_empty()
+    }
+
+    /// Does the program read a `constructor`?
+    pub(crate) fn reads_constructors(&self) -> bool {
+        self.ask(Question::Constructor);
+        self.objects.ctor_reads
     }
 
     /// The object types and interfaces that aren't std's ([`Ctx::own_types`]), for the answer to
@@ -200,6 +343,33 @@ impl Ctx<'_> {
     pub(crate) fn types_asked(&self, q: Question) -> Vec<DefId> {
         self.ask(q);
         self.own_types()
+    }
+
+    /// The types that aren't std's: the program's, those of packages in a unit before it, and the
+    /// object types of that unit that the program has too. Told without reading one of the unit's
+    /// definitions. In a check that is not by units, every definition from the unit's base on.
+    fn own_types(&self) -> Vec<DefId> {
+        let base = self.unit_base;
+        let mut of_unit: Vec<DefId> = (self.shared_shapes.iter().copied())
+            .filter(|d| d.0 < base)
+            .collect();
+        // Std's unit alone has none of a package, which its summary tells without a look at each.
+        if self.units_stage == Stage::App && self.unit_sums.known.packages() {
+            let places = self.unit_sums.places.iter().enumerate();
+            of_unit.extend(
+                (places.take(base as usize))
+                    .filter(|(_, (k, m))| {
+                        matches!(*k, kind::ADT | kind::IFACE)
+                            && *m != NO_MODULE
+                            && !self.modules[*m as usize].is_std
+                    })
+                    .map(|(i, _)| DefId(i as u32)),
+            );
+        }
+        of_unit.sort_unstable();
+        of_unit.dedup();
+        of_unit.extend((base..self.info.len() as u32).map(DefId));
+        of_unit
     }
 }
 

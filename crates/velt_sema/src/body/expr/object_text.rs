@@ -202,10 +202,7 @@ impl FnCx<'_, '_> {
             // Not by a class of std's that the program doesn't load: by units they are all there.
             TyKind::Dyn(d, _) => (self.cx.impls_asked(Question::Implementers(d)).iter())
                 .filter(|i| i.iface == d || self.cx.iface_extends_def(i.iface, d, 0))
-                .filter(|i| match self.cx.ty.kind(i.ty) {
-                    TyKind::Adt(c, _) => self.cx.loads_def(*c),
-                    _ => true,
-                })
+                .filter(|i| self.cx.loads_impl(i))
                 .map(|i| i.ty)
                 .collect(),
             TyKind::Adt(d, args) => match self.cx.adt(d) {

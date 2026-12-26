@@ -93,6 +93,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
     timings::pass("collect::collect", || collect::collect(cx));
     cx.collected_defs = cx.defs.len();
     cx.move_hints(0);
+    timings::pass("iface_defaults", || body::iface_defaults(cx, 0));
     timings::pass("decorators::check", || decorators::check(cx, 0));
     timings::pass("global_this::declare", || global_this::declare(cx));
     timings::pass("build_fill_bodies", || {
@@ -256,10 +257,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         ownership::infer_local_async(cx)
     });
     timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
-    timings::pass("ownership::check_crossing_changes", || {
-        ownership::check_crossing_changes(cx)
-    });
-    let before = error_count(cx);
+    let (before, at) = (error_count(cx), cx.diags.len());
     timings::pass("throws::infer_all", || throws::infer_all(cx));
     // What throws doesn't depend on what a closure borrows: another check that shares reports
     // the same.
@@ -269,6 +267,13 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     if cx.fn_sites.again() {
         return None;
     }
+    // It only reports, so not for a program checked again; its errors go before those of the throws.
+    let known = cx.diags.len();
+    timings::pass("ownership::check_crossing_changes", || {
+        ownership::check_crossing_changes(cx)
+    });
+    let crossing = cx.diags.split_off(known);
+    cx.diags.splice(at..at, crossing);
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
     crate::error_message::check_throws(cx);
     decorators::export_throws(cx);

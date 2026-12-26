@@ -2,6 +2,7 @@
 //! std does for one it leaves out of a program that names none: there no code reads an error's
 //! cause unless through an `any`.
 
+use crate::units::asked::Question;
 use velt_syntax::ast::{self, Expr, ExprKind as E, ItemKind as I, Lit, ObjectProp as P};
 use velt_syntax::ast::{Pattern, PatternKind, StmtKind as S, TypeExpr, TypeExprKind as T};
 use velt_syntax::visit::{walk_module, Visit};
@@ -194,7 +195,9 @@ fn find_given(cx: &Ctx) -> bool {
         Stage::App => cx.unit_sums.gives_options.clone(),
         _ => vec![],
     };
-    let defs = of_unit.into_iter().chain(cx.defs_past_std_unit());
+    let defs = of_unit
+        .into_iter()
+        .chain(cx.defs_past_std_unit(Question::Pass));
     each_expr(cx, defs, &mut look);
     found
 }

@@ -87,7 +87,19 @@ impl<'h> Cx<'h> {
             if i * 2 == all.len() || i * 2 < all.len() && CIRCLES.contains(what) {
                 self.forget_circles();
             }
-            let now = self.ask_again(what, of);
+            let mut now = self.ask_again(what, of);
+            if now.as_ref().is_some_and(|now| now != is) {
+                // One of a function lowered again in the pass (late_answers.rs).
+                let mut late = std::mem::take(&mut self.late.answers);
+                for then in &mut late {
+                    if now.as_ref() != Some(is) {
+                        std::mem::swap(&mut self.boxing, then);
+                        now = self.ask_again(what, of);
+                        std::mem::swap(&mut self.boxing, then);
+                    }
+                }
+                self.late.answers = late;
+            }
             let n = out.kinds.entry(what).or_default();
             n[0] += counts;
             match now {
@@ -202,6 +214,7 @@ impl<'h> Cx<'h> {
             upcast_base: |d| DefId => cx.upcast_base(d);
             user_throws: |()| () => cx.lw().user_throws();
             view_sources: |t| TyId => cx.lw().view_sources(t);
+            viewed_as: |t| TyId => cx.lw().viewed_as(t);
             views_arrays: |t| TyId => cx.views_arrays(t);
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);

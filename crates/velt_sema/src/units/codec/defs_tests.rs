@@ -172,6 +172,7 @@ fn std_s_definition_records_come_back_as_they_were() {
     let (inspect, found) = inspect_once(round_trip);
     let hook = Hook {
         inspect: Some(inspect),
+        program_facts: false,
     };
     let (program, diags) = check_by_units(super::hir_tests::SRC, hook);
     assert!(program.is_some(), "the program checks: {diags:?}");

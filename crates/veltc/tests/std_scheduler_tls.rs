@@ -24,8 +24,13 @@ fn tls_material() -> String {
 
 /// `name.velt` built: the binary's path.
 fn build(dir: &Path, name: &str) -> std::path::PathBuf {
+    build_by(command(env!("CARGO_BIN_EXE_velt")), dir, name)
+}
+
+/// [`build`] with the compiler command `velt`.
+fn build_by(mut velt: std::process::Command, dir: &Path, name: &str) -> std::path::PathBuf {
     let exe = dir.join(format!("{name}{}", if cfg!(windows) { ".exe" } else { "" }));
-    let o = command(env!("CARGO_BIN_EXE_velt"))
+    let o = velt
         .arg("build")
         .arg(dir.join(format!("{name}.velt")))
         .arg("-o")
@@ -426,7 +431,11 @@ async function main() {
 "#,
     )
     .unwrap();
-    let exe = build(dir.path(), "plain");
+    // Without std's prebuilt objects: from a warmed build cache they bring more functions than the
+    // program reaches.
+    let mut velt = command(env!("CARGO_BIN_EXE_velt"));
+    velt.env("VELT_STD_OBJECT", "0");
+    let exe = build_by(velt, dir.path(), "plain");
     assert_eq!(run(&exe, 1), "hi\n");
     assert!(
         !contains(&std::fs::read(&exe).unwrap(), SERVER_MARKER),
@@ -500,7 +509,10 @@ async function main() {
     // Following redirects (the default) keeps the client: the markers are what it builds.
     let follows = src.replace(", { redirect: \"manual\" }", "");
     std::fs::write(dir.path().join("fetch_follow.velt"), follows).unwrap();
-    let exe = build(dir.path(), "fetch_follow");
+    // Not from std's unit, which is made of all of std's files: the stamp below names them all then.
+    let mut velt = command(env!("CARGO_BIN_EXE_velt"));
+    velt.env("VELT_UNITS", "off");
+    let exe = build_by(velt, dir.path(), "fetch_follow");
     assert_eq!(run(&exe, 1), "200 ok\n");
     let follow = vir(dir.path(), Some("fetch_follow"));
     assert!(

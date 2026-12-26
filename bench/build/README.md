@@ -33,5 +33,8 @@ a build starts) for changes of a few percent: wall clock moves with the load.
 example servers and those of `servers/`: check, build and run until the port answers, cold and
 warm, by time or (`--count`) by instructions.
 
+`edit_chains.py` checks results, not time: it builds a program, edits it five times as a user would
+and compares each build over a used cache with one from nothing.
+
 Also here: `check_vs_go_vet.sh` (`velt check` of hello against `go vet`, interleaved by
 hyperfine) and `samply_top.py` (the top functions of a samply profile of a build).

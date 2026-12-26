@@ -22,6 +22,9 @@ enum Asked {
     Off,
     /// `auto`: checks and builds of every kind go by units where a unit of std on disk serves.
     Auto,
+    /// `always`: as `auto`, also a program that costs more so (`units_pay` isn't asked), for tests
+    /// of the way debug builds take. Unlike with `2`, they call what std's prebuilt objects define.
+    Always,
     /// Any other value: every check and build goes by units.
     All,
 }
@@ -37,20 +40,27 @@ impl Asked {
             Some(v) if v.is_empty() => Asked::Nothing,
             Some(v) if v == "off" => Asked::Off,
             Some(v) if v == "auto" => Asked::Auto,
+            Some(v) if v == "always" => Asked::Always,
             Some(_) => Asked::All,
         }
     }
 }
 
-/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto` or `off`)?
+/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto`, `always`
+/// or `off`)?
 pub(crate) fn by_units() -> bool {
     Asked::now() == Asked::All
 }
 
-/// Is `velt check` asked to go by units where a unit of std on disk serves it
-/// (`VELT_UNITS=auto`, [`auto_units`])?
+/// Are checks and builds to go by units where a unit of std on disk serves them and that pays
+/// (`VELT_UNITS=auto`, `units_lowering::load`)?
 pub(crate) fn auto() -> bool {
-    Asked::now() == Asked::Auto
+    matches!(Asked::now(), Asked::Auto | Asked::Always)
+}
+
+/// Does a program go by units whatever that costs (`VELT_UNITS=always`)?
+pub(crate) fn always() -> bool {
+    Asked::now() == Asked::Always
 }
 
 /// Does this build of an executable go by units where a unit of std on disk serves it, with
@@ -439,7 +449,7 @@ mod tests {
         assert_eq!(Asked::of(None), Asked::Nothing);
         assert_eq!(of(""), Asked::Nothing);
         assert_eq!(of("off"), Asked::Off);
-        assert_eq!(of("auto"), Asked::Auto);
+        assert_eq!((of("auto"), of("always")), (Asked::Auto, Asked::Always));
         assert_eq!((of("1"), of("2")), (Asked::All, Asked::All));
     }
 

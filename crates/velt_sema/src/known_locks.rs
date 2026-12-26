@@ -1,11 +1,47 @@
-//! Whether a value's type reaches a lock (`Mutex`, `RwLock`): such a value is read only under
-//! its lock, so it can't convert to `any` or cross where a copy would read it unlocked.
+//! The locks' classes (`Mutex`, `RwLock`), and whether a value's type reaches a lock: such a value
+//! is read only under its lock, so it can't convert to `any` or cross where a copy would read it
+//! unlocked.
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
+use crate::known::PreludeClass;
 
 impl Ctx<'_> {
+    /// `struct Mutex<T> { lock: u64; value: T }` from the prelude.
+    pub fn mutex_ty(&self) -> Option<DefId> {
+        self.prelude_class(PreludeClass::Mutex)
+    }
+
+    /// `struct RwLock<T> { lock: u64; value: T }` from the prelude.
+    pub fn rwlock_ty(&self) -> Option<DefId> {
+        self.prelude_class(PreludeClass::RwLock)
+    }
+
+    /// `T` of a `Mutex<T>` or `RwLock<T>` receiver, or a `shared` one: a lock word and a value,
+    /// reached only through the lock.
+    pub fn mutex_value(&self, t: TyId) -> Option<TyId> {
+        let m = match self.ty.kind(t) {
+            TyKind::Shared(inner) => *inner,
+            _ => t,
+        };
+        match self.ty.kind(m) {
+            TyKind::Adt(d, args) if Some(*d) == self.mutex_ty() || Some(*d) == self.rwlock_ty() => {
+                args.first().copied()
+            }
+            _ => None,
+        }
+    }
+
+    /// Is `t` an `RwLock<T>` or `shared<RwLock<T>>`?
+    pub fn is_rwlock(&self, t: TyId) -> bool {
+        let m = match self.ty.kind(t) {
+            TyKind::Shared(inner) => *inner,
+            _ => t,
+        };
+        matches!(self.ty.kind(m), TyKind::Adt(d, _) if Some(*d) == self.rwlock_ty())
+    }
+
     /// Does a value of type `t` reach a `Mutex` or `RwLock`, whose value is read only under
     /// its lock (through a `shared`, a field, an element or a payload)? Interface and `any`
     /// values are not looked into: what they hold was checked when it went in.

@@ -1,13 +1,13 @@
-//! The goldens of a run with `VELT_UNITS=auto`: each built from std's unit on disk, as a user's
+//! The goldens of a run with `VELT_UNITS=always`: each built from std's unit on disk, as a user's
 //! debug builds are once `velt cache warm` has made it.
 
 use std::path::{Path, PathBuf};
 
-/// With `VELT_UNITS=auto`, leaves of `files` those whose code can start from std's unit (async
+/// With `VELT_UNITS=always`, leaves of `files` those whose code can start from std's unit (async
 /// code: `units_lowering::load`), the others being built as in any other run, and checks that
 /// there is a unit.
 pub fn only_from_the_unit(files: &mut Vec<PathBuf>, velt: &str, work: &Path) {
-    if std::env::var_os("VELT_UNITS").is_none_or(|v| v != "auto") {
+    if std::env::var_os("VELT_UNITS").is_none_or(|v| v != "always") {
         return;
     }
     unit_on_disk(velt, work);
@@ -32,6 +32,6 @@ fn unit_on_disk(velt: &str, work: &Path) {
     let said = String::from_utf8_lossy(&built.stderr);
     assert!(
         said.contains("std's unit loaded from disk"),
-        "VELT_UNITS=auto without std's unit in VELT_UNITS_DISK (`velt cache warm` makes it):\n{said}"
+        "VELT_UNITS=always without std's unit in VELT_UNITS_DISK (`velt cache warm` makes it):\n{said}"
     );
 }

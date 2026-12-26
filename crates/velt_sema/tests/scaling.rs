@@ -19,6 +19,10 @@ mod asked_guards;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
+#[path = "scaling/copy_flow.rs"]
+mod copy_flow;
+#[path = "scaling/crossing_rounds.rs"]
+mod crossing_rounds;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
 #[path = "scaling/held_types.rs"]
@@ -33,6 +37,8 @@ mod left_out_fields;
 mod literal_receivers;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
+#[path = "scaling/made_again.rs"]
+mod made_again;
 #[path = "scaling/many_loops.rs"]
 mod many_loops;
 #[path = "scaling/method_chains.rs"]
@@ -45,6 +51,8 @@ mod or_any;
 mod part_access;
 #[path = "scaling/promise_tuples.rs"]
 mod promise_tuples;
+#[path = "scaling/record_casts.rs"]
+mod record_casts;
 #[path = "scaling/repeated_types.rs"]
 mod repeated_types;
 #[path = "scaling/replaced_once.rs"]

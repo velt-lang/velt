@@ -180,6 +180,7 @@ pub(crate) fn fn_placeholder<'m>(
         written_captures: 0,
         lent_fn_params: 0,
         ret_this: false,
+        body_facts: None,
     };
     info.set_source(source);
     info

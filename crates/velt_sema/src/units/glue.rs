@@ -54,8 +54,16 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     let mut any = false;
     // The walk doesn't read what std's stage made of these bodies, which the program doesn't
     // have: it reads each once it is checked for the program, and goes on from there.
-    let held = (glue.iter().filter(|d| !cx.unit_glue.contains(d))).copied();
-    crate::body::lazy_std::hold_bodies(cx, held.collect());
+    let held: FxHashSet<DefId> = (glue.iter().copied())
+        .filter(|d| !cx.unit_glue.contains(d))
+        .collect();
+    for &d in &glue {
+        if held.contains(&d) {
+            let of: Vec<DefId> = [vec![d], closures_of_read(cx, d)].concat();
+            crate::body::lazy_std::note_replaced(cx, &of);
+        }
+    }
+    crate::body::lazy_std::hold_bodies(cx, held);
     loop {
         let live = crate::body::lazy_std::units_live_set(cx);
         if again && cx.lazy.units_loaded_memo != loaded {
@@ -70,15 +78,9 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
             return any;
         }
         any = true;
-        let mut checked = vec![];
         for d in reached {
             check_again(cx, d);
-            checked.push(d);
-            checked.extend(closures_of(cx, d));
         }
-        // A body checked a second time has at least what it had: a dispatch is over the classes
-        // of more modules.
-        crate::body::lazy_std::walk_bodies_again(cx, checked);
     }
 }
 
@@ -130,7 +132,16 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         crate::body::recheck::reuse_closures(cx, &old);
     }
     cx.fn_info_mut(d).state = BodyState::Unchecked;
+    let before = cx.diags.len();
     crate::body::ensure_body(cx, d);
+    // One checked a second time says again what it said the first (a package's error).
+    let at = |e: &velt_common::Diagnostic| e.labels.first().map(|l| l.span);
+    for e in cx.diags.split_off(before) {
+        let said = |x: &velt_common::Diagnostic| x.message == e.message && at(x) == at(&e);
+        if !cx.diags.iter().any(said) {
+            cx.diags.push(e);
+        }
+    }
     if !old.is_empty() {
         let made = crate::body::recheck::drop_unmade_closures(cx, &old);
         for (c, made) in old.into_iter().zip(made) {
@@ -138,6 +149,19 @@ fn check_again(cx: &mut Ctx, d: DefId) {
                 cx.unit_glue.remove(&c);
             }
         }
+    }
+    // Here and not where it is asked for: a body is checked again on the way to another too
+    // ([`before_throws`]). One checked a second time has at least what it had: a dispatch is over
+    // the classes of more modules.
+    let checked = [vec![d], closures_of(cx, d)].concat();
+    crate::body::lazy_std::walk_bodies_again(cx, checked);
+}
+
+/// [`closures_of`], for the self-check of the walk alone, which reads no body otherwise.
+fn closures_of_read(cx: &Ctx, d: DefId) -> Vec<DefId> {
+    match crate::body::lazy_std::walk_check() {
+        true => closures_of(cx, d),
+        false => vec![],
     }
 }
 

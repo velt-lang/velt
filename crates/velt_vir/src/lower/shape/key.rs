@@ -166,8 +166,8 @@ impl Cx<'_> {
     }
 
     /// `t` and `T[]`, the mirror. A nested view's element (`string[]` in `string[][][]`)
-    /// differs from another at this level, and so does a recursive object type holding an
-    /// array of itself. The helpers also ask about `ArrayView<T>`, which is left out of the
+    /// differs from another at this level, and so does a type the program freezes an array of.
+    /// The helpers also ask about `ArrayView<T>`, which is left out of the
     /// key: no program is known where it differs while `T[]` agrees, and the end-of-pass check
     /// (`shapes_close`) catches one that does.
     fn footprint(&mut self, t: TyId) -> Vec<TyId> {
@@ -186,7 +186,7 @@ impl Cx<'_> {
         // shared instances keep their names.
         let tuples = &self.boxing.tuple_views;
         // What is borrowed inside a counted object only says whether references are unique, which
-        // `bits` has: a counted type is the same with it or without.
+        // shared code never takes them for (`Cx::unique_refs`).
         let interior = &self.boxing.interior;
         let sets = (self.boxing.ty_sets().iter())
             .filter(|s| !std::ptr::eq(**s, interior))
@@ -197,7 +197,7 @@ impl Cx<'_> {
         if let (Some(Lay::Agg(_, a)), true) = (&mut lay, dropped("align")) {
             *a = 0;
         }
-        for (row, bit) in [("niche", 1), ("counted", 4), ("weak", 8)] {
+        for (row, bit) in [("niche", 1), ("counted", 4), ("weak", 7)] {
             if dropped(row) {
                 bits &= !(1 << bit);
             }
@@ -220,11 +220,6 @@ impl Cx<'_> {
     /// The yes/no answers lowering may depend on for `t` (`Key::bits`). A new one goes last: the
     /// test hook (`dropped`) names the others by their position.
     fn bits(&mut self, t: TyId) -> u32 {
-        let unique = self.unique_refs(t);
-        if unique {
-            let rep = self.ph_rep(t);
-            self.late.note_key(rep);
-        }
         let answers = [
             self.needs_drop(t),
             self.has_null_niche(t),
@@ -232,7 +227,6 @@ impl Cx<'_> {
             self.boxed(t),
             self.counted(t),
             self.proxiable(t),
-            unique,
             self.lock_counted(t),
             self.weak_capable(t),
             self.is_union(t),

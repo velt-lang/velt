@@ -599,6 +599,34 @@ fn an_answer_that_turns_within_a_pass_takes_no_pass_more() {
     }
 }
 
+/// A loop over an `any` that holds a `Map` asks the map for its walk by a name that only std has.
+/// The class of the walk is found in the pass that finds the loop.
+const MAP_WALKED: &str = "
+const m: any = new Map<string, number>([[\"a\", 1]]);
+for (const e of m) {
+  console.log(e[0]);
+}
+";
+
+/// The same of a `Set`, whose walk is its iterator, and of a loop in an `async` function.
+const ALL_WALKED: &str = "
+class P { constructor(public n: number) {} }
+const s = new Set<P>([new P(2)]);
+const m = new Map<string, Set<P>>([[\"x\", s]]);
+const held: any[] = [s, m, [1], \"ab\"];
+for (const h of held) { for (const e of h) { console.log(typeof e); } }
+async function f(x: any): Promise<number> { let n = 0; for (const e of x) { n++; await Promise.resolve(); } return n; }
+console.log(await Promise.all(held.map((h) => f(h))));
+";
+
+#[test]
+fn the_walks_of_maps_and_sets_held_as_any_take_no_pass_of_their_own() {
+    for src in [MAP_WALKED, ALL_WALKED] {
+        let (_, err) = lower(src, &[("VELT_LOWER_PROFILE", "1")]);
+        assert_eq!(passes(&err).len(), 2, "{err}");
+    }
+}
+
 /// A golden of `lang`, as [`lower`] takes it.
 fn golden(name: &str) -> String {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden/lang/");
