@@ -42,7 +42,7 @@ fn demand(src: &str) -> Demand {
         Some(Checked::Demand(d)) => d,
         Some(Checked::Program(_)) => panic!("a program without generated code"),
         Some(Checked::Again) => panic!("checked again without a generator"),
-        None => panic!("no outcome"),
+        Some(Checked::Refused) | None => panic!("no outcome"),
     }
 }
 
