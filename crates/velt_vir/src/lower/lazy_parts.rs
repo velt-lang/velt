@@ -22,7 +22,7 @@ use velt_sema::hir::{self, PassMode, Pat, PatKind, TyId, TyKind, UseMode};
 
 use super::flags::NAMED;
 use super::operand::proj;
-use super::{cint, Cx, FnLower, ScopeKind};
+use super::{cint, record, Cx, FnLower, ScopeKind};
 use crate::vir::{BinOp, BlockId, Local, Operand, Place, Proj, Rvalue, Ty};
 
 /// The field `read` of std's `TupleView`, and how many parts it has a bit for.
@@ -42,23 +42,30 @@ pub(super) struct RawPart {
 
 impl Cx<'_> {
     /// Is `t` the type of the pairs of a list with keys an object's type lacks?
-    fn lazy_tuple(&self, t: TyId) -> bool {
-        let pairs = self.lazy_tuples.get_or_init(|| {
-            let mut out = FxHashSet::default();
-            for d in self.hir.all_defs() {
-                let hir::Def::Fn(f) = d else { continue };
-                if f.name != velt_sema::KEPT_LIST || !velt_sema::lists_kept(f) {
-                    continue;
-                }
-                if let TyKind::Array(e) = *self.raw_kind(f.ret) {
-                    if matches!(self.raw_kind(e), TyKind::Tuple(es) if es.len() <= PARTS) {
-                        out.insert(e);
+    pub(super) fn lazy_tuple(&self, t: TyId) -> bool {
+        matches!(self.raw_kind(t), TyKind::Tuple(_))
+            && record::answer("lazy_tuple", t, |_| self.lazy_tuples().contains(&t))
+    }
+
+    /// The types [`Self::lazy_tuple`] is true of.
+    fn lazy_tuples(&self) -> &FxHashSet<TyId> {
+        self.lazy_tuples.get_or_init(|| {
+            record::table(|o| {
+                let mut out = FxHashSet::default();
+                for d in self.hir.all_defs(o) {
+                    let hir::Def::Fn(f) = d else { continue };
+                    if f.name != velt_sema::KEPT_LIST || !velt_sema::lists_kept(f) {
+                        continue;
+                    }
+                    if let TyKind::Array(e) = *self.raw_kind(f.ret) {
+                        if matches!(self.raw_kind(e), TyKind::Tuple(es) if es.len() <= PARTS) {
+                            out.insert(e);
+                        }
                     }
                 }
-            }
-            out
-        });
-        !pairs.is_empty() && pairs.contains(&t)
+                out
+            })
+        })
     }
 
     /// Is the function being built the one that lists them, or its callback?

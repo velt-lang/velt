@@ -330,6 +330,7 @@ impl<'h> Cx<'h> {
             tracks_caller: |d| DefId => cx.tracks_caller(d);
             type_error_def: |()| () => cx.lw().type_error_def();
             uncopied: |t| TyId => cx.uncopied(t);
+            lazy_tuple: |t| TyId => cx.lazy_tuple(t);
             unwind_pads: |()| () => cx.unwind_pads();
             value_of_method: |d| DefId => cx.value_of_method(d);
             view: |t, v| TyId, u32 => cx.view(t, v);
