@@ -1,4 +1,4 @@
-5259 functions, 191349 statements
+5260 functions, 191316 statements
 1 70 <generated>/std/encoding/json/generated
 5 12 anyhash glue
 5 9 anysame glue
@@ -51,7 +51,7 @@
 3 87 std/lang/array
 47 2837 std/lang/bytes
 18 669 std/lang/cpu
-2161 53621 std/lang/hooks
+2160 53567 std/lang/hooks
 15 20 std/lang/intrinsics
 1 5 std/lang/iterator
 47 3538 std/lang/map
@@ -62,7 +62,7 @@
 237 12779 std/lang/string
 5 83 std/lang/typed_array
 7 256 std/native
-120 6545 std/net
+122 6566 std/net
 10 242 std/net/http
 87 6891 std/net/http/fetch
 2 120 std/net/http/fetch/client
