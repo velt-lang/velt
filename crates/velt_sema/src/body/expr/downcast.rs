@@ -299,6 +299,7 @@ impl FnCx<'_, '_> {
         let error = crate::error_message::error_class(self.cx, held.ty).is_some();
         if error && crate::throws::common::common().types {
             let m = self.str_lit(&msg, span);
+            let held = self.share_borrowed(held);
             return hooks::error_not_as(ty::Str::of(m), ty::Error::of(held))
                 .emit(self, never, span);
         }
