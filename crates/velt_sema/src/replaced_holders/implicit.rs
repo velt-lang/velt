@@ -603,7 +603,7 @@ pub(crate) fn weak_entries(cx: &mut Ctx) -> Vec<(Option<TyId>, TyId)> {
 
 fn field_tys(cx: &Ctx, d: DefId) -> Vec<TyId> {
     match cx.info.get(d.0 as usize) {
-        Some(DefInfo::Adt(a)) => a.fields.iter().map(|f| f.ty).collect(),
+        Some(DefInfo::Adt(a)) => super::held_types(cx, d, &a.fields),
         Some(DefInfo::Enum(e)) => e.variants.iter().flat_map(|v| v.payload.clone()).collect(),
         _ => vec![],
     }
