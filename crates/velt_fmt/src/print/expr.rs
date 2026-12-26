@@ -131,7 +131,7 @@ impl<'a> Printer<'a> {
             ExprKind::Yield { arg, delegate } => {
                 let kw = if *delegate { "yield*" } else { "yield" };
                 match arg {
-                    Some(a) => cat![kw, " ", self.expr(a)],
+                    Some(a) => cat![kw, " ", self.expr_on_same_line(a)],
                     None => text(kw),
                 }
             }
@@ -150,7 +150,7 @@ impl<'a> Printer<'a> {
                 cat![keep_end(), unsafe_block(self.expr(inner))]
             }
             ExprKind::Unsafe(inner) => group(cat!["unsafe { ", self.expr(inner), " }"]),
-            ExprKind::Jsx(element) => self.jsx_element(element),
+            ExprKind::Jsx(el) => self.jsx_with_comments(el),
         }
     }
 
@@ -223,7 +223,7 @@ impl<'a> Printer<'a> {
     /// well by itself, else it moves to an indented next line when too long.
     pub(super) fn assignment(&mut self, lhs: Doc, op: &str, value: &Expr) -> Doc {
         if super::jsx::is_jsx_layout(value) {
-            let value = self.expr_jsx_parens(value);
+            let value = self.expr_on_same_line(value);
             return group(cat![lhs, op.to_string(), " ", value]);
         }
         if breaks_itself(value) && !self.starts_kept_line(value.span.lo) {
@@ -271,7 +271,7 @@ impl Printer<'_> {
     /// `function` or `async function`): `function name` or `function ` (anonymous), which goes
     /// before its type parameters and parameters.
     fn fn_expr_head(&self, span: velt_common::Span) -> Option<Doc> {
-        let src = slice(self.src, span);
+        let src = slice(self.code, span);
         let rest = src.strip_prefix("async").map_or(src, str::trim_start);
         let rest = rest.strip_prefix("function")?;
         if !rest.starts_with(|c: char| c.is_whitespace() || c == '(' || c == '<') {
@@ -290,7 +290,7 @@ impl Printer<'_> {
 
     /// Is `callee` the hook `satisfies` of a `satisfies` operator? No source can write its
     /// qualified name.
-    fn is_satisfies(&self, callee: &Expr) -> bool {
+    pub(super) fn is_satisfies(&self, callee: &Expr) -> bool {
         matches!(&callee.kind, ExprKind::Ident(id) if id.name == velt_common::std_hook!(satisfies))
     }
 }

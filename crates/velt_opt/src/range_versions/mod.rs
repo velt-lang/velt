@@ -491,7 +491,7 @@ fn difference(
     let (Operand::Copy(p), Operand::Const(Const::Int(k), Ty::U64)) = (d, k) else {
         return None;
     };
-    let k = u64::try_from(*k).ok().filter(|&k| k < SMALL)?;
+    let k = u64::try_from(k.get()).ok().filter(|&k| k < SMALL)?;
     if !p.proj.is_empty() || !register(cx, p.local) || !guarded(cx, counter, at) {
         return None;
     }
@@ -633,7 +633,7 @@ fn counter_test(cx: &Cx, defs: &Defs, head: usize, c: Local) -> Option<(Local, u
             | (Operand::Const(Const::Int(g), Ty::U64), Operand::Copy(p))
                 if p.proj.is_empty() =>
             {
-                (p.local, u64::try_from(*g).ok()?)
+                (p.local, u64::try_from(g.get()).ok()?)
             }
             _ => return None,
         }
@@ -675,7 +675,7 @@ fn increment(cx: &Cx, defs: &Defs, i: Local) -> Option<(usize, usize)> {
         Rvalue::Binary(BinOp::Add, a, b) => match (a, b) {
             (Operand::Copy(p), Operand::Const(Const::Int(k), Ty::U64))
             | (Operand::Const(Const::Int(k), Ty::U64), Operand::Copy(p)) => {
-                p.proj.is_empty() && p.local == i && (0..i128::from(SMALL)).contains(k)
+                p.proj.is_empty() && p.local == i && (0..i128::from(SMALL)).contains(&k.get())
             }
             _ => false,
         },
@@ -743,7 +743,7 @@ fn affine(
         Operand::Const(Const::Int(k), Ty::U64) => Some(Sum {
             base: None,
             counter: false,
-            k: u64::try_from(*k).ok().filter(|&k| k < SMALL)?,
+            k: u64::try_from(k.get()).ok().filter(|&k| k < SMALL)?,
         }),
         Operand::Copy(p) if p.proj.is_empty() && register(cx, p.local) => {
             let l = p.local;

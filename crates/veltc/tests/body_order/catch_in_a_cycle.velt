@@ -1,0 +1,32 @@
+// what `loop` throws depends on the type of `e`, which depends on what `loop` throws
+class A extends Error {
+  next: (() => void) | null = null;
+}
+
+function loop(cb: () => void, n: number): void {
+  try {
+    cb();
+  } catch (e) {
+    if (e instanceof A && n > 0) {
+      loop(
+        () => {
+          throw new RangeError("r" + n);
+        },
+        n - 1,
+      );
+      return;
+    }
+    throw e;
+  }
+}
+
+try {
+  loop(
+    () => {
+      throw new A("a");
+    },
+    2,
+  );
+} catch (e) {
+  console.log(String(e));
+}

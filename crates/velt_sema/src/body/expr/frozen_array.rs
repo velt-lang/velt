@@ -20,6 +20,7 @@
 //! type is never frozen). A conversion of such an array to `any` is refused: a write through
 //! `any` would not test the mark.
 
+use crate::units::asked::Question;
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -58,13 +59,14 @@ impl Ctx<'_> {
     /// the program freezes, or one of a type parameter's elements in a program that freezes an
     /// array (module docs)?
     pub(crate) fn frozen_array_checked(&mut self, t: TyId) -> bool {
-        if !self.objects.frozen_keys.iter().any(|k| k.ends_with("[]")) {
-            return false;
-        }
         let t = self.ty.opt_payload(t).unwrap_or(t);
         let Some(e) = self.ty.array_elem(t) else {
             return false;
         };
+        self.ask(Question::Freezes);
+        if !self.objects.frozen_keys.iter().any(|k| k.ends_with("[]")) {
+            return false;
+        }
         if super::iface_adapt::has_params(self, e) {
             return true;
         }

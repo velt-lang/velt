@@ -45,6 +45,48 @@ export function strEquals(a: string, b: string): bool {
   return i == n || unsafe { tailWord(pa + i, n - i) } == unsafe { tailWord(pb + i, n - i) };
 }
 
+/**
+ * The number of the first of the `n` rows at `rows` whose name is `key`, 0 for none: where compiled
+ * code tests one key against many names (velt_vir `lower/key_rows.rs`). A row is the address of the
+ * name's bytes (8 bytes), how many there are (4) and the row's number (4).
+ */
+@noInline
+export function strAmong(key: string, rows: usize, n: usize): u64 {
+  const length = strByteLen(key);
+  const bytes = strDataAddress(key);
+  for (let row = rows; row < rows + n * 16; row += 16) {
+    // SAFETY: `row` is one of the `n` rows, static data the compiler wrote.
+    const sizes = unsafe { addressLoad<u64>(row + 8) };
+    if ((sizes & 0xffffffff) as usize != length) {
+      continue;
+    }
+    // SAFETY: as many bytes at both as the lengths, which are the same, say.
+    if (unsafe { sameBytes(bytes, addressLoad<usize>(row), length) }) {
+      return sizes >> 32;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Whether the `n` bytes at `a` are those at `b`.
+ *
+ * Unsafe: both must have `n` readable bytes.
+ */
+// SAFETY: an unsafe function: its doc comment's `Unsafe:` paragraph says what callers guarantee.
+unsafe function sameBytes(a: usize, b: usize, n: usize): bool {
+  let i: usize = 0;
+  while (i + 8 <= n) {
+    // SAFETY: bytes `i` to `i + 7` of the callers' `n`.
+    if (unsafe { wordAt(a + i) } != unsafe { wordAt(b + i) }) {
+      return false;
+    }
+    i += 8;
+  }
+  // SAFETY: the last `n - i` bytes of both.
+  return i == n || unsafe { tailWord(a + i, n - i) } == unsafe { tailWord(b + i, n - i) };
+}
+
 /** The hash a string key is stored under. (LLVM's code hashes an inline string of at most 8
  * bytes inline from its first word instead of calling this: velt_codegen_llvm `strings.rs`.) */
 @noInline

@@ -221,7 +221,7 @@ pub(super) fn classes_in(
                 work.extend(args);
             }
             TyKind::Dyn(iface, args) => {
-                let impls = cx.impls.iter().filter(|i| i.iface == iface);
+                let impls = (cx.impls.iter()).filter(|i| i.iface == iface && cx.has_impl(i));
                 work.extend(impls.map(|i| i.ty));
                 work.extend(args);
             }

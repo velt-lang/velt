@@ -1,0 +1,111 @@
+// check: no leaks
+// Walks over a map whose values may be null, beside deleted entries: an entry whose key is empty
+// (`""`, `0`, `null`) and whose value is null is walked like any other, also when it was deleted and
+// set again, and when the walk itself deletes or adds.
+type Id = { n: number };
+
+function text(parts: string[]): string {
+  let s = "";
+  for (const p of parts) {
+    s += p;
+  }
+  return s;
+}
+
+function show<K>(m: Map<K, number | null>, name: (k: K) => string): string {
+  const each: string[] = [];
+  m.forEach((v, k) => {
+    each.push(name(k) + "=" + v);
+  });
+  const of: string[] = [];
+  for (const [k, v] of m) {
+    of.push(name(k) + "=" + v);
+  }
+  const keys: string[] = [];
+  for (const k of m.keys()) {
+    keys.push(name(k));
+  }
+  const all = [...m.entries()].map(([k, v]) => name(k) + "=" + v).join(",");
+  return [each.join(","), of.join(","), keys.join(","), all, String(m.size)].join(" | ");
+}
+
+function kinds<K>(ks: K[], name: (k: K) => string): void {
+  const m = new Map<K, number | null>();
+  for (let i = 0; i < ks.length; i++) {
+    m.set(ks[i], i % 2 === 0 ? null : i);
+  }
+  console.log(show(m, name));
+  m.delete(ks[1]);
+  m.delete(ks[2]);
+  console.log(show(m, name));
+  m.delete(ks[0]);
+  console.log(show(m, name));
+  m.set(ks[0], null);
+  m.set(ks[2], null);
+  console.log(show(m, name));
+  const seen: string[] = [];
+  for (const k of m.keys()) {
+    seen.push(name(k));
+    if (seen.length === 1) {
+      m.delete(ks[0]);
+      m.delete(ks[4]);
+      m.set(ks[1], null);
+      m.set(ks[0], null);
+    }
+  }
+  console.log(seen.join(","), "|", show(m, name));
+  for (const k of m.keys()) {
+    m.delete(k);
+  }
+  console.log(m.size, show(m, name));
+}
+
+const quoted = (k: string): string => JSON.stringify(k);
+
+kinds<string>(["", "a", "b", "c", "d", "e"], quoted);
+kinds<string>(["a", "", "b", "c", "d", "e"], quoted);
+kinds<string>([text([]), "a", "\u0001", "a text too long for the value itself", "d", "\0"], quoted);
+kinds<string>(["a", text([]), text([""]), "b", "abc".slice(3), "e"], quoted);
+kinds<number>([0, 1, 2, 3, 4, 5], (k) => String(k));
+kinds<string | null>([null, "", "a", "b", "c", "d"], (k) => (k === null ? "null" : quoted(k)));
+kinds<string | number>(
+  [0, "", 1, "0", "b", 2],
+  (k) => (typeof k === "string" ? quoted(k) : String(k)),
+);
+const ids: Id[] = [0, 1, 2, 3, 4, 5].map((n) => ({ n }));
+kinds<Id>(ids, (k) => "#" + k.n);
+kinds<any>(["", 0, null, false, ids[0], "a"], (k) => String(JSON.stringify(k)));
+
+function sets(): void {
+  const s = new Set<string | null>([null, "", "a", text([]), "b"]);
+  s.delete("a");
+  s.delete("");
+  s.add(text([]));
+  const seen: string[] = [];
+  for (const k of s) {
+    seen.push(k === null ? "null" : quoted(k));
+    if (k === null) {
+      s.delete(null);
+      s.add(null);
+      s.delete("b");
+      if (seen.length > 3) {
+        break;
+      }
+    }
+  }
+  console.log(seen.join(","), s.size, s.has(""), s.has(null));
+}
+
+sets();
+
+const copied = new Map<string, number | null>([
+  ["", null],
+  ["a", 1],
+  ["b", null],
+  ["c", 2],
+]);
+copied.delete("a");
+const again = new Map(copied);
+copied.delete("");
+console.log(show(copied, quoted), show(again, quoted));
+console.log(copied, again);

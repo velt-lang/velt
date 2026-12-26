@@ -242,7 +242,7 @@ fn remap(
             Terminator::Call { callee, args, .. } => {
                 match callee {
                     Callee::Func(id) => *id = funcs[&(id.0 as usize)],
-                    Callee::Ptr { target, .. } => op(target),
+                    Callee::Ptr(through) => op(&mut through.target),
                     Callee::Extern(_) => {}
                 }
                 args.iter_mut().for_each(&mut op);
@@ -338,7 +338,7 @@ mod tests {
     }
 
     fn int(n: i128) -> Operand {
-        Operand::Const(Const::Int(n), Ty::I64)
+        Operand::Const(Const::int(n), Ty::I64)
     }
 
     /// `count(p, q)` (std's, `@noInline`): `i = 0; while (i < (*p).0) { (*q).0 -= 1; i += 1 }`,
