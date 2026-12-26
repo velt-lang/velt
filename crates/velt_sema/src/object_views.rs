@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
+use crate::freezable::one_object;
 use crate::frozen_reach::Reach;
 use crate::hir::{DefId, Expr, LocalId, TyId, TyKind};
 use crate::object_copies::holders::Holders;
@@ -243,7 +244,7 @@ pub(crate) fn check_frozen_dynamic(
                 && !marked.is_some_and(|ft| {
                     w.dynamic
                         || (w.checkable
-                            && w.ty.is_some_and(|t| match related(cx, t, ft) {
+                            && w.ty.is_some_and(|t| match one_object(cx, t, ft) {
                                 true => cx.may_be_freezable(t),
                                 false => views,
                             }))
@@ -266,7 +267,7 @@ pub(crate) fn check_frozen_dynamic(
                 false => format!("field `{}`", cx.shown_name(&w.name)),
             };
             let other = match (marked, w.ty) {
-                (Some(ft), Some(t)) if w.checkable && !w.dynamic => !related(cx, t, ft),
+                (Some(ft), Some(t)) if w.checkable && !w.dynamic => !one_object(cx, t, ft),
                 _ => false,
             };
             let why = match other {
@@ -319,12 +320,13 @@ fn seen_as(
     seen: &[(TyId, Span, Seen)],
     view_casts: &[ViewCast],
 ) -> bool {
-    if related(cx, u, ft) || view_casts.iter().any(|v| related(cx, v.to, u)) {
+    if one_object(cx, u, ft) || view_casts.iter().any(|v| one_object(cx, v.to, u)) {
         return true;
     }
     seen.iter().any(|&(t, _, how)| {
-        let mut is =
-            |cx: &mut Ctx, x: TyId| matches!(cx.ty.kind(x), TyKind::Param(_)) || related(cx, x, u);
+        let mut is = |cx: &mut Ctx, x: TyId| {
+            matches!(cx.ty.kind(x), TyKind::Param(_)) || one_object(cx, x, u)
+        };
         how == Seen::FromDynamic && converts_by(cx, t, &mut is, &mut FxHashSet::default())
     })
 }
@@ -367,7 +369,7 @@ fn converts_by(
 
 /// Is a value holding frozen object `f` converted to a dynamic type?
 fn made_dynamic(cx: &mut Ctx, f: &Frozen, seen: &[(TyId, Span, Seen)]) -> bool {
-    let mut is = |cx: &mut Ctx, x: TyId| related(cx, x, f.from) || related(cx, x, f.to);
+    let mut is = |cx: &mut Ctx, x: TyId| one_object(cx, x, f.from) || one_object(cx, x, f.to);
     // What one value's type holds none of is not looked at for the next.
     let mut looked = FxHashSet::default();
     (seen.iter()).any(|&(t, _, how)| {
@@ -480,12 +482,12 @@ fn implementations(cx: &mut Ctx, frozen: &[Frozen]) -> Vec<Frozen> {
 }
 
 /// `f` with an `Object.freeze` result where a union is expected seen as the union's member of
-/// the frozen object's own type, when it has one (`object_copies::related`): the union holds that
+/// the frozen object's own type, when it has one (`freezable::one_object`): the union holds that
 /// object itself, so it is written, and keeps its frozen mark, as that member. Also a union in an
 /// option (`A | B | null`). Without one, `f`.
 fn union_member(cx: &mut Ctx, f: &Frozen) -> Frozen {
     let union = cx.ty.opt_payload(f.to).unwrap_or(f.to);
-    let held = (cx.union_members(union).into_iter().flatten()).find(|&m| related(cx, m, f.from));
+    let held = (cx.union_members(union).into_iter().flatten()).find(|&m| one_object(cx, m, f.from));
     Frozen {
         to: held.unwrap_or(f.to),
         ..f.clone()
@@ -621,7 +623,7 @@ pub(crate) fn check_frozen(
             true => crate::freezable::frozen_peers(cx, f.from, seen),
             false => vec![],
         };
-        let is_peer = |cx: &mut Ctx, t: TyId| peers.iter().any(|&p| related(cx, t, p));
+        let is_peer = |cx: &mut Ctx, t: TyId| peers.iter().any(|&p| one_object(cx, t, p));
         let peer_asked = (cx.objects.is_frozen_types.clone().into_iter()).any(|t| is_peer(cx, t));
         let peer_written = peer_asked
             || (writes.iter()).any(|w| {
@@ -639,8 +641,8 @@ pub(crate) fn check_frozen(
         let generic_shape = cx.has_type_params(f.from);
         let asked = generic_asked
             || (cx.objects.is_frozen_types.clone().into_iter()).any(|t| {
-                related(cx, t, f.from)
-                    || related(cx, t, f.to)
+                one_object(cx, t, f.from)
+                    || one_object(cx, t, f.to)
                     || (generic_shape && instance_shaped(cx, t, &names))
             });
         if freezable && (asked || peer_written) {
@@ -664,11 +666,11 @@ pub(crate) fn check_frozen(
             !before.contains(&w.span)
                 && !own
                     .iter()
-                    .any(|&(s, t)| s == w.span && !related(cx, t, f.from))
+                    .any(|&(s, t)| s == w.span && !one_object(cx, t, f.from))
                 // One through `any` may add a key the type lacks, which the mark refuses too.
                 && (w.name.is_empty() || names.contains(&w.name) || (w.dynamic && freezable))
                 && w.ty
-                    .is_none_or(|t| shaped(cx, t) || related(cx, t, f.from) || related(cx, t, f.to))
+                    .is_none_or(|t| shaped(cx, t) || one_object(cx, t, f.from) || one_object(cx, t, f.to))
                 && (!w.dynamic
                     || *dynamic.get_or_insert_with(|| made_dynamic(cx, f, seen))
                     || (generic

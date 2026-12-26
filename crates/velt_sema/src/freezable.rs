@@ -271,6 +271,10 @@ fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
             objects.push(t);
         }
     }
+    // What each is laid out as, looked up once.
+    let laid: Vec<TyId> = (objects.iter())
+        .map(|&o| crate::object_copies::laid_out(cx, o))
+        .collect();
     let mut asked: FxHashSet<TyId> = FxHashSet::default();
     let mut taken = vec![false; objects.len()];
     for &f in types {
@@ -286,10 +290,11 @@ fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
             }
             None => (0..objects.len()).collect(),
         };
+        let of = crate::object_copies::laid_out(cx, f);
         for i in near {
-            let o = objects[i];
+            let (o, at) = (objects[i], laid[i]);
             crate::check_work::add_frozen_pair();
-            if o != f && !taken[i] && crate::object_copies::related(cx, o, f) {
+            if o != f && !taken[i] && crate::object_copies::related_as(cx, (o, at), (f, of)) {
                 taken[i] = true;
                 out.push(o);
             }
