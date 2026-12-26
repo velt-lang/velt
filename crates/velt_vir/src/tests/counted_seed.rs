@@ -7,6 +7,8 @@ use crate::{lower_seeded, CountedSeed, LowerOptions};
 
 use super::std_src::check_src;
 
+mod envs;
+
 /// Objects shared through a closure and a second binding: their classes are counted, which a
 /// lowering without a seed finds in its first pass and builds again in a second one.
 const V1: &str = "class Node { v: number = 0; next: Node | null = null; }
@@ -35,7 +37,7 @@ function main() {
 ";
 
 /// The program (as text), its seed, and the passes its lowering took.
-fn lower(src: &str, seed: Option<&CountedSeed>) -> (String, CountedSeed, usize) {
+pub(super) fn lower(src: &str, seed: Option<&CountedSeed>) -> (String, CountedSeed, usize) {
     let hir = check_src(src);
     let opts = LowerOptions {
         counted_seed: seed,
@@ -165,12 +167,12 @@ function main() {
 
 /// Does the VIR text `v` take an `RwLock` exclusively: std's write (rw_write.velt), as the
 /// module or its prebuilt entry point?
-fn writes(v: &str) -> bool {
+pub(super) fn writes(v: &str) -> bool {
     v.contains("rwWrite") || v.contains("velt_hook_rw_write")
 }
 
 /// Does the VIR text `v` take an `RwLock` beside other readers (std's `rwRead`)?
-fn reads(v: &str) -> bool {
+pub(super) fn reads(v: &str) -> bool {
     v.contains("rwRead") || v.contains("velt_hook_rw_read")
 }
 
@@ -292,6 +294,47 @@ fn a_new_counted_class_is_no_representation_change() {
     let (_, seed, _) = lower(V3_NEW_CLASS, None);
     assert!(seed.names("adt Leaf"), "Leaf is counted: {seed:?}");
     assert_eq!(change(V3, V3_NEW_CLASS), None);
+}
+
+/// A write through a cast adds a key to a class's instances, or to an object type's or an
+/// interface's, which have one more field for it from then on (extra_keys.rs, #7208): those the
+/// running version made don't.
+#[test]
+fn a_type_whose_objects_start_keeping_added_keys_is_a_representation_change() {
+    let program = |write: &str| {
+        format!(
+            "class P {{ v: number = 1; }}
+interface I {{ v: number }}
+class Q {{ v: number = 1; }}
+function main() {{
+  const p = new P();
+  const i: I = {{ v: 1 }};
+  const o = {{ w: 1 }};
+  const q = new Q();
+  (q as unknown as {{ t?: number }}).t = 1;
+  // Shared: counted in every version.
+  const p2 = p;
+  const i2 = i;
+  const o2 = o;
+  const bump = () => {{ p2.v += 1; i2.v += 1; o2.w += 1; }};
+  bump();
+  {write}
+  console.log(p.v, i.v, o.w, q.v);
+}}
+"
+        )
+    };
+    let plain = program("");
+    for name in ["p", "i", "o"] {
+        let after = program(&format!("({name} as unknown as {{ t?: number }}).t = 2;"));
+        let why = change(&plain, &after).unwrap_or_default();
+        assert!(
+            why.ends_with("given properties it doesn't declare"),
+            "{name}: {why:?}"
+        );
+        assert!(change(&after, &plain).is_some(), "{name}: the other way");
+        assert_eq!(change(&after, &after.replace("bump();", "")), None);
+    }
 }
 
 /// A lowering done again without the seed (`locks_may_follow_seed`) stops counting `Config`.

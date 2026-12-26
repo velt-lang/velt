@@ -26,14 +26,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// cycle is copied as a cycle.
     pub(super) fn transfer_root_body(&mut self, p: vir::Local, ty: TyId) {
         self.cx.note_transfer(ty);
-        self.xfer_begin();
         let place = self.deref_param(p, ty);
-        // A value that holds an `any` may be a thrown one: `xfer_given` says which arrows count.
-        match self.cx.holds_any(ty) {
-            true => self.transfer_in_place(place, ty),
-            false => self.xfer_given(ty, |lw| lw.transfer_in_place(place, ty)),
-        }
-        self.xfer_end();
+        self.xfer_begin_root(&place, ty);
+        // A value that holds an `any` may be a thrown one.
+        let handed = !self.cx.holds_any(ty) && self.xfer_handed(ty);
+        self.transfer_in_place(place, ty);
+        self.xfer_end_handed(handed);
         self.terminate(Terminator::Return(unit()));
     }
 
@@ -217,7 +215,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.leave_read(o.clone(), ty);
             // Moved to another task: out of this task's tracked set (std's cycles.velt).
             if self.cx.tracked_class(ty) {
-                self.untrack(o.clone(), true);
+                self.untrack_sent(o.clone());
             }
             self.unless_kept_before(o.clone(), done, entered);
         }
@@ -308,7 +306,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.leave_read(p.clone(), ty);
         // Moved to another task: out of this task's tracked set (std's cycles.velt).
         if self.cx.tracked_class(ty) {
-            self.untrack(p.clone(), true);
+            self.untrack_sent(p.clone());
         }
         self.unless_kept_before(p.clone(), done, entered);
         let pp = self.operand_place(p, Ty::Ptr);

@@ -20,8 +20,11 @@ const DONE = 0;
 const REST = 1;
 const BAD = 2;
 
-/** The epoch time of the date text `s`, or NaN when it is none. */
-export function parseDateText(s: string): f64 {
+/**
+ * The epoch time of the date text `s`, or NaN when it is none. A time without a zone is local, or
+ * with `gmt` GMT, as in HTTP.
+ */
+export function parseDateText(s: string, gmt: bool = false): f64 {
   const common = commonForm(s);
   if (common != null) {
     return common as f64;
@@ -33,7 +36,7 @@ export function parseDateText(s: string): f64 {
     return NaN;
   }
   const at = epochMsOf(f.year, f.month, f.dayOfMonth, f.hour, f.minute, f.second, f.ms);
-  return timeClip((f.isLocal() ? localToUtc(at) : at - f.offset * MS_PER_MINUTE) as f64);
+  return timeClip((f.isLocal() && !gmt ? localToUtc(at) : at - f.offset * MS_PER_MINUTE) as f64);
 }
 
 // `YYYY-MM-DD`, alone or with `THH:mm:ss` or `THH:mm:ss.sss` and `Z`, as `toISOString()` and most

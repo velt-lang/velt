@@ -17,6 +17,7 @@
 use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::cells::CellCheck;
+use super::closure::way_back::WayBack;
 use super::operand::proj;
 use super::record::Say as _;
 use super::whole::Whole;
@@ -27,10 +28,12 @@ use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminato
 /// entries (module docs).
 pub(super) const ENV_HEADER: u32 = 3;
 
+mod captures;
 pub(super) mod fn_wrappers;
 mod kept_copy;
 mod lent_adapter;
 mod rest_unwrap;
+pub(super) mod way_back;
 
 impl super::Cx<'_> {
     /// Heap env unless the closure borrows a variable without owning any capture.
@@ -179,6 +182,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.closure_value(def, ty, false)
     }
 
+    /// The error type the value of closure `def` returns its result by where its code throws
+    /// nothing and its type `ty` does (`ThunkKind::Closure`). Code that throws in a type that
+    /// doesn't stops the compiler.
+    fn closure_adapter(&mut self, def: DefId, ty: TyId) -> Option<TyId> {
+        let fty = self.sub(ty);
+        let TyKind::FnPtr { throws, .. } = self.cx.kind(fty) else {
+            return None;
+        };
+        let says = self.cx.error_ty(Some(throws));
+        let f = self.cx.fn_def(def);
+        if f.is_async || f.is_generator {
+            return says;
+        }
+        let targs = self.targs.clone();
+        self.cx.meets(def, &targs, says, "its function type");
+        None
+    }
+
     /// `{ code, env }` of closure `def`; `borrowed`: only borrowed by a call (see
     /// [`borrowed_arg`](Self::borrowed_arg)), so value captures may stay in a frame env too.
     fn closure_value(&mut self, def: DefId, ty: TyId, borrowed: bool) -> Operand {
@@ -186,8 +207,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // code takes the tuple's elements, as its normalized function type does (`abi.rs`).
         if matches!(self.cx.raw_kind(ty), TyKind::FnPtr { rest: true, .. }) {
             super::record::named("rest_closure", || def.say());
+            debug_assert!(self.cx.is_closure_literal(def));
             self.cx.rest_closures.insert(def);
         }
+        let adapt = self.closure_adapter(def, ty);
         self.note_closure_made(def);
         self.note_wrapper_made(def);
         self.note_closure_env(def, ty);
@@ -262,7 +285,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let code = match generic {
                 true => cint(0, Ty::Ptr),
                 false => {
-                    let thunk = Work::Thunk(ThunkKind::Env(None), def, targs);
+                    let thunk = Work::Thunk(ThunkKind::Env(adapt), def, targs);
                     cfunc(self.cx.func_direct(thunk, mode))
                 }
             };
@@ -276,23 +299,34 @@ impl<'c, 'h> FnLower<'c, 'h> {
             );
         }
         let frozen = self.frozen_captures(def);
-        let code = match frozen {
+        let code = match (frozen, adapt) {
             _ if generic => cint(0, Ty::Ptr),
-            0 if own || inner => cfunc(self.cx.func_read_own(Work::Fn(def, targs.clone()), deep)),
+            // The closure's own code is what every mode runs: an async one's makes its promise.
+            (_, Some(e)) => {
+                let thunk = Work::Thunk(ThunkKind::Closure(e), def, targs.clone());
+                cfunc(self.cx.func_direct(thunk, mode))
+            }
+            (0, None) if own || inner => {
+                cfunc(self.cx.func_read_own(Work::Fn(def, targs.clone()), deep))
+            }
             // Code whose mode is asked: the thread's mode picks the callback's instance.
-            0 if read_callback && self.mode == LkMode::Checked => self.read_callback_code(def),
+            (0, None) if read_callback && self.mode == LkMode::Checked => {
+                self.read_callback_code(def)
+            }
             // One that may run after the callback that made it (stored, `fs.push(take)`):
             // each call asks the thread's mode, and in read mode runs as a `ReadOwn`, which knows
             // what it captured from the callback is the caller's (`Work::ByMode`).
-            0 if escapes_own => cfunc(
+            (0, None) if escapes_own => cfunc(
                 self.cx
                     .func(Work::ByMode(Box::new(Work::Fn(def, targs.clone())))),
             ),
-            0 => cfunc(self.cx.func_direct(Work::Fn(def, targs.clone()), mode)),
-            mask => cfunc(
-                self.cx
-                    .func(Work::Frozen(def, targs.clone(), mask, None, vec![])),
-            ),
+            (0, None) => cfunc(self.cx.func_direct(Work::Fn(def, targs.clone()), mode)),
+            (mask, None) => {
+                cfunc(
+                    self.cx
+                        .func(Work::Frozen(def, targs.clone(), mask, None, vec![])),
+                )
+            }
         };
         let ea = self.cx.env_agg(def, &targs);
         // A closure holding shared cells owns references too: a frame env of one would have a
@@ -411,7 +445,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.assign(proj(&base, Proj::Field(0)), Rvalue::Use(drop_fn));
         self.assign(proj(&base, Proj::Field(1)), Rvalue::Use(clone_fn));
         let in_frame = self.frame_closures.contains(&def);
-        let transfer = match !in_frame && self.cx.closure_env_is_heap(def) {
+        // One that captured nothing is its function's identity (`identity_closure`), counted as any
+        // environment: another thread gets one of its own.
+        let identity = heap && f.captures.is_empty();
+        let transfer = match !in_frame && (identity || self.cx.closure_env_is_heap(def)) {
             true => cfunc(self.cx.func(Work::EnvTransfer(def, targs.clone()))),
             false => cint(0, Ty::Ptr),
         };
@@ -428,6 +465,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if from_own {
                 c.outer = hir::LocalId(k as u32);
                 c.share = true;
+            }
+            if let Some(v) = self.captured_part(f, &c) {
+                let slot = proj(&base, Proj::Field(header + k as u32));
+                self.assign(slot, Rvalue::Use(v));
+                continue;
             }
             let Some(outer) = self.local_target(c.outer) else {
                 continue;
@@ -545,67 +587,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
     }
 
-    /// The captures closure `def` takes by move (not shared), with their env field index and
-    /// concrete type: what a `with` callback took along into the lock.
-    pub(super) fn moved_captures(&mut self, def: DefId) -> Vec<(u32, TyId)> {
-        let f = self.cx.fn_def(def);
-        let header = self.cx.env_header(def);
-        let mut out = vec![];
-        for (k, c) in f.captures.iter().enumerate() {
-            let cell = f.body.locals[c.inner.0 as usize].boxed;
-            let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
-            if c.mode == PassMode::Owned && !c.share && !cell && self.cx.ty(ty) != Ty::Unit {
-                out.push((header + k as u32, ty));
-            }
-        }
-        out
-    }
-
-    /// The value `v` of type `ty`, captured as a copy (`PassMode::Copy`): another reference to a
-    /// counted tuple in it (boxing/tuples.rs), which what keeps it owns.
-    pub(super) fn capture_copy(&mut self, v: Operand, ty: TyId) -> Operand {
-        self.cx.note_tuple_copy(ty);
-        match self.cx.needs_drop(ty) {
-            true => self.share_value(v, ty),
-            false => v,
-        }
-    }
-
-    /// [`frame_captures`](Self::frame_captures) in a heap env, where a copy that holds a share
-    /// (`capture_copy`) is owned.
-    pub(super) fn value_captures(&mut self, def: DefId) -> Vec<(u32, PassMode, TyId)> {
-        let mut out = self.frame_captures(def);
-        for (_, mode, ty) in &mut out {
-            if self.cx.needs_drop(*ty) {
-                *mode = PassMode::Owned;
-            }
-        }
-        out
-    }
-
-    /// Value captures of closure `def` with their env field index and concrete type (shared
-    /// cells are `cell_captures`, `weak` variables `weak_env_captures`), as an env in the frame
-    /// of the function that made it holds them.
-    fn frame_captures(&mut self, def: DefId) -> Vec<(u32, PassMode, TyId)> {
-        let f = self.cx.fn_def(def);
-        let header = self.cx.env_header(def);
-        let mut out = vec![];
-        for (k, c) in f.captures.iter().enumerate() {
-            if f.body.locals[c.inner.0 as usize].weak {
-                continue;
-            }
-            let cell = f.body.locals[c.inner.0 as usize].boxed;
-            let ty = self.sub(f.body.locals[c.inner.0 as usize].ty);
-            if matches!(c.mode, PassMode::Copy | PassMode::Owned)
-                && !cell
-                && self.cx.ty(ty) != Ty::Unit
-            {
-                out.push((header + k as u32, c.mode, ty));
-            }
-        }
-        out
-    }
-
     /// `(env: ptr)`: release one reference to the (counted) env box; the last one drops the
     /// owned captures and frees it.
     pub(super) fn build_env_drop(
@@ -694,15 +675,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let env = lw.new_local(Ty::Ptr, Some("env".into()));
         let ea = lw.cx.env_agg(def, targs);
         let src = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
-        // In a program with calls of a function in `shared(...)`, which copy its environment: an
-        // environment reached twice in one copy is copied once, and one that holds itself (through
-        // an array of functions, say) ends (std's transfer map).
-        let found = lw
-            .cx
-            .boxing
-            .shared_fns
-            .get()
-            .then(|| lw.return_env_copy(Operand::Copy(Place::local(env))));
+        // An environment reached twice in one copy is copied once, and one that holds itself
+        // ends (std's transfer map): an arrow in a class field captures the object whose field
+        // it is.
+        let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
+        let way = lw.env_way_back(def);
+        let ring = !matches!(lw.env_ring(def), WayBack::Never | WayBack::Props);
+        let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way, drop.clone());
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
             lw.record_copy(found, Operand::Copy(Place::local(env)), new.clone());
@@ -711,7 +690,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let dst = proj(&newp, Proj::Deref(Ty::Agg(ea)));
         lw.assign(dst.clone(), Rvalue::Use(Operand::Copy(src.clone())));
         // The source may be a frame env (null drop): the copy is a heap env.
-        let drop = cfunc(lw.cx.func(Work::EnvDrop(def, targs.to_vec())));
         let clone = cfunc(lw.cx.func(Work::EnvClone(def, targs.to_vec())));
         lw.assign(proj(&dst, Proj::Field(0)), Rvalue::Use(drop));
         lw.assign(proj(&dst, Proj::Field(1)), Rvalue::Use(clone));
@@ -725,10 +703,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(&(_, _, ty)) = uncopyable {
             lw.panic_cannot_copy("a function value that captured a", ty);
         }
+        lw.watch_copied(def, targs, env, &caps, ring);
         lw.clone_captures(def, &src, &dst, &caps);
-        // A copy of the closure still shares the captured variables' cells.
-        for (field, _) in lw.cell_captures(def) {
-            lw.retain_cell(Operand::Copy(proj(&dst, Proj::Field(field))));
+        // A copy of the closure still shares the captured variables' cells; one for another task
+        // has its own, also where it is part of an object that is copied.
+        for (field, ty) in lw.cell_captures(def) {
+            let slot = proj(&dst, Proj::Field(field));
+            lw.retain_cell(Operand::Copy(slot.clone()));
+            lw.own_cell_in_transfer(slot, ty);
         }
         lw.clone_weak_captures(&dst, def);
         lw.terminate(Terminator::Return(new));

@@ -523,3 +523,12 @@ fn new_target_is_kept() {
     let out = velt_fmt::format_source(src).unwrap();
     assert_eq!(out, src);
 }
+
+#[test]
+fn a_function_expression_keeps_its_name_after_a_comment() {
+    let src = "const f = function /* c */ fact(n: number): number { return n; };\nconst g = async /* a */ function // b\n  $h_1() { return 1; };\n";
+    holds(src);
+    let out = velt_fmt::format_source(src).unwrap();
+    assert!(out.contains("function fact("), "{out}");
+    assert!(out.contains("async function $h_1("), "{out}");
+}

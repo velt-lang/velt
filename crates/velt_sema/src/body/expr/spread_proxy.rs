@@ -22,7 +22,7 @@
 //! the entries' order (`key_order::PLAN_PROXY`).
 //!
 //! `const { id, ...rest } = x` is such a spread too (`object_rest.rs`), of the keys the pattern
-//! didn't take: as in JavaScript, no trap runs for a key it took (`FnCx::rest_taken`).
+//! didn't take: as in JavaScript, no trap runs for a key it took (`SpreadRead::taken`).
 
 use velt_common::Span;
 
@@ -243,14 +243,14 @@ impl FnCx<'_, '_> {
         let boxed = self.box_value_dynamic(held, any, crate::any::Dynamic::Any);
         self.typed_proxy_branch = outer;
         let boxed = ty::Any::of(boxed.ok()?);
-        let taken = std::mem::take(&mut self.rest_taken);
+        let taken = std::mem::take(&mut self.spread_read.taken);
         let taken = ty::Str::of(self.keys_lit(&taken, span));
         let names = names.map(|names| ty::Str::of(self.keys_lit(names, span)));
         // A trap's error is never a compile error (`FnCx::proxy_field_src`).
         let goes = self.proxy_errors_count();
         if goes {
             self.cx.fn_sites.proxy_fields = true;
-            self.proxy_field_spans.insert(span);
+            self.note_throwing(span);
         }
         let list = self.cx.ty.array(any);
         Some(match (names, goes) {
@@ -307,8 +307,9 @@ impl FnCx<'_, '_> {
         let (entries, key) = self.proxy_spread_key(p, name, span);
         let v = hooks::proxy_spread_get(entries, key).emit(self, any, span);
         // A field read through a view may be a view in turn, as any read of it.
+        let expected = crate::view_refusal::early::expected(self.cx, "mark: views asked: spread");
         let views = &mut self.cx.object_impls.views;
-        if views.expected && !views.casts.contains(&v.span) {
+        if expected && !views.casts.contains(&v.span) {
             views.casts.push(v.span);
         }
         let v = self.intrinsic(Intrinsic::AnyTo, vec![v], plain.ty, span);

@@ -47,6 +47,15 @@ pub(crate) struct Change {
 }
 
 impl Change {
+    /// The functions the running version, whose facts are `facts`, has with code that may make
+    /// other values ([`super::classify::changed_functions`]).
+    pub fn functions(&self, facts: &Facts) -> Vec<String> {
+        (self.funcs.iter())
+            .filter(|(_, k, f, _)| (facts.funcs.get(k)).is_some_and(|o| o.makes != f.makes))
+            .map(|(_, k, ..)| k.clone())
+            .collect()
+    }
+
     /// The indices of the functions to compile, for `keys`, those the decision names.
     pub fn indices(&self, facts: &Facts, keys: &[String]) -> Vec<usize> {
         let own: FxHashMap<&str, usize> = (self.funcs.iter())
@@ -142,9 +151,17 @@ impl Kept {
         let others = program.funcs.len() > known
             || program.statics.len() > self.statics.len()
             || at.iter().zip(&now).any(|(&i, now)| self.refs[i] != *now);
+        let refs_now = |i: usize| {
+            let refs = match at.binary_search(&i) {
+                Ok(n) => &now[n],
+                Err(_) => &self.refs[i],
+            };
+            refs.iter().copied()
+        };
+        let unused = others.then(|| facts::unused_by(program, refs_now));
         let mut change = Change {
             refs: now,
-            unused: others.then(|| facts::unused(program)),
+            unused,
             decision: Decision::Swap(vec![]),
             names: canon.into_names(),
             funcs,
@@ -187,7 +204,12 @@ impl Kept {
         if let Some(why) = classify::removed(facts, gone) {
             return Decision::Restart(why);
         }
-        if let Some(parent) = shifted_closures(facts, &edited) {
+        let both = (change.funcs.iter()).filter_map(|(_, k, now, _)| {
+            let was = old(k)?;
+            (was.fingerprint != now.fingerprint).then_some((k.as_str(), was, now))
+        });
+        let shifted = shifted_closures(facts, &edited).or_else(|| classify::moved_closures(both));
+        if let Some(parent) = shifted {
             return Decision::Restart(classify::closures_shifted(&parent));
         }
         Decision::Swap(self.to_compile(change, &edited))
@@ -350,4 +372,81 @@ fn static_hash(data: &StaticData) -> u64 {
         (at, kind, id).hash(&mut h);
     }
     h.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velt_vir::vir::{
+        BasicBlock, FuncId, Function, Linkage, Local, Operand, Place, Rvalue, Stmt, Terminator, Ty,
+    };
+
+    /// A program of functions `f0`, `f1`, …, each taking the address of those of its list. The
+    /// first is exported.
+    fn program(refs: &[Vec<u32>]) -> Program {
+        let function = |(i, to): (usize, &Vec<u32>)| {
+            let linkage = match i {
+                0 => Linkage::Export,
+                _ => Linkage::Internal,
+            };
+            let mut f = Function::new(format!("f{i}"), vec![], Ty::Unit, linkage);
+            let stmt = |&to: &u32| {
+                let op = Operand::Const(Const::Func(FuncId(to)), Ty::Ptr);
+                Stmt::Assign(Place::local(Local(0)), Rvalue::Use(op))
+            };
+            f.locals.push(velt_vir::vir::LocalDecl::new(Ty::Ptr, None));
+            f.blocks.push(BasicBlock {
+                stmts: to.iter().map(stmt).collect(),
+                term: Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)),
+            });
+            f
+        };
+        Program {
+            funcs: refs.iter().enumerate().map(function).collect(),
+            ..Program::default()
+        }
+    }
+
+    /// The functions nothing reaches, told by the references kept from version to version, are
+    /// those a walk over the whole program finds, whatever calls an edit adds, takes away or
+    /// closes to a circle.
+    #[test]
+    fn the_kept_references_tell_what_is_unused_as_the_whole_program_does() {
+        let mut state = 1u64;
+        let mut random = move |below: usize| {
+            state = (state.wrapping_mul(6364136223846793005)).wrapping_add(1442695040888963407);
+            (state >> 33) as usize % below
+        };
+        let mut refs: Vec<Vec<u32>> = vec![vec![1, 2], vec![3], vec![], vec![1], vec![5], vec![4]];
+        let first = program(&refs);
+        let mut facts = Facts::of(&first);
+        let mut kept = Kept::of(&first, &facts);
+        let (mut asked, mut lost) = (0, 0);
+        for _ in 0..200 {
+            let mut changed = vec![];
+            for _ in 0..1 + random(2) {
+                if refs.len() < 24 && random(4) == 0 {
+                    changed.push(refs.len());
+                    refs.push(vec![]);
+                }
+                let i = random(refs.len());
+                let to = random(refs.len()) as u32;
+                match refs[i].iter().position(|&r| r == to) {
+                    Some(at) => drop(refs[i].remove(at)),
+                    None if refs[i].len() > 2 => drop(refs[i].pop()),
+                    None => refs[i].push(to),
+                }
+                changed.push(i);
+            }
+            let now = program(&refs);
+            let change = (kept.change(&facts, &now, &changed)).expect("only functions changed");
+            let whole = facts::unused(&now);
+            let told = change.unused.as_ref().unwrap_or(&facts.unused);
+            assert_eq!(*told, whole, "{refs:?}");
+            asked += usize::from(change.unused.is_some());
+            lost += usize::from(whole.difference(&facts.unused).next().is_some());
+            kept.apply(&mut facts, &now, change);
+        }
+        assert!(asked > 100 && lost > 20, "{asked} asked, {lost} lost one");
+    }
 }

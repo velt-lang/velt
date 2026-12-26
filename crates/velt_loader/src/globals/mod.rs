@@ -33,6 +33,10 @@ mod in_code;
 mod later;
 mod perf_now;
 mod run_time_accessors;
+mod words;
+
+use words::Marks;
+pub(super) use words::Words;
 
 pub(super) use in_code::in_code;
 pub use later::LaterGlobals;
@@ -67,9 +71,21 @@ pub(super) struct Said {
     scanned: usize,
     /// The files of the conditional globals one of them mentions a word of.
     files: HashSet<PathBuf>,
+    /// The marks of the modules already walked for the other globals, by file.
+    marks: std::collections::HashMap<velt_common::FileId, std::rc::Rc<Marks>>,
 }
 
 impl Said {
+    /// The [`Words`] of the module in `file`, whose text is `src`: its text is walked once.
+    pub(super) fn words<'s>(&mut self, file: velt_common::FileId, src: &'s str) -> Words<'s> {
+        let marks = self.marks.entry(file);
+        let marks = marks.or_insert_with(|| std::rc::Rc::new(Marks::of(src)));
+        Words {
+            src,
+            marks: marks.clone(),
+        }
+    }
+
     /// The files of the conditional globals of `globals` due: their std module is loaded and a
     /// non-std module of `modules` (which only grows between calls) mentions one of their words.
     /// What a source generator of the program writes is not read here ([`LaterGlobals`]).
@@ -87,7 +103,7 @@ impl Said {
         if (globals.iter()).any(|g| !self.files.contains(&g.file) && loaded(g)) {
             let new = modules.get(self.scanned..).unwrap_or_default();
             for m in new.iter().filter(|m| !m.is_std) {
-                let said = Words::of(sm.get(m.file).text());
+                let said = self.words(m.file, sm.get(m.file).text());
                 #[cfg(test)]
                 SPLITS.with(|n| n.set(n.get() + 1));
                 for g in globals {
@@ -239,7 +255,9 @@ pub(super) fn bound_names(module: &ast::Module) -> HashSet<&str> {
 /// regular expression literal (`performance` only for more than `performance.now`:
 /// [`perf_now`]), and for `Proxy` by a literal nothing put where its type may have
 /// none (`null!`, `null as any`), which a view of the nothing holds (velt_vir
-/// `lower/any_view.rs`), or by an object literal that is one ([`run_time_accessors`]).
+/// `lower/any_view.rs`), by an object literal that is one ([`run_time_accessors`]), or by
+/// `Array.prototype` as a value, whose methods are std's `ArrayMethod`s
+/// (std/lang/proxy/array_apply.velt).
 pub(super) fn names_global(
     words: &Words,
     module: &ast::Module,
@@ -251,6 +269,9 @@ pub(super) fn names_global(
         || (name == "Proxy"
             && (words.has("null") || words.has("undefined"))
             && has_nothing_slot(module))
+        || (name == "Proxy"
+            && words.has("prototype")
+            && !velt_syntax::array_prototype_reads(module).is_empty())
         || (name == "Proxy" && makes_proxy(words, module))
         || (name == THIS_FN && words.has("this") && has_this_fn(module))
         || (name == ASYNC_HOST && words.has("host") && has_async_host(module))
@@ -287,8 +308,8 @@ pub(super) fn names_any(
     code: &mut Option<in_code::Code>,
 ) -> bool {
     names.iter().any(|n| {
-        ((!own.contains(n.as_str()) || through_global_this(words.src, n))
-            && names_global(words, module, n, || in_code(words.src, module, n, code)))
+        (names_global(words, module, n, || in_code(words.src, module, n, code))
+            && (!own.contains(n.as_str()) || through_global_this(words.src, n)))
             || compiler_needs_global(words, module, n)
     })
 }
@@ -486,47 +507,6 @@ fn ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
 }
 
-/// The whole identifiers of a module's source, split out once: asking whether it [`mentions`]
-/// each of the globals' many names is then a lookup, not a search of the whole source per name
-/// (which was about a quarter of loading a program's modules).
-pub(super) struct Words<'s> {
-    pub(super) src: &'s str,
-    words: foldhash::HashSet<&'s str>,
-}
-
-impl<'s> Words<'s> {
-    pub(super) fn of(src: &'s str) -> Words<'s> {
-        // By bytes: identifier characters are ASCII, and every byte of a longer UTF-8 character
-        // is 0x80 or above, so a run of identifier bytes starts and ends on character boundaries.
-        let mut words = foldhash::HashSet::default();
-        let bytes = src.as_bytes();
-        let mut start = None;
-        for (i, &b) in bytes.iter().enumerate() {
-            match (ident_byte(b), start) {
-                (true, None) => start = Some(i),
-                (false, Some(s)) => {
-                    words.insert(&src[s..i]);
-                    start = None;
-                }
-                _ => {}
-            }
-        }
-        if let Some(s) = start {
-            words.insert(&src[s..]);
-        }
-        Words { src, words }
-    }
-
-    /// [`mentions`]: a name of identifier characters is a whole identifier of the source when
-    /// it is one of the runs of identifier characters the source splits into.
-    pub(super) fn has(&self, name: &str) -> bool {
-        match !name.is_empty() && name.chars().all(ident) {
-            true => self.words.contains(name),
-            false => mentions(self.src, name),
-        }
-    }
-}
-
 /// Whether `src` contains `name` as a whole identifier (not as part of a longer one; identifier
 /// characters are ASCII letters, digits, `_` and `$`, as the lexer reads them).
 pub(super) fn mentions(src: &str, name: &str) -> bool {
@@ -664,6 +644,9 @@ mod tests {
         assert!(names("class A {}\nconst a: A = null!;\n"));
         assert!(names("const a: { x: number } = null as any;\n"));
         assert!(names("const a = (undefined) as unknown as number[];\n"));
+        // An array method read from `Array.prototype` by its name.
+        assert!(names("const f = (Array.prototype as any)[\"push\"];\n"));
+        assert!(!names("Array.prototype.push.call([1], 2);\n"));
         assert!(!names("const a = null as string | null;\n"));
         assert!(!names("let a: string | null = null;\nconsole.log(a!);\n"));
     }

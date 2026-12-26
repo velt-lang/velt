@@ -18,15 +18,16 @@
 //! The same carrying gives the interfaces an object literal held by an `any` may be converted to
 //! at run time ([`instantiated_conversions`], `object_ifaces.rs`, #1909).
 
+pub(crate) use crate::shared_shapes::std_def;
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::{Diagnostic, Span};
 
-use crate::ctx::{Ctx, Item};
+use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, StmtKind as S, TyId, TyKind};
-use crate::visit_ref as visit;
+use crate::hir::{DefId, TyId, TyKind};
 
 mod added_defines;
 pub(crate) use added_defines::added_define_values;
@@ -35,42 +36,49 @@ mod casts;
 mod held_params;
 pub(crate) mod key_sources;
 mod made_classes;
+mod scan;
 pub(crate) mod taken;
 pub(crate) use casts::{held_outside_casts, instantiated_casts, instantiated_types};
 pub(crate) use held_params::instantiated_at;
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
+pub(crate) use scan::{Key, Scan};
+use scan::{Scanner, Site};
 
-/// A generic interface method called through an interface value or a bound, in unit `.0`: the
-/// interface, the slot, the interface arguments, the method's own type arguments, where.
-type IfaceCall = (usize, DefId, u32, Vec<TyId>, Vec<TyId>, Span);
-
-/// A unit of code and what it holds: its conversions (target type, where), the definitions it
-/// instantiates (with their type arguments, none for a closure, which shares the unit's), and
-/// its calls of generic interface methods through a bound (the receiver's type, the interface,
-/// the slot, where).
-#[derive(Default)]
+/// A unit of code: what its own code holds, and the definitions instantiated for it beside that code
+/// (the methods its calls through tables and its instances may run, a class's base).
 struct Unit {
-    convs: Vec<(TyId, Span)>,
-    /// The conversions of a typed value through `any` (`v as X`, `a as A & B`): the value's
-    /// type, the target and where the value is ([`instantiated_casts`]).
-    casts: Vec<(TyId, TyId, Span)>,
-    /// The types of the values converted to `any`: a function in one (also in its fields,
-    /// elements and options) converts the arguments of a call through `any` to its parameter
-    /// types ([`instantiated_conversions`]).
-    held: Vec<TyId>,
-    sites: Vec<(DefId, Vec<TyId>, Span)>,
-    bounds: Vec<(TyId, DefId, u32, Span)>,
-    /// The types of the values `Object.defineProperty` of a dynamic value is given (std's
-    /// `addedDefine`, `body::expr::added_props`) before their conversion to `any`, with the
-    /// type of the descriptor's `value` and where ([`added_define_values`]).
-    defines: Vec<(TyId, Option<TyId>, Span)>,
-    /// The keys written through `any` (`Intrinsic::AnySet`), `None` for one computed at run time
-    /// ([`conversions_and_keys`]).
-    written: Vec<Option<String>>,
+    own: Rc<Scan>,
+    more: Vec<Site>,
+    /// The constructors of the classes, which `new` and literals instantiate too.
+    ctors: Rc<FxHashMap<DefId, DefId>>,
+}
+
+impl std::ops::Deref for Unit {
+    type Target = Scan;
+    fn deref(&self) -> &Scan {
+        &self.own
+    }
+}
+
+impl Unit {
+    /// The definitions the unit instantiates (with their type arguments, none for a closure, which
+    /// shares the unit's), and where.
+    fn sites(&self) -> impl Iterator<Item = (DefId, &[TyId], Span)> {
+        let own = self.own.sites.iter().flat_map(|(made, (g, targs, span))| {
+            let ctor = self.ctors.get(g).filter(|_| *made);
+            let all = [Some(g), ctor].into_iter().flatten();
+            all.map(|d| (*d, &targs[..], *span))
+        });
+        own.chain(
+            self.more
+                .iter()
+                .map(|(g, targs, span)| (*g, &targs[..], *span)),
+        )
+    }
 }
 
 /// The sites instantiating each definition: the unit they are in, the type arguments, where.
-type Callers = FxHashMap<DefId, Vec<(DefId, Vec<TyId>, Span)>>;
+type Callers<'u> = FxHashMap<DefId, Vec<(DefId, &'u [TyId], Span)>>;
 
 /// The checks of generic methods reached through interface tables that need every
 /// instantiation: which interfaces a call through a bound reaches (module docs), the adapters
@@ -173,42 +181,17 @@ pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> 
         }
     }
     let mut out = vec![];
-    carry(cx, &callers, start, &mut |_, t, _, _| out.push(t));
+    // A call through an interface doesn't tell every type argument of the class it reaches
+    // (`iface_sites`: the `K` of a map's walk over its values, which is a `MapWalk<V>`). What such a
+    // one is held as is known where the class's instance is made.
+    carry(cx, &callers, start, &mut |cx, t, _, _| {
+        if !cx.ty.has_error(t) {
+            out.push(t);
+        }
+    });
     out.sort_unstable_by_key(|t| t.0);
     out.dedup();
     out
-}
-
-/// Is `d` (a function, a type or a module constant; a unit) defined in the standard library? Not
-/// an object type of a shape the program writes too: std's code only met it first.
-pub(crate) fn std_def(cx: &Ctx, d: DefId) -> bool {
-    let module = match cx.info.get(d.0 as usize) {
-        Some(DefInfo::Fn(f)) => f.module,
-        Some(DefInfo::Adt(_)) if cx.shared_shapes.contains(&d) => return false,
-        Some(DefInfo::Adt(a)) => a.module,
-        Some(DefInfo::Global(g)) => g.module,
-        _ => return false,
-    };
-    cx.modules.get(module).is_some_and(|m| m.is_std)
-}
-
-impl Ctx<'_> {
-    /// `module` has a type of the shape of the anonymous object def `d`, which is there already:
-    /// where std's code made it and `module` is the program's, the def, and the twin lowering
-    /// sees for it, is the program's too ([`Self::shared_shapes`]).
-    pub(crate) fn note_shared_shape(&mut self, d: DefId, module: usize) {
-        let std = |cx: &Self, m: usize| cx.modules.get(m).is_some_and(|m| m.is_std);
-        if std(self, module) || !self.adt(d).is_some_and(|a| std(self, a.module)) {
-            return;
-        }
-        if self.shared_shapes.insert(d) {
-            let readonly = self.readonly_twins.get(&d).map(|t| t.0);
-            let twins = [readonly, self.array_twins.get(&d).copied()];
-            for t in twins.into_iter().flatten() {
-                self.note_shared_shape(t, module);
-            }
-        }
-    }
 }
 
 /// The parameter types of the functions in a value of type `t`: itself, its options, elements
@@ -271,23 +254,12 @@ pub(crate) fn instantiated_targets(
     out
 }
 
-/// `e` out of its conversions to dynamic types.
-fn unwrap_to_dyn(mut e: &Expr) -> &Expr {
-    while let E::ToDyn { expr, .. } = &e.kind {
-        e = expr;
-    }
-    e
-}
-
 /// The sites instantiating each definition, in `units`.
-fn callers_of(units: &[(DefId, Unit)]) -> Callers {
+fn callers_of(units: &[(DefId, Unit)]) -> Callers<'_> {
     let mut callers: Callers = FxHashMap::default();
     for (d, u) in units {
-        for (g, targs, span) in &u.sites {
-            callers
-                .entry(*g)
-                .or_default()
-                .push((*d, targs.clone(), *span));
+        for (g, targs, span) in u.sites() {
+            callers.entry(g).or_default().push((*d, targs, span));
         }
     }
     callers
@@ -379,219 +351,79 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
                 Some((d, ctor))
             })
             .collect();
-    // A generic interface method called through an interface value or a bound may run the
-    // method of each class implementing it: the interface, the slot, the interface arguments,
-    // the method's own type arguments.
-    let mut iface_calls: Vec<IfaceCall> = vec![];
-    // Each instance of a generic class or struct made (`new C<A>`, a literal), in unit `.0`.
-    let mut made: Vec<(usize, DefId, Vec<TyId>, Span)> = vec![];
-    // The receivers and slots of the calls through class vtables.
-    let mut virtuals: Vec<(TyId, u32)> = vec![];
-    // std's `addedDefine`, which `Object.defineProperty` of a dynamic value calls on the value
-    // held in the block's first temporary (`body::expr::added_props`).
-    let added_define = match cx.std_def(&HOOKS[ix::added_define].qualified()) {
-        Some(Item::Def(d)) => Some(d),
-        _ => None,
+    let ctors = Rc::new(ctors);
+    let unit = |own: Rc<Scan>| Unit {
+        own,
+        more: vec![],
+        ctors: ctors.clone(),
     };
-    let tys = &cx.ty;
-    // A conversion to an interface (`const s: Src = new S()`) is not one to `any`: what is
-    // held is only what reaches `any`, `unknown`, `object` or `Function`.
-    let dynamic = cx.any.map(|a| [a.any, a.unknown, a.object, a.function]);
-    let to_dynamic = move |t: &TyKind| match (t, dynamic) {
-        (TyKind::Dyn(d, _), Some(ds)) => ds.contains(d),
-        _ => false,
-    };
-    let mut scan = |at: usize, u: &mut Unit, e: &Expr| match &e.kind {
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::AnySet),
-            ..
-        } => KeySources::note_write(&mut u.written, e),
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::AnyTo),
-            args,
-        } => {
-            // A `null` alone (`x!` of a `T | null`, for a `T` that holds one) is converted to no
-            // interface and no function (#6916).
-            let null = |a: &Expr| matches!(unwrap_to_dyn(a).kind, E::Lit(crate::hir::Lit::Null));
-            if !args.first().is_some_and(null) {
-                u.convs.push((e.ty, e.span));
-            }
-            // Its value is in `held` too (the arm below).
-            if let [a @ Expr {
-                kind: E::ToDyn { expr, .. },
-                ..
-            }] = args.as_slice()
-            {
-                if to_dynamic(tys.kind(a.ty)) {
-                    u.casts.push((expr.ty, e.ty, a.span));
-                }
-            }
-        }
-        E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) => u.held.push(expr.ty),
-        E::Call {
-            callee:
-                Callee::Dyn {
-                    slot,
-                    method_type_args,
-                },
-            args,
-        } => {
-            if let Some(TyKind::Dyn(i, iargs)) = args.first().map(|a| tys.kind(a.ty)) {
-                let call = (
-                    at,
-                    *i,
-                    *slot,
-                    iargs.clone(),
-                    method_type_args.clone(),
-                    e.span,
-                );
-                iface_calls.push(call);
-            }
-        }
-        E::Call {
-            callee:
-                Callee::ParamMethod {
-                    iface,
-                    iface_args,
-                    slot,
-                    method_type_args,
-                },
-            args,
-        } => {
-            let call = (
-                at,
-                *iface,
-                *slot,
-                iface_args.clone(),
-                method_type_args.clone(),
-                e.span,
-            );
-            iface_calls.push(call);
-            if let Some(recv) = args.first() {
-                u.bounds.push((recv.ty, *iface, *slot, e.span));
-            }
-        }
-        E::Call {
-            callee: Callee::Virtual { slot },
-            args,
-        } => {
-            if let Some(recv) = args.first() {
-                virtuals.push((recv.ty, *slot));
-            }
-        }
-        E::Closure(c) => u.sites.push((*c, vec![], e.span)),
-        E::Block(b) if added_define.is_some() => {
-            // The call, or the status it answers bound to a temporary (a refusal throws).
-            let call = b.stmts.iter().find_map(|s| match &s.kind {
-                S::Expr(c) | S::Let { init: Some(c), .. } => match &c.kind {
-                    E::Call {
-                        callee: Callee::Def(f, _),
-                        args,
-                    } if Some(*f) == added_define => Some(args),
-                    _ => None,
-                },
-                _ => None,
-            });
-            if let (Some(args), Some(S::Let { init: Some(x), .. })) =
-                (call, b.stmts.first().map(|s| &s.kind))
-            {
-                let value = args.get(2).map(|v| unwrap_to_dyn(v).ty);
-                u.defines.push((unwrap_to_dyn(x).ty, value, e.span));
-            }
-        }
-        E::New {
-            def: g,
-            type_args: targs,
-            ..
-        }
-        | E::AdtLit {
-            def: g,
-            type_args: targs,
-            ..
-        } if !targs.is_empty() => {
-            u.sites.push((*g, targs.clone(), e.span));
-            if let Some(c) = ctors.get(g) {
-                u.sites.push((*c, targs.clone(), e.span));
-            }
-            made.push((at, *g, targs.clone(), e.span));
-        }
-        E::Call {
-            callee: Callee::Def(g, targs),
-            ..
-        }
-        | E::FnRef(g, targs)
-            if !targs.is_empty() =>
-        {
-            u.sites.push((*g, targs.clone(), e.span))
-        }
-        _ => {}
-    };
-    let mut out = vec![];
+    let scanner = Scanner::of(cx);
+    cx.defs.kept_for(&scanner.key);
+    let mut out: Vec<(DefId, Unit)> = vec![];
     let mut seen = FxHashSet::default();
     // Read in place (a finished unit's, in a check by units, is never written).
     let walked = crate::body::lazy_std::walked(cx, cx.info.len().max(cx.defs.len()));
     for &i in walked.iter().filter(|&&i| i < cx.defs.len()) {
-        let mut u = Unit::default();
-        let at = out.len();
-        match &cx.defs[i] {
-            Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(at, &mut u, e)),
-            Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(at, &mut u, e)),
-            _ => continue,
-        }
+        // A body is read again only once it was written.
+        let Some(own) = cx.defs.kept(i, |d| scanner.def(&cx.ty, d.as_ref()?)) else {
+            continue;
+        };
         seen.insert(i);
-        out.push((DefId(i as u32), u));
+        out.push((DefId(i as u32), unit(own)));
     }
+    let nothing = Rc::new(Scan::default());
     for &i in walked.iter().filter(|&&i| i < cx.info.len()) {
         let info = &cx.info[i];
-        let at = out.len();
         // A module constant (or a static field) whose initializer is not moved to `defs` yet.
         if let DefInfo::Global(g) = info {
             if let (Some(init), false) = (g.init.as_ref(), seen.contains(&i)) {
-                let mut u = Unit::default();
-                visit::exprs_in(init, &mut |e| scan(at, &mut u, e));
-                out.push((DefId(i as u32), u));
+                let own = scanner.exprs(&cx.ty, [init].into_iter());
+                out.push((DefId(i as u32), unit(Rc::new(own))));
             }
             continue;
         }
         let DefInfo::Adt(a) = info else { continue };
-        let mut u = Unit::default();
         let start = a.own_fields_start;
         let own = a.fields[start..].iter().filter_map(|x| x.default.as_ref());
         let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
-        for e in own.chain(redefined) {
-            visit::exprs_in(e, &mut |e| scan(at, &mut u, e));
-        }
-        out.push((DefId(i as u32), u));
+        let mut inits = own.chain(redefined).peekable();
+        let own = match inits.peek() {
+            Some(_) => Rc::new(scanner.exprs(&cx.ty, inits)),
+            None => nothing.clone(),
+        };
+        out.push((DefId(i as u32), unit(own)));
     }
     // The names of the methods called through a vtable, an interface table or a bound: what an
     // instance's methods may be called as later.
     let mut dispatched: FxHashSet<String> = FxHashSet::default();
-    for (_, iface, slot, ..) in &iface_calls {
+    for (iface, slot, ..) in out.iter().flat_map(|(_, u)| &u.iface_calls) {
         if let Some(m) = cx.iface(*iface).and_then(|i| i.methods.get(*slot as usize)) {
             dispatched.insert(m.name.clone());
         }
     }
-    for (ty, slot) in virtuals {
-        let Some((c, _)) = cx.class_of(ty) else {
+    for (ty, slot) in out.iter().flat_map(|(_, u)| &u.virtuals) {
+        let Some((c, _)) = cx.class_of(*ty) else {
             continue;
         };
         let names = cx.vslots_of(c).into_iter().flatten();
-        dispatched.extend(names.filter(|(_, s)| **s == slot).map(|(n, _)| n.clone()));
+        dispatched.extend(names.filter(|(_, s)| **s == *slot).map(|(n, _)| n.clone()));
     }
-    for (at, iface, slot, iargs, margs, span) in iface_calls {
-        let sites = iface_sites(cx, iface, slot, &iargs, &margs);
-        let u = &mut out[at].1;
-        u.sites
-            .extend(sites.into_iter().map(|(m, targs)| (m, targs, span)));
+    for (_, u) in out.iter_mut() {
+        for (iface, slot, iargs, margs, span) in &u.own.iface_calls {
+            let sites = iface_sites(cx, *iface, *slot, iargs, margs);
+            u.more
+                .extend(sites.into_iter().map(|(m, targs)| (m, targs, *span)));
+        }
     }
     // An instance made is what its methods run on, whichever way they are called (directly,
     // through a vtable or an interface table): each method of the class and of its bases is
     // instantiated with the instance's arguments, mapped to the method's class.
-    for (at, c, targs, span) in made {
-        let sites = class_method_sites(cx, c, &targs, &dispatched);
-        let u = &mut out[at].1;
-        u.sites
-            .extend(sites.into_iter().map(|(m, targs)| (m, targs, span)));
+    for (_, u) in out.iter_mut() {
+        for (_, (c, targs, span)) in u.own.sites.iter().filter(|(made, _)| *made) {
+            let sites = class_method_sites(cx, *c, targs, &dispatched);
+            u.more
+                .extend(sites.into_iter().map(|(m, targs)| (m, targs, *span)));
+        }
     }
     // A class extending a generic class instantiates its initializers, constructor and methods
     // (and what they call) with the `extends` clause's arguments.
@@ -611,7 +443,7 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
             sites.push((*c, hargs.clone()));
         }
         sites.extend(class_method_sites(cx, h, &hargs, &dispatched));
-        u.sites
+        u.more
             .extend(sites.into_iter().map(|(m, targs)| (m, targs, span)));
     }
     out
@@ -694,7 +526,7 @@ fn iface_sites(
     margs: &[TyId],
 ) -> Vec<(DefId, Vec<TyId>)> {
     let mut impls: Vec<_> = (cx.impls.iter())
-        .filter(|i| i.iface == iface)
+        .filter(|i| i.iface == iface && cx.has_impl(i))
         .map(|i| {
             (
                 i.methods.get(slot as usize).copied(),
@@ -713,7 +545,7 @@ fn iface_sites(
             let Some(at) = at else { continue };
             impls.extend(
                 (cx.impls.iter())
-                    .filter(|i| i.iface == have && i.generics == 0)
+                    .filter(|i| i.iface == have && i.generics == 0 && cx.has_impl(i))
                     .map(|i| (i.methods.get(at).copied(), 0, vec![], i.ty)),
             );
         }

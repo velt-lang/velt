@@ -70,7 +70,8 @@ impl<'a> Parser<'a> {
             body: Block {
                 stmts: vec![],
                 span,
-            },
+            }
+            .into(),
             overloads: vec![],
         })
     }

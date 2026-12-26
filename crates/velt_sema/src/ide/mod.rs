@@ -108,6 +108,7 @@ fn check_on_current_thread(
         kept: &kept,
         prebuilt: None,
         entries: None,
+        serves: true,
         entry_facts: None,
         // The editor asks what a body holds: it checks them.
         known: None,
@@ -472,8 +473,8 @@ mod tests {
             worker_class: Default::default(),
             extra: false,
             file: FileId(0),
-            ast,
-            imports: vec![],
+            ast: ast.into(),
+            imports: Default::default(),
             jsx_runtime: None,
             lazy_bodies: Default::default(),
         };

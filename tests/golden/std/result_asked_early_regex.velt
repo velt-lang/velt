@@ -1,0 +1,17 @@
+// A signature that asks for a function's result (`ReturnType<typeof words>`) has its body checked
+// before the others. What it calls of std may run behind a check of the CPU, as the search of a
+// regular expression does: which functions need which CPU is known there too.
+function words(text: string) {
+  return text.replace(/a+/g, "b").split(/,\s*/);
+}
+
+function found(text: string) {
+  return /(\d+)-(\d+)/.exec(text)?.[2] ?? "none";
+}
+
+function show(w: ReturnType<typeof words>, f: ReturnType<typeof found>): void {
+  console.log(w.join("|"), f);
+}
+
+show(words("aax, ya,z"), found("from 12-34"));
+show(words(""), found("nothing"));

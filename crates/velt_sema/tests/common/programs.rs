@@ -373,6 +373,23 @@ pub fn load_src(src: &str) -> Loaded {
     load_src_at(&repo_root().join("tests/inline/main.velt"), src)
 }
 
+/// `src` with the module `./pack` it imports, `pack`, as one of a package it depends on.
+pub fn load_with_package(pack: &str, src: &str) -> Loaded {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("velt-with-package-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("pack.velt"), pack).unwrap();
+    let mut loaded = load_src_at(&dir.join("main.velt"), src);
+    let _ = std::fs::remove_dir_all(&dir);
+    for m in &mut loaded.modules {
+        if m.path.ends_with("pack") {
+            m.package = Some("pack".into());
+        }
+    }
+    loaded
+}
+
 /// Check an inline program and require success.
 pub fn ok_src(src: &str) -> hir::Program {
     let l = load_src(src);
@@ -416,6 +433,7 @@ pub fn ok_src_prebuilt(src: &str) -> hir::Program {
         kept: &kept,
         prebuilt: Some(&linked),
         entries: None,
+        serves: true,
         entry_facts: None,
         known: None,
         same: None,
@@ -449,8 +467,8 @@ pub fn std_module(path: &str, file: FileId, ast: ast::Module) -> SourceModule {
         worker_class: Default::default(),
         extra: false,
         file,
-        ast,
-        imports: vec![],
+        ast: ast.into(),
+        imports: Default::default(),
         jsx_runtime: None,
         lazy_bodies: Default::default(),
     }

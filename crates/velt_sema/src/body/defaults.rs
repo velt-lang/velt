@@ -44,8 +44,13 @@ pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
             return;
         }
     }
+    let source = cx.fn_info(d).source.get();
+    if !source.is_some_and(|s| fn_sig_ast(s).params.iter().any(|p| p.default.is_some())) {
+        return;
+    }
     cx.defaults_open.push((d, cx.adding));
-    super::recheck::made_once(cx, |cx| check_param_defaults(cx, d));
+    let what = super::recheck::once_done::Once::Params(d);
+    super::recheck::once_done::check(cx, what, |cx| check_param_defaults(cx, d));
     cx.defaults_open.pop();
 }
 
@@ -556,19 +561,30 @@ pub(crate) fn untyped_param(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId 
 /// collected: from then on any step may check a body for its result (a field's inferred type, a
 /// decorator, a module constant, a class's field), and a call in it through an interface needs them.
 pub(crate) fn iface_defaults(cx: &mut Ctx, from: u32) {
+    fill_iface_defaults(cx, from, false);
+}
+
+/// [`iface_defaults`] before a signature asks for the result of a function (`ReturnType<typeof
+/// f>`), whose body is checked while signatures are collected: those of optional
+/// and rest parameters.
+pub(crate) fn iface_defaults_before_bodies(cx: &mut Ctx, from: u32) {
+    fill_iface_defaults(cx, from, true);
+}
+
+fn fill_iface_defaults(cx: &mut Ctx, from: u32, before_bodies: bool) {
     let ifaces: Vec<DefId> = (from..cx.info.len() as u32)
         .map(DefId)
         .filter(|d| cx.iface(*d).is_some_and(|i| i.decl.is_some()))
         .collect();
     for &d in &ifaces {
-        own_iface_defaults(cx, d);
+        own_iface_defaults(cx, d, before_bodies);
     }
     for &d in &ifaces {
         inherited_iface_defaults(cx, d);
     }
 }
 
-fn own_iface_defaults(cx: &mut Ctx, d: DefId) {
+fn own_iface_defaults(cx: &mut Ctx, d: DefId, before_bodies: bool) {
     let i = cx.iface(d).expect("ICE: iface");
     let (decl, module, qual) = (
         i.decl.get().expect("ICE: decl"),
@@ -587,10 +603,13 @@ fn own_iface_defaults(cx: &mut Ctx, d: DefId) {
         };
         for (k, p) in m.sig.params.iter().enumerate() {
             let Some(e) = &p.default else { continue };
+            if before_bodies && !(p.optional || p.rest) {
+                continue;
+            }
             // A signature reported as an overload the method can't hold has parameters of its
-            // own (`collect::sigs`).
+            // own (`collect::sigs`). One with its default was filled before the bodies.
             let held = cx.iface(d).expect("ICE: iface").methods[slot].params.get(k);
-            let Some(ty) = held.map(|p| p.ty) else {
+            let Some(ty) = held.filter(|p| p.default.is_none()).map(|p| p.ty) else {
                 continue;
             };
             let fname = format!("{qual}.{key}");

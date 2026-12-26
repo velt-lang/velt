@@ -4,11 +4,12 @@
 use velt_common::Diagnostic;
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, TyId, TyKind};
+use crate::hir::{Def, DefId, TyId};
 use crate::ownership::MUST_STAY;
 
 use super::graph::{Boundary, Why};
-use super::labels::{capture_ty, with_why};
+use super::labels::with_why;
+use super::share_advice::share_advice;
 
 /// A non-local async closure copies what it captured for each call (and a plain closure's
 /// promise carries what the closure passed on), so a captured value holding an `Atomic` (outside
@@ -90,7 +91,17 @@ pub(super) fn report_generators(cx: &mut Ctx, c: DefId, why: Option<Why>) {
 /// "this `what` modifies captured `x`" for each capture closure `c` modifies, naming the
 /// boundary `why` it reaches.
 pub(super) fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &str) {
-    let mutated = std::mem::take(&mut cx.fn_info_mut(c).mutated_captures);
+    let mutated = match cx.is_frozen(c) {
+        // A finished unit's closure (`crate::units`): read, with what it changes through others
+        // where `count_through` counts that. `reported_mutations` keeps it one error.
+        true => {
+            let f = cx.fn_info(c);
+            let through = why.is_some_and(|w| !w.in_library);
+            let through = f.mutated_through.iter().filter(|_| through);
+            f.mutated_captures.iter().chain(through).cloned().collect()
+        }
+        false => std::mem::take(&mut cx.fn_info_mut(c).mutated_captures),
+    };
     let closure = cx.def_spans.get(c.0 as usize).copied();
     for (name, at) in mutated {
         // Also through the closures that call `c` (`mutated_captures`): one change, one error.
@@ -124,19 +135,7 @@ pub(super) fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &st
             Some(Boundary::Install) => "",
             None => "another thread may run it",
         };
-        // `shared` holds a number (`add`) or any value (`get`/`set`); a collection or an object
-        // is changed in place, which needs a `Mutex`.
-        let share = match capture_ty(cx, c, &name).map(|t| cx.ty.kind(t).clone()) {
-            Some(TyKind::Int(_) | TyKind::Float(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.add(1)` / `{name}.set(v)`"
-            ),
-            Some(TyKind::Str | TyKind::Bool | TyKind::Literal(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.get()` / `{name}.set(v)`"
-            ),
-            _ => format!(
-                "share it in a `Mutex`: `const {name} = shared(new Mutex(...))`, changed with `{name}.with(...)`"
-            ),
-        };
+        let share = share_advice(cx, c, &name);
         if installed {
             // Node keeps one copy for the process.
             cx.error(d.with_note(format!(
@@ -145,7 +144,11 @@ pub(super) fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &st
             continue;
         }
         cx.error(d.with_note(format!(
-            "{runs}, with its own copy of what it captured: pass `{name}` as a parameter instead, or {share}"
+            "{runs}, with its own copy of what it captured: {} instead, or {share}",
+            match name.as_str() {
+                "this" => "pass what it needs as parameters".to_string(),
+                _ => format!("pass `{name}` as a parameter"),
+            }
         )));
     }
 }

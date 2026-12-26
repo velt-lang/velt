@@ -1,5 +1,6 @@
 //! The fields of a view (`crate::view_refusal`) that the object lacks: which of them a write
-//! may add to it, and the objects that get one (#5791, `Views::extended`).
+//! may add to it, and the objects that get one (#5791, `Views::extended`). And the types of the
+//! fields, had or lacked, that a write can store ([`Ctx::view_writes`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -81,7 +82,9 @@ impl Ctx<'_> {
             want = t;
         }
         let keeps = match *self.ty.kind(from) {
-            TyKind::Adt(d, _) => crate::extra_keys::keeps(self, d),
+            TyKind::Adt(d, _) => {
+                crate::extra_keys::keeps(self, d) || crate::extra_keys::class_keeps(self, d)
+            }
             _ => false,
         };
         match keeps && self.view_writes(want) {
@@ -126,5 +129,35 @@ impl Ctx<'_> {
             let s = self.view_core(s);
             s == t || self.one_type(s, t)
         })
+    }
+
+    /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of a generic
+    /// function, or a union with one.
+    pub(super) fn view_writes(&mut self, t: TyId) -> bool {
+        let core = self.view_core(t);
+        if let Some(members) = self.union_members(core) {
+            return members.into_iter().all(|m| self.view_writes(m));
+        }
+        if self.dynamic(core).is_some() {
+            return true;
+        }
+        match *self.ty.kind(core) {
+            TyKind::Adt(d, _) => self.adt(d).is_some() || self.enum_info(d).is_some(),
+            // An interface value: the object it holds.
+            TyKind::Dyn(..) => !self.is_generic_fn(core),
+            TyKind::Bool
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Str
+            | TyKind::Symbol
+            | TyKind::Array(_)
+            | TyKind::Tuple(_)
+            | TyKind::FnPtr { .. }
+            | TyKind::Promise(..)
+            | TyKind::Never
+            | TyKind::Literal(_)
+            | TyKind::Unit => true,
+            _ => false,
+        }
     }
 }

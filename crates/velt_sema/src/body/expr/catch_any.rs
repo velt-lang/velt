@@ -125,7 +125,7 @@ impl FnCx<'_, '_> {
             && !self.cx.scopes[self.module].is_std
             && (self.cx.dynamic(ty).is_some()
                 || (self.record_args(ty)).is_some_and(|(_, v)| self.cx.dynamic(v).is_some())
-                || !self.cx.objects.frozen_keys.is_empty())
+                || self.cx.freezes_objects())
     }
 
     /// A write of a frozen value's type was made here (`hook_calls::Call::emit_fault`): counted

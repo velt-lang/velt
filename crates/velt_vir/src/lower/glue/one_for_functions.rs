@@ -4,6 +4,10 @@
 //! function type it holds as one, with some 8 KB of such code each; the tables share it, under the
 //! name of the type `() => void`, or of `(x: any) => any` where the trace of weak maps visits the one
 //! kind of function and not the other.
+//!
+//! What a value does where it lies (`Glue::of_value`: dropped, copied, handed over) doesn't depend on
+//! what a trace visits, only how a box holds one does. So that glue is one for all types in every
+//! program, and one more for the optional functions.
 
 use velt_sema::hir::TyKind;
 
@@ -29,6 +33,8 @@ impl Glue {
                 | Glue::DynShare
                 | Glue::DynFormat
                 | Glue::DynTransfer
+                | Glue::UntoldClone
+                | Glue::UntoldTransfer
                 | Glue::QueuedDrop
                 | Glue::Transfer
                 | Glue::TransferRoot
@@ -52,6 +58,21 @@ impl Glue {
                 | Glue::AnyKeys
         )
     }
+
+    /// Is this glue of a function value where it lies, not of a box that holds one? It is the same
+    /// for an optional function of every type too.
+    fn of_value(self) -> bool {
+        matches!(
+            self,
+            Glue::Drop
+                | Glue::Clone
+                | Glue::Share
+                | Glue::Transfer
+                | Glue::ManyCheck
+                | Glue::ManyCheckStrict
+                | Glue::ManyCheckScoped
+        )
+    }
 }
 
 impl Cx<'_> {
@@ -61,14 +82,26 @@ impl Cx<'_> {
             return work;
         };
         // One of a shared instance (shape/) asks again for each type it stands for.
-        let function = !self.mentions_ph(ty) && matches!(self.raw_kind(ty), TyKind::FnPtr { .. });
-        // A class's object prints as its class (format.rs), which its type names.
-        if !function || !g.same_for_functions() || self.class_object_tag(ty).is_some() {
+        if self.mentions_ph(ty) {
             return work;
         }
-        // What the trace of weak maps visits of a function's environment is told by its type, and
-        // decides how its box in an interface value is held (`shared_dyn_box`).
-        let refers = self.refers(ty);
+        let optional = match *self.raw_kind(ty) {
+            TyKind::FnPtr { .. } => None,
+            TyKind::Option(e, n)
+                if g.of_value() && matches!(self.raw_kind(e), TyKind::FnPtr { .. }) =>
+            {
+                Some(n)
+            }
+            _ => return work,
+        };
+        // A class's object prints as its class (format.rs), which its type names.
+        if !g.same_for_functions() || self.class_object_tag(ty).is_some() {
+            return work;
+        }
+        // What a trace visits of a function's environment is told by its type, and decides how its
+        // box in an interface value is held (`shared_dyn_box`), but nothing of the value itself.
+        let boxed = !g.of_value();
+        let refers = boxed && self.refers(ty);
         let mut ones = vec![(vec![], self.intern(TyKind::Unit))];
         if self.hir.any_impl().is_some() {
             let any = self.any_ty();
@@ -82,7 +115,11 @@ impl Cx<'_> {
                 throws,
                 rest: false,
             });
-            if self.refers(one) == refers {
+            if !boxed || self.refers(one) == refers {
+                let one = match optional {
+                    Some(n) => self.intern(TyKind::Option(one, n)),
+                    None => one,
+                };
                 return Work::Glue(g, one);
             }
         }

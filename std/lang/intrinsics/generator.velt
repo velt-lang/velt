@@ -38,7 +38,8 @@ export declare function generatorValue<T, E, N>(g: Mut<Generator<T, E, N>>): T;
 /**
  * Closes the generator: a suspended body runs its `finally` blocks and disposes its `using`
  * values as if the `yield` were a `return`; then it is done. 0: closed; 1: closed, ended by a
- * `return` in a `finally`; 2: not closed, its body is running (it closes itself).
+ * `return` in a `finally`; 2: not closed, its body is running (it closes itself). Throws what a
+ * `finally` block of the body does.
  */
 @intrinsic
 export declare function generatorReturn<T, E, N>(g: Mut<Generator<T, E, N>>): u32;

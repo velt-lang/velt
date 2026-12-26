@@ -7,6 +7,13 @@ import { IteratorHelper } from "velt/lang/map/iterator_helper";
 import { keep } from "velt/lang/map/iterator_helpers";
 import { MAP_ADVANCE, MAP_CURSOR, MAP_KEY_AT } from "velt/lang/hooks/keys";
 
+// Closes `src` where a callback's error is on its way out: that one goes on, whatever closing throws.
+function closeAfterError<T, E>(src: IteratorHelper<T, E>) {
+  try {
+    src.return();
+  } catch (e) {}
+}
+
 /**
  * `src.map(f)`: `f` of each value, as they are read.
  * For a source that throws `E`.
@@ -29,7 +36,7 @@ export function iterMapE<T, U, E>(
       try {
         keep(slot, f(x, i));
       } catch (e) {
-        src.return();
+        closeAfterError(src);
         throw e;
       }
       return true;
@@ -60,7 +67,7 @@ export function iterFilterE<T, E>(
         try {
           kept = pick(src[MAP_KEY_AT](c), i);
         } catch (e) {
-          src.return();
+          closeAfterError(src);
           throw e;
         }
         if (kept) {
@@ -107,7 +114,7 @@ export function iterFlatMapE<T, U, E>(
         try {
           inner = f(src[MAP_KEY_AT](c), i)[Symbol.iterator]();
         } catch (e) {
-          src.return();
+          closeAfterError(src);
           throw e;
         }
       }
@@ -138,7 +145,7 @@ export function iterReduceE<T, A, E>(
     try {
       acc = f(acc, src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeAfterError(src);
       throw e;
     }
     at++;
@@ -165,7 +172,7 @@ export function iterReduceFirstE<T, E>(
     try {
       acc = f(acc, src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeAfterError(src);
       throw e;
     }
     at++;
@@ -188,7 +195,7 @@ export function iterSomeE<T, E>(
     try {
       passed = pred(src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeAfterError(src);
       throw e;
     }
     if (passed) {
@@ -215,7 +222,7 @@ export function iterEveryE<T, E>(
     try {
       passed = pred(src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeAfterError(src);
       throw e;
     }
     if (!passed) {
@@ -243,7 +250,7 @@ export function iterFindE<T, E>(
     try {
       passed = pred(v, at);
     } catch (e) {
-      src.return();
+      closeAfterError(src);
       throw e;
     }
     if (passed) {
@@ -269,7 +276,7 @@ export function iterForEachE<T, E>(
     try {
       f(src[MAP_KEY_AT](c), at);
     } catch (e) {
-      src.return();
+      closeAfterError(src);
       throw e;
     }
     at++;

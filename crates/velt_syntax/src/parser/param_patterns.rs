@@ -351,7 +351,7 @@ fn first_use_of<'e>(e: &'e Expr, names: &[&str]) -> Option<&'e Ident> {
 }
 
 /// Does the written type `ty` include `null` (`T | null`)?
-fn has_null(ty: &TypeExpr) -> bool {
+pub(super) fn has_null(ty: &TypeExpr) -> bool {
     match &ty.kind {
         TypeExprKind::Null => true,
         TypeExprKind::Union(ms) => ms.iter().any(has_null),

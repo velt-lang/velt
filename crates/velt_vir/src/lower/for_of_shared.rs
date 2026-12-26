@@ -75,6 +75,10 @@ impl FnLower<'_, '_> {
             self.note_view_test(&hdr, &is);
             is
         });
+        if view.is_some() && self.unnamed(binding) {
+            self.for_of_unread(label, (&arr, aty, k), body);
+            return self.pop_scope();
+        }
         let first = self.loop_start();
         let (cond_bb, body_bb, exit) = (self.new_block(), self.new_block(), self.new_block());
         self.goto(cond_bb);

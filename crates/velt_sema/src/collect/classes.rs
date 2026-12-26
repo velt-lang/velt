@@ -46,7 +46,7 @@ pub(super) fn check_classes(cx: &mut Ctx, from: u32) -> Vec<super::covariant::Pe
         }
         layout_vtable(cx, d, &overridden, &overrides, &mut pending);
         inherit_ctor(cx, d);
-        check_field_inits(cx, d);
+        super::field_inits::check_field_inits(cx, d);
         abstracts::check_implemented(cx, d);
         super::protected::check(cx, d);
     }
@@ -725,27 +725,4 @@ fn inherit_ctor(cx: &mut Ctx, d: DefId) {
     }
     let inherited = base_of_def(cx, d).and_then(|b| cx.adt(b).and_then(|a| a.ctor));
     cx.adt_mut(d).ctor = own.or(inherited);
-}
-
-/// Fields without a default need a constructor of this class to initialize them.
-fn check_field_inits(cx: &mut Ctx, d: DefId) {
-    let a = cx.adt(d).expect("ICE: adt");
-    if a.kind != AdtKind::Class || a.own_ctor.is_some() {
-        return;
-    }
-    let missing: Vec<(String, velt_common::Span)> = a.fields[a.own_fields_start..]
-        .iter()
-        .filter(|f| !f.has_default)
-        .map(|f| (f.name.clone(), f.span))
-        .collect();
-    let class = a.name.clone();
-    for (name, span) in missing {
-        cx.error(
-            Diagnostic::error(
-                format!("field `{name}` of class `{class}` has no default value"),
-                span,
-            )
-            .with_note("give it a default (`= value`) or initialize it in a `constructor`"),
-        );
-    }
 }

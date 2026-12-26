@@ -184,6 +184,7 @@ pub mod field;
 pub mod fingerprint;
 pub mod heap;
 mod lower;
+mod plain_places;
 
 /// The argument types of lowering's typed hook builders (`lower/hook_calls.rs`), generated from
 /// velt_common's hook table: public only so that this doctest can show a call with the wrong
@@ -192,7 +193,7 @@ mod lower;
 /// ```
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::Str::arg(op()), ty::I64::arg(op()));
 /// ```
 ///
@@ -201,14 +202,14 @@ mod lower;
 /// ```compile_fail,E0308
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::I64::arg(op()), ty::Str::arg(op()));
 /// ```
 ///
 /// ```compile_fail,E0308
 /// use velt_vir::hook_args::{int_push, ty, HookTy};
 /// use velt_vir::vir::{Const, Operand, Ty};
-/// let op = || Operand::Const(Const::Int(0), Ty::I64);
+/// let op = || Operand::Const(Const::int(0), Ty::I64);
 /// let _: int_push::Args = (ty::Str::arg(op()), ty::F64::arg(op()));
 /// ```
 #[doc(hidden)]
@@ -247,8 +248,10 @@ pub fn working_on(doing: &'static str, f: &vir::Function) -> velt_common::ice::P
     }
 }
 
+pub use plain_places::plain_places;
 pub use velt_common::ice::noting;
 pub mod math;
+pub mod notes;
 pub mod parallel;
 mod refusing;
 pub use refusing::{refusing, Refusal};
@@ -283,12 +286,19 @@ pub struct LowerOptions<'a> {
     /// Describe source variables for debuggers (`Program::debug_types`, `LocalDecl::debug`;
     /// vir/debug.rs). Needs `source_map`. Off, the program is the same without them.
     pub debug_info: bool,
+    /// Std's functions too: without it their variables are left out.
+    pub debug_std: bool,
     /// The target triple: C calls follow its conventions (where `errno` is, [`c_abi`]).
     /// `None`: the host's.
     pub target: Option<&'a str>,
     /// Share generic instances by shape (docs/internals/design/shape-sharing.md): debug builds.
-    /// `VELT_SHAPES=off` / `all` overrides it.
+    /// `VELT_SHAPES=off` / `all` overrides it. The members of a value held as `any` are found in a
+    /// table of names then too, whatever that says (lower/key_rows.rs).
     pub shapes: bool,
+    /// Calls get cleanup pads whether or not the program catches a panic: for builds that keep code, as a
+    /// function's code then doesn't depend on it and is found by programs that do and don't (#5249).
+    /// Without a catch a panic ends the process where it is raised: no pad runs then.
+    pub pads: bool,
     /// The code generator has no CPU extension's instructions (Cranelift): every
     /// `velt_simd_has_<ext>` is false in this build, so what only such a check reaches is not
     /// lowered (lower/cpu_checks.rs). `false` leaves only the target's architecture to decide.
@@ -426,6 +436,7 @@ pub fn lower_with_cycle_sites(
 pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub use lower::{
     other_types, AskedProgram, CountedSeed, Delta, FnAsked, KeptLowering, Refused, RECORDS_ASKED,
+    REFRESH, SLOT_INIT,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted
@@ -478,6 +489,16 @@ pub fn lower_seeded(
 /// spliced versions, `KeptLowering`).
 pub fn verify_changed(program: &vir::Program, changed: &[usize]) -> Result<(), Vec<String>> {
     verify::verify_changed(program, changed)
+}
+
+/// [`verify`]'s checks of `func`, function `id` of `program`, of whose other functions they read the
+/// declarations: a function that is optimized and compiled by itself (`velt_opt::DebugPlan`).
+pub fn verify_function(
+    program: &vir::Program,
+    id: vir::FuncId,
+    func: &vir::Function,
+) -> Result<(), Vec<String>> {
+    verify::verify_function(program, id.0 as usize, func)
 }
 
 /// CONTRACT: check VIR invariants (see vir.rs header). Returns human-readable errors.

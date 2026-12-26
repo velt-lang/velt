@@ -44,6 +44,7 @@ fn meant(p: &Program, aside: &[Aside]) -> Vec<String> {
     let of = |a: &Aside| match a {
         Aside::Def(d) => name(&p.defs[d.0 as usize]).to_string(),
         Aside::Ty(t) => spell(p, *t, 0),
+        Aside::At(at) => format!("{}..{}", at.lo, at.hi),
         Aside::File(_) => "file".to_string(),
         Aside::Impl(i) => {
             let i = &p.impls[*i as usize];

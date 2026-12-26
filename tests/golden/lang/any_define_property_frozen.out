@@ -1,0 +1,10 @@
+define true Cannot redefine property: a
+true
+define same went on
+define writable true Cannot redefine property: a
+define new true Cannot define property c, object is not extensible
+define two true Cannot redefine property: b
+1 2 3
+Cannot redefine property: a
+Cannot assign to read only property 'a' of object '#<Object>'
+1

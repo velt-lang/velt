@@ -237,7 +237,7 @@ fn test_for_null(func: &mut Function, bi: usize, y: Operand, no: BlockId) {
         bi,
         Stmt::Assign(
             Place::local(nonnull),
-            Rvalue::Binary(BinOp::Ne, y, Operand::Const(Const::Int(0), Ty::Ptr)),
+            Rvalue::Binary(BinOp::Ne, y, Operand::Const(Const::int(0), Ty::Ptr)),
         ),
         at,
     );
@@ -507,7 +507,7 @@ impl<'u> Values<'u> {
 
     fn operand(&mut self, o: &Operand) -> Value {
         match o {
-            Operand::Const(Const::Int(n), ty) => self.number(Expr::Int(*n, *ty)),
+            Operand::Const(Const::Int(n), ty) => self.number(Expr::Int(n.get(), *ty)),
             Operand::Const(Const::Static(s), _) => self.number(Expr::Static(s.0)),
             Operand::Copy(p) if p.proj.is_empty() => self.local(p.local),
             Operand::Copy(_) | Operand::Const(..) => self.fresh(),

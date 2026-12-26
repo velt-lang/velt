@@ -3,75 +3,71 @@
 
 use super::places::{each_list, Forget, PutBack};
 use super::*;
+use rustc_hash::FxHashSet;
 
 /// What a body's check added, recorded for a kept check (crate `kept`, dev-warm-front-end.md
-/// step 3 "C3"), which checks the body again long after the lists grew past it: where its
-/// additions start and end in each list, the segments of the bodies it checked meanwhile (theirs,
-/// not its own), its function's closure count then, and whether its result was inferred.
+/// step 3 "C3"), which checks the body again long after the lists grew past it: where its notes
+/// start and end in each list, the segments of the bodies it checked meanwhile (theirs, not its
+/// own), what it made of what every body can find, and how its check went.
 #[derive(Clone)]
 pub(crate) struct BodyRecord {
-    pub(super) start: Lens,
-    pub(super) end: Lens,
-    pub(super) segments: Vec<(Lens, Lens)>,
-    closures: Option<(String, Option<u32>)>,
-    inferred: bool,
+    start: Lens,
+    end: Lens,
+    segments: Vec<(Lens, Lens)>,
+    made: Made,
+    /// The definitions allocated meanwhile, by number.
+    defs: Own,
+    checked: Checked,
 }
 
-/// Records `def`'s check, which started at `mark` and is done but for leaving its frame, when the
-/// context records bodies (`Ctx::body_records`).
-pub(crate) fn record(cx: &mut Ctx, def: DefId, mark: &Mark, inferred: bool) {
-    if cx.body_records.is_none() {
+/// Records the bodies and constants in `node`, which is about to be written out into the lists of
+/// `cx`, when the context records bodies (`Ctx::body_records`).
+pub(super) fn record(cx: &mut Ctx, node: &Node) {
+    let Some(mut records) = cx.body_records.take() else {
         return;
-    }
-    let mut segments = (cx.rechecks.last()).map_or_else(Vec::new, |f| {
-        (f.parts.iter().filter(|p| p.of == PartOf::Body))
-            .map(|p| (p.start, p.end))
-            .collect()
+    };
+    node.places(Lens::now(cx), &mut |n, start, end| {
+        let (Of::Body(def, checked) | Of::Global(def, checked)) = &n.of else {
+            return;
+        };
+        // What is made once for it is its own.
+        let (mut segments, mut made) = (vec![], Made::default());
+        let mut others = vec![];
+        own(n, start, &mut segments, &mut made, &mut others);
+        let record = BodyRecord {
+            start,
+            end,
+            segments,
+            made,
+            defs: (n.defs.0, n.defs.1, others),
+            checked: checked.clone(),
+        };
+        records.insert(*def, record);
     });
-    let end = Lens::now(cx);
-    let globals = cx.rec.globals_done[mark.lens.globals_done..end.globals_done].iter();
-    segments.extend(places(cx, globals));
-    let record = BodyRecord {
-        start: mark.lens,
-        end,
-        segments,
-        closures: mark.closures.clone(),
-        inferred,
-    };
-    if let Some(records) = cx.body_records.as_mut() {
-        records.insert(def, record);
-    }
+    cx.body_records = Some(records);
 }
 
-/// Where the recorded checks of `defs` start and end.
-fn places<'a>(cx: &Ctx, defs: impl Iterator<Item = &'a DefId>) -> Vec<(Lens, Lens)> {
-    let Some(records) = cx.body_records.as_ref() else {
-        return vec![];
-    };
-    defs.filter_map(|d| records.get(d).map(|r| (r.start, r.end)))
-        .collect()
-}
-
-/// Records the check of the module constant (or static field) `d`, which started when the lists
-/// were `start` long and its closures were numbered from `closures` on, as [`record`] does a
-/// body's. A constant's check has no frame, so what it checked meanwhile is told by the lists.
-pub(crate) fn record_global(cx: &mut Ctx, d: DefId, start: Lens, closures: (String, Option<u32>)) {
-    if cx.body_records.is_none() {
-        return;
-    }
-    let end = Lens::now(cx);
-    let bodies = cx.rec.completed[start.completed..end.completed].iter();
-    let globals = cx.rec.globals_done[start.globals_done..end.globals_done].iter();
-    let inside = bodies.map(|(b, _)| b).chain(globals.filter(|g| **g != d));
-    let record = BodyRecord {
-        segments: places(cx, inside),
-        start,
-        end,
-        closures: Some(closures),
-        inferred: false,
-    };
-    if let Some(records) = cx.body_records.as_mut() {
-        records.insert(d, record);
+/// The segments of the bodies and constants checked for `n`, written out from `at` on, what `n`
+/// made, and which definitions were allocated for the `others`.
+fn own(
+    n: &Node,
+    at: Lens,
+    segments: &mut Vec<(Lens, Lens)>,
+    made: &mut Made,
+    others: &mut Vec<(usize, usize)>,
+) {
+    n.noted.made().into_iter().for_each(|m| made.add(m));
+    let mut before = Lens::default();
+    for c in &n.children {
+        let start = at.plus(c.at).plus(before);
+        match c.of {
+            Of::Once => own(c, start, segments, made, others),
+            _ => {
+                segments.push((start, start.plus(c.len())));
+                others.push(c.defs);
+            }
+        }
+        before = before.plus(c.len());
     }
 }
 
@@ -90,14 +86,24 @@ pub(super) fn drop_own<T>(
     let Some(from) = own.iter().map(|(s, _, _)| *s).min() else {
         return (vec![], vec![]);
     };
-    let tail = v.split_off(from.min(v.len()));
-    let (mut dropped, mut places) = (vec![], vec![]);
-    for (i, x) in tail.into_iter().enumerate() {
-        let i = from + i;
+    drop_where(v, from, |i, x| {
         let mine = |(s, e, keep): &Own| {
             (*s..*e).contains(&i) && !keep.iter().any(|&(a, b)| (a..b).contains(&i))
         };
-        if !own.iter().any(mine) || !go(&x) {
+        own.iter().any(mine) && go(x)
+    })
+}
+
+/// [`drop_own`] of the elements from `from` on that `go`, by index and element.
+pub(super) fn drop_where<T>(
+    v: &mut Vec<T>,
+    from: usize,
+    go: impl Fn(usize, &T) -> bool,
+) -> (Vec<T>, Vec<(usize, usize)>) {
+    let tail = v.split_off(from.min(v.len()));
+    let (mut dropped, mut places) = (vec![], vec![]);
+    for (i, x) in tail.into_iter().enumerate() {
+        if !go(from + i, &x) {
             v.push(x);
             continue;
         }
@@ -125,8 +131,16 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
             None => return Err(def),
         }
     }
+    // Defaults that one of them was the first to use, with functions made for them that would go
+    // with it (`once_done`), are checked by the cold check.
+    for (def, r) in &records {
+        if r.made.once.iter().any(|o| o.made) {
+            return Err(*def);
+        }
+    }
     // What the generated-code demand walked of the bodies (`generated::demand::Walked`) holds
     // these bodies' calls as they were: walked again.
+    cx.rec.type_orders_at.clear(); // No try is on, and the lists' entries move.
     cx.gen.binding.walked = Default::default();
     let own = |f: &dyn Fn(&Lens) -> usize| -> Vec<Own> {
         (records.iter())
@@ -142,51 +156,53 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         .flat_map(|a| cx.impls[a.impl_index as usize].methods.clone())
         .collect();
     cx.object_impls.keep(adapters, vec![], vec![]);
-    let made: Vec<DefId> = own(&|l| l.defs)
-        .iter()
-        .flat_map(|(s, e, keep)| {
+    let defs_made: Vec<DefId> = (records.iter())
+        .flat_map(|(_, r)| {
+            let (s, e, keep) = &r.defs;
             (*s..*e).filter(move |i| !keep.iter().any(|&(a, b)| (a..b).contains(i)))
         })
         .map(|i| DefId(i as u32))
         .collect();
-    cx.offer_again(made.into_iter());
-    cx.rec.again.ends = records.iter().map(|(d, r)| (*d, r.end.defs)).collect();
+    cx.offer_again(defs_made.into_iter());
+    cx.rec.again.ends = records.iter().map(|(d, r)| (*d, r.defs.1)).collect();
+    let mut made = Made::default();
+    for (_, r) in &records {
+        made.add(&r.made);
+    }
     let mut lists = Forget {
         own: &own,
         places: vec![],
     };
     each_list(cx, &mut lists);
-    drop_own(&mut cx.diags, &own(&|l| l.diags), |_| true);
+    drop_own(&mut cx.diags, &own(&|l| l.diags as usize), |_| true);
     // The functions of interface implementations stay (`super::keep_impl_fns`), and closures of
     // theirs.
     let mut fns = std::mem::take(&mut cx.fn_defs);
-    let go = |d: &DefId| !cx.object_impls.keeps(*d) && !cx.collected(*d);
-    let own_fns = lists.dropped(&mut fns, &|l| l.fn_defs, go);
+    let of: FxHashSet<DefId> = made.fns.into_iter().collect();
+    let own_fns = lists.found(&mut fns, |d| {
+        of.contains(d) && !cx.object_impls.keeps(*d) && !cx.collected(*d)
+    });
     cx.fn_defs = fns;
     let mut closures = std::mem::take(&mut cx.closure_defs);
-    let before = closures.clone();
-    let own_closures = lists.dropped(&mut closures, &|l| l.closures, |c| {
+    let kept: Vec<DefId> = (closures.iter().copied())
+        .filter(|c| cx.object_impls.keeps(*c))
+        .collect();
+    let own_closures = lists.dropped(&mut closures, &|l| l.closures as usize, |c| {
         !cx.object_impls.keeps(*c)
     });
     cx.closure_defs = closures;
-    let kept: Vec<DefId> = (before.into_iter())
-        .filter(|c| cx.object_impls.keeps(*c))
-        .collect();
     for &c in &own_closures {
         forget_closure(cx, c);
     }
     // A generator's value wrapper (`gen_value.rs`) made by a forgotten check is made again by the
     // new one, with what its check adds (the copies of its coercions went with the old one's).
     (cx.generator_values).retain(|_, (c, _)| !own_closures.contains(c));
-    drop_own(&mut cx.rec.reported, &own(&|l| l.reported), |_| true);
-    drop_own(&mut cx.rec.completed, &own(&|l| l.completed), |_| true);
-    cx.rec.completed.retain(|(d, _)| !defs.contains(d));
-    drop_own(&mut cx.rec.globals_done, &own(&|l| l.globals_done), |_| {
-        true
-    });
-    let consts = lists.dropped(&mut cx.kept_consts, &|l| l.kept, |_| true);
+    cx.rec.reported.retain(|d| !made.reported.contains(d));
+    let consts = lists.found(&mut cx.kept_consts, |d| made.consts.contains(d));
     crate::kept_consts::unkeep(cx, consts);
-    let values = lists.dropped(&mut cx.objects.class_values, &|l| l.class_values, |_| true);
+    let values = lists.found(&mut cx.objects.class_values, |(_, g)| {
+        made.values.contains(g)
+    });
     cx.rec.places = lists.places;
     cx.drop_class_values(values);
     for d in own_fns.iter().filter(|d| !own_closures.contains(d)) {
@@ -241,7 +257,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         cx.late_returns.forget(*def);
         cx.flat_bodies.forget(*def);
         cx.key_bodies.forget(*def);
-        if let Some((name, count)) = &r.closures {
+        if let Some((name, count)) = &r.checked.closures {
             match count {
                 Some(n) => cx.closure_counts.insert(name.clone(), *n),
                 None => cx.closure_counts.remove(name),
@@ -250,7 +266,8 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         cx.defs[def.0 as usize] = None;
         if let Some(stored) = cx
             .global(*def)
-            .map(|g| crate::collect::stored_from_start(cx, g))
+            // Or by a use of it whose check stays.
+            .map(|g| crate::collect::stored_from_start(cx, g) || cx.kept_consts.contains(def))
         {
             let error = cx.ty.error;
             if let crate::defs::DefInfo::Global(g) = &mut cx.info[def.0 as usize] {
@@ -261,7 +278,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         }
         let f = cx.fn_info_mut(*def);
         f.state = BodyState::Unchecked;
-        if r.inferred {
+        if r.checked.inferred {
             f.ret_source = RetSource::Body;
         }
     }
@@ -270,6 +287,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
 
 /// The bodies `forget_all` forgot are checked again: what they added stands where it did.
 pub(crate) fn put_back(cx: &mut Ctx) {
+    cx.rec.type_orders_at.clear();
     let mut back = PutBack(std::mem::take(&mut cx.rec.places).into_iter());
     each_list(cx, &mut back);
     back.back(&mut cx.fn_defs);
@@ -296,5 +314,5 @@ impl<'a> velt_syntax::visit::Visit<'a> for Declared {
 /// then): edited bodies are checked again in the order of their first checks.
 pub(crate) fn recorded_at(cx: &Ctx, def: DefId) -> Option<usize> {
     let r = cx.body_records.as_ref()?.get(&def)?;
-    Some(r.start.completed)
+    Some(r.checked.started)
 }

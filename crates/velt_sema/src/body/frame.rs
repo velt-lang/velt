@@ -83,6 +83,9 @@ pub(crate) struct Frame {
     /// A forwarding `get` trap: its target and key parameters (`proxy_method_values.rs`), and its reads by it.
     pub trap_key: Option<(Span, Span)>,
     pub forward_reads: Vec<Span>,
+    /// The `const`s that hold a class instance cast to another type, with the class
+    /// (`expr/replaced_method.rs`).
+    pub cast_instances: Vec<(LocalId, TyId)>,
     /// Nesting depth of the `try` blocks with a `catch` being checked: in a program that calls
     /// a generator's `throw()`, a `yield` in one may throw (`generators.rs`).
     pub catch_depth: u32,
@@ -287,6 +290,9 @@ pub(crate) struct Frame {
     /// The temporaries of optional chains on an `any` (`o.m?.()`), with how a `TypeError`
     /// names the value each holds (`o.m`; dynamic_member.rs `callee_text`).
     pub chain_texts: Vec<(LocalId, String)>,
+    /// The chains `v?.m()` of a `v` of type `JsonValue` itself, which is `null` for `?.` where it
+    /// holds JSON's (`FnCx::json_chain_error`).
+    pub json_chains: Vec<Span>,
     /// How many calls through `any` this function's user code has made so far (a `try` whose
     /// body makes one may catch Node's `TypeError`, `expr::catch_any`).
     pub any_calls: u32,
@@ -303,6 +309,9 @@ pub(crate) struct Frame {
     pub range_faults: u32,
     /// How many members and elements were read or written through `any` (`catch_any`).
     pub any_reads: u32,
+    /// How many names of a pair whose value may be none of its type were read (`kept_lists`): each
+    /// may raise a `TypeError`, as a member read may (`catch_any`).
+    pub pair_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// An `any` converted to an integer type here keeps its number or stops, as a write through
     /// `any` does, instead of cutting it: set while the arguments of a `new` through `any` are
@@ -467,6 +476,7 @@ impl Frame {
         Frame {
             trap_key: None,
             forward_reads: vec![],
+            cast_instances: vec![],
             kind,
             target: None,
             cpu_guards: vec![],
@@ -564,12 +574,14 @@ impl Frame {
             any_caught: vec![],
             fault_catch: vec![],
             chain_texts: vec![],
+            json_chains: vec![],
             any_calls: 0,
             frozen_faults: 0,
             json_calls: 0,
             cast_faults: 0,
             range_faults: 0,
             any_reads: 0,
+            pair_reads: 0,
             uncaught: vec![],
             keep_ints: false,
             super_ok: false,

@@ -53,9 +53,7 @@ mod tuple_conversions;
 mod units_defs;
 
 pub(crate) use record_conversions::record_args;
-pub(crate) use record_conversions::{
-    converts_to_record, holds_string_record_once, params_reach_record,
-};
+pub(crate) use record_conversions::{holds_string_record_once, may_view_record};
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
@@ -67,17 +65,24 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
     cx.lazy.stubs.hook_of(d)
 }
 
-pub(crate) use live::{note_facts, program_notes, walk_again, OWN_JSON_MODULE};
+pub(crate) use live::roots::finish_kept;
+pub(crate) use live::{
+    mark_hooks, note_facts, note_new_facts, program_notes, walk_again, OWN_JSON_MODULE,
+};
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
-    defs_of, defs_of_modules, exists, module_exists, units_stubs, units_unreached_hooks, walked,
+    defs_of, defs_of_modules, exists, module_exists, unasked_tag_text, units_stubs,
+    units_unreached_hooks, walked,
 };
 
+pub(crate) use live::kept::{kept_check, walks as std_walks};
+pub(crate) use live::Walk;
 pub(crate) use live::{
     ask_hook, assume, demanded as hooks_demanded, finish as finish_live, first_loaded, forget_walk,
-    has_keyed_types, live_defs, live_keepers, methods_by_owner, prepare_walk, program_walk,
-    reach_again, std_then_program, too_late, units_live_set, walk_base, walk_throws, walks,
-    Assumed, UnitsWalk,
+    has_keyed_types, hold_bodies, leave_out_code, live_defs, live_keepers, methods_by_owner,
+    note_replaced, prepare_walk, program_walk, reach_again, std_then_program, takes_dynamic,
+    too_late, types_erased, units_live_set, walk_base, walk_bodies_again, walk_check, walk_throws,
+    walks, Assumed, UnitsWalk,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -178,6 +183,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
                 && !HOST_HOOKS.contains(&qualified)
                 && !MODULE_HOOKS.contains(&qualified)
                 && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
+                && !velt_common::std_hooks::OWN_MODULE_ENTRIES.contains(&h.module_entry)
         }))
         || HELPER_NAMES.contains(&name)
         || velt_common::std_hooks::any_methods::is_any_method(name)
@@ -509,6 +515,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         if cx.load_refused() {
             return;
         }
+        super::recheck::once_done::check_left(cx);
         let defs_before = cx.info.len();
         let texts = live::step(cx);
         let mut found = vec![];
@@ -557,7 +564,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
             checked |= check_found(cx, d);
         }
         // Modules added just now have their roots still to walk.
-        if !checked && cx.info.len() == defs_before {
+        if !checked && cx.info.len() == defs_before && super::recheck::once_done::none_left(cx) {
             break;
         }
     }

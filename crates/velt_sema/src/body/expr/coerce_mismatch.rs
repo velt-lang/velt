@@ -115,7 +115,10 @@ impl FnCx<'_, '_> {
             return;
         }
         let undefined = |t: TyId| self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined());
-        if undefined(found.ty) && !undefined(expected) && self.optional_slot_error(found.span, true)
+        if undefined(found.ty)
+            && !undefined(expected)
+            && (self.json_chain_error(expected, found)
+                || self.optional_slot_error(found.span, true))
         {
             return;
         }

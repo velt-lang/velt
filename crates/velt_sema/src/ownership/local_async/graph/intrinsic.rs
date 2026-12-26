@@ -29,6 +29,7 @@ impl Walk<'_, '_> {
             }
             return self.unknown(e, to);
         }
+        self.g.spreads_extra |= matches!(i, Intrinsic::SpreadExtra);
         if matches!(i, Intrinsic::KeyWrite) {
             self.key_write(args);
         }
@@ -39,6 +40,9 @@ impl Walk<'_, '_> {
             return self.untyped_call(e, i, args, fixed, to);
         }
         if let (Intrinsic::AnyTo | Intrinsic::AnyToExact, [x, ..]) = (i, args) {
+            if !self.std {
+                self.g.from_any.insert(e.ty);
+            }
             return self.converted(e, x, to);
         }
         // A share of the value as an `any` (kept, as other intrinsics' arguments are).

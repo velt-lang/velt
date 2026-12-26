@@ -46,6 +46,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::change_messages::{report, text, written_call};
 use super::events::{Event, Events};
+use super::fn_names::callee_name;
 use super::reach::{constructor, plain, reached_locals, reaches, sharing};
 use super::readers::reader;
 use super::record::writer;
@@ -60,6 +61,7 @@ const MAX_DEPTH: u32 = 48;
 /// Report the changes the recorded crossing callbacks make to what they captured (module
 /// docs). Runs after `infer_modes`.
 pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
+    crate::check_work::add_crossing_check();
     crate::body::lazy_std::prepare_walk(cx);
     let mut list = std::mem::take(&mut cx.crossing_callbacks);
     super::worker_writes::check_worker_writes(cx, &mut list);
@@ -787,23 +789,4 @@ fn top_mode(e: &Expr) -> Option<UseMode> {
         E::UnwrapSome(_, m) => Some(*m),
         _ => None,
     }
-}
-
-/// Function `d`'s name with its class for a static method (`Reflect.set`).
-pub(super) fn qualified_name(cx: &Ctx, d: DefId) -> Option<String> {
-    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-        return None;
-    };
-    Some(f.name.rsplit("::").next().unwrap_or(&f.name).to_string())
-}
-
-/// The name of function `d` (`handle` of `C.handle`), and whether it is a method.
-pub(super) fn callee_name(cx: &Ctx, d: DefId) -> Option<(String, bool)> {
-    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-        return None;
-    };
-    let name = f.name.rsplit("::").next().unwrap_or(&f.name);
-    let short = name.rsplit('.').next().unwrap_or(name).to_string();
-    let method = cx.try_fn(d).is_some_and(|i| i.this.is_some());
-    Some((short, method))
 }

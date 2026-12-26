@@ -237,12 +237,16 @@ fn ensure(cx: &mut Ctx, run: &mut Run, d: DefId) {
     if !run.may.contains(&d) || !run.known.insert(d) {
         return;
     }
-    let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
+    let Some(def) = cx.defs.lift(d.0 as usize) else {
         return;
     };
-    let p = prepare(cx, run, &f);
+    let Def::Fn(f) = &def else {
+        cx.defs.give_back(d.0 as usize, def);
+        return;
+    };
+    let p = prepare(cx, run, f);
     run.ncap.insert(d, f.captures.len() as u32);
-    cx.defs[d.0 as usize] = Some(Def::Fn(f));
+    cx.defs.give_back(d.0 as usize, def);
     (run.dirty.entry(d).or_default().events).extend(0..p.events.len() as u32);
     run.prepared.insert(d, p);
     run.sums.entry(Node::Fn(d)).or_default();

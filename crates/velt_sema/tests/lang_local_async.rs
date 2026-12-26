@@ -318,3 +318,154 @@ fn a_union_carries_a_function_in_any_member() {
         assert!(!d.contains("error"), "{u}: {d}");
     }
 }
+
+/// std makes the `resolve` of every promise with one closure. Where the one of a `Promise<string>`
+/// goes to another task, what settles promises of other types stays on its own.
+#[test]
+fn a_crossing_resolve_is_one_of_its_promises_type() {
+    let program = |sent: &str| {
+        format!(
+            "import {{ channel }} from \"velt/sync\";
+             type Job = {{ run: () => Promise<void> }};
+             async function main() {{
+               let n = 0;
+               const text = Promise.withResolvers<string>();
+               const job = Promise.withResolvers<Job>();
+               const any = Promise.withResolvers<any>();
+               const texts = channel<(v: string) => void>(1);
+               const jobs = channel<(v: Job) => void>(1);
+               const anys = channel<(v: any) => void>(1);
+               {sent}
+               job.resolve({{ run: async (): Promise<void> => {{ n += 1; }} }});
+               any.resolve({{ run: async (): Promise<void> => {{ n += 1; }} }});
+               console.log(n);
+             }}"
+        )
+    };
+    ok_src(&program("await texts.send(text.resolve);"));
+    for sent in [
+        "await jobs.send(job.resolve);",
+        "await anys.send(any.resolve);",
+    ] {
+        let e = err_src(&program(sent));
+        assert!(e.contains("modifies captured `n`"), "{sent}: {e}");
+    }
+}
+
+/// The table std shares for open files holds the functions that wake its readers, each a
+/// `() => void`. It says nothing of a package's closures of that shape, nor of the program's: they
+/// cross where the package itself hands std the value that holds them.
+#[test]
+fn a_package_closure_crosses_only_where_the_package_hands_it_over() {
+    let checked = |uses: &str| {
+        let pack = format!(
+            "import {{ channel }} from \"velt/sync\";
+             class Jobs {{ list: (() => void)[] = []; }}
+             function kept<T>(x: T): T {{ return x; }}
+             export async function count(): Promise<i64> {{
+               const seen: i64[] = [];
+               const jobs = new Jobs();
+               jobs.list.push(async (): Promise<void> => {{ seen.push(1); }});
+               for (const j of jobs.list) {{ j(); }}
+               {uses}
+               return seen.length as i64;
+             }}"
+        );
+        let l = common::programs::load_with_package(
+            &pack,
+            "import { fsOpenRead, fsReaderRead } from \"velt/fs/stream_sched\";
+             import { count } from \"./pack\";
+             async function main() {
+               const r = await fsOpenRead(\"x\");
+               await fsReaderRead(r.value, 0);
+               console.log(await count());
+             }
+             main();",
+        );
+        let (_, d) = l.check();
+        l.render(&d)
+    };
+    assert_eq!(checked(""), "");
+    for uses in [
+        "const ch = channel<Jobs>(1); await ch.send(jobs);",
+        "const ch = channel<Jobs>(1); await ch.send(kept(jobs));",
+        "const ch = channel<() => void>(1); await ch.send(jobs.list[0]);",
+        "const all = shared(new Mutex<Jobs>(jobs)); all.with((j) => j.list.length);",
+        "const t = Promise.withResolvers<Jobs>(); const ch = channel<(v: Jobs) => void>(1);
+         await ch.send(t.resolve); t.resolve(jobs);",
+    ] {
+        let e = checked(uses);
+        assert!(e.contains("modifies captured `seen`"), "{uses}: {e}");
+    }
+}
+
+/// What a task is given is followed back only through values that can hold a function. A text or an
+/// object of numbers holds none, and says nothing of what a function that stores in an `any` puts
+/// in others it gets (`put`); an object that has a function may, and so may one of a subclass.
+#[test]
+fn a_value_that_holds_no_function_takes_nothing_across() {
+    let program = |kind: &str, make: &str| {
+        format!(
+            "type Named = {{ name: string; run: () => Promise<void> }};
+             type Plain = {{ side: f64; box: readonly [f64, f64]; lands: readonly i64[] }};
+             type Kind = \"a\" | 1 | true;
+             class Base {{ n = 1; }}
+             class Holds extends Base {{
+               run: () => Promise<void>;
+               constructor(f: () => Promise<void>) {{ super(); this.run = f; }}
+             }}
+             class Bag extends Set<number> {{
+               run: () => Promise<void>;
+               constructor(f: () => Promise<void>) {{ super(); this.run = f; }}
+             }}
+             class Alone {{ n = 1; next: Alone | null = null; }}
+             function put(o: any, k: string, v: any): void {{ if (typeof o === \"object\") {{ o[k] = v; }} }}
+             async function work(x: {kind}): Promise<void> {{ console.log(typeof x); }}
+             async function send(x: {kind}): Promise<void> {{ put(x, \"n\", 1); await spawn(work(x)); }}
+             async function main() {{
+               let n = 0;
+               const job = async (): Promise<void> => {{ n += 1; }};
+               const named: Named = {{ name: \"x\", run: job }};
+               const kept: any = {{}};
+               put(kept, \"job\", named);
+               const it: {kind} = {make};
+               await send(it);
+               await job();
+               console.log(n);
+             }}"
+        )
+    };
+    let mut wrong = vec![];
+    for (kind, make) in [
+        ("string", "\"text\""),
+        ("number", "1.5"),
+        ("i64", "1"),
+        ("boolean", "true"),
+        ("string | null", "\"text\""),
+        ("string | number", "\"text\""),
+        ("Kind", "\"a\""),
+        ("number[]", "[1.5]"),
+        ("Plain", "{ side: 1.0, box: [1.0, 2.0], lands: [1] }"),
+        ("Plain[]", "[{ side: 1.0, box: [1.0, 2.0], lands: [1] }]"),
+        ("Alone", "new Alone()"),
+        ("Set<string>", "new Set<string>()"),
+        ("Record<string, number>", "{ a: 1 }"),
+    ] {
+        let (p, d) = common::programs::load_src(&program(kind, make)).check();
+        if p.is_none() {
+            wrong.push(format!("{kind} is refused: {} errors", d.len()));
+        }
+    }
+    for (kind, make) in [
+        ("Named", "named"),
+        ("any", "named"),
+        ("Base", "new Holds(job)"),
+        ("Set<number>", "new Bag(job)"),
+    ] {
+        let e = err_src(&program(kind, make));
+        if !e.contains("modifies captured `n`") {
+            wrong.push(format!("{kind}: {e}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

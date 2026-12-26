@@ -10,6 +10,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
+use super::kept::About;
 use super::known_calls::Held;
 use super::record::{self, Said, Say};
 use super::replaceable::{CalleeId, Scan};
@@ -125,11 +126,13 @@ impl Cx<'_> {
 
     /// The same with the arguments it calls (`Stores::params`). Memoized.
     pub(super) fn summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+        self.note_reader(About::Stores(callee.0));
         let of = record::on().then(|| self.callees[callee.0 as usize].clone());
-        record::answer("stores", of, || self.find_summary_of(callee))
+        record::answer("stores", of, |_| self.find_summary_of(callee))
     }
 
-    fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+    /// [`Self::summary_of`], asked for no function being built.
+    pub(super) fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
         if let Some(s) = self.callee_stores.get(&callee.0) {
             return s.clone();
         }
@@ -160,7 +163,7 @@ impl Cx<'_> {
         let first = stmts.first().map(|s| s.span);
         let at = first.or(value.map(|e| e.span));
         // What it calls may be known already: the answer is what the function goes by.
-        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), || {
+        record::answer("stores_of_rest", (at, stmts.len(), targs, budget), |_| {
             self.find_stores_of_rest(stmts, value, targs, budget)
         })
     }
@@ -198,6 +201,10 @@ impl Cx<'_> {
                     let (c, fns) = calls[k].clone();
                     k += 1;
                     if let Entry::Vacant(new) = nodes.entry(c) {
+                        // A body's answer is kept nowhere: whoever asks reads those it is made of.
+                        if root.0 == BODY {
+                            self.note_reader(About::Stores(c.0));
+                        }
                         // Known in full already: its calls are in what it writes.
                         let n = match self.callee_stores.get(&c.0) {
                             Some(s) => Node {

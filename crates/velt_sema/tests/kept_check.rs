@@ -180,6 +180,7 @@ fn canonical(mut p: Box<velt_sema::hir::Program>) -> String {
         union_shapes,
         fn_shapes,
         type_ops,
+        throwing_ops,
         super_calls,
         upcasts,
         upcast_impls,
@@ -287,6 +288,35 @@ fn assert_warm_reload_matches(edited: &str, functions: &[&str]) {
 /// the cold check, not in the kept one: lowering shifts them).
 fn assert_warm_reload_matches_spans(edited: &str, functions: &[&str], spans: bool) {
     assert_warm_reload_from(BODIES, edited, functions, spans);
+}
+
+/// The copy made ahead for the next reload (`KeptCheck::prepare`) is the kept context: reloads
+/// from it give what one from a copy made then gives, and each uses its own.
+#[test]
+fn a_reload_from_the_copy_made_ahead_gives_the_same_program() {
+    let edits = [
+        ("bad ${text}", "BAD ${text}"),
+        ("sum + m.size", "sum - m.size"),
+    ];
+    let (_, kept) = program_and_kept(BODIES);
+    assert!(!kept.is_prepared());
+    for ((from, to), name) in edits.into_iter().zip(["parse", "total"]) {
+        let l = load_src(&BODIES.replace(from, to));
+        let names = [("main".to_string(), name.to_string())];
+        let reload = || {
+            let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+            canonical(r.unwrap_or_else(|e| panic!("{e}")).0)
+        };
+        let copied_then = reload();
+        kept.prepare();
+        assert!(kept.is_prepared());
+        assert!(reload() == copied_then, "{to}: from the copy made ahead");
+        assert!(!kept.is_prepared(), "used once");
+    }
+    // The kept context itself is as it was.
+    kept.prepare();
+    assert!(kept.borrows_only_what_it_owns());
+    drop(kept);
 }
 
 /// [`assert_warm_reload_matches_spans`] from the kept check of `base`.
@@ -563,4 +593,36 @@ fn a_reload_of_an_edit_giving_back_an_any_as_a_wrapper_is_refused() {
     let e =
         (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
     assert!(e.contains("returns or throws"), "{e}");
+}
+
+/// Whether `"tag" in it` asks more of an object than its type tells depends on the program's views
+/// (`view_refusal/early.rs`), and a reload doesn't check its function again when another one brings
+/// the first view: the cold check then decides. An edit beside views the kept check knew is warm.
+#[test]
+fn a_reload_of_an_edit_bringing_the_first_view_is_refused() {
+    let has = "(it as unknown as Tagged).tag = \"t\";";
+    let views = format!(
+        "interface Named {{ name(): string }}\ninterface Tagged {{ tag?: string }}\n\
+         const p: any = new Proxy({{}} as any, {{ get: () => 3 }});\n\
+         const it: Named = {{ name(): string {{ return \"i\"; }} }};\n\
+         function asks(): boolean {{ return \"tag\" in it; }}\n\
+         function other(): number {{ try {{ {has} }} catch {{ }} return 1; }}\n\
+         function main(): void {{ console.log(other(), asks(), p.q); }}\n"
+    );
+    let base = views.replace(has, &" ".repeat(has.len()));
+    let (_, kept) = program_and_kept(&base);
+    let l = load_src(&views);
+    let names = vec![("main".to_string(), "other".to_string())];
+    // For the std code views need, or the answer about views itself, whichever is looked at first.
+    let reload = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+    assert!(
+        reload.is_err(),
+        "a reload over a body checked without views"
+    );
+    assert_warm_reload_from(
+        &views,
+        &views.replace("return 1;", "return 2;"),
+        &["other"],
+        true,
+    );
 }

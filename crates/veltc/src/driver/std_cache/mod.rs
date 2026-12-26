@@ -206,9 +206,12 @@ impl Place {
     /// Link (or copy) the cached file `from` in as object `name`.
     fn put_named(&self, name: &str, from: &std::path::Path) -> Result<PathBuf, String> {
         let to = self.dir.join(format!("{name}.{}", self.ext));
-        // Never a copy over a file that is there: it may be a hard link to another cached file.
-        let _ = std::fs::remove_file(&to);
-        let placed = std::fs::create_dir_all(&self.dir).and_then(|()| {
+        // One call for each of a build's thousand objects where all is well: [`Self::clear`] left
+        // no directory, so the first makes it, and the others find no file of their name.
+        let placed = std::fs::hard_link(from, &to).or_else(|_| {
+            // Never a copy over a file that is there: it may be a hard link to another cached file.
+            let _ = std::fs::remove_file(&to);
+            std::fs::create_dir_all(&self.dir)?;
             std::fs::hard_link(from, &to).or_else(|_| std::fs::copy(from, &to).map(drop))
         });
         placed
@@ -280,13 +283,8 @@ pub(super) fn split(
             }
         };
         let symbol = program.funcs[i].symbol.clone();
-        let mut calls: Vec<String> = (select::inlinable(program, i, DEPTH_ALL).into_iter())
-            .flat_map(|j| select::referenced(&program.funcs[j]))
-            .filter(|c| *c != i && taken.contains(c))
-            .map(|c| program.funcs[c].symbol.clone())
-            .collect();
-        calls.sort();
-        calls.dedup();
+        let set = select::inlinable(program, i, DEPTH_ALL);
+        let calls = served_callees(program, i, &set, &taken);
         plan.entries.push(Entry {
             symbol,
             object,
@@ -314,6 +312,26 @@ pub(super) fn split(
     }
     take_out(program, &linked, DEPTH_ALL);
     plan
+}
+
+/// The functions of `taken` that the object of `i`, compiled with the bodies of `set`, calls: by
+/// name, in order. Also std's heap hooks its optimizer puts in ([`select::heap_hooks`]), whose
+/// objects the program links though its own code may call none of them.
+fn served_callees(
+    program: &vir::Program,
+    i: usize,
+    set: &[usize],
+    taken: &HashSet<usize>,
+) -> Vec<String> {
+    let mut calls: Vec<String> = (set.iter())
+        .flat_map(|&j| select::referenced(&program.funcs[j]))
+        .chain(select::heap_hooks(program, set))
+        .filter(|c| *c != i && taken.contains(c))
+        .map(|c| program.funcs[c].symbol.clone())
+        .collect();
+    calls.sort();
+    calls.dedup();
+    calls
 }
 
 /// What [`split`]'s objects (`VELT_STD_OBJECT=1`) are compiled with: the small functions they
@@ -609,5 +627,29 @@ mod tests {
             ]
         );
         assert!(p.funcs[0].blocks.is_empty() && p.funcs[0].locals.is_empty());
+    }
+
+    /// Objects are placed where there is no directory yet, and over what an earlier build left, whose
+    /// own file, linked under another name too, keeps its contents.
+    #[test]
+    fn an_object_is_placed_over_none_or_an_older_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let place = super::Place {
+            dir: tmp.path().join("app.std"),
+            ext: "o".into(),
+        };
+        let file = |name: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            path
+        };
+        let (a, b) = (file("a"), file("b"));
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        let first = place.put(0, &a).unwrap();
+        assert_eq!(first, place.dir.join("0.o"));
+        assert_eq!(read(&place.put(1, &a).unwrap()), "a");
+        assert_eq!(read(&place.put(0, &b).unwrap()), "b");
+        assert_eq!((read(&a), read(&b)), ("a".into(), "b".into()));
+        assert!(place.put(2, &tmp.path().join("gone")).is_err());
     }
 }

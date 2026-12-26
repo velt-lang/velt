@@ -11,6 +11,7 @@ use super::tuple_rest_lit::{holds_literal, tuple_shaped};
 use super::widen_fresh::is_fresh;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, PassMode, TyId, TyKind};
+use crate::infer::UntoldSlots;
 
 impl FnCx<'_, '_> {
     /// Check `args` (typed ones first, then context-typed literals, then arrows), binding
@@ -21,7 +22,7 @@ impl FnCx<'_, '_> {
         &mut self,
         (c, call): (&Callable, Span),
         slots: &mut [Option<TyId>],
-        context: &[Option<TyId>],
+        (context, open): (&[Option<TyId>], &UntoldSlots),
         args: &[ast::Expr],
         (collect, system, ret_core, c_fn): (bool, bool, Option<(usize, TyId)>, CCall),
     ) -> Vec<hir::Expr> {
@@ -63,6 +64,7 @@ impl FnCx<'_, '_> {
             absent.extend(self.infer_from_elements(&args[i], p.ty, slots));
             let mut known: Vec<Option<TyId>> =
                 slots.iter().zip(context).map(|(s, c)| s.or(*c)).collect();
+            self.unsaid_slots(c, (args, i), open, &mut known);
             for k in absent {
                 known[k] = known[k].or(Some(self.cx.ty.never));
             }
@@ -91,6 +93,7 @@ impl FnCx<'_, '_> {
             let open = tuple_shaped(&args[i]) && self.cx.has_tuple_rest_field(p.ty);
             let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
             let expected = self.cx.subst_known(p.ty, &known);
+            let expected = self.cx.open_to_context(p.ty, expected, (slots, context));
             self.cx.type_level.open_rest = shut;
             let expected = self.rest_form_target(c, i, expected, &args[i]);
             self.cx.type_level.use_site = outer;
