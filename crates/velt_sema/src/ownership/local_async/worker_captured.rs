@@ -50,24 +50,26 @@ struct Late {
     sites: Vec<(Site, Option<Why>)>,
 }
 
-/// Reports the changes (module docs) of what `holders` found, in the app's bodies. `installs`: those
-/// of the program, with the code that makes each.
-pub(super) fn check_captured(
-    cx: &mut Ctx,
-    holders: &mut Holders,
-    installed: Installed,
-    (lits, uses, ask): (&Rc<Literals>, &Rc<Uses>, &mut Asking),
-    entry: Option<DefId>,
-    (installs, first): (&[(Code, Span)], Span),
-) {
+/// The app's bodies that have some of `holders`, each with its own.
+pub(super) fn app_holders(cx: &Ctx, holders: &Holders) -> Vec<(DefId, Vec<Holder>)> {
     let mut bodies = holders.by_body();
     bodies.retain_mut(|(d, list)| {
         list.retain(|h| data(cx, *d, h.local));
         app_fn(cx, *d) && !list.is_empty()
     });
-    if bodies.is_empty() {
-        return;
-    }
+    bodies
+}
+
+/// Reports the changes (module docs) of what `holders` found, in the app's bodies. `installs`: those
+/// of the program, with the code that makes each.
+pub(super) fn check_captured(
+    cx: &mut Ctx,
+    (holders, mut bodies): (&mut Holders, Vec<(DefId, Vec<Holder>)>),
+    installed: Installed,
+    (lits, uses, ask): (&Rc<Literals>, &Rc<Uses>, &mut Asking),
+    entry: Option<DefId>,
+    (installs, first): (&[(Code, Span)], Span),
+) {
     // A function only the workers run: its variables are the workers' own.
     let Installed { isolate, roots, .. } = installed;
     let own;

@@ -242,8 +242,11 @@ impl<'a> Holders<'a> {
                 }
             }
         }
-        for d in cx.unit_fns() {
-            if is_std(cx, d) {
+        let mut callers = self.lits.through_values.clone();
+        callers.sort_unstable_by_key(|d| d.0);
+        callers.dedup();
+        for d in callers {
+            if is_std(cx, d) || !cx.of_unit(d) {
                 continue;
             }
             let mut v = Indirect(vec![], vec![]);
