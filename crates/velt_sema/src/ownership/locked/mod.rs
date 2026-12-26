@@ -17,9 +17,8 @@
 //!   modifies (`v.addTo(out)`) cannot copy it, and is an error.
 //!
 //! The callbacks are found by [`callbacks`]; one whose body is not found ([`opaque`]) is
-//! accepted when no function it may be crosses the lock ([`candidates`]). The standard
-//! library's own callbacks keep identity through stores: they move values out of the lock
-//! deliberately.
+//! accepted when no function it may be crosses the lock ([`candidates`]). The standard library's
+//! own callbacks keep identity through stores: they move values out of the lock deliberately.
 
 mod asked;
 mod callbacks;

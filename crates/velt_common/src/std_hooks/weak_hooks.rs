@@ -72,10 +72,10 @@ macro_rules! with_weak_hooks {
             /// A tracked object `(obj)` is sent to another task: out of its set, if it is in one.
             cycle_untrack => lang_hooks_cycles, "cycleUntrack", sig((usize) -> void), lowered,
                 constructs(Cycles), prebuilt;
-            /// The environment `(env, visit, ctx)` of a function value (0: none), visited for the trace
-            /// glue of what holds the value, where the program's table knows the closure.
-            cycle_env_visit => lang_hooks_cycles, "cycleEnvVisit",
-                sig((usize, usize, usize) -> void), lowered, constructs(Cycles), prebuilt;
+            /// The trace glue of the environment `(env)` of a function value (0: none), for that of
+            /// what holds the value; 0 where the program's table doesn't know the closure.
+            cycle_env_trace => lang_hooks_cycles, "cycleEnvTrace", sig((usize) -> usize), lowered,
+                constructs(Cycles), prebuilt;
             /// The collection a safe point found due (cycles_due.velt).
             cycle_collect_due => lang_hooks_cycles, "cycleCollectDue", sig(() -> void), prebuilt;
             // velt/mem `cycles` calls the next ones; the collector itself has no clock.

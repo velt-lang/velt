@@ -32,7 +32,7 @@
 // made during a transfer, or sent away, is in no set until a release or a
 // collection adds it.
 
-import { addressCall3, fnAddress, noInline } from "velt/lang/intrinsics";
+import { fnAddress, noInline } from "velt/lang/intrinsics";
 import { free, ld, st, vat, vlen } from "./weak_mem";
 import { collect, collectCompacted } from "./cycles_collect";
 import { beginHold, endHold, heldOff } from "./cycles_holds";
@@ -67,22 +67,13 @@ export function cycleTableSet(src: usize, n: usize, slots: usize): void {
 }
 
 /**
- * The trace glue of what holds a function value whose environment is `env` (0: none) visits it here:
- * `visit(ctx, env, glue)`, the glue by the environment's drop entry, its first word. One of no closure
- * in the program's table (cycles_table.velt `envTrace`) is left out.
+ * The trace glue of environment `env` (0: none) of a function value, which the trace glue of what
+ * holds the value visits it with: by the environment's drop entry, its first word. 0 for one of no
+ * closure in the program's table (cycles_table.velt `envTrace`), which is left out.
  */
 @noInline
-export function cycleEnvVisit(env: usize, visit: usize, ctx: usize): void {
-  if (env === 0) {
-    return;
-  }
-  const glue = envTrace(ld(env));
-  if (glue !== 0) {
-    // SAFETY: `visit` is the function the collector or the weak core gave the trace glue.
-    unsafe {
-      addressCall3(visit, ctx, env, glue);
-    }
-  }
+export function cycleEnvTrace(env: usize): usize {
+  return env === 0 ? 0 : envTrace(ld(env));
 }
 
 /** A tracked object `obj` is sent to another task: its slot, if it has one, is emptied. */

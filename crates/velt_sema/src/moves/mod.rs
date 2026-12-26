@@ -77,8 +77,6 @@ struct Moves<'a> {
     generators: &'a FxHashMap<DefId, bool>,
     /// Per local: may it live in a shared cell (not a promise, no async closure captures it)?
     boxable: Vec<bool>,
-    /// The locals whose own value some write changes ([`Writes`]).
-    written: Writes,
     /// Per local: an async closure that may run on another thread captures it.
     threaded: Vec<bool>,
     /// The variables reported as assigned by a closure created in this one, with where
@@ -171,12 +169,6 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     let mut nested = vec![];
     let mut out = Outcome::default();
     let cells = kept::rerun_cells(cx, &captures, &keeps, &async_captured, &mut assigned);
-    let mut written: FxHashMap<DefId, Writes> = (unit.iter().map(|&i| DefId(i as u32)))
-        .filter_map(|d| {
-            let none = crate::ownership::creates_no_closure(cx, d);
-            (!none).then(|| (d, assigned.of(cx, d)))
-        })
-        .collect();
     // What each function's check reads of the `Ctx`, gathered here: the checks themselves run
     // on several threads (`crate::par`) and only read the HIR and these tables.
     let held = |c: DefId| cx.try_fn(c).is_some_and(|i| !i.escaping);
@@ -206,7 +198,6 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
                     true => Default::default(),
                     false => crate::ownership::held_closures_by(&f.body.block, held),
                 },
-                written: written.remove(&def).unwrap_or_default(),
                 late: (f.body.locals.iter())
                     .map(|l| cx.late_consts.contains(&l.span))
                     .collect(),
@@ -283,10 +274,6 @@ fn writers(cx: &mut Ctx, escaping: &FxHashSet<DefId>, assigned: &mut Assigned) -
     }
     all
 }
-
-/// The locals of a function whose own value it changes: assigned, or an element of a tuple in them
-/// written. Not one whose object a field is set of, which every holder of the object sees.
-type Writes = FxHashSet<LocalId>;
 
 /// The locals each function assigns ([`assigned_locals`]), as asked for so far.
 #[derive(Default)]
@@ -465,10 +452,6 @@ impl Moves<'_> {
     fn assigned(&mut self, l: LocalId, span: Span, st: &mut Flow) {
         let Some(s) = st else { return };
         let i = l.0 as usize;
-        // Only a field of the object it refers to is set, which the closure refers to as well.
-        if !self.written.contains(&l) {
-            return;
-        }
         let Some(at) = s.captured(i).map(|c| c.at) else {
             return;
         };

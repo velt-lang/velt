@@ -53,7 +53,7 @@ async function waits(n) {
 const l = new Light();
 let sum = 0;
 let last = null;
-const maybe = process.argv.length > 0 ? l : null;
+const maybe = Date.now() > 0 ? l : null;
 const each = (i) => maybe?.set({ intensity: i, color: "red" });
 for (let i = 0; i < 1000; i++) {
   l.set({ intensity: i });
