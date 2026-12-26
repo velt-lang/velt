@@ -60,6 +60,8 @@ macro_rules! with_any_hooks {
             proxy_innermost => lang_proxy_traps, "proxyInnermost", sig((&any) -> any), lowered;
             /// The message of a refused write through a proxy, in a program that freezes objects.
             proxy_set_refused => lang_hooks_proxy_delete, "proxySetRefused", sig((&any, &any) -> string), lowered;
+            /// `any_text_error` where a proxy's trap may have thrown while the value was converted.
+            any_thrown_error => lang_hooks_proxy_delete, "anyThrownError", sig((&any) -> void throws any), lowered;
             /// `proxy_innermost` for the test of a frozen mark before a typed write, `undefined` where the
             /// write runs a `set` trap (velt_sema `frozen_write.rs`).
             proxy_write_innermost => lang_hooks_proxy_delete, "proxyWriteInnermost", sig((&any) -> any), lowered;
@@ -219,8 +221,6 @@ macro_rules! with_any_hooks {
             class_call_error => lang_hooks_class_object, "classCallError", sig((&any) -> void throws TypeError), lowered;
             /// The `TypeError` of a message made when the program runs, held as `any` (`velt_vir` `any_not_fn.rs`).
             any_text_error => lang_hooks_class_object, "anyTextError", sig((&any) -> void throws TypeError), lowered;
-            /// `any_text_error` where the program's own code may have thrown meanwhile.
-            any_thrown_error => lang_hooks_class_object, "anyThrownError", sig((&any) -> void throws any), lowered;
             /// Node's `TypeError` naming a key known at run time, thrown (`velt_vir` `any_not_fn.rs`).
             key_type_error => lang_hooks_class_object, "keyTypeError", sig((&string, &string, &string) -> any throws TypeError), lowered;
             /// Node's `TypeError` of a message known when the program is compiled, thrown (`velt_vir` `any_not_fn.rs`).

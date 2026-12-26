@@ -104,10 +104,12 @@ impl Cx<'_> {
         record::answer("held_throws", (), || self.can_throw().held)
     }
 
-    /// May code of the program that throws run while an `any` is converted: a proxy's trap, or an
-    /// accessor of the object it holds? With one error type for all.
+    /// May a proxy's trap that throws run while an `any` is converted, in a program with one error
+    /// type for all (which then has std's `anyThrownError`)?
     pub(in crate::lower) fn conversions_run_code(&mut self) -> bool {
-        self.hir.types().one_error.is_some() && (self.trap_errors() || self.held_throws())
+        self.hir.types().one_error.is_some()
+            && (self.trap_errors() || self.held_throws())
+            && (self.std_hook_if_loaded(velt_common::std_hook!(any_thrown_error))).is_some()
     }
 
     /// May what writes an object's text (`toString()`, `valueOf()`, ...) throw?
