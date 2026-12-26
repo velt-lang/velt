@@ -57,7 +57,7 @@ pub(crate) use record_conversions::{holds_string_record_once, may_view_record};
 use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
-pub(crate) use hook_stubs::{declared as declared_hook, executor_there, stub as hook_stub};
+pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
 pub(crate) use stubs::{fn_stub, stub_unreached};
 
 /// The hook (its index in `HOOKS`) whose stub is `d` ([`hook_stubs`]).

@@ -14,6 +14,7 @@
 //! calls may keep its arguments. Copy values and strings never flow.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::borrow::Borrow;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -21,7 +22,7 @@ use velt_common::Span;
 
 use super::dispatch::{dispatched, Dispatch};
 use super::facts::{Facts, Remembered, TypeFacts};
-use super::gives::{thrown, Sums};
+use super::gives::{passed_fns, thrown, Sums};
 use super::links::{given, link_of, sources, Link, Links};
 use super::of_unit::Holding;
 use super::regions::{pat_locals, reach};
@@ -173,14 +174,14 @@ impl Summaries {
                         continue;
                     };
                     run += 1;
-                    summarize(&mut learned, &s, f)
+                    summarize(&mut learned, &s, d, f)
                 } else {
                     let Some(Def::Fn(f)) = cx.defs[i].take() else {
                         continue;
                     };
                     run += 1;
                     let facts = &mut learned;
-                    let r = summarize(&mut Remembered { cx, facts }, &s, &f);
+                    let r = summarize(&mut Remembered { cx, facts }, &s, d, &f);
                     cx.defs[i] = Some(Def::Fn(f));
                     r
                 };
@@ -269,32 +270,26 @@ impl Summaries {
     }
 }
 
-/// The named functions argument `a` passes as values: itself (`f`), or held inside it (`[f]`,
-/// `{ cb: f }`, `k ? f : g`). A function a closure there calls is the closure's, not passed.
-pub(super) fn passed_fns(a: &Expr) -> Vec<DefId> {
-    let mut out = vec![];
-    visit::exprs_in(a, &mut |e| {
-        if let E::FnRef(g, _) = &e.kind {
-            out.push(*g);
-        }
-    });
-    out
-}
-
 /// The parameter bit of the parameter at `i` (parameters past 63 share the last bit).
 pub(super) fn bit(i: usize) -> u64 {
     1 << i.min(63)
 }
 
 pub(super) fn bits_of(b: u64) -> impl Iterator<Item = usize> {
-    (0..64).filter(move |i| b & (1 << i) != 0)
+    let mut left = b;
+    std::iter::from_fn(move || {
+        let i = (left != 0).then(|| left.trailing_zeros() as usize)?;
+        left &= left - 1;
+        Some(i)
+    })
 }
 
-/// Summary of body `f` given its callees' current summaries, and the functions whose
+/// Summary of body `f` of `d` given its callees' current summaries, and the functions whose
 /// summaries it read (the callees it calls by name).
 fn summarize<F: Facts + ?Sized>(
     facts: &mut F,
     s: &Summaries,
+    d: DefId,
     f: &FnDef,
 ) -> (Summary, FxHashSet<DefId>) {
     let mut w = Walk {
@@ -303,6 +298,7 @@ fn summarize<F: Facts + ?Sized>(
         bits: FxHashMap::default(),
         alias: FxHashMap::default(),
         links: Links::default(),
+        names_fns: s.dispatch.names_fns(d),
         out: Summary::default(),
         changed: false,
         spawned: FxHashSet::default(),
@@ -339,6 +335,8 @@ struct Walk<'a, 's, F: Facts + ?Sized> {
     alias: FxHashMap<LocalId, u64>,
     /// What the locals may be a part of, or hold (`super::links`).
     links: Links<LocalId>,
+    /// May the body name a function as a value ([`passed_fns`])?
+    names_fns: bool,
     out: Summary,
     changed: bool,
     /// Spans of the calls `spawn` takes.
@@ -434,11 +432,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             for &h in held {
                 self.changed |= self.links.add(l, Link::Holds, h);
             }
-            // What reaches no parameter adds nothing to them.
-            if b == 0 {
-                continue;
-            }
-            for t in self.links.stored(l, part) {
+            for t in self.links.given(l, part, b) {
                 // What a parameter gets is told by the flows.
                 if self.alias.get(&t).is_none_or(|&a| a == 0) {
                     self.add(t, b);
@@ -489,8 +483,8 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         }
     }
 
-    fn call(&mut self, ty: TyId, span: Span, callee: &Callee, args: &[Expr]) {
-        let bits: Vec<u64> = args.iter().map(|a| self.mentions(a)).collect();
+    fn call<A: Borrow<Expr>>(&mut self, ty: TyId, span: Span, callee: &Callee, args: &[A]) {
+        let bits: Vec<u64> = (args.iter()).map(|a| self.mentions(a.borrow())).collect();
         let fn_bits = match callee {
             Callee::Indirect(c) => self.mentions(c),
             _ => 0,
@@ -526,7 +520,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
         );
         if let Callee::Intrinsic(Intrinsic::Spawn) = callee {
             // `spawn` transfers what it is given: the spawned call keeps nothing.
-            self.spawned.extend(args.first().map(|a| a.span));
+            self.spawned.extend(args.first().map(|a| a.borrow().span));
         }
         if skip {
             return;
@@ -547,15 +541,15 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
                 // A call changes what is inside an argument; one whose type holds no shared
                 // value (`u8[]`, `i64[]`, a struct of numbers) keeps nothing of another (as
                 // `super::stores` checks a call's stores).
-                Some(b) if !self.facts.holds_shared(args[b].ty) => {}
+                Some(b) if !self.facts.holds_shared(args[b].borrow().ty) => {}
                 Some(b) => {
                     let own = matches!(callee, Callee::Intrinsic(_));
-                    self.store(&args[b], &args[a], bits[a], (false, own));
+                    self.store(args[b].borrow(), args[a].borrow(), bits[a], (false, own));
                 }
                 None => {
                     self.store_into_fn(fn_bits, bits[a]);
                     if let Callee::Indirect(c) = callee {
-                        let (into, held) = (self.sources(c), self.sources(&args[a]));
+                        let (into, held) = (self.sources(c), self.sources(args[a].borrow()));
                         self.follow(&into, true, &held, bits[a]);
                     }
                 }
@@ -567,8 +561,9 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             self.promise(used);
             // A named function passed as a value, or inside one (`[f]`, `{ cb: f }`), is given
             // what the other arguments reach (`super::promises`).
-            for (i, a) in args.iter().enumerate() {
-                for g in passed_fns(a) {
+            let named = if self.names_fns { args } else { &[] };
+            for (i, a) in named.iter().enumerate() {
+                for g in passed_fns(a.borrow()) {
                     if self.s.get(g).is_some_and(|s| s.promises != 0) {
                         self.callees.insert(g);
                         let others = bits.iter().enumerate().filter(|&(j, _)| j != i);
@@ -596,11 +591,11 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
 /// index or `None` for the function value called. A known callee follows its summary; any other
 /// may store any argument into any argument it modifies, or keep it in the function value; a
 /// dispatched call also does what the methods it may run do (`dispatched_flows`).
-pub(super) fn call_flows(
+pub(super) fn call_flows<A: Borrow<Expr>>(
     s: &Summaries,
     callee: &Callee,
     span: Span,
-    args: &[Expr],
+    args: &[A],
 ) -> Vec<(usize, Option<usize>)> {
     if let Callee::Def(g, _) = callee {
         if let Some(sum) = s.get(*g) {
@@ -637,7 +632,7 @@ pub(super) fn call_flows(
 
 /// The flows of a call whose callee is not known: any argument into any argument it may modify,
 /// and into a function value it calls.
-fn unknown_flows(callee: &Callee, args: &[Expr]) -> Vec<(usize, Option<usize>)> {
+fn unknown_flows<A: Borrow<Expr>>(callee: &Callee, args: &[A]) -> Vec<(usize, Option<usize>)> {
     if let Callee::Intrinsic(i) = callee {
         if let Some(kept) = any_keeps(*i, args.len()) {
             let kept = kept.map(|a| (a, Some(0)));
@@ -647,7 +642,7 @@ fn unknown_flows(callee: &Callee, args: &[Expr]) -> Vec<(usize, Option<usize>)> 
         }
     }
     let mut out = vec![];
-    for (b, d) in args.iter().enumerate() {
+    for (b, d) in args.iter().map(A::borrow).enumerate() {
         // What another call gave (`b.errors.push(x)`) has no mode: of the builtins `push` changes
         // it, and a callee that isn't known may.
         let taken = match callee {
@@ -678,11 +673,11 @@ fn any_keeps(i: Intrinsic, n: usize) -> Option<std::ops::Range<usize>> {
 /// The flows of a dispatched call whose targets are summarized: what the methods it may run
 /// store (an argument into another, as `b.item = o`), and for targets found by name, what an
 /// unknown callee may do. `None` for a call with no targets, or one not summarized.
-fn dispatched_flows(
+fn dispatched_flows<A: Borrow<Expr>>(
     s: &Summaries,
     callee: &Callee,
     span: Span,
-    args: &[Expr],
+    args: &[A],
 ) -> Option<Vec<(usize, Option<usize>)>> {
     let targets = s.dispatch.targets(span);
     if !dispatched(callee) || targets.is_empty() {
@@ -770,11 +765,10 @@ impl<F: Facts + ?Sized> Visit for Walk<'_, '_, F> {
             E::New { args, .. } => {
                 let unit = self.s.dispatch.unit();
                 let held = self.s.held(e.span, args.len());
-                if let (Ok((callee, all)), Some(unit)) = (
-                    self.s.dispatch.as_ctor_call(e.span, args.clone(), &held),
-                    unit,
-                ) {
-                    self.call(unit, e.span, &callee, &all);
+                let made = self.s.dispatch.ctor_object(e.span, args, &held);
+                if let (Some((c, this, made)), Some(unit)) = (made, unit) {
+                    let all: Vec<&Expr> = std::iter::repeat_n(&made, this).chain(args).collect();
+                    self.call(unit, e.span, &Callee::Def(c, vec![]), &all);
                 }
             }
             E::Match { scrutinee, arms } => {

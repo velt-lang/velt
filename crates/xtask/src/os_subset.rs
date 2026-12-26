@@ -198,6 +198,8 @@ pub(crate) const VELTC_TESTS: &[&str] = &[
     "stdout_",
     "test_runner",
     "thread_local_ids",
+    // The warm-up an installer starts in the background leaves std's unit.
+    "units_build_auto",
     "unwinding",
     "workers",
     "zig_clang",

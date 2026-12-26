@@ -291,9 +291,9 @@ fn check_renaming(
             // loads, for the rest of the process.
             let loaded = unsafe { units::disk::load(path, &*arena, &o.std_modules(modules)) };
             let why = match (&loaded, path.exists()) {
-                (Some(_), _) => "std's check read keys the program writes",
-                (None, true) => "std's unit on disk does not load",
-                (None, false) => "std's unit for this check is not on disk",
+                (Some(_), _) => "std's check read keys the program writes".into(),
+                (None, true) => "std's unit on disk does not load".into(),
+                (None, false) => units::disk::missing(found),
             };
             // A unit whose check read the program's direct writes is not this program's.
             let loaded = loaded.filter(|(cx, ..)| !units::disk::direct_writes_differ(cx, &brands));
@@ -315,7 +315,7 @@ fn check_renaming(
                     // is taken back and dropped, with whatever nodes it decoded.
                     drop(unsafe { Box::from_raw(arena) });
                     if opts.std_stubs {
-                        units::refuse_stubs(why);
+                        units::refuse_stubs(&why);
                         return ((None, vec![]), Default::default());
                     }
                     order = Some(o);

@@ -6,9 +6,10 @@
 # (bench/compile/stress.sh, stress.ps1) on Linux and Windows, the `tsc` oracle for `velt check --ts-compat`
 # (tests/tscompat-oracle), the benchmarks' instruction counts against the last accepted ones
 # (bench/nightly.sh), the build-speed yardstick (bench/compile/scale/yardstick.py), the
-# WebAssembly goldens on Windows and macOS, every golden by units (`golden-units`, `VELT_UNITS=2`,
-# #2943, in shards, the goldens of overrides and classes with `VELT_UNITS=1` and those with async
-# code from std's unit on disk, as debug builds take it, with `VELT_UNITS=always`; one issue per
+# WebAssembly goldens on Windows and macOS, every golden built from std's unit on disk
+# (`golden-units-every`, #2943, in shards; on macOS and Windows on Saturdays), and in `golden-units`
+# the goldens of overrides and classes with `VELT_UNITS=1` and every
+# golden twice as an installed velt builds it, on a warm build cache; one issue per
 # golden that fails, `golden-units-report`), what the functions of every third golden asked while
 # they were lowered against the code they got (`asked-goldens`, #5249), every golden checked with and
 # without the table of what std's functions throw (`std-known`, #2501), and the
@@ -517,22 +518,60 @@ jobs:
           VELT_CT_TESTS: "1"
         run: cargo test --workspace --test ct_counts -- --nocapture --test-threads 1
 
-  # Every golden by units (`VELT_UNITS=2`, #2943): std checked as a unit of its own and frozen,
-  # the program checked against it, and the program built from that check (which lowers and
-  # starts all of std, docs/internals/design/build-architecture.md "Units in sema"). Each golden
-  # checks all of std again (12-15G instructions a build, 9-50 times a whole build's), about 2.5
-  # hours of one runner over the suite, so it is nightly, not on pull requests, and split into
-  # shards (`VELT_GOLDEN_SHARD`). Each shard builds the workspace on its own runner first, so a
-  # night costs those eight builds besides the goldens (a shard's goldens took about 27 minutes).
-  # A ninth leg checks std and the program in one context (`VELT_UNITS=1`, std's bodies first),
-  # whose state no other run has: what std's stage builds and the program's stage reads (#3887,
-  # where std's dispatch groups outlived std's stage). It runs the goldens of overrides, async
-  # dispatch and classes, about 150 files (`VELT_GOLDEN`). The goldens listed `units` in
+  # Every golden built from std's unit on disk (`VELT_UNITS=always`, #2943): the program is
+  # checked and lowered against std checked as a unit of its own, output and exit code as the golden
+  # says. One build per OS, then shards that each make the unit themselves
+  # (queue-goldens.yml's `units-shard`), so a night costs one build. On Linux every night, debug
+  # and release; on macOS and Windows on Saturdays, in debug mode, the one users' builds take the
+  # unit in. A program no unit serves is built whole; the run counts them and fails for one without
+  # a known reason (crates/veltc/tests/golden_units). The goldens listed `units` in
   # golden_known_failing.txt (#2943's U6 list), or `units=<mode>` for the leg's mode, only report
   # how they failed; any other failure fails the leg, and so does a listed one that passes, to be
   # taken off the list. The reports go to the job summary (`VELT_GOLDEN_REPORT`).
-  # Two `auto` legs build what users' debug builds do once `velt cache warm` has run: the goldens
-  # with async code, each started from std's unit on disk (`VELT_UNITS=always`), debug and release.
+  golden-units-plan:
+    if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'units')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      os: ${{ steps.os.outputs.os }}
+    steps:
+      - id: os
+        env:
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
+        run: |
+          os='["ubuntu-latest"]'
+          if [ "$SCHEDULED" = true ] && [ "$(date -u +%u)" = 6 ]; then
+            os='["ubuntu-latest","macos-latest","windows-latest"]'
+          fi
+          echo "os=$os" >> "$GITHUB_OUTPUT"
+
+  golden-units-every:
+    needs: golden-units-plan
+    name: golden-units (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.golden-units-plan.outputs.os) }}
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/queue-goldens.yml
+    with:
+      os: ${{ matrix.os }}
+      goldens: false
+      units_shards: '["1/4","2/4","3/4","4/4"]'
+      fast: ${{ matrix.os != 'ubuntu-latest' }}
+      zig: true
+      fail-fast: false
+
+  # Three more legs by units. `one context` checks std and the program in one context
+  # (`VELT_UNITS=1`, std's bodies first), whose state no other run has: what std's stage builds and
+  # the program's stage reads (#3887, where std's dispatch groups outlived std's stage). It runs the
+  # goldens of overrides, async dispatch and classes, about 150 files (`VELT_GOLDEN`).
+  # Two `installed` legs build every golden as a user's debug build is: nothing asked for, so from
+  # std's unit where that pays, and each built twice on a build cache that a whole `velt cache warm`
+  # filled. Every other run starts from an empty cache, where a fault that needs std's compiled
+  # functions in it doesn't show.
   # No golden may differ there, so golden_known_failing.txt's `units` entries don't apply.
   golden-units:
     if: github.event.schedule != '7 5 * * *' && ((inputs.only || 'all') == 'all' || inputs.only == 'units')
@@ -540,13 +579,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8", "one context", "auto 1/2", "auto 2/2"]
+        shard: ["one context", "installed-1/2", "installed-2/2"]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      # Each leg's output goes to units-<shard>.log (the shard `1/8` as `1of8`, `one context` as
-      # `one-context`, `auto 1/2` as `auto-1of2`), kept when the leg fails, for `golden-units-report`. Until the goldens run
-      # it says so: a leg that fails before them (checkout, setup, zig) is still filed.
+      # Each leg's output goes to units-<shard>.log (`one context` as `one-context`,
+      # `installed-1/2` as `installed-1of2`), kept when the leg fails, for `golden-units-report`. Until the goldens run it
+      # says so: a leg that fails before them (checkout, setup, zig) is still filed.
       - name: a log until the goldens run
         env:
           SHARD: ${{ matrix.shard }}
@@ -565,14 +604,6 @@ jobs:
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      - name: every golden of the shard by units
-        if: matrix.shard != 'one context' && !startsWith(matrix.shard, 'auto')
-        env:
-          VELT_UNITS: "2"
-          VELT_GOLDEN_SHARD: ${{ matrix.shard }}
-        run: |
-          set -o pipefail
-          VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee "$UNITS_LOG"
       - name: the goldens of overrides and classes by units in one context
         if: matrix.shard == 'one context'
         env:
@@ -581,20 +612,13 @@ jobs:
         run: |
           set -o pipefail
           VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee "$UNITS_LOG"
-      # The unit is made once, as `velt cache warm` makes it; the harness stops when builds don't
-      # start from it.
-      - name: the goldens with async code of the shard from std's unit on disk
-        if: startsWith(matrix.shard, 'auto')
+      - name: every golden of the shard, twice, as an installed velt builds it
+        if: startsWith(matrix.shard, 'installed')
         env:
-          SHARD: ${{ matrix.shard }}
-          VELT_UNITS_DISK: ${{ runner.temp }}/std-unit
+          VELT_UNITS_SHARD: ${{ matrix.shard }}
         run: |
           set -o pipefail
-          # The build the goldens use: std's unit is of this velt only.
-          cargo test --workspace --test golden --no-run 2>&1 | tee "$UNITS_LOG"
-          echo 'console.log("units");' > "$RUNNER_TEMP/make-unit.velt"
-          VELT_UNITS=2 VELT_UNITS_MAKE=1 VELT_UNITS_SAY=1 target/debug/velt check "$RUNNER_TEMP/make-unit.velt" 2>&1 | tee -a "$UNITS_LOG"
-          VELT_UNITS=always VELT_GOLDEN_SHARD="${SHARD#auto }" VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee -a "$UNITS_LOG"
+          VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo xtask check --full --part units 2>&1 | tee "$UNITS_LOG"
       - name: keep the log
         if: failure()
         uses: actions/upload-artifact@v4
@@ -635,8 +659,10 @@ jobs:
   # that passed). A failed leg whose log names no golden (a build error, a step before the
   # goldens) is filed under the leg's name.
   golden-units-report:
-    needs: golden-units
-    if: ${{ !cancelled() && needs.golden-units.result == 'failure' && github.ref == 'refs/heads/main' }}
+    needs: [golden-units, golden-units-every]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+      && (needs.golden-units.result == 'failure' || needs.golden-units-every.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

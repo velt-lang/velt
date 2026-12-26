@@ -148,6 +148,14 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     std::fs::write(&main, TASKS[0].0).unwrap();
     let debug = ["build", "main.velt", "-o", "main"];
     assert!(loads(&debug, None));
+    // The same build again takes the executable as it is, and says so only when asked.
+    let again = |say: bool| {
+        let mut cmd = velt(&debug, tmp.path(), &disk);
+        cmd.envs(say.then_some(("VELT_UNITS_SAY", "1")));
+        String::from_utf8_lossy(&cmd.output().unwrap().stderr).into_owned()
+    };
+    assert!(again(true).contains("used again"));
+    assert_eq!(again(false), "");
     assert!(!loads(&debug, Some("off")));
 
     // A test's program is a debug build of its own; `velt dev` runs what it compiles in place.

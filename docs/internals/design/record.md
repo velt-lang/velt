@@ -127,6 +127,10 @@ string literal is `recordShapedNew(shape, slots)`, not a map filled one key at a
 - both sit in a `RecordShaped` object, which the record's field 4 (`view`) holds with bit 0
   set. The record has no map until it turns into a plain one.
 
+The props object of a JSX element with an automatic runtime is such a literal where the names of its
+props are known: written on the element, or the fields of a spread object that has them all
+(`crates/velt_sema/src/body/expr/jsx/automatic_props.rs`).
+
 A literal keeps its map when a key is computed, a symbol, an array index (Node lists those
 first), `__proto__` or written twice, when it has a spread, an accessor or a method, and when it
 has no key or more than 8 (`SHAPE_MIN`, `SHAPE_MAX`; `bench/records/shape_scan.velt`). It also keeps its map when it
