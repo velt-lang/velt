@@ -46,6 +46,9 @@ pub(crate) struct Walked {
     pub sites: FxHashMap<(DefId, Vec<TyId>), Vec<Span>>,
     /// The calls [`may_reach`] recorded, of the definitions below [`Calls::upto`].
     calls: Calls,
+    /// The definitions below `upto` that had no code yet when they were walked: std's functions
+    /// are checked once something calls them, which may be generated code.
+    without_code: Vec<DefId>,
     /// In a check by units, std's definitions collected so far: the walk of std's code the
     /// program has (`lazy_std::walks`) grows as generated code is added, below `upto`.
     std_collected: FxHashSet<DefId>,
@@ -205,6 +208,7 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
             crate::inst_sites::collect_from(cx, false, from, full)
         });
         crate::check_work::add_demand_bodies(new.len());
+        collect_checked_since(cx, walked, (from, full), &mut new);
         collect_std_reached(cx, walked, full, &mut new);
         let mut dispatch = Dispatch::default();
         for (_, u) in &mut new {
@@ -229,6 +233,40 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
             calls: std::mem::take(&mut walked.calls),
             ..Walked::default()
         };
+    }
+}
+
+/// Does definition `d` have the code the walks read: a function's body, a constant's initializer?
+fn has_code(cx: &Ctx, d: DefId) -> bool {
+    match &cx.info[d.0 as usize] {
+        crate::defs::DefInfo::Global(g) => g.init.is_some(),
+        _ => cx.defs.get(d.0 as usize).is_some_and(|x| x.is_some()),
+    }
+}
+
+/// Add to `new` the units of the code made since the last collection for definitions that are older
+/// than `from`, where it starts, and note those that have none yet.
+fn collect_checked_since(
+    cx: &mut Ctx,
+    walked: &mut Walked,
+    (from, types): (usize, bool),
+    new: &mut Vec<(DefId, crate::inst_sites::Uses)>,
+) {
+    let (made, mut without): (Vec<DefId>, Vec<DefId>) = std::mem::take(&mut walked.without_code)
+        .into_iter()
+        .partition(|&d| has_code(cx, d));
+    // A finished unit's definitions have theirs, and reading one decodes it.
+    let own = from.max(cx.unit_base as usize) as u32..cx.defs.len() as u32;
+    without.extend(own.map(DefId).filter(|&d| !has_code(cx, d)));
+    walked.without_code = without;
+    if made.is_empty() {
+        return;
+    }
+    let units: FxHashSet<DefId> = made.iter().copied().collect();
+    new.extend(crate::inst_sites::collect_of(cx, types, &units));
+    crate::check_work::add_demand_bodies(made.len());
+    if types {
+        note_method_args(cx, walked, &made);
     }
 }
 

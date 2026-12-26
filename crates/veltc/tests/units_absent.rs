@@ -139,3 +139,52 @@ fn a_class_only_std_or_a_package_makes_objects_of_is_told() {
         );
     }
 }
+
+/// A generator of the program's own, whose code calls `JSON.stringify`: nothing else does.
+const WRITTEN: &str = r#"export declare generated("./written_gen") function written<T>(value: T): string;
+"#;
+const WRITTEN_GEN: &str = r#"import { InstanceRequest, Output } from "velt/generate";
+
+export function written(req: InstanceRequest, out: Output): void {
+  out.line(`return "<" + JSON.stringify(${req.params[0]}) + ">";`);
+}
+"#;
+const SHOWN: &str = r#"import { written } from "./written";
+
+interface Shown {
+  show(): string;
+}
+class Of<T> implements Shown {
+  constructor(private value: T) {}
+  show(): string {
+    return written<T>(this.value);
+  }
+}
+const all: Shown[] = [new Of({ a: 1, b: ["x", null] }), new Of([1.5, 2]), new Of("é")];
+for (const s of all) {
+  console.log(s.show());
+}
+"#;
+
+/// Std code that only generated code calls is reached once that code is there, and is read then for
+/// the generated code it needs itself (velt_sema `generated::demand`): its body is checked then,
+/// or in a check by units is one of std's unit that no walk looked at yet. The program stopped with
+/// an internal error where a method called through an interface needs the generated code.
+#[test]
+fn std_code_only_generated_code_calls_has_its_own() {
+    let dir = test_dir::TestDir::new();
+    for (file, text) in [
+        ("written.velt", WRITTEN),
+        ("written_gen.velt", WRITTEN_GEN),
+        ("main.velt", SHOWN),
+    ] {
+        std::fs::write(dir.path().join(file), text).unwrap();
+    }
+    for units in [false, true] {
+        assert_eq!(
+            velt(dir.path(), units, &["run", "main.velt"]),
+            "<{\"a\":1,\"b\":[\"x\",null]}>\n<[1.5,2]>\n<\"é\">\n",
+            "by units: {units}"
+        );
+    }
+}
