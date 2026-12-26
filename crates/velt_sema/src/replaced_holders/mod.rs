@@ -743,9 +743,18 @@ fn contains_itself(cx: &Ctx, d: DefId) -> bool {
     false
 }
 
+/// The types of what the fields `fields` of `d` hold: of std's errors, not a `cause` or a thrown value
+/// that is no `Error`, in a program that gives them none.
+fn held_types(cx: &Ctx, d: DefId, fields: &[crate::defs::FieldInfo]) -> Vec<TyId> {
+    if crate::names_cause::holds_no_cause(cx, d) {
+        return vec![];
+    }
+    crate::names_errors::field_types(cx, fields)
+}
+
 fn field_types(cx: &Ctx, d: DefId) -> Vec<TyId> {
     match cx.info.get(d.0 as usize) {
-        Some(DefInfo::Adt(a)) => a.fields.iter().map(|f| f.ty).collect(),
+        Some(DefInfo::Adt(a)) => held_types(cx, d, &a.fields),
         Some(DefInfo::Enum(e)) => e.variants.iter().flat_map(|v| v.payload.clone()).collect(),
         _ => vec![],
     }
