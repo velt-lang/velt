@@ -115,8 +115,19 @@ impl Walk<'_, '_> {
             return;
         };
         let value = self.local(p.local, p.ty);
+        self.g.counted.insert(value);
         if let Some(n) = self.dyn_field(d, i) {
             self.g.srcs[n].push((value, None));
+        }
+    }
+
+    /// In std's writes to the object that a record is a view of, which the compiler alone calls: the
+    /// value is one written to the record (`Graph::view_stores`).
+    pub(super) fn view_write(&mut self) {
+        if let Some(p) = self.f.params.get(2) {
+            let value = self.local(p.local, p.ty);
+            self.g.counted.insert(value);
+            self.g.writes_views = true;
         }
     }
 
@@ -520,11 +531,13 @@ fn variable(cx: &crate::ctx::Ctx, e: &Expr) -> Option<LocalId> {
 }
 
 impl Graph {
-    /// The values stored in a member of an `any` that may be the field `name`.
+    /// The values stored in a member of an `any`, or of a view of an object, that may be the field
+    /// `name`.
     pub(in crate::ownership::local_async) fn any_stores_in(&self, name: &str) -> Vec<usize> {
         let named = |s: &&AnyStore| s.key.as_ref().is_none_or(|k| k == name);
         (self.any_stores.iter().filter(named))
             .map(|s| s.value)
+            .chain(self.view_values.iter().copied())
             .collect()
     }
 
@@ -624,6 +637,7 @@ pub(in crate::ownership::local_async) fn untraced_field(
             _ if given => false,
             // A field nothing is stored in.
             Node::DynField(_) => false,
+            _ if g.counted.contains(&m) => super::dynamic::called_unseen(cx, g, m),
             // With no source it may have a value the graph has no node for (a literal).
             _ if g.unknown[m] => super::dynamic::called_unseen(cx, g, m),
             _ => super::dynamic::untraced_seed(cx, g, m),

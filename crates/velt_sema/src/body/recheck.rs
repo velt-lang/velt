@@ -215,10 +215,18 @@ fn uncheck(cx: &mut Ctx, n: &Node) {
             // A result with an object literal of the body's in it, whose type is an interface of that
             // check's own, is no type the next check's literal has.
             let again = cx.ty.has_error(ret) || c.inferred && holds_own_literal(cx, ret);
+            // As one not inferred yet is declared (`collect::sigs`).
+            let unknown = match *cx.ty.kind(ret) {
+                TyKind::Promise(_, e) => cx.ty.intern(TyKind::Promise(cx.ty.error, e)),
+                _ => cx.ty.error,
+            };
             let f = cx.fn_info_mut(*g);
             f.state = BodyState::Unchecked;
             if c.inferred && again {
                 f.ret_source = RetSource::Body;
+                if !f.is_generator {
+                    f.ret = unknown;
+                }
             }
         }
         Of::Global(g, _) => {

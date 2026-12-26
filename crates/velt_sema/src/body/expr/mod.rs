@@ -169,6 +169,7 @@ pub(crate) use env_globals::NODE_GLOBALS;
 pub(crate) use overload_any::OverloadAny;
 pub(crate) use primitive_statics::primitive_this;
 pub(crate) use printable::note_printable;
+pub(crate) use record_literal::FRESH_RECORD;
 mod array_view_cast;
 pub(crate) mod await_value;
 mod checked_key;

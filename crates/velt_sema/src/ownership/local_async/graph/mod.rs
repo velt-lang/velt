@@ -148,6 +148,20 @@ pub(super) struct Graph {
     pub untyped_calls: Vec<UntypedCall>,
     /// The [`Node::DynField`] of each field of a dynamic type the program stores in ([`FieldKey`]).
     pub dyn_fields: FxHashMap<FieldKey, usize>,
+    /// Parameters of std's that most programs have and few give anything: where the graph shows no
+    /// call, nothing is given. That of `Error`'s setter of `cause` (`fields::Walk::cause_set`): a call
+    /// by the table or through an `any` makes its argument cross when the parameter does
+    /// (`call_sites::crossing_params`, `untyped_calls`), and one through a record is counted in
+    /// `record_views`, as are those of the writes to a view (`fields::Walk::view_write`).
+    pub counted: FxHashSet<usize>,
+    /// The program writes to a record that is a view of an object: lowering calls std's code for it.
+    pub writes_views: bool,
+    /// The values written to records, each of which may be a view of an object (`record_views`).
+    pub view_stores: Vec<usize>,
+    /// Those that may be in a field of an object, as the program may view one as a record.
+    pub view_values: Vec<usize>,
+    /// The program calls a function of std that may copy what an object holds into a record.
+    pub fills_records: bool,
     /// The fields of a function type ([`Node::FnField`]).
     pub fn_fields: FnFields,
     /// Nodes that a value of a dynamic type flows into from std's generic code, which has it from
@@ -330,6 +344,9 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         }
         if std && crate::names_cause::is_setter(cx, d) {
             w.cause_set();
+        }
+        if std && super::record_views::is_write(&f.name) {
+            w.view_write();
         }
         w.block(&f.body.block, To::Node(ret, None));
     }

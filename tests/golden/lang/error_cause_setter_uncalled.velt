@@ -1,0 +1,49 @@
+// A program may give an error a cause (`e as Refused` throws one that has it) and never set one: what
+// it makes a dynamic value elsewhere is no error's cause. So a closure that changes what it captured
+// is held as an `any` on its own task while an error's class is sent to another. The same beside a
+// record read from an `any`, which could be a view of an error: only what is written to records counts.
+import { channel } from "velt/sync";
+
+class Refused extends Error {
+  code = "R1";
+}
+
+class Job {
+  failed: Refused | null = null;
+  tries = 2;
+}
+
+function fail(): number {
+  throw new Refused("no");
+}
+
+function put(thing: any, key: string, value: number): void {
+  thing[key] = value;
+}
+
+async function main() {
+  let code = "";
+  try {
+    fail();
+  } catch (e) {
+    code = (e as Refused).code;
+  }
+  const jobs = channel<Job>(1);
+  const other = spawn(async () => (await jobs.receive())?.tries);
+  await jobs.send(new Job());
+  let n = 0;
+  const count: any = async () => {
+    await Promise.resolve();
+    n++;
+  };
+  await count();
+  await count();
+  const bag = { size: 0 };
+  put(bag, "size", 3);
+  const seen = { a: 1 } as any as Record<string, unknown>;
+  seen["a"] = 4;
+  const more: Record<string, unknown> = { ...seen, b: 5 };
+  console.log(code, await other, n, bag.size, seen["a"], more["b"]);
+}
+
+main();
