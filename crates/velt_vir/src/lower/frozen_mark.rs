@@ -81,6 +81,8 @@ impl FnLower<'_, '_> {
         if matches!(self.cx.raw_kind(t), TyKind::Array(_)) {
             let r = self.cx.ph_rep(t);
             self.cx.facts.frozen_arrays.insert(r);
+            // Std's code that asks whether an array is frozen (`Reflect.set`).
+            self.cx.note_std_use("frozenArrays");
         }
         // The value is moved in and handed back owned, so a result nothing takes (the
         // statement `Object.freeze(x);` of an `x` not used again) is dropped with the
@@ -153,7 +155,8 @@ impl FnLower<'_, '_> {
         };
         hook(self, held).emit_to(self, inner.clone());
         let imp = self.cx.hir.any_impl().unwrap_or(0);
-        let defs: Vec<hir::DefId> = (0..self.cx.hir.all_defs().len() as u32)
+        let o = crate::lower::record::never_kept("the types that keep a frozen mark");
+        let defs: Vec<hir::DefId> = (0..self.cx.hir.all_defs(o).len() as u32)
             .map(hir::DefId)
             .filter(|d| self.cx.hir.freezable().contains(d))
             .collect();
@@ -188,8 +191,9 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return self.own_value(v, t);
         }
-        let impls: Vec<TyId> = (self.cx.hir.all_impls().iter())
-            .filter(|m| m.iface == i && !matches!(self.cx.kind(m.ty), TyKind::Dyn(..)))
+        let (hir, all) = (self.cx.hir, self.cx.impls_of(i));
+        let impls: Vec<TyId> = (all.iter().map(|&k| hir.imp(k)))
+            .filter(|m| !matches!(self.cx.kind(m.ty), TyKind::Dyn(..)))
             .filter(|m| !self.cx.is_adapter(m.ty))
             .map(|m| m.ty)
             .collect();
@@ -224,7 +228,8 @@ impl FnLower<'_, '_> {
         // At an instance of a generic body (#5092), a value sema refuses outside generics (an
         // optional, a union, an `any`) is refused here too, unless it can only be primitives
         // (`null`, `undefined` and primitives are frozen).
-        if t != a.ty {
+        // Before a write only one that may hold a marked object is: an `any`'s own write tests it.
+        if t != a.ty && !(write && !self.may_hold_frozen(t)) {
             match self.instance_frozen(t) {
                 Some(true) => {
                     let _ = self.expr(a);
@@ -243,7 +248,7 @@ impl FnLower<'_, '_> {
         }
         // A primitive, at an instance of a generic body (#5092): `true`, as in Node and as sema
         // answers outside generics.
-        if primitive(self.cx.kind(t)) {
+        if primitive(self.cx.kind(t)) && !write {
             let _ = self.expr(a);
             return Operand::Const(crate::vir::Const::Bool(true), Ty::Bool);
         }
@@ -318,6 +323,20 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Is `t` an optional or a union one of whose members keeps a frozen mark?
+    fn may_hold_frozen(&mut self, t: TyId) -> bool {
+        let t = self.sub(t);
+        match self.cx.kind(t) {
+            TyKind::Option(p, _) => {
+                let p = self.sub(p);
+                self.cx.freezable(p) || self.may_hold_frozen(p)
+            }
+            _ if self.cx.is_union(t) => (self.union_members(t).into_iter())
+                .any(|m| self.cx.freezable(m) || self.may_hold_frozen(m)),
+            _ => false,
+        }
+    }
+
     /// `t` as the program writes it: a union's and an optional's members by their own names
     /// (`number | string | null`, where the union's own name says `f64`).
     fn frozen_shown(&mut self, t: TyId, depth: u32) -> String {
@@ -379,9 +398,9 @@ impl FnLower<'_, '_> {
     /// (a freezable counted type, told by its table), else `false`.
     fn iface_is_frozen(&mut self, a: &hir::Expr, i: hir::DefId, t: TyId) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
-        let marked: Vec<(u32, TyId)> = (self.cx.hir.all_impls().iter().enumerate())
-            .filter(|(_, m)| m.iface == i && !matches!(self.cx.kind(m.ty), TyKind::Dyn(..)))
-            .map(|(k, m)| (k as u32, m.ty))
+        let (hir, all) = (self.cx.hir, self.cx.impls_of(i));
+        let marked: Vec<(u32, TyId)> = (all.iter().map(|&k| (k, hir.imp(k).ty)))
+            .filter(|(_, m)| !matches!(self.cx.kind(*m), TyKind::Dyn(..)))
             .collect::<Vec<_>>()
             .into_iter()
             .filter(|&(_, m)| self.cx.freezable(m) && self.cx.counted(m))
@@ -544,22 +563,27 @@ impl FnLower<'_, '_> {
         if self.user_body && self.cx.hir.proxy_field_errors() && self.error_leaves() {
             return call(self);
         }
-        let hir = self.cx.hir;
-        let user_throws = hir.all_defs().iter().any(|d| match d {
-            hir::Def::Fn(f) if !f.name.starts_with("std/") => {
-                f.throws.is_some_and(|t| !self.std_errors_only(t))
-            }
-            _ => false,
-        });
-        let via = match user_throws {
+        let via = match self.user_throws() {
             true => UncaughtVia::Glue,
             false => UncaughtVia::StdErrorGlue,
         };
         self.fault_as(via, call)
     }
 
+    /// Does a function of the program throw anything but one of std's errors?
+    pub(super) fn user_throws(&mut self) -> bool {
+        crate::lower::record::answer("user_throws", (), |o| {
+            self.cx.hir.all_defs(o).iter().any(|d| match d {
+                hir::Def::Fn(f) if !f.name.starts_with("std/") => {
+                    f.throws.is_some_and(|t| !self.std_errors_only(t))
+                }
+                _ => false,
+            })
+        })
+    }
+
     /// Does an error thrown here reach a `catch` of this function, or leave the function?
-    fn error_leaves(&self) -> bool {
+    fn error_leaves(&mut self) -> bool {
         let handler = (self.scopes.iter().enumerate().rev())
             .filter(|(i, _)| !self.left_by_edge(*i))
             .find_map(|(_, s)| match s.kind {
@@ -567,7 +591,7 @@ impl FnLower<'_, '_> {
                 ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(false),
                 _ => None,
             });
-        handler.unwrap_or(self.throws.is_some())
+        handler.unwrap_or_else(|| self.may_leave(None).is_some())
     }
 
     /// Does error type `t` hold only std's classes (`Error`, `TypeError`, …), or nothing?

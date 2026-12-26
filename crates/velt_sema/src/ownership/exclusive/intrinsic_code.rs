@@ -342,6 +342,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::KeptKey
         | I::SpreadClaims
         | I::SpreadExtra
+        | I::WholeSource
         | I::Identity
         | I::ToAny
         | I::AnyReflectInfo

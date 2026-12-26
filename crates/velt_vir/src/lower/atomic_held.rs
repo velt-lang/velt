@@ -214,6 +214,7 @@ impl Cx<'_> {
                 };
                 self.note_reader(super::kept::About::Body(def));
                 if let hir::Def::Fn(f) = self.hir.def(def) {
+                    self.look_for_calls(f.span.file);
                     let mut s = ask(targs);
                     self.scan_block(&f.body.block, &mut s);
                     work.push(s);

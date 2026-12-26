@@ -1,0 +1,66 @@
+// check: no leaks
+// A tag, a field of a literal type, is destructured from a value that a type guard and a test of the
+// tag made one object type, from a value cast to such a type, and through a `Proxy`.
+type Part = { kind: "a"; v: number; on: true };
+type Msg =
+  | Part
+  | { kind: "b"; s: string; inner: { tag: "in"; n: number } }
+  | { kind: "c"; list: { tag: "x"; m?: string }[] };
+
+function isMsg(x: unknown): x is Msg {
+  return typeof x === "object" && x !== null && "kind" in x;
+}
+
+function isPart(x: unknown): x is Part {
+  return typeof x === "object" && x !== null && "on" in x;
+}
+
+function parts(x: unknown): string {
+  if (!isMsg(x)) {
+    return "no";
+  }
+  if (x.kind === "a") {
+    const { kind, on: renamed, ...rest } = x;
+    return kind + renamed + JSON.stringify(rest);
+  }
+  if (x.kind === "b") {
+    const { kind: k = "b", inner: { tag, n }, s } = x;
+    return k + tag + n + s;
+  }
+  let out = "";
+  for (const { tag, m = "none" } of x.list) {
+    out += tag + m;
+  }
+  const { kind } = x;
+  return kind + out;
+}
+
+function one(x: unknown): string {
+  if (!isPart(x)) {
+    return "no";
+  }
+  const { v, kind } = x;
+  let on: boolean;
+  ({ on } = x);
+  return kind + v + on;
+}
+
+const all: unknown[] = [
+  { kind: "a", v: 2, on: true },
+  { kind: "b", s: "q", inner: { tag: "in", n: 3 } },
+  { kind: "c", list: [{ tag: "x", m: "m" }, { tag: "x" }] },
+  5,
+];
+console.log(all.map(parts).join(" "), all.map(one).join(" "));
+const { kind: first } = all[0] as Part;
+const { on } = all[0] as { on: true };
+console.log(first, on);
+const seen: string[] = [];
+const proxy = new Proxy({ kind: "a", v: 2, on: true } as Part, {
+  get(t, k, r) {
+    seen.push(String(k));
+    return Reflect.get(t, k, r);
+  },
+});
+const { kind, v } = proxy;
+console.log(kind, v, seen.join());

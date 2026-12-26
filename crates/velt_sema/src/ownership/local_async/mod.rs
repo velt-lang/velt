@@ -58,6 +58,7 @@ mod as_error;
 mod body_parts;
 mod call_sites;
 mod callbacks;
+mod carries;
 mod change_messages;
 mod changes;
 mod confined;
@@ -189,7 +190,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         let held = dynamic_classes::in_dynamic_values(cx, &g, &below);
         cx.note_dynamic_classes(held);
     }
-    let mut p = Propagation::new(cx, &g);
+    let carries = carries::functions(cx, &g, &below);
+    let mut p = Propagation::new(cx, &g, carries);
     p.error_ty = as_error::class(cx);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
@@ -440,7 +442,8 @@ fn crossing_sync(cx: &mut Ctx, c: DefId, why: Option<Why>) {
 /// at a boundary in the program. What a library runs on other threads has its own check, which
 /// names the call (`callbacks`).
 fn count_through(cx: &mut Ctx, c: DefId, why: Option<Why>) {
-    if why.is_some_and(|w| !w.in_library) {
+    // A finished unit's closure keeps the two apart: the report reads both.
+    if why.is_some_and(|w| !w.in_library) && !cx.is_frozen(c) {
         let info = cx.fn_info_mut(c);
         let through = std::mem::take(&mut info.mutated_through);
         info.mutated_captures.extend(through);
@@ -464,9 +467,7 @@ fn finish(cx: &mut Ctx, c: DefId, local: bool, why: Option<Why>) {
     if local {
         // Already set (std's closures, in a later unit): nothing to write.
         if !shares {
-            if let Some(Def::Fn(f)) = &mut cx.defs[c.0 as usize] {
-                f.shares_captures = true;
-            }
+            cx.raise_shares(c);
         }
         return;
     }
@@ -533,6 +534,9 @@ struct Propagation {
     settlers: FxHashMap<usize, settles::As>,
     /// Those that started to cross along the graph since that looked.
     settlers_grew: Vec<usize>,
+    /// Per node: can a value of its type hold a function ([`carries`])? One that can't takes
+    /// nothing across, wherever it came from.
+    carries: Vec<bool>,
     /// Per node: is it of a package's function? What crosses there crosses in the package.
     packages: Vec<bool>,
     /// What is set now crosses by its type alone.
@@ -540,7 +544,7 @@ struct Propagation {
 }
 
 impl Propagation {
-    fn new(cx: &Ctx, g: &Graph) -> Self {
+    fn new(cx: &Ctx, g: &Graph, carries: Vec<bool>) -> Self {
         // A value of unknown origin that crosses where it is read (`Graph::roots`) and is of a
         // dynamic type holds what was made dynamic.
         let dynamic = (g.roots.iter())
@@ -577,6 +581,7 @@ impl Propagation {
             passed: Default::default(),
             settlers: FxHashMap::default(),
             settlers_grew: vec![],
+            carries,
             packages: (g.nodes.iter())
                 .map(|n| match *n {
                     Node::Local(d, _) | Node::Ret(d) => cx
@@ -596,6 +601,9 @@ impl Propagation {
 
     /// [`Self::set`], or as an error alone (`Why::error`).
     fn put(&mut self, n: usize, f: u8, why: Option<Why>) {
+        if f == CROSSES && !self.carries[n] {
+            return;
+        }
         let why = why.map(|w| Why {
             std: w.std && !self.packages[n],
             ..w

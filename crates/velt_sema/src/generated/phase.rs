@@ -86,7 +86,10 @@ pub(crate) fn run(cx: &mut Ctx) {
     // The instances whose types each module's code names, read once.
     let mut named: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
     let mut builder = model::Builder::new();
-    crate::type_level::instances::reach_spreads(cx);
+    // Only the models read what it finds, before `analyze_after_phase` asks the same.
+    if !demand::none(cx) {
+        crate::type_level::instances::reach_spreads(cx);
+    }
     // The demand and its keys, computed again only once checked code may have added to them:
     // the modules generated for a demand are demanded by it.
     let mut known: Option<(Vec<demand::Instance>, Vec<Key>)> = None;
@@ -99,6 +102,8 @@ pub(crate) fn run(cx: &mut Ctx) {
                 // key order.
                 let reached: Vec<_> = found.iter().map(|(d, a, _)| (*d, a.clone())).collect();
                 crate::key_order::note_parsed(cx, &reached);
+                let written: Vec<TyId> = reached.iter().flat_map(|(_, a)| a.clone()).collect();
+                crate::object_copies::whole_copies::find(cx, &written);
                 // Only a check that keeps itself compares it (`kept`): no copy otherwise.
                 if cx.body_records.is_some() {
                     cx.gen.binding.last_found = Some(

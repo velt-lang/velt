@@ -147,8 +147,8 @@ impl Reads<'_> {
             Terminator::Call {
                 callee, args, dest, ..
             } => {
-                if let Callee::Ptr { target, .. } = callee {
-                    self.read(target);
+                if let Callee::Ptr(through) = callee {
+                    self.read(&through.target);
                 }
                 args.iter().for_each(|o| self.read(o));
                 if let Some(d) = dest {

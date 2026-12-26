@@ -39,6 +39,9 @@ pub(super) struct HeldTypes {
     held: RefCell<FxHashMap<TyId, Rc<Held>>>,
     /// Can a value of the first type hold one of the second, by [`Memo::exact`]?
     can_hold: RefCell<FxHashMap<(TyId, TyId, bool), bool>>,
+    /// Is a value of the type changed in place for all who hold it ([`sharing`])? Each expression of a
+    /// body is asked, and the answer looks through all the type holds.
+    shares: RefCell<FxHashMap<TyId, bool>>,
     /// Each type met in one: one step of `held`.
     parts: RefCell<FxHashMap<TyId, Part>>,
     /// The types of the values one of a type holds that can change (`super::passed::data`, also by
@@ -73,6 +76,16 @@ fn holds_part(cx: &mut Ctx, part: TyId, root: TyId, memo: &Memo) -> bool {
     both.any(|&t| !plain(cx, t) && !open(cx, t))
 }
 
+/// [`sharing`], found once for each type.
+pub(super) fn shares(cx: &mut Ctx, t: TyId, memo: &Memo) -> bool {
+    if let Some(&b) = memo.types.shares.borrow().get(&t) {
+        return b;
+    }
+    let b = sharing(cx, t);
+    memo.types.shares.borrow_mut().insert(t, b);
+    b
+}
+
 /// The types a value of type `t` may be or hold, through fields (also of subclasses), elements,
 /// entries, union members and interface implementations.
 pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &Memo) -> Rc<Held> {
@@ -93,7 +106,7 @@ pub(super) fn held_types(cx: &mut Ctx, t: TyId, memo: &Memo) -> Rc<Held> {
         }
         let known = kept.parts.borrow().get(&x).cloned();
         let part = known.unwrap_or_else(|| {
-            let of = match sharing(cx, x) {
+            let of = match shares(cx, x, memo) {
                 true => vec![],
                 false => kept.parts(cx, x),
             };
@@ -134,7 +147,7 @@ impl HeldTypes {
 /// The types that implement each interface.
 fn implementations(cx: &Ctx) -> FxHashMap<DefId, Vec<TyId>> {
     let mut out: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
-    for i in cx.impls.iter() {
+    for i in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         out.entry(i.iface).or_default().push(i.ty);
     }
     out

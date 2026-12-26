@@ -88,20 +88,29 @@ ownership, throws) run once over every definition with the freeze lifted; with `
 std's unit is finished first and the app's stage runs them over the app with std's definitions
 frozen.
 
-`VELT_UNITS=auto` checks by units where a unit of std kept on disk serves the program, and as a
-whole program otherwise, with the same answer and without a word about it (`VELT_UNITS_SAY=1` says which). The unit is made on the
-user's machine, by `velt cache warm`, which the installers start in the background; no release
+With `VELT_UNITS=auto` a check or build goes by units where a unit of std kept on disk serves the
+program and that pays (below), and as a whole program otherwise, with the same answer and without a
+word about it (`VELT_UNITS_SAY=1` says which). With nothing set every check and build is
+whole-program. `VELT_UNITS=always` is `auto`, also where it costs more, which tests of this way ask
+for; with `VELT_UNITS=off` `velt cache warm` makes no unit either. A program built from the unit does
+the same as one built without it but is not byte for byte the same, so builds of one source may
+differ between machines, or before and after the unit is made: a release build is not to take it with
+nothing asked for. The unit is made on the user's machine, by `velt cache warm`, which the installers start in the background; no release
 carries one. It is in the build cache (`std-unit/`, the newest three), or in `VELT_UNITS_DISK`. A
 check never makes one and never waits for one. Its key has the compiler's executable, the contents
 of every std file, the build's conditions, what the source scans found and the unit's format, so
 an upgrade makes its own; it is written beside its place and renamed there, and a file that fails
 its checksum is none.
 
-`velt check` asks for the unit whatever the program is; `velt build`, `run` and `test` only for a
-program whose own code, outside std, has an `async` function (`units_lowering::load`). It runs on
-the executor, whose part of std costs more to check than reading the unit does; one without is
-built sooner with only the std it reaches checked, however large it is (measured on #5249). The
-program's own load tells which it is, so such a program is loaded a second time. A build by units
+With `VELT_UNITS=auto` `velt check` asks for the unit whatever the program is; `velt build`,
+`run` and `test` only where it pays (`driver/units_pay.rs`, measured on #7066): for a program whose
+own code, outside std, has an `async` function, that loads more of std than the smallest do, and
+whose last check took few rounds. It runs on the executor, whose part of std costs more to check
+than reading the unit does; one without is built sooner with only the std it reaches checked,
+however large it is (#5249). A check that starts over reads the unit again each time, so many rounds
+cost more by the unit; a build leaves a note of them in the build cache (`rounds/`) for the next.
+The program's own load tells the rest, and the two builds load std differently: a build guesses by
+words in the root file's text, and loads a program it guessed wrong a second time. A build by units
 links none of std's prebuilt hook objects, and one whose lowering meets what the unit left out is
 built again whole-program.
 
@@ -150,7 +159,8 @@ builds what it reaches anyway. The other differences from a whole-program build:
 The nightly's `golden-units` runs every end-to-end test this way, and those of overrides and
 classes with std and the program in one context (`VELT_UNITS=1`); the goldens that fail only by
 units are listed `units` in `crates/veltc/tests/golden_known_failing.txt` (#2943's U6 list), or
-`units=<mode>` when they fail in one mode only.
+`units=<mode>` when they fail in one mode only. Two more legs build the tests with async code as
+debug builds with `VELT_UNITS=auto` do once the unit is on disk (`VELT_UNITS=always`); none may differ there.
 
 The definition table (`crates/velt_sema/src/ctx/def_table.rs`) is indexed by `DefId` with a
 frozen prefix: a finished unit's definitions. Every way to write checks the mark. A write below

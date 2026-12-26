@@ -315,6 +315,16 @@ pub(crate) fn verify_changed(p: &Program, changed: &[usize]) -> Result<(), Vec<S
     }
 }
 
+/// The checks of `f`, function `i` of `p`, of whose other functions it reads the declarations.
+pub(crate) fn verify_function(p: &Program, i: usize, f: &Function) -> Result<(), Vec<String>> {
+    let mut errs = vec![];
+    check_function(p, i, f, &mut errs);
+    match errs.is_empty() {
+        true => Ok(()),
+        false => Err(errs),
+    }
+}
+
 /// Below this many functions a program is checked on the calling thread: starting threads
 /// costs more than it saves.
 const PARALLEL_MIN_FUNCTIONS: usize = 256;

@@ -60,6 +60,7 @@ impl FnLower<'_, '_> {
                 lw.call_def(def, targs, pre.collect(), &[])
             });
         }
+        self.refuse_untrapped_slots(&obj, def);
         self.proxy_getter_read(&obj, (name, ret), |lw| {
             let pre = vec![own(lw)];
             lw.call_def(def, targs, pre, &[])
@@ -130,11 +131,7 @@ impl FnLower<'_, '_> {
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
-        let callee = Callee::Ptr {
-            target,
-            params,
-            ret: abi.ret,
-        };
+        let callee = Callee::ptr(target, params, abi.ret);
         self.finish_call(callee, argv, ret, throws)
     }
 

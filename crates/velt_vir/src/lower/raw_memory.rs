@@ -86,11 +86,7 @@ impl FnLower<'_, '_> {
             let v = self.expr(e);
             self.rvalue_temp(Ty::Ptr, Rvalue::Cast(v, Ty::Ptr))
         });
-        let callee = Callee::Ptr {
-            target,
-            params: vec![Ty::Ptr, Ty::Ptr],
-            ret: Ty::U32,
-        };
+        let callee = Callee::ptr(target, vec![Ty::Ptr, Ty::Ptr], Ty::U32);
         let r = self.temp(Ty::U32);
         self.header_call(callee, vec![state, cx], Some(Place::local(r)));
         Operand::Copy(Place::local(r))
@@ -102,11 +98,7 @@ impl FnLower<'_, '_> {
             let v = self.expr(e);
             self.rvalue_temp(Ty::Ptr, Rvalue::Cast(v, Ty::Ptr))
         });
-        let callee = Callee::Ptr {
-            target,
-            params: vec![Ty::Ptr],
-            ret: Ty::Unit,
-        };
+        let callee = Callee::ptr(target, vec![Ty::Ptr], Ty::Unit);
         self.header_call(callee, vec![at], None);
         unit()
     }
@@ -118,11 +110,7 @@ impl FnLower<'_, '_> {
             let v = self.expr(e);
             self.rvalue_temp(Ty::Ptr, Rvalue::Cast(v, Ty::Ptr))
         });
-        let callee = Callee::Ptr {
-            target,
-            params: vec![Ty::Ptr],
-            ret: Ty::Ptr,
-        };
+        let callee = Callee::ptr(target, vec![Ty::Ptr], Ty::Ptr);
         let r = self.temp(Ty::Ptr);
         self.header_call(callee, vec![a], Some(Place::local(r)));
         let t = self.vty(ty);
@@ -144,11 +132,7 @@ impl FnLower<'_, '_> {
                 self.rvalue_temp(t, Rvalue::Cast(v, t))
             })
             .collect();
-        let callee = Callee::Ptr {
-            target,
-            params: args.iter().map(|&(_, t)| t).collect(),
-            ret: Ty::Unit,
-        };
+        let callee = Callee::ptr(target, args.iter().map(|&(_, t)| t).collect(), Ty::Unit);
         self.header_call(callee, ops, None);
         unit()
     }
@@ -178,11 +162,7 @@ impl FnLower<'_, '_> {
             .unwrap_or_else(|_| ice("a heap future's poll takes the future and `cx`"));
         let f = self.fut_operand(f);
         let poll = self.fut_entry(&f, 0);
-        let callee = Callee::Ptr {
-            target: poll,
-            params: vec![Ty::Ptr, Ty::Ptr],
-            ret: Ty::U32,
-        };
+        let callee = Callee::ptr(poll, vec![Ty::Ptr, Ty::Ptr], Ty::U32);
         self.header_call(callee, vec![f, cx], Some(dest));
     }
 
@@ -193,11 +173,7 @@ impl FnLower<'_, '_> {
             .unwrap_or_else(|_| ice("a heap future's drop takes the future"));
         let f = self.fut_operand(f);
         let drop = self.fut_entry(&f, 1);
-        let callee = Callee::Ptr {
-            target: drop,
-            params: vec![Ty::Ptr],
-            ret: Ty::Unit,
-        };
+        let callee = Callee::ptr(drop, vec![Ty::Ptr], Ty::Unit);
         self.header_call(callee, vec![f], None);
     }
 
@@ -220,11 +196,7 @@ impl FnLower<'_, '_> {
             Proj::Deref(Ty::Ptr),
         );
         let drop = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(first)));
-        let callee = Callee::Ptr {
-            target: drop,
-            params: vec![Ty::Ptr],
-            ret: Ty::Unit,
-        };
+        let callee = Callee::ptr(drop, vec![Ty::Ptr], Ty::Unit);
         self.header_call(callee, vec![owner], None);
     }
 

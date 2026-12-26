@@ -69,7 +69,7 @@ impl FnCx<'_, '_> {
             }
         }
         // On an `any` / `unknown`, the conversion where the value is read checks it.
-        if let Some(facts) = self.dynamic_predicate_facts(arg, target) {
+        if let Some(facts) = self.dynamic_predicate_facts(arg, target, span) {
             return facts;
         }
         if let Some(facts) = self.enum_predicate_facts((Some(target), index), args) {
@@ -147,7 +147,7 @@ impl FnCx<'_, '_> {
     /// value of `target` can be (a member `target` or one of its parts is, whose type a literal
     /// part has, or that `target` covers: `predicate_covers`); when `false`, those `target`
     /// neither names exactly nor covers. `None` when a part of `target` is no member.
-    fn predicate_type_facts(
+    pub(super) fn predicate_type_facts(
         &mut self,
         l: LocalId,
         nullable: bool,

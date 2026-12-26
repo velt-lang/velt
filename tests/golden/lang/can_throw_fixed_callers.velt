@@ -1,0 +1,34 @@
+// Callbacks the compiler calls itself, of types whose other functions throw.
+const lk = new RwLock({ n: 1, log: ["a"] });
+const mx = new Mutex(5);
+type Read = (v: { n: number; log: string[] }) => number;
+
+function thrower(v: { n: number; log: string[] }): number {
+  throw new RangeError("read");
+}
+
+function useIt(f: Read): number {
+  return f({ n: 9, log: [] });
+}
+
+const loud: (() => void)[] = [
+  () => {
+    throw new TypeError("loud");
+  },
+];
+try {
+  console.log(useIt(thrower));
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  loud[0]();
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(lk.read((v) => v.n + v.log.length));
+lk.write((v) => {
+  v.n = 4;
+});
+console.log(lk.read((v) => v.n));
+console.log(mx.with((v) => v + 1));

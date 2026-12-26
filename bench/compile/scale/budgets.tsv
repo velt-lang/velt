@@ -1,16 +1,20 @@
 # Budgets of the build-speed yardstick (bench/compile/scale/yardstick.py, #2707).
 # Written by `yardstick.py --write-budgets`; edit only to tighten.
+# To raise a number: change its line alone, and say in the pull request what grew and why
+# it is worth it (over 3% is the owner's to accept).
 # Written from the nightly runner's results (the job's `yardstick` artifact, then
 # `--reuse --write-budgets`): instruction counts differ by 1-2% between machines.
 # budget <mode> <size> <metric> <value>: instructions per source line (instr:<stage>,
-# instr:all), the peak resident set in MB (peak_mb, the median of three runs), or a
-# count of the code (functions, statements, IR lines), at most `tolerance` over.
+# instr:all), the peak resident set in MB (peak_mb, the median of three runs), how often
+# the program was checked (rounds), or a count of the code (functions, statements, IR
+# lines), at most `tolerance` over. The size of the modes ui-... is ui.py's components.
 # superlinear <mode> <metric> <growth per doubling>: a metric that grows faster than (or
 # within 1% of) 2.1x per doubling today, recorded 1% over its growth; it may not get
 # worse, and the line goes once it is fixed.
 tolerance	instr	0.03
 tolerance	peak_mb	0.10
 tolerance	code	0.01
+tolerance	rounds	0
 superlinear	debug	instr:lower	2.12
 budget	check	10000	instr:parse	38354
 budget	check	10000	instr:sema	277435
@@ -18,12 +22,14 @@ budget	check	10000	instr:exit	10189
 budget	check	10000	instr:generator host	6730
 budget	check	10000	instr:all	332708
 budget	check	10000	peak_mb	306
+budget	check	10000	rounds	1
 budget	check	100000	instr:parse	14053
 budget	check	100000	instr:sema	178041
 budget	check	100000	instr:exit	4677
 budget	check	100000	instr:generator host	6627
 budget	check	100000	instr:all	203397
 budget	check	100000	peak_mb	1179
+budget	check	100000	rounds	1
 budget	debug	10000	instr:parse	37413
 budget	debug	10000	instr:sema	281839
 budget	debug	10000	instr:lower	110149
@@ -34,6 +40,7 @@ budget	debug	10000	instr:optimize: rest	12949
 budget	debug	10000	instr:codegen	370304
 budget	debug	10000	instr:all	910436
 budget	debug	10000	peak_mb	317
+budget	debug	10000	rounds	1
 budget	debug	10000	functions	9046
 budget	debug	10000	statements	217322
 budget	debug	10000	functions_final	4464
@@ -50,6 +57,7 @@ budget	debug	100000	instr:codegen	236352
 budget	debug	100000	instr:generator host	6627
 budget	debug	100000	instr:all	584946
 budget	debug	100000	peak_mb	1180
+budget	debug	100000	rounds	1
 budget	debug	100000	functions	64346
 budget	debug	100000	statements	1354132
 budget	debug	100000	functions_final	31324
@@ -65,3 +73,42 @@ budget	release	10000	ir_lines	1110238
 budget	release	100000	ir_lines	5629817
 budget	host	10000	instr:generator host	386040
 budget	host	10000	instr:all	386040
+budget	ui-check	8	instr:parse	229171
+budget	ui-check	8	instr:sema	3549517
+budget	ui-check	8	instr:all	3807391
+budget	ui-check	8	peak_mb	243
+budget	ui-check	8	rounds	6
+budget	ui-check	48	instr:parse	62717
+budget	ui-check	48	instr:sema	1271080
+budget	ui-check	48	instr:all	1341765
+budget	ui-check	48	peak_mb	270
+budget	ui-check	48	rounds	6
+budget	ui-warm	8	instr:parse	65642
+budget	ui-warm	8	instr:sema	2146183
+budget	ui-warm	8	instr:lower	522007
+budget	ui-warm	8	instr:verify	49323
+budget	ui-warm	8	instr:optimize: numrep	96675
+budget	ui-warm	8	instr:optimize: VIR verify	45881
+budget	ui-warm	8	instr:optimize: rest	37298
+budget	ui-warm	8	instr:codegen	424396
+budget	ui-warm	8	instr:all	3403222
+budget	ui-warm	8	peak_mb	219
+budget	ui-warm	8	rounds	6
+budget	ui-edit	8	instr:parse	65677
+budget	ui-edit	8	instr:sema	2146380
+budget	ui-edit	8	instr:lower	522892
+budget	ui-edit	8	instr:verify	49294
+budget	ui-edit	8	instr:optimize: numrep	96507
+budget	ui-edit	8	instr:optimize: VIR verify	45874
+budget	ui-edit	8	instr:optimize: rest	37172
+budget	ui-edit	8	instr:codegen	424575
+budget	ui-edit	8	instr:all	3404215
+budget	ui-edit	8	peak_mb	237
+budget	ui-edit	8	rounds	6
+budget	ui-edit	8	functions	13485
+budget	ui-edit	8	statements	264123
+budget	ui-edit	8	functions_final	4761
+budget	ui-edit	8	statements_final	132104
+budget	ui-edit	8	ir_lines	437367
+budget	ui-rounds	8	peak_mb	239
+budget	ui-rounds	8	rounds	45

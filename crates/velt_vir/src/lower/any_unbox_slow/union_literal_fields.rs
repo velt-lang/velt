@@ -16,16 +16,17 @@ use velt_sema::hir::{Def, LitValue, TyId, TyKind};
 use crate::lower::any::{SLOT_NUMBER, TAG_NUMBER, TAG_OBJECT, TAG_UNDEFINED};
 use crate::lower::glue::VtableKey;
 use crate::lower::operand::proj;
+use crate::lower::record;
 use crate::lower::types::UNION_VIEW_VARIANT;
 use crate::lower::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// The literal fields of a member, by name.
-type Fields = Vec<(String, Lit)>;
+pub(in crate::lower) type Fields = Vec<(String, Lit)>;
 
 /// A literal a member's field has: a string, a boolean or a number.
 #[derive(Clone, PartialEq)]
-enum Lit {
+pub(in crate::lower) enum Lit {
     Str(String),
     Bool(bool),
     Num(f64),
@@ -127,7 +128,11 @@ impl FnLower<'_, '_> {
 
     /// The members of the union `ty` (`n` variants) told apart by literal fields (module docs):
     /// the variant, its type and those fields; `None` where the tests don't tell them apart.
-    fn union_literal_members(&mut self, ty: TyId, n: u32) -> Option<Vec<(u32, TyId, Fields)>> {
+    pub(in crate::lower) fn union_literal_members(
+        &mut self,
+        ty: TyId,
+        n: u32,
+    ) -> Option<Vec<(u32, TyId, Fields)>> {
         let mut members: Vec<(u32, TyId, Fields)> = vec![];
         for v in 0..n {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
@@ -317,8 +322,10 @@ impl FnLower<'_, '_> {
         let tys = self.cx.adt_field_tys(t);
         let mut own: Vec<(String, TyId)> = names.into_iter().zip(tys).collect();
         // A getter's, as the interface the literal was made with has it.
-        for imp in self.cx.hir.all_impls() {
-            if self.cx.kind(imp.ty) != self.cx.kind(t) {
+        let o = crate::lower::record::never_kept("the interfaces of a literal");
+        for imp in self.cx.hir.all_impls(o) {
+            // As the value's type is, or as another definition of its shape (`Cx::impl_shape`).
+            if imp.ty != t && (imp.generics > 0 || self.cx.canon(imp.ty) != t) {
                 continue;
             }
             if let Def::Interface(i) = self.cx.hir.def(imp.iface) {
@@ -332,7 +339,7 @@ impl FnLower<'_, '_> {
 
     /// Does the `any` at `fp` (borrowed) hold the string, boolean or number `l`? A number of any
     /// width compares by value, as `===` compares it (any_eq.rs).
-    fn any_is_lit(&mut self, fp: &Place, l: &Lit) -> Operand {
+    pub(in crate::lower) fn any_is_lit(&mut self, fp: &Place, l: &Lit) -> Operand {
         let data = Operand::Copy(proj(fp, Proj::Field(0)));
         let desc = Operand::Copy(proj(fp, Proj::Field(1)));
         let is = match l {
@@ -399,10 +406,12 @@ impl Cx<'_> {
 
 impl Cx<'_> {
     /// Does a cast add a field `name` to objects made without it (`hir::FieldDef::cell`)?
-    fn cast_adds(&self, name: &str) -> bool {
-        (self.hir.all_defs().iter()).any(|d| match d {
-            Def::Adt(a) => a.fields.iter().any(|f| f.cell && f.name == name),
-            _ => false,
+    pub(in crate::lower) fn cast_adds(&self, name: &str) -> bool {
+        record::answer("cast_adds", name, |o| {
+            (self.hir.all_defs(o).iter()).any(|d| match d {
+                Def::Adt(a) => a.fields.iter().any(|f| f.cell && f.name == name),
+                _ => false,
+            })
         })
     }
 }

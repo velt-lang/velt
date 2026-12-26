@@ -81,7 +81,7 @@ fn qualifies(
                                 read_only.contains(e) || program.externs[e.0 as usize].noreturn
                             }
                             Callee::Func(f) => set.contains(f),
-                            Callee::Ptr { .. } => false,
+                            Callee::Ptr(_) => false,
                         }
                 }
                 _ => true,

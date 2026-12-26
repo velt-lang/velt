@@ -160,7 +160,7 @@ fn small_functions_disappear() {
                         callee: velt_vir::vir::Callee::Extern(_),
                         ..
                     } | Terminator::Call {
-                        callee: velt_vir::vir::Callee::Ptr { .. },
+                        callee: velt_vir::vir::Callee::Ptr(_),
                         ..
                     }
                 )
