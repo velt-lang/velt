@@ -1,0 +1,30 @@
+null none 7 none none none n none none false false
+no! no
+undefined none 7 none none none n none none false false
+no! no
+0 none 7 none none none n none none false false
+no! no
+ none 7 none none none n none none false false
+no! no
+false none 7 none none none n none none false false
+no! no
+NaN none 7 none none none n none none false false
+no! no
+m m 7 m m m y m lit true true
+m! m
+m m 7 m m m y m lit true true
+m! m
+m m 7 m m m y m lit true true
+m! m
+m m 7 m m m y m lit true true
+m! m
+null none none
+undefined none none
+0 none none
+ none none
+false none none
+NaN none none
+x none none
+5 none none
+[object Object] none none
+1 none none

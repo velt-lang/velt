@@ -4,10 +4,11 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::object_builtins::strip_parens;
 use super::truthiness::Test;
 use crate::body::narrow::{nothing_word, Fact};
 use crate::body::{FnCx, Want};
-use crate::hir::{self, ExprKind as H, LitValue, PatKind as P, TyId};
+use crate::hir::{self, ExprKind as H, LitValue, Nothing, PatKind as P, TyId};
 
 impl FnCx<'_, '_> {
     /// `a && b` on a nullable object `a`: `b` (narrowed by `a`), or the nothing `a` is. The type
@@ -55,6 +56,45 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, ty, span)
+    }
+
+    /// Notes the operands of `lhs op rhs` (at `span`) whose falsy value is never used, until
+    /// `falsy_unused` has its length back, which is the result: the left one of a `||`, which goes
+    /// on to the right one then, and both of a `&&` or the right one of a `||` whose own isn't.
+    pub(super) fn note_falsy_unused(
+        &mut self,
+        op: ast::BinaryOp,
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        span: Span,
+    ) -> usize {
+        let before = self.falsy_unused.len();
+        let own = self.falsy_unused.contains(&span);
+        let left = own || op == ast::BinaryOp::Or;
+        for (e, unused) in [(lhs, left), (rhs, own)] {
+            let e = strip_parens(e);
+            if unused && matches!(e.kind, ast::ExprKind::Binary { .. }) {
+                self.falsy_unused.push(e.span);
+            }
+        }
+        before
+    }
+
+    /// The two values of `left && r` whose falsy value is never used (`(left && r) || other`): an
+    /// `any` on the left is only tested there, so it is `undefined` in its place where `r` is of
+    /// another type, and not converted to that.
+    pub(super) fn falsy_any_left(
+        &mut self,
+        left: hir::Expr,
+        r: hir::Expr,
+        span: Span,
+    ) -> (hir::Expr, hir::Expr) {
+        if !self.is_any(left.ty) || self.cx.dynamic(r.ty).is_some() || self.cx.ty.is_bottom(r.ty) {
+            return (left, r);
+        }
+        let ty = self.type_or_nothing(r.ty, Nothing::Undefined);
+        let r = self.beside_nothing(r, ty);
+        (self.nothing_beside(Nothing::Undefined, ty, span), r)
     }
 }
 
