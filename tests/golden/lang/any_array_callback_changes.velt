@@ -1,0 +1,151 @@
+// check: no leaks
+// The array methods of an array held as `any` whose callback changes the array: a method goes up to
+// the length the array had before the first call, passes positions that are gone by then (`find` and
+// `findIndex` ask about them as `undefined`), and `filter` keeps the element it asked about.
+type Run = (a: any, seen: string[]) => any;
+
+function run(name: string, make: () => any, f: Run): void {
+  const a: any = make();
+  const seen: string[] = [];
+  const r = f(a, seen);
+  console.log(name, "|", seen.join(","), "|", String(r), "|", a.length);
+}
+
+const numbers = (): any => [1, 2, 3];
+const strings = (): any => ["one of them", "another one", "the third of them"];
+const more = (a: any): void => {
+  if (a.length < 8) {
+    a.push(a[0]);
+  }
+};
+const fewer = (a: any): void => {
+  if (a.length > 2) {
+    a.pop();
+  }
+};
+
+for (const [kind, make] of [
+  ["numbers", numbers],
+  ["strings", strings],
+] as [string, () => any][]) {
+  console.log(kind);
+  for (const [name, change] of [
+    ["more", more],
+    ["fewer", fewer],
+  ] as [string, (a: any) => void][]) {
+    const note = (a: any, s: string[], x: any): void => {
+      s.push(String(x));
+      change(a);
+    };
+    run(`forEach ${name}`, make, (a, s) => a.forEach((x: any) => note(a, s, x)));
+    run(
+      `map ${name}`,
+      make,
+      (a, s) => a.map((x: any) => {
+        note(a, s, x);
+        return x;
+      }),
+    );
+    run(
+      `filter ${name}`,
+      make,
+      (a, s) => a.filter((x: any) => {
+        note(a, s, x);
+        return true;
+      }),
+    );
+    run(
+      `some ${name}`,
+      make,
+      (a, s) => a.some((x: any) => {
+        note(a, s, x);
+        return false;
+      }),
+    );
+    run(
+      `every ${name}`,
+      make,
+      (a, s) => a.every((x: any) => {
+        note(a, s, x);
+        return true;
+      }),
+    );
+    run(
+      `find ${name}`,
+      make,
+      (a, s) => a.find((x: any) => {
+        note(a, s, x);
+        return false;
+      }),
+    );
+    run(
+      `findIndex ${name}`,
+      make,
+      (a, s) => a.findIndex((x: any) => {
+        note(a, s, x);
+        return x === undefined;
+      }),
+    );
+    run(
+      `reduce ${name}`,
+      make,
+      (a, s) => a.reduce((p: any, x: any) => {
+        note(a, s, x);
+        return p + x;
+      }),
+    );
+    run(
+      `reduceRight ${name}`,
+      make,
+      (a, s) => a.reduceRight((p: any, x: any) => {
+        note(a, s, x);
+        return p + x;
+      }),
+    );
+    run(
+      `flatMap ${name}`,
+      make,
+      (a, s) => a.flatMap((x: any) => {
+        note(a, s, x);
+        return [x, x];
+      }),
+    );
+  }
+}
+
+// `filter` keeps what it asked about, though the callback puts another in its place.
+run(
+  "replaced numbers",
+  numbers,
+  (a, s) => a.filter((x: any, i: any) => {
+    s.push(String(x));
+    a[i] = x * 10;
+    return x !== 2;
+  }),
+);
+run(
+  "replaced strings",
+  strings,
+  (a, s) => a.filter((x: any, i: any) => {
+    s.push(String(x));
+    a[i] = "something else";
+    return x.length > 11;
+  }),
+);
+
+class Item {
+  constructor(public name: string) {}
+  toString(): string {
+    return this.name;
+  }
+}
+
+run(
+  "replaced objects",
+  () => [new Item("first"), new Item("second"), new Item("third")],
+  (a, s) => a.filter((x: any, i: any) => {
+    s.push(x.name);
+    a[i] = new Item("new");
+    return i > 0;
+  }),
+);

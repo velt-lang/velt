@@ -47,6 +47,16 @@ pub(crate) struct Change {
 }
 
 impl Change {
+    /// The functions the running version, whose facts are `facts`, has with other code.
+    pub fn functions(&self, facts: &Facts) -> Vec<String> {
+        (self.funcs.iter())
+            .filter(|(_, k, f, _)| {
+                (facts.funcs.get(k)).is_some_and(|o| o.fingerprint != f.fingerprint)
+            })
+            .map(|(_, k, ..)| k.clone())
+            .collect()
+    }
+
     /// The indices of the functions to compile, for `keys`, those the decision names.
     pub fn indices(&self, facts: &Facts, keys: &[String]) -> Vec<usize> {
         let own: FxHashMap<&str, usize> = (self.funcs.iter())
@@ -123,7 +133,8 @@ impl Kept {
         let mut funcs = vec![];
         for &i in &at {
             let func = &program.funcs[i];
-            let (f, _) = facts::function_facts(program, &canon, i, func);
+            let (f, _) =
+                facts::function_facts(program, &canon, &facts::PinnedStatics::of_some(), i, func);
             let kept =
                 (facts.funcs.get(&func.symbol)).is_some_and(|o| o.fingerprint == f.fingerprint);
             if makes_state(i) && !kept {

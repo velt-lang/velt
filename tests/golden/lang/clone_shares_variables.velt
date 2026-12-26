@@ -1,0 +1,102 @@
+// `clone()` copies an object, not the variables its functions captured: the functions of the copy
+// and of the original use the same ones, also where the object may hold itself.
+
+class Node {
+  next: Node | null = null;
+  constructor(public inc: () => number, public get: () => number) {}
+}
+
+function ring(): Node {
+  let count = 0;
+  const node = new Node(() => ++count, () => count);
+  node.next = node;
+  return node;
+}
+
+const a = ring();
+const b = a.clone();
+console.log(b.inc(), a.inc(), b.get(), a.get(), b.next === b);
+
+class Tree {
+  kids: Tree[] = [];
+  inc: () => void;
+  get: () => number;
+  constructor() {
+    let count = 0;
+    this.inc = () => {
+      count++;
+    };
+    this.get = () => count;
+  }
+}
+
+const tree = new Tree();
+tree.kids.push(new Tree());
+const copy = tree.clone();
+copy.inc();
+tree.inc();
+copy.kids[0]!.inc();
+tree.kids[0]!.inc();
+console.log(tree.get(), copy.get(), tree.kids[0]!.get(), copy.kids[0]!.get());
+
+// An arrow in a class field holds its object: the copy's holds the copy.
+class Adder {
+  n = 1;
+  add: (x: number) => number = (x) => {
+    this.n += x;
+    return this.n;
+  };
+}
+
+const adder = new Adder();
+const other = adder.clone();
+console.log(adder.add(1), other.add(10), adder.n, other.n);
+const adders = [adder, other].clone();
+console.log(adders.map((a) => a.add(100)).join(), adder.n, other.n);
+
+// The same through a subclass, an interface and a map, in a function's own variables.
+interface Goes {
+  go(): number;
+}
+
+class Walker implements Goes {
+  steps = 3;
+  walk: () => number = () => this.go();
+  go(): number {
+    return this.steps++;
+  }
+}
+
+class Runner extends Walker {
+  pace = 2;
+}
+
+function rings(): string {
+  const runner = new Runner();
+  const second = runner.clone();
+  second.walk();
+  const held: Goes = new Runner();
+  const heldCopy = held.clone();
+  heldCopy.go();
+  const sizes = new Map<string, () => number>();
+  sizes.set("a", () => sizes.size);
+  const more = sizes.clone();
+  more.set("b", () => 0);
+  return [runner.go(), second.go(), held.go(), heldCopy.go(), sizes.get("a")!()].join();
+}
+
+console.log(rings());
+
+// Each call of an async closure copies the objects it captured, not their functions' variables.
+async function main(): Promise<void> {
+  const first = ring();
+  const second = ring();
+  const both = async (): Promise<number> => {
+    await Promise.resolve();
+    return first.inc() * 10 + second.inc();
+  };
+  const calls: (() => Promise<number>)[] = [both];
+  console.log(await calls[0]!(), await calls[0]!(), first.get(), second.get());
+}
+
+await main();

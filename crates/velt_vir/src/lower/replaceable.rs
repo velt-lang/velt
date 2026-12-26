@@ -305,7 +305,12 @@ impl<'h> Cx<'h> {
             .map(|f| (root, f.name.as_str()))
     }
 
+    /// The writes to fields of the whole program: of every body, also what no code of it needs.
     pub(super) fn scan_field_writes(&mut self) -> FieldWrites {
+        self.asking(|cx| cx.scan_all_field_writes())
+    }
+
+    fn scan_all_field_writes(&mut self) -> FieldWrites {
         let mut out = FieldWrites::default();
         let hir = self.hir;
         let mut scans = Vec::new();
@@ -473,18 +478,22 @@ impl<'h> Cx<'h> {
         note_taken(e, s);
         self.scan_view(e.ty, s);
         // An object lent to be changed is passed as its address: what it is read from keeps it.
-        let t = self.subst(e.ty, &s.targs);
-        let object = self.is_class(t);
-        match &e.kind {
+        let object = matches!(
+            &e.kind,
             K::Field {
                 mode: hir::UseMode::BorrowMut,
                 ..
-            }
-            | K::UnwrapSome(_, hir::UseMode::BorrowMut)
-            | K::UnwrapVariant {
-                mode: hir::UseMode::BorrowMut,
-                ..
-            } if object => {}
+            } | K::UnwrapSome(_, hir::UseMode::BorrowMut)
+                | K::UnwrapVariant {
+                    mode: hir::UseMode::BorrowMut,
+                    ..
+                }
+        ) && {
+            let t = self.subst(e.ty, &s.targs);
+            self.is_class(t)
+        };
+        match &e.kind {
+            _ if object => {}
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
                 // The value the place held is dropped.
                 if s.drops && !s.unknown {

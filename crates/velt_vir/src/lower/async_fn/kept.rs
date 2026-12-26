@@ -76,7 +76,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// its result (`schedTransfer`, set next) runs here as it finishes, before the spawned task
     /// sees objects this one may still use (#160, #2854, #4163).
     pub(super) fn spawned_value(&mut self, p: &hir::Expr, fut: Operand, t: TyId) -> Operand {
-        if self.dead() || !self.made_here(p) {
+        if self.dead() {
+            return fut;
+        }
+        if !self.made_here(p) {
+            self.start_staying(p, &fut, t);
             return fut;
         }
         let v = match is_race(p) {
@@ -127,7 +131,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Is the promise `p` this task's to drive when it is spawned: anything but a call that
     /// returns it unstarted (start.rs), which the new task runs from its start?
-    fn made_here(&mut self, p: &hir::Expr) -> bool {
+    pub(super) fn made_here(&mut self, p: &hir::Expr) -> bool {
         let hir::ExprKind::Call { callee, args } = &p.kind else {
             return true;
         };
@@ -135,9 +139,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
             hir::Callee::Intrinsic(
                 Intrinsic::PromiseAll | Intrinsic::PromiseRace | Intrinsic::PromiseAny,
             ) => true,
-            hir::Callee::Intrinsic(Intrinsic::PromiseWiden | Intrinsic::PromiseSame) => {
+            hir::Callee::Intrinsic(Intrinsic::PromiseWiden) => {
                 args.last().is_some_and(|p| self.made_here(p))
             }
+            // Another promise for one this task has, which it awaits there: a conversion by a
+            // `then` (same.rs), a cast from `any` (any_promise_cast.rs).
+            hir::Callee::Intrinsic(Intrinsic::PromiseSame | Intrinsic::AnyTo) => true,
             hir::Callee::Def(d, _) => {
                 !(self.cx.is_async_fn(*d) || self.cx.is_async_host(*d) || self.cx.returns_lazy(*d))
             }

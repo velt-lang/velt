@@ -117,7 +117,7 @@ impl FnLower<'_, '_> {
 
     /// Is the moved part `e` (`x.f`, `x!`, a narrowed member of `x`) rooted at a variable that
     /// does not own its value (a binding by reference, or a borrowed parameter)?
-    fn borrowed_root(&self, e: &hir::Expr) -> bool {
+    pub(super) fn borrowed_root(&self, e: &hir::Expr) -> bool {
         super::place::part_root(e).is_some_and(|id| {
             let info = &self.info[id.0 as usize];
             !info.droppable && info.vir.is_some()
@@ -331,6 +331,9 @@ impl FnLower<'_, '_> {
         }
         if let Some(p) = self.static_atomic(d) {
             return Operand::Copy(p);
+        }
+        if self.cx.is_constant_fn(g) {
+            return self.call_constant(d, g);
         }
         let saved = std::mem::take(&mut self.targs);
         let v = self.consume(&g.init);

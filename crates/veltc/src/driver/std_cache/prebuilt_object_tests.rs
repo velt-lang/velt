@@ -516,7 +516,7 @@ fn the_start_up_checks_object_is_compiled_for_the_baseline() {
             .collect()
     };
     let world_of = |module: &str| {
-        let (program, _) = world(module, &std_root, &target, None, ObjectHeap::Checks)
+        let (program, _, _) = world(module, &std_root, &target, None, ObjectHeap::Checks)
             .unwrap_or_else(|e| panic!("{module}: {e}"));
         defined(&program)
     };

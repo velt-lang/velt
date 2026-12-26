@@ -1,0 +1,46 @@
+// An `any` that holds an instance of a subclass of `Date` converts by the subclass's `valueOf()`,
+// `toString()` or `[Symbol.toPrimitive]()`: in arithmetic, comparisons, `==`, `+` and templates
+// (#7157). A `getTime()` of its own is not asked, as in Node.
+class Day extends Date {
+  override valueOf(): number {
+    return 42;
+  }
+}
+
+class Named extends Date {
+  override toString(): string {
+    return "named";
+  }
+}
+
+class Timed extends Date {
+  override getTime(): number {
+    return 7;
+  }
+}
+
+class Both extends Day {
+  override toString(): string {
+    return "both";
+  }
+}
+
+class Prim extends Date {
+  [Symbol.toPrimitive](hint: string): string | number {
+    return hint === "number" ? 5 : `prim ${hint}`;
+  }
+}
+
+const d: any = new Day(0);
+console.log(+d, d - 2, d * 1, d > 41, d < 43, d == 42, Number(d));
+const n: any = new Named(0);
+console.log(`${n}`, n + "!", String(n), +n, n == "named");
+const t: any = new Timed(0);
+console.log(+t, t - 1, t.getTime(), t.valueOf());
+const b: any = new Both(0);
+console.log(+b, b - 1, `${b}`, b + 1, b == "both", b == 42, b < 43, [b].join());
+const p: any = new Prim(0);
+console.log(+p, p * 2, `${p}`, p + "", p == "prim default", p > 4);
+const plain: any = new Date(5);
+console.log(+plain, plain - 1, plain > 4, plain == plain.toString(), typeof (plain + 1));
+console.log(+new Date(NaN) === +new Date(NaN), JSON.stringify(b), b.getTime());
