@@ -1074,7 +1074,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   freezes (an element store, `length =`, and `push`, `pop`, `shift`, `unshift`, `splice`,
   `fill`, `copyWithin`, `sort`, `reverse`) and calls `frozenArrayWrite` / `frozenArrayFail`
   (std/lang/hooks/frozen.velt), which throw the `TypeError` of the first write Node's algorithm
-  makes. No `Program` field: which array types are frozen is a lowering fact.
+  makes. A write through `any` tests the mark in the array's slot, which gives back the message
+  `frozenArrayRefusal` has for it as `ST_REFUSED` (`any_frozen_array.rs`). No `Program` field: which array
+  types are frozen is a lowering fact.
 - `FieldDef::private` (additive): the field is declared `private` (in the type or the base class
   that declares it; interface fields never are). `console.log` / `inspect` leave out private
   fields of zero size (std's `runtime` markers); other `private` fields show, as in Node; `#x`

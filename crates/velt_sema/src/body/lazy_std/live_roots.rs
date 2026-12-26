@@ -64,6 +64,10 @@ pub(super) fn seed(cx: &mut Ctx) {
 pub(super) fn of_live_types(cx: &mut Ctx) {
     super::dynamic::bigint_root(cx);
     super::collections::collections_root(cx);
+    // Std's code that asks whether an array is frozen (`Reflect.set`).
+    if cx.freezes_arrays() {
+        super::note_std_uses(cx, vec!["frozenArrays".to_string()], vec![]);
+    }
     fn_views(cx);
 }
 

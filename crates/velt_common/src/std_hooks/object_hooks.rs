@@ -112,6 +112,9 @@ macro_rules! with_object_hooks {
             frozen_array_write => lang_hooks_frozen, "frozenArrayWrite", sig((&string, f64, f64, f64, f64, f64) -> void throws TypeError);
             /// A write of a frozen array that always fails: Node's `TypeError`.
             frozen_array_fail => lang_hooks_frozen, "frozenArrayFail", sig((&string, f64, f64, f64, f64, f64) -> never throws TypeError);
+            /// The message of that `TypeError`, for a write through `any` (`velt_vir`
+            /// `any_frozen_array.rs`).
+            frozen_array_refusal => lang_hooks_frozen, "frozenArrayRefusal", sig((&string, f64, f64, f64, f64, f64) -> string), lowered, constructs(Refusals);
         }
     };
 }

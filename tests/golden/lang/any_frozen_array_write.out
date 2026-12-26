@@ -1,0 +1,40 @@
+push true Cannot add property 3, object is not extensible
+push none true Cannot assign to read only property 'length' of object '[object Array]'
+pop true Cannot delete property '2' of [object Array]
+shift true Cannot assign to read only property '0' of object '[object Array]'
+unshift true Cannot add property 4, object is not extensible
+splice true Cannot assign to read only property '0' of object '[object Array]'
+splice all true Cannot delete property '2' of [object Array]
+splice in true Cannot add property 3, object is not extensible
+splice same true Cannot assign to read only property 'length' of object '[object Array]'
+sort true Cannot assign to read only property '0' of object '[object Array]'
+sort by true Cannot assign to read only property '0' of object '[object Array]'
+reverse true Cannot assign to read only property '0' of object '[object Array]'
+fill true Cannot assign to read only property '1' of object '[object Array]'
+true
+fill none went on
+true
+fill end went on
+copyWithin true Cannot assign to read only property '0' of object '[object Array]'
+set true Cannot assign to read only property '0' of object '[object Array]'
+set text true Cannot assign to read only property '1' of object '[object Array]'
+set end true Cannot add property 3, object is not extensible
+length true Cannot assign to read only property 'length' of object '[object Array]'
+false
+Reflect.set went on
+false
+Reflect.set field went on
+4,2,3
+map went on
+3,1,2,4
+slice went on
+3,1,2 1
+typed true Cannot add property 3, object is not extensible
+held true Cannot add property 3, object is not extensible
+held short true Cannot assign to read only property 'length' of object '[object Array]'
+true
+one went on
+one push true Cannot add property 1, object is not extensible
+2
+free went on
+[ 1, 2, 3 ] true [ 'a', 'b' ]
