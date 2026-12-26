@@ -81,6 +81,8 @@ impl FnLower<'_, '_> {
         if matches!(self.cx.raw_kind(t), TyKind::Array(_)) {
             let r = self.cx.ph_rep(t);
             self.cx.facts.frozen_arrays.insert(r);
+            // Std's code that asks whether an array is frozen (`Reflect.set`).
+            self.cx.note_std_use("frozenArrays");
         }
         // The value is moved in and handed back owned, so a result nothing takes (the
         // statement `Object.freeze(x);` of an `x` not used again) is dropped with the
