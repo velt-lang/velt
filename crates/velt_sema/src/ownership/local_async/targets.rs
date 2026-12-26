@@ -562,13 +562,26 @@ pub(super) fn program_values(
 }
 
 /// May function `g`, by what it returns, be a value of a function type that returns `ret`? One that
-/// returns nothing (`async () => { … }`) is none that returns an object.
+/// returns nothing (`async () => { … }`) is none that returns an object or a number.
 pub(super) fn returns(cx: &Ctx, g: DefId, ret: TyId) -> bool {
     let settled = |t: TyId| match cx.ty.kind(t) {
         TyKind::Promise(v, _) => *v,
         _ => t,
     };
-    if !matches!(cx.ty.kind(settled(ret)), TyKind::Adt(..)) {
+    let ret = settled(ret);
+    let value = matches!(
+        cx.ty.kind(ret),
+        TyKind::Adt(..)
+            | TyKind::Dyn(..)
+            | TyKind::Array(_)
+            | TyKind::Map(..)
+            | TyKind::Tuple(_)
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Bool
+            | TyKind::Str
+    );
+    if !value || cx.dynamic(ret).is_some() {
         return true;
     }
     let made = match &cx.defs[g.0 as usize] {
