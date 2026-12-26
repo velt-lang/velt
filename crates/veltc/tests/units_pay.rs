@@ -228,51 +228,52 @@ fn a_program_with_syntax_errors_is_loaded_once() {
     assert!(!ok && !said.contains("loaded again"), "{said}");
 }
 
-/// A check that takes more rounds by the unit than whole costs more by it: whole from then on, and
-/// the program's builds, which go their own way, don't ask that note.
+/// What a program that `fetch` brings enough of std for its check begins with.
+const FETCHES: &str = "async function f() {\n  await fetch(\"\");\n}\n";
+
+/// Which of the checks of `texts`, one after another, start from the unit.
+fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
+    let check = |(k, text): (usize, &&str)| {
+        let edited = format!("{text}{FETCHES}console.log({k});\n");
+        std::fs::write(dir.join(main), edited).unwrap();
+        let (_, _, said) = velt(dir, "cache", &["check", main], None);
+        assert!(said.contains("the check took"), "{said}");
+        said.contains(LOADED)
+    };
+    texts.iter().enumerate().map(check).collect()
+}
+
+/// A check goes whole when it takes more than twice the rounds by the unit that it takes whole, and
+/// one of three and more pays one whole check that tells. The program's builds go their own way.
 #[test]
-fn a_check_of_more_than_a_round_is_whole_from_then_on() {
+fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let tmp = with_unit();
     let dir = tmp.path();
-    // One round whole and two by the unit; `fetch` brings enough of std for a check.
-    let text =
-        golden("lang/object_view_of_copy.velt") + "async function f() {\n  await fetch(\"\");\n}\n";
-    std::fs::write(dir.join("two.velt"), text).unwrap();
-    let one = "async function f() {\n  await fetch(\"\");\n}\n";
-    std::fs::write(dir.join("one.velt"), one).unwrap();
-    for (main, ways) in [("two.velt", [true, false, false]), ("one.velt", [true; 3])] {
-        for by_unit in ways {
-            let (ok, _, said) = velt(dir, "cache", &["check", main], None);
-            assert!(ok, "{said}");
-            assert_eq!(said.contains(LOADED), by_unit, "{main}: {said}");
-        }
-    }
-    let (ok, _, said) = velt(dir, "cache", &["build", "two.velt", "-o", "two"], None);
+    // Rounds whole and by the unit: 1 and 2, 2 and 3, 1 and 4.
+    let twice = golden("lang/object_view_of_copy.velt");
+    let told = golden("lang/any_object_field_deleted.velt");
+    let over = golden("lang/any_held_growing_generic.velt");
+    assert_eq!(
+        checks_by_unit(dir, "twice.velt", &[twice.as_str(); 3]),
+        [true; 3]
+    );
+    let ways = checks_by_unit(dir, "told.velt", &[told.as_str(); 4]);
+    assert_eq!(ways, [true, false, true, true]);
+    // An edit brings the rounds and the next takes them away.
+    let ways = checks_by_unit(dir, "over.velt", &["", &over, "", "", "", "", ""]);
+    assert_eq!(ways, [true, true, false, false, false, true, true]);
+    // The checks that left the unit don't take the build from it.
+    let ways = checks_by_unit(dir, "built.velt", &[&twice, &over, &twice]);
+    assert_eq!(ways, [true, true, false]);
+    let (ok, _, said) = velt(dir, "cache", &["build", "built.velt", "-o", "b"], None);
     assert!(ok && said.contains(LOADED), "{said}");
 }
 
-/// A program that an edit takes from one round to two goes whole, and is back by the unit after three
-/// whole checks when another edit takes the second round away. One that keeps it is tried after three
-/// and then after six.
+/// A check that ends in errors counts as any other.
 #[test]
-fn a_check_comes_back_to_the_unit_after_a_pause() {
+fn a_check_with_errors_leaves_its_rounds() {
     let tmp = with_unit();
-    let dir = tmp.path();
-    let one = "async function f() {\n  await fetch(\"\");\n}\n".to_string();
-    let two = golden("lang/object_view_of_copy.velt") + &one;
-    let by_unit = |main: &str, text: &str, check: usize| {
-        let edited = format!("{text}console.log({check});\n");
-        std::fs::write(dir.join(main), edited).unwrap();
-        let (ok, _, said) = velt(dir, "cache", &["check", main], None);
-        assert!(ok, "{said}");
-        said.contains(LOADED)
-    };
-    let back: Vec<bool> = (0..7)
-        .map(|k| by_unit("back.velt", if k == 1 { &two } else { &one }, k))
-        .collect();
-    assert_eq!(back, [true, true, false, false, false, true, true]);
-    let stays: Vec<usize> = (0..12)
-        .filter(|&k| by_unit("stays.velt", &two, k))
-        .collect();
-    assert_eq!(stays, [0, 4, 11]);
+    let wrong = golden("lang/any_held_growing_generic.velt") + "const n: number = \"no\";\n";
+    let ways = checks_by_unit(tmp.path(), "wrong.velt", &[wrong.as_str(); 3]);
+    assert!(ways[0], "{ways:?}");
 }

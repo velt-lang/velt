@@ -88,11 +88,14 @@ fn the_check_of_a_program_with_errors_ends_as_a_whole_one_does() {
     assert!(warm.as_ref().is_some_and(|w| w.0 == Some(0)), "{warm:?}");
     let every = std::env::var("VELT_UNITS_ERRORS").is_ok_and(|v| v == "all");
     let step = if every { 1 } else { ONE_IN };
-    // The one that never ended is always among them.
-    let programs: Vec<PathBuf> = (failing().into_iter().enumerate())
-        .filter(|(i, p)| i % step == 0 || p.file_stem().is_some_and(|n| n == "dynamic_import"))
-        .map(|(_, p)| p)
-        .collect();
+    let mut programs: Vec<PathBuf> = failing().into_iter().step_by(step).collect();
+    // Few of them load enough of std to go by the unit: one that does, with a syntax error, and
+    // which never ended.
+    let large = dir.join("dynamic_import_fetch.velt");
+    let text =
+        "async function f() {\n  await fetch(\"\");\n  await import(\"./x.velt\");\n}\nf();\n";
+    std::fs::write(&large, text).unwrap();
+    programs.push(large);
     assert!(programs.len() > 100, "{} programs", programs.len());
     let (next, by_unit) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let failed = Mutex::new(vec![]);
