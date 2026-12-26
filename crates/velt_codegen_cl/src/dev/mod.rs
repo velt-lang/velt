@@ -27,6 +27,7 @@ mod kept;
 mod part;
 pub(crate) mod positions;
 mod roles;
+mod told;
 mod trampoline;
 mod version;
 
@@ -379,6 +380,7 @@ impl DevSession {
         }
         let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
         self.move_positions(program, Some(changed), &compiled);
+        self.tell(keys.len());
         self.kept = Some(kept);
         Some(Ok(Reload::Swapped {
             functions: keys.len(),
@@ -438,6 +440,7 @@ impl DevSession {
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
                 self.move_positions(program, changed, &compiled);
                 self.running = Some(facts);
+                self.tell(keys.len());
                 Ok(Reload::Swapped {
                     functions: keys.len(),
                 })

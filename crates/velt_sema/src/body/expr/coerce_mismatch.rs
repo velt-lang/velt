@@ -194,6 +194,9 @@ impl FnCx<'_, '_> {
                 "a `number[]` is not a byte array (`u8[]`): `Uint8Array.from(xs)` converts its numbers to bytes as JavaScript does (256 is 0, -1 is 255), or declare the array `u8[]`",
             );
         }
+        if let Some(note) = self.null_element_note(expected, found) {
+            d = d.with_note(note);
+        }
         if let Some(note) = self.narrowing_note(found.ty) {
             d = d.with_note(note);
         }
@@ -396,6 +399,12 @@ impl FnCx<'_, '_> {
         let Some(iface) = self.cx.partial_source(expected, found) else {
             return false;
         };
+        // The check starts over with this interface's `Partial` as an interface.
+        if let TyKind::Dyn(i, _) = *self.cx.ty.kind(iface) {
+            if let Some(i) = self.cx.iface(i).map(|i| i.span) {
+                crate::field_inference::note_partial(self.cx, i, span);
+            }
+        }
         let f = self.cx.display(found);
         let d = self.cx.partial_limit_error(&f, expected, iface, span);
         self.cx.error(d);

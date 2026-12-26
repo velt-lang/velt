@@ -281,6 +281,19 @@ trampoline bytes are unit-tested per architecture. On Windows, each version's un
 aligned to 16 bytes: Windows reads an odd base address's unwind data as a chained entry. JIT
 frames on Windows arm64 have no registered unwind information.
 
+## Telling the program
+
+A program that draws only when something changes goes on showing what its old functions drew.
+`velt/dev`'s `swaps()` counts the swaps, and `onSwap(wake)` adds a C function of the program
+(`CFunction<() => void>`, which can capture nothing and reads no module state) to those called after
+each, in the order they were added; what it returns takes it off again. The count and the function
+to call are words of std/dev/swaps.velt, static atomics, which the session owns
+(`static_atomic_words`): once the functions, the module state and the moved positions of a swap are
+in place, the host writes the count and calls the function, on its own thread (`dev/told.rs`). That
+one is std's: it calls the program's functions from a list that is never changed, only replaced, so
+one added or taken off during the calls counts from the next swap.
+A version that compiled nothing doesn't count. Without `velt dev` they are a load and a store.
+
 ## Runtime cost
 
 Save to first new response is measured by `bench_save_to_first_response` in
@@ -300,14 +313,26 @@ slot. `velt build` and `velt run` never use them.
 
 - Code that is already running keeps running old code: a future in flight (by design), `main`'s
   remaining body, an endless loop inside one async function. The functions they call do swap.
-- Editing an async function that `main` awaits directly restarts (`main changed`): `main`'s
-  state embeds the child's, so `main::$poll` refers to the child's pinned `poll` and is
+- Editing an async function that `main` awaits directly, outside a loop, restarts (`main changed`):
+  `main`'s state embeds the child's, so `main::$poll` refers to the child's pinned `poll` and is
   recompiled with it. Swapping instead would be useless: the running `main` future and the
   child's state inside it stay pinned to their version, and `main` never creates the child again,
   so the edit would reach only other callers. Migrating the in-flight child's state to the new
   layout is not possible in general (the layout comes from liveness analysis). The restart is
-  therefore the behavior that makes the edit take effect; the user documentation says to move
-  work that should swap into functions the long-running one calls.
+  therefore the behavior that makes the edit take effect.
+- In a loop (`while (true) { draw(await frame()); }`) the child is called again. The running code
+  holds the child's state and calls its code directly, both of the version it was compiled with, so
+  lowering for `velt dev` gives an `await` of the program's own async function in a loop a second way
+  (velt_vir `awaits_anew`): each async function notes at its start how many swaps there were
+  (`tls::SWAPS_WORD`, which the host writes once a swap is in place, `dev/told.rs`), and a round that
+  finds another count calls the child through its entry, as a promise value with a state of its own,
+  which is the newest version. Until a swap it costs a load and a comparison a round; after one, the
+  loops that were running then pay an allocation a round. In an inline `Promise.all` in a loop, and
+  where a parameter is passed another way than the state stores it, every round goes through the
+  entry. The fields of a state are numbered in the order of the locals and not by size, so the
+  running code doesn't change when only the size of the child's state does.
+- Where a script declares `main` and starts it itself (`main();`), its statements are what
+  `velt_main` starts, and `main` counts with them: an edit of its body restarts too.
 - Edits to functions that ran only during startup are swapped but do not run again.
 - Out of scope: browser-side hot module replacement for frontends, and production zero-downtime
   deploys.

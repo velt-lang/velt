@@ -23,6 +23,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         freezable,              // "declarations" (with `assigned_objects`)
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
+        closure_changes: _,     // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
         code_writes_values,     // "declarations" (with `code_written`)
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
@@ -201,11 +202,15 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
             process,
             fns,
         } = m;
+        // Without the closures: each is compared as a function, and one more or fewer in an edited
+        // body is that body's.
+        let mut declared = h.names(fns.iter().copied());
+        declared.retain(|name| !name.contains("::{closure#"));
         (
             h.ty(*ty),
             h.names(slots.iter().copied()),
             deferred,
-            (process, h.names(fns.iter().copied())),
+            (process, declared),
         )
     });
     // As a set: two stubs may share a name.

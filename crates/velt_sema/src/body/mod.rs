@@ -54,6 +54,7 @@ pub(crate) mod closure_group;
 mod comma;
 mod const_borrow;
 mod consume;
+mod copied_locals;
 mod ctor;
 mod ctor_first_write;
 pub(crate) use ctor_first_write::first_writes as ctor_first_writes;
@@ -236,6 +237,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// In a static method using `this` or `super` (`collect::static_this`): the class `this`
     /// is, and the class declaring the method (whose base `super` is).
     pub static_this: Option<(DefId, DefId)>,
+    /// Trying whether a class's static member can be an `any` (`expr::class_statics`).
+    pub tries_static: bool,
     /// In a static method of an `extend` block of a primitive type: the type's name and the
     /// type, what `this` is (`expr::primitive_statics`).
     pub this_primitive: Option<(&'static str, TyId)>,
@@ -316,6 +319,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The member of a union of function types each arrow (by span) was typed by, for the
     /// members it was tried against and the types of the locals it names (`expr/closure.rs`).
     pub member_choices: FxHashMap<(Span, Vec<TyId>, Vec<NamedLocal>), TyId>,
+    /// The type arguments each call that may give back a wrapper had when its arguments were checked
+    /// again (`expr/wrapped_args.rs`).
+    pub wrapper_calls: FxHashMap<expr::wrapped_args::WrapperCall, Vec<Option<TyId>>>,
     /// While an arrow (by span) is tried against a `void` member of a union of function types:
     /// whether its expression body gave a promise, which that member would drop (#3644).
     pub dropped_promise: Option<(Span, bool)>,
@@ -414,6 +420,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The source of the spread just read, where its type has no field for the plan to name it by
     /// but its objects may keep other keys (`FnCx::plan_sources`).
     pub fieldless_source: Option<hir::Expr>,
+    /// The literal being checked is such a `...rest`: it leaves fields out on purpose.
+    pub making_rest: bool,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -635,6 +643,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             inside: Default::default(),
             asked_proxy: Default::default(),
             static_this: None,
+            tries_static: false,
             this_primitive: None,
             enclosing_locals: vec![],
             generic_arrow: false,
@@ -684,6 +693,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             method_hide: None,
             task_callback: None,
             member_choices: FxHashMap::default(),
+            wrapper_calls: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
             null_set: vec![],
@@ -725,6 +735,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             literal_view: false,
             rest_taken: vec![],
             fieldless_source: None,
+            making_rest: false,
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,

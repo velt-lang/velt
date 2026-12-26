@@ -115,6 +115,7 @@ table! {
     lang_hooks_array_view => "lang/hooks/array_view",
     lang_hooks_async_iter => "lang/hooks/async_iter",
     lang_hooks_class_object => "lang/hooks/class_object",
+    lang_hooks_class_statics => "lang/hooks/class_statics",
     lang_hooks_cycles => "lang/hooks/cycles",
     lang_hooks_cycles_due => "lang/hooks/cycles_due",
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
@@ -176,6 +177,7 @@ table! {
     lang_hooks_cpu => "lang/hooks/cpu",
     lang_hooks_cpu_found => "lang/hooks/cpu_found",
     lang_hooks_frozen => "lang/hooks/frozen",
+    lang_hooks_any_range => "lang/hooks/any_range",
     lang_hooks_range_array => "lang/hooks/range_array",
     lang_hooks_range_date => "lang/hooks/range_date",
     lang_hooks_range_fixed => "lang/hooks/range_fixed",
@@ -184,6 +186,7 @@ table! {
     lang_hooks_range_text => "lang/hooks/range_text",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
+    lang_hooks_proxy_walk => "lang/hooks/proxy_walk",
     lang_hooks_proxy_literal => "lang/hooks/proxy_literal",
     lang_hooks_proxy_spread => "lang/hooks/proxy_spread",
     lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
@@ -476,7 +479,7 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// spread or an array pattern of one (or of another iterator), or for one a typed function returns, the callback or comparator of an array method run on a
 /// proxy, the accessors of an object literal whose keys are known at run time, the function
 /// `toJSON` an object of the program has as a member, the `[Symbol.iterator]()` of a class that
-/// extends `Set` for a loop over one held as `any`):
+/// extends `Set` for a loop over one held as `any`, the iterator method a proxy's trap gives):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
 pub const ANY_CALL_MODULES: &[&str] = &[
@@ -494,6 +497,7 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/proxy/array_order",
     "std/encoding/json/own_hook",
     "std/lang/hooks/proxy_literal",
+    "std/lang/hooks/proxy_walk",
 ];
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user

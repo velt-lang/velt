@@ -1,0 +1,136 @@
+// A function declared in a block shadows a parameter or a variable that comes into scope around it.
+type Num = () => number;
+const one: Num = () => 1;
+
+// Parameters of an arrow whose body is an expression.
+const plain = (mk: Num) => [1].map(() => {
+  function mk(): number {
+    return 2;
+  }
+  return mk();
+});
+const byDefault = (mk: Num = one) => [1].map(() => {
+  function mk(): number {
+    return 3;
+  }
+  return mk();
+});
+const byPattern = ({ mk }: { mk: Num }, [other]: Num[]) => [1].map(() => {
+  function mk(): number {
+    return 4;
+  }
+  function other(): number {
+    return 40;
+  }
+  return mk() + other();
+});
+const byRest = (...mk: number[]) => [1].map(() => {
+  function mk(): number {
+    return 5;
+  }
+  return mk();
+});
+const nested = (mk: Num) => (n: number) => [n].map((k) => {
+  function mk(): number {
+    return k * 6;
+  }
+  return mk();
+});
+const later = async (mk: Num) => await Promise.all(
+  [1].map(async () => {
+    function mk(): number {
+      return 7;
+    }
+    return mk();
+  }),
+);
+const generic = <T>(mk: T, xs: T[]) => xs.map(() => {
+  function mk(): number {
+    return 8;
+  }
+  return mk();
+});
+console.log(plain(one), byDefault(), byPattern({ mk: one }, [one]), byRest(1, 2));
+console.log(nested(one)(2), await later(one), generic("s", ["a", "b"]));
+
+// The parameter itself, where no function has its name.
+const both = (mk: Num) => [
+  mk(),
+  ...[1].map(() => {
+    function mk(): number {
+      return 9;
+    }
+    return mk();
+  }),
+  mk(),
+];
+console.log(both(one));
+
+// A default value sees the parameters before it.
+function inDefault(
+  mk: number,
+  f: Num = () => {
+    function mk(): number {
+      return 10;
+    }
+    return mk();
+  },
+): string {
+  return mk + "," + f();
+}
+
+const arrowDefault = (
+  mk: number,
+  f: Num = () => {
+    function mk(): number {
+      return 11;
+    }
+    return mk();
+  },
+) =>
+  mk + "," + f();
+console.log(inDefault(1), arrowDefault(1));
+
+// The head of a loop, and a variable of another case.
+for (
+  let mk = 0; [1].some(() => {
+    function mk(): number {
+      return 12;
+    }
+    return mk() === 12;
+  }) &&
+    mk < 2; mk++
+) {
+  console.log("loop", mk);
+}
+
+function cases(n: number): number {
+  switch (n) {
+    case 0:
+      const mk = 13;
+      return mk;
+    default: {
+      function mk(): number {
+        return 14;
+      }
+      return mk();
+    }
+  }
+}
+
+console.log(cases(0), cases(1));
+
+// A function in one function, a variable of its name in another.
+function apart(): number {
+  function mk(): number {
+    return 15;
+  }
+  return mk();
+}
+
+function variable(): number {
+  const mk = 16;
+  return mk;
+}
+
+console.log(apart(), variable());

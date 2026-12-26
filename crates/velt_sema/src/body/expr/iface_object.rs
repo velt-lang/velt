@@ -410,8 +410,10 @@ impl FnCx<'_, '_> {
             }
             if *optional {
                 let index = values.len() as u32;
+                let absent = crate::field_inference::any_partial_converted(self.cx);
                 // `b?: unknown` left out: the dynamic `undefined`, as in any object literal.
                 let nothing = match self.cx.dynamic(*ty) {
+                    _ if absent => self.intrinsic(hir::Intrinsic::FieldAbsent, vec![], *ty, span),
                     Some(_) => self.dynamic_nothing(hir::Nothing::Undefined, *ty, span),
                     None => self.mk(H::Lit(hir::Lit::Null), *ty, span),
                 };
@@ -495,6 +497,7 @@ impl FnCx<'_, '_> {
         if values.iter().any(|v| v.2) {
             self.cx.adt_mut(d).kind = hir::AdtKind::Class;
         }
+        self.absent_apart((iface, d), &slots, methods.len());
         let own: Vec<TyId> = (0..ps.len() as u32).map(|i| self.cx.ty.param(i)).collect();
         let self_ty = self.cx.ty.intern(TyKind::Adt(d, own));
         let niargs: Vec<TyId> = iargs.iter().map(|a| norm(self.cx, *a)).collect();

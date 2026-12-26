@@ -1,6 +1,6 @@
 // velt/net/url (internal): a query's name/value pairs, read from its text and written back.
 
-import { arrayWithCapacity, noInline, strByteLen } from "velt/lang/intrinsics";
+import { noInline } from "velt/lang/intrinsics";
 import { FORM, bytesOf, decodeRun, encodeSet } from "velt/net/url/encode";
 
 const AMPERSAND: u8 = 0x26;

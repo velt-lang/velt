@@ -21,6 +21,9 @@ fn a_program_that_gives_no_error_a_cause() {
         "class E extends Error { constructor(m: string, public code: number) { super(m); } }
          function main() { console.log(use(new E(\"a\", 1))); }",
         "function main() { const o: any = {}; o.other = 1; o[\"more\"] = 2; const xs: any = [1]; xs[0] = 3; console.log(o, xs, use(new Error(\"a\"))); }",
+        // By a key known only at run time: such a write of a `cause` is a `TypeError`.
+        "function put(o: any, k: string) { o[k] = 1; } function main() { const e = new Error(\"a\"); put(e, \"c\"); use(e); }",
+        "function main() { const e = new Error(\"a\"); Reflect.set(e, \"c\" + \"d\", 1); use(e); }",
     ] {
         assert!(!gives(body), "{body}");
     }
@@ -35,11 +38,9 @@ fn a_program_that_may_give_one() {
         "function main() { const e = new Error(\"a\"); e.cause = 1; use(e); }",
         "function main() { const e = new TypeError(\"a\"); e.cause = 1; use(e); }",
         "function main() { const e: any = new Error(\"a\"); e.cause = 1; use(e as Error); }",
-        "function put(o: any, k: string) { o[k] = 1; } function main() { const e = new Error(\"a\"); put(e, \"c\"); use(e); }",
         "function main() { const o: any = JSON.parse(\"{}\"); use(new Error(\"a\", o)); }",
         "function make(o?: ErrorOptions): Error { return new Error(\"a\", o); } function main() { use(make()); }",
         "function main() { const from = { cause: 1 }; use(new Error(\"a\", { ...from })); }",
-        "function main() { const e = new Error(\"a\"); Reflect.set(e, \"c\" + \"d\", 1); use(e); }",
         "function mk(): any { return 1; } class H { e = new Error(\"a\", mk()); } function main() { use(new H().e); }",
         "function mk(): any { return 1; } class H { static e: Error = new Error(\"a\", mk()); } function main() { use(H.e); }",
         "function mk(): any { return 1; } export const ge: Error = new Error(\"a\", mk()); function main() { use(ge); }",
