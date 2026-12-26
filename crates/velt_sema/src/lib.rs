@@ -284,7 +284,8 @@ pub use timings::check_rounds;
 pub use type_walk::Walked;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::at::{
-    units_packages_asked, units_with_packages, Again as UnitPackagesAgain, UnitPackages,
+    units_packages_all, units_packages_asked, units_with_packages, Again as UnitPackagesAgain,
+    UnitPackages,
 };
 pub use units::carried::units_as_differences;
 pub use units::codec::content::{Aside, Contents, Near};

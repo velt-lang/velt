@@ -233,6 +233,11 @@ pub fn units_packages_asked() -> bool {
     packages().is_some()
 }
 
+/// Are they also packages whose files can be edited (`VELT_UNITS_PACKAGES=all`)?
+pub fn units_packages_all() -> bool {
+    packages() == Some(Packages::All)
+}
+
 /// Does this check make a unit that is not on disk (`VELT_UNITS_MAKE`)? No other one waits for a
 /// unit to be made.
 pub(crate) fn making() -> bool {

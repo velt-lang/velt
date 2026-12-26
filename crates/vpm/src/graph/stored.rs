@@ -61,6 +61,19 @@ impl PackageGraph {
             .collect()
     }
 
+    /// The modules of tested packages, by package and path in its `src/`, that a check which may start
+    /// from a unit with them loads whatever the program imports (`crate::with_std`); with `all`
+    /// of packages of such a name from anywhere.
+    pub fn modules_with_std(&self, all: bool) -> Vec<(String, &'static str)> {
+        (self.packages.iter())
+            .filter(|p| all || p.with_std == WithStd::Tested)
+            .flat_map(|p| {
+                let modules = crate::with_std::modules(&p.name).iter();
+                modules.map(|m| (p.name.clone(), *m))
+            })
+            .collect()
+    }
+
     /// Is the git checkout that has `package` in the lock, and each of its files as when the lock's
     /// checksum was made ([`crate::tree_stamp::Fetched::verify`])? One edited in place is checked with
     /// the program, or refused.

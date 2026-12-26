@@ -13,6 +13,10 @@ struct Tested {
     version: &'static str,
     /// The git repository its releases are tagged in.
     repository: &'static str,
+    /// Its modules (paths in `src/`) that a program imports by themselves and that nothing the
+    /// package's `lib` imports leads to. The unit has them whatever a program imports, so that all
+    /// programs with the package start from one.
+    modules: &'static [&'static str],
 }
 
 /// An entry changes only together with the tests both ways: every program that uses the package,
@@ -23,6 +27,7 @@ const TESTED: &[Tested] = &[
         name: "velt/net/http/server",
         version: "0.1.0",
         repository: "https://github.com/velt-lang/velt",
+        modules: &["websocket"],
     },
     // What it is called until it has that name (#6365): `velt new --template api` depends on it from
     // the repository, at the toolchain's release.
@@ -30,8 +35,16 @@ const TESTED: &[Tested] = &[
         name: "http-server",
         version: "0.1.0",
         repository: "https://github.com/velt-lang/velt",
+        modules: &["websocket"],
     },
 ];
+
+/// The modules (paths in `src/`) of the package `name` that std's unit has besides those its `lib`
+/// leads to.
+pub(crate) fn modules(name: &str) -> &'static [&'static str] {
+    let of_name = TESTED.iter().find(|t| t.name == name);
+    of_name.map_or(&[], |t| t.modules)
+}
 
 /// Is a package one of them?
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,6 +109,7 @@ mod tests {
         name: "velt/server",
         version: "0.1.0",
         repository: "https://github.com/velt-lang/velt",
+        modules: &[],
     }];
 
     fn is(name: &str, version: &str, source: &str) -> WithStd {

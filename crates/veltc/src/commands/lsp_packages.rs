@@ -47,6 +47,7 @@ pub(crate) fn load_options<'a>(
 ) -> LoadOptions<'a> {
     LoadOptions {
         preload,
+        package_modules: vec![],
         refuse_out_of_rule: true,
         std_skeletons: false,
         // Hovers, references and the rest read std's function bodies.

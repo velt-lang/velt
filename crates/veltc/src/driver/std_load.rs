@@ -30,6 +30,12 @@ pub(super) fn load_options<'a>(
         // A program can't change std's variants: `velt check --std` compares them.
         skip_std_variants: scope.units || !scope.eager_std,
         extra_roots: &scope.extra_roots,
+        package_modules: match &opts.packages {
+            Some(graph) if scope.units && velt_sema::units_packages_asked() => {
+                graph.modules_with_std(velt_sema::units_packages_all())
+            }
+            _ => vec![],
+        },
         std_ast_cache: crate::build_cache::std_ast_cache(),
         // By units with std's unit on disk the modules a demand could ask for are its stubs
         // (`all_std::add_stubs`), not loaded up front.

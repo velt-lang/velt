@@ -307,6 +307,27 @@ pub fn load_more(
     out
 }
 
+/// [`LoadOptions::package_modules`], after the program's own modules.
+pub(crate) fn package_modules(loader: &mut Loader, queue: &mut VecDeque<usize>) {
+    for (package, module) in &loader.opts.package_modules {
+        let of_package = |m: &SourceModule| m.package.as_ref() == Some(package);
+        let Some(importer) = loader.modules.iter().position(of_package) else {
+            continue;
+        };
+        let (file, Origin::Package { src, .. }) = loader.origins[importer].clone() else {
+            continue;
+        };
+        let at = src.join(module);
+        if !at.with_extension("velt").is_file() && !at.join("index.velt").is_file() {
+            continue;
+        }
+        let from = file.parent().unwrap_or(Path::new(""));
+        let spec = format!("./{}", vpm::relpath::relative(&at, from));
+        loader.import(importer, &spec, Span::DUMMY, false, queue);
+    }
+    loader.resolve_all(queue);
+}
+
 /// [`LoadOptions::preload`]: those std modules, after the program's own (a std root without one
 /// leaves it out, as a demand would find it missing).
 pub(crate) fn preload(loader: &mut Loader, queue: &mut VecDeque<usize>) {

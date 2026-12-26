@@ -18,6 +18,11 @@ pub struct LoadOptions<'a> {
     /// test` give the module, so a clash here is not one there. An unreadable extra root is a
     /// diagnostic located in that file.
     pub extra_roots: &'a [PathBuf],
+    /// Modules of packages, by package name and path in its `src/`, loaded with the package's others
+    /// where the program has any of it, as if one of those imported them: a check that may start
+    /// from a unit with the package, which has these whatever the program imports. One the package
+    /// lacks is left out.
+    pub package_modules: Vec<(String, &'static str)>,
     /// The build cache std's parsed modules are kept in across builds ([`crate::std_ast`]; `None`:
     /// every std file is parsed).
     pub std_ast_cache: Option<StdAstCache<'a>>,

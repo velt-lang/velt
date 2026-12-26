@@ -190,6 +190,7 @@ pub fn load_program(
     }
     let mut queue: VecDeque<usize> = (0..loader.modules.len()).collect();
     loader.resolve_all(&mut queue);
+    more::package_modules(&mut loader, &mut queue);
     // Before the extra roots: a module that is loaded as one of std's ([`SourceModule::extra`]) stays
     // that, and these are the program's.
     more::preload(&mut loader, &mut queue);

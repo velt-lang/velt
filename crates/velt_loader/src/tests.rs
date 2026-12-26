@@ -532,6 +532,43 @@ fn windows_std_specifiers_cannot_leave_the_std_root() {
     }
 }
 
+/// The modules asked for of a package come with it: after the program's own, once, and not where the
+/// program has none of the package, nor one the package lacks.
+#[test]
+fn modules_of_a_package_come_with_it() {
+    let t = Tree::new();
+    t.write("json/src/lib.velt", "export function parse() {}\n");
+    t.write(
+        "json/src/more/index.velt",
+        "import { tok } from \"../lexer\";\n",
+    );
+    t.write("json/src/lexer.velt", "export function tok() {}\n");
+    t.write("yaml/src/more.velt", "");
+    let load = |main: &str| {
+        let root = t.write("app/src/main.velt", main);
+        let of = |name: &str| (name.to_string(), t.path(name));
+        let resolver = MapResolver(BTreeMap::from([of("json"), of("yaml")]));
+        let asked = [("json", "more"), ("json", "none"), ("yaml", "more")];
+        let (l, diags, _) = load(
+            &root,
+            LoadOptions {
+                packages: Some(&resolver),
+                package_modules: asked.map(|(p, m)| (p.to_string(), m)).to_vec(),
+                ..LoadOptions::default()
+            },
+        );
+        assert!(diags.is_empty(), "{:?}", messages(&diags));
+        l
+    };
+    let with = load("import { parse } from \"json\";\n");
+    let all = ["main", "json", "json/more", "json/lexer"];
+    assert_eq!(paths(&with), all);
+    assert_eq!(imports(&with, "json"), []);
+    let both = load("import { parse } from \"json\";\nimport \"json/more\";\n");
+    assert_eq!(paths(&both), all);
+    assert_eq!(paths(&load("const x = 1;\n")), ["main"]);
+}
+
 #[test]
 fn extra_roots_load_once_after_the_root_program() {
     let t = Tree::new();

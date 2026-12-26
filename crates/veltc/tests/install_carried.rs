@@ -49,14 +49,22 @@ impl Installed {
         );
         put("plain/main.velt", "console.log(1);\n");
         let of = Installed { prefix, work, home };
-        let out = of.carried().display().to_string();
-        let package = format!("lib={}", of.work.join("packed").display());
+        of.carry("lib", &of.work.join("packed"));
+        Some(of)
+    }
+
+    /// The toolchain carries the package `name` of the directory `dir`, and no other.
+    fn carry(&self, name: &str, dir: &Path) {
+        for old in Self::files(&self.carried(), "difference") {
+            std::fs::remove_file(old).unwrap();
+        }
+        let out = self.carried().display().to_string();
+        let package = format!("{name}={}", dir.display());
         let args = ["cache", "std-unit", "--out", &out, "--package", &package];
         let off = [("VELT_BUILD_CACHE", "off")];
-        let made = velt_with(&of.prefix, &of.work, &of.home, &args, &off);
+        let made = velt_with(&self.prefix, &self.work, &self.home, &args, &off);
         let said = String::from_utf8_lossy(&made.stderr);
         assert!(made.status.success(), "{said}");
-        Some(of)
     }
 
     fn carried(&self) -> PathBuf {
@@ -209,4 +217,43 @@ fn a_damaged_unit_of_the_toolchain_is_made_again() {
         "{wrong}"
     );
     velt.is_made_again(&wrong);
+}
+
+/// http-server, as a release carries it: a program that takes only its `lib` and one that takes the
+/// module beside it start from the one unit.
+#[test]
+fn every_program_with_http_server_starts_from_one_unit() {
+    let tmp = test_dir::TestDir::new();
+    let Some(velt) = Installed::new(tmp.path()) else {
+        return;
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/http-server");
+    velt.carry("http-server", &dir);
+    // Two million bytes of the download at most; it is about half its size there.
+    let size = std::fs::metadata(velt.difference()).unwrap().len();
+    assert!(size < 4_000_000, "{size}");
+    let at = serde_json::Value::from(
+        vpm::relpath::plain(&dir.canonicalize().unwrap())
+            .display()
+            .to_string()
+            .replace('\\', "/"),
+    );
+    let app = velt.work.join("server");
+    std::fs::create_dir_all(&app).unwrap();
+    let manifest = format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ name: \"server\", version: \"0.1.0\", dependencies: {{ \"http-server\": {{ path: {at} }} }} }};\n");
+    std::fs::write(app.join("package.velt"), manifest).unwrap();
+    let main = |text: &str| std::fs::write(app.join("main.velt"), text).unwrap();
+    main("import { serve } from \"http-server\";\nconsole.log(typeof serve);\n");
+    let first = velt.check("server");
+    assert!(
+        first.contains(TOGETHER) && first.contains(LOADED),
+        "{first}"
+    );
+    main("import { serve } from \"http-server\";\nimport { isWebSocketRequest } from \"http-server/websocket\";\nconsole.log(typeof serve, typeof isWebSocketRequest);\n");
+    let second = velt.check("server");
+    assert!(second.contains(LOADED), "{second}");
+    assert!(
+        !second.contains(LACKS) && !second.contains(TOGETHER),
+        "{second}"
+    );
 }
