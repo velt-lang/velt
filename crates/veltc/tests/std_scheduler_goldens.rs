@@ -42,6 +42,9 @@ const GOLDENS: &[&str] = &[
     // `main` reporting in its own poll, as it drops a finished task's handle.
     "lang/spawn_handle_dropped_rejects",
     "lang/spawn_handle_dropped_after_reject",
+    // A rejection reported after a decision was withdrawn with marks left (sched_turn_work.velt
+    // `STALE`): with the counters on a run takes another path, which left them, and it ended with 0.
+    "std/promise_handed_rejection_file_read",
 ];
 
 /// `file` built (from its folder, so a golden finds its packages) into
@@ -113,7 +116,11 @@ fn goldens_that_failed_only_under_the_executor_in_velt_pass_under_it() {
             .map(|c| c.trim().parse::<i32>().unwrap())
             .unwrap_or(0);
         let want_err = std::fs::read_to_string(file.with_extension("stderr")).unwrap_or_default();
-        for threads in ["1", "4"] {
+        // A golden whose order holds on one worker only runs on one.
+        let one_worker =
+            (src.lines().take(10)).any(|l| l.trim() == "// check: only with VELT_THREADS=1");
+        let workers: &[&str] = if one_worker { &["1"] } else { &["1", "4"] };
+        for &threads in workers {
             let (code, out, err) = run(&exe, file.parent().unwrap(), threads);
             let missing: Vec<&str> = want_err
                 .lines()
