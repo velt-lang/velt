@@ -1,0 +1,7 @@
+yes false a number false true a true key string a both
+no true none number true false none true undefined ? not both
+no true none undefined true false none false undefined ? not both
+no true none undefined true false none false undefined ? not both
+no true none undefined true false none false undefined ? not both
+held string 1 none undefined 0 f string 1
+number string

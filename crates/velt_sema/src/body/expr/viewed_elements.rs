@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::{LitValue, Nothing, TyId, TyKind};
+use crate::hir::{self, LitValue, Nothing, TyId, TyKind};
 
 /// What a view compares inside: the element types of an array or a tuple, the types of an
 /// object's members or of a record's values, each with the type it is read as.
@@ -152,6 +152,58 @@ impl FnCx<'_, '_> {
             && (members.iter())
                 .any(|&m| self.implicit_index_signature(m) && !self.cx.is_callable_object(m))
             && !(members.iter()).any(|&m| m == x || self.cx.erased_alike(x, m))
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// What to write where the array or tuple `found` doesn't convert to the read-only array
+    /// `expected` only because an element may be `null` where `undefined` alone is expected, or
+    /// the other way: `None` for any other mismatch.
+    pub(super) fn null_element_note(
+        &mut self,
+        expected: TyId,
+        found: &hir::Expr,
+    ) -> Option<String> {
+        let core = self.cx.ty.core(expected).unwrap_or(expected);
+        let &TyKind::Array(u) = self.cx.ty.kind(core) else {
+            return None;
+        };
+        let have = match self.cx.ty.kind(found.ty).clone() {
+            TyKind::Array(t) => vec![t],
+            TyKind::Tuple(xs) => xs,
+            _ => return None,
+        };
+        let want = self.cx.ty.nothing_of(u).filter(|&n| n != Nothing::Both)?;
+        let mut other = false;
+        for x in have {
+            if self.cx.nothing_fits(x, u) {
+                if !self.element_viewed(x, u) {
+                    return None;
+                }
+                continue;
+            }
+            other = true;
+            let x = self.cx.ty.core(x).unwrap_or(x);
+            if !self.element_viewed(x, u) {
+                return None;
+            }
+        }
+        if !other {
+            return None;
+        }
+        let want = want.word();
+        let lacks = match want {
+            "null" => "undefined",
+            _ => "null",
+        };
+        let copy = match (self.place_text(found), self.cx.ty.kind(found.ty)) {
+            (Some(name), TyKind::Array(_)) => format!("{name}.map((x) => x ?? {want})"),
+            (Some(name), _) => format!("[...{name}].map((x) => x ?? {want})"),
+            (None, _) => format!("[...(…)].map((x) => x ?? {want})"),
+        };
+        Some(format!(
+            "an element may be `{lacks}`, where only `{want}` is expected: add `| {lacks}` to the element type, or copy it with `{copy}`"
+        ))
     }
 }
 

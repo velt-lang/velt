@@ -7,8 +7,8 @@ literal race, dropped in its step
   freed l.a
   caught true
 any, second wins, dropped in its step
-  freed y.a
   freed y.b
+  freed y.a
   caught true
 any, all reject, dropped in its step
   freed z.a

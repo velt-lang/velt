@@ -35,13 +35,10 @@ export function arrayMethodApply(name: string, self: any, args: any[]): any {
   }
   if (Array.isArray(self)) {
     // The array's own method is the same generic algorithm run on the array itself: through a
-    // proxy without traps, whose reads and writes reach the array. A method returning its
-    // receiver (`reverse`, `sort`) returns the array.
+    // proxy without traps, whose reads and writes reach the array, the receiver: what a callback
+    // gets as its third argument, and what `reverse` and `sort` return.
     noteStdUse("proxy");
-    const p = new Proxy(self, {});
-    const r: any = p;
-    const out = proxyArrayInvoke(p, name, args, r);
-    return out === r ? self : out;
+    return proxyArrayInvoke(new Proxy(self, {}), name, args, self);
   }
   panic(
     `TypeError: \`Array.prototype.${name}\` called on a value that is not an array is not supported yet (#823)`,

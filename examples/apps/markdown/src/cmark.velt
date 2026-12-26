@@ -1,6 +1,6 @@
 // The crate's C functions (native/cmark/src/lib.rs), checked against the header velt writes from
 // it, and its option bits, whose values come from that header.
-import { Completion, CString, Out, Ptr, StrBytes } from "velt/ffi";
+import { CString, Out, Ptr, StrBytes } from "velt/ffi";
 
 export declare c("cmark") function cmark_to_html(
   text: StrBytes,
@@ -9,10 +9,24 @@ export declare c("cmark") function cmark_to_html(
   outLen: Out<usize>,
 ): Ptr<u8>;
 export declare c("cmark") function cmark_free(html: Ptr<u8>, len: usize): void;
-export declare c("cmark") async function cmark_to_html_async(
+
+/**
+ * A cell `cmark_render` writes its HTML into (`data` null until then), made by `cmark_html_new`
+ * and freed, HTML and all, by `cmark_html_free`.
+ */
+export declare c struct CmarkHtml {
+  data: Ptr<u8> | null;
+  len: usize;
+}
+
+export declare c("cmark") function cmark_html_new(): Ptr<CmarkHtml>;
+export declare c("cmark") function cmark_html_free(cell: Ptr<CmarkHtml>): void;
+
+/** Runs on a thread of the `cmark` pool: the crate's function blocks while it renders. */
+export declare c("cmark") async function cmark_render(
   text: CString,
   options: u32,
-  done: Completion<string>,
+  out: Ptr<CmarkHtml>,
 ): void;
 
 export declare c const CMARK_TABLES: u32;

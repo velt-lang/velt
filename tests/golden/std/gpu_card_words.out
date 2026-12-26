@@ -1,0 +1,75 @@
+[
+  17.730709075927734,
+  23.96088218688965,
+  12.034523010253906,
+  21.207107543945312
+]
+[ 0, 2, 2, -0, -2, -2, 2, 3, 1000000000, -7 ]
+2147483648 1e6a2c48 65535
+0000ff40 81c17f20
+ffff4000 8001c001
+[
+  'c0003c00',
+  '00000001',
+  '7c007bff',
+  '3c023c00',
+  '03ff0400',
+  '80003554',
+  '7e00fc00'
+]
+[
+  Vec2f { x: 1, y: -2 },
+  Vec2f { x: 5.960464477539063e-8, y: 0 },
+  Vec2f { x: 65504, y: Infinity },
+  Vec2f { x: 1, y: 1.001953125 },
+  Vec2f { x: 0.00006103515625, y: 0.00006097555160522461 },
+  Vec2f { x: 0.3330078125, y: -0 },
+  Vec2f { x: -Infinity, y: NaN }
+]
+Vec4f { x: 0.003921568859368563, y: 0, z: 0.501960813999176, w: 1 } Vec4f { x: -0.007874015718698502, y: -1, z: -1, w: 1 }
+Vec2f { x: 0.000015259021893143654, y: 1 } Vec2f { x: 1, y: -1 }
+0
+433f889e Vec4f {
+  x: 4.255058765411377,
+  y: 2.7460975646972656,
+  z: -1.4980392456054688,
+  w: 3.0058977603912354
+}
+[ -70, 938, 1956, 2902, -80, 928 ]
+fn numbers_wfzvrc(x: f32, a: f32, i: u32) {
+  var sum: f32 = step(a, x) + step(0.5f, x) * exp2(x) + inverseSqrt(abs(x) + 1.0f);
+  sum += round(x) + round(x * a);
+  sum += step(1.0f, 2.0f) + exp2(3.0f) + inverseSqrt(4.0f) + round(2.5f) + round(3.5f);
+  numbers_wfzvrc_out[i] = sum;
+}
+
+{"target":"wgsl","name":"numbers","symbol":"numbers_wfzvrc","params":[{"name":"out","symbol":"numbers_wfzvrc_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"x","symbol":"x","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"a","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"numbers","symbol":"numbers_wfzvrc","text":"fn numbers_wfzvrc(x: f32, a: f32, i: u32) {\n  var sum: f32 = step(a, x) + step(0.5f, x) * exp2(x) + inverseSqrt(abs(x) + 1.0f);\n  sum += round(x) + round(x * a);\n  sum += step(1.0f, 2.0f) + exp2(3.0f) + inverseSqrt(4.0f) + round(2.5f) + round(3.5f);\n  numbers_wfzvrc_out[i] = sum;\n}\n","file":"gpu_card_words.velt","lines":[29,31,32,34,35,29]}]}
+{"block":"numbers","variable":"gpu_block","size":8,"members":"  x: f32,\n  a: f32,\n","fields":["gpu_block.x","gpu_block.a"]}
+fn packed_v2h6cj(v: vec4<f32>, i: u32) {
+  let a: u32 = pack4x8unorm(v) ^ pack4x8snorm(v);
+  let b: u32 = pack2x16unorm(v.xy) ^ pack2x16snorm(v.zw) ^ pack2x16float(v.xy);
+  let t: vec2<f32> = vec2<f32>(1.0f, 70000.0f);
+  packed_v2h6cj_out[i] = a ^ b ^ pack4x8unorm(vec4<f32>(1.0f, 0.5f, 0.0f, 1.0f)) ^ pack2x16float(t);
+}
+
+{"target":"wgsl","name":"packed","symbol":"packed_v2h6cj","params":[{"name":"out","symbol":"packed_v2h6cj_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"v","symbol":"v","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]}},{"name":"i","symbol":"i","kind":"value","written":false,"perRun":0,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":null,"items":[{"name":"packed","symbol":"packed_v2h6cj","text":"fn packed_v2h6cj(v: vec4<f32>, i: u32) {\n  let a: u32 = pack4x8unorm(v) ^ pack4x8snorm(v);\n  let b: u32 = pack2x16unorm(v.xy) ^ pack2x16snorm(v.zw) ^ pack2x16float(v.xy);\n  let t: vec2<f32> = vec2<f32>(1.0f, 70000.0f);\n  packed_v2h6cj_out[i] = a ^ b ^ pack4x8unorm(vec4<f32>(1.0f, 0.5f, 0.0f, 1.0f)) ^ pack2x16float(t);\n}\n","file":"gpu_card_words.velt","lines":[38,40,41,42,42,38]}]}
+{"block":"packed","variable":"gpu_block","size":16,"members":"  @align(16) gpu_v_0: vec4<f32>,\n","fields":["gpu_block.gpu_v_0"]}
+fn unpacked_x44ap4(p: u32) -> vec4<f32> {
+  let two: vec2<f32> = unpack2x16unorm(p) + unpack2x16snorm(p) + unpack2x16float(p & 1073692671u);
+  let four: vec4<f32> = unpack4x8unorm(p) * 2.0f + unpack4x8snorm(p) + unpack4x8unorm(4286578943u);
+  let t: u32 = 1006682112u;
+  let last: vec2<f32> = unpack2x16float(t);
+  return four + vec4<f32>(two.x, two.y, last.x, last.y);
+}
+
+{"target":"wgsl","name":"unpacked","symbol":"unpacked_x44ap4","params":[{"name":"p","symbol":"p","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":null,"result":{"name":"vec4<f32>","stored":"vec4<f32>","size":16,"align":16,"stride":16,"sameInMemory":true,"fields":[{"name":"x","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":0,"memoryOffset":0},{"name":"y","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":4,"memoryOffset":4},{"name":"z","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":8,"memoryOffset":8},{"name":"w","type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]},"offset":12,"memoryOffset":12}]},"items":[{"name":"unpacked","symbol":"unpacked_x44ap4","text":"fn unpacked_x44ap4(p: u32) -> vec4<f32> {\n  let two: vec2<f32> = unpack2x16unorm(p) + unpack2x16snorm(p) + unpack2x16float(p & 1073692671u);\n  let four: vec4<f32> = unpack4x8unorm(p) * 2.0f + unpack4x8snorm(p) + unpack4x8unorm(4286578943u);\n  let t: u32 = 1006682112u;\n  let last: vec2<f32> = unpack2x16float(t);\n  return four + vec4<f32>(two.x, two.y, last.x, last.y);\n}\n","file":"gpu_card_words.velt","lines":[45,47,48,49,49,50,45]}]}
+{"block":"unpacked","variable":"gpu_block","size":4,"members":"  p: u32,\n","fields":["gpu_block.p"]}
+fn rests_5654db(n: i32, k: u32, i: u32) {
+  let i_1: i32 = i32(i);
+  let bits: u32 = reverseBits(k + u32(i_1)) >> 28u;
+  let t: i32 = i_1 + 7i;
+  rests_5654db_out[i_1] = i_1 % 3i + (t - 5i * (t / 5i)) * 10i + (n - 3i * (n / 3i)) * 100i + select(i_1 - n * (i_1 / n), 0i, n == 0i) * 1000i + (i_1 - -2i * (i_1 / -2i)) + i32(bits);
+}
+
+{"target":"wgsl","name":"rests","symbol":"rests_5654db","params":[{"name":"out","symbol":"rests_5654db_out","kind":"buffer","written":true,"perRun":1,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"n","symbol":"n","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"k","symbol":"k","kind":"value","written":false,"perRun":0,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"loop":{"name":"i","symbol":"i","count":0},"result":null,"items":[{"name":"rests","symbol":"rests_5654db","text":"fn rests_5654db(n: i32, k: u32, i: u32) {\n  let i_1: i32 = i32(i);\n  let bits: u32 = reverseBits(k + u32(i_1)) >> 28u;\n  let t: i32 = i_1 + 7i;\n  rests_5654db_out[i_1] = i_1 % 3i + (t - 5i * (t / 5i)) * 10i + (n - 3i * (n / 3i)) * 100i + select(i_1 - n * (i_1 / n), 0i, n == 0i) * 1000i + (i_1 - -2i * (i_1 / -2i)) + i32(bits);\n}\n","file":"gpu_card_words.velt","lines":[54,1,57,58,58,54]}]}
+{"block":"rests","variable":"gpu_block","size":8,"members":"  n: i32,\n  k: u32,\n","fields":["gpu_block.n","gpu_block.k"]}

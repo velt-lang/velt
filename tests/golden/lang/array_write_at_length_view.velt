@@ -1,0 +1,84 @@
+// A write at an array's length appends also where the array's type may be a view: the arrays of
+// a class whose objects a `Proxy` may stand for, and an `any` array seen as a typed one (#5902).
+
+class H {
+  xs: string[] = ["a"];
+  ns: number[] = [];
+  mixed: (string | number)[] = [];
+  rows: string[][] = [];
+}
+
+function wrap<T extends object>(t: T): T {
+  return new Proxy(t as any, {}) as T;
+}
+
+function put(to: string[], v: string): void {
+  to[to.length] = v;
+}
+
+function copy(from: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < from.length; i++) out[i] = from[i] + "!";
+  return out;
+}
+
+function next(log: string[], v: string): string {
+  log[log.length] = "next " + v;
+  return v;
+}
+
+function main() {
+  // A field, a local, a parameter, a loop.
+  const h = new H();
+  h.xs[h.xs.length] = "b";
+  put(h.xs, "c");
+  h.xs[0] = "A";
+  console.log(h.xs.join(), h.xs.length);
+  const s: string[] = ["a"];
+  s[1] = "b";
+  let n = 2;
+  s[n++] = "c";
+  console.log(s.join(), n, copy(s).join());
+
+  // Other element types, and arrays of arrays.
+  for (let i = 0; i < 5; i++) h.ns[i] = i * 1.5;
+  h.mixed[0] = 1;
+  h.mixed[1] = "one";
+  h.rows[0] = [];
+  h.rows[h.rows.length - 1][0] = "r0";
+  h.rows[1] = ["r1"];
+  h.rows[1][1] = "r2";
+  console.log(h.ns.join(), h.mixed.join(), JSON.stringify(h.rows));
+
+  // The value is evaluated once, before the write, and is the assignment's value.
+  const log: string[] = [];
+  const got = (h.xs[h.xs.length] = next(log, "d"));
+  console.log(got, h.xs.join(), log.join());
+
+  // Behind the proxy.
+  const p = wrap(h);
+  p.xs[p.xs.length] = "e";
+  put(p.xs, "f");
+  p.ns[p.ns.length] = 9;
+  console.log(h.xs.join(), p.xs.length, h.ns.join());
+
+  // A view of an `any` array writes to the original, also one it has read nothing of yet.
+  const raw: any = ["x", "y", "z"];
+  const view = raw as string[];
+  view[3] = "w";
+  put(view, "v");
+  view[1] = "Y";
+  console.log(raw.join(), raw.length, view.join(), view.length);
+  const empty: any = [];
+  const typed = empty as string[];
+  for (let i = 0; i < 4; i++) typed[i] = "t" + i;
+  console.log(empty.join(), typed.length);
+  raw.push("late");
+  view[view.length] = "last";
+  console.log(raw.join(), view[5], view[6]);
+
+  // Past the length nothing is written: in Velt an error, so not in this program.
+  console.log(s.length, h.rows.length);
+}
+
+main();

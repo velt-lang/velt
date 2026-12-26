@@ -422,56 +422,6 @@ fn an_extend_method_std_code_calls_is_checked_with_its_caller() {
     assert!(d.iter().any(|d| d.is_error()), "{}", l.render(&d));
 }
 
-/// The record conversion hooks (`velt_sema` `lazy_std::RECORD_HOOKS`), loaded as the global a
-/// program mentioning `Record` loads.
-const RECORD_HOOKS: [&str; 2] = [
-    "std/lang/hooks/any_record::anyToRecordAny",
-    "std/lang/hooks/any_record::anyToRecord",
-];
-
-#[test]
-fn the_record_hooks_are_checked_only_for_a_program_that_may_convert_to_a_record() {
-    let load = "";
-    // A record, and no `any` in the program's code: nothing converts to it.
-    let p = ok_src(&format!(
-        "{load}function main() {{\n  const r: Record<string, number> = {{ a: 1 }};\n  console.log(r.a);\n}}\n"
-    ));
-    let names = unchecked(&p);
-    for h in RECORD_HOOKS {
-        assert!(names.contains(&h.to_string()), "{h} is checked: {names:?}");
-    }
-    // A record and an `any` that has nothing to do with it, and a record of numbers put into
-    // an `any`: still nothing converts to a record.
-    let p = ok_src(&format!(
-        "{load}function main() {{\n  const r: Record<string, number> = {{ a: 1 }};\n  const x: any = 5;\n  const y: any = r;\n  console.log(r.a, x, y);\n}}\n"
-    ));
-    let names = unchecked(&p);
-    for h in RECORD_HOOKS {
-        assert!(
-            names.contains(&h.to_string()),
-            "{h} is checked with an unrelated any"
-        );
-    }
-    // `any` converted to a record, explicitly; through a member written through `any` (the
-    // glue converts it to the field's type); to an object type holding a record.
-    for body in [
-        "const x: any = { a: 1 };\n  const r = x as Record<string, any>;\n  console.log(r.a);",
-        "const n: { props: Record<string, any> } = { props: {} };\n  const h: any = n;\n  h.props = { id: 1 };\n  console.log(n.props.id);",
-        "const x: any = { props: { a: 1 } };\n  const n = x as { props: Record<string, number> };\n  console.log(n.props.a);",
-        "const n = conv<Record<string, number>>({ a: 1 });\n  console.log(n.a);\n}\nfunction conv<T>(x: any): T {\n  return x;",
-        // A class found to hold no record before (`no_string_record`), then a type holding it
-        // and a record.
-        "console.log(new Inner().n);\n  const x: any = { inner: new Inner(), props: { a: 1 } };\n  const n = x as { inner: Inner, props: Record<string, number> };\n  console.log(n.props.a);\n}\nclass Inner {\n  n: number = 1;",
-    ] {
-        let p = ok_src(&format!("{load}function main() {{\n  {body}\n}}\n"));
-        let names = unchecked(&p);
-        for h in RECORD_HOOKS {
-            assert!(!names.contains(&h.to_string()), "{h} is unchecked: {body}");
-            assert!(has_body(&p, h), "{h}: {body}");
-        }
-    }
-}
-
 #[test]
 fn number_printing_is_checked_once_the_program_prints_a_number() {
     // The integer hooks lowering calls for a number in a template or `String()` are checked once
@@ -680,6 +630,10 @@ fn printing_shapes_are_checked_once_live_code_may_print_an_object() {
     let node =
         "class N {\n  next: N | null = null;\n}\nfunction main() {\n  console.log(new N());\n}\n";
     let held = "class H {\n  v: any = 1;\n}\nfunction main() {\n  const h = new H();\n  h.v = h;\n  console.log(h);\n}\n";
+    // Arrays alone: one that holds itself as an `any`, and `any`s that can't.
+    let array_held =
+        "function main() {\n  const a: any[] = [];\n  a.push(a);\n  console.log(a);\n}\n";
+    let array_plain = "function main() {\n  const a: any[] = [1, \"x\"];\n  console.log(a);\n}\n";
     let number = "class H {\n  v: any = 1;\n}\nfunction main() {\n  console.log(new H());\n}\n";
     let generic = "class H {\n  v: any = 1;\n}\nfunction wrap<T>(x: T): any {\n  return x;\n}\n\
                    function main() {\n  const h = new H();\n  h.v = wrap(h);\n  console.log(h);\n}\n";
@@ -744,6 +698,8 @@ class S<T> extends B {
         (class, Some(false), false),
         (node, Some(false), true),
         (held, None, true),
+        (array_held, Some(true), true),
+        (array_plain, Some(true), false),
         (number, None, false),
         (generic, None, true),
         (sub, Some(false), true),

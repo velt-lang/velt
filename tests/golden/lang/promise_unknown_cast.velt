@@ -1,0 +1,36 @@
+// A promise of an `unknown` or `any` cast to one of a type, as TypeScript allows: what it settles
+// with is converted, its rejection passes through, and it stays the same promise.
+async function f(n: number): Promise<unknown> {
+  if (n < 0) {
+    throw new RangeError("neg");
+  }
+  return n;
+}
+
+function cast<P>(q: Promise<unknown>): Promise<P | null> {
+  return q as Promise<P | null>;
+}
+
+interface Slot {
+  value?: Promise<unknown>;
+}
+
+async function main() {
+  const p = f(1);
+  const q = p as Promise<number | null>;
+  console.log(await q, (q as unknown) === (p as unknown));
+  console.log((await cast<number>(f(2)))! + 1);
+  try {
+    await cast<number>(f(-2));
+  } catch (e) {
+    console.log((e as Error).name);
+  }
+  const s: Slot = {};
+  console.log(await (s.value as (Promise<string> | undefined)));
+  s.value = Promise.resolve().then(() => "later");
+  console.log((await (s.value as Promise<string>)).length);
+  const a: Promise<any> = Promise.resolve({ x: 1 });
+  console.log((await (a as Promise<{ x: number }>)).x);
+}
+
+void main();

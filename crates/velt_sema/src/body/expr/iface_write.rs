@@ -231,6 +231,7 @@ impl FnCx<'_, '_> {
             js_api: false,
             rest: false,
             defaults: vec![],
+            consts: vec![],
         };
         // A method written as a property stores the value into its function-type site
         // (`throws/fn_flows.rs` `stored_into`): what it throws joins the method's errors.

@@ -131,6 +131,7 @@ impl FnCx<'_, '_> {
         index: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
+        self.index_reads.groups |= self.is_regexp_match(obj.ty);
         self.read_through(obj, &[index], INDEX, span)
     }
 
@@ -191,6 +192,9 @@ impl FnCx<'_, '_> {
             || self.cx.scopes[self.module].is_std
             || want == Want::BorrowMut
             || self.cx.ty.is_bottom(elem)
+            // `xs["a"]`: refused as any other read is ("array index must be an integer").
+            || matches!(&super::object_builtins::strip_parens(index).kind,
+                ast::ExprKind::Lit(l) if !matches!(l, ast::Lit::Int { .. } | ast::Lit::Float { .. }))
             || self
                 .peek_ty(index)
                 .is_some_and(|t| !self.cx.ty.is_numeric(t))
@@ -208,29 +212,6 @@ impl FnCx<'_, '_> {
             Some(t) => self.element_at(read, of, t),
             None => read,
         })
-    }
-
-    /// The type the element read at `span` of an `obj` is expected to have: `exp`, or with
-    /// `undefined` where the read ends an optional chain that may give it (`IndexReads::open`).
-    pub(super) fn open_read_type(
-        &mut self,
-        obj: TyId,
-        index: &ast::Expr,
-        exp: Option<TyId>,
-        span: Span,
-    ) -> Option<TyId> {
-        if self.index_reads.open != Some(span) {
-            return exp;
-        }
-        self.index_reads.open = None;
-        let elem = match self.array_rest_position(obj, index) {
-            Some((at, _)) => at,
-            None => self.cx.ty.array_elem(obj)?,
-        };
-        match self.cx.ty.nothing_of(elem) {
-            Some(Nothing::Undefined | Nothing::Both) => exp,
-            _ => Some(self.cx.ty.option_of(elem, Nothing::Undefined)),
-        }
     }
 
     /// `obj.<method>(keys…)`, each key evaluated once, after the object.
