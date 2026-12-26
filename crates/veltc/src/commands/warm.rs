@@ -258,6 +258,7 @@ fn compile(program: &Path, cpu: Option<&str>, release: bool, out: &Path) -> bool
         .arg(out.join(if cfg!(windows) { "warm.exe" } else { "warm" }))
         .env("VELT_BUILD_STAMP", "off")
         .env("VELT_STD_OBJECT_FILL", "1")
+        .env(crate::driver::PIECE_MAKE, "1")
         .env_remove(super::cpu::CPU_VAR)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

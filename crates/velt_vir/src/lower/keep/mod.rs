@@ -12,6 +12,7 @@ mod beside;
 mod cx_fields_tests;
 mod facts;
 mod frame;
+mod gate;
 mod heads;
 mod linked;
 #[cfg(test)]
@@ -30,6 +31,7 @@ mod works;
 pub use crate::lower::record::RECORDS as RECORDS_ASKED;
 pub(super) use again::report;
 pub(super) use beside::Beside;
+pub use gate::{gate_questions, is_usual};
 pub use linked::declare_linked;
 pub(super) use unsay::Unsay;
 pub(super) use versions::Keeper;

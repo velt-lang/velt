@@ -32,6 +32,10 @@ const ONLY_SHOWN: &[&str] = &[
     "VELT_ASKED_DROP",
     "VELT_KEPT_RETRY",
     "VELT_KEPT_LATER",
+    // What `velt cache warm` sets for the builds it starts, whose functions others find.
+    super::piece::MAKE,
+    super::piece::TAKE,
+    "VELT_STD_OBJECT_FILL",
 ];
 
 /// What is the same for all scopes of a build.
@@ -109,6 +113,15 @@ impl Settings {
         h.part(format!("{native_threads:?}").as_bytes());
         h.part(format!("{env:?}").as_bytes());
         Some(Settings(h.finish()))
+    }
+
+    /// The scope of std's functions made ahead, with the std that `sources` is of (piece.rs).
+    pub fn piece(&self, sources: &Key) -> Key {
+        let mut h = KeyHasher::new();
+        for part in [b"std's own", &self.0 .0[..], &sources.0] {
+            h.part(part);
+        }
+        h.finish()
     }
 
     /// The scope of the program whose entry is the file `entry`, compiled with the std that

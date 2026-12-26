@@ -464,6 +464,27 @@ fn get_num(from: &mut &[u8]) -> Option<u64> {
     None
 }
 
+/// Append what names nothing of a program: numbers, and lists of them.
+pub(super) fn put_plain(said: &Said, out: &mut Vec<u8>) {
+    match said {
+        Said::Num(n) => {
+            out.push(NUM);
+            put_num(*n, out);
+        }
+        Said::List(l) => {
+            out.push(LIST);
+            put_num(l.len() as u64, out);
+            l.iter().for_each(|s| put_plain(s, out));
+        }
+        _ => unreachable!("ICE: a name in what has none"),
+    }
+}
+
+/// Is what [`Names::write`] wrote another thing than no, zero or an empty list?
+pub(super) fn says_something(written: &[u8]) -> bool {
+    !matches!(written, [] | [NUM, 0] | [LIST, 0])
+}
+
 pub(super) fn put_bytes(bytes: &[u8], out: &mut Vec<u8>) {
     put_num(bytes.len() as u64, out);
     out.extend_from_slice(bytes);

@@ -652,9 +652,24 @@ pub(super) fn answer_as<T>(
     find: impl FnOnce(Overview<'_>) -> T,
     say: impl FnOnce(&T) -> Said,
 ) -> T {
+    if !on() {
+        return find(Overview(std::marker::PhantomData));
+    }
+    note_answer(what, of, find, say)
+}
+
+/// [`answer_as`] where questions are noted, out of the way of a build that notes none.
+#[cold]
+#[inline(never)]
+fn note_answer<T>(
+    what: &'static str,
+    of: impl Say,
+    find: impl FnOnce(Overview<'_>) -> T,
+    say: impl FnOnce(&T) -> Said,
+) -> T {
     // What finding it tells is told where it is asked first: whoever asks again tells it too.
     let found = {
-        let _apart = on().then(apart_answer);
+        let _apart = apart_answer();
         find(Overview(std::marker::PhantomData))
     };
     asked(what, || of.say(), || say(&found));
