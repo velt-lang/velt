@@ -72,8 +72,8 @@ pub(crate) use live::{
 };
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
-    defs_of, defs_of_modules, exists, module_exists, unasked_tag_text, units_stubs,
-    units_unreached_hooks, walked,
+    defs_of, defs_of_modules, exists, live_defs_of_unit, module_exists, unasked_tag_text,
+    units_stubs, units_unreached_hooks, walked,
 };
 
 pub(crate) use live::kept::{kept_check, walks as std_walks};

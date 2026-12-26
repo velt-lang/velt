@@ -66,8 +66,7 @@ impl<'p, 't> Solver<'p, 't> {
             generators: (0..p.defs.len() as u32)
                 .map(DefId)
                 .find(|&d| super::is_generator(p, d)),
-            proxies: (p.defs.iter())
-                .any(|d| matches!(d, Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY)),
+            proxies: (p.defs.iter()).any(|d| matches!(d, Def::Adt(a) if a.name == PRELUDE_PROXY)),
             then: FxHashMap::default(),
             values: FxHashSet::default(),
             yes: FxHashSet::default(),

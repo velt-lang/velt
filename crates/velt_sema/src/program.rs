@@ -347,6 +347,11 @@ fn build(
     // would make it report where it has nothing to report.
     let mut closure_changes = std::mem::take(&mut cx.closure_changes);
     closure_changes.retain(|&d, _| crate::body::lazy_std::walks(&cx, d));
+    // By units: the files of std's modules the program doesn't have.
+    let files_left_out: rustc_hash::FxHashSet<velt_common::FileId> = (0..cx.modules.len())
+        .filter(|&m| !crate::body::lazy_std::module_exists(&cx, m))
+        .map(|m| cx.modules[m].file)
+        .collect();
     let ctx::Ctx {
         ty,
         info,
@@ -382,6 +387,7 @@ fn build(
     if declared_only {
         std::mem::forget((info, scopes, unit_sums));
     }
+    let has_file = |s: &velt_common::Span| !files_left_out.contains(&s.file);
     let any_fn_views = fn_views.into_program();
     let object_views = (object_impls.views).into_program(extended, string_sites);
     let own_object_changes = (closure_changes.values()).any(|(alone, changes)| {
@@ -411,7 +417,7 @@ fn build(
         code_writes_values: code_written.values,
         weak_crossed: weak_crossed.into_iter().collect(),
         glue_bodies: glue_bodies.into_iter().collect(),
-        fn_shapes: fn_shapes.into_iter().collect(),
+        fn_shapes: fn_shapes.into_iter().filter(|(s, _)| has_file(s)).collect(),
         null_proto_records: objects.null_proto_records,
         void_members_kept,
         record_fills: objects.record_fills,

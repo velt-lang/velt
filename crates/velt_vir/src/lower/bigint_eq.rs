@@ -59,7 +59,7 @@ impl FnLower<'_, '_> {
             return None;
         }
         let hir = self.cx.hir;
-        let d = self.cx.class_loaded(BIGINT)?;
+        let d = self.cx.class_named(BIGINT)?;
         let imp = hir.any_impl()?;
         let t = self.cx.intern(TyKind::Adt(d, vec![]));
         let bdesc = self.vtable_addr(VtableKey::Impl(imp, t));

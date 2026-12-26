@@ -195,7 +195,6 @@ impl<'h> Cx<'h> {
             body_throws: |d| DefId => cx.body_throws(d);
             calls_members: |()| () => cx.calls_members();
             class_built: |t| TyId => cx.class_built(None, t);
-            class_loaded: |n| String => cx.class_loaded(&n);
             class_named: |n| String => cx.class_named(&n);
             collection_method_throws: |t| TyId => cx.collection_method_throws(t);
             class_order: |d| DefId => cx.class_order(d);

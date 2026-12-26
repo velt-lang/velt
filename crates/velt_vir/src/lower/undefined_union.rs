@@ -30,13 +30,11 @@ pub(super) struct UndefinedUnions {
 
 impl Cx<'_> {
     /// Is `d` a class no value is of: by units, one of a std module the program doesn't have
-    /// (`AdtDef::absent`)?
+    /// (`hir::Def::Absent`)?
     pub(super) fn absent_class(&mut self, d: hir::DefId) -> bool {
-        super::record::answer(
-            "absent_class",
-            d,
-            |_| matches!(self.hir.def(d), hir::Def::Adt(a) if a.absent),
-        )
+        super::record::answer("absent_class", d, |_| {
+            matches!(self.hir.def(d), hir::Def::Absent)
+        })
     }
 
     fn undefined_unions(&mut self, o: Overview<'_>) -> Rc<UndefinedUnions> {
@@ -114,7 +112,7 @@ impl FnLower<'_, '_> {
 
     /// The arms of a match over a value of type `t` that a value can take: without the one for
     /// `undefined` where `t` never holds it, and by units those for std's classes the program
-    /// doesn't have (`AdtDef::absent`): which they are isn't known while the bodies are checked, so
+    /// doesn't have (`hir::Def::Absent`): which they are isn't known while the bodies are checked, so
     /// a match over every class (`Object.getPrototypeOf` of an `any`) has an arm for each.
     pub(super) fn live_arms<'a>(&mut self, arms: &'a [hir::Arm], t: TyId) -> Vec<&'a hir::Arm> {
         let u = self.present_ty(t);

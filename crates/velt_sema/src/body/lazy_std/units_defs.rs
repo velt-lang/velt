@@ -34,6 +34,14 @@ pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
     }
 }
 
+/// The definitions of std's unit that the last walk of a check by units reached, types too.
+pub(crate) fn live_defs_of_unit(cx: &Ctx) -> Vec<DefId> {
+    let listed = cx.units_walk.defs.as_ref().map(|(_, defs)| defs);
+    (listed.into_iter().flatten())
+        .map(|&i| DefId(i as u32))
+        .collect()
+}
+
 /// Is definition `d` one the program has: in the app's stage of a check by units, one of a
 /// module lazy std would have loaded, or an object type of a shape the program writes too
 /// ([`defs_of`]), or a function a prebuilt object defines for it (`entries::take_from_unit`), told
