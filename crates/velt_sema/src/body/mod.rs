@@ -91,6 +91,7 @@ mod generated_bodies;
 mod generators;
 mod global_narrow;
 mod guard_consts;
+mod guard_views;
 mod index_keys;
 mod inline_markers;
 mod inside;
