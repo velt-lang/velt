@@ -13,9 +13,9 @@ Not for merging: the scripts, short programs and results of the golden runs.
 - 71a638b025, std with `--release`: shards 1-3 of 6 (712 files) have no red that debug does not have; stopped there for the next head.
 
 **Next**
-1. Round 2, e61909ba6e: short programs 41 of 41 right, std in debug all green (1,425 files). std with `--release` runs (`errs6.sh`, needs the build of `errs5.sh`).
-   (Before it, e8c91d97d1: 11 red in debug and the same 11 with `--release`.)
-   Next: `errs5.sh <sha>` (build, short programs, std in debug), then `errs6.sh <sha>` on the head of round 3. Three std goldens of batch 8 are not on the branch yet (`isolate_copies_graph`, `iterable_print_beside_response`, `stdout_busy_quick_polls`): run std again after that merge.
+1. Round 4, ec0d48c33d, runs: `round.sh ec0d48c33d` (build, short programs with `VELT_CAN_THROW=strict`, std in debug, std with `--release`). Then the head of round 5.
+   Round 2, e61909ba6e: short programs right, std in debug all green (1,425 files), std with `--release` green in 4 of 6 shards (951 files). Before it, e8c91d97d1: 11 red in both.
+   Three std goldens of batch 8 are not on the branch yet (`isolate_copies_graph`, `iterable_print_beside_response`, `stdout_busy_quick_polls`): run std again after that merge.
 2. `sum2.sh <log dir> <shard>` lists the reds that are no refusals. Report crashes first, then other output, with a short program each; refusals are the goldens' own changes.
 
 **Good to know**

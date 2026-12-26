@@ -1,5 +1,6 @@
 # all.sh <sha>: every short program of my reports on the built head: with std's objects filled by one program and used by the next, against what Node prints
 R=/home/user/runner; H=$1; W=$R/er/all-$H; N=/home/user/branches/next; mkdir -p $W/cache $W/home; export VELT_STD=$N/std VELT_ZIG=$(cat $R/zig.path) VELT_DEBUG_ALLOC=1 VELT_HOME=$W/home VELT_BUILD_CACHE=$W/cache; V=/home/user/build/next/debug/velt
+export VELT_CAN_THROW=strict
 one() { n=$1; f=$2; want=$3; h=$4; r=$5; mkdir -p $W/$n$h$r; cd $W/$n$h$r; VELT_PREBUILT_HOOKS=$h timeout 100 $V run $r $f > out 2> err; x=$?; if [ $x = 0 ] && diff -q out $want > /dev/null; then echo "$n $h$r ok"; else echo "$n $h$r BAD exit $x $(grep -aoE -m1 'ICE.{0,90}|fn#.{0,90}|error: .{0,90}' err) $(head -c 60 out | tr '\n' ' ')"; fi; }
 export -f one; export R H W N V
 G=$N/tests/golden
