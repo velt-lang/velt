@@ -10,9 +10,9 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::assign_paths::is_plain_path;
+use super::assign_paths::{is_plain_path, is_pure_place};
 use crate::body::{FnCx, LocalKind, Want};
-use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, UseMode};
+use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 use crate::symbols::Presence;
 
@@ -32,10 +32,24 @@ impl FnCx<'_, '_> {
             self.call_temps.push(stop);
             return;
         }
-        if !self.cx.frozen_checked(t) {
+        // Generic code's `x: T` is tested at each instance, as `Object.isFrozen(x)` is (velt_vir
+        // `frozen_mark.rs`): `false` for one whose objects keep no mark.
+        let of = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let param = matches!(self.cx.ty.kind(of), TyKind::Param(_));
+        if param {
+            if !is_plain_path(object) && !is_pure_place(object) {
+                return;
+            }
+            if let Some(w) = self.cx.object_copies.writes.last_mut() {
+                w.checkable |= w.span == prop.span && w.ty.is_none() && !w.dynamic;
+            }
+            if self.cx.objects.frozen_keys.is_empty() {
+                return;
+            }
+        } else if !self.cx.frozen_checked(t) {
             return;
         }
-        if !is_plain_path(object) {
+        if !param && !is_plain_path(object) {
             // Not a type the program freezes itself: as without a mark (`Ctx::frozen_peer`).
             if self.cx.frozen_peer(t) {
                 return;
@@ -60,7 +74,7 @@ impl FnCx<'_, '_> {
         let write = self.mk(H::Lit(hir::Lit::Bool(true)), bool_, span);
         let cond = self.intrinsic(Intrinsic::IsFrozen, vec![x, write], bool_, span);
         let unit = self.cx.ty.unit;
-        let proxies = self.cx.program_constructs_proxies() && self.may_be_typed_proxy(t);
+        let proxies = self.may_be_typed_proxy(t) && self.cx.program_constructs_proxies();
         let error = |cx: &mut Self, add: bool| {
             let name = cx.str_lit(&prop.name, prop.span);
             let name = ty::Str::of(name);

@@ -17,10 +17,11 @@ velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
 velt init  [--template <t>] [--name <name>] [--force]
 velt init  --editor vscode [--dir <d>] # only .vscode/launch.json + extensions.json, kept if present
 velt clean [--cache]
-velt cache warm [--background]
+velt cache warm [--all] [--background]
 velt cache hooks --out <dir> [--target <triple>]   # packaging: a toolchain's lib/hooks
 velt cache generator-host --out <dir>              # packaging: a toolchain's lib/generate-host
 velt cache std-snapshot --out <dir>                # packaging: a toolchain's lib/std-snapshot
+velt cache std-unit --out <dir>                    # packaging: a toolchain's lib/std-unit
 velt completions bash|zsh|fish|powershell
 velt help  [<command>]                 # = velt <command> --help
 velt add   <pkg>[@<req>] [--path <dir>]
@@ -609,8 +610,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   the program and goes into its callers' objects; marked `@noInline` is never small, nor
   compiled into another function's object. The JIT host and generator hosts never use the
   cache. The stamp's `outside` line is worked out before functions become declarations.
-- Std cache in release builds by default (`VELT_STD_OBJECT=0` turns it off,
-  `=1` is the path above). Release executables as above, without `VELT_STD_OBJECT`, look up the
+- Std cache in release builds: by default none of it but the prebuilt hook modules below, so that a
+  release program doesn't depend on what the cache holds (`VELT_STD_OBJECT=0` turns those off too,
+  `=1` is the path above). Release executables as above, with `VELT_STD_OBJECT=noinline`, look up the
   std functions marked `@noInline` (`vir::Inline::Never`) that the path above would serve (it
   serves a small `@noInline` function too, never compiled into another function's object), and
   that are not an ordinary function checking a CPU extension (`velt_simd_has_<ext>`) itself or
@@ -833,7 +835,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     to it first. It builds the new version beside the running program and swaps the changed
     functions in, so in-memory state, open connections and running tasks survive: new calls and
     requests run the new code, work already in flight finishes on the old code. Printed:
-    `velt dev: hot-swapped <n> function(s) in <ms> ms`. Edits that live state could not survive
+    `velt dev: hot-swapped <n> function(s) in <ms> ms`, and where a save changed no code (a
+    comment) `velt dev: hot-swapped 0 functions (the code is the same) in
+    <ms> ms`. Edits that live state could not survive
     (a struct/class layout or a closure's captures changed, a function's signature changed,
     `main` changed, a function live values may still call was removed, closures were reordered)
     start a new host instead: `velt dev: restarted (<reason>) in <ms> ms`, e.g.
@@ -886,30 +890,32 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   prints `Removed <dir> (<n> files, <size>)`; no `target/` → `Clean nothing to remove (<dir> does
   not exist)`. `clean --cache` removes the build cache's directory instead (same output; the
   cache turned off → `Clean nothing to remove (the build cache is off: $VELT_BUILD_CACHE)`).
-- `cache warm [--background]`: with the build cache on, builds each warm-up program (the
-  `*.velt` files of the warm-up directory by name, then the files its `programs.txt` lists,
-  relative to it; the directory is `$VELT_SHARE/warm`, else `share/velt/warm` beside the std
-  root's directory: `<prefix>/share/velt/warm`, or the checkout's) with a child `velt build
-  <file> -o <tmp>/warm[.exe]` (an executable; `VELT_BUILD_STAMP=off`, `VELT_STD_OBJECT_FILL=1`,
-  no `VELT_CPU`), once with `--cpu native` and once without, and with clang found the same again
-  with `--release` (no `VELT_STD_OBJECT`; a build with `VELT_STD_OBJECT_FILL` stores no LLVM
-  codegen units, only `stdfn` entries, and the `stdhook` objects of the prebuilt hook modules it
-  calls and misses), then with clang found compiles, itself, the object of every module with a
-  `prebuilt` hook whose object the cache lacks (`stdhook`, with its manifest; above), for
-  `--release --cpu native` and for the target's default CPU (what debug builds and release builds
-  without `--cpu` link), whether a warm-up program calls its hooks or not (a module that fails is
-  reported, exit 1, after the rest), then writes the marker `<cache>/warm/<hex>` (BLAKE3 of the
+- `cache warm [--all] [--background]`: with the build cache on, builds each warm-up program (the
+  files the `programs.txt` of the warm-up directory lists, in its order and relative to it, then the
+  other `*.velt` files of the directory by name, but those its `all.txt` lists; the directory is
+  `$VELT_SHARE/warm`, else `share/velt/warm` beside the std root's directory:
+  `<prefix>/share/velt/warm`, or the checkout's) with a child `velt build <file> -o
+  <tmp>/warm[.exe]` (`VELT_BUILD_STAMP=off`, `VELT_STD_OBJECT_FILL=1`, no `VELT_CPU`), each for
+  `--cpu native` and then without `--cpu`. Such a build stores no LLVM codegen units, only `stdfn`
+  entries, and the `stdhook` objects of the prebuilt hook modules it calls and misses. Before them,
+  with clang found, it compiles, itself, the object of every module with a `prebuilt` hook that
+  neither the cache nor the toolchain has (`stdhook`, with its manifest; above), whether a warm-up
+  program calls its hooks or not (a module that fails is reported, exit 1, after the rest), for the
+  target's default CPU: what debug builds and release builds without `--cpu` link. `--all`, with
+  clang found, also builds the programs of `all.txt` and
+  compiles those objects for `--release --cpu native` and for WebAssembly. Nothing is built with
+  `--release`, which links no `stdfn` entry by default. It then writes the marker `<cache>/warm/<hex>` (BLAKE3 of the
   version line and the executable's size and time; `<hex>-objects` with clang found, whose builds
-  store objects) and prints `velt: warmed the build cache with <n> programs in <s>s`. With the
+  store objects; `<hex>-all` with `--all`, which counts for a run without it too) and prints `velt: warmed the build cache with <n> programs in <s>s`. With the
   marker present it prints that the cache is warm and does nothing; one run per marker at a time
   (`<marker>.lock`). A program that fails to build is reported (exit 1) after the others ran; the
   marker is still written, naming the failed programs, unless every program failed. `--cpu
   native` is keyed as the word, not the host's CPU: a cache shared between machines (copied, or on
   a network) can link objects another machine built for its `native`, as the LLVM unit cache can
-  for `-march=native`. `--background` starts `velt cache warm` detached (own process group, lowest
-  priority; on Windows `CREATE_NO_WINDOW`, `IDLE_PRIORITY_CLASS`) and returns; it does nothing
-  when `$CI` is set (non-empty) or `$VELT_CACHE_WARM` is `off`. The cache off →
-  a note, exit 0; no warm-up directory → error. The launcher runs `velt cache warm --background`
+  for `-march=native`. `--background` starts it detached (own process group, lowest
+  priority; on Windows `CREATE_NO_WINDOW`, `IDLE_PRIORITY_CLASS`) with `VELT_JOBS` at half of
+  the cores, unless it is set, and returns; it does nothing when `$CI` is set (non-empty) or
+  `$VELT_CACHE_WARM` is `off`. The cache off → a note, exit 0; no warm-up directory → error. The launcher runs `velt cache warm --background`
   after installing a toolchain, as do `scripts/install.*` and `scripts/get-velt.*` (ignoring
   failures).
   Not in the background, it first writes the cache's table of what std's functions throw
@@ -957,6 +963,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   It also checks that std and writes what its functions throw to `<dir>/std.known`, then `velt:
   wrote what std's functions throw to <path> (<n> KB)`: `velt check` looks at fewer of std's
   bodies with it ([lazy std](../design/lazy-std.md)). A std that doesn't check is an error, exit 1.
+- `cache std-unit --out <dir>` (additive; for packaging a release, not in `velt help`): checks std as
+  a unit of its own and writes it to `<dir>`, a toolchain's `lib/std-unit`, under this `velt`'s
+  version line and length, the target's conditions and the contents of std's files, removing one that was there;
+  then `velt: wrote std's unit to <dir>` on stderr. No unit is an error, exit 1. An installed `velt`
+  whose build cache has no unit of `<prefix>/std` as it is reads this one in place, wherever a check
+  or build looks for std's unit (not with the build cache off). `cache warm` then makes none.
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the

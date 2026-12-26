@@ -16,7 +16,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::changes::{in_library, Memo, Root, Roots};
 use super::fed::field_of;
 use super::fn_names::callee_name;
-use super::held_types::{can_hold, held_types};
+use super::held_types::{can_hold, held_types, shares};
 use super::settled::{body, give_back};
 
 /// Does `e` call a generator of the program that may yield a part of what it is given
@@ -691,7 +691,7 @@ pub(super) fn changeable(cx: &mut Ctx, t: TyId) -> bool {
 /// ([`plain`]), or is shared ([`sharing`])? In a check that reports an error (`Memo::held`), what
 /// a generator yields and a `WeakRef` refers to counts.
 pub(super) fn no_part(cx: &mut Ctx, t: TyId, memo: &Memo) -> bool {
-    (plain(cx, t) || sharing(cx, t)) && !(memo.held && refers(cx, t).is_some())
+    (plain(cx, t) || shares(cx, t, memo)) && !(memo.held && refers(cx, t).is_some())
 }
 
 /// What a value of `t` leads to that its fields don't show, being kept by the runtime: what a

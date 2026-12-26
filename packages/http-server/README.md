@@ -77,7 +77,7 @@ async function main() {
 Promise<Response, E> throws F): Promise<HttpServer, IoError>`. `HttpServeOptions` holds `port`
 (0 picks a free port), `host` (default 127.0.0.1; `"0.0.0.0"` listens on every interface), `tls`
 (`{ cert, key }` in PEM: the server speaks HTTPS and offers HTTP/2 with ALPN), `http2` (default
-true), and the limits and timeouts of [docs/serve-http.md](docs/serve-http.md#servehttpopts-handler)
+true; with `http2: false` written in the call, the program is built without the HTTP/2 server), and the limits and timeouts of [docs/serve-http.md](docs/serve-http.md#servehttpopts-handler)
 (`maxBodySize`, `idleTimeout`, …). A `serve` that fails (an address in use, a TLS certificate or
 key that does not parse) throws `IoError`.
 

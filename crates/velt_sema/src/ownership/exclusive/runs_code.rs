@@ -54,22 +54,28 @@ pub(super) fn hooked_classes(cx: &Ctx) -> FxHashSet<DefId> {
 /// Also what a known function writes of a param it only borrows ([`borrowed_writes`]): its caller
 /// may hold the same object in another param, which no mode shows (`f(b, b)` of a
 /// `(b, c) => { bump(c); … b.count … }`), so for lowering it is code not known (#5375).
+///
+/// By units, of std's code only what the program has: some function of std's writes an array, so with
+/// all of std every call of a function read from an array would hold it (`this.listeners[i](e)`).
+/// The code of std's prebuilt objects isn't asked: it takes numbers, texts and addresses only
+/// (`crate::entries`), no object of the program's.
 pub(crate) fn code_written(cx: &Ctx) -> CodeWritten {
-    let (types, ifaces) = all_borrowed_writes(cx);
-    written_from(cx, |_| true, types, ifaces)
+    let has = |d: DefId| crate::body::lazy_std::walks(cx, d);
+    let (types, ifaces) = all_borrowed_writes(cx, has);
+    written_from(cx, has, types, ifaces)
 }
 
 /// The part of [`code_written`] that no mode shows: what functions change while they only borrow
 /// it. Not what a hook changes of its own object, which `overlap::Replaced` knows field by field.
 pub(super) fn borrowed_code_written(cx: &Ctx) -> CodeWritten {
-    let (types, ifaces) = all_borrowed_writes(cx);
+    let (types, ifaces) = all_borrowed_writes(cx, |_| true);
     written_from(cx, |_| false, types, ifaces)
 }
 
-/// The types of every function's [`borrowed_writes`], and the interfaces bounding one.
-fn all_borrowed_writes(cx: &Ctx) -> FnValueWrites {
+/// The types of the [`borrowed_writes`] of every function `keep` says, and the interfaces bounding one.
+fn all_borrowed_writes(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FnValueWrites {
     let (mut types, mut ifaces) = (vec![], vec![]);
-    for &d in &cx.reaches_writes {
+    for &d in cx.reaches_writes.iter().filter(|d| keep(**d)) {
         let written = borrowed_writes(cx, d);
         if !written.is_empty() {
             param_bounds(cx, d, &written, &[], &mut types, &mut ifaces);

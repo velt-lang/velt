@@ -1,0 +1,78 @@
+// check: no leaks
+// A function that takes an object literal over and keeps it, or what a field of it holds: read
+// after other calls have used the frame it could have been in.
+interface Look {
+  n?: number;
+  color?: string;
+  inner?: { n: number };
+  f?: () => number;
+}
+
+const seen: any = { n: 2, more: 1 };
+const view: Look = seen;
+view.n = 3;
+
+const all: Look[] = [];
+
+function stored(o: Look): number {
+  const { n = 1 } = o;
+  all.push(o);
+  return n;
+}
+
+let last: Look = {};
+
+function assigned(o: Look): void {
+  const { n = 4 } = o;
+  o.n = n;
+  last = o;
+}
+
+function returned(o: Look): Look {
+  const { n = 1 } = o;
+  o.n = n + 1;
+  return o;
+}
+
+function captured(o: Look): () => number {
+  const { n = 1 } = o;
+  return () => n + (o.n ?? 10);
+}
+
+function partKept(o: Look): { n: number } {
+  const p = o.inner;
+  return p ?? { n: -1 };
+}
+
+function rested({ n = 1, ...others }: Look): Look {
+  return { n, color: others.color };
+}
+
+function passedOn(o: Look): Look {
+  const { color = "c" } = o;
+  o.color = color;
+  return returned(o);
+}
+
+function over(a: number, b: number, c: number, d: number): number {
+  const xs = { a, b, c, d };
+  return xs.a + xs.b + xs.c + xs.d;
+}
+
+const calls: (() => number)[] = [];
+const parts: { n: number }[] = [];
+const back: Look[] = [];
+for (let i = 0; i < 4; i++) {
+  stored({ n: i, color: `a color with its own block ${i}` });
+  assigned({ color: `another one that has its own block ${i}` });
+  back.push(returned({ n: i }), rested({ n: i, color: `r${i}` }), passedOn({ n: i * 2 }));
+  calls.push(captured({ n: i }), captured({}));
+  parts.push(partKept({ inner: { n: i } }), partKept({}));
+}
+let sum = 0;
+for (let i = 0; i < 100; i++) {
+  sum += over(i, i + 1, i + 2, i + 3);
+}
+console.log(sum, all.map((o) => `${o.n} ${o.color}`).join("|"));
+console.log(last.n, last.color, calls.map((f) => f()).join());
+console.log(parts.map((p) => p.n).join(), back.map((o) => `${o.n}${o.color ?? "-"}`).join());

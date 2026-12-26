@@ -1,0 +1,5 @@
+// A package's constants that the program never reads, kept as module state for how the package
+// uses them, aren't evaluated: the build stopped on them.
+import { count } from "menus";
+
+console.log(count());

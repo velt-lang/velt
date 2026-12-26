@@ -94,8 +94,34 @@ pub(super) fn of_live_types(cx: &mut Ctx) {
     if cx.freezes_arrays() {
         super::note_std_uses(cx, vec!["frozenArrays".to_string()], vec![]);
     }
+    string_tag_root(cx);
     fn_views(cx);
 }
+
+/// Notes [`STRING_TAG`] for `stdUsed` in a program that names `Symbol.toStringTag`: one of its records
+/// or objects may have been given a tag, which their text is then to ask for. Looked for only where
+/// live code of std waits for the answer: a program that makes no such text isn't looked through.
+fn string_tag_root(cx: &mut Ctx) {
+    let waits = (cx.lazy.live.std_guarded.iter()).any(|(name, _)| name == STRING_TAG);
+    if waits && cx.names_string_tag() {
+        super::note_std_uses(cx, vec![STRING_TAG.to_string()], vec![]);
+    }
+}
+
+impl Ctx<'_> {
+    /// [`Ctx::writes_string_tag`], looked for once per check.
+    pub(crate) fn names_string_tag(&mut self) -> bool {
+        if let Some(named) = self.lazy.tag_named {
+            return named;
+        }
+        let named = self.writes_string_tag();
+        self.lazy.tag_named = Some(named);
+        named
+    }
+}
+
+/// The `stdUsed` name of "the program names `Symbol.toStringTag`" (std/lang/hooks/any_object.velt).
+pub(super) const STRING_TAG: &str = "stringTag";
 
 /// The conversions of an `any` to a function type that lowering makes inside another one, where
 /// live code has that type (`dynamic_fn_views`, `Ctx::library_fn_views`).

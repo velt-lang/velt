@@ -354,6 +354,8 @@ impl Cx<'_> {
             env_traced,
             // Not seeded: found again by each lowering, like the weak sets.
             weak_envs: _,
+            // Said by `env_traced` (`with_seed`).
+            closures_traced: _,
             built_classes,
             iface_traced,
             class_instances: _,
@@ -565,7 +567,9 @@ impl Cx<'_> {
                 of.sort_by_key(|&(i, t)| (i, t.0));
             }
             b.iface_traced.set(tables);
-            b.env_traced.set(self.envs_of_seed(&seed.envs, &tys, &defs));
+            let envs = self.envs_of_seed(&seed.envs, &tys, &defs);
+            b.closures_traced.set(!envs.is_empty());
+            b.env_traced.set(envs);
         }
         // Not the recursive object types (1): `Boxing::initial` finds them.
         let d = |i: usize, what: HoldsDefs| named_defs(seed.defs.get(i), what);

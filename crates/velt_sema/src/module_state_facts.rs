@@ -7,11 +7,12 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::any_uses::{note_any_uses, AnyUses, GivenFns};
 use super::locked_props;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
-use crate::ownership::locked::hidden::{is_held, Hidden, Made};
+use crate::ownership::locked::hidden::Hidden;
 
 /// What one body does with module state: its own first use, and the code it may run (calls,
 /// closures it makes, functions it takes as values, the methods a dynamic call may pick, the
@@ -86,10 +87,9 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
     let mut withs: Vec<(hir::Expr, velt_common::Span, &'static str)> = vec![];
     let mut proxies = locked_props::Proxies::default();
     let hidden = Hidden::default();
-    // The bodies that reach into an `any`, with what each may run there, and what the
-    // program makes one of.
-    let mut members: Vec<(DefId, Vec<DefId>)> = vec![];
-    let mut made = Made::default();
+    // What the program's bodies do with an `any`, and what one may run of an object.
+    let mut uses: Vec<(DefId, AnyUses)> = vec![];
+    let mut given = GivenFns::default();
     for &d in &fns {
         let std = cx.modules[cx.fn_info(d).module].is_std;
         let Some(hir::Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
@@ -100,8 +100,10 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
             v.facts.tys.extend(f.body.locals.iter().map(|l| l.ty));
         }
         crate::visit::block(&mut f.body.block, &mut v);
-        members.push((d, v.members));
-        made.add(v.made);
+        if !std {
+            uses.push((d, v.uses));
+            given.add(v.given);
+        }
         let (fd, ws) = (v.facts, v.withs);
         callbacks.extend(v.callbacks);
         proxies.add(v.proxies);
@@ -116,6 +118,14 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
     // constant's or the type's `DefId`.
     let from = if app { cx.unit_base as usize } else { 0 };
     for i in from..cx.info.len() {
+        if let DefInfo::Adt(a) = &cx.info[i] {
+            if !cx.modules[a.module].is_std {
+                for f in &a.fields {
+                    let init = f.default.iter();
+                    init.for_each(|x| given.note(cx, &f.name, x));
+                }
+            }
+        }
         let (module, inits): (usize, Vec<hir::Expr>) = match &cx.info[i] {
             DefInfo::Global(g) if !g.stored => (g.module, g.init.iter().cloned().collect()),
             DefInfo::Adt(a) => (
@@ -136,8 +146,10 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         for mut x in inits {
             crate::visit::expr(&mut x, &mut v);
         }
-        members.push((DefId(i as u32), v.members));
-        made.add(v.made);
+        if !std {
+            uses.push((DefId(i as u32), v.uses));
+            given.add(v.given);
+        }
         let (fd, ws) = (v.facts, v.withs);
         init_callbacks.extend(v.callbacks);
         if !std {
@@ -145,16 +157,7 @@ pub(super) fn scan(cx: &mut Ctx, dispatch: &locked_props::Dispatch) -> Scanned {
         }
         facts.insert(DefId(i as u32), fd);
     }
-    members.retain(|(_, runs)| !runs.is_empty());
-    if !members.is_empty() {
-        let held = made.classes(cx);
-        for (d, runs) in members {
-            if let Some(f) = facts.get_mut(&d) {
-                let runs = runs.into_iter().filter(|&m| is_held(cx, &held, m));
-                f.written.extend(runs.map(Edge::Def));
-            }
-        }
-    }
+    note_any_uses(cx, &hidden, (uses, given), &mut facts);
     if cx.units_stage == Stage::Std {
         cx.unit_sums.state_facts = crate::units::codec::lazy_value::LazyValue::ready(StateFacts {
             facts: facts.clone(),
@@ -207,10 +210,10 @@ struct FactsOf<'a, 'm> {
     cx: &'a Ctx<'m>,
     std: bool,
     hidden: &'a Hidden,
-    /// The methods its reads, writes and calls through an `any` may run, by their names.
-    members: Vec<DefId>,
-    /// What it makes an `any` or an interface value of.
-    made: Made,
+    /// What it does with an `any`.
+    uses: AnyUses,
+    /// The functions it stores in fields.
+    given: GivenFns,
     facts: Facts,
     withs: Vec<(hir::Expr, velt_common::Span, &'static str)>,
     /// The callbacks of every `with`, `read` and `write` written as a closure or a named
@@ -225,8 +228,8 @@ impl<'a, 'm> FactsOf<'a, 'm> {
             cx,
             std,
             hidden,
-            members: vec![],
-            made: Made::default(),
+            uses: AnyUses::default(),
+            given: GivenFns::default(),
             facts: Facts {
                 direct: None,
                 vars: vec![],
@@ -327,7 +330,8 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
         if !self.std {
             self.facts.tys.insert(e.ty);
             self.proxies.note(e);
-            self.made.note(self.cx, e);
+            self.uses.note(self.cx, self.hidden, e);
+            self.given.note_in(self.cx, e);
         }
         match &e.kind {
             E::Global(d) => match self.cx.global(*d) {
@@ -420,10 +424,6 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
                 }
                 hir::Callee::Intrinsic(i) => {
                     self.facts.resumes |= crate::replaced_holders::implicit::resumes(*i);
-                    if !self.std {
-                        // A getter, a setter or a method through an `any`.
-                        self.members.extend(self.hidden.members(self.cx, *i, args));
-                    }
                     self.passed(args);
                     self.dynamic_args(args);
                 }
@@ -434,6 +434,18 @@ impl crate::visit::VisitMut for FactsOf<'_, '_> {
 }
 
 impl Facts {
+    /// It calls a function value whose body is not known.
+    pub(super) fn call_unknown(&mut self) {
+        (self.props, self.values) = (true, true);
+        if self.direct.is_none() {
+            self.direct = Some("calls a function value".into());
+        }
+    }
+
+    pub(super) fn runs(&mut self, fns: impl IntoIterator<Item = DefId>) {
+        self.written.extend(fns.into_iter().map(Edge::Def));
+    }
+
     /// The facts of the reach graph's one node for "a generator body" (`check_locked_access`,
     /// #4046): a body that resumes a generator has an edge to it, and it has one to every
     /// generator, so the graph's edges stay linear in the number of generators.

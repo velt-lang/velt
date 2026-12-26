@@ -1,0 +1,24 @@
+# What `velt cache warm --all` builds besides programs.txt, for CI and measurements that need std's
+# compiled functions in the cache: std goldens and std's `velt test` files (tests/std) chosen to cover
+# the most code that programs share, greedily: each adds the most compiled functions also used by
+# another golden that the ones before it did not cover.
+../../../tests/std/fetch/server_api.test.velt
+../../../tests/golden/std/number_parse.velt
+../../../tests/golden/std/simd_partial.velt
+../../../tests/golden/std/simd_sha.velt
+../../../tests/std/websocket/over.test.velt
+../../../tests/golden/std/streams_basic.velt
+../../../tests/golden/std/object_create_null_dict.velt
+../../../tests/golden/std/datetime.velt
+../../../tests/std/h2/hpack.test.velt
+../../../tests/golden/std/typed_arrays_basic.velt
+../../../tests/golden/std/collections.velt
+../../../tests/golden/std/compress_brotli.velt
+../../../tests/golden/std/btree_map.velt
+../../../tests/golden/std/concurrent_map_strings.velt
+../../../tests/golden/std/streams_body.velt
+../../../tests/golden/std/typed_arrays_edges.velt
+../../../tests/golden/std/typed_arrays_buffers.velt
+../../../tests/golden/std/url.velt
+../../../tests/golden/std/map_null_values.velt
+../../../tests/golden/std/concurrent_map.velt

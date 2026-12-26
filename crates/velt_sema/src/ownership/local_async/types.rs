@@ -720,3 +720,16 @@ fn may_hold_fn_in(cx: &mut Ctx, t: TyId, seen: &mut rustc_hash::FxHashSet<TyId>)
             .any(|p| may_hold_fn_in(cx, p, seen)),
     }
 }
+
+/// May closure literal `l` (its type, or one of its instantiations) be a value of crossing function
+/// type `t`? A callback wrapper of an async closure (`body/expr/callback.rs`) is matched by the
+/// async closure's type `wrapped`, or by its own only where nothing generic stands for it; a sync
+/// closure the same strict way (`resolve`'s `(T) => void` stands for no sync callback the user
+/// stores).
+pub(super) fn lit_matches(cx: &Ctx, wrapped: Option<TyId>, sync: bool, l: TyId, t: TyId) -> bool {
+    match wrapped {
+        Some(inner) => may_be(cx, inner, t) || (!mentions_param(cx, t) && may_be(cx, l, t)),
+        None if sync => !mentions_param(cx, t) && may_be(cx, l, t),
+        None => may_be(cx, l, t),
+    }
+}

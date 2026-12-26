@@ -202,11 +202,12 @@ pub(super) struct Boxing {
     /// The function types values held as `any` have, of those a closure calling one of them looks
     /// for (any_same_fn.rs). Empty in a program where none is held.
     pub(super) direct_fns: Set<TyId>,
-    /// In a program with weak references or the cycle collector: the closures of the program by the key of the
+    /// In a program with weak references, the cycle collector or a closure a transfer may report
+    /// (glue/closure_left.rs): the closures of the program by the key of the
     /// function type they were made at, whose environments the trace glue looks into
     /// (glue/trace_env.rs). Empty in every other program.
     pub(super) env_traced: Known<EnvTraced>,
-    /// In a program with weak references: the classes whose tables the program builds (the
+    /// In the same programs: the classes whose tables the program builds (the
     /// objects a class value with a vtable may be), and each interface's implementation tables,
     /// `(index, concrete type)`: what the trace glue of a class or interface value dispatches on
     /// (glue/trace.rs). Both sorted; empty in every other program.
@@ -219,6 +220,8 @@ pub(super) struct Boxing {
     /// Environments and captured variables' cells may be weakly held (some are traced): their
     /// releases take the three-way sequence (rc.rs `release_weak`).
     pub(super) weak_envs: Known<bool>,
+    /// The trace glue looks into some closure (`env_traced` has one).
+    pub(super) closures_traced: Known<bool>,
     /// Interfaces whose values are converted to `any` / `unknown`: their tables hold the
     /// `any` table of their concrete type (`Cx::vtable`, `make_dyn`).
     pub(super) dyn_to_any: Set<DefId>,

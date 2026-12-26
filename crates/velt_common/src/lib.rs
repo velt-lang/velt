@@ -11,6 +11,7 @@ pub mod half;
 pub mod hook_demand;
 pub mod hook_sig;
 pub mod ice;
+pub mod own_collections;
 pub mod pure_std;
 mod room;
 pub mod std_hooks;
