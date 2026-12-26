@@ -283,7 +283,10 @@ impl FnLower<'_, '_> {
                 let v = self.expr(inner);
                 self.downcast_value(v, (inner.ty, e.ty), false, false)
             }
-            K::ToDyn { expr, impl_index } => self.make_dyn(expr, *impl_index, e.ty),
+            K::ToDyn { expr, impl_index } => {
+                self.note_proxied(expr);
+                self.make_dyn(expr, *impl_index, e.ty)
+            }
             K::Throw(inner) => self.throw(inner),
             K::Await(inner) => self.await_expr(inner),
             k => ice(format_args!("unexpected expression {k:?}")),

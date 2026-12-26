@@ -67,6 +67,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             view_writes: None,
             mirror_drop: false,
             any_context: None,
+            origins: Default::default(),
             cast_fail: Default::default(),
             field_write: false,
             live_tag: None,

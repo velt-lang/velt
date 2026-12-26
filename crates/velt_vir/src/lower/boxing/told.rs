@@ -65,6 +65,8 @@ impl Facts {
             dyn_to_any
             proxy_new
             proxy_targets
+            proxied
+            proxied_any
             proxy_casts
             proxy_reads
             array_view_targets
