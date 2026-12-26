@@ -53,6 +53,8 @@ mod shared_closures;
 mod stringify_args;
 #[path = "scaling/struct_tuples.rs"]
 mod struct_tuples;
+#[path = "scaling/worker_held.rs"]
+mod worker_held;
 #[path = "scaling/wrapper_args.rs"]
 mod wrapper_args;
 
