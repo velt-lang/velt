@@ -84,10 +84,10 @@ function made(): usize {
   // Two variables, reported by itself; the entries after the head and the texts.
   const d = base + DESC;
   set(d, 2 * 64 + 32 + 2);
-  set(d + 24, fnAddress(releaseFirst) as u64);
-  set(d + 32, 24 | (24 << 40));
-  set(d + 48, fnAddress(releaseSecond) as u64);
-  set(d + 56, 32 | (48 << 40));
+  set(d + 32, fnAddress(releaseFirst) as u64);
+  set(d + 40, 24 | (32 << 40));
+  set(d + 64, fnAddress(releaseSecond) as u64);
+  set(d + 72, 32 | (64 << 40));
   ORDER.set(0);
   INNER.set(0);
   return base;
