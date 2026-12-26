@@ -130,6 +130,7 @@ pub(super) fn lower_program_kept<'h>(
     keep: bool,
 ) -> Kept<'h> {
     let mut types = hir.types.for_lowering();
+    let endless = velt_sema::expansive_types::unused_endless(hir);
     let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = opts.counted_seed.is_some_and(|s| s.no_await_steps);
     let mut entry_no_steps = false;
@@ -167,7 +168,8 @@ pub(super) fn lower_program_kept<'h>(
         let pass_start = std::time::Instant::now();
         let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         cx.find_rejecting();
-        cx.find_answered_shapes();
+        cx.lay.endless = Some(endless.clone());
+        cx.find_answered_shapes(&endless);
         cx.proxy_loaded = cx.find_proxy_class().is_some();
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;

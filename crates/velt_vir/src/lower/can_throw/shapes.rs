@@ -2,7 +2,8 @@
 //! as sema has them, and a function type in them may say "throws" where none of its values does:
 //! lowering's canonical type says so, and would not find the shape.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_sema::expansive_types::mentions_one;
 use velt_sema::hir::{DefId, TyId};
 
 use crate::lower::Cx;
@@ -21,14 +22,20 @@ pub(in crate::lower) struct AnsweredShapes {
 
 impl Cx<'_> {
     /// Finds [`AnsweredShapes`], before any type is asked for: canonical types depend on them.
-    pub(in crate::lower) fn find_answered_shapes(&mut self) {
+    /// `endless`: the definitions whose types never end (velt_sema `expansive_types.rs`). A shape
+    /// that has one is left out: nothing uses it, and it has no canonical type to come to.
+    pub(in crate::lower) fn find_answered_shapes(&mut self, endless: &FxHashSet<DefId>) {
         let (hir, o) = (self.hir, crate::lower::record::between());
+        let ends = |cx: &Self, t: TyId| endless.is_empty() || !mentions_one(&cx.types, t, endless);
         let mark = self.unreduced.len();
         for _ in 0..ROUNDS {
             let mut found = AnsweredShapes::default();
             // Of two definitions of one shape the first stands for both, whatever the order here.
             let first = |at: &mut DefId, d: DefId| *at = (*at).min(d);
             for (key, &d) in hir.anon_shapes().all(o) {
+                if !key.iter().all(|f| ends(self, f.1)) {
+                    continue;
+                }
                 let of = |cx: &mut Self, f: &(String, TyId, bool, bool)| {
                     (f.0.clone(), cx.canon(f.1), f.2, f.3)
                 };
@@ -38,6 +45,9 @@ impl Cx<'_> {
                 }
             }
             for (key, &d) in hir.union_shapes().all(o) {
+                if !key.iter().all(|&t| ends(self, t)) {
+                    continue;
+                }
                 let mut own: Vec<TyId> = key.iter().map(|&t| self.canon(t)).collect();
                 own.sort_unstable();
                 own.dedup();
