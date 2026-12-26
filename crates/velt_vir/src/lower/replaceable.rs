@@ -52,8 +52,6 @@ pub(super) struct FieldWrites {
     loose: Written,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
-    /// The direct subclasses of each class.
-    pub(super) subclasses: rustc_hash::FxHashMap<DefId, Vec<DefId>>,
 }
 
 /// A direct callee with the type arguments of a call (`Cx::callee_id`).
@@ -307,18 +305,19 @@ impl<'h> Cx<'h> {
             .map(|f| (root, f.name.as_str()))
     }
 
+    /// The writes to fields of the whole program: of every body, also what no code of it needs.
     pub(super) fn scan_field_writes(&mut self) -> FieldWrites {
+        self.asking(|cx| cx.scan_all_field_writes())
+    }
+
+    fn scan_all_field_writes(&mut self) -> FieldWrites {
         let mut out = FieldWrites::default();
         let hir = self.hir;
         let mut scans = Vec::new();
-        for (i, def) in hir.all_defs().iter().enumerate() {
+        for def in hir.all_defs().iter() {
             let mut s = Scan::default();
             match def {
                 hir::Def::Adt(a) => {
-                    if let Some(TyKind::Adt(b, _)) = a.base.map(|t| self.raw_kind(t)) {
-                        let sub = DefId(i as u32);
-                        out.subclasses.entry(*b).or_default().push(sub);
-                    }
                     for f in &a.fields {
                         f.default.iter().for_each(|e| self.scan_expr(e, &mut s));
                     }
@@ -479,18 +478,22 @@ impl<'h> Cx<'h> {
         note_taken(e, s);
         self.scan_view(e.ty, s);
         // An object lent to be changed is passed as its address: what it is read from keeps it.
-        let t = self.subst(e.ty, &s.targs);
-        let object = self.is_class(t);
-        match &e.kind {
+        let object = matches!(
+            &e.kind,
             K::Field {
                 mode: hir::UseMode::BorrowMut,
                 ..
-            }
-            | K::UnwrapSome(_, hir::UseMode::BorrowMut)
-            | K::UnwrapVariant {
-                mode: hir::UseMode::BorrowMut,
-                ..
-            } if object => {}
+            } | K::UnwrapSome(_, hir::UseMode::BorrowMut)
+                | K::UnwrapVariant {
+                    mode: hir::UseMode::BorrowMut,
+                    ..
+                }
+        ) && {
+            let t = self.subst(e.ty, &s.targs);
+            self.is_class(t)
+        };
+        match &e.kind {
+            _ if object => {}
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
                 // The value the place held is dropped.
                 if s.drops && !s.unknown {

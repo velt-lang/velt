@@ -1,0 +1,13 @@
+<div ||1|none|false false|->
+<div id=one|id|2|none|false false|->
+<div id=one class=two data-x=3 aria-label=l|id,class,data-x,aria-label,children|5|string|true false|->
+<component a=1 b=x|a,b,children|3|number|true false|k>
+a,b,child,key
+<component a=1|a|2|none|false false|first> <component a=1|a|2|none|false false|last>
+<component c=undefined a=0|c,a,children|3|2|true false|->
+<div a=1 title=t class=after|a,title,class|4|none|false true|-> <div a=1 title=after|a,title|3|none|false true|->
+<div a=2 z=1|a,z|3|none|false false|-> <div x=1 y=[2] z=1|x,y,z|4|none|false false|->
+<div a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8|a,b,c,d,e,f,g,h|9|none|false false|->
+<div a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8 i=9|a,b,c,d,e,f,g,h,i|10|none|false false|->
+<div style={"color":"red","top":1} on=function list=[1,{"n":2}]|style,on,list|4|none|false false|->
+<component a=0 b=n0|a,b|3|none|false false|0><component a=1 b=n1|a,b|3|none|false false|1><component a=2 b=n2|a,b|3|none|false false|2> a,b,child,key,class
