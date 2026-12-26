@@ -1,0 +1,42 @@
+// a body checked again REPLACES what it stores: W<null> first, W<A | null> once `probe`'s result is known
+class A extends Error {
+  k = 1;
+}
+
+class W<T> extends Error {
+  v: T;
+  constructor(v: T) {
+    super("w");
+    this.v = v;
+  }
+}
+
+const h: { f: () => void } = { f: () => {} };
+const g: { f: () => void } = { f: () => {} };
+
+function probe() {
+  try {
+    h.f();
+  } catch (e) {
+    return e;
+  }
+  return null;
+}
+
+function use() {
+  try {
+    g.f();
+  } catch (e) {
+    return e instanceof W ? 1 : 2;
+  }
+  return 0;
+}
+
+h.f = () => {
+  throw new A("a");
+};
+const p = probe();
+g.f = () => {
+  throw new W(p);
+};
+console.log(use());
