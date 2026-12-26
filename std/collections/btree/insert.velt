@@ -34,9 +34,11 @@ export function insert<K extends Comparable<K>, V>(p: Pool<K, V>, key: K, value:
   const win = windowOf(key);
   noteEdges(p, key, win);
   const leaf = p.findLeaf(key, win);
+  const path = p.paths;
   const base = (leaf as usize) * F;
   const n = p.leafCount(leaf);
   const [found, pos] = leafLocate(p, leaf, key, win);
+  p.ownPath(path);
   if (found != NO_SLOT) {
     const live = !p.valFill[0].hasBlank();
     if (live) {
