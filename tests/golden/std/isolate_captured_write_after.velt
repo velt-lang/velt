@@ -1,0 +1,42 @@
+// E2 (#5224): a field of an object that an async closure captured is written after the closure is installed
+// on the workers, each of which copied the object with it: they would go on with the old value, where
+// Node has the one object. For a local, a plain object and an instance of a class, the closure given
+// as it is written or by a name, and for a `const` of the entry.
+import { installOnWorkers } from "velt/task";
+
+class Config {
+  v = 1;
+}
+
+async function main() {
+  const plain = { v: 1 };
+  const a = installOnWorkers(async (n: number): Promise<string> => `${plain.v} ${n}`);
+  plain.v = 7;
+
+  const made = new Config();
+  const b = installOnWorkers(async (n: number): Promise<string> => `${made.v} ${n}`);
+  made.v = 7;
+
+  const named = { v: 1 };
+  const read = async (n: number): Promise<string> => `${named.v} ${n}`;
+  const c = installOnWorkers(read);
+  named.v = 7;
+
+  for (const inst of [a, b, c]) {
+    console.log(
+      await inst.spawnOn(
+        0,
+        async (f: (n: number) => Promise<string>): Promise<string> => await f(1),
+      ),
+    );
+  }
+}
+
+const entry = { v: 1 };
+const d = installOnWorkers(async (n: number): Promise<string> => `${entry.v} ${n}`);
+entry.v = 7;
+
+await main();
+console.log(
+  await d.spawnOn(0, async (f: (n: number) => Promise<string>): Promise<string> => await f(1)),
+);
