@@ -1,7 +1,8 @@
-//! A round of a check that finds types whose values may be frozen (`crate::freezable`), or the views
-//! of objects the program makes (`Ctx::views_changed`), is followed by another, and all that the passes after the inference of what throws report in it is
-//! thrown away. Whether it does is told before those passes: a round that finds one ends
-//! with only what the next one is to begin with (`rounds::late_facts`) found.
+//! A round of a check is followed by another when it finds types whose values may be frozen
+//! (`crate::freezable`), or the views of objects the program makes (`Ctx::views_changed`), and all
+//! that the passes after the inference of what throws report in it is thrown away. Whether it will
+//! be is told before those passes: such a round ends with only what the next one is to begin with
+//! (`rounds::late_facts`) found.
 
 use rustc_hash::FxHashSet;
 

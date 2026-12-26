@@ -196,6 +196,8 @@ fn run_from<'m>(
                 // What the steps below would each check the program again for is only noted: the
                 // check that starts over begins with it. (Not with an error of the first round that
                 // may last, which the next round decides above, once it has the views.)
+                // Never a round that ended early (`object_copies::repeated`): it may have errors of the
+                // copies' check, but none about what throws, which this asks for.
                 timings::mark("mark: started over with the ladder's later steps left out");
                 note_late(&mut cx, &mut assumed.borrow_mut());
                 break;
