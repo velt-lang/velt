@@ -50,6 +50,9 @@ pub(super) fn unify(cx: &mut Ctx, new: &[DefId]) {
         let (Some(to), Some(own)) = (twin(cx, f), twin(cx, d)) else {
             continue;
         };
+        // One with read-only arrays is the one with mutable ones before lowering
+        // (`Ctx::array_twins`): that takes part here, or the two would stand for one another.
+        let (to, own) = (mutable(cx, to), mutable(cx, own));
         if to == own {
             continue;
         }
@@ -70,6 +73,11 @@ pub(crate) fn alike(cx: &Ctx, a: TyId, b: TyId) -> bool {
 /// The object type lowering has for the interface's `d`.
 fn twin(cx: &Ctx, d: DefId) -> Option<DefId> {
     cx.readonly_twins.get(&d).map(|t| t.0)
+}
+
+/// Object type `d` with its read-only arrays mutable.
+fn mutable(cx: &Ctx, d: DefId) -> DefId {
+    cx.array_twins.get(&d).copied().unwrap_or(d)
 }
 
 /// The names of `d`'s fields, and which are optional; `None` for a generic one.
