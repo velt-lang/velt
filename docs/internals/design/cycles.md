@@ -589,7 +589,7 @@ an object is freed only if every reference to it is from objects freed with it. 
 garbage is not reached by the program, so nothing changes it while the search looks, and what became
 garbage later is found by the next search. An object that joins meanwhile takes no part.
 
-**A large set** (from 65,536 objects, those the last collection left and those that joined since) is
+**A large set** (from 262,144 objects, those the last collection left and those that joined since) is
 always collected in steps (`cycles_pace.velt`), so no `new` waits for all of it: whole, a set with
 1,000,000 live objects took 160 ms. Once it is due, the search does a share of its work each time 256
 more objects joined, 16 slots looked at for each: about 0.03 ms; the longest
@@ -608,8 +608,8 @@ was freed, by the pass or by its count. The other passes follow where it grew, w
 it do. After a pass that freed less than half of what it looked at the next 7 searches begin without it.
 
 The next share comes when another 256 objects of the program's joined. Those that the search itself adds don't count,
-or one search would run within a few allocations. A smaller set is collected whole, in at most a few
-milliseconds.
+or one search would run within a few allocations. A smaller set is collected whole, which holds the
+program up for 12 to 45 ms where it has more than about 100,000 objects, and takes less time in all where the set really grew.
 
 A search ends early when a collection of the whole set starts, or the set is given up at its task's
 end. The bound is on the search, not on a group: a dead ring of 100,000 objects is counted and freed in one

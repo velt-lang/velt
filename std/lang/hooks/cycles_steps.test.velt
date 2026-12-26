@@ -508,13 +508,13 @@ describe("a collection in steps", () => {
     cycleCollectAll();
     const before = live();
     // Of each ring one object joins, and the search adds the other.
-    for (let i = 0; i < 70_000; i++) {
+    for (let i = 0; i < 270_000; i++) {
       release(ring(2, false));
     }
     expect(STATE.get() & DUE).toBe(DUE);
     cycleSafepoint();
     expect(ld(ownSet() + TS_RUN) !== 0).toBe(true);
-    expect(live() < before + 140_000).toBe(true);
+    expect(live() < before + 540_000).toBe(true);
     expect(STATE.get() & DUE).toBe(0);
     runSteps();
     cycleCollectAll();
