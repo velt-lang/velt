@@ -32,10 +32,7 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 
 pub(crate) use encode::fill;
-pub(crate) use mark::{
-    check as check_mark, code_role, handle_roles, ints_roles, mask_roles, matrix_roles,
-    roles as mark_roles, vector_roles,
-};
+pub(crate) use mark::{check as check_mark, roles as mark_roles};
 pub(crate) use site::share_params;
 
 /// What the check of a program knows of its `@gpu` functions; empty without velt/gpu.
@@ -78,6 +75,18 @@ pub(crate) struct Printed {
     pub parts: String,
     /// Where each line of the texts stands.
     pub places: Vec<Span>,
+}
+
+/// Finds velt/gpu's own function and types, once the modules' items are declared. Before any type
+/// is resolved: a signature that asks for the result of a function (`ReturnType<typeof f>`) has
+/// its body checked while signatures are collected, and `v * 2` is told from `2 * 2` by them.
+pub(crate) fn find_types(cx: &mut Ctx) {
+    cx.gpu.code = mark::code_role(cx);
+    cx.gpu.vectors = mark::vector_roles(cx);
+    cx.gpu.matrices = mark::matrix_roles(cx);
+    cx.gpu.ints = mark::ints_roles(cx);
+    cx.gpu.masks = mark::mask_roles(cx);
+    cx.gpu.handles = mark::handle_roles(cx);
 }
 
 /// Checks the marked functions, and prints those `gpuCode` is called with.

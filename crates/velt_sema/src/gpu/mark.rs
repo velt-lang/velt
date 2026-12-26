@@ -6,7 +6,7 @@ use velt_syntax::ast;
 
 use super::ir::Handle;
 use crate::ctx::{Ctx, Item};
-use crate::defs::FnKind;
+use crate::defs::{FnKind, FnSource};
 use crate::hir::{DecoratorTarget, DefId, IntTy, TyKind};
 
 /// The definitions of velt/gpu's decorators, when their module is loaded.
@@ -28,7 +28,7 @@ pub(crate) fn roles(cx: &Ctx) -> Option<Roles> {
 }
 
 /// velt/gpu's `gpuCode`, when it is loaded.
-pub(crate) fn code_role(cx: &Ctx) -> Option<DefId> {
+pub(super) fn code_role(cx: &Ctx) -> Option<DefId> {
     match cx.std_def(std_item!(gpu_code, "gpuCode")) {
         Some(Item::Def(d)) => Some(d),
         _ => None,
@@ -36,7 +36,7 @@ pub(crate) fn code_role(cx: &Ctx) -> Option<DefId> {
 }
 
 /// velt/gpu's vectors and their numbers of parts, when the program loads them.
-pub(crate) fn vector_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+pub(super) fn vector_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
     let types = [
         (std_item!(gpu_vec2f, "Vec2f"), 2),
         (std_item!(gpu_vec3f, "Vec3f"), 3),
@@ -50,7 +50,7 @@ pub(crate) fn vector_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
 }
 
 /// velt/gpu's vectors of `i32`s and their numbers of parts, when the program loads them.
-pub(crate) fn ints_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+pub(super) fn ints_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
     sized(
         cx,
         &[
@@ -62,7 +62,7 @@ pub(crate) fn ints_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
 }
 
 /// The same of those of `bool`s.
-pub(crate) fn mask_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+pub(super) fn mask_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
     sized(
         cx,
         &[
@@ -83,7 +83,7 @@ fn sized(cx: &Ctx, types: &[(&str, u8)]) -> Vec<(DefId, u8)> {
 }
 
 /// velt/gpu's textures and samplers, when the program loads them.
-pub(crate) fn handle_roles(cx: &Ctx) -> Vec<(DefId, Handle)> {
+pub(super) fn handle_roles(cx: &Ctx) -> Vec<(DefId, Handle)> {
     let types = [
         (std_item!(gpu_texture_2d, "Texture2D"), Handle::Texture2d),
         (std_item!(gpu_texture_cube, "TextureCube"), Handle::Cube),
@@ -128,7 +128,7 @@ pub(crate) fn handle_roles(cx: &Ctx) -> Vec<(DefId, Handle)> {
 }
 
 /// velt/gpu's matrices and their numbers of columns, when the program loads them.
-pub(crate) fn matrix_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
+pub(super) fn matrix_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
     let types = [
         (std_item!(gpu_mat3f, "Mat3f"), 3),
         (std_item!(gpu_mat4f, "Mat4f"), 4),
@@ -144,6 +144,25 @@ pub(crate) fn matrix_roles(cx: &Ctx) -> Vec<(DefId, u8)> {
 fn mark(cx: &Ctx, role: DefId, target: DecoratorTarget) -> Option<Span> {
     let uses = cx.decorator_uses.get(&target)?;
     uses.iter().find(|u| u.def == role).map(|u| u.span)
+}
+
+/// Is `@gpu` written on function `d`, whose decorators are not checked yet? A body checked while
+/// signatures are collected (`ReturnType<typeof f>`) may name it: [`check`] notes the mark, or
+/// says why it can't stand there, later.
+pub(super) fn written_before_check(cx: &Ctx, d: DefId) -> bool {
+    let (Some(roles), Some(f)) = (roles(cx), cx.try_fn(d)) else {
+        return false;
+    };
+    let Some(FnSource::Decl(decl)) = f.source.get() else {
+        return false;
+    };
+    let checked = &decl.sig as *const ast::FnSig as usize;
+    !cx.decorated_checked.contains(&checked)
+        && decl.sig.decorators.iter().any(|dec| {
+            let path = crate::decorators::path_of(&dec.expr);
+            path.and_then(|p| cx.lookup_path_at(f.module, &p, p.last()?.span))
+                .is_some_and(|i| matches!(i, Item::Def(d) if d == roles.gpu))
+        })
 }
 
 /// Checks `@gpu` on function `d` (signature `sig`) and `@index` on its parameters, if it has them,
