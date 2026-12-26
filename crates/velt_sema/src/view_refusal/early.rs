@@ -156,7 +156,8 @@ pub(crate) fn decide(cx: &mut Ctx) {
         return crate::timings::mark(who);
     }
     let found = match cx.views_early.found {
-        Some(found) => found,
+        Some(found) if !checks || found != Found::None => found,
+        Some(_) => ask(cx),
         None => ask(cx),
     };
     cx.views_early.found = Some(found);

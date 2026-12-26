@@ -115,6 +115,9 @@ fn analyze_after_bodies(cx: &mut ctx::Ctx) {
     timings::pass("views: early", || crate::view_refusal::early::decide(cx));
     before_generated(cx);
     generated_phase(cx);
+    if !crate::body::lazy_std::lowers(cx) {
+        timings::pass("views: early", || crate::view_refusal::early::decide(cx));
+    }
     body::expr::kept_lists::fill(cx);
     analyze_after_phase(cx);
 }
@@ -179,6 +182,9 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     // The setters of an interface written through one its values convert to are made too, before the
     // errors they throw are inferred (`throws::groups`).
     cx.upcast_writes();
+    if !crate::body::lazy_std::lowers(cx) {
+        timings::pass("views: early", || crate::view_refusal::early::decide(cx));
+    }
     timings::pass("iface_method_values::check", || {
         crate::iface_method_values::check(cx)
     });
