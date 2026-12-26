@@ -269,7 +269,9 @@ that a collection is due and never collects). A due collection starts in `cycleS
 called before the allocation of each `new` of a tracked class in the program's own code (never
 std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
 is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
-starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
+starts in between. The callback of a `with`, `write` or exclusive `read` whose lock may hold a tracked object
+runs between `cycleLocked()` and `cycleUnlocked()`, also when a panic leaves it: `cycleAdopt` does nothing
+in between, and no collection starts. Its free, and a transfer that moves it in place to another task, empties its slot
 inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
 slot is two words, object and descriptor, whose upper 16 bits are a count used by collections (0 in
 an emptied one's first word). Slot `n` is at
@@ -279,8 +281,10 @@ a full `T` by a larger copy (the old one stays allocated).
 While a collection in steps is under way (cycles.md "A collection in steps"), that count is a note of
 the search, and slots move only in its first pass; compiled code reads neither.
 The collector finds a child's descriptor by its trace glue in the program's table
-(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
-program's word for `T`). A descriptor is six
+(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)`, which the first collection copies
+and sorts by trace; `slots`: the program's word for `T`); the word 1 for a descriptor is a counted
+block of no class (a shared array, an object of an object type), which has no slot and which a
+collection looks through. A descriptor is six
 words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
 glue (the last three take the object as one 64-bit word), and 1 where an object may hold
 references its trace glue does not report (a function's captures, an `any`), else 0, and the glue that clears the weak references to the
@@ -907,6 +911,7 @@ struct ModuleDesc {
   void (*drop)(void *state);
   const char *names;   /* each slot's name, NUL-terminated, in slot order */
   void (*rest)(void *state); /* the root file's slots, or NULL */
+  void **refresh;     /* `velt dev`: the word with the last reload's record, else NULL */
 };
 /* no runtime defines these: lowering calls std's hooks (#2196 9c): */
 void *velt_module_state(const struct ModuleDesc *desc, uint64_t slot);
@@ -945,7 +950,10 @@ with code 1. The block is not dropped while the program runs (only at exit under
 runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized). A
 call with a different descriptor than the block was made with (code swapped in by `velt dev`)
 gets a block of its own, which `rest` (when not null) completes after `init`, as that code's
-`main` does not run again.
+`main` does not run again; or, when the record in the word at `refresh` names the descriptor, it
+takes over the block of the version before and runs the initializers the record lists over it
+(module_blocks.velt `takeOver`, design/hot-reload.md decision 2). Only a program for `velt dev` has
+that word.
 
 The call takes the process-wide *module lock* unless the thread holds it: inside a task until
 the end of the poll, and every later poll of that task takes it at its start; outside a task (a

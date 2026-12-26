@@ -8,6 +8,7 @@
 //!   itself (what leaves it is a share), in part; and it is a param,
 //!   a variable of its own, or a binding by reference known to live as long (`LInfo::held`). What
 //!   holds any other binding (a loop's element) may go first.
+//!   A module's `const` is such an `s` for the whole program, and so is a `let` nothing assigns.
 //! - `p` is only read: whatever keeps it (a `return`, a closure, a store) moves or captures it.
 //!   A read of it that keeps the object (`kept.push(p)`, used again) shares it there.
 //! - no code of the program assigns the field (`field_assigned`), or the rest of the block that
@@ -30,9 +31,20 @@ use velt_sema::hir::{self, LocalId, TyId, TyKind, UseMode};
 
 use super::flags::{GOES, PARTED};
 use super::place::part_root;
+use super::replaceable::CalleeId;
+use super::scope_stores::BUDGET;
 use super::stabilize::shared_place;
 use super::FnLower;
 use crate::vir::{Place, Rvalue, Ty};
+
+/// What a call may write while an argument is lent to it (`held_for_call`).
+#[derive(Clone, Copy)]
+pub(super) enum Writes {
+    /// Nothing the argument is reached through: a quiet callee (quiet.rs).
+    None,
+    /// What the direct callee writes, or, chosen at run time, anything.
+    Of(Option<CalleeId>),
+}
 
 impl FnLower<'_, '_> {
     /// The place `let local = init` reads without a count (module docs).
@@ -116,15 +128,90 @@ impl FnLower<'_, '_> {
     /// Does what `place` starts from hold the object it refers to as long as `local`, declared
     /// as it, lives (module docs)?
     fn held_place(&mut self, local: LocalId, place: &hir::Expr) -> bool {
+        self.held_object(place) && self.never_reassigned(local, place)
+    }
+
+    /// Does what `place` starts from hold the object it refers to as long as no field on the way
+    /// gets another value?
+    fn held_object(&mut self, place: &hir::Expr) -> bool {
+        let ty = self.sub(place.ty);
+        if self.in_module_const(place) {
+            return self.lendable(ty) && !self.frozen_root(place);
+        }
         let Some(root) = part_root(place) else {
             return false;
         };
-        let ty = self.sub(place.ty);
         let object = self.lendable(ty) && !matches!(place.kind, hir::ExprKind::Local(..));
-        object
-            && self.holds_to_the_end(root)
-            && !self.frozen_root(place)
-            && self.never_reassigned(local, place)
+        object && self.holds_to_the_end(root) && !self.frozen_root(place)
+    }
+
+    /// Is `place` a module `const` that holds an object, or a `let` nothing gives another value, or a
+    /// field of one? The module's state keeps it to the end of the program.
+    fn in_module_const(&mut self, place: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &place.kind {
+            K::Global(d) => {
+                let weak = matches!(self.cx.hir.def(*d), hir::Def::Global(g) if g.weak);
+                !weak && self.slot_of(*d).is_some() && !self.slot_reassigned(*d)
+            }
+            K::Field { base, .. }
+            | K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base) => self.in_module_const(base),
+            _ => false,
+        }
+    }
+
+    /// Does the object `place` (an argument a call borrows) need no share for the call: is it held
+    /// by what `place` starts from, and is no field on the way given another value by `callee` or by
+    /// the arguments `later`, which are evaluated after it? The rules of a `const` that is lent the
+    /// object (module docs), for the time of the call.
+    pub(super) fn held_for_call(
+        &mut self,
+        place: &hir::Expr,
+        callee: Writes,
+        later: &[hir::Expr],
+    ) -> bool {
+        self.held_object(place) && self.stays_for_call(place, callee, later)
+    }
+
+    fn stays_for_call(&mut self, place: &hir::Expr, callee: Writes, later: &[hir::Expr]) -> bool {
+        use hir::ExprKind as K;
+        match &place.kind {
+            K::Local(..) | K::Global(_) => true,
+            K::Field { base, index, .. } => {
+                let bty = self.sub(base.ty);
+                // A constructor's own writes count as none, so the arguments are asked there.
+                let unfinished =
+                    (self.ctor_self.is_some() || self.asyncx.is_some()) && self.is_class(bty);
+                let assigned = self.cx.field_assigned(bty, *index);
+                (!assigned || !self.callee_assigns(callee, bty, *index))
+                    && (!(assigned || unfinished)
+                        || later.iter().all(|x| !self.may_assign(x, bty, *index)))
+                    && self.stays_for_call(base, callee, later)
+            }
+            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
+                self.stays_for_call(base, callee, later)
+            }
+            _ => false,
+        }
+    }
+
+    fn callee_assigns(&mut self, callee: Writes, base: TyId, index: u32) -> bool {
+        match callee {
+            Writes::None => false,
+            Writes::Of(d) => self.cx.callee_may_write(d, base, index),
+        }
+    }
+
+    /// Can evaluating `e` give field `index` of a value of type `base` another value?
+    fn may_assign(&mut self, e: &hir::Expr, base: TyId, index: u32) -> bool {
+        if self.runs_no_code(e) {
+            return false;
+        }
+        let targs = self.targs.clone();
+        let stores = self.cx.stores_of_rest(&[], Some(e), &targs, Some(BUDGET));
+        self.cx.stores_may_write(stores.as_deref(), base, index)
     }
 
     /// Is `ty` an object, or an object or null, held as one pointer? Not an array (module docs),
@@ -181,7 +268,7 @@ impl FnLower<'_, '_> {
     fn never_reassigned(&mut self, local: LocalId, place: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &place.kind {
-            K::Local(..) => true,
+            K::Local(..) | K::Global(_) => true,
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 let unfinished = self.ctor_self.is_some() || self.asyncx.is_some();

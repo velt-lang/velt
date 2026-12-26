@@ -107,6 +107,16 @@ export class RegExpMatch {
     return this.group(n) ?? "";
   }
 
+  /** `m[n]` in a text (`${m[1]}`, `String(m[1])`): `undefined` for a group that took no part. */
+  indexText(n: usize): string {
+    return this.group(n) ?? "undefined";
+  }
+
+  /** `m[n]` where `undefined` is told from a text (`console.log(m[1])`). */
+  indexOrUndefined(n: usize): string | undefined {
+    return this.group(n) ?? undefined;
+  }
+
   /**
    * `m.at(n)`: group `n` (0 = the whole match, a negative `n` counted from the end), `undefined`
    * if it did not take part or does not exist, as JS's `Array.prototype.at`. A read `m[n]`
@@ -135,8 +145,13 @@ export class RegExpMatch {
     }
     all.push(this.index as number);
     all.push(s);
-    const groups = this.groups;
-    if (groups !== undefined) {
+    if (this.names.some((n) => n != "")) {
+      const groups: Record<string, any> = {};
+      for (let i: usize = 0; i < this.names.length; i++) {
+        if (this.names[i] != "") {
+          groups[this.names[i].clone()] = this.captures[i] ?? undefined;
+        }
+      }
       all.push(groups);
     }
     return all.slice(from as i64);

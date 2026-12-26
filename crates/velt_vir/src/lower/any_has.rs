@@ -13,7 +13,7 @@
 //! - a standard library class: the JavaScript built-in it stands for (`Map.prototype`, a typed
 //!   array's indexes; any_has_builtin.rs), not its implementation's private fields;
 //! - a `Record<string, V>`: its keys, and what every object has from `Object.prototype` (unless
-//!   `Object.create(null)` made it);
+//!   `Object.create(null)` made it); one keyed by a union of literals: the names it lists;
 //! - arrays and tuples: their indexes, `length` and `Array.prototype`; functions what
 //!   `Function.prototype` has; a promise `Promise.prototype`;
 //! - strings, numbers, booleans and symbols: Node's `TypeError` (the glue stops the program).
@@ -458,10 +458,25 @@ impl FnLower<'_, '_> {
                 m.name == velt_common::std_key!(record_in_any) && m.kind == DynMemberKind::Method
             })
         });
-        let ready = has.and_then(|m| self.ready(ty, &m));
-        let Some(r) = ready.filter(|_| matches!(self.cx.kind(k), TyKind::Str)) else {
+        if !matches!(self.cx.kind(k), TyKind::Str) {
+            return self.any_has_named(data, key, ty);
+        }
+        let Some(r) = has.and_then(|m| self.ready(ty, &m)) else {
             return self.ret_status(HAS_UNSUPPORTED);
         };
+        // `Object.hasOwn` asking for a property `defineProperty` defined (`OWN_ASKED`).
+        if let Some((v, plain)) = self.record_defined(data, ty) {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let name = ty::Str::arg(Operand::Copy(Place::local(key)));
+            let own = hooks::record_defined_own(self, [v], this, name)
+                .emit(self)
+                .op();
+            let yes = self.new_block();
+            self.branch(own, yes, plain);
+            self.switch_to(yes);
+            self.ret_status(HAS_YES);
+            self.switch_to(plain);
+        }
         let kvt = self.cx.ty(k);
         let kp = self.deref_param(key, k);
         let ks = self.share_value(Operand::Copy(kp), k);
@@ -472,6 +487,37 @@ impl FnLower<'_, '_> {
         let v = self.invoke_ready(&r, this, vec![(kslot, k)]);
         let st = self.rvalue_temp(Ty::U8, Rvalue::Cast(v, Ty::U8));
         self.terminate(Terminator::Return(st));
+    }
+
+    /// `key in r` for a record whose keys are not any string (`Record<"a" | "b", V>`), so that `key`
+    /// may be none of their type: whether it is among their names, which are few.
+    fn any_has_named(&mut self, data: vir::Local, key: vir::Local, ty: TyId) {
+        self.has_known(key, &OBJECT_PROTO);
+        let Some((names, sa)) = self.record_names(data, ty) else {
+            return self.ret_status(HAS_UNSUPPORTED);
+        };
+        let svt = self.cx.ty(sa);
+        let np = Place::local(self.copy_to_temp(names, svt));
+        let arr = self.content(&np, sa);
+        let n = Operand::Copy(proj(&arr, Proj::Field(1)));
+        let n = self.rvalue_temp(Ty::U64, Rvalue::Cast(n, Ty::U64));
+        let (k, found) = (self.temp(Ty::U64), self.temp(Ty::U8));
+        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+        self.assign(Place::local(found), Rvalue::Use(cint(HAS_NO, Ty::U8)));
+        let str_ = self.cx.str_ty();
+        self.count_loop(k, n, |lw, kv| {
+            let name = lw.elem_place(&arr, kv, str_);
+            let name = lw.addr(name);
+            let same = lw.str_eq(name, Operand::Copy(Place::local(key)));
+            let same = lw.rvalue_temp(Ty::U8, Rvalue::Cast(same, Ty::U8));
+            let seen = Operand::Copy(Place::local(found));
+            lw.assign(
+                Place::local(found),
+                Rvalue::Binary(BinOp::BitOr, seen, same),
+            );
+        });
+        self.drop_glue(np, sa);
+        self.terminate(Terminator::Return(Operand::Copy(Place::local(found))));
     }
 
     /// Return the boolean the `any` at `out` holds as the slot's answer.

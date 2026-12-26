@@ -3,6 +3,7 @@
 // or none) and `Connection`, then the handler's headers, into the connection's `Out`; and
 // `setHeader`, how the handler sets those.
 
+import { TcpStream } from "velt/net";
 import { statusText } from "velt/net/http";
 import { lengthValue } from "../fields";
 import { oneChunk } from "./chunks";
@@ -143,4 +144,15 @@ export function writeWhole(r: Http1Response, type: i64, text: string | null, byt
     oneChunk(r.out, text, bytes);
   }
   r.endChunks();
+}
+
+/// Sends what is in `out` at once where the socket takes it: queued, it would leave the connection its
+/// buffer for responses (4 KiB), which nothing uses again and an open WebSocket would hold for hours.
+export function sendAtOnce(conn: TcpStream, out: Out) {
+  const length = out.length as number;
+  const sent = conn.tryWrite(out.buf, 0, length) as number;
+  if (sent < length) {
+    conn.writeBytesLater(out.buf, sent, length);
+  }
+  out.length = 0;
 }

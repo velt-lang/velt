@@ -21,8 +21,8 @@
 //
 // Looked at when a poll of the join ends pending (`quiet`), when a run of a child of its own
 // leaves it suspended with the join's record as its awaiter (`ranKid`: woken, a microtask's, a
-// timer's turn: sched_run.velt, sched_fire.velt; a `resolve` runs only a `new Promise`'s function
-// in place, which finishes there: sched_latch.velt `settleNow`), when a join its awaiter waits
+// timer's turn: sched_run.velt, sched_fire.velt; a `new Promise` whose `resolve` and `reject` are
+// gone, whose function runs in place: sched_latch.velt `settleNow`), when a join its awaiter waits
 // in gives up its waker (`check`: joins over joins), and when a hub holding a clone of its
 // records is listed (`heldIn`): each may have taken away the last thing that could wake it. The
 // end of a run of a shared promise lists its hub, as a wait of its holders would (`after`): its
@@ -203,9 +203,10 @@ export function held(fl: u32): usize {
  * promise is another: a promise of a different type (a `Promise<T>` in an array of
  * `Promise<T, E>`s), boxed by the compiler in a lazy wrapper the join polls, which awaits `n`
  * inside it. The join can see `n` only through the record then, which holds a reference to it for
- * as long as the child is the join's: `n` has no waker, so it never settles and the child is
- * never polled again; the child leaves the join only given up or dropped with it (`unhold`, before
- * its drop drops `n` in turn: sched_all.velt and sched_race.velt `giveUpAll`).
+ * as long as the child is the join's. `n` has no waker now, so it may never settle; but what it
+ * waits for may be a join itself, which other threads wake and whose poll makes `n` one again
+ * (#7251). So the child leaves the join finished, given up or dropped with it (`leave`, before its
+ * drop drops `n` in turn: sched_all.velt and sched_race.velt `pollKid` and `giveUpAll`).
  */
 @noInline
 function hide(c: usize, n: usize): void {
@@ -225,7 +226,10 @@ function hide(c: usize, n: usize): void {
   m.st(c + C_HOLD, n);
 }
 
-/** Child `c` of a join is given up (`giveUpAll`): its promise is the join's no more, nor its hold. */
+/**
+ * Child `c` of a join finished or is given up (`hide`): its promise is the join's no more, nor its
+ * hold.
+ */
 @inline("always")
 export function leave(c: usize): void {
   m.st(c + all.C_FUT, 0);
@@ -439,7 +443,7 @@ function ranKid(n: usize): u32 {
 
 /**
  * Started node `n` lost a waker: its run is over (`after`), or it was listed waiting in a hub
- * (sched_share_listed.velt `waiting`). When its awaiter is a join's record, that join may be one
+ * (sched_share_listed.velt `passOn`). When its awaiter is a join's record, that join may be one
  * nothing can wake now.
  */
 export function waited(n: usize): void {
@@ -456,7 +460,7 @@ export function waited(n: usize): void {
  * that waited while it slept does not wait again: sched_share_listed.velt `relist`).
  */
 @noInline
-function after(n: usize): void {
+export function after(n: usize): void {
   const fl = m.load32(n + nd.N_FLAGS);
   if ((fl & (tr.HANDED_OVER | sh.HUB_HERE | nd.DETACHED)) === tr.HANDED_OVER) {
     // Handed over, and a promise below gave its waker back (`chained`, its count down first as

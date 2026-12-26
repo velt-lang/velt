@@ -292,6 +292,18 @@ impl FnCx<'_, '_> {
         false
     }
 
+    /// Is `t` a type parameter whose bound is a class (`T extends A`) that meets `b`? Its
+    /// subclasses do as it does.
+    fn class_bound_meets(&mut self, t: TyId, b: &Bound) -> bool {
+        let TyKind::Param(n) = *self.cx.ty.kind(t) else {
+            return false;
+        };
+        let class = self.constraints.get(n as usize).copied().flatten();
+        class.is_some_and(|c| {
+            self.cx.class_of(c).is_some() && self.cx.satisfies(c, b, &self.bounds.clone())
+        })
+    }
+
     /// Is type argument `k` the type of functions given in the call alone, each of which satisfies
     /// `bound` where a call leaves its parameters with a default out (`with_defaults_open`)?
     fn holds_with_defaults(&mut self, k: usize, bound: TyId, sites: &[ArgSite]) -> bool {
@@ -393,7 +405,7 @@ impl FnCx<'_, '_> {
                         .collect(),
                 };
                 let in_scope = self.bounds.clone();
-                if !self.cx.satisfies(t, &b, &in_scope) {
+                if !self.cx.satisfies(t, &b, &in_scope) && !self.class_bound_meets(t, &b) {
                     ok = false;
                     // At the first argument (or explicit type argument) of the slot that
                     // breaks the bound, as `tsc` reports `getA(5, "x")` at `5`.
@@ -459,7 +471,7 @@ impl FnCx<'_, '_> {
     /// `Promise.reject(e)`, of `T[]` from a `never[]`, #4362): `never`, as `tsc` infers it
     /// (`parent.appendChild(document.createComment(""))`).
     pub(super) fn never_slots(
-        &self,
+        &mut self,
         slots: &[Option<TyId>],
         sites: &[ArgSite],
     ) -> Option<Vec<Option<TyId>>> {
@@ -478,32 +490,35 @@ impl FnCx<'_, '_> {
     }
 
     /// The slots of `p` (a parameter's type) where `a` (its argument's type) has `never`, through
-    /// promises, arrays, tuples, a generic class's arguments, a function's result and an optional
-    /// parameter's type.
-    pub(super) fn never_at(&self, p: TyId, a: TyId, found: &mut Vec<usize>) {
+    /// promises, arrays, tuples, a generic class's or interface's arguments, a function's result,
+    /// a union's members and an optional parameter's type.
+    pub(super) fn never_at(&mut self, p: TyId, a: TyId, found: &mut Vec<usize>) {
         if a == self.cx.ty.never {
             found.extend(self.slot_param(p));
             return;
         }
-        let both = |found: &mut Vec<usize>, ps: &[TyId], as_: &[TyId]| {
-            if ps.len() == as_.len() {
-                for (p, a) in ps.iter().zip(as_) {
-                    self.never_at(*p, *a, found);
-                }
-            }
-        };
         // An optional parameter's type (`q?: Promise<T>`).
         let p = self.cx.ty.opt_payload(p).unwrap_or(p);
-        match (self.cx.ty.kind(p), self.cx.ty.kind(a)) {
+        let pairs: Vec<(TyId, TyId)> = match (self.cx.ty.kind(p), self.cx.ty.kind(a)) {
             (&TyKind::Promise(p, _), &TyKind::Promise(a, _))
             | (&TyKind::Array(p), &TyKind::Array(a))
             // A callback's result (`f: () => Promise<T>`).
-            | (&TyKind::FnPtr { ret: p, .. }, &TyKind::FnPtr { ret: a, .. }) => {
-                self.never_at(p, a, found)
+            | (&TyKind::FnPtr { ret: p, .. }, &TyKind::FnPtr { ret: a, .. }) => vec![(p, a)],
+            (TyKind::Tuple(ps), TyKind::Tuple(as_)) => both(ps, as_),
+            (TyKind::Adt(d, ps), TyKind::Adt(e, as_)) | (TyKind::Dyn(d, ps), TyKind::Dyn(e, as_))
+                if d == e =>
+            {
+                both(ps, as_)
             }
-            (TyKind::Tuple(ps), TyKind::Tuple(as_)) => both(found, ps, as_),
-            (TyKind::Adt(d, ps), TyKind::Adt(d2, as_)) if d == d2 => both(found, ps, as_),
-            _ => {}
+            // One member given for a union (`f: (() => Promise<T>) | string`).
+            (TyKind::Adt(..), _) => (self.cx.union_members(p).unwrap_or_default())
+                .into_iter()
+                .map(|m| (m, a))
+                .collect(),
+            _ => vec![],
+        };
+        for (p, a) in pairs {
+            self.never_at(p, a, found);
         }
     }
 
@@ -671,5 +686,13 @@ impl FnCx<'_, '_> {
             }
         }
         Some(out)
+    }
+}
+
+/// The types of `ps` and `as_` that go together (none for lists of two lengths).
+fn both(ps: &[TyId], as_: &[TyId]) -> Vec<(TyId, TyId)> {
+    match ps.len() == as_.len() {
+        true => ps.iter().copied().zip(as_.iter().copied()).collect(),
+        false => vec![],
     }
 }

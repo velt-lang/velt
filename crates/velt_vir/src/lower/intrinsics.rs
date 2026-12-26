@@ -427,8 +427,9 @@ impl FnLower<'_, '_> {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
                 // A value that may hold a cycle is copied as a transfer copies it: an object
-                // reached twice once, a cycle as a cycle (#508).
-                let c = match self.cx.may_cycle(t) {
+                // reached twice once, a cycle as a cycle (#508). A function may have captured the
+                // object that holds it (an arrow in a class field, clone_ring.rs).
+                let c = match self.cx.may_cycle(t) || self.cx.clone_rings(t) {
                     true => self.clone_keeping_identity(v, t),
                     false => self.clone_value(v, t),
                 };
@@ -510,7 +511,7 @@ impl FnLower<'_, '_> {
             (I::Truthy, [a]) => self.truthy_intrinsic(a),
             (I::IsNull, [a]) => self.null_intrinsic(a, false),
             (I::IsNullish, [a]) => self.null_intrinsic(a, true),
-            (I::LooseEq, [a, b]) => self.loose_eq_intrinsic(a, b),
+            (I::LooseEq, [a, b]) => self.compared(true, (a, b), |lw| lw.loose_eq_intrinsic(a, b)),
             (I::MayHoldPrimitive, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(!self.cx.object_only(t)), Ty::Bool)
@@ -641,8 +642,10 @@ impl FnLower<'_, '_> {
             (I::Same, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
-                let (pa, pb) = self.two_places(a, b);
-                self.same_values(&pa, &pb, t)
+                self.compared(true, (a, b), |lw| {
+                    let (pa, pb) = lw.two_places(a, b);
+                    lw.same_values(&pa, &pb, t)
+                })
             }
             (I::IncludesEq, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
@@ -659,8 +662,10 @@ impl FnLower<'_, '_> {
             (I::SameValue, [a, b]) => {
                 self.check_set_identity(a.ty, a.span.to(b.span));
                 let t = self.sub(a.ty);
-                let (pa, pb) = self.two_places(a, b);
-                self.same_value_values(&pa, &pb, t)
+                self.compared(true, (a, b), |lw| {
+                    let (pa, pb) = lw.two_places(a, b);
+                    lw.same_value_values(&pa, &pb, t)
+                })
             }
             (I::Hash, [a]) => {
                 let t = self.sub(a.ty);

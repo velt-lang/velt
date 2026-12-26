@@ -177,6 +177,9 @@ impl FnCx<'_, '_> {
             Some(Item::Def(d)) if d == prelude => {}
             _ => return None,
         }
+        if let Some(h) = self.union_listed(callee, arg, span) {
+            return Some(h);
+        }
         if !keys {
             let h = (self.any_values(&prop.name, arg, span))
                 .or_else(|| self.object_values(callee, &prop.name, arg, span));
@@ -439,6 +442,9 @@ impl FnCx<'_, '_> {
     /// whose keys are only known at run time: of one with a field it only declares
     /// (`FieldInfo::declared_only`), or of an error?
     fn keyed_by_instance(&mut self, t: TyId) -> bool {
+        if self.partial_object_ty(t).is_some() {
+            return true;
+        }
         let error = self.cx.prelude_adt("Error");
         let declares = |cx: &crate::ctx::Ctx, d: DefId| {
             error.is_some_and(|e| d == e || cx.class_extends(d, e))

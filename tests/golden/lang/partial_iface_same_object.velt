@@ -1,0 +1,114 @@
+// check: no leaks
+// A value of an interface with methods given where a `Partial` of it is expected is the same
+// object: `===` holds, a write through the `Partial` is the object's own, a method called through
+// it works on that object. Only a literal of the `Partial` leaves members out.
+interface Ctx {
+  n: number;
+  readonly locals: Record<string, unknown>;
+  log: string[];
+  status(code: number): number;
+}
+
+let seen: unknown = null;
+
+function use(p: Partial<Ctx>): number {
+  seen = p;
+  const got = p.status?.(3) ?? -1;
+  p.log?.push("use");
+  if (p.n !== undefined) p.n = p.n + 100;
+  return got;
+}
+
+class Counter implements Ctx {
+  n = 7;
+  readonly locals: Record<string, unknown> = { from: "class" };
+  log: string[] = [];
+  #calls = 0;
+  status(code: number): number {
+    this.#calls += 1;
+    this.n += code;
+    return this.#calls;
+  }
+}
+
+class Loud extends Counter {
+  override status(code: number): number {
+    this.log.push(`loud ${code}`);
+    return super.status(code) * 10;
+  }
+}
+
+function show(name: string, c: Ctx, got: number): void {
+  console.log(name, got, c.n, c.log.join(), seen === c);
+}
+
+let last = 0;
+const plain: Ctx = {
+  n: 1,
+  locals: {},
+  log: [],
+  status(code) {
+    last = code;
+    return code * 2;
+  },
+};
+show("plain", plain, use(plain));
+console.log(last);
+
+const own: Ctx = {
+  n: 2,
+  locals: {},
+  log: [],
+  status(code) {
+    this.n += code;
+    return this.n;
+  },
+};
+show("own", own, use(own));
+
+const counter: Ctx = new Counter();
+show("counter", counter, use(counter));
+show("counter", counter, use(counter));
+const loud: Ctx = new Loud();
+show("loud", loud, use(loud));
+const direct = new Counter();
+show("direct", direct, use(direct));
+
+// Members left out.
+console.log(use({}), use({ n: 1 }), use({ status: (c: number) => c + 1 }));
+const part: Partial<Ctx> = { n: 5 };
+use(part);
+console.log(part.n, seen === part, part.status === undefined, part.locals === undefined);
+
+// An interface that extends it, and a union with the `Partial`.
+interface Request extends Ctx {
+  readonly path: string;
+}
+const req: Request = { n: 3, locals: { a: 1 }, log: [], path: "/", status: (c: number) => c };
+show("request", req, use(req));
+
+function kind(x: string | Partial<Ctx>): string {
+  if (typeof x === "string") return `text ${x}`;
+  return x.locals !== undefined ? `context ${Object.keys(x.locals).join()}` : "part";
+}
+console.log(kind("a"), kind(counter), kind(req), kind({ n: 1 }), kind(plain));
+
+// A function's result, an assertion, a new array's elements, and a union cast to the `Partial`
+// for one member, which another type of the union doesn't have.
+const give = (): Ctx => counter;
+const giveCtx: () => Ctx = give;
+const givePartial: () => Partial<Ctx> = giveCtx;
+console.log(givePartial() === counter, (counter as Partial<Ctx>).n === counter.n);
+const parts: Partial<Ctx>[] = [counter, { n: 9 }];
+console.log(parts.length, parts[0] === counter, parts[0].status?.(1), parts[1].n);
+
+interface NodeLike {
+  n?: string;
+  headers: Record<string, string>;
+}
+type Source = string | Partial<Ctx> | NodeLike;
+function origin(s: Source): string {
+  if (typeof s === "string") return "text";
+  return (s as Partial<Ctx>).locals ? "context" : "node";
+}
+console.log(origin("a"), origin(counter), origin({ headers: {} }));
