@@ -152,13 +152,26 @@ impl FnCx<'_, '_> {
         };
         let key = ty::Str::of(self.key_lit(name, span));
         let given = self.mk(H::Lit(hir::Lit::Bool(arg.is_some())), bool_, span);
-        let (v, a) = (read(recv), read(arg.unwrap_or(recv)));
+        // The check has shares of its own, made only where it runs: given the variables themselves,
+        // a function whose parameters they are would keep them in memory for every call.
+        let mut inner = vec![];
+        let v = self.hoist_dynamic(recv.clone(), &mut inner);
+        let a = self.hoist_dynamic(arg.unwrap_or(recv).clone(), &mut inner);
         let check = hooks::any_arg_pass(ty::Any::of(v), key, ty::Bool::of(given), ty::Any::of(a));
         let check = check.emit(self, unit, span);
+        self.checked_first(check, &mut inner);
         let Some(arg) = arg else {
-            return self.checked_first(check, stmts);
+            return stmts.extend(inner);
         };
-        self.note_range_fault(&check);
+        let check = self.mk(
+            H::Block(hir::Block {
+                stmts: inner,
+                value: None,
+                span,
+            }),
+            unit,
+            span,
+        );
         let i64_ = self.cx.ty.intern(TyKind::Int(IntTy::I64));
         let (tag, holds) = match CALLING.contains(&name) {
             true => (TAG_FUNCTION, false),
