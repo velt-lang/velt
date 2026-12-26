@@ -790,6 +790,8 @@ struct FnLower<'c, 'h> {
     items_up: Option<vir::Local>,
     /// In `Glue::AnyMembersFit`, how many more objects in objects it looks into.
     fits_depth: Option<vir::Local>,
+    /// The value `xs[i] = v` stores, while its element is reached (array_view_index.rs `view_stand_in`).
+    view_stored: Option<Operand>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
     /// The operands of the expressions being lowered that are known not to diverge, by the

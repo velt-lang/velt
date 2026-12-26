@@ -174,6 +174,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             any_memo: None,
             items_up: None,
             fits_depth: None,
+            view_stored: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
