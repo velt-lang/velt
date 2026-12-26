@@ -463,11 +463,9 @@ struct FnLower<'c, 'h> {
     /// Concrete return type and thrown type of the function being lowered.
     ret_ty: Option<TyId>,
     throws: Option<TyId>,
-    /// What the function's type says it throws where it doesn't (can_throw/): thrown after all, it
-    /// would be lost.
+    /// What the function's type says it throws where it doesn't (can_throw/): lost if thrown.
     never_throws: Option<TyId>,
-    /// `Cx::user_site` where this function's code starts: the code that asked for it first, no
-    /// place of its own.
+    /// `Cx::user_site` where this function's code starts: the code that asked for it first.
     asked_from: velt_common::Span,
     /// Shared `panic("division by zero")` blocks per panic location, built in `finish` if
     /// anything jumps to them.
@@ -498,8 +496,7 @@ struct FnLower<'c, 'h> {
     scope_stores: Option<scope_stores::ScopeStores>,
     /// What names bound by reference refer to (lent_text.rs).
     refers: FxHashMap<hir::LocalId, lent_text::Refers>,
-    /// Function params of a `Work::Frozen` instance given closure literals: their code
-    /// (frozen.rs `KnownFn`).
+    /// Function params of a `Work::Frozen` instance given closure literals (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
@@ -519,8 +516,7 @@ struct FnLower<'c, 'h> {
     view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
     /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
     mirror_drop: bool,
-    /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
-    /// (any_errors.rs).
+    /// While an `AnyTo` with a text is lowered: its `TypeError`'s first words (any_errors.rs).
     any_context: Option<String>,
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
@@ -534,8 +530,7 @@ struct FnLower<'c, 'h> {
     /// Tests of whether a type takes a value look at the first element of an array only, this many
     /// arrays deep (0: at every element; any_union_object.rs).
     first_items: u32,
-    /// The code of the function value called, whose arrow's defaults its missing arguments take
-    /// (fn_shapes.rs `arrow_default_into`).
+    /// The code of the function value called, for its arrow's defaults (`arrow_default_into`).
     any_fn_code: Option<Operand>,
     /// The view bit tests and loops lowered, for versioning (view_unswitch/mod.rs).
     view_loops: view_unswitch::ViewLoops,
@@ -559,8 +554,7 @@ struct FnLower<'c, 'h> {
     own_captures: bool,
     /// A `Work::ReadOwn` callback in a `Work::Deferred` instance (leave_levels.rs).
     own_deep: bool,
-    /// The closure literal a `with`, `write` or `read` is about to call, and the read mode its
-    /// code runs in.
+    /// The closure literal a `with`, `write` or `read` is about to call, and its read mode.
     lock_callback: Option<(DefId, LkMode)>,
     /// The function value of the adapter being made for a borrowed argument, which the adapter's
     /// environment refers to and doesn't own (closure/lent_adapter.rs).
@@ -788,8 +782,7 @@ struct FnLower<'c, 'h> {
     string_site: bool,
     /// The object `any_object_fill` makes is of a string.
     string_fill: bool,
-    /// The element of the innermost loop over a shared array its conversion may take
-    /// (loop_element.rs).
+    /// The element of the innermost loop over a shared array it may take (loop_element.rs).
     element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
