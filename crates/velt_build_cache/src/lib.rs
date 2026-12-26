@@ -317,7 +317,7 @@ impl Cache {
         }
         // A new cache's count starts with it; one without a count is measured.
         if !self.dir.exists() {
-            limit::start(&self.dir);
+            limit::start(&self.dir, true);
         }
         let marker = self.root.join(MARKER);
         if marker.exists() {

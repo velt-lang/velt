@@ -52,7 +52,7 @@ impl Cache {
         };
         let size = limit::add(&self.dir, grown);
         // A cache without a count is measured, once: by the process that could start one.
-        let measure = size.is_none() && limit::start(&self.dir);
+        let measure = size.is_none() && limit::start(&self.dir, false);
         if !measure && !due(&size) {
             return None;
         }
