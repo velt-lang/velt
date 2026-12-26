@@ -8,6 +8,15 @@ pub struct TyTable {
     /// Per type, what it may mention ([`Mentions`]).
     mentions: Vec<Mentions>,
     map: rustc_hash::FxHashMap<TyKind, TyId>,
+    /// The error every function type and promise type is given, whatever is written (the switch `types` of
+    /// `throws::common`).
+    pub one_error: Option<TyId>,
+    /// Lowering's copy: a function type says there whether its values throw, which is known by
+    /// then, and a promise type is given its error where lowering makes it canonical, but for one
+    /// of the executor's own.
+    lowering: bool,
+    /// With `one_error`: the iterator and generator types, whose second argument is an error type.
+    pub iterators: Vec<super::DefId>,
 }
 
 /// What a type may mention, itself or in a part of it at any depth: found once, when the type is
@@ -36,7 +45,8 @@ impl TyTable {
         Self::default()
     }
 
-    pub fn intern(&mut self, kind: TyKind) -> TyId {
+    pub fn intern(&mut self, mut kind: TyKind) -> TyId {
+        self.one_error_of(&mut kind);
         // An option of an option is one option (hir_encodings.md "Undefined"). `(T | null) |
         // undefined` (also under `T | null | undefined`) is `T | null | undefined`, whose value
         // is the outer option of a `T | null`; otherwise it is the inner option, whose nothing
@@ -60,6 +70,38 @@ impl TyTable {
         let id = self.push(kind.clone(), mentions);
         self.map.insert(kind, id);
         id
+    }
+
+    /// A copy for lowering, in which function and promise types keep the error type they are made
+    /// with.
+    pub fn for_lowering(&self) -> TyTable {
+        TyTable {
+            lowering: true,
+            ..self.clone()
+        }
+    }
+
+    /// Gives `kind` the one error type where it has one (`one_error`).
+    fn one_error_of(&self, kind: &mut TyKind) {
+        let Some(e) = self.one_error else {
+            return;
+        };
+        match kind {
+            TyKind::FnPtr { .. } | TyKind::Promise(..) if self.lowering => {}
+            TyKind::FnPtr { throws, .. } | TyKind::Promise(_, throws) => {
+                if !matches!(self.kinds[throws.0 as usize], TyKind::Error) {
+                    *throws = e;
+                }
+            }
+            TyKind::Dyn(d, args) | TyKind::Adt(d, args)
+                if args.len() > 1
+                    && self.iterators.contains(d)
+                    && !matches!(self.kinds[args[1].0 as usize], TyKind::Error) =>
+            {
+                args[1] = e;
+            }
+            _ => {}
+        }
     }
 
     fn push(&mut self, kind: TyKind, mentions: Mentions) -> TyId {

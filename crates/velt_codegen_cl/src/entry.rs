@@ -9,7 +9,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
-use crate::module::{define, unwind_info};
+use crate::compile::{define, unwind_info};
 use crate::{isa, unwind, CodegenResult};
 
 /// Emit the entry object for `target` (an object file of the target's format).

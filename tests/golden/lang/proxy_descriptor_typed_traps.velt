@@ -1,0 +1,21 @@
+// A property descriptor that is a proxy itself is read by its own traps where a proxy's
+// `getOwnPropertyDescriptor` trap returned it: `value` is no key of it for the `has` trap.
+const d = new Proxy<PropertyDescriptor>(
+  { value: 7, enumerable: true, configurable: true },
+  {
+    has(t: any, k: string | symbol): boolean {
+      return k !== "value" && k !== "get" && k !== "set";
+    },
+  },
+);
+const o = new Proxy<Record<string, number>>(
+  { a: 1 },
+  {
+    getOwnPropertyDescriptor(t: any, k: string | symbol): PropertyDescriptor | undefined {
+      return d;
+    },
+  },
+);
+const r = Reflect.getOwnPropertyDescriptor(o, "a");
+console.log(r!.value, r!.enumerable, r!.configurable);
+console.log("value" in d);

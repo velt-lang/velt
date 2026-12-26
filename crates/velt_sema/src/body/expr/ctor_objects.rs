@@ -101,7 +101,7 @@ impl FnCx<'_, '_> {
             return Ok(hooks::any_constructor(ty::Any::of(s)).emit(self, any, span));
         }
         // A program that reads no `constructor` never calls the helper: no class objects.
-        if !self.cx.objects.ctor_reads {
+        if !self.cx.reads_constructors() {
             return Ok(self.dynamic_nothing(hir::Nothing::Undefined, any, span));
         }
         // The kinds' objects, for a value that holds no class instance (`anyCtor`).
@@ -127,11 +127,10 @@ impl FnCx<'_, '_> {
             let [k0, k1, k2, k3, k4, k5, k6] = [k0, k1, k2, k3, k4, k5, k6].map(ty::Any::of);
             hooks::any_ctor(ty::Any::of(v), k0, k1, k2, k3, k4, k5, k6)
         };
-        let h = self.dynamic_class_match_where(
+        let h = self.dynamic_class_match(
             obj,
             any,
             fallback,
-            |_, _| true,
             |lw, c, read| lw.ctor_arm(c, read, (record, &object), any, span),
             span,
         );
@@ -401,7 +400,7 @@ impl FnCx<'_, '_> {
         let g = self
             .cx
             .alloc_def(Span::DUMMY, DefInfo::Global(Box::new(info)));
-        self.cx.objects.class_values.push((key, g));
+        self.cx.add_class_value(key, g);
         once.done(self.cx);
         Some(self.global_read(g, want, span))
     }

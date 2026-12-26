@@ -22,7 +22,7 @@ fn check(src: &str, units: Option<&str>) -> (bool, Vec<String>) {
         .env_remove("VELT_STD_SUMMARY_EAGER");
     match units {
         Some(mode) => cmd.env("VELT_UNITS", mode),
-        None => cmd.env_remove("VELT_UNITS"),
+        None => cmd.env("VELT_UNITS", "off"),
     };
     let out = cmd.output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
@@ -70,11 +70,16 @@ fn whether_the_program_makes_proxies_is_asked_of_the_program() {
 /// `velt check` of the golden `path` from its own directory, by units in the mode `VELT_UNITS`
 /// gives or not (`None`): its status and its output.
 fn check_golden(path: &str, units: Option<&str>) -> (bool, String) {
+    golden("check", path, units)
+}
+
+/// `velt <command>` of the golden `path`, as [`check_golden`].
+fn golden(command: &str, path: &str, units: Option<&str>) -> (bool, String) {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/golden")
         .join(path);
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
-    cmd.arg("check")
+    cmd.arg(command)
         .arg(file.file_name().unwrap())
         .current_dir(file.parent().unwrap())
         .env("VELT_BUILD_CACHE", "off")
@@ -83,7 +88,7 @@ fn check_golden(path: &str, units: Option<&str>) -> (bool, String) {
         .env_remove("VELT_STD_SUMMARY_EAGER");
     match units {
         Some(mode) => cmd.env("VELT_UNITS", mode),
-        None => cmd.env_remove("VELT_UNITS"),
+        None => cmd.env("VELT_UNITS", "off"),
     };
     let out = cmd.output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
@@ -179,4 +184,20 @@ fn std_s_copies_the_program_does_not_reach_do_not_turn_looks_on() {
         check_golden(path, Some("1")),
         "{path}, in one context"
     );
+}
+
+/// By units, what live code prints is asked before the check that names a type whose fields never
+/// end: the walk over what a printed value holds stops at such a type, as the others do, and the
+/// program gets the error a whole-program check gives. In a build: a check alone doesn't ask.
+#[test]
+fn a_type_whose_fields_never_end_is_named_by_units_too() {
+    for path in [
+        "lang/errors/growing_type_argument_in_static.velt",
+        "lang/errors/growing_type_made_in_static.velt",
+        "lang/errors/growing_type_written.velt",
+    ] {
+        let whole = golden("build", path, None);
+        assert!(!whole.0, "{path}: an error golden");
+        assert_eq!(whole, golden("build", path, Some("2")), "{path}");
+    }
 }

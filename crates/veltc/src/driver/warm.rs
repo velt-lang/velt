@@ -39,6 +39,12 @@ pub fn compile_for_jit_warm(
     let (out, kept) = on_pipeline_thread(sess, move |s| {
         let run = std::panic::AssertUnwindSafe(|| warm_inner(s, opts, &kept, cold_files, edited));
         match std::panic::catch_unwind(run) {
+            // A body the kept check's unit left out, read by the reload: a released compiler goes on
+            // with an empty one, and the program is built cold.
+            Ok(_) if velt_sema::left_out_read() => {
+                s.warm_refused = Some("a function's body that std's unit left out was read".into());
+                Ok((Ok(None), None))
+            }
             Ok(out) => Ok((out, Some(kept))),
             Err(panic) => {
                 velt_common::ice::take();
@@ -88,6 +94,11 @@ fn warm_inner(
         };
         if !crate::native::c_inputs_hold(kept.c_inputs()) {
             sess.warm_refused = Some("a C header changed".into());
+            return Ok(None);
+        }
+        if let Some(file) = super::std_cache::library_file_changed(&kept.library_files) {
+            let file = file.display();
+            sess.warm_refused = Some(format!("{file}, in std's prebuilt hook library, changed"));
             return Ok(None);
         }
         if super::std_cache::library_waits() && is_small(kept, cold_files) {

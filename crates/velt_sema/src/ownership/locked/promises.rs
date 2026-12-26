@@ -18,10 +18,11 @@ use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::dispatch::dispatched;
+use super::gives::passed_fns;
 use super::regions::{Regions, IN, MOVED};
 use super::stores::wrap;
+use super::summary::outer_mode;
 use super::summary::Summaries;
-use super::summary::{outer_mode, passed_fns};
 use crate::body::places::is_place;
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, UseMode};
@@ -118,6 +119,13 @@ impl Promises<'_, '_, '_, '_> {
             return;
         }
         // A call by name follows its callee's summary; a dispatched one, each method it may run.
+        for &(g, a) in self.s.dispatch.hidden(e.span) {
+            let promises = self.s.get(g).is_some_and(|s| s.promises & 1 != 0);
+            if promises && a < args.len() && self.reaches_value(&args[a]) {
+                let name = self.cx.fn_info(g).name.clone();
+                self.found.push(Made::ByCall(e.span, name));
+            }
+        }
         let targets: Vec<(DefId, usize)> = match callee {
             Callee::Def(g, _) => vec![(*g, 0)],
             _ if dispatched(callee) => self.s.dispatch.targets(e.span).to_vec(),
@@ -132,6 +140,8 @@ impl Promises<'_, '_, '_, '_> {
             if uses {
                 let name = match self.s.dispatch.shown(g, e.span) {
                     Some(m) => m.to_string(),
+                    // std's own names say nothing to the program.
+                    None if self.cx.scopes[self.cx.fn_info(g).module].is_std => String::new(),
                     None => self.cx.fn_info(g).name.clone(),
                 };
                 self.found.push(Made::ByCall(e.span, name));

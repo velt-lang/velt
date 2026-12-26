@@ -112,6 +112,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
+    timings::pass("views: early", || crate::view_refusal::early::decide(cx));
     before_generated(cx);
     generated_phase(cx);
     body::expr::kept_lists::fill(cx);
@@ -228,6 +229,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     ownership::sync_hidden_entries(cx);
     cx.borrow_pass_errors = error_count(cx) > before + cx.throws_errors;
     kept_consts::keep_readers(cx);
+    body::lazy_std::finish_kept(cx);
     // After `ownership_passes`: the JSON pass records the types `JSON.stringify` writes.
     // Conversions are all made: a check below widens no layout (`collect::extended_layouts`).
     cx.objects.layouts.sealed = true;
@@ -259,8 +261,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         ownership::infer_local_async(cx)
     });
     timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
-    let place = cx.diags.len();
-    let before = error_count(cx);
+    let (before, at) = (error_count(cx), cx.diags.len());
     timings::pass("throws::infer_all", || throws::infer_all(cx));
     // What throws doesn't depend on what a closure borrows: another check that shares reports
     // the same.
@@ -270,15 +271,13 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     if cx.fn_sites.again() {
         return None;
     }
-    // Its answers are only messages, so it waits until this check isn't one of those: while the
-    // error types aren't known, a value sent to another thread may hold anything the program made
-    // dynamic, and thousands of closures are looked at that are none of its. Its messages stay in
-    // front of those of what is thrown.
-    let thrown = cx.diags.split_off(place);
+    // It only reports, so not for a program checked again; its errors go before those of the throws.
+    let known = cx.diags.len();
     timings::pass("ownership::check_crossing_changes", || {
         ownership::check_crossing_changes(cx)
     });
-    cx.diags.extend(thrown);
+    let crossing = cx.diags.split_off(known);
+    cx.diags.splice(at..at, crossing);
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
     crate::error_message::check_throws(cx);
     decorators::export_throws(cx);

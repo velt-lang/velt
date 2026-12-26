@@ -41,7 +41,7 @@ pub(super) fn note_user_conversions(
 /// keys: a member or an element written, a method called, or the value itself, a function? Not asked
 /// of a type parameter in it ([`params_reach_record`]). `asked`:
 /// as for [`reaches_record`].
-pub(crate) fn converts_to_record(cx: &mut Ctx, t: TyId, asked: &mut FxHashSet<TyId>) -> bool {
+fn converts_to_record(cx: &mut Ctx, t: TyId, asked: &mut FxHashSet<TyId>) -> bool {
     matches!(cx.ty.kind(t), TyKind::Closure(d) if takes_record(cx, *d))
         || holds_record_inside(cx, t, asked)
 }
@@ -72,9 +72,24 @@ pub(super) fn note_given(
 /// Does the program's own code give one of its own generic functions or classes a type whose
 /// values reach a record with string keys ([`gives_record`]), as far as the bodies checked say? A
 /// type given to std's (`xs.map(…)`) converts nothing in the program's code. Yes where nothing
-/// asked, as std isn't checked lazily.
-pub(crate) fn params_reach_record(cx: &Ctx) -> bool {
-    !cx.lazy.on || cx.lazy.own_record
+/// asked, as std isn't checked lazily and no unit's walk read the program.
+fn params_reach_record(cx: &Ctx) -> bool {
+    !(cx.lazy.on || cx.lazy.live.units) || cx.lazy.own_record
+}
+
+/// May a conversion the program's code makes give a view of an object as a record: one of a type
+/// parameter's value (`generic`, [`params_reach_record`]), or of a value of one of the types `held`
+/// to an `any` ([`converts_to_record`])? In a check by units the program's walk tells which classes
+/// extend another and what the program gives its type parameters.
+pub(crate) fn may_view_record(cx: &mut Ctx, generic: bool, held: Vec<TyId>) -> bool {
+    if !generic && held.is_empty() {
+        return false;
+    }
+    super::live::as_walked(cx, |cx| {
+        let mut asked = FxHashSet::default();
+        generic && params_reach_record(cx)
+            || (held.into_iter()).any(|t| converts_to_record(cx, t, &mut asked))
+    })
 }
 
 /// May a type parameter of the program's own code be a type whose values reach a record with

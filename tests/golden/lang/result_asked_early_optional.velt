@@ -1,0 +1,37 @@
+// A signature that asks for a function's result (`ReturnType<typeof area>`) has its body checked
+// before the others. A call in it through an interface may leave out an optional parameter there
+// too, one the interface inherits as well, and what a rest parameter takes.
+interface Sized {
+  size(scale?: number, by?: number): number;
+}
+
+interface Named extends Sized {
+  name(prefix?: string): string;
+  count(first: string, ...rest: string[]): number;
+}
+
+class Square implements Named {
+  size(scale?: number, by?: number): number {
+    return (scale ?? 1) * (by ?? 2);
+  }
+  name(prefix?: string): string {
+    return (prefix ?? "") + "square";
+  }
+  count(first: string, ...rest: string[]): number {
+    return first.length + rest.length;
+  }
+}
+
+function area(s: Sized) {
+  return s.size() + s.size(3);
+}
+
+function label(s: Named) {
+  return `${s.name()} ${s.name("a ")} ${s.size(5)} ${s.count("abc")}`;
+}
+
+function show(n: ReturnType<typeof area>, text: ReturnType<typeof label>): void {
+  console.log(n, text);
+}
+
+show(area(new Square()), label(new Square()));
