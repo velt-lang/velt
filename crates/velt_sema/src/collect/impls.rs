@@ -16,7 +16,7 @@ use super::lookup::{lookup_method, Found};
 use super::shapes::self_type;
 use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
-use crate::defs::{Bound, IfaceMethod};
+use crate::defs::{is_setter_key, key_member_name, member_key, Bound, IfaceMethod};
 use crate::hir::{DefId, ImplDef, TyId};
 use crate::iface_writes::SetterSrc;
 
@@ -468,8 +468,8 @@ fn impl_method(
             Some(entry)
         }
         _ => {
-            if let Some(def) = field_accessor(cx, p, m) {
-                return Some(def);
+            if let Some(field) = field_accessor(cx, p, m, pending) {
+                return field;
             }
             if m.default.is_none() {
                 let (cname, iname) = (&p.cname, &p.iname);
@@ -490,33 +490,65 @@ fn impl_method(
 }
 
 /// The implementation of interface accessor `m` (`get v()` or `set v(x)`) by a field `v` of
-/// the class of its type, as TypeScript allows (`class C implements T { v = 3 }`): reads or
-/// writes the field.
-fn field_accessor(cx: &mut Ctx, p: &Pair, m: &IfaceMethod) -> Option<DefId> {
-    let (name, setter) = match m.name.strip_prefix("set ") {
-        Some(n) => (n, true),
-        None if m.is_getter => (m.name.as_str(), false),
-        None => return None,
-    };
+/// the class, as TypeScript allows (`class C implements T { v = 3 }`): reads or writes the
+/// field. `None` when the class has no such field; `Some(None)`, reported, when it has another type:
+/// one that is only read may be narrower.
+fn field_accessor(
+    cx: &mut Ctx,
+    p: &Pair,
+    m: &IfaceMethod,
+    pending: &mut Vec<super::covariant::Pending>,
+) -> Option<Option<DefId>> {
+    let setter = is_setter_key(&m.name);
+    if !setter && !m.is_getter {
+        return None;
+    }
+    let name = key_member_name(&m.name);
+    let fields = &cx.adt(p.d)?.fields;
+    let i = fields.iter().position(|f| f.name == name)?;
+    let ty = fields[i].ty;
     let mut full_args = p.bound.args.clone();
     full_args.push(p.self_ty);
     let want = match setter {
         true => cx.subst(m.params.first()?.ty, &full_args),
         false => cx.subst(m.ret, &full_args),
     };
-    let fields = &cx.adt(p.d)?.fields;
-    let i = fields.iter().position(|f| f.name == name)?;
-    let ty = fields[i].ty;
-    if !cx.same_ty(ty, want) {
-        return None;
+    if cx.same_ty(ty, want) {
+        return Some(Some(match setter {
+            true => {
+                let borrowed = m.params.first()?.mode == crate::hir::PassMode::Borrow;
+                super::getters::field_setter_taking(cx, p.d, p.self_ty, i, ty, borrowed)
+            }
+            false => super::getters::field_getter(cx, p.d, p.self_ty, i, ty),
+        }));
     }
-    Some(match setter {
-        true => {
-            let borrowed = m.params.first()?.mode == crate::hir::PassMode::Borrow;
-            super::getters::field_setter_taking(cx, p.d, p.self_ty, i, ty, borrowed)
+    let other = member_key(name, !setter);
+    let paired = cx
+        .iface(p.bound.iface)
+        .is_some_and(|i| i.methods.iter().any(|m| m.name == other));
+    if setter && paired {
+        // Reported for the getter, or its type is the field's and only the setter's is another.
+        let getter = (cx.iface(p.bound.iface)?.methods.iter()).find(|m| m.name == other)?;
+        let read = cx.subst(getter.ret, &full_args);
+        if !cx.same_ty(ty, read) {
+            return Some(None);
         }
-        false => super::getters::field_getter(cx, p.d, p.self_ty, i, ty),
-    })
+    }
+    let (cname, iname, tn) = (&p.cname, &p.iname, cx.display(want));
+    let d = Diagnostic::error(
+        format!("`{cname}` must have a field `{name}: {tn}` to implement `{iname}`"),
+        p.span,
+    )
+    .with_label(m.span, "declared here");
+    if !setter && !paired {
+        let host = (p.d, p.self_ty);
+        let entry = super::readonly_props::entry(cx, host, (iname, name), want, &d, pending);
+        if entry.is_some() {
+            return Some(entry);
+        }
+    }
+    cx.error(d);
+    Some(None)
 }
 
 /// An interface method declared `: this` is implemented by a method returning `this`, as in
