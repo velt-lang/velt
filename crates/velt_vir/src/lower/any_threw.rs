@@ -172,7 +172,11 @@ impl FnLower<'_, '_> {
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);
+        // In std's code it goes where what the function called throws goes (`any_call_routes`).
+        let routes = self.cast_routes;
+        self.cast_routes |= self.any_call_routes && self.cx.hir.types().one_error.is_some();
         self.write_refused(out);
+        self.cast_routes = routes;
         self.switch_to(no);
     }
 

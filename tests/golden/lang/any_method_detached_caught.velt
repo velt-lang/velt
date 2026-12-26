@@ -1,0 +1,41 @@
+// Node twin: any_method_detached_caught.mjs.
+// check: no leaks
+// A method of an object literal taken off its object and called alone has no `this`, and a function
+// called through an `any` with a value it can't take fails: the `TypeError` reaches the `catch`
+// around the call, also where std's code makes the call (`map`, a bound function).
+const o: any = {
+  n: 4,
+  get() {
+    return this.n;
+  },
+};
+const g = o.get;
+
+function alone(): number {
+  return g();
+}
+
+try {
+  console.log(g());
+} catch (e: unknown) {
+  console.log("called", e instanceof TypeError);
+}
+try {
+  console.log(alone());
+} catch (e: unknown) {
+  console.log("in a function", e instanceof TypeError);
+}
+const bound = g.bind(null);
+try {
+  console.log(bound());
+} catch (e: unknown) {
+  console.log("bound", e instanceof TypeError);
+}
+const upper: any = (s: string): string => s.toUpperCase();
+const xs: any = [1, 2];
+try {
+  console.log(xs.map(upper));
+} catch (e: unknown) {
+  console.log("map", e instanceof TypeError);
+}
+console.log(g.call(o), o.get());
